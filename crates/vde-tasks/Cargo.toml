@@ -7,13 +7,14 @@ license.workspace = true
 [dependencies]
 jiff.workspace = true
 parking_lot.workspace = true
-rustix = { workspace = true, features = ["process"] }
+rustix = { workspace = true, features = ["process", "time"] }
 thiserror.workspace = true
 vde-core.workspace = true
 vde-dates.workspace = true
 vde-load.workspace = true
 vde-picture.workspace = true
 vde-programs.workspace = true
+vde-status.workspace = true
 vde-toolkit.workspace = true
 vde-words.workspace = true
 vde-work.workspace = true

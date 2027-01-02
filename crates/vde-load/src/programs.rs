@@ -158,7 +158,6 @@ mod tests {
     use crate::{
         belongs::Belongs,
         graphics::Drawn,
-        machine::Machine,
         process::{Process, State, Who},
         reader::Load,
     };
@@ -204,8 +203,8 @@ mod tests {
 
     fn load(processes: Vec<Process>) -> Load {
         Load {
-            machine: Machine::default(),
             processes,
+            ..Load::default()
         }
     }
 

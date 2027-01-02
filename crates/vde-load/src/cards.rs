@@ -12,6 +12,7 @@ use crate::{
 };
 
 const VENDOR_OF_AMD: &str = "1002";
+const BUSY: &str = "gpu_busy_percent";
 
 #[derive(Clone, Debug)]
 pub(crate) struct Card {
@@ -20,6 +21,7 @@ pub(crate) struct Card {
     sensors: Option<PathBuf>,
     address: String,
     name: Arc<str>,
+    tells_how_busy_it_is: bool,
 }
 
 impl Card {
@@ -60,9 +62,14 @@ impl Card {
                 .and_then(|device| Some(device.file_name()?.to_str()?.to_owned()))
                 .unwrap_or_default(),
             sensors: sensors_in(&device.join("hwmon")),
+            tells_how_busy_it_is: device.join(BUSY).exists(),
             device,
             folder,
         }
+    }
+
+    pub const fn is_told_by_what_draws(&self) -> bool {
+        !self.tells_how_busy_it_is
     }
 
     pub fn read(&self, engines: &HashMap<(String, Engine), f32>, text: &mut Vec<u8>) -> Graphics {
@@ -109,7 +116,7 @@ impl Card {
         let busiest = engines.iter().map(|(_, busy)| *busy).reduce(f32::max);
 
         Graphics {
-            busy: number(self.device.join("gpu_busy_percent"))
+            busy: number(self.device.join(BUSY))
                 .map(|percent| share(percent, 100))
                 .or(busiest),
             used: number(self.device.join("mem_info_vram_used")),

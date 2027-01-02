@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{Load, Reader};
+use super::{Load, Reader, Wants};
 use crate::{belongs::Belongs, graphics::Engine, machine::Flow, process::Process};
 
 struct Made {
@@ -74,7 +74,12 @@ impl Made {
     }
 
     fn read_after(&mut self, seconds: u64) -> Load {
-        self.reader.read(self.begun + Duration::from_secs(seconds))
+        self.reads_only(seconds, Wants::EVERYTHING)
+    }
+
+    fn reads_only(&mut self, seconds: u64, wants: Wants) -> Load {
+        self.reader
+            .read(self.begun + Duration::from_secs(seconds), wants)
     }
 }
 
@@ -344,9 +349,9 @@ fn a_process_that_ended_is_forgotten_and_its_number_begins_anew() {
 fn this_very_process_is_found_on_this_very_machine() {
     let mut reader = Reader::of_this_machine();
 
-    reader.read(Instant::now());
+    reader.read(Instant::now(), Wants::EVERYTHING);
 
-    let load = reader.read(Instant::now() + Duration::from_secs(1));
+    let load = reader.read(Instant::now() + Duration::from_secs(1), Wants::EVERYTHING);
     let own = of(&load, process::id());
 
     assert!(own.memory > 0);
@@ -364,7 +369,7 @@ fn a_look_at_everything_that_runs_is_quick() {
 
     for look in 0..20 {
         let begun = Instant::now();
-        let load = reader.read(begun);
+        let load = reader.read(begun, Wants::EVERYTHING);
 
         println!(
             "look {look}: {:?}, {} processes, processor {:.2}, graphics {:?}",
@@ -393,5 +398,142 @@ fn a_look_at_everything_that_runs_is_quick() {
         }
 
         std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn what_nobody_asks_for_is_not_read_and_told_as_it_was_last() {
+    let mut made = Made::new("wants");
+    let only_the_processor = Wants {
+        processes: true,
+        ..Wants::default()
+    };
+
+    made.has_a_process(5, "worker", 1_000);
+    made.puts("proc/5/io", "read_bytes: 0\nwrite_bytes: 0\n");
+    made.has_worked_for(1_000, 0);
+    made.read_after(0);
+    made.puts("proc/5/io", "read_bytes: 100\nwrite_bytes: 0\n");
+
+    let full = made.read_after(1);
+
+    assert!(full.is_measured);
+    assert_eq!(of(&full, 5).disk.unwrap().inward, 100.0);
+
+    made.puts("proc/5/io", "read_bytes: 9000\nwrite_bytes: 0\n");
+    made.puts("proc/5/statm", "900 500 20 1 0 1 0\n");
+
+    let less = made.reads_only(2, only_the_processor);
+
+    assert!(less.is_measured);
+    assert_eq!(of(&less, 5).disk.unwrap().inward, 100.0);
+    assert_eq!(of(&less, 5).memory, of(&full, 5).memory);
+
+    let none = made.reads_only(3, Wants::default());
+
+    assert!(none.processes.is_empty());
+    assert_eq!(none.machine.memory.used, 60 << 10);
+}
+
+#[test]
+fn what_is_asked_for_again_counts_from_then_and_not_from_when_it_was_last_read() {
+    let mut made = Made::new("again");
+
+    made.has_a_process(5, "worker", 1_000);
+    made.puts("proc/5/io", "read_bytes: 0\nwrite_bytes: 0\n");
+    made.has_worked_for(1_000, 0);
+    made.read_after(0);
+    made.reads_only(1, Wants::default());
+    made.has_a_process(5, "worker", 9_000);
+    made.puts("proc/5/io", "read_bytes: 9000\nwrite_bytes: 0\n");
+    made.has_worked_for(1_100, 0);
+
+    let first = made.read_after(2);
+
+    assert!(!first.is_measured);
+    assert_eq!(of(&first, 5).processor, 0.0);
+    assert_eq!(of(&first, 5).disk.unwrap().inward, 0.0);
+
+    made.has_a_process(5, "worker", 9_050);
+    made.puts("proc/5/io", "read_bytes: 9100\nwrite_bytes: 0\n");
+    made.has_worked_for(1_200, 0);
+
+    let second = made.read_after(3);
+
+    assert!(second.is_measured);
+    assert_eq!(of(&second, 5).processor, 0.5);
+    assert_eq!(of(&second, 5).disk.unwrap().inward, 100.0);
+}
+
+#[test]
+fn each_drive_and_each_card_is_told_by_its_name_with_what_goes_through_it() {
+    let mut made = Made::new("each");
+    let moves = |made: &mut Made, much: u64| {
+        made.puts(
+            "proc/diskstats",
+            &format!(" 8 0 sda 1 0 {much} 0 1 0 0 0 0 {much} 0\n 8 16 sdb 1 0 0 0 1 0 0 0 0 0 0\n"),
+        );
+        made.puts(
+            "proc/net/dev",
+            &format!("h\nh\n eth0: {much} 0 0 0 0 0 0 0 0 0\n wlan0: 0 0 0 0 0 0 0 0 {much} 0\n"),
+        );
+    };
+
+    made.puts("sys/block/sda/size", "2000\n");
+    made.puts("sys/block/sdb/device/vendor", "none\n");
+    made.puts("sys/class/net/wlan0/device/vendor", "card");
+    made.puts("sys/class/net/wlan0/wireless/status", "");
+    made.puts("sys/class/net/eth0/speed", "2500\n");
+    moves(&mut made, 0);
+    made.read_after(0);
+    moves(&mut made, 500);
+
+    let machine = made.read_after(1).machine;
+    let [first, second] = &machine.drives[..] else {
+        panic!("{:?}", machine.drives);
+    };
+    let [wired, wireless] = &machine.links[..] else {
+        panic!("{:?}", machine.links);
+    };
+
+    assert_eq!((&*first.name, &*second.name), ("disk", "sdb"));
+    assert_eq!((first.size, first.busy), (2000 * 512, 0.5));
+    assert_eq!((first.flow.inward, second.flow.inward), (256_000.0, 0.0));
+    assert_eq!((wired.is_wireless, wired.megabits), (false, Some(2500)));
+    assert_eq!((wireless.is_wireless, wireless.megabits), (true, None));
+    assert_eq!((wired.flow.inward, wireless.flow.outward), (500.0, 500.0));
+    assert_eq!(machine.disk.inward, 256_000.0);
+}
+
+#[test]
+#[ignore = "times looks at the processes of this computer and changes nothing"]
+fn what_a_look_costs() {
+    for (name, wants) in [
+        ("everything", Wants::EVERYTHING),
+        (
+            "processor and memory",
+            Wants {
+                processes: true,
+                memory: true,
+                ..Wants::default()
+            },
+        ),
+        ("no processes", Wants::default()),
+    ] {
+        let mut reader = Reader::of_this_machine();
+        let begun = Instant::now();
+
+        let mut took: Vec<Duration> = (0..40)
+            .map(|nth| {
+                let began = Instant::now();
+
+                reader.read(begun + Duration::from_millis(100 * nth), wants);
+                began.elapsed()
+            })
+            .skip(8)
+            .collect();
+
+        took.sort();
+        println!("a look at {name}: median {:?}", took[took.len() / 2]);
     }
 }

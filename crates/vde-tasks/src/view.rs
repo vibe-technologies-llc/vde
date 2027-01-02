@@ -1,28 +1,37 @@
+mod details;
 mod log;
-mod machine;
+mod performance;
 mod processes;
-mod program;
+mod properties;
+mod running;
 mod services;
 mod sidebar;
+mod startup;
+mod table;
+
+use std::rc::Rc;
 
 use vde_toolkit::{
-    Area, Element, Ground, Text, Tone, Way,
+    Area, Element, Ground, Text, Tone, Typing, Way,
+    page_head::{PageHead, Quiet},
     widgets::{Icon, Size},
 };
 
+pub use self::{processes::columns, running::dialog};
 use crate::{
-    app::{Page, Tasks},
-    parts::{View, at_the_end, fill, icon, small, text, wrapping},
+    app::{Message, Page, SEARCH, Tasks},
+    menus,
+    naming::Resource,
+    parts::{View, at_the_end, fill, icon, line, small, text, wrapping},
+    rows::Subject,
+    words,
 };
 
-pub const SIDEBAR: f32 = 264.0;
+pub const SIDEBAR: f32 = 232.0;
 pub const FOLDED: f32 = 56.0;
 const AROUND: f32 = 16.0;
-const WIDEST: f32 = 1000.0;
-
-pub fn shows_the_network_in_the_table(app: &Tasks) -> bool {
-    processes::shows_the_network(app)
-}
+const OUTSIDE: f32 = 8.0;
+const WIDEST: f32 = 1200.0;
 
 pub fn is_folded(app: &Tasks) -> bool {
     const FOLDS_BELOW: f32 = 720.0;
@@ -46,6 +55,12 @@ fn has_room(app: &Tasks, needed: f32) -> bool {
     room(app) >= app.grown_by_the_text(needed)
 }
 
+fn room_for_numbers(app: &Tasks) -> f32 {
+    const LEFT_FOR_THE_NAME: f32 = 150.0;
+
+    room(app) - 2.0 * AROUND - app.grown_by_the_text(LEFT_FOR_THE_NAME)
+}
+
 fn in_even_rows(app: &Tasks, narrowest: f32, all: Vec<View>) -> View {
     const BETWEEN: f32 = 8.0;
 
@@ -63,38 +78,35 @@ fn in_even_rows(app: &Tasks, narrowest: f32, all: Vec<View>) -> View {
 
 pub fn window(app: &Tasks) -> View {
     let page = match &app.page {
-        Page::Machine => scrolled("machine", machine::view(app)),
-        Page::Services => scrolled("services", services::view(app)),
-        Page::Processes => processes::view(app),
+        Page::Processes | Page::Users => processes::view(app),
+        Page::Details => details::view(app),
+        Page::Machine(resource) => performance::view(app, *resource),
+        Page::Startup => startup::view(app),
+        Page::Services => services::view(app),
 
         Page::Log(..) => app
             .log
             .as_ref()
             .map_or(Element::Spread, |log| log::view(app, log)),
 
-        Page::Task(key) => app.seen.task(key).map_or(Element::Spread, |task| {
-            scrolled("program", program::view(app, task))
-        }),
+        Page::Task(key) => app
+            .seen
+            .task(key)
+            .map_or(Element::Spread, |task| properties::of_a_task(app, task)),
+
+        Page::One(who) => app
+            .seen
+            .process(*who)
+            .map_or(Element::Spread, |process| properties::of_one(app, process)),
     };
+    let (place, depth) = place_of(&app.page);
 
-    let (place, key, depth) = match &app.page {
-        Page::Machine => (0, "machine".to_owned(), 0),
-
-        Page::Task(key) => {
-            let at = app
-                .in_front()
-                .chain(app.in_the_background())
-                .position(|task| task.key == *key)
-                .unwrap_or_default();
-
-            (1 + at, format!("{key:?}"), 0)
-        }
-
-        Page::Services => (usize::MAX - 1, "services".to_owned(), 0),
-        Page::Log(..) => (usize::MAX - 1, "services".to_owned(), 1),
-        Page::Processes => (usize::MAX, "processes".to_owned(), 0),
-    };
-    let shown = Element::tab_of("deeper", (depth, depth.to_string()), page);
+    let shown = Element::tab_of(
+        "deeper",
+        (depth, format!("{depth}{}", key_of(&app.page))),
+        page,
+    );
+    let key = format!("{place}");
 
     Element::Several(
         Way::Joined,
@@ -105,11 +117,137 @@ pub fn window(app: &Tasks) -> View {
     )
 }
 
+fn key_of(page: &Page) -> String {
+    match page {
+        Page::Task(key) => format!("{key:?}"),
+        Page::One(who) => format!("{who:?}"),
+        _ => String::new(),
+    }
+}
+
+const fn place_of(page: &Page) -> (usize, usize) {
+    const fn of(resource: Resource) -> usize {
+        match resource {
+            Resource::Processor => 2,
+            Resource::Memory => 3,
+            Resource::Disk => 4,
+            Resource::Network => 5,
+            Resource::Graphics => 6,
+        }
+    }
+
+    match page {
+        Page::Processes => (0, 0),
+        Page::Task(_) => (0, 1),
+        Page::One(_) => (0, 2),
+        Page::Details => (1, 0),
+        Page::Machine(resource) => (of(*resource), 0),
+        Page::Startup => (7, 0),
+        Page::Users => (8, 0),
+        Page::Services => (9, 0),
+        Page::Log(..) => (9, 1),
+    }
+}
+
+fn search(app: &Tasks) -> Typing<Message> {
+    let (text, unless_typed): (&str, &str) = match (&app.page, &app.log) {
+        (Page::Log(..), Some(log)) => (&log.sought, words::search_the_log()),
+        (Page::Startup, _) => (&app.sought, words::search_startup_apps()),
+        (Page::Services, _) => (&app.sought, words::search_services()),
+        _ => (&app.sought, words::name_number_or_command()),
+    };
+    let typed: fn(String) -> Message = if app.log.is_some() {
+        Message::SearchesTheLog
+    } else {
+        Message::Searches
+    };
+
+    Typing {
+        key: SEARCH.to_owned(),
+        text: text.to_owned(),
+        unless_typed: unless_typed.to_owned(),
+        icon: Some(Icon::Search),
+        takes_the_keys: false,
+        is_wide: true,
+        selects: None,
+        typed: Rc::new(typed),
+        entered: None,
+    }
+}
+
+fn paged(app: &Tasks, head: PageHead<Message>, below: Vec<View>) -> View {
+    let is_sought = app.is_searching || !app.sought.is_empty() || app.log.is_some();
+    let mut column = vec![head.element()];
+
+    if is_folded(app) && is_sought {
+        column.push(Element::around(AROUND, 0.0, Element::Typing(search(app))));
+        column.push(Element::gap(8.0));
+    }
+
+    column.extend(below);
+    Element::stacked(column)
+}
+
 fn scrolled(key: &str, inner: View) -> View {
     Element::scrolled(
         key,
-        Element::around(AROUND, AROUND, Element::page_as_wide_as(WIDEST, inner)),
+        Element::around(
+            AROUND - OUTSIDE,
+            4.0,
+            Element::page_as_wide_as(WIDEST, inner),
+        ),
     )
+}
+
+fn inset(inner: View) -> View {
+    Element::around(OUTSIDE, 0.0, inner)
+}
+
+fn act(
+    app: &Tasks,
+    (key, sign, name): (&'static str, Icon, &str),
+    means: Option<Message>,
+    tone: Tone,
+) -> View {
+    const ROOM_FOR_THE_WORDS: f32 = 600.0;
+
+    Quiet {
+        tone,
+        has_words: has_room(app, ROOM_FOR_THE_WORDS),
+        ..Quiet::of(key, sign, name, means)
+    }
+    .element()
+}
+
+fn runs_a_new_task(app: &Tasks) -> View {
+    act(
+        app,
+        ("run", Icon::Plus, words::run_new_task()),
+        Some(Message::AsksWhatToRun),
+        Tone::Plain,
+    )
+}
+
+fn ends_a_task(app: &Tasks, subject: Option<&Subject>) -> View {
+    let victim = subject.and_then(|subject| app.victim_of(subject));
+    let sign = match &victim {
+        Some(victim) if victim.is_of_others => Icon::Lock,
+        _ => Icon::Prohibited,
+    };
+    let means = subject
+        .filter(|_| victim.is_some())
+        .map(|subject| Message::AsksToEnd(subject.clone()));
+
+    act(app, ("end", sign, words::end()), means, Tone::Danger)
+}
+
+fn all_else(app: &Tasks) -> View {
+    Quiet {
+        has_words: false,
+        menu: Some(menus::offered(menus::of_the_chosen(app))),
+        ..Quiet::of("more", Icon::More, words::more(), None)
+    }
+    .element()
 }
 
 fn warning(app: &Tasks, key: &str, title: String, about: String, buttons: Vec<View>) -> View {
@@ -155,4 +293,19 @@ fn warning(app: &Tasks, key: &str, title: String, about: String, buttons: Vec<Vi
         ..Area::of(key, inner)
     }
     .into()
+}
+
+fn nothing_found() -> View {
+    said_alone(words::nothing_found())
+}
+
+fn said_alone(words: &str) -> View {
+    Element::scrolled(
+        "said alone",
+        Element::around(AROUND, 12.0, wrapping(words, Tone::Faint)),
+    )
+}
+
+fn parted_from(heads: View) -> Vec<View> {
+    vec![heads, line()]
 }

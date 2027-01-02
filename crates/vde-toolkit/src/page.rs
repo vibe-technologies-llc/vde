@@ -2407,14 +2407,21 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             self.picks = many.picks.as_ref().map(|_| (who, place)).or(outer);
 
-            if self.hearing.is_some() {
-                let made = (many.made)(place);
+            let made = (many.made)(place);
+            let row = match &many.named {
+                Some(name_of) if matches!(made, Element::Branch(..)) => {
+                    named((who, "row", name_of(place)))
+                }
 
+                _ => named((who, place)),
+            };
+
+            if self.hearing.is_some() {
                 self.open_an_item(many, (who, place), (&made, cell));
-                self.draw(&made, cell, named((who, place)));
+                self.draw(&made, cell, row);
                 self.close_group();
             } else {
-                self.draw(&(many.made)(place), cell, named((who, place)));
+                self.draw(&made, cell, row);
             }
 
             if standing == Some(place) {
@@ -4628,7 +4635,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Item(_) => row(ROW),
         Element::Entry(_) => row(ENTRY),
         Element::Line(_) => row(LINE),
-        Element::Heads(heads) => row(tall_of_the_heads(heads)),
+        Element::Heads(heads) => tall_of_the_heads(heads, measure),
         Element::Crumbs(..) | Element::Tools(_) => row(CONTROL),
 
         Element::Setting {

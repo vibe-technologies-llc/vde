@@ -1,308 +1,237 @@
-use std::rc::Rc;
-
 use vde_toolkit::{
-    Area, Element, Ground, Menus, Tone, Way, Wide,
+    Area, Element, Room, Tone, Way,
+    page_head::{WITHIN_A_SIDE, side},
+    soft_graph::{SoftGraph, small as small_graph},
     widgets::{Icon, Size},
 };
-use vde_words::common;
 
-use super::{is_folded, sidebar_wide};
+use super::{is_folded, search, sidebar_wide};
 use crate::{
-    acting::Deed,
-    app::{Message, Page, Sort, Tasks, is_paused, victim_of_a_task},
+    app::{Message, Page, Tasks},
+    graph::{Graph, Stretch},
     naming::Resource,
-    parts::{View, drops, entry, fill, icon, line, picture_of, sign_drops, small, text},
-    roster::Task,
+    parts::{View, fill, icon, line, small, text},
     words,
 };
 
-const FACE: f32 = 18.0;
+const BESIDE_THE_SIGN: u16 = 12;
 
 pub fn view(app: &Tasks) -> View {
     let is_folded = is_folded(app);
-    let mut list = vec![this_computer(app), heading_of_the_programs(app)];
+    let mut list = vec![
+        place(
+            app,
+            ("processes", Icon::Start, words::processes()),
+            Page::Processes,
+            None,
+        ),
+        place(
+            app,
+            ("details", Icon::Rows, words::details()),
+            Page::Details,
+            None,
+        ),
+        heading(is_folded, words::performance()),
+    ];
 
-    list.extend(app.in_front().map(|task| program(app, task)));
-
-    let mut behind = app.in_the_background().peekable();
-
-    if behind.peek().is_some() {
-        list.push(if is_folded {
-            line()
-        } else {
-            heading(
-                "in-the-background",
-                vec![Element::label(words::in_the_background())],
-            )
-        });
-        list.extend(behind.map(|task| program(app, task)));
-    }
+    list.extend(app.resources().map(|resource| graph_of(app, resource)));
+    list.push(heading(is_folded, words::system()));
 
     let stopped = app.stopped();
-    let services_page = match &app.page {
-        Page::Log(..) => app.page.clone(),
-        _ => Page::Services,
-    };
 
-    let services = place(
-        app,
-        ("services", Icon::Settings, words::services()),
-        services_page,
-        (stopped > 0).then(|| (words::stopped_count(stopped as u64), Tone::Warning)),
-    );
-    let processes = place(
-        app,
-        ("all-processes", Icon::List, words::all_processes()),
-        Page::Processes,
-        (!app.seen.tasks.is_empty())
-            .then(|| (app.seen.processes().count().to_string(), Tone::Faint)),
-    );
+    list.extend([
+        place(
+            app,
+            ("startup", Icon::Power, words::startup_apps()),
+            Page::Startup,
+            None,
+        ),
+        place(
+            app,
+            ("users", Icon::Person, words::users()),
+            Page::Users,
+            None,
+        ),
+        place(
+            app,
+            ("services", Icon::Settings, words::services()),
+            Page::Services,
+            (stopped > 0).then(|| words::stopped_count(stopped as u64)),
+        ),
+    ]);
 
-    Area {
-        ground: Ground::Bar,
-        wide: Wide::Fixed(sidebar_wide(app)),
-        around: (8.0, 8.0),
-        ..Area::of(
-            "sidebar-ground",
-            Element::with_one_mark(
-                "places",
-                Element::stacked(vec![
-                    Element::scrolled("sidebar", Element::Several(Way::Flush, list)),
-                    Element::gap(6.0),
-                    line(),
-                    Element::gap(6.0),
-                    services,
-                    processes,
-                ]),
-            ),
+    let sought = if is_folded {
+        Element::middle(
+            Element::bar_button(Icon::Search, Some(Message::BeginsToSearch))
+                .told(words::search_processes()),
         )
-    }
-    .into()
-}
-
-fn this_computer(app: &Tasks) -> View {
-    let is_chosen = app.page == Page::Machine;
-    let (tone, quiet) = tones(is_chosen);
-    let numbers = app.seen.numbers();
-    let told: Vec<String> = [Resource::Processor, Resource::Memory, Resource::Disk]
-        .into_iter()
-        .map(|resource| resource.told(resource.of(&numbers)))
-        .collect();
-    let told = told.join(" \u{b7} ");
-    let is_folded = is_folded(app);
-    let sign = icon(Icon::Screen, 18.0, tone);
-
-    let inner = if is_folded {
-        Element::middle(sign)
     } else {
-        let mut lines = vec![text(words::this_computer(), Size::Plain, tone, true)];
-
-        if app.seen.is_measured {
-            lines.push(small(&told, quiet));
-        }
-
-        Element::row(vec![
-            sign,
-            fill("this-computer-told", Element::Several(Way::Flush, lines)),
-        ])
+        Element::Typing(search(app))
     };
-    let hint = app.seen.is_measured.then_some(told);
 
-    Area {
-        around: (around_a_place(is_folded), 4.0),
-        least: if is_folded { 36.0 } else { 46.0 },
-        is_chosen,
-        means: Some(Message::Goes(Page::Machine)),
-        told: is_folded.then(|| said(words::this_computer(), hint)),
-        ..Area::of("this-computer", inner)
-    }
-    .into()
-}
-
-fn heading_of_the_programs(app: &Tasks) -> View {
-    let by = match app.sort {
-        Sort::By => app.resource.name(),
-        Sort::Named => common::name(),
-    };
-    let ticked = |is_chosen| if is_chosen { Icon::Check } else { Icon::Blank };
-    let mut resources: Vec<_> = [
-        Resource::Processor,
-        Resource::Memory,
-        Resource::Graphics,
-        Resource::Disk,
-        Resource::Network,
-    ]
-    .into_iter()
-    .filter(|resource| *resource != Resource::Network || app.traffic.is_shown())
-    .map(|resource| {
-        let is_chosen = app.sort == Sort::By && app.resource == resource;
-
-        entry(
-            ticked(is_chosen),
-            resource.name(),
-            Message::SortsBy(resource),
-        )
-    })
-    .collect();
-
-    resources.push(entry(
-        ticked(app.sort == Sort::Named),
-        common::name(),
-        Message::SortsByName,
-    ));
-
-    if is_folded(app) {
-        let order =
-            sign_drops(Icon::Down, vec![resources]).told(format!("{} {by}", words::sorted_by()));
-
-        return Element::stacked(vec![line(), Element::middle(order)]);
-    }
-
-    heading(
-        "programs",
-        vec![
-            fill("programs-name", Element::label(words::programs())),
-            drops(by, vec![resources]).told(words::sorted_by()),
-        ],
+    side(
+        (
+            sidebar_wide(app),
+            if is_folded { 6.0 } else { WITHIN_A_SIDE },
+        ),
+        sought,
+        Element::with_one_mark(
+            "places",
+            Element::scrolled("sidebar", Element::Several(Way::Close, list)),
+        ),
     )
 }
 
-fn heading(key: &str, all: Vec<View>) -> View {
-    Area {
-        around: (12.0, 0.0),
-        least: 30.0,
-        ..Area::of(format!("heading:{key}"), Element::row(all))
+fn heading(is_folded: bool, name: &str) -> View {
+    if is_folded {
+        Element::around(6.0, 6.0, line())
+    } else {
+        Element::with_room(
+            Room {
+                before: 11.0,
+                after: 11.0,
+                above: 11.0,
+                below: 4.0,
+            },
+            Element::label(name),
+        )
     }
-    .into()
 }
 
-fn program(app: &Tasks, task: &Task) -> View {
-    let is_chosen = app.page == Page::Task(task.key.clone());
-    let (tone, quiet) = tones(is_chosen);
+fn is_within(app: &Tasks, page: &Page) -> bool {
+    match &app.page {
+        Page::Log(..) => *page == Page::Services,
+        Page::Task(_) | Page::One(_) => *page == Page::Processes,
+        here => here == page,
+    }
+}
+
+pub fn named(app: &Tasks, resource: Resource) -> &'static str {
+    match (&app.seen.machine.links[..], resource) {
+        ([only], Resource::Network) if only.is_wireless => words::wi_fi(),
+        ([_], Resource::Network) => words::ethernet(),
+        _ => resource.name(),
+    }
+}
+
+const fn short(resource: Resource) -> fn() -> &'static str {
+    match resource {
+        Resource::Processor => words::processor,
+        Resource::Memory => words::ram,
+        Resource::Disk => words::disk,
+        Resource::Network => words::net,
+        Resource::Graphics => words::graphics,
+    }
+}
+
+fn graph_of(app: &Tasks, resource: Resource) -> View {
+    const WIDE: f32 = 46.0;
+    const TALL: f32 = 26.0;
+    const TALL_WHEN_FOLDED: f32 = 20.0;
+
     let is_folded = is_folded(app);
-    let is_hung = task.is_hung();
-    let number = app.resource.told_if_any(app.resource.of(&task.numbers));
-    let number = Some(number).filter(|number| app.seen.is_measured && !number.is_empty());
+    let is_chosen = app.page == Page::Machine(resource);
+    let tone = tone_of(is_chosen);
+
+    let curve = app.curve_of(&app.past, Stretch::of_a_small_one(app.now()), |moment| {
+        resource.of(moment)
+    });
+    let graph = SoftGraph {
+        curve,
+        most: app.most_of(&app.past, resource),
+        ..SoftGraph::default()
+    };
+    let kept = app.kept(Graph::Small(resource));
+    let number = app
+        .seen
+        .is_measured
+        .then(|| resource.told(resource.of(&app.seen.numbers())));
+    let name = named(app, resource);
 
     let inner = if is_folded {
-        Element::middle(if is_hung {
-            icon(Icon::Warning, 18.0, Tone::Warning)
-        } else {
-            picture_of(task, FACE)
-        })
+        Element::Several(
+            Way::Flush,
+            vec![
+                Element::middle(small(short(resource)(), tone_of_a_sign(is_chosen))),
+                small_graph(graph, (None, TALL_WHEN_FOLDED), kept),
+            ],
+        )
     } else {
-        let mut lines = vec![text(&task.name, Size::Plain, tone, false)];
-
-        if is_hung {
-            lines.push(small(words::does_not_answer(), Tone::Warning));
-        }
-
         let mut row = vec![
-            picture_of(task, FACE),
+            small_graph(graph, (Some(WIDE), TALL), kept),
             fill(
-                format!("name:{:?}", task.key),
-                Element::Several(Way::Flush, lines),
+                format!("{resource:?}:name"),
+                text(name, Size::Plain, tone, false),
             ),
         ];
 
-        if is_hung {
-            row.push(icon(Icon::Warning, 16.0, Tone::Warning));
-        } else {
-            row.extend(number.clone().map(|number| small(number, quiet)));
+        if app.page.resource().is_some() {
+            row.extend(
+                number
+                    .clone()
+                    .map(|number| text(number, Size::Plain, tone_of_a_sign(is_chosen), false)),
+            );
         }
 
-        Element::row(row)
-    };
-    let hint = if is_hung {
-        Some(words::does_not_answer().to_owned())
-    } else {
-        number
+        Element::apart(BESIDE_THE_SIGN, row)
     };
 
     Area {
-        around: (around_a_place(is_folded), 2.0),
-        least: if is_hung && !is_folded { 46.0 } else { 34.0 },
+        around: (if is_folded { 3.0 } else { 11.0 }, 4.0),
+        least: 44.0,
         is_chosen,
-        means: Some(Message::Goes(Page::Task(task.key.clone()))),
-        menu: Some(menu_of(app, task)),
-        told: is_folded.then(|| said(&task.name, hint)),
-        ..Area::of(format!("task:{:?}", task.key), inner)
+        means: Some(Message::Goes(Page::Machine(resource))),
+        told: is_folded.then(|| said(name, number)),
+        ..Area::of(format!("graph:{resource:?}"), inner)
     }
     .into()
-}
-
-fn menu_of(app: &Tasks, task: &Task) -> Menus<Message> {
-    let (key, name) = (task.key.clone(), task.name.clone());
-    let is_paused = !task.processes.is_empty() && task.processes.iter().all(is_paused);
-    let victim = task
-        .can_be_ended()
-        .then(|| victim_of_a_task(task, app.seen.person));
-
-    Rc::new(move || {
-        let goes = entry(
-            Icon::Arrow,
-            words::go_to(name.clone()),
-            Message::Goes(Page::Task(key.clone())),
-        );
-        let (sign, told, deed) = if is_paused {
-            (Icon::Play, words::go_on(), Deed::GoesOn)
-        } else {
-            (Icon::Pause, words::pause(), Deed::Pauses)
-        };
-
-        let acts = victim.clone().map(|victim| {
-            vec![
-                entry(sign, told, Message::DoesToAll(key.clone(), deed)),
-                entry(Icon::Close, common::close(), Message::Closes(key.clone())),
-                entry(Icon::Prohibited, words::end(), Message::AsksToEnd(victim)),
-            ]
-        });
-
-        [vec![goes]].into_iter().chain(acts).collect()
-    })
 }
 
 fn place(
     app: &Tasks,
     (key, sign, name): (&str, Icon, &str),
     page: Page,
-    end: Option<(String, Tone)>,
+    warned: Option<String>,
 ) -> View {
-    let is_chosen = app.page == page;
-    let (tone, _) = tones(is_chosen);
+    let is_chosen = is_within(app, &page);
     let is_folded = is_folded(app);
 
     let inner = if is_folded {
-        let tone = match &end {
-            Some((_, Tone::Warning)) => Tone::Warning,
-            _ if is_chosen => tone,
-            _ => Tone::Faint,
+        let tone = if warned.is_some() {
+            Tone::Warning
+        } else {
+            tone_of_a_sign(is_chosen)
         };
 
         Element::middle(icon(sign, 18.0, tone))
     } else {
         let mut row = vec![
-            icon(sign, 18.0, if is_chosen { tone } else { Tone::Faint }),
-            fill(format!("{key}:name"), text(name, Size::Plain, tone, false)),
+            icon(sign, 18.0, tone_of_a_sign(is_chosen)),
+            fill(
+                format!("{key}:name"),
+                text(name, Size::Plain, tone_of(is_chosen), false),
+            ),
         ];
 
-        row.extend(end.clone().map(|(told, tone)| small(told, tone)));
-        Element::row(row)
+        let warning = if is_chosen {
+            Tone::Accent
+        } else {
+            Tone::Warning
+        };
+
+        row.extend(warned.clone().map(|told| small(told, warning)));
+        Element::apart(BESIDE_THE_SIGN, row)
     };
 
     Area {
-        around: (around_a_place(is_folded), 2.0),
+        around: (if is_folded { 10.0 } else { 11.0 }, 2.0),
         least: 34.0,
         is_chosen,
         means: Some(Message::Goes(page)),
-        told: is_folded.then(|| said(name, end.map(|(told, _)| told))),
+        told: is_folded.then(|| said(name, warned)),
         ..Area::of(key, inner)
     }
     .into()
-}
-
-const fn around_a_place(is_folded: bool) -> f32 {
-    if is_folded { 10.0 } else { 12.0 }
 }
 
 fn said(name: &str, more: Option<String>) -> String {
@@ -312,10 +241,10 @@ fn said(name: &str, more: Option<String>) -> String {
     }
 }
 
-const fn tones(is_chosen: bool) -> (Tone, Tone) {
-    if is_chosen {
-        (Tone::Accent, Tone::Accent)
-    } else {
-        (Tone::Plain, Tone::Faint)
-    }
+const fn tone_of(is_chosen: bool) -> Tone {
+    if is_chosen { Tone::Accent } else { Tone::Plain }
+}
+
+const fn tone_of_a_sign(is_chosen: bool) -> Tone {
+    if is_chosen { Tone::Accent } else { Tone::Faint }
 }

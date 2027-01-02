@@ -1533,8 +1533,8 @@ impl<M> Element<M> {
     where
         M: Clone,
     {
-        const STEP: f32 = 20.0;
-        const UNFOLDS: f32 = 18.0;
+        const STEP: f32 = 22.0;
+        const UNFOLDS: f32 = 12.0;
         const AROUND: (f32, f32) = (8.0, 4.0);
 
         let tick = branch.tick.clone().map(|(ticked, ticks)| {
@@ -1554,7 +1554,7 @@ impl<M> Element<M> {
         } else {
             let indented = branch.depth as f32 * STEP;
 
-            Self::beside(vec![Self::blank(indented, 1.0), unfolding])
+            Self::apart(0, vec![Self::blank(indented, 1.0), unfolding])
         };
 
         let row = tick.into_iter().chain([lead]).chain(parts).collect();

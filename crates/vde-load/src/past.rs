@@ -14,6 +14,8 @@ pub struct Moment {
     pub graphics: f32,
     pub disk: f32,
     pub network: f32,
+    pub written: f32,
+    pub sent: f32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -25,9 +27,28 @@ pub struct Past {
 }
 
 impl Moment {
+    pub const UNKNOWN: Self = Self {
+        processor: f32::NAN,
+        memory: f32::NAN,
+        graphics: f32::NAN,
+        disk: f32::NAN,
+        network: f32::NAN,
+        written: f32::NAN,
+        sent: f32::NAN,
+    };
+
     fn between(all: &[Self]) -> Self {
-        let share =
-            |of: fn(&Self) -> f32| all.iter().map(of).sum::<f32>() / all.len().max(1) as f32;
+        let share = |of: fn(&Self) -> f32| {
+            let (sum, count) = all
+                .iter()
+                .map(of)
+                .filter(|amount| !amount.is_nan())
+                .fold((0.0, 0.0), |(sum, count), amount| {
+                    (sum + amount, count + 1.0)
+                });
+
+            if count > 0.0 { sum / count } else { f32::NAN }
+        };
 
         Self {
             processor: share(|moment| moment.processor),
@@ -35,6 +56,8 @@ impl Moment {
             graphics: share(|moment| moment.graphics),
             disk: share(|moment| moment.disk),
             network: share(|moment| moment.network),
+            written: share(|moment| moment.written),
+            sent: share(|moment| moment.sent),
         }
     }
 }

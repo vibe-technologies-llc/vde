@@ -1,6 +1,6 @@
 use vde_aloud::Role;
 use vde_core::{Picture, Rgb};
-use vde_widgets::{Icon, Ink, Rect, Shape, mixed, named};
+use vde_widgets::{Icon, Ink, Measure, Rect, Shape, mixed, named};
 
 use super::{ASIDE, CONTROL, Deed, ICON, Pen, RADIUS, Widened, Widening};
 use crate::{
@@ -11,7 +11,6 @@ use crate::{
 
 pub const NAME_LEAST: f32 = 180.0;
 pub const GRIP: f32 = 8.0;
-const LINE_OF_A_HEAD: f32 = 18.0;
 const ABOVE_THE_HEADS: f32 = 4.0;
 
 impl<M: Clone + 'static> Pen<'_, '_, M> {
@@ -243,7 +242,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let radius = self.on.of(RADIUS);
         let thin = self.on.thin();
         let has_totals = heads.iter().any(|head| head.total.is_some());
-        let (line, above) = (self.on.of(LINE_OF_A_HEAD), self.on.of(ABOVE_THE_HEADS));
+        let (line, above) = (line_of_a_head(self.on.measure), self.on.of(ABOVE_THE_HEADS));
 
         if !self.is_bare {
             self.on.fill(
@@ -452,13 +451,19 @@ pub fn columns_in(wides: &[f32], room: Rect, name_least: f32) -> Vec<Rect> {
         .collect()
 }
 
-pub fn tall_of_the_heads<M>(heads: &[Head<M>]) -> f32 {
+fn line_of_a_head(measure: &Measure) -> f32 {
+    const USUAL: f32 = 18.0;
+
+    measure.of(USUAL).max(measure.small.height.ceil())
+}
+
+pub fn tall_of_the_heads<M>(heads: &[Head<M>], measure: &Measure) -> f32 {
     const BELOW: f32 = 6.0;
 
     if heads.iter().any(|head| head.total.is_some()) {
-        ABOVE_THE_HEADS + 2.0 * LINE_OF_A_HEAD + BELOW
+        measure.of(ABOVE_THE_HEADS) + 2.0 * line_of_a_head(measure) + measure.of(BELOW)
     } else {
-        CONTROL
+        measure.of(CONTROL)
     }
 }
 

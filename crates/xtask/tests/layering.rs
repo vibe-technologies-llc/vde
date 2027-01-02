@@ -305,6 +305,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-load",
             "vde-picture",
             "vde-programs",
+            "vde-status",
             "vde-toolkit",
             "vde-words",
             "vde-words-build",

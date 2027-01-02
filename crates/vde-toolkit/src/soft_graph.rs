@@ -1,6 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use vde_core::{Picture, Pixels, Rgb, Size};
+use vde_theme::luminance;
 use vde_widgets::{Rect, Sketch};
 
 use crate::{
@@ -30,6 +31,7 @@ struct Look {
     scale: f32,
     ink: Rgb,
     quiet: Rgb,
+    ground: Rgb,
 }
 
 #[derive(Clone, Debug)]
@@ -123,7 +125,7 @@ impl Line {
     fn of(curve: &Curve, look: &Look) -> Self {
         const THICK: f32 = 1.25;
         const INSIDE: f32 = 3.0;
-        const FADES_OVER: f32 = 8.0;
+        const FADES_OVER: f32 = 5.0;
         const STEPS_IN_A_PIXEL: usize = 2;
 
         let (wide, tall) = (look.size.width as usize, look.size.height as usize);
@@ -283,6 +285,7 @@ pub fn draw(graph: &SoftGraph, rect: Rect, kept: &Kept, on: &mut Sketch<'_>) {
             ink_of(graph.tone, on.wear)
         },
         quiet: on.wear.faint,
+        ground: on.wear.ground,
     };
 
     on.picture(Rect::new(left, top, wide, tall), &kept.drawn(look));
@@ -297,18 +300,26 @@ fn painted(look: &Look) -> Pixels {
     let highest = line.highest();
     let foot = tall as f32;
 
+    let fades: Vec<f32> = (0..tall)
+        .map(|y| {
+            let share = (foot - y as f32 - 0.5) / (foot - highest).max(1.0);
+
+            looks_like(BELOW * share.clamp(0.0, 1.0), look.ink, look.ground)
+        })
+        .collect();
+
     let mut pixels = Pixels::clear(look.size);
 
     for (at, pixel) in pixels.bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = (at % wide, at / wide);
 
-        let area = line.covers_below(x, y) * BELOW * ((foot - y as f32 - 0.5) / (foot - highest));
+        let area = line.covers_below(x, y) * fades[y];
         let whole = rounded((x, y), (wide, tall), ROUND * look.scale);
 
         let mut shown = [0.0; 4];
 
         for (covered, colour) in [
-            (area.clamp(0.0, BELOW), look.ink),
+            (area, look.ink),
             (
                 under.as_ref().map_or(0.0, |under| under.covered[at]),
                 look.quiet,
@@ -322,10 +333,35 @@ fn painted(look: &Look) -> Pixels {
             }
         }
 
-        *pixel = shown.map(|part| (part * whole).round() as u8);
+        let between = between_two_steps(x, y);
+
+        *pixel = shown.map(|part| (part * whole + between) as u8);
     }
 
     pixels
+}
+
+fn between_two_steps(x: usize, y: usize) -> f32 {
+    let along = (x as f32).mul_add(0.067_110_56, y as f32 * 0.005_837_15);
+
+    (52.982_918 * along.fract()).fract()
+}
+
+fn looks_like(share: f32, ink: Rgb, ground: Rgb) -> f32 {
+    const ALIKE: f32 = 0.02;
+    const SEEN_AS: f32 = 2.2;
+
+    let (behind, before) = (luminance(ground), luminance(ink));
+
+    let (dark, bright) = (behind.powf(1.0 / SEEN_AS), before.powf(1.0 / SEEN_AS));
+
+    let wanted = (bright - dark).mul_add(share, dark).powf(SEEN_AS);
+
+    if (before - behind).abs() < ALIKE {
+        share
+    } else {
+        ((wanted - behind) / (before - behind)).clamp(0.0, 1.0)
+    }
 }
 
 fn covers(
@@ -373,7 +409,7 @@ fn rounded((x, y): (usize, usize), (wide, tall): (usize, usize), radius: f32) ->
 mod tests {
     use vde_core::{Rgb, Size};
 
-    use super::{Curve, Kept, Look, SoftGraph, painted};
+    use super::{Curve, Kept, Look, SoftGraph, looks_like, painted};
 
     const fn grey(of: u8) -> Rgb {
         Rgb {
@@ -400,6 +436,7 @@ mod tests {
             scale: 1.0,
             ink: grey(200),
             quiet: grey(128),
+            ground: grey(20),
         }
     }
 
@@ -433,6 +470,38 @@ mod tests {
         assert!((0..26).all(|y| alpha(0, y) == 0 && alpha(45, y) == 0));
         assert!((0..46).all(|x| alpha(x, 0) == 0 && alpha(x, 25) < 4));
         assert!((0..46).any(|x| (0..26).any(|y| alpha(x, y) > 200)));
+    }
+
+    #[test]
+    fn what_lies_below_a_curve_looks_as_faint_on_a_dark_ground_as_on_a_light_one() {
+        let (dark, light) = (
+            looks_like(0.22, grey(200), grey(20)),
+            looks_like(0.22, grey(110), grey(250)),
+        );
+
+        assert!(dark < 0.12, "{dark}");
+        assert!(light > 0.25, "{light}");
+        assert_eq!(looks_like(0.22, grey(20), grey(20)), 0.22);
+    }
+
+    #[test]
+    fn what_lies_below_a_curve_fades_without_stripes() {
+        let level = Curve::through([(0.0, 1.0), (1.0, 1.0)]);
+        let pixels = painted(&Look {
+            size: Size {
+                width: 200,
+                height: 200,
+            },
+            ..look(level)
+        });
+        let mean = |y: usize| {
+            let row = (20..180).map(|x| f32::from(pixels.bytes[(y * 200 + x) * 4 + 3]));
+
+            row.sum::<f32>() / 160.0
+        };
+        let steps: Vec<f32> = (20..180).map(|y| mean(y) - mean(y + 1)).collect();
+
+        assert!(steps.iter().all(|step| step.abs() < 0.5), "{steps:?}");
     }
 
     #[test]

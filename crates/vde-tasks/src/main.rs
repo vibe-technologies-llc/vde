@@ -4,15 +4,20 @@ mod app;
 mod error;
 mod faces;
 mod graph;
+mod heat;
 mod journal;
-mod listing;
 mod log;
+mod menus;
 mod naming;
+mod opening;
 mod parts;
+mod people;
 #[cfg(test)]
 mod pictures;
 mod roster;
+mod rows;
 mod services;
+mod startup;
 #[cfg(test)]
 mod tests;
 mod threads;

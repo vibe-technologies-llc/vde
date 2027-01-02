@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    env, fs,
+    fs,
     sync::{
         Arc,
         mpsc::{Receiver, RecvTimeoutError},
@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vde_load::{Machine, Program, Reader};
+use vde_load::{Machine, Program, Reader, Wants};
 use vde_programs::Dress;
 use vde_toolkit::Post;
 use vde_work::{Traffic, TrafficTrouble};
@@ -25,6 +25,7 @@ pub enum Nudge {
     Windows { panes: Vec<Pane>, is_hidden: bool },
     Dressed(Dress),
     CountsTheNetwork(bool),
+    Wants(Wants),
 }
 
 #[derive(Default)]
@@ -32,9 +33,10 @@ struct Desk {
     faces: Faces,
     panes: Vec<Pane>,
     is_hidden: bool,
+    wants: Wants,
     programs: Vec<Program>,
     machine: Machine,
-    readings: u32,
+    is_measured: bool,
     people: Arc<HashMap<u32, String>>,
     traffic: Option<Traffic>,
     traffic_trouble: Option<TrafficTrouble>,
@@ -49,6 +51,7 @@ impl Desk {
             }
 
             Nudge::Dressed(dress) => self.faces.are_dressed(dress),
+            Nudge::Wants(wants) => self.wants = wants,
             Nudge::CountsTheNetwork(true) => self.counts_the_network(),
             Nudge::CountsTheNetwork(false) => self.traffic = None,
         }
@@ -81,20 +84,18 @@ impl Desk {
     }
 
     fn seen(&mut self, at: Instant) -> Seen {
-        const TELLS_FROM: u32 = 2;
-
         let groups = grouped(self.programs.clone(), &self.panes, &self.faces.entries);
 
         Seen {
             at,
-            is_measured: self.readings >= TELLS_FROM,
+            is_measured: self.is_measured,
+            wants: self.wants,
             machine: self.machine.clone(),
             tasks: groups
                 .into_iter()
                 .map(|group| self.faces.task(group))
                 .collect(),
             on_for: on_for(),
-            free: free_at_home(),
             person: rustix::process::getuid().as_raw(),
             people: Arc::clone(&self.people),
             traffic_trouble: self.traffic_trouble,
@@ -129,10 +130,20 @@ fn watches(post: &Post<Message>, nudges: &Receiver<Nudge>) {
 
         match nudge {
             Ok(nudge) => {
+                let wanted = desk.wants;
+
                 desk.hears(nudge);
 
                 for nudge in nudges.try_iter() {
                     desk.hears(nudge);
+                }
+
+                if desk.wants != wanted {
+                    if desk.wants.asks_for_more_than(wanted) {
+                        reads_at = Instant::now();
+                    }
+
+                    continue;
                 }
             }
 
@@ -140,17 +151,24 @@ fn watches(post: &Post<Message>, nudges: &Receiver<Nudge>) {
                 told_at = Instant::now();
                 desk.tells_of_the_network(&mut reader);
 
-                let load = reader.read(told_at);
+                let is_the_first = !desk.is_measured;
+                let load = reader.read(told_at, desk.wants);
+                let is_measured = load.is_measured;
+
+                reads_at = told_at
+                    + if is_measured {
+                        EVERY
+                    } else {
+                        UNTIL_THE_FIRST_NUMBERS
+                    };
+
+                if !is_measured && !is_the_first {
+                    continue;
+                }
 
                 desk.machine = load.machine.clone();
                 desk.programs = load.into_programs();
-                desk.readings = desk.readings.saturating_add(1);
-                reads_at = told_at
-                    + if desk.readings == 1 {
-                        UNTIL_THE_FIRST_NUMBERS
-                    } else {
-                        EVERY
-                    };
+                desk.is_measured = is_measured;
             }
 
             Err(RecvTimeoutError::Disconnected) => return,
@@ -163,18 +181,12 @@ fn watches(post: &Post<Message>, nudges: &Receiver<Nudge>) {
 }
 
 fn on_for() -> Duration {
-    fs::read_to_string("/proc/uptime")
-        .ok()
-        .and_then(|told| told.split_ascii_whitespace().next()?.parse().ok())
-        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
-        .unwrap_or_default()
-}
+    let time = rustix::time::clock_gettime(rustix::time::ClockId::Boottime);
 
-fn free_at_home() -> Option<u64> {
-    let home = env::home_dir()?;
-    let told = rustix::fs::statvfs(&home).ok()?;
-
-    Some(told.f_bavail.saturating_mul(told.f_frsize))
+    Duration::new(
+        time.tv_sec.try_into().unwrap_or_default(),
+        time.tv_nsec.try_into().unwrap_or_default(),
+    )
 }
 
 fn people_in(passwd: &str) -> HashMap<u32, String> {

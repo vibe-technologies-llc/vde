@@ -23,9 +23,9 @@ impl Resource {
     pub const ALL: [Self; 5] = [
         Self::Processor,
         Self::Memory,
-        Self::Graphics,
         Self::Disk,
         Self::Network,
+        Self::Graphics,
     ];
 
     pub fn name(self) -> &'static str {
@@ -48,7 +48,7 @@ impl Resource {
         }
     }
 
-    pub const fn is_a_share(self) -> bool {
+    const fn is_a_share(self) -> bool {
         matches!(self, Self::Processor | Self::Graphics)
     }
 
@@ -120,23 +120,78 @@ pub fn share_told(share: f32) -> String {
     words::percent(numbers().decimal(percent, places))
 }
 
-pub fn called(process: &Process) -> String {
-    const KIND: &str = "--type=";
-
-    let whole = process
+pub fn name_of(process: &Process) -> &str {
+    process
         .command
         .first()
         .and_then(|program| program.split_ascii_whitespace().next())
         .and_then(|program| program.rsplit('/').next())
         .filter(|name| name.starts_with(&*process.name))
-        .unwrap_or(&process.name);
-    let kind = process
-        .command
-        .iter()
-        .flat_map(|word| word.split_ascii_whitespace())
-        .find_map(|word| word.strip_prefix(KIND));
+        .unwrap_or(&process.name)
+}
 
-    kind.map_or_else(|| whole.to_owned(), |kind| format!("{whole} \u{b7} {kind}"))
+pub fn kind_of(process: &Process) -> Option<String> {
+    const KIND: &str = "--type=";
+    const PART: &str = "--utility-sub-type=";
+    const OF_AN_EXTENSION: &str = "--extension-process";
+    const OF_A_FOX: &str = "-contentproc";
+
+    let words = || {
+        process
+            .command
+            .iter()
+            .flat_map(|word| word.split_ascii_whitespace())
+    };
+    let after = |flag: &'static str| words().find_map(move |word| word.strip_prefix(flag));
+
+    let told = match &*process.name {
+        "WebKitWebProces" | "WebKitWebProcess" => Some(words::web_page()),
+        "WebKitNetworkPr" | "WebKitNetworkProcess" => Some(common::network()),
+        "WebKitGPUProces" | "WebKitGPUProcess" => Some(words::graphics()),
+        "chrome_crashpad" | "crashpad_handler" => Some(words::crash_reports()),
+
+        _ if words().any(|word| word == OF_A_FOX) => words().last().and_then(|kind| match kind {
+            "tab" => Some(words::web_page()),
+            "gpu" => Some(words::graphics()),
+            "socket" => Some(common::network()),
+            "rdd" => Some(words::video()),
+            "utility" | "forkserver" => Some(words::helper()),
+            _ => None,
+        }),
+
+        _ => None,
+    };
+
+    if let Some(told) = told {
+        return Some(told.to_owned());
+    }
+
+    let kind = after(KIND)?;
+    let told = match kind {
+        "renderer" if words().any(|word| word == OF_AN_EXTENSION) => words::extension(),
+        "renderer" => words::web_page(),
+        "gpu-process" => words::graphics(),
+        "crashpad-handler" => words::crash_reports(),
+        "zygote" | "broker" => words::helper(),
+
+        "utility" => match after(PART).unwrap_or_default() {
+            part if part.contains("network") => common::network(),
+            part if part.contains("storage") => words::storage(),
+            part if part.contains("audio") => words::audio(),
+            part if part.contains("video") => words::video(),
+            _ => words::helper(),
+        },
+
+        _ => return Some(kind.to_owned()),
+    };
+
+    Some(told.to_owned())
+}
+
+pub fn called(process: &Process) -> String {
+    let name = name_of(process);
+
+    kind_of(process).map_or_else(|| name.to_owned(), |kind| format!("{name} \u{b7} {kind}"))
 }
 
 pub fn priority_told(process: &Process) -> &'static str {
