@@ -181,6 +181,7 @@ pub struct Seat {
     looks_again_at: Option<Duration>,
     repeats: (u32, u32),
     pub typed_into: Option<SurfaceId>,
+    pub(super) wrote_at: Option<Duration>,
     pub pointed_at: Option<SurfaceId>,
 }
 
@@ -228,10 +229,26 @@ impl Seat {
     }
 
     pub(super) fn writes_a_letter(&self, code: u16) -> bool {
+        self.written_by(code).is_some_and(char::is_alphanumeric)
+    }
+
+    fn written_by(&self, code: u16) -> Option<char> {
         let held = self.held_modifiers();
         let (_, letter) = self.keys.symbol_of(code, held.pressed | held.locked);
 
-        held.pressed & !SHIFT == 0 && char::from_u32(letter).is_some_and(char::is_alphanumeric)
+        char::from_u32(letter).filter(|letter| held.pressed & !SHIFT == 0 && *letter != '\0')
+    }
+
+    fn keeps_writing(&self, code: u16) -> Option<bool> {
+        const SHIFTS: [u16; 2] = [42, 54];
+        const BACKSPACE: u16 = 14;
+
+        (!SHIFTS.contains(&code)).then(|| {
+            code == BACKSPACE
+                || self
+                    .written_by(code)
+                    .is_some_and(|letter| !letter.is_control())
+        })
     }
 
     pub(super) const fn held_modifiers(&self) -> Modifiers {
@@ -271,6 +288,7 @@ impl Seat {
             looks_again_at: None,
             repeats: (25, 600),
             typed_into: None,
+            wrote_at: None,
             pointed_at: None,
         })
     }
@@ -517,6 +535,10 @@ impl Shell {
     pub(super) fn heed_a_key(&mut self, code: u16, is_pressed: bool, time: u32) {
         if let Some(surface) = self.seat.typed_into.filter(|_| is_pressed) {
             self.feel_the_pulse_of(surface);
+        }
+
+        if let Some(keeps_writing) = self.seat.keeps_writing(code).filter(|_| is_pressed) {
+            self.seat.wrote_at = keeps_writing.then_some(self.now);
         }
 
         let mut changes = self.seat.keys.heard(code, is_pressed);
