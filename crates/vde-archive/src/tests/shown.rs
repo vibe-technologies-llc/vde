@@ -589,6 +589,19 @@ fn every_page_can_be_laid_out() {
 }
 
 #[test]
+fn a_first_start_has_no_empty_strip_at_the_side() {
+    let has_a_strip = |app: &ArchiveApp| format!("{:?}", app.view()).contains("archive pane");
+    let mut app = super::nothing_open();
+
+    assert!(has_a_strip(&app));
+
+    app.recent.clear();
+    app.has_nothing_recent = true;
+
+    assert!(!has_a_strip(&app));
+}
+
+#[test]
 fn what_is_chosen_lies_together_in_one_new_folder_where_one_is_wished() {
     let scratch = Scratch::new("gathered");
     let archive = packed(&scratch, Format::Zip, None);

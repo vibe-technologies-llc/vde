@@ -91,6 +91,8 @@ The font is the person's (`[text] font`, usually Inter), and every length goes t
 - Weight and tone make order, not size. A row is a plain or bold name with a small faint line below it.
 - A heading over a group is small, bold and faint, with only its first letter large.
 - Numbers that change stand at a fixed width, so that nothing beside them jumps.
+- A number and its unit have a space between them, percent too: "92 %", "31 °C", "2.1 GB".
+- What is only known later has its room from the start, so that nothing beside it moves when it comes.
 - Text begins on the same line down a card. Icons have a column of their own in front. In a leaf of the panel that holds for its title, its
   rows and its foot: signs of 18 from 20, text from 50, and what stands at the end 20 before the edge. Only a tile and the grounds of rows begin at 10.
 

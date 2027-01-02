@@ -67,6 +67,12 @@ fn page_of_the_tab(app: &ArchiveApp) -> Element<Message> {
         return Element::stacked(parts.collect());
     }
 
+    let has_nothing_to_tell = app.has_nothing_recent && archive.ended.is_none();
+
+    if has_nothing_to_tell && app.shows_what_was_opened_last() {
+        return page;
+    }
+
     Element::joined(vec![
         Element::from(Area {
             is_from_the_top: true,

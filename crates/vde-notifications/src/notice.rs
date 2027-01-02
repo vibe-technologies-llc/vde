@@ -67,7 +67,7 @@ impl Share {
     }
 
     pub fn told(self) -> String {
-        format!("{}%", self.0)
+        format!("{} %", self.0)
     }
 }
 

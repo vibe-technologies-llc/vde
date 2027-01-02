@@ -177,6 +177,7 @@ pub struct ArchiveApp {
     pub tabs: Tabs,
     pub open: HashMap<TabId, Archive>,
     pub recent: Vec<Recent>,
+    pub has_nothing_recent: bool,
     pub dialog: Option<ActiveDialog>,
     pub prefs: Prefs,
     pub own: OwnSettings,
@@ -217,6 +218,7 @@ impl ArchiveApp {
             open: HashMap::from([(tabs.focused().id, Archive::default())]),
             tabs,
             recent: Vec::new(),
+            has_nothing_recent: false,
             dialog: None,
             prefs: Prefs::default(),
             own: OwnSettings::new(),
@@ -683,7 +685,12 @@ impl ArchiveApp {
         match message {
             Message::ReadAtTheStart(read) => self.starts(read, desk),
             Message::IconDrawn(wanted, picture) => self.icons.learn(wanted, picture),
-            Message::RecentFound(recent) => self.recent = recent,
+
+            Message::RecentFound(recent) => {
+                self.has_nothing_recent = recent.is_empty();
+                self.recent = recent;
+            }
+
             Message::KindNamed(kind, name) => self.names_the_kind(&kind, name),
 
             Message::ScanMeta(id, meta) => self.learnt_about(id, meta),
