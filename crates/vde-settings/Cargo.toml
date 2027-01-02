@@ -27,6 +27,7 @@ vde-printing.workspace = true
 vde-programs.workspace = true
 vde-scenery.workspace = true
 vde-status.workspace = true
+vde-taskbar.workspace = true
 vde-theme.workspace = true
 vde-toolkit.workspace = true
 vde-words.workspace = true

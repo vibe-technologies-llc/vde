@@ -4844,6 +4844,7 @@ dependencies = [
  "vde-programs",
  "vde-search",
  "vde-status",
+ "vde-taskbar",
  "vde-toolkit",
  "vde-words",
  "vde-words-build",
@@ -5198,6 +5199,7 @@ dependencies = [
  "vde-programs",
  "vde-scenery",
  "vde-status",
+ "vde-taskbar",
  "vde-theme",
  "vde-toolkit",
  "vde-words",
@@ -5346,6 +5348,19 @@ version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
  "vde-document",
+ "vde-words",
+ "vde-words-build",
+]
+
+[[package]]
+name = "vde-taskbar"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "vde-config",
+ "vde-core",
+ "vde-dates",
+ "vde-toolkit",
  "vde-words",
  "vde-words-build",
 ]

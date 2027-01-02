@@ -281,7 +281,8 @@ fn a_card_is_lifted_toward_the_bell_only_where_there_is_one_and_it_would_be_kept
 
     let mut settings = Settings::default();
 
-    settings.panel.parts = vec![Part::Start, Part::Windows];
+    settings.panel.removes(Part::Time);
+    settings.panel.removes(Part::Signs);
     app.settled(&settings, &mut Desk::default());
 
     assert_eq!(lifts(&app.view()), [None, None]);

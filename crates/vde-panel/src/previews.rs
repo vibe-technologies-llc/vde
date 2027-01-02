@@ -3,13 +3,15 @@ use std::rc::Rc;
 use vde_core::Picture;
 use vde_toolkit::{Leaf, Peek, Preview, Previews, wayland::OpenWindow};
 
-use crate::{Message, Panel, is_upright, menus::menu_of_a_window, said_of, stacks::with_any};
+use crate::{
+    Message, Panel, is_upright, menus::menu_of_a_window, said_of, stacks::with_any, words,
+};
 
 pub const NAME: &str = "windows";
 
 impl Panel {
     pub fn peek_at(&self, windows: &[String]) -> Option<Peek<Message>> {
-        let is_offered = self.settings.panel.shows_previews && self.arranging.is_none();
+        let is_offered = self.settings.panel.shows_previews;
 
         (is_offered && !windows.is_empty()).then(|| Peek {
             leaf: NAME,
@@ -33,12 +35,19 @@ impl Panel {
 
         let is_upright = is_upright(&self.settings);
         let (width, height) = self.room;
+        let another = known.entry.as_ref().map(|entry| {
+            (
+                words::open_another().to_owned(),
+                Message::AnotherWindow(Box::new(entry.clone())),
+            )
+        });
 
         Some(
             Previews {
                 is_upright,
                 room: if is_upright { height } else { width },
                 windows,
+                another,
             }
             .into_leaf(),
         )

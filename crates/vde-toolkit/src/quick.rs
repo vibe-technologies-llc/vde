@@ -1,7 +1,10 @@
 use vde_core::Picture;
 use vde_widgets::{Icon, Number};
 
-use crate::element::{Element, Menus, SecretTyping, Tone, Turned};
+use crate::{
+    element::{Element, Menus, SecretTyping, Tone, Turned},
+    soft_graph::{Kept, SoftGraph},
+};
 
 #[derive(Clone)]
 pub struct Switch<M> {
@@ -53,6 +56,7 @@ pub struct Seek<M> {
 #[derive(Clone)]
 pub enum Mark {
     Icon(Icon),
+    IconIn(Icon, f32),
     Picture(Picture, f32),
 }
 
@@ -66,6 +70,7 @@ pub enum RowEnd<M> {
     Press(String, M),
     Play(M),
     Working,
+    Curve(Box<(SoftGraph, Kept)>),
     Switch(bool, M),
     Turning(bool, M),
     More { at_rest: String, means: M },

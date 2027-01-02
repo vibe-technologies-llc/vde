@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use vde_core::Edge;
-use vde_widgets::{Rect, Sketch};
+use vde_widgets::{Rect, Sketch, mixed};
 
 use super::{Face, inner_side};
 use crate::{
@@ -208,6 +208,7 @@ impl<A: App> Face<A> {
 
     pub(super) fn draw_the_strip(&self, on: &mut Sketch<'_>) {
         const SHADE: f32 = 0.35;
+        const OF_THE_LINE: f32 = 0.09;
 
         let Some(strip) = self.strip() else {
             return;
@@ -234,7 +235,9 @@ impl<A: App> Face<A> {
 
             on.border(rim, line, radius, thin);
         } else {
-            on.fill(inner_side(strip.edge, lies, thin), line, 0.0);
+            let quiet = mixed(ground, on.wear.text, OF_THE_LINE);
+
+            on.fill(inner_side(strip.edge, lies, thin), quiet, 0.0);
         }
     }
 }

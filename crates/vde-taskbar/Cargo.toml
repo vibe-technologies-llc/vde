@@ -1,0 +1,22 @@
+[package]
+name = "vde-taskbar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+jiff.workspace = true
+vde-config.workspace = true
+vde-core.workspace = true
+vde-dates.workspace = true
+vde-toolkit.workspace = true
+vde-words.workspace = true
+
+[build-dependencies]
+vde-words-build.workspace = true
+
+[lints]
+workspace = true

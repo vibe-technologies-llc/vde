@@ -12,7 +12,7 @@ use vde_words::common;
 use crate::{
     album::Album,
     calendar::months_between,
-    dock::Dock,
+    dock::{Dock, Model},
     greeting::Greeting,
     grid::{Celled, Grid},
     news::{Caption, Level, News, Pile},
@@ -866,7 +866,6 @@ pub enum Shuffle {
 pub struct Brought<M> {
     pub told: String,
     pub carried: Turned<M, Shuffle>,
-    pub looked_at: Turned<M, bool>,
 }
 
 #[derive(Clone)]
@@ -1066,6 +1065,7 @@ pub enum Element<M> {
     Plane(Box<Plane<M>>),
     Quick(Box<Quick<M>>),
     Dock(Box<Dock<M>>),
+    Model(Box<Model<M>>),
     Previews(Box<Previews<M>>),
     Greeting(Box<Greeting<M>>),
     Progress(f32),
@@ -1363,6 +1363,10 @@ impl<M> fmt::Debug for Element<M> {
                 Some(page) => formatter.debug_tuple("Arriving").field(page).finish(),
                 None => named("Quick", quick.name()),
             },
+            Self::Model(model) => formatter
+                .debug_tuple("Model")
+                .field(&model.dock.parts.len())
+                .finish(),
             Self::Dock(dock) => formatter
                 .debug_tuple("Dock")
                 .field(&dock.parts.len())

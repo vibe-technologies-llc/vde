@@ -19,9 +19,9 @@ use vde_status::{
     OfADrive, Ongoing, Peer, Playing, Power, Radios, Sort, Sound, Told as Heard, Tunnel,
 };
 use vde_toolkit::{
-    App, BESIDE_WHAT_IS_RAISED, Crew, Desk, DeskTile, Dock, Docked, Element, Half, Knob, Leaf,
-    Offscreen, Peek, Place, Preview, Previews, Sign, Small, Tile, Told, Tone,
-    config::{Part, Settings, Shows, StartButton, StartPlace},
+    App, BESIDE_WHAT_IS_RAISED, Crew, Desk, DeskTile, Desktops, Dock, Docked, Element, Half, Knob,
+    Leaf, Lines, Offscreen, OnAMap, Peek, Place, Preview, Previews, Sign, Small, Tile, Told, Tone,
+    config::{Settings, Shows, StartButton, StartPlace},
     render::Renderer,
     theme::Appearance,
     wayland::{Bearing, FilmHere, FilmTime, Pointed, PointerButton, StuckKeys},
@@ -30,8 +30,7 @@ use vde_toolkit::{
 use vde_words::Language;
 
 use crate::{
-    Message, Panel, arranging,
-    editing::Tab,
+    Message, Panel,
     faces::{Found, Known},
     films, missed, ongoing, plugged, quick, start,
     status::News,
@@ -55,6 +54,13 @@ const PROGRAMS: [(&str, Group, [u8; 3]); 12] = [
     ("Ferry", Group::Office, [0xd9, 0xc0, 0x5b]),
     ("Gull", Group::Media, [0x9a, 0xd9, 0x5b]),
 ];
+const A_WINDOW_ON_A_MAP: OnAMap = OnAMap {
+    left: 0.1,
+    top: 0.15,
+    wide: 0.55,
+    tall: 0.6,
+    is_active: true,
+};
 const BEHIND: [u8; 4] = [0x6a, 0x58, 0x4c, 0xff];
 const BEHIND_IN_THE_LIGHT: [u8; 4] = [0xd8, 0xc8, 0xb8, 0xff];
 
@@ -101,6 +107,7 @@ impl App for Taskbar {
             Docked::Program(Box::new(Tile {
                 key: name.to_owned(),
                 name: name.to_owned(),
+                title: name.to_owned(),
                 shows_its_name: false,
                 icon: Icon::Window,
                 picture: Some(picture_of(&square(colour))),
@@ -173,6 +180,7 @@ impl App for Taskbar {
                 is_upright: matches!(self.edge, Edge::Left | Edge::Right),
                 room: self.room,
                 windows,
+                another: Some(("New window".to_owned(), ())),
             }
             .into_leaf(),
         )
@@ -244,8 +252,6 @@ impl Stage<'_> {
 
         laid_over(&mut screen, &strip, at);
 
-        let is_a_leaf = name.starts_with("arranging");
-
         if let (Some(card), Some(raised)) =
             (bar.raised(), bar.pictured_raised(self.renderer).unwrap())
         {
@@ -261,18 +267,10 @@ impl Stage<'_> {
             } else {
                 under
             };
-            let at = if is_a_leaf {
-                self.beside_the_bar(
-                    (width, height),
-                    (pixels(card.width), tall),
-                    (strip.size.width, strip.size.height),
-                )
-            } else {
-                (
-                    held(at.0 + pixels(card.x) - beside, raised.size.width, width),
-                    held(top - beside, raised.size.height, height),
-                )
-            };
+            let at = (
+                held(at.0 + pixels(card.x) - beside, raised.size.width, width),
+                held(top - beside, raised.size.height, height),
+            );
 
             laid_over(&mut screen, &raised, at);
         }
@@ -310,24 +308,6 @@ impl Stage<'_> {
             size,
             bytes: behind.repeat((size.width * size.height) as usize),
         }
-    }
-
-    fn beside_the_bar(
-        &self,
-        (width, height): (i32, i32),
-        (wide, tall): (i32, i32),
-        (across, down): (i32, i32),
-    ) -> (i32, i32) {
-        const GAP: i32 = 8;
-
-        let (x, y) = match self.look.edge {
-            Edge::Bottom => ((width - wide) / 2, height - down - GAP - tall),
-            Edge::Top => ((width - wide) / 2, down + GAP),
-            Edge::Left => (across + GAP, (height - tall) / 2),
-            Edge::Right => (width - across - GAP - wide, (height - tall) / 2),
-        };
-
-        (x - BESIDE_WHAT_IS_RAISED, y - BESIDE_WHAT_IS_RAISED)
     }
 
     fn takes_the_windows(&self, name: &str, titles: &[&'static str]) {
@@ -416,78 +396,6 @@ impl Stage<'_> {
         let path = Path::new(INTO).join(format!("{}-windows-{name}.png", self.look.name));
 
         write_a_png(&screen, File::create(path).unwrap()).unwrap();
-    }
-
-    fn takes_the_arranging(&self) {
-        let mut settings = self.settings();
-
-        settings
-            .panel
-            .parts
-            .retain(|part| *part != Part::Clipboard && *part != Part::Day);
-
-        let mut bar = self.bar(settings.clone());
-
-        bar.says(Message::Parts(arranging::Asked::Begin));
-        self.takes("arranging", &mut bar);
-
-        for (name, asked) in [
-            ("arranging-part", arranging::Asked::Pressed(Part::Windows)),
-            ("arranging-look", arranging::Asked::Turned(Tab::Look)),
-            (
-                "arranging-behavior",
-                arranging::Asked::Turned(Tab::Behavior),
-            ),
-            ("arranging-icons", arranging::Asked::Turned(Tab::Icons)),
-        ] {
-            let mut bar = self.bar(settings.clone());
-
-            bar.says(Message::Parts(arranging::Asked::Begin));
-            bar.says(Message::Parts(asked));
-            self.takes(name, &mut bar);
-        }
-
-        let middle = |at: vde_toolkit::widgets::Rect| {
-            (
-                f64::from(at.x + at.width / 2.0),
-                f64::from(at.y + at.height / 2.0),
-            )
-        };
-        let points = |bar: &mut Offscreen<Panel>, (x, y)| bar.points(Pointed::Moved { x, y });
-        let clock = bar.lies_at(arranging::name_of(Part::Time)).unwrap();
-
-        let (x, y) = middle(clock);
-
-        points(&mut bar, (x, y));
-        points(&mut bar, (x + 2.0, y + 2.0));
-        self.takes("arranging-pointed", &mut bar);
-
-        let start = bar.lies_at(arranging::name_of(Part::Start)).unwrap();
-
-        bar.points(Pointed::Pressed {
-            button: PointerButton::Left,
-            at: 0,
-        });
-        points(&mut bar, (x - 12.0, y - 12.0));
-        points(&mut bar, middle(start));
-        points(&mut bar, middle(start));
-        self.takes("arranging-dragging", &mut bar);
-
-        let beside = bar.lies_at(arranging::name_of(Part::Clipboard)).unwrap();
-
-        points(&mut bar, middle(beside));
-        self.takes("arranging-dragged-off", &mut bar);
-
-        let mut bar = self.bar(Settings {
-            panel: vde_toolkit::config::Panel {
-                parts: Vec::new(),
-                ..settings.panel
-            },
-            ..settings
-        });
-
-        bar.says(Message::Parts(arranging::Asked::Begin));
-        self.takes("arranging-empty", &mut bar);
     }
 
     fn takes_the_menu(&self) {
@@ -656,7 +564,7 @@ fn emblem(id: &str, name: &str, colour: [u8; 3]) -> Emblem {
     }
 }
 
-fn fill(bar: &mut Offscreen<Panel>) {
+pub fn fill(bar: &mut Offscreen<Panel>) {
     let panel = bar.app_mut();
 
     panel.now = "2026-03-14T10:42[UTC]".parse().unwrap();
@@ -757,7 +665,6 @@ fn the_taskbar_is_drawn_in_every_look() {
         stage.takes_what_sticks();
         stage.takes_what_is_recorded_and_shared();
         stage.takes_the_shelf();
-        stage.takes_the_arranging();
     }
 
     for (name, edge, thickness) in [
@@ -777,7 +684,7 @@ fn the_taskbar_is_drawn_in_every_look() {
             },
         };
 
-        stage.takes_the_arranging();
+        stage.takes_the_menu();
     }
 }
 
@@ -1640,6 +1547,7 @@ impl Crowded {
                     Docked::Program(Box::new(Tile {
                         key: (*name).to_owned(),
                         name: (*name).to_owned(),
+                        title: (*name).to_owned(),
                         shows_its_name: self.shows_names && *windows > 0,
                         icon: Icon::Window,
                         picture: Some(picture_of(&square(colour))),
@@ -1697,6 +1605,11 @@ impl App for Crowded {
         let desks = (1..=4)
             .map(|number: u32| DeskTile {
                 name: number.to_string(),
+                windows: if number % 2 == 0 {
+                    vec![A_WINDOW_ON_A_MAP]
+                } else {
+                    Vec::new()
+                },
                 is_shown: number == 2,
                 asks_to_be_seen: number == 4,
                 means: (),
@@ -1704,15 +1617,12 @@ impl App for Crowded {
             .collect();
         let sign = |icon| Told::Sign(Sign::of(icon), String::new());
 
-        let mut parts = vec![
-            Docked::Knob(Knob {
-                icon: Icon::Start,
-                told: "Start".to_owned(),
-                leaf: "start",
-            }),
-            Docked::Desks(desks),
-            Docked::Parting,
-        ];
+        let mut parts = vec![Docked::Knob(Knob {
+            icon: Icon::Start,
+            told: "Start".to_owned(),
+            leaf: "start",
+            menu: None,
+        })];
 
         parts.extend(self.tiles());
         parts.extend([
@@ -1720,28 +1630,38 @@ impl App for Crowded {
             small("camera", Icon::Camera, Tone::Danger, ""),
             small("copying", Icon::Copy, Tone::Plain, "42 %"),
             small("clipboard", Icon::Paste, Tone::Plain, ""),
-            Docked::Halves(vec![
-                Half {
-                    leaf: "quick",
-                    parts: vec![sign(Icon::Strong), sign(Icon::Loud), sign(Icon::Bluetooth)],
-                },
-                Half {
-                    leaf: "missed",
-                    parts: vec![
-                        Told::Count {
-                            text: "99+".to_owned(),
-                            is_quiet: false,
-                        },
-                        Told::Lines(
-                            vec![
-                                ("10:42".to_owned(), Tone::Plain),
-                                ("14 Mar".to_owned(), Tone::Faint),
-                            ],
-                            String::new(),
-                        ),
-                    ],
-                },
-            ]),
+            Docked::Half(Box::new(Half {
+                key: "status".to_owned(),
+                leaf: "quick",
+                parts: vec![sign(Icon::Strong), sign(Icon::Loud), sign(Icon::Bluetooth)],
+                menu: None,
+            })),
+            Docked::Desks(Box::new(Desktops {
+                all: desks,
+                are_maps: true,
+                menu: None,
+            })),
+            Docked::Half(Box::new(Half {
+                key: "clock".to_owned(),
+                leaf: "missed",
+                parts: vec![
+                    Told::Lines(Box::new(Lines {
+                        all: vec![
+                            ("Sat 14 Mar".to_owned(), Tone::Faint),
+                            ("10:42".to_owned(), Tone::Plain),
+                        ],
+                        are_in_a_row: true,
+                        size: vde_toolkit::widgets::Size::Plain,
+                        told: String::new(),
+                    })),
+                    Told::Count {
+                        text: "99+".to_owned(),
+                        told: String::new(),
+                        is_quiet: false,
+                    },
+                ],
+                menu: None,
+            })),
         ]);
 
         Element::from(Dock {

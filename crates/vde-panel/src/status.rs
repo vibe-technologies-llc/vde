@@ -96,6 +96,7 @@ impl Status {
         &self,
         bluetooth: Option<(Sign<Message>, String)>,
         lit_screen: Option<(Sign<Message>, String)>,
+        tells_the_battery: bool,
         is_shown: impl Fn(OwnSign, bool) -> bool,
         carried: impl Fn(OwnSign, Told<Message>) -> Told<Message>,
     ) -> Vec<Told<Message>> {
@@ -115,7 +116,7 @@ impl Status {
             (OwnSign::Bluetooth, bluetooth),
             (OwnSign::Network, network),
             (OwnSign::Sound, sound),
-            (OwnSign::Power, self.power_sign()),
+            (OwnSign::Power, self.power_sign(tells_the_battery)),
         ]
         .into_iter()
         .filter_map(|(own, sign)| Some((own, sign?)))
@@ -167,12 +168,19 @@ impl Status {
     }
 
     pub fn has_a_sign_of_power(&self) -> bool {
-        self.power_sign().is_some()
+        self.power_sign(false).is_some()
     }
 
-    fn power_sign(&self) -> Option<(Sign<Message>, String)> {
+    fn power_sign(&self, tells_the_battery: bool) -> Option<(Sign<Message>, String)> {
         if let Some(battery) = self.battery {
-            return Some((sign_of_the_battery(battery), told_of_the_battery(battery)));
+            let sign = sign_of_the_battery(battery);
+            let text = if tells_the_battery {
+                percent(battery.share)
+            } else {
+                String::new()
+            };
+
+            return Some((Sign { text, ..sign }, told_of_the_battery(battery)));
         }
 
         let profiles = self
@@ -284,7 +292,6 @@ fn sign_of_the_battery(battery: Battery) -> Sign<Message> {
     };
 
     Sign {
-        text: percent(battery.share),
         tone,
         ..Sign::of(icon)
     }
@@ -310,25 +317,16 @@ mod tests {
                 lasts: None,
             });
 
-            (sign.icon, sign.text, sign.tone)
+            (sign.icon, sign.tone)
         };
 
         assert_eq!(
             of(0.08, Power::Drains),
-            (Icon::BatteryWarning, "8 %".to_owned(), Tone::Danger)
+            (Icon::BatteryWarning, Tone::Danger)
         );
-        assert_eq!(
-            of(0.2, Power::Drains),
-            (Icon::Low, "20 %".to_owned(), Tone::Warning)
-        );
-        assert_eq!(
-            of(0.08, Power::Fills),
-            (Icon::Charging, "8 %".to_owned(), Tone::Plain)
-        );
-        assert_eq!(
-            of(1.0, Power::Rests),
-            (Icon::Full, "100 %".to_owned(), Tone::Plain)
-        );
+        assert_eq!(of(0.2, Power::Drains), (Icon::Low, Tone::Warning));
+        assert_eq!(of(0.08, Power::Fills), (Icon::Charging, Tone::Plain));
+        assert_eq!(of(1.0, Power::Rests), (Icon::Full, Tone::Plain));
     }
 
     #[test]
@@ -368,7 +366,7 @@ mod tests {
     fn the_battery_and_the_profiles_are_told_by_one_sign_of_power() {
         let mut status = Status::default();
 
-        assert!(status.power_sign().is_none());
+        assert!(status.power_sign(false).is_none());
 
         status.hear(News::Battery(Some(Battery {
             share: 0.7,
@@ -377,7 +375,7 @@ mod tests {
         })));
 
         assert_eq!(
-            status.power_sign().map(|(sign, _)| sign.icon),
+            status.power_sign(false).map(|(sign, _)| sign.icon),
             Some(Icon::Half)
         );
 
@@ -387,7 +385,7 @@ mod tests {
         })));
         status.hear(News::Battery(None));
 
-        let (sign, told) = status.power_sign().unwrap();
+        let (sign, told) = status.power_sign(false).unwrap();
 
         assert_eq!(sign.icon, Icon::Power);
         assert_eq!(told, "Power profile: Balanced");

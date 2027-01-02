@@ -1,14 +1,13 @@
-mod arranging;
 mod bar;
 mod beginning;
 mod calendar;
-mod editing;
 mod emblems;
 mod error;
 mod faces;
 mod films;
 mod flight;
 mod hearing;
+mod hidden;
 mod hung;
 mod keeping;
 mod knobs;
@@ -22,6 +21,10 @@ mod plugged;
 mod power;
 mod previews;
 mod quick;
+#[cfg(test)]
+mod scenes;
+#[cfg(test)]
+mod speed;
 mod stacks;
 mod start;
 mod status;
@@ -29,11 +32,15 @@ mod staying_lit;
 mod words;
 
 use std::{
+    cell::OnceCell,
     collections::{HashMap, HashSet},
     path::PathBuf,
     process::ExitCode,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -52,11 +59,12 @@ use vde_status::{
     Around, Clock, Drive, Emblems, Lights, Mixer, Of, OfEmblems, Play, Players, Playing, Sound,
     Tallies, Tally, Told, Tuner,
 };
+use vde_taskbar::Chosen;
 use vde_toolkit::{
     App, Crew, Desk, Element, Heeded, Input, Keys, Leaf, Place, Ready, Seat, Shuffle, Stretches,
     config::{
         self, Aeroplane, Hiding, OwnSign, Panel as Taskbar, Part, Rule, SeenIcon, Settings, Shows,
-        THE_SECOND_SCREEN, THE_TASK_MANAGER,
+        THE_SECOND_SCREEN, THE_TASK_MANAGER, taskbar::ClockShows,
     },
     sheet::Change,
     theme::Appearance,
@@ -69,7 +77,6 @@ use vde_toolkit::{
 use vde_work::OneSetting;
 
 use crate::{
-    arranging::Arranging,
     calendar::Calendar,
     emblems::Shelf,
     error::{Error, Result},
@@ -78,7 +85,7 @@ use crate::{
     flight::Antenna,
     keeping::Keeping,
     knobs::Turning,
-    menus::{menu_of_a_window, menu_of_the_desktop, menu_of_the_panel},
+    menus::{Menu, menu_of_a_window, menu_of_the_desktop, menu_of_the_panel},
     missed::Basket,
     ongoing::AtWork,
     plugged::Plugged,
@@ -143,9 +150,10 @@ struct Panel {
     stands: Option<OnEarth>,
     night: Night,
     task_managers: Vec<Program>,
+    offered: OnceCell<Rc<Menu>>,
     dragged: Option<Dragged>,
     keeping: Keeping,
-    arranging: Option<Arranging>,
+    seconds: Option<Arc<AtomicBool>>,
     previewed: Vec<String>,
     room: (f32, f32),
 }
@@ -187,6 +195,9 @@ enum Message {
     Hangs(Unanswering),
     Maximize(OpenWindow),
     Minimize(OpenWindow),
+    PutAway(Vec<OpenWindow>),
+    Raise(&'static str),
+    Second,
     Fill(OpenWindow),
     StayOnTop(OpenWindow),
     TakeAPicture(OpenWindow),
@@ -199,6 +210,7 @@ enum Message {
     Show(u32),
     Send(Vec<OpenWindow>, Option<u32>),
     Begin(Box<Program>),
+    AnotherWindow(Box<Program>),
     HasNotBegun(String),
     ShouldHaveCome(Behind),
     Unfold(bool),
@@ -232,7 +244,7 @@ enum Message {
     ShowTheDesktop,
     ShowAllWindows,
     Set(Change),
-    Parts(arranging::Asked),
+    SetUp(Chosen),
     ShowTheSetting(OneSetting),
     RunTyped(Typed),
     Copy(String),
@@ -335,7 +347,6 @@ impl App for Panel {
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
         if Stand::of(settings) != self.stand {
-            arranging::goes_on_afterwards(self.arranging.is_some());
             desk.close();
         }
 
@@ -372,6 +383,7 @@ impl App for Panel {
         let comes_back_as_before = settings.windows.come_back == self.settings.windows.come_back;
 
         self.settings = settings.clone();
+        self.offered.take();
 
         if !comes_back_as_before {
             self.keep_what_is_open();
@@ -405,10 +417,6 @@ impl App for Panel {
         self.seat = Some(self.crew.joined(self.on.clone(), move |message| {
             of_the_crew.send(message);
         }));
-
-        if arranging::goes_on() {
-            desk.post().send(Message::Parts(arranging::Asked::Begin));
-        }
 
         self.shelf.look();
         self.look_at_the_tallies();
@@ -490,6 +498,7 @@ impl App for Panel {
 
             quick::NAME => Some(self.quick.leaf(&self.seen())),
             plugged::NAME => Some(self.plugged.leaf()),
+            hidden::NAME => Some(self.hidden_leaf()),
 
             ongoing::NAME => {
                 let faces = self.faces.as_ref();
@@ -500,7 +509,6 @@ impl App for Panel {
                 )
             }
 
-            arranging::NAME => self.arranging_leaf(),
             previews::NAME => self.windows_leaf(),
             _ => None,
         }
@@ -527,10 +535,6 @@ impl App for Panel {
         leaf == missed::NAME && self.basket.is_there()
     }
 
-    fn leaves_below_live(&self, leaf: &str) -> bool {
-        leaf == arranging::NAME
-    }
-
     fn hears(
         &mut self,
         input: Input<'_>,
@@ -539,11 +543,7 @@ impl App for Panel {
         desk: &mut Desk<Message>,
     ) -> Heeded {
         match input {
-            Input::Key(event) => match self.turns_the_start(event, desk) {
-                Heeded::Not => self.key_of_arranging(event, desk),
-                heeded => heeded,
-            },
-
+            Input::Key(event) => self.turns_the_start(event, desk),
             _ => Heeded::Not,
         }
     }
@@ -577,10 +577,6 @@ impl App for Panel {
         }
 
         match name {
-            arranging::NAME => {
-                self.arranging = is_open.then(Arranging::begun);
-            }
-
             quick::NAME if is_open => self.open_the_quick_settings(desk),
             quick::NAME => self.close_the_quick_settings(),
             plugged::NAME => self.plugged.turned(is_open, &desk.post()),
@@ -614,14 +610,10 @@ impl App for Panel {
     }
 
     fn menu(&self) -> Vec<Vec<Entry<Message>>> {
-        menu_of_the_panel(&self.settings, self.task_manager())
+        self.what_the_bar_offers().as_ref().clone()
     }
 
     fn view(&self) -> Element<Message> {
-        if self.arranging.is_some() {
-            return self.arranged_bar().into();
-        }
-
         self.bar().into()
     }
 
@@ -698,9 +690,10 @@ impl Panel {
             stands: None,
             night: Night::default(),
             task_managers: Vec::new(),
+            offered: OnceCell::new(),
             dragged: None,
             keeping: Keeping::default(),
-            arranging: None,
+            seconds: None,
             previewed: Vec::new(),
             room: (0.0, 0.0),
         }
@@ -799,6 +792,8 @@ impl Panel {
     }
 
     fn look_for_faces(&mut self) {
+        let own = self.own_drawings();
+
         if let Some(faces) = &mut self.faces {
             let players = self
                 .status
@@ -822,17 +817,21 @@ impl Panel {
                 .iter()
                 .map(|ongoing| ongoing.program.as_str());
 
+            let opened = self.settings.panel.own.iter().map(|own| own.opens.as_str());
+
             faces.look_for(
                 pinned
                     .chain(open)
                     .chain(players)
                     .chain(playing)
                     .chain(lit)
-                    .chain(at_work),
+                    .chain(at_work)
+                    .chain(opened),
             );
             faces.look_for_drawings(
                 self.shelf
                     .drawings()
+                    .chain(own)
                     .chain(self.playing.iter().filter_map(playing::cover_of))
                     .chain(self.open.iter().filter_map(|window| {
                         Some(Drawing {
@@ -883,6 +882,7 @@ impl Panel {
         match Settings::change(change) {
             Ok(settings) => {
                 self.settings = settings;
+                self.offered.take();
                 self.look_at_the_night();
             }
 
@@ -921,6 +921,14 @@ impl Panel {
         }
     }
 
+    fn what_the_bar_offers(&self) -> Rc<Menu> {
+        let offered = self
+            .offered
+            .get_or_init(|| Rc::new(menu_of_the_panel(&self.settings, self.task_manager())));
+
+        Rc::clone(offered)
+    }
+
     fn task_manager(&self) -> Option<&Program> {
         vde_programs::task_manager(&self.task_managers, self.settings.task_manager.as_deref())
     }
@@ -955,7 +963,7 @@ impl Panel {
         };
 
         if is_our_own(id) {
-            let seen = if dragged.taskbar.parts.contains(&Part::Signs) {
+            let seen = if dragged.taskbar.items().contains(&Part::Signs) {
                 self.shelf.seen_behind(&dragged.taskbar, self.is_unfolded)
             } else {
                 0
@@ -1228,7 +1236,7 @@ impl Panel {
         };
 
         is_free
-            && self.settings.panel.parts.contains(&Part::Signs)
+            && self.settings.panel.items().contains(&Part::Status)
             && self.teeth.sign::<Message>().is_some()
     }
 
@@ -1387,7 +1395,11 @@ impl Panel {
 
             Message::Stuck(stuck) => self.stuck = stuck,
             Message::Found(Found::All(programs)) => self.start.learn(programs),
-            Message::Found(Found::TaskManagers(managers)) => self.task_managers = managers,
+
+            Message::Found(Found::TaskManagers(managers)) => {
+                self.task_managers = managers;
+                self.offered.take();
+            }
 
             Message::Found(Found::Program(program, known)) => {
                 if let Some(faces) = &mut self.faces {
@@ -1447,6 +1459,15 @@ impl Panel {
             }
 
             Message::Minimize(window) => window.minimize(),
+
+            Message::PutAway(windows) => {
+                for window in windows.iter().filter(|window| !window.is_minimized) {
+                    window.minimize();
+                }
+            }
+
+            Message::Raise(leaf) => desk.raise(leaf),
+            Message::Second => self.now = ZonedDateTime::now(),
             Message::Maximize(window) => window.maximize(),
             Message::Fill(window) => window.fill(),
             Message::StayOnTop(window) => window.stay_on_top(!window.stays_on_top),
@@ -1549,16 +1570,19 @@ impl Panel {
             Message::ShowTheDesktop => self.ring(Bell::show_the_desktop),
             Message::ShowAllWindows => self.ring(Bell::show_all_windows),
 
-            Message::Set(change) => self.change(|settings| change.make(settings), desk),
+            Message::Set(change) => {
+                self.change(|settings| change.make(settings), desk);
+                self.look_for_faces();
+            }
+
             Message::UseLayout(layout) => self.ring(|bell| bell.use_layout(layout)),
             Message::Search => self.ring(|bell| bell.ring(Choosing::BySearch)),
-
-            Message::Parts(asked) => self.asked_of_arranging(asked, desk),
 
             Message::OpenATerminal => begin_apart(desk, |environment| {
                 vde_programs::open_a_terminal(None, environment)
             }),
 
+            Message::SetUp(chosen) => set_up(&chosen, desk),
             Message::OpenTheSettings(page) => Self::open_the_settings(page, None, desk),
 
             Message::ShowTheSetting(setting) => {
@@ -1634,6 +1658,11 @@ impl Panel {
                 if is_open && !self.plugged.is_there() {
                     desk.leave_the_leaf();
                 }
+            }
+
+            Message::AnotherWindow(program) => {
+                desk.leave_the_leaf();
+                self.take_in(Message::Begin(program), desk);
             }
 
             Message::Begin(program) => {
@@ -1964,7 +1993,51 @@ impl Panel {
             quick::tick_every_second(post.clone(), goes_on)
         });
         self.filming.keep_time(!self.is_filled, &desk.post());
+        self.tell_the_seconds(desk);
     }
+
+    fn tell_the_seconds(&mut self, desk: &Desk<Message>) {
+        let taskbar = &self.settings.panel;
+        let is_wanted = taskbar.clock.has_seconds
+            && taskbar.clock_shows() != ClockShows::Date
+            && !is_upright(&self.settings)
+            && !self.is_filled
+            && self.is_running()
+            && taskbar.items().contains(&Part::Time);
+
+        match (&self.seconds, is_wanted) {
+            (None, true) => {
+                let goes_on = Arc::new(AtomicBool::new(true));
+
+                tell_every_second(desk.post(), Arc::clone(&goes_on));
+                self.seconds = Some(goes_on);
+            }
+
+            (Some(goes_on), false) => {
+                goes_on.store(false, Ordering::Relaxed);
+                self.seconds = None;
+            }
+
+            _ => {}
+        }
+    }
+}
+
+fn tell_every_second(post: vde_toolkit::Post<Message>, goes_on: Arc<AtomicBool>) {
+    const A_SECOND: u64 = 1_000_000_000;
+
+    thread::spawn(move || {
+        while goes_on.load(Ordering::Relaxed) {
+            let now = ZonedDateTime::now().timestamp();
+            let past = u64::from(now.subsec_nanosecond().unsigned_abs());
+
+            thread::sleep(Duration::from_nanos(A_SECOND - past % A_SECOND));
+
+            if !goes_on.load(Ordering::Relaxed) || !post.send(Message::Second) {
+                break;
+            }
+        }
+    });
 }
 
 fn is_our_own(id: &str) -> bool {
@@ -1987,6 +2060,14 @@ fn open_the_rules_for(identifier: &str, desk: &mut Desk<Message>) {
     let page = config::Page::WindowRules.id();
 
     if let Some(settings) = vde_search::settings_of_a_window(page, identifier) {
+        begin_the(settings, desk);
+    }
+}
+
+fn set_up(chosen: &Chosen, desk: &mut Desk<Message>) {
+    let page = config::Page::Panel.id();
+
+    if let Some(settings) = vde_search::settings_of_a_window(page, &chosen.to_string()) {
         begin_the(settings, desk);
     }
 }
@@ -2280,8 +2361,13 @@ mod tests {
 
     use super::{Crew, Message, Panel, first_said, place_for, quick};
 
+    const A_BELL: &str = "3 missed notifications";
+
     fn a_bar_with_three_programs() -> Offscreen<Panel> {
-        let settings = Settings::default();
+        let mut settings = Settings::default();
+
+        settings.panel.put_away.clear();
+
         let mut panel = Panel::new(settings.clone(), Crew::default(), None, None, None);
 
         panel.shelf.learn(
@@ -2402,13 +2488,16 @@ mod tests {
         const ARROW: &str = "Show hidden icons";
 
         for (told, id) in [
-            ("Notifications", "vde:notifications"),
+            (A_BELL, "vde:notifications"),
             ("Clipboard history (Super+V)", "vde:clipboard"),
         ] {
             let mut bar = a_bar_with_three_programs();
 
             bar.says(Message::Missed(crate::missed::Asked::Heard(Some(
-                vde_status::Missed::default(),
+                vde_status::Missed {
+                    count: 3,
+                    ..vde_status::Missed::default()
+                },
             ))));
 
             let (x, y) = middle_of(&bar, told);
@@ -2459,17 +2548,18 @@ mod tests {
 
     #[test]
     fn the_bell_would_take_a_card_that_is_held_over_it_once_notifications_are_there() {
-        const BELL: &str = "Notifications";
-
         let mut bar = a_bar_with_three_programs();
 
-        assert!(bar.lies_at(BELL).is_none());
+        assert!(bar.lies_at(A_BELL).is_none());
 
         bar.says(Message::Missed(crate::missed::Asked::Heard(Some(
-            vde_status::Missed::default(),
+            vde_status::Missed {
+                count: 3,
+                ..vde_status::Missed::default()
+            },
         ))));
 
-        let bell = middle_of(&bar, BELL);
+        let bell = middle_of(&bar, A_BELL);
         let program = middle_of(&bar, "Cloud");
 
         assert!(bar.hangs_a_card(bell));
@@ -2569,9 +2659,9 @@ mod tests {
             }
         };
 
-        assert_eq!(thickness(Edge::Bottom, Buttons::Names), 48);
-        assert_eq!(thickness(Edge::Left, Buttons::Icons), 48);
-        assert_eq!(thickness(Edge::Left, Buttons::Names), 48);
+        assert_eq!(thickness(Edge::Bottom, Buttons::Names), 44);
+        assert_eq!(thickness(Edge::Left, Buttons::Icons), 44);
+        assert_eq!(thickness(Edge::Left, Buttons::Names), 44);
     }
 
     #[test]
@@ -2628,26 +2718,27 @@ mod tests {
     }
 
     #[test]
-    fn an_upright_bar_that_has_only_the_date_shows_it_on_two_lines() {
-        let mut settings = Settings::default();
+    fn the_clock_is_on_the_bar_whatever_order_was_saved_until_it_is_taken_off() {
+        for parts in [vec![], vec![Part::Signs], vec![Part::Day, Part::Start]] {
+            let mut settings = Settings::default();
 
-        settings.panel.edge = Edge::Right;
+            settings.panel.parts = parts.clone();
 
-        let panel = Panel::new(settings, Crew::default(), None, None, None);
-        let lines = |of: &[Part]| match panel.clock(of) {
-            Some(vde_toolkit::Told::Lines(lines, _)) => {
-                lines.into_iter().map(|(line, _)| line).collect()
-            }
+            let mut panel = Panel::new(settings, Crew::default(), None, None, None);
+            let has_a_clock = |panel: &Panel| {
+                panel
+                    .bar()
+                    .parts
+                    .iter()
+                    .any(|part| matches!(part, Docked::Half(half) if half.key == "clock"))
+            };
 
-            _ => Vec::new(),
-        };
+            assert!(has_a_clock(&panel), "{parts:?}");
 
-        assert_eq!(
-            lines(&[Part::Day]),
-            panel.dates.day_in_two_lines(panel.now.date())
-        );
-        assert_eq!(lines(&[Part::Time, Part::Day]), lines(&[Part::Time]));
-        assert!(!lines(&[Part::Time]).is_empty());
+            panel.settings.panel.removes(Part::Time);
+
+            assert!(!has_a_clock(&panel), "{parts:?}");
+        }
     }
 
     #[test]
@@ -2657,6 +2748,7 @@ mod tests {
 
             settings.keyboard.layout = Some("us,it".to_owned());
             settings.panel.parts = parts;
+            settings.panel.put_away.clear();
 
             let mut panel = Panel::new(settings, Crew::default(), None, None, None);
             let chat = Emblem {
@@ -2696,7 +2788,7 @@ mod tests {
     fn a_panel_without_signs_refuses_a_bluetooth_question_and_closing_the_leaf_refuses_too() {
         let mut settings = Settings::default();
 
-        settings.panel.parts.retain(|part| *part != Part::Signs);
+        settings.panel.removes(Part::Status);
 
         let mut panel = Panel::new(settings, Crew::default(), None, None, None);
         let mut desk = Desk::default();
@@ -2746,6 +2838,41 @@ mod tests {
         shown.leaf_turned(quick::NAME, false, &mut desk);
 
         assert_eq!(heard.try_recv(), Ok(Answer::No));
+    }
+
+    #[test]
+    fn a_new_minute_changes_the_time_alone_and_a_bar_at_rest_asks_for_no_picture() {
+        let settings = Settings::default();
+        let panel = Panel::new(settings.clone(), Crew::default(), None, None, None);
+
+        let mut bar = Offscreen::of(panel, &settings, Measure::like(1.0, 8.0, 17.0));
+        let mut film = Film::of(&settings.motion);
+
+        bar.is_sized(900, 44);
+        bar.says(Message::Told("2027-01-02T14:32[UTC]".parse().unwrap()));
+        bar.rests(&mut film);
+
+        let (before, goes_on) = bar.goes_on(&mut film, Duration::from_secs(1));
+
+        assert!(!goes_on);
+
+        bar.says(Message::Told("2027-01-02T14:33[UTC]".parse().unwrap()));
+        bar.rests(&mut film);
+
+        let (after, goes_on) = bar.goes_on(&mut film, Duration::from_secs(1));
+        let changed: Vec<&Shape> = after
+            .iter()
+            .zip(&before)
+            .filter(|(new, old)| new != old)
+            .map(|(new, _)| new)
+            .collect();
+
+        assert!(!goes_on);
+        assert_eq!(after.len(), before.len());
+        assert!(
+            matches!(changed[..], [Shape::Text { text, .. }] if text.contains("33")),
+            "{changed:?}"
+        );
     }
 
     #[test]

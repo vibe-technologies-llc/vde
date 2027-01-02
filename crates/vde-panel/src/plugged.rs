@@ -149,6 +149,14 @@ impl Plugged {
         })
     }
 
+    pub fn first_called(&self) -> Option<String> {
+        self.here
+            .first()
+            .or_else(|| self.leaving.first())
+            .or_else(|| self.let_go.first())
+            .map(|drive| drive.called().to_owned())
+    }
+
     pub fn is_letting_go(&self) -> bool {
         !self.leaving.is_empty()
     }

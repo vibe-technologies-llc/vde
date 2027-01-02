@@ -1,14 +1,15 @@
 use std::{rc::Rc, thread};
 
-use vde_core::Picture;
+use vde_core::{Edge, Picture};
 use vde_status::{Emblem, Emblems, MenuLine, OfEmblems};
+use vde_taskbar::icon_of_the_arrow;
 use vde_toolkit::{
     CarriedSign, Docked, Menus, Ordered, Shuffle, Sign, Small, Told, Tone, Turned,
     config::{OwnSign, Panel as Taskbar, Shows},
     widgets::{Entry, Icon},
 };
 
-use crate::{Message, faces::Drawing, missed::picture_of, words};
+use crate::{Message, faces::Drawing, hidden, missed::picture_of, words};
 
 type Pictured = (Emblem, Option<Picture>);
 
@@ -23,7 +24,7 @@ pub enum Asked {
 pub struct Arrow<'a> {
     pub taskbar: &'a Taskbar,
     pub is_unfolded: bool,
-    pub is_upright: bool,
+    pub edge: Edge,
     pub is_dragging: bool,
     pub has_own_signs_behind: bool,
 }
@@ -60,14 +61,10 @@ impl Arrow<'_> {
         }
     }
 
-    pub fn sign(&self) -> Docked<Message> {
-        let icon = match (self.is_upright, self.is_unfolded) {
-            (false, false) => Icon::Left,
-            (false, true) => Icon::Right,
-            (true, false) => Icon::Up,
-            (true, true) => Icon::Down,
-        };
-        let told = if self.is_unfolded {
+    pub fn sign(&self, menu: Menus<Message>) -> Docked<Message> {
+        let unfolds = self.taskbar.tray.unfolds_in_the_bar;
+        let is_open = self.is_unfolded && (unfolds || self.is_dragging);
+        let told = if is_open {
             words::put_away_again()
         } else {
             words::show_what_is_put_away()
@@ -76,12 +73,13 @@ impl Arrow<'_> {
         Docked::Small(Box::new(Small {
             key: "arrow".to_owned(),
             sign: Sign {
-                tone: Tone::Faint,
+                tone: Tone::Plain,
                 means: Some(Message::Unfold(!self.is_unfolded)),
-                ..Sign::of(icon)
+                menu: Some(menu),
+                ..Sign::of(icon_of_the_arrow(self.edge, unfolds, is_open))
             },
             told: told.to_owned(),
-            leaf: None,
+            leaf: (!unfolds).then_some(hidden::NAME),
             order: (!self.taskbar.is_locked).then_some(Ordered::Passed),
         }))
     }
@@ -163,6 +161,7 @@ impl Shelf {
     pub fn signs(
         &self,
         arrow: &Arrow<'_>,
+        menu: Menus<Message>,
         drawn: impl Fn(&Drawing) -> Option<Picture>,
     ) -> Vec<Docked<Message>> {
         let (behind, kept) = self.either_side(arrow.taskbar);
@@ -179,9 +178,29 @@ impl Shelf {
             .iter()
             .filter(|(emblem, _)| arrow.shows(&emblem.id, emblem.asks_to_be_seen))
             .map(sign)
-            .chain(has_some.then(|| arrow.sign()))
+            .chain(has_some.then(|| arrow.sign(menu)))
             .chain(kept.iter().map(sign))
             .collect()
+    }
+
+    pub fn behind(&self, taskbar: &Taskbar) -> Vec<(&Emblem, Option<&Picture>)> {
+        self.either_side(taskbar)
+            .0
+            .into_iter()
+            .map(|(emblem, picture)| (emblem, picture.as_ref()))
+            .collect()
+    }
+
+    pub fn menu_at(&self, emblem: &Emblem) -> Menus<Message> {
+        let (key, lines, source) = (emblem.key.clone(), emblem.menu.clone(), self.source.clone());
+
+        Rc::new(move || {
+            if let Some(source) = &source {
+                source.look_at_the_menu(key.clone());
+            }
+
+            entries(&key, &lines)
+        })
     }
 
     pub fn dragged_to(&self, taskbar: &mut Taskbar, id: &str, place: usize, is_unfolded: bool) {
@@ -265,15 +284,7 @@ impl Shelf {
         taskbar: &Taskbar,
         picture: Option<Picture>,
     ) -> Docked<Message> {
-        let (key, lines, source) = (emblem.key.clone(), emblem.menu.clone(), self.source.clone());
-
-        let menu: Menus<Message> = Rc::new(move || {
-            if let Some(source) = &source {
-                source.look_at_the_menu(key.clone());
-            }
-
-            entries(&key, &lines)
-        });
+        let menu = self.menu_at(emblem);
         let turned = emblem.key.clone();
         let is_free = !taskbar.is_locked && !emblem.id.is_empty();
         let order = is_free.then(|| {
@@ -397,19 +408,67 @@ mod tests {
         let arrow = Arrow {
             taskbar,
             is_unfolded,
-            is_upright: false,
+            edge: vde_core::Edge::Bottom,
             is_dragging: false,
             has_own_signs_behind: false,
         };
 
         shelf
-            .signs(&arrow, |_| None)
+            .signs(&arrow, std::rc::Rc::new(Vec::new), |_| None)
             .into_iter()
             .map(|docked| match docked {
                 Docked::Small(small) => small.key,
                 _ => String::new(),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_right_click_on_an_icon_opens_what_its_own_app_offers() {
+        let taskbar = Taskbar::default();
+        let mut shelf = Shelf::of(None);
+
+        shelf.learn(vec![Emblem {
+            menu: vec![MenuLine {
+                text: "Pause syncing".to_owned(),
+                can_be_chosen: true,
+                ..MenuLine::default()
+            }],
+            ..emblem("sync")
+        }]);
+
+        let arrow = Arrow {
+            taskbar: &taskbar,
+            is_unfolded: false,
+            edge: vde_core::Edge::Bottom,
+            is_dragging: false,
+            has_own_signs_behind: false,
+        };
+        let of_the_bar = || {
+            vec![vec![crate::menus::entry(
+                Icon::Settings,
+                "Taskbar settings".to_owned(),
+                Message::OpenTheSettings("Panel"),
+            )]]
+        };
+
+        let menus: Vec<Vec<String>> = shelf
+            .signs(&arrow, std::rc::Rc::new(of_the_bar), |_| None)
+            .into_iter()
+            .filter_map(|docked| match docked {
+                Docked::Small(small) => small.sign.menu,
+                _ => None,
+            })
+            .map(|menu| {
+                menu()
+                    .into_iter()
+                    .flatten()
+                    .map(|entry| entry.text)
+                    .collect()
+            })
+            .collect();
+
+        assert_eq!(menus, [["Pause syncing"]]);
     }
 
     #[test]
@@ -455,7 +514,10 @@ mod tests {
     #[test]
     fn an_icon_is_dragged_behind_the_arrow_out_of_it_and_among_the_others() {
         let shelf = shelf_of(&["chat", "sync", "music"]);
-        let mut taskbar = Taskbar::default();
+        let mut taskbar = Taskbar {
+            put_away: Vec::new(),
+            ..Taskbar::default()
+        };
 
         shelf.dragged_to(&mut taskbar, "sync", 0, false);
 

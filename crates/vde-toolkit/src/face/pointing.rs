@@ -8,7 +8,7 @@ use super::{Face, Glide, Holding, Meant, Over, Press, Removable, all_by_the_app}
 use crate::{
     app::{App, Input, Place, TabAsked},
     desk::{Looks, Wish},
-    dock::{THE_ICONS, THE_PARTS},
+    dock::THE_ICONS,
     element::{Look, Shuffle, Stroke, Turned, Zoom},
     news::Lifting,
     page::{Among, BarOf, Deed, Field, Marked, Seeing, Typed, Widening},
@@ -1202,8 +1202,12 @@ impl<A: App> Face<A> {
             } else {
                 self.measure_for_the_page().of(SLIPS_OFF_BY)
             };
+            let bar = self
+                .page
+                .bar_of(removable.among.group)
+                .unwrap_or(self.room.window);
 
-            !self.room.window.inset(-slips).holds(x, y)
+            !bar.inset(-slips).holds(x, y)
         })
     }
 
@@ -1483,9 +1487,7 @@ impl<A: App> Face<A> {
 
             Some(Over::Leaf(open)) => {
                 let opened_by = Some(open.who());
-                let is_within = is_on_a_side
-                    || self.page.view.holds(x, y)
-                    || self.is_live_below() && self.room.window.holds(x, y);
+                let is_within = is_on_a_side || self.page.view.holds(x, y);
 
                 if is_within {
                     return false;
@@ -1985,7 +1987,7 @@ impl<A: App> Face<A> {
 
                 self.removable = target
                     .among
-                    .filter(|among| among.group == named(THE_PARTS))
+                    .filter(|among| among.leaves.is_some())
                     .zip(target.shuffled.clone())
                     .map(|(among, carried)| Removable { among, carried });
                 self.holding = Some(Holding::Shuffled {
@@ -2567,14 +2569,11 @@ impl<A: App> Face<A> {
             }
         }
 
-        let is_arranged = self.is_live_below();
-
         self.page.at(x, y).is_some_and(|target| {
-            is_arranged && target.shuffled.is_some()
-                || matches!(
-                    target.deed,
-                    Deed::Slide { .. } | Deed::Stroke { .. } | Deed::Widen(_)
-                )
+            matches!(
+                target.deed,
+                Deed::Slide { .. } | Deed::Stroke { .. } | Deed::Widen(_)
+            )
         })
     }
 }

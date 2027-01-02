@@ -190,20 +190,21 @@ impl Basket {
             (count, true) => words::missed_quietly(count),
         };
 
-        let sign = Sign {
-            tone: if count > 0 && !is_quiet {
-                Tone::Accent
-            } else {
-                Tone::Faint
-            },
-            ..Sign::of(if is_quiet { Icon::Hushed } else { Icon::Bell })
-        };
+        let sign = is_quiet.then(|| {
+            let sign = Sign {
+                tone: Tone::Faint,
+                ..Sign::of(Icon::Hushed)
+            };
+
+            Told::Sign(sign, told.clone())
+        });
         let count = (count > 0).then(|| Told::Count {
             text: shortly(count),
+            told,
             is_quiet,
         });
 
-        [Told::Sign(sign, told)].into_iter().chain(count).collect()
+        sign.into_iter().chain(count).collect()
     }
 
     pub fn leaf(
@@ -627,7 +628,7 @@ mod tests {
         assert_eq!(counted(1204).as_deref(), Some("99+"));
 
         let signs = basket.signs(true);
-        let Some((Told::Sign(sign, told), Told::Count { text, is_quiet })) =
+        let Some((Told::Sign(sign, told), Told::Count { text, is_quiet, .. })) =
             signs.first().zip(signs.get(1))
         else {
             panic!("the bell and how many wait are not both there");

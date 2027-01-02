@@ -143,8 +143,16 @@ A line is as high as its letters need, never less than the number given for it: 
 holds words takes its height from `Measure::letters` or is a least height (`Area::least`). The clipboard history and the emoji grow with the text
 up to 1.5, quick settings and a sidebar nobody resized up to 1.3. What scrolls is cut off inside the round corners of its card, never over them.
 
-Nothing is pushed off the taskbar. Names of apps make room first, then their tiles, then their icons go from 40 down to 16. On an upright one a clock that is too wide
-goes on in the next line, on a slim one with large text the date stands beside it.
+**The taskbar** is 44 thick, 36 when slim and 60 when large. An app is its icon alone, in the middle of a tile as wide as it is high less 4; the one that is used is a ground of its own with the title of
+its window (216 wide), which unfolds where it is. Nothing glides from one app to another. A dot says that an app is open, a number how many windows it has, a badge in `accent` how
+much is new. What is told in words, signs and figures stands to the right, in this order: what takes long as a curve of how fast it goes, what plays, the arrow with what runs in the
+background, the keyboard, the clipboard, the signs that open quick settings, the desktops as small maps of their windows, and the clock with the number of what was missed. Whatever has nothing to say is not there.
+
+Every item of it can be moved, removed and set up by itself, in one place: the page Taskbar in Settings, on a small picture of the bar that is always up to date. A right click on an item leads there ("Clock settings"); on the icon of an app in the tray it opens the menu of that app alone.
+An item that was not removed is always there, also one that a later version brings.
+
+Nothing is pushed off the taskbar. Titles make room first, then the tiles, then their icons go from 40 down to 16. On an upright one a clock that is too wide
+goes on in the next line.
 
 Scrollbars are thin (4, and 7 when pointed at), keep clear of what they scroll and are gone once left alone. Sliders and progress are
 thin rails, and lie flat.
@@ -326,7 +334,7 @@ thin rails, and lie flat.
 - **A message** of a program stands at the foot of its window, in the middle, over nothing that is pressed. A click on it puts it away.
 - **What a window works on** shows in its foot (`Ground::Foot`, a line above it): what is done, how far it is and how long it takes, with Cancel at the end. What is
   above it can be used meanwhile. When it is done the foot says so, with what to do next.
-- **What takes long** goes on without its window. Closing it offers "Keep going" first, then "Stop and close", then "Not now". The end of the taskbar shows how far it is,
+- **What takes long** goes on without its window. Closing it offers "Keep going" first, then "Stop and close", then "Not now". The taskbar shows how far it is and how fast it goes,
   and a notice says when it is done. Leaving says what is not finished by its name.
 - **What the files app works on**, such as deleting, moving to the trash, copying or compressing, is told at the foot of its sidebar: a small soft curve with what it is, the
   percent and the time that is left, and a cross that stops it. It comes once the work took half a second and glides away when it is done. Several have an entry each, at most three, and

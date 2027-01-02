@@ -1259,7 +1259,7 @@ whether it can be stopped, and says when that changed, at most four times a seco
 gone with a program that fails, so nothing is ever left standing. Work that is done within 0.4 seconds is not told at all. While
 something is told, logind is held back from sleeping by itself and from turning off (`idle:shutdown`).
 
-The panel listens to these names, shows an icon with how far all of it is, and a leaf with each and its "Stop". Work of `vde-files`
+The panel listens to these names, shows how far all of it is beside a curve of how fast it goes (`pace.rs`), and a leaf with each and its "Stop". Work of `vde-files`
 goes through a `Line` (`behind.rs`), which leads to its window for as long as there is one, and else to what is kept behind it: a
 process without a window stays for as long as somebody holds a `Stay` of its house. The next window takes up what goes on. What
 needs an answer is kept until the notice about it is pressed or put away. What was done meanwhile is what the next window
@@ -1276,13 +1276,18 @@ file under a real name, since each is written beside its place and renamed once 
 drive and turns it off (`Drives::take_out`), and says that it can be pulled out only once UDisks has written everything. While the
 leaf is open, and only then, the counters of the kernel for each drive are read, which tell that something is written to it.
 
-**The panel is arranged on itself.** Its parts are drawn as blocks that are carried along it, and a leaf beside it holds those that
-are off. It is the one leaf under which the surface that raised it stays live (`App::leaves_below_live`): the targets of both are one
-page, so a part can be carried from either onto the other, and Tab goes through them all. One that is held more than 24 beyond the bar
-is off it and lies in the leaf, until it is brought back or let go. What is carried is written down to
-`panel.parts` once it is let go. The leaf is the whole editor of the panel (`editing.rs`): the parts, its look, how it behaves and which icons
-it hides, each written as it is changed. A part that is pressed there shows what can be chosen about it. It opens on a locked panel too, as being
-locked only keeps a stray drag from moving something.
+**The panel is arranged on its page in the settings, and nowhere else** (`pages/panel` of `vde-settings`). The page shows the bar over the wallpaper: an `Element::Model`, which lays out and draws
+the same `Dock` as the panel with a measure of its own, so that it can never look otherwise. What is on it and how it is written comes from `vde-taskbar`, which both use. Each item is a block: one that is
+carried is moved in a copy of the settings, and what is left of the bar by more than 24 is off it. It is written down once it is let go. Arrows move the block with the keys, Delete removes it. Each change of the page can be taken back
+for as long as nobody else changed the panel. On the bar itself only the buttons of apps and the icons of the tray are dragged. A right click on an item leads to the page with that item chosen
+(`--window` with its key, `Chosen`).
+
+**No item of the panel is lost by what somebody did not say** (`taskbar.rs` of `vde-config`). The settings keep an order, `panel.parts`, and apart from it what the person took off,
+`panel.removed`. `Panel::items` puts back whatever is in neither, at its usual place: an order that was cut short, one an older version wrote and a name nobody knows take nothing away. A change is
+made to the settings as they are at that moment, never to an order that was held since before. In a file without `removed`, what its order leaves out was taken off by hand, except for the items
+that came later.
+
+**Where a window lies is told in shares of its screen** (`lies` of `vde_window_v1`, version 9), for the maps of the desktops. It is told once a window is let go of, not while it is moved.
 
 **What the start menu, quick settings and the side of Files show is a list in the settings** (`menus.rs` of `vde-config`): what is in it is shown, in
 that order, and what is missing is not. A list that names something twice, or nothing that is known, is read as if it did not. Each is changed on
@@ -2036,6 +2041,9 @@ vde-keeping           deduplicated, compressed and encrypted backups, checked, t
 vde-words             the language that is spoken, its numbers and plurals, and the words crates share
   └── vde-words-build     Fluent catalogues turned into functions while a crate is built
 vde-dates             days and times in the words of the person's language, and when a night is warm
+vde-taskbar           what the items of the taskbar are called and show, for the panel and for its page in the settings; draws nothing
+  ├── vde-dates           (above)
+  └── vde-toolkit         (above)
 vde-programs          desktop entries, icon themes, starting programs
   └── vde-picture         PNG, JPEG, GIF, WebP and SVG read, played and scaled
       ├── vde-color           the curves and primaries their colours are brought into sRGB by
@@ -2763,8 +2771,8 @@ Its look is vibeterm's, and its parts can be taken one by one.
 - **The whole bar is one element** (`Element::Dock`). `page/docked.rs` alone knows its measures, which all follow from its
   thickness, so that every icon has as much room on each side and the corners inside follow those outside. It is laid out along
   one line, across or upright, and every target reaches over the bar's whole thickness. Tiles are known by a key and halves by the leaf they
-  open: `Mover` lets the others slide when one comes or goes, and the mark under the active window glide to the next, with nothing laid out
-  for it.
+  open: `Mover` lets the others slide when one comes or goes, and the tile of the active window unfold (`Moving::Unfolding`), with nothing laid out
+  for it. Each tile has a ground of its own, which fades; none glides to the next.
 - **A panel says that it floats or hides, and the compositor does it.** Only the compositor knows when a window touches the
   panel. It tells one that floats, which then glides to the edge in 200 ms and back, and it slides one that hides off the
   screen itself, with nothing drawn by the panel. `Desk::stays` keeps a panel that hides in sight while a window asks for

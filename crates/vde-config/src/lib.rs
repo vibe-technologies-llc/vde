@@ -33,6 +33,7 @@ mod session;
 mod settings;
 mod sound;
 mod tablets;
+pub mod taskbar;
 mod trial;
 mod understood;
 mod watch;
@@ -83,7 +84,7 @@ pub use crate::{
         Arranged, Buttons, Captures, Clicks, Clipboard, Corner, Day, Desks, Detail, Editor, Files,
         Fitting, GlobalShortcuts, Hiding, Hours, Icons, InTheMenu, InputCapture, Keyboard, Keyring,
         LetterSpacing, Lid, LineSpacing, Notifications, Opens, OwnSign, OwnText, Pace, PageColours,
-        PageFit, PageLayout, Painted, Panel, Part, Pdf, Pointer, Preferences, RemoteControl, Rest,
+        PageFit, PageLayout, Painted, Panel, Pdf, Pointer, Preferences, RemoteControl, Rest,
         ScreenWallpaper, Settings, Shows, SideBySide, SidePart, Sorted, Start, Switcher, Tasks,
         Terminal, TerminalCursor, TerminalRightClick, Text, Tiles, Time, TitleBars, TitleButtons,
         Touchpad, Turns, Typing, VERSION, Vpn, Wall, Wallpaper, WhenEmpty, Windows, X11Scale,
@@ -91,6 +92,7 @@ pub use crate::{
     },
     sound::{Codec, Depth, DeviceSound, ProgramSound, Resampling, Sound},
     tablets::{DrawingTablet, PartUsed, PenButton, TipFeel, Touchscreen},
+    taskbar::Part,
     trial::Trial,
     understood::Skipped,
     watch::Watch,
