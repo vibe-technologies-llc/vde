@@ -31,6 +31,13 @@ impl Spring {
         !rests
     }
 
+    pub fn moved(self, by: f32) -> Self {
+        Self {
+            at: self.at + by,
+            ..self
+        }
+    }
+
     pub fn is_no_farther_than(&mut self, reach: f32, to: f32) {
         self.at = self.at.clamp(to - reach, to + reach);
     }

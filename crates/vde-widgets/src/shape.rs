@@ -329,6 +329,10 @@ impl Coming {
     pub const fn after(self, waits: f32) -> Self {
         Self { waits, ..self }
     }
+
+    pub const fn is_one_of_a_list(&self) -> bool {
+        self.is_there && self.reach < f32::MAX
+    }
 }
 
 #[derive(Clone, Eq)]

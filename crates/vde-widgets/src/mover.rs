@@ -143,6 +143,7 @@ struct Level {
     asked: Option<Rect>,
     holding: Option<Holding>,
     seen_through: Option<Option<Rect>>,
+    still_to_go: Option<(Spring, Spring)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -500,6 +501,7 @@ impl Mover {
             asked: None,
             holding: None,
             seen_through: None,
+            still_to_go: None,
         };
         let mut around = Vec::new();
 
@@ -520,6 +522,7 @@ impl Mover {
 
                     let inner = self.entered(coming, &level, now);
 
+                    level.still_to_go = self.still_to_go_of(coming);
                     around.push(mem::replace(&mut level, inner));
                 }
 
@@ -907,10 +910,17 @@ impl Mover {
             (false, false) => 0.0,
         };
         let is_new = !self.groups.contains_key(&who);
+        let goes_along = level
+            .still_to_go
+            .filter(|_| is_new && coming.is_one_of_a_list());
+        let (x, y) = goes_along.map_or_else(
+            || (Spring::resting(at.0), Spring::resting(at.1)),
+            |(x, y)| (x.moved(at.0), y.moved(at.1)),
+        );
 
         let group = self.groups.entry(who).or_insert_with(|| Group {
-            x: Spring::resting(at.0),
-            y: Spring::resting(at.1),
+            x,
+            y,
             presence: come_back
                 .map_or_else(|| Spring::resting(seen_at_first), |(presence, _)| presence),
             width: width.map(|_| {
@@ -946,7 +956,7 @@ impl Mover {
         if self.stays_put || is_held {
             group.x = Spring::resting(at.0);
             group.y = Spring::resting(at.1);
-        } else {
+        } else if goes_along.is_none() {
             for (spring, to) in [(&mut group.x, at.0), (&mut group.y, at.1)] {
                 spring.is_no_farther_than(reach, to);
                 is_moving |= spring.go(to, step, COMES, NEAR);
@@ -1034,6 +1044,7 @@ impl Mover {
                 asked: self.asked,
                 holding: level.holding,
                 seen_through: Some(narrowed(outer, level.clip)),
+                still_to_go: None,
             };
         }
 
@@ -1051,7 +1062,17 @@ impl Mover {
             asked: self.asked,
             holding: level.holding,
             seen_through: None,
+            still_to_go: None,
         }
+    }
+
+    fn still_to_go_of(&self, coming: &Coming) -> Option<(Spring, Spring)> {
+        let group = self
+            .groups
+            .get(&coming.who)
+            .filter(|_| coming.is_one_of_a_list())?;
+
+        Some((group.x.moved(-coming.at.0), group.y.moved(-coming.at.1)))
     }
 
     fn moved(&mut self, moving: &Moving, level: &Level, began: Instant, moment: &Moment) {
@@ -2820,6 +2841,52 @@ mod tests {
 
             assert!((fills[0].0.x - fills[1].0.x).abs() <= 1.0, "{fills:?}");
         }
+    }
+
+    #[test]
+    fn a_row_that_comes_into_sight_while_the_others_still_glide_goes_along_with_them() {
+        const STEP: f32 = 30.0;
+
+        let list = |rows: &[u64]| {
+            within(
+                Coming::from(Entrance::List, (0.0, 0.0)),
+                rows.iter()
+                    .enumerate()
+                    .flat_map(|(place, row)| {
+                        let down = place as f32 * STEP;
+
+                        within(
+                            Coming {
+                                is_there: true,
+                                fades: false,
+                                reach: STEP,
+                                ..Coming::from(Entrance::Of(*row), (0.0, 0.0)).at((0.0, down))
+                            },
+                            vec![fill(0.0, down)],
+                        )
+                    })
+                    .collect(),
+            )
+        };
+        let mut watched = Watched::new();
+
+        for frame in 1..40 {
+            watched.at(frame, &list(&[1, 2, 3, 4, 5]));
+        }
+
+        for frame in 40..100 {
+            let (rows, _) = watched.at(frame, &list(&[1, 4, 5, 6, 7]));
+            let tops: Vec<f32> = rows.iter().map(|(rect, _)| rect.y).collect();
+
+            assert!(
+                tops[1..].windows(2).all(|two| two[1] - two[0] == STEP),
+                "{frame}: {tops:?}"
+            );
+        }
+
+        let (rows, moves) = watched.at(100, &list(&[1, 4, 5, 6, 7]));
+
+        assert_eq!((rows[4].0.y, moves), (4.0 * STEP, false));
     }
 
     #[test]
