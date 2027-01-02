@@ -180,7 +180,7 @@ impl Shortcuts {
         }
     }
 
-    fn told(&self, taken: &Taken, are_arranged: bool) -> String {
+    pub fn told(&self, taken: &Taken, are_arranged: bool) -> String {
         match taken {
             Taken::Always(fixed) => told_of_the_fixed(*fixed).0.to_owned(),
 
@@ -534,7 +534,7 @@ fn told_of_the_fixed(fixed: Fixed) -> (&'static str, &'static str) {
     }
 }
 
-fn name_of(does: Does, are_arranged: bool) -> &'static str {
+pub fn name_of(does: Does, are_arranged: bool) -> &'static str {
     match does {
         Does::StepLeft if are_arranged => words::does_focus_left(),
         Does::StepRight if are_arranged => words::does_focus_right(),

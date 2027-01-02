@@ -66,6 +66,7 @@ use crate::{
         fingers::{self, Fingers},
         gamepad::{self, GamepadPage},
         head_of, icon_of, key_care, keyboard,
+        macros::{self, MacrosPage},
         networks::{self, Networks},
         panel::{self, Remembered},
         people::{self, People},
@@ -119,6 +120,7 @@ pub struct SettingsApp {
     key_care: key_care::Care,
     system_security: SystemSecurity,
     gamepad: GamepadPage,
+    macros: MacrosPage,
     printers: Printers,
     phones: Phones,
     mice: pointing::Mice,
@@ -213,6 +215,7 @@ pub enum Message {
     KeyCare(key_care::Asked),
     SystemSecurity(system_security::Asked),
     Gamepad(gamepad::Asked),
+    Macros(macros::Asked),
     Printers(printers::Asked),
     Phones(phones::Asked),
     Mice(pointing::Asked),
@@ -333,6 +336,7 @@ impl SettingsApp {
 
         self.settings = settings.clone();
         self.gamepad.sync_settings(&self.settings);
+        self.macros.follow(&self.settings.macros);
         self.window_rules.reapply(&mut self.settings);
         self.window_rules.follow(&self.settings.rules);
         self.screens.mind(&self.settings);
@@ -479,6 +483,15 @@ impl SettingsApp {
         self.key_care.leave();
         self.networks.leave();
         self.gamepad.leave();
+
+        if self.page == Page::Macros && page != Page::Macros {
+            if let Some(change) = self.macros.commit_pending(&self.settings) {
+                self.change(&change, desk);
+            }
+
+            self.macros.leave();
+        }
+
         self.printers.leave();
         self.phones.leave(desk);
 
@@ -522,6 +535,13 @@ impl SettingsApp {
         self.look_at_the_phones(&desk.post());
         self.look_at_the_mice(&desk.post());
         self.look_at_the_gamepads(&desk.post());
+        self.look_at_the_macros(&desk.post());
+    }
+
+    fn look_at_the_macros(&mut self, post: &Post<Message>) {
+        let is_in_sight = self.page == Page::Macros && !self.is_out_of_sight;
+
+        self.macros.turn_to(is_in_sight, &self.settings, post);
     }
 
     fn look_at_the_gamepads(&mut self, post: &Post<Message>) {
@@ -584,6 +604,7 @@ impl SettingsApp {
             Page::Sound => self.quality.goes_back(),
             Page::Security => self.key_care.goes_back(),
             Page::Gamepad => self.gamepad.goes_back(),
+            Page::Macros => self.macros.goes_back(),
             Page::Printers => self.printers.goes_back(),
             Page::Phones => self.phones.goes_back(),
             _ => None,
@@ -827,7 +848,13 @@ impl SettingsApp {
     }
 
     fn is_found_on(&self, page: Page, sought: &[String]) -> bool {
-        let named = format!("{} {} {}", page.name(), page.about(), page.id()).to_lowercase();
+        let extra = if page == Page::Macros {
+            macros::search_words()
+        } else {
+            ""
+        };
+        let named =
+            format!("{} {} {} {extra}", page.name(), page.about(), page.id()).to_lowercase();
 
         sought.iter().all(|word| is_found_in(&named, word))
             || self.first_found_on(page, sought).is_some()
@@ -973,6 +1000,16 @@ impl App for SettingsApp {
         _: &Measure,
         desk: &mut Desk<Message>,
     ) -> Heeded {
+        if self.page == Page::Macros
+            && let Some((heeded, change)) = self.macros.hears(input, &self.settings)
+        {
+            if let Some(change) = change {
+                self.change(&change, desk);
+            }
+
+            return heeded;
+        }
+
         let Input::Key(event) = input else {
             return Heeded::Not;
         };
@@ -1093,6 +1130,7 @@ impl App for SettingsApp {
         self.look_at_the_phones(&desk.post());
         self.look_at_the_mice(&desk.post());
         self.look_at_the_gamepads(&desk.post());
+        self.look_at_the_macros(&desk.post());
     }
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
@@ -1106,6 +1144,12 @@ impl App for SettingsApp {
 
     fn asked_to_close(&mut self, desk: &mut Desk<Message>) {
         self.commit_the_rule(desk);
+
+        if let Some(change) = self.macros.commit_pending(&self.settings) {
+            self.change(&change, desk);
+        }
+
+        self.macros.leave();
         self.gamepad.leave();
         desk.close();
     }
@@ -1155,7 +1199,9 @@ impl App for SettingsApp {
             }),
             head: None,
             body: Element::entry_of("pages", (place.unwrap_or_default(), self.page.id()), shown),
-            foot: window_rules::foot(self).filter(|_| self.page == Page::WindowRules),
+            foot: window_rules::foot(self)
+                .filter(|_| self.page == Page::WindowRules)
+                .or_else(|| macros::foot(self).filter(|_| self.page == Page::Macros)),
         })
     }
 
@@ -1189,6 +1235,10 @@ impl App for SettingsApp {
         }
 
         if let Some(leaf) = window_rules::leaf(self, name) {
+            return Some(leaf);
+        }
+
+        if let Some(leaf) = macros::leaf(self, name) {
             return Some(leaf);
         }
 
@@ -1474,6 +1524,22 @@ impl App for SettingsApp {
                 }
             }
 
+            Message::Macros(macros::Asked::OpenStopShortcut) => {
+                self.turn_to(Page::Shortcuts, desk);
+                self.marked = Some(format!(
+                    "{}\t{}",
+                    words::shortcuts_group_programs(),
+                    words::does_stop_macros()
+                ));
+                desk.bring_into_view(sheet::MARKED);
+            }
+
+            Message::Macros(asked) => {
+                if let Some(change) = self.macros.take(asked, &self.settings, desk) {
+                    self.change(&change, desk);
+                }
+            }
+
             Message::Printers(asked) => self.printers.take(asked, desk),
             Message::Phones(asked) => self.phones.take(asked, desk),
 
@@ -1730,6 +1796,7 @@ fn done() -> Result<()> {
         key_care: key_care::Care::of_the_machine(),
         system_security: SystemSecurity::of_the_machine(),
         gamepad: GamepadPage::of_this_computer(),
+        macros: MacrosPage::of_this_computer(),
         printers: Printers::of_this_computer(),
         phones: Phones::of_this_computer(),
         mice: pointing::Mice::of_this_computer(),

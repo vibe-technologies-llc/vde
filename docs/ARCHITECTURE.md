@@ -681,6 +681,18 @@ shown, in `vde-keyring`, or in any `text-input-v3` field marked password, PIN, h
 can only know what a program declares: a password prompt in a terminal or an X11 window that does not speak `text-input` cannot
 be told apart from ordinary text.
 
+**The Macros page in Settings** (`vde-settings/src/pages/macros*`, `Page::Macros`) sits beside Gamepad in the Devices group and
+follows look C: a top list with per-macro switches, summaries, missing-field hints, a Safety card linking `stop-macros` to
+Shortcuts, and a deeper editor with a proportional timeline bar and reorderable step list. Trigger capture listens for keyboard
+chords, mouse buttons (refusing left click and warning on right click, VDE shortcut clashes via `Bindings::taken`, and duplicate
+macro triggers), and live gamepad buttons through `vde_pads::LivePad`, with a keyboard-accessible picker leaf alongside it.
+Recording runs `MacroRecorder` on a worker thread so the drawing thread never blocks; because compositor recording intercepts
+keys, clicks and wheel over Settings while pointer motion still arrives, the page tracks the Stop button rectangle against
+`Input::Pointed` and drops a recorded left click landed there while stopping the recorder, and when the `stop-macros` chord
+ends recording it trims only the trailing modifier/key presses belonging to that chord without touching modifiers held earlier
+for other steps. Macro names are drafted locally and committed only on Enter, leaving the editor or closing the window so half-typed
+text is never written, and external `settings.toml` reloads are taken over while preserving stable macro IDs.
+
 **What can be picked is data that is built in** (`vde-emoji`): every emoji of Unicode 18.0, all of which Noto Color Emoji draws, symbols
 and special letters, with their names and search words in the four languages. `assets/unicode/items.txt` holds them in the usual
 order, with the patterns by which tones are put on, and one file beside it for each language says one line for each of them; only that

@@ -23,7 +23,7 @@ use crate::{
     kept::{Kept, Tab},
 };
 
-const INTO: &str = "/tmp/claude-1000/-home-fedora-vde/ba71b0f9-2131-4d8b-be2e-52a2135f19c9/scratchpad/sprint/fonts-everybody/pictures";
+const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/fonts");
 const USUAL: (u32, u32) = (1000, 660);
 
 #[derive(Clone, Copy)]
