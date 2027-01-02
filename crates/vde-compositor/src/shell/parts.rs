@@ -590,10 +590,8 @@ impl Shell {
 
     fn cast_those(&self, layer: Layer, is_meant: impl Fn(&ShellPart) -> bool, cast: &mut Cast) {
         for part in &self.parts {
-            let is_of_the_past = part.station == Station::List && self.switching.is_none();
             let is_cast = part.is_shown
                 && !part.bearing.is_away
-                && !is_of_the_past
                 && !self.asking.hangs_at_any(part.surface)
                 && self.layer_of(part) == layer;
 
@@ -616,10 +614,6 @@ impl Shell {
                     |placed| {
                         self.place(part.surface, origin, placed);
                         self.place_the_miniatures(part.surface, origin, placed);
-
-                        if part.station == Station::List {
-                            self.place_the_listed(origin, placed);
-                        }
                     },
                 );
             }
@@ -704,7 +698,6 @@ impl Shell {
                 Kind::Menu {
                     grows_from,
                     shows_windows: false,
-                    is_the_switcher: part.station == Station::List,
                     card,
                     hinge: card.zip(grows_from).and_then(|(card, from)| {
                         self.hinge_at(card, Rect::new(from.x, from.y, 0, 0), screen)
@@ -1533,7 +1526,7 @@ impl Dispatch<VdeShellV1, ()> for Shell {
             }
 
             vde_shell_v1::Request::GetSwitching { id } => {
-                shell.switchers.push(data.init(id, ()));
+                data.init(id, ());
             }
 
             vde_shell_v1::Request::GetIcons { id } => {

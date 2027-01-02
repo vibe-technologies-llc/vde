@@ -75,6 +75,7 @@ impl Shell {
         self.keep_moving();
         self.look_below_the_pointer_when_due();
         self.stride_again_when_due();
+        self.linger_no_longer_when_due();
         self.ask_the_x_server_no_longer_when_due();
         self.follow_the_pointer_once_it_rested();
         self.wait_no_longer_for_owed_pictures();
@@ -147,6 +148,7 @@ impl Shell {
             .chain(self.paces_what_is_out_of_sight_next())
             .chain(self.looks_below_the_pointer_again_at())
             .chain(self.strides_again_at())
+            .chain(self.lingers_until())
             .chain(self.asks_the_x_server_until())
             .chain(self.follows_the_pointer_at())
             .chain(self.waits_for_an_owed_picture_until())

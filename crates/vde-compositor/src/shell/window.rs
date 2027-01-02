@@ -1460,6 +1460,7 @@ impl Dispatch<XdgToplevel, WindowId> for Shell {
                 if let Some(toplevel) = shell.toplevels.get_mut(window) {
                     toplevel.title = title;
                     shell.is_stale |= toplevel.wants_a_bar;
+                    shell.is_stale |= shell.has_a_switcher();
                     shell.rule(*window);
                     shell.tell_the_watchers();
                 }

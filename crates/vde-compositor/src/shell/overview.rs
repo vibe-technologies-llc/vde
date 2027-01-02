@@ -14,13 +14,18 @@ use super::{
     switching::whole_notches,
 };
 
-pub const CORNER_OF_A_DESK: i32 = 8;
+pub const CORNER_OF_A_DESK: i32 = 7;
 pub const CORNER_FROM_ABOVE: i32 = 10;
-pub const RING: i32 = 3;
+pub const RING: i32 = 2;
 pub const SIDE_OF_AN_ICON: i32 = 20;
 
-const BELOW_A_WINDOW: i32 = 36;
+const FROM_A_WINDOW_TO_ITS_TITLE: i32 = 10;
+const TITLE_OF_A_WINDOW: i32 = 20;
+const BELOW_A_WINDOW: i32 = FROM_A_WINDOW_TO_ITS_TITLE + TITLE_OF_A_WINDOW;
+const FROM_A_DESK_TO_ITS_NAME: i32 = 8;
+const NAME_OF_A_DESK: i32 = 16;
 const MIDDLE: u16 = 0x112;
+const RIGHT: u16 = 0x111;
 const ESCAPE: u16 = 1;
 const ENTER: u16 = 28;
 const SPACE: u16 = 57;
@@ -38,7 +43,12 @@ pub type SeenFromAbove = (Vec<(WindowId, Rect, bool)>, Option<WindowId>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fill {
     Desk,
-    AroundADesk { is_shown: bool },
+    AroundADesk { is_marked: bool },
+    NameOfADesk { desk: u32, is_shown: bool },
+    AnotherDesk { is_pointed: bool },
+    NameOfAnotherDesk,
+    NoWindows,
+    Switcher,
     AroundTheChosen,
     Title(SurfaceId),
     Close { is_pointed: bool },
@@ -68,10 +78,17 @@ pub struct Overview {
     was_moving: bool,
     pub(super) chosen: Option<WindowId>,
     is_close_pointed: bool,
+    desk_pointed: Option<OfTheDesks>,
     scrolled_by: f64,
     pressed: Option<Pressed>,
     went: HashMap<WindowId, Rect>,
     glides: HashMap<WindowId, Glide>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OfTheDesks {
+    Desk(u32),
+    Another,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -112,6 +129,7 @@ impl Overview {
             was_moving: true,
             chosen: None,
             is_close_pointed: false,
+            desk_pointed: None,
             scrolled_by: 0.0,
             pressed: None,
             went: HashMap::new(),
@@ -278,65 +296,69 @@ impl Shell {
     }
 
     fn room_for_windows(&self, screen: &Screen) -> Rect {
-        const AROUND: i32 = 48;
-        const FROM_THE_DESKS: i32 = 20;
+        const ASIDE: i32 = 48;
+        const BELOW_THE_NAMES: i32 = 30;
+        const FROM_THE_FOOT: i32 = 8;
 
         let free = self.free_on(screen);
         let top = self
             .desks_from_above(screen)
             .first()
-            .map_or(free.origin.y, |(_, area)| area.bottom() - FROM_THE_DESKS);
+            .map_or(free.origin.y, |(_, area)| {
+                name_below(*area).bottom() + BELOW_THE_NAMES
+            });
 
         Rect::new(
-            free.origin.x,
+            free.origin.x + ASIDE,
             top,
-            free.size.width,
+            (free.size.width - 2 * ASIDE).max(1),
             free.bottom()
                 .saturating_sub(top)
-                .saturating_sub(BELOW_A_WINDOW - AROUND / 2),
+                .saturating_sub(BELOW_A_WINDOW + FROM_THE_FOOT)
+                .max(1),
         )
-        .inset(AROUND)
     }
 
-    fn desks_from_above(&self, screen: &Screen) -> Vec<(u32, Rect)> {
-        const PART_OF_THE_SCREEN: i32 = 8;
+    fn desks_from_above(&self, screen: &Screen) -> Vec<(OfTheDesks, Rect)> {
+        const OF_A_HUNDRED: i32 = 11;
         const FROM_THE_EDGE: i32 = 20;
         const BETWEEN: i32 = 16;
 
-        let count = self.desktop.desks();
-
-        if count < 2 {
-            return Vec::new();
-        }
-
         let free = self.free_on(screen);
         let whole = screen.area.size;
-        let most = ((free.size.width - 2 * FROM_THE_EDGE - BETWEEN * (count as i32 - 1))
-            / count as i32)
-            .max(1);
+        let count = self.desktop.desks();
+        let has_another = count < vde_config::Desks::MOST;
 
-        let width = (free.size.height / PART_OF_THE_SCREEN * whole.width / whole.height.max(1))
-            .clamp(1, most);
+        let gaps = BETWEEN * (count as i32 - 1 + i32::from(has_another));
+        let room = (free.size.width - 2 * FROM_THE_EDGE - gaps).max(1);
+        let parts = i64::from(count) * i64::from(whole.width)
+            + i64::from(if has_another { whole.height } else { 0 });
+        let most = (i64::from(room) * i64::from(whole.width) / parts.max(1)) as i32;
+
+        let width = (whole.width * OF_A_HUNDRED / 100).clamp(1, most.max(1));
         let height = (width * whole.height / whole.width.max(1)).max(1);
-        let wide = width * count as i32 + BETWEEN * (count as i32 - 1);
-        let left = free.origin.x + (free.size.width - wide) / 2;
+        let another = has_another.then_some((OfTheDesks::Another, height));
+        let widths = (0..count)
+            .map(|desk| (OfTheDesks::Desk(desk), width))
+            .chain(another);
+        let wide = width * count as i32 + another.map_or(0, |(_, width)| width) + gaps;
 
-        (0..count)
-            .map(|desk| {
-                let x = left + desk as i32 * (width + BETWEEN);
+        let mut left = free.origin.x + (free.size.width - wide) / 2;
 
-                (
-                    desk,
-                    Rect::new(x, free.origin.y + FROM_THE_EDGE, width, height),
-                )
+        widths
+            .map(|(which, width)| {
+                let area = Rect::new(left, free.origin.y + FROM_THE_EDGE, width, height);
+
+                left += width + BETWEEN;
+                (which, area)
             })
             .collect()
     }
 
     fn spots_on(&self, screen: &Screen) -> Vec<Spot> {
         const BETWEEN: Size = Size {
-            width: 28,
-            height: 20 + BELOW_A_WINDOW,
+            width: 30,
+            height: 24 + BELOW_A_WINDOW,
         };
 
         let windows = self.windows_on(screen);
@@ -410,8 +432,16 @@ impl Shell {
             .filter(|_| !is_shown_alone && !self.is_locked())
         else {
             return match subject {
-                Subject::AllAsItMoves => self.laid_as_it_moves(),
-                Subject::AllAtRest => self.cast().placed.into_iter().map(Laid::of).collect(),
+                Subject::AllAsItMoves | Subject::AllAtRest => {
+                    let mut laid = if subject == Subject::AllAsItMoves {
+                        self.laid_as_it_moves()
+                    } else {
+                        self.cast().placed.into_iter().map(Laid::of).collect()
+                    };
+
+                    self.lay_the_switcher(&mut laid);
+                    laid
+                }
 
                 Subject::Window(_) | Subject::Panel(_) => {
                     self.placed_of(subject).into_iter().map(Laid::of).collect()
@@ -427,7 +457,15 @@ impl Shell {
         self.lay_parts(&[Layer::Ground, Layer::Below], darkened(seen), &mut laid);
 
         for screen in &self.screens {
-            self.lay_the_desks(screen, seen, &mut laid);
+            self.lay_the_desks(overview, screen, seen, &mut laid);
+
+            if self.windows_on(screen).is_empty() {
+                laid.push(Laid::Plate(Plate {
+                    area: in_the_middle(self.room_for_windows(screen)),
+                    fill: Fill::NoWindows,
+                    opacity: seen as f32,
+                }));
+            }
         }
 
         let (carried, still): (Vec<Spot>, Vec<Spot>) =
@@ -460,9 +498,18 @@ impl Shell {
         }));
     }
 
-    fn lay_the_desks(&self, screen: &Screen, share: f64, laid: &mut Vec<Laid>) {
-        for (desk, area) in self.desks_from_above(screen) {
-            let plate = |fill| {
+    fn lay_the_desks(
+        &self,
+        overview: &Overview,
+        screen: &Screen,
+        share: f64,
+        laid: &mut Vec<Laid>,
+    ) {
+        let carries = overview.pressed.is_some_and(|pressed| pressed.is_carried);
+
+        for (which, area) in self.desks_from_above(screen) {
+            let is_pointed = overview.desk_pointed == Some(which);
+            let plate = |area, fill| {
                 Laid::Plate(Plate {
                     area,
                     fill,
@@ -470,7 +517,15 @@ impl Shell {
                 })
             };
 
-            laid.push(plate(Fill::Desk));
+            let OfTheDesks::Desk(desk) = which else {
+                laid.push(plate(area, Fill::AnotherDesk { is_pointed }));
+                laid.push(plate(around_a_name(area), Fill::NameOfAnotherDesk));
+                continue;
+            };
+            let is_shown = desk == self.desktop.shown_on(&screen.shown.name);
+            let is_marked = is_shown || carries && is_pointed;
+
+            laid.push(plate(area, Fill::Desk));
 
             let within = |placed: Placed| {
                 let placed = placed.carried(screen.area, area);
@@ -506,9 +561,14 @@ impl Shell {
                 );
             }
 
-            laid.push(plate(Fill::AroundADesk {
-                is_shown: desk == self.desktop.shown_on(&screen.shown.name),
-            }));
+            laid.push(plate(
+                area.inset(if is_marked { -RING } else { -1 }),
+                Fill::AroundADesk { is_marked },
+            ));
+            laid.push(plate(
+                around_a_name(area),
+                Fill::NameOfADesk { desk, is_shown },
+            ));
         }
     }
 
@@ -549,7 +609,7 @@ impl Shell {
             })
         }));
 
-        if is_chosen {
+        if is_chosen || spot.is_carried {
             laid.push(plate(area.inset(-RING), Fill::AroundTheChosen));
         }
 
@@ -597,12 +657,12 @@ impl Shell {
             .map(|spot| spot.window)
     }
 
-    fn desk_from_above(&self, at: Point) -> Option<u32> {
+    fn desk_from_above(&self, at: Point) -> Option<OfTheDesks> {
         self.screens
             .iter()
             .flat_map(|screen| self.desks_from_above(screen))
-            .find(|(_, area)| area.holds(at))
-            .map(|(desk, _)| desk)
+            .find(|(_, area)| area.holds(at) || name_below(*area).holds(at))
+            .map(|(which, _)| which)
     }
 
     pub(super) fn point_from_above(&mut self) {
@@ -615,9 +675,13 @@ impl Shell {
 
         let closes = self.close_from_above(at).filter(|_| is_free);
         let below = closes.or_else(|| self.window_from_above(at).filter(|_| is_free));
+        let desk = self.desk_from_above(at).filter(|_| is_free);
         let Some(overview) = &mut self.overview else {
             return;
         };
+
+        self.is_stale |= overview.desk_pointed != desk;
+        overview.desk_pointed = desk;
 
         if let Some(pressed) = &mut overview.pressed {
             let away = (at.x - pressed.from.x)
@@ -666,10 +730,15 @@ impl Shell {
                 });
 
                 match desk {
-                    Some(desk) if desk != self.desktop.shown_on(&screen) => {
+                    Some(OfTheDesks::Desk(desk)) if desk != self.desktop.shown_on(&screen) => {
                         self.go_to_the_desk(desk, &screen);
                     }
 
+                    Some(OfTheDesks::Another) => {
+                        self.add_a_desk();
+                    }
+
+                    Some(OfTheDesks::Desk(_)) => {}
                     _ if window.is_none() => self.leave_the_overview(),
                     _ => {}
                 }
@@ -677,6 +746,12 @@ impl Shell {
 
             (LEFT, false, Some(pressed)) if pressed.is_carried => {
                 self.is_stale = true;
+
+                let desk = match desk {
+                    Some(OfTheDesks::Desk(desk)) => Some(desk),
+                    Some(OfTheDesks::Another) => self.add_a_desk(),
+                    None => None,
+                };
 
                 if let Some(desk) = desk {
                     self.drop_on_the_desk(pressed.window, desk, &screen);
@@ -691,8 +766,34 @@ impl Shell {
                 }
             }
 
+            (RIGHT, true, _) => {
+                if let Some(window) = window {
+                    self.choose_from_above(window);
+                    self.show_the_menu_of_a_window_from_above(window, at);
+                }
+            }
+
             _ => {}
         }
+    }
+
+    fn show_the_menu_of_a_window_from_above(&self, window: WindowId, at: Point) {
+        let head = self.desktop.head_of(window);
+        let Some(lies) = self
+            .desktop
+            .window(head)
+            .map(|head| self.area_of_window(head).origin)
+        else {
+            return;
+        };
+
+        self.show_the_menu_of(
+            head,
+            Point {
+                x: at.x.saturating_sub(lies.x),
+                y: at.y.saturating_sub(lies.y),
+            },
+        );
     }
 
     pub(super) fn windows_from_above(&self) -> Option<SeenFromAbove> {
@@ -797,31 +898,61 @@ impl Shell {
     }
 
     pub(super) fn searches_from_above(&mut self, code: u16) {
-        if self.is_seen_from_above() && self.seat.writes_a_letter(code) {
+        let is_free = self.is_seen_from_above() && self.menu().is_none();
+
+        if is_free && self.seat.writes_a_letter(code) {
             self.search();
         }
     }
 }
 
 const fn title_below(window: Rect) -> Rect {
-    const FROM_THE_WINDOW: i32 = 8;
     const ASIDE: i32 = 12;
 
     Rect::new(
         window.origin.x - ASIDE,
-        window.bottom() + FROM_THE_WINDOW,
+        window.bottom() + FROM_A_WINDOW_TO_ITS_TITLE,
         window.size.width + 2 * ASIDE,
-        BELOW_A_WINDOW - FROM_THE_WINDOW,
+        TITLE_OF_A_WINDOW,
+    )
+}
+
+const fn name_below(desk: Rect) -> Rect {
+    Rect::new(
+        desk.origin.x,
+        desk.bottom() + FROM_A_DESK_TO_ITS_NAME,
+        desk.size.width,
+        NAME_OF_A_DESK,
+    )
+}
+
+const fn around_a_name(desk: Rect) -> Rect {
+    const ROOM_FOR_ITS_SHADOW: i32 = 4;
+
+    name_below(desk).inset(-ROOM_FOR_ITS_SHADOW)
+}
+
+const fn in_the_middle(room: Rect) -> Rect {
+    const SIZE: Size = Size {
+        width: 320,
+        height: 66,
+    };
+
+    Rect::new(
+        room.origin.x + (room.size.width - SIZE.width) / 2,
+        room.origin.y + (room.size.height - SIZE.height) / 2,
+        SIZE.width,
+        SIZE.height,
     )
 }
 
 const fn close_of(window: Rect) -> Rect {
-    const SIDE: i32 = 28;
-    const INWARD: i32 = 4;
+    const SIDE: i32 = 26;
+    const INWARD: i32 = 8;
 
     Rect::new(
-        window.right() - SIDE / 2 - INWARD,
-        window.origin.y - SIDE / 2 + INWARD,
+        window.right() - SIDE - INWARD,
+        window.origin.y + INWARD,
         SIDE,
         SIDE,
     )
@@ -899,7 +1030,7 @@ fn away_from(from: Rect, to: Rect, toward: Edge) -> Option<i64> {
 }
 
 fn darkened(share: f64) -> f32 {
-    const LEFT_OVER: f64 = 0.4;
+    const LEFT_OVER: f64 = 0.58;
 
     (1.0 - share * (1.0 - LEFT_OVER)) as f32
 }

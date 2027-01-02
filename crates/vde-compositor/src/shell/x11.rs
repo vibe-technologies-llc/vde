@@ -356,7 +356,6 @@ impl Shell {
                 Kind::Menu {
                     grows_from: Some(self.where_it_grows_from(area, screen)),
                     shows_windows: false,
-                    is_the_switcher: false,
                     card: None,
                     hinge: None,
                 }
@@ -544,7 +543,7 @@ impl Shell {
         }
 
         if before.icon != now.icon {
-            self.icon_changed(window);
+            self.is_stale = true;
         }
 
         self.tell_the_watchers();

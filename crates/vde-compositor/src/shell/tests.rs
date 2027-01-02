@@ -60,6 +60,7 @@ mod seen_panels;
 mod sessions;
 mod sight;
 mod snapping;
+mod switcher_drawn;
 mod switching;
 mod tablets;
 mod toplevels;
@@ -254,8 +255,6 @@ struct Heard {
     told_locked: Vec<bool>,
     groups: Vec<desks::Group>,
     pages: Vec<desks::Page>,
-    switched: Vec<String>,
-    switched_icons: Vec<switching::SwitchedIcon>,
     pings: Vec<(XdgWmBase, u32)>,
     seen: Vec<(String, [i32; 4], bool, String)>,
     screen_in_use: Option<String>,

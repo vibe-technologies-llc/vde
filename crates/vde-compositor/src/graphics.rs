@@ -12,7 +12,7 @@ use std::{
 
 use rustix::fs::makedev;
 use vde_color::{Described, Filter, looks_otherwise};
-use vde_config::Glass;
+use vde_config::{Glass, Pane};
 use vde_core::{DeviceNumber, DmaBuf, Layout, Point, Rect, Rgb, Rgba, Scale, Seen, Size};
 use vde_edid::Edid;
 use vde_render::{Content, Framed, Image, Meter, Parcel, Picture, Quad, Renderer, Scene};
@@ -42,7 +42,7 @@ use crate::{
         SeenControl, Shape, Shell, Stale, Subject, SurfaceId, View, Written,
     },
     stage::Stage,
-    titles::{Titles, cut_of},
+    titles::{Manner, Titles, cut_of},
     trouble::Trouble,
 };
 
@@ -1811,6 +1811,25 @@ impl Graphics {
                     fill: Fill::Title(frame),
                     ..
                 }) if view.is_for_others && shell.is_kept_from_captures(*frame) => continue,
+
+                Laid::Plate(Plate {
+                    fill: Fill::Switcher,
+                    ..
+                }) => {
+                    self.titles.draw_the_switcher(
+                        (shell, self.renderer.letters()),
+                        |area| moved(in_pixels(area)),
+                        &Manner {
+                            scale,
+                            glass: Some(*shell.glass()).filter(|glass| {
+                                glass.is_behind(Pane::Search) && !monitor.trouble.is_without_blur()
+                            }),
+                            is_for_others: view.is_for_others,
+                        },
+                        &mut scene,
+                    );
+                    continue;
+                }
 
                 Laid::Plate(plate) => {
                     self.titles.draw_a_plate(

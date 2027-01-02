@@ -257,9 +257,11 @@ impl Shell {
             );
         }
 
-        if self.switching.is_some() {
-            shown.extend(self.listed.iter().map(|(window, _)| *window));
-        }
+        shown.extend(
+            self.pictured_while_switching()
+                .into_iter()
+                .map(|(window, _)| window),
+        );
 
         shown.extend(self.miniatures.seen());
 

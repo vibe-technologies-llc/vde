@@ -37,7 +37,6 @@ pub enum Kind {
     Menu {
         grows_from: Option<Point>,
         shows_windows: bool,
-        is_the_switcher: bool,
         card: Option<Rect>,
         hinge: Option<Hinge>,
     },
@@ -159,16 +158,6 @@ impl Kind {
 
     const fn is_still(self) -> bool {
         matches!(self, Self::Window { is_still: true, .. })
-    }
-
-    const fn is_the_switcher(self) -> bool {
-        matches!(
-            self,
-            Self::Menu {
-                is_the_switcher: true,
-                ..
-            }
-        )
     }
 
     const fn has_a_desk(self) -> bool {
@@ -645,7 +634,7 @@ impl Moving {
         cause: Cause,
         passage: Passage,
     ) -> Option<Plan> {
-        if actor.kind.is_still() || actor.kind.is_the_switcher() {
+        if actor.kind.is_still() {
             return None;
         }
 

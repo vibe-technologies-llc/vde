@@ -1,7 +1,6 @@
 mod error;
 mod icons;
 mod programs;
-mod switcher;
 mod words;
 
 use std::{
@@ -22,12 +21,12 @@ use vde_toolkit::{
     App, Asking, Command, Desk, Element, Place, Ready,
     config::Settings,
     theme::Appearance,
-    wayland::{Bell, Choosing, Summons, Switches, Switching, token_to_come_to_the_front},
+    wayland::{Bell, Choosing, Summons, token_to_come_to_the_front},
     widgets::{Icon, Question, Standing},
 };
 use vde_words::common;
 
-use crate::{error::Result, programs::Programs, switcher::Pictures};
+use crate::{error::Result, programs::Programs};
 
 const CHOOSES: &str = "--choose";
 
@@ -43,11 +42,6 @@ struct Launcher {
     search: Search,
     sum: Option<Finding>,
     found: Vec<Finding>,
-}
-
-enum Wish {
-    Start,
-    Switch(Switching),
 }
 
 #[derive(Clone, Debug)]
@@ -523,29 +517,11 @@ fn done() -> Result<()> {
     }
 
     let mut summons = Summons::awaited(&[Choosing::BySearch])?;
-    let (says, wishes) = channel();
-    let is_asked = says.clone();
-
-    Switches::watched()?.tell(move |switching| {
-        let _ = says.send(Ok(Wish::Switch(switching)));
-    });
-    thread::spawn(move || {
-        loop {
-            let wish = summons.wait().map(|_| Wish::Start);
-            let is_over = wish.is_err();
-
-            if is_asked.send(wish).is_err() || is_over {
-                return;
-            }
-        }
-    });
-
     let ready = Ready::new()?;
     let shelf = Arc::<Mutex<Shelf>>::default();
     let filled = Arc::clone(&shelf);
     let dress = dress_of(&ready.settings());
     let kept = Programs::read_by(programs_here);
-    let pictures = Pictures::default();
 
     icons::are_found(Arc::clone(&shelf), kept.clone())?;
     kept.read_anew(move |all| {
@@ -556,31 +532,16 @@ fn done() -> Result<()> {
         });
     });
 
-    for wish in wishes {
-        match wish? {
-            Wish::Start => ready.run(Launcher::new(
-                false,
-                Vec::new(),
-                kept.clone(),
-                Arc::clone(&shelf),
-                ready.settings(),
-            ))?,
-
-            Wish::Switch(switching) => switcher::show(
-                switching,
-                ready.settings().windows.switcher,
-                switcher::Faces {
-                    pictures: pictures.clone(),
-                    programs: kept.clone(),
-                    shelf: Arc::clone(&shelf),
-                    dress: dress_of(&ready.settings()),
-                },
-                &ready,
-            )?,
-        }
+    loop {
+        summons.wait()?;
+        ready.run(Launcher::new(
+            false,
+            Vec::new(),
+            kept.clone(),
+            Arc::clone(&shelf),
+            ready.settings(),
+        ))?;
     }
-
-    Ok(())
 }
 
 #[cfg(test)]

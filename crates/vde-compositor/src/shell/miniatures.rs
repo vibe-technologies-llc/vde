@@ -195,18 +195,24 @@ impl Shell {
     }
 
     pub(super) fn screens_that_show_small(&self, id: SurfaceId) -> Vec<String> {
-        if self.miniatures.on.is_empty() {
+        if self.miniatures.on.is_empty() && !self.has_a_switcher() {
             return Vec::new();
         }
 
         let Some(window) = self.window_of(id) else {
             return Vec::new();
         };
+        let switcher = self.screen_of_the_switcher().filter(|_| {
+            self.pictured_while_switching()
+                .iter()
+                .any(|(pictured, _)| *pictured == window)
+        });
 
         self.shown_small()
             .filter(|(_, shown)| *shown == window)
             .filter_map(|(on, _)| self.surfaces.get(&on))
             .flat_map(|surface| surface.on.iter().cloned())
+            .chain(switcher.map(str::to_owned))
             .collect()
     }
 

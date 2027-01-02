@@ -216,7 +216,7 @@ impl Shell {
         let overview = listed(words::all_windows(), items);
 
         Some(match self.desk_in_use() {
-            Some(desk) => overview.described(words::desktop_numbered(desk + 1)),
+            Some(desk) => overview.described(self.name_of_the_desk(desk)),
             None => overview,
         })
     }

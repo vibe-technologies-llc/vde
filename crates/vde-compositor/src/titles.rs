@@ -1,9 +1,12 @@
 mod control;
 mod from_above;
+mod switcher;
 
 use std::{cell::RefCell, collections::HashMap, time::Instant};
 
 use from_above::Below;
+pub use switcher::Manner;
+use switcher::Tiled;
 use vde_core::{Picture, Rect, Rgb, Rgba, Scale};
 use vde_render::{Letters, Quad, Round as Cut, Scene, Sketched, Writing};
 use vde_theme::{Wear, contrast, mixed};
@@ -27,11 +30,17 @@ struct Titled {
     shapes: Vec<Shape>,
 }
 
+struct DrawnTile {
+    tiled: Tiled,
+    shapes: Vec<Shape>,
+}
+
 pub struct Titles {
     head: Letterhead,
     seen_from_above: RefCell<HashMap<(SurfaceId, Scale), Below>>,
     measures: RefCell<HashMap<Scale, Measure>>,
     drawn: RefCell<HashMap<(SurfaceId, Scale, bool), Titled>>,
+    tiled: RefCell<HashMap<(SurfaceId, Scale), DrawnTile>>,
 }
 
 impl Titles {
@@ -43,6 +52,7 @@ impl Titles {
             seen_from_above: RefCell::default(),
             measures: RefCell::default(),
             drawn: RefCell::default(),
+            tiled: RefCell::default(),
         }
     }
 
@@ -66,6 +76,9 @@ impl Titles {
             .borrow_mut()
             .retain(|(known, ..), _| *known != frame);
         self.seen_from_above
+            .borrow_mut()
+            .retain(|(known, _), _| *known != frame);
+        self.tiled
             .borrow_mut()
             .retain(|(known, _), _| *known != frame);
     }

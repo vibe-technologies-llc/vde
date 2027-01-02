@@ -5,6 +5,7 @@ mod asked_keys;
 mod asking;
 mod beating;
 mod blurring;
+mod board;
 mod buffer;
 mod capture;
 mod cards;
@@ -106,7 +107,7 @@ use std::{
 };
 
 use vde_color::{Described, Stored};
-use vde_config::{Corner, Permitted};
+use vde_config::{Corner, Permitted, Switcher};
 use vde_core::{Point, Rect, Seen, Size};
 use vde_input::Keys;
 use vde_kms::Timelines;
@@ -115,7 +116,7 @@ use vde_protocol::{
         vde_asking_v1::VdeAskingV1, vde_film_colours_v1::VdeFilmColoursV1,
         vde_film_frames_v1::VdeFilmFramesV1, vde_knobs_v1::VdeKnobsV1,
         vde_lookout_v1::VdeLookoutV1, vde_macros_v1::VdeMacrosV1, vde_passes_v1::VdePassesV1,
-        vde_regions_v1::VdeRegionsV1, vde_shell_v1::VdeShellV1, vde_switching_v1::VdeSwitchingV1,
+        vde_regions_v1::VdeRegionsV1, vde_shell_v1::VdeShellV1,
     },
     session_management::server::xdg_session_manager_v1::XdgSessionManagerV1,
     x11::server::vde_x11_v1::VdeX11V1,
@@ -265,7 +266,7 @@ use self::{
     snapping::{Hovering, Indicator, Landing},
     sticking::Sticking,
     surface::{Change, Part, Queued, Region, Role, Surface},
-    switching::Switching,
+    switching::{Lingering, Switching},
     tablets::Tablets,
     toplevels::{ForeignManager, Listener},
     touching::Touches,
@@ -280,6 +281,7 @@ use self::{
 pub use self::{
     answering::{Stands, is_the_computer_busy},
     blurring::Behind,
+    board::{Shows, Tile},
     buffer::{Attached, Buffer, Fence, Lending},
     capture::{Capture, PointerLook, Subject, View},
     cards::KnownCard,
@@ -302,7 +304,7 @@ pub use self::{
     shaken::Shaken,
     shm::Buffer as Written,
     surface::{Rows, SurfaceId, Unread},
-    switching::Stride,
+    switching::{SeenSwitcher, Stride, Switched},
     voiced::Voiced,
 };
 
@@ -450,15 +452,16 @@ pub struct Shell {
     seen_at: Option<Duration>,
     buttons_elsewhere: HashMap<(WindowId, SurfaceId), Rect>,
     switching: Option<Switching>,
-    listed: Vec<(WindowId, Rect)>,
-    to_be_listed: Vec<WindowId>,
+    lingering: Option<Lingering>,
+    switched_by: Switcher,
+    names_of_desks: Vec<String>,
+    wished_desks: Option<u32>,
     miniatures: Miniatures,
     overview: Option<Overview>,
     moving: Moving,
     panes: Panes,
     frames: Frames,
     icons: Icons,
-    switchers: Vec<VdeSwitchingV1>,
     seat: Seat,
     following: Following,
     unused: Unused,
@@ -679,15 +682,16 @@ impl Shell {
             seen_at: None,
             buttons_elsewhere: HashMap::new(),
             switching: None,
-            listed: Vec::new(),
-            to_be_listed: Vec::new(),
+            lingering: None,
+            switched_by: Switcher::default(),
+            names_of_desks: Vec::new(),
+            wished_desks: None,
             miniatures: Miniatures::default(),
             overview: None,
             moving: Moving::default(),
             panes: Panes::default(),
             frames: Frames::default(),
             icons: Icons::default(),
-            switchers: Vec::new(),
             seat: Seat::with(keys)?,
             following: Following::default(),
             unused: Unused::default(),
@@ -1074,7 +1078,6 @@ impl Shell {
         let kind = Kind::Menu {
             grows_from,
             shows_windows: self.has_miniatures(popup.surface),
-            is_the_switcher: false,
             card: None,
             hinge: self.hinge_of(popup, area, screen),
         };
@@ -1466,7 +1469,7 @@ impl Shell {
                 if icon_changed {
                     self.ask_for_icons();
                     self.tell_the_watchers();
-                    self.icon_changed(window);
+                    self.is_stale |= self.has_a_switcher();
                 } else if lies != lay && !self.is_in_the_hand(window) {
                     self.tell_the_watchers();
                 }

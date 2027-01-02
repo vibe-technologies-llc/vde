@@ -92,10 +92,11 @@ pub struct Time {
     pub hours: Hours,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Desks {
     pub count: u32,
+    pub names: Vec<String>,
     #[serde(rename = "each-screen-its-own")]
     pub are_apart: bool,
     #[serde(rename = "follow-the-window")]
@@ -1260,6 +1261,7 @@ impl Default for Desks {
     fn default() -> Self {
         Self {
             count: 4,
+            names: Vec::new(),
             are_apart: false,
             follows_the_window: true,
         }

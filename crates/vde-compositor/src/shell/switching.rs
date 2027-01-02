@@ -1,19 +1,22 @@
-use std::{os::fd::AsFd, time::Duration};
+use std::time::Duration;
 
+use vde_config::Switcher;
 use vde_core::{Edge, Point, Rect, Size};
 use vde_protocol::server::vde_switching_v1::{self, VdeSwitchingV1};
 use vde_wm::WindowId;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, backend::ClientId};
+use wayland_server::{Client, DataInit, Dispatch, DisplayHandle};
 
 use super::{
-    Placed, Shell,
-    icons::{SENT_ICON, held},
-    overview::clipped,
-    parts::Station,
+    Piece, Placed, Round, Shell,
+    board::{self, Board},
+    overview::{Fill, Laid, Plate, clipped},
+    surface::SurfaceId,
 };
 
 const LEFT: u16 = 0x110;
 const MIDDLE: u16 = 0x112;
+const SHADOW_OF_THE_SWITCHER: i32 = 22;
+const SEEN_AT_LEAST: Duration = Duration::from_millis(150);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stride {
@@ -26,10 +29,43 @@ pub struct Switching {
     latest_first: Vec<WindowId>,
     at: usize,
     only_of: Option<String>,
+    screen: String,
+    first_row: usize,
+    began: Duration,
     pointer_was_at: Option<(f64, f64)>,
-    below_the_pointer: Option<usize>,
+    pointed: Option<Pointed>,
     strides_again: Option<(Stride, Duration)>,
     scrolled_by: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Pointed {
+    at: usize,
+    is_at_the_cross: bool,
+}
+
+#[derive(Debug)]
+pub struct Lingering {
+    switching: Switching,
+    until: Duration,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Switched {
+    pub window: WindowId,
+    pub frame: SurfaceId,
+    pub title: String,
+    pub desk: Option<u32>,
+    pub is_put_away: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct SeenSwitcher {
+    pub board: Board,
+    pub windows: Vec<Switched>,
+    pub chosen: usize,
+    pub pointed: Option<usize>,
+    pub is_cross_pointed: bool,
 }
 
 pub(super) fn whole_notches(scrolled_by: &mut f64, notches: f64) -> i32 {
@@ -78,6 +114,8 @@ impl Shell {
 
         let latest_first = self.windows_to_switch_to(only_of.as_deref());
 
+        self.lingering = None;
+
         if latest_first.is_empty() {
             return;
         }
@@ -86,12 +124,14 @@ impl Shell {
             latest_first,
             at: 0,
             only_of,
+            screen: self.name_of_the_screen_in_use(),
+            first_row: 0,
+            began: self.now,
             pointer_was_at: self.seat.place(),
-            below_the_pointer: None,
+            pointed: None,
             strides_again: None,
             scrolled_by: 0.0,
         });
-        self.tell_what_there_is_to_switch_to();
 
         if self.desktop.focused().is_some() {
             self.stride_along(is_backwards);
@@ -100,6 +140,9 @@ impl Shell {
         }
 
         self.focus();
+        self.look_below_the_pointer(0);
+        self.look_at_the_switched_below_the_pointer();
+        self.look_who_is_seen();
     }
 
     fn windows_to_switch_to(&self, only_of: Option<&str>) -> Vec<WindowId> {
@@ -130,11 +173,77 @@ impl Shell {
         if let Some(switching) = &mut self.switching {
             switching.at = at;
             self.is_stale = true;
-
-            for switcher in &self.switchers {
-                switcher.chosen(at as u32);
-            }
+            self.keep_the_chosen_in_sight();
         }
+    }
+
+    fn keep_the_chosen_in_sight(&mut self) {
+        let first_row = self.board().map_or(0, |board| board.first_row);
+        let Some(switching) = &mut self.switching else {
+            return;
+        };
+
+        if switching.first_row != first_row {
+            switching.first_row = first_row;
+            self.look_who_is_seen();
+        }
+    }
+
+    fn shown_switching(&self) -> Option<&Switching> {
+        self.switching
+            .as_ref()
+            .or_else(|| Some(&self.lingering.as_ref()?.switching))
+            .filter(|_| !self.is_locked())
+    }
+
+    pub(super) const fn has_a_switcher(&self) -> bool {
+        self.switching.is_some() || self.lingering.is_some()
+    }
+
+    pub fn switches_by(&mut self, kind: Switcher) {
+        if self.switched_by != kind {
+            self.switched_by = kind;
+            self.is_stale = true;
+            self.ask_for_icons();
+        }
+    }
+
+    fn board(&self) -> Option<Board> {
+        let switching = self.shown_switching()?;
+        let screen = self
+            .screen_named(&switching.screen)
+            .or_else(|| self.screen_in_use())?;
+        let windows: Vec<Option<Size>> = switching
+            .latest_first
+            .iter()
+            .map(|window| self.size_to_picture(*window))
+            .collect();
+
+        Some(Board::of(&board::Wished {
+            kind: self.switched_by,
+            room: self.free_on(screen),
+            line: self.measured_by().plain.height.ceil() as i32,
+            windows: &windows,
+            chosen: switching.at,
+            first_row: switching.first_row,
+        }))
+    }
+
+    fn size_to_picture(&self, window: WindowId) -> Option<Size> {
+        let window = self
+            .desktop
+            .window(window)
+            .filter(|window| !self.is_minimized(window.id))?;
+
+        self.where_a_window_lies(window)
+            .map(|lies| lies.size)
+            .filter(|size| size.width > 0 && size.height > 0)
+    }
+
+    fn is_minimized(&self, window: WindowId) -> bool {
+        self.desktop
+            .window(self.desktop.head_of(window))
+            .is_some_and(|head| head.is_minimized)
     }
 
     pub fn stride(&mut self, stride: Stride) {
@@ -154,39 +263,7 @@ impl Shell {
     }
 
     fn switched_toward(&self, edge: Edge) -> Option<usize> {
-        let switching = self.switching.as_ref()?;
-        let place_of = |window: WindowId| {
-            self.listed
-                .iter()
-                .find(|(listed, _)| *listed == window)
-                .map(|(_, place)| *place)
-        };
-        let middle = |place: Rect| {
-            (
-                place.origin.x + place.size.width / 2,
-                place.origin.y + place.size.height / 2,
-            )
-        };
-
-        let from = place_of(switching.latest_first[switching.at])?;
-        let (x, y) = middle(from);
-
-        switching
-            .latest_first
-            .iter()
-            .enumerate()
-            .filter_map(|(at, window)| Some((at, place_of(*window)?)))
-            .filter(|(_, place)| match edge {
-                Edge::Left | Edge::Right => false,
-                Edge::Top => place.bottom() <= from.origin.y,
-                Edge::Bottom => place.origin.y >= from.bottom(),
-            })
-            .min_by_key(|(_, place)| {
-                let (other_x, other_y) = middle(*place);
-
-                ((other_y - y).abs(), (other_x - x).abs())
-            })
-            .map(|(at, _)| at)
+        self.board()?.toward(self.switching.as_ref()?.at, edge)
     }
 
     pub fn strides_on_while_held(&mut self, stride: Stride) {
@@ -243,41 +320,42 @@ impl Shell {
     }
 
     pub(super) fn click_the_switched(&mut self, code: u16) -> bool {
-        if self.switching.is_none() || !self.parts.iter().any(|part| part.station == Station::List)
-        {
+        let Some(board) = self.board().filter(|_| self.switching.is_some()) else {
             self.stop_switching(true);
             return false;
-        }
+        };
 
-        let is_on_the_list = self.seat.pointed_at.is_some_and(|surface| {
-            let root = self.root_of(surface);
+        self.look_at_the_switched_below_the_pointer();
 
-            self.parts
-                .iter()
-                .any(|part| part.surface == root && part.station == Station::List)
-        });
         let pressed = self
             .switching
             .as_ref()
-            .and_then(|switching| switching.below_the_pointer)
-            .filter(|_| is_on_the_list);
+            .and_then(|switching| switching.pointed);
+        let is_on_the_card = self
+            .pointer()
+            .is_some_and(|pointer| board.card.holds(pointer.at));
 
         match (code, pressed) {
-            (LEFT, Some(at)) => {
-                self.choose_the_switched(at);
+            (LEFT, Some(pressed)) if pressed.is_at_the_cross => {
+                self.ask_to_close_the_switched(pressed.at);
+            }
+
+            (LEFT, Some(pressed)) => {
+                self.choose_the_switched(pressed.at);
                 self.stop_switching(true);
             }
 
-            (MIDDLE, Some(at)) => {
-                self.choose_the_switched(at);
-                self.close_the_switched();
-            }
-
-            _ if is_on_the_list => {}
+            (MIDDLE, Some(pressed)) => self.ask_to_close_the_switched(pressed.at),
+            _ if is_on_the_card => {}
             _ => self.stop_switching(false),
         }
 
         true
+    }
+
+    fn ask_to_close_the_switched(&mut self, at: usize) {
+        self.choose_the_switched(at);
+        self.close_the_switched();
     }
 
     pub fn close_the_switched(&mut self) {
@@ -335,7 +413,6 @@ impl Shell {
             .collect();
 
         switching.latest_first.extend(come);
-        switching.below_the_pointer = None;
 
         let at = switching
             .latest_first
@@ -343,100 +420,65 @@ impl Shell {
             .position(|window| *window == chosen)
             .unwrap_or_else(|| (switching.at - gone_before).min(switching.latest_first.len() - 1));
 
-        self.tell_what_there_is_to_switch_to();
         self.choose_the_switched(at);
+        self.look_at_the_switched_below_the_pointer();
+        self.look_who_is_seen();
     }
 
-    fn chooses_by_the_pointer(&mut self, at: usize) {
+    fn look_at_the_switched_below_the_pointer(&mut self) {
+        let pointed = self.pointer().and_then(|pointer| {
+            let board = self.board()?;
+            let tile = board.below(pointer.at)?;
+
+            Some(Pointed {
+                at: tile.at,
+                is_at_the_cross: tile
+                    .shows
+                    .is_some_and(|shows| shows.close.holds(pointer.at)),
+            })
+        });
+        let Some(switching) = &mut self.switching else {
+            return;
+        };
+
+        self.is_stale |= switching.pointed != pointed;
+        switching.pointed = pointed;
+    }
+
+    pub(super) fn point_at_the_switched(&mut self) {
+        self.look_at_the_switched_below_the_pointer();
+
         let place = self.seat.place();
         let Some(switching) = self
             .switching
             .as_mut()
-            .filter(|switching| at < switching.latest_first.len())
+            .filter(|switching| switching.pointer_was_at != place)
         else {
             return;
         };
 
-        switching.below_the_pointer = Some(at);
+        self.is_stale |= switching.pointer_was_at.take().is_some();
 
-        if at != switching.at && switching.pointer_was_at != place {
-            self.choose_the_switched(at);
-        }
-    }
-
-    pub(super) fn icon_changed(&mut self, window: WindowId) {
-        if self
-            .switching
-            .as_ref()
-            .is_some_and(|switching| switching.latest_first.contains(&window))
+        if let Some(pointed) = switching
+            .pointed
+            .filter(|pointed| pointed.at != switching.at)
         {
-            self.tell_what_there_is_to_switch_to();
+            self.choose_the_switched(pointed.at);
         }
     }
 
-    fn tell_what_there_is_to_switch_to(&mut self) {
-        let Some(switching) = &self.switching else {
-            return;
-        };
-
-        self.to_be_listed.clone_from(&switching.latest_first);
-        self.listed
-            .retain(|(window, _)| switching.latest_first.contains(window));
-
-        let room = self.screen_in_use().map_or(Size::default(), |screen| {
-            screen.shown.scale.covered(self.free_on(screen).size)
-        });
-
-        for switcher in &self.switchers {
-            for window in &switching.latest_first {
-                let toplevel = self.toplevels.get(window);
-                let (title, app_id) = toplevel
-                    .map(|toplevel| {
-                        let title = self.says_how_it_stands(*window, &toplevel.title);
-
-                        (title, toplevel.app_id.clone())
-                    })
-                    .unwrap_or_default();
-
-                switcher.window(title, app_id);
-
-                if let Some(icon) = toplevel.and_then(|toplevel| toplevel.icon.as_ref()) {
-                    if let Some(name) = &icon.name {
-                        switcher.icon_name(name.clone());
-                    }
-
-                    if let Some(picture) = icon.best_for(SENT_ICON) {
-                        match held(&picture) {
-                            Ok(memory) => switcher.icon(
-                                picture.size.width,
-                                picture.size.height,
-                                memory.as_fd(),
-                                icon.is_a_last_resort.into(),
-                            ),
-
-                            Err(error) => tracing::warn!(
-                                error = &error as &dyn std::error::Error,
-                                "an icon could not be sent to the switcher"
-                            ),
-                        }
-                    }
-                }
-            }
-
-            switcher.begins(room.width, room.height);
-        }
+    pub(super) fn is_over_the_switcher(&self) -> bool {
+        self.switching.is_some()
+            && self
+                .board()
+                .zip(self.pointer())
+                .is_some_and(|(board, pointer)| board.card.holds(pointer.at))
     }
 
     pub fn stop_switching(&mut self, takes_the_window: bool) {
         let Some(switching) = self.switching.take() else {
             return;
         };
-
-        for switcher in &self.switchers {
-            switcher.ends();
-        }
-
-        self.listed.clear();
 
         if takes_the_window {
             let chosen = switching.latest_first[switching.at];
@@ -450,11 +492,42 @@ impl Shell {
             self.moving.are_there_at_once(family);
             self.bring(chosen);
             self.turns_away_from_what_waits();
+            self.linger(switching);
         }
 
         self.is_stale = true;
         self.focus();
+        self.look_below_the_pointer(0);
         self.look_who_is_seen();
+    }
+
+    fn linger(&mut self, switching: Switching) {
+        let until = switching.began + SEEN_AT_LEAST;
+
+        self.lingering = (self.now < until).then_some(Lingering {
+            switching: Switching {
+                pointed: None,
+                ..switching
+            },
+            until,
+        });
+    }
+
+    pub(super) fn lingers_until(&self) -> Option<Duration> {
+        self.lingering.as_ref().map(|lingering| lingering.until)
+    }
+
+    pub(super) fn linger_no_longer_when_due(&mut self) {
+        let now = self.now;
+
+        if self
+            .lingering
+            .take_if(|lingering| lingering.until <= now)
+            .is_some()
+        {
+            self.is_stale = true;
+            self.look_who_is_seen();
+        }
     }
 
     pub(super) fn windows_switched(&self) -> Option<(Vec<WindowId>, usize)> {
@@ -506,38 +579,137 @@ impl Shell {
         }
     }
 
-    fn lists(&mut self, at: usize, place: Rect) {
-        if let Some(window) = self.to_be_listed.get(at).copied() {
-            self.listed.retain(|(listed, _)| *listed != window);
-            self.listed.push((window, place));
-            self.is_stale = true;
-            self.look_who_is_seen();
+    pub fn switcher(&self) -> Option<SeenSwitcher> {
+        let switching = self.shown_switching()?;
+        let board = self.board()?;
+        let desk = self.desktop.shown_on(&switching.screen);
+        let pointed = switching
+            .pointed
+            .filter(|_| switching.pointer_was_at.is_none());
+        let windows = switching
+            .latest_first
+            .iter()
+            .map(|window| self.switched(*window, desk))
+            .collect::<Option<Vec<Switched>>>()?;
+
+        Some(SeenSwitcher {
+            board,
+            windows,
+            chosen: switching.at,
+            pointed: pointed.map(|pointed| pointed.at),
+            is_cross_pointed: pointed.is_some_and(|pointed| pointed.is_at_the_cross),
+        })
+    }
+
+    fn switched(&self, window: WindowId, shown: u32) -> Option<Switched> {
+        let toplevel = self.toplevels.get(&window)?;
+        let title = if toplevel.title.trim().is_empty() {
+            &toplevel.app_id
+        } else {
+            &toplevel.title
+        };
+
+        Some(Switched {
+            window,
+            frame: toplevel.frame,
+            title: self.says_how_it_stands(window, title),
+            desk: self
+                .desktop
+                .desk_of(window)
+                .filter(|desk| *desk != shown),
+            is_put_away: self.size_to_picture(window).is_none(),
+        })
+    }
+
+    pub(super) fn pictured_while_switching(&self) -> Vec<(WindowId, Rect)> {
+        let (Some(switching), Some(board)) = (self.shown_switching(), self.board()) else {
+            return Vec::new();
+        };
+
+        board
+            .seen()
+            .filter_map(|tile| Some((switching.latest_first[tile.at], tile.shows?.picture)))
+            .filter(|(window, _)| self.size_to_picture(*window).is_some())
+            .collect()
+    }
+
+    pub(super) fn screen_of_the_switcher(&self) -> Option<&str> {
+        self.shown_switching()
+            .map(|switching| switching.screen.as_str())
+    }
+
+    pub(super) fn lay_the_switcher(&self, laid: &mut Vec<Laid>) {
+        let Some(board) = self.board() else {
+            return;
+        };
+
+        laid.push(Laid::Plate(Plate {
+            area: board.card.inset(-SHADOW_OF_THE_SWITCHER),
+            fill: Fill::Switcher,
+            opacity: 1.0,
+        }));
+
+        for (window, within) in self.pictured_while_switching() {
+            self.lay_a_switched_window(window, within, laid);
         }
     }
 
-    pub(super) fn place_the_listed(&self, origin: Point, placed: &mut Vec<Placed>) {
-        for (window, place) in &self.listed {
-            let Some(window) = self.desktop.window(*window) else {
-                continue;
-            };
-            let within = Rect {
-                origin: Point {
-                    x: origin.x + place.origin.x,
-                    y: origin.y + place.origin.y,
-                },
-                size: place.size,
-            };
-            let lies = self.area_of_window(window);
+    fn lay_a_switched_window(&self, window: WindowId, within: Rect, laid: &mut Vec<Laid>) {
+        const CORNER: f32 = 5.0;
 
-            let goes = as_large_as_fits(lies.size, within);
+        let Some((window, lies)) = self
+            .desktop
+            .window(window)
+            .and_then(|window| Some((window, self.where_a_window_lies(window)?)))
+        else {
+            return;
+        };
+        let goes = from_its_top(lies.size, within);
 
-            placed.extend(
-                self.pictures_of(window)
-                    .into_iter()
-                    .map(|placed| placed.carried(lies, goes))
-                    .filter_map(|placed| clipped(placed, within)),
-            );
-        }
+        laid.extend(
+            self.pictures_of(window)
+                .into_iter()
+                .filter(|piece| {
+                    matches!(
+                        piece.piece,
+                        Piece::Picture | Piece::Bar | Piece::Empty | Piece::Veil
+                    )
+                })
+                .map(|piece| piece.carried(lies, goes))
+                .filter_map(|piece| clipped(piece, within))
+                .map(|piece| {
+                    Laid::of(Placed {
+                        round: Some(Round {
+                            area: if piece.piece == Piece::Bar {
+                                goes
+                            } else {
+                                within
+                            },
+                            corner: CORNER,
+                        }),
+                        is_a_miniature: true,
+                        ..piece
+                    })
+                }),
+        );
+    }
+}
+
+fn from_its_top(size: Size, within: Rect) -> Rect {
+    let share = |most: i32, length: i32| f64::from(most) / f64::from(length.max(1));
+    let share = share(within.size.width, size.width).max(share(within.size.height, size.height));
+    let long = |length: i32, least: i32| ((f64::from(length) * share).round() as i32).max(least);
+    let size = Size {
+        width: long(size.width, within.size.width),
+        height: long(size.height, within.size.height),
+    };
+
+    Rect {
+        origin: Point {
+            x: within.origin.x + (within.size.width - size.width) / 2,
+            y: within.origin.y,
+        },
+        size,
     }
 }
 
@@ -561,35 +733,13 @@ pub(super) fn as_large_as_fits(size: Size, within: Rect) -> Rect {
 
 impl Dispatch<VdeSwitchingV1, ()> for Shell {
     fn request(
-        shell: &mut Self,
+        _: &mut Self,
         _: &Client,
         _: &VdeSwitchingV1,
-        request: vde_switching_v1::Request,
+        _: vde_switching_v1::Request,
         (): &(),
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
-        match request {
-            vde_switching_v1::Request::Show {
-                window,
-                x,
-                y,
-                width,
-                height,
-            } => shell.lists(
-                window as usize,
-                Rect::new(x, y, width.max(1), height.max(1)),
-            ),
-
-            vde_switching_v1::Request::Choose { window } => {
-                shell.chooses_by_the_pointer(window as usize);
-            }
-
-            _ => {}
-        }
-    }
-
-    fn destroyed(shell: &mut Self, _: ClientId, raw: &VdeSwitchingV1, (): &()) {
-        shell.switchers.retain(|switcher| switcher != raw);
     }
 }

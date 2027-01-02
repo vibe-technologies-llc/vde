@@ -6,6 +6,7 @@ use std::{
 };
 
 use rustix::fs::{MemfdFlags, memfd_create};
+use vde_config::Switcher;
 use vde_core::{Picture, Pixels, Size};
 use vde_protocol::server::vde_icons_v1::{self, VdeIconsV1};
 use vde_wm::WindowId;
@@ -246,9 +247,30 @@ impl Shell {
 
     pub(super) fn ask_for_icons(&mut self) {
         self.ask_for_icons_on_the_bars();
+        self.ask_for_icons_of_the_switcher();
 
         if self.is_seen_from_above() {
             self.ask_for_icons_from_above();
+        }
+    }
+
+    fn ask_for_icons_of_the_switcher(&mut self) {
+        let sides: &[i32] = match self.switched_by {
+            Switcher::Pictures => &[16, 32],
+            Switcher::Icons => &[48],
+        };
+        let sides: Vec<u32> = self
+            .screens
+            .iter()
+            .flat_map(|screen| {
+                sides
+                    .iter()
+                    .map(|side| screen.shown.scale.to_physical(*side).unsigned_abs())
+            })
+            .collect();
+
+        for toplevel in self.toplevels.values() {
+            self.icons.ask_for(toplevel, &sides);
         }
     }
 

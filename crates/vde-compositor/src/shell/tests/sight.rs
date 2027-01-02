@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use vde_protocol::client::vde_shell_v1::VdeShellV1;
 use wayland_client::protocol::{wl_compositor::WlCompositor, wl_output::WlOutput, wl_seat::WlSeat};
 use wayland_protocols::{
     ext::{
@@ -13,7 +12,7 @@ use wayland_protocols_wlr::output_power_management::v1::client::{
     zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1, zwlr_output_power_v1::Mode,
 };
 
-use super::{Desk, LEFT, Pane, Program, locking::Locker, parts::PART};
+use super::{Desk, LEFT, Pane, Program, locking::Locker};
 
 const ALL_OF_THE_SCREEN: (i32, i32) = (1000, 800);
 
@@ -358,23 +357,19 @@ fn a_window_shown_in_the_list_of_windows_counts_as_seen_until_the_list_closes() 
     let mut desk = Desk::new();
 
     let (mut program, _pane) = a_window(&mut desk, (200, 100));
-    let mut part = desk.let_in(PART);
+    let (_cover, _) = a_window_over_all(&mut desk);
 
-    let switching = part.global::<VdeShellV1>().get_switching(&part.handle, ());
+    desk.shell.time_is(ms(0));
+    desk.shell.time_is(ms(1000));
 
-    desk.talk(&mut part);
-    desk.shell.minimize_the_focused();
-
-    assert_eq!(told(&mut desk, &mut program), [true]);
+    assert_eq!(told(&mut desk, &mut program).last(), Some(&true));
 
     desk.shell.switch_windows(false);
-    desk.shell.switch_windows(false);
-    switching.show(0, 50, 40, 200, 100);
-    desk.talk(&mut part);
 
     assert_eq!(told(&mut desk, &mut program).last(), Some(&false));
 
     desk.shell.stop_switching(false);
+    desk.shell.time_is(ms(3000));
 
     assert_eq!(told(&mut desk, &mut program), [true]);
 }

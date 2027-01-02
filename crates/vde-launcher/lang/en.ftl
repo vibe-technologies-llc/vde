@@ -5,6 +5,5 @@ no-program = No apps found
 nothing-called-that = No results
 sort-setting = Setting
 sort-program = App
-windows = Windows
 sort-file = File
 sort-command = Command

@@ -568,7 +568,10 @@ fn the_icon_of_a_program_is_asked_for_once_and_shown_once_it_is_found() {
     titled.desk.talk(&mut titled.program);
     titled.desk.talk(&mut finder);
 
-    assert_eq!(finder.heard.icons_wanted, [("notes".to_owned(), SIDE)]);
+    assert_eq!(
+        finder.heard.icons_wanted,
+        [SIDE, 16, 32].map(|side| ("notes".to_owned(), side))
+    );
 
     let frame = titled.desk.shell.placed()[0].surface;
     let has_a_place = |desk: &Desk| desk.shell.frame_of(frame).unwrap().look.has_an_icon;
@@ -594,7 +597,7 @@ fn the_icon_of_a_program_is_asked_for_once_and_shown_once_it_is_found() {
     icons.forget();
     titled.desk.talk(&mut finder);
 
-    assert_eq!(finder.heard.icons_wanted.len(), 2);
+    assert_eq!(finder.heard.icons_wanted.len(), 6);
 
     icons.show_none("notes".to_owned(), SIDE);
     titled.desk.talk(&mut finder);
@@ -668,7 +671,10 @@ fn a_window_icon_by_name_replaces_its_programs_icon_on_the_bar_and_the_panel() {
     titled.desk.talk(&mut finder);
     titled.desk.talk(&mut panel);
 
-    assert_eq!(finder.heard.icons_wanted, [("notes".to_owned(), SIDE)]);
+    assert_eq!(
+        finder.heard.icons_wanted,
+        [SIDE, 16, 32].map(|side| ("notes".to_owned(), side))
+    );
     assert_eq!(panel.heard.windows[0].icon_name(), None);
 
     titled.pane.surface.commit();
@@ -678,10 +684,9 @@ fn a_window_icon_by_name_replaces_its_programs_icon_on_the_bar_and_the_panel() {
 
     assert_eq!(
         finder.heard.icons_wanted,
-        [
-            ("notes".to_owned(), SIDE),
-            ("document-edit".to_owned(), SIDE)
-        ]
+        ["notes", "document-edit"]
+            .map(|name| [SIDE, 16, 32].map(|side| (name.to_owned(), side)))
+            .concat()
     );
     assert_eq!(panel.heard.windows[0].icon_name(), Some("document-edit"));
 

@@ -302,6 +302,10 @@ impl Settings {
                 unless_usual(&self.desks.count, &usual.desks.count),
             ),
             (
+                ["desktops", "names"],
+                unless_usual(&self.desks.names, &usual.desks.names),
+            ),
+            (
                 ["desktops", "each-screen-its-own"],
                 unless_usual(&self.desks.are_apart, &usual.desks.are_apart),
             ),
@@ -2985,6 +2989,7 @@ mod tests {
                 is_locked: true,
             },
             desks: Desks {
+                names: vec!["Studio".to_owned(), "Office".to_owned()],
                 count: 2,
                 are_apart: true,
                 follows_the_window: false,

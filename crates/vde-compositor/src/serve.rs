@@ -397,6 +397,7 @@ impl Server {
         self.take_pictures();
         self.warm_the_screens();
         self.apply_macro_lens_steps(now);
+        self.keep_the_wished_desks();
         self.look_through_the_lens();
         self.darken_what_was_never_shown(now);
         self.tell_the_screen_reader();
@@ -408,6 +409,32 @@ impl Server {
     fn tell_the_screen_reader(&mut self) {
         if let Some(speaking) = &mut self.speaking {
             speaking.tells(&mut self.wayland.shell);
+        }
+    }
+
+    fn keep_the_wished_desks(&mut self) {
+        let Some(count) = self.wayland.shell.take_the_wished_desks() else {
+            return;
+        };
+
+        self.settings.desks.count = count;
+
+        let kept = thread::Builder::new()
+            .name("keeps the desktops".to_owned())
+            .spawn(move || {
+                if let Err(error) = Settings::change(|settings| settings.desks.count = count) {
+                    tracing::warn!(
+                        error = &error as &dyn std::error::Error,
+                        "how many desktops there are was not kept"
+                    );
+                }
+            });
+
+        if let Err(error) = kept {
+            tracing::warn!(
+                error = &error as &dyn std::error::Error,
+                "how many desktops there are was not kept"
+            );
         }
     }
 
@@ -1360,7 +1387,9 @@ impl Server {
             self.settings.desks.there_are(),
             self.settings.desks.are_apart,
         );
+        shell.names_the_desks(&self.settings.desks.names);
         shell.goes_along_with_a_window(self.settings.desks.follows_the_window);
+        shell.switches_by(self.settings.windows.switcher);
         shell.dresses_the_arranged(self.settings.side_by_side);
         shell.arranges_windows(self.settings.windows.are_arranged);
         shell.asks_before_a_capture(self.settings.captures.asks);

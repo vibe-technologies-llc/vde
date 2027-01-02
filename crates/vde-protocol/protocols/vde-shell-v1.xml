@@ -349,7 +349,8 @@
   </interface>
   <interface name="vde_switching_v1" version="1">
     <description summary="windows that are gone through by the keyboard">
-      Every window there is to choose from is told, the one used last first, and then that it begins.
+      The compositor draws the list itself and tells nothing here any more. It stays so that the requests after it keep
+      their numbers while a part that was put in place anew talks to a compositor that still runs.
     </description>
     <request name="destroy" type="destructor">
       <description summary="hears no more of it"/>

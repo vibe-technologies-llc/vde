@@ -553,7 +553,7 @@ impl Shell {
 
         let mut changes = self.seat.keys.heard(code, is_pressed);
 
-        if is_pressed && self.is_seen_from_above() {
+        if is_pressed && self.is_seen_from_above() && self.menu().is_none() {
             if self.seat.typed_into.is_none() {
                 changes.retain(|change| *change == Change::Modifiers);
             }
@@ -736,10 +736,13 @@ impl Shell {
             .menu()
             .filter(|_| !self.is_locked())
             .map(|menu| menu.surface)
-            .or(overlay)
-            .or(cover)
-            .or(window)
-            .filter(|_| self.switching.is_none() && !self.is_seen_from_above())
+            .or_else(|| {
+                overlay
+                    .or(cover)
+                    .or(window)
+                    .filter(|_| !self.is_seen_from_above())
+            })
+            .filter(|_| self.switching.is_none())
             .filter(|_| !self.is_sent_elsewhere());
 
         if wanted == self.seat.typed_into {
@@ -883,7 +886,7 @@ impl Shell {
         let place = place.filter(|_| !is_at_a_control);
         let is_at_another_line = !is_taken && self.look_at_the_line(place);
         let found = place
-            .filter(|_| self.seat.line.is_none())
+            .filter(|_| self.seat.line.is_none() && !self.is_over_the_switcher())
             .and_then(|place| self.below(place))
             .filter(|found| !self.is_kept_out_by_a_menu(found.surface));
         let below = self
@@ -1363,7 +1366,18 @@ impl Shell {
             self.look_below_the_pointer(time);
 
             if self.seat.pointed_at.is_none() {
-                self.click_from_above(code, is_pressed);
+                let closes_a_menu = is_pressed
+                    && self
+                        .seat
+                        .place
+                        .is_some_and(|place| self.dismiss_menus_away_from(place));
+
+                if closes_a_menu {
+                    self.look_below_the_pointer(time);
+                } else {
+                    self.click_from_above(code, is_pressed);
+                }
+
                 return;
             }
         }
@@ -1622,6 +1636,7 @@ impl Shell {
 
         self.look_at_the_frame();
         self.point_from_above();
+        self.point_at_the_switched();
 
         let is_heard = before == self.seat.pointed_at
             && before.is_some_and(|surface| self.hears_of_motion(surface));

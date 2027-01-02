@@ -46,7 +46,7 @@ pub struct Told {
     stays_on_top: bool,
     is_kept_from_captures: bool,
     process: Option<u32>,
-    menus: Vec<(String, i32, i32)>,
+    pub menus: Vec<(String, i32, i32)>,
 }
 
 impl Told {

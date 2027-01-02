@@ -44,6 +44,7 @@ struct Group {
 struct Desks {
     screen: String,
     states: Vec<State>,
+    names: Vec<String>,
 }
 
 impl Pager {
@@ -57,19 +58,23 @@ impl Pager {
         let mut is_news = false;
 
         for mut gone in self.groups.extract_if(.., |group| !is_known(group)) {
-            gone.hears(&self.raw, &[], Vec::new(), handle);
+            gone.hears(&self.raw, (&[], &[]), Vec::new(), handle);
             gone.raw.removed();
             is_news = true;
         }
 
-        for Desks { screen, states } in desks {
+        for Desks {
+            screen,
+            states,
+            names,
+        } in desks {
             let known = self.groups.iter().position(|group| group.screen == *screen);
             let Some(at) = known.or_else(|| self.grouped(screen, handle)) else {
                 continue;
             };
 
             is_news |= known.is_none();
-            is_news |= self.groups[at].hears(&self.raw, states, outputs_of(screen), handle);
+            is_news |= self.groups[at].hears(&self.raw, (states, names), outputs_of(screen), handle);
         }
 
         if is_news {
@@ -101,7 +106,7 @@ impl Group {
     fn hears(
         &mut self,
         manager: &ExtWorkspaceManagerV1,
-        states: &[State],
+        (states, names): (&[State], &[String]),
         outputs: Vec<WlOutput>,
         handle: &DisplayHandle,
     ) -> bool {
@@ -113,30 +118,28 @@ impl Group {
             is_news = true;
         }
 
-        for (desk, (told, state)) in (0..).zip(self.told.iter_mut().zip(states)) {
+        for (told, (state, name)) in self.told.iter_mut().zip(states.iter().zip(names)) {
             if told.state != *state {
                 told.raw.state(*state);
                 told.state = *state;
                 is_news = true;
             }
 
-            let name = name_of_the_desk(desk);
-
-            if told.name != name {
+            if told.name != *name {
                 told.raw.name(name.clone());
-                told.name = name;
+                told.name.clone_from(name);
                 is_news = true;
             }
         }
 
-        for (desk, state) in (0..).zip(states).skip(self.told.len()) {
-            let name = name_of_the_desk(desk);
+        let untold = (0..).zip(states.iter().zip(names)).skip(self.told.len());
 
-            if let Some(raw) = self.announced(manager, desk, &name, *state, handle) {
+        for (desk, (state, name)) in untold {
+            if let Some(raw) = self.announced(manager, desk, name, *state, handle) {
                 self.told.push(Told {
                     raw,
                     state: *state,
-                    name,
+                    name: name.clone(),
                 });
                 is_news = true;
             }
@@ -181,13 +184,42 @@ impl Group {
     }
 }
 
-fn name_of_the_desk(desk: u32) -> String {
-    words::desktop_numbered(desk + 1)
-}
-
 impl Shell {
     pub fn speaks_anew(&mut self) {
         self.tell_windows();
+    }
+
+    pub fn names_the_desks(&mut self, names: &[String]) {
+        if self.names_of_desks != names {
+            self.names_of_desks = names.to_vec();
+            self.is_stale = true;
+            self.tell_windows();
+        }
+    }
+
+    pub fn name_of_the_desk(&self, desk: u32) -> String {
+        self.names_of_desks
+            .get(desk as usize)
+            .map(|name| name.trim())
+            .filter(|name| !name.is_empty())
+            .map_or_else(|| words::desktop_numbered(desk + 1), str::to_owned)
+    }
+
+    pub(super) fn add_a_desk(&mut self) -> Option<u32> {
+        let another = self.desktop.desks();
+
+        if another >= vde_config::Desks::MOST {
+            return None;
+        }
+
+        self.has_desks(another + 1, self.desktop.are_apart());
+        self.wished_desks = Some(another + 1);
+        self.look_who_is_seen();
+        Some(another)
+    }
+
+    pub const fn take_the_wished_desks(&mut self) -> Option<u32> {
+        self.wished_desks.take()
     }
 
     pub fn has_desks(&mut self, count: u32, are_apart: bool) {
@@ -348,6 +380,9 @@ impl Shell {
             return;
         }
 
+        let names: Vec<String> = (0..self.desktop.desks())
+            .map(|desk| self.name_of_the_desk(desk))
+            .collect();
         let desks: Vec<Desks> = self
             .screens_with_desks()
             .into_iter()
@@ -365,7 +400,11 @@ impl Shell {
                     })
                     .collect();
 
-                Desks { screen, states }
+                Desks {
+                    screen,
+                    states,
+                    names: names.clone(),
+                }
             })
             .collect();
 

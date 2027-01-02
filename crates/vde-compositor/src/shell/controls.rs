@@ -240,7 +240,7 @@ impl Shell {
         })
     }
 
-    fn measured_by(&self) -> Measure {
+    pub(super) fn measured_by(&self) -> Measure {
         self.bars().map_or_else(
             || Measure::like(1.0, 7.0, 17.0),
             |bars| bars.measure.clone(),
