@@ -290,14 +290,16 @@ impl<A: App> Face<A> {
             return true;
         }
 
-        let struck = self
-            .app
-            .commands()
-            .into_iter()
-            .find(|command| command.chord.is_some_and(|chord| chord.is_struck_by(event)));
+        let mut commands = self.app.commands();
+        let named = |event: &KeyEvent| {
+            commands
+                .iter()
+                .position(|command| command.chord.is_some_and(|chord| chord.is_struck_by(event)))
+        };
+        let struck = named(event).or_else(|| named(&as_it_turns_to_another_tab(event)?));
 
-        if let Some(command) = struck {
-            self.say(command.means, now);
+        if let Some(place) = struck {
+            self.say(commands.swap_remove(place).means, now);
             return true;
         }
 
@@ -1168,6 +1170,22 @@ impl<A: App> Face<A> {
         self.composing = Secret::new(text);
         self.is_stale = true;
     }
+}
+
+fn as_it_turns_to_another_tab(event: &KeyEvent) -> Option<KeyEvent> {
+    let held = event.modifiers.without_locks();
+
+    let key = match event.key {
+        Key::Tab if held == Modifiers::CONTROL => Key::PageDown,
+        Key::Tab if held == Modifiers::CONTROL | Modifiers::SHIFT => Key::PageUp,
+        _ => return None,
+    };
+
+    Some(KeyEvent {
+        key,
+        modifiers: Modifiers::CONTROL,
+        ..event.clone()
+    })
 }
 
 fn is_for_a_field(event: &KeyEvent) -> bool {

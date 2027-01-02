@@ -1607,6 +1607,25 @@ mod tests {
     }
 
     #[test]
+    fn names_of_quiet_tabs_stay_above_the_open_one_while_it_glides_past() {
+        let wear = Wear::of(Theme::of(Appearance::Dark));
+        let measure = measure();
+        let tabs = many(3);
+
+        let window = Rect::new(0.0, 0.0, 960.0, 600.0);
+        let chrome = folded(&tabs, window, &mut Folds::default());
+        let mut sketch = Sketch::new(&wear, &measure);
+
+        chrome.draw(&tabs, None, OF_A_PROGRAM, &mut sketch);
+
+        let place_of = |is_it: &dyn Fn(&Shape) -> bool| sketch.shapes.iter().position(is_it);
+        let open = place_of(&|shape| matches!(shape, Shape::Moving(Moving::OpenTab { .. })));
+        let quiet = place_of(&|shape| matches!(shape, Shape::Text { text, .. } if text == "one"));
+
+        assert!(quiet.unwrap() > open.unwrap());
+    }
+
+    #[test]
     fn a_tab_says_how_far_its_work_is_beside_its_name_and_keeps_its_icon() {
         let wear = Wear::of(Theme::of(Appearance::Dark));
         let measure = measure();
