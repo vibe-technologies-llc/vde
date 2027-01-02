@@ -58,14 +58,26 @@ fn of_screenshots(sheet: &mut Sheet, app: &SettingsApp) {
             &mut settings.pictures.shows_the_pointer
         }),
     ];
+    let Pictures {
+        uploads,
+        afterwards: chosen,
+        ..
+    } = app.settings.pictures;
+    let save_and_copy = if chosen == Afterwards::Upload && !uploads {
+        chosen
+    } else {
+        Afterwards::SaveAndCopy
+    };
     let afterwards = [
-        (words::pictures_save_and_copy(), Afterwards::SaveAndCopy),
+        (words::pictures_save_and_copy(), save_and_copy),
         (common::copy(), Afterwards::Copy),
         (common::save(), Afterwards::Save),
         (words::pictures_open_in_editor(), Afterwards::Edit),
     ]
+    .into_iter()
+    .chain(uploads.then(|| (words::pictures_upload(), Afterwards::Upload)))
     .map(|(name, then)| (name.to_owned(), then))
-    .to_vec();
+    .collect();
     let (names, is_own_name) = names(sheet);
 
     let mut then = vec![

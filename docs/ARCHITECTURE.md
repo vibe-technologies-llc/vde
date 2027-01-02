@@ -2380,8 +2380,9 @@ An uploader (`~/.config/vde/uploaders`, `Uploader` in `vde-asking`) is one reque
 A link may be built from several values (`build`, `from`). It is off until turned on in the settings, and nothing of it is shown before.
 
 - **`vde-shot upload <picture>` is a process of its own**, begun by the tool, the editor and the notification once the picture is a file, so nothing is lost if the upload fails and no window waits for the network. It speaks
-  through one notification: the question, the share, then the link or the reason with Retry.
-- **The first upload to a server asks**, and is asked again if the file names another one (`agreed-uploads` in the state folder).
+  through one notification: the share, then the link or the reason with Retry.
+- **Pressing Upload is the whole answer**: nothing asks again, whichever server the file names. Upload may also be what Enter does (`afterwards = "upload"`), and then a picture of a screen or window taken by its key is uploaded at once.
+  While uploading is off or has no uploader, that is "Save and copy" (`Pictures::with_uploads`).
 - **A file of ShareX is brought over whole or not at all** (`sharex::brought`), with `{…}` or, up to version 13.7.1, `$…$`. A function we do not have is named. Keys in headers, arguments, the query, the data or a long random step
   of the address become secrets before the text is shown.
 

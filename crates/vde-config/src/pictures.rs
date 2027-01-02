@@ -11,6 +11,7 @@ pub enum Afterwards {
     Copy,
     Save,
     Edit,
+    Upload,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -251,6 +252,20 @@ impl Pictures {
     pub const NAME: &str = "Screen %Y-%m-%d %H.%M.%S";
     pub const RED: Rgb = Rgb::new(0xe5, 0x48, 0x4d);
 
+    #[must_use]
+    pub fn with_uploads(self, are_possible: bool) -> Self {
+        let afterwards = match self.afterwards {
+            Afterwards::Upload if !are_possible => Afterwards::SaveAndCopy,
+            afterwards => afterwards,
+        };
+
+        Self {
+            uploads: are_possible,
+            afterwards,
+            ..self
+        }
+    }
+
     pub fn turn(&mut self, tool: Marking) {
         if self.tools.contains(&tool) {
             self.tools.retain(|shown| *shown != tool);
@@ -281,7 +296,28 @@ impl Pictures {
 
 #[cfg(test)]
 mod tests {
-    use super::{Marking, Pictures};
+    use super::{Afterwards, Marking, Pictures};
+
+    #[test]
+    fn uploading_by_default_saves_and_copies_where_nothing_can_be_uploaded() {
+        let of = |afterwards, are_possible| {
+            Pictures {
+                afterwards,
+                uploads: true,
+                ..Pictures::default()
+            }
+            .with_uploads(are_possible)
+        };
+
+        assert_eq!(of(Afterwards::Upload, true).afterwards, Afterwards::Upload);
+        assert!(of(Afterwards::Upload, true).uploads);
+
+        let without = of(Afterwards::Upload, false);
+
+        assert_eq!(without.afterwards, Afterwards::SaveAndCopy);
+        assert!(!without.uploads);
+        assert_eq!(of(Afterwards::Edit, false).afterwards, Afterwards::Edit);
+    }
 
     #[test]
     fn a_tool_taken_off_comes_back_where_it_stood_and_is_never_there_twice() {
