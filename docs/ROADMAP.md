@@ -18,7 +18,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 
 - Begun: the PDF reader, the
   keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
-- Begun on a third computer: FTP and SFTP in `vde-fetching`, a check that no window goes without, and everything pressed without a pointer, by letters.
+- Begun on a third computer: the phone in the quick settings with what plays on either side and a pause for calls, the files of an Android phone in Files, FTP and SFTP in `vde-fetching`, a check that no window goes without, and everything pressed without a pointer, by letters.
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
   backup and the PDF reader (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
