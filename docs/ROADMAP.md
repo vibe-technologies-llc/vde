@@ -16,11 +16,11 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun: the text editor, the terminal, the image viewer, screenshots and recording, quick settings and notifications, fonts and the PDF reader, the color picker, the
+- Begun: the text editor, the terminal, the image viewer, quick settings and notifications, fonts and the PDF reader, the color picker, the
   keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
 - Begun on a third computer: the phone as a touchpad, a keyboard and a remote for a talk, FTP and SFTP in `vde-fetching`, programs left out of a tunnel of WireGuard or only they within, a check that no window goes without, and official warnings in `vde-weather`.
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
-  Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview (done); quick settings, notifications, editor, terminal, viewer, camera, screenshots and recording,
+  Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, screenshots and recording (done); quick settings, notifications, editor, terminal, viewer, camera,
   first start, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
 
 ## 1. What goes wrong today
@@ -222,6 +222,8 @@ Asked for by the user. None of it needs a program of a maker, a driver of its ow
   itself.
 - [S] Screen readers: the places of the letters in a field of a `Book`, in what a program paints itself (`voiced`) and in letters typed onto a
   drawing, which lie where their whole field does.
+- [M] The control of a recording tells neither how large the film has become nor what is heard, and the microphone cannot be muted there; before a recording nothing shows that the microphone hears. `vde-film` would have to say
+  it over `vde_film_v1`, and `vde-shot` to measure the microphone (`vde_status::Meter`) only while that is shown.
 - [S] `vde-shot`: a mark that was made is chosen by the page keys and moved or sized by the arrows, but its colour and the rest are only reached
   with Tab, and a freehand line is drawn in straight pieces by the keys. Neither was tried with a screen reader.
 - [S] Screen readers: a number of settings shown from a `Book` cannot be set by the screen reader, as a slider elsewhere can, and what a book draws at

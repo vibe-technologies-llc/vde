@@ -231,15 +231,14 @@ one where there is none, a moved one leaps over where no screen is, and the page
 keys, kept by Enter and dropped by Escape (`steering.rs`). What is framed or marked is spoken, in the pixels of its own screen, by the screen whose keys
 or button changed it last. What the editor marks with is there too, drawn by the same `Drawing`
 on the same `Board`. The whole picture is drawn as it came and only the tiles that were marked lie over it, so nothing
-has to be prepared before the first frame. The bar of tools and the size stand whole on one screen each, the bar on the
-one that holds the most of the part. What Enter does, where the
+has to be prepared before the first frame. The size stands whole on the screen of the area's left edge, the tools and what can be done with it on the one of its right edge (`screen_of_the_tools`). What Enter does, where the
 file goes and what it is called, which tools are offered and whether any of this is wanted stands under `[pictures]`. The
 colour, the line and the tool last taken of each group are written there too, by the tool itself, on a thread of its own.
 
-**There is one bar, and what can be changed hangs by the thing it changes.** `Element::Bar` of the toolkit is a row of
-buttons, one for each group of tools, and its lists are the menus of every other program. What is offered for the chosen
-mark floats beside it, off the mark and on the screen (`placing.rs`), and at the bar while there is only a tool in the
-hand. A bar wider than the screen leaves the words off its buttons and keeps the signs. The loupe beside the pointer is
+**Everything lies at the area, each in a card of its own.** `placing.rs` gives the places: the size above, the tools beside (`bar::tools`, one
+button for each group), what can be done below (`bar::answers`), and the options of the tool in the hand or of the chosen mark at its button (`bar::options`). Each goes inside the area where the
+screen has no room beside it, and what can be done loses its words where they are too wide. `Element::Slab` of the toolkit is such a card, as wide as what lies in it. The size can be pressed: its leaf (`size.rs`) takes numbers, and a shape the area then keeps
+as it is pulled. The editor shows the same options in one row, as it does not differ which of them the marks are made with. The loupe beside the pointer is
 drawn from the pixels that were captured, the few around the pointer and no others. A list of a surface that covers a
 screen is a popup handed to that surface by `get_popup` of `wlr-layer-shell`.
 
@@ -253,8 +252,8 @@ says how a key changes it (`TypedBy`), as only it knows where its letters stand:
 button for it, and P does the same, until a part is chosen; what was chosen is kept as `[pictures] pointer`. Where a compositor does not tell the pointer apart, that
 setting says whether the screens are taken with it.
 
-**While a picture waits it is counted down where the volume is shown**, by a passing notice that is told anew each second and taken back
-600 ms before the picture, so it is never on it. The wait is the clock's: a desktop that shows no notices still takes its picture in time.
+**While a picture waits it is counted down at the top of its screen** (`waiting.rs`), in a surface of its own that takes presses only where its card is and never the keys (`Station::Level`, which is a strip along the top for any program that is no part of the shell), so an open menu stays open and Escape ends nothing.
+It goes 600 ms before the picture, so it is never on it, and "Capture now" leaves as long before. The wait is the clock's: where the surface cannot be shown the picture is still taken in time.
 Pictures are kept as PNG, WebP without loss or JPEG, and copied as PNG always. The part taken last is offered again
 where it was: `[pictures] last-part` names it as every screen it touched saw it, so it follows a screen that was moved,
 and what is left of it is offered where one is gone.
@@ -1569,7 +1568,7 @@ the same are one film, as a part across screens is taken over several connection
 The panel hears each of them by `vde_films_v1`, with the time of a recording only as it begins, pauses or goes on, and ends one without the others: a recording is asked to end and writes its
 file out, of a share the capture sessions are stopped. `stop_films` of `vde_shell_v1` still ends everything at once, for a panel that is older than the compositor.
 
-**The control of a recording is drawn by the compositor** (`shell/controls.rs`, `titles/control.rs`), after the line around what is recorded and for the screen alone, so it is in no picture that
+**The control of a recording is drawn by the compositor** (`shell/controls.rs`, `titles/control.rs`), after the corners around what is recorded and for the screen alone, so it is in no picture that
 is taken, needs no window, never gets the keys and goes along with a recorded window in the same picture. A press on it is taken before any menu, window or program hears of it. `vde-film` says where
 it records and how long it has (`vde_film_v1`), and is asked to pause, to go on and to stop. As the time changes only the screen with the control is drawn, in which nothing but its digits is
 new, and who films is given nothing for it. While it rests no pictures are taken, and what is heard is left out with it (`Sound::rests`). Over a window that fills the screen it goes altogether once it is
