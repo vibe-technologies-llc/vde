@@ -637,6 +637,7 @@ const ALLOWED: Allowed<'static> = &[
     ),
     ("vde-fetching", &[]),
     ("vde-sqlite", &[]),
+    ("vde-seeing", &[]),
     ("vde-sums", &[]),
     ("vde-supervisor", &[]),
     ("vde-words", &["vde-words-build"]),

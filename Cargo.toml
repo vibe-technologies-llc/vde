@@ -65,6 +65,7 @@ members = [
     "crates/vde-seat",
     "crates/vde-secrets",
     "crates/vde-secrets-client",
+    "crates/vde-seeing",
     "crates/vde-session",
     "crates/vde-shares",
     "crates/vde-shot",

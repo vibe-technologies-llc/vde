@@ -23,7 +23,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
   the keyboard on the screen and the pointer without a mouse, progress while files are deleted, and for `vde-terminal` sent files and screen readers. Settings → VPN and the engine of `vde-backup` were left to who was
   further along. How fast a drive writes is measured in what is finished above, for Disks too.
 - Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
-  window; Podman and Docker over their sockets (`vde-holds`), without the window; XPSNR (`vde-seeing`).
+  window.
 - Begun elsewhere: Settings → VPN with all its item says, far along; the line between phone and computer (`vde-tether`) and then both phone apps; a toolkit that draws much faster, which touches `vde-toolkit`, `vde-text`, `vde-render` and
   `vde-vk` broadly; windows, Alt+Tab, snapping, desktops and the panel tried in a virtual machine and mended; the data of `vde-weather`.
 - Begun on a third computer: for `vde-terminal` a tab that says which computer it is on and a new one that goes there too, far along, so please leave that half to it (sent files and screen readers are not touched);
@@ -389,9 +389,9 @@ The small ones come first, as they are of use soonest.
   sound made quieter, changed or taken away, a still or a GIF. A cut on a key picture copies the film as it is, and one between two codes only the few pictures around it anew, so it takes a second and loses nothing. The file it began
   with is never written over unasked.
 - [L] The same editor makes films smaller by what is seen and not by guessed numbers. The person says "looks the same", "small" or "at most 10 MB", and sees the two side by side with what it will weigh. Behind that, pieces from all over the film
-  are coded at several rates and sizes and measured against the original by XPSNR and VMAF; the smallest that holds the mark, by the average and by the worst scenes, is taken scene by scene, and the whole is measured again at the end. Both measures are written
-  by us in Rust and on the graphics card, held to the numbers of the reference programs: XPSNR first, which is small, then VMAF with its published models (also for 4K and telephones), which is a little machine learning on top of simple measures.
-  For HDR it has to be said what either is worth. Coded by Vulkan Video in H.264, HEVC and AV1 where the card does, or in AV1 by `rav1e` where quality counts more than time.
+  are coded at several rates and sizes and measured against the original by XPSNR (in `vde-seeing`) and VMAF; the smallest that holds the mark, by the average and by the worst scenes, is taken scene by scene, and the
+  whole is measured again at the end. What is left is VMAF with its published models (also for 4K and telephones) in `vde-seeing`, GPU paths for both where needed, what either is worth for HDR, the rate search, and
+  coding by Vulkan Video in H.264, HEVC and AV1 where the card does, or in AV1 by `rav1e` where quality counts more than time.
 
 ## 11. For every body
 

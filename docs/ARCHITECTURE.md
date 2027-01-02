@@ -1624,6 +1624,7 @@ vde-holds             containers, images, volumes and networks of Podman and Doc
 vde-sums              a sum as a person types it, with units, reckoned exactly where it can be; no drawing
 vde-sqlite            SQLite databases of other programs read, never written: a table whole, or a row and what an index has of a text;
                       for the cookies of Firefox in vde-fetch and the packages of RPM in vde-files
+vde-seeing            how far a coded film looks from its original, by XPSNR; no window, no decoding
 vde-fetching          downloads over HTTP and BitTorrent: queued, split over connections and mirrors, gone on with after a crash; no window
 vde-words             the language that is spoken, its numbers and plurals, and the words crates share
   └── vde-words-build     Fluent catalogues turned into functions while a crate is built
@@ -1742,6 +1743,18 @@ tells its base. The line that is typed into is a field of the toolkit without a 
 writes where its cursor is (`Desk::write_into`), and a digit or a bracket goes by what stands before and after it (`Desk::write_fitted`). What was reckoned is kept in `$XDG_STATE_HOME/vde/calculator`, for the
 person alone, written whole by a thread of its own. Only what was typed and how it was read are written down: the answers
 are reckoned again when it is read, on another thread, after the window is there.
+
+## Seeing
+
+`vde-seeing` measures how close a coded film looks to its original in planar YUV (4:2:0, 4:2:2 and 4:4:4, in 8, 10 and 12 bits), without opening a window, a
+file or a decoder. It takes pairs of pictures in order and reports a score by picture, over the whole film, as a single weighted number (luma weighted six to
+one against each colour plane), and for the lowest sliding seconds. Pictures that do not differ are told as `Equal` rather than an infinite number.
+
+XPSNR weights each block's squared error by how busy that block is in space and in time, so noise in flat or still parts counts far more than the same error in
+fine texture or fast motion, and scales its block size and high-pass filter with the picture's resolution and frame rate (held within 0.01 dB of FFmpeg's
+`xpsnr` filter). The whole-film number averages the root weighted error across pictures before taking decibels, never the decibels themselves. A higher number
+means less visible loss on the same film at the same resolution; it is not a scale across unrelated films, does not catch dropped or shifted frames, and does
+not account for HDR transfer curves or wide-gamut display tone mapping.
 
 ## Drives
 

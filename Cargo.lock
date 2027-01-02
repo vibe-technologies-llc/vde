@@ -4178,6 +4178,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-seeing"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.30",
+]
+
+[[package]]
 name = "vde-session"
 version = "0.1.0"
 dependencies = [
