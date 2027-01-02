@@ -3,6 +3,7 @@ mod emoji;
 mod headset;
 mod nested;
 mod pack;
+mod phones;
 mod run;
 mod task;
 mod traffic;
@@ -57,6 +58,8 @@ fn done() -> Result<()> {
         Task::DrivesTest => drives::tested(),
         Task::TrafficTest => traffic::tested(),
         Task::Pack => pack::packed(program.first().map(String::as_str)),
+        Task::PhonesAndroid => phones::built_for_android(),
+        Task::PhonesIos => phones::built_for_iphones(),
         Task::Emoji => emoji::made(program.first().map(String::as_str)),
         _ => Ok(()),
     }

@@ -4,10 +4,14 @@ pub const USAGE: &str = "\
 cargo xtask <task>
 
   check   format check, advisories, clippy and tests: the gate before a push
-  fmt     format the workspace
-  audit   look the lock file up in the advisory database
+  fmt     format the workspace, and the one of the phones
+  audit   look both lock files up in the advisory database
   lint    clippy over every target, warnings refused
   test    every test, through nextest
+  phones  format check, clippy and tests of `phones/`, which is a workspace of its own
+  phones-android the library of the apps for Android with its Kotlin, laid in
+          `phones/target/android`; needs the NDK in the SDK that `ANDROID_HOME` names
+  phones-ios the same for iPhones with its Swift, laid in `phones/target/ios`; needs a Mac
   nested  VDE in a window of the desktop you are in, with a home of its own and nothing of
           this machine but its GPU; `cargo xtask nested kwrite` opens a program in it.
           Before the program: `--size 1920x1080`, `--screens 2`, `--stretches` for a
@@ -38,6 +42,9 @@ pub enum Task {
     Audit,
     Lint,
     Test,
+    Phones,
+    PhonesAndroid,
+    PhonesIos,
     Nested,
     Vm,
     VmLogin,
@@ -80,6 +87,50 @@ const AUDIT: Step = Step {
     program: "cargo",
     args: &["audit"],
     needs: Some(Tool::Audit),
+};
+const PHONES_FORMAT: Step = Step {
+    name: "format of the phones",
+    args: &["phones"],
+    ..FORMAT
+};
+const PHONES_FORMAT_CHECK: Step = Step {
+    name: "format check of the phones",
+    args: &["--check", "phones"],
+    ..FORMAT
+};
+const PHONES_AUDIT: Step = Step {
+    name: "advisories of the phones",
+    args: &["audit", "--file", "phones/Cargo.lock"],
+    ..AUDIT
+};
+const PHONES_LINT: Step = Step {
+    name: "clippy of the phones",
+    program: "cargo",
+    args: &[
+        "clippy",
+        "--manifest-path",
+        "phones/Cargo.toml",
+        "--workspace",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings",
+    ],
+    needs: None,
+};
+const PHONES_TEST: Step = Step {
+    name: "tests of the phones",
+    program: "cargo",
+    args: &[
+        "nextest",
+        "run",
+        "--manifest-path",
+        "phones/Cargo.toml",
+        "--workspace",
+        "--locked",
+    ],
+    needs: Some(Tool::Nextest),
 };
 const LINT: Step = Step {
     name: "clippy",
@@ -153,16 +204,30 @@ impl Task {
 
     pub const fn steps(self) -> &'static [Step] {
         match self {
-            Self::Check => &[FORMAT_CHECK, AUDIT, LINT, LINT_FOR_A_WINDOW, TEST],
-            Self::Format => &[FORMAT],
-            Self::Audit => &[AUDIT],
+            Self::Check => &[
+                FORMAT_CHECK,
+                PHONES_FORMAT_CHECK,
+                AUDIT,
+                PHONES_AUDIT,
+                PHONES_LINT,
+                PHONES_TEST,
+                LINT,
+                LINT_FOR_A_WINDOW,
+                TEST,
+            ],
+            Self::Format => &[FORMAT, PHONES_FORMAT],
+            Self::Audit => &[AUDIT, PHONES_AUDIT],
+            Self::Phones => &[PHONES_FORMAT_CHECK, PHONES_LINT, PHONES_TEST],
             Self::Lint => &[LINT, LINT_FOR_A_WINDOW],
             Self::Test => &[TEST],
             Self::Nested => &[BUILD_FOR_A_WINDOW],
             Self::Vm | Self::VmLogin | Self::VmTest | Self::VmTry => &[BUILD],
             Self::TrafficTest => &[BUILD_THE_HELPER],
             Self::Pack => &[RELEASE],
-            Self::DrivesTest | Self::Emoji | Self::Help => &[],
+
+            Self::DrivesTest | Self::PhonesAndroid | Self::PhonesIos | Self::Emoji | Self::Help => {
+                &[]
+            }
         }
     }
 }
@@ -178,6 +243,9 @@ pub fn parsed(words: impl IntoIterator<Item = String>) -> Result<Asked> {
         "audit" => Task::Audit,
         "lint" => Task::Lint,
         "test" => Task::Test,
+        "phones" => Task::Phones,
+        "phones-android" => Task::PhonesAndroid,
+        "phones-ios" => Task::PhonesIos,
         "nested" => Task::Nested,
         "vm" => Task::Vm,
         "vm-login" => Task::VmLogin,
@@ -239,7 +307,11 @@ mod tests {
             names,
             [
                 "format check",
+                "format check of the phones",
                 "advisories",
+                "advisories of the phones",
+                "clippy of the phones",
+                "tests of the phones",
                 "clippy",
                 "clippy for a window",
                 "tests"

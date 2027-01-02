@@ -269,13 +269,9 @@ fn the_second_line_of_a_phone_takes_the_place_of_the_first_and_no_word_is_lost()
 fn an_errand_of_the_phone_goes_beside_its_line_and_moves_nothing() {
     let three = Three::paired();
     let computer = three.computer.engine.key();
-    let errand = errand_from(Arc::clone(&three.phone.shelf), 7);
+    let errand = errand_from(Arc::clone(&three.phone.shelf));
 
-    errand.engine.reach(&computer).unwrap();
-    errand.comes_near();
-    eventually("the errand knows what is allowed", || {
-        errand.engine.tell(&computer, link("shared")).is_ok()
-    });
+    errand.engine.tell(&computer, link("shared")).unwrap();
 
     assert_eq!(three.computer.hears_link(), "shared");
 

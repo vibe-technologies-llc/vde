@@ -28,6 +28,7 @@ use crate::{
     kept::{Known, MOST_OTHERS},
     keys::{PublicKey, by_chance},
     presence::{Day, Sign},
+    pulse::Part,
     shake::{Gate, Introduction, Mishap, Purpose, Seat},
     words::{Kind, Place},
 };
@@ -75,6 +76,12 @@ impl Hub {
 
         for computer in all {
             self.keeps(computer, None);
+        }
+    }
+
+    pub(crate) fn reaches(self: &Arc<Self>, computer: &PublicKey) {
+        if self.part == Part::Leads {
+            self.keeps(*computer, None);
         }
     }
 

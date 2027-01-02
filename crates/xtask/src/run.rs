@@ -8,6 +8,10 @@ use xtask::{Error, Result, Tool};
 
 use crate::task::Step;
 
+pub fn workspace() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
 pub fn all(steps: &[Step]) -> Result<()> {
     for tool in steps.iter().filter_map(|step| step.needs) {
         installed(tool)?;
@@ -18,6 +22,7 @@ pub fn all(steps: &[Step]) -> Result<()> {
 
         let status = Command::new(step.program)
             .args(step.args)
+            .current_dir(workspace())
             .status()
             .map_err(|source| Error::Spawn {
                 program: step.program,

@@ -67,6 +67,7 @@ pub(crate) struct End {
     pub(crate) talk: Talk,
     pub(crate) line: Option<OpenLine>,
     pub(crate) is_near: bool,
+    waits_for_who: bool,
     last_line: u64,
 }
 
@@ -274,6 +275,7 @@ impl Hub {
             ),
             line: None,
             is_near: false,
+            waits_for_who: false,
             last_line: 0,
         })
     }
@@ -406,14 +408,13 @@ impl Hub {
 
     fn greeted(self: &Arc<Self>, state: &mut State, with: &PublicKey, seat: Seat, is_fresh: bool) {
         if seat == self.seat {
+            let is_met = state.known(with).is_some_and(Known::has_introduced_itself);
             let end = self.end(state, with, seat);
 
-            if !end.is_near || is_fresh {
-                end.is_near = true;
-                self.happened(Event::Near {
-                    other: *with,
-                    is_fresh,
-                });
+            end.waits_for_who |= is_fresh && !is_met;
+
+            if !end.waits_for_who && (!end.is_near || is_fresh) {
+                self.is_near(end, with, is_fresh);
             }
         }
 
@@ -425,6 +426,15 @@ impl Hub {
         }
 
         self.transfers_look_up(state, with);
+    }
+
+    fn is_near(&self, end: &mut End, with: &PublicKey, is_fresh: bool) {
+        end.is_near = true;
+        end.waits_for_who = false;
+        self.happened(Event::Near {
+            other: *with,
+            is_fresh,
+        });
     }
 
     fn hears(self: &Arc<Self>, state: &mut State, with: &PublicKey, seat: Seat, word: Word) {
@@ -441,11 +451,21 @@ impl Hub {
 
         match word {
             Word::Who(who) => {
-                if seat == self.seat && known.said(&who) {
+                if seat != self.seat {
+                    return;
+                }
+
+                if known.said(&who) {
                     let other = known.clone();
 
                     self.save(state);
                     self.happened(Event::Met { other });
+                }
+
+                let end = self.end(state, with, seat);
+
+                if end.waits_for_who {
+                    self.is_near(end, with, true);
                 }
             }
 

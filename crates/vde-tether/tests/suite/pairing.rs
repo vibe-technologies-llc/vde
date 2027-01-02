@@ -48,6 +48,27 @@ fn here(code: Code, port: u16) -> Code {
 }
 
 #[test]
+fn as_soon_as_the_computer_is_near_the_phone_knows_what_it_allows() {
+    let between = Between::new();
+    let computer = computer_behind(&between, "Desk");
+    let phone = phone("Pocket");
+
+    phone.engine.pair(code_of(&computer));
+
+    let allows = phone.waits(|event| match event {
+        Event::Near { other, .. } => phone
+            .engine
+            .known()
+            .into_iter()
+            .find(|known| known.key == *other)
+            .map(|known| known.allows),
+        _ => None,
+    });
+
+    assert_eq!(allows, settings("Desk", Kind::Computer).may);
+}
+
+#[test]
 fn a_phone_and_a_computer_know_each_other_after_one_code() {
     let between = Between::new();
     let computer = computer_behind(&between, "Desk");

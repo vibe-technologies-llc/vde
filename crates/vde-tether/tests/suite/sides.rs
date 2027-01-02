@@ -150,10 +150,9 @@ fn phone_from_with(shelf: Arc<Shelf>, settings: Settings) -> Side<Phone> {
     Side::new(engine, shelf, events)
 }
 
-pub fn errand_from(shelf: Arc<Shelf>, errand: u64) -> Side<Phone> {
+pub fn errand_from(shelf: Arc<Shelf>) -> Side<Phone> {
     let (teller, events) = told();
     let engine = Phone::on_an_errand(
-        errand,
         settings("Errand", Kind::Phone),
         Arc::clone(&shelf) as _,
         Arc::new(move |event| {

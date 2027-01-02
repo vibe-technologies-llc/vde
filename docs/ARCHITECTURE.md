@@ -3266,6 +3266,9 @@ dropped where it is heard. Who is forgotten is told so, at once or as it next ca
 
 **What is kept** is one value of bytes with its version in front (`Kept`), given to a `Store`. It holds the private key, so it belongs into the Keychain, or sealed by a key of Android's Keystore.
 
+**When somebody is near.** `Near` comes once both sides have said who they are, so what is allowed is known by then and an app may tell its state there and then. Its `is_fresh` says that one side had
+forgotten what was told before, such as after a start: then everything that lasts, the battery, the notices and what plays, is told anew.
+
 Measured on a Ryzen desktop, both sides in one process over the loopback, by the ignored tests of `tests/suite/measures.rs` in a release build:
 
 | What | Measured |
@@ -3276,6 +3279,83 @@ Measured on a Ryzen desktop, both sides in one process over the loopback, by the
 | A word on a line of 100 Mbit/s that a file fills | half within 0.2 ms, nine of ten within 0.9 ms, the longest 2.5 ms |
 | A move of the pointer | half within 21 µs |
 | An idle line | 40 bytes a beat with its answer: 29 kB an hour in front, 0.3 kB behind, before the headers of TCP and IP |
+
+### The bridge to Kotlin and Swift
+
+`phones/` is a Cargo workspace of its own with its own lock file, as the code UniFFI writes between the languages needs `unsafe`, which VDE forbids. Nobody writes any there by hand, and a test
+holds that. It has three crates: `bridge`, which the apps are built on, `uniffi-bindgen`, which writes the Kotlin and the Swift, and [`a-computer`](#a-computer-to-try-an-app-against). `cargo xtask check`
+checks it with the rest, and `cargo xtask phones` checks it alone.
+
+| Command | What it lays, and where |
+| --- | --- |
+| `cargo xtask phones-android` | `phones/target/android`: `jniLibs/<abi>/libvde_bridge.so` for `arm64-v8a` and `x86_64`, and `kotlin/`, for Android 10 and later. It takes the newest NDK of the SDK that `ANDROID_HOME` names, or of `~/Android/Sdk` |
+| `cargo xtask phones-ios` | `phones/target/ios`: `VdeBridgeFFI.xcframework` for iPhones and the simulator of a Mac with Apple's chip, and `swift/VdeBridge.swift`, for iOS 17 and later. It needs a Mac with Xcode |
+
+None of it is committed: the build of each app runs its command first. Both set the flags of the compiler themselves, as those of this repository name the processor of a PC. The bindings are read from
+a debug build for the machine at hand, as what is handed on is stripped of what UniFFI reads. The package in Kotlin is `vde.bridge`, and its app needs `net.java.dev.jna:jna` as an `aar` and
+`androidx.annotation`. The module in Swift is `VdeBridge`.
+
+**Files go by descriptors, not by paths.** Android hands an app a descriptor of a document and no path, so `Basket.add_open` takes one, and so does `Hand.put` for a file that arrives. The bridge
+makes a copy of it, so the app closes its own as soon as the call is over. It has to be a plain file that can be gone back in, opened for reading and writing where a file arrives. Where there are paths, as on iOS,
+`add_path` and `accept_into` do all of it.
+
+**Errors are kinds, never sentences.** Each app says them in its own words and languages. `NotAllowed` names the `Power` that is missing and `NoRoom` the bytes.
+
+**Nothing waits for the network, but some of it for the disk.** `start`, `on_an_errand`, `stop`, `add_path` and `accept_into` belong on a thread behind the window. `PhoneListener.happened`,
+the store and `FileTaker` are called on threads of the engine, one event after another: hand on to the window what it has to show and return.
+
+| `Phone` | What it is for |
+| --- | --- |
+| `start(settings, store, listener)` | the phone begins, with the key it has or a new one. One at a time for each store |
+| `on_an_errand(settings, store, listener)` | the same phone in a second process, for a share sheet. It saves nothing and needs a phone that began once |
+| `stop()` | says goodbye and ends; it cannot be begun again, a new one is started |
+| `pair(code)`, `call_pairing_off()` | with the text of the code. The answer is `Paired` or `NotPaired` |
+| `computers()`, `is_near(computer)`, `forget(computer)` | who is known |
+| `allow(computer, powers)`, `rename(name)` | what the computer may do here, and what the phone is called |
+| `attend(Front, Behind or Resting)` | how quickly it comes back and how often it asks whether the line still holds. `Resting` hangs up, for an iPhone about to be frozen |
+| `look_up()` | the network changed or the phone woke up: try at once |
+| `reach(computer)` | call this one now, for an errand that has nothing to tell yet |
+| `found(service, addresses)`, `lost(service)` | what Bonjour or `NsdManager` found under `service_type()`: the name of the service, and each address as `192.168.1.4:23833` or `[fe80::1%3]:23833` |
+| `add_place(computer, typed)` | an address that was typed, such as one in a VPN |
+| `tell(computer, word)` | says a `Word`. `Away` is refused only for what makes no sense later, such as the pointer and a press on a button |
+| `send(computer, basket, as, again)` | offers files and returns the id of the transfer. `again` is the id of one that broke off, which then goes on |
+| `accept_into(transfer, folder)`, `accept_with(transfer, taker)`, `refuse(transfer, why)` | the answers to `Offered` |
+| `call_off(transfer)` | ends one, whoever began it |
+| `keep_picture(bytes)`, `picture(id)` | a picture is kept under its hash, named in a notice or a song, and fetched by the other side if it has none of that hash |
+
+| `PhoneEvent` | What an app does |
+| --- | --- |
+| `Paired`, `NotPaired { why }` | shows it. `why` tells a code that is over from a computer that cannot be reached |
+| `Near { is_fresh }`, `Away` | if fresh, tells its state anew. `Away` comes 1.5 s after the line broke, and not at all if it is back by then |
+| `Changed { computer }` | the computer has another name, or allows something else |
+| `ForgottenBy` | the computer forgot this phone, and it is known no more |
+| `Told { word }` | does what the word says; only what the person allowed comes this far |
+| `Offered { offer }` | takes or refuses it. Nothing is carried before |
+| `Carried { bytes, of_bytes }`, `TransferEnded { how }` | shows how far it is, a few times a second, and how it ended |
+| `PictureArrived`, `PictureMissed` | draws it; or keeps it again with `keep_picture` and says the notice once more |
+| `NotSaved` | the store failed, so what was learnt is lost with the process |
+
+- **On Android** a service in front keeps the `Phone`. Where the Wi-Fi has no way to the Internet, the process has to be bound to it (`bindProcessToNetwork`), or Android sends the calls
+  over the mobile network. `searches_by_itself` lets the engine look over mDNS; where a maker's phone hears nothing so, `NsdManager` and `found` do. The store is a file sealed by a key of the Keystore.
+  `FileTaker` opens one document after another and goes on with a file after a break as long as the process lives.
+- **On iOS** `searches_by_itself` stays off, `Info.plist` names `_vde-phone._tcp` under `NSBonjourServices` and says what the local network is for. The app calls `attend(Resting)` as it is
+  put behind, and `attend(Front)` and `look_up()` as it is back. The store is an item of the Keychain in a group that the share sheet shares; the sheet opens an errand, and a file that it had no time
+  for is laid into the folder both share and offered by the app under the same id.
+- **Both** register the scheme `vde-phone`, so a camera opens the app, and give the whole text to `pair`. `read_code` says whose code it is before.
+
+### A computer to try an app against
+
+`a-computer` is the computer's side of the line as a program without a window. It reads an order a line and says one thing a line, so the tests of an app can work it:
+
+```sh
+cargo run --manifest-path phones/Cargo.toml -p a-computer -- --place 10.0.2.2 --place 127.0.0.1
+```
+
+`--place` is where the code sends the phone: `10.0.2.2` is this machine for an Android emulator, and the simulator of a Mac shares the machine's own addresses. `invite` answers `code VDE-PHONE:…`, which the
+test gives to `pair`. Then `clipboard hello` copies something here, `notice mail-1 Ada|See you at eight?` shows a notice, `playing A song|A band` plays, `send /some/file` sends, and files that arrive are laid into
+the folder named by `--into`. `echo yes` copies back what the phone copied. `go-away` hangs up and stops listening and `come-back` is the same computer again; killing it and starting it
+with the same `--keep` and `--port` is a computer that lost its power. What the phone says comes out as lines such as `near`, `clipboard …`, `answered mail-1 2 Yes` and `arrived …`, and an order
+that could not be done as `failed …`. `--help` lists all of both ([usage.txt](../phones/a-computer/src/usage.txt)). The tests in `phones/a-computer/tests` work it in the same way, with the bridge as the phone.
 
 ## Installed
 
@@ -3311,6 +3391,8 @@ Pure Rust, and few. What was chosen:
 - **`p256`** checks the signatures of security keys and agrees on the secret their PINs are sent under. It is RustCrypto's and pure Rust.
 - **`snow`** speaks Noise on the line to phones. Its own resolver stays unused: keys and ciphers come from **`curve25519-dalek`** and `chacha20poly1305` in
   `noise.rs` of `vde-tether`, which wipe what they hold. **`blake3`** checks the files, and **`smol`** carries the sockets.
+- **`uniffi`**, in `phones/` alone, writes the Kotlin and the Swift over the Rust from the types themselves, without an interface kept by hand. **`filedescriptor`** makes the copy of a
+  descriptor that an app hands over, as that takes `unsafe`.
 - **`kwallet-parser`** reads KDE's wallets. It is of the authors of `oo7`, only reads, and has no `unsafe`.
 - **`rustls`** encrypts downloads, with **`rustls-graviola`**: Rust and assembly in it, without a C compiler. It needs a processor with AVX2 and ADX, which x86 has
   since about 2014; on an older one HTTPS is refused with its own reason.
@@ -3329,7 +3411,7 @@ Pure Rust, and few. What was chosen:
 
 The EDID, the colour conversions and the frame clock are VDE's own.
 
-**`unsafe_code` is forbidden** in every crate but `vde-vk`.
+**`unsafe_code` is forbidden** in every crate but `vde-vk`. In `phones/` it is denied, and only what UniFFI generates lifts that for itself.
 
 ## Security
 
@@ -3375,6 +3457,8 @@ The EDID, the colour conversions and the frame clock are VDE's own.
   sealed to it, so to a stranger the port says nothing and hangs up. Before a caller proved who it is, it has 5 s, a kilobyte and one of 16 places, at most six of them
   for one address, and the oldest goes as another comes. After 100 failures in 10 s an address is not listened to for the rest of them. What a paired phone sends is
   bounded and checked as if it came from a stranger, as a phone can be lost; see [Phones](#phones).
+- **The bridge keeps nothing itself.** The key of the phone goes to the store of the app in one piece, and no error or event carries it. Between the languages it is copied by the garbage collector of
+  Kotlin and by `Data` of Swift, which wipe nothing; so the app seals it at once and keeps no copy.
 
 ### Who is offered what
 

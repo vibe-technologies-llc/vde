@@ -38,6 +38,7 @@ pub use crate::{
     keys::{Identity, NoChance, OneTimeSecret, PictureId, PublicKey, TransferId},
     names::safe_name,
     powers::{Power, Powers},
+    presence::SERVICE,
     pulse::Pace,
 };
 

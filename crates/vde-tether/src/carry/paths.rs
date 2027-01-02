@@ -12,6 +12,12 @@ pub struct FromPaths {
     paths: Vec<PathBuf>,
 }
 
+impl FromPaths {
+    pub fn into_paths(self) -> Vec<PathBuf> {
+        self.paths
+    }
+}
+
 pub fn gathered<P: AsRef<Path>>(paths: &[P]) -> io::Result<(Vec<Item>, FromPaths)> {
     let mut items = Vec::new();
     let mut from = Vec::new();

@@ -29,7 +29,7 @@ use smol::{
 
 #[cfg(test)]
 pub(crate) use self::announcing::service;
-use self::hub::{Founded, Hub};
+use self::hub::{Founded, Hub, number};
 pub use self::{
     computer::Invitation,
     events::{
@@ -96,12 +96,11 @@ impl Phone {
     }
 
     pub fn on_an_errand(
-        errand: u64,
         settings: Settings,
         store: Arc<dyn Store>,
         listener: Arc<dyn Listener>,
     ) -> Result<Self, CannotStart> {
-        let seat = Seat::Errand(errand);
+        let seat = Seat::Errand(number()?);
         let engine = Engine::start(Part::Leads, seat, settings, store, listener)?;
 
         engine.hub.looks_around();
@@ -113,7 +112,7 @@ impl Phone {
             return Err(Refused::Unknown);
         }
 
-        self.hub.keeps(*computer, None);
+        self.hub.reaches(computer);
         Ok(())
     }
 
@@ -249,11 +248,15 @@ impl Engine {
     }
 
     pub fn tell(&self, other: &PublicKey, word: impl Into<Word>) -> Result<(), Refused> {
-        self.hub.tell(other, word.into())
+        self.hub.tell(other, word.into())?;
+        self.hub.reaches(other);
+        Ok(())
     }
 
     pub fn send(&self, other: &PublicKey, sending: Sending) -> Result<(), Refused> {
-        self.hub.offer(other, sending)
+        self.hub.offer(other, sending)?;
+        self.hub.reaches(other);
+        Ok(())
     }
 
     pub fn accept(&self, transfer: TransferId, into: Box<dyn Destination>) -> Result<(), Refused> {

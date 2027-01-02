@@ -306,12 +306,13 @@ either side sleeps or changes its network, and breaks off a file at the first hi
 
 In the order they are built:
 
-- [L] `vde-tether`: keys, the code that is scanned, the sealed line, being found, coming back, and files that go on after a break. With the words for what the first apps do: files, links, the
-  clipboard, notices with their answers, what plays, battery, ringing. Fuzzed where it reads what came over the line. `phones/bridge` hands it to Kotlin and Swift.
 - [L] `phones/android`: the app, in CI with its tests in an emulator: pairing, files and links from the share sheet and back, the clipboard, notices that are mirrored, answered and put away,
   what plays on the computer worked from the phone and the other way round, battery, ringing, a tile, and a line that holds while the phone lies there.
+- [S] The line of `vde-tether` on real phones and a real Wi-Fi: how quick a file is on a phone's own processor and what it costs the battery (a gigabit is the aim), how soon it is back after a change of
+  Wi-Fi and after a night asleep, and whether the computer is found over mDNS on phones of several makers. So far it is measured on one desktop, over the loopback.
 - [L] `phones/ios`: the app, in CI on a Mac with its tests in a simulator: pairing, files and links from the share sheet and back, the clipboard, what plays on the computer, battery, ringing.
   To be looked up before it is built, as it was told from memory: that the phone rings only while the app is open, whether iOS lets a file go on after one left the app, and whether the share sheet may reach the local network.
+  First `cargo xtask phones-ios`, which was written without a Mac: that it builds the framework, and that Xcode takes it.
 - [L] `vde-phones`: the part of the session that answers phones and has them known to the rest: Settings → Phones with the code and what each may do, a tile in the panel with the battery, "Send to" in
   Files, files that arrive in Downloads with a notice, and the clipboard.
 - [M] `vde-phones`: the notices of an Android phone among those of the computer, with their pictures and answers; put away on one side, they are gone on the other. None while the phone is looked at,

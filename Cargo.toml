@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-exclude = ["vendor"]
+exclude = ["phones", "vendor"]
 members = [
     "crates/vde-afar",
     "crates/vde-aloud",

@@ -41,6 +41,12 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("no Android SDK is there; name its folder in ANDROID_HOME")]
+    NoAndroidSdk,
+    #[error("no NDK is in {}; install one with the SDK manager", sdk.display())]
+    NoNdk { sdk: PathBuf },
+    #[error("only a Mac with Xcode can build for iPhones")]
+    NeedsAMac,
     #[error("could not tell where the programs were built")]
     NoPrograms,
     #[error("cargo did not say where it built the tests of {package}")]

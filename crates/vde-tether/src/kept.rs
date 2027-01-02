@@ -74,6 +74,13 @@ impl Known {
         }
     }
 
+    pub(crate) fn has_introduced_itself(&self) -> bool {
+        self.allows != Powers::NONE
+            || self.can != Powers::NONE
+            || !self.system.as_str().is_empty()
+            || !self.version.as_str().is_empty()
+    }
+
     pub(crate) fn said(&mut self, who: &Who) -> bool {
         let before = self.clone();
 

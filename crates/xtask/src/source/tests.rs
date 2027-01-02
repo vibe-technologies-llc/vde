@@ -18,6 +18,9 @@ fn a_tongue_is_told_by_the_file_s_ending() {
     let told = [
         ("crates/xtask/src/main.rs", Some(Tongue::Rust)),
         ("shaders/lighting.slang", Some(Tongue::Slang)),
+        ("phones/android/app/Main.kt", Some(Tongue::Kotlin)),
+        ("phones/android/build.gradle.kts", Some(Tongue::Kotlin)),
+        ("phones/ios/App.swift", Some(Tongue::Swift)),
         ("Cargo.toml", Some(Tongue::Toml)),
         ("scripts/run.sh", Some(Tongue::Shell)),
         ("ci.yml", Some(Tongue::Yaml)),
@@ -253,5 +256,56 @@ fn a_string_left_open_is_no_end_of_the_tokens_it_hangs_on() {
     assert_eq!(
         tokens_of("a \""),
         [Token::Word("a".to_owned()), Token::Text(String::new())]
+    );
+}
+
+#[test]
+fn comments_of_kotlin_and_swift_are_found_and_their_blocks_nest() {
+    let source = "val a = 1 // one\n/** two /* inner */ still */ val b = 'x' /* three */\n";
+
+    for tongue in [Tongue::Kotlin, Tongue::Swift] {
+        assert_eq!(lines(source, tongue), [1, 2, 2]);
+    }
+}
+
+#[test]
+fn slashes_inside_the_strings_of_kotlin_are_text_however_deep_a_template_goes() {
+    for source in [
+        r#"val link = "https://example.org/a/*b*/c""#,
+        r#"val quoted = "she said \"// no\" twice""#,
+        r#"val name = "${names["a//b"] ?: "${one { "//" }}"}//""#,
+        r#"val letters = listOf('"', '/', '\'', "//")"#,
+        "val long = \"\"\"\n// a \"word\" \\\"\"\"\"; val after = \"//\"",
+    ] {
+        assert!(silent(source, Tongue::Kotlin), "{source}");
+    }
+
+    assert_eq!(
+        lines(
+            "val a = \"${b}\" // one\nval c = \"\"\"d\"\"\" // two",
+            Tongue::Kotlin
+        ),
+        [1, 2]
+    );
+}
+
+#[test]
+fn slashes_inside_the_strings_of_swift_are_text_with_hashes_and_without() {
+    for source in [
+        r#"let link = "https://example.org/a/*b*/c""#,
+        r#"let name = "\(names["a//b"] ?? "\(one("//"))")//""#,
+        r##"let raw = #"a "// quoted" \ part"#"##,
+        r##"let told = #"\#(names["//"]) // \(not)"#"##,
+        "let long = \"\"\"\n// a \"word\" \\\"\"\"\n\"\"\"",
+    ] {
+        assert!(silent(source, Tongue::Swift), "{source}");
+    }
+
+    assert_eq!(
+        lines(
+            "#if os(iOS)\nlet a = #\"b\"# // one\n#endif // two",
+            Tongue::Swift
+        ),
+        [2, 3]
     );
 }
