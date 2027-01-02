@@ -1412,6 +1412,7 @@ fn headphones_around() -> Bluetooth {
         ],
         mode: Some(ListeningMode::Transparency),
         modes: ListeningMode::ALL.to_vec(),
+        ..Buds::default()
     });
     around.is_on = true;
     around.peers = vec![

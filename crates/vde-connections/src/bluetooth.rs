@@ -2,8 +2,8 @@ use std::{fmt, rc::Rc, sync::Arc};
 
 use vde_core::Secret;
 use vde_status::{
-    AdapterFault, Answer, Asking, Bluetooth, ListeningMode, Peer, PeerFault, Question, Radio, Sort,
-    Told,
+    AdapterFault, Answer, Asking, Bluetooth, HeadphoneControl, Peer, PeerFault, Question, Radio,
+    Sort, Told,
 };
 use vde_toolkit::{
     Awaited, Beside, Button, Element, Menus, Post, Quick, Room, Row, RowEnd, SecretTyping, Sign,
@@ -25,7 +25,7 @@ pub enum Asked {
     Join(Box<Peer>),
     Leave(Box<Peer>),
     Forget(Box<Peer>),
-    Hear(Box<Peer>, ListeningMode),
+    Hear(Box<Peer>, HeadphoneControl),
     Typed(Secret),
     Answer(bool),
     Unfold(Box<Peer>),
@@ -182,11 +182,11 @@ impl Teeth {
                 }
             }
 
-            Asked::Hear(peer, mode) => {
+            Asked::Hear(peer, control) => {
                 self.forget_the_fault_of(&peer);
 
                 if let Some(radio) = &self.radio {
-                    radio.hear(*peer, mode);
+                    radio.hear(*peer, control);
                 }
             }
 

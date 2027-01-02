@@ -35,6 +35,7 @@ peer-not-paired = Could not pair with { $name }. Make sure it is in pairing mode
 peer-not-disconnected = Could not disconnect from { $name }. Try again.
 peer-not-forgotten = Could not forget { $name }. Try again.
 listening-mode-not-set = Could not change the noise control of { $name }. Try again.
+headphone-setting-not-set = Could not change that setting of { $name }. Try again.
 did-not-work = Something went wrong
 drives-unreached = The drives could not be read
 drive-not-allowed = Permission denied

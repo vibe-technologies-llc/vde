@@ -262,6 +262,7 @@ fn buds() -> Peer {
         ],
         mode: Some(ListeningMode::NoiseCancellation),
         modes: ListeningMode::ALL.to_vec(),
+        ..Buds::default()
     });
     worn
 }

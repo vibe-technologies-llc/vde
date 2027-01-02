@@ -14,7 +14,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use vde_buds::{Buds, Mode, SERVICE};
+use vde_buds::{Buds, Control, SERVICE};
 use vde_core::Secret;
 use zbus::{
     Connection, DBusError, MatchRule, OwnedObjectPath, Variant, block_on, connection::Builder,
@@ -62,6 +62,7 @@ pub struct Peer {
     pub battery: Option<u8>,
     pub buds: Option<Buds>,
     tells_of_itself: bool,
+    is_of_apple: bool,
     path: OwnedObjectPath,
 }
 
@@ -118,7 +119,7 @@ enum Ask {
     Join(Peer),
     Leave(Peer),
     Forget(Peer),
-    Hear(Peer, Mode),
+    Hear(Peer, Control),
     Worn,
     Changed,
     OwnerChanged,
@@ -515,6 +516,7 @@ impl Peer {
             battery: None,
             buds: None,
             tells_of_itself: false,
+            is_of_apple: false,
             path: OwnedObjectPath::try_from(path).unwrap_or_default(),
         }
     }
@@ -527,6 +529,10 @@ impl Peer {
 
     pub fn is_the_same(&self, other: &Self) -> bool {
         self.path == other.path
+    }
+
+    pub const fn may_speak_as_apple_does(&self) -> bool {
+        self.tells_of_itself || self.is_of_apple || self.buds.is_some()
     }
 }
 
@@ -567,8 +573,8 @@ impl Radio {
         let _ = self.asks.send(Ask::Forget(peer));
     }
 
-    pub fn hear(&self, peer: Peer, mode: Mode) {
-        let _ = self.asks.send(Ask::Hear(peer, mode));
+    pub fn hear(&self, peer: Peer, control: Control) {
+        let _ = self.asks.send(Ask::Hear(peer, control));
     }
 }
 
@@ -620,6 +626,8 @@ impl Bluetooth {
                     buds: None,
                     tells_of_itself: taken::<Vec<String>>(about, "UUIDs")
                         .is_some_and(|all| all.iter().any(|of| of.eq_ignore_ascii_case(SERVICE))),
+                    is_of_apple: taken::<String>(about, "Modalias")
+                        .is_some_and(|modalias| is_made_by_apple(&modalias)),
                     path: path.clone(),
                 })
             })
@@ -657,6 +665,61 @@ impl Bluetooth {
             peer.buds = all.remove(&peer.path);
         }
     }
+}
+
+fn tell_the_headphones(
+    to_tell: &Receiver<(Peer, Control)>,
+    wearables: &Wearables,
+    told: &dyn Fn(Told) -> bool,
+) {
+    while let Ok(first) = to_tell.recv() {
+        let waiting = std::iter::once(first).chain(to_tell.try_iter()).collect();
+
+        for (peer, control) in newest(waiting) {
+            let is_of_the_mode = matches!(control, Control::Mode(_));
+
+            if let Err(why) = wearables.choose(&peer.path, control) {
+                eprintln!("vde-status: the headphones were not set: {why}");
+
+                let name = peer.name.clone();
+                let fault = if is_of_the_mode {
+                    PeerFault::ListeningModeNotSet { name }
+                } else {
+                    PeerFault::SettingNotSet { name }
+                };
+
+                told(Told::Ended(peer, Some(fault)));
+            }
+        }
+    }
+}
+
+fn newest(mut waiting: Vec<(Peer, Control)>) -> Vec<(Peer, Control)> {
+    let mut at = 0;
+
+    while at < waiting.len() {
+        let (peer, control) = &waiting[at];
+
+        let is_overtaken = waiting[at + 1..]
+            .iter()
+            .any(|(later, of)| later.is_the_same(peer) && of.identifier() == control.identifier());
+
+        if is_overtaken {
+            waiting.remove(at);
+        } else {
+            at += 1;
+        }
+    }
+
+    waiting
+}
+
+fn is_made_by_apple(modalias: &str) -> bool {
+    let modalias = modalias.to_ascii_lowercase();
+
+    ["bluetooth:v004c", "usb:v05ac"]
+        .iter()
+        .any(|vendor| modalias.starts_with(vendor))
 }
 
 fn keep_up<T: Fn(Told) -> bool + Send + Sync + 'static>(
@@ -721,8 +784,15 @@ fn follow<T: Fn(Told) -> bool + Send + Sync + 'static>(
 
     let mut known = None;
     let mut is_registered = false;
+    let (tells, to_tell) = channel();
 
     wearables.begin_anew();
+
+    {
+        let (wearables, told) = (wearables.clone(), Arc::clone(told));
+
+        thread::spawn(move || tell_the_headphones(&to_tell, &wearables, &*told));
+    }
 
     loop {
         let (is_reached, mut state) = match block_on(Bluetooth::read(connection, names)) {
@@ -767,21 +837,8 @@ fn follow<T: Fn(Told) -> bool + Send + Sync + 'static>(
 
                 (Ask::Changed | Ask::Worn, _) | (_, None) => {}
 
-                (Ask::Hear(peer, mode), Some(_)) => {
-                    let (wearables, told) = (wearables.clone(), Arc::clone(told));
-
-                    thread::spawn(move || {
-                        if let Err(why) = wearables.choose(&peer.path, mode) {
-                            eprintln!("vde-status: the listening mode was not set: {why}");
-
-                            let name = peer.name.clone();
-
-                            told(Told::Ended(
-                                peer,
-                                Some(PeerFault::ListeningModeNotSet { name }),
-                            ));
-                        }
-                    });
+                (Ask::Hear(peer, control), Some(_)) => {
+                    let _ = tells.send((peer, control));
                 }
 
                 (ask, Some(state)) => {
@@ -1136,7 +1193,7 @@ mod tests {
     };
 
     use parking_lot::Mutex;
-    use vde_buds::{Mode, SERVICE, stand_in::MadeUp};
+    use vde_buds::{Control, Mode, SERVICE, stand_in::MadeUp};
     use zbus::{
         Connection, Guid, OwnedObjectPath, OwnedVariant, Variant, block_on, connection::Builder,
         interface,
@@ -1144,7 +1201,8 @@ mod tests {
 
     use super::{
         ADAPTER, AGENT_AT, Agent, Answer, Ask, Asking, BATTERY, BLUEZ, Bluetooth, DEVICE, Names,
-        Objects, Patience, Peer, PeerFault, Said, Sort, Told, follow, service_name,
+        Objects, Patience, Peer, PeerFault, Said, Sort, Told, follow, is_made_by_apple, newest,
+        service_name,
     };
     use crate::{
         buds::{Lines, PROFILE_AT, Profile, Wearables, stand_in::Worn},
@@ -1242,6 +1300,37 @@ mod tests {
         fn request_default_agent(&self, agent: OwnedObjectPath) {
             self.calls.lock().push(format!("default:{agent}"));
         }
+    }
+
+    #[test]
+    fn of_what_waits_to_be_told_only_the_newest_of_each_setting_is() {
+        let one = Peer::unknown("AirPods", Sort::Headphones, "AA:BB:CC:00:11:22");
+        let other = Peer::unknown("Beats", Sort::Headphones, "AA:BB:CC:00:11:23");
+        let strength = Control::AdaptiveStrength;
+
+        let told = vec![
+            (one.clone(), strength(10)),
+            (one.clone(), Control::OffAllowed(false)),
+            (other.clone(), strength(20)),
+            (one.clone(), strength(30)),
+        ];
+
+        assert_eq!(
+            newest(told),
+            [
+                (one.clone(), Control::OffAllowed(false)),
+                (other, strength(20)),
+                (one, strength(30)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_device_of_apple_is_known_by_who_made_it() {
+        assert!(is_made_by_apple("bluetooth:v004Cp2024dDCBD"));
+        assert!(is_made_by_apple("usb:v05ACp2014d0001"));
+        assert!(!is_made_by_apple("bluetooth:v00E0p1200d1436"));
+        assert!(!is_made_by_apple(""));
     }
 
     #[test]
@@ -1876,7 +1965,8 @@ mod tests {
 
         let peer = until(Mode::NoiseCancellation);
 
-        asks.send(Ask::Hear(peer, Mode::Transparency)).unwrap();
+        asks.send(Ask::Hear(peer, Control::Mode(Mode::Transparency)))
+            .unwrap();
         until(Mode::Transparency);
 
         let deadline = Instant::now() + Duration::from_secs(5);

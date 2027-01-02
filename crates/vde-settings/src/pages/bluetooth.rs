@@ -1,20 +1,21 @@
 use std::rc::Rc;
 
+use vde_config::{Settings, Sound};
 use vde_connections::{
     bluetooth::{Asked, Teeth, icon_of, menu_of},
     buds,
 };
-use vde_status::{Bluetooth, Peer, Sort};
+use vde_status::{Bluetooth, HeadphoneControl, ListeningMode, Peer, Sort};
 use vde_toolkit::{
     Area, Drawn, Element, Ground, Menus, Room, Setting, Tone,
     in_a_card::{self, CardRow},
-    widgets::{Icon, Ink, Rect, Size, track_at_rest},
+    widgets::{Icon, Ink, Number, Rect, Size, track_at_rest},
 };
 use vde_words::common;
 
 use crate::{
     Message, SettingsApp,
-    sheet::{Row, Sheet},
+    sheet::{Change, Row, Sheet},
     words,
 };
 
@@ -102,12 +103,12 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
         sheet.free("", in_a_room("what the device asks", asked));
     }
 
-    of_the_devices(sheet, teeth, state);
+    of_the_devices(sheet, &app.settings, teeth, state);
 }
 
-fn of_the_devices(sheet: &mut Sheet, teeth: &Teeth, state: &Bluetooth) {
+fn of_the_devices(sheet: &mut Sheet, settings: &Settings, teeth: &Teeth, state: &Bluetooth) {
     for peer in state.peers.iter().filter(|peer| tells_much(peer)) {
-        sheet.free("", one_that_is_joined(teeth, peer));
+        sheet.free("", one_that_is_joined(settings, teeth, peer));
     }
 
     let joined_first = [true, false].into_iter().flat_map(|is_joined| {
@@ -174,7 +175,7 @@ fn below_the_name(inner: Element<Message>) -> Element<Message> {
     )
 }
 
-fn one_that_is_joined(teeth: &Teeth, peer: &Peer) -> Element<Message> {
+fn one_that_is_joined(settings: &Settings, teeth: &Teeth, peer: &Peer) -> Element<Message> {
     const ABOVE: f32 = 14.0;
 
     let leave = in_a_card::button(
@@ -213,7 +214,179 @@ fn one_that_is_joined(teeth: &Teeth, peer: &Peer) -> Element<Message> {
         parts.extend([Element::gap(4.0), below_the_name(noise)]);
     }
 
+    for row in settings_of(settings, peer) {
+        parts.extend([Element::gap(4.0), below_the_name(row)]);
+    }
+
     in_a_room(format!("connected {}", peer.name), Element::stacked(parts))
+}
+
+fn settings_of(settings: &Settings, peer: &Peer) -> Vec<Element<Message>> {
+    let Some(known) = &peer.buds else {
+        return Vec::new();
+    };
+    let controls = &known.controls;
+    let switch = |name: &str, about: &str, is_on: bool, control: HeadphoneControl| {
+        let turned = buds::setting(peer, control);
+
+        Element::setting(name, about, Setting::Switch { is_on, turned }, None)
+    };
+
+    let strength = controls
+        .adaptive_strength
+        .filter(|_| known.modes.contains(&ListeningMode::Adaptive))
+        .map(|strength| adaptive_level(peer, strength));
+    let conversation = controls.conversation_awareness.map(|is_on| {
+        switch(
+            words::bluetooth_conversation(),
+            words::bluetooth_conversation_about(),
+            is_on,
+            HeadphoneControl::ConversationAwareness(!is_on),
+        )
+    });
+    let one_bud = controls.one_bud_cancelling.map(|is_on| {
+        switch(
+            words::bluetooth_one_bud(),
+            words::bluetooth_one_bud_about(),
+            is_on,
+            HeadphoneControl::OneBudCancelling(!is_on),
+        )
+    });
+    let off = controls.off_allowed.map(|is_on| {
+        switch(
+            words::bluetooth_off_mode(),
+            words::bluetooth_off_mode_about(),
+            is_on,
+            HeadphoneControl::OffAllowed(!is_on),
+        )
+    });
+    let long_press = controls
+        .long_press
+        .as_ref()
+        .map(|chosen| press_and_hold(peer, &known.modes, chosen));
+    let volume = controls.adapting_volume.map(|is_on| {
+        switch(
+            words::bluetooth_adapting_volume(),
+            words::bluetooth_adapting_volume_about(),
+            is_on,
+            HeadphoneControl::AdaptingVolume(!is_on),
+        )
+    });
+    let pause = known
+        .charges
+        .iter()
+        .any(|charge| charge.part.is_a_bud() && charge.place.is_some())
+        .then(|| pause_when_taken_out(&settings.sound, peer))
+        .flatten();
+
+    [
+        strength,
+        conversation,
+        one_bud,
+        off,
+        long_press,
+        volume,
+        pause,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn adaptive_level(peer: &Peer, strength: u8) -> Element<Message> {
+    const WHOLE: f64 = 100.0;
+
+    let of = peer.clone();
+    let control = Setting::Slider {
+        of: words::bluetooth_adaptive_level().to_owned(),
+        number: Number {
+            value: f64::from(strength) / WHOLE,
+            least: 0.0,
+            most: 1.0,
+            step: 1.0 / WHOLE,
+            unit: "%",
+            is_whole: false,
+            is_slid: true,
+            is_said_at_the_end: false,
+        },
+        slid: Rc::new(move |value: f64| {
+            let strength = (value * WHOLE).round().clamp(0.0, WHOLE) as u8;
+
+            buds::setting(&of, HeadphoneControl::AdaptiveStrength(strength))
+        }),
+    };
+
+    Element::setting(
+        words::bluetooth_adaptive_level(),
+        words::bluetooth_adaptive_level_about(),
+        control,
+        None,
+    )
+}
+
+fn press_and_hold(
+    peer: &Peer,
+    offered: &[ListeningMode],
+    chosen: &[ListeningMode],
+) -> Element<Message> {
+    const AT_LEAST: usize = 2;
+
+    let on: Vec<ListeningMode> = offered
+        .iter()
+        .copied()
+        .filter(|mode| chosen.contains(mode))
+        .collect();
+    let options = offered
+        .iter()
+        .map(|mode| {
+            let is_on = on.contains(mode);
+            let mut after: Vec<ListeningMode> = offered
+                .iter()
+                .copied()
+                .filter(|of| on.contains(of) != (of == mode))
+                .collect();
+
+            if after.len() < AT_LEAST {
+                after.clone_from(&on);
+            }
+
+            (
+                buds::name_of_a_mode(*mode).to_owned(),
+                is_on,
+                buds::setting(peer, HeadphoneControl::LongPress(after)),
+            )
+        })
+        .collect();
+
+    Element::setting(
+        words::bluetooth_long_press(),
+        words::bluetooth_long_press_about(),
+        Setting::Several { options },
+        None,
+    )
+}
+
+fn pause_when_taken_out(sound: &Sound, peer: &Peer) -> Option<Element<Message>> {
+    let address = peer.address()?;
+    let is_on = sound.pauses_when_taken_out(&address);
+    let card = Sound::card_of(&address);
+
+    let turned = Change::by(move |settings| {
+        settings
+            .sound
+            .devices
+            .entry(card.clone())
+            .or_default()
+            .pause_when_taken_out = is_on.then_some(false);
+    })
+    .into();
+
+    Some(Element::setting(
+        words::bluetooth_pause_taken_out(),
+        words::bluetooth_pause_taken_out_about(),
+        Setting::Switch { is_on, turned },
+        None,
+    ))
 }
 
 fn charges_of(peer: &Peer) -> Vec<Element<Message>> {
@@ -411,8 +584,11 @@ fn one_that_is_new(teeth: &Teeth, peer: &Peer) -> Row {
 #[cfg(test)]
 mod tests {
     use vde_connections::bluetooth::Asked;
-    use vde_status::{Bluetooth, Peer, PeerFault, Sort, Told};
-    use vde_toolkit::{Element, Tone};
+    use vde_status::{
+        Bluetooth, BudPart, BudPlace, Buds, Charge, HeadphoneControl, HeadphoneControls,
+        ListeningMode, Peer, PeerFault, Sort, Told,
+    };
+    use vde_toolkit::{Element, Setting, Tone};
 
     use super::fill;
     use crate::{
@@ -446,6 +622,187 @@ mod tests {
             })
             .filter(|(_, wrong)| !wrong.is_empty())
             .collect()
+    }
+
+    const ADDRESS: &str = "AA:BB:CC:00:11:22";
+
+    fn settings_in(element: &Element<Message>) -> Vec<(String, Setting<Message>)> {
+        match element {
+            Element::Setting { name, control, .. } => vec![(name.clone(), control.clone())],
+            Element::Several(_, parts) => parts.iter().flat_map(settings_in).collect(),
+            Element::Around(_, inner) => settings_in(inner),
+            Element::Area(area) => settings_in(&area.inner),
+            _ => Vec::new(),
+        }
+    }
+
+    fn settings_of_the_page(app: &SettingsApp) -> Vec<(String, Setting<Message>)> {
+        let mut sheet = Sheet::of(&app.settings);
+
+        fill(&mut sheet, app);
+        sheet
+            .groups
+            .into_iter()
+            .flat_map(|group| match group.body {
+                Body::Rows(rows) => rows.into_iter().map(|row| Box::new(row.element)).collect(),
+                Body::Free(free) => vec![free],
+            })
+            .flat_map(|element| settings_in(&element))
+            .collect()
+    }
+
+    fn worn(controls: HeadphoneControls) -> SettingsApp {
+        let mut headphones = Peer::unknown("AirPods Pro", Sort::Headphones, ADDRESS);
+        let mut bluetooth = Bluetooth::default();
+        let mut app = SettingsApp::default();
+
+        headphones.is_joined = true;
+        headphones.buds = Some(Buds {
+            charges: vec![Charge {
+                part: BudPart::Left,
+                share: 80,
+                is_charging: false,
+                place: Some(BudPlace::InEar),
+            }],
+            mode: Some(ListeningMode::Transparency),
+            modes: ListeningMode::ALL.to_vec(),
+            controls,
+            is_speaking: false,
+        });
+        bluetooth.is_on = true;
+        bluetooth.peers = vec![headphones];
+        app.connections.see_the_headphones(bluetooth, None);
+        app
+    }
+
+    fn every_control() -> HeadphoneControls {
+        HeadphoneControls {
+            adaptive_strength: Some(40),
+            conversation_awareness: Some(false),
+            one_bud_cancelling: Some(true),
+            off_allowed: Some(true),
+            long_press: Some(vec![
+                ListeningMode::NoiseCancellation,
+                ListeningMode::Transparency,
+            ]),
+            adapting_volume: Some(false),
+        }
+    }
+
+    fn asked(message: &Message) -> HeadphoneControl {
+        match message {
+            Message::Bluetooth(Asked::Hear(_, control)) => control.clone(),
+            other => panic!("the headphones are not told: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn each_setting_the_headphones_tell_of_has_a_row_with_a_name() {
+        let names: Vec<String> = settings_of_the_page(&worn(every_control()))
+            .into_iter()
+            .map(|(name, _)| name)
+            .filter(|name| !name.is_empty())
+            .collect();
+
+        assert_eq!(
+            names,
+            [
+                "Bluetooth",
+                "Noise control",
+                "Adaptive level",
+                "Conversation awareness",
+                "Noise cancellation with one earbud",
+                "Off mode",
+                "Press and hold",
+                "Personalized volume",
+                "Pause when taken out",
+            ]
+        );
+    }
+
+    #[test]
+    fn headphones_that_tell_of_no_setting_have_only_the_pause() {
+        let names: Vec<String> = settings_of_the_page(&worn(HeadphoneControls::default()))
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+
+        assert_eq!(
+            names,
+            ["Bluetooth", "Noise control", "Pause when taken out"]
+        );
+    }
+
+    #[test]
+    fn the_rows_ask_the_headphones_for_what_they_would_change_to() {
+        let mut settings = settings_of_the_page(&worn(every_control())).into_iter();
+
+        let mut of = |name: &str| {
+            settings
+                .find(|(of, _)| of == name)
+                .map(|(_, control)| control)
+                .unwrap()
+        };
+
+        let Setting::Slider { slid, .. } = of("Adaptive level") else {
+            panic!("the level is slid");
+        };
+        let Setting::Switch { is_on, turned } = of("Conversation awareness") else {
+            panic!("awareness is switched");
+        };
+        let Setting::Several { options } = of("Press and hold") else {
+            panic!("the modes are ticked");
+        };
+
+        assert_eq!(asked(&slid(0.734)), HeadphoneControl::AdaptiveStrength(73));
+        assert!(!is_on);
+        assert_eq!(
+            asked(&turned),
+            HeadphoneControl::ConversationAwareness(true)
+        );
+
+        let ticks: Vec<(bool, HeadphoneControl)> = options
+            .iter()
+            .map(|(_, is_on, means)| (*is_on, asked(means)))
+            .collect();
+        let pressed = |modes: &[ListeningMode]| HeadphoneControl::LongPress(modes.to_vec());
+        let both = [
+            ListeningMode::NoiseCancellation,
+            ListeningMode::Transparency,
+        ];
+
+        assert_eq!(
+            ticks,
+            [
+                (false, pressed(&[ListeningMode::Off, both[0], both[1]])),
+                (true, pressed(&both)),
+                (true, pressed(&both)),
+                (false, pressed(&[both[0], both[1], ListeningMode::Adaptive])),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_pause_is_on_until_it_is_switched_off_for_this_device() {
+        let mut app = worn(HeadphoneControls::default());
+        let card = vde_config::Sound::card_of(ADDRESS);
+
+        for written in [Some(false), None] {
+            let (_, Setting::Switch { turned, .. }) = settings_of_the_page(&app).pop().unwrap()
+            else {
+                panic!("the pause is switched");
+            };
+            let Message::Change(change) = turned else {
+                panic!("the pause is kept in the settings");
+            };
+
+            change.make(&mut app.settings);
+
+            assert_eq!(
+                app.settings.sound.devices[&card].pause_when_taken_out,
+                written
+            );
+        }
     }
 
     #[test]

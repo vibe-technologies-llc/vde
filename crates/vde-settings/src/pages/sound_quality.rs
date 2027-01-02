@@ -398,7 +398,12 @@ pub fn row_of_the_codec(sheet: &mut Sheet, settings: &Settings, device: &Wireles
     let chosen = chosen_for(settings, &device.name).codec;
     let not_offered = chosen.filter(|chosen| !device.codecs.contains(chosen));
 
-    let options = std::iter::once((words::quality_as_usual().to_owned(), None))
+    let as_usual = device.usual.map_or_else(
+        || words::quality_as_usual().to_owned(),
+        |codec| words::quality_as_usual_codec(name_of_a_codec(codec)),
+    );
+
+    let options = std::iter::once((as_usual, None))
         .chain(
             device
                 .codecs
@@ -944,6 +949,7 @@ mod tests {
             name: "bluez_card.00".to_owned(),
             title: "Headphones".to_owned(),
             codecs: vec![Codec::Sbc, Codec::Ldac],
+            usual: None,
             now: Some(Codec::Sbc),
         }];
 

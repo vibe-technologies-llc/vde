@@ -1,5 +1,5 @@
 use crate::{
-    buds::{Mode, Part, Place},
+    buds::{Part, Place},
     error::{Error, Result},
 };
 
@@ -12,10 +12,17 @@ pub(crate) const MESSAGE: [u8; 4] = [4, 0, 4, 0];
 pub(crate) const BATTERY: u16 = 0x04;
 pub(crate) const EARS: u16 = 0x06;
 pub(crate) const SETTING: u16 = 0x09;
+pub(crate) const SPEAKING: u16 = 0x4b;
 pub(crate) const MODE: u8 = 0x0d;
+pub(crate) const LONG_PRESS: u8 = 0x1a;
+pub(crate) const ONE_BUD_CANCELLING: u8 = 0x1b;
+pub(crate) const ADAPTING_VOLUME: u8 = 0x26;
+pub(crate) const CONVERSATION_AWARENESS: u8 = 0x28;
 pub(crate) const ADAPTIVE_STRENGTH: u8 = 0x2e;
 pub(crate) const ALLOWS_OFF: u8 = 0x34;
+pub(crate) const IS_YES: u8 = 1;
 pub(crate) const IS_NO: u8 = 2;
+pub(crate) const OF_SPEAKING: [u8; 3] = [2, 0, 1];
 pub(crate) const CHARGING: u8 = 1;
 pub(crate) const AWAY: u8 = 4;
 
@@ -27,6 +34,7 @@ pub(crate) enum Told {
     Batteries(Vec<Battery>),
     Ears([Option<Place>; 2]),
     Setting { which: u8, value: u8 },
+    Speaking { level: u8 },
     Other,
 }
 
@@ -71,13 +79,22 @@ impl Told {
                 })
             }
 
+            SPEAKING => {
+                at_least(HEAD + OF_SPEAKING.len() + 1, packet)?;
+
+                Ok(match said.split_at(OF_SPEAKING.len()) {
+                    (of, [level, ..]) if of == OF_SPEAKING => Self::Speaking { level: *level },
+                    _ => Self::Other,
+                })
+            }
+
             _ => Ok(Self::Other),
         }
     }
 }
 
-pub(crate) const fn choosing(mode: Mode) -> [u8; 11] {
-    [4, 0, 4, 0, 9, 0, MODE, mode.byte(), 0, 0, 0]
+pub(crate) const fn setting(which: u8, value: u8) -> [u8; 11] {
+    [4, 0, 4, 0, 9, 0, which, value, 0, 0, 0]
 }
 
 fn batteries(packet: &[u8], said: &[u8]) -> Result<Vec<Battery>> {

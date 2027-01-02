@@ -58,6 +58,8 @@ pub enum PeerFault {
     NotForgotten { name: String },
     #[error("{}", words::listening_mode_not_set(name))]
     ListeningModeNotSet { name: String },
+    #[error("{}", words::headphone_setting_not_set(name))]
+    SettingNotSet { name: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,7 +199,9 @@ impl PeerFault {
 
     pub const fn is_over(&self, peer: &Peer) -> bool {
         match self {
-            Self::NotDisconnected { .. } | Self::ListeningModeNotSet { .. } => !peer.is_joined,
+            Self::NotDisconnected { .. }
+            | Self::ListeningModeNotSet { .. }
+            | Self::SettingNotSet { .. } => !peer.is_joined,
             Self::NotForgotten { .. } => !peer.is_known,
             _ => peer.is_joined,
         }

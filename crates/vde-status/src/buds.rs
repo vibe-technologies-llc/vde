@@ -16,7 +16,7 @@ use rustix::{
     io::{Errno, read},
     net::{SendFlags, Shutdown, send, shutdown},
 };
-use vde_buds::{Buds, Charge, LONGEST, Mode, Part, Place, SERVICE, Talk};
+use vde_buds::{Buds, Charge, Control, Controls, LONGEST, Mode, Part, Place, SERVICE, Talk};
 use zbus::{
     Connection, MatchRule, OwnedObjectPath, Variant, block_on, connection::Builder, interface,
     message::Type, object_server::SignalEmitter,
@@ -36,7 +36,14 @@ const NO_MODE: u8 = 0;
 
 type Changed = Arc<dyn Fn() -> bool + Send + Sync>;
 type Worn = HashMap<OwnedObjectPath, Buds>;
-type Written = (OwnedObjectPath, Vec<(u8, u8, bool, u8)>, u8, Vec<u8>);
+type Written = (
+    OwnedObjectPath,
+    Vec<(u8, u8, bool, u8)>,
+    u8,
+    Vec<u8>,
+    Vec<(u8, u8)>,
+    bool,
+);
 
 #[derive(Debug, thiserror::Error)]
 pub enum NotChosen {
@@ -120,7 +127,17 @@ impl Served {
             .ok_or_else(|| zbus::fdo::Error::InvalidArgs(format!("{mode} is no mode")))?;
 
         self.0
-            .choose(&device, mode)
+            .choose(&device, Control::Mode(mode))
+            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+    }
+
+    fn set(&self, device: OwnedObjectPath, identifier: u8, value: u8) -> zbus::fdo::Result<()> {
+        let control = Control::read(identifier, value).ok_or_else(|| {
+            zbus::fdo::Error::InvalidArgs(format!("{identifier} cannot be set to {value}"))
+        })?;
+
+        self.0
+            .choose(&device, control)
             .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
     }
 
@@ -167,10 +184,10 @@ impl Wearables {
         }
     }
 
-    pub fn choose(&self, device: &OwnedObjectPath, mode: Mode) -> Result<(), NotChosen> {
+    pub fn choose(&self, device: &OwnedObjectPath, control: Control) -> Result<(), NotChosen> {
         match self {
-            Self::Held(lines) => lines.choose(device, mode),
-            Self::Asked(asker) => asker.choose(device, mode),
+            Self::Held(lines) => lines.choose(device, control),
+            Self::Asked(asker) => asker.choose(device, control),
         }
     }
 
@@ -342,11 +359,11 @@ impl Lines {
         }
     }
 
-    fn choose(&self, device: &OwnedObjectPath, mode: Mode) -> Result<(), NotChosen> {
+    fn choose(&self, device: &OwnedObjectPath, control: Control) -> Result<(), NotChosen> {
         const UNTIL_IT_ANSWERS: Duration = Duration::from_secs(3);
 
         let line = self.line_of(device).ok_or(NotChosen::NotHere)?;
-        let wish = line.talk.lock().wish(mode)?;
+        let wish = line.talk.lock().wish(control)?;
 
         if let Err(source) = line.says(&wish.packet) {
             line.talk.lock().give_up(wish.number);
@@ -443,10 +460,25 @@ impl Line {
 }
 
 impl Asker {
-    fn choose(&self, device: &OwnedObjectPath, mode: Mode) -> Result<(), NotChosen> {
+    fn choose(&self, device: &OwnedObjectPath, control: Control) -> Result<(), NotChosen> {
         let bus = self.bus.lock().clone().ok_or(NotChosen::NotHere)?;
 
-        block_on(bus.call_method(Some(NAME), AT, Some(NAME), "Choose", &(device, mode.byte())))?;
+        match control {
+            Control::Mode(mode) => block_on(bus.call_method(
+                Some(NAME),
+                AT,
+                Some(NAME),
+                "Choose",
+                &(device, mode.byte()),
+            ))?,
+            control => block_on(bus.call_method(
+                Some(NAME),
+                AT,
+                Some(NAME),
+                "Set",
+                &(device, control.identifier(), control.value()),
+            ))?,
+        };
         Ok(())
     }
 
@@ -581,10 +613,16 @@ fn written((device, buds): (OwnedObjectPath, Buds)) -> Written {
         charges,
         buds.mode.map_or(NO_MODE, Mode::byte),
         buds.modes.into_iter().map(Mode::byte).collect(),
+        buds.controls
+            .all()
+            .iter()
+            .map(|control| (control.identifier(), control.value()))
+            .collect(),
+        buds.is_speaking,
     )
 }
 
-fn unwritten((device, charges, mode, modes): Written) -> (OwnedObjectPath, Buds) {
+fn unwritten((device, charges, mode, modes, set, is_speaking): Written) -> (OwnedObjectPath, Buds) {
     const FULL: u8 = 100;
 
     let charges = Part::ALL
@@ -606,10 +644,20 @@ fn unwritten((device, charges, mode, modes): Written) -> (OwnedObjectPath, Buds)
         .filter(|mode| modes.contains(&mode.byte()))
         .collect();
 
+    let mut controls = Controls::default();
+
+    for (identifier, value) in set {
+        if let Some(control) = Control::read(identifier, value) {
+            controls.take(control);
+        }
+    }
+
     let buds = Buds {
         charges,
         mode: Mode::of(mode),
         modes,
+        controls,
+        is_speaking,
     };
 
     (device, buds)
@@ -675,7 +723,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use vde_buds::{Buds, LONGEST, Mode, Part, Place, stand_in::MadeUp};
+    use vde_buds::{Buds, Control, LONGEST, Mode, Part, Place, stand_in::MadeUp};
     use zbus::OwnedObjectPath;
 
     use super::{Lines, Wearables, stand_in::Worn, unwritten, written};
@@ -768,7 +816,9 @@ mod tests {
         };
 
         *worn.device.lock() = silent;
-        lines.choose(&headphones(), Mode::Transparency).unwrap();
+        lines
+            .choose(&headphones(), Control::Mode(Mode::Transparency))
+            .unwrap();
 
         assert_eq!(
             of_the_headphones(&lines).and_then(|buds| buds.mode),
@@ -779,6 +829,30 @@ mod tests {
             &heard,
             || of_the_headphones(&lines),
             |buds| buds.is_some_and(|buds| buds.mode == Some(Mode::NoiseCancellation)),
+        );
+    }
+
+    #[test]
+    fn a_setting_nobody_answers_for_goes_back_by_itself() {
+        let (lines, heard) = lines();
+        let (worn, socket) = Worn::joined(MadeUp::in_both_ears());
+
+        lines.opens(headphones(), socket);
+        until(&heard, || of_the_headphones(&lines), is_whole);
+        worn.device.lock().ignores_settings = true;
+        lines
+            .choose(&headphones(), Control::ConversationAwareness(true))
+            .unwrap();
+
+        let aware =
+            || of_the_headphones(&lines).and_then(|buds| buds.controls.conversation_awareness);
+
+        assert_eq!(aware(), Some(true));
+
+        until(
+            &heard,
+            || of_the_headphones(&lines),
+            |buds| buds.is_some_and(|buds| buds.controls.conversation_awareness == Some(false)),
         );
     }
 
@@ -799,6 +873,8 @@ mod tests {
             vec![(4, 250, false, 9), (4, 1, true, 0), (77, 5, true, 0)],
             99,
             vec![0, 99],
+            vec![(0x2e, 200), (0x28, 7), (0x77, 1)],
+            false,
         );
 
         assert_eq!(unwritten(nonsense).1, Buds::default());
@@ -821,13 +897,24 @@ mod tests {
 
         lines.opens(headphones(), socket);
         until(&heard, of_the_other, is_whole);
-        asked.choose(&headphones(), Mode::Adaptive).unwrap();
+        asked
+            .choose(&headphones(), Control::Mode(Mode::Adaptive))
+            .unwrap();
 
         until(&heard, of_the_other, |buds| {
             buds.is_some_and(|buds| buds.mode == Some(Mode::Adaptive))
         });
 
         assert_eq!(worn.device.lock().mode, Some(Mode::Adaptive));
+
+        asked
+            .choose(&headphones(), Control::AdaptiveStrength(80))
+            .unwrap();
+        until(&heard, of_the_other, |buds| {
+            buds.is_some_and(|buds| buds.controls.adaptive_strength == Some(80))
+        });
+
+        assert_eq!(worn.device.lock().controls.adaptive_strength, Some(80));
 
         lines.line_of(&headphones()).unwrap().hangs_up();
         until(&heard, of_the_other, |buds| buds.is_none());

@@ -37,6 +37,8 @@ pub enum Play {
     Stop,
     Next,
     Previous,
+    Pause,
+    GoOn,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -205,6 +207,8 @@ impl Play {
             Self::Stop => "Stop",
             Self::Next => "Next",
             Self::Previous => "Previous",
+            Self::Pause => "Pause",
+            Self::GoOn => "Play",
         }
     }
 }

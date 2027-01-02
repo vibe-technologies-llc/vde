@@ -8,7 +8,7 @@ mod talk;
 mod tests;
 
 pub use crate::{
-    buds::{Buds, Charge, Mode, Part, Place},
+    buds::{Buds, Charge, Control, Controls, Mode, Part, Place},
     error::{Error, Result},
     packet::LONGEST,
     talk::{Talk, Wish},

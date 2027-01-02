@@ -26,11 +26,12 @@ use vde_picture::write_a_png;
 use vde_programs::{Entry, Group, Kind};
 use vde_status::{
     Address, Around, Band, Block, Bluetooth, BudPart, BudPlace, Buds, Card, Charge, Counts,
-    Decided, Device, Enrolled, Family, Finger, InUse, Jack, KeptOpenVpn, KeptPeer, KeptTunnel,
-    KeyRack, LeftOver, Link, ListeningMode, Lock, Medium, Method, Nearby, Network, NotJoined,
-    OpenVpn, Peer, PeerFault, Permission, Player, Profile, Proxy, Pulse, Radios, Saved, Scan,
-    Security, Shape, SoftKey, SoftKeyMake, Sort::Headphones, Sound, Sounding, Taken, Through,
-    Told as BluetoothTold, Tuned, Tunnel, TunnelAnswer, Values, Way, Ways, WireGuard, Wireless,
+    Decided, Device, Enrolled, Family, Finger, HeadphoneControls, InUse, Jack, KeptOpenVpn,
+    KeptPeer, KeptTunnel, KeyRack, LeftOver, Link, ListeningMode, Lock, Medium, Method, Nearby,
+    Network, NotJoined, OpenVpn, Peer, PeerFault, Permission, Player, Profile, Proxy, Pulse,
+    Radios, Saved, Scan, Security, Shape, SoftKey, SoftKeyMake, Sort::Headphones, Sound, Sounding,
+    Taken, Through, Told as BluetoothTold, Tuned, Tunnel, TunnelAnswer, Values, Way, Ways,
+    WireGuard, Wireless,
 };
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
@@ -1111,6 +1112,7 @@ fn tuned() -> Tuned {
             ),
         ],
         wireless: vec![Wireless {
+            usual: Some(Codec::Aac),
             name: "headphones".to_owned(),
             title: "Headphones".to_owned(),
             codecs: vec![Codec::Sbc, Codec::SbcXq, Codec::Aac, Codec::Ldac],
@@ -1130,6 +1132,7 @@ fn set_apart(settings: &mut Settings) {
     settings.sound.devices.insert(
         "usb".to_owned(),
         DeviceSound {
+            pause_when_taken_out: None,
             bits: Some(Depth::TwentyFour),
             rate: None,
             codec: None,
@@ -1306,6 +1309,18 @@ fn the_page_of_bluetooth_is_drawn_with_headphones_that_tell_of_themselves() {
         ],
         mode: Some(ListeningMode::Transparency),
         modes: ListeningMode::ALL.to_vec(),
+        controls: HeadphoneControls {
+            adaptive_strength: Some(60),
+            conversation_awareness: Some(true),
+            one_bud_cancelling: Some(false),
+            off_allowed: Some(true),
+            long_press: Some(vec![
+                ListeningMode::NoiseCancellation,
+                ListeningMode::Transparency,
+            ]),
+            adapting_volume: Some(false),
+        },
+        is_speaking: false,
     });
     bluetooth.is_on = true;
     bluetooth.peers = vec![worn, the_headset(None)];
@@ -1346,7 +1361,7 @@ fn the_page_of_bluetooth_is_drawn_with_headphones_that_tell_of_themselves() {
         let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
         let mut window = Offscreen::of(Drawing(app), &settings, measure);
 
-        window.is_sized(width, 620);
+        window.is_sized(width, 1300);
         window.waits(std::time::Duration::from_secs(2));
 
         let pixels = window.pictured(&renderer).unwrap();

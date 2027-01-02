@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use vde_status::{BudPart, BudPlace, Charge, ListeningMode, Peer};
+use vde_status::{BudPart, BudPlace, Charge, HeadphoneControl, ListeningMode, Peer};
 use vde_toolkit::{
     Drops, Element, Room, Setting,
     widgets::{Entry, Icon},
@@ -57,13 +57,13 @@ pub fn noise_control<M: Clone + From<Asked> + 'static>(peer: &Peer) -> Option<El
         .modes
         .iter()
         .map(|mode| Entry {
-            means: choosing(peer, *mode),
+            means: setting(peer, HeadphoneControl::Mode(*mode)),
             icon: if *mode == now {
                 Icon::Check
             } else {
                 Icon::Blank
             },
-            text: called(*mode).to_owned(),
+            text: name_of_a_mode(*mode).to_owned(),
             about: String::new(),
             chords: Vec::new(),
             marked: None,
@@ -71,15 +71,15 @@ pub fn noise_control<M: Clone + From<Asked> + 'static>(peer: &Peer) -> Option<El
         .collect();
 
     let drops = Setting::Drops {
-        text: called(now).to_owned(),
+        text: name_of_a_mode(now).to_owned(),
         drops: Drops::Menu(Rc::new(move || vec![entries.clone()])),
     };
 
     Some(Element::setting(words::listening_mode(), "", drops, None))
 }
 
-fn choosing<M: From<Asked>>(peer: &Peer, mode: ListeningMode) -> M {
-    M::from(Asked::Hear(Box::new(peer.clone()), mode))
+pub fn setting<M: From<Asked>>(peer: &Peer, control: HeadphoneControl) -> M {
+    M::from(Asked::Hear(Box::new(peer.clone()), control))
 }
 
 pub fn about(charge: &Charge) -> String {
@@ -106,7 +106,7 @@ pub fn name_of(part: BudPart) -> &'static str {
     }
 }
 
-fn called(mode: ListeningMode) -> &'static str {
+pub fn name_of_a_mode(mode: ListeningMode) -> &'static str {
     match mode {
         ListeningMode::Off => common::off(),
         ListeningMode::NoiseCancellation => words::noise_cancellation(),
@@ -117,7 +117,9 @@ fn called(mode: ListeningMode) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use vde_status::{BudPart, BudPlace, Buds, Charge, ListeningMode, Peer, Sort::Headphones};
+    use vde_status::{
+        BudPart, BudPlace, Buds, Charge, HeadphoneControl, ListeningMode, Peer, Sort::Headphones,
+    };
     use vde_toolkit::{Drops, Element, Setting, widgets::Icon};
 
     use super::{about, charges_in_short, name_of, noise_control, rows_of};
@@ -144,6 +146,7 @@ mod tests {
                 ListeningMode::NoiseCancellation,
                 ListeningMode::Transparency,
             ],
+            ..Buds::default()
         });
         peer
     }
@@ -214,7 +217,10 @@ mod tests {
             for (entry, (name, mode, is_chosen)) in entries.iter().zip(expected) {
                 assert_eq!(entry.text, name);
                 assert_eq!(entry.icon == Icon::Check, is_chosen);
-                assert!(matches!(entry.means, Asked::Hear(_, of) if of == mode));
+                assert!(matches!(
+                    &entry.means,
+                    Asked::Hear(_, HeadphoneControl::Mode(of)) if *of == mode
+                ));
             }
         }
     }

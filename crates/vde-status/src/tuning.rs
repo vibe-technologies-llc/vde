@@ -38,6 +38,12 @@ const BLUETOOTH: &str = "bluez5";
 const PROPS_OBJECT: u32 = 0x40002;
 const CODEC_PROP: u32 = 0x10E;
 
+const VENDOR: &str = "device.vendor.id";
+const APPLE: [&str; 2] = ["bluetooth:004c", "usb:05ac"];
+const FALLBACKS: [Codec; 2] = [Codec::Sbc, Codec::SbcXq];
+const TRIES_AT_MOST: usize = 3;
+const TRIES_WITHIN: Duration = Duration::from_secs(60);
+
 #[derive(Clone, Copy)]
 struct Knob {
     asked: &'static str,
@@ -80,6 +86,7 @@ pub struct Wireless {
     pub title: String,
     pub codecs: Vec<Codec>,
     pub now: Option<Codec>,
+    pub usual: Option<Codec>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +113,7 @@ pub struct Tuned {
 struct Asked {
     sound: Sound,
     is_mono: bool,
+    are_apple_headphones_here: bool,
 }
 
 #[derive(Debug)]
@@ -133,6 +141,15 @@ struct Graph {
     metadata: BTreeMap<(Metadata, u32, String), String>,
     sm_settings: Option<u32>,
     running: BTreeMap<u32, Option<Instant>>,
+    usual: BTreeMap<u32, Usual>,
+}
+
+#[derive(Debug, Default)]
+struct Usual {
+    offer: Vec<u32>,
+    tried_at: Vec<Instant>,
+    is_awaited: bool,
+    is_let_be: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -318,6 +335,15 @@ impl Object {
         Some(codecs)
     }
 
+    fn usual_codec(&self, offered: &[u32]) -> Option<u32> {
+        let is_of_apple = self
+            .said(VENDOR)
+            .is_some_and(|vendor| APPLE.iter().any(|of| vendor.eq_ignore_ascii_case(of)));
+        let aac = number_of_a_codec(Codec::Aac);
+
+        (is_of_apple && offered.contains(&aac)).then_some(aac)
+    }
+
     fn codec_now(&self) -> Option<u32> {
         self.params
             .get(&PROPS)?
@@ -375,6 +401,7 @@ impl Graph {
             Event::Gone { id } => {
                 self.nodes.remove(&id);
                 self.devices.remove(&id);
+                self.usual.remove(&id);
                 self.clients.remove(&id);
                 self.links.remove(&id);
                 self.metadata.retain(|(_, subject, _), _| *subject != id);
@@ -413,6 +440,10 @@ impl Graph {
             }
 
             Event::Param { id, of, at, param } => {
+                if let Some(usual) = self.usual.get_mut(&id).filter(|_| of == PROPS) {
+                    usual.is_awaited = false;
+                }
+
                 let object = match self.devices.get_mut(&id) {
                     Some(device) => device,
                     None => self.nodes.entry(id).or_default(),
@@ -634,6 +665,14 @@ impl Graph {
             param: codec_props(codec),
         };
 
+        if chosen.is_none() && device.usual_codec(&offered).is_some() {
+            if asked.is_some() {
+                deeds.push(property(ASKED_CODEC, None));
+            }
+
+            return;
+        }
+
         let Some(chosen) = chosen else {
             if asked.is_some() {
                 deeds.push(property(ASKED_CODEC, None));
@@ -684,14 +723,96 @@ impl Graph {
         deeds.push(property(ASKED_CODEC, Some(request)));
     }
 
+    fn keep_the_usual_codecs(&mut self, wanted: &Sound, now: Instant) -> Vec<Deed> {
+        let devices: Vec<u32> = self.devices.keys().copied().collect();
+
+        devices
+            .into_iter()
+            .flat_map(|id| self.keep_the_usual_codec(id, wanted, now))
+            .collect()
+    }
+
+    fn keep_the_usual_codec(&mut self, id: u32, wanted: &Sound, now: Instant) -> Vec<Deed> {
+        let Some(device) = self.devices.get(&id) else {
+            return Vec::new();
+        };
+        let Some(mut offer) = device.codecs() else {
+            return Vec::new();
+        };
+
+        offer.sort_unstable();
+
+        let is_chosen = device.said("device.name").is_some_and(|name| {
+            wanted
+                .devices
+                .get(name)
+                .is_some_and(|of| of.codec.is_some())
+        });
+        let is_noted = self.kept_for(id, device, CODEC_BEFORE).is_some();
+        let serial = device.serial().to_owned();
+        let usual = self.usual.entry(id).or_default();
+
+        if usual.offer != offer || is_chosen {
+            *usual = Usual {
+                offer,
+                ..Usual::default()
+            };
+        }
+
+        let Some(preferred) = device.usual_codec(&usual.offer).filter(|_| !is_chosen) else {
+            return Vec::new();
+        };
+        let fallen_to = device.codec_now().filter(|now| {
+            FALLBACKS
+                .into_iter()
+                .any(|codec| number_of_a_codec(codec) == *now)
+        });
+        let Some(fallen_to) = fallen_to else {
+            usual.is_awaited = false;
+            return Vec::new();
+        };
+
+        if usual.is_awaited || usual.is_let_be {
+            return Vec::new();
+        }
+
+        usual
+            .tried_at
+            .retain(|tried| now.duration_since(*tried) < TRIES_WITHIN);
+
+        if usual.tried_at.len() == TRIES_AT_MOST {
+            usual.is_let_be = true;
+            return Vec::new();
+        }
+
+        usual.tried_at.push(now);
+        usual.is_awaited = true;
+
+        let noted = (!is_noted).then(|| Deed::Property {
+            metadata: Metadata::Settings,
+            subject: id,
+            key: CODEC_BEFORE.to_owned(),
+            kind: None,
+            value: Some(format!("{serial} {fallen_to}")),
+        });
+        let set = Deed::Param {
+            id,
+            of: PROPS,
+            param: codec_props(preferred),
+        };
+
+        noted.into_iter().chain([set]).collect()
+    }
+
     fn wireless(&self) -> Vec<Wireless> {
         let mut wireless: Vec<Wireless> = self
             .devices
             .values()
             .filter_map(|device| {
                 let name = device.said("device.name")?;
-                let codecs: Vec<Codec> =
-                    device.codecs()?.into_iter().filter_map(codec_of).collect();
+                let offered = device.codecs()?;
+                let usual = device.usual_codec(&offered).and_then(codec_of);
+                let codecs: Vec<Codec> = offered.into_iter().filter_map(codec_of).collect();
 
                 (!codecs.is_empty()).then(|| Wireless {
                     name: name.to_owned(),
@@ -702,6 +823,7 @@ impl Graph {
                         .to_owned(),
                     codecs,
                     now: device.codec_now().and_then(codec_of),
+                    usual,
                 })
             })
             .collect();
@@ -1024,7 +1146,13 @@ impl Graph {
 
 impl Tuner {
     pub fn keeping(sound: Sound, is_mono: bool) -> std::io::Result<Self> {
-        Self::begun(Some(Asked { sound, is_mono }), None)
+        let asked = Asked {
+            sound,
+            is_mono,
+            are_apple_headphones_here: false,
+        };
+
+        Self::begun(Some(asked), None)
     }
 
     pub fn watching(
@@ -1033,8 +1161,14 @@ impl Tuner {
         Self::begun(None, Some(Box::new(told)))
     }
 
-    pub fn wants(&self, sound: Sound, is_mono: bool) {
-        if self.wishes.send(Asked { sound, is_mono }).is_ok() {
+    pub fn wants(&self, sound: Sound, is_mono: bool, are_apple_headphones_here: bool) {
+        let asked = Asked {
+            sound,
+            is_mono,
+            are_apple_headphones_here,
+        };
+
+        if self.wishes.send(asked).is_ok() {
             let _ = (&self.wakes).write(&[0]);
         }
     }
@@ -1073,9 +1207,9 @@ impl Wishes {
     }
 
     fn wants_nothing(&self) -> bool {
-        self.wanted
-            .as_ref()
-            .is_some_and(|wanted| wanted.sound == Sound::default() && !wanted.is_mono)
+        self.wanted.as_ref().is_some_and(|wanted| {
+            wanted.sound == Sound::default() && !wanted.is_mono && !wanted.are_apple_headphones_here
+        })
     }
 
     fn rest(&mut self) -> bool {
@@ -1169,7 +1303,10 @@ fn follow(
 
         if graph.is_ready {
             let deeds = wishes.wanted.as_ref().map_or_else(Vec::new, |wanted| {
-                graph.deeds(&wanted.sound, wanted.is_mono)
+                let mut deeds = graph.deeds(&wanted.sound, wanted.is_mono);
+
+                deeds.extend(graph.keep_the_usual_codecs(&wanted.sound, Instant::now()));
+                deeds
             });
 
             for deed in deeds {
@@ -1676,6 +1813,7 @@ mod tests {
                     bits,
                     rate,
                     codec: None,
+                    pause_when_taken_out: None,
                 },
             )]
             .into(),
@@ -1954,6 +2092,11 @@ mod tests {
 
     fn switched(graph: &mut Graph, wanted: &Sound) -> Vec<u32> {
         let deeds = graph.deeds(wanted, false);
+
+        codecs_set(graph, deeds)
+    }
+
+    fn codecs_set(graph: &mut Graph, deeds: Vec<Deed>) -> Vec<u32> {
         let mut codecs = Vec::new();
 
         for deed in deeds {
@@ -1999,6 +2142,7 @@ mod tests {
                 title: "Headphones".to_owned(),
                 codecs: vec![Codec::Sbc, Codec::Aac, Codec::Ldac],
                 now: Some(Codec::Aac),
+                usual: None,
             }]
         );
 
@@ -2027,6 +2171,155 @@ mod tests {
         assert_eq!(switched(&mut graph, &Sound::default()), [4]);
         assert_eq!(switched(&mut graph, &Sound::default()), []);
         assert!(graph.metadata.keys().all(|(_, subject, _)| *subject != 80));
+    }
+
+    const SBC: u32 = 1;
+    const SBC_XQ: u32 = 2;
+    const AAC: u32 = 4;
+
+    fn of_apple() -> Graph {
+        let mut graph = headset();
+
+        graph.take(Event::Device {
+            id: 80,
+            props: Some(said(&[("device.vendor.id", "bluetooth:004c")])),
+            unset: Vec::new(),
+        });
+        offering(&mut graph, &[1, 2, 4], 2);
+        graph
+    }
+
+    fn kept_up(graph: &mut Graph, wanted: &Sound, now: Instant) -> Vec<u32> {
+        let mut deeds = graph.deeds(wanted, false);
+
+        deeds.extend(graph.keep_the_usual_codecs(wanted, now));
+        codecs_set(graph, deeds)
+    }
+
+    #[test]
+    fn apple_headphones_are_given_aac_where_no_codec_was_chosen() {
+        let mut graph = of_apple();
+        let start = Instant::now();
+
+        assert_eq!(graph.tuned().wireless[0].usual, Some(Codec::Aac));
+        assert_eq!(kept_up(&mut graph, &Sound::default(), start), [AAC]);
+        assert_eq!(kept_up(&mut graph, &Sound::default(), start), []);
+        assert_eq!(graph.kept(80, "vde.was.codec"), Some("90 2"));
+
+        offering(&mut graph, &[1, 2, 4], AAC);
+
+        assert_eq!(kept_up(&mut graph, &Sound::default(), start), []);
+    }
+
+    #[test]
+    fn headphones_that_fall_back_are_given_aac_again() {
+        let mut graph = of_apple();
+        let start = Instant::now();
+        let later = start + Duration::from_secs(600);
+
+        assert_eq!(kept_up(&mut graph, &Sound::default(), start), [AAC]);
+
+        offering(&mut graph, &[1, 2, 4], AAC);
+        kept_up(&mut graph, &Sound::default(), start);
+        offering(&mut graph, &[1, 2, 4], SBC_XQ);
+
+        assert_eq!(kept_up(&mut graph, &Sound::default(), later), [AAC]);
+
+        offering(&mut graph, &[1, 2, 4], AAC);
+        kept_up(&mut graph, &Sound::default(), later);
+        offering(&mut graph, &[1, 2, 4], SBC);
+
+        assert_eq!(kept_up(&mut graph, &Sound::default(), later), [AAC]);
+    }
+
+    #[test]
+    fn a_call_and_a_card_that_is_off_are_left_alone_and_aac_is_set_after_them() {
+        let mut graph = of_apple();
+        let start = Instant::now();
+
+        kept_up(&mut graph, &Sound::default(), start);
+        offering(&mut graph, &[1, 2, 4], AAC);
+        kept_up(&mut graph, &Sound::default(), start);
+
+        for (offer, now) in [(&[0x101, 0x102][..], 0x102), (&[][..], 0)] {
+            offering(&mut graph, offer, now);
+
+            assert_eq!(kept_up(&mut graph, &Sound::default(), start), []);
+        }
+
+        offering(&mut graph, &[1, 2, 4], SBC_XQ);
+
+        assert_eq!(kept_up(&mut graph, &Sound::default(), start), [AAC]);
+    }
+
+    #[test]
+    fn headphones_that_refuse_three_times_within_a_minute_are_let_be() {
+        let mut graph = of_apple();
+        let start = Instant::now();
+        let soon = |seconds| start + Duration::from_secs(seconds);
+
+        for seconds in 0..3 {
+            assert_eq!(
+                kept_up(&mut graph, &Sound::default(), soon(seconds)),
+                [AAC],
+                "{seconds}"
+            );
+
+            offering(&mut graph, &[1, 2, 4], SBC_XQ);
+        }
+
+        assert_eq!(kept_up(&mut graph, &Sound::default(), soon(3)), []);
+
+        offering(&mut graph, &[1, 2, 4], SBC_XQ);
+
+        assert_eq!(kept_up(&mut graph, &Sound::default(), soon(3600)), []);
+
+        offering(&mut graph, &[1, 2, 4, 8], SBC_XQ);
+
+        assert_eq!(kept_up(&mut graph, &Sound::default(), soon(3601)), [AAC]);
+    }
+
+    #[test]
+    fn headphones_that_connect_anew_are_tried_anew() {
+        let mut graph = of_apple();
+        let start = Instant::now();
+
+        for _ in 0..4 {
+            kept_up(&mut graph, &Sound::default(), start);
+            offering(&mut graph, &[1, 2, 4], SBC_XQ);
+        }
+
+        graph.take(Event::Gone { id: 80 });
+
+        assert!(graph.usual.is_empty());
+    }
+
+    #[test]
+    fn a_codec_the_person_chose_is_never_overridden() {
+        let mut graph = of_apple();
+        let start = Instant::now();
+        let chosen = with_codec(Codec::Sbc);
+
+        assert_eq!(kept_up(&mut graph, &chosen, start), [SBC]);
+
+        offering(&mut graph, &[1, 2, 4], SBC);
+
+        assert_eq!(kept_up(&mut graph, &chosen, start), []);
+
+        offering(&mut graph, &[1, 2, 4], SBC_XQ);
+
+        assert_eq!(kept_up(&mut graph, &chosen, start), []);
+        assert_eq!(kept_up(&mut graph, &Sound::default(), start), [AAC]);
+    }
+
+    #[test]
+    fn headphones_of_others_keep_the_codec_they_have() {
+        let mut graph = headset();
+        let start = Instant::now();
+
+        offering(&mut graph, &[1, 2, 4], SBC_XQ);
+
+        assert_eq!(kept_up(&mut graph, &Sound::default(), start), []);
     }
 
     #[test]

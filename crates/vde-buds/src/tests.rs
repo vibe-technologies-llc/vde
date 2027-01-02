@@ -1,4 +1,6 @@
-use crate::{Buds, Charge, Error, LONGEST, Mode, Part, Place, Talk, stand_in::MadeUp};
+use crate::{
+    Buds, Charge, Control, Controls, Error, LONGEST, Mode, Part, Place, Talk, stand_in::MadeUp,
+};
 
 const BATTERIES: [u8; 22] = [
     4, 0, 4, 0, 4, 0, 3, 2, 1, 0x64, 2, 1, 4, 1, 0x63, 1, 1, 8, 1, 0x11, 2, 1,
@@ -44,7 +46,21 @@ fn is_sound(buds: &Buds) -> bool {
         .all(|pair| pair[0].part < pair[1].part);
     let is_a_share = buds.charges.iter().all(|charge| charge.share <= 100);
 
-    is_in_order && is_a_share && buds.mode.is_none_or(|mode| buds.modes.contains(&mode))
+    let is_as_strong_as_it_may_be = buds
+        .controls
+        .adaptive_strength
+        .is_none_or(|strength| strength <= 100);
+    let is_through_a_mode = buds
+        .controls
+        .long_press
+        .as_ref()
+        .is_none_or(|modes| !modes.is_empty());
+
+    is_in_order
+        && is_a_share
+        && is_as_strong_as_it_may_be
+        && is_through_a_mode
+        && buds.mode.is_none_or(|mode| buds.modes.contains(&mode))
 }
 
 #[test]
@@ -72,6 +88,8 @@ fn a_device_that_is_met_tells_its_batteries_its_ears_and_its_modes() {
             ],
             mode: Some(Mode::NoiseCancellation),
             modes: Mode::ALL.to_vec(),
+            controls: MadeUp::in_both_ears().controls,
+            is_speaking: false,
         }
     );
 }
@@ -157,7 +175,7 @@ fn a_mode_stands_where_it_is_wished_until_the_device_says_which_it_took() {
 
     let mut talk = met(&mut device);
 
-    let wish = talk.wish(Mode::Transparency).unwrap();
+    let wish = talk.wish(Control::Mode(Mode::Transparency)).unwrap();
 
     assert_eq!(wish.packet, [4, 0, 4, 0, 9, 0, 0x0d, 3, 0, 0, 0]);
     assert_eq!(talk.buds().mode, Some(Mode::Transparency));
@@ -172,8 +190,8 @@ fn a_mode_stands_where_it_is_wished_until_the_device_says_which_it_took() {
 fn a_wish_without_an_answer_is_taken_back_and_never_a_later_one() {
     let mut talk = met(&mut MadeUp::in_both_ears());
 
-    let first = talk.wish(Mode::Transparency).unwrap();
-    let second = talk.wish(Mode::Adaptive).unwrap();
+    let first = talk.wish(Control::Mode(Mode::Transparency)).unwrap();
+    let second = talk.wish(Control::Mode(Mode::Adaptive)).unwrap();
 
     talk.give_up(first.number);
 
@@ -190,7 +208,7 @@ fn a_mode_that_is_forbidden_while_it_is_wished_stays_among_those_shown_until_the
 
     let mut talk = met(&mut device);
 
-    let wish = talk.wish(Mode::Off).unwrap();
+    let wish = talk.wish(Control::Mode(Mode::Off)).unwrap();
 
     talk.hear(&[4, 0, 4, 0, 9, 0, 0x34, 2, 0, 0, 0]).unwrap();
 
@@ -206,12 +224,14 @@ fn a_mode_that_is_forbidden_while_it_is_wished_stays_among_those_shown_until_the
 fn only_what_the_device_tells_of_is_offered() {
     let plain = MadeUp {
         mode: None,
-        is_adaptive: false,
+        controls: Controls::default(),
         ..MadeUp::in_both_ears()
     };
     let without_adaptive = MadeUp {
-        is_adaptive: false,
-        allows_off: false,
+        controls: Controls {
+            off_allowed: Some(false),
+            ..Controls::default()
+        },
         ..MadeUp::in_both_ears()
     };
     let is_off = MadeUp {
@@ -230,7 +250,7 @@ fn only_what_the_device_tells_of_is_offered() {
         [Mode::Off, Mode::NoiseCancellation, Mode::Transparency]
     );
     assert_eq!(
-        met(&mut plain.clone()).wish(Mode::Off),
+        met(&mut plain.clone()).wish(Control::Mode(Mode::Off)),
         Err(Error::NotOffered { mode: Mode::Off })
     );
 }
@@ -241,6 +261,7 @@ fn a_packet_that_is_cut_off_or_too_long_is_refused_and_changes_nothing() {
     let mut packets = device.tells_all();
 
     packets.push(BATTERIES.to_vec());
+    packets.push(device.tells_of_speaking(1));
 
     for packet in &packets {
         let needed = if packet[4] == 9 { 8 } else { packet.len() };
@@ -296,7 +317,9 @@ fn shares_places_modes_and_parts_nobody_knows_are_left_out() {
                 place: None
             }],
             mode: None,
-            modes: Vec::new()
+            modes: Vec::new(),
+            controls: Controls::default(),
+            is_speaking: false,
         }
     );
 }
@@ -305,7 +328,12 @@ fn shares_places_modes_and_parts_nobody_knows_are_left_out() {
 fn nothing_a_broken_device_sends_is_taken_for_more_than_it_is() {
     const ROUNDS: usize = 200_000;
 
-    let whole = MadeUp::in_both_ears().tells_all();
+    let device = MadeUp::in_both_ears();
+    let mut whole = device.tells_all();
+
+    whole.push(device.tells_of_speaking(1));
+    whole.push(device.tells_of_speaking(8));
+
     let mut seed = 0x9e37_79b9_7f4a_7c15;
     let mut talk = Talk::default();
 
@@ -344,10 +372,163 @@ fn nothing_a_broken_device_sends_is_taken_for_more_than_it_is() {
         assert!(!is_refused || before == after, "round {round}: {packet:?}");
 
         if let Some(mode) = Mode::of(random(&mut seed) as u8 % 8) {
-            let wished = talk.wish(mode);
+            let wished = talk.wish(Control::Mode(mode));
 
             assert_eq!(wished.is_ok(), after.modes.contains(&mode));
             assert!(is_sound(&talk.buds()));
         }
+
+        let identifier = random(&mut seed) as u8;
+        let value = random(&mut seed) as u8;
+
+        if let Some(control) = Control::read(identifier, value) {
+            let _ = talk.wish(control);
+
+            assert!(is_sound(&talk.buds()));
+        }
     }
+}
+
+#[test]
+fn each_setting_is_told_wished_and_taken_as_the_device_says() {
+    let mut device = MadeUp::in_both_ears();
+
+    let mut talk = met(&mut device);
+    let wishes = [
+        (Control::AdaptiveStrength(73), [0x2e, 73]),
+        (Control::ConversationAwareness(true), [0x28, 1]),
+        (Control::OneBudCancelling(true), [0x1b, 1]),
+        (Control::OffAllowed(false), [0x34, 2]),
+        (Control::AdaptingVolume(true), [0x26, 1]),
+        (
+            Control::LongPress(vec![Mode::NoiseCancellation, Mode::Adaptive]),
+            [0x1a, 0x0a],
+        ),
+    ];
+
+    for (control, [identifier, value]) in wishes {
+        let wish = talk.wish(control.clone()).unwrap();
+
+        assert_eq!(wish.packet, [4, 0, 4, 0, 9, 0, identifier, value, 0, 0, 0]);
+        assert!(talk.buds().controls.all().contains(&control));
+
+        talks(&mut talk, &mut device, &wish.packet);
+        talk.give_up(wish.number);
+
+        assert!(talk.buds().controls.all().contains(&control), "{control:?}");
+    }
+
+    assert_eq!(talk.buds().controls, device.controls);
+}
+
+#[test]
+fn a_setting_nobody_answers_for_goes_back_and_never_takes_another_with_it() {
+    let mut talk = met(&mut MadeUp::in_both_ears());
+
+    let strength = talk.wish(Control::AdaptiveStrength(10)).unwrap();
+    let aware = talk.wish(Control::ConversationAwareness(true)).unwrap();
+
+    assert_eq!(talk.buds().controls.adaptive_strength, Some(10));
+
+    talk.give_up(strength.number);
+
+    assert_eq!(talk.buds().controls.adaptive_strength, Some(50));
+    assert_eq!(talk.buds().controls.conversation_awareness, Some(true));
+
+    talk.give_up(aware.number);
+
+    assert_eq!(talk.buds().controls.conversation_awareness, Some(false));
+}
+
+#[test]
+fn a_setting_the_device_does_not_tell_of_or_that_is_out_of_bounds_is_never_sent() {
+    let mut plain = met(&mut MadeUp {
+        controls: Controls::default(),
+        ..MadeUp::in_both_ears()
+    });
+    let mut full = met(&mut MadeUp::in_both_ears());
+
+    assert_eq!(
+        plain.wish(Control::OneBudCancelling(true)),
+        Err(Error::NotTold {
+            control: Control::OneBudCancelling(true)
+        })
+    );
+    assert_eq!(
+        full.wish(Control::AdaptiveStrength(101)),
+        Err(Error::TooStrong { strength: 101 })
+    );
+    assert_eq!(
+        full.wish(Control::LongPress(vec![
+            Mode::Transparency,
+            Mode::Transparency
+        ])),
+        Err(Error::TooFewModes { count: 1 })
+    );
+
+    full.hear(&[4, 0, 4, 0, 9, 0, 0x34, 2, 0, 0, 0]).unwrap();
+
+    assert_eq!(
+        full.wish(Control::LongPress(vec![Mode::Off, Mode::Transparency])),
+        Err(Error::NotOffered { mode: Mode::Off })
+    );
+}
+
+#[test]
+fn values_no_setting_has_change_nothing() {
+    let mut talk = met(&mut MadeUp::in_both_ears());
+
+    let before = talk.buds();
+
+    for [identifier, value] in [
+        [0x2e, 101],
+        [0x28, 0],
+        [0x28, 3],
+        [0x1b, 9],
+        [0x34, 0],
+        [0x26, 255],
+        [0x1a, 0],
+        [0x1a, 0x1f],
+        [0x55, 1],
+    ] {
+        talk.hear(&[4, 0, 4, 0, 9, 0, identifier, value, 0, 0, 0])
+            .unwrap();
+    }
+
+    assert_eq!(talk.buds(), before);
+}
+
+#[test]
+fn speaking_is_told_from_its_start_to_its_end_and_not_once_awareness_is_off() {
+    let mut device = MadeUp::in_both_ears();
+
+    let mut talk = met(&mut device);
+    let says = |talk: &mut Talk, level| {
+        talk.hear(&device.tells_of_speaking(level)).unwrap();
+        talk.buds().is_speaking
+    };
+
+    for (level, is_speaking) in [
+        (1, true),
+        (4, true),
+        (3, false),
+        (2, true),
+        (8, false),
+        (2, true),
+        (9, false),
+        (1, true),
+        (6, false),
+    ] {
+        assert_eq!(says(&mut talk, level), is_speaking, "{level}");
+    }
+
+    assert!(says(&mut talk, 1));
+
+    talk.hear(&[4, 0, 4, 0, 9, 0, 0x28, 2, 0, 0, 0]).unwrap();
+
+    assert!(!talk.buds().is_speaking);
+
+    talk.hear(&[4, 0, 4, 0, 0x4b, 0, 9, 9, 9, 1]).unwrap();
+
+    assert!(!talk.buds().is_speaking);
 }

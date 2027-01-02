@@ -129,6 +129,7 @@ fn devices() -> Bluetooth {
         charges: vec![charge(BudPart::Left, 90), charge(BudPart::Right, 85)],
         mode: Some(ListeningMode::Transparency),
         modes: ListeningMode::ALL.to_vec(),
+        ..Buds::default()
     });
     keyboard.is_known = true;
     mouse.is_known = true;

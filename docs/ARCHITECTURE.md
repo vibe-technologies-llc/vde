@@ -1266,7 +1266,7 @@ nothing where `sm-settings` is absent. Audio balance (`[ease.hearing] balance`, 
 volume, single-channel sinks are left alone, changes of volume including through zero keep the balance, and nothing is sent while
 it sits in the middle. A stream that only
 meters a level (`stream.monitor`, `resample.peaks`) or is half of a loopback is nobody's. What was there before is noted in that metadata, so that it lives just as long as PipeWire does,
-and comes back once a choice is as usual again. With nothing chosen it lets go of PipeWire and waits for a choice. The settings watch the graph only while that part of the page is unfolded.
+and comes back once a choice is as usual again. With nothing chosen it lets go of PipeWire and waits for a choice, unless headphones of Apple are joined. The settings watch the graph only while that part of the page is unfolded.
 
 **The codec of a Bluetooth device is chosen on the device, not on its nodes**, which go and come again when it changes, so it is
 kept under the `device.name` of the device. VDE binds only the devices of `bluez5`, reads the codecs each offers now from its
@@ -1275,13 +1275,26 @@ with another is not asked again and again; where the offer changes, as between m
 is noted like any other knob and comes back once it is offered. A codec the settings file names and VDE does not know counts as
 none, and stays in the file as long as something else is set for that device.
 
+**Headphones of Apple that offer AAC are given it where no codec is chosen**, as SBC is what PipeWire may pick or WirePlumber remember for
+them and sounds worse. Whenever such a device stands on SBC or SBC-XQ, AAC is set again, by its `Props` like any codec: that moves the card
+to another profile and WirePlumber remembers that one. Nothing is polled. After three tries within a minute the device is let be until it
+connects anew or offers something else. A codec a person chose wins, SBC among them, and a card that is off or in a profile for calls offers
+no AAC and is left alone. The tuner knows such a device by its `device.vendor.id`; the panel, which knows its maker or that it speaks AAP, only keeps the tuner at PipeWire while one is joined.
+
 **Headphones that tell of themselves are spoken with by `vde-buds`**, which knows their protocol (Apple's AAP) as a state machine over packets: it opens no socket, bounds
 every length, and a broken packet changes nothing. AirPods and some Beats name the service by its UUID. `buds.rs` of `vde-status` registers as the client of that UUID with BlueZ once such a device
 is connected, and BlueZ finds the L2CAP channel over SDP and hands the open socket over, so it takes neither root, nor `unsafe`, nor another Bluetooth daemon. A UUID can be registered only
-once on the whole system, so the panel holds the line and tells the settings over `vde.Buds1` on the session bus, where a mode is chosen too. A device is tried five times for
-each time it connects, ever less often. A mode stands where it was wished until the device says which it took, and goes back after three seconds without an
-answer. A mode is offered only where the device tells of one: adaptive where it tells how strong that is, and off where it does not forbid it. Ears are told as the leading bud and the other one, and the
-bud that comes first among the batteries is taken for the one that leads.
+once on the whole system, so the panel holds the line and tells the settings over `vde.Buds1` on the session bus, where a mode is chosen with `Choose` and another
+setting of the headphones with `Set`, by its identifier. What is asked for is sent in order, and of what waits only the newest of each setting. A device is tried five times for
+each time it connects, ever less often. A mode or a setting stands where it was wished until the device says what it took, and goes back after three seconds without an
+answer. A setting is offered only where the device tells of it. A mode is offered only where the device tells of one: adaptive where it tells how strong that is, and off where it
+does not forbid it. Ears are told as the leading bud and the other one, and the bud that comes first among the batteries is taken for the one that leads.
+
+**What headphones leave to the host, the panel does** (`worn.rs` of `vde-panel`), so it happens with no settings window open. Headphones that hear
+somebody speak let the outside in by themselves but leave the volume alone, so the sound of their output is turned down and back up, unless
+somebody moved it meanwhile. A bud taken out pauses what plays over those headphones, and it goes on once as many are in again as were, only if
+the panel paused it and the sound still goes to them. This is on until the device's page says otherwise, and is kept beside its codec
+(`pause-when-taken-out`). Only the first seat does either.
 
 **Screens are arranged in a draft.** What is dragged, or moved with the arrows, in the picture of the settings changes that draft alone, one screen after
 another, until Apply writes all places in one change. Then the same question is asked as after a new resolution, and what nobody says yes to goes back

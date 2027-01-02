@@ -35,6 +35,7 @@ mod start_scenes;
 mod status;
 mod staying_lit;
 mod words;
+mod worn;
 
 use std::{
     cell::OnceCell,
@@ -144,6 +145,8 @@ struct Panel {
     start: Start,
     air: Air,
     teeth: Teeth,
+    worn: Option<worn::Worn>,
+    are_apple_headphones_here: bool,
     phones: phones::Phones,
     phones_watch: Option<phones::Watcher>,
     open_leaf: Option<&'static str>,
@@ -399,9 +402,7 @@ impl App for Panel {
             &settings.notifications.quiet_hours,
         );
 
-        if let Some(tuner) = &self.tuner {
-            tuner.wants(settings.sound.clone(), settings.ease.hearing.is_mono);
-        }
+        self.tune(settings);
 
         if settings.ease.hearing.balance() != self.settings.ease.hearing.balance() {
             let balance = settings.ease.hearing.balance();
@@ -488,6 +489,7 @@ impl App for Panel {
 
         if self.seat.as_ref().is_some_and(Seat::is_the_first) {
             self.teeth.watch_as_default(&desk.post());
+            self.worn = Some(worn::Worn::default());
             beginning::begin_once();
 
             let of_what_hangs = desk.post();
@@ -740,6 +742,8 @@ impl Panel {
             start: Start::default(),
             air: Air::default(),
             teeth: Teeth::default(),
+            worn: None,
+            are_apple_headphones_here: false,
             phones: phones::Phones::default(),
             phones_watch: None,
             open_leaf: None,
@@ -797,6 +801,62 @@ impl Panel {
     fn ring(&self, rung: impl FnOnce(&Bell)) {
         if let Some(bell) = &self.bell {
             rung(bell);
+        }
+    }
+
+    fn tune(&self, settings: &Settings) {
+        if let Some(tuner) = &self.tuner {
+            tuner.wants(
+                settings.sound.clone(),
+                settings.ease.hearing.is_mono,
+                self.are_apple_headphones_here,
+            );
+        }
+    }
+
+    fn follow_the_headphones(&mut self) {
+        let peers = self
+            .teeth
+            .state()
+            .map_or(&[][..], |state| state.peers.as_slice());
+        let are_apple_headphones_here = peers
+            .iter()
+            .any(|peer| peer.is_joined && peer.may_speak_as_apple_does());
+        let around = worn::Around {
+            sound: self.status.sound(),
+            playing: &self.playing,
+            settings: &self.settings.sound,
+        };
+
+        let deeds = self
+            .worn
+            .as_mut()
+            .map_or_else(Vec::new, |worn| worn.follow(peers, &around));
+
+        if are_apple_headphones_here != self.are_apple_headphones_here {
+            self.are_apple_headphones_here = are_apple_headphones_here;
+            self.tune(&self.settings);
+        }
+
+        for deed in deeds {
+            self.heed(deed);
+        }
+    }
+
+    fn heed(&self, deed: worn::Deed) {
+        match deed {
+            worn::Deed::Pause(player) => self.play_on(player, Play::Pause),
+            worn::Deed::GoOn(player) => self.play_on(player, Play::GoOn),
+
+            worn::Deed::Loudness { output, share } => {
+                self.mix(|mixer| mixer.put(Of::Output(output), share));
+            }
+        }
+    }
+
+    fn play_on(&self, player: String, play: Play) {
+        if let Some(players) = &self.players {
+            players.play_on(player, play);
         }
     }
 
@@ -1504,6 +1564,11 @@ impl Panel {
                 }
 
                 self.playing = playing;
+
+                if let Some(worn) = &mut self.worn {
+                    worn.players_changed(&self.playing);
+                }
+
                 self.look_for_faces();
             }
 
@@ -1621,6 +1686,7 @@ impl Panel {
                 let is_asked = matches!(asked, bluetooth::Asked::Heard(Told::Asked(_)));
 
                 self.teeth.take(asked);
+                self.follow_the_headphones();
                 self.land_if_everything_is_on();
 
                 if is_asked && !self.teeth.is_open() {

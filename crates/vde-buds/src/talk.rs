@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
+
 use crate::{
-    buds::{Buds, Charge, Mode, Part, Place},
+    buds::{Buds, Charge, Control, Controls, Mode, Part, Place},
     error::{Error, Result},
     packet::{
-        ADAPTIVE_STRENGTH, ALLOWS_EVERY_MODE, ALLOWS_OFF, ASKS_FOR_NEWS, Battery, GREETING, IS_NO,
-        MODE, Told, choosing,
+        ADAPTIVE_STRENGTH, ALLOWS_EVERY_MODE, ALLOWS_OFF, ASKS_FOR_NEWS, Battery,
+        CONVERSATION_AWARENESS, GREETING, IS_NO, MODE, Told, setting,
     },
 };
 
@@ -21,11 +23,11 @@ pub struct Talk {
     batteries: Vec<Battery>,
     leads: Option<Part>,
     places: [Option<Place>; 2],
-    mode: Option<Mode>,
-    wished: Option<(u32, Mode)>,
+    known: BTreeMap<u8, Control>,
+    wished: BTreeMap<u8, (u32, Control)>,
     wishes: u32,
     is_adaptive_offered: bool,
-    is_off_refused: bool,
+    is_speaking: bool,
 }
 
 impl Talk {
@@ -40,6 +42,7 @@ impl Talk {
             Told::Batteries(told) => self.hear_of_the_batteries(told),
             Told::Ears(places) => self.places = places,
             Told::Setting { which, value } => self.hear_of_a_setting(which, value),
+            Told::Speaking { level } => self.hear_of_speaking(level),
             Told::Other => {}
         }
 
@@ -50,24 +53,23 @@ impl Talk {
         self.goes_on()
     }
 
-    pub fn wish(&mut self, mode: Mode) -> Result<Wish> {
-        if !self.modes().contains(&mode) {
-            return Err(Error::NotOffered { mode });
-        }
+    pub fn wish(&mut self, control: Control) -> Result<Wish> {
+        self.may_be_wished(&control)?;
+
+        let identifier = control.identifier();
+        let packet = setting(identifier, control.value());
 
         self.wishes = self.wishes.wrapping_add(1);
-        self.wished = Some((self.wishes, mode));
+        self.wished.insert(identifier, (self.wishes, control));
 
         Ok(Wish {
             number: self.wishes,
-            packet: choosing(mode),
+            packet,
         })
     }
 
     pub fn give_up(&mut self, number: u32) {
-        if self.wished.is_some_and(|(wished, _)| wished == number) {
-            self.wished = None;
-        }
+        self.wished.retain(|_, (wished, _)| *wished != number);
     }
 
     pub fn buds(&self) -> Buds {
@@ -86,10 +88,20 @@ impl Talk {
 
         charges.sort_by_key(|charge| charge.part);
 
+        let mut controls = Controls::default();
+
+        for identifier in self.known.keys() {
+            if let Some(control) = self.shown(*identifier) {
+                controls.take(control.clone());
+            }
+        }
+
         Buds {
             charges,
-            mode: self.wished.map(|(_, mode)| mode).or(self.mode),
+            mode: self.mode_shown(),
             modes: self.modes(),
+            controls,
+            is_speaking: self.is_speaking,
         }
     }
 
@@ -98,6 +110,51 @@ impl Talk {
             &[]
         } else {
             AFTER_THE_GREETING
+        }
+    }
+
+    fn may_be_wished(&self, control: &Control) -> Result<()> {
+        let modes = self.modes();
+        let offered = |mode: &Mode| {
+            modes
+                .contains(mode)
+                .then_some(())
+                .ok_or(Error::NotOffered { mode: *mode })
+        };
+
+        if let Control::Mode(mode) = control {
+            return offered(mode);
+        }
+
+        if !self.known.contains_key(&control.identifier()) {
+            return Err(Error::NotTold {
+                control: control.clone(),
+            });
+        }
+
+        match control {
+            Control::AdaptiveStrength(strength)
+                if Control::read(ADAPTIVE_STRENGTH, *strength).is_none() =>
+            {
+                Err(Error::TooStrong {
+                    strength: *strength,
+                })
+            }
+
+            Control::LongPress(chosen) => {
+                let count = Mode::ALL
+                    .into_iter()
+                    .filter(|mode| chosen.contains(mode))
+                    .count();
+
+                if count < 2 {
+                    return Err(Error::TooFewModes { count });
+                }
+
+                chosen.iter().try_for_each(offered)
+            }
+
+            _ => Ok(()),
         }
     }
 
@@ -113,17 +170,39 @@ impl Talk {
     }
 
     fn hear_of_a_setting(&mut self, which: u8, value: u8) {
-        match which {
-            MODE => {
-                if let Some(mode) = Mode::of(value) {
-                    self.mode = Some(mode);
-                    self.wished = None;
-                }
-            }
+        self.is_adaptive_offered |= which == ADAPTIVE_STRENGTH;
 
-            ADAPTIVE_STRENGTH => self.is_adaptive_offered = true,
-            ALLOWS_OFF => self.is_off_refused = value == IS_NO,
+        let Some(control) = Control::read(which, value) else {
+            return;
+        };
+
+        if which == CONVERSATION_AWARENESS && value == IS_NO {
+            self.is_speaking = false;
+        }
+
+        self.wished.remove(&which);
+        self.known.insert(which, control);
+    }
+
+    const fn hear_of_speaking(&mut self, level: u8) {
+        match level {
+            1 | 2 => self.is_speaking = true,
+            3 | 6 | 8 | 9 => self.is_speaking = false,
             _ => {}
+        }
+    }
+
+    fn shown(&self, identifier: u8) -> Option<&Control> {
+        self.wished
+            .get(&identifier)
+            .map(|(_, wished)| wished)
+            .or_else(|| self.known.get(&identifier))
+    }
+
+    fn mode_shown(&self) -> Option<Mode> {
+        match self.shown(MODE) {
+            Some(Control::Mode(mode)) => Some(*mode),
+            _ => None,
         }
     }
 
@@ -135,17 +214,18 @@ impl Talk {
     }
 
     fn modes(&self) -> Vec<Mode> {
-        if self.mode.is_none() {
+        let Some(Control::Mode(taken)) = self.known.get(&MODE) else {
             return Vec::new();
-        }
+        };
 
-        let wished = self.wished.map(|(_, mode)| mode);
-        let is_shown = |mode| self.mode == Some(mode) || wished == Some(mode);
+        let shown = self.mode_shown();
+        let is_shown = |mode| *taken == mode || shown == Some(mode);
+        let is_off_refused = matches!(self.shown(ALLOWS_OFF), Some(Control::OffAllowed(false)));
 
         Mode::ALL
             .into_iter()
             .filter(|mode| match mode {
-                Mode::Off => !self.is_off_refused || is_shown(Mode::Off),
+                Mode::Off => !is_off_refused || is_shown(Mode::Off),
                 Mode::Adaptive => self.is_adaptive_offered || is_shown(Mode::Adaptive),
                 Mode::NoiseCancellation | Mode::Transparency => true,
             })

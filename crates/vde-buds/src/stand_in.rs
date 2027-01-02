@@ -1,8 +1,8 @@
 use crate::{
-    buds::{Charge, Mode, Part, Place},
+    buds::{Charge, Control, Controls, Mode, Part, Place},
     packet::{
-        ADAPTIVE_STRENGTH, ALLOWS_OFF, ASKS_FOR_NEWS, AWAY, BATTERY, CHARGING, EARS, GREETING,
-        IS_NO, MESSAGE, MODE, SETTING,
+        ASKS_FOR_NEWS, AWAY, BATTERY, CHARGING, EARS, GREETING, MESSAGE, MODE, OF_SPEAKING,
+        SETTING, SPEAKING,
     },
 };
 
@@ -11,8 +11,8 @@ pub struct MadeUp {
     pub charges: Vec<Charge>,
     pub away: Vec<Part>,
     pub mode: Option<Mode>,
-    pub is_adaptive: bool,
-    pub allows_off: bool,
+    pub controls: Controls,
+    pub ignores_settings: bool,
     pub answers_with: Option<Mode>,
     pub is_greeted: bool,
 }
@@ -34,8 +34,15 @@ impl MadeUp {
             ],
             away: Vec::new(),
             mode: Some(Mode::NoiseCancellation),
-            is_adaptive: true,
-            allows_off: true,
+            controls: Controls {
+                adaptive_strength: Some(50),
+                conversation_awareness: Some(false),
+                one_bud_cancelling: Some(false),
+                off_allowed: Some(true),
+                long_press: Some(vec![Mode::NoiseCancellation, Mode::Transparency]),
+                adapting_volume: Some(false),
+            },
+            ignores_settings: false,
             answers_with: None,
             is_greeted: false,
         }
@@ -63,6 +70,17 @@ impl MadeUp {
                 self.tells_the_mode().into_iter().collect()
             }
 
+            [4, 0, 4, 0, 9, 0, which, value, 0, 0, 0] if !self.ignores_settings => {
+                match Control::read(*which, *value) {
+                    Some(control) => {
+                        self.controls.take(control);
+                        vec![setting(*which, *value)]
+                    }
+
+                    None => Vec::new(),
+                }
+            }
+
             _ => Vec::new(),
         }
     }
@@ -71,16 +89,12 @@ impl MadeUp {
         let mut all = vec![self.tells_the_batteries(), self.tells_the_ears()];
 
         all.extend(self.tells_the_mode());
-
-        if self.mode.is_some() {
-            let off = if self.allows_off { 1 } else { IS_NO };
-
-            all.push(setting(ALLOWS_OFF, off));
-        }
-
-        if self.is_adaptive {
-            all.push(setting(ADAPTIVE_STRENGTH, 50));
-        }
+        all.extend(
+            self.controls
+                .all()
+                .iter()
+                .map(|control| setting(control.identifier(), control.value())),
+        );
 
         all
     }
@@ -116,6 +130,10 @@ impl MadeUp {
             .collect();
 
         message(EARS, &places)
+    }
+
+    pub fn tells_of_speaking(&self, level: u8) -> Vec<u8> {
+        message(SPEAKING, &[&OF_SPEAKING[..], &[level]].concat())
     }
 
     fn tells_the_mode(&self) -> Option<Vec<u8>> {

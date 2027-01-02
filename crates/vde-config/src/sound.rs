@@ -126,6 +126,7 @@ pub struct DeviceSound {
     pub rate: Option<u32>,
     #[serde(deserialize_with = "known_codec")]
     pub codec: Option<Codec>,
+    pub pause_when_taken_out: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -152,4 +153,15 @@ impl Sound {
         44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000, 705_600, 768_000,
     ];
     pub const BUFFERS: [u32; 6] = [64, 128, 256, 512, 1024, 2048];
+
+    pub fn card_of(address: &str) -> String {
+        format!("bluez_card.{}", address.replace(':', "_"))
+    }
+
+    pub fn pauses_when_taken_out(&self, address: &str) -> bool {
+        self.devices
+            .get(&Self::card_of(address))
+            .and_then(|device| device.pause_when_taken_out)
+            .unwrap_or(true)
+    }
 }

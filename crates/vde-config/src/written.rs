@@ -2197,6 +2197,11 @@ impl Settings {
                     put(table, "bits", bits);
                     put(table, "rate", device.rate.map(number));
                     put_a_codec(table, device.codec);
+                    put(
+                        table,
+                        "pause-when-taken-out",
+                        device.pause_when_taken_out.map(Value::from),
+                    );
                 }
             }
         }
@@ -3467,6 +3472,7 @@ mod tests {
                         bits: Some(Depth::TwentyFour),
                         codec: Some(Codec::SbcXq),
                         rate: Some(96_000),
+                        pause_when_taken_out: Some(false),
                     },
                 )]),
                 programs: BTreeMap::from([
@@ -3660,6 +3666,53 @@ mod tests {
         settings.write(&path).unwrap();
 
         assert!(!fs::read_to_string(&path).unwrap().contains("codec"));
+    }
+
+    #[test]
+    fn headphones_pause_when_taken_out_until_their_device_says_otherwise() {
+        const ADDRESS: &str = "AA:BB:CC:00:11:22";
+
+        let folder = Folder::new("pause-when-taken-out");
+        let path = folder.0.join("settings.toml");
+        let card = Sound::card_of(ADDRESS);
+
+        fs::write(
+            &path,
+            format!("[sound.devices.\"{card}\"]\ncodec = \"aac\"\n"),
+        )
+        .unwrap();
+
+        let mut settings = Settings::read(&path).unwrap();
+
+        assert_eq!(card, "bluez_card.AA_BB_CC_00_11_22");
+        assert!(settings.sound.pauses_when_taken_out(ADDRESS));
+
+        settings
+            .sound
+            .devices
+            .get_mut(&card)
+            .unwrap()
+            .pause_when_taken_out = Some(false);
+        settings.write(&path).unwrap();
+
+        let read = Settings::read(&path).unwrap();
+
+        assert!(!read.sound.pauses_when_taken_out(ADDRESS));
+        assert_eq!(read.sound, settings.sound);
+
+        settings
+            .sound
+            .devices
+            .get_mut(&card)
+            .unwrap()
+            .pause_when_taken_out = None;
+        settings.write(&path).unwrap();
+
+        assert!(
+            !fs::read_to_string(&path)
+                .unwrap()
+                .contains("pause-when-taken-out")
+        );
     }
 
     #[test]
