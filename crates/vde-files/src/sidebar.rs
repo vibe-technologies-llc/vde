@@ -24,7 +24,7 @@ use crate::{
 };
 
 pub fn of(files: &Files) -> Element<Message> {
-    const SEARCH: f32 = 30.0;
+    const SEARCH: f32 = 34.0;
     const BELOW_THE_SEARCH: f32 = 8.0;
 
     let search = if files.is_narrow() {
