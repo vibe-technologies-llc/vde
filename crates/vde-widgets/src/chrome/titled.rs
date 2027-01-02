@@ -276,8 +276,8 @@ mod tests {
             chrome.whole.height
         };
 
-        assert_eq!(height(Thickness::Small), 34.0);
+        assert_eq!(height(Thickness::Small), 36.0);
         assert_eq!(height(Thickness::Usual), 38.0);
-        assert_eq!(height(Thickness::Large), 46.0);
+        assert_eq!(height(Thickness::Large), 44.0);
     }
 }

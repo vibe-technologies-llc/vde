@@ -502,7 +502,7 @@ fn hinge(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
 
     match (case, passage) {
         (Case::Window { .. }, _) => {
-            const TITLE_BAR: i32 = 34;
+            const TITLE_BAR: i32 = 36;
             const HIGHER: i32 = 10;
 
             let title = Rect::new(goes.origin.x, goes.origin.y, goes.size.width, TITLE_BAR);

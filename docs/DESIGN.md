@@ -126,7 +126,8 @@ Lengths are in logical pixels at a scale of 1.
 | Around what stands at the top of a sidebar, where it is no heading | 10 |
 | A field or drop-down | 30 to 34 |
 | A button | 28 |
-| A title bar | 34 |
+| A title bar: small, medium, large | 36, 38, 44 |
+| The icon in it, which lies 10 from the side, the top and the page | 16, 18, 24 |
 | The name on an arranged window, its icon | 24, 14 |
 | Between arranged windows and around them: cards, with names, no gaps | 8, 6, 0 |
 | Icon in a row, of a program in a row | 14, 20 |

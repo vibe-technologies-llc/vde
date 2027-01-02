@@ -15,7 +15,7 @@ use crate::{
 
 const WIDE: f32 = 420.0;
 const HIGH: f32 = 240.0;
-const BAR: f32 = 34.0;
+const BAR: f32 = 36.0;
 const TAB: f32 = 26.0;
 const BEFORE_THE_TAB: f32 = 36.0;
 const AROUND_THE_CARD: f32 = 24.0;

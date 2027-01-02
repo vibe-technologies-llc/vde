@@ -26,6 +26,8 @@ use crate::{
     words,
 };
 
+pub(crate) const READ_WITH_EASE: f32 = 840.0;
+
 pub type Menus<M> = Rc<dyn Fn() -> Vec<Vec<Entry<M>>>>;
 pub type Turned<M, T> = Rc<dyn Fn(T) -> M>;
 pub type Takes<M> = Turned<M, Vec<PathBuf>>;
@@ -2066,8 +2068,6 @@ impl<M> Element<M> {
     }
 
     pub fn page(inner: Self) -> Self {
-        const READ_WITH_EASE: f32 = 840.0;
-
         Self::page_as_wide_as(READ_WITH_EASE, inner)
     }
 

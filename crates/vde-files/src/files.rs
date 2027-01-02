@@ -2358,11 +2358,12 @@ mod tests {
 
     use rustix::fs::{CWD, FileType, Mode, mknodat};
     use vde_toolkit::{
-        App, Desk, Offscreen, Pick, TabAsked, Zoom,
+        App, Desk, Offscreen, OwnAsked, Pick, TabAsked, Zoom,
         config::{Arranged, Detail, Settings, Sorted},
         wayland,
-        widgets::{Icon, Measure},
+        widgets::{Icon, Measure, Moving, Shape, Size},
     };
+    use vde_words::common;
 
     use super::{Arranging, Files, Folder, Message, Orders, Sorting, Trouble};
     use crate::{
@@ -2826,6 +2827,54 @@ mod tests {
 
         assert_eq!(files.title(), "etc");
         assert_eq!(files.title(), files.tabs.focused().title());
+    }
+
+    #[test]
+    fn the_settings_keep_a_readable_width_and_their_name_begins_where_the_rows_do() {
+        const READABLE: f32 = 840.0;
+
+        let scratch = Scratch::new("settings-wide");
+
+        for wide in [760, 1400, 2560] {
+            let mut window = Offscreen::of(
+                Files::new(scratch.0.clone()),
+                &Settings::default(),
+                Measure::like(1.0, 8.0, 17.0),
+            );
+
+            window.is_sized(wide, 700);
+            window.says(Message::Own(OwnAsked::Open));
+
+            let shapes = window.shapes();
+            let begins = |words: &str, is_large: bool| {
+                shapes
+                    .iter()
+                    .find_map(|shape| match shape {
+                        Shape::Text { x, text, size, .. }
+                            if *text == words && (*size == Size::Large) == is_large =>
+                        {
+                            Some(*x)
+                        }
+
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let widest = shapes
+                .iter()
+                .filter_map(|shape| match shape {
+                    Shape::Moving(Moving::Growing { rect, .. }) => Some(rect.width),
+                    _ => None,
+                })
+                .fold(0.0, f32::max);
+
+            assert!(widest > 300.0 && widest <= READABLE, "{wide}: {widest}");
+            assert_eq!(
+                begins(common::settings(), true),
+                begins(words::settings_group_files(), false),
+                "{wide}"
+            );
+        }
     }
 
     #[test]

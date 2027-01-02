@@ -119,9 +119,9 @@ struct Seen<'a> {
 impl Thickness {
     pub(super) const fn more(self) -> f32 {
         match self {
-            Self::Small => -4.0,
+            Self::Small => -2.0,
             Self::Usual => 0.0,
-            Self::Large => 8.0,
+            Self::Large => 6.0,
         }
     }
 
@@ -137,7 +137,7 @@ impl Thickness {
         let side = match self {
             Self::Small => 16.0,
             Self::Usual => 18.0,
-            Self::Large => 20.0,
+            Self::Large => 24.0,
         };
 
         (side * scale).round()
@@ -1877,7 +1877,8 @@ mod tests {
     }
 
     #[test]
-    fn the_icon_has_as_much_room_above_it_as_below_it_in_bars_of_every_thickness() {
+    fn the_icon_lies_as_far_from_the_side_as_from_the_top_and_the_page_in_bars_of_every_thickness()
+    {
         let measure = measure();
 
         for thickness in [Thickness::Small, Thickness::Usual, Thickness::Large] {
@@ -1885,6 +1886,7 @@ mod tests {
             let icon = thickness.icon(height, &measure);
 
             assert_eq!(icon.y, height - icon.bottom(), "{thickness:?}");
+            assert_eq!(icon.y, icon.x, "{thickness:?}");
         }
     }
 }

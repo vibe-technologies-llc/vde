@@ -760,6 +760,12 @@ fn two_sides_nothing_found_the_settings_and_the_dialog_to_save_are_drawn() {
             SMALL,
             vec![Message::Own(OwnAsked::Open)],
         );
+        draw(
+            "settings-vast",
+            folder(),
+            VAST,
+            vec![Message::Own(OwnAsked::Open)],
+        );
         draw("vast", folder(), VAST, Vec::new());
         draw("small", folder(), SMALL, Vec::new());
         draw("save", Files::choosing(asked()), SIZE, Vec::new());
