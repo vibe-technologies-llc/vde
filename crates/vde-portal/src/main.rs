@@ -10,6 +10,7 @@ mod files;
 mod focus;
 mod hands;
 mod keys;
+mod killed;
 mod leave;
 mod looks;
 mod macro_pads;
@@ -86,6 +87,7 @@ fn done() -> Result<()> {
     let mice = Mice::watch(settings.mice.clone());
 
     room::watches(&bus)?;
+    killed::watches(&bus)?;
 
     let sight = Arc::<Sight>::default();
     let refusals = Refusals::told_on(&bus)?;

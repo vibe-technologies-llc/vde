@@ -353,9 +353,11 @@ mod tests {
     fn the_lock_the_questions_about_rights_and_the_portal_begin_whatever_is_turned_off() {
         let nothing_optional = Session {
             without: SessionPart::ALL.into(),
+            ..Session::default()
         };
         let without_the_clipboard = Session {
             without: vec![SessionPart::Clipboard],
+            ..Session::default()
         };
 
         assert_eq!(shell_of(&Session::default()).count(), SHELL.len());

@@ -284,6 +284,7 @@ mod tests {
 
         let without_the_panel = Session {
             without: vec![SessionPart::Panel],
+            ..Session::default()
         };
         let wanted = without_the_panel.clone();
 

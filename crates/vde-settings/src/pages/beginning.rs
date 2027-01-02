@@ -205,6 +205,14 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp, part: Option<Part>) {
 
     sheet.group("", app.beginning.rows(&app.faces));
     sheet.group("", vec![again]);
+
+    let closes = sheet.switch(
+        words::beginning_memory(),
+        words::beginning_memory_about(),
+        |settings| &mut settings.session.closes_an_app_for_memory,
+    );
+
+    sheet.group("", vec![closes]);
 }
 
 fn fill_the_parts(sheet: &mut Sheet) {
@@ -326,6 +334,7 @@ mod tests {
     fn said_in_the_row_of(part: SessionPart, without: &[SessionPart]) -> String {
         let session = Session {
             without: without.to_vec(),
+            ..Session::default()
         };
 
         match row_of_a_part(&session, part).element {

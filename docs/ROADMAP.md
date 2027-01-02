@@ -20,8 +20,8 @@ Look here before an item is begun, and push a line of its own here first, so tha
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
   backup (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
 - `vde-play`, the player of films and music: look A was chosen, and it is being built with FFmpeg in a process of its own (`vde-decoding`, `vde-playing`, `Element::Film`, `Speaker` in `vde-stream`, `vde-play`).
-- The portal (section 1, "What a program can do to the desktop"): a question for each program without a name, who calls it, and one slow notice that holds up all.
 - AirPods (section 6): the settings of noise control, AAC by itself where no codec was chosen, and music that pauses when a bud is taken out.
+- The list "Logging in" of section 1: a name typed at the login screen as a path, a security key asked for the person before, and a lock that holds the sleep up.
 
 ## 1. What goes wrong today
 
@@ -36,10 +36,6 @@ Found by reading the code, not by running it: each begins with a test that shows
 - [S] `vde-x11` takes what an X11 program copied as one property of any size (`FromX11::takes`), up to 32 at once: read it in pieces and give up past a limit.
 - [S] What a tray program sends has no limit but that of a D-Bus message (`vde-status/src/emblems.rs`): pictures are copied and multiplied whole before they are made small, and the entries of a menu and the length
   of titles are not counted. `StatusNotifierItemRegistered` is believed from anybody, not only from the watcher.
-- [S] Programs without a known name share one question about the screen (`vde-portal/src/seeing.rs`): a yes for one, "once", lets in every other that waits as `?`. Each needs a question of its own.
-- [S] `vde-portal` does not ask whether it is the portal that calls in `AddNotification`, `RemoveNotification`, `CreateMonitor` and `Close` of sessions and requests, as it does everywhere else. So a program outside a
-  sandbox can post and take away notices in the name of another app, and end what another shares.
-- [S] One notice that is slow to read or to be shown holds up those of all apps, as the list in `vde-portal/src/notification.rs` stays locked meanwhile.
 
 ### Files, the network and phones
 

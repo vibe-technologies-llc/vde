@@ -71,7 +71,15 @@ pub enum Answered {
 
 #[interface(name = "org.freedesktop.impl.portal.Request")]
 impl Request {
-    fn close(&self) {
+    async fn close(
+        &self,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) {
+        if !is_the_portal(bus, &header).await {
+            return;
+        }
+
         self.asked.stop();
     }
 }
@@ -620,7 +628,7 @@ mod tests {
     };
 
     use super::{
-        Background, Inhibit, Keys, NAME, PLACE, Posted, SETTINGS, Windows, offered, served,
+        Background, Inhibit, Keys, NAME, PLACE, Posted, Request, SETTINGS, Windows, offered, served,
     };
     use crate::{reading::tests::Daemon, strangers, wishes};
 
@@ -712,6 +720,31 @@ mod tests {
         );
 
         assert_eq!(answer.body().deserialize::<u32>().unwrap(), 2);
+    }
+
+    #[test]
+    fn only_the_portal_closes_a_request() {
+        const HANDLE: &str = "/org/freedesktop/portal/desktop/request/1_1/ask";
+        const CLOSE: (&str, &str, &str) = (HANDLE, "org.freedesktop.impl.portal.Request", "Close");
+
+        let (client, server) = reached();
+        let asked = vde_work::Asked::default();
+
+        block_on(server.object_server().at(
+            HANDLE,
+            Request {
+                asked: asked.clone(),
+            },
+        ))
+        .unwrap();
+
+        strangers::asked_by(&client, ":1.66", CLOSE, &());
+
+        assert!(!asked.is_stopped());
+
+        block_on(client.call_method(None::<&str>, CLOSE.0, Some(CLOSE.1), CLOSE.2, &())).unwrap();
+
+        assert!(asked.is_stopped());
     }
 
     #[test]

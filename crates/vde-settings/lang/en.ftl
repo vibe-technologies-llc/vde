@@ -195,6 +195,8 @@ appearance-as-delivered = { $name } (default)
 
 beginning-opens-again = Restore apps after login
 beginning-opens-again-about = Reopens the apps from your last session, except games
+beginning-memory = Close an app when memory runs out
+beginning-memory-about = Closes the app that uses the most memory before the computer freezes. Unsaved changes in it are lost.
 beginning-add-program = Add app
 beginning-add = app program startup autostart
 beginning-take-off = Remove from list

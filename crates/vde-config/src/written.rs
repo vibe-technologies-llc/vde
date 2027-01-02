@@ -163,6 +163,13 @@ impl Settings {
                 unless_usual(&self.session.without, &usual.session.without),
             ),
             (
+                ["session", "closes-an-app-for-memory"],
+                unless_usual(
+                    &self.session.closes_an_app_for_memory,
+                    &usual.session.closes_an_app_for_memory,
+                ),
+            ),
+            (
                 ["windows", "come-back"],
                 unless_usual(&self.windows.come_back, &usual.windows.come_back),
             ),
@@ -3469,6 +3476,7 @@ mod tests {
             },
             session: Session {
                 without: vec![SessionPart::Clipboard, SessionPart::DriveHealth],
+                closes_an_app_for_memory: false,
             },
             ease: Ease {
                 is_in_high_contrast: true,
