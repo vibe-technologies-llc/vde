@@ -1668,6 +1668,7 @@ mod tests {
             name: ":1.0".to_owned(),
             process: None,
             program: "/usr/bin/git".to_owned(),
+            runtime: None,
             is_ours: false,
         };
 

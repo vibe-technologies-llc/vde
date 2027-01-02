@@ -2745,6 +2745,20 @@ those in a sandbox. No keyring of another desktop is started or asked.
 - **A no lasts until the program ends**, however often it connects and even where the keyring locks meanwhile. The program is told by its process and when that began, and where that is not
   known by its connection. "Once" lasts for the connection, or until the keyring locks. "Not now" to opening the keyring lets a program ask once more at once, then makes it wait 1, 5 and 30 minutes, counted by program with unknown programs as one; while it waits, its prompt ends at once as dismissed without opening a window. Opening the keyring by any way forgets the wait, and VDE's own programs never wait.
 - **When another program already answers for `org.freedesktop.secrets`**, `vde-secrets` waits in the queue and shows one notice per session naming that program (or without a name where it cannot be told) and saying that VDE's keyring takes over once it is closed. The notice waits for `org.freedesktop.Notifications` on the bus without holding up start or answers, and is taken back once `NameAcquired` arrives. The portal's name alone in other hands stays a line in the log.
+- **A runtime that runs the apps of others is told apart by what it was given** (`runtime.rs` in `vde-kin`), or every app on it would read what
+  another kept. A file called `electron`, with or without a version, that has no `resources/app.asar` or `resources/app` beside it is named
+  `script:<path of the app>` after the first word that is no option, or `--app=`; with its app beside it, it is a program of its own. With
+  `ELECTRON_RUN_AS_NODE` it is `node`. Chromium writes its words over as one title, switches first, so the title is read back, and the app is the first word
+  in it that is a file or folder there is. `dotnet` is named by the `.dll` it runs, and `ld-linux` and `ld-musl` by the program they were given,
+  which is then named as if it ran itself. What loads code in (`-r`, `-e`, `-i`, `-p` and their long forms for Electron, `--additional-deps`,
+  `--additionalprobingpath` and `--depsfile` for `dotnet`, `--preload` and `--audit` for the loader) leaves it nobody. Where nothing is named, as in
+  Electron's helper processes or `dotnet run`, the name is the runtime's own file, which nothing of the keyring goes by.
+  `of_a_command` gives the same name for the same command, through wrappers too, handing on the words a wrapper was given and passing
+  over a list of options it put together itself, as the launcher of Arch does with `"${flags[@]}"`.
+- **What was kept under a runtime's own name goes over one entry at a time.** The app is another program than the runtime, so it is asked about like
+  anyone, and "Always allow" makes the entry its own where the file that kept it is the very one it runs on. The runtime keeps no leave by it, and
+  neither "once" nor a no moves anything. Rules for the runtime as a whole stay written and count for no app on it. Powers given or refused to
+  `electron` are asked anew for each app.
 - **A program that cannot be told is nobody** (`?`, such as `python -c`, or one that closed itself to inspection). It is asked about each time it comes,
   even for what one like it kept, and nothing is offered to it or kept for it for good. Only the connection that kept an entry reads it back unasked.
   So is one in mounts of its own that is no Flatpak, as there any file can have any name, and one that says it is a Flatpak where Flatpak itself keeps nothing of it under that number in the runtime directory.
@@ -3007,7 +3021,7 @@ control-windows = false
   sandbox by what `security-context-v1` told of it, an AppImage by its file, a script by its own path and not by what runs
   it, everything else by `/proc/<pid>/exe`. The path of a script is what `vde-begin` noted on its scope, and only for the first process in it, whose number the
   scope bears in its name. So a script that gives itself another title keeps its name. What was noted counts only for a program in the mounts of who asks, and never for one
-  whose words hold code. The name the keyring keeps by (`lasting_name_of`) is stricter: what was noted and what the script says must be the same, or it has none. One begun elsewhere, as from a terminal, is named by its own words, as the
+  whose words hold code. A runtime that runs the apps of others is no name for any of them (below). The name the keyring keeps by (`lasting_name_of`) is stricter: what was noted and what the script says must be the same, or it has none. One begun elsewhere, as from a terminal, is named by its own words, as the
   kernel keeps nothing else of it. A command given to an interpreter in words has no name and cannot be allowed.
 - *What it was refused by name it never sees*: the global is hidden from it for as long as it is connected, so that it does
   without, as it would on a desktop that has none. What nobody decided yet is shown, answered with nothing, and told

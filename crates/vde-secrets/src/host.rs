@@ -939,6 +939,7 @@ mod tests {
             name: name.to_owned(),
             process: None,
             program: program.to_owned(),
+            runtime: None,
             is_ours,
         }
     }
@@ -1040,12 +1041,14 @@ mod tests {
             name: ":1.1".to_owned(),
             process: Process::of(process::id()),
             program: "/usr/bin/mail".to_owned(),
+            runtime: None,
             is_ours: false,
         };
         let renewed = Asker {
             name: ":1.2".to_owned(),
             process: None,
             program: "/usr/bin/mail".to_owned(),
+            runtime: None,
             is_ours: false,
         };
         let other = asker(":1.3", "/usr/bin/chat", false);

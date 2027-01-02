@@ -40,7 +40,7 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] `vendor/wayland-backend` given up for the published one once that hears each program for a share as well (issue 994 of `wayland-rs`).
 - [S] The keyring: a program that nobody was asked about yet reads the names and attributes of all entries, as `libsecret` loads them before it asks to
   unlock. One that is refused still learns that an entry is there while all is locked, and from the answer when it keeps one of the same attributes.
-- [M] Programs on the system's Electron are told apart in the keyring: they all run `/usr/lib/electronNN/electron`, so each reads unasked what another kept. `of_a_process` has to name them by the `.asar` or folder they were given and fall back to the file, `of_a_command` has to say the same for what a wrapper starts, and what was kept under the old name has to go over by a question. `dotnet`, `wine` and what is begun through `ld-linux` have the same.
+- [S] Programs of Wine are told apart in the keyring: they all run the loader of Wine, so each reads unasked what another kept. `runtime.rs` of `vde-kin` has to name them by the `.exe` they were given, as it does for Electron and `dotnet`.
 - [S] The compositor gives a program in mounts of its own no name of one outside either (`lasting_name_of` in `vde-kin`), for what it was allowed.
 - [S] An older file of the keyring put back is noticed: a counter in what is sealed, the last one seen kept elsewhere, and a word to the person where the file of the day before had to be used.
 - [S] Memory of the keyring is kept out of swap, and what a `plain` session sends is wiped in the buffers of D-Bus.

@@ -2,6 +2,7 @@ mod begun;
 mod game;
 mod kin;
 mod naming;
+mod runtime;
 mod wrapper;
 
 pub use crate::{

@@ -13,7 +13,7 @@ use rustix::{
     process::{Pid, PidfdFlags, getpid, getppid, pidfd_open},
 };
 
-use crate::naming::{lasting_name_of, named};
+use crate::naming::{lasting_name_of, named, runtime_file_of};
 
 const FURTHEST: usize = 16;
 
@@ -41,6 +41,7 @@ pub struct Process {
 pub struct Known {
     pub process: Process,
     pub program: Option<String>,
+    pub runtime: Option<String>,
 }
 
 #[derive(Debug)]
@@ -254,6 +255,7 @@ pub fn who_is(process: u32, held: Option<OwnedFd>) -> Option<Known> {
     let known = Known {
         process: Process::of(process)?,
         program: lasting_name_of(process),
+        runtime: runtime_file_of(process),
     };
 
     held.is_alive().then_some(known)
