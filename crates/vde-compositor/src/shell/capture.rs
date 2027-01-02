@@ -256,6 +256,7 @@ struct Pointing {
     source: Option<Source>,
     has_a_session: bool,
     told: Option<PointedAt>,
+    _counted: Option<Counted>,
 }
 
 #[derive(Debug)]
@@ -1634,11 +1635,14 @@ impl Dispatch<ExtImageCopyCaptureManagerV1, ()> for Shell {
                     .filter(|source| shell.may_ask_to_capture(client, source))
                     .filter(|source| shell.asks_for_leave(client, source) != Leave::Refused);
 
+                let counted = shell.count(&raw, Counts::Sessions);
+
                 shell.captures.pointings.push(Pointing {
                     raw,
                     source,
                     has_a_session: false,
                     told: None,
+                    _counted: counted,
                 });
             }
 
