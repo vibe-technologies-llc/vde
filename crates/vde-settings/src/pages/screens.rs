@@ -754,7 +754,7 @@ impl Map {
             is_there: true,
             is_held: true,
             ..Coming::from(Entrance::Of(named("the map of the screens")), (0.0, 0.0))
-                .at((within.x, within.y))
+                .at_in_the_window((within.x, within.y))
         });
 
         if let Some(landing) = &self.landing {

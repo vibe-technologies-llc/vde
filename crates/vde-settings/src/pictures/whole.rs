@@ -8,8 +8,8 @@ use std::{
 };
 
 use vde_config::{
-    Easing, Hours, InACorner, Movement, OnDesktop, Page, Power, Rule, Ruled, Settings, Strangers,
-    Turns, Typing, When,
+    Easing, Hours, InACorner, Motion, Movement, OnDesktop, Page, Power, Rule, Ruled, Settings,
+    Strangers, Turns, Typing, When,
 };
 use vde_connections::network::Asked as AskedOfTheNetwork;
 use vde_core::Picture;
@@ -24,7 +24,12 @@ use vde_status::{
     TimeAndDate, Tunnel, Way,
 };
 use vde_theme::Appearance;
-use vde_toolkit::{Desk, Element, Offscreen, Setting, render::Renderer, widgets::Measure};
+use vde_toolkit::{
+    Desk, Element, Film, Offscreen, Setting,
+    render::Renderer,
+    wayland::Pointed,
+    widgets::{Measure, Shape},
+};
 
 use super::{
     Drawing, INTO, a_device, a_tunnel, display, remembered, square, the_headset, tuned, used,
@@ -850,6 +855,74 @@ fn no_row_leaves_its_place_while_something_is_switched() {
     }
 
     assert!(turned > 40, "{turned}");
+}
+
+#[test]
+fn nothing_on_a_page_stays_behind_while_it_is_scrolled() {
+    const DOWN: f64 = 57.0;
+
+    let drawn = |shapes: &[Shape]| -> Vec<Shape> {
+        shapes
+            .iter()
+            .filter(|shape| !matches!(shape, Shape::Fill { .. } | Shape::ClipTo(_)))
+            .cloned()
+            .map(|mut shape| {
+                if let Shape::Picture { opacity, .. } = &mut shape {
+                    *opacity = 1.0;
+                }
+
+                shape
+            })
+            .collect()
+    };
+    let settings = with_everything_on();
+    let mut whole = Whole::of(&settings, Measure::like(1.0, 8.0, 17.0), (1060, 500));
+    let mut film = Film::of(&Motion::default());
+    let mut scrolled = BTreeSet::new();
+    let mut lag = BTreeSet::new();
+
+    whole.window.points(Pointed::Moved { x: 252.0, y: 400.0 });
+
+    for page in Page::all() {
+        whole.turns(page);
+
+        let parts = super::Part::of(page, &whole.window.app().0);
+        let scenes: Vec<Option<super::Part>> = if parts.is_empty() {
+            vec![None]
+        } else {
+            parts.into_iter().map(Some).collect()
+        };
+
+        for part in scenes {
+            if let Some(part) = part {
+                whole.window.says(Message::Part(part));
+            }
+
+            whole.window.rests(&mut film);
+
+            let (before, _) = whole.window.goes_on(&mut film, Duration::ZERO);
+
+            whole.window.points(Pointed::Scrolled {
+                across: 0.0,
+                down: DOWN,
+                is_smooth: true,
+            });
+
+            let (first, _) = whole.window.goes_on(&mut film, Duration::ZERO);
+            let (last, _) = whole.window.goes_on(&mut film, Duration::from_secs(1));
+
+            if before != last {
+                scrolled.insert(page.id());
+            }
+
+            if drawn(&first) != drawn(&last) {
+                lag.insert(page.id());
+            }
+        }
+    }
+
+    assert!(scrolled.len() > 15, "{scrolled:?}");
+    assert!(lag.is_empty(), "{lag:?}");
 }
 
 #[test]

@@ -43,6 +43,7 @@ use crate::{
 
 const LEFT_OUT: f32 = 0.5;
 const BESIDE_A_WINDOW: f32 = 0.38;
+const CORNER_OF_A_WINDOW: f32 = 10.0;
 
 pub type Shared = Arc<Mutex<Selection>>;
 
@@ -175,14 +176,7 @@ pub struct Selection {
 struct Raised {
     at: Rect,
     picture: Picture,
-    pixel: Option<(i32, i32)>,
     dimmed_below: Option<Rect>,
-}
-
-struct Above {
-    at: Rect,
-    picture: Picture,
-    edges: Vec<(Rect, f32)>,
 }
 
 #[derive(Clone, Copy)]
@@ -555,7 +549,7 @@ impl Taker {
             .filter(|_| !selection.drawing.has_marks())
     }
 
-    fn panels_above_the_window_pointed_at(&self, selection: &Selection) -> Vec<Above> {
+    fn what_lies_over_the_window_pointed_at(&self, selection: &Selection) -> Vec<(Rect, f32)> {
         let mine = self.area();
         let windows = &self.captured.windows;
         let Some(place) = self
@@ -567,7 +561,7 @@ impl Taker {
 
         let window = &windows[place];
 
-        if window.alone.is_none() || window.panel.is_some() {
+        if window.panel.is_some() {
             return Vec::new();
         }
 
@@ -576,14 +570,11 @@ impl Taker {
             .rev()
             .filter(|above| above.area.meets(&window.area) && above.area.meets(&mine))
             .filter(|above| !above.is_a_menu_of(window))
-            .filter_map(|above| {
-                let alone = above.alone.as_ref()?;
-
-                Some(Above {
-                    at: alone.at,
-                    picture: alone.seen(selection.has_the_pointer).clone(),
-                    edges: above.panel.as_ref()?.edges.clone(),
-                })
+            .flat_map(|above| {
+                above.panel.as_ref().map_or_else(
+                    || vec![(above.area, CORNER_OF_A_WINDOW)],
+                    |panel| panel.edges.clone(),
+                )
             })
             .collect()
     }
@@ -1743,6 +1734,7 @@ impl Taker {
         let pointed_at = self.under_the_pointer(selection).filter(|area| {
             frame.is_none() && (is_pointed_at_here || *area != mine && area.meets(&mine))
         });
+        let has_a_window = self.window_under_the_pointer(selection).is_some();
         let sign = self
             .window_under_the_pointer(selection)
             .and_then(|window| self.signs.of(&window.program))
@@ -1751,17 +1743,15 @@ impl Taker {
             .window_under_the_pointer(selection)
             .and_then(|window| window.panel.as_ref())
             .map(|panel| panel.edges.clone());
-        let above = self.panels_above_the_window_pointed_at(selection);
+        let over = self.what_lies_over_the_window_pointed_at(selection);
         let raised = self
             .raised(selection)
-            .filter(|(_, alone)| alone.at.meets(&mine))
+            .filter(|(window, alone)| {
+                alone.at.meets(&mine) && (frame.is_some() || window.panel.is_some())
+            })
             .map(|(window, alone)| Raised {
                 at: alone.at,
                 picture: alone.seen(selection.has_the_pointer).clone(),
-                pixel: selection
-                    .over
-                    .filter(|_| frame.is_none() && window.panel.is_none())
-                    .map(|at| alone.pixel_at(at)),
                 dimmed_below: window
                     .area
                     .shared_with(&mine)
@@ -1835,7 +1825,7 @@ impl Taker {
                         }
                     }
 
-                    (None, Some(window)) if window != mine || raised.is_some() => {
+                    (None, Some(window)) if window != mine || has_a_window => {
                         let part = on_the_screen(window, mine, screen);
 
                         draw_what_is_left_out(screen, part, shade, on);
@@ -1845,8 +1835,8 @@ impl Taker {
                             None => draw_a_lit_window(part, on),
                         }
 
-                        for above in &above {
-                            draw_a_panel_above(above, mine, screen, on);
+                        for over in &over {
+                            draw_what_lies_over_it(*over, mine, (screen, &picture), on);
                         }
 
                         if is_pointed_at_here {
@@ -1866,12 +1856,7 @@ impl Taker {
                         bar.get().inset(-on.of(24.0)).holds(pointer.0, pointer.1)
                     });
 
-                    let (seen, at) = raised
-                        .as_ref()
-                        .and_then(|raised| Some((&raised.picture, raised.pixel?)))
-                        .unwrap_or((&picture, pixel));
-
-                    if !is_on_the_bar && let Some(glass) = Glass::over(seen, at, pixel) {
+                    if !is_on_the_bar && let Some(glass) = Glass::over(&picture, pixel, pixel) {
                         loupe::draw(screen, on, glass, pointer);
                     }
                 }
@@ -2258,14 +2243,18 @@ fn rounded_on_the_screen(
     (on_the_screen(edge, of, screen), corner * share)
 }
 
-fn draw_a_panel_above(above: &Above, mine: Rect, screen: widgets::Rect, on: &mut Sketch<'_>) {
-    on.picture(on_the_screen(above.at, mine, screen), &above.picture);
+fn draw_what_lies_over_it(
+    over: (Rect, f32),
+    mine: Rect,
+    (screen, picture): (widgets::Rect, &Picture),
+    on: &mut Sketch<'_>,
+) {
+    let (part, radius) = rounded_on_the_screen(over, mine, screen);
+    let outer = on.clip_within(part);
 
-    for edge in &above.edges {
-        let (part, radius) = rounded_on_the_screen(*edge, mine, screen);
-
-        dim_a_rounded(part, BESIDE_A_WINDOW, radius, on);
-    }
+    on.picture(screen, picture);
+    on.clip_to(outer);
+    dim_a_rounded(part, BESIDE_A_WINDOW, radius, on);
 }
 
 fn draw_a_lit_panel(edges: &[(Rect, f32)], mine: Rect, screen: widgets::Rect, on: &mut Sketch<'_>) {
@@ -2319,9 +2308,7 @@ fn draw_the_frame(part: widgets::Rect, on: &mut Sketch<'_>) {
 }
 
 fn draw_a_lit_window(part: widgets::Rect, on: &mut Sketch<'_>) {
-    const ROUND: f32 = 10.0;
-
-    light_up(part, on.of(ROUND), on);
+    light_up(part, on.of(CORNER_OF_A_WINDOW), on);
 }
 
 fn light_up(part: widgets::Rect, radius: f32, on: &mut Sketch<'_>) {
@@ -2634,9 +2621,9 @@ mod tests {
 
     fn above(taker: &Taker) -> Vec<Rect> {
         taker
-            .panels_above_the_window_pointed_at(&taker.selection.lock())
+            .what_lies_over_the_window_pointed_at(&taker.selection.lock())
             .into_iter()
-            .map(|above| above.at)
+            .map(|(area, _)| area)
             .collect()
     }
 

@@ -4,14 +4,14 @@ use vde_core::Picture;
 use vde_status::Emblem;
 use vde_toolkit::{
     Beside, Element, Leaf, Mark, Menus, Quick, Row, RowEnd, Sign, Tone,
-    config::{OwnSign, Page, Part},
+    config::{OwnSign, Page, Part, Shows},
     widgets::Icon,
 };
 use vde_words::common;
 
 use crate::{
     Message, Panel,
-    emblems::{self, drawing_of},
+    emblems::{self, drawing_of, moved_by_its_menu},
     menus::settings_of_an_item,
     plugged, quick, words,
 };
@@ -80,18 +80,14 @@ impl Panel {
         let lead = picture.map_or(Mark::IconIn(Icon::Window, SIDE), |picture| {
             Mark::Picture(picture, SIDE)
         });
-        let end = if emblem.says.is_empty() {
-            RowEnd::Nothing
-        } else {
-            RowEnd::Told(emblem.says.clone())
-        };
         let press = Message::Emblem(emblems::Asked::Press(emblem.key.clone()));
 
         Quick::Row(Row {
             lead: Some(lead),
-            end,
+            about: emblem.says.clone(),
+            end: back_on_the_taskbar(&emblem.id),
             means: (!emblem.is_a_menu).then_some(press),
-            menu: Some(self.shelf.menu_at(emblem)),
+            menu: Some(self.shelf.menu_at(emblem, self.taskbar())),
             ..Row::of(Icon::Window, &emblem.called)
         })
         .into()
@@ -142,16 +138,17 @@ impl Panel {
                 Message::Raise(crate::missed::NAME),
             )),
         }?;
-        let end = if own == OwnSign::Clipboard {
-            RowEnd::Told(words::keys_of_the_clipboard().to_owned())
+        let about = if own == OwnSign::Clipboard {
+            words::keys_of_the_clipboard().to_owned()
         } else {
-            RowEnd::Nothing
+            String::new()
         };
 
         Some(
             Quick::Row(Row {
                 lead: Some(Mark::IconIn(icon, SIDE)),
-                end,
+                about,
+                end: back_on_the_taskbar(own.id()),
                 means: Some(means),
                 menu: Some(self.menu_of_our_own(own)),
                 ..Row::of(icon, name)
@@ -169,6 +166,23 @@ impl Panel {
             _ => Part::Status,
         };
 
-        Rc::new(move || vec![vec![settings_of_an_item(part)]])
+        Rc::new(move || {
+            vec![vec![
+                moved_by_its_menu(own.id(), Shows::BehindTheArrow),
+                settings_of_an_item(part),
+            ]]
+        })
+    }
+}
+
+fn back_on_the_taskbar(id: &str) -> RowEnd<Message> {
+    if id.is_empty() {
+        return RowEnd::Nothing;
+    }
+
+    RowEnd::Act {
+        icon: Icon::Pin,
+        told: words::show_an_icon_on_the_taskbar().to_owned(),
+        means: Message::ShowAnIcon(id.to_owned(), Shows::Always),
     }
 }

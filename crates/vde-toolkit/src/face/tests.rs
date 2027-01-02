@@ -5618,8 +5618,8 @@ fn rows_with_the_same_name_are_known_apart_and_known_again() {
     let without_the_first = who_comes(false);
     let apart: HashSet<Entrance> = all.iter().copied().collect();
 
-    assert_eq!((all.len(), apart.len()), (6, 6));
-    assert_eq!(without_the_first, [&all[..1], &all[2..]].concat(),);
+    assert_eq!((all.len(), apart.len()), (7, 7));
+    assert_eq!(without_the_first, [&all[..2], &all[3..]].concat(),);
 }
 
 struct Broad {

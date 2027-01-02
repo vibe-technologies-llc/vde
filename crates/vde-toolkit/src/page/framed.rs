@@ -556,14 +556,17 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             self.lies_on = LiesOn::Card;
         }
 
+        let card = named((who, "rows"));
+
         self.on.moving(Moving::Growing {
-            who: Glider::Of(named((who, "rows"))),
+            who: Glider::Of(card),
             rect,
             tint: Tint::solid(raised),
             line: Tint::solid(edge),
             radius,
             thin,
         });
+        self.cut_while_it_grows(card);
 
         let lies_from = std::mem::replace(&mut self.lies_from, rect.y);
         let mut top = rect.y + self.on.of(spacing.around);
@@ -615,6 +618,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             above = goes_with.or(name);
         }
 
+        self.on.entered();
         self.tells_facts = outer_facts;
         self.lies_from = lies_from;
         self.behind = behind;

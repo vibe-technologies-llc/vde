@@ -9,7 +9,7 @@ use crate::{
     Offscreen,
     app::App,
     desk::Desk,
-    element::{Choice, Element, Spot, Tone},
+    element::{Choice, Element, Said as Value, Setting, Spot, Tone},
 };
 
 const A_MOMENT: Duration = Duration::from_millis(16);
@@ -314,4 +314,80 @@ fn who_wants_it_calm_has_another_tab_and_another_entry_at_once() {
             assert_eq!(written(&shapes, new), written(&before, old));
         }
     }
+}
+
+struct Unfolds {
+    is_open: bool,
+}
+
+impl App for Unfolds {
+    type Message = bool;
+
+    fn title(&self) -> String {
+        "Unfolds".to_owned()
+    }
+
+    fn view(&self) -> Element<bool> {
+        let below = ["From", "Until", "Color temperature"]
+            .into_iter()
+            .filter(|_| self.is_open);
+        let rows = std::iter::once("Night light")
+            .chain(below)
+            .map(|name| Element::setting(name, "", Setting::Said(Value::of("20:00")), None))
+            .collect();
+
+        Element::scrolled("page", Element::column(vec![Element::Rows(rows)]))
+    }
+
+    fn update(&mut self, opens: bool, _: &mut Desk<bool>) {
+        self.is_open = opens;
+    }
+}
+
+#[test]
+fn rows_that_come_or_go_are_never_seen_outside_of_their_card() {
+    let mut window = Offscreen::of(
+        Unfolds { is_open: true },
+        &Settings::default(),
+        Measure::like(1.0, 8.0, 17.0),
+    );
+    let mut film = Film::of(&Motion::default());
+    let card_colour = window.face.wears().raised;
+    let mut pictures_on_the_way = 0;
+
+    window.rests(&mut film);
+
+    for opens in [false, true] {
+        window.says(opens);
+
+        for _ in 0..40 {
+            let (shapes, is_moving) = window.goes_on(&mut film, A_MOMENT);
+            let card = shapes
+                .iter()
+                .find_map(|shape| match shape {
+                    Shape::Fill { rect, tint, .. } if tint.colour == card_colour => Some(*rect),
+                    _ => None,
+                })
+                .unwrap();
+            let mut clip: Option<Rect> = None;
+
+            for shape in &shapes {
+                match shape {
+                    Shape::ClipTo(rect) => clip = *rect,
+
+                    Shape::Text { y, text, .. } if *y > card.bottom() => {
+                        let seen_to = clip.map_or(f32::MAX, |clip| clip.bottom());
+
+                        assert!(seen_to <= card.bottom() + 1.0, "{} {opens}", &**text);
+                    }
+
+                    _ => {}
+                }
+            }
+
+            pictures_on_the_way += usize::from(is_moving);
+        }
+    }
+
+    assert!(pictures_on_the_way > 8);
 }

@@ -2428,6 +2428,16 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         });
     }
 
+    fn cut_while_it_grows(&mut self, card: u64) {
+        self.on.come(Coming {
+            fades: false,
+            is_there: true,
+            is_held: true,
+            ..Coming::from(Entrance::Of(named((card, "what it holds"))), (0.0, 0.0))
+        });
+        self.on.moving(Moving::CutWhileItGrows(Glider::Of(card)));
+    }
+
     fn draw_scrolled(&mut self, key: &str, inner: &Element<M>, rect: Rect, who: u64) {
         let left = room_left_for_a_bar(inner);
         let wide = self.on.of(left.unwrap_or(LANE));
@@ -2492,7 +2502,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.on.come(Coming {
             fades: false,
             is_there: true,
+            is_held: true,
             ..Coming::from(Entrance::Of(named(("region", key))), (0.0, 0.0))
+                .at((0.0, whole.y - lies_from))
         });
         self.draw(inner, whole, named((who, key)));
         self.on.entered();

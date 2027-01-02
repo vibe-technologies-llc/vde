@@ -52,7 +52,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             is_there: true,
             fades: false,
             is_held: true,
-            ..Coming::from(Entrance::Of(strip), (0.0, 0.0)).at((rect.x, rect.y))
+            ..Coming::from(Entrance::Of(strip), (0.0, 0.0)).at((rect.x, rect.y - self.lies_from))
         });
         self.on.come(Coming {
             takes_the_place_of_another,

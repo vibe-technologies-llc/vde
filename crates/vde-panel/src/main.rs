@@ -225,6 +225,7 @@ enum Message {
     ShouldHaveCome(Behind),
     Unfold(bool),
     DraggedAnIcon(String, Shuffle),
+    ShowAnIcon(String, Shows),
     Pin(String, bool),
     Shuffled(String, usize, Shuffle),
     PinToTheMenu(String, bool),
@@ -1499,7 +1500,7 @@ impl Panel {
             Message::Tallied => self.look_at_the_tallies(),
 
             Message::Emblems(OfEmblems::HasOnlyAMenu(key)) => {
-                desk.offer(self.shelf.menu_of(&key));
+                desk.offer(self.shelf.menu_of(&key, &self.settings.panel));
             }
 
             Message::Emblem(asked) => {
@@ -1798,6 +1799,11 @@ impl Panel {
 
             Message::DraggedAnIcon(id, Shuffle::To(place)) => self.drag_an_icon(&id, place),
             Message::DraggedAnIcon(_, Shuffle::LetGo) => self.let_go_of_an_icon(desk),
+
+            Message::ShowAnIcon(id, shows) => {
+                self.change(|settings| settings.panel.show(&id, shows), desk);
+                self.fold_if_nothing_is_behind();
+            }
 
             Message::HasNotBegun(program) => {
                 self.beginning.remove(&program);

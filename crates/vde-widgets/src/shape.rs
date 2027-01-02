@@ -294,6 +294,7 @@ pub struct Coming {
     pub who: Entrance,
     pub from: (f32, f32),
     pub at: (f32, f32),
+    pub is_at_in_the_window: bool,
     pub width: Option<f32>,
     pub waits: f32,
     pub reach: f32,
@@ -311,6 +312,7 @@ impl Coming {
             who,
             from,
             at: (0.0, 0.0),
+            is_at_in_the_window: false,
             width: None,
             waits: 0.0,
             reach: f32::MAX,
@@ -325,6 +327,14 @@ impl Coming {
 
     pub const fn at(self, at: (f32, f32)) -> Self {
         Self { at, ..self }
+    }
+
+    pub const fn at_in_the_window(self, at: (f32, f32)) -> Self {
+        Self {
+            at,
+            is_at_in_the_window: true,
+            ..self
+        }
     }
 
     pub const fn unfolding(self, width: f32) -> Self {
@@ -476,6 +486,7 @@ pub enum Moving {
         reach: f32,
     },
     ClipTo(Glider),
+    CutWhileItGrows(Glider),
     ShownOn(Option<Glider>),
     Drain {
         rect: Rect,

@@ -945,6 +945,19 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 at.x - between
             }
 
+            RowEnd::Act { icon, told, means } => {
+                let who = named((who, "end"));
+                let side = self.on.of(SQUARE);
+                let at = at_the_edge(side, side);
+
+                self.draw_a_square(at, *icon, 14.0, paints.soft, who);
+                self.call(who, || Label::named(told.as_str()).about(row.name.as_str()));
+                self.target(who, at, Deed::Say(means.clone()), None);
+                self.told(told);
+                self.ring(who, at);
+                at.x - between
+            }
+
             RowEnd::Working => {
                 let side = self.on.of(14.0);
                 let at = at_the_edge(side, side);

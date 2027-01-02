@@ -71,6 +71,7 @@ struct Gliding {
     ends_as_high_as: f32,
     shown: Rect,
     is_seen: bool,
+    grows_within: Option<Rect>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -344,6 +345,7 @@ impl Gliding {
             height: Spring::resting(at.height),
             ends_as_high_as: at.height,
             shown: at,
+            grows_within: None,
             is_seen: true,
         }
     }
@@ -562,6 +564,16 @@ impl Mover {
 
                     level.holding = holding.or(level.holding);
                     level.clip = narrowed(level.clip, holding.map(|holding| holding.shown));
+                    self.clip_to(self.clip, level.clip);
+                }
+
+                Shape::Moving(Moving::CutWhileItGrows(who)) => {
+                    let grows = self
+                        .gliding
+                        .get(who)
+                        .and_then(|gliding| gliding.grows_within);
+
+                    level.clip = narrowed(level.clip, grows);
                     self.clip_to(self.clip, level.clip);
                 }
 
@@ -871,6 +883,7 @@ impl Mover {
             who,
             from,
             at,
+            is_at_in_the_window,
             width,
             waits,
             reach,
@@ -882,6 +895,12 @@ impl Mover {
             takes_the_place_of_another,
         } = *coming;
         let is_a_page = is_a_page(who);
+
+        let at = if is_at_in_the_window {
+            (at.0 - level.base.0, at.1 - level.base.1)
+        } else {
+            at
+        };
 
         let from = if self.only_fades || is_a_page {
             (0.0, 0.0)
@@ -1116,6 +1135,11 @@ impl Mover {
                     height: self.grown(*who, rect.height, now),
                     ..rect.moved(by.x, by.y)
                 };
+
+                if let Some(gliding) = self.gliding.get_mut(who) {
+                    gliding.grows_within =
+                        ((shown.height - rect.height).abs() >= 1.0).then_some(shown);
+                }
 
                 self.placed.push(Shape::Fill {
                     rect: shown,
@@ -1374,7 +1398,8 @@ impl Mover {
                 self.placed.push(Shape::ClipTo(narrowed(shown, self.clip)));
             }
 
-            Moving::Enter(_) | Moving::Entered | Moving::ClipTo(_) => {}
+            Moving::Enter(_) | Moving::Entered | Moving::ClipTo(_) | Moving::CutWhileItGrows(_) => {
+            }
         }
     }
 
