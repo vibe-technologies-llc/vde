@@ -1180,7 +1180,11 @@ fn shape_rect(shape: &Shape) -> Option<Rect> {
                 ..
             } => Some(if *is_on { *swells } else { *rests }),
             Moving::Hop { stops, .. } => stops.first().copied(),
-            Moving::ClipTo(_) | Moving::ShownOn(_) | Moving::Enter(_) | Moving::Entered => None,
+            Moving::ClipTo(_)
+            | Moving::CutWhileItGrows(_)
+            | Moving::ShownOn(_)
+            | Moving::Enter(_)
+            | Moving::Entered => None,
         },
         Shape::ClipTo(_) | Shape::Island(_) | Shape::Mainland(_) => None,
     }
