@@ -726,6 +726,13 @@ impl Settings {
                 unless_usual(&self.files.shows_previews, &usual.files.shows_previews),
             ),
             (
+                ["files", "photos-by-day"],
+                unless_usual(
+                    &self.files.groups_photos_by_day,
+                    &usual.files.groups_photos_by_day,
+                ),
+            ),
+            (
                 ["files", "icon-size"],
                 unless_usual(&self.files.icon_size, &usual.files.icon_size),
             ),
@@ -2688,7 +2695,8 @@ mod tests {
                 puts_hidden_last: true,
                 shows_hidden: true,
                 shows_previews: false,
-                icon_size: 96,
+                groups_photos_by_day: false,
+                icon_size: 128,
                 row_size: 40,
                 sidebar: Some(300),
                 columns: vec![Detail::Size, Detail::Owner],

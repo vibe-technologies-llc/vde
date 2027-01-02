@@ -109,7 +109,8 @@ Lengths are in logical pixels at a scale of 1.
 | Corner of the panel at 36, 48 and 60; its tiles have 4 less | 10, 12, 14 |
 | A row with one line, with two | 34, 46 to 50 |
 | A row that folds open, a part below it | 52, 42 |
-| A toolbar under the title bar, the heading of a part of a sidebar | 40 |
+| A toolbar under the title bar | 40 |
+| The heading of a part of a sidebar: above, its line, below | 12, 16, 5 |
 | The heads of a list, with a total below the names | 28, 46 |
 | The name of a page with its commands (`PageHead`) | 54 |
 | From the edge of a page to its name, and from the words of the last command or the last number to the other edge | 16, 16 to 20 |
@@ -191,6 +192,16 @@ thin rails, and lie flat.
 - **A tree** (`Element::branch`) is a list of rows of 32 to 34, lit as they are pointed at and when they are chosen, in which what is inside something is 22 further in, so that its picture lies below the name of what holds it. A sign before a row unfolds it, a box
   before that ticks it, and the row itself is chosen like any other. Right unfolds a row and then goes into it, Left folds it and then goes out
   to what holds it, and Space ticks it. Where a row is too long only its words give way, each with "…".
+- **A table whose rows unfold** (`Element::branching` around a `Line`) keeps its columns where they are: only the picture and the name go 22 further in for each step, the sign that unfolds stands before the
+  picture, and the head of the names is `inset` by 19 so that it stands over them. A press on the sign unfolds and chooses nothing.
+- **Photos lie by day** (`Element::Album`): under the name of each day, small and bold with a faint count, the photos fill rows of one height from edge to edge, 6 apart, each in its own shape with corners of 6.
+  A row that cannot be filled is not stretched beyond 1.3 of its height. A chosen photo has a ring of 2 in the accent, 2 away from it, and the name and time of the one under the pointer stand on it over a dark
+  fading. What has no picture shows its sign and name. The place of every row is known before any picture is, so nothing moves while pictures come.
+- **The path of a folder is its name** (`Element::Trail`): the name of the folder is `Large`, the folders above it stand small and faint before it and go to them when pressed, and what it holds or what is
+  chosen of it stands small after it, in `accent_ink` once something is chosen. Where there is no room the folders above give way first, as "…", then the name.
+- **A drive in a sidebar** says how much is free at the end of its row in small, and how full it is as a bar of 3 below its name in the ink of text, in `warning` from nine tenths on. What a running copy will still
+  bring is in the accent after it. What is going on stands at the foot of the sidebar (`Aside::foot`), which does not scroll.
+- **A narrow window keeps its sidebar as signs** (`Aside::is_a_rail`, 52 wide): each `Spot` is its sign alone with its name as a hint, and a bar stays below the sign of a drive.
 - **Files are dragged from where one grabs them.** In a list the whole column of the name drags, with the empty room after the name, and so does all of a row that is chosen already. In a view
   of tiles the whole tile does. A frame to choose by begins in free room: below the rows, at the edges, between tiles, and in the columns beside the name of a row that is not chosen. With
   Ctrl or Shift it begins anywhere and adds to what is chosen. One that is not chosen is chosen and dragged alone, one of several takes the others with it, and a click on one of several
@@ -230,9 +241,10 @@ thin rails, and lie flat.
 - **Title bar and sidebar are one surface, and the page lies in it.** Both have the ground `bar`. The page is `ground` with a corner of 10 where the two meet, and its `line` runs along the top, round that
   corner and down, never broken off. `Element::framed` draws it, and so does an `Area` of `Ground::Bar` that stands at
   the left from the title bar to the foot, or at the right from a toolbar to the foot: then the corner is at the right. An app draws no line of its own there.
-- **A sidebar begins right below the title bar.** The name of each part of it (`Element::heading_of_a_side`) stands in the middle of a band that is as high as the toolbar beside it, the first as
-  well as those further down, and its rows begin at the end of that band. So the first name is in line with the toolbar and the first row with the heads of the list, and nothing is empty above
-  them. Where a field or a row is the first thing, it stands as far from the top as from the side.
+- **A sidebar begins right below the title bar.** The name of each part of it (`Element::heading_of_a_side`) stands 12 below what is above it and 5 above its rows, the first as well as
+  those further down. With larger text its middle stays 20 below. So the first name is in line with the toolbar beside it, and nothing is empty above it. Where a field or a row is the first thing, it stands as far from the top as from the side.
+- **Entries of a sidebar lie close**, 34 each and 46 with a bar below the name. The chosen one is written in the accent on the accent at a fifth, no bolder than the others.
+- **The heads of a table show no lines between the columns** until the pointer is over them. A column is still widened at its edge.
 - **What is chosen in a sidebar is in sight**, however the page was reached. The toolkit scrolls to it as it changes.
 - **Buttons**: one main button at most, last in the row, named after what it does ("Connect"). The way out stands before it and is quiet ("Not now").
   The answers to a question stand together at the end of their row, on the right (`Element::answers`), in every dialog, popup and question.
@@ -308,9 +320,12 @@ thin rails, and lie flat.
   above it can be used meanwhile. When it is done the foot says so, with what to do next.
 - **What takes long** goes on without its window. Closing it offers "Keep going" first, then "Stop and close", then "Not now". The end of the taskbar shows how far it is,
   and a notice says when it is done. Leaving says what is not finished by its name.
-- **What a folder in sight works on**, such as copying, deleting or compressing, tells how far it is on a card at the foot of that folder (`vde_compress::card`): its picture, its name, the
-  percent and the time that is left, the bar, and "Cancel". A quiet line below says what is at hand now, how much of all is done and how fast. It is there only once the work took half a second,
-  in the taskbar as well. Nothing waits for a count: until it is known the bar runs (`in_a_card::running_bar`) and only what is done is told. What is gone leaves the list as it goes.
+- **What the files app works on**, such as deleting, moving to the trash, copying or compressing, is told at the foot of its sidebar: a small soft curve with what it is, the
+  percent and the time that is left, and a cross that stops it. It comes once the work took half a second and glides away when it is done. Several have an entry each, at most three, and
+  then "2 more". In a sidebar of icons the curve stands above its percent. A click opens the page of it in place of the list: what is done, the time left, the speed and where from, the large
+  curve of the speed, which grows to the right as the share does, what is at hand, and what else runs or waits. Nothing waits for a count: until it is known only what is done is told, and the
+  curve fills without a share. What could not be done stays there until it is closed, each with its reason and its folder. The taskbar shows how far it is as well, and what is gone leaves the
+  list as it goes.
 - **What went wrong** is said where it happened, in one sentence and with what to do, and leaves what was typed as it was.
 - **An app that cannot start** is one notification with its name and icon: "FileZilla could not start", and below it what is missing. Nothing is said where the reason is not known.
 - **Power is always at the foot of the start menu.** The other buttons there are chosen in the settings.

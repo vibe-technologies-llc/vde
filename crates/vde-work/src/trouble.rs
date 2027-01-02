@@ -25,11 +25,20 @@ pub enum Why {
 pub struct Trouble {
     pub told: String,
     pub why: Why,
+    pub at: Option<Fault>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Fault {
+    #[serde(with = "said::path")]
+    pub path: PathBuf,
+    pub reason: String,
 }
 
 impl From<Error> for Trouble {
     fn from(error: Error) -> Self {
         let told = error.told();
+        let at = error.fault();
         let why = match error {
             Error::Read { source, .. }
             | Error::Written { source, .. }
@@ -51,7 +60,7 @@ impl From<Error> for Trouble {
             _ => Why::Other,
         };
 
-        Self { told, why }
+        Self { told, why, at }
     }
 }
 
@@ -75,5 +84,17 @@ mod tests {
         assert_eq!(why(Errno::NOTCONN), Why::Cut);
         assert_eq!(why(Errno::ACCESS), Why::Denied);
         assert_eq!(why(Errno::IO), Why::Other);
+    }
+
+    #[test]
+    fn what_could_not_be_deleted_says_where_it_is_and_why_apart() {
+        let error = Error::deleted(
+            Path::new("/scans/passport.jpg"),
+            io::Error::from(io::ErrorKind::PermissionDenied),
+        );
+        let fault = Trouble::from(error).at.unwrap();
+
+        assert_eq!(fault.path, Path::new("/scans/passport.jpg"));
+        assert!(!fault.reason.contains("passport"), "{}", fault.reason);
     }
 }

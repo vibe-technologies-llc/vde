@@ -430,15 +430,14 @@ mod tests {
             })
             .collect();
 
-        Listing {
-            folder: Arc::new(Folder {
-                path: PathBuf::from("/there"),
-                entries,
-                ..Folder::default()
-            }),
-            order: Arc::new((0..names.len()).collect()),
-            chosen: Arc::new(Chosen::these(0..chosen)),
-        }
+        let mut listing = Listing::whole(Folder {
+            path: PathBuf::from("/there"),
+            entries,
+            ..Folder::default()
+        });
+
+        listing.chosen = Arc::new(Chosen::these(0..chosen));
+        listing
     }
 
     fn named(renaming: &Renaming) -> Vec<String> {

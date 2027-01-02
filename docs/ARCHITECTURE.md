@@ -708,6 +708,16 @@ and of a PDF document what its pages say, by a small reader of our own (`pdf.rs`
 locked or only holds scanned pictures says nothing. What is found is an ordinary listing whose names are the way
 from the folder, so that all that can be done with a file can be done with a result.
 
+**What an unfolded folder holds is a listing of its own** (`unfolded.rs` of `vde-files`) beside that of the folder that is shown, which stays as it was read, so that a folder of 50,000 files costs nothing more. The
+names of what is unfolded are the way from the folder too, and the order of the rows is that of the folder with the rows of each unfolded one put in after it. An unfolded folder is watched and read on its own.
+
+**Photos lie by day before one of them was read** (`by_day.rs` of `vde-files`): the folder is shown by when its files were changed and with shapes of 3:2. Only then does a thread read when each photo was taken and how
+large it is from the first bytes of the file, first of the 48 that are seen first, and the rest in one go. What was read is kept as long as the window is there. A folder is an album where seven of ten files are pictures.
+
+**How far the files app is with its work is told from what the work says anyway** (`going.rs` and `pace.rs` of `vde-files`). Each step is kept with its moment, and a speed is taken no more
+often than every 240 ms, so that the curve is drawn anew only then and nothing wakes once all is done. A place on the curve is a share of the whole and not a time: it grows to the right as
+the work does.
+
 **Many small files are copied eight at once** (`copiers.rs` of `vde-work`): threads of their own take them while one walks the
 tree, large files one at a time, and a folder is given its rights and times once all that goes into it is there. A share of the
 network and another computer over SSH take eight as well, since a small file there is mostly waiting for answers. Where a drive of

@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{held::AnothersLink, packed, words};
+use crate::{held::AnothersLink, packed, trouble::Fault, words};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -162,20 +162,37 @@ impl Error {
         };
         let kind = source.downcast_ref::<io::Error>().map(io::Error::kind);
 
-        match kind {
-            Some(io::ErrorKind::StorageFull) => words::drive_is_full().to_owned(),
-            Some(io::ErrorKind::QuotaExceeded) => words::room_is_used_up().to_owned(),
-            Some(io::ErrorKind::ReadOnlyFilesystem) => words::drive_only_read().to_owned(),
-            Some(io::ErrorKind::PermissionDenied) => format!("{self}: {}", words::has_no_right()),
-            Some(io::ErrorKind::ResourceBusy) => format!("{self}: {}", words::is_in_use()),
+        let reason = match kind {
+            Some(io::ErrorKind::StorageFull) => return words::drive_is_full().to_owned(),
+            Some(io::ErrorKind::QuotaExceeded) => return words::room_is_used_up().to_owned(),
+            Some(io::ErrorKind::ReadOnlyFilesystem) => return words::drive_only_read().to_owned(),
+            kind => kind
+                .and_then(reason_of)
+                .map_or_else(|| source.to_string(), str::to_owned),
+        };
 
-            Some(io::ErrorKind::DirectoryNotEmpty) => {
-                format!("{self}: {}", words::is_being_filled())
-            }
+        format!("{self}: {reason}")
+    }
 
-            Some(io::ErrorKind::NotFound) => format!("{self}: {}", words::is_not_there()),
-            _ => format!("{self}: {source}"),
-        }
+    pub fn fault(&self) -> Option<Fault> {
+        let (path, source) = match self {
+            Self::Read { path, source }
+            | Self::Written { path, source }
+            | Self::NotDeleted { path, source }
+            | Self::NotBinned { path, source } => (path, source),
+            _ => return None,
+        };
+        let reason = match source.kind() {
+            io::ErrorKind::StorageFull => words::drive_is_full().to_owned(),
+            io::ErrorKind::QuotaExceeded => words::room_is_used_up().to_owned(),
+            io::ErrorKind::ReadOnlyFilesystem => words::drive_only_read().to_owned(),
+            kind => reason_of(kind).map_or_else(|| source.to_string(), str::to_owned),
+        };
+
+        Some(Fault {
+            path: path.clone(),
+            reason,
+        })
     }
 
     pub fn ends_it_all(&self) -> bool {
@@ -189,6 +206,16 @@ impl Error {
             ),
             _ => false,
         }
+    }
+}
+
+fn reason_of(kind: io::ErrorKind) -> Option<&'static str> {
+    match kind {
+        io::ErrorKind::PermissionDenied => Some(words::has_no_right()),
+        io::ErrorKind::ResourceBusy => Some(words::is_in_use()),
+        io::ErrorKind::DirectoryNotEmpty => Some(words::is_being_filled()),
+        io::ErrorKind::NotFound => Some(words::is_not_there()),
+        _ => None,
     }
 }
 

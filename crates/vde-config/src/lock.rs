@@ -181,7 +181,7 @@ mod tests {
             |settings| settings.clipboard.keeps = 42,
             |settings| settings.notifications.at_most = 9,
             |settings| settings.rest.darkens_after = 25,
-            |settings| settings.files.icon_size = 96,
+            |settings| settings.files.icon_size = 128,
         ];
 
         let threads: Vec<_> = changes
@@ -210,7 +210,7 @@ mod tests {
         assert_eq!(settings.clipboard.keeps, 42);
         assert_eq!(settings.notifications.at_most, 9);
         assert_eq!(settings.rest.darkens_after, 25);
-        assert_eq!(settings.files.icon_size, 96);
+        assert_eq!(settings.files.icon_size, 128);
     }
 
     #[test]

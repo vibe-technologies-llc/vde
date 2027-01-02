@@ -11,12 +11,14 @@ use std::{
 use vde_programs::Kinds;
 use vde_toolkit::{
     Button, Desk, Element, Leaf, Setting, Tone, Typing,
+    page_head::Quiet,
     widgets::{Icon, Question},
 };
 use vde_words::common;
 use vde_work::{Ask, Choosing, Chosen, Entry, Sort, Wanted, is_a_name, name_of};
 
 use crate::{
+    doing::{Deed, Naming},
     error::Error,
     files::{Files, Message, told},
     words,
@@ -387,21 +389,37 @@ impl Files {
 }
 
 pub fn foot(files: &Files, chooser: &Chooser) -> Vec<Element<Message>> {
+    const FITS_IN_ONE_ROW: f32 = 760.0;
+
     let accept = (!files.wanted_paths().is_empty()).then_some(Message::Choose(Choice::Accept));
     let mut parts = Vec::new();
+    let is_short = files.width >= FITS_IN_ONE_ROW * files.text.max(1.0);
 
     if let Wanted::ANewFile { .. } = chooser.asked.wanted {
+        parts.push(Element::toned(common::name(), Tone::Faint));
         parts.push(Element::Typing(Typing {
             key: "saving".to_owned(),
             text: chooser.name.clone(),
             unless_typed: words::choose_name_hint().to_owned(),
-            icon: Some(Icon::Pencil),
+            icon: None,
             takes_the_keys: files.typed.is_none() && files.shown().sought.is_none(),
             is_wide: true,
             selects: Some(stem_of(&chooser.name)),
             typed: Rc::new(|name| Message::Choose(Choice::Named(name))),
             entered: accept.clone(),
         }));
+        parts.push(
+            Quiet {
+                has_words: is_short,
+                ..Quiet::of(
+                    "new folder",
+                    Icon::Plus,
+                    words::command_new_folder(),
+                    Some(Message::Do(Deed::Name(Naming::AFolder))),
+                )
+            }
+            .element(),
+        );
     }
 
     let mut answers = Vec::new();
@@ -451,8 +469,12 @@ pub fn foot(files: &Files, chooser: &Chooser) -> Vec<Element<Message>> {
 
         _ => Element::toned(String::new(), Tone::Faint),
     });
+
+    if parts.is_empty() || !is_short {
+        answers.push(Element::Spread);
+    }
+
     answers.extend([
-        Element::Spread,
         Element::button(common::not_now(), Message::Choose(Choice::Cancel)),
         Element::Button(Button {
             text: chooser.accepts().to_owned(),
@@ -461,8 +483,13 @@ pub fn foot(files: &Files, chooser: &Chooser) -> Vec<Element<Message>> {
             means: accept,
         }),
     ]);
-    parts.push(Element::row(answers));
-    parts
+
+    if is_short || parts.is_empty() {
+        parts.extend(answers);
+        vec![Element::row(parts)]
+    } else {
+        vec![Element::row(parts), Element::row(answers)]
+    }
 }
 
 fn stem_of(name: &str) -> usize {
@@ -625,6 +652,9 @@ mod tests {
     #[test]
     fn the_rows_of_a_dialog_are_lower_and_say_nothing_of_those_of_a_window() {
         let mut files = choosing(Choosing::default());
+
+        files.by.row_size = 32;
+
         let row = |files: &Files| files.sized_as_shown().icon_in_a_row();
         let usual = files.by.icon_in_a_row();
 

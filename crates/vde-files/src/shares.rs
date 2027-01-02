@@ -999,6 +999,7 @@ fn let_go_of_a_computer(at: PathBuf) -> Result<PathBuf, Trouble> {
         Err(error) => Err(Trouble {
             told: error.to_string(),
             why: Why::Other,
+            at: None,
         }),
     }
 }

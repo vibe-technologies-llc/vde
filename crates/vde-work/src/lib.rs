@@ -107,7 +107,7 @@ pub use crate::{
         Traffic, TrafficTrouble, allows_traffic, may_count_traffic, serve_traffic,
         serve_traffic_access,
     },
-    trouble::{Trouble, Why},
+    trouble::{Fault, Trouble, Why},
     wanting::{Lasting, WantsPowers},
     watch::Watch,
     work::{Done, How, NewName, Outcome, Way, Work, is_on_the_same_drive},

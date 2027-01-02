@@ -652,6 +652,7 @@ impl Worker<'_> {
                 Some(told) => self.outcome.failed.push(Trouble {
                     told,
                     why: Why::Other,
+                    at: None,
                 }),
 
                 None => {
@@ -684,6 +685,7 @@ impl Worker<'_> {
             self.outcome.failed.push(Trouble {
                 told: words::left_out(left_out.len() as u64, name),
                 why: Why::Other,
+                at: None,
             });
         }
 

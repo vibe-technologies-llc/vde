@@ -453,12 +453,8 @@ impl Compress {
     }
 }
 
-pub(crate) fn small<M>(text: impl Into<String>) -> Element<M> {
+fn small<M>(text: impl Into<String>) -> Element<M> {
     toned_small(text, Tone::Faint)
-}
-
-pub(crate) fn strong<M>(text: impl Into<String>) -> Element<M> {
-    Element::heading(text)
 }
 
 fn plain_small<M>(text: impl Into<String>) -> Element<M> {

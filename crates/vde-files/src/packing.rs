@@ -422,6 +422,7 @@ mod tests {
             failed: vec![Trouble {
                 told: String::new(),
                 why: why(PathBuf::from(archive)),
+                at: None,
             }],
             ..Outcome::default()
         };

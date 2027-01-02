@@ -67,19 +67,3 @@ nothing-left = No files to compress
 name-needed = Enter a name
 name-too-long = The name is too long
 name-not-allowed = A name cannot contain “/”
-left-seconds =
-    { $count ->
-        [one] { $percent } %, { $count } second left
-       *[other] { $percent } %, { $count } seconds left
-    }
-left-minutes =
-    { $count ->
-        [one] { $percent } %, { $count } minute left
-       *[other] { $percent } %, { $count } minutes left
-    }
-left-hours =
-    { $count ->
-        [one] { $percent } %, { $count } hour left
-       *[other] { $percent } %, { $count } hours left
-    }
-left-unknown = { $percent } %

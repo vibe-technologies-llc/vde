@@ -392,6 +392,59 @@ pub fn of_the_folder(files: &Around) -> Menu {
     with_something_in_each([made, about_the_folder, sorting, look, vec![about]])
 }
 
+pub fn of_everything_else(files: &Around) -> Menu {
+    let by = &files.by;
+    let made = if files.listing.folder.is_a_bin() || files.is_found {
+        Vec::new()
+    } else {
+        vec![
+            entry(
+                Icon::File,
+                words::menu_new_file_more(),
+                Message::Do(Deed::Name(Naming::AFile)),
+            ),
+            entry(Icon::Paste, common::paste(), Message::Do(Deed::Paste)).on(keys::PASTE),
+        ]
+    };
+    let goes_up = files
+        .listing
+        .folder
+        .path
+        .parent()
+        .map(|_| entry(Icon::Above, words::command_go_above(), Message::Up).on(keys::ABOVE))
+        .into_iter()
+        .collect();
+    let shown = vec![
+        entry(
+            Icon::Right,
+            words::menu_sort_by_more(),
+            Message::OfferSorting,
+        ),
+        checked(
+            by.shows_hidden,
+            words::menu_show_hidden(),
+            Arranging::Hidden(!by.shows_hidden),
+        )
+        .on(keys::HIDDEN),
+        checked(
+            by.arranged == Arranged::Grid && by.groups_photos_by_day,
+            words::settings_photos_by_day(),
+            Arranging::PhotosByDay(!by.groups_photos_by_day),
+        ),
+    ];
+
+    with_something_in_each([
+        goes_up,
+        made,
+        shown,
+        vec![entry(
+            Icon::Settings,
+            common::settings(),
+            OwnAsked::Open.into(),
+        )],
+    ])
+}
+
 pub fn of_what_is_beside(menu: Menu, key: String) -> Menu {
     let edits = vec![
         entry(

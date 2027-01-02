@@ -13,7 +13,7 @@ use vde_work::{Entry, Finding, Folder, Found, MOST_FOUND, Sought, Stop};
 use crate::{
     choosing::Chooser,
     files::{Files, Message},
-    seen::{Listing, ORDERED_AT_ONCE, Seen},
+    seen::{InOrder, Listing, ORDERED_AT_ONCE, Seen},
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -187,7 +187,7 @@ impl Seen {
         self.lay_what_was_found(folder, by);
     }
 
-    pub fn read_while_searching(&mut self, folder: Folder, order: Vec<usize>) {
+    pub fn read_while_searching(&mut self, folder: Folder, order: InOrder) {
         let Some(search) = &mut self.search else {
             return;
         };
@@ -201,11 +201,7 @@ impl Seen {
         };
 
         search.is_outdated |= !names(&folder);
-        search.before = Listing {
-            folder: Arc::new(folder),
-            order: Arc::new(order),
-            chosen: Arc::default(),
-        };
+        search.before = Listing::read(folder, order, Arc::clone(&search.before.inside));
     }
 
     pub fn end_search(&mut self) {

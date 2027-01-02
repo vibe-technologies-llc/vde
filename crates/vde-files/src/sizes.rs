@@ -100,18 +100,18 @@ mod tests {
         keep(&mut by, larger);
         by.arranged = Arranged::List;
 
-        assert_eq!(shown(&by), 26);
+        assert_eq!(shown(&by), 20);
 
         let larger = zoomed(&by, Zoom::By(2));
 
         keep(&mut by, larger);
 
-        assert_eq!((by.icon_size, by.row_size), (80, 40));
-        assert_eq!(zoomed(&by, Zoom::Usual), 26);
+        assert_eq!((by.icon_size, by.row_size), (112, 32));
+        assert_eq!(zoomed(&by, Zoom::Usual), 20);
 
         by.arranged = Arranged::Grid;
         keep(&mut by, 1000);
 
-        assert_eq!((by.icon_size, by.row_size), (256, 40));
+        assert_eq!((by.icon_size, by.row_size), (256, 32));
     }
 }

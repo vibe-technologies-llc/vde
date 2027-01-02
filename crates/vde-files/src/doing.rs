@@ -12,7 +12,7 @@ use std::{
 use vde_programs::FOLDER;
 use vde_status::Progress;
 use vde_toolkit::{
-    Desk, wayland,
+    Desk, soft_graph, wayland,
     widgets::{Entry, Icon, Question},
 };
 use vde_words::common;
@@ -28,11 +28,14 @@ use crate::{
     checksum::Sums,
     files::{Files, Message},
     keeping,
+    pace::Pace,
     properties::{Asked, Properties},
     renaming::{Renames, Renaming},
     seen::Step,
     view, words,
 };
+
+pub const SHOWN_AT_ONCE: usize = 3;
 
 #[derive(Clone, Debug)]
 pub enum Deed {
@@ -56,6 +59,7 @@ pub enum Deed {
     FoundAnew(u64, Vec<One>),
     ThrowAway,
     Delete,
+    ForgetWhatFailed,
     RetryAsAdministrator,
     EmptyTheBin,
     DeleteAfterAsking(Vec<PathBuf>),
@@ -120,11 +124,22 @@ pub struct Running {
     pub(crate) line: Line,
     pub(crate) goes_on_alone: bool,
     pub(crate) is_remembered: bool,
+    pub(crate) pace: Pace,
+}
+
+pub struct Failed {
+    pub number: u64,
+    pub work: Work,
+    pub went: u64,
+    pub troubles: Vec<Trouble>,
+    pub retries: Option<Work>,
+    pub pace: Pace,
 }
 
 #[derive(Default)]
 pub struct Doing {
     pub running: Vec<Running>,
+    pub failed: Option<Failed>,
     pub looking: Vec<Looking>,
     pub clashing: Option<Clashing>,
     clashing_next: VecDeque<Clashing>,
@@ -134,8 +149,6 @@ pub struct Doing {
     pub is_named_in_place: bool,
     pub selects: usize,
     pub typed: String,
-    pub troubles: Vec<String>,
-    pub retries: Option<Work>,
     pub cut: Rc<HashSet<PathBuf>>,
     pub about: About,
     pub properties: Option<Properties>,
@@ -149,6 +162,8 @@ pub struct Doing {
     leaves_it_behind: bool,
     pub(crate) line: Option<Line>,
     progress: Progress,
+    pub small_graphs: [soft_graph::Kept; SHOWN_AT_ONCE],
+    pub large_graph: soft_graph::Kept,
     emptied_was_read: Option<Instant>,
 }
 
@@ -174,10 +189,12 @@ impl Running {
             line,
             goes_on_alone: false,
             is_remembered: false,
+            pace: Pace::default(),
         }
     }
 
     pub fn goes_on(&mut self, told: Told) {
+        self.pace.notes(self.began.elapsed(), told.done);
         self.gone.extend(told.gone.iter().cloned());
         self.told = Some(told);
     }
@@ -430,9 +447,13 @@ impl Files {
             Deed::ThrowAway => self.throw_away(desk),
             Deed::Delete => self.ask_to_delete(self.shown().listing.chosen_paths(), desk),
 
+            Deed::ForgetWhatFailed => {
+                self.doing.failed = None;
+                self.shows_the_work(None);
+            }
+
             Deed::RetryAsAdministrator => {
-                if let Some(work) = self.doing.retries.take() {
-                    desk.leave_the_leaf();
+                if let Some(work) = self.doing.failed.take().and_then(|failed| failed.retries) {
                     self.administer(Asking::Begin(Some(Box::new(Pending::Do(work, None)))), desk);
                 }
             }
@@ -1006,9 +1027,14 @@ impl Files {
             behind::the_cut_is_brought(paths);
         }
 
-        let (work, cut, empties) = match finished {
-            Some(running) => (Some(running.work), running.cut, running.empties),
-            None => (None, None, HashSet::new()),
+        let (work, cut, empties, pace) = match finished {
+            Some(running) => (
+                Some(running.work),
+                running.cut,
+                running.empties,
+                running.pace,
+            ),
+            None => (None, None, HashSet::new(), Pace::default()),
         };
         let finished = work.clone();
         let is_denied = outcome.done.is_empty()
@@ -1037,6 +1063,7 @@ impl Files {
                         Trouble {
                             told: String::new(),
                             why: Why::NotBinned(path.clone()),
+                            at: None,
                         }
                     } else {
                         trouble.clone()
@@ -1044,7 +1071,7 @@ impl Files {
                 })
                 .collect();
 
-            self.tell_what_failed(&failed, desk);
+            self.tell_what_failed(&failed, None, desk);
             self.leave_once_done(desk);
             return;
         }
@@ -1088,16 +1115,26 @@ impl Files {
         self.look_at_the_told_again(desk);
         self.show_what_came(outcome, desk);
         self.read_what_was_emptied(empties, desk);
-        self.tell_what_failed(&outcome.failed, desk);
 
-        if let Some(Work::Delete(_)) = finished {
-            let may_retry = !was_stopped && !is_on_a_share && self.admin.helper().is_none();
+        let may_retry = !was_stopped && !is_on_a_share && self.admin.helper().is_none();
+        let failed = finished.clone().map(|work| Failed {
+            number,
+            went: match &work {
+                Work::Delete(_) => outcome.deleted,
+                _ => outcome.done.len() as u64,
+            },
+            retries: matches!(work, Work::Delete(_))
+                .then(|| Work::Delete(outcome.stays.clone()))
+                .filter(|_| may_retry && outcome.failed.iter().any(|one| one.why == Why::Denied)),
+            work,
+            troubles: Vec::new(),
+            pace,
+        });
 
-            self.tell_what_was_not_deleted(outcome, may_retry, desk);
+        self.tell_what_failed(&outcome.failed, failed, desk);
 
-            if was_stopped {
-                desk.say(words::stopped_deleting(outcome.deleted));
-            }
+        if was_stopped && matches!(finished, Some(Work::Delete(_))) {
+            desk.say(words::stopped_deleting(outcome.deleted));
         }
 
         if let Some(Work::Bring { way, .. }) = finished
@@ -1113,30 +1150,6 @@ impl Files {
         for folder in empties {
             self.read_again(&folder, desk);
         }
-    }
-
-    fn tell_what_was_not_deleted(
-        &mut self,
-        outcome: &Outcome,
-        may_retry: bool,
-        desk: &mut Desk<Message>,
-    ) {
-        let is_denied = outcome
-            .failed
-            .iter()
-            .any(|trouble| trouble.why == Why::Denied);
-
-        if !may_retry || !is_denied {
-            return;
-        }
-
-        self.doing.retries = Some(Work::Delete(outcome.stays.clone()));
-        self.doing.troubles = outcome
-            .failed
-            .iter()
-            .map(|trouble| trouble.told.clone())
-            .collect();
-        desk.raise(view::TROUBLES);
     }
 
     fn keep_their_bins_in_mind(&self, outcome: &Outcome) {
@@ -1200,7 +1213,12 @@ impl Files {
         }
     }
 
-    fn tell_what_failed(&mut self, failed: &[Trouble], desk: &mut Desk<Message>) {
+    fn tell_what_failed(
+        &mut self,
+        failed: &[Trouble],
+        of: Option<Failed>,
+        desk: &mut Desk<Message>,
+    ) {
         let unbinned: Vec<PathBuf> = failed
             .iter()
             .filter_map(|trouble| match &trouble.why {
@@ -1214,7 +1232,7 @@ impl Files {
                 | Why::Other => None,
             })
             .collect();
-        let troubles: Vec<String> = failed
+        let troubles: Vec<Trouble> = failed
             .iter()
             .filter(|trouble| {
                 !matches!(
@@ -1225,7 +1243,7 @@ impl Files {
                         | Why::WrongPassword(_)
                 )
             })
-            .map(|trouble| trouble.told.clone())
+            .cloned()
             .collect();
 
         if !unbinned.is_empty() {
@@ -1247,15 +1265,14 @@ impl Files {
             );
         }
 
-        match troubles.as_slice() {
-            [] => {}
-            [trouble] => desk.say(trouble.clone()),
+        let is_listed = |of: &Failed| {
+            self.chooser.is_none() && (troubles.len() > 1 || matches!(of.work, Work::Delete(_)))
+        };
 
-            _ => {
-                self.doing.troubles = troubles;
-                self.doing.retries = None;
-                desk.raise(view::TROUBLES);
-            }
+        match (troubles.first(), of.filter(is_listed)) {
+            (None, _) => {}
+            (Some(_), Some(of)) => self.doing.failed = Some(Failed { troubles, ..of }),
+            (Some(trouble), None) => desk.say(trouble.told.clone()),
         }
     }
 
@@ -1960,6 +1977,7 @@ mod tests {
             failed: vec![Trouble {
                 told: "could not move b".to_owned(),
                 why: Why::Other,
+                at: None,
             }],
             ..Outcome::default()
         };
@@ -2244,6 +2262,7 @@ mod tests {
         let denied = |told: &str| Trouble {
             told: told.to_owned(),
             why: Why::Denied,
+            at: None,
         };
 
         let asked_after = |shown: &Path, paths: &[PathBuf]| {
@@ -2437,6 +2456,7 @@ mod tests {
             failed: vec![Trouble {
                 told: "could not delete /somewhere/b/c: you do not have permission".to_owned(),
                 why: Why::Denied,
+                at: None,
             }],
             deleted: 7,
             stays: vec![all[1].clone()],
@@ -2445,11 +2465,11 @@ mod tests {
 
         files.does(Deed::IsDone(number, Arc::new(outcome)), &mut desk);
 
-        assert_eq!(files.doing.troubles.len(), 1);
-        assert_eq!(
-            files.doing.retries,
-            Some(Work::Delete(vec![all[1].clone()]))
-        );
+        let failed = files.doing.failed.as_ref().unwrap();
+
+        assert_eq!(failed.troubles.len(), 1);
+        assert_eq!(failed.went, 7);
+        assert_eq!(failed.retries, Some(Work::Delete(vec![all[1].clone()])));
         assert!(!desk.is_asking());
     }
 
@@ -2471,7 +2491,7 @@ mod tests {
         files.does(Deed::IsDone(number, Arc::new(outcome)), &mut desk);
 
         assert_eq!(desk.said(), Some(words::stopped_deleting(1240).as_str()));
-        assert!(files.doing.troubles.is_empty());
+        assert!(files.doing.failed.is_none());
     }
 
     #[test]

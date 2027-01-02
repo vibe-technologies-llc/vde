@@ -90,7 +90,6 @@ menu-sort-by-more = Sort by…
 menu-show-hidden = Show hidden files
 menu-hide-hidden = Hide hidden files
 menu-icons = Icons
-type-a-path = Enter a path
 menu-list = List
 menu-a-list = List
 menu-other-way-around = Reverse order
@@ -111,6 +110,8 @@ settings-shown-as = View
 settings-icon-size = Icon size
 settings-list-icons = Icons in list view
 settings-previews = Image previews
+settings-photos-by-day = Photos by day
+settings-photos-by-day-about = In folders that hold mostly pictures
 settings-hidden = Show hidden files
 settings-hidden-about = Hidden files are shown dimmed
 settings-sorted-by = Sort by
@@ -120,16 +121,14 @@ settings-group-order = Sorting
 settings-group-text = Text
 
 toolbar-type-path = Enter a path
-toolbar-find-in = Search { $name }
-toolbar-stop-finding = Stop searching
 toolbar-find-in-folder = Search this folder
 toolbar-back = Back
 toolbar-forward = Forward
-toolbar-folder-above = Up one level
 
 group-places = Places
 group-favourites = Favorites
 group-drives = Drives
+group-folders = Folders
 
 folder-none-found = No files found
 folder-empty = This folder is empty
@@ -144,6 +143,7 @@ kind-broken-link = Broken link
 kind-link-to = Link to { $kind }
 
 status-chosen = { $chosen-count } of { $whole-count } selected
+status-chosen-brief = { $chosen-count } of { $whole-count }
 status-chosen-size = { $chosen-count } of { $whole-count } selected · { $size }
 status-free = { $size } free
 status-used-of = { $used } of { $whole }
@@ -161,6 +161,8 @@ taken-cut =
     }
 
 command-new-folder = New folder
+command-sort = Sort
+command-more = More
 command-new-file = New file
 command-rename = Rename
 command-rename-all = Rename several files
@@ -242,19 +244,30 @@ clashing-existing = Existing
 clashing-newer = Newer
 clashing-keep-both = Keep both
 
-troubles-heading = { $count } items could not be processed
 troubles-not-deleted =
     { $count ->
-        [one] { $count } item could not be deleted
-       *[other] { $count } items could not be deleted
+        [one] { $count } item was not deleted
+       *[other] { $count } items were not deleted
     }
+troubles-not-done =
+    { $count ->
+        [one] { $count } item failed
+       *[other] { $count } items failed
+    }
+troubles-not-deleted-short = { $count } not deleted
+troubles-not-done-short = { $count } failed
+troubles-deleted-short = { $count } deleted
+troubles-done-short = { $count } done
+troubles-deleted = Deleted
+troubles-done = Done
+troubles-none-deleted = Not deleted
+troubles-failed = Failed
 troubles-more =
     { $count ->
         [one] and { $count } more
        *[other] and { $count } more
     }
 troubles-retry = Retry as administrator
-troubles-well = OK
 stopped-deleting =
     { $count ->
         [0] Canceled. Nothing was deleted.
@@ -336,6 +349,7 @@ choose-files-count =
     }
 
 today-at = Today, { $time }
+yesterday = Yesterday
 yesterday-at = Yesterday, { $time }
 date-at = { $date }, { $time }
 short-date-at = { $date } { $time }
@@ -462,6 +476,7 @@ media-lang-uk = Ukrainian
 media-lang-vi = Vietnamese
 media-lang-zh = Chinese
 
+search-results = Search results
 scope-here = This folder
 scope-below = Subfolders
 scope-inside = File contents
@@ -471,7 +486,6 @@ command-find-inside = Search file contents
 found-count = { $found-count } found
 found-looking = Searching… { $found-count } found
 found-most = Showing the first { $found-count } results. Type more to narrow the search.
-found-in = In { $folder }
 folder-looking = Searching…
 folder-none-found-below = No files found here or in subfolders
 folder-none-found-inside = No file names or contents match
@@ -513,3 +527,23 @@ side-is-hidden = Hidden from sidebar
 side-show-again = Show
 settings-group-side = Sidebar
 settings-group-menu = Right-click menu
+
+status-percent = { $percent } %
+going-to = To { $folder }
+going-copying-to = Copying to { $folder }
+going-moving-to = Moving to { $folder }
+going-extracting-to = Extracting to { $folder }
+going-copied = Copied
+going-done = Done
+going-items = Items
+going-left = Time left
+going-left-in = { $time } left
+going-seconds = { $count } s
+going-minutes = { $count } min
+going-hours = { $count } h
+going-from = From
+going-speed = Speed
+going-so-far = { $items } so far
+going-more = { $count } more
+going-also = Also running
+going-waiting = Waiting

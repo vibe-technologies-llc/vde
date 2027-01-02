@@ -1,7 +1,8 @@
 use std::{
+    cell::RefCell,
     collections::HashMap,
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     path::{Component, Path, PathBuf},
     rc::Rc,
     sync::{Arc, LazyLock},
@@ -17,8 +18,8 @@ use vde_phones_client::{
 use vde_programs::{Dress, FOLDER, Kinds, Mimes, Openers, is_a_program};
 use vde_shares::Meant;
 use vde_toolkit::{
-    About, App, Command, Desk, Dialog, Element, Heading, Heeded, Input, Leaf, Neighbour, OwnAsked,
-    OwnSettings, Parcel, Pick, SettingsTab, Shuffle, Stepping, TabAsked, Zoom,
+    About, Album, App, Command, Desk, Dialog, Element, Heading, Heeded, Input, Leaf, Neighbour,
+    OwnAsked, OwnSettings, Parcel, Pick, SettingsTab, Shuffle, Stepping, TabAsked, Zoom,
     config::{self, Arranged, Detail, Settings, Sorted},
     sheet::Change,
     theme::Appearance,
@@ -32,6 +33,7 @@ use crate::{
     admin::{Admin, Asking, Pending},
     asking,
     beside::{Beside, Siding},
+    by_day::{ByDay, Days, Shots},
     choosing::{self, Choice, Chooser},
     completing::Below,
     counts::{Count, Counted, Counts},
@@ -40,6 +42,7 @@ use crate::{
     error::Error,
     finding::{self, Scope},
     glancing::Glances,
+    going::Shown,
     keeper::{Keeper, Kept},
     keys, menus,
     packing::{self, Packer, Packs},
@@ -48,9 +51,11 @@ use crate::{
     plugged::{Plug, Plugged},
     properties,
     renaming::{self, Renames},
-    seen::{Job, Ready, Seen, Step, Stood},
+    seen::{InOrder, Job, Ready, Seen, Step, Stood},
     shares::{Net, Shares},
-    side, sizes, view, words,
+    side, sizes,
+    unfolded::Unfolded,
+    view, words,
 };
 
 const ICON: &str = vde_programs::own_icons::FILES;
@@ -64,6 +69,7 @@ pub enum Arranging {
     OnItsOwn(bool),
     Hidden(bool),
     As(Arranged),
+    PhotosByDay(bool),
     Zoom(Zoom),
     Sidebar(Option<f32>),
     OffTheSide(String),
@@ -80,7 +86,11 @@ pub enum Message {
     Step(Step),
     Up,
     Read(TabId, u64, Arc<Result<Folder, Trouble>>, Option<Arc<Ready>>),
-    Ordered(TabId, u64, Arc<Vec<usize>>),
+    Ordered(TabId, u64, Arc<InOrder>),
+    Unfold(OsString),
+    Fold(OsString),
+    Unfolded(TabId, PathBuf, OsString, Arc<Result<Unfolded, Trouble>>),
+    KnowsTheShots(TabId),
     OfferSorting,
     OfferPrograms,
     TellAboutWhatIsChosen,
@@ -109,6 +119,7 @@ pub enum Message {
     GoToWhatIsTyped,
     Seek(String),
     StopTyping,
+    ShowTheWork(Option<u64>),
     Found(TabId, u64, Arc<Found>),
     SearchIn(Scope),
     FindInside,
@@ -159,6 +170,8 @@ pub struct Files {
     pub runs_kept_in: Option<PathBuf>,
     pub pictures: Rc<Pictures>,
     pub counts: Rc<Counts>,
+    shots: Arc<Shots>,
+    albums: RefCell<Vec<(Arc<Days>, Rc<Album>)>>,
     pub places: Rc<Places>,
     pub devices: Arc<Vec<PairedDevice>>,
     phones_watching: Option<PhonesWatching>,
@@ -176,6 +189,7 @@ pub struct Files {
     pub admin: Admin,
     pub chooser: Option<Chooser>,
     pub scope: Scope,
+    shown_work: Option<u64>,
     stood: HashMap<TabId, Stood>,
     pub(crate) asked: u64,
     chooses: Vec<OsString>,
@@ -229,6 +243,8 @@ impl Files {
             runs_kept_in: None,
             pictures: Rc::default(),
             counts: Rc::default(),
+            shots: Arc::default(),
+            albums: RefCell::default(),
             places: Rc::default(),
             devices: Arc::default(),
             phones_watching: None,
@@ -246,6 +262,7 @@ impl Files {
             admin: Admin::default(),
             chooser: None,
             scope: Scope::default(),
+            shown_work: None,
             stood: HashMap::new(),
             chooses: Vec::new(),
             tells_about: None,
@@ -285,6 +302,44 @@ impl Files {
         self.by = by;
     }
 
+    pub fn is_narrow(&self) -> bool {
+        const NARROWEST: f32 = 660.0;
+
+        self.width < NARROWEST * self.text.max(1.0)
+    }
+
+    pub fn room_of_a_page(&self) -> f32 {
+        const USUAL_SIDEBAR: f32 = 236.0;
+        const SIDEBAR_OF_SIGNS: f32 = 52.0;
+        const SHARE_OF_THE_SIDEBAR: f32 = 0.36;
+
+        let usual = USUAL_SIDEBAR.min(self.width * SHARE_OF_THE_SIDEBAR);
+
+        self.width
+            - if self.is_narrow() {
+                SIDEBAR_OF_SIGNS
+            } else {
+                self.by.sidebar.map_or(usual, |wide| wide as f32)
+            }
+    }
+
+    pub fn shows_the_work(&mut self, number: Option<u64>) {
+        self.shown_work = number;
+    }
+
+    pub fn going_shown(&self) -> Option<Shown<'_>> {
+        let number = self.shown_work?;
+        let running = &self.doing.running;
+        let failed = self.doing.failed.as_ref();
+
+        running
+            .iter()
+            .find(|running| running.number == number)
+            .map(Shown::Running)
+            .or(failed.map(Shown::Failed))
+            .or(running.first().map(Shown::Running))
+    }
+
     pub fn by_for(&self, folder: &Path) -> config::Files {
         self.orders.by_for(&self.by, folder)
     }
@@ -301,6 +356,7 @@ impl Files {
 
     pub fn go(&mut self, path: PathBuf, desk: &Desk<Message>) {
         self.typed = None;
+        self.shown_work = None;
         self.asked += 1;
 
         if self.named_in_place().is_some() {
@@ -364,7 +420,9 @@ impl Files {
         }
     }
 
-    pub(crate) fn read(&self, tab: TabId, desk: &Desk<Message>) {
+    pub(crate) fn read(&mut self, tab: TabId, desk: &Desk<Message>) {
+        self.groups_by_day(tab);
+
         let Some((asked, seen)) = self
             .seen
             .get(&tab)
@@ -387,7 +445,160 @@ impl Files {
         });
     }
 
+    pub fn album_of(&self, days: &Arc<Days>, tall: f32) -> Rc<Album> {
+        const KEPT: usize = 4;
+
+        let mut albums = self.albums.borrow_mut();
+
+        let known = albums
+            .iter()
+            .find(|(of, album)| Arc::ptr_eq(of, days) && album.tall == tall);
+
+        if let Some((_, album)) = known {
+            return Rc::clone(album);
+        }
+
+        let album = Rc::new(Album::of(days.days.clone(), Arc::clone(&days.shapes), tall));
+
+        albums.truncate(KEPT - 1);
+        albums.insert(0, (Arc::clone(days), Rc::clone(&album)));
+        album
+    }
+
+    fn groups_by_day(&mut self, tab: TabId) {
+        let by_day = ByDay {
+            shots: Arc::clone(&self.shots),
+            dates: self.dates,
+        };
+
+        if let Some(seen) = self.seen.get_mut(&tab) {
+            seen.by_day = Some(by_day);
+        }
+    }
+
+    fn look_at_the_photos(&self, tab: TabId, desk: &Desk<Message>) {
+        const AT_FIRST: usize = 48;
+        const MOST_FAR_AWAY: usize = 400;
+
+        let Some(listing) = self
+            .seen
+            .get(&tab)
+            .map(|seen| &seen.listing)
+            .filter(|listing| listing.days.is_some())
+        else {
+            return;
+        };
+        let (folder, order) = (Arc::clone(&listing.folder), Arc::clone(&listing.order));
+        let (shots, post) = (Arc::clone(&self.shots), desk.post());
+
+        if !shots.begins_with(&folder.path) {
+            return;
+        }
+
+        thread::spawn(move || {
+            let mut unknown = shots.unknown_of(&folder, &order);
+
+            if folder.is_far_away {
+                unknown.truncate(MOST_FAR_AWAY);
+            }
+
+            let later = unknown.split_off(unknown.len().min(AT_FIRST));
+
+            if !unknown.is_empty() && !later.is_empty() {
+                unknown.into_iter().for_each(|photo| shots.learn(photo));
+                post.send(Message::KnowsTheShots(tab));
+                unknown = Vec::new();
+            }
+
+            let learnt_more = !(unknown.is_empty() && later.is_empty());
+
+            unknown
+                .into_iter()
+                .chain(later)
+                .for_each(|photo| shots.learn(photo));
+            shots.is_done_with(&folder.path);
+
+            if learnt_more {
+                post.send(Message::KnowsTheShots(tab));
+            }
+        });
+    }
+
+    fn unfold(&mut self, tab: TabId, name: OsString, desk: &Desk<Message>) {
+        let wanted = self
+            .seen
+            .get_mut(&tab)
+            .and_then(|seen| seen.unfold(name.clone()));
+
+        if wanted.is_some() {
+            self.read_inside(tab, name, desk);
+        }
+    }
+
+    fn read_inside_again(&self, tab: TabId, desk: &Desk<Message>) {
+        let names: Vec<OsString> = self
+            .seen
+            .get(&tab)
+            .into_iter()
+            .flat_map(|seen| seen.listing.inside.names())
+            .map(OsStr::to_owned)
+            .collect();
+
+        for name in names {
+            self.read_inside(tab, name, desk);
+        }
+    }
+
+    fn read_inside(&self, tab: TabId, name: OsString, desk: &Desk<Message>) {
+        let Some(seen) = self.seen.get(&tab) else {
+            return;
+        };
+        let above = seen.path().to_path_buf();
+
+        let recipe = seen.recipe(&self.by_for(&above), &above);
+        let (mimes, post) = (Arc::clone(&self.mimes), desk.post());
+
+        thread::spawn(move || {
+            let unfolded = Folder::read(above.join(&name), &mimes)
+                .map(|folder| Unfolded::of(name.clone(), folder, recipe))
+                .map_err(Trouble::from);
+
+            post.send(Message::Unfolded(tab, above, name, Arc::new(unfolded)))
+        });
+    }
+
+    fn take_what_unfolds(
+        &mut self,
+        (tab, above, name): (TabId, &Path, &OsStr),
+        unfolded: Arc<Result<Unfolded, Trouble>>,
+        desk: &mut Desk<Message>,
+    ) {
+        let by = self.by_for(above);
+        let Some(seen) = self.seen.get_mut(&tab).filter(|seen| seen.path() == above) else {
+            return;
+        };
+
+        match Arc::unwrap_or_clone(unfolded) {
+            Ok(unfolded) => {
+                seen.take_what_unfolds(unfolded, &by);
+                self.watch_what_is_shown();
+            }
+
+            Err(trouble) => {
+                let was_shown = seen.listing.inside.holds(name);
+
+                seen.fold(name);
+
+                if !was_shown {
+                    desk.say(trouble.told);
+                }
+            }
+        }
+    }
+
     pub(crate) fn arrange_a_tab(&mut self, tab: TabId, desk: &Desk<Message>) {
+        self.groups_by_day(tab);
+
         let Some(path) = self.seen.get(&tab).map(|seen| seen.path().to_path_buf()) else {
             return;
         };
@@ -398,6 +609,7 @@ impl Files {
             recipe,
         }) = self.seen.get_mut(&tab).and_then(|seen| seen.arrange(&by))
         else {
+            self.look_at_the_photos(tab, desk);
             return;
         };
         let post = desk.post();
@@ -486,6 +698,8 @@ impl Files {
                     self.look(tab, desk);
                 } else if is_out_of_order {
                     self.arrange_a_tab(tab, desk);
+                } else {
+                    self.look_at_the_photos(tab, desk);
                 }
 
                 self.name_the_tab_of(tab);
@@ -549,8 +763,11 @@ impl Files {
                 .seen
                 .values()
                 .flat_map(|seen| {
+                    let unfolded = seen.listing.inside.names();
+
                     std::iter::once(seen.path().to_path_buf())
                         .chain(seen.listing.folder.gathered_from.iter().cloned())
+                        .chain(unfolded.map(|name| seen.path().join(name)))
                 })
                 .chain(self.places.bin().map(Path::to_path_buf))
                 .collect();
@@ -600,6 +817,16 @@ impl Files {
 
         for tab in tabs {
             self.step(tab, Step::Again, desk);
+        }
+
+        let unfolded: Vec<(TabId, OsString)> = self
+            .seen
+            .iter()
+            .filter_map(|(tab, seen)| Some((*tab, seen.unfolded_at(folder)?)))
+            .collect();
+
+        for (tab, name) in unfolded {
+            self.read_inside(tab, name, desk);
         }
     }
 
@@ -903,6 +1130,8 @@ impl Files {
                 | Arranging::HiddenLast(_)
                 | Arranging::OnItsOwn(_)
                 | Arranging::Hidden(_)
+                | Arranging::As(_)
+                | Arranging::PhotosByDay(_)
         );
 
         match arranging {
@@ -939,6 +1168,7 @@ impl Files {
             Arranging::Hidden(shows) => self.by.shows_hidden = shows,
 
             Arranging::As(arranged) => self.by.arranged = arranged,
+            Arranging::PhotosByDay(groups) => self.by.groups_photos_by_day = groups,
 
             Arranging::Zoom(zoom) => {
                 self.keep_the_size(sizes::zoomed(&self.sized_as_shown(), zoom));
@@ -1404,6 +1634,8 @@ impl App for Files {
                 self.by.puts_folders_first,
                 self.by.puts_hidden_last,
                 self.by.shows_hidden,
+                self.by.arranged,
+                self.by.groups_photos_by_day,
             );
 
             self.in_the_settings = settings.files.clone();
@@ -1415,6 +1647,8 @@ impl App for Files {
                         self.by.puts_folders_first,
                         self.by.puts_hidden_last,
                         self.by.shows_hidden,
+                        self.by.arranged,
+                        self.by.groups_photos_by_day,
                     )
             {
                 self.arrange_every_tab(desk);
@@ -1452,7 +1686,6 @@ impl App for Files {
             view::UNLOCKING => view::unlocking(self),
             view::VISITING => view::visiting(self),
             view::LOCKED => packing::password_leaf(self),
-            view::TROUBLES => Some(view::troubles(self)),
             _ => None,
         }
     }
@@ -1522,6 +1755,7 @@ impl App for Files {
 
                 if step == Step::Again {
                     self.look_again(self.in_use(), desk);
+                    self.read_inside_again(self.in_use(), desk);
                 }
             }
 
@@ -1530,11 +1764,28 @@ impl App for Files {
 
             Message::Ordered(tab, number, order) => {
                 if let Some(seen) = self.seen.get_mut(&tab) {
-                    seen.ordered(number, Arc::unwrap_or_clone(order));
+                    let by = self.orders.by_for(&self.by, seen.path());
+
+                    seen.ordered(number, Arc::unwrap_or_clone(order), &by);
                 }
 
+                self.look_at_the_photos(tab, desk);
                 self.take_out_what_is_gone();
             }
+
+            Message::Unfold(name) => self.unfold(self.in_use(), name, desk),
+            Message::Fold(name) => self.shown_mut().fold(&name),
+
+            Message::Unfolded(tab, above, name, unfolded) => {
+                self.take_what_unfolds((tab, &above, &name), unfolded, desk);
+            }
+
+            Message::ShowTheWork(number) => {
+                self.own.step_back();
+                self.shown_work = number;
+            }
+
+            Message::KnowsTheShots(tab) => self.arrange_a_tab(tab, desk),
 
             Message::TellAboutWhatIsChosen => {
                 let chosen = self.shown().listing.chosen_paths();
@@ -1751,7 +2002,7 @@ impl App for Files {
                 Message::Step(Step::Forward),
             )
             .on(alt(Key::Right)),
-            Command::new(Icon::Up, words::command_go_above(), Message::Up).on(alt(Key::Up)),
+            Command::new(Icon::Up, words::command_go_above(), Message::Up).on(keys::ABOVE),
             Command::new(Icon::Pencil, words::toolbar_type_path(), Message::TypeAPath)
                 .on(control(Key::Letter('l'))),
             Command::new(
@@ -2152,8 +2403,8 @@ mod tests {
         for width in [480, 560, 640, 720, 800, 1100] {
             window.is_sized(width, 420);
 
-            let before = window.lies_at(words::toolbar_folder_above()).unwrap();
-            let after = window.lies_at(words::toolbar_find_in_folder()).unwrap();
+            let before = window.lies_at(words::toolbar_forward()).unwrap();
+            let after = window.lies_at(words::command_more()).unwrap();
 
             assert!(after.x - before.right() >= ROOM_FOR_A_NAME, "{width}");
         }
@@ -2341,6 +2592,7 @@ mod tests {
         let lost = Trouble {
             told: "it could not be read".to_owned(),
             why: vde_work::Why::Cut,
+            at: None,
         };
 
         files.update(
@@ -2448,16 +2700,16 @@ mod tests {
 
         after(&mut files, zoom(Zoom::By(2)));
 
-        assert_eq!(files.by.icon(), 96);
+        assert_eq!(files.by.icon(), 128);
 
         after(&mut files, Message::Arrange(Arranging::As(Arranged::List)));
         after(&mut files, zoom(Zoom::By(-1)));
 
-        assert_eq!((files.by.icon(), files.by.icon_in_a_row()), (96, 20));
+        assert_eq!((files.by.icon(), files.by.icon_in_a_row()), (128, 16));
 
         after(&mut files, zoom(Zoom::Usual));
 
-        assert_eq!(files.by.icon_in_a_row(), 26);
+        assert_eq!(files.by.icon_in_a_row(), 20);
     }
 
     #[test]

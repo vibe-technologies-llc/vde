@@ -4,16 +4,21 @@ use std::{
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use vde_programs::{FOLDER, Mimes};
-use vde_toolkit::{Chosen, Pick, TypedAhead, config};
+use vde_toolkit::{
+    Chosen, Pick, TypedAhead,
+    config::{self, Arranged},
+};
 use vde_work::{Entry, Folder, UNKNOWN, folded};
 
 use crate::{
+    by_day::{ByDay, Days},
     choosing::Only,
     finding::{Search, lies_in},
+    unfolded::{Inside, Unfolded},
 };
 
 pub const ORDERED_AT_ONCE: usize = 4000;
@@ -50,6 +55,11 @@ pub struct Listing {
     pub folder: Arc<Folder>,
     pub order: Arc<Vec<usize>>,
     pub chosen: Arc<Chosen>,
+    pub inside: Arc<Inside>,
+    pub days: Option<Arc<Days>>,
+    pub size: u64,
+    outer: Arc<Vec<usize>>,
+    above: Arc<HashMap<OsString, usize>>,
 }
 
 #[derive(Clone, Debug)]
@@ -58,12 +68,21 @@ pub struct Recipe {
     sought: String,
     only: Option<Arc<Only>>,
     by_folder: Option<bool>,
+    by_day: Option<ByDay>,
+    unfolds: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct InOrder {
+    places: Vec<usize>,
+    days: Option<Arc<Days>>,
+    size: u64,
 }
 
 #[derive(Clone, Debug)]
 pub struct Ready {
     recipe: Recipe,
-    order: Vec<usize>,
+    order: InOrder,
 }
 
 #[derive(Clone, Debug)]
@@ -86,11 +105,73 @@ pub struct Seen {
     before: Vec<PathBuf>,
     after: Vec<PathBuf>,
     typed_ahead: TypedAhead,
+    pub by_day: Option<ByDay>,
+    is_unfolded_in: bool,
+    unfolded_last: Option<(PathBuf, Instant)>,
+    unfolding: HashSet<OsString>,
 }
 
 impl Listing {
+    #[cfg(test)]
+    pub fn whole(folder: Folder) -> Self {
+        let order = InOrder {
+            places: (0..folder.entries.len()).collect(),
+            days: None,
+            size: 0,
+        };
+
+        Self::read(folder, order, Arc::default())
+    }
+
+    pub fn read(folder: Folder, order: InOrder, inside: Arc<Inside>) -> Self {
+        let places = Arc::new(order.places);
+
+        Self {
+            folder: Arc::new(folder),
+            order: Arc::clone(&places),
+            outer: places,
+            days: order.days,
+            size: order.size,
+            chosen: Arc::default(),
+            above: Arc::default(),
+            inside,
+        }
+    }
+
     pub fn entry(&self, place: usize) -> Option<&Entry> {
-        self.folder.entries.get(*self.order.get(place)?)
+        self.home_of(place).map(|(_, entry)| entry)
+    }
+
+    pub fn home_of(&self, place: usize) -> Option<(&Folder, &Entry)> {
+        let at = *self.order.get(place)?;
+
+        match at.checked_sub(self.folder.entries.len()) {
+            None => Some((&self.folder, &self.folder.entries[at])),
+            Some(at) => self.inside.home_of(at),
+        }
+    }
+
+    pub fn is_inside(&self, place: usize) -> bool {
+        self.order
+            .get(place)
+            .is_some_and(|at| *at >= self.folder.entries.len())
+    }
+
+    pub fn depth_of(&self, place: usize) -> usize {
+        self.entry(place)
+            .filter(|_| self.is_inside(place))
+            .map_or(0, |entry| Path::new(&entry.name).components().count() - 1)
+    }
+
+    pub fn parent_of(&self, place: usize) -> Option<usize> {
+        let entry = self.entry(place).filter(|_| self.is_inside(place))?;
+        let above = Path::new(&entry.name).parent()?;
+
+        self.above.get(above.as_os_str()).copied()
+    }
+
+    pub fn count(&self) -> usize {
+        self.outer.len()
     }
 
     fn name_within<'a>(&self, path: &'a Path) -> &'a Path {
@@ -106,12 +187,61 @@ impl Listing {
         })
     }
 
+    fn chosen_as_in(&self, before: &Self) -> Chosen {
+        let is_the_same_reading = Arc::ptr_eq(&self.folder, &before.folder);
+        let whole = self.folder.entries.len();
+        let mut place_of = vec![None; whole];
+
+        for (place, at) in self.order.iter().enumerate().filter(|(_, at)| **at < whole) {
+            place_of[*at] = Some(place);
+        }
+
+        let is_near = is_the_same_reading && before.inside.is_empty();
+        let named: HashMap<&OsStr, usize> = if is_near {
+            HashMap::new()
+        } else {
+            (0..self.order.len())
+                .filter(|place| !is_the_same_reading || self.is_inside(*place))
+                .filter_map(|place| Some((self.entry(place)?.name.as_os_str(), place)))
+                .collect()
+        };
+
+        before.chosen.moved(|place| {
+            let at = *before.order.get(place)?;
+
+            if is_the_same_reading && at < whole {
+                place_of[at]
+            } else {
+                named.get(before.entry(place)?.name.as_os_str()).copied()
+            }
+        })
+    }
+
     pub fn chosen_entries(&self) -> impl Iterator<Item = &Entry> {
         self.chosen.items().filter_map(|place| self.entry(place))
     }
 
+    fn chosen_alone(&self) -> impl Iterator<Item = &Entry> {
+        let above: HashSet<&OsStr> = if self.inside.is_empty() {
+            HashSet::new()
+        } else {
+            self.chosen_entries()
+                .filter(|entry| entry.is_folder)
+                .map(|entry| entry.name.as_os_str())
+                .collect()
+        };
+
+        self.chosen_entries().filter(move |entry| {
+            above.is_empty()
+                || Path::new(&entry.name)
+                    .ancestors()
+                    .skip(1)
+                    .all(|folder| !above.contains(folder.as_os_str()))
+        })
+    }
+
     pub fn chosen_paths(&self) -> Vec<PathBuf> {
-        self.chosen_entries()
+        self.chosen_alone()
             .map(|entry| self.folder.path.join(&entry.name))
             .collect()
     }
@@ -134,7 +264,11 @@ impl Listing {
     pub fn entry_at(&self, path: &Path) -> Option<&Entry> {
         let name = self.name_within(path).as_os_str();
 
-        self.folder.entries.iter().find(|entry| entry.name == name)
+        self.folder
+            .entries
+            .iter()
+            .chain(self.inside.entries().map(|(_, entry)| entry))
+            .find(|entry| entry.name == name)
     }
 }
 
@@ -163,12 +297,42 @@ impl PartialEq for Recipe {
         self.by == other.by
             && self.sought == other.sought
             && self.by_folder == other.by_folder
+            && self.by_day == other.by_day
+            && self.unfolds == other.unfolds
             && is_only_alike
     }
 }
 
 impl Recipe {
-    pub fn order(&self, folder: &Folder) -> Vec<usize> {
+    pub fn order(&self, folder: &Folder) -> InOrder {
+        let places = self.places(folder);
+        let by_day = self
+            .by_day
+            .as_ref()
+            .and_then(|by_day| by_day.order(folder, &self.by, &places));
+
+        let size = places
+            .iter()
+            .map(|at| &folder.entries[*at])
+            .filter(|entry| !entry.is_folder)
+            .map(|entry| entry.size)
+            .sum();
+
+        match by_day {
+            Some((places, days)) => InOrder {
+                places,
+                days: Some(Arc::new(days)),
+                size,
+            },
+            None => InOrder {
+                places,
+                days: None,
+                size,
+            },
+        }
+    }
+
+    pub fn places(&self, folder: &Folder) -> Vec<usize> {
         let mut order = folder.order(&self.by, &self.sought);
 
         if let Some(only) = &self.only {
@@ -214,19 +378,21 @@ impl Seen {
             before: Vec::new(),
             after: Vec::new(),
             typed_ahead: TypedAhead::default(),
+            by_day: None,
+            is_unfolded_in: false,
+            unfolded_last: None,
+            unfolding: HashSet::new(),
         }
     }
 
     pub fn beside(shown: &Self) -> Self {
-        let Listing { folder, order, .. } = &shown.listing;
-
         Self {
             listing: Listing {
-                folder: Arc::clone(folder),
-                order: Arc::clone(order),
                 chosen: Arc::default(),
+                ..shown.listing.clone()
             },
             is_read: shown.is_read,
+            is_unfolded_in: shown.is_unfolded_in,
             ..Self::at(shown.path().to_path_buf())
         }
     }
@@ -239,6 +405,12 @@ impl Seen {
                 .gathered_from
                 .iter()
                 .any(|also| also == folder)
+    }
+
+    pub fn unfolded_at(&self, folder: &Path) -> Option<OsString> {
+        let name = folder.strip_prefix(self.path()).ok()?.as_os_str();
+
+        self.listing.inside.holds(name).then(|| name.to_owned())
     }
 
     pub fn path(&self) -> &Path {
@@ -377,6 +549,7 @@ impl Seen {
         if is_another {
             self.sought = asked.sought.take();
             self.search = None;
+            self.unfolding.clear();
             self.listing = Listing::default();
         }
 
@@ -390,15 +563,25 @@ impl Seen {
         };
 
         self.arranging += 1;
-        self.lay(Arc::new(folder), order);
+        self.lay(Arc::new(folder), order, &recipe);
         self.choose(&asked.chooses);
         is_out_of_order
     }
 
     pub fn recipe(&self, by: &config::Files, path: &Path) -> Recipe {
         let is_the_same = path == self.path();
+        let sought = self
+            .sought
+            .clone()
+            .filter(|_| is_the_same)
+            .unwrap_or_default();
 
         Recipe {
+            unfolds: by.arranged == Arranged::List && sought.is_empty(),
+            by_day: self
+                .by_day
+                .clone()
+                .filter(|_| ByDay::is_wanted(by) && !(is_the_same && self.search.is_some())),
             by: config::Files {
                 sorted: by.sorted,
                 is_falling: by.is_falling,
@@ -407,11 +590,11 @@ impl Seen {
                 shows_hidden: by.shows_hidden,
                 ..config::Files::default()
             },
-            sought: self
-                .sought
-                .clone()
-                .filter(|_| is_the_same && self.search.is_none())
-                .unwrap_or_default(),
+            sought: if self.search.is_none() {
+                sought
+            } else {
+                String::new()
+            },
             only: self.only.clone(),
             by_folder: self
                 .search
@@ -457,77 +640,158 @@ impl Seen {
 
         let order = recipe.order(&folder);
 
-        self.lay(folder, order);
+        self.lay(folder, order, &recipe);
         None
     }
 
-    pub fn ordered(&mut self, number: u64, order: Vec<usize>) {
+    pub fn ordered(&mut self, number: u64, order: InOrder, by: &config::Files) {
         if number == self.arranging {
-            self.lay(Arc::clone(&self.listing.folder), order);
+            let recipe = self.recipe(by, self.path());
+
+            self.lay(Arc::clone(&self.listing.folder), order, &recipe);
         }
     }
 
     pub fn lay_what_was_found(&mut self, folder: Folder, by: &config::Files) {
-        let order = self.recipe(by, &folder.path).order(&folder);
+        let recipe = self.recipe(by, &folder.path);
+        let order = recipe.order(&folder);
 
         self.arranging += 1;
-        self.lay(Arc::new(folder), order);
+        self.lay(Arc::new(folder), order, &recipe);
     }
 
     pub fn loses(&mut self, gone: &HashSet<PathBuf>) {
         let folder = Arc::clone(&self.listing.folder);
+        let stays = |entry: &Entry| !gone.contains(&folder.path.join(&entry.name));
 
-        let order: Vec<usize> = self
+        let kept: Vec<bool> = self
             .listing
-            .order
+            .outer
             .iter()
-            .copied()
-            .filter(|at| !gone.contains(&folder.path.join(&folder.entries[*at].name)))
+            .map(|at| stays(&folder.entries[*at]))
             .collect();
+        let inside = self.listing.inside.keeping(stays);
 
-        if order.len() < self.listing.order.len() {
-            self.lay(folder, order);
+        if kept.iter().all(|stays| *stays) && inside.is_none() {
+            return;
+        }
+
+        let places: Vec<usize> = self
+            .listing
+            .outer
+            .iter()
+            .zip(&kept)
+            .filter(|(_, stays)| **stays)
+            .map(|(at, _)| *at)
+            .collect();
+        let size = places
+            .iter()
+            .map(|at| &folder.entries[*at])
+            .filter(|entry| !entry.is_folder)
+            .map(|entry| entry.size)
+            .sum();
+        let days = self
+            .listing
+            .days
+            .as_ref()
+            .map(|days| Arc::new(days.keeping(&kept)));
+        let inside = inside.map_or_else(|| Arc::clone(&self.listing.inside), Arc::new);
+
+        self.lay_with(Arc::clone(&folder), InOrder { places, days, size }, inside);
+    }
+
+    fn lay(&mut self, folder: Arc<Folder>, order: InOrder, recipe: &Recipe) {
+        let unfolds = recipe.unfolds && !folder.is_a_bin();
+        let inside = if unfolds && self.search.is_none() {
+            Arc::new(self.listing.inside.laid_by(recipe))
+        } else {
+            Arc::default()
+        };
+
+        self.is_unfolded_in = unfolds;
+        self.lay_with(folder, order, inside);
+    }
+
+    fn lay_with(&mut self, folder: Arc<Folder>, order: InOrder, inside: Arc<Inside>) {
+        let outer = Arc::new(order.places);
+
+        let (places, above) = if inside.is_empty() {
+            (Arc::clone(&outer), HashMap::new())
+        } else {
+            let (places, above) = inside.among(&folder, &outer);
+
+            (Arc::new(places), above)
+        };
+
+        let before = std::mem::replace(
+            &mut self.listing,
+            Listing {
+                folder,
+                order: places,
+                chosen: Arc::default(),
+                inside,
+                days: order.days,
+                size: order.size,
+                outer,
+                above: Arc::new(above),
+            },
+        );
+
+        if before.chosen.stands_at().is_some() || !before.chosen.is_empty() {
+            self.listing.chosen = Arc::new(self.listing.chosen_as_in(&before));
         }
     }
 
-    fn lay(&mut self, folder: Arc<Folder>, order: Vec<usize>) {
-        let before = &self.listing;
+    pub fn unfold(&mut self, name: OsString) -> Option<PathBuf> {
+        let path = self.path().join(&name);
 
-        if before.chosen.stands_at().is_some() || !before.chosen.is_empty() {
-            let mut place_of = vec![None; folder.entries.len()];
+        (!self.listing.inside.holds(&name) && self.unfolding.insert(name)).then_some(path)
+    }
 
-            for (place, at) in order.iter().enumerate() {
-                place_of[*at] = Some(place);
-            }
+    pub fn fold(&mut self, name: &OsStr) {
+        self.unfolding.retain(|unfolding| unfolding != name);
 
-            let is_the_same_reading = Arc::ptr_eq(&before.folder, &folder);
-            let named: HashMap<&OsStr, usize> = if is_the_same_reading {
-                HashMap::new()
-            } else {
-                folder
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .map(|(at, entry)| (entry.name.as_os_str(), at))
-                    .collect()
-            };
-
-            let chosen = before.chosen.moved(|place| {
-                let at = *before.order.get(place)?;
-                let at = if is_the_same_reading {
-                    at
-                } else {
-                    *named.get(before.folder.entries.get(at)?.name.as_os_str())?
-                };
-
-                place_of.get(at).copied().flatten()
-            });
-
-            self.listing.chosen = Arc::new(chosen);
+        if !self.listing.inside.holds(name) {
+            return;
         }
 
-        self.listing.order = Arc::new(order);
-        self.listing.folder = folder;
+        let had_chosen = !self.listing.chosen.is_empty();
+
+        self.lay_inside(self.listing.inside.without(name));
+
+        if had_chosen && self.listing.chosen.is_empty() {
+            self.choose(&[name.to_owned()]);
+        }
+    }
+
+    pub fn is_to_be_unfolded(&self, name: &OsStr) -> bool {
+        self.unfolding.contains(name) || self.listing.inside.holds(name)
+    }
+
+    pub fn take_what_unfolds(&mut self, unfolded: Unfolded, by: &config::Files) {
+        if !self.is_to_be_unfolded(&unfolded.name) {
+            return;
+        }
+
+        let recipe = self.recipe(by, self.path());
+
+        if self.unfolding.remove(&unfolded.name) {
+            self.unfolded_last = Some((PathBuf::from(&unfolded.name), Instant::now()));
+        }
+
+        if recipe.unfolds {
+            self.lay_inside(self.listing.inside.with(unfolded).laid_by(&recipe));
+        }
+    }
+
+    fn lay_inside(&mut self, inside: Inside) {
+        let order = InOrder {
+            places: self.listing.outer.to_vec(),
+            days: self.listing.days.clone(),
+            size: self.listing.size,
+        };
+
+        self.lay_with(Arc::clone(&self.listing.folder), order, Arc::new(inside));
     }
 
     pub fn keep_only(&mut self, place: Option<usize>) {
@@ -556,6 +820,25 @@ impl Seen {
             listing.order.len(),
             |place| listing.entry(place).map(|entry| entry.shown.as_str()),
         )
+    }
+
+    pub fn just_unfolded(&self) -> Option<PathBuf> {
+        const COMES_WITHIN: Duration = Duration::from_millis(400);
+
+        self.unfolded_last
+            .as_ref()
+            .filter(|(_, when)| when.elapsed() < COMES_WITHIN)
+            .map(|(folder, _)| folder.clone())
+    }
+
+    pub fn unfolds(&self) -> bool {
+        self.is_unfolded_in && self.search.is_none() && !self.is_sought()
+    }
+
+    pub fn is_sought(&self) -> bool {
+        self.sought
+            .as_ref()
+            .is_some_and(|sought| !sought.is_empty())
     }
 
     pub fn title(&self) -> String {
@@ -692,11 +975,11 @@ mod tests {
 
         assert_eq!(seen.listing.chosen.stands_at(), Some(0));
 
-        seen.ordered(late.number, late.recipe.order(&late.folder));
+        seen.ordered(late.number, late.recipe.order(&late.folder), &other_way);
 
         assert_eq!(seen.listing.chosen.stands_at(), Some(0));
 
-        seen.ordered(job.number, job.recipe.order(&job.folder));
+        seen.ordered(job.number, job.recipe.order(&job.folder), &other_way);
 
         assert_eq!(seen.listing.chosen.stands_at(), Some(ORDERED_AT_ONCE));
         assert_eq!(chosen(&seen), [PathBuf::from("/a/0")]);

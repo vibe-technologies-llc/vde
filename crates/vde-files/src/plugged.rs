@@ -22,7 +22,7 @@ pub const THIS_COMPUTER: &str = "/";
 #[derive(Clone, Debug)]
 pub enum Plug {
     Told(OfADrive),
-    Filled(HashMap<PathBuf, f32>),
+    Filled(HashMap<PathBuf, Space>),
     Open(Drive),
     LetGo(Drive),
     Rename(Drive, String),
@@ -35,7 +35,7 @@ pub struct Plugged {
     pub drives: Vec<Drive>,
     pub locked: Option<Drive>,
     pub secret: Secret,
-    pub full: HashMap<PathBuf, f32>,
+    pub spaces: HashMap<PathBuf, Space>,
     pub wanted: Option<PathBuf>,
     measured: Option<Instant>,
     asks: Option<Drives>,
@@ -71,12 +71,12 @@ impl Plugged {
 
         self.measured = Some(Instant::now());
         thread::spawn(move || {
-            let full = places
+            let spaces = places
                 .into_iter()
-                .filter_map(|at| Space::at(&at).map(|space| (at, space.full())))
+                .filter_map(|at| Space::at(&at).map(|space| (at, space)))
                 .collect();
 
-            post.send(Message::Plug(Plug::Filled(full)))
+            post.send(Message::Plug(Plug::Filled(spaces)))
         });
     }
 
@@ -107,7 +107,7 @@ impl Files {
             }
 
             Plug::Told(OfADrive::Lost) => self.plugged.drives.clear(),
-            Plug::Filled(full) => self.plugged.full = full,
+            Plug::Filled(spaces) => self.plugged.spaces = spaces,
             Plug::Told(OfADrive::Opened(path)) => self.go(path, desk),
             Plug::Told(OfADrive::Failed(why)) if why.is_empty() => {}
             Plug::Told(OfADrive::Failed(why) | OfADrive::Stays(_, why)) => desk.say(why),

@@ -45,6 +45,24 @@ pub fn when(second: i64, now: &ZonedDateTime, dates: &Dates) -> String {
     }
 }
 
+pub fn briefly(second: i64, now: &ZonedDateTime, dates: &Dates) -> String {
+    let Ok(then) = Timestamp::from_second(second) else {
+        return String::new();
+    };
+    let then = then.to_zoned_datetime(now.time_zone().clone());
+    let day = then.date();
+
+    if day == now.date() {
+        dates.time(then.time())
+    } else if Some(day) == now.date().yesterday().ok() {
+        words::yesterday().to_owned()
+    } else if day.year() == now.year() {
+        dates.day_and_month_in_short(day)
+    } else {
+        dates.date_in_short(day)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use jiff::{civil::date, tz::TimeZone};

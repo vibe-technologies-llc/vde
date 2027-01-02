@@ -313,11 +313,18 @@ fn below_the_title_bar(shapes: Vec<Shape>) -> Vec<Shape> {
         .collect()
 }
 
+fn is_said_by(text: &str, sought: &str) -> bool {
+    match text.strip_suffix('…') {
+        Some(begun) => !begun.is_empty() && sought.starts_with(begun.trim_end()),
+        None => text == sought,
+    }
+}
+
 fn middle_of(window: &Offscreen<Files>, measure: &Measure, sought: &str) -> Option<f32> {
     below_the_title_bar(window.shapes())
         .into_iter()
         .find_map(|shape| match shape {
-            Shape::Text { y, text, size, .. } if text == sought => {
+            Shape::Text { y, text, size, .. } if is_said_by(&text, sought) => {
                 let letters = measure.letters(size);
 
                 Some(y + letters.baseline - letters.capital / 2.0)
@@ -437,48 +444,26 @@ fn the_columns_keep_their_heads_while_a_folder_is_read_and_when_it_is_empty() {
 }
 
 #[test]
-fn the_sidebar_begins_in_line_with_the_toolbar_under_every_title_bar() {
-    const HALF_A_ROW: f32 = 17.0;
-    const HALF_A_TOOLBAR: f32 = 20.0;
-
+fn the_search_stands_beside_the_name_of_the_folder_under_every_title_bar() {
     let home = Home::made("lines");
 
-    for (title_bars, hides_the_places, tall) in [
-        (TitleBars::Small, false, 17.0),
-        (TitleBars::Usual, false, 17.0),
-        (TitleBars::Large, false, 17.0),
-        (TitleBars::Small, true, 17.0),
-        (TitleBars::Small, false, 26.0),
+    for (title_bars, tall) in [
+        (TitleBars::Small, 17.0),
+        (TitleBars::Usual, 17.0),
+        (TitleBars::Large, 17.0),
+        (TitleBars::Small, 26.0),
     ] {
         let mut settings = set(Arranged::List);
         let measure = Measure::like(1.0, (tall / 2.0_f32).round(), tall);
 
         settings.windows.title_bars = title_bars;
 
-        let heading = if hides_the_places {
-            settings.files.side_parts = vec![SidePart::Favourites, SidePart::Network];
-            words::group_favourites()
-        } else {
-            words::group_places()
-        };
-
         let files = Files::new(home.at("Pictures"));
         let window = opened(files, &home, &settings, measure.clone());
-        let middle = |sought: &str| middle_of(&window, &measure, sought).unwrap();
-        let toolbar = window.lies_at(words::toolbar_folder_above()).unwrap();
-        let of_the_toolbar = toolbar.y + toolbar.height / 2.0;
+        let search = middle_of(&window, &measure, words::toolbar_find_in_folder()).unwrap();
+        let back = window.lies_at(words::toolbar_back()).unwrap();
 
-        assert!((middle(heading) - of_the_toolbar).abs() <= 1.0);
-
-        if !hides_the_places {
-            let from_above = middle(words::group_favourites()) - middle("Pictures") - HALF_A_ROW;
-            let from_the_top = middle(heading) - of_the_toolbar + HALF_A_TOOLBAR;
-
-            assert!(
-                (from_above - from_the_top).abs() <= 1.5,
-                "{from_above} {from_the_top}"
-            );
-        }
+        assert!((search - back.y - back.height / 2.0).abs() <= 4.0);
     }
 }
 

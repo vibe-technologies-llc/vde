@@ -12,3 +12,4 @@ pub const NEW_TAB: Chord = Chord::new(Modifiers::CONTROL, Key::Letter('t'));
 pub const HIDDEN: Chord = Chord::new(Modifiers::CONTROL, Key::Letter('h'));
 pub const ICONS: Chord = Chord::new(Modifiers::CONTROL, Key::Letter('1'));
 pub const LIST: Chord = Chord::new(Modifiers::CONTROL, Key::Letter('2'));
+pub const ABOVE: Chord = Chord::new(Modifiers::ALT, Key::Up);

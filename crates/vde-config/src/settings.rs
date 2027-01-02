@@ -546,6 +546,8 @@ pub struct Files {
     pub shows_hidden: bool,
     #[serde(rename = "previews")]
     pub shows_previews: bool,
+    #[serde(rename = "photos-by-day")]
+    pub groups_photos_by_day: bool,
     pub icon_size: u32,
     pub row_size: u32,
     pub sidebar: Option<u32>,
@@ -1201,8 +1203,9 @@ impl Default for Files {
             puts_hidden_last: false,
             shows_hidden: false,
             shows_previews: true,
-            icon_size: 64,
-            row_size: 26,
+            groups_photos_by_day: true,
+            icon_size: 96,
+            row_size: 20,
             sidebar: None,
             columns: vec![Detail::Size, Detail::Kind, Detail::Changed],
             column_widths: BTreeMap::new(),

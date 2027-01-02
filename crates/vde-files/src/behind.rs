@@ -104,26 +104,6 @@ impl Tells {
             _ => None,
         }
     }
-
-    pub fn how_fast(self, done: u64, gone: Duration) -> Option<String> {
-        const KNOWN_AFTER: Duration = Duration::from_secs(1);
-
-        if gone < KNOWN_AFTER || done == 0 {
-            return None;
-        }
-
-        let in_a_second = (done as f64 / gone.as_secs_f64()).round() as u64;
-
-        if in_a_second == 0 {
-            return None;
-        }
-
-        match self {
-            Self::Bytes => Some(words::behind_bytes_a_second(sized(in_a_second))),
-            Self::Items => Some(words::behind_items_a_second(in_a_second)),
-            Self::Nothing => None,
-        }
-    }
 }
 
 impl Line {
@@ -224,6 +204,7 @@ impl Left {
             failed: vec![Trouble {
                 told: words::admin_cut_off().to_owned(),
                 why: Why::Other,
+                at: None,
             }],
             ..Outcome::default()
         });
@@ -696,7 +677,7 @@ fn finished(work: &Work) -> String {
     }
 }
 
-fn items_of(work: &Work) -> usize {
+pub(crate) fn items_of(work: &Work) -> usize {
     match work {
         Work::Bring { paths, .. }
         | Work::Bin(paths)
@@ -716,7 +697,7 @@ fn items_of(work: &Work) -> usize {
     }
 }
 
-fn folder_of(work: &Work) -> PathBuf {
+pub(crate) fn folder_of(work: &Work) -> PathBuf {
     let above = |path: Option<&PathBuf>| {
         path.and_then(|path| path.parent())
             .map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
@@ -769,7 +750,7 @@ fn as_said(folder: &Path) -> String {
     format!("\n{}", vde_toolkit::paths_as_said(&[folder.to_path_buf()]))
 }
 
-fn told_left(left: Duration) -> String {
+pub(crate) fn told_left(left: Duration) -> String {
     const MINUTE: u64 = 60;
     const LONGEST_IN_MINUTES: u64 = 90;
 
@@ -899,6 +880,7 @@ mod tests {
             failed: vec![Trouble {
                 told: "It may not be written".to_owned(),
                 why: Why::Denied,
+                at: None,
             }],
             ..Outcome::default()
         }
