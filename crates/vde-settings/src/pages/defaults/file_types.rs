@@ -124,16 +124,19 @@ impl FileType {
             .collect()
     }
 
-    pub fn matches(&self, tokens: &[String], app_name: &str) -> bool {
-        if tokens.is_empty() {
+    pub fn matches(&self, tokens: &[String], app_name: impl FnOnce() -> String) -> bool {
+        let mut left = tokens
+            .iter()
+            .filter(|token| !self.search_lower.contains(*token))
+            .peekable();
+
+        if left.peek().is_none() {
             return true;
         }
 
-        let app_lower = app_name.to_lowercase();
+        let app_lower = app_name().to_lowercase();
 
-        tokens
-            .iter()
-            .all(|token| self.search_lower.contains(token) || app_lower.contains(token))
+        left.all(|token| app_lower.contains(token))
     }
 }
 
@@ -206,9 +209,9 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     let mut matched = 0usize;
 
     for ft in &by_type.catalog {
-        let app_name = shown_app_name(ft, &defaults.openers, &defaults.mimes);
+        let app_name = || shown_app_name(ft, &defaults.openers, &defaults.mimes);
 
-        if !ft.matches(&tokens, &app_name) {
+        if !ft.matches(&tokens, app_name) {
             continue;
         }
 

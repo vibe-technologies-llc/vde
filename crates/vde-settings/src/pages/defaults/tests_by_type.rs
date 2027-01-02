@@ -805,3 +805,29 @@ fn the_page_of_file_types_is_drawn_in_every_look() {
 
     vde_words::settle(Some(Language::English));
 }
+
+#[test]
+fn a_thousand_types_of_two_hundred_apps_are_laid_out_and_searched_quickly() {
+    let entries = (0..200)
+        .map(|app| {
+            let opens: String = (0..40)
+                .map(|at| format!("application/x-made-{:04};", (app * 37 + at * 11) % 1000))
+                .collect();
+
+            program(&format!("app-{app}"), &format!("App {app}"), &opens)
+        })
+        .collect();
+    let openers = Openers::with(entries, &[]);
+
+    let mut app = app_on_by_type(openers, Arc::new(Mimes::default()));
+
+    for sought in ["", "app 19", "nothing of it"] {
+        app.defaults.by_type.sought = sought.to_owned();
+
+        let start = Instant::now();
+        let _groups = group_rows(&app);
+        let elapsed = start.elapsed();
+
+        assert!(elapsed < Duration::from_millis(50), "{elapsed:?}");
+    }
+}

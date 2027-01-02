@@ -21,6 +21,7 @@ const REMOVED: &str = "[Removed Associations]";
 #[derive(Clone, Debug, Default)]
 pub struct Openers {
     entries: Vec<Entry>,
+    saying_so: HashMap<String, Vec<usize>>,
     before_own: HashMap<String, Vec<String>>,
     own: HashMap<String, Vec<String>>,
     after_own: HashMap<String, Vec<String>>,
@@ -53,6 +54,7 @@ impl Openers {
 
     pub fn with_lists(entries: Vec<Entry>, own: Option<&Path>, lists: &[PathBuf]) -> Self {
         let mut openers = Self {
+            saying_so: places_by_type(&entries),
             entries,
             ..Self::default()
         };
@@ -144,15 +146,10 @@ impl Openers {
                 .flat_map(|known| ids_for(known, &mime, mimes))
                 .filter_map(|id| self.entries.iter().find(|entry| entry.id == id));
             let mut saying_so: Vec<&Entry> = self
-                .entries
-                .iter()
-                .filter(|entry| {
-                    entry
-                        .opens
-                        .iter()
-                        .any(|opened| mimes.known_as(opened) == mime)
-                        && !is_said_in(&self.removed, entry)
-                })
+                .places_saying_so(&mime, mimes)
+                .into_iter()
+                .map(|place| &self.entries[place])
+                .filter(|entry| !is_said_in(&self.removed, entry))
                 .collect();
 
             saying_so.sort_by_key(|entry| GIVE_WAY_TO_OTHERS.contains(&entry.id.as_str()));
@@ -165,6 +162,24 @@ impl Openers {
         }
 
         found
+    }
+
+    fn places_saying_so(&self, mime: &str, mimes: &Mimes) -> Vec<usize> {
+        if mimes.known_as(mime) != mime {
+            return Vec::new();
+        }
+
+        let mut places: Vec<usize> = std::iter::once(mime)
+            .chain(mimes.aliases_of(mime).iter().map(String::as_str))
+            .filter_map(|name| self.saying_so.get(name))
+            .flatten()
+            .copied()
+            .collect();
+
+        places.sort_unstable();
+        places.dedup();
+
+        places
     }
 
     pub fn of_any(&self, wanted: &[&str], mimes: &Mimes) -> Vec<&Entry> {
@@ -363,6 +378,18 @@ fn lists(folders: &[PathBuf], desktops: &[String]) -> Vec<PathBuf> {
                 .chain([folder.join(FILE)])
         })
         .collect()
+}
+
+fn places_by_type(entries: &[Entry]) -> HashMap<String, Vec<usize>> {
+    let mut places: HashMap<String, Vec<usize>> = HashMap::new();
+
+    for (place, entry) in entries.iter().enumerate() {
+        for mime in &entry.opens {
+            places.entry(mime.clone()).or_default().push(place);
+        }
+    }
+
+    places
 }
 
 fn is_file_type(mime: &str) -> bool {
