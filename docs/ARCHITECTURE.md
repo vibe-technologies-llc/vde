@@ -1511,7 +1511,8 @@ program is known by its desktop entry, so that one kept on the panel and its win
 that button offers what the entry offers (`Desktop Action`), as the start menu does, such as a private window of a browser. Icons that were found are
 kept for the other panels and for one that opens anew at another edge.
 It lies on the first screen, or on the one that is named once that one is there. Days and times are written by `vde-dates` as
-`LC_TIME` has it, wherever they are told.
+`LC_TIME` has it, wherever they are told. Where a week or month is laid out — the calendar of the panel, the days of the quiet hours and the weekly download
+schedule — `vde-dates` begins the week on `[time] week-begins` (`Dates::beginning_on`), falling back to `LC_TIME` when unset.
 
 **Programs are chosen from a menu or by a search**, whichever the person has the Super key open. The menu is a leaf of
 the panel, and the search is `vde-launcher`. The compositor asks for the one that is wanted, and for the other where

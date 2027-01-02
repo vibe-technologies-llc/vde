@@ -739,6 +739,10 @@ impl Settings {
                 unless_usual(&self.time.hours, &usual.time.hours),
             ),
             (
+                ["time", "week-begins"],
+                unless_usual(&self.time.week_begins, &usual.time.week_begins),
+            ),
+            (
                 ["rest", "locks"],
                 unless_usual(&self.rest.locks, &usual.rest.locks),
             ),
@@ -3294,6 +3298,7 @@ mod tests {
             language: Some(Language::German),
             time: Time {
                 hours: Hours::Twelve,
+                week_begins: crate::WeekBegins::Sunday,
             },
             rest: Rest {
                 darkens_after: 0,
@@ -3927,5 +3932,77 @@ mod tests {
             Settings::read(&path).unwrap().screens["HDMI-A-1"].range,
             ColourRange::Automatic
         );
+    }
+
+    #[test]
+    fn the_first_day_of_the_week_is_read_written_left_out_when_usual_and_unknown_words_are_kept() {
+        let folder = Folder::new("week-begins");
+        let path = folder.0.join("settings.toml");
+
+        fs::write(&path, "version = 1\n\n[time]\nhours = \"twenty-four\"\n").unwrap();
+
+        let loaded = Settings::read(&path).unwrap();
+
+        assert_eq!(loaded.time.week_begins, crate::WeekBegins::Language);
+
+        for (day, written) in [
+            (crate::WeekBegins::Monday, "week-begins = \"monday\""),
+            (crate::WeekBegins::Tuesday, "week-begins = \"tuesday\""),
+            (crate::WeekBegins::Wednesday, "week-begins = \"wednesday\""),
+            (crate::WeekBegins::Thursday, "week-begins = \"thursday\""),
+            (crate::WeekBegins::Friday, "week-begins = \"friday\""),
+            (crate::WeekBegins::Saturday, "week-begins = \"saturday\""),
+            (crate::WeekBegins::Sunday, "week-begins = \"sunday\""),
+        ] {
+            let mut settings = loaded.clone();
+
+            settings.time.week_begins = day;
+            settings.write(&path).unwrap();
+
+            let text = fs::read_to_string(&path).unwrap();
+
+            assert!(text.contains(written), "{text}");
+            assert_eq!(Settings::read(&path).unwrap().time.week_begins, day);
+        }
+
+        let mut back = Settings::read(&path).unwrap();
+
+        back.time.week_begins = crate::WeekBegins::Language;
+        back.write(&path).unwrap();
+
+        let text = fs::read_to_string(&path).unwrap();
+
+        assert!(!text.contains("week-begins"), "{text}");
+        assert_eq!(
+            Settings::read(&path).unwrap().time.week_begins,
+            crate::WeekBegins::Language
+        );
+
+        let unknown = "version = 1\n\n[time]\nhours = \"twenty-four\"\nweek-begins = \"funday\"\n";
+
+        fs::write(&path, unknown).unwrap();
+
+        let (read, skipped) = super::understood::<Settings>(unknown).unwrap();
+
+        assert_eq!(read.time.week_begins, crate::WeekBegins::Language);
+        assert_eq!(
+            Settings::read(&path).unwrap().time.week_begins,
+            crate::WeekBegins::Language
+        );
+        assert!(
+            skipped
+                .iter()
+                .any(|entry| entry.to_string() == "time.week-begins"),
+            "{skipped:?}"
+        );
+
+        Settings::change_at(&path, |settings| {
+            settings.time.hours = Hours::Twelve;
+        })
+        .unwrap();
+
+        let text = fs::read_to_string(&path).unwrap();
+
+        assert!(text.contains("week-begins = \"funday\""), "{text}");
     }
 }

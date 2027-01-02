@@ -382,6 +382,10 @@ impl FetchApp {
         self.behind.serves();
     }
 
+    pub(crate) fn day_of_row(&self, row: usize) -> usize {
+        (self.dates.begins_on().to_monday_zero_offset() as usize + row) % DAYS
+    }
+
     fn paints(&mut self, stroke: Stroke) {
         let hour_at = |across: f32, down: f32| {
             let place = |share: f32, count: usize| ((share * count as f32) as usize).min(count - 1);
@@ -412,8 +416,15 @@ impl FetchApp {
 
         if let Some((from, before)) = &self.brushing.began {
             let mut week = before.clone();
+            let rows = from.0.min(at.0)..=from.0.max(at.0);
+            let hours = (from.1, at.1);
 
-            week.paints((*from, at), self.brushing.with);
+            for row in rows {
+                let day = self.day_of_row(row);
+
+                week.paints(((day, hours.0), (day, hours.1)), self.brushing.with);
+            }
+
             self.prefs.limits.week = week;
             self.brushing.stands_at = at;
         }
@@ -433,6 +444,7 @@ impl FetchApp {
             }
 
             Steer::Takes => {
+                let day = self.day_of_row(day);
                 let with = self.brushing.with;
 
                 self.limits(|limits| limits.week.paints(((day, hour), (day, hour)), with));
@@ -661,7 +673,8 @@ impl App for FetchApp {
             accent: Some(settings.accent_on_dark()),
         };
         self.icons.dress(self.dress.clone());
-        self.dates = Dates::of_the_person(settings.time.hours);
+        self.dates =
+            Dates::of_the_person(settings.time.hours).beginning_on(settings.time.week_begins);
         self.app_icon = own_icons::drawn(own_icons::FETCH, 32, Some(settings.theme().accent));
         self.own.settled(settings);
     }

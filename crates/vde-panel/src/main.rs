@@ -367,7 +367,8 @@ impl App for Panel {
             desk.close();
         }
 
-        self.dates = Dates::of_the_person(settings.time.hours);
+        self.dates =
+            Dates::of_the_person(settings.time.hours).beginning_on(settings.time.week_begins);
 
         if self.faces.is_none() || dress_of(settings) != dress_of(&self.settings) {
             let post = desk.post();
@@ -2553,12 +2554,14 @@ fn watch_for_the_menu(crew: Crew<Message>) {
 mod tests {
     use std::time::Duration;
 
+    use jiff::civil::{Weekday, date};
     use vde_connections::{bluetooth, network};
     use vde_core::{Edge, Key, KeyEvent, Modifiers};
+    use vde_dates::Dates;
     use vde_status::{Answer, Asking, Bluetooth, Emblem, Lock, Nearby, Question, Told};
     use vde_toolkit::{
-        App, Desk, Docked, Film, Offscreen, Place,
-        config::{Buttons, Part, Settings},
+        App, Desk, Docked, Element, Film, Offscreen, Place,
+        config::{Buttons, Part, Settings, WeekBegins},
         wayland::{Pointed, PointerButton, StuckKeys, Touched},
         widgets::{Measure, Shape},
     };
@@ -3173,5 +3176,56 @@ mod tests {
 
         assert!(!bar.app().is_quiet());
         assert_eq!(bar.app().quiet_about(), "");
+    }
+
+    #[test]
+    fn changing_the_first_day_of_the_week_turns_the_calendar_at_once() {
+        let mut settings = Settings::default();
+
+        settings.time.week_begins = WeekBegins::Monday;
+
+        let mut panel = Panel::new(settings.clone(), Crew::default(), None, None, None);
+        let mut desk = Desk::default();
+
+        panel.settled(&settings, &mut desk);
+
+        assert_eq!(panel.dates.begins_on(), Weekday::Monday);
+
+        let calendar_week = |panel: &Panel| {
+            let Element::Several(_, parts) = panel.calendar.view(date(2027, 1, 1), panel.dates)
+            else {
+                panic!("calendar is a column");
+            };
+
+            parts
+                .into_iter()
+                .find_map(|part| match part {
+                    Element::Month(calendar) => Some(calendar.dates.week()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+
+        assert_eq!(calendar_week(&panel)[0], "Mo");
+
+        settings.time.week_begins = WeekBegins::Sunday;
+        panel.settled(&settings, &mut desk);
+
+        assert_eq!(panel.dates.begins_on(), Weekday::Sunday);
+        assert_eq!(calendar_week(&panel)[0], "Su");
+
+        settings.time.week_begins = WeekBegins::Saturday;
+        panel.settled(&settings, &mut desk);
+
+        assert_eq!(panel.dates.begins_on(), Weekday::Saturday);
+        assert_eq!(calendar_week(&panel)[0], "Sa");
+
+        settings.time.week_begins = WeekBegins::Language;
+        panel.settled(&settings, &mut desk);
+
+        assert_eq!(
+            panel.dates.begins_on(),
+            Dates::of_the_person(settings.time.hours).begins_on()
+        );
     }
 }

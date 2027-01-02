@@ -73,6 +73,7 @@ use crate::{
             Asked as AskedOfPrinters, Printers,
             stage::{ATTIC, HALL, JOBS, STUDY, Stage, Window, World},
         },
+        region::Regions,
         screens::{Known, Screens},
         security_keys,
         sound::Levels,
@@ -3646,5 +3647,66 @@ fn what_a_key_in_the_search_costs() {
                 );
             }
         }
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_first_day_of_the_week_is_drawn_closed_and_open() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (look, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let mut settings = Settings {
+            appearance,
+            language: Some(Language::English),
+            ..Settings::default()
+        };
+
+        settings.time.hours = vde_config::Hours::TwentyFour;
+        vde_words::settle(settings.language);
+
+        let app = SettingsApp {
+            page: Page::Language,
+            settings: settings.clone(),
+            regions: Regions::showing(
+                &["LANG=en_GB.UTF-8"],
+                &["en_GB.UTF-8", "en_US.UTF-8", "de_DE.UTF-8"],
+            ),
+            ..SettingsApp::default()
+        };
+        let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+
+        let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+        window.is_sized(1060, 760);
+
+        let closed = window.pictured(&renderer).unwrap();
+        let closed_path = Path::new(INTO).join(format!("{look}-region-first-day-closed.png"));
+
+        write_a_png(&closed, File::create(closed_path).unwrap()).unwrap();
+
+        let at = window
+            .shapes()
+            .iter()
+            .find_map(|shape| match shape {
+                Laid::Text { x, y, text, .. } if text == "System default: Monday" => {
+                    Some((*x + 20.0, *y + 8.0))
+                }
+
+                _ => None,
+            })
+            .unwrap();
+
+        point_to(&mut window, at);
+        press(&mut window);
+        let_go(&mut window);
+        window.waits(Duration::from_secs(2));
+
+        let open = window.pictured(&renderer).unwrap();
+        let open_path = Path::new(INTO).join(format!("{look}-region-first-day-open.png"));
+
+        write_a_png(&open, File::create(open_path).unwrap()).unwrap();
     }
 }

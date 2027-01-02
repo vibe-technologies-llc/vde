@@ -87,10 +87,25 @@ pub enum Hours {
     TwentyFour,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WeekBegins {
+    #[default]
+    Language,
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Time {
     pub hours: Hours,
+    pub week_begins: WeekBegins,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

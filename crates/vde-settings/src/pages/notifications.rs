@@ -184,7 +184,8 @@ fn quiet_hours_about(app: &SettingsApp, now: &ZonedDateTime) -> String {
 }
 
 fn quiet_days_row(app: &SettingsApp) -> Row {
-    let dates = Dates::of_the_person(app.settings.time.hours);
+    let time = app.settings.time;
+    let dates = Dates::of_the_person(time.hours).beginning_on(time.week_begins);
     let begins = dates.begins_on();
     let chosen = &app.settings.notifications.quiet_hours.days;
 
@@ -464,7 +465,7 @@ mod tests {
     use vde_config::{Notifiers, Settings};
     use vde_toolkit::{Element, Setting};
 
-    use super::{fill, programs_of};
+    use super::{CivilWeekday, Dates, fill, programs_of, quiet_days_row};
     use crate::{Message, SettingsApp, sheet::Body};
 
     #[test]
@@ -539,6 +540,34 @@ mod tests {
 
                 assert!(!settings.notifications.is_silenced("Chat"));
             }
+        }
+    }
+
+    #[test]
+    fn the_days_of_the_quiet_hours_begin_on_the_first_day_of_the_week() {
+        use vde_config::WeekBegins;
+
+        for (begins, first) in [
+            (WeekBegins::Monday, CivilWeekday::Monday),
+            (WeekBegins::Sunday, CivilWeekday::Sunday),
+            (WeekBegins::Saturday, CivilWeekday::Saturday),
+        ] {
+            let mut app = SettingsApp::default();
+
+            app.settings.time.week_begins = begins;
+
+            let Element::Setting {
+                control: Setting::Several { options },
+                ..
+            } = quiet_days_row(&app).element
+            else {
+                panic!("the days are several choices");
+            };
+
+            let name = Dates::of_the_person(app.settings.time.hours).short_name_of_the_day(first);
+
+            assert_eq!(options.len(), 7);
+            assert_eq!(options[0].0, name);
         }
     }
 

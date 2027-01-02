@@ -21,7 +21,7 @@ use vde_status::{
 use vde_toolkit::{
     App, BESIDE_WHAT_IS_RAISED, Crew, Desk, DeskTile, Desktops, Dock, Docked, Element, Half, Knob,
     Leaf, Lines, Offscreen, OnAMap, Peek, Place, Preview, Previews, Sign, Small, Tile, Told, Tone,
-    config::{Settings, Shows, StartButton, StartPage, StartPlace},
+    config::{Settings, Shows, StartButton, StartPage, StartPlace, WeekBegins},
     render::Renderer,
     theme::Appearance,
     wayland::{Bearing, FilmHere, FilmTime, Pointed, PointerButton, StuckKeys},
@@ -1796,6 +1796,45 @@ fn what_else_opens_from_the_taskbar_is_drawn() {
 
             bar.waits(Duration::from_secs(2));
             stage.takes(scene, &mut bar);
+        }
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_calendar_is_drawn_beginning_on_monday_and_on_sunday() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (name, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let stage = Stage {
+            renderer: &renderer,
+            look: Look {
+                name,
+                appearance,
+                language: Language::English,
+                edge: Edge::Bottom,
+                thickness: 48,
+            },
+        };
+
+        for (day, week_begins) in [
+            ("monday", WeekBegins::Monday),
+            ("sunday", WeekBegins::Sunday),
+        ] {
+            let mut settings = stage.settings();
+
+            settings.time.week_begins = week_begins;
+
+            let mut bar = stage.bar(settings);
+
+            bar.raises(missed::NAME);
+            bar.says(Message::Missed(missed::Asked::Heard(Some(
+                Missed::default(),
+            ))));
+            bar.waits(Duration::from_secs(2));
+            stage.takes(&format!("calendar-{day}"), &mut bar);
         }
     }
 }

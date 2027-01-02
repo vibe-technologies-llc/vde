@@ -95,7 +95,7 @@ pub use crate::{
         Rest, ScreenWallpaper, Settings, Shows, SideBySide, SidePart, Sorted, Switcher, Tasks,
         Terminal, TerminalCursor, TerminalRightClick, TerminalTabs, Text, Tiles, Time,
         TitleBarClick, TitleBars, TitleButtons, Touchpad, Turns, Typing, VERSION, Vpn, Wall,
-        Wallpaper, Weekday, WhenEmpty, Windows, X11Scale, speak,
+        Wallpaper, WeekBegins, Weekday, WhenEmpty, Windows, X11Scale, speak,
     },
     sound::{Codec, Depth, DeviceSound, ProgramSound, Resampling, Sound},
     start::{Start, StartButton, StartPage, StartPart, StartPlace, StartStands},

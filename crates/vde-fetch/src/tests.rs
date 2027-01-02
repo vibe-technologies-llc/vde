@@ -4,7 +4,7 @@ use vde_core::Secret;
 use vde_document::Action;
 use vde_toolkit::{
     App, Desk, Input, Offscreen, Pick, Shuffle, Stroke, Wish as Asked,
-    config::Settings,
+    config::{Settings, WeekBegins},
     widgets::{Measure, Rect, Shape},
 };
 
@@ -435,6 +435,43 @@ fn hours_are_painted_as_the_pointer_goes_and_told_once_it_is_let_go() {
     app.update(Message::Paints(Stroke::Ends), &mut desk);
 
     assert!(matches!(wishes(&engine).as_slice(), [Wish::Limit(_)]));
+}
+
+#[test]
+fn the_schedule_begins_on_the_chosen_day_of_the_week() {
+    let (mut app, _, mut desk) = begun(Told::default());
+    let mut settings = Settings::default();
+
+    settings.time.week_begins = WeekBegins::Sunday;
+    app.settled(&settings, &mut desk);
+
+    assert_eq!(app.day_of_row(0), 6);
+    assert_eq!(app.day_of_row(1), 0);
+    assert_eq!(app.day_of_row(6), 5);
+
+    let at = |row: f32, hour: f32| ((hour + 0.5) / 24.0, (row + 0.5) / 7.0);
+    let (across, down) = at(0.0, 9.0);
+
+    app.update(Message::Paints(Stroke::Begins { across, down }), &mut desk);
+
+    let (across, down) = at(1.0, 10.0);
+
+    app.update(Message::Paints(Stroke::Goes { across, down }), &mut desk);
+    app.update(Message::Paints(Stroke::Ends), &mut desk);
+
+    let week = &app.prefs.limits.week;
+
+    assert_eq!(week.hour(6, 9), Hour::Limited);
+    assert_eq!(week.hour(0, 10), Hour::Limited);
+    assert_eq!(week.hour(1, 9), Hour::Unlimited);
+    assert_eq!(week.hour(5, 9), Hour::Unlimited);
+
+    settings.time.week_begins = WeekBegins::Saturday;
+    app.settled(&settings, &mut desk);
+
+    assert_eq!(app.day_of_row(0), 5);
+    assert_eq!(app.day_of_row(1), 6);
+    assert_eq!(app.day_of_row(2), 0);
 }
 
 #[test]
