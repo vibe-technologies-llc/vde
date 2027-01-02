@@ -555,10 +555,17 @@ impl Centre {
         Ok(())
     }
 
-    fn quiet_suppressed_until(&self) -> i64 {
-        self.board
+    async fn quiet_suppressed_until(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] bus: &Connection,
+    ) -> zbus::fdo::Result<i64> {
+        self.admits(&header, bus).await?;
+
+        Ok(self
+            .board
             .quiet_suppressed_until()
-            .map_or(0, Timestamp::as_second)
+            .map_or(0, Timestamp::as_second))
     }
 }
 
@@ -2342,6 +2349,20 @@ mod tests {
             &(end.as_second(),),
         ))
         .unwrap();
+
+        let remembered: i64 = block_on(client.call_method(
+            Some(NAME),
+            PLACE,
+            Some(CENTRE),
+            "QuietSuppressedUntil",
+            &(),
+        ))
+        .unwrap()
+        .body()
+        .deserialize()
+        .unwrap();
+
+        assert_eq!(remembered, end.as_second());
 
         send("After manual off", false);
 

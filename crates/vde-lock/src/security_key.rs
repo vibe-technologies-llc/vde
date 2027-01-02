@@ -131,10 +131,12 @@ impl SecurityKeyWay {
         self.follows(&mut current);
     }
 
-    pub fn is_rested_by(&self, rest: &Rest) {
+    pub fn is_rested_by(&self, rest: &Rest, on_battery: bool) {
         const ONCE_LOCKED: Duration = Duration::from_secs(60);
 
-        let rests_after = rest.darkens().map(|after| after.min(ONCE_LOCKED));
+        let rests_after = rest
+            .darkens_on(on_battery)
+            .map(|after| after.min(ONCE_LOCKED));
         let mut current = self.current.lock();
 
         if std::mem::replace(&mut current.rests_after, rests_after) != rests_after
@@ -142,6 +144,11 @@ impl SecurityKeyWay {
         {
             current.rests_once_idle(rests_after);
         }
+    }
+
+    #[cfg(test)]
+    pub fn rests_after(&self) -> Option<Duration> {
+        self.current.lock().rests_after
     }
 
     pub fn sleeps(&self, is_asleep: bool) {

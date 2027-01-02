@@ -85,10 +85,12 @@ impl Finger {
         self.follows(&mut current);
     }
 
-    pub fn is_wanted(&self, rest: &Rest) {
+    pub fn is_wanted(&self, rest: &Rest, on_battery: bool) {
         const ONCE_LOCKED: Duration = Duration::from_secs(60);
 
-        let rests_after = rest.darkens().map(|after| after.min(ONCE_LOCKED));
+        let rests_after = rest
+            .darkens_on(on_battery)
+            .map(|after| after.min(ONCE_LOCKED));
         let mut current = self.current.lock();
 
         let rests_otherwise = current.rests_after != rests_after;
@@ -100,6 +102,11 @@ impl Finger {
         if rests_otherwise && current.watching.is_some() {
             self.rests_once_idle(rests_after);
         }
+    }
+
+    #[cfg(test)]
+    pub fn rests_after(&self) -> Option<Duration> {
+        self.current.lock().rests_after
     }
 
     pub fn shows_on(&self, screen: impl Fn(Touched) -> bool + Send + 'static) {

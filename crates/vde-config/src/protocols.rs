@@ -80,7 +80,7 @@ const fn needed(
     }
 }
 
-pub const PROTOCOLS: [Protocol; 73] = [
+pub const PROTOCOLS: [Protocol; 74] = [
     power(
         "ext_image_copy_capture_manager_v1",
         words::protocol_pictures_of_the_screen,
@@ -445,6 +445,11 @@ pub const PROTOCOLS: [Protocol; 73] = [
         "xwayland_shell_v1",
         words::protocol_pictures_of_x11_programs,
         words::protocol_pictures_of_x11_programs_about,
+    ),
+    harmless(
+        "vde_window_actions_v1",
+        words::protocol_window_actions,
+        words::protocol_window_actions_about,
     ),
 ];
 

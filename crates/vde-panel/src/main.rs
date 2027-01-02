@@ -524,9 +524,12 @@ impl App for Panel {
             missed::NAME => {
                 let now = ZonedDateTime::now();
                 let calendar = self.calendar.view(now.date(), self.dates);
+                let quiet_about = self.quiet_about();
+                let quiet = self.is_quiet().then_some(quiet_about.as_str());
 
                 Some(self.basket.leaf(
                     &self.settings.notifications,
+                    quiet,
                     &now,
                     &self.dates,
                     calendar,
@@ -1631,7 +1634,19 @@ impl Panel {
                 phones::Asked::SendFiles(device) => phones::send_files_in_background(device),
             },
 
-            Message::Missed(asked) => self.basket.take(asked),
+            Message::Missed(asked) => {
+                if let missed::Asked::Heard(Some(missed)) = &asked {
+                    let until = (missed.quiet_suppressed_until > 0)
+                        .then(|| Timestamp::from_second(missed.quiet_suppressed_until).ok())
+                        .flatten();
+
+                    self.quiet_schedule.set_suppressed_until(until);
+                    self.quiet_schedule.clear_expired(self.now.timestamp());
+                }
+
+                self.basket.take(asked);
+            }
+
             Message::TurnTheCalendar(months) => self.calendar.turn(months),
 
             Message::Silence(program, is_silenced) => {
@@ -2785,6 +2800,7 @@ mod tests {
                     reply: Some("Reply to Mira".to_owned()),
                     ..vde_status::Notice::default()
                 }],
+                quiet_suppressed_until: 0,
             },
         ))));
 
@@ -3117,5 +3133,45 @@ mod tests {
 
             assert_eq!(clocks_in(&shapes), 1, "after the sign leaves, step {step}");
         }
+    }
+
+    #[test]
+    fn a_restarted_panel_restores_quiet_hours_suppression_from_the_service() {
+        use jiff::{Timestamp, tz::TimeZone};
+        use vde_toolkit::config::{Hours, OfDay, QuietHours, Weekday};
+
+        let mut settings = Settings::default();
+
+        settings.time.hours = Hours::TwentyFour;
+        settings.notifications.quiet_hours = QuietHours {
+            is_on: true,
+            from: OfDay::at(22, 0),
+            until: OfDay::at(7, 0),
+            days: Weekday::ALL.to_vec(),
+        };
+
+        let panel = Panel::new(settings.clone(), Crew::default(), None, None, None);
+        let mut bar = Offscreen::of(panel, &settings, Measure::like(1.0, 8.0, 17.0));
+        let during = "2026-05-01T23:00:00Z"
+            .parse::<Timestamp>()
+            .unwrap()
+            .to_zoned_datetime(TimeZone::UTC);
+        let ends = "2026-05-02T07:00:00Z".parse::<Timestamp>().unwrap();
+
+        bar.says(Message::Told(during));
+
+        assert!(bar.app().is_quiet());
+        assert_eq!(bar.app().quiet_about(), "Until 07:00");
+
+        bar.says(Message::Missed(crate::missed::Asked::Heard(Some(
+            vde_status::Missed {
+                count: 0,
+                notices: Vec::new(),
+                quiet_suppressed_until: ends.as_second(),
+            },
+        ))));
+
+        assert!(!bar.app().is_quiet());
+        assert_eq!(bar.app().quiet_about(), "");
     }
 }

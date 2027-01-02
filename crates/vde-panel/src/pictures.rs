@@ -606,6 +606,7 @@ pub fn fill(bar: &mut Offscreen<Panel>) {
     bar.says(Message::Missed(missed::Asked::Heard(Some(Missed {
         count: 3,
         notices: Vec::new(),
+        quiet_suppressed_until: 0,
     }))));
 }
 
@@ -833,6 +834,7 @@ fn letters(bar: &mut Offscreen<Panel>, language: Language) {
     bar.says(Message::Missed(missed::Asked::Heard(Some(Missed {
         count: notices.len(),
         notices,
+        quiet_suppressed_until: 0,
     }))));
 }
 

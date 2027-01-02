@@ -24,6 +24,7 @@ use crate::{
 };
 
 const SEEN: &str = "--seen";
+const FALLBACK: &str = "--fallback";
 
 #[derive(Debug)]
 pub enum Filmed {
@@ -175,15 +176,6 @@ pub fn begins(
 
     fs::create_dir_all(&folder).map_err(not_kept)?;
 
-    if fell_back.is_some() {
-        tell(&Note {
-            title: words::film_folder_fallback(),
-            about: words::film_folder_fallback_about(folder.display()),
-            picture: None,
-            actions: Vec::new(),
-        });
-    }
-
     let path = kept::unused(&folder, &kept::name_now(""), "mp4");
     let this = env::current_exe().map_err(not_kept)?;
     let pass = Pass::for_these(&what.seen())
@@ -211,6 +203,10 @@ pub fn begins(
         camera.arg(SEEN).arg(seen);
     }
 
+    if fell_back.is_some() {
+        camera.arg(FALLBACK);
+    }
+
     let mut camera = camera
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -235,28 +231,52 @@ pub fn begins(
     Err(Error::NotFilmed)
 }
 
-pub fn offered(mut said: impl Iterator<Item = OsString>) -> Result<()> {
-    let first = said.next().ok_or(Error::NothingChosen)?;
-    let (seen, path) = if first == SEEN {
-        (said.next().map(PathBuf::from), said.next())
-    } else {
-        (None, Some(first))
-    };
-    let path = path.map(PathBuf::from).ok_or(Error::NothingChosen)?;
+fn parse_offered(
+    mut said: impl Iterator<Item = OsString>,
+) -> Result<(Option<PathBuf>, bool, PathBuf)> {
+    let mut seen = None;
+    let mut fell_back = false;
 
-    let note = Note {
+    while let Some(arg) = said.next() {
+        if arg == SEEN {
+            seen = Some(said.next().map(PathBuf::from).ok_or(Error::NothingChosen)?);
+        } else if arg == FALLBACK {
+            fell_back = true;
+        } else {
+            return Ok((seen, fell_back, PathBuf::from(arg)));
+        }
+    }
+
+    Err(Error::NothingChosen)
+}
+
+fn note_for_offered<'a>(path: &Path, seen: Option<&'a Path>, fell_back: bool) -> Note<'a> {
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let about = if fell_back {
+        words::film_saved_in_usual_folder(&name)
+    } else {
+        name
+    };
+
+    Note {
         title: words::film_saved(),
-        about: path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned(),
-        picture: seen.as_deref(),
+        about,
+        picture: seen,
         actions: vec![
             (OPENS, common::open()),
             (SHOWS, words::show_in_its_folder()),
         ],
-    };
+    }
+}
+
+pub fn offered(said: impl Iterator<Item = OsString>) -> Result<()> {
+    let (seen, fell_back, path) = parse_offered(said)?;
+
+    let note = note_for_offered(&path, seen.as_deref(), fell_back);
 
     if let Err(error) = block_on(kept::told_and_heard(&note, |action| {
         if action == SHOWS {
@@ -286,7 +306,10 @@ mod tests {
 
     use vde_core::Rect;
 
-    use super::{Filmed, FolderFallback, LEAST_FREE, choose_folder};
+    use super::{
+        FALLBACK, Filmed, FolderFallback, LEAST_FREE, SEEN, choose_folder, note_for_offered,
+        parse_offered,
+    };
     use crate::screens::tests::two_like_the_desk;
 
     fn said(area: Rect) -> String {
@@ -353,5 +376,30 @@ mod tests {
 
         fs::set_permissions(&readonly, fs::Permissions::from_mode(0o755)).unwrap();
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_fallback_recording_is_told_once_when_the_film_ends() {
+        let args = [
+            SEEN,
+            "/tmp/thumb.png",
+            FALLBACK,
+            "/tmp/Videos/Screencasts/a.mp4",
+        ]
+        .map(OsString::from);
+        let (seen, fell_back, path) = parse_offered(args.into_iter()).unwrap();
+
+        assert_eq!(seen.as_deref(), Some(Path::new("/tmp/thumb.png")));
+        assert!(fell_back);
+        assert_eq!(path, Path::new("/tmp/Videos/Screencasts/a.mp4"));
+
+        let fallback_note = note_for_offered(&path, seen.as_deref(), true);
+        let normal_note = note_for_offered(&path, seen.as_deref(), false);
+
+        assert_eq!(fallback_note.title, "Recording saved");
+        assert!(fallback_note.about.contains("a.mp4"));
+        assert!(fallback_note.about.contains("default folder"));
+        assert_eq!(normal_note.title, "Recording saved");
+        assert_eq!(normal_note.about, "a.mp4");
     }
 }

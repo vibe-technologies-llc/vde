@@ -734,8 +734,15 @@ impl Shell {
                 self.is_stale = true;
             }
 
-            (MIDDLE, Spot::Part(_)) => self.on_bar_click(window, self.frames.clicks.middle_click),
-            (RIGHT, Spot::Part(_)) => self.on_bar_click(window, self.frames.clicks.right_click),
+            (MIDDLE, Spot::Part(Part::Empty)) => {
+                self.on_bar_click(window, self.frames.clicks.middle_click);
+            }
+
+            (RIGHT, Spot::Part(Part::Empty)) => {
+                self.on_bar_click(window, self.frames.clicks.right_click);
+            }
+
+            (RIGHT, Spot::Part(_)) => self.show_the_menu_where_it_is_pointed(window),
             _ => {}
         }
 

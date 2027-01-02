@@ -682,7 +682,7 @@ fn all_that_is_found() -> BTreeSet<String> {
 
 #[test]
 fn every_setting_of_the_pages_before_is_still_found() {
-    const MOVED: [(&str, &str); 20] = [
+    const MOVED: [(&str, &str); 21] = [
         (
             "Animations|Menus and search|Opening and closing",
             "Animations|Customize|Opening",
@@ -735,6 +735,10 @@ fn every_setting_of_the_pages_before_is_still_found() {
         (
             "Printers|Nearby printers|Looking for printers…",
             "Printers|Nearby printers|Add by address",
+        ),
+        (
+            "Power and lock|Screen and sleep|Turn off screen",
+            "Power and lock|Screen and sleep|Turn off screen when plugged in",
         ),
     ];
     const ONLY_TOLD: [&str; 3] = [

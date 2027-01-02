@@ -181,6 +181,7 @@ const ALLOWED: Allowed<'static> = &[
         &[
             "vde-apart",
             "vde-core",
+            "vde-dates",
             "vde-kin",
             "vde-picture",
             "vde-programs",

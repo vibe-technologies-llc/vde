@@ -5,6 +5,7 @@ use vde_core::{Edge, Point, Rect, Scale, Size};
 use vde_protocol::server::{
     vde_shell_surface_v1::{self, VdeShellSurfaceV1},
     vde_shell_v1::{self, Pasting, VdeShellV1, Way},
+    vde_window_actions_v1::{self, VdeWindowActionsV1},
 };
 use vde_wm::{Placement, WindowId};
 use wayland_protocols::ext::session_lock::v1::server::{
@@ -1401,6 +1402,60 @@ const fn edge_of(edge: vde_shell_v1::Edge) -> Option<Edge> {
     }
 }
 
+impl GlobalDispatch<VdeWindowActionsV1, Audience> for Shell {
+    fn bind(
+        _: &mut Self,
+        _: &DisplayHandle,
+        _: &Client,
+        new: New<VdeWindowActionsV1>,
+        _: &Audience,
+        data: &mut DataInit<'_, Self>,
+    ) {
+        data.init(new, ());
+    }
+
+    fn can_view(client: Client, audience: &Audience) -> bool {
+        audience.holds(&client)
+    }
+}
+
+impl Dispatch<VdeWindowActionsV1, ()> for Shell {
+    fn request(
+        shell: &mut Self,
+        client: &Client,
+        _: &VdeWindowActionsV1,
+        request: vde_window_actions_v1::Request,
+        (): &(),
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
+        let own_window = |surface: &WlSurface| {
+            let is_own = surface.client().is_some_and(|owner| owner == *client);
+            let surface = is_own
+                .then(|| surface.data::<SurfaceId>().copied())
+                .flatten()?;
+
+            shell.window_of(surface)
+        };
+
+        match request {
+            vde_window_actions_v1::Request::SendBehind { surface } => {
+                if let Some(window) = own_window(&surface) {
+                    shell.send_behind(window);
+                }
+            }
+
+            vde_window_actions_v1::Request::ToggleOnTop { surface } => {
+                if let Some(window) = own_window(&surface) {
+                    shell.toggle_on_top(window);
+                }
+            }
+
+            _ => {}
+        }
+    }
+}
+
 impl GlobalDispatch<VdeShellV1, Audience> for Shell {
     fn bind(
         _: &mut Self,
@@ -1656,22 +1711,6 @@ impl Dispatch<VdeShellV1, ()> for Shell {
 
             vde_shell_v1::Request::GetPress { id } => {
                 shell.press.is_heard_by(data.init(id, ()));
-            }
-
-            vde_shell_v1::Request::SendBehind { surface } => {
-                if let Some(&surface) = surface.data::<SurfaceId>()
-                    && let Some(window) = shell.window_of(surface)
-                {
-                    shell.send_behind(window);
-                }
-            }
-
-            vde_shell_v1::Request::ToggleOnTop { surface } => {
-                if let Some(&surface) = surface.data::<SurfaceId>()
-                    && let Some(window) = shell.window_of(surface)
-                {
-                    shell.toggle_on_top(window);
-                }
             }
 
             vde_shell_v1::Request::OnBattery { on_battery } => {

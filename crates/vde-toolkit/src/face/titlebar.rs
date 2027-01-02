@@ -1090,4 +1090,38 @@ mod tests {
             assert_eq!(face.wishes(), expected_vec, "right click {action:?}");
         }
     }
+
+    #[test]
+    fn middle_and_right_click_on_title_bar_buttons_do_not_run_the_empty_bar_action() {
+        use vde_config::TitleBarClick;
+
+        let mut settings = Settings::default();
+
+        settings.windows.middle_click = TitleBarClick::Close;
+        settings.windows.right_click = TitleBarClick::Close;
+
+        let mut face = face_of(Titled::default(), &settings, 1.0);
+
+        for button_part in [Part::Minimize, Part::Maximize, Part::Close] {
+            let at = part(&face, button_part);
+
+            click(&mut face, at, PointerButton::Middle, 100);
+
+            assert_eq!(face.wishes(), [], "middle click on {button_part:?}");
+
+            click(&mut face, at, PointerButton::Right, 600);
+
+            assert_eq!(face.wishes(), [], "right click on {button_part:?}");
+        }
+
+        let icon = part(&face, Part::Icon);
+
+        click(&mut face, icon, PointerButton::Middle, 1100);
+
+        assert_eq!(face.wishes(), [], "middle click on icon");
+
+        click(&mut face, icon, PointerButton::Right, 1600);
+
+        assert_eq!(face.wishes(), [Wish::ShowTheMenu], "right click on icon");
+    }
 }

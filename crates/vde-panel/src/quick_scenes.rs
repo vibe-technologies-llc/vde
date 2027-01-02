@@ -302,6 +302,7 @@ fn missed(is_very_full: bool) -> Missed {
     Missed {
         count: notices.len(),
         notices,
+        quiet_suppressed_until: 0,
     }
 }
 

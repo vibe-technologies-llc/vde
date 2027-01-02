@@ -291,6 +291,7 @@ notifications-sound-theme-about = Sounds for messages, warnings and finished tas
 notifications-quiet-about = Only urgent notifications are shown. Others are collected on the taskbar.
 notifications-quiet-hours = Quiet hours
 notifications-quiet-hours-about = Silence non-urgent notifications on a schedule
+notifications-quiet-hours-active = Active until { $until }
 notifications-quiet-days = Days
 notifications-quiet-while-filmed = Do not disturb while sharing the screen
 notifications-quiet-while-filmed-about = Also while recording, so nobody else can read your notifications

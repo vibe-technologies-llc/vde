@@ -153,6 +153,11 @@ impl Around {
         )
     }
 
+    pub fn is_on_battery(&self) -> bool {
+        self.battery
+            .is_some_and(|battery| battery.power == Power::Drains)
+    }
+
     pub fn battery<M: Clone>(&self) -> Option<Element<M>> {
         let battery = self.battery?;
         let icon = match battery.power {

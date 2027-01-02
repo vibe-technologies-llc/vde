@@ -12,6 +12,7 @@ use vde_protocol::client::{
     vde_hands_v1::VdeHandsV1,
     vde_shell_surface_v1::{self, VdeShellSurfaceV1},
     vde_shell_v1::VdeShellV1,
+    vde_window_actions_v1::VdeWindowActionsV1,
 };
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop,
@@ -1165,6 +1166,7 @@ delegate_noop!(State: ignore ZwpLinuxBufferParamsV1);
 delegate_noop!(State: ignore WlOutput);
 delegate_noop!(State: VdeShellV1);
 delegate_noop!(State: ignore VdeHandsV1);
+delegate_noop!(State: VdeWindowActionsV1);
 
 fn layouts_in(table: &[u8]) -> Vec<(u32, u64)> {
     table

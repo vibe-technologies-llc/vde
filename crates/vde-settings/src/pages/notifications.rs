@@ -1,6 +1,6 @@
-use jiff::civil::Weekday as CivilWeekday;
+use jiff::{ZonedDateTime, civil::Weekday as CivilWeekday};
 use vde_config::{Corner, Notifiers, OfDay, Weekday};
-use vde_dates::Dates;
+use vde_dates::{Dates, is_quiet_at, quiet_hours_change_after};
 use vde_toolkit::{
     Element, Setting, Stroke, Tone,
     widgets::{Icon, Ink, Rect, Size, Sketch, mixed},
@@ -152,11 +152,12 @@ fn quiet_row(sheet: &mut Sheet, app: &SettingsApp) -> Row {
 }
 
 fn quiet_hours_rows(sheet: &mut Sheet, app: &SettingsApp) -> Vec<Row> {
-    let mut rows = vec![sheet.switch(
-        words::notifications_quiet_hours(),
-        words::notifications_quiet_hours_about(),
-        |settings| &mut settings.notifications.quiet_hours.is_on,
-    )];
+    let about = quiet_hours_about(app, &ZonedDateTime::now());
+    let mut rows = vec![
+        sheet.switch(words::notifications_quiet_hours(), &about, |settings| {
+            &mut settings.notifications.quiet_hours.is_on
+        }),
+    ];
 
     if app.settings.notifications.quiet_hours.is_on {
         rows.push(Moment::QuietFrom.row(sheet, &app.settings));
@@ -165,6 +166,21 @@ fn quiet_hours_rows(sheet: &mut Sheet, app: &SettingsApp) -> Vec<Row> {
     }
 
     rows
+}
+
+fn quiet_hours_about(app: &SettingsApp, now: &ZonedDateTime) -> String {
+    let hours = &app.settings.notifications.quiet_hours;
+
+    if is_quiet_at(hours, now)
+        && let Some(until) = quiet_hours_change_after(hours, now)
+    {
+        let dates = Dates::of_the_person(app.settings.time.hours);
+        let time = until.to_zoned_datetime(now.time_zone().clone()).time();
+
+        return words::notifications_quiet_hours_active(dates.time(time));
+    }
+
+    words::notifications_quiet_hours_about().to_owned()
 }
 
 fn quiet_days_row(app: &SettingsApp) -> Row {
@@ -524,5 +540,42 @@ mod tests {
                 assert!(!settings.notifications.is_silenced("Chat"));
             }
         }
+    }
+
+    #[test]
+    fn quiet_hours_row_says_when_quiet_hours_are_active_now() {
+        use jiff::{Timestamp, tz::TimeZone};
+        use vde_config::{Hours, OfDay, QuietHours, Weekday};
+
+        use super::quiet_hours_about;
+
+        let mut settings = Settings::default();
+
+        settings.time.hours = Hours::TwentyFour;
+        settings.notifications.quiet_hours = QuietHours {
+            is_on: true,
+            from: OfDay::at(22, 0),
+            until: OfDay::at(7, 0),
+            days: Weekday::ALL.to_vec(),
+        };
+
+        let app = SettingsApp {
+            settings,
+            ..SettingsApp::default()
+        };
+        let during = "2026-05-01T23:00:00Z"
+            .parse::<Timestamp>()
+            .unwrap()
+            .to_zoned_datetime(TimeZone::UTC);
+        let outside = "2026-05-01T12:00:00Z"
+            .parse::<Timestamp>()
+            .unwrap()
+            .to_zoned_datetime(TimeZone::UTC);
+
+        assert_eq!(quiet_hours_about(&app, &during), "Active until 07:00");
+        assert_eq!(
+            quiet_hours_about(&app, &outside),
+            "Silence non-urgent notifications on a schedule"
+        );
     }
 }
