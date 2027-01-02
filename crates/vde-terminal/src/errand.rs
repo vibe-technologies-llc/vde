@@ -304,6 +304,7 @@ mod tests {
             environment: Some(vec![("LANG".into(), "C; a=b".into())]),
             ticket: None,
             reaches: None,
+            transfer: None,
         };
         let errands = [
             Does::List,

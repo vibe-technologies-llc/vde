@@ -4,7 +4,7 @@ use vde_words::common;
 
 use super::entry;
 use crate::{
-    app::{Message, Reach},
+    app::{Carry, Message, Reach},
     pane::Offered,
     things::{Opens, Thing},
     words,
@@ -33,11 +33,35 @@ pub fn menu(offered: &Offered) -> Vec<Vec<Entry<Message>>> {
         );
     }
 
+    if offered.is_connected_by_ssh() {
+        groups.insert(1, over_the_line(offered));
+    }
+
     if let Some(thing) = &offered.thing {
         groups.insert(0, about_a(thing));
     }
 
     groups
+}
+
+fn over_the_line(offered: &Offered) -> Vec<Entry<Message>> {
+    let fetches = offered.path_there().map(|path| Entry {
+        about: laid_bare(&path),
+        ..entry(
+            Icon::Fetch,
+            words::download(),
+            "",
+            Message::Carry(Carry::Fetch(offered.pane, path)),
+        )
+    });
+    let sends = entry(
+        Icon::Upload,
+        words::send_files(),
+        "",
+        Message::Carry(Carry::ChooseFiles),
+    );
+
+    fetches.into_iter().chain([sends]).collect()
 }
 
 fn about_a(thing: &Thing) -> Vec<Entry<Message>> {

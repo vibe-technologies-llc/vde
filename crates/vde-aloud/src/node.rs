@@ -44,6 +44,7 @@ pub enum Role {
     TreeItem,
     TableCell,
     SpinButton,
+    Terminal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,6 +216,7 @@ impl Role {
             Self::TreeItem => 91,
             Self::TableCell => 56,
             Self::SpinButton => 52,
+            Self::Terminal => 60,
         }
     }
 
@@ -259,6 +261,7 @@ impl Role {
             Self::TreeItem => "tree item",
             Self::TableCell => "table cell",
             Self::SpinButton => "spin button",
+            Self::Terminal => "terminal",
         }
     }
 }
@@ -413,6 +416,7 @@ impl PartialEq for Written {
     fn eq(&self, other: &Self) -> bool {
         self.anchor == other.anchor
             && self.caret == other.caret
+            && self.pages.first_line() == other.pages.first_line()
             && crate::text::change(&*self.pages, &*other.pages).is_none()
     }
 }

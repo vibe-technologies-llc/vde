@@ -66,9 +66,8 @@ impl Terminals {
         self.panes
             .get(&pane)
             .and_then(Pane::shell)
-            .filter(|shell| !shell.has_ended())?
+            .filter(|shell| shell.is_connected_by_ssh())?
             .away()
-            .filter(|away| away.is_by_ssh)
             .map(|away| away.host.name)
     }
 
@@ -84,6 +83,11 @@ impl Terminals {
 
     pub(super) fn shows_the_title(&mut self, pane: PaneId, told: Option<&str>) {
         let shell = self.panes.get(&pane).and_then(Pane::shell);
+
+        if shell.is_some_and(|shell| shell.transfer().is_some()) {
+            return;
+        }
+
         let program = shell.map(|shell| shell.program.clone()).unwrap_or_default();
         let is_a_command = shell.is_some_and(|shell| shell.is_a_command);
         let reached = || {
@@ -121,9 +125,13 @@ impl Terminals {
             Some(lost) => {
                 lost.is_touched();
                 self.names_anew(pane);
+                self.tells_what_was_not_carried(pane, desk);
             }
 
-            None => self.closes_what_ended(pane, desk),
+            None => {
+                self.tells_what_was_carried(pane, desk);
+                self.closes_what_ended(pane, desk);
+            }
         }
     }
 
@@ -133,6 +141,7 @@ impl Terminals {
         if let Some(lost) = self.panes.get_mut(&pane) {
             lost.connects_again(&self.dress, &self.own.now().terminal, tell);
             self.names_anew(pane);
+            self.shows_that_it_carries(pane);
             self.turned_to_another();
         }
     }
@@ -141,7 +150,7 @@ impl Terminals {
         self.start_there_from(self.tabs.focused().focused())
     }
 
-    fn start_there_from(&self, pane: PaneId) -> Result<Start, Refusal> {
+    pub(super) fn start_there_from(&self, pane: PaneId) -> Result<Start, Refusal> {
         let shell = self
             .panes
             .get(&pane)

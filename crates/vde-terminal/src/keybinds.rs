@@ -12,7 +12,7 @@ use vde_vt::Scroll;
 use vde_words::common;
 
 use crate::{
-    app::{Find, Message, Paning, Reach, There},
+    app::{Carry, Find, Message, Paning, Reach, There},
     pane::Output,
     words,
 };
@@ -163,6 +163,13 @@ pub const ALL: &[Action] = &[
         label: words::new_window_on_the_same,
         usual: None,
         means: || Message::There(There::Window),
+    },
+    Action {
+        name: "send-files",
+        group: Group::Tabs,
+        label: words::send_files,
+        usual: None,
+        means: || Message::Carry(Carry::ChooseFiles),
     },
     Action {
         name: "close-tab",
@@ -396,6 +403,7 @@ pub const fn name_of(message: &Message) -> Option<&'static str> {
         Message::There(There::Window) => "open-window-there",
         Message::There(There::Split(Side::Right)) => "split-right-there",
         Message::There(There::Split(Side::Below)) => "split-down-there",
+        Message::Carry(Carry::ChooseFiles) => "send-files",
         Message::CloseTheTab => "close-tab",
         Message::NextTab => "next-tab",
         Message::PreviousTab => "previous-tab",
@@ -645,7 +653,7 @@ mod tests {
         ALL, Keys, Struck, as_chosen, bind, chord_for, in_a_menu, name_of, reset, reset_all, struck,
     };
     use crate::{
-        app::{Find, Message, Paning, Reach, There},
+        app::{Carry, Find, Message, Paning, Reach, There},
         pane::Output,
     };
 
@@ -710,6 +718,7 @@ mod tests {
             Message::There(There::Window),
             Message::There(There::Split(Side::Right)),
             Message::There(There::Split(Side::Below)),
+            Message::Carry(Carry::ChooseFiles),
             Message::CloseTheTab,
             Message::NextTab,
             Message::PreviousTab,

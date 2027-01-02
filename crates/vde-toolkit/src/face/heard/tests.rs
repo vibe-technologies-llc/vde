@@ -451,7 +451,7 @@ impl Stage {
 
         self.listening.hears(&mut self.face, now);
         self.face.settle(now);
-        self.listening.tells(&mut self.face, true);
+        self.listening.tells(&mut self.face, true, now);
     }
 
     fn goes_on_for(&mut self, long: Duration) {

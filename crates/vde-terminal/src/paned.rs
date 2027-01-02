@@ -59,7 +59,7 @@ fn held(terminals: &Terminals, id: PaneId) -> Element<Message> {
     let mut letters = shown(terminals, pane, &place.title);
 
     if let Some(name) = pane.lost() {
-        letters = Element::close(vec![letters, said_after_the_end(name)]);
+        letters = Element::close(vec![letters, said_after_the_end(pane, name)]);
     }
 
     if tab.is_split() {
@@ -69,11 +69,15 @@ fn held(terminals: &Terminals, id: PaneId) -> Element<Message> {
     }
 }
 
-fn said_after_the_end(name: &str) -> Element<Message> {
+fn said_after_the_end(pane: &Pane, name: &str) -> Element<Message> {
     const BESIDE: f32 = 10.0;
     const ABOVE: f32 = 8.0;
 
-    let said = Element::prose(words::connection_ended(name), Tone::Plain);
+    let text = match pane.shell().and_then(|shell| shell.transfer()) {
+        Some(transfer) => format!("{} {}", transfer.failed(), words::enter_tries_again()),
+        None => words::connection_ended(name),
+    };
+    let said = Element::prose(text, Tone::Plain);
 
     Element::around(BESIDE, ABOVE, said)
 }

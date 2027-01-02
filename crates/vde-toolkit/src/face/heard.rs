@@ -898,6 +898,10 @@ impl<A: App> Face<A> {
         }
     }
 
+    pub(crate) fn shows_cells(&self) -> bool {
+        !self.page.grids.is_empty()
+    }
+
     pub(crate) fn is_told_of_the_screen_reader(&mut self, is_heard: bool) {
         if self.is_heard != is_heard {
             self.is_heard = is_heard;

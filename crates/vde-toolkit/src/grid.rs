@@ -64,6 +64,19 @@ pub struct GridScroll {
     pub kept: f32,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GridLine {
+    pub number: u64,
+    pub letters: Vec<String>,
+    pub columns: Vec<u16>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GridAloud {
+    pub lines: Vec<GridLine>,
+    pub caret: Option<(usize, usize)>,
+}
+
 #[derive(Clone)]
 pub struct Grid<M> {
     pub key: String,
@@ -82,6 +95,7 @@ pub struct Grid<M> {
     pub said: Turned<M, GridSaid>,
     pub menu: Option<Menus<M>>,
     pub over: Option<Pen>,
+    pub aloud: Option<Rc<dyn Fn() -> GridAloud>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

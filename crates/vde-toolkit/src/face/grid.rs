@@ -313,6 +313,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
+    use vde_aloud::{Role, Unit, slice};
     use vde_config::Settings;
     use vde_core::{Chord, Key, KeyEvent, Modifiers, Rgb, Stroke};
     use vde_render::{CellCursor, CellPlace, CellRow, Cells};
@@ -324,7 +325,7 @@ mod tests {
         desk::Desk,
         element::Element,
         face::Face,
-        grid::{Grid, GridAt, GridFit, GridSaid, GridScroll},
+        grid::{Grid, GridAloud, GridAt, GridFit, GridLine, GridSaid, GridScroll},
     };
 
     struct Screen {
@@ -381,6 +382,7 @@ mod tests {
                     }]]
                 })),
                 over: None,
+                aloud: Some(Rc::new(spoken)),
             }))
         }
 
@@ -398,6 +400,26 @@ mod tests {
                     Key::Letter('f'),
                 )),
             ]
+        }
+    }
+
+    fn spoken() -> GridAloud {
+        let line = |number, text: &[(&str, u16)]| GridLine {
+            number,
+            letters: text
+                .iter()
+                .map(|(letter, _)| (*letter).to_owned())
+                .collect(),
+            columns: text.iter().map(|(_, column)| *column).collect(),
+        };
+
+        GridAloud {
+            lines: vec![
+                line(40, &[("l", 0), ("s", 1)]),
+                line(41, &[("水", 0), ("x", 2)]),
+                line(42, &[]),
+            ],
+            caret: Some((1, 2)),
         }
     }
 
@@ -513,6 +535,44 @@ mod tests {
 
         assert!(face.has_news());
         assert_eq!(face.cells[0].cells.cursor, None);
+    }
+
+    #[test]
+    fn what_is_written_in_a_grid_is_told_to_a_screen_reader_with_the_place_of_each_letter() {
+        let mut face = face_of(|_| {});
+
+        let window = face.heard(true).window;
+
+        assert!(
+            window
+                .found(&|node| node.role == Role::Terminal)
+                .is_none_or(|node| node.written.is_none())
+        );
+
+        face.is_told_of_the_screen_reader(true);
+        face.settle(Instant::now());
+
+        let window = face.heard(true).window;
+        let node = window.found(&|node| node.role == Role::Terminal).unwrap();
+        let written = node.written.as_ref().unwrap();
+        let cell = face.page.grids[0].cell;
+        let text = |range| slice(&*written.pages, range);
+
+        assert_eq!(text(0..written.pages.len()), "ls\n水x\n");
+        assert_eq!(text(0..written.caret), "ls\n水x");
+        assert_eq!(
+            [0, 2, 3, 6, 8].map(|at| text(written.unit_around(at, Unit::Line))),
+            ["ls\n", "ls\n", "水x\n", "水x\n", ""]
+        );
+
+        let at = written.extents_of(6..7).unwrap();
+
+        assert_eq!((at.x, at.y), (4 + 2 * cell.0 as i32, 4 + cell.1 as i32));
+        assert_eq!(
+            written.place_at(4.0 + cell.0 * 1.5, 4.0 + cell.1 * 1.5),
+            Some(3)
+        );
+        assert!(face.shows_cells());
     }
 
     #[test]

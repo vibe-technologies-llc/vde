@@ -1879,8 +1879,9 @@ the shell and applications    bins
 vde-fetch             bin: downloads, over vde-fetching
 vde-terminal          bin: shells in tabs, each in a grid of letters
   ├── vde-pty             a pseudo-terminal, the program in it, and the scripts by which a shell marks its prompts
-  └── vde-vt              what a terminal is told, and the lines and the screen that come of it; no drawing
-        └── vde-vt-pictures     pictures sent to a terminal, put together and decoded
+  ├── vde-vt              what a terminal is told, and the lines and the screen that come of it; no drawing
+  │     └── vde-vt-pictures     pictures sent to a terminal, put together and decoded
+  └── vde-work            (below), for the dialog that asks which files to send
 vde-document          a text being edited: rope, selection, undo, search and wrapped rows; no drawing
 vde-syntax            what in a program or a file of data is what, line by line, in 40 languages; no drawing
 vde-packing           ZIP, 7z and tar with their ways of squeezing, listed, unpacked and made; no drawing
@@ -2849,6 +2850,11 @@ bounded axis and line caches). Its own state (typed words, size, opened font, ta
 - **The letters over links are cells** (`cells/labelled.rs`), so they stand where the text does. While they are shown, keys go to them and not to the program.
 - **Prompts are known by the marks of the shell** (`vde-pty/shells`). By them prompts are gone to, and the output of a command is selected and copied.
 - **Shortcuts of the terminal come from one list** (`keybinds.rs`) that holds each file name, group, label, command and usual chord together, and is shown under Keyboard shortcuts in the terminal's own settings. Keys without a modifier (save F-keys and usual non-letter chords), Ctrl with a letter alone, and keys held by the desktop are refused; a chord another terminal command holds asks before taking it over.
+- **Files go to another computer over the ssh that leads there** (`transfer.rs`, `remote.rs`, `app/carrying.rs`): by `scp`, with what `again.rs` lets an `ssh` be done again with, and refused where
+  that refuses. It runs in a tab behind, whose sign shows how far it is, comes to the front only to ask for a password, goes once it is done, and stays like a lost connection where it
+  failed. Nothing in Downloads is replaced.
+- **A screen reader is told the lines in sight** (`Grid::aloud`), as a role of its own with the place of each letter. The text is put together only while somebody listens,
+  and at most every 60 ms. Lines have lasting numbers (`Pages::first_line`), so that a screen which scrolls by one says one line and not all of them.
 
 ## Input
 

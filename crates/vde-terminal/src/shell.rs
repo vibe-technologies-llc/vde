@@ -23,6 +23,7 @@ use crate::{
     asked::{Environment, Start},
     elsewhere::host_in,
     flood::{Flood, Rush},
+    transfer::{Transfer, folder_in_a_title},
     waiting::Waiting,
 };
 
@@ -181,7 +182,10 @@ impl Shell {
             let code = status.and_then(|status| status.code());
             let is_lost = read.reaches.is_some()
                 && !read.session.is_hung_up()
-                && status.is_some_and(has_failed);
+                && status.is_some_and(|status| match read.transfer() {
+                    Some(_) => !status.success(),
+                    None => has_failed(status),
+                });
 
             read.is_lost.store(is_lost, Ordering::Release);
             read.has_ended.store(true, Ordering::Release);
@@ -209,6 +213,10 @@ impl Shell {
         let tell = Arc::clone(&self.tell.lock());
 
         tell(news);
+    }
+
+    pub fn is_looked_at(&self) {
+        self.awaits_a_look.store(false, Ordering::Release);
     }
 
     pub fn terminal(&self) -> MutexGuard<'_, Terminal> {
@@ -321,6 +329,14 @@ impl Shell {
         start.reaches.as_deref()
     }
 
+    pub fn transfer(&self) -> Option<&Transfer> {
+        self.reaches.as_ref()?.transfer.as_deref()
+    }
+
+    pub fn is_connected_by_ssh(&self) -> bool {
+        !self.has_ended() && self.away().is_some_and(|away| away.is_by_ssh)
+    }
+
     pub fn away(&self) -> Option<Away> {
         self.looked.lock().away.clone()
     }
@@ -390,6 +406,21 @@ impl Shell {
 
     pub fn folder_here(&self) -> Option<PathBuf> {
         (!self.session.leads_elsewhere()).then(|| self.folder())?
+    }
+
+    pub fn folder_there(&self) -> Option<String> {
+        let terminal = self.terminal.lock();
+        let told = terminal
+            .folder()
+            .filter(|folder| !is_here(&folder.host))
+            .and_then(|folder| folder.path.to_str());
+
+        told.or_else(|| folder_in_a_title(terminal.title()))
+            .map(str::to_owned)
+    }
+
+    pub fn last_line(&self) -> String {
+        self.terminal.lock().line_of_the_cursor()
     }
 
     pub fn pieces(&self) -> u64 {

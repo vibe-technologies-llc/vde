@@ -4860,6 +4860,7 @@ dependencies = [
  "vde-vt",
  "vde-words",
  "vde-words-build",
+ "vde-work",
 ]
 
 [[package]]

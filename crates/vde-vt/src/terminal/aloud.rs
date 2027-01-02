@@ -5,6 +5,7 @@ use crate::Row;
 pub struct LineAloud {
     pub number: u64,
     pub letters: Vec<String>,
+    pub columns: Vec<u16>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +21,12 @@ pub struct ScreenAloud {
 }
 
 impl Terminal {
+    pub fn line_of_the_cursor(&self) -> String {
+        let row = self.grid().whole_row(self.cursor().row);
+
+        row.text_in(0..row.used() as u16)
+    }
+
     pub fn aloud(&self) -> ScreenAloud {
         let size = self.settings.size;
         let on_screen = self.first_line_on_screen();
@@ -58,9 +65,12 @@ impl Terminal {
                 });
             }
 
+            let (columns, letters) = letters_in(row, used).unzip();
+
             lines.push(LineAloud {
                 number,
-                letters: letters_in(row, used).collect(),
+                letters,
+                columns,
             });
         }
 
@@ -76,8 +86,8 @@ impl Terminal {
     }
 }
 
-fn letters_in(row: &Row, until: usize) -> impl Iterator<Item = String> {
+fn letters_in(row: &Row, until: usize) -> impl Iterator<Item = (u16, String)> {
     (0..until as u16)
-        .map(|column| row.text_in(column..column + 1))
-        .filter(|letter| !letter.is_empty())
+        .map(|column| (column, row.text_in(column..column + 1)))
+        .filter(|(_, letter)| !letter.is_empty())
 }

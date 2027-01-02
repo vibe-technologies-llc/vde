@@ -409,7 +409,7 @@ impl<A: App> Window<A> {
         self.raise_what_is_open(now)?;
         self.sync_pointer(now);
         self.draw(now)?;
-        self.tell_the_screen_reader();
+        self.tell_the_screen_reader(now);
         self.place_the_composing();
         self.stage.show();
 
@@ -441,10 +441,10 @@ impl<A: App> Window<A> {
         Ok(())
     }
 
-    fn tell_the_screen_reader(&mut self) {
+    fn tell_the_screen_reader(&mut self, now: Instant) {
         let has_the_keys = self.has_the_keys();
 
-        self.listening.tells(&mut self.face, has_the_keys);
+        self.listening.tells(&mut self.face, has_the_keys, now);
     }
 
     fn has_the_keys(&self) -> bool {
@@ -790,6 +790,7 @@ impl<A: App> Window<A> {
             .chain(of_the_menus)
             .chain(self.behind.as_ref().and_then(|behind| behind.moves_at(now)))
             .chain(self.touch.until())
+            .chain(self.listening.tells_again_at(&self.face))
             .chain(self.growing.as_ref().and_then(|growing| {
                 growing.goes_on_at(!self.wire.is_what_is_carried_wanted(), now)
             }))

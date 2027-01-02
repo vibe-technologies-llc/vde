@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use crate::{
     event::{Any, Event, Kind, Target},
     node::{Node, State, Urgency},
-    text::{change, slice},
+    text::{changes as changes_of_a_text, slice},
 };
 
 pub const WINDOW_ITSELF: u64 = 0;
@@ -216,9 +216,9 @@ fn text_changed(at: Target, old: &Node, new: &Node, events: &mut Vec<Event>) {
 
     let (before, after) = (&*old.pages, &*new.pages);
 
-    let changed = change(before, after);
+    let changed = changes_of_a_text(before, after);
 
-    if let Some(changed) = &changed {
+    for changed in &changed {
         let start = after.letters_before(changed.at);
 
         for (detail, pages, range) in [
@@ -239,7 +239,7 @@ fn text_changed(at: Target, old: &Node, new: &Node, events: &mut Vec<Event>) {
         }
     }
 
-    if changed.is_some() || old.caret != new.caret {
+    if !changed.is_empty() || old.caret != new.caret {
         let caret = counted(after.letters_before(new.caret));
 
         events.push(Event::object(

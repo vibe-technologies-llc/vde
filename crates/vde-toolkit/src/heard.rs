@@ -14,6 +14,7 @@ use vde_widgets::{
 use vde_words::{common, numbers};
 
 use crate::{
+    grid::GridAloud,
     page::{Deed, Field, Fields, Target, Widened, Widening},
     words,
 };
@@ -93,9 +94,36 @@ pub(crate) struct Heard {
 }
 
 #[derive(Debug)]
+struct Lines {
+    text: String,
+    starts: Vec<usize>,
+    first: u64,
+}
+
+#[derive(Debug)]
 struct Paged {
     text: Rope,
     wraps_at: Option<usize>,
+}
+
+impl Pages for Lines {
+    fn len(&self) -> usize {
+        self.text.len()
+    }
+
+    fn chunk_at(&self, _at: usize) -> (&str, usize) {
+        (&self.text, 0)
+    }
+
+    fn first_line(&self) -> Option<u64> {
+        Some(self.first)
+    }
+
+    fn start_of_line(&self, line: u64) -> Option<usize> {
+        let place = usize::try_from(line.checked_sub(self.first)?).ok()?;
+
+        self.starts.get(place).copied()
+    }
 }
 
 impl Pages for Paged {
@@ -209,6 +237,82 @@ impl Label {
                     wraps_at,
                 }),
                 anchor,
+                caret,
+                seen,
+            }),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn written_in_cells(
+        self,
+        aloud: &GridAloud,
+        (area, (wide, tall)): (Rect, (f32, f32)),
+        node: Rect,
+    ) -> Self {
+        let mut lines = Lines {
+            text: String::new(),
+            starts: Vec::with_capacity(aloud.lines.len()),
+            first: aloud.lines.first().map_or(0, |line| line.number),
+        };
+        let mut seen = Vec::with_capacity(aloud.lines.len());
+        let mut caret = None;
+        let left = area.x - node.x;
+
+        for (row, line) in aloud.lines.iter().enumerate() {
+            let start = lines.text.len();
+            let mut letters = Vec::with_capacity(line.letters.len() + 1);
+            let mut reached = 0;
+
+            for (place, (letter, column)) in line.letters.iter().zip(&line.columns).enumerate() {
+                let at = lines.text.len();
+
+                if aloud.caret == Some((row, place)) {
+                    caret = Some(at);
+                }
+
+                reached = line.columns.get(place + 1).copied().unwrap_or(column + 1);
+                lines.text.push_str(letter);
+                letters.push(SeenLetter {
+                    start: at,
+                    end: lines.text.len(),
+                    left: left + f32::from(*column) * wide,
+                    right: left + f32::from(reached) * wide,
+                });
+            }
+
+            if aloud.caret == Some((row, line.letters.len())) {
+                caret = Some(lines.text.len());
+            }
+
+            if row + 1 < aloud.lines.len() {
+                let end = left + f32::from(reached) * wide;
+
+                letters.push(SeenLetter {
+                    start: lines.text.len(),
+                    end: lines.text.len() + 1,
+                    left: end,
+                    right: end,
+                });
+                lines.text.push('\n');
+            }
+
+            lines.starts.push(start);
+            seen.push(SeenRow {
+                range: start..lines.text.len(),
+                top: area.y - node.y + row as f32 * tall,
+                height: tall,
+                letters,
+            });
+        }
+
+        let caret = caret.unwrap_or(lines.text.len());
+
+        Self {
+            written: Some(Written {
+                pages: Arc::new(lines),
+                anchor: caret,
                 caret,
                 seen,
             }),
@@ -589,7 +693,8 @@ fn role_of<M>(deed: &Deed<M>) -> Option<Role> {
             ..
         } => Role::SpinButton,
         Deed::Type { .. } | Deed::Letters { .. } => Role::Entry,
-        Deed::Edit { .. } | Deed::Cells => Role::Editor,
+        Deed::Edit { .. } => Role::Editor,
+        Deed::Cells => Role::Terminal,
         Deed::Picks(_) => Role::List,
         Deed::Pick { .. } => Role::ListItem,
         Deed::Stroke { pad: Some(_), .. } => Role::Slider,
@@ -806,7 +911,11 @@ fn node_of<M>(
                 .with(State::SelectableText);
         }
 
-        Deed::Cells => node.acts.focus = true,
+        Deed::Cells => {
+            node.acts.focus = true;
+            node.written = label.written;
+            node.states = node.states.with(State::MultiLine);
+        }
 
         Deed::Edit { .. } => {
             node.acts.mark = true;

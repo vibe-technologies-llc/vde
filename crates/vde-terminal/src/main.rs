@@ -22,11 +22,13 @@ mod pane;
 mod paned;
 #[cfg(test)]
 mod pictures;
+mod remote;
 mod schemes;
 mod searching;
 mod shell;
 mod shells;
 mod things;
+mod transfer;
 mod view;
 mod waiting;
 mod words;

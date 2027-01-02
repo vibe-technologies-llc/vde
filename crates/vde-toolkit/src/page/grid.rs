@@ -66,7 +66,19 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         }
 
         self.grids.push(LaidGrid { region, ..laid });
-        self.call(who, || Label::named(grid.name.clone()));
+        self.call(who, || {
+            let label = Label::named(grid.name.clone());
+
+            match &grid.aloud {
+                Some(aloud) => {
+                    let shown = written.moved(0.0, -grid.cells.shift);
+
+                    label.written_in_cells(&aloud(), (shown, cell), rect)
+                }
+
+                None => label,
+            }
+        });
         self.target(who, rect, Deed::Cells, grid.menu.clone());
     }
 

@@ -377,6 +377,7 @@ impl Costed {
                 said: Rc::new(Said::Fits),
                 menu: None,
                 over: None,
+                aloud: None,
             })),
         }
     }

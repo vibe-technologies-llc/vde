@@ -523,6 +523,7 @@ impl Gallery {
             said: Rc::new(|_| Message::Screen),
             menu: None,
             over: None,
+            aloud: None,
         }))
     }
 

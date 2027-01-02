@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use vde_core::{Held, Key, KeyEvent, Modifiers, Stroke};
-use vde_toolkit::{GridAt, wayland::PointerButton};
+use vde_toolkit::{GridAt, wayland::PointerButton, widgets::PaneId};
 use vde_vt::{Found, LinkSeen, NamedPointer, Point, Terminal};
 
 use super::{Pane, Wanted, point_in};
@@ -25,6 +25,7 @@ pub(super) struct Reaching {
 pub struct Offered {
     pub thing: Option<Thing>,
     pub has_a_selection: bool,
+    pub pane: PaneId,
     shell: Option<Arc<Shell>>,
     at: Option<GridAt>,
 }
@@ -43,6 +44,23 @@ impl Reaching {
 }
 
 impl Offered {
+    pub fn is_connected_by_ssh(&self) -> bool {
+        self.shell
+            .as_ref()
+            .is_some_and(|shell| shell.is_connected_by_ssh())
+    }
+
+    pub fn path_there(&self) -> Option<String> {
+        let terminal = self.shell.as_ref()?.terminal();
+        let at = point_in(&terminal, self.at?);
+
+        terminal
+            .paths_at(at.line, at.column)
+            .into_iter()
+            .next()
+            .map(|seen| seen.path)
+    }
+
     pub fn output(&self) -> Option<Output> {
         let terminal = self.shell.as_ref()?.terminal();
 
@@ -165,6 +183,7 @@ impl Pane {
         Offered {
             thing: self.reaching.thing.clone(),
             has_a_selection: self.has_a_selection,
+            pane: self.id,
             shell: self.shell().cloned(),
             at: self.reaching.at,
         }

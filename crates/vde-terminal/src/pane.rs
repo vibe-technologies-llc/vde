@@ -13,15 +13,15 @@ use std::{
 use vde_core::{Key, KeyEvent, Modifiers, Stroke};
 use vde_pty::Program;
 use vde_toolkit::{
-    Element, GridAt, GridFit, GridSaid, Menus, Tone,
+    Element, GridAloud, GridAt, GridFit, GridLine, GridSaid, Menus, Tone,
     config::{self, TerminalCursor, TerminalRightClick, state_file},
     wayland::PointerButton,
     widgets::PaneId,
 };
 use vde_vt::{
     Button, By, CellSize, Colours, CommandSeen, CursorShape, GridSize, MouseAction, MouseEncoding,
-    MouseEvent, MouseTracking, NamedPointer, Pasting, Point, Position, Scroll, Settings, Terminal,
-    pasted, reported, typed,
+    MouseEvent, MouseTracking, NamedPointer, Pasting, Point, Position, ScreenAloud, Scroll,
+    Settings, Terminal, pasted, reported, typed,
 };
 
 pub use self::reaching::{Offered, Output};
@@ -807,6 +807,11 @@ impl Pane {
                     .name(),
                 said: Rc::new(said),
                 menu: Some(menu),
+                aloud: self.shell().map(|shell| {
+                    let shell = Arc::clone(shell);
+
+                    Rc::new(move || spoken(shell.terminal().aloud())) as Rc<dyn Fn() -> GridAloud>
+                }),
             }),
         ))
     }
@@ -832,6 +837,21 @@ impl Drop for Pane {
         if let Some(shell) = self.shell() {
             shell.hang_up();
         }
+    }
+}
+
+fn spoken(screen: ScreenAloud) -> GridAloud {
+    GridAloud {
+        caret: screen.caret.map(|caret| (caret.line, caret.letter)),
+        lines: screen
+            .lines
+            .into_iter()
+            .map(|line| GridLine {
+                number: line.number,
+                letters: line.letters,
+                columns: line.columns,
+            })
+            .collect(),
     }
 }
 

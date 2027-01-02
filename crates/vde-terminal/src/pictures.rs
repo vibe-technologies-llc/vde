@@ -20,11 +20,13 @@ use vde_toolkit::{
 use vde_vt::Scroll;
 
 use crate::{
-    app::{Find, Message, Paning, Reach, Terminals},
+    app::{Carry, Find, Message, Paning, Reach, Terminals},
     asked::Start,
     keybinds::Keying,
     pane::Pane,
     paned,
+    remote::tests::made_by,
+    transfer::{Transfer, What},
 };
 
 const ENDED: &str = "printf 'me@lakehouse: Permission denied (publickey).\\r\\n'; exit 255";
@@ -366,4 +368,65 @@ fn opens_there(window: &mut Offscreen<Terminals>, script: &str) {
         window.hears_what_is_posted();
         thread::sleep(Duration::from_millis(5));
     }
+}
+
+fn sent(files: &[&str]) -> Transfer {
+    Transfer {
+        connection: made_by("ssh mara@lakehouse"),
+        what: What::Send {
+            files: files.iter().map(Into::into).collect(),
+            to: Some("~/boats".to_owned()),
+        },
+    }
+}
+
+#[test]
+#[ignore = "draws pictures to look at"]
+fn files_sent_to_another_computer_are_drawn_to_be_looked_at() {
+    let light = Settings {
+        appearance: Appearance::Light,
+        ..Settings::default()
+    };
+
+    let folder = env::temp_dir().join(format!("vde-terminal-drawn-files-{}", process::id()));
+
+    fs::create_dir_all(&folder).unwrap();
+    symlink("/bin/sh", folder.join("ssh")).unwrap();
+
+    let there = format!(
+        "{} -c \"printf 'me@lakehouse:~$ \\033]2;vim notes\\007'; read word\" me@lakehouse",
+        folder.join("ssh").display()
+    );
+
+    for (look, settings) in [("dark", &Settings::default()), ("light", &light)] {
+        drawn(&format!("files-sent-{look}"), settings, |window| {
+            window.app_mut().path = folder.clone().into_os_string();
+            opens_there(window, &there);
+
+            let pane = window.app().focused().unwrap().id;
+            let files = [
+                "timetable.txt",
+                "a very long name of a boat that never sails.odt",
+            ];
+
+            window.says(Message::Carry(Carry::Chosen(
+                pane,
+                files.map(Into::into).to_vec(),
+            )));
+        });
+
+        drawn(&format!("files-lost-{look}"), settings, |window| {
+            let start = Start {
+                command: ["/bin/sh", "-c", "echo Connection refused; exit 1"]
+                    .map(Into::into)
+                    .to_vec(),
+                ..sent(&["/home/mara/timetable.txt"]).start()
+            };
+
+            window.app_mut().opens_a_tab(start);
+            window.says(Message::UsualZoom);
+        });
+    }
+
+    fs::remove_dir_all(&folder).unwrap();
 }

@@ -17,7 +17,7 @@ seen answer sooner goes first.
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
 - Begun: the Task Manager laid out anew (`vde-tasks` whole), start menu and panels in screenshots, `vde-pdf` (reading), the color picker, the
-  keyboard on the screen and the pointer without a mouse, a desktop that stands when memory for its pictures runs out, and for `vde-terminal` sent files and screen readers.
+  keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
 - Chosen by the user and built one after another, so please leave how these look: Files, Disks, Disk Usage, Archives, Downloads, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
   editor for it, the start menu, Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording,
   first start, weather, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
@@ -247,12 +247,9 @@ Asked for by the user. None of it needs a program of a maker, a driver of its ow
   the place it was left at. Checked against known test films and measured, not by eye. Designs to choose from come first.
 - [S] How `vde-play` decodes, settled before it is begun: Vulkan Video is there already, but not on every card and for every format, and decoders by the processor for H.264, HEVC,
   VP9 and AV1 hardly exist in pure Rust. The person is asked before a C library is taken in.
-- [M] `vde-terminal`: files are sent over the line to the computer a tab is on. From vibeterm `remote.rs` and `transfer.rs`.
 - [S] `vde-terminal`: pictures tried with the programs that send them (`kitten icat`, `chafa`, `yazi`), in kitty's protocol with and without placeholders. They are
   decoded and drawn, but a picture from a file of another computer is only known by who is in front at that moment, while vibeterm also
   remembers it for a while (`shell.rs`, `may_be_from_elsewhere`).
-- [M] `vde-terminal`: what is written told to screen readers, and the lines walked by their keys. A grid is an editor without text to them now.
-  `vde-vt` has `ScreenAloud` and `LineAloud`. From vibeterm `aloud.rs`, `app/speaking.rs` and `vibeterm-ui/src/aloud.rs`.
 - [L] `vde-fetch`: a download manager that is measurably faster and safer than aria2, with a window that is pleasant to use.
   - Use: what the window still lacks: the list of what runs over the button in the taskbar.
   - Where links come from: an extension for Firefox and Chromium that hands a download over with its cookies.

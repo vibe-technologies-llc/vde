@@ -4,7 +4,7 @@ use std::{collections::HashMap, num::NonZeroU32, rc::Rc, sync::Arc};
 
 use vde_core::{Picture, Pixels, Rgb, Seen, Size};
 use vde_toolkit::{
-    Grid, GridSaid, GridScroll, Menus, Turned,
+    Grid, GridAloud, GridSaid, GridScroll, Menus, Turned,
     render::{
         CellCursor, CellCursorShape, CellGround, CellLetter, CellLine, CellPicture, CellPlace,
         CellRow, CellText, Cells, Underlined,
@@ -61,6 +61,7 @@ pub struct Showing<M> {
     pub pointer: &'static str,
     pub said: Turned<M, GridSaid>,
     pub menu: Option<Menus<M>>,
+    pub aloud: Option<Rc<dyn Fn() -> GridAloud>>,
 }
 
 impl Screen {
@@ -213,6 +214,7 @@ impl Screen {
             said: showing.said,
             menu: showing.menu,
             over: None,
+            aloud: showing.aloud,
         }
     }
 }

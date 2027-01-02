@@ -548,6 +548,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-vt",
             "vde-words",
             "vde-words-build",
+            "vde-work",
         ],
     ),
     ("vde-tether", &[]),

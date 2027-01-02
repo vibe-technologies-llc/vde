@@ -94,7 +94,7 @@ impl Terminals {
         self.has_the_keys && self.is_in_sight(pane)
     }
 
-    fn is_in_sight(&self, pane: PaneId) -> bool {
+    pub(super) fn is_in_sight(&self, pane: PaneId) -> bool {
         !self.own.is_in_front() && self.tabs.focused().is_shown(pane)
     }
 
@@ -104,7 +104,7 @@ impl Terminals {
             .map_or_else(String::new, |place| place.title.clone())
     }
 
-    fn marks(&mut self, pane: PaneId, mark: Mark) {
+    pub(super) fn marks(&mut self, pane: PaneId, mark: Mark) {
         if self.is_used(pane) {
             return;
         }
@@ -225,7 +225,7 @@ impl Terminals {
         }
     }
 
-    fn shows_the_pane(&mut self, pane: PaneId) {
+    pub(super) fn shows_the_pane(&mut self, pane: PaneId) {
         let Some(tab) = self.tabs.tab_of(pane) else {
             return;
         };

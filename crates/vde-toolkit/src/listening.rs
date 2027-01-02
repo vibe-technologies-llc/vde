@@ -1,4 +1,8 @@
-use std::{collections::HashMap, sync::LazyLock, time::Instant};
+use std::{
+    collections::HashMap,
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
 
 use vde_aloud::{Aloud, Program, Urgency, Voice};
 use vde_wayland::Waker;
@@ -9,10 +13,13 @@ use crate::{
     heard::Does,
 };
 
+const BETWEEN_TWO_SCREENS: Duration = Duration::from_millis(60);
+
 pub(crate) struct Listening {
     voice: Option<Voice>,
     does: HashMap<u64, Does>,
     had_the_keys: bool,
+    told_at: Option<Instant>,
 }
 
 impl Listening {
@@ -42,6 +49,7 @@ impl Listening {
             voice,
             does: HashMap::new(),
             had_the_keys: false,
+            told_at: None,
         }
     }
 
@@ -70,7 +78,13 @@ impl Listening {
         }
     }
 
-    pub fn tells<A: App>(&mut self, face: &mut Face<A>, has_the_keys: bool) {
+    pub fn tells_again_at<A: App>(&self, face: &Face<A>) -> Option<Instant> {
+        self.told_at
+            .filter(|_| face.is_heard && face.is_untold && face.shows_cells())
+            .map(|told_at| told_at + BETWEEN_TWO_SCREENS)
+    }
+
+    pub fn tells<A: App>(&mut self, face: &mut Face<A>, has_the_keys: bool, now: Instant) {
         let Some(voice) = self.voice.as_ref().filter(|_| face.is_heard) else {
             return;
         };
@@ -79,7 +93,16 @@ impl Listening {
             return;
         }
 
+        let comes_too_soon = self
+            .tells_again_at(face)
+            .is_some_and(|tells_again_at| now < tells_again_at);
+
+        if comes_too_soon && has_the_keys == self.had_the_keys {
+            return;
+        }
+
         face.is_untold = false;
+        self.told_at = Some(now);
         self.had_the_keys = has_the_keys;
 
         let heard = face.heard(has_the_keys);

@@ -45,6 +45,14 @@ pub trait Pages: Send + Sync + fmt::Debug {
     fn row_around(&self, _at: usize) -> Option<Range<usize>> {
         None
     }
+
+    fn first_line(&self) -> Option<u64> {
+        None
+    }
+
+    fn start_of_line(&self, _line: u64) -> Option<usize> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +77,69 @@ impl Pages for String {
 
     fn chunk_at(&self, _at: usize) -> (&str, usize) {
         (self, 0)
+    }
+}
+
+#[derive(Debug)]
+struct After<'a> {
+    pages: &'a dyn Pages,
+    from: usize,
+}
+
+impl Pages for After<'_> {
+    fn len(&self) -> usize {
+        self.pages.len() - self.from
+    }
+
+    fn chunk_at(&self, at: usize) -> (&str, usize) {
+        let (chunk, start) = self.pages.chunk_at(at + self.from);
+
+        match self.from.checked_sub(start) {
+            Some(before) => (chunk.get(before..).unwrap_or_default(), 0),
+            None => (chunk, start - self.from),
+        }
+    }
+}
+
+pub fn changes(before: &dyn Pages, after: &dyn Pages) -> Vec<Change> {
+    let (gone, come) = scrolled(before, after);
+
+    let of_the_rest = change(
+        &After {
+            pages: before,
+            from: gone,
+        },
+        &After {
+            pages: after,
+            from: come,
+        },
+    );
+    let at_the_top = (gone + come > 0).then_some(Change {
+        at: 0,
+        gone: 0..gone,
+        come: 0..come,
+    });
+
+    at_the_top
+        .into_iter()
+        .chain(of_the_rest.map(|change| Change {
+            at: change.at + come,
+            gone: change.gone.start + gone..change.gone.end + gone,
+            come: change.come.start + come..change.come.end + come,
+        }))
+        .collect()
+}
+
+fn scrolled(before: &dyn Pages, after: &dyn Pages) -> (usize, usize) {
+    let (Some(was), Some(is)) = (before.first_line(), after.first_line()) else {
+        return (0, 0);
+    };
+    let up_to = |pages: &dyn Pages, line| pages.start_of_line(line).unwrap_or(pages.len());
+
+    if is > was {
+        (up_to(before, is), 0)
+    } else {
+        (0, up_to(after, was))
     }
 }
 
@@ -305,7 +376,7 @@ pub fn unit_around(pages: &dyn Pages, at: usize, unit: Unit) -> Range<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Change, Pages, Unit, change, slice, unit_around};
+    use super::{Change, Pages, Unit, change, changes, slice, unit_around};
 
     #[derive(Debug)]
     struct InPieces(Vec<&'static str>);
@@ -373,6 +444,67 @@ mod tests {
                 come: 0..2,
             })
         );
+    }
+
+    #[derive(Debug)]
+    struct Screen(u64, &'static str);
+
+    impl Pages for Screen {
+        fn len(&self) -> usize {
+            self.1.len()
+        }
+
+        fn chunk_at(&self, _at: usize) -> (&str, usize) {
+            (self.1, 0)
+        }
+
+        fn first_line(&self) -> Option<u64> {
+            Some(self.0)
+        }
+
+        fn start_of_line(&self, line: u64) -> Option<usize> {
+            let before = usize::try_from(line.checked_sub(self.0)?).ok()?;
+
+            std::iter::once(0)
+                .chain(self.1.match_indices('\n').map(|(at, _)| at + 1))
+                .nth(before)
+        }
+    }
+
+    #[test]
+    fn a_screen_that_scrolls_loses_its_first_lines_and_gains_its_last_ones_alone() {
+        let told = |before: &Screen, after: &Screen| -> Vec<(usize, String, String)> {
+            changes(before, after)
+                .into_iter()
+                .map(|change| {
+                    (
+                        change.at,
+                        slice(before, change.gone),
+                        slice(after, change.come),
+                    )
+                })
+                .collect()
+        };
+        let text = |text: &str| text.to_owned();
+        let early = Screen(4, "one\ntwo\nthree");
+        let late = Screen(5, "two\nthree\nfour");
+
+        assert_eq!(
+            told(&early, &late),
+            [(0, text("one\n"), text("")), (9, text(""), text("\nfour"))]
+        );
+        assert_eq!(
+            told(&late, &early),
+            [(0, text(""), text("one\n")), (13, text("\nfour"), text(""))]
+        );
+        assert_eq!(
+            told(&early, &Screen(90, "far\non")),
+            [
+                (0, text("one\ntwo\nthree"), text("")),
+                (0, text(""), text("far\non"))
+            ]
+        );
+        assert_eq!(told(&early, &Screen(4, "one\ntwo\nthree")), []);
     }
 
     #[test]

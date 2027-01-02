@@ -9,6 +9,7 @@ use vde_core::path_of;
 use crate::{
     errand::{Does, Errand, in_hex, out_of_hex},
     error::{Error, Result},
+    transfer::Transfer,
 };
 
 pub const HELP: &str = "\
@@ -44,6 +45,7 @@ pub struct Start {
     pub environment: Option<Vec<(OsString, OsString)>>,
     pub ticket: Option<u64>,
     pub reaches: Option<String>,
+    pub transfer: Option<Box<Transfer>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -296,6 +298,7 @@ impl Start {
                 .filter(|name| !name.is_empty())
                 .and_then(out_of_hex)
                 .and_then(|name| name.into_string().ok()),
+            transfer: None,
         }
     }
 }
@@ -463,6 +466,7 @@ mod tests {
             ]),
             ticket: Some(9),
             reaches: Some("lakehouse; 湖".to_owned()),
+            transfer: None,
         };
 
         for asked in [Start::default(), start(None, &["htop"]), odd] {

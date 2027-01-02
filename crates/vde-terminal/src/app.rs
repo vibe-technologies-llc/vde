@@ -1,4 +1,5 @@
 mod answering;
+mod carrying;
 mod finding;
 mod keeping;
 mod moving;
@@ -28,6 +29,7 @@ use vde_vt::{Clipboard, Event, Scroll};
 use vde_words::common;
 
 pub use self::{
+    carrying::Carry,
     finding::{Find, Finding},
     keeping::AGAIN,
     moving::Moved,
@@ -85,6 +87,7 @@ pub enum Message {
     About,
     Find(Find),
     Reach(Reach),
+    Carry(Carry),
     Asked(Told),
 }
 
@@ -108,7 +111,7 @@ pub struct Terminals {
     early: Vec<(PaneId, Early)>,
     last_fit: LastFit,
     has_the_keys: bool,
-    path: OsString,
+    pub(crate) path: OsString,
     icon: Option<Picture>,
     big_icon: Option<Picture>,
 }
@@ -342,6 +345,7 @@ impl Terminals {
         match news {
             News::Touched => {
                 self.searches_what_is_new(pane);
+                self.follows_what_is_carried(pane);
 
                 if let Some(pane) = self.panes.get_mut(&pane) {
                     pane.is_touched();
@@ -496,6 +500,13 @@ impl Terminals {
                 self.tells_who_asked_for(id);
             }
 
+            Message::Grid(pane, GridSaid::Brought(files))
+                if self.reached_by_ssh(pane).is_some() =>
+            {
+                self.turns_to_the_pane(pane);
+                self.asks_to_send(pane, files, desk);
+            }
+
             Message::Grid(pane, said) => {
                 let wanted = self.said_in(pane, said);
 
@@ -586,6 +597,7 @@ impl Terminals {
             Message::About => desk.show_the_about(),
             Message::Find(find) => self.finds(find),
             Message::Reach(reach) => self.reaches(reach, desk),
+            Message::Carry(carry) => self.carries(carry, desk),
             Message::Asked(told) => self.is_asked(told, desk),
         }
     }
@@ -910,6 +922,11 @@ impl App for Terminals {
                     .into_iter()
                     .map(|(icon, text, there)| Command::new(icon, text, Message::There(there))),
             );
+            all.push(new(
+                Icon::Upload,
+                words::send_files(),
+                Message::Carry(Carry::ChooseFiles),
+            ));
         }
 
         if self.own.is_in_front() {
@@ -991,6 +1008,10 @@ impl App for Terminals {
 }
 
 fn title_of(start: &Start) -> String {
+    if let Some(transfer) = &start.transfer {
+        return transfer.title();
+    }
+
     start.command.first().map_or_else(
         || words::terminal().to_owned(),
         |program| {
