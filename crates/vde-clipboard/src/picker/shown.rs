@@ -5,10 +5,11 @@ use vde_emoji::{Book, Group, Item, Lately, Set, Takes};
 use crate::words;
 
 pub const COLUMNS: usize = 8;
-pub const NUMBERED: usize = COLUMNS;
+pub const LATELY: usize = COLUMNS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
+    Recent,
     Emoji(Group),
     Symbols,
     Letters,
@@ -21,13 +22,14 @@ pub struct Cell {
     pub name: &'static str,
     pub capital: Option<&'static str>,
     pub takes: Takes,
+    pub is_an_emoji: bool,
     pub column: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Line {
     Heading(String),
-    Numbered(Range<usize>),
+    Lately(Range<usize>),
     Cells(Range<usize>),
     Letters(Option<char>, Range<usize>),
 }
@@ -48,7 +50,8 @@ pub struct Shown {
 }
 
 impl Tab {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
+        Self::Recent,
         Self::Emoji(Group::Smileys),
         Self::Emoji(Group::People),
         Self::Emoji(Group::Animals),
@@ -81,31 +84,52 @@ impl Cell {
             name: item.name(),
             capital: item.capital(),
             takes: item.takes(),
+            is_an_emoji: item.group().set() == Set::Emoji,
             column,
         }
     }
 }
 
+impl Cell {
+    pub fn as_a_picture(&self, text: &str) -> String {
+        const AS_A_PICTURE: char = '\u{fe0f}';
+
+        let mut letters = text.chars();
+
+        let is_one_letter = letters.next().is_some() && letters.next().is_none();
+        let mut shown = text.to_owned();
+
+        if self.is_an_emoji && is_one_letter {
+            shown.push(AS_A_PICTURE);
+        }
+
+        shown
+    }
+}
+
 impl Line {
-    const fn tall(&self) -> f32 {
+    const fn tall(&self, is_the_first: bool) -> f32 {
         match self {
-            Self::Heading(_) => 26.0,
-            Self::Numbered(_) => 48.0,
-            Self::Cells(_) | Self::Letters(..) => 40.0,
+            Self::Heading(_) if is_the_first => 26.0,
+            Self::Heading(_) => 32.0,
+            Self::Lately(_) | Self::Cells(_) | Self::Letters(..) => 40.0,
         }
     }
 
     pub fn cells(&self) -> Range<usize> {
         match self {
             Self::Heading(_) => 0..0,
-            Self::Numbered(cells) | Self::Cells(cells) | Self::Letters(_, cells) => cells.clone(),
+            Self::Lately(cells) | Self::Cells(cells) | Self::Letters(_, cells) => cells.clone(),
         }
     }
 }
 
 impl Shown {
     pub fn all(book: &Book, lately: &Lately) -> Self {
-        let mut shown = Self::default();
+        let mut shown = Self {
+            tabs: vec![(Tab::Recent, 0.0)],
+            ..Self::default()
+        };
 
         shown.add_those_used(book, lately);
 
@@ -113,13 +137,7 @@ impl Shown {
             let tab = Tab::of(group);
 
             if shown.tabs.last().is_none_or(|(last, _)| *last != tab) {
-                let top = if shown.tabs.is_empty() {
-                    0.0
-                } else {
-                    shown.tall
-                };
-
-                shown.tabs.push((tab, top));
+                shown.tabs.push((tab, shown.tall));
             }
 
             shown.add_a_line(Line::Heading(book.group_name(group).to_owned()));
@@ -147,6 +165,8 @@ impl Shown {
         let (best, others): (Vec<_>, Vec<_>) =
             sets.into_iter().partition(|(set, _)| Some(*set) == first);
 
+        let is_of_one_kind = found.iter().all(|item| Some(item.group().set()) == first);
+
         for (set, heading) in best.into_iter().chain(others) {
             let mut of_it = found
                 .iter()
@@ -155,7 +175,10 @@ impl Shown {
                 .peekable();
 
             if of_it.peek().is_some() {
-                shown.add_a_line(Line::Heading(heading.to_owned()));
+                if !is_of_one_kind {
+                    shown.add_a_line(Line::Heading(heading.to_owned()));
+                }
+
                 shown.add_a_grid(of_it, lately);
             }
         }
@@ -164,7 +187,7 @@ impl Shown {
     }
 
     fn add_a_line(&mut self, line: Line) {
-        let tall = line.tall();
+        let tall = line.tall(self.lines.is_empty());
 
         self.lines.push(Placed {
             line,
@@ -176,7 +199,7 @@ impl Shown {
 
     fn add_those_used(&mut self, book: &Book, lately: &Lately) {
         for known in lately
-            .often_then_latest(NUMBERED)
+            .often_then_latest(LATELY)
             .into_iter()
             .filter_map(|used| book.known(used))
         {
@@ -192,7 +215,7 @@ impl Shown {
 
         if !self.cells.is_empty() {
             self.add_a_line(Line::Heading(words::lately().to_owned()));
-            self.add_a_line(Line::Numbered(0..self.cells.len()));
+            self.add_a_line(Line::Lately(0..self.cells.len()));
         }
     }
 

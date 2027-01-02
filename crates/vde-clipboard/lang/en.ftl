@@ -5,7 +5,6 @@ pin = Pin
 edit = Edit
 open-the-link = Open link
 save-the-picture = Save image
-type-to-search = Search
 remove = Delete
 saved-to-pictures = Saved to Pictures
 picture-not-saved = The image could not be saved

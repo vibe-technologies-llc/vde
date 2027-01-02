@@ -20,14 +20,15 @@ use vde_words::common;
 
 pub use self::{lately::Remembered, layout::OpensAt};
 use self::{
-    layout::VIEW,
-    shown::{Cell, Line, NUMBERED, Shown},
+    layout::{ABOVE_THE_LINES, VIEW},
+    shown::{Cell, LATELY, Line, Shown},
 };
 use crate::{Keeper, kept::Heard, kind, layout::growth_of, words};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Card,
+    EndOfTheField,
     Tab(usize),
     Cell(usize),
     Lane,
@@ -40,6 +41,7 @@ pub enum Part {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Message {
     Insert(usize),
+    InsertTheCapital(usize),
     Copy(usize),
     ShowTones(usize),
 }
@@ -75,6 +77,7 @@ pub struct Picker {
     pressed: Option<Part>,
     scrolled: f32,
     glides: bool,
+    is_scrolled_by_hand: bool,
     toning: Option<Toning>,
     gathered: Vec<(String, &'static str)>,
     held: Modifiers,
@@ -108,6 +111,7 @@ impl Picker {
             pressed: None,
             scrolled: 0.0,
             glides: false,
+            is_scrolled_by_hand: false,
             toning: None,
             gathered: Vec::new(),
             held: Modifiers::NONE,
@@ -130,9 +134,9 @@ impl Picker {
     }
 
     fn most_scrolled(&self) -> f32 {
-        const UNDER_THE_LAST: f32 = 6.0;
+        const UNDER_THE_LAST: f32 = 10.0;
 
-        (self.shown().tall + UNDER_THE_LAST - VIEW).max(0.0)
+        (ABOVE_THE_LINES + self.shown().tall + UNDER_THE_LAST - VIEW).max(0.0)
     }
 
     fn named(&self) -> Option<&Cell> {
@@ -149,6 +153,11 @@ impl Picker {
             .flatten()
     }
 
+    fn stop_seeking(&mut self) {
+        self.field = TextField::default();
+        self.seek();
+    }
+
     fn seek(&mut self) {
         let query = self.query();
 
@@ -156,6 +165,7 @@ impl Picker {
         self.chosen = 0;
         self.scrolled = 0.0;
         self.glides = false;
+        self.is_scrolled_by_hand = false;
         self.pointed = None;
         self.toning = None;
     }
@@ -167,6 +177,7 @@ impl Picker {
 
     fn choose(&mut self, at: usize) {
         self.chosen = at;
+        self.is_scrolled_by_hand = false;
         self.pointed = None;
 
         let Some(placed) = self.shown().line_of(at) else {
@@ -184,8 +195,8 @@ impl Picker {
 
         if top - heading < self.scrolled {
             self.scroll_to(top - heading, true);
-        } else if bottom > self.scrolled + VIEW {
-            self.scroll_to(bottom - VIEW, true);
+        } else if bottom + ABOVE_THE_LINES > self.scrolled + VIEW {
+            self.scroll_to(bottom + ABOVE_THE_LINES - VIEW, true);
         }
     }
 
@@ -219,8 +230,7 @@ impl Picker {
             .find(|cells| !cells.is_empty());
 
         if self.found.is_some() {
-            self.field = TextField::default();
-            self.seek();
+            self.stop_seeking();
         }
 
         self.chosen = first.map_or(0, |cells| cells.start);
@@ -448,10 +458,7 @@ impl Picker {
         match key {
             Key::Escape if self.field.text.is_empty() => self.leave(desk),
 
-            Key::Escape => {
-                self.field = TextField::default();
-                self.seek();
-            }
+            Key::Escape => self.stop_seeking(),
 
             Key::Up => self.step_a_line(false, 1),
             Key::Down => self.step_a_line(true, 1),
@@ -499,13 +506,13 @@ impl Picker {
         let is_meant = held.is_empty() && self.field.text.is_empty();
         let is_numbered = matches!(
             self.all.lines.get(1).map(|placed| &placed.line),
-            Some(Line::Numbered(_))
+            Some(Line::Lately(_))
         );
 
         let Some(place) = digit_of(event).filter(|_| is_meant && is_numbered) else {
             return false;
         };
-        let many = self.all.lines[1].line.cells().len().min(NUMBERED);
+        let many = self.all.lines[1].line.cells().len().min(LATELY);
 
         if place < many {
             self.pick(place, false, desk);
@@ -595,6 +602,7 @@ impl Picker {
         }
 
         match part {
+            Part::EndOfTheField => self.stop_seeking(),
             Part::Tab(tab) => self.turn_to(tab),
             Part::Tone(tone) => self.wear(tone, stays, desk),
 
@@ -631,6 +639,15 @@ impl Picker {
             .pastes
             .is_some()
             .then(|| entry(Message::Insert(at), Icon::Paste, words::insert(), "Enter"));
+
+        let in_capitals = cell.capital.map(|_| {
+            entry(
+                Message::InsertTheCapital(at),
+                Icon::Font,
+                words::capital(),
+                "Shift+Enter",
+            )
+        });
         let copies = entry(Message::Copy(at), Icon::Copy, common::copy(), "Ctrl+C");
 
         let tones = (cell.takes != Takes::Nothing).then(|| {
@@ -643,7 +660,11 @@ impl Picker {
         });
 
         [
-            inserts.into_iter().chain([copies]).collect(),
+            inserts
+                .into_iter()
+                .chain(in_capitals)
+                .chain([copies])
+                .collect(),
             tones.into_iter().collect(),
         ]
         .into_iter()
@@ -756,6 +777,7 @@ impl App for Picker {
                     return Heeded::AsBefore;
                 }
 
+                self.is_scrolled_by_hand = true;
                 self.scroll_to(self.scrolled + by / (measure.scale * self.grows), false);
                 self.pointed = None;
                 self.is_pointed_at(Some((x, y)), whole, measure);
@@ -769,6 +791,7 @@ impl App for Picker {
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
         match message {
             Message::Insert(at) => self.pick(at, false, desk),
+            Message::InsertTheCapital(at) => self.pick_the_capital(at, false, desk),
             Message::Copy(at) => self.copy_and_leave(at, desk),
             Message::ShowTones(at) => self.show_the_tones(at),
         }

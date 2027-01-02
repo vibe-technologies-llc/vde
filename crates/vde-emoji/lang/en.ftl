@@ -1,8 +1,8 @@
-group-smileys = Smileys and feelings
+group-smileys = Smileys
 group-people = People
 group-animals = Animals and nature
 group-food = Food and drink
-group-travel = Travel and places
+group-travel = Travel
 group-activities = Activities
 group-objects = Objects
 group-symbols = Symbols
