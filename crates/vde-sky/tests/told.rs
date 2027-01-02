@@ -39,6 +39,8 @@ fn empty_forecast(now: Timestamp) -> Forecast {
         hourly: Vec::new(),
         daily: Vec::new(),
         air: None,
+        warnings: Vec::new(),
+        warnings_fetched_at: None,
     }
 }
 

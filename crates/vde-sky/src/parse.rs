@@ -8,6 +8,7 @@ use serde::Deserialize;
 use crate::{
     AirQuality, Coords, Current, DayForecast, Error, Forecast, HOUR_SECONDS, HourPoint, Malformed,
     Place, PollenKind, PollenLevel, PollenReading, QUARTER_HOUR_SECONDS, QuarterHour, Sky, Span,
+    warnings::validate_warnings,
 };
 
 const MAX_QUARTER_HOURS: usize = 1024;
@@ -235,6 +236,8 @@ pub fn parse_forecast(bytes: &[u8], fetched_at: Timestamp) -> Result<Forecast, E
         hourly,
         daily,
         air: None,
+        warnings: Vec::new(),
+        warnings_fetched_at: None,
     };
 
     validate_forecast(&forecast).map_err(|what| Error::NotUnderstood { what })?;
@@ -796,6 +799,8 @@ pub(crate) fn validate_forecast(forecast: &Forecast) -> Result<(), Malformed> {
     if let Some(air) = &forecast.air {
         validate_air(air)?;
     }
+
+    validate_warnings(&forecast.warnings)?;
 
     Ok(())
 }

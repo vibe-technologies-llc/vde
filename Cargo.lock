@@ -5258,6 +5258,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "postcard",
+ "roxmltree",
  "serde",
  "serde_json",
  "thiserror 2.0.30",

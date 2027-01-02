@@ -48,6 +48,8 @@ pub struct WeatherPlace {
     pub name: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub region: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub country_code: String,
     pub latitude: Tenths,
     pub longitude: Tenths,
 }

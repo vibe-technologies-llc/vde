@@ -41,6 +41,12 @@ pub enum Error {
 pub enum Malformed {
     #[error("broken JSON")]
     Json,
+    #[error("broken XML")]
+    Xml,
+    #[error("document nested too deeply")]
+    TooDeep,
+    #[error("too many items in answer")]
+    TooManyItems,
     #[error("invalid date or time")]
     DateTime,
     #[error("unknown time zone {name:?}")]

@@ -2385,18 +2385,43 @@ of its own.
   ambiguous hours stay distinct, spring-forward gaps do not fail, and polar days without sunrise or sunset yield `None`.
 - **Cache and pace.** The last answer for each rounded place lies in `$XDG_CACHE_HOME/vde/sky` in a versioned, CRC32-checked `postcard` file (at most 512 KiB
   each, 64 places kept), written to a temporary file, synced and renamed so a crash never leaves half a file, and validated on read as if a stranger wrote it.
+  Version 2 keeps official warnings and when they were fetched alongside the forecast; version 1 files load unchanged with no warnings.
   `RefreshPolicy` waits at least 30 minutes between automatic fetches (sooner only when asked), backs off exponentially after failures (1 minute up to 30 minutes,
   honouring `Retry-After`), and asks nothing while offline.
+- **Official warnings.** Routed by the place's ISO country code; where a place has none or its country has no supported service, nothing is asked. Every request
+  sends `User-Agent: vde-sky/<version>` and nothing more (no e-mail address, name or repository), and follows the forecast's `RefreshPolicy`. Checked against
+  each service's own documentation on 2027-01-02:
+  - **United States (`US`)**: National Weather Service (`https://api.weather.gov/alerts/active?point=<lat>,<lon>&status=actual`, GeoJSON, public domain; docs at
+    `https://www.weather.gov/documentation/services-web-api` require a unique `User-Agent`, recommend a contact, and enforce unpublicised rate limits). Sends
+    0.1° rounded coordinates and `User-Agent`.
+  - **Europe (39 MeteoAlarm member countries)**: EUMETNET MeteoAlarm country Atom feeds (`https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-<country>`)
+    and their linked CAP 1.2 XML files (docs and terms at `https://meteoalarm.org/en/live/terms-and-conditions`, CC BY 4.0 equivalent: keep warning text
+    unmodified, show time of issue, and name the national meteorological service and EUMETNET – MeteoAlarm). Sends only the country slug and `User-Agent`.
+  - **Canada (`CA`)**: Environment and Climate Change Canada MSC GeoMet OGC API (`https://api.weather.gc.ca/collections/weather-alerts/items?f=json&bbox=<lon>,<lat>,<lon>,<lat>&limit=20`,
+    GeoJSON with bilingual English/French text and polygons; docs at `https://eccc-msc.github.io/open-data/usage/readme_en/`, ECCC Data Server End-use Licence,
+    contact only above 86 400 requests/day). Sends 0.1° rounded coordinates and `User-Agent`.
+  - **MET Norway (`api.met.no`) is left out**: its Terms of Service (`https://api.met.no/doc/TermsOfService`) require a contact address, website or repository in
+    `User-Agent`, which VDE never sends. Norway (`NO`) is served through MeteoAlarm instead.
+  - **Strangers' data and areas.** XML (Atom and CAP) is parsed with pure-Rust `roxmltree` with DTDs and external entities disabled; JSON and XML enforce bounds
+    on size (4 MiB), nesting depth (32), item counts, polygon vertex counts and text lengths; HTML tags are stripped and only `https://` links are kept. Broken
+    warning answers lose the warnings and never the forecast. Tests, exercises, drafts and non-public messages are dropped; updates replace referenced alerts,
+    cancellations remove them, duplicates across languages or sources collapse to one, and expired warnings disappear locally without asking the network. An area
+    is decided by polygon (including across the date line), circle or region code, never by guessing from place names; a warning whose area cannot be matched to
+    the place is not shown.
 - **Sentences and moon.** `describe_now`, `describe_part`, `day_parts` and `describe_day` are pure functions over named thresholds using `vde-sky`'s Fluent
   catalogue. `moon_at` computes moon phase and illumination locally from the timestamp.
 
 `vde-weather` is the window over it: the places at the side (each with a small soft curve of the next 24 hours, collapsing to a 52-wide icon rail below 720) with Settings at the foot, and on the page a single 24-hour drawing (temperature curve cached once per forecast, rain or snow bars, night shading, wind, and an hour hint when pointed at or stepped through with Left and Right), the 7-day range bars beside the current facts, day drill-down back into the same 24-hour line, an Air and pollen page where air quality is known, search previews before adding a place, and the source in the foot.
 
-- **Places are settings.** They lie in `[weather]` of the settings file, with the units somebody chose, at tenths of a degree by their very type, so that
-  whatever else comes to show the weather reads the same list and nothing finer than what is sent is ever written down.
+- **Places are settings.** They lie in `[weather]` of the settings file, with the units somebody chose, optional country code, and coordinates at tenths of a
+  degree by their very type, so that whatever else comes to show the weather reads the same list and nothing finer than what is sent is ever written down.
 - **Nothing is waited for where the window is drawn.** One thread reads what is kept and then asks, one request at a time and the opened place first; each
   search has a thread and a way to be stopped of its own; the places are written by a third. A place is asked about again when `RefreshPolicy` allows it,
   and only while the window is open.
+- **Official warnings in the window.** Active warnings take the place of the sentence in the list of places and stand above the day for the opened place,
+  ordered by severity then time, with severity told by both sign and word. Unfolding a warning shows its full text, instructions, issuer, source and `https://`
+  link (opened only when pressed). New severe or extreme warnings are announced to screen readers once; expired ones vanish as their time passes without network
+  traffic, and offline kept warnings show when they are from.
 - **A drawing says what it shows.** The day of 24 hours is walked with the arrows, and a screen reader is given it as a list of hours in words.
 
 ## Drives

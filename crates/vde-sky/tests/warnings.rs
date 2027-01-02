@@ -1,0 +1,1117 @@
+use std::{
+    fs,
+    io::{Read, Write},
+    net::{SocketAddr, TcpListener, TcpStream},
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
+    time::Duration,
+};
+
+use jiff::Timestamp;
+use parking_lot::Mutex;
+use serde::Serialize;
+use vde_fetching::{Proxies, Stop, Trust};
+use vde_sky::{
+    AirQuality, CACHE_MAGIC, Coords, Current, DayForecast, Endpoints, Error, ForecastCache,
+    HourPoint, MAX_ATOM_ENTRIES, MAX_FEATURES, Malformed, QuarterHour, SkyClient, USER_AGENT,
+    WarningCertainty, WarningSeverity, WarningSource, WarningTarget, WarningUrgency,
+    active_warnings, decode_cached, meteoalarm_slug_for_country, parse_cap_xml, parse_eccc_geojson,
+    parse_forecast, parse_meteoalarm_atom, parse_nws_geojson, point_in_circle, point_in_polygon,
+    sanitize_https_url, warning_source_for_country,
+};
+
+const REAL_NWS_GEOJSON: &str = r#"{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "id": "https://api.weather.gov/alerts/urn:oid:2.49.0.1.840.0.a14bdb453181822a4e39cbdc9cbedee3e54e8e01.005.1",
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "@id": "https://api.weather.gov/alerts/urn:oid:2.49.0.1.840.0.a14bdb453181822a4e39cbdc9cbedee3e54e8e01.005.1",
+        "id": "urn:oid:2.49.0.1.840.0.a14bdb453181822a4e39cbdc9cbedee3e54e8e01.005.1",
+        "areaDesc": "Imperial County Southwest",
+        "geocode": { "SAME": ["006025"], "UGC": ["CAZ562"] },
+        "references": [
+          {
+            "identifier": "urn:oid:2.49.0.1.840.0.619d679248c813f32c7f90314d3e4ba389d3fbc0.005.1",
+            "sender": "w-nws.webmaster@noaa.gov",
+            "sent": "2027-01-01T11:59:00-07:00"
+          }
+        ],
+        "sent": "2027-01-01T22:42:00-07:00",
+        "effective": "2027-01-01T22:42:00-07:00",
+        "onset": "2027-01-01T22:42:00-07:00",
+        "expires": "2027-01-02T02:00:00-07:00",
+        "ends": "2027-01-03T03:00:00-07:00",
+        "status": "Actual",
+        "messageType": "Update",
+        "category": "Met",
+        "severity": "Moderate",
+        "certainty": "Likely",
+        "urgency": "Expected",
+        "event": "Wind Advisory",
+        "senderName": "NWS Phoenix AZ",
+        "headline": "Wind Advisory issued January 1 at 10:42PM MST until January 3 at 3:00AM MST by NWS Phoenix AZ",
+        "description": "* WHAT...Southwest winds 20 to 30 mph with gusts up to 55 mph.\n\n* WHERE...Imperial County Southwest.",
+        "instruction": "Winds this strong can make driving difficult, especially for high profile vehicles.",
+        "scope": "Public",
+        "language": "en-US",
+        "web": "http://www.weather.gov"
+      }
+    }
+  ]
+}"#;
+
+const REAL_METEOALARM_CAP_XML: &str = r#"<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+  <identifier>2.49.0.0.40.0.AT.20270102064038.4911_6_503</identifier>
+  <sender>cap@zamg.ac.at</sender>
+  <sent>2027-01-02T06:40:38+01:00</sent>
+  <status>Actual</status>
+  <msgType>Update</msgType>
+  <scope>Public</scope>
+  <references>cap@zamg.ac.at,2.49.0.0.40.0.AT.20270101094609.4911_5_503,2027-01-01T09:46:09+01:00</references>
+  <info>
+    <language>de-DE</language>
+    <category>Met</category>
+    <event>Windwarnung</event>
+    <urgency>Future</urgency>
+    <severity>Moderate</severity>
+    <certainty>Likely</certainty>
+    <effective>2027-01-02T06:40:38+01:00</effective>
+    <onset>2027-01-02T03:00:00+01:00</onset>
+    <expires>2027-01-02T13:00:00+01:00</expires>
+    <senderName>GeoSphere Austria</senderName>
+    <headline>Windwarnung</headline>
+    <description>Starker Wind mit Spitzen bis 70 km/h ist zu erwarten.</description>
+    <instruction>VORSICHT, durch den starken Wind können lose Gegenstände herumfliegen.</instruction>
+    <web>https://warnungen.zamg.at/html/de/heute/wind/at/salzburg/</web>
+    <area>
+      <areaDesc>Salzburg-Umgebung</areaDesc>
+      <geocode>
+        <valueName>EMMA_ID</valueName>
+        <value>AT503</value>
+      </geocode>
+    </area>
+  </info>
+  <info>
+    <language>en-GB</language>
+    <category>Met</category>
+    <event>Stormwarning</event>
+    <urgency>Future</urgency>
+    <severity>Moderate</severity>
+    <certainty>Likely</certainty>
+    <effective>2027-01-02T06:40:38+01:00</effective>
+    <onset>2027-01-02T03:00:00+01:00</onset>
+    <expires>2027-01-02T13:00:00+01:00</expires>
+    <senderName>GeoSphere Austria</senderName>
+    <headline>Stormwarning</headline>
+    <description>Strong wind gusts up to 70 km/h expected.</description>
+    <instruction>Secure loose outdoor objects.</instruction>
+    <web>https://warnungen.zamg.at/html/en/today/wind/at/salzburg/</web>
+    <area>
+      <areaDesc>Salzburg-Umgebung</areaDesc>
+      <geocode>
+        <valueName>EMMA_ID</valueName>
+        <value>AT503</value>
+      </geocode>
+    </area>
+  </info>
+</alert>"#;
+
+const REAL_ECCC_GEOJSON: &str = r#"{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "id": "2035530941933191609202612310519_fea1-2186",
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [-113.0, 55.0],
+          [-112.0, 55.0],
+          [-112.0, 55.6],
+          [-113.0, 55.6],
+          [-113.0, 55.0]
+        ]]
+      },
+      "properties": {
+        "alert_code": "SFW",
+        "alert_type": "warning",
+        "alert_name_en": "snowfall warning",
+        "alert_name_fr": "avertissement de neige",
+        "alert_short_name_en": "Snowfall",
+        "alert_short_name_fr": "Neige",
+        "publication_datetime": "2027-01-01T16:42:00.875Z",
+        "expiration_datetime": "2027-01-02T08:42:00.875Z",
+        "validity_datetime": "2027-01-01T16:38:00.000Z",
+        "event_end_datetime": "2027-01-02T09:00:00.000Z",
+        "alert_text_en": "Snowfall, with total amounts of 10 to 20 cm is expected.",
+        "alert_text_fr": "De la neige, laissant une accumulation totale de 10 à 20 cm est prévue.",
+        "risk_colour_en": "yellow",
+        "confidence_en": "high",
+        "feature_name_en": "Athabasca Co. near Wandering River",
+        "feature_name_fr": "cté d'Athabasca près de la rivière Wandering",
+        "province": "AB",
+        "status_en": "active"
+      }
+    }
+  ]
+}"#;
+
+#[derive(Clone, Debug)]
+struct CapturedRequest {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+}
+
+struct MockReply {
+    status: u16,
+    body: Vec<u8>,
+    retry_after: Option<u64>,
+    delay: Duration,
+    cut_mid_body: bool,
+}
+
+impl MockReply {
+    fn ok(body: impl Into<Vec<u8>>) -> Self {
+        Self {
+            status: 200,
+            body: body.into(),
+            retry_after: None,
+            delay: Duration::ZERO,
+            cut_mid_body: false,
+        }
+    }
+
+    fn status(status: u16, body: impl Into<Vec<u8>>) -> Self {
+        Self {
+            status,
+            body: body.into(),
+            retry_after: None,
+            delay: Duration::ZERO,
+            cut_mid_body: false,
+        }
+    }
+}
+
+struct MockServer {
+    addr: SocketAddr,
+    requests: Arc<Mutex<Vec<CapturedRequest>>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl MockServer {
+    fn start(handler: impl Fn(&str) -> MockReply + Send + Sync + 'static) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let handler = Arc::new(handler);
+
+        let (req_log, stop_flag) = (requests.clone(), stop.clone());
+
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if stop_flag.load(Ordering::Relaxed) {
+                    break;
+                }
+
+                let Ok(stream) = stream else { continue };
+                let (handler, req_log) = (handler.clone(), req_log.clone());
+
+                std::thread::spawn(move || {
+                    let _ = handle_connection(stream, &*handler, &req_log);
+                });
+            }
+        });
+
+        Self {
+            addr,
+            requests,
+            stop,
+        }
+    }
+
+    fn endpoints(&self) -> Endpoints {
+        Endpoints {
+            forecast: format!("http://{}/v1/forecast", self.addr),
+            air_quality: format!("http://{}/v1/air-quality", self.addr),
+            geocoding: format!("http://{}/v1/search", self.addr),
+            nws_alerts: format!("http://{}/nws/alerts/active", self.addr),
+            meteoalarm_atom: format!("http://{}/meteoalarm/atom-", self.addr),
+            eccc_alerts: format!("http://{}/eccc/weather-alerts/items", self.addr),
+        }
+    }
+
+    fn requests(&self) -> Vec<CapturedRequest> {
+        self.requests.lock().clone()
+    }
+}
+
+impl Drop for MockServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+
+        let _ = TcpStream::connect(self.addr);
+    }
+}
+
+fn handle_connection(
+    mut stream: TcpStream,
+    handler: &(impl Fn(&str) -> MockReply + ?Sized),
+    req_log: &Mutex<Vec<CapturedRequest>>,
+) -> std::io::Result<()> {
+    let mut buf = Vec::new();
+    let mut chunk = [0_u8; 1024];
+
+    while !buf.ends_with(b"\r\n\r\n") {
+        let read = stream.read(&mut chunk)?;
+
+        if read == 0 {
+            return Ok(());
+        }
+
+        buf.extend_from_slice(&chunk[..read]);
+    }
+
+    let head = String::from_utf8_lossy(&buf);
+    let mut lines = head.split("\r\n");
+
+    let first = lines.next().unwrap_or_default();
+    let mut first_parts = first.split(' ');
+
+    let method = first_parts.next().unwrap_or_default().to_owned();
+    let path = first_parts.next().unwrap_or("/").to_owned();
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|line| line.split_once(": "))
+        .map(|(name, value)| (name.to_ascii_lowercase(), value.to_owned()))
+        .collect();
+
+    req_log.lock().push(CapturedRequest {
+        method,
+        path: path.clone(),
+        headers,
+    });
+
+    let reply = handler(&path);
+
+    if !reply.delay.is_zero() {
+        std::thread::sleep(reply.delay);
+    }
+
+    let announced_len = if reply.cut_mid_body {
+        reply.body.len() + 256
+    } else {
+        reply.body.len()
+    };
+    let mut header = format!(
+        "HTTP/1.1 {} Reply\r\ncontent-length: {announced_len}\r\nconnection: close\r\n",
+        reply.status
+    );
+
+    if let Some(seconds) = reply.retry_after {
+        header.push_str(&format!("retry-after: {seconds}\r\n"));
+    }
+
+    header.push_str("\r\n");
+
+    stream.write_all(header.as_bytes())?;
+    stream.write_all(&reply.body)?;
+    stream.flush()?;
+
+    Ok(())
+}
+
+fn minimal_forecast_json() -> &'static str {
+    r#"{
+        "latitude": 33.0,
+        "longitude": -115.5,
+        "timezone": "America/Phoenix",
+        "utc_offset_seconds": -25200,
+        "current": { "time": "2027-01-02T00:00", "temperature_2m": 14.0 }
+    }"#
+}
+
+fn temp_cache_dir(tag: &str) -> PathBuf {
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+
+    let dir = std::env::temp_dir().join(format!(
+        "vde-sky-warn-{tag}-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_dir_all(&dir);
+
+    dir
+}
+
+#[test]
+fn real_fixtures_from_nws_meteoalarm_and_eccc_parse_with_exact_fields() {
+    let now: Timestamp = "2027-01-02T06:00:00Z".parse().unwrap();
+
+    let nws_target = WarningTarget::new(
+        Coords::new(33.0, -115.5).unwrap(),
+        Some("US".to_owned()),
+        "en",
+    );
+    let nws = parse_nws_geojson(REAL_NWS_GEOJSON.as_bytes(), &nws_target, now).unwrap();
+
+    assert_eq!(nws.len(), 1);
+    assert_eq!(nws[0].source, WarningSource::Nws);
+    assert_eq!(nws[0].event, "Wind Advisory");
+    assert_eq!(nws[0].severity, WarningSeverity::Moderate);
+    assert_eq!(nws[0].certainty, WarningCertainty::Likely);
+    assert_eq!(nws[0].urgency, WarningUrgency::Expected);
+    assert_eq!(nws[0].area, "Imperial County Southwest");
+    assert_eq!(nws[0].sender, "NWS Phoenix AZ");
+    assert_eq!(
+        nws[0].link.as_deref(),
+        Some(
+            "https://api.weather.gov/alerts/urn:oid:2.49.0.1.840.0.a14bdb453181822a4e39cbdc9cbedee3e54e8e01.005.1"
+        )
+    );
+    assert!(nws[0].instruction.as_deref().unwrap().contains("driving"));
+
+    let ma_target_de = WarningTarget::new(
+        Coords::new(47.8, 13.0).unwrap(),
+        Some("AT".to_owned()),
+        "de",
+    )
+    .with_region_codes(vec!["AT503".to_owned()]);
+    let ma_de = parse_cap_xml(
+        REAL_METEOALARM_CAP_XML.as_bytes(),
+        WarningSource::MeteoAlarm,
+        &ma_target_de,
+        now,
+    )
+    .unwrap();
+
+    assert_eq!(ma_de.len(), 1);
+    assert_eq!(ma_de[0].event, "Windwarnung");
+    assert_eq!(ma_de[0].sender, "GeoSphere Austria");
+    assert_eq!(ma_de[0].language.as_deref(), Some("de-DE"));
+
+    let ma_target_fr = WarningTarget::new(
+        Coords::new(47.8, 13.0).unwrap(),
+        Some("AT".to_owned()),
+        "fr",
+    )
+    .with_region_codes(vec!["AT503".to_owned()]);
+    let ma_fallback = parse_cap_xml(
+        REAL_METEOALARM_CAP_XML.as_bytes(),
+        WarningSource::MeteoAlarm,
+        &ma_target_fr,
+        now,
+    )
+    .unwrap();
+
+    assert_eq!(ma_fallback.len(), 1);
+    assert_eq!(ma_fallback[0].event, "Stormwarning");
+    assert_eq!(ma_fallback[0].language.as_deref(), Some("en-GB"));
+
+    let ma_no_code = WarningTarget::new(
+        Coords::new(47.8, 13.0).unwrap(),
+        Some("AT".to_owned()),
+        "en",
+    );
+    let ma_unmatched = parse_cap_xml(
+        REAL_METEOALARM_CAP_XML.as_bytes(),
+        WarningSource::MeteoAlarm,
+        &ma_no_code,
+        now,
+    )
+    .unwrap();
+
+    assert!(ma_unmatched.is_empty());
+
+    let eccc_en_target = WarningTarget::new(
+        Coords::new(55.3, -112.5).unwrap(),
+        Some("CA".to_owned()),
+        "en",
+    );
+    let eccc_en = parse_eccc_geojson(REAL_ECCC_GEOJSON.as_bytes(), &eccc_en_target, now).unwrap();
+
+    assert_eq!(eccc_en.len(), 1);
+    assert_eq!(eccc_en[0].source, WarningSource::Eccc);
+    assert_eq!(eccc_en[0].event, "snowfall warning");
+    assert_eq!(eccc_en[0].severity, WarningSeverity::Moderate);
+    assert_eq!(eccc_en[0].area, "Athabasca Co. near Wandering River");
+
+    let eccc_fr_target = WarningTarget::new(
+        Coords::new(55.3, -112.5).unwrap(),
+        Some("CA".to_owned()),
+        "fr",
+    );
+    let eccc_fr = parse_eccc_geojson(REAL_ECCC_GEOJSON.as_bytes(), &eccc_fr_target, now).unwrap();
+
+    assert_eq!(eccc_fr.len(), 1);
+    assert_eq!(eccc_fr[0].event, "avertissement de neige");
+    assert_eq!(eccc_fr[0].language.as_deref(), Some("fr-CA"));
+
+    let eccc_outside = WarningTarget::new(
+        Coords::new(45.5, -73.6).unwrap(),
+        Some("CA".to_owned()),
+        "en",
+    );
+
+    assert!(
+        parse_eccc_geojson(REAL_ECCC_GEOJSON.as_bytes(), &eccc_outside, now)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn hostile_inputs_are_refused_or_sanitized_safely() {
+    let now: Timestamp = "2027-01-02T06:00:00Z".parse().unwrap();
+    let target = WarningTarget::new(
+        Coords::new(50.0, 10.0).unwrap(),
+        Some("US".to_owned()),
+        "en",
+    );
+
+    let xxe = br#"<?xml version="1.0"?>
+<!DOCTYPE foo [ <!ENTITY lol "lol"><!ENTITY lol2 "&lol;&lol;"> ]>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2"><identifier>&lol2;</identifier></alert>"#;
+
+    assert!(matches!(
+        parse_cap_xml(xxe, WarningSource::MeteoAlarm, &target, now),
+        Err(Error::NotUnderstood {
+            what: Malformed::Xml
+        })
+    ));
+
+    let mut deep_xml = String::from("<alert>");
+
+    for _ in 0..40 {
+        deep_xml.push_str("<a>");
+    }
+
+    for _ in 0..40 {
+        deep_xml.push_str("</a>");
+    }
+
+    deep_xml.push_str("</alert>");
+
+    assert!(matches!(
+        parse_cap_xml(deep_xml.as_bytes(), WarningSource::MeteoAlarm, &target, now),
+        Err(Error::NotUnderstood {
+            what: Malformed::TooDeep
+        })
+    ));
+
+    let deep_json = format!("{{\"features\":{}{}}}", "[".repeat(40), "]".repeat(40));
+
+    assert!(matches!(
+        parse_nws_geojson(deep_json.as_bytes(), &target, now),
+        Err(Error::NotUnderstood {
+            what: Malformed::TooDeep
+        })
+    ));
+
+    let mut endless_features = String::from("{\"features\":[");
+
+    for idx in 0..=MAX_FEATURES {
+        if idx > 0 {
+            endless_features.push(',');
+        }
+
+        endless_features.push_str("{}");
+    }
+
+    endless_features.push_str("]}");
+
+    assert!(matches!(
+        parse_nws_geojson(endless_features.as_bytes(), &target, now),
+        Err(Error::NotUnderstood {
+            what: Malformed::TooManyItems
+        })
+    ));
+
+    let mut endless_atom = String::from(r#"<feed xmlns="http://www.w3.org/2005/Atom">"#);
+
+    for _ in 0..=MAX_ATOM_ENTRIES {
+        endless_atom.push_str("<entry/>");
+    }
+
+    endless_atom.push_str("</feed>");
+
+    assert!(matches!(
+        parse_meteoalarm_atom(endless_atom.as_bytes(), now),
+        Err(Error::NotUnderstood {
+            what: Malformed::TooManyItems
+        })
+    ));
+
+    let broken_times = r#"{
+        "features": [{
+            "properties": {
+                "id": "bad-time",
+                "status": "Actual",
+                "messageType": "Alert",
+                "event": "Storm",
+                "sent": "not-a-date",
+                "expires": "2027-01-03T00:00:00Z"
+            }
+        }]
+    }"#;
+
+    assert!(
+        parse_nws_geojson(broken_times.as_bytes(), &target, now)
+            .unwrap()
+            .is_empty()
+    );
+
+    let html_and_unsafe_links = r#"{
+        "features": [
+            {
+                "properties": {
+                    "id": "test-alert",
+                    "status": "Test",
+                    "messageType": "Alert",
+                    "event": "Test Warning",
+                    "sent": "2027-01-02T05:00:00Z",
+                    "expires": "2027-01-03T00:00:00Z"
+                }
+            },
+            {
+                "properties": {
+                    "id": "exercise-alert",
+                    "status": "Exercise",
+                    "messageType": "Alert",
+                    "event": "Drill",
+                    "sent": "2027-01-02T05:00:00Z",
+                    "expires": "2027-01-03T00:00:00Z"
+                }
+            },
+            {
+                "properties": {
+                    "id": "draft-alert",
+                    "status": "Draft",
+                    "messageType": "Alert",
+                    "event": "Draft",
+                    "sent": "2027-01-02T05:00:00Z",
+                    "expires": "2027-01-03T00:00:00Z"
+                }
+            },
+            {
+                "properties": {
+                    "id": "real-html",
+                    "status": "Actual",
+                    "messageType": "Alert",
+                    "severity": "Severe",
+                    "event": "<b>Flood</b> Warning",
+                    "sent": "2027-01-02T05:00:00Z",
+                    "expires": "2027-01-03T00:00:00Z",
+                    "description": "<script>alert(1)</script>Heavy rain &amp; rising water.",
+                    "web": "javascript:alert(1)"
+                }
+            }
+        ]
+    }"#;
+    let cleaned = parse_nws_geojson(html_and_unsafe_links.as_bytes(), &target, now).unwrap();
+
+    assert_eq!(cleaned.len(), 1);
+    assert_eq!(cleaned[0].event, "Flood Warning");
+    assert!(!cleaned[0].description.contains('<'));
+    assert!(
+        cleaned[0]
+            .description
+            .contains("Heavy rain & rising water.")
+    );
+    assert_eq!(cleaned[0].link, None);
+
+    assert_eq!(sanitize_https_url("http://example.com/a"), None);
+    assert_eq!(sanitize_https_url("javascript:alert(1)"), None);
+    assert_eq!(sanitize_https_url("file:///etc/passwd"), None);
+    assert_eq!(
+        sanitize_https_url("https://weather.gov/alert"),
+        Some("https://weather.gov/alert".to_owned())
+    );
+}
+
+#[test]
+fn polygons_with_one_point_and_polygons_across_the_date_line_work_accurately() {
+    let one_point = [(50.0, 10.0)];
+
+    assert!(!point_in_polygon(
+        Coords::new(50.0, 10.0).unwrap(),
+        &one_point
+    ));
+
+    let two_points = [(50.0, 10.0), (51.0, 11.0)];
+
+    assert!(!point_in_polygon(
+        Coords::new(50.5, 10.5).unwrap(),
+        &two_points
+    ));
+
+    let dateline_box = [
+        (-16.0, 178.0),
+        (-16.0, -178.0),
+        (-19.0, -178.0),
+        (-19.0, 178.0),
+        (-16.0, 178.0),
+    ];
+
+    assert!(point_in_polygon(
+        Coords::new(-17.5, 179.5).unwrap(),
+        &dateline_box
+    ));
+    assert!(point_in_polygon(
+        Coords::new(-17.5, -179.5).unwrap(),
+        &dateline_box
+    ));
+    assert!(point_in_polygon(
+        Coords::new(-17.5, 180.0).unwrap(),
+        &dateline_box
+    ));
+    assert!(!point_in_polygon(
+        Coords::new(-17.5, 175.0).unwrap(),
+        &dateline_box
+    ));
+    assert!(!point_in_polygon(
+        Coords::new(-17.5, -175.0).unwrap(),
+        &dateline_box
+    ));
+
+    let center = Coords::new(60.0, 10.0).unwrap();
+
+    assert!(point_in_circle(
+        Coords::new(60.1, 10.0).unwrap(),
+        center,
+        20.0
+    ));
+    assert!(!point_in_circle(
+        Coords::new(61.0, 10.0).unwrap(),
+        center,
+        20.0
+    ));
+}
+
+#[test]
+fn updates_replace_cancellations_remove_duplicates_collapse_and_expiry_hides_without_network() {
+    let now: Timestamp = "2027-01-02T06:00:00Z".parse().unwrap();
+    let target = WarningTarget::new(
+        Coords::new(33.0, -115.5).unwrap(),
+        Some("US".to_owned()),
+        "en",
+    );
+
+    let json = r#"{
+        "features": [
+            {
+                "properties": {
+                    "id": "warn-1",
+                    "status": "Actual",
+                    "messageType": "Alert",
+                    "severity": "Moderate",
+                    "event": "Gale Warning",
+                    "sent": "2027-01-02T04:00:00Z",
+                    "onset": "2027-01-02T05:00:00Z",
+                    "expires": "2027-01-02T12:00:00Z",
+                    "description": "Original text"
+                }
+            },
+            {
+                "properties": {
+                    "id": "warn-1-update",
+                    "status": "Actual",
+                    "messageType": "Update",
+                    "severity": "Severe",
+                    "event": "Gale Warning",
+                    "sent": "2027-01-02T05:30:00Z",
+                    "onset": "2027-01-02T05:00:00Z",
+                    "expires": "2027-01-02T14:00:00Z",
+                    "description": "Updated text",
+                    "references": [{ "identifier": "warn-1" }]
+                }
+            },
+            {
+                "properties": {
+                    "id": "warn-2",
+                    "status": "Actual",
+                    "messageType": "Alert",
+                    "severity": "Extreme",
+                    "event": "Tornado Warning",
+                    "sent": "2027-01-02T05:00:00Z",
+                    "expires": "2027-01-02T10:00:00Z"
+                }
+            },
+            {
+                "properties": {
+                    "id": "warn-2-cancel",
+                    "status": "Actual",
+                    "messageType": "Cancel",
+                    "sent": "2027-01-02T05:45:00Z",
+                    "expires": "2027-01-02T10:00:00Z",
+                    "references": [{ "identifier": "warn-2" }]
+                }
+            },
+            {
+                "properties": {
+                    "id": "warn-dup-other",
+                    "status": "Actual",
+                    "messageType": "Alert",
+                    "severity": "Severe",
+                    "event": "Gale Warning",
+                    "sent": "2027-01-02T05:15:00Z",
+                    "onset": "2027-01-02T05:00:00Z",
+                    "expires": "2027-01-02T14:00:00Z",
+                    "description": "Duplicate from another feed"
+                }
+            }
+        ]
+    }"#;
+
+    let parsed = parse_nws_geojson(json.as_bytes(), &target, now).unwrap();
+
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].id, "warn-1-update");
+    assert_eq!(parsed[0].severity, WarningSeverity::Severe);
+    assert_eq!(parsed[0].description, "Updated text");
+
+    let later: Timestamp = "2027-01-02T15:00:00Z".parse().unwrap();
+
+    assert_eq!(active_warnings(&parsed, now).len(), 1);
+    assert!(active_warnings(&parsed, later).is_empty());
+}
+
+#[test]
+fn server_checks_exact_requests_user_agent_routing_and_error_cases() {
+    let server = MockServer::start(|path| {
+        if path.starts_with("/nws/alerts/active") {
+            MockReply::ok(REAL_NWS_GEOJSON)
+        } else if path.starts_with("/eccc/weather-alerts/items") {
+            MockReply::ok(REAL_ECCC_GEOJSON)
+        } else if path == "/meteoalarm/atom-norway" {
+            let atom = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+  <entry>
+    <cap:status>Actual</cap:status>
+    <cap:scope>Public</cap:scope>
+    <cap:expires>2030-01-02T13:00:00Z</cap:expires>
+    <cap:identifier>no-1</cap:identifier>
+    <link type="application/cap+xml" href="http://127.0.0.1:{}/cap/no-1.xml"/>
+  </entry>
+</feed>"#,
+                0
+            );
+
+            MockReply::ok(atom)
+        } else if path.starts_with("/v1/forecast") {
+            MockReply::ok(minimal_forecast_json())
+        } else if path.starts_with("/v1/air-quality") {
+            MockReply::ok(r#"{"current":{}}"#)
+        } else {
+            MockReply::status(404, b"missing")
+        }
+    });
+
+    let client =
+        SkyClient::new(Proxies::None, Trust::System, None).with_endpoints(server.endpoints());
+    let stop = Stop::new();
+
+    let us_target = WarningTarget::new(
+        Coords::new(33.04, -115.49).unwrap(),
+        Some("US".to_owned()),
+        "en",
+    );
+    let _ = client.fetch_warnings(&us_target, &stop).unwrap();
+
+    let ca_target = WarningTarget::new(
+        Coords::new(55.34, -112.48).unwrap(),
+        Some("CA".to_owned()),
+        "fr",
+    );
+    let _ = client.fetch_warnings(&ca_target, &stop).unwrap();
+
+    let jp_target = WarningTarget::new(
+        Coords::new(35.7, 139.7).unwrap(),
+        Some("JP".to_owned()),
+        "en",
+    );
+
+    assert!(client.fetch_warnings(&jp_target, &stop).unwrap().is_empty());
+
+    let none_target = WarningTarget::new(Coords::new(35.7, 139.7).unwrap(), None, "en");
+
+    assert!(
+        client
+            .fetch_warnings(&none_target, &stop)
+            .unwrap()
+            .is_empty()
+    );
+
+    let requests = server.requests();
+
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].method, "GET");
+    assert_eq!(
+        requests[0].path,
+        "/nws/alerts/active?point=33.0,-115.5&status=actual"
+    );
+    assert_eq!(
+        requests[1].path,
+        "/eccc/weather-alerts/items?f=json&bbox=-112.5,55.3,-112.5,55.3&limit=20"
+    );
+
+    for req in &requests {
+        let ua = req
+            .headers
+            .iter()
+            .find(|(name, _)| name == "user-agent")
+            .map(|(_, value)| value.as_str());
+
+        assert_eq!(ua, Some(USER_AGENT));
+        assert!(!ua.unwrap().contains('@'));
+        assert!(!ua.unwrap().contains("http"));
+    }
+
+    assert_eq!(warning_source_for_country("us"), Some(WarningSource::Nws));
+    assert_eq!(warning_source_for_country("CA"), Some(WarningSource::Eccc));
+    assert_eq!(
+        warning_source_for_country("NO"),
+        Some(WarningSource::MeteoAlarm)
+    );
+    assert_eq!(meteoalarm_slug_for_country("GB"), Some("united-kingdom"));
+    assert_eq!(warning_source_for_country("JP"), None);
+}
+
+#[test]
+fn meteoalarm_atom_fetches_cap_and_handles_slow_429_500_half_answer_and_too_large() {
+    let cap_body = r#"<?xml version="1.0" encoding="utf-8"?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+  <identifier>no-poly-1</identifier>
+  <sender>met@met.no</sender>
+  <sent>2027-01-01T12:00:00Z</sent>
+  <status>Actual</status>
+  <msgType>Alert</msgType>
+  <scope>Public</scope>
+  <info>
+    <language>en</language>
+    <event>Gale Warning</event>
+    <urgency>Expected</urgency>
+    <severity>Severe</severity>
+    <certainty>Likely</certainty>
+    <onset>2027-01-01T12:00:00Z</onset>
+    <expires>2035-01-01T12:00:00Z</expires>
+    <senderName>MET Norway</senderName>
+    <description>Strong gale along the coast.</description>
+    <instruction>Secure boats and loose objects.</instruction>
+    <web>https://meteoalarm.org/en/live/region/NO</web>
+    <area>
+      <areaDesc>West Coast</areaDesc>
+      <polygon>59.0,5.0 59.0,7.0 61.0,7.0 61.0,5.0 59.0,5.0</polygon>
+    </area>
+  </info>
+</alert>"#;
+
+    let addr_cell: Arc<Mutex<Option<SocketAddr>>> = Arc::new(Mutex::new(None));
+    let addr_for_handler = Arc::clone(&addr_cell);
+
+    let server = MockServer::start(move |path| {
+        let addr = addr_for_handler.lock().unwrap();
+
+        if path == "/meteoalarm/atom-norway" {
+            let atom = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+  <entry>
+    <cap:status>Actual</cap:status>
+    <cap:scope>Public</cap:scope>
+    <cap:expires>2035-01-01T12:00:00Z</cap:expires>
+    <cap:identifier>no-poly-1</cap:identifier>
+    <link type="application/cap+xml" href="http://{addr}/cap/no-poly-1.xml"/>
+  </entry>
+</feed>"#
+            );
+
+            MockReply::ok(atom)
+        } else if path == "/cap/no-poly-1.xml" {
+            MockReply::ok(cap_body)
+        } else if path == "/meteoalarm/atom-germany" {
+            MockReply {
+                retry_after: Some(120),
+                ..MockReply::status(429, b"slow down")
+            }
+        } else if path == "/meteoalarm/atom-france" {
+            MockReply::status(500, b"boom")
+        } else if path == "/meteoalarm/atom-spain" {
+            MockReply {
+                delay: Duration::from_secs(2),
+                ..MockReply::ok(b"<feed/>")
+            }
+        } else if path == "/meteoalarm/atom-italy" {
+            MockReply {
+                cut_mid_body: true,
+                ..MockReply::ok(b"<feed><entry>")
+            }
+        } else if path.starts_with("/v1/forecast") {
+            MockReply::ok(minimal_forecast_json())
+        } else if path.starts_with("/v1/air-quality") {
+            MockReply::ok(r#"{"current":{}}"#)
+        } else {
+            MockReply::status(500, b"bad")
+        }
+    });
+
+    *addr_cell.lock() = Some(server.addr);
+
+    let client = SkyClient::new(Proxies::None, Trust::System, None)
+        .with_endpoints(server.endpoints())
+        .with_timeout(Duration::from_millis(200));
+    let stop = Stop::new();
+
+    let no_target =
+        WarningTarget::new(Coords::new(60.4, 5.3).unwrap(), Some("NO".to_owned()), "en");
+    let warnings = client.fetch_warnings(&no_target, &stop).unwrap();
+
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].event, "Gale Warning");
+    assert_eq!(warnings[0].severity, WarningSeverity::Severe);
+    assert_eq!(warnings[0].sender, "MET Norway");
+
+    let de_target = WarningTarget::new(
+        Coords::new(52.5, 13.4).unwrap(),
+        Some("DE".to_owned()),
+        "en",
+    );
+
+    assert!(matches!(
+        client.fetch_warnings(&de_target, &stop),
+        Err(Error::TooManyQuestions {
+            retry_after: Some(wait)
+        }) if wait == Duration::from_secs(120)
+    ));
+
+    let fr_target =
+        WarningTarget::new(Coords::new(48.9, 2.3).unwrap(), Some("FR".to_owned()), "en");
+
+    assert!(matches!(
+        client.fetch_warnings(&fr_target, &stop),
+        Err(Error::ServiceTrouble { status: 500 })
+    ));
+
+    let es_target = WarningTarget::new(
+        Coords::new(40.4, -3.7).unwrap(),
+        Some("ES".to_owned()),
+        "en",
+    );
+
+    assert!(matches!(
+        client.fetch_warnings(&es_target, &stop),
+        Err(Error::TimedOut { .. })
+    ));
+
+    let it_target = WarningTarget::new(
+        Coords::new(41.9, 12.5).unwrap(),
+        Some("IT".to_owned()),
+        "en",
+    );
+
+    assert!(matches!(
+        client.fetch_warnings(&it_target, &stop),
+        Err(Error::NoNetwork | Error::NotUnderstood { .. })
+    ));
+
+    let tight_client = SkyClient::new(Proxies::None, Trust::System, None)
+        .with_endpoints(server.endpoints())
+        .with_max_warnings_bytes(64);
+
+    assert!(matches!(
+        tight_client.fetch_warnings(&no_target, &stop),
+        Err(Error::TooLarge { .. })
+    ));
+
+    let forecast = client
+        .fetch_forecast_for_place(Coords::new(48.9, 2.3).unwrap(), Some("FR"), "en", &stop)
+        .expect("broken warnings must never lose the forecast");
+
+    assert!(forecast.warnings.is_empty());
+    assert_eq!(forecast.warnings_fetched_at, None);
+}
+
+#[derive(Serialize)]
+struct LegacyForecastV1 {
+    coords: Coords,
+    timezone: String,
+    utc_offset_seconds: i32,
+    elevation_m: Option<f32>,
+    fetched_at_secs: i64,
+    current: Current,
+    quarter_hours: Vec<QuarterHour>,
+    hourly: Vec<HourPoint>,
+    daily: Vec<DayForecast>,
+    air: Option<AirQuality>,
+}
+
+#[test]
+fn old_v1_cache_loads_unchanged_and_v2_cache_round_trips_warnings() {
+    let fetched_at: Timestamp = "2027-01-02T06:00:00Z".parse().unwrap();
+    let forecast = parse_forecast(minimal_forecast_json().as_bytes(), fetched_at).unwrap();
+
+    let v1 = LegacyForecastV1 {
+        coords: forecast.coords,
+        timezone: forecast.timezone.clone(),
+        utc_offset_seconds: forecast.utc_offset_seconds,
+        elevation_m: forecast.elevation_m,
+        fetched_at_secs: forecast.fetched_at.as_second(),
+        current: forecast.current.clone(),
+        quarter_hours: forecast.quarter_hours.clone(),
+        hourly: forecast.hourly.clone(),
+        daily: forecast.daily.clone(),
+        air: forecast.air.clone(),
+    };
+    let payload = postcard::to_stdvec(&v1).unwrap();
+    let checksum = crc32fast::hash(&payload);
+
+    let mut v1_bytes = Vec::new();
+
+    v1_bytes.extend_from_slice(&CACHE_MAGIC);
+    v1_bytes.extend_from_slice(&1_u32.to_le_bytes());
+    v1_bytes.extend_from_slice(&checksum.to_le_bytes());
+    v1_bytes.extend_from_slice(&payload);
+
+    let loaded_v1 = decode_cached(&v1_bytes).expect("v1 cache must load unchanged");
+
+    assert_eq!(
+        loaded_v1.current.temperature_c,
+        forecast.current.temperature_c
+    );
+    assert!(loaded_v1.warnings.is_empty());
+    assert_eq!(loaded_v1.warnings_fetched_at, None);
+
+    let dir = temp_cache_dir("roundtrip");
+    let cache = ForecastCache::new(&dir);
+    let target = WarningTarget::new(
+        Coords::new(33.0, -115.5).unwrap(),
+        Some("US".to_owned()),
+        "en",
+    );
+    let mut with_warnings = forecast;
+
+    with_warnings.warnings =
+        parse_nws_geojson(REAL_NWS_GEOJSON.as_bytes(), &target, fetched_at).unwrap();
+    with_warnings.warnings_fetched_at = Some(fetched_at);
+
+    cache.save(&with_warnings).unwrap();
+
+    let loaded_v2 = cache
+        .load(with_warnings.coords)
+        .unwrap()
+        .expect("v2 cached");
+
+    assert_eq!(loaded_v2.warnings.len(), 1);
+    assert_eq!(loaded_v2.warnings[0].event, "Wind Advisory");
+    assert_eq!(loaded_v2.warnings_fetched_at, Some(fetched_at));
+
+    let _ = fs::remove_dir_all(&dir);
+}

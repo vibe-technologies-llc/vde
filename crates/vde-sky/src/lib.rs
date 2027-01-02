@@ -7,6 +7,7 @@ mod place;
 mod refresh;
 mod sentence;
 mod units;
+mod warnings;
 mod weather;
 
 mod words {
@@ -37,6 +38,16 @@ pub use crate::{
         day_parts, describe_day, describe_now, describe_part,
     },
     units::{PrecipitationUnit, TemperatureUnit, Units, WindUnit},
+    warnings::{
+        AtomWarningRef, MAX_AREA_LEN, MAX_ATOM_ENTRIES, MAX_CAP_FETCHES, MAX_DESCRIPTION_LEN,
+        MAX_EVENT_LEN, MAX_FEATURES, MAX_HEADLINE_LEN, MAX_ID_LEN, MAX_INFO_BLOCKS,
+        MAX_INSTRUCTION_LEN, MAX_JSON_DEPTH, MAX_POLYGON_POINTS, MAX_POLYGONS, MAX_REFERENCES,
+        MAX_SENDER_LEN, MAX_URL_LEN, MAX_WARNINGS, MAX_WARNINGS_RESPONSE_BYTES, MAX_XML_DEPTH,
+        MAX_XML_NODES, Warning, WarningCertainty, WarningMessageType, WarningSeverity,
+        WarningSource, WarningTarget, WarningUrgency, active_warnings, meteoalarm_slug_for_country,
+        parse_cap_xml, parse_eccc_geojson, parse_meteoalarm_atom, parse_nws_geojson,
+        point_in_circle, point_in_polygon, sanitize_https_url, warning_source_for_country,
+    },
     weather::{
         AirQuality, AirRating, Compass, Current, DayForecast, Forecast, HOUR_SECONDS, HourPoint,
         POLLEN_HIGH_GRAINS, POLLEN_LOW_GRAINS, POLLEN_MODERATE_GRAINS, POLLEN_VERY_HIGH_GRAINS,

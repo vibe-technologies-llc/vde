@@ -62,6 +62,17 @@ pub fn place(name: &str, latitude: f64, longitude: f64) -> WeatherPlace {
     WeatherPlace {
         name: name.to_owned(),
         region: "Northshire".to_owned(),
+        country_code: String::new(),
+        latitude: Tenths::of(latitude),
+        longitude: Tenths::of(longitude),
+    }
+}
+
+pub fn place_in(name: &str, country_code: &str, latitude: f64, longitude: f64) -> WeatherPlace {
+    WeatherPlace {
+        name: name.to_owned(),
+        region: "Northshire".to_owned(),
+        country_code: country_code.to_owned(),
         latitude: Tenths::of(latitude),
         longitude: Tenths::of(longitude),
     }

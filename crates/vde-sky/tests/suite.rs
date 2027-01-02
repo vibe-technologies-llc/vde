@@ -98,6 +98,7 @@ impl MockServer {
             forecast: format!("http://{}/v1/forecast", self.addr),
             air_quality: format!("http://{}/v1/air-quality", self.addr),
             geocoding: format!("http://{}/v1/search", self.addr),
+            ..Endpoints::default()
         }
     }
 
@@ -629,7 +630,7 @@ fn cache_rejects_corrupt_wrong_version_bad_checksum_and_oversized_files() {
 
     assert!(matches!(
         decode_cached(&wrong_version),
-        Err(CacheFault::UnsupportedVersion { found: 2 })
+        Err(CacheFault::UnsupportedVersion { found }) if found == CACHE_FORMAT_VERSION + 1
     ));
 
     let mut bad_crc = vec![0_u8; 32];

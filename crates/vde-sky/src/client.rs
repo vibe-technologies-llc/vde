@@ -1,11 +1,14 @@
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 use jiff::Timestamp;
 use vde_fetching::{Address, Answer, Proxies, Request, Requests, Stop, Trust};
 
 use crate::{
-    Coords, Error, Forecast, ForecastCache, Malformed, Place,
+    Coords, Error, Forecast, ForecastCache, MAX_CAP_FETCHES, MAX_WARNINGS_RESPONSE_BYTES,
+    Malformed, Place, Warning, WarningSource, WarningTarget, meteoalarm_slug_for_country,
     parse::{parse_air_quality, parse_forecast, parse_geocoding, parse_service_error},
+    parse_eccc_geojson, parse_meteoalarm_atom, parse_nws_geojson, warning_source_for_country,
+    warnings::{parse_cap_xml_records, reconcile_warnings},
 };
 
 pub const USER_AGENT: &str = concat!("vde-sky/", env!("CARGO_PKG_VERSION"));
@@ -27,6 +30,9 @@ pub struct Endpoints {
     pub forecast: String,
     pub air_quality: String,
     pub geocoding: String,
+    pub nws_alerts: String,
+    pub meteoalarm_atom: String,
+    pub eccc_alerts: String,
 }
 
 impl Default for Endpoints {
@@ -35,6 +41,10 @@ impl Default for Endpoints {
             forecast: "https://api.open-meteo.com/v1/forecast".to_owned(),
             air_quality: "https://air-quality-api.open-meteo.com/v1/air-quality".to_owned(),
             geocoding: "https://geocoding-api.open-meteo.com/v1/search".to_owned(),
+            nws_alerts: "https://api.weather.gov/alerts/active".to_owned(),
+            meteoalarm_atom: "https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-"
+                .to_owned(),
+            eccc_alerts: "https://api.weather.gc.ca/collections/weather-alerts/items".to_owned(),
         }
     }
 }
@@ -44,6 +54,7 @@ pub struct SkyClient {
     endpoints: Endpoints,
     timeout: Duration,
     max_bytes: usize,
+    max_warnings_bytes: usize,
     cache: Option<ForecastCache>,
 }
 
@@ -54,6 +65,7 @@ impl SkyClient {
             endpoints: Endpoints::default(),
             timeout: DEFAULT_TIMEOUT,
             max_bytes: MAX_RESPONSE_BYTES,
+            max_warnings_bytes: MAX_WARNINGS_RESPONSE_BYTES,
             cache,
         }
     }
@@ -70,6 +82,11 @@ impl SkyClient {
 
     pub fn with_max_bytes(mut self, max_bytes: usize) -> Self {
         self.max_bytes = max_bytes;
+        self
+    }
+
+    pub fn with_max_warnings_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_warnings_bytes = max_bytes;
         self
     }
 
@@ -110,6 +127,16 @@ impl SkyClient {
     }
 
     pub fn fetch_forecast(&self, coords: Coords, stop: &Stop) -> Result<Forecast, Error> {
+        self.fetch_forecast_for_place(coords, None, "en", stop)
+    }
+
+    pub fn fetch_forecast_for_place(
+        &self,
+        coords: Coords,
+        country_code: Option<&str>,
+        language: &str,
+        stop: &Stop,
+    ) -> Result<Forecast, Error> {
         let rounded = coords.rounded();
         let forecast_url = format!(
             "{}?latitude={:.1}&longitude={:.1}&current={CURRENT_FIELDS}&minutely_15={MINUTELY_15_FIELDS}&hourly={HOURLY_FIELDS}&daily={DAILY_FIELDS}&temperature_unit=celsius&wind_speed_unit=kmh&precipitation_unit=mm&timezone=auto&forecast_days={FORECAST_DAYS}&forecast_minutely_15={FORECAST_QUARTER_HOURS}",
@@ -138,11 +165,129 @@ impl SkyClient {
             Err(_) => {}
         }
 
+        if let Some(code) = country_code
+            && warning_source_for_country(code).is_some()
+        {
+            let target = WarningTarget::new(rounded, Some(code.to_owned()), language);
+
+            match self.fetch_warnings(&target, stop) {
+                Ok(warnings) => {
+                    forecast.warnings = warnings;
+                    forecast.warnings_fetched_at = Some(Timestamp::now());
+                }
+
+                Err(Error::Stopped) => return Err(Error::Stopped),
+                Err(_) => {}
+            }
+        }
+
         if let Some(cache) = &self.cache {
             let _ = cache.save(&forecast);
         }
 
         Ok(forecast)
+    }
+
+    pub fn fetch_warnings(
+        &self,
+        target: &WarningTarget,
+        stop: &Stop,
+    ) -> Result<Vec<Warning>, Error> {
+        let Some(code) = target.country_code.as_deref() else {
+            return Ok(Vec::new());
+        };
+        let Some(source) = warning_source_for_country(code) else {
+            return Ok(Vec::new());
+        };
+
+        let rounded = target.coords.rounded();
+        let now = Timestamp::now();
+
+        match source {
+            WarningSource::Nws => {
+                let url = format!(
+                    "{}?point={:.1},{:.1}&status=actual",
+                    self.endpoints.nws_alerts, rounded.latitude, rounded.longitude
+                );
+                let answer = self.get_checked_with_limit(&url, self.max_warnings_bytes, stop)?;
+
+                parse_nws_geojson(&answer.body, target, now)
+            }
+
+            WarningSource::Eccc => {
+                let url = format!(
+                    "{}?f=json&bbox={:.1},{:.1},{:.1},{:.1}&limit=20",
+                    self.endpoints.eccc_alerts,
+                    rounded.longitude,
+                    rounded.latitude,
+                    rounded.longitude,
+                    rounded.latitude,
+                );
+                let answer = self.get_checked_with_limit(&url, self.max_warnings_bytes, stop)?;
+
+                parse_eccc_geojson(&answer.body, target, now)
+            }
+
+            WarningSource::MeteoAlarm => {
+                let Some(slug) = meteoalarm_slug_for_country(code) else {
+                    return Ok(Vec::new());
+                };
+                let url = format!("{}{slug}", self.endpoints.meteoalarm_atom);
+                let answer = self.get_checked_with_limit(&url, self.max_warnings_bytes, stop)?;
+                let refs = parse_meteoalarm_atom(&answer.body, now)?;
+
+                let mut seen_urls = HashSet::new();
+                let mut records = Vec::new();
+                let mut fetched = 0usize;
+
+                for entry in refs {
+                    if fetched >= MAX_CAP_FETCHES {
+                        break;
+                    }
+
+                    if !self.is_allowed_cap_url(&entry.cap_url)
+                        || !seen_urls.insert(entry.cap_url.clone())
+                    {
+                        continue;
+                    }
+
+                    fetched += 1;
+
+                    match self.get_checked_with_limit(&entry.cap_url, self.max_warnings_bytes, stop)
+                    {
+                        Ok(cap_answer) => {
+                            if let Ok(parsed) = parse_cap_xml_records(
+                                &cap_answer.body,
+                                WarningSource::MeteoAlarm,
+                                target,
+                            ) {
+                                records.extend(parsed);
+                            }
+                        }
+
+                        Err(Error::Stopped) => return Err(Error::Stopped),
+                        Err(_) => {}
+                    }
+                }
+
+                Ok(reconcile_warnings(records, now, &target.language))
+            }
+        }
+    }
+
+    fn is_allowed_cap_url(&self, url: &str) -> bool {
+        if url.starts_with("https://") {
+            return Address::read(url).is_ok();
+        }
+
+        if let Some(base_origin) = url_origin(&self.endpoints.meteoalarm_atom)
+            && let Some(candidate_origin) = url_origin(url)
+            && base_origin == candidate_origin
+        {
+            return Address::read(url).is_ok();
+        }
+
+        false
     }
 
     pub fn cached_forecast(&self, coords: Coords) -> Result<Option<Forecast>, Error> {
@@ -154,12 +299,21 @@ impl SkyClient {
     }
 
     fn get_checked(&self, url: &str, stop: &Stop) -> Result<Answer, Error> {
+        self.get_checked_with_limit(url, self.max_bytes, stop)
+    }
+
+    fn get_checked_with_limit(
+        &self,
+        url: &str,
+        limit: usize,
+        stop: &Stop,
+    ) -> Result<Answer, Error> {
         let address = Address::read(url)?;
         let answer = self.requests.get(
             &Request {
                 address,
                 agent: Some(USER_AGENT.to_owned()),
-                max_bytes: self.max_bytes,
+                max_bytes: limit,
                 timeout: self.timeout,
             },
             stop,
@@ -187,6 +341,14 @@ impl SkyClient {
             status => Err(Error::ServiceTrouble { status }),
         }
     }
+}
+
+fn url_origin(url: &str) -> Option<&str> {
+    let scheme_end = url.find("://")?;
+    let rest = &url[scheme_end + 3..];
+    let host_end = rest.find('/').unwrap_or(rest.len());
+
+    Some(&url[..scheme_end + 3 + host_end])
 }
 
 fn encode_query_value(text: &str) -> String {
