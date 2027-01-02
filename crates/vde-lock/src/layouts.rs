@@ -164,9 +164,34 @@ fn watch<M: From<LayoutNews> + Send + 'static>(watched: &Arc<()>, post: Post<M>)
 
 #[cfg(test)]
 mod tests {
-    use vde_config::Layout;
+    use vde_config::{Layout, Settings};
+    use vde_toolkit::{Offscreen, widgets::Measure};
 
-    use super::names_of;
+    use super::{LAYOUTS, LayoutNews, names_of};
+    use crate::{Lock, Message, pictures::way};
+
+    #[test]
+    fn the_menu_of_layouts_closes_once_one_is_chosen() {
+        let mut window = Offscreen::of(
+            Lock::new(way(), None),
+            &Settings::default(),
+            Measure::like(1.0, 8.0, 17.0),
+        );
+
+        window.is_sized(1280, 800);
+        window.raises_what_opens();
+        window.says(Message::Layout(LayoutNews::Named(
+            ["English (US)", "German"].map(str::to_owned).into(),
+        )));
+        window.raises(LAYOUTS);
+
+        assert!(window.raised().is_some());
+
+        window.says(Message::Layout(LayoutNews::Chosen(1)));
+        window.waits(std::time::Duration::from_secs(1));
+
+        assert!(window.raised().is_none());
+    }
 
     #[test]
     fn layouts_are_called_by_their_names_and_unknown_ones_by_their_codes() {

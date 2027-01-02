@@ -832,11 +832,7 @@ pub fn wide_of<M>(greeting: &Greeting<M>, measure: &Measure) -> f32 {
             measure.of(COVER) + measure.of(BESIDE_THE_COVER) + words
         }
 
-        Greeting::Offered(offered) => {
-            const AROUND_THE_NAME: f32 = 48.0;
-
-            measure.width_of(&offered.name).ceil() + measure.of(AROUND_THE_NAME)
-        }
+        Greeting::Offered(_) => f32::MAX,
 
         Greeting::Tag(tag) if tag.text.is_empty() => measure.of(BAND),
 

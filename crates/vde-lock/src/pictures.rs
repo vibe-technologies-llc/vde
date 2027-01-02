@@ -14,14 +14,13 @@ use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearan
 use vde_words::Language;
 
 use crate::{
-    Answer, Finger, Lock, Message, SecurityKeyWay, Stands, Switching, Way,
-    around::News,
+    Answer, Finger, Lock, Message, SecurityKeyWay, Stands, Switching, Way, around::News,
     layouts::LayoutNews,
 };
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/pictures");
 
-fn way() -> Way {
+pub fn way() -> Way {
     way_of("Ada Example")
 }
 

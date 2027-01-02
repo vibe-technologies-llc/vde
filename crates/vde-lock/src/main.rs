@@ -577,7 +577,14 @@ impl App for Lock {
             Message::Try => self.try_it(desk),
             Message::Shows => self.is_hidden = !self.is_hidden,
             Message::Around(news) => self.around.take(news, &desk.post()),
-            Message::Layout(news) => self.layouts.take(news),
+
+            Message::Layout(news) => {
+                if matches!(news, LayoutNews::Chosen(_)) {
+                    desk.leave_the_leaf();
+                }
+
+                self.layouts.take(news);
+            }
 
             Message::Clear => {
                 let leaves_the_pin = self.asks_the_pin && self.typed.is_empty();
