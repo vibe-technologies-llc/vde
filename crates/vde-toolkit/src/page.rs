@@ -4666,7 +4666,10 @@ fn tall_of_its_letters<M>(element: &Element<M>, measure: &Measure) -> f32 {
             measure.plain.height + measure.small.height
         }
 
-        Element::Several(Way::Across | Way::Fitted | Way::Beside | Way::Apart(_), all) => all
+        Element::Several(
+            Way::Across | Way::Fitted | Way::Beside | Way::Apart(_) | Way::Titled(_),
+            all,
+        ) => all
             .iter()
             .map(|one| tall_of_its_letters(one, measure))
             .fold(0.0, f32::max),
@@ -5056,7 +5059,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         Element::Filling(_) => f32::MAX,
         Element::Drawn(drawn) => drawn.wide.map_or(f32::MAX, |wide| measure.of(wide)),
 
-        Element::Several(Way::Apart(gap), all) => all
+        Element::Several(Way::Apart(gap) | Way::Titled(gap), all) => all
             .iter()
             .map(|element| wide(element, measure))
             .chain([measure.of(f32::from(*gap)) * all.len().saturating_sub(1) as f32])
@@ -5546,6 +5549,8 @@ fn laid_out<M>(way: Way, all: &[Element<M>], within: Rect, measure: &Measure) ->
             laid_across(all, within, measure, (Across::InTheMiddle, gaps))
         }
 
+        Way::Titled(gap) => laid_as_a_title(all, within, gap, measure),
+
         Way::Down => laid_down(all, within, measure, gaps(all, measure)),
         Way::Flush => laid_down(all, within, measure, vec![0.0; all.len()]),
         Way::Joined => laid_joined(all, within, measure),
@@ -5925,6 +5930,63 @@ fn laid_across<M>(
         .collect()
 }
 
+fn laid_as_a_title<M>(all: &[Element<M>], within: Rect, gap: u16, measure: &Measure) -> Vec<Rect> {
+    const BELOW_A_TITLE: f32 = 6.0;
+
+    let title = |element: &Element<M>| match element.bare() {
+        Element::Prose(text) => Some(text.clone()),
+        _ => None,
+    };
+    let in_one_line: f32 = all
+        .iter()
+        .map(|element| match title(element) {
+            Some(text) => measure.width_as(text.size, text.is_bold, &text.text).ceil(),
+            None => wide(element, measure),
+        })
+        .chain([measure.of(f32::from(gap)) * all.len().saturating_sub(1) as f32])
+        .sum();
+
+    let (beside, below) = match all.split_last() {
+        Some((last, before)) if in_one_line > within.width && title(last).is_none() => {
+            (before, Some(last))
+        }
+
+        _ => (all, None),
+    };
+
+    let mut rects = laid_out(Way::Apart(gap), beside, within, measure);
+
+    let titled = beside
+        .iter()
+        .zip(&rects)
+        .find_map(|(element, rect)| title(element).map(|text| (*rect, text)));
+    let Some((title_at, text)) = titled else {
+        return rects;
+    };
+
+    let middle = title_at.y + line_height(text.size, measure) / 2.0;
+
+    for (element, rect) in beside.iter().zip(&mut rects) {
+        if title(element).is_none() {
+            rect.y = (middle - rect.height / 2.0).round().max(within.y);
+        }
+    }
+
+    if let Some(last) = below {
+        let bottom = rects.iter().map(Rect::bottom).fold(within.y, f32::max);
+        let width = wide(last, measure).min(within.right() - title_at.x);
+
+        rects.push(Rect::new(
+            title_at.x,
+            (bottom + measure.of(BELOW_A_TITLE)).round(),
+            width,
+            tall(last, width, measure),
+        ));
+    }
+
+    rects
+}
+
 fn laid_down<M>(all: &[Element<M>], within: Rect, measure: &Measure, gaps: Vec<f32>) -> Vec<Rect> {
     let sizes: Vec<(f32, f32)> = all
         .iter()
@@ -5970,7 +6032,7 @@ mod tests {
     use vde_theme::{Appearance, Theme, Wear};
     use vde_widgets::{Icon, Measure, Moving, Rect, Ruler, Shape, Size, Sketch, Tint};
 
-    use super::{Deed, Look, Page, Target, in_two_lines, lines_of_prose, who_of_an_area};
+    use super::{Deed, Look, Page, Target, in_two_lines, laid_out, lines_of_prose, who_of_an_area};
     use crate::{
         element::{
             Afloat, Area, Choice, Drawn, Element, Fold, Folded, Gathered, Ground, Item, Parted,
@@ -6002,6 +6064,54 @@ mod tests {
             .find(|target| matches!(target.deed, Deed::Say(7)))
             .map(|target| target.rect)
             .unwrap()
+    }
+
+    fn title_laid_within(width: f32, name: &str, has_a_button: bool) -> Vec<Rect> {
+        let measure = Measure::like(1.0, 8.0, 17.0);
+        let parts = [
+            Element::icon(Icon::Back, Some(1)),
+            Element::wrapped_title(name),
+        ]
+        .into_iter()
+        .chain(has_a_button.then(|| Element::button("Show", 7)))
+        .collect::<Vec<_>>();
+
+        laid_out(
+            Way::Titled(8),
+            &parts,
+            Rect::new(0.0, 0.0, width, 0.0),
+            &measure,
+        )
+    }
+
+    #[test]
+    fn a_title_with_room_stands_in_one_line_with_its_button_at_the_end() {
+        let laid = title_laid_within(400.0, "Sticks and triggers", true);
+
+        assert_eq!(laid[2].right(), 400.0);
+        assert!(laid[2].y < laid[1].bottom());
+        assert!(laid[1].right() <= laid[2].x);
+    }
+
+    #[test]
+    fn a_button_that_leaves_no_room_for_the_title_goes_below_it() {
+        let alone = title_laid_within(220.0, "Sticks and triggers", false);
+        let laid = title_laid_within(220.0, "Sticks and triggers", true);
+
+        assert_eq!(laid[1], alone[1]);
+        assert_eq!(laid[2].x, laid[1].x);
+        assert!(laid[2].y >= laid[1].bottom());
+        assert!(laid[2].right() <= 220.0);
+    }
+
+    #[test]
+    fn a_title_longer_than_its_line_wraps_and_the_way_back_stays_at_its_first_line() {
+        let short = title_laid_within(140.0, "Sticks", false);
+        let long = title_laid_within(140.0, "Sticks and triggers", false);
+
+        assert!(long[1].height > short[1].height);
+        assert_eq!(long[0], short[0]);
+        assert!(long[1].right() <= 140.0);
     }
 
     fn row_with_a_button(words: Vec<Element<u8>>) -> Element<u8> {

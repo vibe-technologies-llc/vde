@@ -44,10 +44,7 @@ mod windows;
 mod without_a_password;
 
 use vde_config::Page;
-use vde_toolkit::{
-    Area, Element, Text, Tone,
-    widgets::{Icon, Size},
-};
+use vde_toolkit::{Area, Element, Way, widgets::Icon};
 
 use crate::{
     Message, SettingsApp,
@@ -212,19 +209,14 @@ pub fn head_of(page: Page, app: &SettingsApp) -> Element<Message> {
 }
 
 pub fn title_of(name: &str, end: Option<Element<Message>>) -> Element<Message> {
-    let title = Element::Text(Text {
-        text: name.to_owned(),
-        size: Size::Large,
-        tone: Tone::Plain,
-        is_bold: true,
-    })
-    .spoken(name);
+    const BETWEEN: u16 = 10;
 
+    let title = Element::wrapped_title(name).spoken(name);
     let end = end.map(|end| Element::as_tall_as(LINE_OF_A_HEAD, end));
 
-    Element::apart(
-        10,
-        [title, Element::Spread].into_iter().chain(end).collect(),
+    Element::Several(
+        Way::Titled(BETWEEN),
+        [title].into_iter().chain(end).collect(),
     )
 }
 

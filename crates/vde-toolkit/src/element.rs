@@ -643,6 +643,7 @@ pub enum Way {
     Flush,
     Joined,
     Apart(u16),
+    Titled(u16),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1621,6 +1622,15 @@ impl<M> Element<M> {
             text: text.into(),
             size: Size::Large,
             ..Text::default()
+        })
+    }
+
+    pub fn wrapped_title(text: impl Into<String>) -> Self {
+        Self::Prose(Text {
+            text: text.into(),
+            size: Size::Large,
+            tone: Tone::Plain,
+            is_bold: true,
         })
     }
 

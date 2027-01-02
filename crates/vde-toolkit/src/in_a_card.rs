@@ -5,7 +5,7 @@ use vde_theme::Wear;
 use vde_widgets::{Entry, Hop, Icon, Moving, Rect, Size, Tint};
 
 use crate::{
-    element::{Area, Drawn, Element, Ground, Menus, Pen, Room, Sign, Text, Tone, Wide, Words},
+    element::{Area, Drawn, Element, Ground, Menus, Pen, Room, Sign, Text, Tone, Way, Wide, Words},
     page::ground_of_what_is_opened,
 };
 
@@ -589,30 +589,20 @@ pub fn back_head<M>(
     const BEYOND_THE_EDGE: f32 = -6.0;
     const BETWEEN: u16 = 8;
 
-    let title = Area::of(
-        "back-head-title",
-        Element::as_tall_as(
-            28.0,
-            Element::Text(Text {
-                text: name.into(),
-                size: Size::Large,
-                tone: Tone::Plain,
-                is_bold: true,
-            }),
-        ),
-    )
-    .into();
-    let parts = [Element::icon(Icon::Back, Some(back)).told(told), title]
-        .into_iter()
-        .chain(end)
-        .collect();
+    let parts = [
+        Element::icon(Icon::Back, Some(back)).told(told),
+        Element::wrapped_title(name),
+    ]
+    .into_iter()
+    .chain(end)
+    .collect();
 
     Element::with_room(
         Room {
             before: BEYOND_THE_EDGE,
             ..Room::default()
         },
-        Element::apart(BETWEEN, parts),
+        Element::Several(Way::Titled(BETWEEN), parts),
     )
 }
 
