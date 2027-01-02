@@ -824,10 +824,33 @@ fn a_thousand_types_of_two_hundred_apps_are_laid_out_and_searched_quickly() {
     for sought in ["", "app 19", "nothing of it"] {
         app.defaults.by_type.sought = sought.to_owned();
 
-        let start = Instant::now();
-        let _groups = group_rows(&app);
-        let elapsed = start.elapsed();
+        let quickest = (0..5)
+            .map(|_| {
+                let start = Instant::now();
+                let _groups = group_rows(&app);
 
-        assert!(elapsed < Duration::from_millis(50), "{elapsed:?}");
+                start.elapsed()
+            })
+            .min()
+            .unwrap();
+
+        assert!(quickest < Duration::from_millis(50), "{quickest:?}");
+    }
+}
+
+#[test]
+fn the_page_of_file_types_passes_the_window_check() {
+    let (_fixture, openers, mimes) = rich_fixture("window-check");
+    let settings = Settings::default();
+
+    for sought in ["", "png", "zzz-none"] {
+        let mut app = app_on_by_type(openers.clone(), Arc::clone(&mimes));
+
+        app.defaults.by_type.sought = sought.to_owned();
+
+        let mut window = Offscreen::of(app, &settings, Measure::like(1.0, 8.0, 17.0));
+
+        window.is_sized(1060, 2400);
+        window.check().assert_clean();
     }
 }

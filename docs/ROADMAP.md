@@ -16,7 +16,7 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun on a third computer: a tunnel of WireGuard by a code held before the camera, the phone as a camera and a microphone, which app opens which type of file, the weather in the taskbar, quick settings and on the lock screen, and a control of recording that tells size and sound.
+- Begun on a third computer: a tunnel of WireGuard by a code held before the camera, the phone as a camera and a microphone, the weather in the taskbar, quick settings and on the lock screen, and a control of recording that tells size and sound.
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
   backup (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
@@ -168,7 +168,6 @@ the settings say so. For one in a sandbox it is a wall.
   there when it was built.
 - [M] AirPods and the headphones like them tried with real ones, as none were there when they were built: that BlueZ hands the line over, left and right are not swapped, each model offers
   only its modes, AirPods Max tell their battery, and a phone may take them over. Then music that pauses when a bud is taken out, what a press does, their name, and going over from another device.
-- [S] A setting that was drawn and has nothing behind it yet: which app opens which type of file, beside the default apps of today.
 
 ### Gamepads, mice and macros
 
