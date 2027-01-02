@@ -705,7 +705,7 @@ fn each_unit_on_the_settings_page_is_named() {
         })
         .collect::<Vec<_>>();
 
-    for name in ["Temperature", "Wind speed", "Rain"] {
+    for name in ["Temperature", "Wind speed", "Rain", "Font", "Font size"] {
         assert!(shown.iter().any(|text| text == name), "{shown:?}");
     }
 }
@@ -802,6 +802,7 @@ fn moving_the_pointer_inside_one_hour_does_not_change_pointed_hour() {
 
     let chart = window.app().chart.get();
     let step = chart.width / 24.0;
+
     let first = window
         .face
         .on_the_surface((chart.x + step * 4.0, chart.y + 80.0));

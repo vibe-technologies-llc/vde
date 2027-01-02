@@ -6,16 +6,14 @@ mod week;
 
 use std::rc::Rc;
 
+pub use hours::{LineCache, in_words as hours_in_words};
+use side::{FOLDED, SIDE};
 use vde_sky::{Forecast, Sky};
 use vde_toolkit::{
     Area, Drawn, Element, Room as Padding, Text, Tone, Way, Wide,
-    sheet::Sheet,
     widgets::{Icon, Size, Sketch},
 };
 use vde_words::common;
-
-pub use hours::{LineCache, in_words as hours_in_words};
-use side::{FOLDED, SIDE};
 pub use week::MoonCache;
 
 use crate::{
@@ -246,12 +244,20 @@ fn nothing_yet() -> View {
 
 fn settings(app: &Weather, room: Room) -> View {
     let pad = room.pad();
-    let mut sheet = Sheet::of(app.own.now());
-    let units = week::units(&mut sheet);
+    let mut rows = app.own.rows();
 
-    sheet.card(words::weather_units(), None, units);
+    let units = week::units(&mut rows.sheet);
+    let text = vec![rows.font(), rows.text_size()];
 
-    let mut groups: Vec<View> = sheet.groups.into_iter().map(|group| group.view()).collect();
+    rows.sheet.card(words::weather_units(), None, units);
+    rows.sheet.card(words::text(), None, text);
+
+    let mut groups: Vec<View> = rows
+        .sheet
+        .groups
+        .into_iter()
+        .map(|group| group.view())
+        .collect();
 
     groups.push(Element::with_room(
         Padding {

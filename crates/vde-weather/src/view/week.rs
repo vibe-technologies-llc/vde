@@ -143,6 +143,7 @@ fn days_of(app: &Weather, forecast: &Forecast, telling: &Telling) -> Vec<Day> {
     let (coldest, warmest) = shown.iter().fold((f32::MAX, f32::MIN), |(low, high), day| {
         (low.min(day.temp_min_c), high.max(day.temp_max_c))
     });
+
     let range = (warmest - coldest).max(1.0);
 
     shown
@@ -152,6 +153,7 @@ fn days_of(app: &Weather, forecast: &Forecast, telling: &Telling) -> Vec<Day> {
             let fallen = Fallen::of_a_day(day);
             let low = telling.temperature(day.temp_min_c);
             let high = telling.temperature(day.temp_max_c);
+
             let said = words::day_in_words(
                 name.clone(),
                 fallen.map_or_else(
@@ -182,6 +184,7 @@ fn days_of(app: &Weather, forecast: &Forecast, telling: &Telling) -> Vec<Day> {
 fn days_column(days: Vec<Day>, chosen: usize, room: Room) -> View {
     let share = room.share;
     let is_narrow = room.is_narrow;
+
     let rows: Vec<View> = days
         .into_iter()
         .enumerate()
@@ -245,6 +248,7 @@ fn draw_a_day(
         on.wear.accent_ink,
         on.wear.ground,
     );
+
     let (name_ink, sign_ink, low_ink, high_ink) = if is_chosen {
         (accent_ink, accent_ink, accent_ink, accent_ink)
     } else {
@@ -494,6 +498,7 @@ fn draw_a_fact(fact: &Fact, moon_cache: &MoonCache, rect: Rect, on: &mut Sketch<
             let text_w = on.right(rect, value, Ink::of(text, ground)).ceil();
             let moon_side = on.of(MOON_SIZE);
             let moon_gap = on.of(8.0);
+
             let moon_rect = Rect::new(
                 (rect.right() - text_w - moon_gap - moon_side).round(),
                 rect.y + ((rect.height - moon_side) / 2.0).round(),
@@ -543,6 +548,7 @@ fn draw_a_fact(fact: &Fact, moon_cache: &MoonCache, rect: Rect, on: &mut Sketch<
 fn draw_the_moon(fraction: f64, place: Rect, cache: &MoonCache, on: &mut Sketch<'_>) {
     let side = place.width.round().max(4.0) as usize;
     let stroke = on.thin();
+
     let key = MoonKey {
         side,
         phase: (fraction * 1000.0).round() as i32,
@@ -571,7 +577,9 @@ fn rasterize_moon(key: MoonKey, fraction: f64, stroke: f32) -> Picture {
 
     for (at, pixel) in pixels.bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = (at % side, at / side);
+
         let (dx, dy) = (x as f32 + 0.5 - center, y as f32 + 0.5 - center);
+
         let dist = dx.hypot(dy);
         let disc_alpha = (outer + 0.5 - dist).clamp(0.0, 1.0);
 

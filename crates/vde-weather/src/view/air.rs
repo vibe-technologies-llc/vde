@@ -44,6 +44,7 @@ pub fn view(place: &WeatherPlace, forecast: Option<&Forecast>, room: Room) -> Vi
         )
     }
     .element();
+
     let head = PageHead {
         before: vec![back],
         about: if room.is_narrow {
@@ -114,6 +115,7 @@ fn content(air: &AirQuality, room: Room) -> View {
         parts.extend(columns);
     } else {
         let mut iter = columns.into_iter();
+
         let left = iter.next().unwrap();
         let right = iter.next().unwrap();
 
@@ -161,6 +163,7 @@ fn summary_row(title: String, subtitle: Option<String>, share: f32) -> View {
         let wide = (rect.right() - left).max(0.0);
         let title_h = on.measure.letters(Size::Large).height;
         let sub_h = on.measure.letters(Size::Plain).height;
+
         let total = title_h + if subtitle.is_some() { sub_h } else { 0.0 };
         let top = rect.y + ((rect.height - total) / 2.0).round();
 

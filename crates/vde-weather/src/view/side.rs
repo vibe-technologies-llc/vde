@@ -198,6 +198,7 @@ fn told_of(app: &Weather, place: &WeatherPlace) -> Told {
             .fold((f32::MAX, f32::MIN), |(low, high), hour| {
                 (low.min(hour.temperature_c), high.max(hour.temperature_c))
             });
+
         let span = (high - low).max(1.0);
         let last = (hours.len() - 1) as f32;
 
@@ -306,6 +307,7 @@ fn row(app: &Weather, at: usize, place: &WeatherPlace) -> View {
             .ceil()
             .max(on.of(28.0 * share));
         let sign_side = on.of(SKY_SIGN);
+
         let right_taken = if told.sign.is_some() {
             between + sign_side + between + temperature_wide
         } else {
@@ -383,6 +385,7 @@ fn small_row(app: &Weather, at: usize, place: &WeatherPlace) -> View {
         let sign_side = on.of(SKY_SIGN);
         let small_tall = on.measure.letters(Size::Small).height;
         let gap = on.of(1.0);
+
         let total = sign_side + gap + small_tall;
         let top = rect.y + ((rect.height - total) / 2.0).round();
 
@@ -512,6 +515,7 @@ fn found(app: &Weather, at: usize, place: &Place) -> View {
         let wide = (rect.right() - left).max(0.0);
         let plain_h = on.measure.letters(Size::Plain).height;
         let small_h = on.measure.letters(Size::Small).height;
+
         let top = rect.y + ((rect.height - plain_h - small_h) / 2.0).round();
         let (begun, rest) = name.split_at(typed);
 

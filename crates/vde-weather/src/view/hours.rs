@@ -86,6 +86,7 @@ pub fn view(app: &Weather, forecast: &Forecast, room: Room) -> View {
     let hours = hours.to_vec();
     let curve_temps: Vec<f32> = curve_hours.iter().map(|hour| hour.temperature_c).collect();
     let events = told::sun_events(forecast, &hours);
+
     let nights = told::nights(&hours, &events);
     let is_day_view = app.chosen_day_of(forecast).is_some();
 
@@ -131,6 +132,7 @@ pub fn in_words(app: &Weather) -> Vec<Voiced<Message>> {
     let (hours, _) = app.shown_hours(forecast);
     let telling = app.telling_for(forecast);
     let chart = app.chart.get();
+
     let wide = chart.width / hours.len().max(1) as f32;
     let all = hours.len();
 
@@ -160,6 +162,7 @@ impl Chart {
         let top = rect.y.round();
         let wide = (rect.right().round() - left).max(1.0);
         let tall = (rect.bottom().round() - top).max(1.0);
+
         let r0 = top + scaled(R0, on);
         let y0 = top + scaled(Y0, on);
         let y1 = top + scaled(Y1, on);
@@ -188,6 +191,7 @@ impl Chart {
         }
 
         let (low, high) = self.range();
+
         let y_of = |temp: f32| y1 - (temp - low) / (high - low).max(1.0) * (y1 - y0);
 
         let key = CurveKey {
@@ -225,6 +229,7 @@ impl Chart {
         if !self.is_day_view {
             let dot_x = left + on.of(5.0);
             let dot_y = y_of(self.hours[0].temperature_c);
+
             let center = Rect::new(dot_x, dot_y, 0.0, 0.0);
 
             on.dot(center, RING_OUTER, accent);
@@ -293,6 +298,7 @@ impl Chart {
             let bar_h = (amount / most * rh).max(on.of(3.0)).round();
             let bar_x = (left + at as f32 * step + on.of(2.0)).round();
             let colour = mixed(ground, info, 0.40 + (amount / most) * 0.45);
+
             let bar = Rect::new(bar_x, r0 - bar_h, bar_wide.round(), bar_h);
 
             on.fill(bar, colour, radius);
@@ -328,6 +334,7 @@ impl Chart {
         let small_h = on.measure.letters(Size::Small).height;
         let label_w = on.measure.width_as(Size::Small, false, &amount).ceil();
         let center_x = (left + (peak_at as f32 + 0.5) * step).min(left + wide - on.of(40.0));
+
         let label_x = (center_x - label_w / 2.0)
             .clamp(left, (left + wide - label_w).max(left))
             .round();
@@ -355,6 +362,7 @@ impl Chart {
         let first_wind = self.telling.wind(self.hours[0].wind_speed_kmh);
         let time_w = on.measure.width_as(Size::Small, false, &sample_time).ceil();
         let wind_w = on.measure.width_as(Size::Small, false, &first_wind).ceil() + on.of(12.0);
+
         let needed = time_w.max(wind_w) + on.of(8.0);
         let every = [base_every, 4, 6, 8, 12]
             .into_iter()
@@ -540,6 +548,7 @@ impl Chart {
             (line_x - away - wide).max(within.x)
         };
         let top = (within.y + on.of(74.0 * self.share)).min((within.bottom() - tall).max(within.y));
+
         let place = Rect::new(left.round(), top.round(), wide.round(), tall.round());
 
         on.card(place, card, on.of(8.0));
@@ -631,6 +640,7 @@ fn rasterize_curve(key: &CurveKey, temps: &[f32]) -> Pixels {
         key.size.width.max(1) as usize,
         key.size.height.max(1) as usize,
     );
+
     let mut pixels = Pixels::clear(PixelSize {
         width: wide as i32,
         height: tall as i32,
@@ -643,6 +653,7 @@ fn rasterize_curve(key: &CurveKey, temps: &[f32]) -> Pixels {
     let (low, high) = temps
         .iter()
         .fold((f32::MAX, f32::MIN), |(lo, hi), &t| (lo.min(t), hi.max(t)));
+
     let span = (high - low).max(1.0);
     let (y0, y1, r0) = (key.y0 as f32, key.y1 as f32, key.r0 as f32);
     let w = wide as f32;
@@ -656,6 +667,7 @@ fn rasterize_curve(key: &CurveKey, temps: &[f32]) -> Pixels {
 
     let last_x = points.last().map_or(w, |&(x, _)| x).min(w);
     let steps = (last_x * 2.0).ceil().max(1.0) as usize;
+
     let samples: Vec<(f32, f32)> = (0..=steps)
         .filter_map(|at| {
             let x = last_x * at as f32 / steps as f32;
@@ -683,6 +695,7 @@ fn rasterize_curve(key: &CurveKey, temps: &[f32]) -> Pixels {
 
     let left_fade = (VEIL_LEFT * w).max(1.0);
     let right_fade = (VEIL_RIGHT * w).max(1.0);
+
     let veil_x: Vec<f32> = (0..wide)
         .map(|x| {
             let px = x as f32 + 0.5;
@@ -773,11 +786,13 @@ fn cover_segment(
         from.min(side)..to.min(side)
     };
     let (dx_seg, dy_seg) = (bx - ax, by - ay);
+
     let len_sq = (dx_seg * dx_seg + dy_seg * dy_seg).max(f32::EPSILON);
 
     for y in within(ay.min(by), ay.max(by), tall) {
         for x in within(ax.min(bx), ax.max(bx), wide) {
             let (dx, dy) = (x as f32 + 0.5 - ax, y as f32 + 0.5 - ay);
+
             let share = ((dx * dx_seg + dy * dy_seg) / len_sq).clamp(0.0, 1.0);
             let dist = (dx - dx_seg * share).hypot(dy - dy_seg * share);
             let cell = &mut covered[y * wide + x];

@@ -155,6 +155,7 @@ pub fn headline(app: &Weather, forecast: &Forecast, room: Room) -> View {
             .iter()
             .min_by(|left, right| left.temperature_c.total_cmp(&right.temperature_c));
         let low = telling.temperature(day.temp_min_c);
+
         let subline = lowest_hour.map_or_else(
             || words::day_lowest(low.clone()),
             |hour| words::day_lowest_at(low.clone(), telling.time(hour.span.end)),
@@ -170,6 +171,7 @@ pub fn headline(app: &Weather, forecast: &Forecast, room: Room) -> View {
         let moment = told::moment(forecast, now);
         let sky_name = moment.sky.name(moment.is_day);
         let felt = telling.temperature(moment.felt_c);
+
         let subline = if app.is_elsewhere(forecast) {
             words::now_sub_local(sky_name, felt, telling.time(now))
         } else {
@@ -208,6 +210,7 @@ pub fn headline(app: &Weather, forecast: &Forecast, room: Room) -> View {
 
                 let temp_x = rect.x + side + on.of(16.0);
                 let temp_ink = Ink::of(text, ground).sized(Size::Display).bold();
+
                 let temp_w = on.left(
                     Rect::new(
                         temp_x,
@@ -258,6 +261,7 @@ pub fn headline(app: &Weather, forecast: &Forecast, room: Room) -> View {
 
         let temp_x = rect.x + side + on.of(16.0);
         let temp_ink = Ink::of(text, ground).sized(Size::Display).bold();
+
         let temp_w = on.left(
             Rect::new(
                 temp_x,
@@ -272,6 +276,7 @@ pub fn headline(app: &Weather, forecast: &Forecast, room: Room) -> View {
         let text_w = (rect.right() - text_x).max(0.0);
         let main_h = on.measure.letters(Size::Large).height;
         let sub_h = on.measure.letters(Size::Plain).height;
+
         let total = main_h + sub_h;
         let top = rect.y + ((rect.height - total) / 2.0).round();
 
@@ -369,6 +374,7 @@ pub fn banner(app: &Weather, known: &Known, room: Room) -> Option<View> {
     } else {
         wrapping(message, Size::Plain, Tone::Warning, false)
     };
+
     let inner = if is_beside {
         Element::apart(10, vec![icon, text, Element::Spread, again])
     } else {

@@ -92,6 +92,7 @@ unit-fahrenheit-full = Fahrenheit (°F)
 unit-mm-full = Millimeters (mm)
 unit-in-full = Inches (in)
 as-the-language = Automatic
+text = Text
 settings-note = Forecasts by Open-Meteo. The place is rounded to about 11 km before it is sent.
 not-saved = The places could not be saved
 no-browser = No browser could be opened

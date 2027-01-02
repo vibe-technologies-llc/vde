@@ -217,6 +217,16 @@ impl OwnSettings {
         self.on_their_way.push(change);
     }
 
+    pub fn rows<M>(&self) -> Rows<'_, M>
+    where
+        M: From<Change> + Clone + 'static,
+    {
+        Rows {
+            own: self,
+            sheet: Sheet::of(&self.settings),
+        }
+    }
+
     pub fn page<M>(&self, fill: impl FnOnce(&mut Rows<'_, M>)) -> Element<M>
     where
         M: From<OwnAsked> + From<Change> + Clone + 'static,
@@ -225,10 +235,7 @@ impl OwnSettings {
         const ACROSS: f32 = 48.0;
         const DOWN: f32 = 4.0;
 
-        let mut rows = Rows {
-            own: self,
-            sheet: Sheet::of(&self.settings),
-        };
+        let mut rows = self.rows();
 
         fill(&mut rows);
 
@@ -261,10 +268,7 @@ impl OwnSettings {
         const ACROSS: f32 = 40.0;
         const DOWN: f32 = 34.0;
 
-        let mut rows = Rows {
-            own: self,
-            sheet: Sheet::of(&self.settings),
-        };
+        let mut rows = self.rows();
 
         fill(&mut rows);
 

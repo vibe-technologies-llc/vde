@@ -341,6 +341,7 @@ impl Weather {
 
         let index = self.chosen_day.filter(|index| *index > 0)?;
         let today = self.telling_for(forecast).date(self.now());
+
         let day = told::days_from(forecast, today).nth(index)?;
 
         Some((index, day))

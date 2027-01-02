@@ -636,6 +636,7 @@ fn build_window(
 
     for shown in all {
         let (latitude, longitude) = spot_of(&shown.place);
+
         let coords = Coords::new(f64::from(latitude) / 10.0, f64::from(longitude) / 10.0).unwrap();
         let mut forecast = parse_forecast(forecast_json(shown).as_bytes(), fetched_at).unwrap();
 
