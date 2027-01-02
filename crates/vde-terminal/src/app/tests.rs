@@ -4,6 +4,7 @@ mod keybinds;
 mod panes;
 mod reaching;
 mod settings;
+mod there;
 
 use std::{
     sync::Arc,

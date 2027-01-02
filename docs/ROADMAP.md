@@ -26,8 +26,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
   window.
 - Begun elsewhere: the line between phone and computer (`vde-tether`) and then both phone apps; a toolkit that draws much faster, which touches `vde-toolkit`, `vde-text`, `vde-render` and
   `vde-vk` broadly; windows, Alt+Tab, snapping, desktops and the panel tried in a virtual machine and mended; the data of `vde-weather`.
-- Begun on a third computer: for `vde-terminal` a tab that says which computer it is on and a new one that goes there too, far along, so please leave that half to it (sent files and screen readers are not touched);
-  web seeds and peers of the same house in `vde-fetching`; very long lines of YAML, TOML, shell and the like coloured to their end in `vde-syntax`; printers: a crate that
+- Begun on a third computer: web seeds and peers of the same house in `vde-fetching`; very long lines of YAML, TOML, shell and the like coloured to their end in `vde-syntax`; printers: a crate that
   speaks with CUPS, and then their page in Settings; programs of Wine told apart in the keyring (`vde-kin`).
 
 ## 1. What goes wrong today
@@ -259,8 +258,8 @@ the settings say so. For one in a sandbox it is a wall.
   the place it was left at. Checked against known test films and measured, not by eye. Designs to choose from come first.
 - [S] How `vde-play` decodes, settled before it is begun: Vulkan Video is there already, but not on every card and for every format, and decoders by the processor for H.264, HEVC,
   VP9 and AV1 hardly exist in pure Rust. The person is asked before a C library is taken in.
-- [M] `vde-terminal`: a tab says which computer it is on, a new one goes there too, and files are sent over the line. From vibeterm `elsewhere.rs`,
-  `remote.rs`, `transfer.rs` and `vibeterm-ui/src/host.rs`.
+- [M] `vde-terminal`: files are sent over the line to the computer a tab is on. From vibeterm `remote.rs` and `transfer.rs`.
+- [S] `vde-terminal`: "New tab on …" in the menu of the tab itself and of the "+", which needs a way in `vde-toolkit` for a program to add to them. The menu of the pane and "…" have it.
 - [S] `vde-terminal`: pictures tried with the programs that send them (`kitten icat`, `chafa`, `yazi`), in kitty's protocol with and without placeholders. They are
   decoded and drawn, but a picture from a file of another computer is only known by who is in front at that moment, while vibeterm also
   remembers it for a while (`shell.rs`, `may_be_from_elsewhere`).

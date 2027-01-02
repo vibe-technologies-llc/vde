@@ -53,6 +53,8 @@ pub enum Wanted {
     Menu,
     Larger(i32),
     AskToPaste(String, Pasting),
+    ConnectAgain,
+    Close,
     Seek(things::Wanted),
     Open(Thing),
 }
@@ -180,6 +182,25 @@ impl Pane {
         }
     }
 
+    pub fn lost(&self) -> Option<&str> {
+        self.shell()?.lost()
+    }
+
+    pub fn connects_again(&mut self, dress: &Dress, terminal: &config::Terminal, tell: Tell) {
+        let start = self
+            .shell()
+            .filter(|shell| shell.lost().is_some())
+            .and_then(|shell| shell.reaches.clone());
+
+        if let Some((start, fit)) = start.zip(self.fit) {
+            let mut again = Self::starting(self.id, start, dress).had(self.last_fit);
+
+            again.has_the_keys = self.has_the_keys;
+            *self = again;
+            self.fits(fit, dress, terminal, tell);
+        }
+    }
+
     pub fn failure(&self) -> Option<&str> {
         match &self.state {
             State::Failed(why) => Some(why),
@@ -249,6 +270,7 @@ impl Pane {
 
     fn blinking_cursor(&self) -> Option<Blinking> {
         let blinks = self.has_the_keys
+            && self.lost().is_none()
             && self.manner.is_some_and(|manner| manner.cursor_blinks)
             && self.screen.view.cursor.is_some_and(|cursor| cursor.blinks);
 
@@ -275,8 +297,10 @@ impl Pane {
         let terminal = shell.terminal();
         let mouse = terminal.modes().mouse;
 
-        self.is_told_of_the_mouse = mouse != MouseTracking::Off;
-        self.follows_the_pointer = mouse == MouseTracking::Motion;
+        let hears_the_mouse = shell.lost().is_none();
+
+        self.is_told_of_the_mouse = hears_the_mouse && mouse != MouseTracking::Off;
+        self.follows_the_pointer = hears_the_mouse && mouse == MouseTracking::Motion;
         self.has_a_selection = terminal.has_selection();
 
         drop(terminal);
@@ -307,6 +331,7 @@ impl Pane {
                         .map(written_in)
                         .unwrap_or_default(),
                     is_a_command: !start.command.is_empty(),
+                    reaches: start.reaches.is_some().then(|| start.clone()),
                 };
 
                 self.state = started(
@@ -355,6 +380,19 @@ impl Pane {
 
             if self.is_labelled() {
                 return self.types_a_label(event);
+            }
+        }
+
+        if shell.lost().is_some() {
+            match &said {
+                GridSaid::Key(event) => return heard_after_the_end(event),
+
+                GridSaid::Written(_)
+                | GridSaid::Pasted(_)
+                | GridSaid::Dropped(_)
+                | GridSaid::Brought(_) => return None,
+
+                _ => {}
             }
         }
 
@@ -460,7 +498,7 @@ impl Pane {
     }
 
     pub fn pastes(&mut self, text: &str) {
-        let Some(shell) = self.shell().cloned() else {
+        let Some(shell) = self.shell().filter(|shell| shell.lost().is_none()).cloned() else {
             return;
         };
         let bytes = pasted(text, shell.terminal().modes());
@@ -794,6 +832,20 @@ impl Drop for Pane {
         if let Some(shell) = self.shell() {
             shell.hang_up();
         }
+    }
+}
+
+fn heard_after_the_end(event: &KeyEvent) -> Option<Wanted> {
+    let held = event.modifiers.without_locks();
+
+    if event.stroke != Stroke::Press {
+        return None;
+    }
+
+    match event.key {
+        Key::Enter if held.is_empty() => Some(Wanted::ConnectAgain),
+        Key::Letter('d') if held == Modifiers::CONTROL => Some(Wanted::Close),
+        _ => None,
     }
 }
 

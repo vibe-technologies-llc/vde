@@ -2317,6 +2317,24 @@ up which are still there, their icons and their dates for the start screen and "
   that nobody saw. A pane that is hidden or not in use keeps its mark until it is used. Notifications and the progress on the taskbar go through `Outside`, which tests put themselves in the place of. One thread
   for all windows talks to the service (`Notifier` of `vde-status`), a later notification of the same name takes the place of the first, and what is
   answered goes to the `Shell`, which knows the window its tab is in by now.
+- **A tab says which computer it is on** (`elsewhere.rs`). It is read from the arguments of the program that leads elsewhere and is typed into: ssh, sftp,
+  mosh-client, et, telnet, docker, podman, lxc, incus, kubectl, machinectl. An option that is not in the table of its program names nothing, as its value
+  could be taken for the computer. The name is shown without user and port, cut to 64 letters, and keeps only letters, digits and `._-:%+/`. The thread
+  that reads the program looks, as output arrives: when the program in front is another, or 500 ms have passed, and never on a timer. The `Shell` holds the
+  name and the last title, so a tab that moves to another window says it there too. The name stands before the title, alone where the title says no more
+  than the program, and not at all where the title names it. It is part of the text of the tab, not the chip of `vde-widgets`, which the toolkit does
+  not draw.
+- **Going there again is asked for, and for `ssh` only** (`again.rs`). "New tab" opens here. "New tab on …", and the same for a window and a split, start
+  `ssh` again with the destination, port, user, jump host, identity, config file and the few settings of that kind it was started with. A remote command,
+  forwardings, `-N`, `-f`, `-M`, `-S` and connection sharing are left out, and an option that is not known refuses, so that it opens here and says so.
+  The arguments go as a list, never through a shell. It is only done where the file the running process was started from is the `ssh` on the path. Such
+  a pane is a command, so no window that comes back connects by itself.
+- **It starts in the folder the running `ssh` was started in** (`/proc/<pid>/cwd`), as `-i`, `-F` and `IdentityFile` may be said from there. Where that
+  folder is gone and such a path was kept, it opens here.
+- **A pane that was gone there with outlives a failed connection.** `Start::reaches` holds the name of the computer, is handed to a new window by `said()`, and
+  the `Shell` keeps the whole `Start`. Only such a pane stays when its `ssh` ends with 255 or by a signal: its grid is read, scrolled, selected and copied,
+  a sentence stands below it, Enter starts the same command in the same pane and Ctrl+D closes it. Whatever else is typed or pasted is dropped, and nothing
+  is written to the ended session. Any other code is the far shell's own `exit`, and closes it. A `-e ssh …` is not marked, whatever it ends with.
 - **A tab that moves to another window takes its `Shell` along.** The shell is told whom to speak to from then on, and the new window makes a
   view of its own, so nothing is stopped or lost.
 - **Started from the desktop, all windows are one process**; from another terminal it is a process of its own, as the editor is. What is asked of

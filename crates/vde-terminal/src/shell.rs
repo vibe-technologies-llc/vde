@@ -1,6 +1,8 @@
 use std::{
     mem,
+    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
+    process::ExitStatus,
     sync::{
         Arc, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -12,17 +14,20 @@ use std::{
 use parking_lot::{Mutex, MutexGuard};
 use rustix::system::uname;
 use vde_core::{Key, KeyEvent, Modifiers, Stroke};
-use vde_pty::{PaneOrigin, Program, Session};
+use vde_pty::{InFront, PaneOrigin, Program, Session};
 use vde_status::Heeded;
+use vde_toolkit::widgets::Host;
 use vde_vt::{CellSize, Colours, Event, GridSize, LinkSeen, Read, Settings, Terminal, View};
 
 use crate::{
-    asked::Environment,
+    asked::{Environment, Start},
+    elsewhere::host_in,
     flood::{Flood, Rush},
     waiting::Waiting,
 };
 
 const LONGEST_UPDATE: Duration = Duration::from_millis(150);
+const LOOKS_AGAIN_AFTER: Duration = Duration::from_millis(500);
 
 static ALL: Mutex<Vec<Weak<Shell>>> = Mutex::new(Vec::new());
 
@@ -31,6 +36,7 @@ pub enum News {
     Touched,
     Said(Event),
     Answered(Answered),
+    Away,
     Ended,
 }
 
@@ -49,15 +55,33 @@ enum Way {
     On,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Away {
+    pub host: Host,
+    pub is_by_ssh: bool,
+}
+
+#[derive(Default)]
+struct Looked {
+    in_front: Option<InFront>,
+    leading: Option<InFront>,
+    when: Option<Instant>,
+    away: Option<Away>,
+    title: Option<String>,
+}
+
 #[derive(Debug, Default)]
 pub struct Before {
     pub written: String,
     pub is_a_command: bool,
+    pub reaches: Option<Start>,
 }
 
 pub struct Shell {
     pub program: String,
     pub is_a_command: bool,
+    pub reaches: Option<Start>,
+    is_lost: AtomicBool,
     pieces: AtomicU64,
     pub waiting: Waiting,
     terminal: Mutex<Terminal>,
@@ -67,6 +91,7 @@ pub struct Shell {
     awaits_a_look: AtomicBool,
     unfinished_since: Mutex<Option<Instant>>,
     has_ended: AtomicBool,
+    looked: Mutex<Looked>,
 }
 
 impl Way {
@@ -125,6 +150,8 @@ impl Shell {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             is_a_command: before.is_a_command,
+            reaches: before.reaches,
+            is_lost: AtomicBool::new(false),
             waiting: Waiting::default(),
             pieces: AtomicU64::new(0),
             terminal: Mutex::new(terminal),
@@ -136,6 +163,7 @@ impl Shell {
             awaits_a_look: AtomicBool::new(false),
             unfinished_since: Mutex::new(None),
             has_ended: AtomicBool::new(false),
+            looked: Mutex::default(),
         });
         let read = Arc::clone(&shell);
 
@@ -149,8 +177,13 @@ impl Shell {
         thread::spawn(move || {
             read.read_all();
 
-            let code = read.session.code_it_ended_with(LATEST_END);
+            let status = read.session.status_it_ended_with(LATEST_END);
+            let code = status.and_then(|status| status.code());
+            let is_lost = read.reaches.is_some()
+                && !read.session.is_hung_up()
+                && status.is_some_and(has_failed);
 
+            read.is_lost.store(is_lost, Ordering::Release);
             read.has_ended.store(true, Ordering::Release);
             read.waiting.has_ended(code);
             read.session.bury();
@@ -200,7 +233,7 @@ impl Shell {
     }
 
     pub fn write(&self, bytes: &[u8]) {
-        if !bytes.is_empty() {
+        if !bytes.is_empty() && !self.has_ended() {
             tell_if_unwritten(self.session.write(bytes));
         }
     }
@@ -224,7 +257,9 @@ impl Shell {
 
         drop(terminal);
 
-        if let Err(error) = self.session.resize(size, cell) {
+        if !self.has_ended()
+            && let Err(error) = self.session.resize(size, cell)
+        {
             eprintln!("vde-terminal: the size was not told: {error}");
         }
 
@@ -277,7 +312,74 @@ impl Shell {
         }
     }
 
+    pub fn lost(&self) -> Option<&str> {
+        let start = self
+            .reaches
+            .as_ref()
+            .filter(|_| self.is_lost.load(Ordering::Acquire))?;
+
+        start.reaches.as_deref()
+    }
+
+    pub fn away(&self) -> Option<Away> {
+        self.looked.lock().away.clone()
+    }
+
+    pub fn title(&self) -> Option<String> {
+        self.looked.lock().title.clone()
+    }
+
+    pub fn leading_elsewhere(&self) -> Option<InFront> {
+        self.session.led_by().filter(InFront::is_typed_into)
+    }
+
+    fn notices_who_is_in_front(&self) {
+        let in_front = self.session.in_front();
+
+        {
+            let mut looked = self.looked.lock();
+
+            let is_known = looked.in_front == in_front
+                && looked.leading.as_ref().is_none_or(InFront::is_still_there)
+                && looked
+                    .when
+                    .is_some_and(|when| when.elapsed() < LOOKS_AGAIN_AFTER);
+
+            if is_known {
+                return;
+            }
+
+            looked.in_front = in_front;
+            looked.when = Some(Instant::now());
+        }
+
+        let leading = self.leading_elsewhere();
+        let away = leading.as_ref().and_then(|process| {
+            let host = host_in(&process.name, &process.arguments()?)?;
+
+            Some(Away {
+                host,
+                is_by_ssh: process.name == "ssh",
+            })
+        });
+        let mut looked = self.looked.lock();
+
+        let has_changed = looked.away != away;
+
+        looked.leading = leading;
+        looked.away = away;
+        drop(looked);
+
+        if has_changed {
+            self.tell(News::Away);
+        }
+    }
+
     pub fn folder(&self) -> Option<PathBuf> {
+        if self.has_ended() {
+            return None;
+        }
+
         let told = self.terminal.lock().folder().cloned();
 
         told.filter(|folder| is_here(&folder.host) && folder.path.is_dir())
@@ -322,7 +424,9 @@ impl Shell {
     }
 
     pub fn hang_up(&self) {
-        self.session.hang_up();
+        if self.lost().is_none() {
+            self.session.hang_up();
+        }
     }
 
     pub fn has_ended(&self) -> bool {
@@ -471,6 +575,7 @@ impl Shell {
 
             MutexGuard::unlock_fair(terminal);
             self.answer(&replies);
+            self.notices_who_is_in_front();
 
             *self.unfinished_since.lock() = unfinished_since;
 
@@ -479,6 +584,10 @@ impl Shell {
             }
 
             for event in events {
+                if let Event::Titled(title) = &event {
+                    self.looked.lock().title = Some(title.clone());
+                }
+
                 if let Event::CommandEnded { code, .. } = &event {
                     self.waiting.has_ended_a_command(*code);
                 }
@@ -500,6 +609,12 @@ fn shows_again(written: &str, terminal: &mut Terminal) {
 
     terminal.take_events();
     terminal.take_replies();
+}
+
+fn has_failed(status: ExitStatus) -> bool {
+    const OF_SSH_ITSELF: i32 = 255;
+
+    status.signal().is_some() || status.code() == Some(OF_SSH_ITSELF)
 }
 
 fn tell_if_unwritten(written: vde_pty::Result<()>) {

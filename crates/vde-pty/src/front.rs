@@ -1,7 +1,10 @@
 use std::{
     ffi::{OsStr, OsString},
     fs, io,
-    os::unix::ffi::{OsStrExt, OsStringExt},
+    os::unix::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::MetadataExt,
+    },
     path::{Path, PathBuf},
 };
 
@@ -60,6 +63,23 @@ impl InFront {
                 .map(|argument| OsString::from_vec(argument.to_vec()))
                 .collect(),
         )
+    }
+
+    pub fn runs(&self, file: &Path) -> bool {
+        let running = fs::metadata(process_file(self.process, "exe"));
+        let named = fs::metadata(file);
+
+        matches!((running, named), (Ok(running), Ok(named)) if running.dev() == named.dev() && running.ino() == named.ino())
+    }
+
+    pub fn folder(&self) -> Option<PathBuf> {
+        fs::read_link(process_file(self.process, "cwd"))
+            .ok()
+            .filter(|folder| folder.is_dir())
+    }
+
+    pub fn is_still_there(&self) -> bool {
+        Self::of(self.process).as_ref() == Some(self)
     }
 
     pub fn is_typed_into(&self) -> bool {
@@ -213,7 +233,7 @@ impl Session {
         })
     }
 
-    fn in_front(&self) -> Option<InFront> {
+    pub fn in_front(&self) -> Option<InFront> {
         InFront::of(tcgetpgrp(self.terminal()).ok()?)
     }
 

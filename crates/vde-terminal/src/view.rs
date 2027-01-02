@@ -7,13 +7,13 @@ use vde_toolkit::{
     Element, OwnAsked, Rows, Setting, TitleButton,
     config::{self, TerminalCursor, TerminalRightClick},
     sheet::{Change, POINTS, Reach, Row, Sheet as Page},
-    widgets::{Entry, Icon},
+    widgets::{Entry, Icon, Side},
 };
 use vde_words::common;
 
 pub use self::offered::menu as menu_of;
 use crate::{
-    app::{Message, Terminals},
+    app::{Message, Terminals, There},
     keybinds::{self, Keying, Keys},
     pane::Pane,
     paned,
@@ -89,10 +89,34 @@ fn menu(has_a_selection: bool) -> Vec<Vec<Entry<Message>>> {
     ]
 }
 
-pub fn more(keys: Keys) -> TitleButton<Message> {
+pub fn there(name: &str) -> [(Icon, String, There); 4] {
+    [
+        (Icon::Plus, words::new_tab_on(name), There::Tab),
+        (Icon::Window, words::new_window_on(name), There::Window),
+        (
+            Icon::SplitRight,
+            words::split_right_on(name),
+            There::Split(Side::Right),
+        ),
+        (
+            Icon::SplitDown,
+            words::split_down_on(name),
+            There::Split(Side::Below),
+        ),
+    ]
+}
+
+pub fn entries_there(name: &str) -> Vec<Entry<Message>> {
+    there(name)
+        .into_iter()
+        .map(|(icon, text, there)| entry(icon, &text, "", Message::There(there)))
+        .collect()
+}
+
+pub fn more(keys: Keys, on: Option<String>) -> TitleButton<Message> {
     TitleButton {
         menu: Some(Rc::new(move || {
-            let all = vec![
+            let mut all = vec![
                 vec![
                     entry(
                         Icon::Plus,
@@ -117,6 +141,10 @@ pub fn more(keys: Keys) -> TitleButton<Message> {
                     entry(Icon::Info, words::about_terminal(), "", Message::About),
                 ],
             ];
+
+            if let Some(name) = &on {
+                all.insert(1, entries_there(name));
+            }
 
             keybinds::in_a_menu(all, &keys)
         })),

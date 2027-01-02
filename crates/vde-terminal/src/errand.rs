@@ -303,6 +303,7 @@ mod tests {
             command: vec!["echo".into(), "one two".into()],
             environment: Some(vec![("LANG".into(), "C; a=b".into())]),
             ticket: None,
+            reaches: None,
         };
         let errands = [
             Does::List,

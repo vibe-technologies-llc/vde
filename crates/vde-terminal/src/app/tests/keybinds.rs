@@ -129,7 +129,7 @@ fn choosing_and_resetting_keys_updates_commands_menus_and_the_list() {
         Some(chord("ctrl+alt+y")),
     )));
 
-    let more_menu = view::more(window.app().own.now().terminal.keys.clone())
+    let more_menu = view::more(window.app().own.now().terminal.keys.clone(), None)
         .menu
         .unwrap()();
     let new_tab = more_menu

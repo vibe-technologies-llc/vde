@@ -92,6 +92,7 @@ impl Terminals {
             shell.wear(self.dress.colours.clone());
             self.panes
                 .insert(pane, Pane::arriving(pane, shell, &self.dress));
+            self.names_anew(pane);
 
             if has_ended && let Some(post) = &self.post {
                 post.send(Message::News(pane, News::Ended));

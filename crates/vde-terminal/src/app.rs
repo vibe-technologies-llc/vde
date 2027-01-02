@@ -6,9 +6,10 @@ mod panes;
 mod reaching;
 #[cfg(test)]
 mod tests;
+mod there;
 mod watching;
 
-use std::{collections::HashMap, sync::Arc, thread, time::Instant};
+use std::{collections::HashMap, env, ffi::OsString, sync::Arc, thread, time::Instant};
 
 use vde_core::{Chord, Key, Modifiers, Picture, Size};
 use vde_programs::{Dress as IconDress, own_icons};
@@ -19,8 +20,8 @@ use vde_toolkit::{
     sheet::Change,
     theme::{Appearance, Wear},
     widgets::{
-        Closed, Icon, Lettered, Name, POINTS_OF_A_CELL, Pane as Place, PaneId, Question, Tab,
-        TabId, TabSign, Tabs, keys_in_words,
+        Closed, Icon, Lettered, POINTS_OF_A_CELL, Pane as Place, PaneId, Question, Tab, TabId,
+        TabSign, Tabs, keys_in_words,
     },
 };
 use vde_vt::{Clipboard, Event, Scroll};
@@ -32,6 +33,7 @@ pub use self::{
     moving::Moved,
     panes::Paning,
     reaching::Reach,
+    there::There,
     watching::Watch,
 };
 use self::{keeping::Keeping, panes::Pulled};
@@ -62,6 +64,7 @@ pub enum Message {
     Keys(Keying),
     NewTab,
     NewWindow,
+    There(There),
     CloseTheTab,
     CloseForSure(TabId),
     LeaveForSure,
@@ -103,6 +106,7 @@ pub struct Terminals {
     early: Vec<(PaneId, Early)>,
     last_fit: LastFit,
     has_the_keys: bool,
+    path: OsString,
     icon: Option<Picture>,
     big_icon: Option<Picture>,
 }
@@ -147,6 +151,7 @@ impl Terminals {
             early: Vec::new(),
             last_fit: LastFit::default(),
             has_the_keys: false,
+            path: env::var_os("PATH").unwrap_or_default(),
             icon: None,
             big_icon: None,
         }
@@ -218,7 +223,7 @@ impl Terminals {
         })
     }
 
-    fn opens_a_tab(&mut self, start: Start) {
+    pub(crate) fn opens_a_tab(&mut self, start: Start) {
         let tab = Tab::of(Place::new(title_of(&start)));
         let pane = Pane::starting(tab.focused(), start, &self.dress);
 
@@ -341,7 +346,8 @@ impl Terminals {
                 }
             }
 
-            News::Ended => self.closes_what_ended(pane, desk),
+            News::Away => self.names_anew(pane),
+            News::Ended => self.has_lost_its_program(pane, desk),
             News::Answered(answered) => self.is_answered(pane, answered, desk),
             News::Said(event) => self.heard_from_a_program(pane, event, desk),
         }
@@ -349,7 +355,7 @@ impl Terminals {
 
     fn heard_from_a_program(&mut self, pane: PaneId, event: Event, desk: &mut Desk<Message>) {
         match event {
-            Event::Titled(title) => self.is_titled(pane, &title),
+            Event::Titled(title) => self.shows_the_title(pane, Some(&title)),
 
             Event::Copied { to, text } => match to {
                 Clipboard::Clipboard => desk.copy(text),
@@ -374,26 +380,6 @@ impl Terminals {
         }
     }
 
-    fn is_titled(&mut self, pane: PaneId, title: &str) {
-        let program = self
-            .panes
-            .get(&pane)
-            .and_then(Pane::shell)
-            .map(|shell| shell.program.clone())
-            .unwrap_or_default();
-        let Some(place) = self.tabs.pane_mut(pane) else {
-            return;
-        };
-        let title = if title.trim().is_empty() {
-            &program
-        } else {
-            title
-        };
-
-        place.title = title.to_owned();
-        place.name = Name::of(title, &program, "");
-    }
-
     fn do_what_is_wanted(&mut self, pane: PaneId, wanted: Wanted, desk: &mut Desk<Message>) {
         match wanted {
             Wanted::Paste => desk.paste(),
@@ -410,6 +396,8 @@ impl Terminals {
             Wanted::Larger(steps) => self.zooms(steps, desk),
             Wanted::Seek(wanted) => self.seeks(pane, wanted, desk),
             Wanted::Open(thing) => self.opens_a_thing(thing, desk),
+            Wanted::ConnectAgain => self.connects_again(pane),
+            Wanted::Close => self.closes_what_ended(pane, desk),
 
             Wanted::Menu => {
                 if let Some(pane) = self.panes.get(&pane) {
@@ -491,8 +479,15 @@ impl Terminals {
                     self.last_fit.is_now(fit);
                 }
 
+                let mut connects = false;
+
                 if let Some(pane) = self.panes.get_mut(&id) {
+                    connects = pane.awaits().is_some_and(|start| start.reaches.is_some());
                     pane.fits(fit, &self.dress, &self.own.now().terminal, tell);
+                }
+
+                if connects {
+                    self.names_anew(id);
                 }
 
                 self.searches_what_is_new(id);
@@ -535,6 +530,8 @@ impl Terminals {
                     door.opens(said, None);
                 }
             }
+
+            Message::There(there) => self.goes_there(there, desk),
 
             Message::CloseTheTab => {
                 if self.own.is_in_front() {
@@ -664,7 +661,9 @@ impl App for Terminals {
             return Vec::new();
         }
 
-        vec![view::more(self.own.now().terminal.keys.clone())]
+        let there = self.reached_by_ssh(self.tabs.focused().focused());
+
+        vec![view::more(self.own.now().terminal.keys.clone(), there)]
     }
 
     fn page(&self) -> String {
@@ -897,6 +896,14 @@ impl App for Terminals {
             new(Icon::Font, words::text_of_usual_size(), Message::UsualZoom)
                 .on(control(letter('0'))),
         ];
+
+        if let Some(name) = self.reached_by_ssh(self.tabs.focused().focused()) {
+            all.extend(
+                view::there(&name)
+                    .into_iter()
+                    .map(|(icon, text, there)| Command::new(icon, text, Message::There(there))),
+            );
+        }
 
         if self.own.is_in_front() {
             if self.shows_keys {

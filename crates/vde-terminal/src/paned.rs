@@ -56,13 +56,26 @@ fn held(terminals: &Terminals, id: PaneId) -> Element<Message> {
         return Element::Spread;
     };
 
-    let letters = shown(terminals, pane, &place.title);
+    let mut letters = shown(terminals, pane, &place.title);
+
+    if let Some(name) = pane.lost() {
+        letters = Element::close(vec![letters, said_after_the_end(name)]);
+    }
 
     if tab.is_split() {
         Element::close(vec![bar(terminals, place), letters])
     } else {
         Element::stacked(vec![letters])
     }
+}
+
+fn said_after_the_end(name: &str) -> Element<Message> {
+    const BESIDE: f32 = 10.0;
+    const ABOVE: f32 = 8.0;
+
+    let said = Element::prose(words::connection_ended(name), Tone::Plain);
+
+    Element::around(BESIDE, ABOVE, said)
 }
 
 pub fn shows_who_has_the_keys(shown: &mut Element<Message>, terminals: &Terminals, pane: PaneId) {
@@ -141,14 +154,18 @@ pub fn menu_of(
     let is_filled = tab.is_split().then_some(tab.is_filled_by_one);
     let types_in_all = tab.types_in_all;
     let keys = terminals.own.now().terminal.keys.clone();
+    let on = terminals.reached_by_ssh(id);
 
     move || {
         let mut all = view::menu_of(&offered);
 
-        all.insert(
-            all.len().saturating_sub(BEFORE_THE_TABS),
-            of_panes(id, is_filled, types_in_all),
-        );
+        let before = all.len().saturating_sub(BEFORE_THE_TABS);
+
+        all.insert(before, of_panes(id, is_filled, types_in_all));
+
+        if let Some(name) = &on {
+            all.insert(before, view::entries_there(name));
+        }
         keybinds::in_a_menu(all, &keys)
     }
 }

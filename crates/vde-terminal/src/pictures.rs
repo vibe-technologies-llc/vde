@@ -1,7 +1,9 @@
 use std::{
+    env,
     fs::{self, File},
+    os::unix::fs::symlink,
     path::Path,
-    thread,
+    process, thread,
     time::{Duration, Instant},
 };
 
@@ -21,8 +23,11 @@ use crate::{
     app::{Find, Message, Paning, Reach, Terminals},
     asked::Start,
     keybinds::Keying,
+    pane::Pane,
+    paned,
 };
 
+const ENDED: &str = "printf 'me@lakehouse: Permission denied (publickey).\\r\\n'; exit 255";
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/terminal");
 const SHOWN: &str = r#"
 printf '\033[1;34m~/lake\033[0m \033[35mmain\033[0m \033[32m❯\033[0m ls --color\r\n'
@@ -217,5 +222,77 @@ fn the_keyboard_shortcuts_are_drawn_to_be_looked_at() {
                 Modifiers::CONTROL | Modifiers::SHIFT,
             ));
         });
+    }
+}
+
+#[test]
+#[ignore = "draws pictures to look at"]
+fn a_tab_on_another_computer_is_drawn_to_be_looked_at() {
+    let folder = env::temp_dir().join(format!("vde-terminal-drawn-ssh-{}", process::id()));
+    let light = Settings {
+        appearance: Appearance::Light,
+        ..Settings::default()
+    };
+
+    fs::create_dir_all(&folder).unwrap();
+    symlink("/bin/sh", folder.join("ssh")).unwrap();
+
+    let there = format!(
+        "{} -c \"printf 'me@lakehouse:~$ \\033]2;vim notes\\007'; read word\" me@lakehouse",
+        folder.join("ssh").display()
+    );
+
+    for (suffix, settings) in [("dark", &Settings::default()), ("light", &light)] {
+        drawn(&format!("elsewhere-tabs-{suffix}"), settings, |window| {
+            opens_there(window, &there);
+        });
+        drawn(&format!("elsewhere-ended-{suffix}"), settings, |window| {
+            window.app_mut().opens_a_tab(Start {
+                command: ["/bin/sh", "-c", ENDED].map(Into::into).to_vec(),
+                reaches: Some("lakehouse".to_owned()),
+                ..Start::default()
+            });
+            window.says(Message::UsualZoom);
+
+            let begun = Instant::now();
+
+            while window.app().focused().and_then(Pane::lost).is_none() {
+                assert!(begun.elapsed() < Duration::from_secs(5));
+
+                window.hears_what_is_posted();
+                thread::sleep(Duration::from_millis(5));
+            }
+        });
+        drawn(&format!("elsewhere-menu-{suffix}"), settings, |window| {
+            opens_there(window, &there);
+
+            let pane = window.app().focused().unwrap();
+            let menu = paned::menu_of(window.app(), pane)();
+
+            window.offers(menu);
+        });
+    }
+
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+fn opens_there(window: &mut Offscreen<Terminals>, script: &str) {
+    window.app_mut().opens_a_tab(Start {
+        command: ["/bin/sh", "-c", script].map(Into::into).to_vec(),
+        ..Start::default()
+    });
+    window.says(Message::UsualZoom);
+
+    let begun = Instant::now();
+
+    while window.app().tabs.focused().title() != "lakehouse · vim notes" {
+        assert!(
+            begun.elapsed() < Duration::from_secs(5),
+            "{}",
+            window.app().tabs.focused().title()
+        );
+
+        window.hears_what_is_posted();
+        thread::sleep(Duration::from_millis(5));
     }
 }

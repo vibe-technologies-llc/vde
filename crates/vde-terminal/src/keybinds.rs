@@ -12,7 +12,7 @@ use vde_vt::Scroll;
 use vde_words::common;
 
 use crate::{
-    app::{Find, Message, Paning, Reach},
+    app::{Find, Message, Paning, Reach, There},
     pane::Output,
     words,
 };
@@ -144,6 +144,20 @@ pub const ALL: &[Action] = &[
         means: || Message::NewWindow,
     },
     Action {
+        name: "open-tab-there",
+        group: Group::Tabs,
+        label: words::new_tab_on_the_same,
+        usual: None,
+        means: || Message::There(There::Tab),
+    },
+    Action {
+        name: "open-window-there",
+        group: Group::Tabs,
+        label: words::new_window_on_the_same,
+        usual: None,
+        means: || Message::There(There::Window),
+    },
+    Action {
         name: "close-tab",
         group: Group::Tabs,
         label: words::close_tab,
@@ -177,6 +191,20 @@ pub const ALL: &[Action] = &[
         label: words::split_down,
         usual: Some(Chord::new(CTRL_SHIFT, Key::Letter('e'))),
         means: || Message::Panes(Paning::Split(Side::Below)),
+    },
+    Action {
+        name: "split-right-there",
+        group: Group::Panes,
+        label: words::split_right_on_the_same,
+        usual: None,
+        means: || Message::There(There::Split(Side::Right)),
+    },
+    Action {
+        name: "split-down-there",
+        group: Group::Panes,
+        label: words::split_down_on_the_same,
+        usual: None,
+        means: || Message::There(There::Split(Side::Below)),
     },
     Action {
         name: "pane-left",
@@ -356,6 +384,10 @@ pub const fn name_of(message: &Message) -> Option<&'static str> {
         Message::SelectAll => "select-all",
         Message::NewTab => "open-tab",
         Message::NewWindow => "open-window",
+        Message::There(There::Tab) => "open-tab-there",
+        Message::There(There::Window) => "open-window-there",
+        Message::There(There::Split(Side::Right)) => "split-right-there",
+        Message::There(There::Split(Side::Below)) => "split-down-there",
         Message::CloseTheTab => "close-tab",
         Message::NextTab => "next-tab",
         Message::PreviousTab => "previous-tab",
@@ -605,7 +637,7 @@ mod tests {
         ALL, Keys, Struck, as_chosen, bind, chord_for, in_a_menu, name_of, reset, reset_all, struck,
     };
     use crate::{
-        app::{Find, Message, Paning, Reach},
+        app::{Find, Message, Paning, Reach, There},
         pane::Output,
     };
 
@@ -665,6 +697,10 @@ mod tests {
             Message::SelectAll,
             Message::NewTab,
             Message::NewWindow,
+            Message::There(There::Tab),
+            Message::There(There::Window),
+            Message::There(There::Split(Side::Right)),
+            Message::There(There::Split(Side::Below)),
             Message::CloseTheTab,
             Message::NextTab,
             Message::PreviousTab,
