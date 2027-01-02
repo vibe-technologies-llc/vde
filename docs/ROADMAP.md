@@ -28,7 +28,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Begun on a third computer: printers: a crate that speaks with CUPS, and then their page in Settings;
   aria2's JSON-RPC in `vde-fetch`;
   torrents of version 2 in `vde-fetching`; "New tab on …" in the menus of a tab and of the "+" of `vde-terminal`;
-  more room between letters and lines, and a heavier line around what has the focus. Programs of Wine told apart in the keyring is already finished
+  more room between letters and lines, and a heavier line around what has the focus; shares over NFS in `vde-files`, with its look left as it is. Programs of Wine told apart in the keyring is already finished
   (`Runtime::Wine` in `vde-kin`, on its way with the keyring above): please leave it.
 
 ## 1. What goes wrong today
