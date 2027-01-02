@@ -300,6 +300,10 @@ thin rails, and lie flat.
   pictures get smaller (128, 108, 86 and so on), until the card takes no more than 60 % of the height. A very narrow or wide window is cut and shows its top. One that is minimized has its icon of 32 on `raised`.
   The chosen one has 19 % of the accent and nothing else; the one pointed at has a cross at the end of its head. As icons they are 48 in cells of 76, eleven in a row, with the title of the chosen one below.
   The card hides twice as much of what lies behind it as a search does.
+- **Pointing at an app in the taskbar** shows a card for each of its windows, side by side, so that all are seen at once: a head of 16 with the icon, the title and a cross, and below it the live picture, 128 high. 6 lie
+  between the cards and around them, and "New window" is a slim row below. What does not fit gets smaller together, down to 60 %, then lies in two rows and in three at most. A row that is up to a quarter shorter than
+  the longest grows to both edges, a shorter one stands in the middle. Beside an upright taskbar the cards are 204 wide and lie below one another, then in two or three columns. Only what fits in none of these is a list of 236
+  beside one large picture. Where a window closes or opens, the cards and the leaf glide to their new places in 220 ms, and the pictures go with them. Going over to another app is at once.
 - **All windows** lie over the wallpaper, which is darkened by 42 %. The desktops stand at the top, 11 % of the width of the screen, with their names and "New desktop" at the end of the row. The windows lie below them
   in rows that stand on one line, each nearly as tall as the others. What lies on the wallpaper itself is white with a soft shadow, in light as well. The one pointed at has a line of 2 in the accent round it
   and a cross of 26 inside its corner, 8 from both edges. A right click opens the same menu as on its title bar.
