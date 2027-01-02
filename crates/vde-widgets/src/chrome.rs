@@ -106,7 +106,7 @@ pub struct Chrome {
     pressed: Option<Part>,
     corner_of_the_page: Rect,
     has_a_side: bool,
-    name_begins: Option<f32>,
+    name_begins: Option<(f32, f32)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -228,6 +228,7 @@ impl Chrome {
         const MIDDLE_OF_ITS_ICONS: f32 = 30.0;
         const ITS_NAMES: f32 = 49.0;
         const NAME_OF_THE_PAGE: f32 = 16.0;
+        const ABOVE_ITS_ROWS: f32 = 10.0;
 
         let begins_beside_it = self.tabs.is_empty() || self.strip.x >= ends - measure.of(2.0);
         let is_a_rail = ends < measure.of(WIDEST_RAIL);
@@ -246,7 +247,14 @@ impl Chrome {
             (measure.of(MIDDLE_OF_ITS_ICONS), measure.of(ITS_NAMES))
         };
 
+        let lower = if is_a_rail {
+            0.0
+        } else {
+            (measure.of(ABOVE_ITS_ROWS) / 2.0).round()
+        };
+
         icon.x = (middle - icon.width / 2.0).round();
+        icon.y += lower;
 
         if self.tabs.is_empty() {
             let right = self.strip.right();
@@ -254,11 +262,12 @@ impl Chrome {
 
             self.strip = Rect {
                 x: left,
+                y: self.strip.y + lower,
                 width: right - left,
                 ..self.strip
             };
         } else {
-            self.name_begins = (!is_a_rail).then(|| name.round());
+            self.name_begins = (!is_a_rail).then(|| (name.round(), lower));
         }
 
         self
@@ -268,10 +277,13 @@ impl Chrome {
         const BESIDE: f32 = 9.0;
 
         let icon = self.part_rect(Part::Icon).filter(|_| self.has_a_side)?;
-        let left = self.name_begins.unwrap_or(icon.right() + BESIDE);
+        let (left, lower) = self
+            .name_begins
+            .unwrap_or_else(|| (icon.right() + BESIDE, 0.0));
+
         let room = Rect::new(
             left,
-            self.whole.y,
+            self.whole.y + lower,
             self.corner_of_the_page.x.min(self.strip.x) - left - BESIDE,
             self.whole.height,
         );
@@ -1719,6 +1731,7 @@ mod tests {
                         if text.starts_with("one") || text.starts_with("another") =>
                     {
                         assert!(clip.is_none_or(|clip| clip.x <= *x && *x < clip.right()));
+
                         names.push(*x);
                     }
 
@@ -1929,6 +1942,19 @@ mod tests {
             .over_a_side(SIDE, &measure());
         let titled = Chrome::titled(WINDOW, &measure(), look);
         let over = |ends| titled.clone().over_a_side(ends, &measure());
+
+        let first_row = tabbed.body.y + 10.0;
+        let above_and_below = |chrome: &Chrome| {
+            let icon = chrome.part_rect(Part::Icon).unwrap();
+
+            (icon.y, first_row - icon.bottom())
+        };
+
+        for chrome in [&tabbed, &over(SIDE)] {
+            let (above, below) = above_and_below(chrome);
+
+            assert_eq!(above, below);
+        }
 
         assert_eq!(middle(&tabbed), 30.0);
         assert_eq!(tabbed.room_of_the_name().unwrap().x, 49.0);

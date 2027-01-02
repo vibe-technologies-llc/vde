@@ -1,10 +1,13 @@
 mod buttons;
 mod deeds;
 mod draw;
+#[cfg(test)]
+mod pictures;
 mod said;
 #[cfg(test)]
 pub mod stage;
 mod sticks;
+mod taken_apart;
 #[cfg(test)]
 mod tests;
 mod top;

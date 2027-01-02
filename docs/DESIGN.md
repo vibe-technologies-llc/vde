@@ -221,7 +221,8 @@ thin rails, and lie flat.
   page has no room for it, a sign stands there, and the field takes the place of the name once it is pressed. A search that finds what the sidebar itself lists (Settings, Disks, Disk Usage) stays at the
   top of the sidebar (`side_search`).
 - **A panel slides out of the taskbar and back into it, and is never scaled**: 24 and 120 ms back. A notification slides to the edge it came from for 260 ms. What changes its size while it comes is never stretched.
-- **The icon and the name in the title bar stand over those of the sidebar** (`Chrome::over_a_side`): the middle of the icon 30 from the edge, the name from 49, as every row below. Over a folded sidebar
+- **The icon and the name in the title bar stand over those of the sidebar** (`Chrome::over_a_side`): the middle of the icon 30 from the edge, the name from 49, as every row below,
+  and as far from the top of the window as from the first row. Over a folded sidebar
   the icon stands in its middle and the name begins with the name of the page.
 - **What is shown and what is chosen in a folder is told at the foot of the page**, 30 high with small words: how many items and their size, in the accent "12 of 18 selected" with the size once some are
   chosen, folders included, and the free space at the right.
