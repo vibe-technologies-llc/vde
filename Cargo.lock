@@ -4148,6 +4148,7 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "parking_lot 0.13.0",
+ "sha2",
  "thiserror 2.0.32",
  "vde-core",
  "vde-emoji",
