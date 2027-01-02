@@ -295,9 +295,13 @@ impl Lock {
             .or_else(caps_lock)
     }
 
+    fn is_wrong(&self) -> bool {
+        self.answer == Answer::Wrong && !self.asks_the_pin
+    }
+
     fn of_the_key(&self) -> Option<Element<Message>> {
         if self.asks_the_pin {
-            return Some(Element::button(
+            return Some(way_to(
                 KeyStands::back_to_the_password(),
                 Message::UsesThePassword,
             ));
@@ -308,9 +312,7 @@ impl Lock {
 
             BesideThePassword::Says(told) => Some(Greeting::Word(word_of(Icon::Key, told)).into()),
 
-            BesideThePassword::OffersThePin { text } => {
-                Some(Element::button(text, Message::UsesTheKey))
-            }
+            BesideThePassword::OffersThePin { text } => Some(way_to(text, Message::UsesTheKey)),
         }
     }
 
@@ -318,14 +320,14 @@ impl Lock {
         self.security_key
             .offers_its_pin_beside_a_touch()
             .filter(|_| !self.asks_the_pin)
-            .map(|text| Element::button(text, Message::UsesTheKey))
+            .map(|text| way_to(text, Message::UsesTheKey))
     }
 
     fn pill(&self) -> Element<Message> {
         if self.asks_the_pin {
             return self.pill_of(
                 "pin of the security key",
-                KeyStands::name_of_its_pin(),
+                (Some(Icon::Key), KeyStands::name_of_its_pin()),
                 Message::TryPin,
                 match self.security_key {
                     KeyStands::TriesPin => Tried::IsChecked,
@@ -341,13 +343,19 @@ impl Lock {
             Answer::Wrong | Answer::Unasked => Tried::WasWrong,
         };
 
-        self.pill_of("password", words::password(), Message::Try, tried)
+        let unless_typed = if self.is_wrong() {
+            words::that_was_not_it()
+        } else {
+            words::password()
+        };
+
+        self.pill_of("password", (None, unless_typed), Message::Try, tried)
     }
 
     fn pill_of(
         &self,
         key: &str,
-        unless_typed: &str,
+        (icon, unless_typed): (Option<Icon>, &str),
         entered: Message,
         tried: Tried,
     ) -> Element<Message> {
@@ -356,7 +364,7 @@ impl Lock {
                 key: key.to_owned(),
                 text: self.typed.clone(),
                 unless_typed: unless_typed.to_owned(),
-                icon: None,
+                icon,
                 takes_the_keys: true,
                 is_wide: true,
                 is_hidden: self.is_hidden,
@@ -440,65 +448,65 @@ impl App for Lock {
     }
 
     fn view(&self) -> Element<Message> {
-        const FACE: f32 = 88.0;
+        const FACE: f32 = 64.0;
         const WIDEST_NAME: f32 = 600.0;
 
         let person = &self.way.person;
-        let written = |text: String, size| {
+        let written = |text: String, size, is_bold| {
             Element::Text(Text {
                 text,
                 size,
-                is_bold: size == Size::Large,
+                is_bold,
                 ..Text::default()
             })
         };
         let mut below = self
             .word()
+            .filter(|_| !self.is_wrong())
             .map(|word| Element::from(Greeting::Word(word)))
             .into_iter()
             .chain(self.of_the_key())
             .chain(self.offers_the_key());
 
-        let word = below.next().unwrap_or_else(|| Element::gap(20.0));
+        let word = below.next().unwrap_or_else(|| Element::gap(24.0));
         let mut column = vec![
             (
-                Hangs::At(0.128),
-                written(self.dates.time(self.now.time()), Size::Huge),
+                Hangs::At(0.092),
+                written(self.dates.time(self.now.time()), Size::Huge, false),
             ),
             (
-                Hangs::Below(6.0),
-                written(self.dates.day(self.now.date()), Size::Large),
+                Hangs::Below(-9.0),
+                written(self.dates.day(self.now.date()), Size::Large, false),
             ),
             (
-                Hangs::At(0.416),
+                Hangs::At(0.393),
                 Greeting::Face(self.around.face(person), FACE).into(),
             ),
             (
-                Hangs::Below(12.0),
-                Element::at_most(WIDEST_NAME, written(person.called.clone(), Size::Large)),
+                Hangs::Below(7.0),
+                Element::at_most(
+                    WIDEST_NAME,
+                    written(person.called.clone(), Size::Large, true),
+                ),
             ),
-            (Hangs::Below(16.0), self.pill()),
+            (Hangs::Below(9.0), self.pill()),
             (Hangs::Below(10.0), word),
         ];
 
         column.extend(below.map(|key| (Hangs::Below(10.0), key)));
 
-        column.extend(self.switching.is_offered.then(|| {
-            (
-                Hangs::Below(18.0),
-                Element::button(common::switch_person(), Message::SwitchPerson),
-            )
-        }));
-
-        column.extend(
-            self.around
-                .what_plays()
-                .map(|plays| (Hangs::At(0.84), plays)),
-        );
+        let switch = self
+            .switching
+            .is_offered
+            .then(|| way_to(common::switch_person(), Message::SwitchPerson));
 
         Greeting::Hung(Hung {
             column,
-            corner: self.around.battery().into_iter().collect(),
+            before: self.around.what_plays().into_iter().flatten().collect(),
+            after: [switch, self.around.link(), self.around.battery()]
+                .into_iter()
+                .flatten()
+                .collect(),
         })
         .into()
     }
@@ -569,6 +577,10 @@ impl App for Lock {
             Message::Tried(answer) => self.answer = answer,
         }
     }
+}
+
+fn way_to(name: &str, means: Message) -> Element<Message> {
+    Greeting::Way(name.to_owned(), means).into()
 }
 
 fn word_of(icon: Icon, told: ToldOfAReader) -> Word {

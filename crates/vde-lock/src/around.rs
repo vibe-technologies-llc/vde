@@ -3,11 +3,8 @@ use std::{path::Path, thread};
 use vde_core::Picture;
 use vde_password::{Person, picture_of};
 use vde_picture::{Cut, made_small_outside};
-use vde_status::{Battery, Play, Players, Playing, Power};
-use vde_toolkit::{
-    Element, Face, Greeting, Post, Quick, Square, Tag, Text, Tone,
-    widgets::{Icon, Size},
-};
+use vde_status::{Battery, Link, Network, Play, Players, Playing, Power};
+use vde_toolkit::{Element, Face, Greeting, Post, Song, Square, Tag, widgets::Icon};
 
 use crate::words;
 
@@ -15,6 +12,7 @@ use crate::words;
 pub enum News {
     Face(Picture),
     Battery(Option<Battery>),
+    Link(Link),
     Plays(Vec<Playing>),
     Cover(String, Picture),
     Play(Play),
@@ -24,6 +22,7 @@ pub enum News {
 pub struct Around {
     face: Option<Picture>,
     battery: Option<Battery>,
+    link: Link,
     playing: Option<Playing>,
     cover: Option<(String, Picture)>,
     players: Option<Players>,
@@ -34,6 +33,7 @@ impl Around {
         const SIDE: u32 = 256;
 
         let (of_the_face, of_the_battery) = (post.clone(), post.clone());
+        let of_the_link = post.clone();
 
         if let Some(path) = picture_of(&person.name) {
             thread::spawn(move || {
@@ -44,6 +44,11 @@ impl Around {
         }
 
         Battery::watched(move |battery| of_the_battery.send(M::from(News::Battery(battery))));
+        Network::watched(move |network| {
+            let link = network.map_or(Link::Cut, |network| network.link);
+
+            of_the_link.send(M::from(News::Link(link)))
+        });
     }
 
     pub fn hears_what_plays<M: From<News> + Send + 'static>(
@@ -67,6 +72,7 @@ impl Around {
         match news {
             News::Face(face) => self.face = Some(face),
             News::Battery(battery) => self.battery = battery,
+            News::Link(link) => self.link = link,
 
             News::Plays(all) => {
                 let before = self.playing.take();
@@ -99,7 +105,7 @@ impl Around {
         before: Option<&Playing>,
         post: &Post<M>,
     ) {
-        const SIDE: u32 = 96;
+        const SIDE: u32 = 80;
 
         let track = |playing: &Playing| Some((playing.cover.clone()?, playing.title.clone()));
         let now = self.playing.as_ref().and_then(track);
@@ -122,15 +128,29 @@ impl Around {
     }
 
     pub fn face(&self, person: &Person) -> Face {
-        let letter = person
-            .called
-            .chars()
-            .next()
-            .map_or('?', |letter| letter.to_uppercase().next().unwrap_or(letter));
-
         self.face
             .clone()
-            .map_or(Face::Letter(letter), Face::Picture)
+            .map_or_else(|| Face::of_a_name(&person.called), Face::Picture)
+    }
+
+    pub fn link<M: Clone>(&self) -> Option<Element<M>> {
+        let icon = match self.link {
+            Link::Cut | Link::Joining => return None,
+            Link::Wired => Icon::Cable,
+            Link::Wireless { strength: ..34 } => Icon::Faint,
+            Link::Wireless { strength: ..67 } => Icon::Fair,
+            Link::Wireless { .. } => Icon::Strong,
+        };
+
+        Some(
+            Greeting::Tag(Tag {
+                icon: Some(icon),
+                picture: None,
+                text: String::new(),
+                leads: false,
+            })
+            .into(),
+        )
     }
 
     pub fn battery<M: Clone>(&self) -> Option<Element<M>> {
@@ -152,12 +172,7 @@ impl Around {
         )
     }
 
-    pub fn what_plays<M: Clone + From<News>>(&self) -> Option<Element<M>> {
-        const COVER: f32 = 44.0;
-        const BESIDE_AN_ICON: f32 = 13.0;
-        const WIDEST_NAME: f32 = 180.0;
-        const WIDE: f32 = 340.0;
-
+    pub fn what_plays<M: Clone + From<News>>(&self) -> Option<[Element<M>; 2]> {
         let playing = self.playing.as_ref()?;
         let by = if playing.by.is_empty() && playing.title != playing.program {
             &playing.program
@@ -165,46 +180,26 @@ impl Around {
             &playing.by
         };
 
-        let named = Element::close(vec![
-            Element::Text(Text {
-                text: playing.title.clone(),
-                is_bold: true,
-                ..Text::default()
-            }),
-            Element::Text(Text {
-                text: by.clone(),
-                size: Size::Small,
-                tone: Tone::Faint,
-                is_bold: false,
-            }),
-        ]);
-        let cover = self.cover.as_ref().map_or_else(
-            || {
-                Element::around(
-                    BESIDE_AN_ICON,
-                    BESIDE_AN_ICON,
-                    Element::icon(Icon::Music, None),
-                )
-            },
-            |(_, cover)| Quick::Rounded(7.0, Element::Picture(cover.clone(), COVER)).into(),
-        );
+        let song = Greeting::Song(Song {
+            cover: self.cover.as_ref().map(|(_, cover)| cover.clone()),
+            title: playing.title.clone(),
+            by: by.clone(),
+        });
 
-        let card = Quick::Boxed(Element::row(vec![
-            cover,
-            Element::at_most(WIDEST_NAME, named),
-            Element::Spread,
-            buttons(playing),
-        ]));
-
-        Some(Element::at_most(WIDE, card.into()))
+        Some([song.into(), buttons(playing)])
     }
 }
 
 fn small(path: &Path, side: u32, cut: Cut) -> Option<Picture> {
+    const CORNER_OF_A_COVER: f32 = 14.0;
+
     made_small_outside(path, side, cut)
         .inspect_err(|error| eprintln!("vde-lock: a picture is not shown: {error}"))
         .ok()
-        .map(Into::into)
+        .map(|pixels| match cut {
+            Cut::Round => pixels.into(),
+            Cut::Square => vde_core::with_round_corners(pixels, CORNER_OF_A_COVER).into(),
+        })
 }
 
 fn most_likely(all: Vec<Playing>) -> Option<Playing> {
@@ -214,8 +209,6 @@ fn most_likely(all: Vec<Playing>) -> Option<Playing> {
 }
 
 fn buttons<M: From<News>>(playing: &Playing) -> Element<M> {
-    const BUTTON: f32 = 32.0;
-
     let button = |icon, play, can: bool, told: &str| Square {
         icon,
         means: can.then(|| M::from(News::Play(play))),
@@ -227,24 +220,21 @@ fn buttons<M: From<News>>(playing: &Playing) -> Element<M> {
         (Icon::Playing, words::play())
     };
 
-    Quick::Squares(
-        BUTTON,
-        vec![
-            button(
-                Icon::Backward,
-                Play::Previous,
-                playing.has_a_previous,
-                words::one_before(),
-            ),
-            button(icon, Play::PlayOrPause, true, says),
-            button(
-                Icon::Forward,
-                Play::Next,
-                playing.has_a_next,
-                words::next_one(),
-            ),
-        ],
-    )
+    Greeting::Bare(vec![
+        button(
+            Icon::Backward,
+            Play::Previous,
+            playing.has_a_previous,
+            words::one_before(),
+        ),
+        button(icon, Play::PlayOrPause, true, says),
+        button(
+            Icon::Forward,
+            Play::Next,
+            playing.has_a_next,
+            words::next_one(),
+        ),
+    ])
     .into()
 }
 
@@ -319,10 +309,10 @@ mod tests {
     }
 
     #[test]
-    fn a_person_without_a_picture_is_shown_by_their_first_letter() {
+    fn a_person_without_a_picture_is_shown_by_their_first_letters() {
         let people = People::read("ella:x:1000:1000:élodie:/home/ella:/bin/sh");
         let ella = people.who_may_log_in().next().unwrap();
 
-        assert!(matches!(Around::default().face(ella), Face::Letter('É')));
+        assert_eq!(Around::default().face(ella), Face::Letters("É".to_owned()));
     }
 }

@@ -1,4 +1,4 @@
-	smileys	Smileys and feelings
+	smileys	Smileys
 grinning face	cheerful cheery happy laugh nice smile smiling teeth
 grinning face with big eyes	awesome happy mouth open smile smiling teeth yay
 grinning face with smiling eyes	happy laugh lol mouth open smile
@@ -857,7 +857,7 @@ spoon	eat tableware
 kitchen knife	chef cooking hocho tool weapon
 jar	condiment container empty nothing sauce store
 amphora	aquarius cooking drink jug tool weapon zodiac
-	travel	Travel and places
+	travel	Travel
 globe showing Europe-Africa	earth world
 globe showing Americas	earth world
 globe showing Asia-Australia	earth world

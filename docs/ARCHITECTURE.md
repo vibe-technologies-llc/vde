@@ -177,10 +177,11 @@ small picture and put it in afterwards, so that one on a slow drive holds up not
 once the overlay is gone it strikes the keys for the window below, as soon as that has answered a ping, since many programs
 hear no key before they know that they are typed into.
 
-**The list of what was copied opens where the pointer is**, one line for each and the chosen one unfolded into a card with
-its contents and what can be done with it, and is drawn by `vde-clipboard` itself, as it is like nothing the toolkit has.
-What was copied and what is pinned are two lists with one row chosen in both together. One ground glides to the chosen row
-and grows to its card, and what the card holds is clipped to it, so nothing stands where the card has not come yet. A press
+**The list of what was copied opens where the pointer is**, always 372 by 520 (`layout.rs`), so that nothing about its place
+hangs on what is in it: where there is no room it lies on the other side of the pointer. It is drawn by `vde-clipboard` itself, as it is like nothing the toolkit has.
+What is pinned comes first and then what was copied, by the days of the person's own time zone (`days.rs`), with one row chosen
+in all of them. Pictures are made small and round at their corners as they are copied, not as they are drawn. With larger text the whole
+card is measured larger (`larger`, `measured_by`) rather than each of its lengths. One ground glides to the chosen row. Right opens the whole of it beside the list. A press
 on one of the buttons that appear beside a row counts only once the pointer was over the row long enough to see them.
 With what is copied the compositor says which program was typed into, over
 `vde_copies_v1` and so to parts of the shell alone, and nothing where none was. A helper of VDE's own that has no window, as what

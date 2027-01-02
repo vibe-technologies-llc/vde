@@ -92,7 +92,7 @@ pub use crate::{
     error::{Error, Result},
     extent::Extent,
     framing::draw_a_frame_over,
-    greeting::{Face, Greeting, Guest, Hangs, Hung, PasswordPill, Tag, Tried, Word},
+    greeting::{Face, Greeting, Guest, Hangs, Hung, Offered, PasswordPill, Song, Tag, Tried, Word},
     grid::{Grid, GridAloud, GridAt, GridFit, GridLine, GridSaid, GridScroll},
     house::{Arrival, Door, Parcel, Stay, paths_as_said, paths_heard, run_in_a_house},
     mirror::is_leftward_now,

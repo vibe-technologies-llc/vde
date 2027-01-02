@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    fs, process,
+    process,
     rc::Rc,
     sync::Arc,
     thread,
@@ -9,7 +9,7 @@ use std::{
 
 use jiff::ZonedDateTime;
 use parking_lot::Mutex;
-use vde_core::{Chord, Key, Modifiers, Rgb, Secret};
+use vde_core::{Chord, Key, Modifiers, Picture, Rgb, Secret};
 use vde_dates::Dates;
 use vde_greet::{Desktop, Guest, Refusal, Welcome, WithoutAPassword};
 use vde_programs::Dress;
@@ -18,9 +18,8 @@ use vde_status::{
     Battery, BesideThePassword, Clock, KeyStands, Leaving, Mood, Power, ToldOfAReader, Touched,
 };
 use vde_toolkit::{
-    App, Beside, Command, Crew, Desk, Element, Face, Greeting, Guest as Shown, Hangs, Heeded, Hung,
-    Input, Leaf, Mark, PasswordPill, Place, Quick, Row, RowEnd, Seat, SecretTyping, Tag, Text,
-    Tone, Tried, Word,
+    App, Command, Crew, Desk, Element, Face, Greeting, Guest as Shown, Hangs, Heeded, Hung, Input,
+    Leaf, Offered, PasswordPill, Place, Seat, SecretTyping, Square, Tag, Text, Tone, Tried, Word,
     config::{Console, Layout, Settings},
     theme::Appearance,
     widgets::{Icon, Measure, Rect, Size, Sketch},
@@ -80,7 +79,6 @@ pub struct Greeter {
     layouts: Vec<Layout>,
     says_the_layout: bool,
     battery: Option<Battery>,
-    computer: String,
     ends: Vec<Leaving>,
     asks_to_end: Option<Leaving>,
     leaves: bool,
@@ -195,7 +193,6 @@ impl Greeter {
             layouts: Vec::new(),
             says_the_layout: false,
             battery: None,
-            computer: computer_name(),
             ends: Vec::new(),
             asks_to_end: None,
             leaves: false,
@@ -204,11 +201,6 @@ impl Greeter {
             security_key: KeyStands::Silent,
             asks_the_pin: false,
         }
-    }
-
-    #[cfg(test)]
-    pub fn is_on(&mut self, computer: &str) {
-        computer.clone_into(&mut self.computer);
     }
 
     fn is_the_one(&self) -> bool {
@@ -694,6 +686,24 @@ impl Greeter {
             .or_else(caps_lock)
     }
 
+    fn is_wrong(&self) -> bool {
+        matches!(self.answer, Answer::Wrong { .. }) && self.naming.is_none()
+    }
+
+    fn below_the_field(&self) -> Option<Word> {
+        if !self.is_wrong() {
+            return self.word();
+        }
+
+        self.layout()
+            .filter(|_| self.layouts.len() > 1)
+            .map(|layout| Word {
+                icon: Some(Icon::Keys),
+                text: words::the_keyboard(&layout.name),
+                tone: Tone::Plain,
+            })
+    }
+
     fn has_room_for_the_key(&self) -> bool {
         self.naming.is_none()
             && self.changing.is_none()
@@ -707,7 +717,7 @@ impl Greeter {
         }
 
         if self.asks_the_pin {
-            return Some(Element::button(
+            return Some(way_to(
                 KeyStands::back_to_the_password(),
                 Message::UsesThePassword,
             ));
@@ -718,9 +728,7 @@ impl Greeter {
 
             BesideThePassword::Says(told) => Some(Greeting::Word(word_of(Icon::Key, told)).into()),
 
-            BesideThePassword::OffersThePin { text } => {
-                Some(Element::button(text, Message::UsesTheKey))
-            }
+            BesideThePassword::OffersThePin { text } => Some(way_to(text, Message::UsesTheKey)),
         }
     }
 
@@ -728,7 +736,7 @@ impl Greeter {
         self.security_key
             .offers_its_pin_beside_a_touch()
             .filter(|_| !self.asks_the_pin && self.has_room_for_the_key())
-            .map(|text| Element::button(text, Message::UsesTheKey))
+            .map(|text| way_to(text, Message::UsesTheKey))
     }
 
     fn refusal(&self) -> Option<(Icon, &'static str)> {
@@ -751,21 +759,16 @@ impl Greeter {
     }
 
     fn face_of(&self, person: &Guest) -> Face {
-        let letter = person
-            .called
-            .chars()
-            .next()
-            .map_or('?', |letter| letter.to_uppercase().next().unwrap_or(letter));
-
         self.looks
             .face_of(&person.name)
             .cloned()
-            .map_or(Face::Letter(letter), Face::Picture)
+            .map_or_else(|| Face::of_a_name(&person.called), Face::Picture)
     }
 
     fn who(&self) -> Vec<(Hangs, Element<Message>)> {
-        const FACE: f32 = 88.0;
-        const AT: Hangs = Hangs::At(0.416);
+        const FACE: f32 = 64.0;
+        const AT: Hangs = Hangs::At(0.393);
+        const SEVERAL_AT: Hangs = Hangs::At(0.378);
         const WIDEST_NAME: f32 = 600.0;
 
         if self.naming.is_some() {
@@ -777,9 +780,9 @@ impl Greeter {
             });
 
             return vec![
-                (AT, Greeting::Face(Face::Letter('?'), FACE).into()),
-                (Hangs::Below(12.0), Element::at_most(WIDEST_NAME, heading)),
-                (Hangs::Below(16.0), Element::gap(0.0)),
+                (AT, Greeting::Face(Face::of_a_name(""), FACE).into()),
+                (Hangs::Below(7.0), Element::at_most(WIDEST_NAME, heading)),
+                (Hangs::Below(9.0), Element::gap(0.0)),
             ];
         }
 
@@ -795,29 +798,28 @@ impl Greeter {
                 });
 
                 let signed_in = person.is_signed_in.then(|| {
-                    let quiet = Element::Text(Text {
+                    let quiet = Element::from(Greeting::Word(Word {
+                        icon: None,
                         text: words::signed_in().to_owned(),
-                        size: Size::Small,
                         tone: Tone::Faint,
-                        is_bold: false,
-                    });
+                    }));
 
-                    (Hangs::Below(2.0), quiet)
+                    (Hangs::Below(0.0), quiet)
                 });
 
                 [
                     (AT, Greeting::Face(self.face_of(person), FACE).into()),
-                    (Hangs::Below(12.0), Element::at_most(WIDEST_NAME, name)),
+                    (Hangs::Below(7.0), Element::at_most(WIDEST_NAME, name)),
                 ]
                 .into_iter()
                 .chain(signed_in)
-                .chain([(Hangs::Below(16.0), Element::gap(0.0))])
+                .chain([(Hangs::Below(9.0), Element::gap(0.0))])
                 .collect()
             }
 
             _ => vec![
-                (AT, self.row_of_people()),
-                (Hangs::Below(36.0), Element::gap(0.0)),
+                (SEVERAL_AT, self.row_of_people()),
+                (Hangs::Below(14.0), Element::gap(0.0)),
             ],
         }
     }
@@ -828,8 +830,12 @@ impl Greeter {
         let people = self.people();
         let last_page = people.len().saturating_sub(AT_ONCE);
         let first = self.first_shown.min(last_page);
-        let page = |icon, first: usize, told: &str| {
-            Element::icon(icon, Some(Message::From(first))).told(told)
+        let page = |icon, first: Option<usize>, told: &str| {
+            Element::from(Greeting::Bare(vec![Square {
+                icon,
+                means: first.map(Message::From),
+                told: told.to_owned(),
+            }]))
         };
 
         let shown = people
@@ -846,38 +852,31 @@ impl Greeter {
                     } else {
                         String::new()
                     },
+                    is_beside_more: self.is_anybody_signed_in(),
                     is_chosen: place == self.person,
                     means: Message::Person(place),
                 })
                 .into()
             });
-        let before = (first > 0).then(|| {
-            page(
-                Icon::Left,
-                first.saturating_sub(AT_ONCE),
-                words::those_before(),
-            )
-        });
-        let after = (first < last_page).then(|| {
-            page(
-                Icon::Right,
-                (first + AT_ONCE).min(last_page),
-                words::more_people(),
-            )
-        });
-
         let in_line = Element::beside(shown.collect());
 
-        if before.is_none() && after.is_none() {
+        if last_page == 0 {
             return in_line;
         }
 
-        Element::row(before.into_iter().chain([in_line]).chain(after).collect())
+        let before = (first > 0).then(|| first.saturating_sub(AT_ONCE));
+        let after = (first < last_page).then(|| (first + AT_ONCE).min(last_page));
+
+        Element::row(vec![
+            page(Icon::Left, before, words::those_before()),
+            in_line,
+            page(Icon::Right, after, words::more_people()),
+        ])
     }
 
     fn pill(&self) -> Element<Message> {
         if let Some(name) = &self.naming {
-            return Element::Pill(SecretTyping {
+            return Greeting::Name(SecretTyping {
                 key: "name".to_owned(),
                 text: name.clone(),
                 unless_typed: words::name().to_owned(),
@@ -887,7 +886,8 @@ impl Greeter {
                 is_hidden: false,
                 typed: Rc::new(Message::Naming),
                 entered: Some(Message::Names),
-            });
+            })
+            .into();
         }
 
         let tried = match self.answer {
@@ -908,6 +908,11 @@ impl Greeter {
         }
 
         let (key, unless_typed, entered) = match &self.changing {
+            None if self.is_wrong() => (
+                format!("password {}", self.person),
+                words::wrong().to_owned(),
+                Message::Try,
+            ),
             Some(changing) => (
                 format!("change {}", changing.step),
                 changing.prompt.trim_end_matches([':', ' ']).to_owned(),
@@ -930,7 +935,7 @@ impl Greeter {
                 key,
                 text: self.typed.clone(),
                 unless_typed,
-                icon: None,
+                icon: self.asks_the_pin.then_some(Icon::Key),
                 takes_the_keys: true,
                 is_wide: true,
                 is_hidden: self.is_hidden,
@@ -943,19 +948,29 @@ impl Greeter {
         .into()
     }
 
-    fn tags(&self) -> Element<Message> {
+    fn other_ways(&self) -> Option<Element<Message>> {
         let is_naming = self.naming.is_some();
         let can_go_back = self.changing.is_some() || (is_naming && !self.people().is_empty());
-        let gives_up = can_go_back.then(|| Element::button(common::cancel(), Message::GivesUp));
 
-        let somebody_else = (self.takes_a_name() && !can_go_back && !is_naming)
-            .then(|| Element::button(words::somebody_else(), Message::SomebodyElse));
-        let is_of_a_person = !is_naming && self.changing.is_none();
+        if can_go_back {
+            return Some(way_to(common::cancel(), Message::GivesUp));
+        }
+
+        (self.takes_a_name() && !is_naming)
+            .then(|| way_to(words::somebody_else(), Message::SomebodyElse))
+    }
+
+    fn before(&self) -> Vec<Element<Message>> {
+        if self.welcome.is_none() {
+            return Vec::new();
+        }
+
+        let is_of_a_person = self.naming.is_none() && self.changing.is_none();
         let begins_anew =
             is_of_a_person && !self.person().is_some_and(|person| person.is_signed_in);
         let desktop = self.desktop().filter(|_| begins_anew).map(|desktop| {
             Element::from(Greeting::Tag(Tag {
-                icon: Some(sign_of(desktop)),
+                icon: Some(Icon::Screen),
                 picture: self.looks.icon_of(&desktop.id).cloned(),
                 text: desktop.name.clone(),
                 leads: true,
@@ -977,28 +992,21 @@ impl Greeter {
                 .raises(KEYBOARD)
             });
 
-        Element::row(
-            gives_up
-                .into_iter()
-                .chain(desktop)
-                .chain(keyboard)
-                .chain(somebody_else)
-                .collect(),
-        )
+        desktop.into_iter().chain(keyboard).collect()
     }
 
     fn column(&self) -> Vec<(Hangs, Element<Message>)> {
         let mut below = self
-            .word()
+            .below_the_field()
             .map(|word| Element::from(Greeting::Word(word)))
             .into_iter()
             .chain(self.of_the_key())
             .chain(self.offers_the_key());
 
-        let word = below.next().unwrap_or_else(|| Element::gap(20.0));
+        let word = below.next().unwrap_or_else(|| Element::gap(24.0));
         let mut column = vec![
             (
-                Hangs::At(0.128),
+                Hangs::At(0.092),
                 Element::Text(Text {
                     text: self.dates.time(self.now.time()),
                     size: Size::Huge,
@@ -1006,11 +1014,10 @@ impl Greeter {
                 }),
             ),
             (
-                Hangs::Below(6.0),
+                Hangs::Below(-9.0),
                 Element::Text(Text {
                     text: self.dates.day(self.now.date()),
                     size: Size::Large,
-                    is_bold: true,
                     ..Text::default()
                 }),
             ),
@@ -1023,26 +1030,22 @@ impl Greeter {
             column.push((Hangs::Below(10.0), word));
             column.extend(below.map(|beside| (Hangs::Below(6.0), beside)));
 
-            let below_what_was_said = if self.said.is_empty() {
-                18.0
-            } else {
+            if !self.said.is_empty() {
                 let said = Element::Centred(Text {
                     text: self.said.join("\n"),
-                    tone: Tone::Faint,
                     ..Text::default()
                 });
 
                 column.push((Hangs::Below(2.0), Element::at_most(WIDEST_SAID, said)));
-                8.0
-            };
+            }
 
-            column.push((Hangs::Below(below_what_was_said), self.tags()));
+            column.extend(self.other_ways().map(|way| (Hangs::Below(6.0), way)));
         }
 
         column
     }
 
-    fn corner(&self) -> Vec<Element<Message>> {
+    fn after(&self) -> Vec<Element<Message>> {
         let battery = self.battery.map(|battery| {
             let icon = match battery.power {
                 Power::Fills => Icon::Charging,
@@ -1073,34 +1076,17 @@ impl Greeter {
     }
 
     fn leaf_of_desktops(&self) -> Leaf<Message> {
-        const WIDE: f32 = 244.0;
-        const SIDE: f32 = 18.0;
+        const WIDE: f32 = 180.0;
 
         let chosen = self.desktop().map(|desktop| desktop.id.as_str());
-        let last = self.person().and_then(|person| person.desktop.as_deref());
 
-        let row = |desktop: &Desktop| -> Element<Message> {
-            let is_chosen = chosen == Some(desktop.id.as_str());
-            let lead = self.looks.icon_of(&desktop.id).map_or_else(
-                || Mark::Icon(sign_of(desktop)),
-                |picture| Mark::Picture(picture.clone(), SIDE),
-            );
-            let end = if is_chosen {
-                RowEnd::Icon(Icon::Check)
-            } else if last == Some(desktop.id.as_str()) {
-                RowEnd::Told(words::last_used().to_owned())
-            } else {
-                RowEnd::Nothing
-            };
-
-            Quick::Row(Row {
-                lead: Some(lead),
-                end,
-                is_chosen,
-                means: Some(Message::Desktop(desktop.id.clone())),
-                ..Row::of(Icon::Screen, desktop.name.clone())
-            })
-            .into()
+        let row = |desktop: &Desktop| {
+            entry(
+                (Icon::Screen, self.looks.icon_of(&desktop.id)),
+                &desktop.name,
+                chosen == Some(desktop.id.as_str()),
+                Message::Desktop(desktop.id.clone()),
+            )
         };
         let (of_x11, of_wayland): (Vec<&Desktop>, Vec<&Desktop>) = self
             .all_desktops()
@@ -1121,7 +1107,7 @@ impl Greeter {
     }
 
     fn leaf_of_layouts(&self) -> Leaf<Message> {
-        const WIDE: f32 = 240.0;
+        const WIDE: f32 = 200.0;
 
         let used = self.used_layout();
         let rows = self
@@ -1129,21 +1115,12 @@ impl Greeter {
             .iter()
             .enumerate()
             .map(|(place, layout)| {
-                let is_chosen = is_it(layout, &used);
-                let end = if is_chosen {
-                    RowEnd::Icon(Icon::Check)
-                } else {
-                    RowEnd::Told(layout.layout.clone())
-                };
-
-                Quick::Row(Row {
-                    lead: None,
-                    end,
-                    is_chosen,
-                    means: Some(Message::Layout(place)),
-                    ..Row::of(Icon::Keys, layout.name.clone())
-                })
-                .into()
+                entry(
+                    (Icon::Keys, None),
+                    &layout.name,
+                    is_it(layout, &used),
+                    Message::Layout(place),
+                )
             })
             .collect();
 
@@ -1151,30 +1128,23 @@ impl Greeter {
     }
 
     fn leaf_of_ends(&self) -> Leaf<Message> {
-        const WIDE: f32 = 260.0;
-        const AROUND_THE_WORDS: (f32, f32) = (8.0, 6.0);
+        const WIDE: f32 = 160.0;
+        const WIDE_WITH_WORDS: f32 = 260.0;
+        const AROUND_THE_WORDS: (f32, f32) = (10.0, 6.0);
 
-        let heading = Quick::Heading(self.computer.clone(), Beside::Nothing).into();
         let said = |text: &str, tone| {
             let (beside, above) = AROUND_THE_WORDS;
 
             Element::around(beside, above, Element::prose(text, tone))
         };
-        let row = |icon, name: &str, means| -> Element<Message> {
-            Quick::Row(Row {
-                means: Some(means),
-                ..Row::of(icon, name)
-            })
-            .into()
-        };
+        let row = |icon, name: &str, means| entry((icon, None), name, false, means);
 
         if let Some(end) = self.asks_to_end {
             let (icon, name) = told_of_ending(end);
 
             return listed(
-                WIDE,
+                WIDE_WITH_WORDS,
                 vec![
-                    heading,
                     said(words::somebody_is_still_signed_in(), Tone::Plain),
                     row(icon, name, Message::EndAnyway(end)),
                     row(Icon::Close, common::cancel(), Message::KeepsOn),
@@ -1193,10 +1163,9 @@ impl Greeter {
                 .any(|end| !self.ends.contains(end));
         let why = is_left_out.then(|| said(words::turn_off_from_their_session(), Tone::Faint));
 
-        listed(
-            WIDE,
-            std::iter::once(heading).chain(rows).chain(why).collect(),
-        )
+        let wide = if is_left_out { WIDE_WITH_WORDS } else { WIDE };
+
+        listed(wide, rows.chain(why).collect())
     }
 }
 
@@ -1279,7 +1248,8 @@ impl App for Greeter {
         if !self.is_the_one() || self.leaves {
             return Greeting::Hung(Hung {
                 column: Vec::new(),
-                corner: Vec::new(),
+                before: Vec::new(),
+                after: Vec::new(),
             })
             .into();
         }
@@ -1288,7 +1258,8 @@ impl App for Greeter {
             "column",
             Greeting::Hung(Hung {
                 column: self.column(),
-                corner: self.corner(),
+                before: self.before(),
+                after: self.after(),
             })
             .into(),
         )
@@ -1510,6 +1481,10 @@ impl Drop for Greeter {
     }
 }
 
+fn way_to(name: &str, means: Message) -> Element<Message> {
+    Greeting::Way(name.to_owned(), means).into()
+}
+
 fn word_of(icon: Icon, told: ToldOfAReader) -> Word {
     Word {
         icon: Some(icon),
@@ -1562,27 +1537,28 @@ fn is_it(layout: &Layout, (name, variant): &(String, String)) -> bool {
     layout.layout == *name && layout.variant == *variant
 }
 
-fn sign_of(desktop: &Desktop) -> Icon {
-    if desktop.id == "vde" {
-        Icon::Start
-    } else {
-        Icon::Screen
-    }
-}
-
-fn computer_name() -> String {
-    fs::read_to_string("/proc/sys/kernel/hostname")
-        .unwrap_or_default()
-        .trim()
-        .to_owned()
-}
-
 fn told_of_ending(end: Leaving) -> (Icon, &'static str) {
     match end {
         Leaving::Sleep => (Icon::Moon, common::sleep()),
         Leaving::Restart => (Icon::Restart, common::restart()),
         Leaving::TurnOff => (Icon::Power, common::turn_off()),
     }
+}
+
+fn entry(
+    (icon, picture): (Icon, Option<&Picture>),
+    name: &str,
+    is_chosen: bool,
+    means: Message,
+) -> Element<Message> {
+    Greeting::Offered(Offered {
+        icon,
+        picture: picture.cloned(),
+        name: name.to_owned(),
+        is_chosen,
+        means,
+    })
+    .into()
 }
 
 fn listed(wide: f32, rows: Vec<Element<Message>>) -> Leaf<Message> {
@@ -1819,10 +1795,7 @@ mod tests {
         greeter.update(asks("Current password: ", &[]), &mut desk);
 
         assert_eq!(placeholder(&greeter), "Current password: ");
-        assert_eq!(
-            greeter.word().unwrap().text,
-            "Your password has expired. Choose a new one."
-        );
+        assert_eq!(greeter.word().unwrap().text, "Your password has expired");
 
         greeter.update(Message::Try, &mut desk);
 
@@ -2268,11 +2241,11 @@ mod tests {
 
         assert!(greeter.is_anybody_signed_in());
         assert_eq!(beside_the_names, [words::signed_in(), "", ""]);
-        assert!(!format!("{:?}", greeter.tags()).contains(&words::desktop_called("plasma")));
+        assert!(!format!("{:?}", greeter.before()).contains(&words::desktop_called("plasma")));
 
         greeter.choose(1);
 
-        assert!(format!("{:?}", greeter.tags()).contains(&words::desktop_called("vde")));
+        assert!(format!("{:?}", greeter.before()).contains(&words::desktop_called("vde")));
     }
 
     #[test]

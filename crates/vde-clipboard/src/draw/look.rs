@@ -2,17 +2,16 @@ use std::sync::Arc;
 
 use vde_toolkit::{
     syntax::Language,
-    theme::mixed,
     widgets::{Along, Coming, Entrance, Glider, Ink, Moving, Rect, Size, Sketch, Tint, named},
 };
 use vde_words::common;
 
-use super::{Colours, draw_code};
+use super::{Colours, coloured, draw_the_pieces, pieces_of};
 use crate::{
     history::{History, Part},
     kept::Kept,
     kind::{Sort, What, Written},
-    layout::{AROUND, Body, LINE_OF_A_LOOK, Preview},
+    layout::{AROUND_A_LOOK, Body, LINE_OF_A_LOOK, Preview},
     words,
 };
 
@@ -55,72 +54,62 @@ impl History {
             (0.0, 0.0),
         );
 
-        let head = Rect {
-            x: preview.head.x + on.of(12.0),
-            width: preview.head.width - on.of(24.0),
-            ..preview.head
-        };
-        let about = self.about(kept).join(" · ");
-
-        let kind_wide = on.left(
-            head,
-            kept.what.kind_in_words(),
-            Ink::of(colours.mute, ground).small().bold(),
-        );
-        let rest = Rect {
-            x: head.x + kind_wide + on.of(12.0),
-            width: (head.width - kind_wide - on.of(12.0)).max(0.0),
-            ..head
-        };
-
-        on.right(rest, &about, Ink::of(colours.mute, ground).small());
-
-        let rule = |y: f32| Rect::new(preview.card.x, y, preview.card.width, thin);
-
         self.draw_what_is_looked_at(preview, kept, colours, on);
         on.entered();
-        on.fill(rule(preview.head.bottom()), colours.edge, 0.0);
-        on.come(Coming {
-            is_there_with_what_holds_it: true,
-            ..Coming::from(Entrance::Of(named("the foot of a preview")), (0.0, 0.0))
-                .at((0.0, preview.foot.y - preview.card.y))
-        });
-        on.fill(rule(preview.body.bottom()), colours.edge, 0.0);
 
-        let accent = on.wear.accent;
-        let on_accent = on.wear.on_accent;
-        let rounding = on.of(8.0);
-        let is_on_the_first = matches!(self.pointed, Some(Part::PreviewPaste));
+        let program = self.signs.program(kept);
+        let left = preview.foot.x + on.of(AROUND_A_LOOK);
+        let first = preview.plain.unwrap_or(preview.paste);
 
-        let main = if is_on_the_first {
-            mixed(accent, colours.ink, 0.15)
-        } else {
-            accent
+        let mut from = Rect {
+            x: left,
+            width: (first.x - on.of(8.0) - left).max(0.0),
+            ..preview.foot
         };
 
-        on.fill(preview.paste, main, rounding);
-        on.middle(
-            preview.paste,
-            common::paste(),
-            Ink::of(on_accent, main).bold(),
+        on.fill(
+            Rect {
+                height: thin,
+                ..preview.foot
+            },
+            colours.edge,
+            0.0,
         );
 
-        if let Some(plain) = preview.plain {
-            let is_pointed = matches!(self.pointed, Some(Part::PreviewPlain));
-            let behind = if is_pointed {
-                colours.press
-            } else {
-                colours.lifted
-            };
+        if let Some(icon) = program.and_then(|program| program.icon.as_ref()) {
+            let side = on.of(16.0);
 
-            on.fill(plain, behind, rounding);
-            on.middle(plain, words::plain_text(), Ink::of(colours.ink, behind));
+            on.picture_amid(
+                Rect {
+                    width: side,
+                    ..from
+                },
+                side,
+                icon,
+            );
+            from.x += side + on.of(8.0);
+            from.width = (from.width - side - on.of(8.0)).max(0.0);
         }
 
-        let hint = Ink::of(colours.mute, ground).small();
+        if let Some(program) = program {
+            on.left(from, &program.name, Ink::of(colours.mute, ground).small());
+        }
 
-        on.middle(preview.close, words::left_closes(), hint);
-        on.entered();
+        let (accent, on_accent) = (on.wear.accent, on.wear.on_accent);
+
+        if let Some(plain) = preview.plain {
+            self.draw_a_button(
+                (plain, words::plain_text(), Part::PreviewPlain),
+                (colours.lifted, Ink::of(colours.ink, colours.lifted)),
+                on,
+            );
+        }
+
+        self.draw_a_button(
+            (preview.paste, common::paste(), Part::PreviewPaste),
+            (accent, Ink::of(on_accent, accent).bold()),
+            on,
+        );
     }
 
     fn draw_what_is_looked_at(
@@ -131,8 +120,8 @@ impl History {
         on: &mut Sketch<'_>,
     ) {
         let ground = colours.card;
-        let around = on.of(AROUND);
-        let line = on.of(LINE_OF_A_LOOK * self.grows);
+        let around = on.of(AROUND_A_LOOK);
+        let line = on.of(LINE_OF_A_LOOK);
         let within = Rect {
             x: preview.body.x + around,
             width: preview.body.width - 2.0 * around,
@@ -158,7 +147,7 @@ impl History {
         match &preview.content {
             Body::Words(lines) | Body::Names(lines) => {
                 for (place, row) in rows(lines.len()) {
-                    on.left(row, &lines[place], Ink::of(colours.soft, ground));
+                    on.left(row, &lines[place], Ink::of(colours.ink, ground));
                 }
             }
 
@@ -179,9 +168,9 @@ impl History {
                         &lines[place].replace('\t', "    "),
                         row.width,
                     );
-                    let y = on.measure.letters(Size::Code).top_within(row.y, row.height);
+                    let pieces = pieces_of(&shown, &coloured(language, &shown, on), &[]);
 
-                    draw_code(language, &shown, (row.x, y), ink, on);
+                    draw_the_pieces(&shown, &pieces, row, ink, on);
                 }
 
                 on.island_to(island);
@@ -213,7 +202,7 @@ impl History {
                     on.middle(
                         name,
                         &written.line,
-                        Ink::of(colours.soft, ground).sized(Size::Code),
+                        Ink::of(colours.ink, ground).sized(Size::Code),
                     );
                 }
             }

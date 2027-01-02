@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
 use vde_core::Picture;
-use vde_programs::{Dress, Entry, Mimes, Shelf};
+use vde_programs::{Dress, Entry, Shelf};
 use vde_toolkit::{config::Settings, theme::Appearance};
 
-use crate::{kept::Kept, kind::What};
+use crate::kept::Kept;
 
 #[derive(Clone, Debug)]
 pub struct Program {
@@ -15,13 +15,11 @@ pub struct Program {
 #[derive(Clone, Debug, Default)]
 pub struct Signs {
     pub programs: HashMap<String, Option<Program>>,
-    pub files: HashMap<String, Option<Picture>>,
 }
 
 #[derive(Debug, Default)]
 pub struct Finder {
     entries: Vec<Entry>,
-    mimes: Option<Mimes>,
     icons: Shelf,
 }
 
@@ -30,30 +28,20 @@ impl Signs {
         self.programs.get(kept.program.as_deref()?)?.as_ref()
     }
 
-    pub fn file(&self, what: &What) -> Option<&Picture> {
-        self.files.get(first_of(what)?)?.as_ref()
-    }
-
     pub fn lacks(&self, kept: &Kept) -> bool {
-        let lacks_a_program = kept
-            .program
+        kept.program
             .as_ref()
-            .is_some_and(|app_id| !self.programs.contains_key(app_id));
-        let lacks_a_file = first_of(&kept.what).is_some_and(|name| !self.files.contains_key(name));
-
-        lacks_a_program || lacks_a_file
+            .is_some_and(|app_id| !self.programs.contains_key(app_id))
     }
 
     pub fn learn(&mut self, found: Self) {
         self.programs.extend(found.programs);
-        self.files.extend(found.files);
     }
 }
 
 impl Finder {
     pub fn finds(&mut self, kept: &[Kept], known: &Signs) -> Signs {
         const PROGRAM: u32 = 32;
-        const FILE: u32 = 48;
 
         let mut found = Signs::default();
         let wanted: Vec<&Kept> = kept.iter().filter(|kept| known.lacks(kept)).collect();
@@ -83,30 +71,9 @@ impl Finder {
 
                 found.programs.insert(app_id.clone(), program);
             }
-
-            if let Some(name) = first_of(&kept.what) {
-                let mimes = self.mimes.get_or_insert_with(Mimes::load);
-                let mime = mimes.of_a_name(name).unwrap_or("text/plain").to_owned();
-
-                let icon = mimes
-                    .icons_of(&mime)
-                    .iter()
-                    .find_map(|icon| self.icons.icons(&dress).drawn(icon, FILE));
-
-                found.files.insert(name.to_owned(), icon);
-            }
         }
 
         found
-    }
-}
-
-fn first_of(what: &What) -> Option<&str> {
-    match what {
-        What::Files {
-            names, seen: None, ..
-        } => names.first().map(String::as_str),
-        _ => None,
     }
 }
 

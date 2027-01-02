@@ -376,6 +376,14 @@ thin rails, and lie flat.
   list as it goes.
 - **What went wrong** is said where it happened, in one sentence and with what to do, and leaves what was typed as it was.
 - **An app that cannot start** is one notification with its name and icon: "FileZilla could not start", and below it what is missing. Nothing is said where the reason is not known.
+- **The clipboard history and the emoji** are cards of 372 on `bar`, 520 and 460 high however much is in them. At the top, 10 from the edges, is the search, which has the keys; the
+  broom that clears everything stands at its end, and a cross once something is typed. Rows are 38 with signs of 18 from 20 and words from 50, and a picture is 150 by 64 in a row of 76. Groups are "Pinned",
+  "Today", "Yesterday" and "Earlier"; what is found has no groups, and its words are bold where they were searched for. A row has no time, number or button until it is pointed at, and then a pin and a bin. What is edited opens in
+  its row. The groups of the emoji are signs with a line under the one in sight, and the name of the chosen one stands at the foot.
+- **The lock and the login screen** lie on the person's own picture, dimmed: the time and the day at the top, the person below and a field of 264 by 36 in the middle, and the rest in the two lower corners as
+  signs and words without a ground, 16 above the edge and 18 from the sides. What plays stands at the left of the lock, the desktop and the keyboard at the left of the login screen, and the network, the battery and the power button
+  at the right. What can be pressed is lit by a little of the text over the picture. "Wrong password" stands in the emptied field itself, whose edge is `danger`; everything else that is said is one line below it. Nothing tells whether
+  it was the name or the password.
 - **Power is always in the start menu**, at the foot of its sidebar or beside the search. The other buttons are chosen in the settings.
 
 A right click opens a menu wherever something can be done. What a right click offers can be reached in another way as well.

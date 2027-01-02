@@ -49,6 +49,28 @@ pub fn covering<Held: Deref<Target = [u8]>>(pixels: &Pixels<Held>, to: Size) -> 
     of_a_part(pixels, from, seen, to)
 }
 
+pub fn with_round_corners(mut pixels: Pixels, corner: f32) -> Pixels {
+    let Size { width, height } = pixels.size;
+
+    let (each, _) = pixels.bytes.as_chunks_mut::<{ Pixels::BYTES_OF_ONE }>();
+
+    for (at, pixel) in each.iter_mut().enumerate() {
+        let aside = |at: i32, length: i32| {
+            (corner - (at as f32 + 0.5))
+                .max(at as f32 + 0.5 - (length as f32 - corner))
+                .max(0.0)
+        };
+        let away = aside(at as i32 % width, width).hypot(aside(at as i32 / width, height));
+        let covered = (corner + 0.5 - away).clamp(0.0, 1.0);
+
+        for part in pixel {
+            *part = (f32::from(*part) * covered).round() as u8;
+        }
+    }
+
+    pixels
+}
+
 pub fn fitting<Held: Deref<Target = [u8]>>(pixels: &Pixels<Held>, to: Size) -> Pixels {
     if to.width <= 0 || to.height <= 0 || pixels.size.width <= 0 || pixels.size.height <= 0 {
         return Pixels::clear(to);

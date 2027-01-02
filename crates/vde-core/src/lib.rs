@@ -35,7 +35,7 @@ pub use crate::{
     outcome::outcome,
     pixels::{Bytes, Deep, Drawing, Lit, Picture, Pixels, Written},
     scale::Scale,
-    scaled::{centred, covering, fitting, scaled, tiled},
+    scaled::{centred, covering, fitting, scaled, tiled, with_round_corners},
     secret::Secret,
     seen::{Seen, Turn, Turned},
     sought::{is_found_in, is_found_without_signs},

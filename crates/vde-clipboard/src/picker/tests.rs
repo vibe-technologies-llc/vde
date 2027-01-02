@@ -562,7 +562,7 @@ fn where_the_text_cursor_is_not_known_it_lies_over_the_middle_of_the_window() {
             middle.x + middle.width / 2.0,
             middle.y + middle.height / 2.0
         ),
-        (600.0, 400.5)
+        (600.0, 400.0)
     );
 
     for (x, y, width, height) in [(-300, -300, 320, 320), (1100, 700, 400, 400)] {
@@ -632,4 +632,27 @@ fn the_emoji_grow_with_the_text_and_stay_clear_of_one_another_and_of_the_edge() 
     for beside in large.cells[..2].windows(2) {
         assert_eq!(beside[0].1.right(), beside[1].1.x);
     }
+}
+
+#[test]
+fn an_emoji_of_one_letter_is_drawn_as_a_picture_and_goes_in_as_it_is() {
+    let mut trial = Trial::having_used(&[]);
+
+    trial.types("sailboat");
+
+    let cell = trial.picker.cell(trial.picker.chosen).unwrap();
+
+    assert_eq!(cell.as_a_picture(&cell.text), "⛵\u{fe0f}");
+
+    trial.strike(Key::Enter);
+
+    assert_eq!(trial.inserted(), ["⛵"]);
+
+    let mut trial = Trial::having_used(&[]);
+
+    trial.types("→");
+
+    let cell = trial.picker.cell(trial.picker.chosen).unwrap();
+
+    assert_eq!(cell.as_a_picture(&cell.text), cell.text);
 }

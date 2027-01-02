@@ -21,7 +21,7 @@ use vde_words::Language;
 
 use crate::{
     Keeper,
-    history::{History, Message, Part, Quick},
+    history::{History, Message, Part},
     kept::{Heard, Kept, Shelf, tests::text},
     kind::FILES,
     picker::{OpensAt, Picker, Remembered},
@@ -68,8 +68,62 @@ impl Stage<'_> {
 
         let mut window = Offscreen::of(history, &settings, measure);
 
-        window.is_sized(780, 660);
+        window.is_sized(980, 840);
         window
+    }
+
+    fn takes_what_was_drawn(&self) {
+        let settings = Settings {
+            appearance: self.look.appearance,
+            ..Settings::default()
+        };
+        let down = |times: usize| vec![Key::Down; times];
+        let states: [(&str, Vec<Key>, Option<Part>); 6] = [
+            ("dark", Vec::new(), None),
+            ("actions", Vec::new(), Some(Part::Row(3))),
+            ("edit", [down(6), vec![Key::Function(2)]].concat(), None),
+            ("search", "ferry".chars().map(Key::Letter).collect(), None),
+            ("clear", vec![Key::Delete], None),
+            ("empty", Vec::new(), None),
+        ];
+
+        for (name, keys, pointed) in states {
+            let keeper = match name {
+                "empty" => keeper_of(Vec::new(), &[]),
+                _ => kept_as_drawn(),
+            };
+            let history = History::new(keeper, Some(Pasting::Usual), 25, (24, 24));
+            let measure = Offscreen::<History>::measure_of(self.renderer, &settings);
+
+            let mut window = Offscreen::of(history, &settings, measure);
+
+            window.is_sized(420, 568);
+
+            for key in keys {
+                let held = if key == Key::Delete {
+                    Modifiers::CONTROL | Modifiers::SHIFT
+                } else {
+                    Modifiers::NONE
+                };
+                let mut event = KeyEvent::pressed(key, held);
+
+                if let Key::Letter(letter) = key {
+                    event.text = letter.to_string();
+                }
+
+                window.types(&event);
+            }
+
+            window.app_mut().pointed = pointed;
+            window.is_sized(421, 568);
+            window.is_sized(420, 568);
+            window.waits(Duration::from_secs(1));
+
+            let pixels = window.pictured(self.renderer).unwrap();
+            let path = Path::new(INTO).join(format!("drawn-{}-{name}.png", self.look.name));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
     }
 
     fn after(&self, name: &str, keys: &[(Key, Modifiers)], change: impl FnOnce(&mut History)) {
@@ -88,13 +142,71 @@ impl Stage<'_> {
         }
 
         change(window.app_mut());
-        window.is_sized(781, 660);
+        window.is_sized(981, 840);
         window.waits(Duration::from_secs(1));
 
         let pixels = window.pictured(self.renderer).unwrap();
         let path = Path::new(INTO).join(format!("{}-{name}.png", self.look.name));
 
         write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+
+    fn takes_the_picker_as_drawn(&self) {
+        const WIDTH: u32 = 420;
+        const HEIGHT: u32 = 508;
+
+        let settings = Settings {
+            appearance: self.look.appearance,
+            ..Settings::default()
+        };
+        let typed = |said: &str| -> Vec<_> {
+            said.chars()
+                .map(|letter| (Key::Letter(letter), Modifiers::NONE))
+                .collect()
+        };
+        let tones = [typed("handshake"), vec![(Key::Enter, Modifiers::SHIFT)]].concat();
+
+        for (name, keys) in [
+            ("usual", Vec::new()),
+            ("tones", tones),
+            ("nothing", typed("gramofone")),
+        ] {
+            let remembered = Remembered::default();
+            let book = Arc::new(Book::in_language(Language::English));
+
+            remembered.uses(&["🌊", "⛵", "😂", "🔥", "🤝", "❤️", "👍", "🎉"]);
+
+            let picker = Picker::new(
+                kept(),
+                book,
+                remembered,
+                Some(Pasting::Usual),
+                25,
+                OpensAt::Pointer((24, 24)),
+            );
+            let measure = Offscreen::<Picker>::measure_of(self.renderer, &settings);
+
+            let mut window = Offscreen::of(picker, &settings, measure);
+
+            window.is_sized(WIDTH, HEIGHT);
+
+            for (key, modifiers) in keys {
+                let mut event = KeyEvent::pressed(key, modifiers);
+
+                if let Key::Letter(letter) = key {
+                    event.text = letter.to_string();
+                }
+
+                window.types(&event);
+            }
+
+            window.waits(Duration::from_secs(1));
+
+            let pixels = window.pictured(self.renderer).unwrap();
+            let path = Path::new(INTO).join(format!("drawn-{}-emoji-{name}.png", self.look.name));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
     }
 
     fn takes_all(&self) {
@@ -113,7 +225,7 @@ impl Stage<'_> {
         self.after("1-usual", &[], nothing);
         self.after("2-searching", &typed("lake"), nothing);
         self.after("3-pointed", &[], |history| {
-            history.pointed = Some(Part::Quick(2, Quick::Pin));
+            history.pointed = Some(Part::Row(3));
         });
         self.after("4-led-by-keys", &down(1), nothing);
         self.after("5-end", &[(Key::End, Modifiers::NONE)], nothing);
@@ -290,10 +402,49 @@ fn pictures_copied() -> [Arc<Copied>; 2] {
         .clone()
 }
 
+fn kept_as_drawn() -> Arc<Keeper> {
+    const YESTERDAY: u64 = 24 * 60;
+
+    let [jetty, _] = pictures_copied();
+    let all = [
+        (
+            text("Ferry leaves at 07:30 from the old jetty."),
+            "heron",
+            0,
+        ),
+        (text("https://northtrails.example/lake-arden"), "heron", 0),
+        (text("#C4A7E7"), "shot", 0),
+        (jetty, "shot", 0),
+        (text(SUNRISE), "editor", 0),
+        (
+            files(&["/lake/Site map.pdf", "/lake/tides.ods", "/lake/jetty.txt"]),
+            "files",
+            0,
+        ),
+        (text(FERRY.split_once('\n').unwrap().0), "heron", YESTERDAY),
+        (text("NT-4471-QK"), "keyring", YESTERDAY),
+        (text("€ 184.00"), "heron", YESTERDAY),
+        (text("Free to cancel until 6 January."), "editor", YESTERDAY),
+        (text("See you at the jetty."), "heron", YESTERDAY),
+        (text("Gloves and a thermos"), "heron", YESTERDAY),
+        (
+            text("湖の北岸は、朝がいちばん静かです。"),
+            "heron",
+            YESTERDAY,
+        ),
+        (text("tar -xzf lake-maps.tar.gz && ls"), "tasks", YESTERDAY),
+        (text("ines@northport.example"), "heron", YESTERDAY),
+        (text("git log --oneline -20"), "tasks", YESTERDAY),
+    ];
+    let pinned: Vec<_> = all[14..]
+        .iter()
+        .map(|(copied, ..)| Arc::clone(copied))
+        .collect();
+
+    keeper_of(all.into(), &pinned)
+}
+
 fn kept() -> Arc<Keeper> {
-    let keeper = Arc::<Keeper>::default();
-    let mut shelf = Shelf::with(Pinned::nowhere());
-    let minutes = |minutes: u64| SystemTime::now().checked_sub(Duration::from_secs(60 * minutes));
     let long = files(&["/lake/North-shore-walking-map-with-every-path-and-bench-final-2.pdf"]);
 
     let [jetty, hill] = pictures_copied();
@@ -330,6 +481,14 @@ fn kept() -> Arc<Keeper> {
         .map(|(copied, ..)| Arc::clone(copied))
         .collect();
 
+    keeper_of(all.into(), &pinned)
+}
+
+fn keeper_of(all: Vec<(Arc<Copied>, &str, u64)>, pinned: &[Arc<Copied>]) -> Arc<Keeper> {
+    let keeper = Arc::<Keeper>::default();
+    let mut shelf = Shelf::with(Pinned::nowhere());
+    let minutes = |minutes: u64| SystemTime::now().checked_sub(Duration::from_secs(60 * minutes));
+
     for (copied, program, since) in all.into_iter().rev() {
         let kept = Kept {
             copied_at: minutes(since),
@@ -340,7 +499,7 @@ fn kept() -> Arc<Keeper> {
         shelf.hears(Heard::Copied(kept), 25);
     }
 
-    for copied in &pinned {
+    for copied in pinned {
         shelf.turn_the_pin(copied).unwrap();
     }
 
@@ -420,4 +579,28 @@ fn every_state_is_drawn_to_look_at_while_it_runs_from_right_to_left() {
         text: 1.0,
         language: Language::Arabic,
     });
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn it_is_drawn_as_it_was_designed() {
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    fs::create_dir_all(INTO).unwrap();
+    vde_words::settle(Some(Language::English));
+
+    for (name, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let stage = Stage {
+            renderer: &renderer,
+            look: Look {
+                name,
+                appearance,
+                text: 1.0,
+                language: Language::English,
+            },
+        };
+
+        stage.takes_what_was_drawn();
+        stage.takes_the_picker_as_drawn();
+    }
 }
