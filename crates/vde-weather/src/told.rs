@@ -4,7 +4,10 @@ use jiff::{
     tz::TimeZone,
 };
 use vde_dates::Dates;
-use vde_sky::{ClockFormat, DayForecast, Forecast, HourPoint, Sky, Units, describe_now};
+use vde_sky::{
+    AirQuality, ClockFormat, DayForecast, Forecast, HourPoint, PollenLevel, Sky, Units, WindUnit,
+    describe_day, describe_now,
+};
 
 use crate::words;
 
@@ -38,13 +41,10 @@ impl Fallen {
     }
 
     pub fn amount(self, units: Units) -> String {
-        let told = match self {
+        match self {
             Self::Rain(mm) => units.format_rain(f64::from(mm)),
             Self::Snow(cm) => units.format_snow(f64::from(cm)),
-        };
-        let nothing_after_the_mark = format!("{}0 ", vde_words::numbers().decimal_mark());
-
-        told.replacen(&nothing_after_the_mark, " ", 1)
+        }
     }
 
     pub fn in_words(self, units: Units) -> String {
@@ -98,6 +98,29 @@ impl Telling {
         self.units.format_wind(f64::from(kmh))
     }
 
+    pub fn wind_value(&self, kmh: f32) -> String {
+        let value = self.units.wind.convert(f64::from(kmh));
+        let decimals = usize::from(self.units.wind == WindUnit::MetresPerSecond && value < 10.0);
+
+        vde_words::numbers().decimal(value, decimals)
+    }
+
+    pub fn wind_with_direction(&self, kmh: f32, degrees: Option<u16>) -> String {
+        let speed = self.wind(kmh);
+
+        match degrees {
+            Some(degrees) => {
+                let direction = vde_sky::Compass::from_degrees(degrees)
+                    .name()
+                    .to_lowercase();
+
+                words::wind_with_direction(direction, speed)
+            }
+
+            None => speed,
+        }
+    }
+
     pub fn clock(&self) -> ClockFormat {
         let one_in_the_afternoon = Time::constant(13, 0, 0, 0);
 
@@ -132,16 +155,37 @@ impl Telling {
         describe_now(forecast, now, self.clock())
     }
 
-    pub fn sentence(&self, forecast: &Forecast, now: Timestamp) -> String {
-        let moment = moment(forecast, now);
-        let sky = moment.sky.name(moment.is_day);
-        let felt = self.temperature(moment.felt_c);
-        let next = self.next(forecast, now);
+    pub fn for_day(&self, forecast: &Forecast, day: &DayForecast) -> String {
+        describe_day(forecast, day, self.clock())
+    }
 
-        if next == sky {
-            words::now_sentence(sky, felt)
-        } else {
-            words::now_sentence_and_then(next, sky, felt)
+    pub fn sun_span(&self, day: &DayForecast) -> String {
+        match (day.sunrise, day.sunset) {
+            (Some(rise), Some(set))
+                if day.daylight_seconds.is_none_or(|light| light < 86_000.0) =>
+            {
+                words::sun_from_to(self.time(rise), self.time(set))
+            }
+
+            _ if day.daylight_seconds.is_some_and(|light| light > 43_000.0) => {
+                words::sun_up_all_day().to_owned()
+            }
+
+            (Some(rise), None) => words::sun_rises(self.time(rise)),
+            (None, Some(set)) => words::sun_sets(self.time(set)),
+            _ => words::sun_down_all_day().to_owned(),
+        }
+    }
+
+    pub fn daylight(&self, seconds: f32) -> String {
+        let total_minutes = (seconds / 60.0).round().max(0.0) as u64;
+        let hours = total_minutes / 60;
+        let minutes = total_minutes % 60;
+
+        match (hours, minutes) {
+            (0, minutes) => words::minutes_only(minutes),
+            (hours, 0) => words::hours_only(hours),
+            (hours, minutes) => words::hours_minutes(hours, minutes),
         }
     }
 
@@ -162,6 +206,25 @@ impl Telling {
         } else {
             self.dates.name_of_the_day(date.weekday()).to_owned()
         }
+    }
+}
+
+pub fn has_air_quality(air: &AirQuality) -> bool {
+    air.european_aqi.is_some()
+        || air.pm2_5.is_some()
+        || air.pm10.is_some()
+        || air.ozone.is_some()
+        || air.nitrogen_dioxide.is_some()
+        || !air.pollen.is_empty()
+}
+
+pub fn pollen_level_name(level: PollenLevel) -> &'static str {
+    match level {
+        PollenLevel::None => words::pollen_level_none(),
+        PollenLevel::Low => words::pollen_level_low(),
+        PollenLevel::Moderate => words::pollen_level_moderate(),
+        PollenLevel::High => words::pollen_level_high(),
+        PollenLevel::VeryHigh => words::pollen_level_very_high(),
     }
 }
 
@@ -203,6 +266,48 @@ pub fn hours_from(forecast: &Forecast, now: Timestamp) -> &[HourPoint] {
     &forecast.hourly[begins..ends]
 }
 
+pub fn curve_hours_from(forecast: &Forecast, now: Timestamp) -> &[HourPoint] {
+    let from = now.as_second() - HOUR;
+    let begins = forecast
+        .hourly
+        .iter()
+        .position(|hour| hour.span.end.as_second() > from)
+        .unwrap_or(forecast.hourly.len());
+    let ends = (begins + 25).min(forecast.hourly.len());
+
+    &forecast.hourly[begins..ends]
+}
+
+pub fn hours_of_day<'a>(
+    forecast: &'a Forecast,
+    date: Date,
+    zone: &TimeZone,
+) -> (&'a [HourPoint], &'a [HourPoint]) {
+    let begins = forecast
+        .hourly
+        .iter()
+        .position(|hour| zone.to_datetime(hour.span.end).date() == date);
+
+    let Some(begins) = begins else {
+        return (&[], &[]);
+    };
+
+    let mut ends = begins;
+
+    while ends < forecast.hourly.len()
+        && zone.to_datetime(forecast.hourly[ends].span.end).date() == date
+    {
+        ends += 1;
+    }
+
+    let curve_end = (ends + 1).min(forecast.hourly.len());
+
+    (
+        &forecast.hourly[begins..ends],
+        &forecast.hourly[begins..curve_end],
+    )
+}
+
 pub fn days_from(forecast: &Forecast, today: Date) -> impl Iterator<Item = &DayForecast> {
     forecast
         .daily
@@ -220,7 +325,8 @@ pub fn sun_events(forecast: &Forecast, hours: &[HourPoint]) -> Vec<SunEvent> {
         return Vec::new();
     };
 
-    let (from, to) = (first.span.end, last.span.end);
+    let from = first.span.end;
+    let to = Timestamp::from_second(last.span.end.as_second() + HOUR).unwrap_or(last.span.end);
 
     let mut events: Vec<SunEvent> = forecast
         .daily
@@ -243,7 +349,7 @@ pub fn nights(hours: &[HourPoint], events: &[SunEvent]) -> Vec<(f32, f32)> {
     let Some(first) = hours.first() else {
         return Vec::new();
     };
-    let end = (hours.len() - 1) as f32;
+    let end = hours.len() as f32;
     let begins_dark = events
         .first()
         .map_or(!first.is_day, |event| !event.is_sunset);

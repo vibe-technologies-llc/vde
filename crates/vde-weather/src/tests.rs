@@ -280,7 +280,7 @@ fn opened_for_the_first_time_it_says_whom_it_asks_and_asks_nobody() {
 
     assert!(window.shows("No places yet"));
     assert!(window.shows("Open-Meteo"));
-    assert!(window.shows("Type a town"));
+    assert!(window.shows("Search for a place"));
     assert_eq!(window.server.asked.lock().len(), 0);
 }
 
@@ -309,7 +309,7 @@ fn a_town_typed_is_searched_for_and_enter_adds_the_marked_one_at_a_tenth_of_a_de
         "{asked:?}"
     );
     assert!(window.app().search.text.is_empty());
-    assert!(window.shows("Updated at"));
+    assert!(window.shows("Updated "));
 }
 
 #[test]
@@ -451,8 +451,8 @@ fn without_a_network_the_old_forecast_stays_with_the_time_it_is_from() {
 
     assert!(window.has_the_forecast_of(0));
     assert_eq!(window.has_failed(0), Some(Failure::NoNetwork));
-    assert!(window.shows("No network"));
-    assert!(window.shows("This is the forecast from"));
+    assert!(window.shows("You are offline"));
+    assert!(window.shows("This forecast is from"));
     assert!(window.shows("Try again"));
     assert!(window.app().can_try_again());
 }
@@ -541,19 +541,36 @@ fn a_day_without_a_sunrise_is_said_in_words() {
     });
 
     assert!(window.shows("Does not rise"), "{}", window.reads());
-    assert!(!window.shows("Sunrise"));
+    assert!(!window.shows("08:14"), "{}", window.reads());
+    assert!(!window.shows("Rises at"), "{}", window.reads());
 }
 
 #[test]
 fn rain_within_two_hours_is_drawn_and_named_and_none_is_not() {
-    let dry = given(fixtures::Weather::default());
     let wet = given(fixtures::Weather {
         is_wet_soon: true,
         ..fixtures::Weather::default()
     });
 
-    assert!(!dry.shows("Now\n") || !dry.shows("Rain\n"));
-    assert!(wet.shows("Rain\n"));
+    assert!(wet.shows("3.2 mm"), "{}", wet.reads());
+
+    let mut dry_json = fixtures::Weather::default().forecast();
+    let dry_hours: String = (0..168).map(|_| "0.0").collect::<Vec<_>>().join(",");
+    let rain_key = "\"precipitation\":[";
+
+    if let Some(start) = dry_json.rfind(rain_key)
+        && let Some(end) = dry_json[start..].find(']')
+    {
+        dry_json.replace_range(start + rain_key.len()..start + end, &dry_hours);
+    }
+
+    let mut dry = Window::made(vec![place("Port Callow", 56.4, -5.5)], Server::start());
+    let coords = Coords::new(56.4, -5.5).unwrap();
+    let forecast = parse_forecast(dry_json.as_bytes(), fixtures::now()).unwrap();
+
+    dry.says(Message::Answered(coords, Ok(Box::new(forecast))));
+
+    assert!(!dry.shows("3.2 mm"), "{}", dry.reads());
 }
 
 #[test]
@@ -595,11 +612,11 @@ fn a_narrow_window_keeps_the_places_as_signs_beside_the_page() {
     window.face.is_sized(420, 600);
 
     assert!(window.app().is_narrow());
-    assert!(!window.shows("Add a place"));
+    assert!(!window.shows("Search for a place"));
 
     window.says(Message::Seeks);
 
-    assert!(window.shows("Add a place"));
+    assert!(window.shows("Search for a place"));
 }
 
 #[test]
@@ -622,7 +639,7 @@ fn the_search_goes_by_keys_alone() {
     window.presses(Key::Escape, Modifiers::NONE);
 
     assert_eq!(window.app().search.text, "");
-    assert!(window.shows("Type a town"), "{}", window.reads());
+    assert!(window.shows("Search for a place"), "{}", window.reads());
 
     window.searches_for("Elms");
     window.waits_for(|window| !window.app().search.results.is_empty());
@@ -688,7 +705,125 @@ fn each_unit_on_the_settings_page_is_named() {
         })
         .collect::<Vec<_>>();
 
-    for name in ["Temperature", "Wind speed", "Rain and snow"] {
+    for name in ["Temperature", "Wind speed", "Rain"] {
         assert!(shown.iter().any(|text| text == name), "{shown:?}");
     }
+}
+
+#[test]
+fn pressing_a_day_shows_that_day_and_escape_returns_to_now() {
+    let mut window = given(fixtures::Weather::default());
+
+    assert!(window.shows("Next 7 days"));
+    assert!(window.shows("Now"));
+
+    window.says(Message::PicksDay(3));
+
+    assert_eq!(window.app().chosen_day, Some(3));
+    assert!(window.shows("Tuesday, 5 January"), "{}", window.reads());
+    assert!(window.shows("Back to now"), "{}", window.reads());
+    assert!(window.shows("This day"), "{}", window.reads());
+
+    window.presses(Key::Escape, Modifiers::NONE);
+
+    assert_eq!(window.app().chosen_day, None);
+    assert!(window.shows("Port Callow"), "{}", window.reads());
+}
+
+#[test]
+fn air_and_pollen_is_shown_only_when_air_quality_is_known() {
+    let mut without_air = given(fixtures::Weather::default());
+
+    assert!(
+        !without_air.shows("Air and pollen"),
+        "{}",
+        without_air.reads()
+    );
+    assert!(!without_air.shows("Air quality"), "{}", without_air.reads());
+
+    let coords = Coords::new(56.4, -5.5).unwrap();
+    let mut forecast = parse_forecast(
+        fixtures::Weather::default().forecast().as_bytes(),
+        fixtures::now(),
+    )
+    .unwrap();
+
+    forecast.air = Some(vde_sky::parse_air_quality(fixtures::AIR.as_bytes()).unwrap());
+    without_air.says(Message::Answered(coords, Ok(Box::new(forecast))));
+
+    assert!(
+        without_air.shows("Air and pollen"),
+        "{}",
+        without_air.reads()
+    );
+    assert!(without_air.shows("Air quality"), "{}", without_air.reads());
+
+    without_air.says(Message::OpensAir);
+
+    assert!(without_air.app().is_air);
+    assert!(
+        without_air.shows("Air quality is good"),
+        "{}",
+        without_air.reads()
+    );
+
+    without_air.presses(Key::Escape, Modifiers::NONE);
+
+    assert!(!without_air.app().is_air);
+}
+
+#[test]
+fn searching_previews_the_selected_place_with_add_place_before_adding() {
+    let mut window = Window::open(Vec::new());
+
+    window.searches_for("Elms");
+    window.waits_for(|window| !window.app().search.results.is_empty());
+
+    assert!(window.shows("Places found"), "{}", window.reads());
+    assert!(window.shows("Add place"), "{}", window.reads());
+    assert!(window.app().places.is_empty());
+
+    window.says(Message::Previews(1));
+
+    assert_eq!(window.app().search.marked, 1);
+    assert!(window.shows("Elmshaven"), "{}", window.reads());
+    assert!(window.app().places.is_empty());
+
+    window.says(Message::Adds(1));
+
+    assert_eq!(window.names(), ["Elmshaven"]);
+}
+
+#[test]
+fn moving_the_pointer_inside_one_hour_does_not_change_pointed_hour() {
+    let mut window = given(fixtures::Weather::default());
+
+    window.face.waits(Duration::from_secs(1));
+
+    let chart = window.app().chart.get();
+    let step = chart.width / 24.0;
+    let first = window
+        .face
+        .on_the_surface((chart.x + step * 4.0, chart.y + 80.0));
+    let near = window
+        .face
+        .on_the_surface((chart.x + step * 4.1, chart.y + 82.0));
+
+    window.face.points(vde_toolkit::wayland::Pointed::Moved {
+        x: first.0 - 1.0,
+        y: first.1,
+    });
+    window.face.points(vde_toolkit::wayland::Pointed::Moved {
+        x: first.0,
+        y: first.1,
+    });
+
+    assert_eq!(window.app().pointed, Some(4));
+
+    window.face.points(vde_toolkit::wayland::Pointed::Moved {
+        x: near.0,
+        y: near.1,
+    });
+
+    assert_eq!(window.app().pointed, Some(4));
 }

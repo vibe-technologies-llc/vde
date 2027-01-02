@@ -1,5 +1,5 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
     rc::Rc,
     sync::{Arc, mpsc::Sender},
@@ -13,15 +13,16 @@ use vde_dates::Dates;
 use vde_fetching::{Proxies, Stop, Trust};
 use vde_programs::{Mimes, Openers, own_icons};
 use vde_sky::{
-    Coords, Forecast, ForecastCache, Place, PrecipitationUnit, RefreshPolicy, SearchDebounce,
-    SkyClient, TemperatureUnit, Units, WindUnit, resolve_timezone,
+    Coords, DayForecast, Forecast, ForecastCache, HourPoint, Place, PrecipitationUnit,
+    RefreshPolicy, SearchDebounce, SkyClient, TemperatureUnit, Units, WindUnit, resolve_timezone,
 };
 use vde_toolkit::{
     About, Alone, App, AskedAgain, Command, Desk, Element, Heeded, Input, Keys, Leaf, OwnAsked,
-    OwnSettings, Post, Resting, Shuffle, Steer, TitleButton, Towards, Voiced,
+    OwnSettings, Post, Resting, Shuffle, Steer, Towards, Voiced,
     config::{Deep, Degrees, Fast, Settings, Tenths, WeatherPlace},
     own_name,
     sheet::Change,
+    soft_graph,
     widgets::{Entry, Icon, Measure, Rect},
 };
 use vde_words::common;
@@ -51,12 +52,19 @@ pub enum Message {
     Answered(Coords, Result<Box<Forecast>, Failure>),
     Typed(String),
     Entered,
+    Previews(usize),
     Adds(usize),
     Found(u64, Result<Vec<Place>, Failure>),
     Opens(usize),
+    PicksDay(usize),
+    BackToNow,
+    OpensAir,
+    LeavesAir,
+    Refreshes(Option<usize>),
     Removes(usize),
     Undoes,
     Shuffled(String, Shuffle),
+    Moves(usize, isize),
     MovesBy(isize),
     Steps(Steer),
     Marks(usize),
@@ -92,12 +100,17 @@ pub struct Search {
 pub struct Weather {
     pub places: Vec<WeatherPlace>,
     pub opened: usize,
+    pub chosen_day: Option<usize>,
+    pub is_air: bool,
     pub known: HashMap<Spot, Known>,
     pub search: Search,
     pub removed: Option<(usize, WeatherPlace)>,
     pub stepped: Option<usize>,
     pub pointed: Option<usize>,
     pub chart: Rc<Cell<Rect>>,
+    pub sparklines: RefCell<HashMap<Spot, soft_graph::Kept>>,
+    pub line_cache: view::LineCache,
+    pub moon_cache: view::MoonCache,
     pub own: OwnSettings,
     pub width: f32,
     pub height: f32,
@@ -135,6 +148,17 @@ pub fn spot_of(place: &WeatherPlace) -> Spot {
     let tenths = |degrees: Tenths| (degrees.degrees() * 10.0).round() as i16;
 
     (tenths(place.latitude), tenths(place.longitude))
+}
+
+fn place_from_found(found: &Place) -> WeatherPlace {
+    let coords = found.coords.rounded();
+
+    WeatherPlace {
+        name: found.name.clone(),
+        region: found.subtitle().unwrap_or_default(),
+        latitude: Tenths::of(coords.latitude),
+        longitude: Tenths::of(coords.longitude),
+    }
 }
 
 fn spot_at(coords: Coords) -> Spot {
@@ -190,12 +214,17 @@ impl Default for Weather {
         Self {
             places: Vec::new(),
             opened: 0,
+            chosen_day: None,
+            is_air: false,
             known: HashMap::new(),
             search: Search::default(),
             removed: None,
             stepped: None,
             pointed: None,
             chart: Rc::default(),
+            sparklines: RefCell::new(HashMap::new()),
+            line_cache: view::LineCache::default(),
+            moon_cache: view::MoonCache::default(),
             own: OwnSettings::new(),
             width: 0.0,
             height: 0.0,
@@ -243,8 +272,34 @@ impl Weather {
         self.places.get(self.opened)
     }
 
+    pub fn preview_place(&self) -> Option<WeatherPlace> {
+        let is_current = self.is_searching() && self.search.results_for == self.search.text.trim();
+
+        is_current
+            .then(|| self.search.results.get(self.search.marked))
+            .flatten()
+            .map(place_from_found)
+    }
+
+    pub fn shown_place(&self) -> Option<WeatherPlace> {
+        self.preview_place()
+            .or_else(|| self.opened_place().cloned())
+    }
+
+    pub fn is_previewing(&self) -> bool {
+        self.preview_place().is_some()
+    }
+
     pub fn known_of(&self, place: &WeatherPlace) -> Option<&Known> {
         self.known.get(&spot_of(place))
+    }
+
+    pub fn sparkline_of(&self, spot: Spot) -> soft_graph::Kept {
+        self.sparklines
+            .borrow_mut()
+            .entry(spot)
+            .or_default()
+            .clone()
     }
 
     pub fn zone_of(&self, forecast: &Forecast) -> TimeZone {
@@ -265,13 +320,6 @@ impl Weather {
         self.zone_of(forecast).to_offset(now) != self.here.to_offset(now)
     }
 
-    pub fn is_old(&self, known: &Known) -> bool {
-        known.forecast.as_ref().is_some_and(|forecast| {
-            self.now().as_second() - forecast.fetched_at.as_second()
-                >= 2 * vde_sky::REFRESH_INTERVAL.as_secs().cast_signed()
-        })
-    }
-
     pub fn is_searching(&self) -> bool {
         self.search.text.trim().chars().count() >= MIN_QUERY
     }
@@ -286,12 +334,38 @@ impl Weather {
         self.width > 0.0 && self.width < self.grown(FOLDS_BELOW)
     }
 
+    pub fn chosen_day_of<'a>(&self, forecast: &'a Forecast) -> Option<(usize, &'a DayForecast)> {
+        if self.is_previewing() {
+            return None;
+        }
+
+        let index = self.chosen_day.filter(|index| *index > 0)?;
+        let today = self.telling_for(forecast).date(self.now());
+        let day = told::days_from(forecast, today).nth(index)?;
+
+        Some((index, day))
+    }
+
+    pub fn shown_hours<'a>(&self, forecast: &'a Forecast) -> (&'a [HourPoint], &'a [HourPoint]) {
+        if let Some((_, day)) = self.chosen_day_of(forecast) {
+            let zone = self.zone_of(forecast);
+
+            told::hours_of_day(forecast, day.date, &zone)
+        } else {
+            (
+                told::hours_from(forecast, self.now()),
+                told::curve_hours_from(forecast, self.now()),
+            )
+        }
+    }
+
     fn is_queued(&self, spot: Spot) -> bool {
         self.in_flight.is_some_and(|job| job.is_for(spot))
             || self.waiting.iter().any(|job| job.is_for(spot))
     }
 
     fn in_the_order_of_asking(&self) -> Vec<WeatherPlace> {
+        let preview = self.preview_place();
         let opened = self.opened_place().cloned();
         let others = self
             .places
@@ -300,7 +374,7 @@ impl Weather {
             .filter(|(at, _)| *at != self.opened)
             .map(|(_, place)| place.clone());
 
-        opened.into_iter().chain(others).collect()
+        preview.into_iter().chain(opened).chain(others).collect()
     }
 
     pub fn wants(&mut self) {
@@ -357,7 +431,10 @@ impl Weather {
             return;
         }
 
+        self.own.leave();
         self.opened = at;
+        self.chosen_day = None;
+        self.is_air = false;
         self.stepped = None;
         self.pointed = None;
         self.is_unfolded = false;
@@ -420,6 +497,9 @@ impl Weather {
         if search.text.trim().chars().count() < MIN_QUERY {
             search.results.clear();
             search.results_for.clear();
+        } else {
+            self.own.leave();
+            self.is_air = false;
         }
     }
 
@@ -448,18 +528,30 @@ impl Weather {
         true
     }
 
+    fn previews(&mut self, at: usize) {
+        if at >= self.search.results.len() {
+            return;
+        }
+
+        self.search.marked = at;
+        self.own.leave();
+        self.is_air = false;
+        self.chosen_day = None;
+        self.stepped = None;
+        self.pointed = None;
+
+        if let Some(spot) = self.preview_place().map(|place| spot_of(&place)) {
+            self.puts_first(spot);
+        }
+
+        self.wants();
+    }
+
     fn adds(&mut self, at: usize, desk: &mut Desk<Message>) {
         let Some(found) = self.search.results.get(at) else {
             return;
         };
-        let coords = found.coords.rounded();
-
-        let place = WeatherPlace {
-            name: found.name.clone(),
-            region: found.subtitle().unwrap_or_default(),
-            latitude: Tenths::of(coords.latitude),
-            longitude: Tenths::of(coords.longitude),
-        };
+        let place = place_from_found(found);
         let here = self
             .places
             .iter()
@@ -499,6 +591,8 @@ impl Weather {
             self.opened = self.opened.saturating_sub(1);
         }
 
+        self.chosen_day = None;
+        self.is_air = false;
         self.stepped = None;
         self.pointed = None;
         desk.announce(words::removed(place.name.clone()));
@@ -558,17 +652,41 @@ impl Weather {
     }
 
     pub fn hours_shown(&self) -> usize {
-        self.opened_place()
-            .and_then(|place| self.known_of(place)?.forecast.as_ref())
-            .map_or(0, |forecast| told::hours_from(forecast, self.now()).len())
+        self.shown_place()
+            .and_then(|place| self.known_of(&place)?.forecast.as_ref())
+            .map_or(0, |forecast| self.shown_hours(forecast).0.len())
     }
 
     pub fn can_try_again(&self) -> bool {
         let now = self.now();
 
-        self.opened_place()
-            .and_then(|place| self.known_of(place))
+        self.shown_place()
+            .and_then(|place| self.known_of(&place))
             .is_some_and(|known| known.failure.is_some() && known.policy.held_until(now).is_none())
+    }
+
+    fn refreshes(&mut self, at: Option<usize>) {
+        let now = self.now();
+        let target = match at {
+            Some(index) => self.places.get(index).cloned(),
+            None => self.shown_place(),
+        };
+
+        let Some(place) = target else {
+            return;
+        };
+        let (Some(coords), spot) = (coords_of(&place), spot_of(&place)) else {
+            return;
+        };
+        let may = self
+            .known
+            .get(&spot)
+            .is_none_or(|known| known.policy.should_fetch(now, true));
+
+        if may && !self.is_queued(spot) {
+            self.waiting.push_front(Job::Fetch(coords));
+            self.asks_next();
+        }
     }
 
     fn tries_again(&mut self) {
@@ -678,6 +796,7 @@ impl Weather {
                 }
             }
 
+            Message::Previews(at) => self.previews(at),
             Message::Adds(at) => self.adds(at, desk),
 
             Message::Found(serial, found) => {
@@ -698,6 +817,10 @@ impl Weather {
                             search.failure = Some(failure);
                         }
                     }
+
+                    if !self.search.results.is_empty() {
+                        self.wants();
+                    }
                 }
             }
 
@@ -706,6 +829,27 @@ impl Weather {
                 desk.renew_the_commands();
             }
 
+            Message::PicksDay(at) => {
+                self.chosen_day = (at > 0).then_some(at);
+                self.stepped = None;
+                self.pointed = None;
+            }
+
+            Message::BackToNow => {
+                self.chosen_day = None;
+                self.stepped = None;
+                self.pointed = None;
+            }
+
+            Message::OpensAir => {
+                self.own.leave();
+                self.is_air = true;
+                self.stepped = None;
+                self.pointed = None;
+            }
+
+            Message::LeavesAir => self.is_air = false,
+            Message::Refreshes(at) => self.refreshes(at),
             Message::Removes(at) => self.removes(at, desk),
             Message::Undoes => self.undoes(),
 
@@ -720,6 +864,15 @@ impl Weather {
             }
 
             Message::Shuffled(_, Shuffle::Away | Shuffle::LetGo) => self.keeps(),
+
+            Message::Moves(from, by) => {
+                let to = from.checked_add_signed(by);
+
+                if let Some(to) = to.filter(|to| *to < self.places.len()) {
+                    self.moves(from, to);
+                    self.keeps();
+                }
+            }
 
             Message::MovesBy(by) => {
                 let to = self.opened.checked_add_signed(by);
@@ -745,6 +898,7 @@ impl Weather {
             }
 
             Message::Seeks => {
+                self.own.leave();
                 self.is_unfolded = true;
                 desk.give_the_keys_to_a_field(SEARCH);
             }
@@ -772,13 +926,21 @@ impl Weather {
         match event.key {
             Key::Up | Key::Down if plain && is_searching && !self.search.results.is_empty() => {
                 let last = self.search.results.len() - 1;
-
-                self.search.marked = if event.key == Key::Up {
+                let next = if event.key == Key::Up {
                     self.search.marked.saturating_sub(1)
                 } else {
                     (self.search.marked + 1).min(last)
                 };
-                Some(Message::Unfolds(self.is_unfolded))
+
+                Some(Message::Previews(next))
+            }
+
+            Key::Left if plain && !is_writing && !self.is_air && self.hours_shown() > 0 => {
+                Some(Message::Steps(Steer::Moves(Towards::Left)))
+            }
+
+            Key::Right if plain && !is_writing && !self.is_air && self.hours_shown() > 0 => {
+                Some(Message::Steps(Steer::Moves(Towards::Right)))
             }
 
             Key::Escape if plain && is_searching && !self.search.text.is_empty() => {
@@ -786,13 +948,15 @@ impl Weather {
             }
 
             Key::Escape if plain && self.is_unfolded => Some(Message::Unfolds(false)),
-
+            Key::Escape if plain && self.is_air => Some(Message::LeavesAir),
             Key::Escape if plain && self.stepped.is_some() => Some(Message::Steps(Steer::Back)),
+            Key::Escape if plain && self.chosen_day.is_some() => Some(Message::BackToNow),
 
             Key::Delete if plain && !is_writing && !self.places.is_empty() => {
                 Some(Message::Removes(self.opened))
             }
 
+            Key::Function(5) if plain && !is_writing => Some(Message::Refreshes(None)),
             Key::Letter('z') if control && !is_writing => Some(Message::Undoes),
             _ => None,
         }
@@ -807,42 +971,9 @@ impl Weather {
             return None;
         }
 
-        let step = chart.width / (hours - 1) as f32;
+        let step = chart.width / 24.0;
 
         Some((((x - chart.x) / step).round().max(0.0) as usize).min(hours - 1))
-    }
-
-    pub fn menu_of_the_window(&self) -> Vec<Vec<Entry<Message>>> {
-        let mut entries = vec![entry(Icon::Plus, words::add_a_place(), Message::Seeks)];
-
-        if self.removed.is_some() {
-            entries.push(entry(Icon::Undo, common::undo(), Message::Undoes));
-        }
-
-        if self.opened > 0 {
-            entries.push(entry(Icon::Above, common::move_up(), Message::MovesBy(-1)));
-        }
-
-        if self.opened + 1 < self.places.len() {
-            entries.push(entry(Icon::Below, common::move_down(), Message::MovesBy(1)));
-        }
-
-        if !self.places.is_empty() {
-            entries.push(entry(
-                Icon::Trash,
-                words::remove_place(),
-                Message::Removes(self.opened),
-            ));
-        }
-
-        vec![
-            entries,
-            vec![entry(
-                Icon::Settings,
-                common::settings(),
-                Message::Own(OwnAsked::Open),
-            )],
-        ]
     }
 }
 
@@ -852,13 +983,17 @@ pub fn key_of_a_place(place: &WeatherPlace) -> String {
     format!("place:{latitude}:{longitude}:{}", place.name)
 }
 
-pub fn entry(icon: Icon, text: &str, means: Message) -> Entry<Message> {
+pub fn entry(icon: Icon, text: &str, chord: &str, means: Message) -> Entry<Message> {
     Entry {
         means,
         icon,
         text: text.to_owned(),
         about: String::new(),
-        chords: Vec::new(),
+        chords: if chord.is_empty() {
+            Vec::new()
+        } else {
+            vec![chord.to_owned()]
+        },
         marked: None,
     }
 }
@@ -888,8 +1023,8 @@ impl App for Weather {
 
     fn size(&self) -> Size {
         Size {
-            width: 980,
-            height: 668,
+            width: 1060,
+            height: 760,
         }
     }
 
@@ -918,7 +1053,12 @@ impl App for Weather {
             return "settings".to_owned();
         }
 
-        self.opened_place().map_or_else(String::new, key_of_a_place)
+        if self.is_air {
+            return "air".to_owned();
+        }
+
+        self.shown_place()
+            .map_or_else(String::new, |place| key_of_a_place(&place))
     }
 
     fn view(&self) -> Element<Message> {
@@ -951,6 +1091,15 @@ impl App for Weather {
             },
 
             Input::Pointed(at) => {
+                if self.is_air {
+                    if self.pointed.is_some() {
+                        self.pointed = None;
+                        return Heeded::Anew;
+                    }
+
+                    return Heeded::Not;
+                }
+
                 let pointed = self.hour_at(at);
 
                 if pointed == self.pointed {
@@ -971,7 +1120,7 @@ impl App for Weather {
     }
 
     fn voiced(&self, _whole: Rect, _measure: &Measure) -> Vec<Voiced<Message>> {
-        if self.own.is_in_front() {
+        if self.own.is_in_front() || self.is_air {
             return Vec::new();
         }
 
@@ -1018,27 +1167,6 @@ impl App for Weather {
         has_searched || has_passed
     }
 
-    fn title_buttons(&self) -> Vec<TitleButton<Message>> {
-        if self.own.is_in_front() {
-            return Vec::new();
-        }
-
-        let entries = self.menu_of_the_window();
-
-        vec![TitleButton {
-            menu: Some(Rc::new(move || entries.clone())),
-            ..TitleButton::of(Icon::More, words::weather())
-        }]
-    }
-
-    fn menu(&self) -> Vec<Vec<Entry<Message>>> {
-        if self.own.is_in_front() {
-            Vec::new()
-        } else {
-            self.menu_of_the_window()
-        }
-    }
-
     fn commands(&self) -> Vec<Command<Message>> {
         let mut commands = self.own.commands();
 
@@ -1052,14 +1180,14 @@ impl App for Weather {
 
         commands.push(on(
             Icon::Plus,
-            words::add_a_place(),
+            words::add_place(),
             Message::Seeks,
             Modifiers::CONTROL,
             Key::Letter('n'),
         ));
         commands.push(on(
             Icon::Restart,
-            words::try_again(),
+            words::refresh(),
             Message::TriesAgain,
             Modifiers::CONTROL,
             Key::Letter('r'),
@@ -1085,7 +1213,7 @@ impl App for Weather {
         if !self.places.is_empty() {
             commands.push(Command::new(
                 Icon::Trash,
-                words::remove_place(),
+                words::remove(),
                 Message::Removes(self.opened),
             ));
         }

@@ -2337,7 +2337,7 @@ of its own.
 - **Sentences and moon.** `describe_now`, `describe_part`, `day_parts` and `describe_day` are pure functions over named thresholds using `vde-sky`'s Fluent
   catalogue. `moon_at` computes moon phase and illumination locally from the timestamp.
 
-`vde-weather` is the window over it: the places at the side, and for the one that is opened the next 24 hours as one drawing, the week and the facts.
+`vde-weather` is the window over it: the places at the side (each with a small soft curve of the next 24 hours, collapsing to a 52-wide icon rail below 720) with Settings at the foot, and on the page a single 24-hour drawing (temperature curve cached once per forecast, rain or snow bars, night shading, wind, and an hour hint when pointed at or stepped through with Left and Right), the 7-day range bars beside the current facts, day drill-down back into the same 24-hour line, an Air and pollen page where air quality is known, search previews before adding a place, and the source in the foot.
 
 - **Places are settings.** They lie in `[weather]` of the settings file, with the units somebody chose, at tenths of a degree by their very type, so that
   whatever else comes to show the weather reads the same list and nothing finer than what is sent is ever written down.

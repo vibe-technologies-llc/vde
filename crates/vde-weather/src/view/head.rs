@@ -1,174 +1,298 @@
 use std::rc::Rc;
 
-use vde_sky::{Forecast, QuarterHour};
+use vde_sky::Forecast;
 use vde_toolkit::{
-    Area, Button, Drawn, Element, Ground, Tone, Way,
+    Area, Button, Drawn, Element, Ground, Room as Padding, Tone,
     config::WeatherPlace,
-    widgets::{Icon, Ink, Rect, Size, Sketch},
+    page_head::{PageHead, Quiet},
+    widgets::{Icon, Ink, Rect, Size},
 };
 
-use super::{Room, View, words_of, wrapping};
+use super::{Room, View, drawn, sign_of, words_of, wrapping};
 use crate::{
     app::{Known, Message, Weather},
     asking::Failure,
-    told::{self, Fallen, Telling},
+    told::{self, Telling},
     words,
 };
 
-pub const TALL: f32 = 54.0;
-pub const BANNER: f32 = 36.0;
-const RAIN_WIDE: f32 = 190.0;
-const QUARTERS: usize = 8;
-const ROOM_FOR_THE_RAIN: f32 = 480.0;
-const ROOM_FOR_A_BUTTON_BESIDE: f32 = 520.0;
-const A_QUARTER_FULL: f32 = 1.0;
+const BANNER: f32 = 36.0;
+const SKY_SIGN: f32 = 44.0;
+const HEADLINE_TALL: f32 = 48.0;
+const ROOM_FOR_A_BUTTON_BESIDE: f32 = 460.0;
 
-pub fn view(app: &Weather, place: &WeatherPlace, forecast: Option<&Forecast>, room: Room) -> View {
-    let now = app.now();
-    let share = room.share;
+pub fn frame_head(room: Room, head: PageHead<Message>) -> View {
+    let extra = if room.is_narrow { 0.0 } else { 8.0 };
 
-    let Some(forecast) = forecast else {
-        return Element::Several(
-            Way::Flush,
-            vec![
-                wrapping(&place.name, Size::Large, Tone::Plain, true),
-                wrapping(&place.region, Size::Small, Tone::Faint, false),
-            ],
-        )
-        .as_tall(TALL * share);
-    };
-
-    let telling = app.telling_for(forecast);
-    let moment = told::moment(forecast, now);
-
-    let temperature = telling.temperature(moment.temperature_c);
-
-    let mut named = vec![
-        wrapping(&place.name, Size::Large, Tone::Plain, true),
-        wrapping(
-            telling.sentence(forecast, now),
-            Size::Small,
-            Tone::Faint,
-            false,
-        ),
-    ];
-
-    if app.is_elsewhere(forecast) {
-        named.push(wrapping(
-            words::local_time(telling.time(now)),
-            Size::Small,
-            Tone::Faint,
-            false,
-        ));
-    }
-
-    let mut row = vec![
-        words_of(temperature, Size::Display, Tone::Plain, true).as_tall(TALL * share),
-        Element::Several(Way::Flush, named),
-    ];
-
-    if room.wide >= ROOM_FOR_THE_RAIN * share {
-        row.extend(rain(app, forecast, share));
-    }
-
-    Element::Several(Way::Across, row)
+    Element::with_room(
+        Padding {
+            before: extra,
+            after: extra,
+            above: 4.0,
+            below: 2.0,
+        },
+        head.element(),
+    )
 }
 
-fn rain(app: &Weather, forecast: &Forecast, share: f32) -> Option<View> {
-    let now = app.now();
-    let coming: Vec<QuarterHour> = forecast
-        .upcoming_quarter_hours(now, QUARTERS)
-        .into_iter()
-        .cloned()
-        .collect();
-    let amount = |quarter: &QuarterHour| quarter.precipitation_mm.max(quarter.snowfall_cm);
+pub fn settings_head(room: Room) -> View {
+    frame_head(room, PageHead::of(super::settings_title(), Vec::new()))
+}
 
-    if !coming.iter().any(|quarter| amount(quarter) >= 0.05) {
-        return None;
+pub fn place_head(
+    app: &Weather,
+    place: &WeatherPlace,
+    forecast: Option<&Forecast>,
+    room: Room,
+) -> View {
+    if app.is_previewing() {
+        let add = Element::with_room(
+            Padding {
+                after: 10.0,
+                ..Padding::default()
+            },
+            Element::Button(Button {
+                text: words::add_place().to_owned(),
+                icon: Some(Icon::Plus),
+                is_main: true,
+                means: Some(Message::Adds(app.search.marked)),
+            }),
+        );
+
+        let head = PageHead {
+            about: if room.is_narrow {
+                String::new()
+            } else {
+                place.region.clone()
+            },
+            ..PageHead::of(&place.name, vec![add])
+        };
+
+        return frame_head(room, head);
     }
 
-    let telling = app.telling_for(forecast);
-    let first = coming.first()?.span.start;
-    let later =
-        |hours: i64| jiff::Timestamp::from_second(now.as_second() + hours * 3600).unwrap_or(first);
-
-    let labels = [
-        words::now().to_owned(),
-        telling.time(later(1)),
-        telling.time(later(2)),
-    ];
-    let is_snow = coming.iter().any(|quarter| quarter.snowfall_cm >= 0.05);
-    let kind = if is_snow {
-        words::snow()
-    } else {
-        words::rain()
-    };
-    let total = coming.iter().map(amount).sum();
-
-    let fallen = if is_snow {
-        Fallen::Snow(total)
-    } else {
-        Fallen::Rain(total)
-    };
-    let said = words::two_hours(fallen.amount(telling.units), kind);
-    let bars: Vec<f32> = coming.iter().map(amount).collect();
-
-    let draw = move |rect: Rect, on: &mut Sketch<'_>| {
-        let (faint, line, info, behind) =
-            (on.wear.faint, on.wear.line, on.wear.info, on.wear.ground);
-
-        let small = Ink::of(faint, behind).small();
-        let tall = on.of(16.0 * share);
-        let base = rect.y + rect.height - tall - on.of(2.0);
-
-        on.left(Rect::new(rect.x, rect.y, rect.width, tall), kind, small);
-        on.fill(Rect::new(rect.x, base, rect.width, on.thin()), line, 0.0);
-
-        let step = rect.width / QUARTERS as f32;
-        let room = on.of(30.0 * share);
-        let most = bars.iter().copied().fold(A_QUARTER_FULL, f32::max);
-
-        for (at, amount) in bars.iter().enumerate() {
-            if *amount < 0.05 {
-                continue;
-            }
-
-            let high = (room * amount / most).max(on.of(2.0)).round();
-
-            on.fill(
-                Rect::new(
-                    (rect.x + at as f32 * step + on.of(2.0)).round(),
-                    base - high,
-                    (step - on.of(4.0)).round(),
-                    high,
-                ),
-                info,
-                on.of(2.0),
-            );
+    if let Some(forecast) = forecast
+        && let Some((_, day)) = app.chosen_day_of(forecast)
+    {
+        let telling = app.telling_for(forecast);
+        let back = Quiet {
+            has_words: true,
+            ..Quiet::of(
+                "back-to-now",
+                Icon::Clock,
+                words::back_to_now(),
+                Some(Message::BackToNow),
+            )
         }
+        .element();
 
-        let under = Rect::new(rect.x, base + on.of(2.0), rect.width, tall);
+        let head = PageHead {
+            about: if room.is_narrow {
+                String::new()
+            } else {
+                place.name.clone()
+            },
+            ..PageHead::of(telling.dates.day(day.date), vec![back])
+        };
 
-        on.left(under, &labels[0], small);
-        on.middle(under, &labels[1], small);
-        on.right(under, &labels[2], small);
+        return frame_head(room, head);
+    }
+
+    let mut commands = Vec::new();
+    let has_air = forecast
+        .and_then(|forecast| forecast.air.as_ref())
+        .is_some_and(told::has_air_quality);
+
+    if has_air {
+        commands.push(
+            Quiet {
+                has_words: !room.is_narrow,
+                ..Quiet::of(
+                    "air",
+                    Icon::Wind,
+                    words::air_and_pollen(),
+                    Some(Message::OpensAir),
+                )
+            }
+            .element(),
+        );
+    }
+
+    commands.push(
+        Quiet {
+            has_words: !room.is_narrow,
+            ..Quiet::of(
+                "refresh",
+                Icon::Restart,
+                words::refresh(),
+                Some(Message::Refreshes(None)),
+            )
+        }
+        .element(),
+    );
+
+    let head = PageHead {
+        about: if room.is_narrow {
+            String::new()
+        } else {
+            place.region.clone()
+        },
+        ..PageHead::of(&place.name, commands)
     };
 
-    Some(
-        Element::Drawn(Drawn {
-            wide: Some(RAIN_WIDE * share),
-            tall: TALL * share,
-            draw: Rc::new(draw),
-        })
-        .spoken(said),
-    )
+    frame_head(room, head)
+}
+
+pub fn headline(app: &Weather, forecast: &Forecast, room: Room) -> View {
+    let now = app.now();
+    let share = room.share;
+    let telling = app.telling_for(forecast);
+
+    let (sky, temperature, sentence, subline) = if let Some((_, day)) = app.chosen_day_of(forecast)
+    {
+        let (hours, _) = app.shown_hours(forecast);
+        let lowest_hour = hours
+            .iter()
+            .min_by(|left, right| left.temperature_c.total_cmp(&right.temperature_c));
+        let low = telling.temperature(day.temp_min_c);
+        let subline = lowest_hour.map_or_else(
+            || words::day_lowest(low.clone()),
+            |hour| words::day_lowest_at(low.clone(), telling.time(hour.span.end)),
+        );
+
+        (
+            sign_of(day.sky, true),
+            telling.temperature(day.temp_max_c),
+            telling.for_day(forecast, day),
+            subline,
+        )
+    } else {
+        let moment = told::moment(forecast, now);
+        let sky_name = moment.sky.name(moment.is_day);
+        let felt = telling.temperature(moment.felt_c);
+        let subline = if app.is_elsewhere(forecast) {
+            words::now_sub_local(sky_name, felt, telling.time(now))
+        } else {
+            words::now_sub(sky_name, felt)
+        };
+
+        (
+            sign_of(moment.sky, moment.is_day),
+            telling.temperature(moment.temperature_c),
+            telling.next(forecast, now),
+            subline,
+        )
+    };
+
+    let tall = HEADLINE_TALL * share;
+
+    if room.is_narrow {
+        let left = Element::Drawn(Drawn {
+            wide: None,
+            tall,
+            draw: Rc::new(move |rect, on| {
+                let (text, ground) = (on.wear.text, on.wear.ground);
+                let side = on.of(SKY_SIGN);
+
+                on.icon(
+                    Rect::new(
+                        rect.x,
+                        rect.y + ((rect.height - side) / 2.0).round(),
+                        side,
+                        side,
+                    ),
+                    sky,
+                    text,
+                    ground,
+                );
+
+                let temp_x = rect.x + side + on.of(16.0);
+                let temp_ink = Ink::of(text, ground).sized(Size::Display).bold();
+                let temp_w = on.left(
+                    Rect::new(
+                        temp_x,
+                        rect.y,
+                        (rect.right() - temp_x).max(0.0),
+                        rect.height,
+                    ),
+                    &temperature,
+                    temp_ink,
+                );
+                let text_x = temp_x + temp_w.ceil() + on.of(20.0);
+                let text_w = (rect.right() - text_x).max(0.0);
+                let main_h = on.measure.letters(Size::Plain).height;
+                let total = main_h * 2.0 + on.of(2.0);
+                let top = rect.y + ((rect.height - total) / 2.0).round();
+
+                on.left(
+                    Rect::new(text_x, top, text_w, main_h),
+                    &sentence,
+                    Ink::of(text, ground).bold(),
+                );
+                on.left(
+                    Rect::new(text_x, top + main_h + on.of(2.0), text_w, main_h),
+                    &subline,
+                    Ink::of(on.wear.faint, ground),
+                );
+            }),
+        });
+
+        return left;
+    }
+
+    drawn(tall, move |rect, on| {
+        let (text, faint, ground) = (on.wear.text, on.wear.faint, on.wear.ground);
+        let side = on.of(SKY_SIGN);
+
+        on.icon(
+            Rect::new(
+                rect.x,
+                rect.y + ((rect.height - side) / 2.0).round(),
+                side,
+                side,
+            ),
+            sky,
+            text,
+            ground,
+        );
+
+        let temp_x = rect.x + side + on.of(16.0);
+        let temp_ink = Ink::of(text, ground).sized(Size::Display).bold();
+        let temp_w = on.left(
+            Rect::new(
+                temp_x,
+                rect.y,
+                (rect.right() - temp_x).max(0.0),
+                rect.height,
+            ),
+            &temperature,
+            temp_ink,
+        );
+        let text_x = temp_x + temp_w.ceil() + on.of(20.0);
+        let text_w = (rect.right() - text_x).max(0.0);
+        let main_h = on.measure.letters(Size::Large).height;
+        let sub_h = on.measure.letters(Size::Plain).height;
+        let total = main_h + sub_h;
+        let top = rect.y + ((rect.height - total) / 2.0).round();
+
+        on.left(
+            Rect::new(text_x, top, text_w, main_h),
+            &sentence,
+            Ink::of(text, ground).sized(Size::Large).bold(),
+        );
+        on.left(
+            Rect::new(text_x, top + main_h, text_w, sub_h),
+            &subline,
+            Ink::of(faint, ground),
+        );
+    })
 }
 
 pub fn title_of(app: &Weather, failure: Failure, known: Option<&Known>) -> String {
     let now = app.now();
 
     match failure {
-        Failure::NoNetwork => words::no_network().to_owned(),
+        Failure::NoNetwork => words::offline_no_forecast().to_owned(),
         Failure::Refused => words::refused().to_owned(),
         Failure::Untrusted => words::not_trusted().to_owned(),
 
@@ -197,44 +321,71 @@ pub fn banner(app: &Weather, known: &Known, room: Room) -> Option<View> {
     let failure = known.failure?;
     let now = app.now();
 
-    let about = known.forecast.as_deref().map_or_else(
-        || words::no_forecast().to_owned(),
-        |forecast| words::forecast_from(app.telling_for(forecast).since(forecast.fetched_at, now)),
-    );
-    let title = title_of(app, failure, Some(known));
+    let message = match (failure, known.forecast.as_deref()) {
+        (Failure::NoNetwork, Some(forecast)) => {
+            let since = app.telling_for(forecast).since(forecast.fetched_at, now);
 
-    let mut row = vec![
-        Element::Drawn(Drawn {
-            wide: Some(18.0),
-            tall: 18.0,
-            draw: Rc::new(|rect, on| {
-                let (warning, ground) = (on.wear.warning, on.wear.ground);
+            words::offline_forecast_from(since)
+        }
 
-                on.icon_within(rect, 18.0, Icon::Cut, warning, ground);
-            }),
+        (Failure::NoNetwork, None) => words::offline_no_forecast().to_owned(),
+
+        (other, Some(forecast)) => {
+            let since = app.telling_for(forecast).since(forecast.fetched_at, now);
+
+            format!(
+                "{}. {}",
+                title_of(app, other, Some(known)),
+                words::forecast_from(since)
+            )
+        }
+
+        (other, None) => format!(
+            "{}. {}",
+            title_of(app, other, Some(known)),
+            words::no_forecast()
+        ),
+    };
+
+    let icon = Element::Drawn(Drawn {
+        wide: Some(16.0),
+        tall: 16.0,
+        draw: Rc::new(|rect, on| {
+            let (warning, ground) = (on.wear.warning, on.wear.ground);
+
+            on.icon_within(rect, 16.0, Icon::Cut, warning, ground);
         }),
-        words_of(title, Size::Plain, Tone::Warning, true),
-        wrapping(format!("\u{b7} {about}"), Size::Plain, Tone::Warning, false),
-    ];
+    });
     let again = Element::Button(Button {
         text: words::try_again().to_owned(),
         icon: None,
         is_main: false,
         means: app.can_try_again().then_some(Message::TriesAgain),
     });
-    let is_beside = room.wide >= ROOM_FOR_A_BUTTON_BESIDE * room.share;
 
+    let is_beside = room.wide >= ROOM_FOR_A_BUTTON_BESIDE * room.share;
+    let text = if is_beside {
+        words_of(message, Size::Plain, Tone::Warning, false)
+    } else {
+        wrapping(message, Size::Plain, Tone::Warning, false)
+    };
     let inner = if is_beside {
-        row.push(again);
-        Element::Several(Way::Across, row)
+        Element::apart(10, vec![icon, text, Element::Spread, again])
     } else {
         Element::stacked(vec![
-            Element::Several(Way::Across, row),
-            Element::Several(Way::Across, vec![Element::Spread, again]),
+            Element::apart(10, vec![icon, text]),
+            Element::row(vec![Element::Spread, again]),
         ])
     };
+    let margin = (room.pad() - 12.0).max(4.0);
 
-    Some(
+    Some(Element::with_room(
+        Padding {
+            before: margin,
+            after: margin,
+            above: 0.0,
+            below: 12.0,
+        },
         Area {
             ground: Ground::Warning,
             around: (12.0, 4.0),
@@ -242,5 +393,5 @@ pub fn banner(app: &Weather, known: &Known, room: Room) -> Option<View> {
             ..Area::of("banner", inner)
         }
         .into(),
-    )
+    ))
 }
