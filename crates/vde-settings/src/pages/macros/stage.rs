@@ -68,8 +68,8 @@ impl Stage {
         self.recorder.lock().stopped.load(Ordering::SeqCst)
     }
 
-    pub fn pad_control(&self, id: &GamepadId) -> Option<StandInControl> {
-        self.pads.control(id)
+    pub fn pad_controls(&self, id: &GamepadId) -> Vec<StandInControl> {
+        self.pads.controls(id)
     }
 
     pub fn door(&self) -> Door {

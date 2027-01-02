@@ -225,7 +225,7 @@ pub struct World {
     pub pads: Vec<GamepadInfo>,
     hotplug: Option<StandInHotplugControl>,
     snapshots: BTreeMap<GamepadId, RawSnapshot>,
-    controls: BTreeMap<GamepadId, StandInControl>,
+    controls: BTreeMap<GamepadId, Vec<StandInControl>>,
     open_count: usize,
     pub refuses: bool,
 }
@@ -275,7 +275,16 @@ impl Stage {
     }
 
     pub fn control(&self, id: &GamepadId) -> Option<StandInControl> {
-        self.world.lock().controls.get(id).cloned()
+        self.controls(id).pop()
+    }
+
+    pub fn controls(&self, id: &GamepadId) -> Vec<StandInControl> {
+        self.world
+            .lock()
+            .controls
+            .get(id)
+            .cloned()
+            .unwrap_or_default()
     }
 
     pub fn open_count(&self) -> usize {
@@ -325,7 +334,11 @@ impl Stage {
                         });
                     }
 
-                    world.controls.insert(info.id.clone(), control);
+                    world
+                        .controls
+                        .entry(info.id.clone())
+                        .or_default()
+                        .push(control);
                 }
 
                 LivePad::from_device(

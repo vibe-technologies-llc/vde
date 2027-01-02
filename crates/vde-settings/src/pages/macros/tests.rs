@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{cell::Cell, path::Path};
 
 use evdev::KeyCode;
 use vde_config::{
@@ -315,12 +315,16 @@ fn every_trigger_kind_and_every_clash_is_handled_and_left_click_is_refused() {
     );
 
     window.says(Asked::StartTriggerListen);
-    window.until("pad opened", |_| stage.pad_control(&pad_id).is_some());
 
-    let ctrl = stage.pad_control(&pad_id).unwrap();
+    let is_held = Cell::new(false);
 
-    ctrl.push(pad_key_event(KeyCode::BTN_TR, true));
     window.until("gamepad trigger captured", |page| {
+        is_held.set(!is_held.get());
+
+        for pad in stage.pad_controls(&pad_id) {
+            pad.push(pad_key_event(KeyCode::BTN_TR, is_held.get()));
+        }
+
         !page.is_listening_trigger
     });
 
