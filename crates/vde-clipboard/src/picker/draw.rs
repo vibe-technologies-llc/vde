@@ -234,7 +234,7 @@ impl Picker {
             on.fill(rect, behind, radius);
         }
 
-        let ink = Ink::of(colours.ink, behind).sized(Size::Large);
+        let ink = Ink::of(colours.ink, behind).sized(Size::Emoji);
 
         on.middle(rect, &cell.as_a_picture(&cell.text), ink);
     }
@@ -291,7 +291,7 @@ impl Picker {
                 on.fill(*rect, behind, inner);
             }
 
-            let ink = Ink::of(colours.ink, behind).sized(Size::Large);
+            let ink = Ink::of(colours.ink, behind).sized(Size::Emoji);
 
             on.middle(*rect, &self.in_tones(cell, choice.tones), ink);
         }

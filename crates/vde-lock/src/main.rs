@@ -2,6 +2,7 @@ mod around;
 mod error;
 mod finger;
 mod keyring;
+mod layouts;
 mod notice;
 #[cfg(test)]
 mod pictures;
@@ -37,7 +38,7 @@ use vde_status::{
     ToldOfAReader, Touched,
 };
 use vde_toolkit::{
-    App, Command, Desk, Element, Greeting, Hangs, Heeded, Hung, Input, PasswordPill, Place,
+    App, Command, Desk, Element, Greeting, Hangs, Heeded, Hung, Input, Leaf, PasswordPill, Place,
     SecretTyping, Text, Tone, Tried, Word,
     config::Settings,
     theme::Appearance,
@@ -50,6 +51,7 @@ use crate::{
     around::{Around, News},
     error::{Error, Result},
     finger::Finger,
+    layouts::{LAYOUTS, LayoutNews, Layouts},
     security_key::{Door, SecurityKeyWay},
     switching::{Stands, Switching},
 };
@@ -80,6 +82,7 @@ struct Lock {
     answer: Answer,
     has_caps_lock: bool,
     around: Around,
+    layouts: Layouts,
     finger: Touched,
     security_key: KeyStands,
     asks_the_pin: bool,
@@ -112,11 +115,18 @@ enum Message {
     Shows,
     Clear,
     Around(News),
+    Layout(LayoutNews),
 }
 
 impl From<News> for Message {
     fn from(news: News) -> Self {
         Self::Around(news)
+    }
+}
+
+impl From<LayoutNews> for Message {
+    fn from(news: LayoutNews) -> Self {
+        Self::Layout(news)
     }
 }
 
@@ -134,6 +144,7 @@ impl Lock {
             answer: Answer::Awaited,
             has_caps_lock: false,
             around: Around::default(),
+            layouts: Layouts::default(),
             finger: Touched::Silent,
             security_key: KeyStands::Silent,
             asks_the_pin: false,
@@ -438,6 +449,7 @@ impl App for Lock {
         self.scenery.show(&wall, move || post.send(Message::Ready));
         self.around
             .hears_what_plays(settings.rest.shows_what_plays, &desk.post());
+        self.layouts.follow(settings, &desk.post());
         self.way.finger.is_wanted(&settings.rest);
         self.way.security_key.is_rested_by(&settings.rest);
     }
@@ -487,20 +499,20 @@ impl App for Lock {
             ),
             (
                 Hangs::Below(-9.0),
-                written(self.dates.day(self.now.date()), Size::Large, false),
+                written(self.dates.day(self.now.date()), Size::Title, false),
             ),
             (
                 Hangs::At(0.393),
                 Greeting::Face(self.around.face(person), FACE).into(),
             ),
             (
-                Hangs::Below(7.0),
+                Hangs::Below(9.0),
                 Element::at_most(
                     WIDEST_NAME,
-                    written(person.called.clone(), Size::Large, true),
+                    written(person.called.clone(), Size::Title, true),
                 ),
             ),
-            (Hangs::Below(9.0), self.pill()),
+            (Hangs::Below(10.0), self.pill()),
             (Hangs::Below(10.0), word),
         ];
 
@@ -514,12 +526,25 @@ impl App for Lock {
         Greeting::Hung(Hung {
             column,
             before: self.around.what_plays().into_iter().flatten().collect(),
-            after: [switch, self.around.link(), self.around.battery()]
-                .into_iter()
-                .flatten()
-                .collect(),
+            after: [
+                switch,
+                self.layouts.tag(),
+                self.around.link(),
+                self.around.battery(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
         })
         .into()
+    }
+
+    fn leaf(&self, name: &str) -> Option<Leaf<Message>> {
+        (name == LAYOUTS).then(|| self.layouts.leaf())
+    }
+
+    fn is_a_list(&self, _: &str) -> bool {
+        true
     }
 
     fn hears(
@@ -552,6 +577,7 @@ impl App for Lock {
             Message::Try => self.try_it(desk),
             Message::Shows => self.is_hidden = !self.is_hidden,
             Message::Around(news) => self.around.take(news, &desk.post()),
+            Message::Layout(news) => self.layouts.take(news),
 
             Message::Clear => {
                 let leaves_the_pin = self.asks_the_pin && self.typed.is_empty();

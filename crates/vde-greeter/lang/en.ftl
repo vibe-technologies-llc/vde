@@ -4,7 +4,6 @@ a-moment = Signing in…
 clear = Clear
 wrong = Wrong password
 wrong-on-the-keyboard = Wrong password. Keyboard layout: { $layout }
-the-keyboard = Keyboard layout: { $layout }
 too-many-tries = Too many attempts. Try again in { $seconds } s.
 not-checked = The password could not be checked. Try again.
 key-not-proven = The security key could not be verified. Enter your password.

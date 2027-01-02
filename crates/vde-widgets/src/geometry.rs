@@ -8,6 +8,8 @@ use crate::shape::Lettered;
 pub const HUGE_BY_LARGE: f32 = 3.6;
 pub const DISPLAY_BY_LARGE: f32 = 2.4;
 pub const CLOCK_BY_LARGE: f32 = 1.85;
+pub const EMOJI_BY_LARGE: f32 = 1.15;
+pub const TITLE_BY_PLAIN: f32 = 16.0 / 13.0;
 pub const OF_A_PICTURE: f32 = 10.5 / 13.0;
 pub const OF_A_SMALL_PICTURE: f32 = 7.3 / 13.0;
 pub const POINTS_OF_A_CELL: f32 = 9.75;
@@ -97,7 +99,9 @@ pub enum Size {
     Small,
     #[default]
     Plain,
+    Title,
     Large,
+    Emoji,
     Huge,
     Display,
     Clock,
@@ -346,7 +350,9 @@ impl Measure {
             Size::OfAPicture => self.plain.larger(OF_A_PICTURE),
             Size::Small => self.small,
             Size::Plain => self.plain,
+            Size::Title => self.plain.larger(TITLE_BY_PLAIN),
             Size::Large => self.large,
+            Size::Emoji => self.large.larger(EMOJI_BY_LARGE),
             Size::Huge => self.large.larger(HUGE_BY_LARGE),
             Size::Display => self.large.larger(DISPLAY_BY_LARGE),
             Size::Clock => self.large.larger(CLOCK_BY_LARGE),

@@ -36,6 +36,7 @@ restart = Restart
 turn-off = Turn off
 log-out = Log out
 switch-person = Switch user
+the-keyboard = Keyboard layout: { $layout }
 today = Today
 yesterday = Yesterday
 bytes = B

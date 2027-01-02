@@ -13,7 +13,11 @@ use vde_status::{
 use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearance};
 use vde_words::Language;
 
-use crate::{Answer, Finger, Lock, Message, SecurityKeyWay, Stands, Switching, Way, around::News};
+use crate::{
+    Answer, Finger, Lock, Message, SecurityKeyWay, Stands, Switching, Way,
+    around::News,
+    layouts::LayoutNews,
+};
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/pictures");
 
@@ -199,6 +203,9 @@ fn the_lock_is_drawn_as_it_was_designed() {
     );
     let signs = || {
         vec![
+            Message::Layout(LayoutNews::Named(
+                ["English (UK)", "German"].map(str::to_owned).into(),
+            )),
             around(News::Link(Link::Wireless { strength: 90 })),
             around(News::Battery(Some(Battery {
                 share: 0.7,

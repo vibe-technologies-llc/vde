@@ -656,7 +656,7 @@ impl Greeter {
                 } else if let Some(desktop) = self.closed_at_once() {
                     warns(Icon::Warning, words::closed_at_once(desktop))
                 } else if let Some(layout) = keyboard().filter(|_| self.says_the_layout) {
-                    plain(words::the_keyboard(layout))
+                    plain(common::the_keyboard(layout))
                 } else {
                     word_of(Icon::Fingerprint, self.finger.told()?)
                 }
@@ -707,7 +707,7 @@ impl Greeter {
             .filter(|_| self.layouts.len() > 1)
             .map(|layout| Word {
                 icon: Some(Icon::Keys),
-                text: words::the_keyboard(&layout.name),
+                text: common::the_keyboard(&layout.name),
                 tone: Tone::Plain,
             })
     }
@@ -782,15 +782,15 @@ impl Greeter {
         if self.naming.is_some() {
             let heading = Element::Text(Text {
                 text: words::somebody_else().to_owned(),
-                size: Size::Large,
+                size: Size::Title,
                 is_bold: true,
                 ..Text::default()
             });
 
             return vec![
                 (AT, Greeting::Face(Face::of_a_name(""), FACE).into()),
-                (Hangs::Below(7.0), Element::at_most(WIDEST_NAME, heading)),
-                (Hangs::Below(9.0), Element::gap(0.0)),
+                (Hangs::Below(9.0), Element::at_most(WIDEST_NAME, heading)),
+                (Hangs::Below(10.0), Element::gap(0.0)),
             ];
         }
 
@@ -800,7 +800,7 @@ impl Greeter {
             [person] => {
                 let name = Element::Text(Text {
                     text: person.called.clone(),
-                    size: Size::Large,
+                    size: Size::Title,
                     is_bold: true,
                     ..Text::default()
                 });
@@ -817,11 +817,11 @@ impl Greeter {
 
                 [
                     (AT, Greeting::Face(self.face_of(person), FACE).into()),
-                    (Hangs::Below(7.0), Element::at_most(WIDEST_NAME, name)),
+                    (Hangs::Below(9.0), Element::at_most(WIDEST_NAME, name)),
                 ]
                 .into_iter()
                 .chain(signed_in)
-                .chain([(Hangs::Below(9.0), Element::gap(0.0))])
+                .chain([(Hangs::Below(10.0), Element::gap(0.0))])
                 .collect()
             }
 
@@ -996,7 +996,7 @@ impl Greeter {
                     text: layout.name.clone(),
                     leads: true,
                 }))
-                .called(words::the_keyboard(&layout.name))
+                .called(common::the_keyboard(&layout.name))
                 .raises(KEYBOARD)
             });
 
@@ -1025,7 +1025,7 @@ impl Greeter {
                 Hangs::Below(-9.0),
                 Element::Text(Text {
                     text: self.dates.day(self.now.date()),
-                    size: Size::Large,
+                    size: Size::Title,
                     ..Text::default()
                 }),
             ),

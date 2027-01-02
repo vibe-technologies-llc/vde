@@ -30,8 +30,9 @@ pub use crate::{
     chrome::{Chrome, ChromeLook, Folds, Part, TabSign, TabStyle, Thickness, draw_the_closer_of},
     field::{SecretField, TextField},
     geometry::{
-        CLOCK_BY_LARGE, DISPLAY_BY_LARGE, HUGE_BY_LARGE, Letters, Measure, OF_A_PICTURE,
-        OF_A_SMALL_PICTURE, POINTS_OF_A_CELL, Rect, RowFont, Ruler, Size, Wrapping, wrapped,
+        CLOCK_BY_LARGE, DISPLAY_BY_LARGE, EMOJI_BY_LARGE, HUGE_BY_LARGE, Letters, Measure,
+        OF_A_PICTURE, OF_A_SMALL_PICTURE, POINTS_OF_A_CELL, Rect, RowFont, Ruler, Size,
+        TITLE_BY_PLAIN, Wrapping, wrapped,
     },
     host::Host,
     keycaps::{
