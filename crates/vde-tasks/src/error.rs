@@ -4,6 +4,15 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
     #[error(transparent)]
     Toolkit(#[from] vde_toolkit::Error),
+
+    #[error("the bus did not do it")]
+    Bus(#[from] zbus::Error),
+
+    #[error("the desktop could not be asked to log out")]
+    Desktop(#[from] vde_toolkit::wayland::Error),
+
+    #[error("{what} does not stop")]
+    DoesNotStop { what: String },
 }
 
 #[cfg(test)]

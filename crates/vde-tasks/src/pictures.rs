@@ -1,6 +1,7 @@
 use std::{
     fs::{self, File},
     path::Path,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -8,440 +9,346 @@ use vde_load::{State, Thread, Who};
 use vde_picture::write_a_png;
 use vde_programs::own_icons;
 use vde_toolkit::{
-    Film, Offscreen,
+    App, Desk, Film, Offscreen, Pick,
     config::{Motion, Settings},
     render::Renderer,
     theme::Appearance,
+    wayland::{Pointed, PointerButton},
+    widgets::Shape,
 };
-use vde_words::Language;
 
 use crate::{
-    app::{Message, Page, Span, Tasks},
+    app::{Message, Page, Tasks},
     journal::{Failure, Line, Told},
     naming::Resource,
+    people::SignedIn,
     roster::{Key, Seen},
+    rows::{Sort, Subject},
     services::{Service, Shown, Standing, Whose},
-    tests::{seen, seen_with_others, services},
+    startup::Starter,
+    tests::{seen, seen_with_many, seen_with_others, services},
 };
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/tasks");
-const SECONDS: u32 = 60;
-
-struct Look {
-    name: &'static str,
-    appearance: Appearance,
-    text: f64,
-    language: Language,
-}
+const SECONDS: u32 = 70;
+const USUAL: (u32, u32) = (1000, 700);
 
 struct Stage<'a> {
     renderer: &'a Renderer,
-    look: Look,
+    name: &'static str,
+    appearance: Appearance,
+    text: f64,
+    scale: f32,
 }
 
 impl Stage<'_> {
     fn window(&self) -> Offscreen<Tasks> {
         let mut settings = Settings {
-            appearance: self.look.appearance,
+            appearance: self.appearance,
             ..Settings::default()
         };
 
-        settings.text.size = self.look.text;
+        settings.text.size = self.text;
 
-        let measure = Offscreen::<Tasks>::measure_of(self.renderer, &settings);
+        let measure = Offscreen::<Tasks>::measure_at(self.renderer, &settings, self.scale);
         let sign = |side| own_icons::drawn(own_icons::TASKS, side, None);
         let mut window = Offscreen::of(Tasks::default(), &settings, measure);
 
         window.app_mut().traffic.is_allowed = true;
-
         window.says(Message::Icons(sign(18), sign(128)));
         window.says(Message::Services(Whose::Yours, services().into()));
         window.says(Message::Services(
             Whose::TheSystems,
             system_services().into(),
         ));
+        window.says(Message::StartupApps(starters().into()));
         window
     }
 
-    fn open(&self, change: impl Fn(Seen) -> Seen) -> Offscreen<Tasks> {
+    fn open(&self, page: Page, change: impl Fn(Seen) -> Seen) -> Offscreen<Tasks> {
         let now = Instant::now();
         let mut window = self.window();
 
-        for second in 0..=SECONDS {
+        window.says(Message::Goes(page));
+
+        let seen_at = |second: u32| {
             let at = now
                 .checked_sub(Duration::from_secs((SECONDS - second).into()))
                 .unwrap_or(now);
 
-            window.says(Message::Seen(Box::new(change(seen(at, second)))));
+            Message::Seen(Box::new(change(seen(at, second))))
+        };
+        let mut desk = Desk::default();
+
+        for second in 0..SECONDS {
+            window.app_mut().update(seen_at(second), &mut desk);
         }
+
+        window.says(seen_at(SECONDS));
 
         window
     }
 
     fn takes(&self, name: &str, window: &mut Offscreen<Tasks>) {
         let pixels = window.pictured(self.renderer).unwrap();
-        let path = Path::new(INTO).join(format!("{}-{name}.png", self.look.name));
+        let path = Path::new(INTO).join(format!("{}-{name}.png", self.name));
 
         write_a_png(&pixels, File::create(path).unwrap()).unwrap();
     }
 
-    fn after(&self, name: &str, messages: Vec<Message>) {
-        let mut window = self.open(|seen| seen);
+    fn after(&self, name: &str, page: Page, (width, height): (u32, u32), said: Vec<Message>) {
+        let mut window = self.open(page, |seen| seen);
 
-        for message in messages {
+        window.is_sized(width, height);
+
+        for message in said {
             window.says(message);
         }
 
         self.takes(name, &mut window);
     }
 
-    fn takes_what_needs_the_password(&self) {
-        let theirs = |mut seen: Seen| {
-            for task in &mut seen.tasks {
-                if task.key == Key::Program("heron".to_owned()) {
-                    for process in &mut task.processes {
-                        process.person = 0;
-                    }
-                }
-            }
-
-            seen
+    fn takes_every_page(&self, size: (u32, u32), suffix: &str) {
+        let heron = || Key::Program("heron".to_owned());
+        let chosen = |window: &Offscreen<Tasks>, subject: &Subject| {
+            Message::Picks(Pick::Only(window.app().rows.place_of(subject).unwrap()))
         };
-        let tab = seen(Instant::now(), 0)
-            .processes()
-            .find(|process| process.who.pid == 4302)
-            .unwrap()
-            .who;
-
-        for (name, width, messages) in [
-            (
-                "23-theirs",
-                960,
-                vec![
-                    Message::Goes(Page::Task(Key::Program("heron".to_owned()))),
-                    Message::LaysOpen(tab),
-                ],
-            ),
-            (
-                "23-theirs-narrow",
-                480,
-                vec![Message::Goes(Page::Processes), Message::LaysOpen(tab)],
-            ),
-            (
-                "24-asked",
-                960,
-                vec![
-                    Message::Goes(Page::Task(Key::Program("heron".to_owned()))),
-                    Message::LaysOpen(tab),
-                    Message::EndsWhatIsChosen,
-                ],
-            ),
-            (
-                "25-system-services",
-                960,
-                vec![
-                    Message::Goes(Page::Services),
-                    Message::ShowsTheServices(Shown::Of(Whose::TheSystems)),
-                ],
-            ),
-            (
-                "26-services-of-others",
-                960,
-                vec![
-                    Message::Seen(Box::new(seen_with_others())),
-                    Message::Goes(Page::Services),
-                    Message::ShowsTheServices(Shown::OfOthers),
-                ],
-            ),
-            (
-                "25-system-services-narrow",
-                480,
-                vec![
-                    Message::Goes(Page::Services),
-                    Message::ShowsTheServices(Shown::Of(Whose::TheSystems)),
-                ],
-            ),
-        ] {
-            let mut window = self.open(theirs);
-
-            window.is_sized(width, 640);
-
-            for message in messages {
-                window.says(message);
-            }
-
-            self.takes(name, &mut window);
-        }
-    }
-
-    fn takes_the_threads(&self, tab: Who) {
-        let threads = || {
-            [
-                (4302, "heron", State::Runs, 0.011),
-                (4303, "Compositor", State::Rests, 0.004),
-                (4304, "IOThread", State::Rests, 0.0),
-                (4305, "Socket Thread", State::WaitsForADisk, 0.001),
-                (4310, "StyleThread#1", State::Rests, 0.0),
-                (4311, "Renderer", State::Runs, 0.002),
-            ]
-            .map(|(number, name, state, share)| Thread {
-                number,
-                name: name.to_owned(),
-                state,
-                processor: Some(share),
-            })
-            .to_vec()
-        };
-
-        for (name, width, height, page) in [
-            ("21-threads", 960, 640, Page::Processes),
-            ("21-threads-least", 480, 480, Page::Processes),
-            (
-                "22-threads-of-a-program",
-                960,
-                640,
-                Page::Task(Key::Program("heron".to_owned())),
-            ),
-        ] {
-            let mut window = self.open(|seen| seen);
-
-            window.is_sized(width, height);
-
-            for message in [
-                Message::Goes(page),
-                Message::LaysOpen(tab),
-                Message::ShowsTheThreads(tab),
-                Message::Threads(tab, threads()),
-            ] {
-                window.says(message);
-            }
-
-            self.takes(name, &mut window);
-        }
-    }
-
-    fn takes_the_log(&self) {
-        let services = || {
-            vec![Message::ShowsTheLog(
-                Whose::Yours,
-                "tidepool.service".to_owned(),
-            )]
-        };
-        let opened = |width, lines: Vec<Line>, messages: Vec<Message>| {
-            let mut window = self.open(|seen| seen);
-
-            window.is_sized(width, 640);
-
-            for message in services() {
-                window.says(message);
-            }
-
-            let opening = window.app().log.as_ref().unwrap().opening;
-
-            if !lines.is_empty() {
-                window.says(Message::Logged(opening, Told::Lines(lines)));
-            }
-
-            for message in messages {
-                window.says(message);
-            }
-
-            (window, opening)
-        };
-
-        for (name, width, lines, messages) in [
-            ("15-log", 960, log_lines(60), Vec::new()),
-            ("15-log-narrow", 480, log_lines(60), Vec::new()),
-            (
-                "16-log-line",
-                960,
-                log_lines(60),
-                vec![Message::LaysOpenALine(58)],
-            ),
-            (
-                "16-log-line-narrow",
-                480,
-                log_lines(60),
-                vec![Message::LaysOpenALine(58)],
-            ),
-            (
-                "17-log-sought",
-                960,
-                log_lines(60),
-                vec![Message::SearchesTheLog("sync".to_owned())],
-            ),
-            (
-                "18-log-not-found",
-                960,
-                log_lines(60),
-                vec![Message::SearchesTheLog("zzz".to_owned())],
-            ),
-            ("19-log-empty", 960, Vec::new(), Vec::new()),
-        ] {
-            let (mut window, _) = opened(width, lines, messages);
-
-            self.takes(name, &mut window);
-        }
-
-        let (mut window, opening) = opened(720, Vec::new(), Vec::new());
-
-        window.says(Message::Logged(
-            opening,
-            Told::Failed(Failure::Stopped { code: Some(1) }),
-        ));
-        self.takes("20-log-failed", &mut window);
-    }
-
-    fn takes_narrow(&self, widths: &[u32], tab: Who) {
-        let program = |id: &str| Key::Program(id.to_owned());
-        let states = [
-            ("machine", Vec::new()),
-            ("grown", vec![Message::Grows(Some(Resource::Graphics))]),
-            (
-                "cores",
-                vec![
-                    Message::Grows(Some(Resource::Processor)),
-                    Message::ShowsEachCore(true),
-                ],
-            ),
-            (
-                "program",
-                vec![
-                    Message::Goes(Page::Task(program("heron"))),
-                    Message::LaysOpen(tab),
-                ],
-            ),
-            ("services", vec![Message::Goes(Page::Services)]),
-            (
-                "processes",
-                vec![Message::Goes(Page::Processes), Message::LaysOpen(tab)],
-            ),
-            (
-                "by-disk",
-                vec![
-                    Message::Goes(Page::Processes),
-                    Message::SortsBy(Resource::Disk),
-                ],
-            ),
+        let pages = [
+            ("details", Page::Details),
+            ("memory", Page::Machine(Resource::Memory)),
+            ("disk", Page::Machine(Resource::Disk)),
+            ("network", Page::Machine(Resource::Network)),
+            ("gpu", Page::Machine(Resource::Graphics)),
+            ("cpu", Page::Machine(Resource::Processor)),
+            ("startup", Page::Startup),
+            ("services", Page::Services),
+            ("properties", Page::Task(heron())),
         ];
 
-        for width in widths {
-            for (name, messages) in &states {
-                let mut window = self.open(|seen| seen);
-
-                window.is_sized(*width, 480);
-
-                for message in messages {
-                    window.says(message.clone());
-                }
-
-                self.takes(&format!("8-{width}-{name}"), &mut window);
-            }
+        for (name, page) in pages {
+            self.after(&format!("{name}{suffix}"), page, size, Vec::new());
         }
+
+        self.after(
+            &format!("cores{suffix}"),
+            Page::Machine(Resource::Processor),
+            size,
+            vec![Message::ShowsEachCore(true)],
+        );
+
+        let mut window = self.open(Page::Processes, |seen| seen);
+
+        window.is_sized(size.0, size.1);
+        self.takes(&format!("processes{suffix}"), &mut window);
+        window.says(chosen(&window, &Subject::Task(heron())));
+        window.says(Message::Unfolds(Subject::Task(heron())));
+        self.takes(&format!("unfolded{suffix}"), &mut window);
+
+        let mut window = self.open(Page::Users, |mut seen| {
+            seen.people = Arc::new([(1000, "mara".to_owned()), (1001, "jonas".to_owned())].into());
+
+            for process in seen.tasks.iter_mut().flat_map(|task| &mut task.processes) {
+                match &*process.name {
+                    "tidepool" => process.person = 1001,
+                    "vde-session" => process.person = 0,
+                    _ => {}
+                }
+            }
+
+            seen
+        });
+
+        window.is_sized(size.0, size.1);
+        window.says(Message::SignedIn(Arc::new([
+            SignedIn {
+                person: 1000,
+                name: "mara".to_owned(),
+                is_locked: false,
+            },
+            SignedIn {
+                person: 1001,
+                name: "jonas".to_owned(),
+                is_locked: true,
+            },
+        ])));
+        window.says(Message::Unfolds(Subject::Person(1000)));
+        self.takes(&format!("users{suffix}"), &mut window);
     }
 
-    fn takes_all(&self) {
-        let program = |id: &str| Key::Program(id.to_owned());
-        let task = |id: &str| Message::Goes(Page::Task(program(id)));
-        let tab = seen(Instant::now(), 0)
-            .processes()
-            .find(|process| process.who.pid == 4302)
-            .unwrap()
-            .who;
+    fn takes_the_rest(&self) {
+        let heron = || Page::Task(Key::Program("heron".to_owned()));
+        let leader = Who {
+            pid: 4188,
+            began: 7,
+        };
 
-        self.after("1-machine", Vec::new());
-        self.after("2-program", vec![task("heron"), Message::LaysOpen(tab)]);
-        self.after("4-services", vec![Message::Goes(Page::Services)]);
+        self.after("run", Page::Processes, USUAL, vec![Message::AsksWhatToRun]);
         self.after(
-            "6-processes",
-            vec![Message::Goes(Page::Processes), Message::LaysOpen(tab)],
+            "no-results",
+            Page::Processes,
+            USUAL,
+            vec![Message::Searches("nothing of it".to_owned())],
         );
-
-        let mut window = self.open(|seen| seen);
-
-        window.says(Message::Grows(Some(Resource::Memory)));
-        window.says(Message::Lasts(Span::Minute));
-        window.app_mut().pointed = Some((560.0, 280.0));
-        window.says(Message::Lasts(Span::Minute));
-        self.takes("3-grown", &mut window);
-
         self.after(
-            "27-by-network",
+            "asks",
+            Page::Processes,
+            USUAL,
+            vec![Message::AsksToEnd(Subject::Process(leader))],
+        );
+        self.after(
+            "threads",
+            heron(),
+            USUAL,
             vec![
-                Message::Goes(Page::Processes),
-                Message::SortsBy(Resource::Network),
+                Message::ShowsTheThreads(true),
+                Message::Threads(leader, threads()),
             ],
         );
         self.after(
-            "28-network-of-a-program",
-            vec![task("heron"), Message::SortsBy(Resource::Network)],
+            "one",
+            Page::One(leader),
+            USUAL,
+            vec![Message::Threads(leader, threads())],
+        );
+        self.after(
+            "system-services",
+            Page::Services,
+            USUAL,
+            vec![Message::ShowsTheServices(Shown::Of(Whose::TheSystems))],
         );
 
-        let mut window = self.open(|mut seen| {
-            for task in &mut seen.tasks {
-                task.numbers.network = 0.0;
+        let mut window = self.open(Page::Processes, |seen| seen);
 
-                for process in &mut task.processes {
-                    process.network = None;
+        right_click(&mut window, "Heron");
+        self.takes("right-click", &mut window);
+
+        let mut window = self.open(Page::Services, |_| seen_with_others());
+
+        window.says(Message::ShowsTheServices(Shown::OfOthers));
+        self.takes("services-of-others", &mut window);
+
+        let mut window = self.open(Page::Processes, |mut seen| {
+            for task in &mut seen.tasks {
+                match &task.key {
+                    Key::Program(id) if id == "darkroom" => task.panes[0].is_hung = true,
+
+                    Key::Program(id) if id == "tidepool" => {
+                        task.processes[0].state = State::IsPaused;
+                    }
+
+                    Key::Program(id) if id == "clipwright" => task.processes[0].nice = 19,
+                    _ => {}
                 }
             }
 
             seen
         });
 
-        window.app_mut().traffic.is_allowed = false;
-        window.says(Message::Grows(Some(Resource::Network)));
-        self.takes("29-network-off", &mut window);
+        self.takes("marks", &mut window);
+        window.says(Message::Goes(Page::Task(Key::Program(
+            "darkroom".to_owned(),
+        ))));
+        self.takes("hung", &mut window);
 
-        for (name, resource) in [
-            ("10-processor", Resource::Processor),
-            ("13-network", Resource::Network),
-            ("12-graphics", Resource::Graphics),
-        ] {
-            self.after(name, vec![Message::Grows(Some(resource))]);
-        }
+        let mut window = self.open(Page::Machine(Resource::Processor), |seen| seen);
 
-        self.after(
-            "11-cores",
-            vec![
-                Message::Grows(Some(Resource::Processor)),
-                Message::ShowsEachCore(true),
-            ],
-        );
-
-        let mut window = self.open(|mut seen| {
-            for task in &mut seen.tasks {
-                if task.key == Key::Program("darkroom".to_owned()) {
-                    task.panes[0].is_hung = true;
-                }
-            }
-
-            seen
-        });
-
-        window.says(task("darkroom"));
-        self.takes("5-hung", &mut window);
+        window.app_mut().pointed = Some((640.0, 300.0));
+        window.says(Message::Lasts(crate::app::Span::Minute));
+        self.takes("pointed", &mut window);
 
         let mut window = self.window();
 
-        window.says(Message::Seen(Box::new(Seen {
-            is_measured: false,
-            ..seen(Instant::now(), 0)
-        })));
-        self.takes("7-just-opened", &mut window);
-
-        self.takes_narrow(&[720, 480], tab);
+        window.says(Message::Seen(Box::new(seen_with_many(Instant::now(), 4))));
+        self.takes("full", &mut window);
         self.takes_the_log();
-        self.takes_the_threads(tab);
-        self.takes_what_needs_the_password();
-
-        let mut window = self.open(|seen| seen);
-
-        window.is_sized(1920, 1000);
-        self.takes("9-large", &mut window);
-        window.says(Message::Goes(Page::Processes));
-        self.takes("14-large-processes", &mut window);
     }
+
+    fn takes_the_log(&self) {
+        for (name, lines, said) in [
+            ("log", log_lines(60), Vec::new()),
+            ("log-line", log_lines(60), vec![Message::LaysOpenALine(58)]),
+            ("log-empty", Vec::new(), Vec::new()),
+        ] {
+            let mut window = self.open(Page::Services, |seen| seen);
+
+            window.says(Message::ShowsTheLog(
+                Whose::Yours,
+                "tidepool.service".to_owned(),
+            ));
+
+            let opening = window.app().log.as_ref().unwrap().opening;
+
+            window.says(Message::Logged(
+                opening,
+                if lines.is_empty() {
+                    Told::Failed(Failure::Stopped { code: Some(1) })
+                } else {
+                    Told::Lines(lines)
+                },
+            ));
+
+            for message in said {
+                window.says(message);
+            }
+
+            self.takes(name, &mut window);
+        }
+    }
+}
+
+fn right_click(window: &mut Offscreen<Tasks>, told: &str) {
+    let (x, y) = window
+        .shapes()
+        .iter()
+        .find_map(|shape| match shape {
+            Shape::Text { x, y, text, .. } if text.as_str() == told => Some((*x + 4.0, *y + 4.0)),
+            _ => None,
+        })
+        .unwrap();
+
+    let (x, y) = window.on_the_surface((x, y));
+
+    window.points(Pointed::Moved { x, y });
+    window.points(Pointed::Pressed {
+        button: PointerButton::Right,
+        at: 0,
+    });
+    window.points(Pointed::Released {
+        button: PointerButton::Right,
+    });
+}
+
+fn threads() -> Vec<Thread> {
+    [
+        (4302, "heron", State::Runs, 0.011),
+        (4303, "Compositor", State::Rests, 0.004),
+        (4304, "IOThread", State::Rests, 0.0),
+        (4305, "Socket Thread", State::WaitsForADisk, 0.001),
+        (4311, "Renderer", State::Runs, 0.002),
+    ]
+    .map(|(number, name, state, share)| Thread {
+        number,
+        name: name.to_owned(),
+        state,
+        processor: Some(share),
+    })
+    .to_vec()
+}
+
+fn starters() -> Vec<Starter> {
+    [
+        ("driftsync", "Driftsync", "driftsync --quiet", true),
+        ("tidepool", "Tidepool", "tidepool --hidden", true),
+        ("weather", "Weather", "weather --tray", false),
+    ]
+    .map(|(id, name, command, is_on)| Starter {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        command: command.to_owned(),
+        is_on,
+        picture: None,
+    })
+    .to_vec()
 }
 
 fn system_services() -> Vec<Service> {
@@ -491,74 +398,151 @@ fn log_lines(many: u32) -> Vec<Line> {
         .collect()
 }
 
-#[test]
-#[ignore = "needs a GPU"]
-fn every_page_is_drawn_to_look_at() {
+fn draws(
+    (name, appearance, text): (&'static str, Appearance, f64),
+    takes: impl FnOnce(&Stage<'_>),
+) {
     let renderer = Renderer::open_to_draw().unwrap();
-    let look = |name, appearance, text, language| Look {
+
+    fs::create_dir_all(INTO).unwrap();
+    takes(&Stage {
+        renderer: &renderer,
         name,
         appearance,
         text,
-        language,
-    };
+        scale: 1.0,
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn every_page_is_drawn_to_look_at() {
+    draws(("dark", Appearance::Dark, 1.0), |stage| {
+        stage.takes_every_page(USUAL, "");
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn every_page_of_a_narrow_window_is_drawn_to_look_at() {
+    const NARROW: (u32, u32) = (560, 700);
+
+    draws(("dark", Appearance::Dark, 1.0), |stage| {
+        stage.takes_every_page(NARROW, "-narrow");
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn every_page_in_the_light_is_drawn_to_look_at() {
+    draws(("light", Appearance::Light, 1.0), |stage| {
+        stage.takes_every_page(USUAL, "");
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn every_page_with_large_text_is_drawn_to_look_at() {
+    draws(("large", Appearance::Dark, 1.5), |stage| {
+        stage.takes_every_page(USUAL, "");
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn what_comes_up_now_and_then_is_drawn_to_look_at() {
+    draws(("dark", Appearance::Dark, 1.0), |stage| {
+        stage.takes_the_rest()
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn the_small_graphs_are_drawn_to_look_at_on_every_screen() {
+    let renderer = Renderer::open_to_draw().unwrap();
 
     fs::create_dir_all(INTO).unwrap();
 
-    for look in [
-        look("dark", Appearance::Dark, 1.0, Language::English),
-        look("light", Appearance::Light, 1.0, Language::English),
-        look("large", Appearance::Dark, 1.5, Language::English),
-        look("right-to-left", Appearance::Dark, 1.0, Language::Arabic),
+    for (name, appearance) in [
+        ("graphs-dark", Appearance::Dark),
+        ("graphs-light", Appearance::Light),
     ] {
-        vde_words::settle(Some(look.language));
+        for (suffix, scale) in [("100", 1.0_f32), ("125", 1.25), ("150", 1.5)] {
+            let stage = Stage {
+                renderer: &renderer,
+                name,
+                appearance,
+                text: 1.0,
+                scale,
+            };
+            let size = ((800.0 * scale) as u32, (640.0 * scale) as u32);
 
-        Stage {
-            renderer: &renderer,
-            look,
+            stage.after(suffix, Page::Machine(Resource::Processor), size, Vec::new());
         }
-        .takes_all();
     }
 }
 
 #[test]
 #[ignore = "needs a GPU"]
-fn another_page_and_other_services_are_filmed_to_look_at() {
+fn what_moves_is_drawn_to_look_at_picture_by_picture() {
     const MOMENTS: [u64; 8] = [0, 8, 24, 40, 64, 96, 136, 200];
 
     let renderer = Renderer::open_to_draw().unwrap();
     let moments = MOMENTS.map(Duration::from_millis);
+    let stage = Stage {
+        renderer: &renderer,
+        name: "film",
+        appearance: Appearance::Dark,
+        text: 1.0,
+        scale: 1.0,
+    };
 
     fs::create_dir_all(INTO).unwrap();
 
-    for (name, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
-        let stage = Stage {
-            renderer: &renderer,
-            look: Look {
-                name,
-                appearance,
-                text: 1.0,
-                language: Language::English,
-            },
-        };
+    let off = Motion {
+        is_on: false,
+        ..Motion::default()
+    };
+    let heron = || Key::Program("heron".to_owned());
+    let chooses = |window: &Offscreen<Tasks>| {
+        let heron = Subject::Task(heron());
 
-        for (film, before, pressed) in [
-            ("services", Page::Machine, Message::Goes(Page::Services)),
-            ("machine", Page::Processes, Message::Goes(Page::Machine)),
-            (
-                "the-systems",
-                Page::Services,
-                Message::ShowsTheServices(Shown::Of(Whose::TheSystems)),
-            ),
-        ] {
-            let mut window = stage.open(|seen| seen);
-            let mut reel = Film::of(&Motion::default());
+        Message::Picks(Pick::Only(window.app().rows.place_of(&heron).unwrap()))
+    };
 
-            window.says(Message::Goes(before));
+    for (film, before) in [
+        ("details", Page::Processes),
+        ("properties", Page::Processes),
+        ("unfolds", Page::Processes),
+        ("chooses", Page::Processes),
+        ("sorts", Page::Processes),
+        ("graph", Page::Machine(Resource::Processor)),
+    ] {
+        for (suffix, motion) in [("", &Motion::default()), ("-off", &off)] {
+            let mut window = stage.open(before.clone(), |seen| seen);
+            let mut reel = Film::of(motion);
+
+            if before == Page::Processes {
+                let first = chooses(&window);
+
+                window.says(first);
+            }
+
             window.rests(&mut reel);
+
+            let pressed = match film {
+                "details" => Message::Goes(Page::Details),
+                "properties" => Message::Goes(Page::Task(heron())),
+                "unfolds" => Message::Unfolds(Subject::Task(heron())),
+                "chooses" => Message::Picks(Pick::Only(1)),
+                "sorts" => Message::SortsBy(Sort::Named),
+                _ => Message::Goes(Page::Machine(Resource::Memory)),
+            };
+
             window.says(pressed);
 
             let pictures = window.filmed(&renderer, &mut reel, &moments, 4).unwrap();
-            let path = Path::new(INTO).join(format!("film-{film}-{name}.png"));
+            let path = Path::new(INTO).join(format!("film-{film}{suffix}.png"));
 
             write_a_png(&pictures, File::create(path).unwrap()).unwrap();
         }

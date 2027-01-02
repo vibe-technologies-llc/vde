@@ -5,7 +5,7 @@ use std::{
 };
 
 use vde_core::Picture;
-use vde_load::{Belongs, Flow, Machine, Moment, Process, Program, Who};
+use vde_load::{Belongs, Flow, Machine, Moment, Process, Program, Wants, Who};
 use vde_programs::{Entry, is_the_window_of, of_a_window};
 use vde_toolkit::wayland::OpenWindow;
 use vde_work::TrafficTrouble;
@@ -48,10 +48,10 @@ pub struct Task {
 pub struct Seen {
     pub at: Instant,
     pub is_measured: bool,
+    pub wants: Wants,
     pub machine: Machine,
     pub tasks: Vec<Task>,
     pub on_for: Duration,
-    pub free: Option<u64>,
     pub person: u32,
     pub people: Arc<HashMap<u32, String>>,
     pub traffic_trouble: Option<TrafficTrouble>,
@@ -62,10 +62,10 @@ impl Default for Seen {
         Self {
             at: Instant::now(),
             is_measured: false,
+            wants: Wants::EVERYTHING,
             machine: Machine::default(),
             tasks: Vec::new(),
             on_for: Duration::ZERO,
-            free: None,
             person: 0,
             people: Arc::default(),
             traffic_trouble: None,
@@ -107,8 +107,10 @@ impl Seen {
                 .iter()
                 .filter_map(|graphics| graphics.busy)
                 .fold(0.0, f32::max),
-            disk: (self.machine.disk.inward + self.machine.disk.outward) as f32,
-            network: (self.machine.network.inward + self.machine.network.outward) as f32,
+            disk: self.machine.disk.whole() as f32,
+            network: self.machine.network.whole() as f32,
+            written: self.machine.disk.outward as f32,
+            sent: self.machine.network.outward as f32,
         }
     }
 }
@@ -130,10 +132,7 @@ impl Task {
         self.processes
             .iter()
             .filter_map(|process| process.network)
-            .reduce(|one, other| Flow {
-                inward: one.inward + other.inward,
-                outward: one.outward + other.outward,
-            })
+            .reduce(Flow::joined)
     }
 
     pub fn began(&self) -> Option<u64> {
@@ -154,25 +153,29 @@ impl From<&OpenWindow> for Pane {
     }
 }
 
-pub fn numbers_of(processes: &[Process]) -> Moment {
-    let sum = |of: fn(&Process) -> f64| processes.iter().map(of).sum::<f64>() as f32;
+pub fn numbers_of<'a>(processes: impl IntoIterator<Item = &'a Process>) -> Moment {
+    let mut sum = Moment::default();
+
+    for process in processes {
+        let moved =
+            |flow: Option<Flow>| flow.map_or((0.0, 0.0), |flow| (flow.whole(), flow.outward));
+        let (disk, written) = moved(process.disk);
+        let (network, sent) = moved(process.network);
+
+        sum.processor += process.processor;
+        sum.memory += process.memory as f32;
+        sum.graphics += process.graphics.map_or(0.0, |graphics| graphics.busy);
+        sum.disk += disk as f32;
+        sum.network += network as f32;
+        sum.written += written as f32;
+        sum.sent += sent as f32;
+    }
 
     Moment {
-        processor: sum(|process| process.processor.into()).min(1.0),
-        memory: sum(|process| process.memory as f64),
-        graphics: sum(|process| {
-            process
-                .graphics
-                .map_or(0.0, |graphics| graphics.busy.into())
-        })
-        .min(1.0),
-        disk: sum(|process| moved(process.disk)),
-        network: sum(|process| moved(process.network)),
+        processor: sum.processor.min(1.0),
+        graphics: sum.graphics.min(1.0),
+        ..sum
     }
-}
-
-fn moved(flow: Option<Flow>) -> f64 {
-    flow.map_or(0.0, |flow| flow.inward + flow.outward)
 }
 
 pub fn grouped(programs: Vec<Program>, panes: &[Pane], entries: &[Entry]) -> Vec<Group> {

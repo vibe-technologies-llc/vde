@@ -165,6 +165,8 @@ thin rails, and lie flat.
   from the side as from the top, up to 16, also in a row that fills its card. What lies beside words is in the middle of the row, whatever the height of the words.
 - **A table** has its headings over the edges of their columns, also where a scrollbar takes room beside the rows. Tiles and choices end where the page does.
 - **A total** (`Head::total`) stands bold below the name of its column, in one line with the names that have none, and the head a list is sorted by is in `accent_ink` with its arrow.
+- **How heavy something is** is said by the colour of its number alone (`heat.rs` of `vde-tasks`): `faint` at rest, `text`, `warning`, and bold in `danger` for what slows the computer down. A row has no ground
+  but that of being chosen or pointed at.
 - **The name of a page** (`PageHead`) is `Large` and bold at the left, with what it is about small and faint after it. Its commands (`Quiet`) stand at the right as a sign and a word without a ground,
   lit only as they are pointed at, what ends or deletes in `danger`. What cannot be done now is faint (`means: None`), and in a narrow window the words go and the signs stay, each with its hint.
 - **Search stands at the top of the sidebar** (`side_search`) and searches the page that is open.

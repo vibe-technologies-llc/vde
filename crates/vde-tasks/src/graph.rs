@@ -4,14 +4,17 @@ use vde_core::{Picture, Rgb};
 use vde_load::Moment;
 use vde_toolkit::{
     Drawn, Element,
+    soft_graph::{Curve, Kept, SoftGraph, draw, draw_in_a_grid},
     widgets::{Ink, Rect, Sketch},
 };
 
 use crate::{naming::Resource, parts::View};
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Curve {
-    points: Vec<(f32, f32)>,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stretch {
+    now: f64,
+    long: f64,
+    each: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -21,12 +24,21 @@ pub struct User {
     pub curve: Curve,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Core {
-    pub name: String,
     pub number: String,
+    pub name: String,
     pub busy: String,
     pub curve: Curve,
+    pub kept: Kept,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub enum Graph {
+    Small(Resource),
+    Large,
+    Of(Resource),
+    Core(usize),
 }
 
 #[derive(Clone)]
@@ -38,86 +50,88 @@ pub struct Told {
     pub time_at: Rc<dyn Fn(f32) -> String>,
 }
 
-impl Curve {
-    pub fn of(past: &[(Duration, Moment)], resource: Resource, long: Duration) -> Self {
-        let long = long.as_secs_f32().max(1.0);
+impl Graph {
+    pub const fn is_everywhere(self) -> bool {
+        matches!(self, Self::Small(_))
+    }
+}
+
+impl Stretch {
+    pub const fn of_a_small_one(now: f64) -> Self {
+        Self {
+            now,
+            long: 44.0,
+            each: 2.0,
+        }
+    }
+
+    pub fn of(now: f64, long: Duration) -> Self {
+        const POINTS: f64 = 60.0;
+        const LEAST: f64 = 2.0;
+
+        let long = long.as_secs_f64().max(1.0);
 
         Self {
-            points: past
-                .iter()
-                .map(|(ago, moment)| (1.0 - ago.as_secs_f32() / long, resource.of(moment)))
-                .collect(),
+            now,
+            long,
+            each: (long / POINTS).max(LEAST),
         }
     }
 
-    pub fn highest(&self) -> f32 {
-        self.points
-            .iter()
-            .map(|(_, value)| *value)
-            .fold(0.0, f32::max)
+    pub fn reaches(self) -> Duration {
+        Duration::from_secs_f64(self.long + 3.0 * self.each)
     }
 
-    fn slope_at(&self, at: usize) -> f32 {
-        let between = |one: usize, other: usize| {
-            let ((from, low), (to, high)) = (self.points[one], self.points[other]);
-
-            (high - low) / (to - from).max(f32::EPSILON)
-        };
-
-        if at == 0 || at + 1 >= self.points.len() {
-            return 0.0;
-        }
-
-        let (before, after) = (between(at - 1, at), between(at, at + 1));
-
-        if before * after <= 0.0 {
-            0.0
-        } else {
-            2.0 * before * after / (before + after)
-        }
+    fn across(self, at: f64) -> f32 {
+        (1.0 - (self.now - at) / self.long) as f32
     }
+}
 
-    pub fn at(&self, across: f32) -> Option<f32> {
-        const HOLDS_FOR: f32 = 0.05;
+pub fn curve_of(
+    past: &[(Duration, Moment)],
+    stretch: Stretch,
+    amount: impl Fn(&Moment) -> f32,
+) -> Curve {
+    let mut gathered: Vec<(i64, f32, f32)> = Vec::new();
 
-        let next = self.points.partition_point(|(at, _)| *at < across);
-        let after = self.points.get(next);
-        let before = next.checked_sub(1).and_then(|at| self.points.get(at));
+    for (ago, moment) in past {
+        let amount = amount(moment);
+        let at = ((stretch.now - ago.as_secs_f64()) / stretch.each).floor() as i64;
 
-        match (before, after) {
-            (Some((from, low)), Some((to, high))) => {
-                let wide = (to - from).max(f32::EPSILON);
-                let share = ((across - from) / wide).clamp(0.0, 1.0);
-                let (leaves, arrives) = (self.slope_at(next - 1), self.slope_at(next));
-                let rest = 1.0 - share;
+        if amount.is_nan() {
+            continue;
+        }
 
-                Some(
-                    low * (1.0 + 2.0 * share) * rest * rest
-                        + leaves * wide * share * rest * rest
-                        + high * share * share * (3.0 - 2.0 * share)
-                        - arrives * wide * share * share * rest,
-                )
+        match gathered.last_mut() {
+            Some((known, sum, count)) if *known == at => {
+                *sum += amount;
+                *count += 1.0;
             }
 
-            (Some((from, last)), None) => (across - from < HOLDS_FOR).then_some(*last),
-            _ => None,
+            _ => gathered.push((at, amount, 1.0)),
         }
     }
+
+    let still_gathers = (stretch.now / stretch.each).floor() as i64;
+    let newest = past
+        .iter()
+        .rev()
+        .map(|(_, moment)| amount(moment))
+        .find(|amount| !amount.is_nan());
+
+    let points = gathered
+        .into_iter()
+        .filter(|(at, ..)| *at < still_gathers)
+        .map(|(at, sum, count)| {
+            let middle = (at as f64 + 0.5) * stretch.each;
+
+            (stretch.across(middle), sum / count)
+        });
+
+    Curve::through(points.chain(newest.map(|amount| (1.0, amount))))
 }
 
-pub fn most_of(resource: Resource, curve: &Curve, whole: f32) -> f32 {
-    const ROOM_ABOVE: f32 = 1.15;
-    const LEAST: f32 = 1_000_000.0;
-
-    match resource {
-        Resource::Processor | Resource::Graphics => 1.0,
-        Resource::Memory => whole.max(1.0),
-
-        Resource::Disk | Resource::Network => rounded_up((curve.highest() * ROOM_ABOVE).max(LEAST)),
-    }
-}
-
-fn rounded_up(amount: f32) -> f32 {
+pub fn rounded_up(amount: f32) -> f32 {
     const STEPS: [f32; 6] = [1.0, 2.0, 3.0, 4.0, 6.0, 8.0];
 
     let ten = 10_f32.powf(amount.max(1.0).log10().floor());
@@ -129,59 +143,13 @@ fn rounded_up(amount: f32) -> f32 {
         .unwrap_or(ten * 10.0)
 }
 
-pub fn small(curve: Curve, most: f32, tall: f32, is_ruled: bool) -> View {
+pub fn large(graph: SoftGraph, tall: f32, told: Told, kept: Kept) -> View {
     Element::Drawn(Drawn {
         wide: None,
         tall,
         draw: Rc::new(move |rect, on| {
-            if is_ruled {
-                let (line, thin) = (on.wear.line, on.thin());
-                let middle = (rect.y + rect.height / 2.0).round();
-
-                on.fill(Rect::new(rect.x, middle, rect.width, thin), line, 0.0);
-            }
-
-            draw(&curve, most, rect, on);
-        }),
-    })
-}
-
-pub fn large(curve: Curve, most: f32, told: Told) -> View {
-    const TALL: f32 = 216.0;
-    const LINES: u8 = 4;
-    const BESIDE: f32 = 64.0;
-
-    Element::Drawn(Drawn {
-        wide: None,
-        tall: TALL,
-        draw: Rc::new(move |rect, on| {
-            let (line, faint, behind, thin) =
-                (on.wear.line, on.wear.faint, on.wear.raised, on.thin());
-            let beside = on.of(BESIDE);
-            let half = on.of(8.0);
-
-            let within = Rect::new(
-                rect.x + beside,
-                rect.y + half,
-                rect.width - beside,
-                rect.height - 2.0 * half,
-            );
-
-            for at in 0..=LINES {
-                let share = f32::from(at) / f32::from(LINES);
-                let y = (within.bottom() - within.height * share).round();
-                let words = Rect::new(rect.x, y - half, beside - on.of(8.0), 2.0 * half);
-
-                on.fill(Rect::new(within.x, y, within.width, thin), line, 0.0);
-                on.left(
-                    words,
-                    &told.resource.told(most * share),
-                    Ink::of(faint, behind).small(),
-                );
-            }
-
-            draw(&curve, most, within, on);
-            draw_the_moment(&curve, most, &told, within, on);
+            draw_in_a_grid(&graph, rect, &kept, on);
+            draw_the_moment(&graph.curve, graph.most, &told, rect, on);
         }),
     })
 }
@@ -266,7 +234,15 @@ fn draw_a_core(core: &Core, place: Rect, on: &mut Sketch<'_>) {
         place.height - if is_told_above { words } else { on.of(3.0) } - on.of(4.0),
     );
 
-    draw(&core.curve, 1.0, graph, on);
+    draw(
+        &SoftGraph {
+            curve: core.curve.clone(),
+            ..SoftGraph::default()
+        },
+        graph,
+        &core.kept,
+        on,
+    );
 
     let told = Rect::new(
         place.x + beside,
@@ -280,20 +256,6 @@ fn draw_a_core(core: &Core, place: Rect, on: &mut Sketch<'_>) {
     if place.width >= on.of(ROOM_FOR_BOTH) {
         on.left(told, &core.number, Ink::of(faint, ground).small());
     }
-}
-
-fn draw(curve: &Curve, most: f32, rect: Rect, on: &mut Sketch<'_>) {
-    const THICK: f32 = 1.75;
-    const BELOW: f32 = 0.05;
-
-    let (accent, thick) = (on.wear.accent, on.of(THICK).max(1.0));
-    let height_at = |across: f32| {
-        let share = curve.at(across / rect.width.max(1.0))? / most.max(f32::EPSILON);
-
-        Some(rect.bottom() - thick / 2.0 - (rect.height - thick) * share.clamp(0.0, 1.0))
-    };
-
-    on.curve(rect, thick, accent, BELOW, height_at);
 }
 
 fn draw_the_moment(curve: &Curve, most: f32, told: &Told, within: Rect, on: &mut Sketch<'_>) {
@@ -423,20 +385,92 @@ fn told_in_a_line(
 
 #[cfg(test)]
 mod tests {
-    use super::{Curve, columns_for};
+    use std::time::Duration;
+
+    use vde_load::Moment;
+    use vde_toolkit::soft_graph::Curve;
+
+    use super::{Stretch, columns_for, curve_of};
+
+    fn seen_until(now: u32) -> Vec<(Duration, Moment)> {
+        (0..=now)
+            .map(|at| {
+                let moment = Moment {
+                    processor: (f64::from(at) * 0.7).sin().abs() as f32,
+                    ..Moment::default()
+                };
+
+                (Duration::from_secs((now - at).into()), moment)
+            })
+            .collect()
+    }
+
+    fn small_at(now: u32) -> Curve {
+        curve_of(
+            &seen_until(now),
+            Stretch::of_a_small_one(now.into()),
+            |moment| moment.processor,
+        )
+    }
 
     #[test]
-    fn a_curve_bends_from_point_to_point_and_never_beyond_them() {
-        let curve = Curve {
-            points: vec![(0.0, 1.0), (0.25, 1.0), (0.5, 9.0), (0.75, 9.0), (1.0, 4.0)],
-        };
-        let all: Vec<f32> = (1..=100)
-            .map(|at| curve.at(at as f32 / 100.0).unwrap())
-            .collect();
+    fn a_small_curve_only_slides_once_it_is_five_seconds_old() {
+        const MOVES_BY: f32 = 1.0 / 44.0;
 
-        assert!(all.iter().all(|value| (0.999..=9.001).contains(value)));
-        assert!(all[24..50].is_sorted());
-        assert!((all[49] - 9.0).abs() < 0.001);
+        for now in 90..94 {
+            let (before, after) = (small_at(now), small_at(now + 1));
+
+            for place in 5..=88 {
+                let place = place as f32 / 100.0;
+                let was = before.at(place).unwrap();
+                let is = after.at(place - MOVES_BY).unwrap();
+
+                assert!((was - is).abs() < 0.001, "{now} {place}: {was} {is}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_jump_is_seen_in_a_small_curve_at_the_very_next_tick() {
+        let told_at = |now: u32| {
+            let past: Vec<(Duration, Moment)> = (0..=now)
+                .map(|at| {
+                    let moment = Moment {
+                        processor: if at < 61 { 5.0 } else { 90.0 },
+                        ..Moment::default()
+                    };
+
+                    (Duration::from_secs((now - at).into()), moment)
+                })
+                .collect();
+
+            curve_of(&past, Stretch::of_a_small_one(now.into()), |moment| {
+                moment.processor
+            })
+        };
+
+        assert_eq!(told_at(60).at(1.0), Some(5.0));
+        assert_eq!(told_at(61).at(1.0), Some(90.0));
+        assert_eq!(told_at(62).at(1.0), Some(90.0));
+        assert!((told_at(61).at(0.95).unwrap() - 5.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn what_was_not_looked_at_leaves_no_trace_in_a_curve() {
+        let mut past = seen_until(60);
+
+        for (_, moment) in &mut past[20..30] {
+            *moment = Moment::UNKNOWN;
+        }
+
+        let curve = curve_of(
+            &past,
+            Stretch::of(60.0, Duration::from_secs(60)),
+            |moment| moment.processor,
+        );
+
+        assert!(curve.points().iter().all(|(_, amount)| !amount.is_nan()));
+        assert_eq!(curve.points().last().unwrap().0, 1.0);
     }
 
     #[test]

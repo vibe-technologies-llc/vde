@@ -1,25 +1,33 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
+    fs,
+    process::{Child, Command},
     sync::Arc,
     thread,
     time::{Duration, Instant},
 };
 
 use vde_load::{
-    Belongs, Drawn, Engine, Flow, Graphics, Key as Led, Load, Machine, Memory, Process, Program,
-    State, Thread, Who,
+    Belongs, Drawn, Drive, Engine, Flow, Graphics, Key as Led, Link, Load, Machine, Memory, Moment,
+    Process, Program, State, Thread, Wants, Who,
 };
 use vde_programs::Entry;
-use vde_toolkit::{App, Desk, Offscreen, Stepping, config::Settings, widgets::Measure};
+use vde_toolkit::{
+    App, Desk, Offscreen, Pick, Stepping,
+    config::Settings,
+    widgets::{Measure, Shape},
+};
 
 use crate::{
     acting::Deed,
-    app::{Message, Page, Tasks, victim_of_a_task},
-    graph::Curve,
+    app::{Message, Page, Tasks},
+    graph::{Stretch, curve_of},
     journal::{Line, Told},
-    listing::listed,
-    naming::Resource,
+    menus,
+    naming::{Resource, called, kind_of},
+    people::SignedIn,
     roster::{Group, Key, Pane, Seen, Task, grouped, numbers_of},
+    rows::{Band, SYSTEM, Sort, Subject, What},
     services::{Order, Service, Shown, Standing, Whose},
     threads::Watched,
     words,
@@ -77,8 +85,8 @@ fn pane(identifier: &str, app_id: &str, title: &str, process: Option<u32>) -> Pa
 
 fn programs(processes: Vec<Process>) -> Vec<Program> {
     Load {
-        machine: Machine::default(),
         processes,
+        ..Load::default()
     }
     .into_programs()
 }
@@ -152,8 +160,8 @@ pub fn seen(at: Instant, second: u32) -> Seen {
             0.14,
         ),
         using(of("heron", process(4188, 1, "heron")), 0.02, 0.61, 0.05),
-        using(of("heron", process(4302, 4188, "heron")), 0.024, 0.38, 0.0),
-        using(of("heron", process(4377, 4188, "heron")), 0.006, 0.21, 0.0),
+        using(a_part_of_heron(4302, "renderer"), 0.024, 0.38, 0.0),
+        using(a_part_of_heron(4377, "gpu-process"), 0.006, 0.21, 0.01),
         using(of("darkroom", process(5120, 1, "darkroom")), 0.04, 1.2, 0.0),
         using(
             of("terminal", process(2210, 1, "terminal")),
@@ -221,7 +229,9 @@ pub fn seen(at: Instant, second: u32) -> Seen {
             memory: Memory {
                 used: 9_800_000_000 + (wave(20.0) * 4e8) as u64,
                 total: 16 * GIGABYTE,
-                ..Memory::default()
+                cached: 4 * GIGABYTE,
+                swap: 8 * GIGABYTE,
+                swapped: GIGABYTE / 5,
             },
             processor_name: Arc::from("Arden 7 8-Core"),
             clock: Some(4_200_000_000),
@@ -250,13 +260,51 @@ pub fn seen(at: Instant, second: u32) -> Seen {
                 inward: f64::from(3.2e6 * wave(4.1)),
                 outward: 2e5,
             },
+            drives: vec![
+                Drive {
+                    id: Arc::from("nvme0n1"),
+                    name: Arc::from("Kestrel 990"),
+                    size: 1000 * GIGABYTE,
+                    flow: Flow {
+                        inward: f64::from(48e6 * wave(2.3)),
+                        outward: f64::from(9e6 * wave(3.1)),
+                    },
+                    busy: 0.12,
+                    free: Some(588 * GIGABYTE),
+                },
+                Drive {
+                    id: Arc::from("sda"),
+                    name: Arc::from("Harbour drive"),
+                    size: 4000 * GIGABYTE,
+                    free: Some(1200 * GIGABYTE),
+                    ..Drive::default()
+                },
+            ],
+            links: vec![Link {
+                id: Arc::from("enp5s0"),
+                is_wireless: false,
+                megabits: Some(2500),
+                flow: Flow {
+                    inward: f64::from(3.2e6 * wave(4.1)),
+                    outward: f64::from(4e5 * wave(2.1)),
+                },
+            }],
         },
         tasks,
         on_for: Duration::from_secs(13_200),
-        free: Some(312 * GIGABYTE),
         person: 1000,
-        people: Arc::default(),
+        people: Arc::new([(1000, "mara".to_owned())].into()),
+        wants: Wants::EVERYTHING,
         traffic_trouble: None,
+    }
+}
+
+fn a_part_of_heron(pid: u32, kind: &str) -> Process {
+    let whole = of("heron", process(pid, 4188, "heron"));
+
+    Process {
+        command: Arc::from(["/usr/bin/heron".to_owned(), format!("--type={kind}")]),
+        ..whole
     }
 }
 
@@ -381,18 +429,24 @@ fn no_process_is_lost_or_counted_twice() {
 
 #[test]
 fn a_graph_knows_what_was_at_any_moment_and_nothing_of_before_it_began() {
-    let moment = |memory| vde_load::Moment {
+    let moment = |memory| Moment {
         memory,
-        ..vde_load::Moment::default()
+        ..Moment::default()
     };
     let past = [
         (Duration::from_secs(30), moment(10.0)),
         (Duration::from_secs(0), moment(20.0)),
     ];
-    let curve = Curve::of(&past, Resource::Memory, Duration::from_secs(60));
+    let stretch = Stretch::of(60.0, Duration::from_secs(60));
+
+    let curve = curve_of(&past, stretch, |moment| moment.memory);
 
     assert_eq!(curve.at(0.25), None);
-    assert_eq!(curve.at(0.75), Some(15.0));
+    assert!(
+        curve
+            .at(0.75)
+            .is_some_and(|memory| (10.0..20.0).contains(&memory))
+    );
     assert_eq!(curve.at(1.0), Some(20.0));
     assert_eq!(curve.highest(), 20.0);
 }
@@ -404,27 +458,549 @@ fn a_program_is_kept_together_by_what_the_engine_found() {
     assert_eq!(found[0].key, Led::Group("/heron".to_owned()));
 }
 
-#[test]
-fn processes_are_listed_by_what_they_use_and_found_by_name_number_and_command() {
-    let all = [
-        process(1, 0, "init"),
-        process(5, 1, "shell"),
-        process(9, 5, "make"),
-    ];
-    let ranks = HashMap::from([(all[2].who, 0), (all[1].who, 1)]);
+fn opened(page: Page) -> Offscreen<Tasks> {
+    let mut window = Offscreen::of(
+        Tasks::default(),
+        &Settings::default(),
+        Measure::like(1.0, 8.0, 17.0),
+    );
 
-    let found = |sought: &str| -> Vec<u32> {
-        listed(all.iter(), &ranks, sought)
-            .into_iter()
-            .map(|process| process.who.pid)
-            .collect()
+    window.app_mut().traffic.is_allowed = true;
+    window.is_sized(1100, 900);
+    window.says(Message::Seen(Box::new(seen(Instant::now(), 3))));
+    window.says(Message::Goes(page));
+    window
+}
+
+fn listed(app: &Tasks) -> Vec<String> {
+    let seen = &app.rows.seen;
+
+    app.rows
+        .all
+        .iter()
+        .map(|row| match row.what {
+            What::Band(Band::Apps, count) => format!("Apps {count}"),
+            What::Band(Band::Background, count) => format!("Background {count}"),
+            What::Task(at) => seen.tasks[at].name.clone(),
+            What::Pane(at, pane) => format!("  {}", seen.tasks[at].panes[pane].title),
+
+            What::Process(at, process) => {
+                format!("  {}", seen.tasks[at].processes[process].who.pid)
+            }
+
+            What::Person(person) => seen.called(person),
+            What::Part(_, at) => format!("  {}", seen.tasks[at].name),
+        })
+        .collect()
+}
+
+fn drawn_in(window: &Offscreen<Tasks>) -> Vec<String> {
+    window
+        .shapes()
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Text { text, .. } => Some(text.as_str().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn places_of(window: &Offscreen<Tasks>, told: &str) -> Vec<(f32, f32)> {
+    window
+        .shapes()
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Text { x, y, text, .. } if text.as_str() == told => Some((*x, *y)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn every_column_of_the_details_stands_below_its_own_heading() {
+    let mut window = opened(Page::Details);
+
+    for wide in [560, 800, 1000, 1400] {
+        window.is_sized(wide, 700);
+
+        let [(status, _)] = places_of(&window, words::status())[..] else {
+            continue;
+        };
+        let waiting = places_of(&window, words::thread_waits());
+
+        assert!(!waiting.is_empty(), "{wide}");
+        assert!(
+            waiting.iter().all(|(x, _)| (x - status).abs() < 1.5),
+            "{wide}: {status} {waiting:?}"
+        );
+    }
+
+    window.is_sized(1000, 700);
+
+    let drawn = drawn_in(&window);
+
+    for heading in [words::number(), words::threads(), words::priority()] {
+        assert!(drawn.iter().any(|told| told == heading), "{heading}");
+    }
+}
+
+#[test]
+fn a_narrow_window_still_tells_processor_memory_and_disk() {
+    let mut window = opened(Page::Processes);
+
+    window.is_sized(560, 700);
+
+    let drawn = drawn_in(&window);
+
+    for heading in [words::processor(), words::memory(), words::disk()] {
+        assert!(drawn.iter().any(|told| told == heading), "{heading}");
+    }
+}
+
+#[test]
+fn services_lie_equally_far_apart_whether_they_have_a_switch_or_not() {
+    let mut window = opened(Page::Services);
+
+    window.says(Message::Services(Whose::Yours, services().into()));
+
+    let mut rows: Vec<f32> = services()
+        .iter()
+        .flat_map(|service| places_of(&window, &service.name))
+        .map(|(_, y)| y)
+        .collect();
+
+    rows.sort_by(f32::total_cmp);
+
+    let apart: Vec<f32> = rows.windows(2).map(|two| two[1] - two[0]).collect();
+
+    assert_eq!(apart.len(), services().len() - 1);
+    assert!(apart.iter().all(|one| *one == apart[0]), "{apart:?}");
+}
+
+#[test]
+fn a_page_keeps_its_heading_in_place_when_nothing_is_found() {
+    for page in [
+        Page::Processes,
+        Page::Details,
+        Page::Startup,
+        Page::Services,
+    ] {
+        let mut window = opened(page.clone());
+
+        let heading = |window: &mut Offscreen<Tasks>| {
+            window.shapes().iter().find_map(|shape| match shape {
+                Shape::Text { text, y, .. } if text.as_str() == words::run_new_task() => Some(*y),
+                _ => None,
+            })
+        };
+        let before = heading(&mut window);
+
+        window.says(Message::Searches("nothing of it".to_owned()));
+
+        assert!(before.is_some(), "{page:?}");
+        assert_eq!(heading(&mut window), before, "{page:?}");
+    }
+}
+
+#[test]
+fn processes_are_found_by_name_number_and_command_and_sorted_by_any_column() {
+    let mut window = opened(Page::Details);
+
+    let found = |window: &mut Offscreen<Tasks>, sought: &str| {
+        window.says(Message::Searches(sought.to_owned()));
+        listed(window.app())
+            .iter()
+            .map(|pid| pid.trim().parse().unwrap())
+            .collect::<Vec<u32>>()
     };
 
-    assert_eq!(found(""), [9, 5, 1]);
-    assert_eq!(found("MAKE"), [9]);
-    assert_eq!(found("5"), [5]);
-    assert_eq!(found("/usr/bin"), [9, 5, 1]);
-    assert!(found("nothing of it").is_empty());
+    assert_eq!(found(&mut window, "").len(), 12);
+    assert_eq!(found(&mut window, "CC1"), [6188]);
+    assert_eq!(found(&mut window, "70"), [7001]);
+    assert_eq!(found(&mut window, "--type=renderer"), [4302]);
+    assert!(found(&mut window, "nothing of it").is_empty());
+
+    window.says(Message::SortsBy(Sort::Number));
+
+    let upwards = found(&mut window, "");
+
+    window.says(Message::SortsBy(Sort::Number));
+
+    let downwards = found(&mut window, "");
+
+    assert!(upwards.is_sorted());
+    assert!(downwards.iter().rev().is_sorted());
+}
+
+#[test]
+fn an_app_unfolds_into_its_windows_and_then_its_processes() {
+    let mut window = opened(Page::Processes);
+
+    let closed = listed(window.app());
+
+    assert_eq!(closed[0], "Apps 4");
+    assert_eq!(closed[1], "Clipwright");
+    assert_eq!(closed[5], "Background 3");
+    assert_eq!(closed.len(), 9);
+
+    window.says(Message::Unfolds(Subject::Task(program("heron"))));
+
+    let opened = listed(window.app());
+    let at = opened.iter().position(|row| row == "Heron").unwrap();
+
+    assert_eq!(opened[at + 1], "  Huts above the Arden valley");
+    assert!(opened[at + 2].starts_with("  Night trains"));
+    assert_eq!(opened[at + 3..at + 6], ["  4302", "  4188", "  4377"]);
+
+    window.says(Message::Unfolds(Subject::Band(Band::Apps)));
+
+    assert_eq!(listed(window.app()).len(), 5);
+}
+
+#[test]
+fn rows_come_up_softly_when_they_unfold_and_are_simply_there_from_then_on() {
+    let mut window = opened(Page::Processes);
+
+    window.says(Message::Unfolds(Subject::Task(program("heron"))));
+
+    let heron = window
+        .app()
+        .rows
+        .place_of(&Subject::Task(program("heron")))
+        .unwrap();
+
+    assert_eq!(
+        window.app().rows_just_unfolded(),
+        (heron + 1..heron + 6).collect()
+    );
+
+    for second in 1..=2 {
+        let later = seen(window.app().seen.at + Duration::from_secs(1), 3);
+
+        assert!(!window.app().rows_just_unfolded().is_empty(), "{second}");
+
+        window.says(Message::Seen(Box::new(later)));
+    }
+
+    assert!(window.app().rows_just_unfolded().is_empty());
+}
+
+#[test]
+fn a_search_lays_open_just_what_it_finds_within_an_app() {
+    let mut window = opened(Page::Processes);
+
+    window.says(Message::Searches("4377".to_owned()));
+
+    assert_eq!(listed(window.app()), ["Apps 1", "Heron", "  4377"]);
+
+    window.says(Message::Searches("night trains".to_owned()));
+
+    assert_eq!(listed(window.app()).len(), 3);
+
+    window.says(Message::Searches("hero".to_owned()));
+
+    assert_eq!(listed(window.app()), ["Apps 1", "Heron"]);
+}
+
+#[test]
+fn a_click_only_chooses_and_the_chosen_row_stays_chosen_wherever_it_goes() {
+    let mut window = opened(Page::Processes);
+    let heron = Subject::Task(program("heron"));
+
+    let at = window.app().rows.place_of(&heron).unwrap();
+
+    window.says(Message::Picks(Pick::Only(at)));
+
+    assert_eq!(window.app().page, Page::Processes);
+    assert_eq!(window.app().chosen, Some(heron.clone()));
+
+    window.says(Message::SortsBy(Sort::Named));
+    window.says(Message::SortsBy(Sort::Named));
+
+    let moved = window.app().place_of_the_chosen().unwrap();
+
+    assert_ne!(moved, at);
+    assert_eq!(window.app().rows.subject(moved), Some(heron));
+
+    window.says(Message::Picks(Pick::Open(moved)));
+
+    assert_eq!(window.app().page, Page::Task(program("heron")));
+}
+
+#[test]
+fn the_right_click_offers_what_can_be_done_with_what_is_chosen() {
+    let window = opened(Page::Processes);
+    let app = window.app();
+
+    let offered = |subject: &Subject| -> Vec<String> {
+        menus::of(app, subject)
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.text)
+            .collect()
+    };
+    let heron = offered(&Subject::Task(program("heron")));
+    let system = offered(&Subject::Task(Key::System));
+
+    for told in [
+        words::switch_to(),
+        words::pause(),
+        words::efficiency_mode(),
+        words::priority(),
+        words::open_file_location(),
+        words::copy_the_command(),
+        words::go_to_details(),
+        words::properties(),
+        words::end(),
+    ] {
+        assert!(heron.iter().any(|one| one == told), "{told}");
+    }
+
+    assert!(!system.iter().any(|one| one == words::end()));
+    assert!(system.iter().any(|one| one == words::properties()));
+    assert_eq!(
+        offered(&Subject::Band(Band::Apps))[0],
+        words::run_new_task()
+    );
+}
+
+#[test]
+fn only_what_a_page_shows_is_read() {
+    let mut window = opened(Page::Processes);
+    let wants = |window: &mut Offscreen<Tasks>, page: Page| {
+        window.says(Message::Goes(page));
+        window.app().wants()
+    };
+
+    let of_all = wants(&mut window, Page::Processes);
+    let details = wants(&mut window, Page::Details);
+    let memory = wants(&mut window, Page::Machine(Resource::Memory));
+    let disk = wants(&mut window, Page::Machine(Resource::Disk));
+
+    assert!(of_all.memory && of_all.disk && of_all.graphics && !of_all.chip && !of_all.room);
+    assert!(details.memory && !details.disk && !details.graphics);
+    assert!(memory.memory && !memory.disk && !memory.chip);
+    assert!(disk.disk && disk.room && !disk.memory);
+    assert!(wants(&mut window, Page::Machine(Resource::Processor)).chip);
+    assert_eq!(wants(&mut window, Page::Startup), Wants::default());
+
+    window.is_sized(560, 600);
+
+    let narrow = wants(&mut window, Page::Processes);
+
+    assert!(narrow.processes && !narrow.graphics);
+}
+
+#[test]
+fn what_is_not_read_keeps_the_list_and_leaves_a_gap_in_the_curves() {
+    let now = Instant::now();
+    let mut window = opened(Page::Processes);
+
+    window.says(Message::Goes(Page::Startup));
+    window.says(Message::Seen(Box::new(Seen {
+        tasks: Vec::new(),
+        wants: Wants::default(),
+        ..seen(now + Duration::from_secs(1), 4)
+    })));
+
+    let app = window.app();
+
+    assert_eq!(app.seen.processes().count(), 12);
+    assert_eq!(
+        app.past
+            .of_the_last(Duration::from_secs(60), app.seen.at)
+            .len(),
+        2
+    );
+    assert_eq!(
+        app.past_of(&program("heron"), Resource::Memory, Duration::from_secs(60))
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn a_tick_draws_only_the_numbers_that_changed() {
+    let mut window = opened(Page::Processes);
+
+    let now = window.app().seen.at;
+    let first = window.shapes();
+    let mut later = seen(now, 3);
+
+    for (id, processor) in [("heron", 0.3), ("darkroom", 0.2), ("terminal", 0.1)] {
+        let task = later
+            .tasks
+            .iter_mut()
+            .find(|task| task.key == program(id))
+            .unwrap();
+
+        task.numbers.processor = processor;
+    }
+
+    window.says(Message::Seen(Box::new(later)));
+
+    let second = window.shapes();
+    let changed = first
+        .iter()
+        .zip(&second)
+        .filter(|(one, other)| one != other)
+        .count();
+
+    assert_eq!(first.len(), second.len());
+    assert_eq!(changed, 3);
+}
+
+#[test]
+fn people_are_listed_with_what_they_run_and_logged_out_only_once_it_is_asked() {
+    let mut window = opened(Page::Users);
+    let mut with_another = seen(Instant::now(), 3);
+
+    with_another.people = Arc::new([(1000, "mara".to_owned()), (1001, "jonas".to_owned())].into());
+
+    for task in &mut with_another.tasks {
+        for process in &mut task.processes {
+            match &*process.name {
+                "tidepool" => process.person = 1001,
+                "vde-session" => process.person = 0,
+                _ => {}
+            }
+        }
+    }
+
+    window.says(Message::Seen(Box::new(with_another)));
+    window.says(Message::SignedIn(Arc::new([SignedIn {
+        person: 1001,
+        name: "jonas".to_owned(),
+        is_locked: true,
+    }])));
+
+    let rows = &window.app().rows;
+    let people: Vec<Subject> = (0..rows.all.len())
+        .filter_map(|at| rows.subject(at))
+        .collect();
+
+    assert_eq!(people, [1000, 1001, SYSTEM].map(Subject::Person));
+    assert!(drawn_in(&window).contains(&words::signed_in_locked().to_owned()));
+
+    window.says(Message::AsksToLogOut(1001));
+
+    assert!(drawn_in(&window).contains(&words::log_out_title("jonas")));
+
+    window.says(Message::LogsOut(1001));
+    window.hears_what_is_posted();
+
+    assert!(drawn_in(&window).contains(&words::not_logged_out().to_owned()));
+}
+
+#[test]
+fn the_processes_of_a_browser_are_called_by_what_they_do() {
+    let told = |name: &str, words: &[&str]| {
+        kind_of(&Process {
+            command: words.iter().map(ToString::to_string).collect(),
+            ..process(7, 1, name)
+        })
+    };
+    let chromium = |kind: &str| told("heron", &["/usr/lib/heron", kind]);
+
+    assert_eq!(told("heron", &["/usr/lib/heron"]), None);
+    assert_eq!(chromium("--type=renderer").as_deref(), Some("Web page"));
+    assert_eq!(chromium("--type=gpu-process").as_deref(), Some("GPU"));
+    assert_eq!(chromium("--type=something").as_deref(), Some("something"));
+    assert_eq!(
+        told(
+            "heron",
+            &["heron --type=utility --utility-sub-type=network.mojom.NetworkService --lang=en"]
+        )
+        .as_deref(),
+        Some("Network")
+    );
+    assert_eq!(
+        told(
+            "fox",
+            &["/usr/lib/fox", "-contentproc", "-childID", "3", "tab"]
+        )
+        .as_deref(),
+        Some("Web page")
+    );
+    assert_eq!(
+        called(&a_part_of_heron(9, "renderer")),
+        "heron \u{b7} Web page"
+    );
+}
+
+struct Sleeper(Child);
+
+impl Sleeper {
+    fn new() -> Self {
+        Self(Command::new("sleep").arg("600").spawn().unwrap())
+    }
+
+    fn told(&self) -> Vec<String> {
+        let told = fs::read_to_string(format!("/proc/{}/stat", self.0.id())).unwrap();
+        let (_, after) = told.rsplit_once(')').unwrap();
+
+        after.split_ascii_whitespace().map(str::to_owned).collect()
+    }
+
+    fn process(&self) -> Process {
+        Process {
+            who: Who {
+                pid: self.0.id(),
+                began: self.told()[19].parse().unwrap(),
+            },
+            person: rustix::process::getuid().as_raw(),
+            ..of("sleeper", process(0, 1, "sleep"))
+        }
+    }
+
+    fn comes_to(&self, place: usize, wanted: &str) -> bool {
+        (0..200).any(|_| {
+            thread::sleep(Duration::from_millis(5));
+            self.told()[place] == wanted
+        })
+    }
+}
+
+impl Drop for Sleeper {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn a_process_is_paused_resumed_spared_and_ended() {
+    const STATE: usize = 0;
+    const NICE: usize = 16;
+
+    let mut sleeper = Sleeper::new();
+
+    let process = sleeper.process();
+    let task = Subject::Task(program("sleeper"));
+    let mut window = opened(Page::Processes);
+
+    window.says(Message::Seen(Box::new(Seen {
+        person: process.person,
+        ..seen_of(vec![process])
+    })));
+
+    window.says(Message::Does(task.clone(), Deed::Pauses));
+
+    assert!(sleeper.comes_to(STATE, "T"));
+
+    window.says(Message::Does(task.clone(), Deed::GoesOn));
+
+    assert!(sleeper.comes_to(STATE, "S"));
+
+    window.says(Message::Does(task.clone(), Deed::Gives(19)));
+
+    assert!(sleeper.comes_to(NICE, "19"));
+
+    let victim = window.app().victim_of(&task).unwrap();
+
+    window.says(Message::Ends(victim));
+
+    assert!(!sleeper.0.wait().unwrap().success());
 }
 
 #[test]
@@ -470,28 +1046,38 @@ fn told(text: &str) -> Told {
 
 #[test]
 fn the_threads_of_a_process_are_read_only_while_they_are_seen() {
-    let mut app = Tasks::default();
-    let mut desk = Desk::default();
-    let who = seen(Instant::now(), 0).processes().next().unwrap().who;
-    let other = Who { pid: 1, ..who };
+    let mut window = opened(Page::Task(program("heron")));
+    let whose =
+        |window: &Offscreen<Tasks>| window.app().threads.as_ref().map(|watched| watched.who.pid);
 
-    app.update(Message::Goes(Page::Processes), &mut desk);
-    app.update(Message::LaysOpen(who), &mut desk);
+    assert_eq!(whose(&window), None);
 
-    assert!(app.threads.is_none());
+    window.says(Message::ShowsTheThreads(true));
 
-    app.update(Message::ShowsTheThreads(who), &mut desk);
+    assert_eq!(whose(&window), Some(4188));
 
-    assert_eq!(app.threads.as_ref().unwrap().who, who);
+    let tab = Subject::Process(Who {
+        pid: 4302,
+        began: 7,
+    });
+    let at = window.app().rows.place_of(&tab).unwrap();
 
-    app.update(Message::LaysOpen(other), &mut desk);
+    window.says(Message::Picks(Pick::Only(at)));
 
-    assert!(app.threads.is_none());
+    assert_eq!(whose(&window), Some(4302));
 
-    app.update(Message::ShowsTheThreads(other), &mut desk);
-    app.update(Message::Goes(Page::Machine), &mut desk);
+    window.says(Message::ShowsTheThreads(false));
 
-    assert!(app.threads.is_none());
+    assert_eq!(whose(&window), None);
+
+    window.says(Message::Picks(Pick::Open(at)));
+
+    assert_eq!(whose(&window), Some(4302));
+
+    window.says(Message::GoesBack);
+
+    assert_eq!(window.app().page, Page::Task(program("heron")));
+    assert_eq!(whose(&window), None);
 }
 
 #[test]
@@ -529,7 +1115,8 @@ fn the_busiest_thread_is_on_top_and_rows_move_only_now_and_then() {
 
 #[test]
 fn what_is_another_persons_needs_the_password_and_ones_own_does_not() {
-    let mut mixed = seen(Instant::now(), 0);
+    let mut window = opened(Page::Processes);
+    let mut mixed = seen(Instant::now(), 3);
 
     let heron = mixed
         .tasks
@@ -538,13 +1125,13 @@ fn what_is_another_persons_needs_the_password_and_ones_own_does_not() {
         .unwrap();
 
     heron.processes[1].person = 0;
+    window.says(Message::Seen(Box::new(mixed)));
 
-    let victim = victim_of_a_task(mixed.task(&program("heron")).unwrap(), mixed.person);
-    let own = victim_of_a_task(mixed.task(&program("darkroom")).unwrap(), mixed.person);
+    let victim = |id: &str| window.app().victim_of(&Subject::Task(program(id))).unwrap();
 
-    assert!(victim.is_of_others);
-    assert_eq!(victim.processes.len(), 3);
-    assert!(!own.is_of_others);
+    assert!(victim("heron").is_of_others);
+    assert_eq!(victim("heron").processes.len(), 3);
+    assert!(!victim("darkroom").is_of_others);
 }
 
 #[test]
@@ -671,7 +1258,7 @@ fn the_priority_of_what_is_another_persons_is_changed_by_the_helper() {
     );
 
     window.says(Message::Seen(Box::new(seen_of(vec![theirs]))));
-    window.says(Message::Does(who, Deed::Gives(10)));
+    window.says(Message::Does(Subject::Process(who), Deed::Gives(10)));
 
     let is_told = (0..200).any(|_| {
         thread::sleep(Duration::from_millis(5));
@@ -693,7 +1280,7 @@ fn the_side_buttons_leave_a_log_and_come_back_to_it() {
 
     for (stepping, page) in [
         (Stepping::Back, Page::Services),
-        (Stepping::Back, Page::Machine),
+        (Stepping::Back, Page::Processes),
         (Stepping::Forward, Page::Services),
         (Stepping::Forward, log),
     ] {
@@ -729,7 +1316,7 @@ fn the_network_of_apps_is_counted_only_while_it_is_looked_at() {
 
     assert!(!app.traffic.is_asked);
 
-    app.update(Message::SortsBy(Resource::Network), &mut desk);
+    app.update(Message::Goes(Page::Machine(Resource::Network)), &mut desk);
 
     assert!(app.traffic.is_asked);
 
@@ -748,7 +1335,7 @@ fn a_kernel_that_does_not_count_is_told_of_and_the_column_goes() {
 
     app.update(Message::Goes(Page::Processes), &mut desk);
 
-    assert!(crate::view::shows_the_network_in_the_table(&app));
+    assert!(crate::view::columns(&app).contains(&Resource::Network));
 
     app.update(
         Message::Seen(Box::new(Seen {
@@ -758,7 +1345,7 @@ fn a_kernel_that_does_not_count_is_told_of_and_the_column_goes() {
         &mut desk,
     );
 
-    assert!(!crate::view::shows_the_network_in_the_table(&app));
+    assert!(!crate::view::columns(&app).contains(&Resource::Network));
     assert!(!app.traffic.is_asked);
 }
 
@@ -796,6 +1383,98 @@ fn what_an_app_moved_is_the_sum_of_its_processes_and_its_graph_begins_with_the_c
 
     assert!((flow.inward - moved).abs() < 1.0);
     assert!((task.numbers.network - (flow.inward + flow.outward) as f32).abs() < 1.0);
-    assert_eq!(app.past_of(&heron, Resource::Network).len(), 3);
-    assert_eq!(app.past_of(&heron, Resource::Memory).len(), 4);
+
+    let known = |resource| app.past_of(&heron, resource, Duration::from_secs(60)).len();
+
+    assert_eq!(known(Resource::Network), 3);
+    assert_eq!(known(Resource::Memory), 4);
+}
+
+pub fn seen_with_many(at: Instant, second: u32) -> Seen {
+    const PROGRAMS: u32 = 60;
+    const PROCESSES: u32 = 400;
+
+    let wave = |pid: u32| (((second + pid) as f32 / 5.0).sin() + 1.0) / 2.0;
+    let processes: Vec<Process> = (0..PROCESSES)
+        .map(|nth| {
+            let pid = 1000 + nth;
+            let is_busy = nth % 20 == 0;
+            let id = format!("app-{}", nth % PROGRAMS);
+
+            Process {
+                processor: if is_busy { 0.02 * wave(pid) } else { 0.0 },
+                memory: 50_000_000 + u64::from(nth) * 100_000,
+                disk: Some(Flow::default()),
+                network: Some(Flow::default()),
+                ..of(&id, process(pid, 1, &id))
+            }
+        })
+        .collect();
+    let panes: Vec<Pane> = (0..PROGRAMS / 3)
+        .map(|nth| {
+            let id = format!("app-{nth}");
+
+            pane(&nth.to_string(), &id, &id, Some(1000 + nth))
+        })
+        .collect();
+
+    let tasks = grouped(programs(processes), &panes, &[])
+        .into_iter()
+        .map(|group| task_of(group, &[]))
+        .collect();
+
+    Seen {
+        tasks,
+        ..seen(at, second)
+    }
+}
+
+#[test]
+#[ignore = "times a tick with 400 processes: run with --release and --nocapture"]
+fn what_a_tick_with_many_processes_costs() {
+    const TICKS: u32 = 120;
+
+    let mut window = Offscreen::of(
+        Tasks::default(),
+        &Settings::default(),
+        Measure::like(1.0, 8.0, 17.0),
+    );
+    let begun = Instant::now();
+
+    window.app_mut().traffic.is_allowed = true;
+    window.is_sized(1280, 800);
+    window.says(Message::Seen(Box::new(seen_with_many(begun, 0))));
+    window.says(Message::Goes(Page::Processes));
+    window.shapes();
+
+    let mut took: Vec<(Duration, usize)> = (1..=TICKS)
+        .map(|second| {
+            let seen = Box::new(seen_with_many(
+                begun + Duration::from_secs(second.into()),
+                second,
+            ));
+            let before = window.shapes();
+            let began = Instant::now();
+
+            window.says(Message::Seen(seen));
+
+            let after = window.shapes();
+            let took = began.elapsed();
+            let changed = after
+                .iter()
+                .zip(&before)
+                .filter(|(one, other)| format!("{one:?}") != format!("{other:?}"))
+                .count();
+
+            (took, changed)
+        })
+        .collect();
+
+    took.sort();
+    println!(
+        "a tick: median {:?}, worst {:?}; {} shapes changed",
+        took[took.len() / 2].0,
+        took[took.len() - 1].0,
+        took[took.len() / 2].1
+    );
 }

@@ -34,7 +34,6 @@ Found by reading the code, not by running it: each begins with a test that shows
 
 - [S] A long field of one line is cut between two letters that the font moves closer together: with a proportional Japanese font "ト。" stands 0.26 px apart from the
   uncut line, and `a_cut_long_field_places_every_letter_where_shaping_the_whole_line_does` fails where such a font is installed. Cut elsewhere, or bring a font of its own.
-- [S] A page of `vde-tasks` with its graphs takes 0.6 ms to lay out where other programs take 0.01 to 0.1 ms, as `Curve::at` and `Stroke::through` work every graph out again for each picture.
 - [S] A drag is told to `update` for every move the mouse sends, and the page is laid out for each, which a mouse of 8000 Hz makes too much on a deep page: 0.1 to 0.25 ms a move. Fewer moves would be other messages to programs, so it has to be settled first whether a program may miss the ones between two pictures.
 
 ## 2. What programs may do
@@ -236,7 +235,7 @@ Asked for by the user. None of it needs a program of a maker, a driver of its ow
 - [S] `vde-disks`: a partition moved on the drive the system runs from, which takes the kernel being told of one partition alone (`BLKPG`) while others are in use, and one within an extended partition.
 - [S] `vde-drives`: a stick with two partitions, for a Windows whose setup is one piece larger than 4 GiB (`.esd`), tried with a real disc on a real computer.
 - [S] `vde-tasks`: the network of each app tried in a real session with polkit, over a real card and a VPN, and of services of the system, which are in other slices and show "–".
-- [S] `vde-tasks`: ending and pausing what is another's and turning services of the system tried in a real session, with polkit asking and being said no to.
+- [S] `vde-tasks`: ending and pausing what is another's, turning services of the system, leaving the efficiency mode and logging out oneself and another tried in a real session, with polkit asking and being said no to.
 - [S] `vde-view`: gain maps tried against photos that phones wrote, Apple's above all, whose curve is taken from what others measured of
   it, as no such photo and no HDR screen were at hand.
 - [S] `vde-view` with HDR pictures, gain maps and ten-bit pictures seen on a real HDR screen and on one without, and while the window is

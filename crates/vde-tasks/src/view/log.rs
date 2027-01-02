@@ -3,17 +3,18 @@ use std::rc::Rc;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use vde_dates::Dates;
 use vde_toolkit::{
-    Area, Element, Ground, Many, Menus, Room, Tone, Typing, Way,
+    Area, Element, Ground, Many, Menus, Tone, Way,
+    page_head::{PageHead, Quiet},
     widgets::{Icon, Size},
 };
 use vde_words::common;
 
-use super::{AROUND, has_room};
+use super::{AROUND, has_room, paged};
 use crate::{
-    app::{Message, Page, SEARCH_THE_LOG, Tasks},
+    app::{Message, Page, Tasks},
     journal::{Failure, Line},
     log::Log,
-    parts::{View, entry, fill, fixed, icon, line, small, text, title, wrapping},
+    parts::{View, entry, fill, icon, line, small, text, wrapping},
     services::Whose,
     words,
 };
@@ -24,18 +25,39 @@ const ROOM_FOR_ONE_ROW: f32 = 520.0;
 const SIGN: f32 = 14.0;
 
 pub fn view(app: &Tasks, log: &Log) -> View {
-    let is_in_one_row = has_room(app, ROOM_FOR_ONE_ROW);
-    let mut column = vec![Element::with_room(
-        Room {
-            before: AROUND,
-            after: AROUND,
-            above: AROUND,
-            below: 8.0,
-        },
-        head(app, log, is_in_one_row),
-    )];
+    let name = app
+        .services_of(log.whose)
+        .iter()
+        .find(|service| service.unit == log.unit)
+        .map_or_else(|| log.unit.clone(), |service| service.name.clone());
+    let quiet = |key, sign, name: &str, means| Quiet {
+        has_words: false,
+        ..Quiet::of(key, sign, name, Some(means))
+    };
 
-    column.push(line());
+    let back = quiet(
+        "back",
+        Icon::Back,
+        words::services(),
+        Message::Goes(Page::Services),
+    );
+    let copies = Quiet::of(
+        "copy-log",
+        Icon::Copy,
+        words::copy_what_is_shown(),
+        Some(Message::CopiesTheLog),
+    );
+
+    let head = PageHead {
+        before: vec![back.element()],
+        ..PageHead::of(name, vec![copies.element()])
+    };
+
+    paged(app, head, below(app, log))
+}
+
+fn below(app: &Tasks, log: &Log) -> Vec<View> {
+    let mut column = vec![line()];
 
     let shown = log.shown();
 
@@ -74,41 +96,7 @@ pub fn view(app: &Tasks, log: &Log) -> View {
             .and_then(|number| log.line(number))
             .map(|chosen| Element::around(AROUND, 8.0, laid_open(app, chosen))),
     );
-    Element::stacked(column)
-}
-
-fn head(app: &Tasks, log: &Log, is_in_one_row: bool) -> View {
-    let name = app
-        .services_of(log.whose)
-        .iter()
-        .find(|service| service.unit == log.unit)
-        .map_or_else(|| log.unit.clone(), |service| service.name.clone());
-    let back = Element::bar_button(Icon::Back, Some(Message::Goes(Page::Services)))
-        .told(words::services());
-    let copy = Element::bar_button(Icon::Copy, Some(Message::CopiesTheLog))
-        .told(words::copy_what_is_shown());
-    let search = Element::Typing(Typing {
-        key: SEARCH_THE_LOG.to_owned(),
-        text: log.sought.clone(),
-        unless_typed: words::search_the_log().to_owned(),
-        icon: Some(Icon::Search),
-        takes_the_keys: false,
-        is_wide: !is_in_one_row,
-        selects: None,
-        typed: Rc::new(Message::SearchesTheLog),
-        entered: None,
-    });
-
-    let mut row = vec![back, fill("title", title(name))];
-
-    if is_in_one_row {
-        row.push(fixed("search-room", app.grown_by_the_text(230.0), search));
-        row.push(copy);
-        Element::row(row)
-    } else {
-        row.push(copy);
-        Element::close(vec![Element::row(row), search])
-    }
+    column
 }
 
 fn lines(app: &Tasks, log: &Log, shown: Vec<(u64, Rc<Line>)>) -> View {

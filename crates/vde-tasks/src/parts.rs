@@ -4,15 +4,13 @@ use vde_core::{Picture, Rgb};
 use vde_toolkit::{
     Area, BarButton, Button, Drawn, Element, Ground, Leads, Menus, Text, Tone, Wide,
     theme::Wear,
-    widgets::{Entry, Icon, Ink, Rect, Size},
+    widgets::{Entry, Icon, Rect, Size},
 };
 
 use crate::{
     app::Message,
     roster::{Key, Task},
 };
-
-pub const AS_TALL_AS_A_CELL: f32 = 20.0;
 
 pub type View = Element<Message>;
 
@@ -27,10 +25,6 @@ pub fn text(text: impl Into<String>, size: Size, tone: Tone, is_bold: bool) -> V
 
 pub fn small(words: impl Into<String>, tone: Tone) -> View {
     text(words, Size::Small, tone, false)
-}
-
-pub fn title(name: impl Into<String>) -> View {
-    text(name, Size::Large, Tone::Plain, true)
 }
 
 pub fn wrapping(words: impl Into<String>, tone: Tone) -> View {
@@ -160,26 +154,6 @@ pub fn drops(text: impl Into<String>, menu: Vec<Vec<Entry<Message>>>) -> View {
     })
 }
 
-pub fn more(told: &str, menu: Vec<Vec<Entry<Message>>>) -> View {
-    sign_drops(Icon::More, menu).told(told)
-}
-
-pub fn sign_drops(sign: Icon, menu: Vec<Vec<Entry<Message>>>) -> View {
-    let menu: Menus<Message> = Rc::new(move || menu.clone());
-
-    Element::BarButton(BarButton {
-        icon: Some(sign),
-        swatch: None,
-        text: String::new(),
-        is_chosen: false,
-        is_main: false,
-        is_small: false,
-        leads: Leads::Nowhere,
-        means: None,
-        menu: Some(menu),
-    })
-}
-
 pub fn entry(icon: Icon, text: impl Into<String>, means: Message) -> Entry<Message> {
     Entry {
         text: text.into(),
@@ -226,7 +200,7 @@ pub const fn sign_of(key: &Key) -> Icon {
     }
 }
 
-fn pictured(picture: Option<Picture>, sign: Icon, side: f32) -> View {
+pub fn pictured(picture: Option<Picture>, sign: Icon, side: f32) -> View {
     Element::Drawn(Drawn {
         wide: Some(side),
         tall: side,
@@ -269,46 +243,4 @@ pub fn rail(share: f32) -> View {
             );
         }),
     })
-}
-
-pub fn cell(told: String, wide: f32, tone: Tone, is_bold: bool) -> View {
-    cell_with_a_sign(told, wide, tone, is_bold, None)
-}
-
-pub fn cell_with_a_sign(
-    told: String,
-    wide: f32,
-    tone: Tone,
-    is_bold: bool,
-    sign: Option<Icon>,
-) -> View {
-    const SIGN: f32 = 12.0;
-    const BETWEEN: f32 = 4.0;
-
-    let said = told.clone();
-
-    Element::Drawn(Drawn {
-        wide: Some(wide),
-        tall: AS_TALL_AS_A_CELL,
-        draw: Rc::new(move |rect, on| {
-            let (colour, behind) = (colour_of(tone, on.wear), on.wear.raised);
-
-            let ink = Ink::of(colour, behind).small().bold_if(is_bold);
-
-            let taken = on.right(rect, &told, ink);
-
-            if let Some(sign) = sign {
-                let side = on.of(SIGN);
-                let beside = Rect::new(
-                    rect.right() - taken - on.of(BETWEEN) - side,
-                    rect.y,
-                    side,
-                    rect.height,
-                );
-
-                on.icon_within(beside, SIGN, sign, colour, behind);
-            }
-        }),
-    })
-    .spoken(said)
 }

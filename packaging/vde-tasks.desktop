@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Tasks
-GenericName=Task Manager
-Comment=See running apps, performance and services
+Name=Task Manager
+GenericName=System Monitor
+Comment=See running apps, performance, startup apps, users and services
 Exec=/usr/lib/vde/vde-tasks
 TryExec=/usr/lib/vde/vde-tasks
 Icon=vde-tasks

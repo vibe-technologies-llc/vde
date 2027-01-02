@@ -14,6 +14,25 @@ pub struct Memory {
     pub total: u64,
     pub swapped: u64,
     pub swap: u64,
+    pub cached: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Drive {
+    pub id: Arc<str>,
+    pub name: Arc<str>,
+    pub size: u64,
+    pub flow: Flow,
+    pub busy: f32,
+    pub free: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Link {
+    pub id: Arc<str>,
+    pub is_wireless: bool,
+    pub megabits: Option<u32>,
+    pub flow: Flow,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -40,6 +59,8 @@ pub struct Machine {
     pub graphics: Vec<Graphics>,
     pub disk: Flow,
     pub network: Flow,
+    pub drives: Vec<Drive>,
+    pub links: Vec<Link>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -52,6 +73,38 @@ pub(crate) struct Ticks {
 pub(crate) struct Moved {
     pub inward: u64,
     pub outward: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Worked {
+    pub moved: Moved,
+    pub busy: Duration,
+}
+
+impl Flow {
+    pub fn whole(self) -> f64 {
+        self.inward + self.outward
+    }
+
+    #[must_use]
+    pub fn joined(self, other: Self) -> Self {
+        Self {
+            inward: self.inward + other.inward,
+            outward: self.outward + other.outward,
+        }
+    }
+}
+
+impl Worked {
+    pub fn share_since(self, before: Self, gone: Duration) -> f32 {
+        if gone.is_zero() {
+            return 0.0;
+        }
+
+        let busy = self.busy.saturating_sub(before.busy);
+
+        busy.div_duration_f32(gone).min(1.0)
+    }
 }
 
 impl Ticks {
@@ -158,12 +211,14 @@ pub(crate) fn memory_in(meminfo: &str) -> Memory {
             .unwrap_or_default()
     };
     let (total, swap) = (bytes("MemTotal"), bytes("SwapTotal"));
+    let available = bytes("MemAvailable");
 
     Memory {
-        used: total.saturating_sub(bytes("MemAvailable")),
+        used: total.saturating_sub(available),
         total,
         swapped: swap.saturating_sub(bytes("SwapFree")),
         swap,
+        cached: available.saturating_sub(bytes("MemFree")),
     }
 }
 
@@ -179,29 +234,37 @@ pub(crate) fn kibibytes_in(value: &str) -> Option<u64> {
     })
 }
 
-pub(crate) fn moved_by_disks(diskstats: &str, mut is_a_disk: impl FnMut(&str) -> bool) -> Moved {
+pub(crate) fn worked_by_disks(
+    diskstats: &str,
+    mut is_a_disk: impl FnMut(&str) -> bool,
+) -> Vec<(&str, Worked)> {
     const SECTOR: u64 = 512;
 
     diskstats
         .lines()
         .filter_map(|line| {
             let fields: Vec<&str> = line.split_ascii_whitespace().collect();
-            let sectors = |at: usize| fields.get(at)?.parse::<u64>().ok();
+            let number = |at: usize| fields.get(at)?.parse::<u64>().ok();
 
             Some((
                 *fields.get(2)?,
-                Moved {
-                    inward: sectors(5)?.saturating_mul(SECTOR),
-                    outward: sectors(9)?.saturating_mul(SECTOR),
+                Worked {
+                    moved: Moved {
+                        inward: number(5)?.saturating_mul(SECTOR),
+                        outward: number(9)?.saturating_mul(SECTOR),
+                    },
+                    busy: Duration::from_millis(number(12).unwrap_or_default()),
                 },
             ))
         })
         .filter(|(name, _)| is_a_disk(name))
-        .map(|(_, moved)| moved)
-        .fold(Moved::default(), Moved::joined)
+        .collect()
 }
 
-pub(crate) fn moved_by_networks(told: &str, mut is_a_card: impl FnMut(&str) -> bool) -> Moved {
+pub(crate) fn moved_by_networks(
+    told: &str,
+    mut is_a_card: impl FnMut(&str) -> bool,
+) -> Vec<(&str, Moved)> {
     let all: Vec<(&str, Moved)> = told
         .lines()
         .filter_map(|line| {
@@ -221,12 +284,7 @@ pub(crate) fn moved_by_networks(told: &str, mut is_a_card: impl FnMut(&str) -> b
         .collect();
     let (cards, others): (Vec<_>, Vec<_>) = all.into_iter().partition(|(name, _)| is_a_card(name));
 
-    let counted = if cards.is_empty() { others } else { cards };
-
-    counted
-        .into_iter()
-        .map(|(_, moved)| moved)
-        .fold(Moved::default(), Moved::joined)
+    if cards.is_empty() { others } else { cards }
 }
 
 #[cfg(test)]
@@ -234,8 +292,8 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        Flow, Memory, Moved, Ticks, kibibytes_in, memory_in, moved_by_disks, moved_by_networks,
-        ticks_in,
+        Flow, Memory, Moved, Ticks, Worked, kibibytes_in, memory_in, moved_by_networks, ticks_in,
+        worked_by_disks,
     };
 
     #[test]
@@ -264,6 +322,7 @@ mod tests {
                 total: 1000 << 10,
                 swapped: 50 << 10,
                 swap: 200 << 10,
+                cached: 500 << 10,
             }
         );
         assert_eq!(kibibytes_in("\t3 MiB"), Some(3 << 20));
@@ -273,14 +332,20 @@ mod tests {
 
     #[test]
     fn only_real_disks_are_counted_so_that_nothing_is_counted_twice() {
-        let told = " 259 0 nvme0n1 10 0 100 0 5 0 50 0 0 0 0\n 259 1 nvme0n1p1 10 0 100 0 5 0 50 0 0 0 0\n 253 0 dm-0 9 0 90 0 0 0 0 0 0 0 0\n   7 0 loop0\n";
+        let told = " 259 0 nvme0n1 10 0 100 0 5 0 50 0 0 40 0\n 259 1 nvme0n1p1 10 0 100 0 5 0 50 0 0 0 0\n 253 0 dm-0 9 0 90 0 0 0 0 0 0 0 0\n   7 0 loop0\n";
 
         assert_eq!(
-            moved_by_disks(told, |name| name == "nvme0n1"),
-            Moved {
-                inward: 51_200,
-                outward: 25_600,
-            }
+            worked_by_disks(told, |name| name == "nvme0n1"),
+            [(
+                "nvme0n1",
+                Worked {
+                    moved: Moved {
+                        inward: 51_200,
+                        outward: 25_600,
+                    },
+                    busy: Duration::from_millis(40),
+                }
+            )]
         );
     }
 
@@ -290,18 +355,35 @@ mod tests {
 
         assert_eq!(
             moved_by_networks(told, |name| name == "eth0"),
-            Moved {
-                inward: 100,
-                outward: 20,
-            }
+            [(
+                "eth0",
+                Moved {
+                    inward: 100,
+                    outward: 20,
+                }
+            )]
         );
         assert_eq!(
-            moved_by_networks(told, |_| false),
-            Moved {
-                inward: 190,
-                outward: 30,
-            }
+            moved_by_networks(told, |_| false)
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>(),
+            ["eth0", "tun0"]
         );
+    }
+
+    #[test]
+    fn a_disk_was_busy_for_a_share_of_the_time_and_never_for_more_than_all_of_it() {
+        let worked = |busy| Worked {
+            busy: Duration::from_millis(busy),
+            ..Worked::default()
+        };
+        let second = Duration::from_secs(1);
+
+        assert_eq!(worked(350).share_since(worked(100), second), 0.25);
+        assert_eq!(worked(9_000).share_since(worked(100), second), 1.0);
+        assert_eq!(worked(100).share_since(worked(350), second), 0.0);
+        assert_eq!(worked(100).share_since(worked(0), Duration::ZERO), 0.0);
     }
 
     #[test]

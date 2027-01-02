@@ -2339,7 +2339,8 @@ followed through `holders` in `/sys/class/block` (`machine.rs`).
 
 ## What runs
 
-`vde-load` reads what each process uses, for `vde-tasks`. One look at 700 processes takes about 13 ms on a thread of its own, once a second while somebody looks. What a card does
+`vde-load` reads what each process uses, for `vde-tasks`. One look at 700 processes takes about 13 ms on a thread of its own, once a second while somebody looks, and less where a page shows
+less: a page says what it shows (`Tasks::wants`, a `Wants` of `vde-load`), and what no open page shows is not read. What a card does
 is told by its driver, and where it tells nothing, by adding up what each program had it do. A card that sleeps is asked nothing but whether it does, as a question would wake it.
 
 - **A program is where it was begun**: the scope or service of systemd its processes are in, which `vde-begin`, Flatpak and other desktops name after it. What is in none
@@ -2356,7 +2357,7 @@ is told by its driver, and where it tells nothing, by adding up what each progra
   (so with their headers, a few in a hundred more than what was in them). What stays within the computer is left out. Through a VPN an app counts once, as what it gave to it.
   - **Who may** is a line in `/etc/vde/network-of-apps`, which `vde-helper network-access` writes once an administrator agreed (the switch on the page of the network). `vde-helper network` then needs no
     password: it is told who asks by `pkexec`, looks them up there, takes no word from them, and ends on any. Once it counts it holds one right alone, `CAP_BPF`.
-  - **It counts only while it is looked at**: on the page of all processes or of an app, on that of the network, or with the list sorted by it. Ten seconds after that, and at once as
+  - **It counts only while it is looked at**: on a list that has room for its column, on the page of an app, on that of the network, or with the details sorted by it. Ten seconds after that, and at once as
     the window is put away, its pipe closes, the helper ends, and the kernel lets go of the two programs with it. At rest there is nothing.
   - **A socket is given to its process** by `vde-load`: the only one of its group, else the one that holds it (`sock_diag` tells cookie and number, `/proc/<pid>/fd` who has it), looked for
     once as a socket is first seen and only among the processes of that group. What was closed before anybody looked goes to the process of that group that moves most, so the sum of an
@@ -2371,20 +2372,29 @@ is told by its driver, and where it tells nothing, by adding up what each progra
   of others run is told by the groups their processes are in, which anybody may read. The helper runs `systemctl --user` as that person, so nothing of theirs is run as root.
 - **The threads** of a process are read from `/proc/<pid>/task` once a second on a thread of their own, only while their list is open and the window is
   not put away. Their share of the processor is of the whole machine, as that of a process is.
-- **The past** is kept by the second for five minutes and by twelve seconds for an hour.
+- **The past** is kept by the second for five minutes and by twelve seconds for an hour. What was not read while another page was open is kept as unknown, and a curve goes on over it.
+- **A drive and a card of the network** are told one by one (`Drive`, `Link`): what each moves, how much of the time a drive works, and what is free on what is mounted from it.
+- **A curve** goes through averages over fixed spans of time (`graph.rs` of `vde-tasks`), two seconds each in the small graphs, and ends at what was seen last, in the same second as the
+  number beside it. Only its last five seconds still change their shape, all before them only slides. `soft_graph` of `vde-toolkit` draws it as a picture, which is kept and sent again only if a pixel of it changed.
+- **A row is a place, what it stands for is not.** The rows of a list are laid out anew with each look (`rows.rs`), and what is chosen, unfolded or acted on is kept as a `Subject`: an app, a window,
+  a process with when it began, or a person. So the chosen row stays chosen wherever the order takes it.
+- **The efficiency mode** is the lowest priority (19) for every process of an app. Going back needs the password where the kernel does not let a person raise it again.
+- **Who is signed in** is told by logind, asked for only while the page of users is open. Logging oneself out first lets what goes on come to an end, as the start menu does; another is logged out by
+  logind, which asks for the password.
+- **Startup apps** are the entries of `Beginners` of `vde-programs`, read and turned on a thread of their own once the page is opened.
 - **The window never reads.** A thread looks (`watch.rs` of `vde-tasks`) and hands over what it saw, services are asked for on one of their own, and icons are
   looked for on another, so that it opens and is moved at once on a machine that hardly answers. Nothing is read while the window is put away.
 - **A program is known by its windows too.** The compositor says which process a window is of (`process` of `vde_window_v1`, never for one of X11, whose
   process would be Xwayland), and `vde-tasks` hears of windows as a program of the shell does (`vde_lookout_v1`). What has a window is a program, the rest works in the background,
   and the parts of VDE and of the system are one row each.
-- **"Close" asks the windows to close, "End" stops every process of a program** at once and says first that work is lost. Neither is offered for the desktop itself
+- **"Close" asks the windows to close, "End task" stops every process of a program** at once and says first that work is lost. Neither is offered for the desktop itself
   or for what belongs to somebody else.
 - **Services** are those of the person's own systemd and, on a tab of their own, those of the system, which are read over its bus by anybody and changed with the
-  administrator's password. One that failed is said first. What needs the password is marked with a lock.
+  administrator's password. One that failed is said first, and how many did stands in the sidebar. What needs the password is marked with a lock.
 - **The log of a service** is `journalctl --follow` in the export form, read on a thread of its own and handed over in batches, the newest 5000 lines kept. The
   reader is ended once the page is left or the window put away. The list stays at its end while it is there (`App::stays_at_the_end`), so that one who
   scrolled back to read is left where they are.
-- **A narrow window** (below 720, or wider with larger text) folds the side list to its signs, and a page lets go of what is worth least: columns of a
+- **A narrow window** (below 720, or wider with larger text) folds the sidebar to its signs and small graphs, and a page lets go of what is worth least: columns of a
   table as the name needs their room, always keeping the one sorted by, and what stood beside something goes below it. It goes down to 480.
 
 ## Drawing
