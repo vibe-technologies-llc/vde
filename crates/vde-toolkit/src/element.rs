@@ -797,6 +797,14 @@ pub struct Typing<M> {
     pub entered: Option<M>,
 }
 
+#[derive(Clone)]
+pub struct TypedLine<M> {
+    pub typing: Typing<M>,
+    pub size: Size,
+    pub is_bold: bool,
+    pub tone: Tone,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Toggle<M> {
     pub text: String,
@@ -1043,6 +1051,7 @@ pub enum Element<M> {
     MutedTrack(Number, Turned<M, f64>),
     Choices(Vec<Choice<M>>, Option<usize>),
     Typing(Typing<M>),
+    TypedLine(Box<TypedLine<M>>),
     Secret(SecretTyping<M>),
     Pill(SecretTyping<M>),
     Spinner(Spinner<M>),
@@ -1263,6 +1272,7 @@ impl<M> fmt::Debug for Element<M> {
                 .field(&choices.len())
                 .finish(),
             Self::Typing(typing) => named("Typing", &typing.key),
+            Self::TypedLine(line) => named("TypedLine", &line.typing.key),
             Self::Secret(typing) => named("Secret", &typing.key),
             Self::Pill(typing) => named("Pill", &typing.key),
             Self::Drawn(_) => formatter.write_str("Drawn"),
@@ -2249,6 +2259,8 @@ impl<M> Element<M> {
                 control: Setting::Typed(typing),
                 ..
             } => done(ShownField::Plain(typing)),
+
+            Self::TypedLine(line) => done(ShownField::Plain(&line.typing)),
 
             Self::Secret(typing) | Self::Pill(typing) => done(ShownField::Secret(typing)),
             Self::Spinner(spinner) => done(ShownField::Number {

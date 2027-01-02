@@ -361,7 +361,7 @@ pub(super) fn ends_with_a_button<M>(element: &Element<M>) -> bool {
 pub(super) fn begins_with_a_field_or_button<M>(element: &Element<M>) -> bool {
     match element.bare() {
         Element::Button(button) => !button.text.is_empty(),
-        Element::Typing(_) => true,
+        Element::Typing(_) | Element::TypedLine(_) => true,
         Element::Several(Way::Down, all) => all.iter().any(begins_with_a_field_or_button),
 
         Element::Several(Way::Across | Way::Beside, all) => {

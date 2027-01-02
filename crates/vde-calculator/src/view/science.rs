@@ -1,11 +1,18 @@
-use vde_sums::Angles;
-use vde_toolkit::{Area, Element, Ground, Way, widgets::Icon};
+use std::rc::Rc;
 
-use super::{View, centred, choice, chosen_button};
+use vde_sums::Angles;
+use vde_toolkit::{
+    Area, Element, Ground, Menus, Room, Text, Tone, Way, Wide,
+    widgets::{Entry, Icon},
+};
+
+use super::{View, menu_button};
 use crate::{
     app::{Calculator, Message},
     words,
 };
+
+const HALF_GAP: f32 = 2.0;
 
 #[derive(Clone, Copy)]
 struct Sign {
@@ -58,75 +65,144 @@ const SECOND: [Sign; 15] = [
     sign("tanh", "tanh(", words::hyperbolic_tangent),
 ];
 
-const BESIDE: [usize; 15] = [0, 1, 2, 3, 4, 8, 5, 6, 7, 10, 11, 9, 12, 13, 14];
-
-pub fn below(app: &Calculator) -> View {
-    let head = vec![angles(app), second(app), erase()];
-    let signs: Vec<Sign> = shown(app).to_vec();
-
-    stacked_with(head, &signs, 5)
+pub fn stacked(app: &Calculator) -> View {
+    tray(
+        app,
+        30.0,
+        Room {
+            before: 8.0,
+            after: 8.0,
+            above: 8.0,
+            below: if app.has_keys() { 0.0 } else { 8.0 },
+        },
+    )
 }
 
-pub fn beside(app: &Calculator) -> View {
-    let all = shown(app);
-    let signs: Vec<Sign> = BESIDE.iter().map(|place| all[*place]).collect();
-    let head = vec![angles(app), second(app)];
-
-    stacked_with(head, &signs, 3)
+pub fn wide(app: &Calculator) -> View {
+    tray(
+        app,
+        36.0,
+        Room {
+            before: 8.0,
+            after: 0.0,
+            above: 8.0,
+            below: 8.0,
+        },
+    )
 }
 
-fn shown(app: &Calculator) -> &'static [Sign; 15] {
-    if app.is_second { &SECOND } else { &FIRST }
+fn tray(app: &Calculator, key_height: f32, room: Room) -> View {
+    let head = Element::with_room(
+        Room {
+            before: room.before,
+            after: room.after,
+            above: room.above,
+            below: 6.0 - HALF_GAP,
+        },
+        Element::row(vec![angles_menu(app), Element::Spread, second_button(app)]),
+    );
+
+    let signs = if app.is_second { &SECOND } else { &FIRST };
+    let rows: Vec<View> = signs
+        .chunks(5)
+        .map(|row| {
+            let keys = row
+                .iter()
+                .map(|sign| Element::around(HALF_GAP, HALF_GAP, key(*sign, key_height)))
+                .collect();
+
+            Element::Several(Way::Joined, keys)
+        })
+        .collect();
+
+    let grid = Element::with_room(
+        Room {
+            before: (room.before - HALF_GAP).max(0.0),
+            after: (room.after - HALF_GAP).max(0.0),
+            above: 0.0,
+            below: (room.below - HALF_GAP).max(0.0),
+        },
+        Element::stacked(rows),
+    );
+
+    Area {
+        is_from_the_top: true,
+        ..Area::of("tray", Element::stacked(vec![head, grid]))
+    }
+    .into()
 }
 
-fn stacked_with(head: Vec<View>, signs: &[Sign], across: usize) -> View {
-    const APART: f32 = 2.5;
-
-    let rows = signs.chunks(across).map(|row| {
-        let keys = row
-            .iter()
-            .map(|sign| Element::around(APART, APART, key(*sign)))
-            .collect();
-
-        Element::Several(Way::Joined, keys)
-    });
-    let head = Element::around(APART, APART, Element::row(head));
-
-    Element::stacked(std::iter::once(head).chain(rows).collect())
-}
-
-fn key(sign: Sign) -> View {
-    let area = Area {
+fn key(sign: Sign, tall: f32) -> View {
+    Area {
         ground: Ground::Button,
-        least: 30.0,
+        least: tall,
         means: Some(Message::Writes(sign.writes)),
         told: Some((sign.called)().to_owned()),
-        ..Area::of(format!("key:{}", sign.writes), centred(sign.shown))
+        ..Area::of(
+            format!("key:{}", sign.writes),
+            Element::Centred(Text {
+                text: sign.shown.to_owned(),
+                ..Text::default()
+            }),
+        )
+    }
+    .into()
+}
+
+fn angles_menu(app: &Calculator) -> View {
+    let current = app.choices.angles;
+    let label = match current {
+        Angles::Degrees => words::degrees(),
+        Angles::Radians => words::radians(),
     };
 
-    area.into()
+    let menu: Menus<Message> = Rc::new(move || {
+        vec![vec![
+            Entry {
+                means: Message::TurnsAngles(Angles::Degrees),
+                icon: if current == Angles::Degrees {
+                    Icon::Check
+                } else {
+                    Icon::Blank
+                },
+                text: words::degrees().to_owned(),
+                about: String::new(),
+                chords: Vec::new(),
+                marked: None,
+            },
+            Entry {
+                means: Message::TurnsAngles(Angles::Radians),
+                icon: if current == Angles::Radians {
+                    Icon::Check
+                } else {
+                    Icon::Blank
+                },
+                text: words::radians().to_owned(),
+                about: String::new(),
+                chords: Vec::new(),
+                marked: None,
+            },
+        ]]
+    });
+
+    menu_button("angles", label.to_owned(), 26.0, menu)
 }
 
-fn angles(app: &Calculator) -> View {
-    let choices = vec![
-        choice(words::degrees(), Message::TurnsAngles(Angles::Degrees)),
-        choice(words::radians(), Message::TurnsAngles(Angles::Radians)),
-    ];
-    let chosen = usize::from(app.choices.angles == Angles::Radians);
+fn second_button(app: &Calculator) -> View {
+    let tone = if app.is_second {
+        Tone::Accent
+    } else {
+        Tone::Plain
+    };
 
-    Element::Segmented(choices, Some(chosen))
-}
-
-fn second(app: &Calculator) -> View {
-    chosen_button(
-        None,
-        words::second_functions(),
-        app.is_second,
-        Message::TogglesSecond,
-    )
-    .told(words::second_functions_told())
-}
-
-fn erase() -> View {
-    Element::icon(Icon::Backspace, Some(Message::Erases)).told(words::erase())
+    Area {
+        wide: Wide::Snug,
+        least: 26.0,
+        around: (10.0, 0.0),
+        is_chosen: app.is_second,
+        means: Some(Message::TogglesSecond),
+        told: Some(words::second_functions_told().to_owned()),
+        ..Area::of("second", Element::toned(words::second_functions(), tone))
+    }
+    .into()
 }

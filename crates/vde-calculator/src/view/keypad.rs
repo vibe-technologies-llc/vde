@@ -1,22 +1,28 @@
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use vde_sums::DecimalMark;
 use vde_toolkit::{
-    Area, Drawn, Element, Ground, Text, Tone, Way,
-    widgets::{Icon, Size},
+    Area, Drawn, Element, Ground, Room, Way,
+    widgets::{Icon, Ink, mixed},
 };
 use vde_words::common;
 
-use super::{View, from_left_to_right, rail};
+use super::{SampleStyle, View, from_left_to_right, push_sample};
 use crate::{
     app::{Calculator, Message, Mode},
     words,
 };
 
+const GAP: f32 = 4.0;
+const HALF_GAP: f32 = 2.0;
+const PAD: f32 = 8.0;
+const KEY_RADIUS: f32 = 7.0;
+
 #[derive(Clone, Copy)]
 enum Key {
     Digit(&'static str),
     Operator(&'static str, fn() -> &'static str),
+    Bitwise(&'static str, &'static str),
     Brackets,
     Mark,
     Clear,
@@ -38,7 +44,15 @@ const PLAIN: [[Key; 4]; 5] = [
     [Key::Digit("0"), Key::Mark, Key::Erase, Key::Equals],
 ];
 
-const OF_PROGRAMMERS: [[Key; 6]; 4] = [
+const OF_PROGRAMMERS: [[Key; 6]; 5] = [
+    [
+        Key::Bitwise("AND", " & "),
+        Key::Bitwise("OR", " | "),
+        Key::Bitwise("XOR", " ^ "),
+        Key::Bitwise("NOT", "~"),
+        Key::Bitwise("<<", " << "),
+        Key::Bitwise(">>", " >> "),
+    ],
     [
         Key::Digit("A"),
         Key::Digit("B"),
@@ -73,196 +87,313 @@ const OF_PROGRAMMERS: [[Key; 6]; 4] = [
     ],
 ];
 
-const APART: f32 = 2.5;
-const AROUND: f32 = 8.0;
-pub const BESIDE_THE_KEYS: f32 = 7.0;
-
 pub fn keypad(app: &Calculator) -> View {
-    let rows = if app.mode == Mode::Programmer {
+    let rows: Vec<View> = if app.mode == Mode::Programmer {
         OF_PROGRAMMERS.iter().map(|row| row_of(app, row)).collect()
     } else {
         PLAIN.iter().map(|row| row_of(app, row)).collect()
     };
 
-    Element::gliding(
-        "keypad",
-        rail(
-            "keypad",
-            (BESIDE_THE_KEYS, AROUND),
-            0.0,
-            Element::stacked(rows),
-        ),
-    )
+    let grid = Element::with_room(
+        Room {
+            before: PAD - HALF_GAP,
+            after: PAD - HALF_GAP,
+            above: PAD - HALF_GAP,
+            below: PAD - HALF_GAP,
+        },
+        Element::stacked(rows),
+    );
+
+    Element::gliding("keypad", Area::of("keypad", grid).into())
 }
 
-pub fn height(app: &Calculator) -> f32 {
-    let rows = rows_of(app) as f32;
-
-    rows * (height_of_a_key(app) + 2.0 * APART) + 2.0 * AROUND
-}
-
-const fn rows_of(app: &Calculator) -> usize {
-    match app.mode {
-        Mode::Programmer => OF_PROGRAMMERS.len(),
-        Mode::Sheet | Mode::Units => PLAIN.len(),
-    }
-}
-
-fn height_of_a_key(app: &Calculator) -> f32 {
-    const LEAST: f32 = 24.0;
-    const MOST: f32 = 60.0;
-    const OF_THE_BARS: f32 = 110.0;
-    const OF_THE_FUNCTIONS: f32 = 148.0;
-    const FUNCTIONS_BESIDE_AND_THE_BARS: f32 = 363.0;
-    const BESIDE_THE_FUNCTIONS: f32 = 38.0;
-    const UNITS_AND_THE_BARS: f32 = 384.0;
-
+pub fn height_of_a_key(app: &Calculator) -> f32 {
     if app.has_a_tray_beside_the_keys() {
-        return BESIDE_THE_FUNCTIONS;
+        return 34.0;
     }
 
-    let has_functions_above = app.choices.is_scientific && !app.is_wide();
+    match app.mode {
+        Mode::Programmer => 34.0,
 
-    let (share, taken) = match app.mode {
-        Mode::Programmer => (0.3, OF_THE_BARS),
-        Mode::Sheet if has_functions_above => (0.62, OF_THE_BARS + OF_THE_FUNCTIONS),
-        Mode::Sheet | Mode::Units => (0.54, OF_THE_BARS),
-    };
+        Mode::Units => {
+            if app.height / app.text_share < 520.0 {
+                32.0
+            } else {
+                38.0
+            }
+        }
 
-    let left_by = |above: f32| app.height - above * app.text_share - 2.0 * AROUND;
-    let most = match app.mode {
-        Mode::Units => left_by(UNITS_AND_THE_BARS),
-        Mode::Sheet if app.has_a_tray_beside() => left_by(FUNCTIONS_BESIDE_AND_THE_BARS),
-        Mode::Sheet | Mode::Programmer => f32::MAX,
-    };
-    let room = ((app.height - taken * app.text_share) * share).min(most);
+        Mode::Sheet => {
+            let scaled_h = app.height / app.text_share;
 
-    (room / rows_of(app) as f32 - 2.0 * APART)
-        .clamp(LEAST, MOST)
-        .round()
+            if app.choices.is_scientific {
+                if scaled_h < 560.0 { 34.0 } else { 42.0 }
+            } else if scaled_h < 470.0 {
+                34.0
+            } else {
+                46.0
+            }
+        }
+    }
+}
+
+pub fn keypad_height(app: &Calculator) -> f32 {
+    if !app.has_keys() {
+        return 0.0;
+    }
+
+    let rows = 5.0;
+
+    rows * height_of_a_key(app) + (rows - 1.0) * GAP + 2.0 * PAD
 }
 
 fn row_of(app: &Calculator, keys: &[Key]) -> View {
     let keys = keys
         .iter()
-        .map(|key| Element::around(APART, APART, drawn(app, *key)))
+        .map(|key| Element::around(HALF_GAP, HALF_GAP, drawn(app, *key)))
         .collect();
 
     Element::Several(Way::Joined, from_left_to_right(keys))
 }
 
 fn drawn(app: &Calculator, key: Key) -> View {
-    const LARGE_FROM: f32 = 32.0;
-
-    let is_in_units = app.mode == Mode::Units;
     let tall = height_of_a_key(app);
-
-    let large = |shown: &str, tone| {
-        Element::Centred(Text {
-            text: shown.to_owned(),
-            size: if tall < LARGE_FROM {
-                Size::Plain
-            } else {
-                Size::Large
-            },
-            tone,
-            is_bold: false,
-        })
+    let font_px = if tall < 32.0 || app.text_share > 1.25 {
+        15.0
+    } else {
+        18.0
     };
+    let family = app.own.interface_font();
 
-    let (name, told, inner, means) = match key {
+    let (name, told, means, ground, inner) = match key {
         Key::Digit(digit) => {
             let is_usable = app.has_the_digit(digit);
+            let is_struck = app.active_key_is_struck(digit);
 
-            let tone = if is_usable { Tone::Plain } else { Tone::Faint };
+            let inner = key_face(
+                digit,
+                family,
+                tall,
+                font_px,
+                KeyTone::Digit(is_usable),
+                is_struck,
+            );
 
             (
                 digit,
                 digit,
-                large(digit, tone),
                 is_usable.then_some(Message::Digit(digit)),
+                Ground::Button,
+                inner,
             )
         }
 
-        Key::Operator(shown, told) => (
-            shown,
-            told(),
-            large(shown, Tone::Accent),
-            Some(Message::Writes(shown)),
-        ),
+        Key::Operator(shown, told) => {
+            let is_struck = app.active_key_is_struck(shown);
+            let inner = key_face(shown, family, tall, font_px, KeyTone::Operator, is_struck);
 
-        Key::Brackets => (
-            "brackets",
-            words::brackets(),
-            large("( )", Tone::Plain),
-            Some(Message::WritesABracket),
-        ),
+            (
+                shown,
+                told(),
+                Some(Message::Writes(shown)),
+                Ground::Button,
+                inner,
+            )
+        }
+
+        Key::Bitwise(shown, writes) => {
+            let inner = Element::Drawn(Drawn {
+                wide: None,
+                tall,
+                draw: Rc::new(move |rect, on| {
+                    on.middle(rect, shown, Ink::of(on.wear.accent_ink, on.wear.bar));
+                }),
+            });
+
+            (
+                shown,
+                shown,
+                Some(Message::Writes(writes)),
+                Ground::Clear,
+                inner,
+            )
+        }
+
+        Key::Brackets => {
+            let is_struck = app.active_key_is_struck("brackets");
+            let inner = key_face("( )", family, tall, font_px, KeyTone::Operator, is_struck);
+
+            (
+                "brackets",
+                words::brackets(),
+                Some(Message::WritesABracket),
+                Ground::Button,
+                inner,
+            )
+        }
 
         Key::Mark => {
             let mark = match app.decimal_mark() {
                 DecimalMark::Point => ".",
                 DecimalMark::Comma => ",",
             };
+            let is_struck = app.active_key_is_struck("mark");
+
+            let inner = key_face(mark, family, tall, font_px, KeyTone::Digit(true), is_struck);
 
             (
                 "mark",
                 words::decimal_mark(),
-                large(mark, Tone::Plain),
                 Some(Message::Writes(mark)),
+                Ground::Button,
+                inner,
             )
         }
 
-        Key::Clear => (
-            "clear",
-            common::clear(),
-            large("C", Tone::Danger),
-            Some(Message::ClearsTheLine),
-        ),
+        Key::Clear => {
+            let is_struck = app.active_key_is_struck("clear");
+            let inner = key_face("C", family, tall, font_px, KeyTone::Operator, is_struck);
 
-        Key::Erase => (
-            "erase",
-            words::erase(),
-            pictured(Icon::Backspace),
-            Some(Message::Erases),
-        ),
+            (
+                "clear",
+                common::clear(),
+                Some(Message::ClearsTheLine),
+                Ground::Button,
+                inner,
+            )
+        }
 
-        Key::Equals if is_in_units => (
-            "swap",
-            words::swap(),
-            pictured(Icon::UpAndDown),
-            Some(Message::Swaps),
-        ),
+        Key::Erase => {
+            let is_struck = app.active_key_is_struck("erase");
+            let side = if app.mode == Mode::Programmer {
+                17.0
+            } else {
+                18.0
+            };
 
-        Key::Equals => (
-            "equals",
-            words::equals(),
-            large("=", Tone::Accent),
-            Some(Message::Entered),
-        ),
+            let inner = Element::Drawn(Drawn {
+                wide: None,
+                tall,
+                draw: Rc::new(move |rect, on| {
+                    let behind = if is_struck {
+                        let lit = mixed(on.wear.ground, on.wear.text, 0.15);
+
+                        on.fill(rect, lit, on.of(KEY_RADIUS));
+                        lit
+                    } else {
+                        on.wear.raised
+                    };
+
+                    on.icon_within(rect, side, Icon::Backspace, on.wear.text, behind);
+                }),
+            });
+
+            (
+                "erase",
+                words::erase(),
+                Some(Message::Erases),
+                Ground::Button,
+                inner,
+            )
+        }
+
+        Key::Equals => {
+            let is_struck = app.active_key_is_struck("equals");
+            let inner = Element::Drawn(Drawn {
+                wide: None,
+                tall,
+                draw: Rc::new(move |rect, on| {
+                    let wear = *on.wear;
+                    let fill = if is_struck {
+                        mixed(wear.accent, wear.on_accent, 0.18)
+                    } else {
+                        wear.accent
+                    };
+
+                    on.fill(rect, fill, on.of(KEY_RADIUS));
+                    push_sample(
+                        on,
+                        rect,
+                        "=",
+                        SampleStyle {
+                            family: Arc::clone(&family),
+                            pixels: font_px,
+                            weight: 400,
+                            colour: wear.on_accent,
+                            behind: fill,
+                            centred: true,
+                        },
+                    );
+                }),
+            });
+
+            (
+                "equals",
+                words::equals(),
+                Some(Message::Entered),
+                Ground::Clear,
+                inner,
+            )
+        }
     };
 
-    let area = Area {
-        ground: Ground::Button,
+    Area {
+        ground,
         least: tall,
-        is_chosen: matches!(key, Key::Equals) && !is_in_units,
         means,
         told: Some(told.to_owned()),
         ..Area::of(format!("pad:{name}"), inner)
-    };
-
-    area.into()
+    }
+    .into()
 }
 
-fn pictured(icon: Icon) -> View {
-    const SIDE: f32 = 18.0;
+#[derive(Clone, Copy)]
+enum KeyTone {
+    Digit(bool),
+    Operator,
+}
 
+fn key_face(
+    shown: &'static str,
+    family: Arc<str>,
+    tall: f32,
+    font_px: f32,
+    tone: KeyTone,
+    is_struck: bool,
+) -> View {
     Element::Drawn(Drawn {
         wide: None,
-        tall: SIDE,
+        tall,
         draw: Rc::new(move |rect, on| {
-            let (ink, behind) = (on.wear.text, on.wear.raised);
+            let wear = *on.wear;
+            let behind = if is_struck {
+                let lit = mixed(wear.ground, wear.text, 0.15);
 
-            on.icon_within(rect, SIDE, icon, ink, behind);
+                on.fill(rect, lit, on.of(KEY_RADIUS));
+                lit
+            } else {
+                wear.raised
+            };
+
+            let ink = match tone {
+                KeyTone::Digit(true) => wear.text,
+                KeyTone::Digit(false) => mixed(behind, wear.text, 0.35),
+                KeyTone::Operator => wear.accent_ink,
+            };
+
+            push_sample(
+                on,
+                rect,
+                shown,
+                SampleStyle {
+                    family: Arc::clone(&family),
+                    pixels: font_px,
+                    weight: 400,
+                    colour: ink,
+                    behind,
+                    centred: true,
+                },
+            );
         }),
     })
 }

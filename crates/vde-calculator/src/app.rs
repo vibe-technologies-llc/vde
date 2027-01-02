@@ -2,7 +2,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use jiff::ZonedDateTime;
@@ -12,11 +12,11 @@ use vde_programs::own_icons;
 use vde_sums::{Angles, Answer, DecimalMark, Grouping, Room, Ways};
 use vde_toolkit::{
     About, Alone, App, AskedAgain, Command, Desk, Element, Fitted, Heeded, Input, Keys, Leaf,
-    OwnAsked, OwnSettings, Post, Resting, TitleButton, Tone,
+    OwnAsked, OwnSettings, Post, Resting, TitleButton,
     config::Settings,
     own_name,
     sheet::Change,
-    widgets::{Entry, Icon, Measure, Question, Rect},
+    widgets::{Entry, Icon, Measure, Question, Rect, Sketch},
 };
 use vde_words::{Numbers, common};
 
@@ -31,14 +31,11 @@ use crate::{
 
 pub const LINE: &str = "line";
 pub const SEARCH: &str = "search";
-pub const AMOUNT: &str = "amount";
 pub const ACTIVE: &str = "active";
 pub const MISTAKE: &str = "mistake";
 pub const WIDE_FROM: f32 = 520.0;
-pub const TALL_FROM: f32 = 545.0;
-pub const TRAY_BESIDE: f32 = 186.0;
-const PER_LETTER: f32 = 8.6;
-const AROUND_AN_ANSWER: f32 = 34.0;
+pub const LIVE_SIZES: [f32; 8] = [28.0, 26.0, 24.0, 22.0, 20.0, 18.0, 16.0, 14.0];
+const FLASH_OF_A_KEY: Duration = Duration::from_millis(120);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -61,6 +58,7 @@ pub enum Message {
     Loaded(Loaded),
     OwnIcons(Option<Picture>, Option<Picture>),
     NotKept,
+    About,
     Goes(Mode),
     Typed(String),
     Entered,
@@ -70,8 +68,10 @@ pub enum Message {
     InsertsIntoTheNewLine,
     CopiesTheAnswer,
     Copies(usize),
+    CopiesWithCalculation(usize),
     Removes(usize),
     PointedAt(usize, bool),
+    PointedUnit(usize, bool),
     ClearsTheSheet,
     PutsTheSheetBack,
     AsksToClearHistory,
@@ -94,9 +94,8 @@ pub enum Message {
     Flips(u32),
     InCategory(usize),
     From(usize),
-    To(usize),
-    Swaps,
     Amount(String),
+    UnitEntered,
     Own(OwnAsked),
     Nothing,
 }
@@ -110,7 +109,10 @@ pub struct Calculator {
     pub is_second: bool,
     pub sought: Option<String>,
     pub pointed: Option<usize>,
+    pub pointed_unit: Option<usize>,
+    pub unit_selected: bool,
     pub cleared_from: Option<usize>,
+    pub struck: Option<(&'static str, Instant)>,
     pub width: f32,
     pub height: f32,
     pub text_share: f32,
@@ -169,9 +171,12 @@ impl Default for Calculator {
             is_second: false,
             sought: None,
             pointed: None,
+            pointed_unit: None,
+            unit_selected: false,
             cleared_from: None,
-            width: 0.0,
-            height: 0.0,
+            struck: None,
+            width: 380.0,
+            height: 580.0,
             text_share: 1.0,
             now: ZonedDateTime::now(),
             dates: Dates::default(),
@@ -233,25 +238,22 @@ impl Calculator {
         self.choices.has_keys && self.sought.is_none()
     }
 
-    pub fn has_a_tray_beside(&self) -> bool {
-        let has_a_tray = self.mode == Mode::Sheet && self.choices.is_scientific && self.is_wide();
-
-        has_a_tray && !self.has_a_tray_beside_the_keys()
-    }
-
     pub fn has_a_tray_beside_the_keys(&self) -> bool {
-        self.mode == Mode::Sheet
-            && self.choices.is_scientific
-            && self.has_keys()
-            && self.is_wide()
-            && self.height / self.text_share < TALL_FROM
+        self.mode == Mode::Sheet && self.choices.is_scientific && self.has_keys() && self.is_wide()
     }
 
-    pub fn category(&self) -> (&'static Category, usize, usize) {
+    pub fn category(&self) -> (&'static Category, usize) {
         let place = self.choices.category.min(CATEGORIES.len() - 1);
-        let (from, to) = self.choices.pairs[place];
+        let active = self.choices.pairs[place]
+            .0
+            .min(CATEGORIES[place].units.len() - 1);
 
-        (&CATEGORIES[place], from, to)
+        (&CATEGORIES[place], active)
+    }
+
+    pub fn active_key_is_struck(&self, name: &str) -> bool {
+        self.struck
+            .is_some_and(|(key, until)| key == name && until > Instant::now())
     }
 
     pub fn found(&self) -> Vec<usize> {
@@ -266,7 +268,8 @@ impl Calculator {
             .iter()
             .enumerate()
             .filter(|(_, sum)| {
-                folded(&sum.typed).contains(&sought)
+                sought.is_empty()
+                    || folded(&sum.typed).contains(&sought)
                     || sum.answer.as_ref().is_some_and(|answer| {
                         folded(&answer.shown).contains(&sought)
                             || folded(&answer.copied).contains(&sought)
@@ -276,13 +279,18 @@ impl Calculator {
             .collect()
     }
 
-    fn fitted(&self, answer: &Answer, written: Written) -> String {
+    pub fn live_room(&self) -> f32 {
+        (self.width - 16.0 - 28.0).max(80.0)
+    }
+
+    fn fitted_for_room(&self, answer: &Answer, written: Written, room: f32) -> String {
         const BESIDE_THE_DIGITS: usize = 6;
         const FEWEST_DIGITS: usize = 3;
+        const AT_SMALLEST_STEP: f32 = 8.8;
 
-        let most = self.most_letters_of_an_answer();
+        let most = (room / (AT_SMALLEST_STEP * self.text_share)) as usize;
 
-        if answer.shown.chars().count() <= most {
+        if answer.shown.chars().count() <= most.max(1) {
             return answer.shown.clone();
         }
 
@@ -310,20 +318,29 @@ impl Calculator {
                 Base::Decimal => answer.shown.clone(),
                 base => programmer::literal(pattern, base, word),
             },
-            (written, _) => self.fitted(answer, written),
+            (written, _) => self.fitted_for_room(answer, written, self.live_room()),
         })
     }
 
-    pub fn live_answer(&self) -> Option<String> {
+    pub fn live_answer_parts(&self) -> Option<(String, Option<&'static str>)> {
         let answer = self.live.answer()?;
 
-        Some(match (self.written_now(), answer.pattern) {
+        match (self.written_now(), answer.pattern) {
             (Written::Word(word), Some(pattern)) if self.choices.base != Base::Decimal => {
-                programmer::literal(pattern, self.choices.base, word)
+                Some((programmer::literal(pattern, self.choices.base, word), None))
             }
 
-            (written, _) => self.fitted(answer, written),
-        })
+            (written, _) => {
+                let fitted = self.fitted_for_room(answer, written, self.live_room());
+                let number = answer
+                    .unit
+                    .and_then(|unit| fitted.strip_suffix(unit))
+                    .map_or(fitted.as_str(), str::trim_end)
+                    .to_owned();
+
+                Some((number, answer.unit))
+            }
+        }
     }
 
     pub fn pattern(&self) -> u64 {
@@ -380,13 +397,20 @@ impl Calculator {
         Some(self.copy_of(sum.answer.as_ref()?, sum.written))
     }
 
+    fn copy_with_calculation(&self, place: usize) -> Option<String> {
+        let sum = self.book().sums.get(place)?;
+        let shown = self.shown_answer(sum)?;
+
+        Some(format!("{} = {shown}", sum.typed))
+    }
+
     pub fn measured(&self, to: usize) -> Reading {
         const SHOWN: Room = Room {
             significant: 7,
             whole: 15,
         };
 
-        let (category, from, _) = self.category();
+        let (category, from) = self.category();
         let amount = self.choices.amount.trim();
 
         let (Some(from), Some(to)) = (category.units.get(from), category.units.get(to)) else {
@@ -407,48 +431,6 @@ impl Calculator {
             Err(trouble) if vde_sums::is_unfinished(amount, &trouble) => Reading::Unfinished,
             Err(trouble) => Reading::Mistake(trouble),
         }
-    }
-
-    pub fn rail(&self) -> f32 {
-        const USUAL: f32 = 118.0;
-
-        let book = self.book();
-        let from = if self.sought.is_some() {
-            0
-        } else {
-            book.cleared
-        };
-
-        let longest = book.sums[from..]
-            .iter()
-            .filter_map(|sum| self.shown_answer(sum))
-            .chain(self.live_answer())
-            .map(|shown| shown.chars().count())
-            .max()
-            .unwrap_or(0);
-
-        (longest as f32 * PER_LETTER * self.text_share + AROUND_AN_ANSWER)
-            .min(self.widest_rail())
-            .max(USUAL)
-            .round()
-    }
-
-    fn widest_rail(&self) -> f32 {
-        const WIDEST_SHARE: f32 = 0.56;
-
-        let tray = if self.has_a_tray_beside() {
-            TRAY_BESIDE
-        } else {
-            0.0
-        };
-
-        (self.width - tray).max(0.0) * WIDEST_SHARE
-    }
-
-    fn most_letters_of_an_answer(&self) -> usize {
-        let room = (self.widest_rail() - AROUND_AN_ANSWER).max(0.0);
-
-        (room / (PER_LETTER * self.text_share)) as usize
     }
 
     pub fn kept(&self) -> Kept {
@@ -483,7 +465,7 @@ impl Calculator {
         self.reread();
     }
 
-    fn goes(&mut self, mode: Mode) {
+    fn goes(&mut self, mode: Mode, desk: &mut Desk<Message>) {
         if self.mode == mode {
             return;
         }
@@ -491,13 +473,17 @@ impl Calculator {
         self.mode = mode;
         self.sought = None;
         self.pointed = None;
+        self.pointed_unit = None;
+        self.unit_selected = false;
         self.cleared_from = None;
         self.is_second = false;
         self.reread();
+        desk.give_the_keys_to_a_field(self.field());
     }
 
     fn commits(&mut self, desk: &mut Desk<Message>) {
         if self.mode == Mode::Units {
+            self.evaluates_unit();
             return;
         }
 
@@ -529,6 +515,24 @@ impl Calculator {
         self.shows_the_line(desk);
     }
 
+    fn evaluates_unit(&mut self) {
+        let amount = self.choices.amount.trim();
+
+        if amount.is_empty() {
+            return;
+        }
+
+        let ways = self.ways(Written::Plain(self.choices.angles));
+
+        if let Ok(answer) = vde_sums::reckoned(amount, &ways)
+            && answer.unit.is_none()
+            && answer.copied != amount
+        {
+            self.choices.amount = answer.copied;
+            self.keep();
+        }
+    }
+
     pub fn decimal_mark(&self) -> DecimalMark {
         self.ways(self.written_now()).decimal_mark
     }
@@ -537,18 +541,26 @@ impl Calculator {
         self.mode != Mode::Programmer || self.choices.base.has(digit)
     }
 
-    const fn field(&self) -> &'static str {
+    pub fn unit_field_key(&self) -> String {
+        let (category, active) = self.category();
+
+        format!("amount:{}", category.units[active].name)
+    }
+
+    fn field(&self) -> String {
         match self.mode {
-            Mode::Sheet | Mode::Programmer => LINE,
-            Mode::Units => AMOUNT,
+            Mode::Sheet | Mode::Programmer => LINE.to_owned(),
+            Mode::Units => self.unit_field_key(),
         }
     }
 
     fn writes(&mut self, text: impl Into<String>, desk: &mut Desk<Message>) {
+        let field = self.field();
+
         self.sought = None;
         self.is_second = false;
-        desk.write_into(self.field(), text);
-        desk.give_the_keys_to_a_field(self.field());
+        desk.write_into(field.clone(), text);
+        desk.give_the_keys_to_a_field(field);
     }
 
     fn writes_what_fits(
@@ -556,10 +568,12 @@ impl Calculator {
         fits: impl FnOnce(&str, &str) -> Fitted + 'static,
         desk: &mut Desk<Message>,
     ) {
+        let field = self.field();
+
         self.sought = None;
         self.is_second = false;
-        desk.write_fitted(self.field(), fits);
-        desk.give_the_keys_to_a_field(self.field());
+        desk.write_fitted(field.clone(), fits);
+        desk.give_the_keys_to_a_field(field);
     }
 
     fn writes_a_digit(&mut self, digit: &'static str, desk: &mut Desk<Message>) {
@@ -713,18 +727,25 @@ impl Calculator {
         self.reread();
     }
 
-    fn pairs(&mut self, change: impl FnOnce((usize, usize)) -> (usize, usize)) {
-        let (_, from, to) = self.category();
+    fn chooses_unit(&mut self, unit: usize, desk: &mut Desk<Message>) {
+        let (category, current) = self.category();
         let place = self.choices.category.min(CATEGORIES.len() - 1);
 
-        let (next_from, next_to) = change((from, to));
+        if unit >= category.units.len() || unit == current {
+            desk.give_the_keys_to_a_field(self.unit_field_key());
+            return;
+        }
 
-        self.choices.pairs[place] = if next_from == next_to {
-            (to, from)
-        } else {
-            (next_from, next_to)
-        };
+        if let Some(answer) = self.measured(unit).answer() {
+            self.choices.amount = answer.copied.clone();
+        }
+
+        let other = self.choices.pairs[place].1;
+
+        self.choices.pairs[place] = (unit, if other == unit { current } else { other });
+        self.unit_selected = true;
         self.keep();
+        desk.give_the_keys_to_a_field(self.unit_field_key());
     }
 
     fn learns(&mut self, loaded: Loaded, desk: &mut Desk<Message>) {
@@ -754,6 +775,10 @@ impl Calculator {
         }
     }
 
+    fn flash_key(&mut self, name: &'static str) {
+        self.struck = Some((name, Instant::now() + FLASH_OF_A_KEY));
+    }
+
     fn does(&mut self, message: Message, desk: &mut Desk<Message>) {
         match message {
             Message::AskedAgain(AskedAgain { token, .. }) => {
@@ -770,9 +795,10 @@ impl Calculator {
             }
 
             Message::NotKept => desk.say(words::history_not_kept()),
+            Message::About => desk.show_the_about(),
 
             Message::Goes(mode) => {
-                self.goes(mode);
+                self.goes(mode, desk);
                 self.shows_the_line(desk);
             }
 
@@ -803,6 +829,13 @@ impl Calculator {
                 }
             }
 
+            Message::CopiesWithCalculation(place) => {
+                if let Some(both) = self.copy_with_calculation(place) {
+                    desk.copy(both);
+                    desk.say(words::copied());
+                }
+            }
+
             Message::Removes(place) => {
                 self.book_mut().edit(place);
                 self.book_mut().remove_the_edited();
@@ -817,6 +850,14 @@ impl Calculator {
                     self.pointed = Some(place);
                 } else if self.pointed == Some(place) {
                     self.pointed = None;
+                }
+            }
+
+            Message::PointedUnit(place, is_pointed) => {
+                if is_pointed {
+                    self.pointed_unit = Some(place);
+                } else if self.pointed_unit == Some(place) {
+                    self.pointed_unit = None;
                 }
             }
 
@@ -855,11 +896,12 @@ impl Calculator {
                 self.sought = None;
                 self.keep();
                 self.reread();
+                desk.give_the_keys_to_a_field(LINE);
             }
 
             Message::Searches => {
                 if self.mode == Mode::Units {
-                    self.goes(Mode::Sheet);
+                    self.goes(Mode::Sheet, desk);
                 }
 
                 self.sought = match self.sought {
@@ -892,7 +934,7 @@ impl Calculator {
 
             Message::TogglesScience => {
                 if self.mode != Mode::Sheet {
-                    self.goes(Mode::Sheet);
+                    self.goes(Mode::Sheet, desk);
                     self.choices.is_scientific = true;
                 } else {
                     self.choices.is_scientific = !self.choices.is_scientific;
@@ -905,7 +947,6 @@ impl Calculator {
 
             Message::TogglesSecond => self.is_second = !self.is_second,
             Message::Writes(text) => self.writes_after_an_answer(text, desk),
-
             Message::Digit(digit) => self.writes_a_digit(digit, desk),
             Message::WritesABracket => self.writes_what_fits(bracket_between, desk),
             Message::ClearsTheLine => self.clears_the_line(desk),
@@ -917,8 +958,10 @@ impl Calculator {
             }
 
             Message::Erases => {
-                desk.erase_in(self.field());
-                desk.give_the_keys_to_a_field(self.field());
+                let field = self.field();
+
+                desk.erase_in(field.clone());
+                desk.give_the_keys_to_a_field(field);
             }
 
             Message::Sized(bits) => {
@@ -939,25 +982,28 @@ impl Calculator {
             Message::Shows(base) => {
                 self.choices.base = base;
                 self.keep();
+                desk.give_the_keys_to_a_field(LINE);
             }
 
             Message::Flips(bit) => self.flips(bit),
 
             Message::InCategory(place) => {
                 self.choices.category = place;
+                self.pointed_unit = None;
+                self.unit_selected = false;
                 self.keep();
-                desk.give_the_keys_to_a_field(AMOUNT);
+                desk.give_the_keys_to_a_field(self.unit_field_key());
             }
 
-            Message::From(unit) => self.pairs(|(_, to)| (unit, to)),
-            Message::To(unit) => self.pairs(|(from, _)| (from, unit)),
-            Message::Swaps => self.pairs(|(from, to)| (to, from)),
+            Message::From(unit) => self.chooses_unit(unit, desk),
 
             Message::Amount(amount) => {
+                self.unit_selected = false;
                 self.choices.amount = amount;
                 self.keep();
             }
 
+            Message::UnitEntered => self.evaluates_unit(),
             Message::Own(asked) => self.own.update(asked, desk),
             Message::Nothing => {}
         }
@@ -967,9 +1013,11 @@ impl Calculator {
         let held = event.modifiers.without_locks();
         let keys = desk.who_has_the_keys().clone();
 
-        let is_in_the_line = matches!(&keys, Keys::Field(key) if key == LINE);
+        let is_searching = self.sought.is_some();
+        let is_in_line = matches!(&keys, Keys::Field(key) if key == LINE);
+        let is_in_search = matches!(&keys, Keys::Field(key) if key == SEARCH);
+        let is_in_field = matches!(&keys, Keys::Field(_));
         let is_nowhere = keys == Keys::Nowhere;
-        let takes_no_text = matches!(keys, Keys::Field(_));
         let has_lines = self.mode != Mode::Units;
 
         let is_control = held == Modifiers::CONTROL;
@@ -981,12 +1029,22 @@ impl Calculator {
                 .chars()
                 .any(|letter| letter.is_control() || letter.is_whitespace());
 
+        if !is_searching
+            && !is_in_search
+            && (is_plain || held == Modifiers::SHIFT)
+            && let Some(key) = keypad_key_of(event, self.mode)
+        {
+            self.flash_key(key);
+        }
+
         let message = match event.key {
             Key::Letter('s') if is_control => Message::TogglesScience,
             Key::PageDown if is_control => Message::Goes(self.mode.beside(1)),
             Key::PageUp if is_control => Message::Goes(self.mode.beside(-1)),
 
-            Key::Letter('c') if is_control && has_lines && !desk.has_marked_text() => {
+            Key::Letter('c')
+                if is_control && has_lines && !is_in_search && !desk.has_marked_text() =>
+            {
                 let of_a_row = match &keys {
                     Keys::Area(key) => place_of_a_row(key),
                     _ => None,
@@ -1000,9 +1058,11 @@ impl Calculator {
             }
 
             Key::Enter if is_control && has_lines => Message::InsertsIntoTheNewLine,
-            Key::Enter if is_plain && has_lines && is_nowhere => Message::Entered,
+            Key::Enter if is_plain && has_lines && !is_searching && is_nowhere => Message::Entered,
 
-            Key::Up | Key::Down if is_plain && is_in_the_line => {
+            Key::Up | Key::Down
+                if is_plain && has_lines && !is_searching && (is_in_line || is_nowhere) =>
+            {
                 let step = if event.key == Key::Up {
                     Step::Earlier
                 } else {
@@ -1015,10 +1075,10 @@ impl Calculator {
                 Message::Nothing
             }
 
-            _ if is_text && !takes_no_text => {
-                let field = if has_lines { LINE } else { AMOUNT };
+            _ if is_text && !is_searching && !is_in_field => {
+                let field = self.field();
 
-                desk.write_into(field, event.text.clone());
+                desk.write_into(field.clone(), event.text.clone());
                 desk.give_the_keys_to_a_field(field);
                 Message::Nothing
             }
@@ -1030,40 +1090,33 @@ impl Calculator {
     }
 
     pub fn menu_of_the_window(&self) -> Vec<Vec<Entry<Message>>> {
-        let has_lines = self.mode != Mode::Units;
-        let chord = |modifiers, key| Chord::new(modifiers, key).to_string();
+        let keys_icon = if self.choices.has_keys {
+            Icon::Check
+        } else {
+            Icon::Keys
+        };
 
-        let of_the_answer = vec![
-            keyed(
-                entry(Icon::Copy, words::copy_answer(), Message::CopiesTheAnswer),
-                chord(Modifiers::CONTROL, Key::Letter('c')),
+        let sheet = vec![
+            entry(
+                keys_icon,
+                words::show_number_keys(),
+                Message::TogglesTheKeys,
             ),
+            entry(Icon::Trash, words::clear_sheet(), Message::ClearsTheSheet),
+        ];
+        let program = vec![
             keyed(
                 entry(
-                    Icon::Undo,
-                    words::insert_last_answer(),
-                    Message::InsertsTheLast,
+                    Icon::Settings,
+                    common::settings(),
+                    Message::Own(OwnAsked::Open),
                 ),
-                chord(Modifiers::CONTROL | Modifiers::SHIFT, Key::Letter('v')),
+                Chord::new(Modifiers::CONTROL, Key::Letter(',')).to_string(),
             ),
-        ];
-        let of_history = vec![
-            keyed(
-                entry(Icon::Search, words::find_in_history(), Message::Searches),
-                chord(Modifiers::CONTROL, Key::Letter('f')),
-            ),
-            entry(
-                Icon::Trash,
-                words::clear_history(),
-                Message::AsksToClearHistory,
-            ),
+            entry(Icon::Info, words::about_calculator(), Message::About),
         ];
 
-        if has_lines {
-            vec![of_the_answer, of_history]
-        } else {
-            vec![of_history]
-        }
+        vec![sheet, program]
     }
 }
 
@@ -1103,8 +1156,8 @@ impl App for Calculator {
         let taller = (self.text_share - 1.0).max(0.0) * TALLER_FOR_LARGE_TEXT;
 
         Size {
-            width: 340,
-            height: 480 + taller.round() as i32,
+            width: 300,
+            height: 420 + taller.round() as i32,
         }
     }
 
@@ -1115,6 +1168,33 @@ impl App for Calculator {
         self.width = width;
         self.height = height;
         has_changed
+    }
+
+    fn stays_at_the_end(&self, region: &str) -> bool {
+        matches!(region, "sheet" | "programmer-sheet")
+    }
+
+    fn catches_up(&mut self) -> bool {
+        let Some((_, until)) = self.struck else {
+            return false;
+        };
+
+        if Instant::now() >= until {
+            self.struck = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn catches_up_at(&self) -> Option<Instant> {
+        self.struck.map(|(_, until)| until)
+    }
+
+    fn draw_what_is_behind(&self, whole: Rect, on: &mut Sketch<'_>) {
+        if !self.own.is_in_front() {
+            on.fill(whole, on.wear.bar, 0.0);
+        }
     }
 
     fn page(&self) -> String {
@@ -1151,10 +1231,12 @@ impl App for Calculator {
             Input::Key(event) => self.takes_a_key(event, desk),
 
             Input::Text(text)
-                if self.mode != Mode::Units
-                    && !matches!(desk.who_has_the_keys(), Keys::Field(_)) =>
+                if self.sought.is_none() && !matches!(desk.who_has_the_keys(), Keys::Field(_)) =>
             {
-                self.writes(text, desk);
+                let field = self.field();
+
+                desk.write_into(field.clone(), text);
+                desk.give_the_keys_to_a_field(field);
                 Some(Message::Nothing)
             }
 
@@ -1176,28 +1258,12 @@ impl App for Calculator {
             return Vec::new();
         }
 
-        let mut buttons = Vec::new();
-
-        if self.mode != Mode::Units {
-            buttons.push(TitleButton {
-                chord: Some(Chord::new(Modifiers::CONTROL, Key::Letter('f'))),
-                means: Some(Message::Searches),
-                tone: if self.sought.is_some() {
-                    Tone::Accent
-                } else {
-                    Tone::Plain
-                },
-                ..TitleButton::of(Icon::Search, words::find_in_history())
-            });
-        }
-
         let entries = self.menu_of_the_window();
 
-        buttons.push(TitleButton {
+        vec![TitleButton {
             menu: Some(Rc::new(move || entries.clone())),
             ..TitleButton::of(Icon::More, words::more())
-        });
-        buttons
+        }]
     }
 
     fn menu(&self) -> Vec<Vec<Entry<Message>>> {
@@ -1243,7 +1309,7 @@ impl App for Calculator {
                 '4',
             ),
             with_control(
-                Icon::Search,
+                Icon::History,
                 words::find_in_history(),
                 Message::Searches,
                 'f',
@@ -1283,7 +1349,10 @@ impl App for Calculator {
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
         self.own.settled(settings);
-        self.text_share = settings.text_of(&own_name()).share() as f32;
+
+        let text = settings.text_of(&own_name());
+
+        self.text_share = text.share() as f32;
         self.dates = Dates::of_the_person(settings.time.hours);
 
         let numbers = vde_words::numbers();
@@ -1330,6 +1399,43 @@ pub fn place_of_a_row(key: &str) -> Option<usize> {
         .or_else(|| key.strip_prefix("answer:"))?
         .parse()
         .ok()
+}
+
+fn keypad_key_of(event: &KeyEvent, mode: Mode) -> Option<&'static str> {
+    match event.key {
+        Key::Enter => return Some("equals"),
+        Key::Backspace => return Some("erase"),
+        Key::Delete => return Some("clear"),
+        _ => {}
+    }
+
+    match event.text.as_str() {
+        "0" => Some("0"),
+        "1" => Some("1"),
+        "2" => Some("2"),
+        "3" => Some("3"),
+        "4" => Some("4"),
+        "5" => Some("5"),
+        "6" => Some("6"),
+        "7" => Some("7"),
+        "8" => Some("8"),
+        "9" => Some("9"),
+        "." | "," => Some("mark"),
+        "+" => Some("+"),
+        "-" | "−" => Some("−"),
+        "*" | "×" => Some("×"),
+        "/" | "÷" => Some("÷"),
+        "%" => Some("%"),
+        "(" | ")" => Some("brackets"),
+        "=" => Some("equals"),
+        "a" | "A" if mode == Mode::Programmer => Some("A"),
+        "b" | "B" if mode == Mode::Programmer => Some("B"),
+        "c" | "C" if mode == Mode::Programmer => Some("C"),
+        "d" | "D" if mode == Mode::Programmer => Some("D"),
+        "e" | "E" if mode == Mode::Programmer => Some("E"),
+        "f" | "F" if mode == Mode::Programmer => Some("F"),
+        _ => None,
+    }
 }
 
 fn ways_of(numbers: &Numbers, written: Written) -> Ways {

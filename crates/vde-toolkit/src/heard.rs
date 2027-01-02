@@ -954,6 +954,8 @@ fn node_of<M>(
             key,
             typed,
             field: within,
+            size,
+            is_bold,
             ..
         } => match (typed, around.fields.get(key)) {
             (
@@ -970,13 +972,14 @@ fn node_of<M>(
                 } else {
                     within.x - target.rect.x
                 };
+                let measure = around.measure.as_plain(*size, *is_bold);
                 let mut written = written_in(field);
 
                 written.seen = vec![seen_in_a_field(
                     field,
                     *within,
                     (target.rect, inset),
-                    around.measure,
+                    &measure,
                 )];
 
                 node.acts.mark = true;

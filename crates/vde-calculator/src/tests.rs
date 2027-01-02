@@ -1,10 +1,12 @@
+use std::time::Duration;
+
 use vde_core::{Key, KeyEvent, Modifiers, Stroke};
 use vde_sums::{Angles, Word};
 use vde_toolkit::{
-    Offscreen, Wish,
+    App, Offscreen, Wish,
     config::Settings,
     wayland::{Pointed, PointerButton},
-    widgets::Measure,
+    widgets::{Measure, Shape},
 };
 use vde_words::Language;
 
@@ -21,11 +23,11 @@ struct Window {
 
 impl Window {
     fn open() -> Self {
-        let mut face = Offscreen::of(
-            Calculator::default(),
-            &Settings::default(),
-            Measure::like(1.0, 8.0, 17.0),
-        );
+        Self::open_with(&Settings::default(), Measure::like(1.0, 8.0, 17.0))
+    }
+
+    fn open_with(settings: &Settings, measure: Measure) -> Self {
+        let mut face = Offscreen::of(Calculator::default(), settings, measure);
 
         face.is_sized(380, 580);
         Self { face }
@@ -109,6 +111,15 @@ impl Window {
         self.face.wishes()
     }
 
+    fn live_answer(&self) -> Option<String> {
+        let (number, unit) = self.app().live_answer_parts()?;
+
+        Some(match unit {
+            Some(unit) => format!("{number} {unit}"),
+            None => number,
+        })
+    }
+
     fn shows_above(&self, row: &str, below: &str) -> bool {
         let row = self.face.lies_where(row).unwrap();
         let below = self.face.lies_where(below).unwrap();
@@ -126,13 +137,17 @@ fn kept_sum(typed: &str, at: u64) -> Sum {
     }
 }
 
+fn pad(key: &str) -> String {
+    format!("pad:{key}")
+}
+
 #[test]
 fn a_sum_is_answered_as_it_is_typed_and_kept_with_enter() {
     let mut window = Window::open();
 
     window.types("1480 - 325");
 
-    assert_eq!(window.app().live_answer().as_deref(), Some("1,155"));
+    assert_eq!(window.live_answer().as_deref(), Some("1,155"));
 
     window.presses(Key::Enter);
 
@@ -199,7 +214,7 @@ fn the_last_answer_is_inserted_where_the_cursor_is() {
     window.strikes(Key::Letter('v'), Modifiers::CONTROL | Modifiers::SHIFT);
 
     assert_eq!(window.line(), "(1/3)*3");
-    assert_eq!(window.app().live_answer().as_deref(), Some("1"));
+    assert_eq!(window.live_answer().as_deref(), Some("1"));
 }
 
 #[test]
@@ -370,11 +385,11 @@ fn angles_are_read_as_the_toggle_says() {
 
     window.types("sin(30)");
 
-    assert_eq!(window.app().live_answer().as_deref(), Some("0.5"));
+    assert_eq!(window.live_answer().as_deref(), Some("0.5"));
 
     window.says(Message::TurnsAngles(Angles::Radians));
 
-    assert_ne!(window.app().live_answer().as_deref(), Some("0.5"));
+    assert_ne!(window.live_answer().as_deref(), Some("0.5"));
 }
 
 #[test]
@@ -396,7 +411,7 @@ fn a_programmer_reckons_in_words_and_turns_single_bits_over() {
     window.types("0xFF ^ 0x0F");
 
     assert_eq!(window.app().mode, Mode::Programmer);
-    assert_eq!(window.app().live_answer().as_deref(), Some("0xF0"));
+    assert_eq!(window.live_answer().as_deref(), Some("0xF0"));
     assert_eq!(window.app().pattern(), 0xF0);
 
     window.says(Message::Flips(15));
@@ -407,7 +422,7 @@ fn a_programmer_reckons_in_words_and_turns_single_bits_over() {
     window.says(Message::Shows(Base::Decimal));
     window.says(Message::TogglesSigned);
 
-    assert_eq!(window.app().live_answer().as_deref(), Some("-32,528"));
+    assert_eq!(window.live_answer().as_deref(), Some("-32,528"));
 }
 
 #[test]
@@ -420,7 +435,7 @@ fn an_operator_on_an_empty_line_goes_on_from_the_last_answer() {
     window.types("2");
 
     assert_eq!(window.line(), "0xC8 << 2");
-    assert_eq!(window.app().live_answer().as_deref(), Some("0x320"));
+    assert_eq!(window.live_answer().as_deref(), Some("0x320"));
 }
 
 #[test]
@@ -436,39 +451,40 @@ fn the_sheet_and_the_programmer_keep_their_own_lines() {
 }
 
 #[test]
-fn an_amount_is_turned_into_the_chosen_unit_as_it_is_typed() {
+fn any_unit_can_be_typed_into_and_all_others_follow_at_once() {
     let mut window = Window::open();
 
     window.strikes(Key::Letter('4'), Modifiers::CONTROL);
     window.strikes(Key::Letter('a'), Modifiers::CONTROL);
     window.types("5.5");
 
-    let (_, _, to) = window.app().category();
-    let shown = window
+    let miles = window
         .app()
-        .measured(to)
+        .measured(4)
+        .answer()
+        .map(|answer| answer.shown.clone());
+    let meters = window
+        .app()
+        .measured(1)
         .answer()
         .map(|answer| answer.shown.clone());
 
-    assert_eq!(shown.as_deref(), Some("3.417542 mi"));
+    assert_eq!(miles.as_deref(), Some("3.417542 mi"));
+    assert_eq!(meters.as_deref(), Some("5,500 m"));
 
-    window.says(Message::Swaps);
-
-    let (_, from, to) = window.app().category();
-
-    assert_eq!((from, to), (4, 0));
-}
-
-#[test]
-fn choosing_the_unit_that_is_on_the_other_side_turns_the_two_round() {
-    let mut window = Window::open();
-
-    window.says(Message::Goes(Mode::Units));
     window.says(Message::From(4));
 
-    let (_, from, to) = window.app().category();
+    assert_eq!(window.app().category().1, 4);
 
-    assert_eq!((from, to), (4, 0));
+    window.types("1");
+
+    let km = window
+        .app()
+        .measured(0)
+        .answer()
+        .map(|answer| answer.shown.clone());
+
+    assert_eq!(km.as_deref(), Some("1.609344 km"));
 }
 
 #[test]
@@ -559,27 +575,15 @@ fn an_answer_is_grouped_as_the_language_groups_numbers() {
     window.types("1234567 + 0,5");
 
     assert_eq!(
-        window.app().live_answer().as_deref(),
+        window.live_answer().as_deref(),
         Some("1\u{202f}234\u{202f}567,5")
     );
+
+    vde_words::settle(Some(Language::English));
 }
 
 #[test]
-fn the_rail_widens_for_a_long_answer_and_no_further_than_it_may() {
-    let mut window = Window::open();
-
-    window.types("1");
-
-    let usual = window.app().rail();
-
-    window.types("8446744073709551616");
-
-    assert!(window.app().rail() > usual);
-    assert!(window.app().rail() <= 380.0 * 0.6);
-}
-
-#[test]
-fn a_line_can_be_copied_and_taken_away_by_its_menu() {
+fn a_line_can_be_copied_with_its_calculation_and_taken_away_by_its_menu() {
     let mut window = Window::open();
 
     window.reckons("2 + 2");
@@ -588,6 +592,14 @@ fn a_line_can_be_copied_and_taken_away_by_its_menu() {
     window.says(Message::Copies(0));
 
     assert!(window.wishes().contains(&Wish::Copy("4".to_owned())));
+
+    window.says(Message::CopiesWithCalculation(0));
+
+    assert!(
+        window
+            .wishes()
+            .contains(&Wish::Copy("2 + 2 = 4".to_owned()))
+    );
 
     window.says(Message::Removes(0));
 
@@ -602,17 +614,18 @@ fn the_line_being_typed_and_what_is_wrong_with_it_stay_in_sight_as_the_sheet_fil
         window.reckons("1 + 1");
     }
 
-    assert!(window.shows_above("active", "foot"));
+    assert!(window.shows_above("active", "keypad"));
 
     window.reckons("1 / 0");
 
-    assert!(window.shows_above("mistake", "foot"));
+    assert!(window.shows_above("mistake", "keypad"));
 }
 
 #[test]
 fn the_line_being_typed_stays_in_sight_when_the_bit_grid_grows() {
     let mut window = Window::open();
 
+    window.face.is_sized(380, 700);
     window.says(Message::Goes(Mode::Programmer));
 
     for _ in 0..3 {
@@ -621,7 +634,7 @@ fn the_line_being_typed_stays_in_sight_when_the_bit_grid_grows() {
 
     window.says(Message::Sized(64));
 
-    assert!(window.shows_above("active", "word"));
+    assert!(window.shows_above("active", "bits"));
 }
 
 #[test]
@@ -633,11 +646,7 @@ fn the_bit_grid_leaves_room_for_the_line_in_a_window_too_low_for_both() {
     window.says(Message::Sized(64));
     window.reckons("1 + 1");
 
-    assert!(window.shows_above("active", "word"));
-}
-
-fn pad(key: &str) -> String {
-    format!("pad:{key}")
+    assert!(window.shows_above("active", "word-bar"));
 }
 
 #[test]
@@ -679,7 +688,7 @@ fn the_keys_of_a_programmer_write_numbers_in_the_base_that_is_shown() {
     }
 
     assert_eq!(window.line(), "0xFF−0xA");
-    assert_eq!(window.app().live_answer().as_deref(), Some("0xF5"));
+    assert_eq!(window.live_answer().as_deref(), Some("0xF5"));
 
     window.says(Message::Shows(Base::Binary));
     window.clicks(&pad("clear"));
@@ -710,56 +719,140 @@ fn the_keys_write_the_amount_to_convert_and_can_be_put_away() {
 }
 
 #[test]
-fn both_units_are_in_sight_above_the_keys_in_a_window_of_the_usual_size() {
-    const BOTH_UNITS: f32 = 290.0;
-
+fn units_list_is_in_sight_above_the_keys_in_a_window_of_the_usual_size() {
     let mut window = Window::open();
 
+    window.face.is_sized(380, 620);
     window.says(Message::Goes(Mode::Units));
 
-    let bar = window.face.lies_where("sub-bar").unwrap();
+    let bar = window.face.lies_where("units-bar").unwrap();
     let keys = window.face.lies_where("keypad").unwrap();
 
-    assert!(keys.y - bar.bottom() >= BOTH_UNITS);
-    assert!(keys.bottom() <= 580.0);
+    assert!(keys.y - bar.bottom() >= 260.0);
+    assert!(keys.bottom() <= 620.0);
 }
 
 #[test]
 fn the_keys_and_the_line_being_typed_are_in_sight_in_a_wide_and_low_window() {
-    for height in [480, 500, 544, 545, 560, 640] {
+    for height in [480, 500, 520, 560, 640] {
         let mut window = Window::open();
 
         window.says(Message::TogglesScience);
-        window.face.is_sized(548, height);
+        window.face.is_sized(680, height);
         window.reckons("1 + 1");
 
-        let foot = window.face.lies_where("foot").unwrap();
+        let keys = window.face.lies_where("keypad").unwrap();
 
         assert!(window.shows_above("sub-bar", "active"), "{height}");
         assert!(window.shows_above("active", "keypad"), "{height}");
-        assert!(window.shows_above("keypad", "foot"), "{height}");
-        assert!(foot.bottom() <= height as f32, "{height}");
+        assert!(keys.bottom() <= height as f32, "{height}");
     }
 }
 
 #[test]
-fn an_answer_too_long_for_its_column_is_written_shorter_and_copied_whole() {
+fn a_long_answer_shrinks_to_fit_without_cutting_and_copies_whole() {
+    for share in [1.0_f64, 1.5] {
+        let mut settings = Settings::default();
+
+        settings.text.size = share;
+
+        let measure = Measure::like(1.0, 8.0 * share as f32, 17.0 * share as f32);
+        let mut sizes = Vec::new();
+
+        for (expr, expected_copied) in [
+            ("12345", "12345"),
+            ("123456789012345", "123456789012345"),
+            (
+                "100000000000000 * 1000000000000000",
+                "100000000000000000000000000000",
+            ),
+        ] {
+            let mut window = Window::open_with(&settings, measure.clone());
+
+            window.face.is_sized(300, 420);
+            window.types(expr);
+
+            let (drawn_number, _) = window.app().live_answer_parts().unwrap();
+            let active = window.face.lies_where("active").unwrap();
+
+            let sample = window
+                .face
+                .shapes()
+                .into_iter()
+                .find_map(|shape| match shape {
+                    Shape::Sample(sample) if *sample.text == drawn_number => Some(*sample),
+                    _ => None,
+                })
+                .expect("drawn live result sample");
+
+            assert!(
+                sample.rect.x >= active.x,
+                "share={share} expr={expr} left={} active={}",
+                sample.rect.x,
+                active.x
+            );
+            assert!(
+                sample.rect.right() <= active.right(),
+                "share={share} expr={expr} right={} active={}",
+                sample.rect.right(),
+                active.right()
+            );
+            assert!(sample.rect.width <= active.width);
+            assert!(!sample.text.contains('…'));
+            assert_eq!(window.app().answer_to_copy().unwrap(), expected_copied);
+
+            sizes.push(sample.pixels);
+        }
+
+        assert!(sizes[0] >= sizes[1], "share={share} sizes={sizes:?}");
+        assert!(sizes[0] > sizes[1] || share == 1.0 && sizes[1] <= 28.0);
+
+        let mut window = Window::open_with(&settings, measure);
+
+        window.face.is_sized(300, 420);
+        window.types("123456789012345678901234567890");
+
+        let (drawn_number, _) = window.app().live_answer_parts().unwrap();
+        let active = window.face.lies_where("active").unwrap();
+        let sample = window
+            .face
+            .shapes()
+            .into_iter()
+            .find_map(|shape| match shape {
+                Shape::Sample(sample) if *sample.text == drawn_number => Some(*sample),
+                _ => None,
+            })
+            .expect("drawn 30-digit result sample");
+
+        assert!(sample.rect.x >= active.x);
+        assert!(sample.rect.right() <= active.right());
+        assert!(!sample.text.contains('…'));
+        assert!(
+            sample.pixels < sizes[0],
+            "30-digit result should shrink for share={share}: {sample:?} vs {}",
+            sizes[0]
+        );
+        assert_eq!(
+            window.app().answer_to_copy().unwrap(),
+            "123456789012345678901234567890"
+        );
+    }
+}
+
+#[test]
+fn striking_a_key_lights_it_briefly_and_rests_without_waking() {
     let mut window = Window::open();
 
-    window.face.is_sized(340, 480);
-    window.types("123456789 * 9876543210");
+    assert!(window.app().catches_up_at().is_none());
 
-    let shown = window.app().live_answer().unwrap();
+    window.types("8");
 
-    assert!(shown.contains('e'), "{shown}");
-    assert_eq!(
-        window.app().answer_to_copy().unwrap(),
-        "1219326311126352690"
-    );
+    assert!(window.app().active_key_is_struck("8"));
+    assert!(window.app().catches_up_at().is_some());
 
-    window.face.is_sized(900, 480);
+    std::thread::sleep(Duration::from_millis(140));
 
-    let whole = window.app().live_answer().unwrap();
-
-    assert!(!whole.contains('e'), "{whole}");
+    assert!(window.face.app_mut().catches_up());
+    assert!(!window.app().active_key_is_struck("8"));
+    assert!(window.app().catches_up_at().is_none());
 }

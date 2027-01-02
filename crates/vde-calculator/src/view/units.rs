@@ -1,153 +1,34 @@
 use std::rc::Rc;
 
 use vde_toolkit::{
-    Area, Drops, Element, Ground, Menus, Setting, Tone, Typing, Way,
-    widgets::{Entry, Icon},
+    Area, Drawn, Element, Menus, Room, Tone, TypedLine, Typing, Wide,
+    widgets::{Entry, Icon, Size},
 };
 
-use super::{View, choice, sheet::words_for, written};
+use super::{View, menu_button, sheet::words_for, written};
 use crate::{
-    app::{AMOUNT, Calculator, Message},
+    app::{ACTIVE, Calculator, MISTAKE, Message},
     sheet::Reading,
-    units::{CATEGORIES, Category},
+    units::{CATEGORIES, Measured},
     words,
 };
 
-const APART: f32 = 4.0;
-
-pub fn page(app: &Calculator) -> View {
-    let (category, from, to) = app.category();
-
-    let mut parts = vec![
-        source(app, category, from),
-        swap(),
-        target(app, category, to),
-    ];
-
-    parts.extend(others(app, category, from, to));
-
-    let mut all = categories(app);
-
-    all.extend([
-        Element::gap(APART),
-        Element::tab_of(
-            "categories",
-            (app.choices.category, app.choices.category.to_string()),
-            Element::Several(Way::Close, parts),
-        ),
-    ]);
-
-    Element::scrolled(
-        "units",
-        Element::around(10.0, 10.0, Element::Several(Way::Close, all)),
-    )
-}
-
-fn categories(app: &Calculator) -> Vec<View> {
-    const ALL_IN_A_ROW_FROM: f32 = 360.0;
-
-    let in_a_row = if app.width / app.text_share < ALL_IN_A_ROW_FROM {
-        CATEGORIES.len() / 2
-    } else {
-        CATEGORIES.len()
-    };
-
-    CATEGORIES
-        .chunks(in_a_row)
-        .enumerate()
-        .map(|(row, categories)| {
-            let first = row * in_a_row;
-            let choices = categories
-                .iter()
-                .enumerate()
-                .map(|(place, found)| choice((found.called)(), Message::InCategory(first + place)))
-                .collect();
-            let chosen = app
-                .choices
-                .category
-                .checked_sub(first)
-                .filter(|place| *place < categories.len());
-
-            Element::Segmented(choices, chosen)
-        })
-        .collect()
-}
-
-fn source(app: &Calculator, category: &'static Category, from: usize) -> View {
-    let amount = Element::Typing(Typing {
-        key: AMOUNT.to_owned(),
-        text: app.choices.amount.clone(),
-        unless_typed: words::amount().to_owned(),
-        icon: None,
-        takes_the_keys: true,
-        is_wide: true,
-        selects: None,
-        typed: Rc::new(Message::Amount),
-        entered: None,
-    });
-
-    let mut rows = vec![
-        chooser(words::from(), category, from, Message::From),
-        amount,
-    ];
-
-    if let Reading::Mistake(trouble) = app.measured(app.category().2) {
-        let said = words_for(&trouble, &app.choices.amount);
-
-        rows.push(Element::prose(said, Tone::Danger));
-    }
-
-    Element::card(Element::Several(Way::Close, rows))
-}
-
-fn target(app: &Calculator, category: &'static Category, to: usize) -> View {
-    let mut row = Vec::new();
-
-    if let Some(answer) = app.measured(to).answer() {
-        row.push(Element::title(answer.number()));
-        row.extend(answer.unit.map(|unit| Element::toned(unit, Tone::Faint)));
-        row.push(Element::Spread);
-
-        let copy = Element::icon(Icon::Copy, Some(Message::Nothing)).told(words::copy_answer());
-
-        row.push(Element::Copies(answer.copied.clone(), Box::new(copy)));
-    } else {
-        row.push(Element::title(" "));
-    }
-
-    let rows = vec![
-        chooser(words::to(), category, to, Message::To),
-        Element::row(row),
-    ];
-
-    Element::card(Element::Several(Way::Close, rows))
-}
-
-fn chooser(
-    name: &'static str,
-    category: &'static Category,
-    chosen: usize,
-    means: fn(usize) -> Message,
-) -> View {
-    let shown = category
-        .units
-        .get(chosen)
-        .map(|unit| (unit.called)().to_owned())
-        .unwrap_or_default();
+pub fn bar(app: &Calculator) -> View {
+    let current = app.choices.category.min(CATEGORIES.len() - 1);
+    let label = (CATEGORIES[current].called)();
 
     let menu: Menus<Message> = Rc::new(move || {
-        let entries = category
-            .units
+        let entries = CATEGORIES
             .iter()
             .enumerate()
-            .map(|(place, unit)| Entry {
-                means: means(place),
-                icon: if place == chosen {
+            .map(|(place, category)| Entry {
+                means: Message::InCategory(place),
+                icon: if place == current {
                     Icon::Check
                 } else {
                     Icon::Blank
                 },
-                text: (unit.called)().to_owned(),
+                text: (category.called)().to_owned(),
                 about: String::new(),
                 chords: Vec::new(),
                 marked: None,
@@ -157,62 +38,162 @@ fn chooser(
         vec![entries]
     });
 
-    Element::setting(
-        name,
-        "",
-        Setting::Drops {
-            text: shown,
-            drops: Drops::Menu(menu),
-        },
-        None,
+    let chooser = menu_button("category", label.to_owned(), 28.0, menu);
+
+    Area {
+        least: 36.0,
+        inner: Element::with_room(
+            Room {
+                before: 8.0,
+                after: 8.0,
+                above: 0.0,
+                below: 0.0,
+            },
+            Element::row(vec![chooser, Element::Spread]),
+        ),
+        ..Area::of("units-bar", Element::gap(0.0))
+    }
+    .into()
+}
+
+pub fn list(app: &Calculator) -> View {
+    let (category, active) = app.category();
+    let mut rows = Vec::with_capacity(category.units.len() + 1);
+
+    for (place, unit) in category.units.iter().copied().enumerate() {
+        if place == active {
+            rows.push(active_row(app, unit));
+
+            if let Reading::Mistake(trouble) = app.measured((place + 1) % category.units.len()) {
+                let said = words_for(&trouble, &app.choices.amount);
+                let mistake = Area {
+                    around: (10.0, 2.0),
+                    ..Area::of(
+                        MISTAKE,
+                        Element::row(vec![Element::Spread, Element::prose(said, Tone::Danger)]),
+                    )
+                };
+
+                rows.push(mistake.into());
+            }
+        } else {
+            rows.push(other_row(app, place, unit));
+        }
+    }
+
+    Element::scrolled(
+        "units",
+        Element::with_room(
+            Room {
+                before: 0.0,
+                after: 8.0,
+                above: 0.0,
+                below: 0.0,
+            },
+            Element::stacked(rows),
+        ),
     )
 }
 
-fn swap() -> View {
-    Element::row(vec![
-        Element::Spread,
-        Element::icon(Icon::UpAndDown, Some(Message::Swaps)).told(words::swap()),
-        Element::Spread,
-    ])
+fn active_row(app: &Calculator, unit: Measured) -> View {
+    let typed = Element::TypedLine(Box::new(TypedLine {
+        typing: Typing {
+            key: app.unit_field_key(),
+            text: app.choices.amount.clone(),
+            unless_typed: "0".to_owned(),
+            icon: None,
+            takes_the_keys: true,
+            is_wide: true,
+            selects: app.unit_selected.then_some(app.choices.amount.len()),
+            typed: Rc::new(Message::Amount),
+            entered: Some(Message::UnitEntered),
+        },
+        size: Size::Large,
+        is_bold: true,
+        tone: Tone::Accent,
+    }));
+
+    let symbol = Area {
+        wide: Wide::Fixed(32.0),
+        ..Area::of(
+            format!("unit-sym:{}", unit.name),
+            written(unit.name, Size::Small, Tone::Accent, false),
+        )
+    };
+    let inner = Element::apart(
+        10,
+        vec![
+            written((unit.called)(), Size::Plain, Tone::Accent, false),
+            typed,
+            symbol.into(),
+        ],
+    );
+
+    Area {
+        is_chosen: true,
+        around: (10.0, 0.0),
+        least: 44.0,
+        ..Area::of(ACTIVE, inner)
+    }
+    .into()
 }
 
-fn others(app: &Calculator, category: &'static Category, from: usize, to: usize) -> Vec<View> {
-    let rows: Vec<View> = category
-        .others(from, to)
-        .filter_map(|(place, unit)| {
-            let reading = app.measured(place);
-            let shown = reading.answer()?.shown.clone();
-            let name = (unit.called)();
+fn other_row(app: &Calculator, place: usize, unit: Measured) -> View {
+    let is_pointed = app.pointed_unit == Some(place);
+    let reading = app.measured(place);
+    let answer = reading.answer();
+    let number = answer.map_or_else(String::new, |a| a.number().to_owned());
+    let name = (unit.called)();
 
-            let inner = Element::row(vec![
-                Element::toned(name, Tone::Faint),
-                Element::Spread,
-                written(shown.as_str(), Default::default(), Tone::Plain, false),
-            ]);
-            let row = Area {
-                around: (12.0, 4.0),
-                least: 30.0,
-                means: Some(Message::To(place)),
-                told: Some(words::in_unit(name, &shown)),
-                ..Area::of(format!("other:{}", unit.name), inner)
-            };
+    let mut items = vec![
+        written(name, Size::Plain, Tone::Plain, false),
+        Element::Spread,
+    ];
 
-            Some(row.into())
-        })
-        .collect();
+    if is_pointed && let Some(answer) = answer {
+        let copy_icon = Element::Drawn(Drawn {
+            wide: None,
+            tall: 15.0,
+            draw: Rc::new(|rect, on| {
+                on.icon_within(rect, 15.0, Icon::Copy, on.wear.faint, on.wear.ground);
+            }),
+        });
+        let copy = Area {
+            wide: Wide::Fixed(26.0),
+            least: 24.0,
+            means: Some(Message::Nothing),
+            told: Some(words::copy_this_answer().to_owned()),
+            ..Area::of(format!("unit-copy:{place}"), copy_icon)
+        };
 
-    if rows.is_empty() {
-        return Vec::new();
+        items.push(Element::Copies(
+            answer.copied.clone(),
+            Box::new(copy.into()),
+        ));
     }
 
-    let card = Area {
-        ground: Ground::Card,
-        ..Area::of("other units", Element::stacked(rows))
+    items.push(written(number.as_str(), Size::Plain, Tone::Plain, true));
+    items.push(
+        Area {
+            wide: Wide::Fixed(32.0),
+            ..Area::of(
+                format!("unit-sym:{}", unit.name),
+                written(unit.name, Size::Small, Tone::Faint, false),
+            )
+        }
+        .into(),
+    );
+
+    let row = Area {
+        around: (10.0, 0.0),
+        least: 32.0,
+        means: Some(Message::From(place)),
+        told: Some(words::in_unit(name, &number)),
+        ..Area::of(format!("unit:{}", unit.name), Element::apart(10, items))
     };
 
-    vec![
-        Element::gap(APART),
-        Element::label(words::other_units()),
-        card.into(),
-    ]
+    Element::LookedAt(
+        Rc::new(move |pointed| Message::PointedUnit(place, pointed)),
+        Box::new(row.into()),
+    )
 }

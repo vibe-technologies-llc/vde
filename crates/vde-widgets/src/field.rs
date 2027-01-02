@@ -160,6 +160,39 @@ impl TextField {
         self.put_the_caret(caret, keeps_the_other_end);
     }
 
+    pub fn select_word_at(&mut self, rect: Rect, x: f32, measure: &Measure) {
+        if self.text.is_empty() {
+            return;
+        }
+
+        let place = self
+            .caret()
+            .letter_under(&self.text, rect, x, measure)
+            .map_or_else(
+                || self.caret().under(&self.text, rect, x, measure).place,
+                |span| span.start,
+            );
+        let at = if place == self.text.len() {
+            left_of(&self.text, place, Stride::Letter)
+        } else {
+            floor_to_a_letter(&self.text, place)
+        };
+        let is_part = self.text[at..].chars().next().is_some_and(parts_two_words);
+
+        let start = self.text[..at]
+            .char_indices()
+            .rfind(|(_, letter)| parts_two_words(*letter) != is_part)
+            .map_or(0, |(index, letter)| index + letter.len_utf8());
+        let end = at
+            + self.text[at..]
+                .char_indices()
+                .find(|(_, letter)| parts_two_words(*letter) != is_part)
+                .map_or(self.text.len() - at, |(index, _)| index);
+
+        self.put_the_cursor(start, false);
+        self.put_the_cursor(end, true);
+    }
+
     pub fn is_chosen_at(&self, rect: Rect, x: f32, measure: &Measure) -> bool {
         let letter = self.caret().letter_under(&self.text, rect, x, measure);
 

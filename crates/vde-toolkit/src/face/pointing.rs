@@ -1947,17 +1947,9 @@ impl<A: App> Face<A> {
                 });
             }
 
-            (PointerButton::Left, Deed::Type { key, .. }) => {
-                let key = key.clone();
-
+            (PointerButton::Left, Deed::Type { .. }) => {
                 if is_again {
-                    self.focused = Some(who);
-
-                    if let Some(field) = self.fields.get_mut(&key) {
-                        field.select_all();
-                    }
-
-                    self.mark_as_primary(who);
+                    self.double_click_in_a_field(who, x);
                 } else {
                     self.press_in_a_field(who, (x, y));
                 }

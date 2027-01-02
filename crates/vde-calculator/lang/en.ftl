@@ -1,5 +1,6 @@
 calculator = Calculator
 about-sentence = Calculator with history and unit conversion
+about-calculator = About Calculator
 
 sheet = Basic
 programmer = Programmer
@@ -9,15 +10,15 @@ figures = Number formats
 
 type-a-sum = Enter a calculation
 change-sum = Edit { $typed }
-insert-answer = Insert { $answer }
 copy-this-answer = Copy result
 copy-answer = Copy result
-insert-last-answer = Insert last result
+copy-with-calculation = Copy with calculation
 insert-answer-here = Insert result
-change = Change
+change = Edit
 remove = Remove
 copied = Copied
 more = More
+show-number-keys = Show number keys
 
 find-in-history = Search history
 search-history = Search history
@@ -28,20 +29,23 @@ sums-kept =
         [one] { $count } calculation
        *[other] { $count } calculations
     }
+found-of-kept =
+    { $count ->
+        [one] { $found } of { $count } calculation
+       *[other] { $found } of { $count } calculations
+    }
 clear-history = Clear history
 clear-history-asked = Clear history?
 clear-history-about = This cannot be undone.
-clear-sheet = Clear all
+clear-sheet = Clear sheet
 sheet-cleared = Cleared
 history-damaged = The history was damaged and has been reset
 history-not-read = The history could not be read
 history-not-kept = The history could not be saved
 
 scientific-functions = Scientific functions
-degrees = Deg
-radians = Rad
-angles-in-degrees = Angles in degrees
-angles-in-radians = Angles in radians
+degrees = Degrees
+radians = Radians
 second-functions = 2nd
 second-functions-told = Other functions
 erase = Backspace
@@ -75,7 +79,6 @@ closing-bracket = Closing bracket
 without-its-sign = Absolute value
 remainder = Remainder
 percent = Percent
-number-keys = Number keys
 brackets = Brackets
 decimal-mark = Decimal mark
 add = Add
@@ -85,20 +88,15 @@ divide = Divide
 equals = Equals
 
 signed = Signed
-word-size = Word size in bits
+bits-word = { $bits }-bit
 in-base = { $base }: { $value }
 bit-on = Bit { $bit }, set
 bit-off = Bit { $bit }, not set
 
-amount = Amount
-from = From
-to = To
-swap = Swap
-other-units = Other units
 in-unit = { $unit }: { $value }
 length = Length
 mass = Weight
-temperature = Temp
+temperature = Temperature
 data = Data
 time = Time
 speed = Speed

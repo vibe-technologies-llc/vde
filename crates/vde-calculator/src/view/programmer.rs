@@ -1,97 +1,211 @@
-use vde_toolkit::{Area, Element, Ground, Ruled, Tone, Way, Wide, widgets::Size};
+use std::{rc::Rc, sync::Arc};
+
+use vde_toolkit::{
+    Area, Drawn, Element, Menus, Room, Tone, Way, Wide,
+    widgets::{Entry, Icon, Ink, Rect, Size, Touch, draw_a_touched_switch, mixed},
+};
 
 use super::{
-    View, centred, choice, chosen_button, from_left_to_right, keypad, sheet, small, written,
+    SampleStyle, View, from_left_to_right, hairline, keypad, measure_sample_width, menu_button,
+    push_sample, sheet, written,
 };
 use crate::{
-    app::{Calculator, Message},
+    app::{ACTIVE, Calculator, MISTAKE, Message},
     programmer::{self, Base},
+    sheet::Reading,
     words,
 };
 
-const APART: f32 = 2.0;
-const SPACED: f32 = 6.0;
+const IN_A_ROW: u32 = 16;
+const IN_A_NIBBLE: u32 = 4;
 
-pub fn page(app: &Calculator) -> Vec<View> {
-    let lines = sheet::lines(app, "programmer sheet");
+pub fn paper_body(app: &Calculator) -> View {
+    let past = sheet::programmer_list(app);
+    let live = live_line(app);
+    let bases = bases_section(app);
+    let bits = bits_section(app);
 
-    if app.sought.is_some() {
-        return vec![lines];
+    let mut parts = vec![past];
+
+    if !app.book().sums[app.book().cleared..].is_empty() {
+        parts.push(hairline());
     }
 
-    let parts = Element::stacked(vec![
-        level_with_the_keys(bases(app)),
-        Element::gap(SPACED),
-        level_with_the_keys(word(app)),
-        Element::gap(SPACED),
-        operators(),
-        Element::gap(SPACED),
-        level_with_the_keys(bits(app)),
-    ]);
-    let below = Area {
-        ground: Ground::Ruled(Ruled::Page),
-        around: (10.0 - APART, 8.0),
-        ..Area::of("word", parts)
-    };
+    parts.push(live);
 
-    vec![
-        lines,
-        Element::Edge,
-        Element::no_taller_than(tallest_panel(app), "panel", below.into()),
-    ]
+    if let Reading::Mistake(trouble) = &app.live {
+        let said = sheet::words_for(trouble, app.book().line());
+        let mistake = Area {
+            around: (10.0, 2.0),
+            ..Area::of(
+                MISTAKE,
+                Element::row(vec![Element::Spread, Element::prose(said, Tone::Danger)]),
+            )
+        };
+
+        parts.push(mistake.into());
+    }
+
+    parts.extend([hairline(), bases, hairline(), bits]);
+    Element::stacked(parts)
 }
 
-fn level_with_the_keys(part: View) -> View {
-    Element::around(APART, 0.0, part)
+pub fn bar(app: &Calculator) -> View {
+    let current = app.choices.word.bits;
+    let menu: Menus<Message> = Rc::new(move || {
+        let entries = programmer::SIZES
+            .into_iter()
+            .map(|bits| Entry {
+                means: Message::Sized(bits),
+                icon: if bits == current {
+                    Icon::Check
+                } else {
+                    Icon::Blank
+                },
+                text: words::bits_word(bits),
+                about: String::new(),
+                chords: Vec::new(),
+                marked: None,
+            })
+            .collect();
+
+        vec![entries]
+    });
+
+    let word_menu = menu_button("word", words::bits_word(current), 26.0, menu);
+    let signed_toggle = signed_switch(app.choices.word.is_signed);
+
+    Area {
+        least: 36.0,
+        around: (0.0, 0.0),
+        inner: Element::with_room(
+            Room {
+                before: 8.0,
+                after: 8.0,
+                above: 2.0,
+                below: 0.0,
+            },
+            Element::row(vec![word_menu, Element::Spread, signed_toggle]),
+        ),
+        ..Area::of("word-bar", Element::gap(0.0))
+    }
+    .into()
 }
 
-fn tallest_panel(app: &Calculator) -> f32 {
-    const ABOVE_AND_ONE_LINE: f32 = 144.0;
-    const LEAST: f32 = 120.0;
+fn signed_switch(is_on: bool) -> View {
+    let toggle = Element::Drawn(Drawn {
+        wide: Some(36.0),
+        tall: 20.0,
+        draw: Rc::new(move |rect, on| {
+            draw_a_touched_switch("signed-switch", is_on, rect, Touch::Rest, on);
+        }),
+    });
 
-    let keys = if app.has_keys() {
-        keypad::height(app)
-    } else {
-        0.0
-    };
-
-    (app.height - ABOVE_AND_ONE_LINE * app.text_share - keys).max(LEAST)
+    Area {
+        wide: Wide::Snug,
+        least: 28.0,
+        around: (4.0, 0.0),
+        means: Some(Message::TogglesSigned),
+        told: Some(words::signed().to_owned()),
+        ..Area::of(
+            "signed",
+            Element::apart(
+                8,
+                vec![Element::toned(words::signed(), Tone::Faint), toggle],
+            ),
+        )
+    }
+    .into()
 }
 
-fn bases(app: &Calculator) -> View {
+fn live_line(app: &Calculator) -> View {
+    let line = sheet::right_typed_line(app, true);
+    let padded = Element::with_room(
+        Room {
+            before: 10.0,
+            after: 10.0,
+            above: 8.0,
+            below: 6.0,
+        },
+        line,
+    );
+
+    Area::of(ACTIVE, padded).into()
+}
+
+fn bases_section(app: &Calculator) -> View {
     let pattern = app.pattern();
     let word = app.choices.word;
 
-    let rows = Base::ALL
+    let rows: Vec<View> = Base::ALL
         .into_iter()
         .map(|base| {
+            let is_chosen = app.choices.base == base;
             let filled = programmer::filled(pattern, base, word);
             let lines: Vec<String> = match base {
-                Base::Binary if word.bits > 16 => bytes_in_lines(&filled, app),
-                Base::Binary => vec![programmer::parted(&filled, 4)],
-                Base::Decimal => vec![app.whole_number(&filled)],
+                Base::Hexadecimal if word.bits > 16 => {
+                    let trimmed = format!("{pattern:X}");
+                    let padded = if trimmed.len().is_multiple_of(4) {
+                        trimmed
+                    } else {
+                        let target = trimmed.len().div_ceil(4) * 4;
+
+                        format!("{pattern:0target$X}")
+                    };
+
+                    vec![programmer::parted(&padded, 4)]
+                }
+
                 Base::Hexadecimal | Base::Octal => vec![filled],
+                Base::Decimal => vec![app.whole_number(&filled)],
+
+                Base::Binary if word.bits == 64 => {
+                    let (hi, lo) = filled.split_at(32);
+
+                    vec![programmer::parted(hi, 4), programmer::parted(lo, 4)]
+                }
+
+                Base::Binary if word.bits == 32 => {
+                    let (hi, lo) = filled.split_at(16);
+
+                    vec![programmer::parted(hi, 4), programmer::parted(lo, 4)]
+                }
+
+                Base::Binary => vec![programmer::parted(&filled, 4)],
             };
             let told = words::in_base(base.short(), lines.join(" "));
+            let value_size = if base == Base::Binary && word.bits == 64 {
+                Size::Code
+            } else {
+                Size::Fixed
+            };
+            let value_tone = if is_chosen { Tone::Accent } else { Tone::Plain };
+            let label_tone = if is_chosen { Tone::Accent } else { Tone::Faint };
 
-            let digits = lines
-                .into_iter()
+            let digits: Vec<View> = lines
+                .iter()
                 .map(|line| {
                     Element::row(vec![
                         Element::Spread,
-                        written(line, Size::Fixed, Tone::Plain, false),
+                        written(line.as_str(), value_size, value_tone, false),
                     ])
                 })
                 .collect();
-            let inner = Element::row(vec![
-                written(base.short(), Size::Small, Tone::Faint, true),
-                Element::stacked(digits),
-            ]);
+            let label = Area {
+                wide: Wide::Fixed(30.0),
+                ..Area::of(
+                    format!("base-label:{}", base.short()),
+                    written(base.short(), Size::Small, label_tone, true),
+                )
+            };
+
+            let inner = Element::apart(8, vec![label.into(), Element::stacked(digits)]);
+            let least = if lines.len() > 1 { 48.0 } else { 30.0 };
 
             Area {
-                is_chosen: app.choices.base == base,
-                around: (10.0, 1.0),
-                least: 22.0,
+                is_chosen,
+                around: (10.0, 2.0),
+                least,
                 means: Some(Message::Shows(base)),
                 told: Some(told),
                 ..Area::of(format!("base:{}", base.short()), inner)
@@ -100,187 +214,182 @@ fn bases(app: &Calculator) -> View {
         })
         .collect();
 
-    Area {
-        ground: Ground::Card,
-        ..Area::of("bases", Element::stacked(rows))
-    }
-    .into()
+    Element::with_room(
+        Room {
+            before: 0.0,
+            after: 0.0,
+            above: 4.0,
+            below: 4.0,
+        },
+        Element::stacked(rows),
+    )
 }
 
-fn bytes_in_lines(digits: &str, app: &Calculator) -> Vec<String> {
-    const ROOM_FOR_FOUR_BYTES: f32 = 360.0;
-    const IN_A_BYTE: usize = 8;
-
-    let bytes = if app.width / app.text_share < ROOM_FOR_FOUR_BYTES {
-        2
-    } else {
-        4
-    };
-
-    digits
-        .as_bytes()
-        .chunks(bytes * IN_A_BYTE)
-        .map(|line| programmer::parted(&String::from_utf8_lossy(line), IN_A_BYTE))
-        .collect()
-}
-
-fn word(app: &Calculator) -> View {
-    let choices = programmer::SIZES
-        .into_iter()
-        .map(|bits| choice(&bits.to_string(), Message::Sized(bits)))
-        .collect();
-    let chosen = programmer::SIZES
-        .iter()
-        .position(|bits| *bits == app.choices.word.bits);
-
-    Element::row(vec![
-        Element::Segmented(choices, chosen).called(words::word_size()),
-        chosen_button(
-            None,
-            words::signed(),
-            app.choices.word.is_signed,
-            Message::TogglesSigned,
-        ),
-    ])
-}
-
-fn operators() -> View {
-    let keys = [
-        ("AND", " & "),
-        ("OR", " | "),
-        ("XOR", " ^ "),
-        ("NOT", "~"),
-        ("<<", " << "),
-        (">>", " >> "),
-    ]
-    .into_iter()
-    .map(|(shown, writes)| {
-        let key = Area {
-            ground: Ground::Button,
-            least: 28.0,
-            means: Some(Message::Writes(writes)),
-            told: Some(shown.to_owned()),
-            ..Area::of(format!("operator:{shown}"), centred(shown))
-        };
-
-        Element::around(APART, 0.0, key.into())
-    })
-    .collect();
-
-    Element::Several(Way::Joined, keys)
-}
-
-fn bits(app: &Calculator) -> View {
-    const IN_A_ROW: u32 = 16;
-    const NUMBER_OF_A_BIT: f32 = 18.0;
-
+fn bits_section(app: &Calculator) -> View {
     let pattern = app.pattern();
     let size = app.choices.word.bits;
-    let beside = NUMBER_OF_A_BIT * app.text_share;
+    let bit_height = if size == 64 { 22.0 } else { 24.0 };
+    let family = app.own.interface_font();
+    let idx_px = 10.0;
 
-    let rows = (0..size.div_ceil(IN_A_ROW)).rev().flat_map(|row| {
-        let lowest = row * IN_A_ROW;
+    let row_count = size.div_ceil(IN_A_ROW);
+    let mut rows = Vec::new();
+
+    for row_index in (0..row_count).rev() {
+        let lowest = row_index * IN_A_ROW;
         let highest = size.min(lowest + IN_A_ROW) - 1;
 
-        if size > IN_A_ROW {
-            vec![short_row(pattern, lowest, highest, beside)]
-        } else {
-            marked_row(pattern, lowest, highest)
+        let nibbles = (highest - lowest + 1) / IN_A_NIBBLE;
+
+        if !rows.is_empty() {
+            rows.push(Element::gap(3.0));
         }
-    });
 
-    Area {
-        ground: Ground::Card,
-        around: (8.0, 6.0),
-        ..Area::of("bits", Element::stacked(rows.collect()))
-    }
-    .into()
-}
+        let mut nibble_views = Vec::new();
 
-fn short_row(pattern: u64, lowest: u32, highest: u32, beside: f32) -> View {
-    let mut cells = vec![number_of_a_bit(highest, beside)];
+        for nibble in (0..nibbles).rev() {
+            let n_low = lowest + nibble * IN_A_NIBBLE;
+            let n_high = n_low + IN_A_NIBBLE - 1;
 
-    for bit in (lowest..=highest).rev() {
-        cells.push(cell(bit, pattern >> bit & 1 == 1, 20.0));
+            let mut cells = Vec::new();
 
-        if bit > lowest && bit.is_multiple_of(4) {
-            cells.push(nibble_gap());
-        }
-    }
+            for bit in (n_low..=n_high).rev() {
+                cells.push(bit_cell(bit, (pattern >> bit) & 1 == 1, bit_height));
+            }
 
-    cells.push(number_of_a_bit(lowest, beside));
-    Element::Several(Way::Joined, from_left_to_right(cells))
-}
+            let squares = Element::Several(Way::Joined, from_left_to_right(cells));
+            let indices = nibble_indices(n_high, n_low, Arc::clone(&family), idx_px);
 
-fn marked_row(pattern: u64, lowest: u32, highest: u32) -> Vec<View> {
-    const IN_A_NIBBLE: u32 = 4;
+            nibble_views.push(Element::stacked(vec![squares, indices]));
 
-    let mut cells = Vec::new();
-    let mut marks = Vec::new();
-
-    for bit in (lowest..=highest).rev() {
-        cells.push(cell(bit, pattern >> bit & 1 == 1, 24.0));
-
-        if bit.is_multiple_of(IN_A_NIBBLE) {
-            marks.push(Element::row(from_left_to_right(vec![
-                small((bit + IN_A_NIBBLE - 1).to_string(), Tone::Faint),
-                Element::Spread,
-                small(bit.to_string(), Tone::Faint),
-            ])));
-
-            if bit > lowest {
-                cells.push(nibble_gap());
-                marks.push(nibble_gap());
+            if nibble > 0 {
+                nibble_views.push(
+                    Area {
+                        wide: Wide::Fixed(8.0),
+                        ..Area::of("nibble-gap", Element::gap(0.0))
+                    }
+                    .into(),
+                );
             }
         }
+
+        rows.push(Element::Several(
+            Way::Joined,
+            from_left_to_right(nibble_views),
+        ));
     }
 
-    vec![
-        Element::Several(Way::Joined, from_left_to_right(cells)),
-        Element::Several(Way::Joined, from_left_to_right(marks)),
-    ]
-}
+    let grid = Element::with_room(
+        Room {
+            before: 8.0,
+            after: 8.0,
+            above: 10.0,
+            below: 4.0,
+        },
+        Element::stacked(rows),
+    );
+    let room_for_bits = max_bits_height(app);
 
-fn number_of_a_bit(bit: u32, wide: f32) -> View {
-    Area {
-        wide: Wide::Fixed(wide),
-        ..Area::of(
-            format!("number:{bit}"),
-            Element::Centred(vde_toolkit::Text {
-                text: bit.to_string(),
-                size: Size::Small,
-                tone: Tone::Faint,
-                is_bold: false,
-            }),
-        )
+    if size == 64 && room_for_bits < 170.0 {
+        Element::no_taller_than(room_for_bits, "bits-scroll", Area::of("bits", grid).into())
+    } else {
+        Area::of("bits", grid).into()
     }
-    .into()
 }
 
-fn cell(bit: u32, is_set: bool, tall: f32) -> View {
+fn max_bits_height(app: &Calculator) -> f32 {
+    let taken = 40.0 + 38.0 + 36.0 + 48.0 + 148.0 + keypad::keypad_height(app);
+
+    (app.height - taken * app.text_share).max(60.0)
+}
+
+fn bit_cell(bit: u32, is_set: bool, tall: f32) -> View {
     let figure = if is_set { "1" } else { "0" };
-
     let told = if is_set {
         words::bit_on(bit)
     } else {
         words::bit_off(bit)
     };
+
+    let face = Element::Drawn(Drawn {
+        wide: None,
+        tall,
+        draw: Rc::new(move |rect, on| {
+            let wear = *on.wear;
+            let (colour, behind) = if is_set {
+                let fill = mixed(wear.ground, wear.accent, 0.2);
+
+                on.fill(rect, fill, on.of(5.0));
+                (wear.accent_ink, fill)
+            } else {
+                (wear.faint, wear.ground)
+            };
+
+            on.middle(
+                rect,
+                figure,
+                Ink::of(colour, behind).sized(Size::Fixed).bold_if(is_set),
+            );
+        }),
+    });
     let cell = Area {
-        ground: Ground::Button,
         least: tall,
-        is_chosen: is_set,
         means: Some(Message::Flips(bit)),
         told: Some(told),
-        ..Area::of(format!("bit:{bit}"), centred(figure))
+        ..Area::of(format!("bit:{bit}"), face)
     };
 
-    Element::around(1.0, 1.0, cell.into())
+    Element::around(1.0, 0.0, cell.into())
 }
 
-fn nibble_gap() -> View {
-    Area {
-        wide: Wide::Fixed(6.0),
-        ..Area::of("nibble gap", Element::gap(0.0))
-    }
-    .into()
+fn nibble_indices(high: u32, low: u32, family: Arc<str>, pixels: f32) -> View {
+    let hi_text = high.to_string();
+    let lo_text = low.to_string();
+
+    Element::Drawn(Drawn {
+        wide: None,
+        tall: 13.0,
+        draw: Rc::new(move |rect, on| {
+            let wear = *on.wear;
+            let inset = on.of(3.0);
+            let inner = Rect {
+                x: rect.x + inset,
+                y: rect.y + on.of(1.0),
+                width: (rect.width - 2.0 * inset).max(0.0),
+                height: (rect.height - on.of(1.0)).max(0.0),
+            };
+            let lo_w = measure_sample_width(on, &lo_text, pixels, false, false);
+
+            push_sample(
+                on,
+                inner,
+                hi_text.clone(),
+                SampleStyle {
+                    family: Arc::clone(&family),
+                    pixels,
+                    weight: 400,
+                    colour: wear.faint,
+                    behind: wear.ground,
+                    centred: false,
+                },
+            );
+            push_sample(
+                on,
+                Rect {
+                    x: (inner.right() - lo_w).max(inner.x),
+                    width: lo_w,
+                    ..inner
+                },
+                lo_text.clone(),
+                SampleStyle {
+                    family: Arc::clone(&family),
+                    pixels,
+                    weight: 400,
+                    colour: wear.faint,
+                    behind: wear.ground,
+                    centred: false,
+                },
+            );
+        }),
+    })
 }
