@@ -24,6 +24,7 @@ pub enum Counts {
     BufferParams,
     Feedbacks,
     Callbacks,
+    VirtualKeyboards,
 }
 
 #[derive(Debug)]
@@ -57,7 +58,7 @@ pub struct Counted {
 impl Counts {
     pub const KINDS: usize = Self::ALL.len();
 
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Surfaces,
         Self::Files,
         Self::Doors,
@@ -68,12 +69,13 @@ impl Counts {
         Self::BufferParams,
         Self::Feedbacks,
         Self::Callbacks,
+        Self::VirtualKeyboards,
     ];
 
     const fn most(self) -> u32 {
         match self {
             Self::Surfaces | Self::Files | Self::Feedbacks | Self::Callbacks => 4096,
-            Self::Doors => 64,
+            Self::Doors | Self::VirtualKeyboards => 64,
             Self::Icons | Self::Sessions | Self::BufferParams => 1024,
             Self::KibibytesOfIcons => 128 << 10,
             Self::StepsOfRegions => 64 << 10,

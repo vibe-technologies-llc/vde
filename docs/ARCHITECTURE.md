@@ -1846,8 +1846,8 @@ surface of its own, so that none is cut off by the window it belongs to. A subme
 (`crates/vde-toolkit/src/face/branching.rs`): a row that leads on sends its message, and the menu the app then offers opens beside it.
 
 **Behind a lock nothing is told.** While the session is locked no picture is given out, not even of the lock itself: what waits for one waits until it is
-unlocked, films by VDE's own programs too. Lists of windows and desktops stand still and are brought up to date afterwards, the clipboard is neither read
-nor changed, and what a program types or points at goes nowhere.
+unlocked, films by VDE's own programs too. Lists of windows and desktops stand still and are brought up to date afterwards, the clipboard and dragged offers are neither read
+nor changed (including offers received before the lock, whose `receive` closes the pipe at once), and what a program types or points at goes nowhere.
 
 **A crash never unlocks.** That the session is locked is known to the compositor, which then shows and hears nothing
 but the lock, and is kept beside the display's socket for the compositor that comes after it: a file is there while the
@@ -3506,8 +3506,11 @@ The compositor stands between three parties and trusts none of them to be there 
   itself goes past it. A key is released where it was pressed. Every field of the
   toolkit for a password says so by itself, and one that loses the cursor lets the input method go.
 - **What types as a keyboard reaches the window and nothing else.** Its keys are not heard by the desktop, so none locks,
-  ends the session or goes to a console, and none reaches the lock. Its keymap is read into memory, at most a megabyte,
-  and handed on as a sealed copy. The person's own comes back with the next real key.
+  ends the session or goes to a console, and none reaches the lock. Its keymap is read only once the keyboard is let (a
+  waiting keyboard keeps only its newest unread file; a refused or withdrawn one reads nothing) and only from a
+  memory-backed file where `F_GET_SEALS` answers without demanding seals (covering `memfd`, `tmpfs` and `hugetlbfs`
+  without calling `fstat` or `fstatfs` on a filesystem that could hang), at most a megabyte, and handed on as a sealed
+  copy. Virtual keyboards are counted per program in `Tally`. The person's own comes back with the next real key.
 - **What an input method shows lies by the text**, below it or above where there is no room, kept on the screen, above
   everything and only while a field is written into. A click on it, or on a keyboard on the screen, neither moves the
   keys nor closes a menu.

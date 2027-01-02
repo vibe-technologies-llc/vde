@@ -1,5 +1,3 @@
-use std::os::fd::AsFd;
-
 use vde_protocol::x11::server::vde_x11_drag_v1::{self, VdeX11DragV1};
 use wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, Resource,
@@ -203,8 +201,7 @@ impl Dispatch<VdeX11DragV1, WlDataSource> for Shell {
             vde_x11_drag_v1::Request::Receive { kind, to } => {
                 let source = Source::Data(source.clone());
 
-                shell.is_asked_for(&source);
-                source.send(kind, to.as_fd());
+                shell.receive_from_offer(&source, kind, to);
             }
 
             vde_x11_drag_v1::Request::Finish { action } => {

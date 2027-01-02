@@ -40,6 +40,8 @@ use wayland_protocols::{
     },
 };
 
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1;
+
 use super::{Desk, Guest, Heard, LEFT, Pointed, Program, parts::panel};
 use crate::shell::{
     Haste, Visitor,
@@ -679,4 +681,28 @@ fn who_draws_on_and_on_where_nobody_looks_is_kept_and_hears_of_its_oldest_frames
         surface.commit();
         desk.talk(&mut unseen);
     }
+}
+
+#[test]
+fn who_makes_more_virtual_keyboards_than_a_program_may_is_cut_off_alone() {
+    let mut desk = Desk::new();
+
+    let mut greedy = bounded(&mut desk);
+    let mut modest = bounded(&mut desk);
+    let make = |program: &Program| {
+        program
+            .global::<ZwpVirtualKeyboardManagerV1>()
+            .create_virtual_keyboard(&program.global(), &program.handle, ())
+    };
+
+    for _ in 0..2 * MOST {
+        make(&modest).destroy();
+    }
+
+    desk.talk(&mut modest);
+
+    let _keyboards = [(); MOST as usize + 1].map(|()| make(&greedy));
+
+    assert_cut_off(&mut desk, &mut greedy, "zwp_virtual_keyboard_v1");
+    desk.talk(&mut modest);
 }

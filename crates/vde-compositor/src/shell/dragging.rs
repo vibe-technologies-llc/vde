@@ -1,4 +1,4 @@
-use std::{os::fd::AsFd, time::Duration};
+use std::time::Duration;
 
 use vde_core::{Point, Rect};
 use vde_protocol::x11::server::vde_x11_drag_v1::VdeX11DragV1;
@@ -875,8 +875,7 @@ impl Dispatch<WlDataOffer, Offered> for Shell {
     ) {
         match request {
             wl_data_offer::Request::Receive { mime_type, fd } => {
-                shell.is_asked_for(&offered.source);
-                offered.source.send(mime_type, fd.as_fd());
+                shell.receive_from_offer(&offered.source, mime_type, fd);
             }
 
             wl_data_offer::Request::Accept { mime_type, .. } => {

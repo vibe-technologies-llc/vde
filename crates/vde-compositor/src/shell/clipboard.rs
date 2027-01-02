@@ -709,7 +709,7 @@ impl Shell {
         is_given_back && self.clipboard.on(shelf).is_some()
     }
 
-    fn receive_from_control(&mut self, source: &Source, mime_type: String, fd: OwnedFd) {
+    pub(super) fn receive_from_offer(&mut self, source: &Source, mime_type: String, fd: OwnedFd) {
         if !self.is_locked() {
             self.is_asked_for(source);
             source.send(mime_type, fd.as_fd());
@@ -1133,7 +1133,7 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for Shell {
 
 impl Dispatch<ZwpPrimarySelectionOfferV1, Source> for Shell {
     fn request(
-        _: &mut Self,
+        shell: &mut Self,
         _: &Client,
         _: &ZwpPrimarySelectionOfferV1,
         request: zwp_primary_selection_offer_v1::Request,
@@ -1142,7 +1142,7 @@ impl Dispatch<ZwpPrimarySelectionOfferV1, Source> for Shell {
         _: &mut DataInit<'_, Self>,
     ) {
         if let zwp_primary_selection_offer_v1::Request::Receive { mime_type, fd } = request {
-            source.send(mime_type, fd.as_fd());
+            shell.receive_from_offer(source, mime_type, fd);
         }
     }
 }
@@ -1161,7 +1161,7 @@ impl Dispatch<ExtDataControlOfferV1, Source> for Shell {
             && (shell.lets::<ExtDataControlManagerV1>(client)
                 || shell.may_read_without_leave(offer, source))
         {
-            shell.receive_from_control(source, mime_type, fd);
+            shell.receive_from_offer(source, mime_type, fd);
         }
     }
 }
@@ -1180,7 +1180,7 @@ impl Dispatch<ZwlrDataControlOfferV1, Source> for Shell {
             && (shell.lets::<ZwlrDataControlManagerV1>(client)
                 || shell.may_read_without_leave(offer, source))
         {
-            shell.receive_from_control(source, mime_type, fd);
+            shell.receive_from_offer(source, mime_type, fd);
         }
     }
 }

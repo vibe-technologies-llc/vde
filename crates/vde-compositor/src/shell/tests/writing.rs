@@ -1003,6 +1003,55 @@ fn a_virtual_keyboard_types_nothing_before_it_gave_a_keymap_it_can_be_read_from(
 }
 
 #[test]
+fn a_virtual_keyboard_ignores_a_keymap_in_a_file_that_is_not_in_memory() {
+    let mut desk = Desk::new();
+
+    let mut app = App::enters(&mut desk);
+    let mut tool = desk.enter();
+
+    let keyboard = tool.virtual_keyboard();
+    let on_disk = File::open(std::env::current_exe().unwrap()).unwrap();
+
+    keyboard.keymap(KeymapFormat::XkbV1 as u32, on_disk.as_fd(), 16);
+    keyboard.key(1, LETTER.into(), 1);
+
+    assert!(!desk.is_heard_by(&mut tool));
+    assert_eq!(
+        tool.fault(),
+        Some((
+            "zwp_virtual_keyboard_v1".to_owned(),
+            zwp_virtual_keyboard_v1::Error::NoKeymap as u32
+        ))
+    );
+
+    let mut allowed = desk.enter();
+
+    let keyboard = allowed.virtual_keyboard();
+    let unsealed = File::from(
+        memfd_create("keymap", MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING).unwrap(),
+    );
+
+    unsealed
+        .write_all_at(OF_ANOTHER_KIND.as_bytes(), 0)
+        .unwrap();
+    unsealed
+        .write_all_at(&[0], OF_ANOTHER_KIND.len() as u64)
+        .unwrap();
+
+    app.typed(&mut desk);
+    keyboard.keymap(
+        KeymapFormat::XkbV1 as u32,
+        unsealed.as_fd(),
+        OF_ANOTHER_KIND.len() as u32 + 1,
+    );
+    strikes(&keyboard, LETTER);
+    desk.talk(&mut allowed);
+    app.typed(&mut desk);
+
+    assert_eq!(keymap_of(&app.program), OF_ANOTHER_KIND);
+}
+
+#[test]
 fn a_virtual_keyboard_neither_leaves_the_session_nor_reaches_the_lock() {
     let mut desk = Desk::new();
 

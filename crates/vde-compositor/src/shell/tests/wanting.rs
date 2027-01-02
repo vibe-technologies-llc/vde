@@ -1,3 +1,6 @@
+use std::{fs::File, os::fd::AsFd, os::unix::fs::FileExt};
+
+use rustix::fs::{MemfdFlags, memfd_create};
 use vde_config::{Permitted, Power, Powers, Strangers};
 use vde_protocol::client::{vde_captures_v1::VdeCapturesV1, vde_shell_v1::VdeShellV1};
 use wayland_client::protocol::{wl_pointer::ButtonState, wl_seat::WlSeat};
@@ -5,6 +8,7 @@ use wayland_protocols::ext::{
     data_control::v1::client::ext_data_control_manager_v1::ExtDataControlManagerV1,
     foreign_toplevel_list::v1::client::ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1,
 };
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1;
 use wayland_protocols_wlr::{
     layer_shell::v1::client::zwlr_layer_shell_v1::Layer,
     virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1,
@@ -354,6 +358,96 @@ fn what_was_typed_before_the_answer_arrives_once_the_question_is_gone() {
 
         assert_eq!(letters(&window), 2 * arrive);
     }
+}
+
+#[test]
+fn a_waiting_virtual_keyboard_reads_only_its_newest_keymap_once_it_is_let() {
+    const FIRST: &str = "xkb_keymap { first };";
+    const SECOND: &str = "xkb_keymap { second};";
+
+    let (mut desk, mut keeper) = asking();
+    let mut window = desk.enter();
+    let mut program = bar(&mut desk);
+
+    let _seat = window.seat();
+    let _pane = window.opened(&mut desk, 100, 100);
+    let keyboard = program.virtual_keyboard();
+
+    let memory = File::from(
+        memfd_create("keymap", MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING).unwrap(),
+    );
+
+    memory.write_all_at(FIRST.as_bytes(), 0).unwrap();
+    memory.write_all_at(&[0], FIRST.len() as u64).unwrap();
+    keyboard.keymap(1, memory.as_fd(), FIRST.len() as u32 + 1);
+    strikes(&keyboard, LETTER);
+    desk.talk(&mut program);
+
+    assert_eq!(keeper.wanted(&mut desk), [(1, Power::Typing)]);
+    assert_eq!(desk.shell.keymaps_read(), 0);
+
+    let newer = File::from(
+        memfd_create("keymap", MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING).unwrap(),
+    );
+
+    newer.write_all_at(FIRST.as_bytes(), 0).unwrap();
+    newer.write_all_at(&[0], FIRST.len() as u64).unwrap();
+    keyboard.keymap(1, newer.as_fd(), FIRST.len() as u32 + 1);
+    desk.talk(&mut program);
+    newer.write_all_at(SECOND.as_bytes(), 0).unwrap();
+
+    assert_eq!(desk.shell.keymaps_read(), 0);
+
+    desk.shell
+        .offers(saying(Strangers::Asked, &[(Power::Windows, true)]));
+
+    let question = keeper.program.shown_part(&mut desk, overlay);
+
+    keeper.program.asks_on(&question.surface);
+    keeper.answers(&mut desk, ONCE);
+    question.raw.destroy();
+    desk.talk(&mut keeper.program);
+    desk.talk(&mut window);
+
+    assert_eq!(desk.shell.keymaps_read(), 1);
+    assert_eq!(letters(&window), 2);
+    assert_eq!(keymap_of(&window), SECOND);
+}
+
+#[test]
+fn a_refused_or_withdrawn_virtual_keyboard_reads_nothing_from_its_keymap() {
+    let (mut desk, mut keeper) = asking();
+    let mut program = bar(&mut desk);
+    let _seat = program.seat();
+
+    let keyboard = program.virtual_keyboard();
+
+    types_keymap(&keyboard, &keymap_of(&program));
+    desk.talk(&mut program);
+
+    assert_eq!(desk.shell.keymaps_read(), 0);
+
+    keeper.answers(&mut desk, NO);
+    types_keymap(&keyboard, &keymap_of(&program));
+    desk.talk(&mut program);
+
+    assert_eq!(desk.shell.keymaps_read(), 0);
+
+    desk.shell
+        .offers(saying(Strangers::Asked, &[(Power::Typing, true)]));
+
+    let mut allowed = desk.enter();
+    let _seat = allowed.seat();
+
+    let live = allowed.virtual_keyboard();
+
+    desk.talk(&mut allowed);
+    desk.shell
+        .offers(super::offering::nobody_gets::<ZwpVirtualKeyboardManagerV1>());
+    types_keymap(&live, &keymap_of(&allowed));
+    desk.talk(&mut allowed);
+
+    assert_eq!(desk.shell.keymaps_read(), 0);
 }
 
 #[test]

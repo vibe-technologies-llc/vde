@@ -1214,3 +1214,103 @@ fn older_clipboard_tools_are_kept_from_sandboxes_and_do_nothing_while_locked() {
     drop((tool, keeper, kept, offer, locked_source));
     desk.talk(&mut late);
 }
+
+#[test]
+fn a_clipboard_offer_got_before_the_lock_is_not_read_behind_it() {
+    let mut desk = Desk::new();
+
+    let mut copies = desk.enter();
+    let mut pastes = desk.enter();
+    let _locker = Locker::enters(&mut desk);
+    let (manager, device) = copies.clipboard();
+    let _copies = copies.opened(&mut desk, 100, 100);
+    let _clipboard = pastes.clipboard();
+    let source = manager.create_data_source(&copies.handle, ());
+
+    source.offer(TEXT.to_owned());
+    device.set_selection(Some(&source), 0);
+    desk.talk(&mut copies);
+
+    let _pastes = pastes.opened(&mut desk, 100, 100);
+    let offer = pastes.heard.copied.clone().unwrap();
+
+    desk.shell.ask_to_lock();
+
+    let (from, to) = std::io::pipe().unwrap();
+
+    offer.receive(TEXT.to_owned(), to.as_fd());
+    desk.talk(&mut pastes);
+    drop(to);
+    desk.talk(&mut copies);
+
+    assert!(read(from).is_empty());
+}
+
+#[test]
+fn a_primary_selection_offer_got_before_the_lock_is_not_read_behind_it() {
+    let mut desk = Desk::new();
+
+    let mut selects = desk.enter();
+    let mut pastes = desk.enter();
+    let _locker = Locker::enters(&mut desk);
+    let manager: ZwpPrimarySelectionDeviceManagerV1 = selects.global();
+
+    let device = manager.get_device(&selects.global(), &selects.handle, ());
+    let others: ZwpPrimarySelectionDeviceManagerV1 = pastes.global();
+    let _other = others.get_device(&pastes.global(), &pastes.handle, ());
+    let _clipboard = pastes.clipboard();
+    let _selects = selects.opened(&mut desk, 100, 100);
+    let source = manager.create_source(&selects.handle, ());
+
+    source.offer(TEXT.to_owned());
+    device.set_selection(Some(&source), 0);
+    desk.talk(&mut selects);
+
+    let _pastes = pastes.opened(&mut desk, 100, 100);
+    let offer = pastes.heard.selected.last().cloned().flatten().unwrap();
+
+    desk.shell.ask_to_lock();
+
+    let (from, to) = std::io::pipe().unwrap();
+
+    offer.receive(TEXT.to_owned(), to.as_fd());
+    desk.talk(&mut pastes);
+    drop(to);
+    desk.talk(&mut selects);
+
+    assert!(read(from).is_empty());
+}
+
+#[test]
+fn a_drag_offer_got_before_the_lock_is_not_read_behind_it() {
+    let Dragging {
+        mut desk,
+        mut gives,
+        mut takes,
+        source: _source,
+        _held,
+    } = dragging();
+    let _locker = Locker::enters(&mut desk);
+
+    desk.point_at(350, 300);
+    desk.talk(&mut takes);
+
+    let offer = takes.heard.dragged_in.clone().unwrap();
+
+    offer.accept(0, Some(TEXT.to_owned()));
+    offer.set_actions(DndAction::Copy, DndAction::Copy);
+    desk.talk(&mut takes);
+    desk.release(LEFT);
+    desk.talk(&mut takes);
+    desk.talk(&mut gives);
+    desk.shell.ask_to_lock();
+
+    let (from, to) = std::io::pipe().unwrap();
+
+    offer.receive(TEXT.to_owned(), to.as_fd());
+    desk.talk(&mut takes);
+    drop(to);
+    desk.talk(&mut gives);
+
+    assert!(read(from).is_empty());
+}

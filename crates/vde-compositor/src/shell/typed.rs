@@ -8,7 +8,7 @@ use std::{
     rc::Rc,
 };
 
-use rustix::fs::{FileType, fstat};
+use rustix::fs::{FileType, fcntl_get_seals, fstat};
 use vde_input::{KEY_LENT_TO_A_LETTER, Modifiers, layout_of_one_letter};
 use wayland_protocols_misc::{
     zwp_input_method_v2::server::zwp_input_method_v2::ZwpInputMethodV2,
@@ -23,12 +23,19 @@ use wayland_server::{
     protocol::wl_keyboard::{KeyState, KeymapFormat, WlKeyboard},
 };
 
-use super::{Shell, seat::sealed, surface::SurfaceId};
+use super::{
+    Shell,
+    seat::sealed,
+    surface::SurfaceId,
+    tally::{Counted, Counts},
+};
 
 #[derive(Debug, thiserror::Error)]
 enum Unread {
     #[error("a keymap of {size} bytes is none")]
     Size { size: u32 },
+    #[error("the keymap is not in memory")]
+    NotInMemory { source: rustix::io::Errno },
     #[error("the keymap is not in a file")]
     NotAFile,
     #[error("the keymap could not be looked at")]
@@ -52,9 +59,16 @@ enum Stroke {
     Modifiers(Modifiers),
 }
 
+#[derive(Debug)]
+struct UnreadKeymap {
+    memory: OwnedFd,
+    size: u32,
+}
+
 #[derive(Debug, Default)]
 struct Early {
     strokes: Vec<Stroke>,
+    keymap: Option<UnreadKeymap>,
     keymaps: usize,
     is_cut_short: bool,
     is_let: bool,
@@ -67,6 +81,7 @@ struct Virtual {
     modifiers: Modifiers,
     pressed: Vec<(u32, SurfaceId)>,
     early: Option<Early>,
+    _counted: Option<Counted>,
 }
 
 #[derive(Debug)]
@@ -80,6 +95,8 @@ struct Lent {
 pub struct Typed {
     keyboards: Vec<Virtual>,
     lent: Vec<Lent>,
+    #[cfg(test)]
+    keymaps_read: usize,
 }
 
 impl Layout {
@@ -95,14 +112,20 @@ impl Layout {
     fn read(memory: OwnedFd, size: u32) -> Result<Self, Unread> {
         const LARGEST: u32 = 1 << 20;
 
-        if size > LARGEST {
+        if size == 0 || size > LARGEST {
             return Err(Unread::Size { size });
         }
+
+        fcntl_get_seals(&memory).map_err(|source| Unread::NotInMemory { source })?;
 
         let told = fstat(&memory).map_err(|source| Unread::Looked { source })?;
 
         if !FileType::from_raw_mode(told.st_mode).is_file() {
             return Err(Unread::NotAFile);
+        }
+
+        if u64::try_from(told.st_size).ok() < Some(u64::from(size)) {
+            return Err(Unread::Size { size });
         }
 
         let mut text = vec![0; size as usize];
@@ -143,7 +166,11 @@ impl Early {
 
 impl Virtual {
     fn has_a_keymap(&self) -> bool {
-        self.layout.is_some() || self.early.as_ref().is_some_and(|early| early.keymaps > 0)
+        self.layout.is_some()
+            || self
+                .early
+                .as_ref()
+                .is_some_and(|early| early.keymaps > 0 || early.keymap.is_some())
     }
 
     fn is_let(&self) -> bool {
@@ -334,10 +361,52 @@ impl Shell {
         }
     }
 
+    fn read_keymap(&mut self, memory: OwnedFd, size: u32) -> Result<Layout, Unread> {
+        #[cfg(test)]
+        {
+            self.typed.keymaps_read += 1;
+        }
+
+        Layout::read(memory, size)
+    }
+
+    #[cfg(test)]
+    pub(super) const fn keymaps_read(&self) -> usize {
+        self.typed.keymaps_read
+    }
+
     fn lets_a_virtual_keyboard(&mut self, raw: &ZwpVirtualKeyboardV1, may: bool) {
         if !may {
             self.typed.keyboards.retain(|keyboard| keyboard.raw != *raw);
             return;
+        }
+
+        let unread = self
+            .virtual_keyboard(raw)
+            .and_then(|keyboard| keyboard.early.as_mut())
+            .and_then(|early| early.keymap.take());
+
+        if let Some(unread) = unread {
+            match self.read_keymap(unread.memory, unread.size) {
+                Ok(layout) => {
+                    if let Some(keyboard) = self.virtual_keyboard(raw) {
+                        keyboard.layout = Some(Rc::new(layout));
+                    }
+                }
+
+                Err(error) => {
+                    tracing::warn!(
+                        error = &error as &dyn std::error::Error,
+                        "a virtual keyboard is left without its keymap"
+                    );
+
+                    if let Some(keyboard) = self.virtual_keyboard(raw)
+                        && keyboard.layout.is_none()
+                    {
+                        keyboard.early = None;
+                    }
+                }
+            }
         }
 
         if let Some(keyboard) = self.virtual_keyboard(raw) {
@@ -543,6 +612,11 @@ impl Dispatch<ZwpVirtualKeyboardManagerV1, ()> for Shell {
         if let zwp_virtual_keyboard_manager_v1::Request::CreateVirtualKeyboard { id, .. } = request
         {
             let raw = data.init(id, ());
+            let counted = shell.count(&raw, Counts::VirtualKeyboards);
+
+            if counted.as_ref().is_some_and(Counted::is_too_much) {
+                return;
+            }
 
             shell.typed.keyboards.push(Virtual {
                 raw: raw.clone(),
@@ -550,6 +624,7 @@ impl Dispatch<ZwpVirtualKeyboardManagerV1, ()> for Shell {
                 modifiers: Modifiers::default(),
                 pressed: Vec::new(),
                 early: Some(Early::default()),
+                _counted: counted,
             });
             shell.gives_or_asks::<ZwpVirtualKeyboardManagerV1>(client, move |shell, may| {
                 shell.lets_a_virtual_keyboard(&raw, may);
@@ -590,12 +665,21 @@ impl Dispatch<ZwpVirtualKeyboardV1, ()> for Shell {
 
         match request {
             zwp_virtual_keyboard_v1::Request::Keymap { format, fd, size } => {
+                let Some(keyboard) = shell.virtual_keyboard(raw) else {
+                    return;
+                };
+
                 if format != KeymapFormat::XkbV1 as u32 {
                     tracing::debug!(format, "a keymap of this kind is not known");
                     return;
                 }
 
-                match Layout::read(fd, size) {
+                if let Some(early) = keyboard.early.as_mut().filter(|early| !early.is_let) {
+                    early.keymap = Some(UnreadKeymap { memory: fd, size });
+                    return;
+                }
+
+                match shell.read_keymap(fd, size) {
                     Ok(layout) => shell.hears_a_stroke(raw, Stroke::Keymap(Rc::new(layout))),
 
                     Err(error) => tracing::warn!(

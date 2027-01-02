@@ -1506,3 +1506,30 @@ fn the_overview_shows_the_icon_a_window_of_x11_brought_once_none_is_found_for_it
     assert_eq!(shown.size.width, SIDE as i32);
     assert_eq!(shown.bytes[..4], super::PIXEL);
 }
+
+#[test]
+fn an_x11_drag_offer_got_before_the_lock_is_not_read_behind_it() {
+    let DraggedOverX11 {
+        mut old,
+        mut new,
+        _held,
+        ..
+    } = dragged_over_x11();
+    let _locker = super::locking::Locker::enters(&mut old.desk);
+    let drag = old.part.heard.of_x11.dragged.clone().unwrap();
+
+    drag.takes(DndAction::Copy.bits());
+    old.talk();
+    old.desk.release(LEFT);
+    old.talk();
+    old.desk.shell.ask_to_lock();
+
+    let (from, to) = std::io::pipe().unwrap();
+
+    drag.receive(TEXT.to_owned(), to.as_fd());
+    old.talk();
+    drop(to);
+    old.desk.talk(&mut new);
+
+    assert!(super::clipboard::read(from).is_empty());
+}
