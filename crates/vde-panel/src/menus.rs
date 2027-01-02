@@ -340,6 +340,7 @@ fn what_begins(program: &Program, is_open: bool) -> Vec<Entry<Message>> {
         .actions
         .iter()
         .any(|action| action.name.to_lowercase() == text.to_lowercase());
+
     let plainly = (!is_offered_by_itself).then(|| {
         entry(
             Icon::Plus,
