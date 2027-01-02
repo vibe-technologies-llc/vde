@@ -4,51 +4,59 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use vde_core::{Key, KeyEvent, Modifiers};
 use vde_picture::write_a_png;
 use vde_programs::own_icons;
 use vde_sums::{Angles, Word};
-use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearance};
+use vde_toolkit::{
+    Offscreen,
+    config::Settings,
+    render::Renderer,
+    theme::Appearance,
+    wayland::{Pointed, PointerButton},
+};
 use vde_words::Language;
 
 use crate::{
     app::{Calculator, Loaded, Message, Mode},
     kept::{Choices, Kept},
+    programmer::Base,
     sheet::{Book, Sum, Written},
 };
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/calculator");
-const USUAL: (u32, u32) = (380, 580);
 const DEGREES: Written = Written::Plain(Angles::Degrees);
 const SIXTEEN: Word = Word {
     bits: 16,
     is_signed: false,
 };
-
-#[derive(Clone, Copy)]
-struct Look {
-    name: &'static str,
-    appearance: Appearance,
-    text: f64,
-    language: Language,
-}
+const SIXTY_FOUR_SIGNED: Word = Word {
+    bits: 64,
+    is_signed: true,
+};
+const DAY: u64 = 86_400;
 
 struct Stage<'a> {
     renderer: &'a Renderer,
-    look: Look,
     now: u64,
 }
 
 impl Stage<'_> {
-    fn window(&self, kept: Kept, (width, height): (u32, u32)) -> Offscreen<Calculator> {
+    fn window(
+        &self,
+        appearance: Appearance,
+        text: f64,
+        scale: f32,
+        kept: Kept,
+        (width, height): (u32, u32),
+    ) -> Offscreen<Calculator> {
         let mut settings = Settings {
-            appearance: self.look.appearance,
+            appearance,
             ..Settings::default()
         };
 
-        settings.text.size = self.look.text;
+        settings.text.size = text;
 
-        let measure = Offscreen::<Calculator>::measure_of(self.renderer, &settings);
+        let measure = Offscreen::<Calculator>::measure_at(self.renderer, &settings, scale);
         let mut window = Offscreen::of(Calculator::default(), &settings, measure);
         let sign = |side| own_icons::drawn(own_icons::CALCULATOR, side, None);
 
@@ -62,7 +70,14 @@ impl Stage<'_> {
         window.waits(Duration::from_secs(1));
 
         let pixels = window.pictured(self.renderer).unwrap();
-        let path = Path::new(INTO).join(format!("{}-{name}.png", self.look.name));
+        let path = Path::new(INTO).join(format!("{name}.png"));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+
+    fn takes_at_once(&self, name: &str, window: &mut Offscreen<Calculator>) {
+        let pixels = window.pictured(self.renderer).unwrap();
+        let path = Path::new(INTO).join(format!("{name}.png"));
 
         write_a_png(&pixels, File::create(path).unwrap()).unwrap();
     }
@@ -73,7 +88,7 @@ impl Stage<'_> {
                 .iter()
                 .map(|(typed, ago, written)| Sum {
                     typed: (*typed).to_owned(),
-                    at: self.now - ago,
+                    at: self.now.saturating_sub(*ago),
                     written: *written,
                     answer: None,
                 })
@@ -82,18 +97,20 @@ impl Stage<'_> {
         }
     }
 
-    fn kept(&self, choices: Choices) -> Kept {
+    fn basic_kept(&self, choices: Choices) -> Kept {
         let mut kept = Kept {
             choices,
             sheet: self.sums(&[
-                ("1 480 - 325", 0, DEGREES),
-                ("2 400 ÷ 12", 0, DEGREES),
+                ("640 × 12.5%", DAY, DEGREES),
+                ("(76 + 84 + 92) ÷ 3", DAY, DEGREES),
+                ("2^10 − 1", DAY, DEGREES),
+                ("1,480 − 325", 0, DEGREES),
+                ("2,400 ÷ 12", 0, DEGREES),
                 ("19.50 × 4 + 12", 0, DEGREES),
-                ("3 840 ÷ 16 × 9", 0, DEGREES),
+                ("3,840 ÷ 16 × 9", 0, DEGREES),
             ]),
             program: self.sums(&[
-                ("1 << 12", 0, Written::Word(SIXTEEN)),
-                ("0xFF ^ 0x2A", 0, Written::Word(SIXTEEN)),
+                ("0xFF & 0x0F", 0, Written::Word(SIXTEEN)),
                 ("0xC4A7 >> 4", 0, Written::Word(SIXTEEN)),
             ]),
         };
@@ -108,155 +125,314 @@ impl Stage<'_> {
         kept.reckon(|written| numbers.ways(written));
     }
 
-    fn open(&self, choices: Choices, size: (u32, u32)) -> Offscreen<Calculator> {
-        self.window(self.kept(choices), size)
-    }
-
     fn typed(&self, window: &mut Offscreen<Calculator>, text: &str) {
         window.says(Message::Typed(text.to_owned()));
     }
 
-    fn takes_the_sheet(&self) {
+    fn right_click(&self, window: &mut Offscreen<Calculator>, area: &str) {
+        let lies = window.lies_where(area).unwrap();
+        let (x, y) = window.on_the_surface((lies.x + 110.0, lies.y + lies.height / 2.0));
+
+        window.points(Pointed::Moved { x, y });
+        window.points(Pointed::Pressed {
+            button: PointerButton::Right,
+            at: 0,
+        });
+        window.points(Pointed::Released {
+            button: PointerButton::Right,
+        });
+    }
+
+    fn click(&self, window: &mut Offscreen<Calculator>, area: &str) {
+        let lies = window.lies_where(area).unwrap();
+        let (x, y) = window.on_the_surface((lies.x + lies.width / 2.0, lies.y + lies.height / 2.0));
+
+        window.points(Pointed::Moved { x, y });
+        window.points(Pointed::Pressed {
+            button: PointerButton::Left,
+            at: 0,
+        });
+        window.points(Pointed::Released {
+            button: PointerButton::Left,
+        });
+    }
+
+    fn takes_all_a_states(&self) {
+        for (suffix, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+            let mut window = self.window(
+                appearance,
+                1.0,
+                1.0,
+                self.basic_kept(Choices::default()),
+                (380, 580),
+            );
+
+            self.typed(&mut window, "(148 + 32) × 1.19");
+            self.takes(&format!("a-at-rest-{suffix}"), &mut window);
+        }
+
+        let mut window = self.window(
+            Appearance::Dark,
+            1.0,
+            1.0,
+            self.basic_kept(Choices::default()),
+            (300, 420),
+        );
+
+        self.typed(&mut window, "(148 + 32) × 1.19");
+        self.takes("a-at-rest-narrow-dark", &mut window);
+
+        let mut window = self.window(Appearance::Dark, 1.0, 1.0, Kept::default(), (380, 580));
+
+        self.takes("a-empty-dark", &mut window);
+
+        for (suffix, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+            let mut window = self.window(
+                appearance,
+                1.0,
+                1.0,
+                self.basic_kept(Choices::default()),
+                (380, 580),
+            );
+
+            self.typed(&mut window, "(148 + 32) × 1.19");
+            window.waits(Duration::from_secs(1));
+            window.says(Message::PointedAt(4, true));
+            self.right_click(&mut window, "sum:4");
+            window.says(Message::Struck("8"));
+            self.takes_at_once(&format!("a-right-click-{suffix}"), &mut window);
+        }
+
         let science = Choices {
             is_scientific: true,
             ..Choices::default()
         };
 
-        let mut window = self.window(Kept::default(), USUAL);
-
-        self.takes("01-empty", &mut window);
-
-        let mut window = self.open(Choices::default(), USUAL);
-
-        self.typed(&mut window, "(148 + 32) × 1.19");
-        self.takes("02-sheet", &mut window);
-
-        window.says(Message::PointedAt(1, true));
-        self.takes("03-pointed", &mut window);
-
-        let mut window = self.open(science.clone(), USUAL);
+        let mut window = self.window(
+            Appearance::Dark,
+            1.0,
+            1.0,
+            self.basic_kept(science.clone()),
+            (380, 640),
+        );
 
         self.typed(&mut window, "sin(30) × 24");
-        self.takes("04-scientific", &mut window);
+        self.takes("a-scientific-dark", &mut window);
 
         window.says(Message::TogglesSecond);
-        self.takes("05-second", &mut window);
+        self.typed(&mut window, "cbrt(1728) + 1");
+        self.takes("a-scientific-2nd-dark", &mut window);
 
-        let mut window = self.open(Choices::default(), (340, 480));
-
-        self.typed(&mut window, "1234567 * 7654321");
-        self.takes("06-narrow", &mut window);
-
-        let mut window = self.open(science.clone(), (548, 480));
+        let mut window = self.window(
+            Appearance::Dark,
+            1.0,
+            1.0,
+            self.basic_kept(science),
+            (680, 520),
+        );
 
         self.typed(&mut window, "sin(30) × 24");
-        self.takes("07-wide", &mut window);
+        self.takes("a-scientific-wide-dark", &mut window);
 
-        let mut window = self.open(Choices::default(), USUAL);
+        for (suffix, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+            let mut window = self.window(
+                appearance,
+                1.0,
+                1.0,
+                self.basic_kept(Choices::default()),
+                (380, 620),
+            );
+
+            window.says(Message::Goes(Mode::Programmer));
+            self.typed(&mut window, "0x0A50 | 0x000F");
+            self.takes(&format!("a-programmer-{suffix}"), &mut window);
+        }
+
+        let mut kept64 = Kept {
+            choices: Choices {
+                word: SIXTY_FOUR_SIGNED,
+                base: Base::Decimal,
+                ..Choices::default()
+            },
+            ..Kept::default()
+        };
+
+        self.reckons(&mut kept64);
+
+        let mut window = self.window(Appearance::Dark, 1.0, 1.0, kept64, (380, 700));
+
+        window.says(Message::Goes(Mode::Programmer));
+        self.typed(&mut window, "0xDEADBEEFCAFE");
+        self.takes("a-programmer-64-bit-dark", &mut window);
+
+        for (suffix, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+            let mut window = self.window(
+                appearance,
+                1.0,
+                1.0,
+                self.basic_kept(Choices {
+                    amount: "5.5".to_owned(),
+                    ..Choices::default()
+                }),
+                (380, 620),
+            );
+
+            window.says(Message::Goes(Mode::Units));
+            window.says(Message::PointedUnit(4, true));
+            self.takes(&format!("a-units-{suffix}"), &mut window);
+        }
+
+        let mut window = self.window(
+            Appearance::Dark,
+            1.0,
+            1.0,
+            self.basic_kept(Choices {
+                category: 3,
+                amount: "2".to_owned(),
+                ..Choices::default()
+            }),
+            (380, 620),
+        );
+
+        window.says(Message::Goes(Mode::Units));
+        window.waits(Duration::from_secs(1));
+        self.click(&mut window, "category");
+        self.takes("a-units-data-dark", &mut window);
+
+        let mut window = self.window(
+            Appearance::Dark,
+            1.0,
+            1.0,
+            self.basic_kept(Choices::default()),
+            (380, 580),
+        );
 
         self.typed(&mut window, "42 ÷ 0");
-        self.takes("08-mistake", &mut window);
+        self.takes("a-mistake-dark", &mut window);
 
-        self.typed(&mut window, "240 + 35 ×");
-        self.takes("09-unfinished", &mut window);
-
-        self.typed(&mut window, "2 ^ 64");
-        window.says(Message::Entered);
-        self.typed(&mut window, "100!");
-        self.takes("10-long-answers", &mut window);
-
-        let mut window = self.open(Choices::default(), USUAL);
-
-        window.says(Message::Edits(1));
-        self.takes("11-editing", &mut window);
-
-        let mut window = self.open(Choices::default(), USUAL);
-
-        window.says(Message::ClearsTheSheet);
-        self.takes("12-cleared", &mut window);
-
-        let mut window = self.open(Choices::default(), USUAL);
-
-        window.types(&KeyEvent::pressed(Key::Tab, Modifiers::SHIFT));
-        window.types(&KeyEvent::pressed(Key::Tab, Modifiers::SHIFT));
-        window.types(&KeyEvent::pressed(Key::Tab, Modifiers::SHIFT));
-        self.takes("13-keyboard", &mut window);
-    }
-
-    fn takes_the_history(&self) {
-        let yesterday = 86_400;
-        let mut kept = Kept {
+        let mut full_kept = Kept {
+            choices: Choices::default(),
             sheet: self.sums(&[
-                ("640 × 12.5%", yesterday, DEGREES),
-                ("(76 + 84 + 92) ÷ 3", yesterday, DEGREES),
-                ("2^10 - 1", yesterday, DEGREES),
-                ("1 480 - 325", 0, DEGREES),
-                ("2 400 ÷ 12", 0, DEGREES),
+                ("640 × 12.5%", DAY, DEGREES),
+                ("(76 + 84 + 92) ÷ 3", DAY, DEGREES),
+                ("2^10 − 1", DAY, DEGREES),
+                ("1,480 − 325", 0, DEGREES),
+                ("2,400 ÷ 12", 0, DEGREES),
                 ("19.50 × 4 + 12", 0, DEGREES),
-                ("3 840 ÷ 16 × 9", 0, DEGREES),
-                ("5 km in mi", 0, DEGREES),
+                ("3,840 ÷ 16 × 9", 0, DEGREES),
+                (
+                    "(18.5 × 24 + 7 × 12.25 + 96 ÷ 8 + 1,240.75) × 1.19 − 125",
+                    0,
+                    DEGREES,
+                ),
+                ("2^64", 0, DEGREES),
+                ("100!", 0, DEGREES),
+                ("26 mi + 385 yd in km", 0, DEGREES),
+                ("1h 45min × 3", 0, DEGREES),
             ]),
             ..Kept::default()
         };
 
-        self.reckons(&mut kept);
+        self.reckons(&mut full_kept);
 
-        let mut window = self.window(kept.clone(), USUAL);
+        let mut window = self.window(Appearance::Dark, 1.0, 1.0, full_kept, (380, 580));
+
+        self.typed(&mut window, "(18.5 × 24 + 7 × 12.25 + 96 ÷ 8) × 2^33");
+        self.takes("a-very-full-dark", &mut window);
+
+        let mut history_sums: Vec<(&str, u64, Written)> = Vec::new();
+
+        for _ in 0..143 {
+            history_sums.push(("3 + 4", 30 * DAY, DEGREES));
+        }
+
+        history_sums.extend([
+            ("144 ÷ 12", 14 * DAY, DEGREES),
+            ("7 × 12.25", 14 * DAY, DEGREES),
+            ("640 × 12.5%", DAY, DEGREES),
+            ("2,400 ÷ 12", 0, DEGREES),
+            ("19.50 × 4 + 12", 0, DEGREES),
+        ]);
+
+        let mut history_kept = Kept {
+            choices: Choices::default(),
+            sheet: self.sums(&history_sums),
+            ..Kept::default()
+        };
+
+        self.reckons(&mut history_kept);
+
+        let mut window = self.window(Appearance::Dark, 1.0, 1.0, history_kept, (380, 580));
 
         window.says(Message::Searches);
-        self.takes("20-search", &mut window);
+        window.says(Message::Sought("12".to_owned()));
+        window.says(Message::PointedAt(145, true));
+        self.takes("a-history-dark", &mut window);
 
-        window.says(Message::Sought("zebra".to_owned()));
-        self.takes("21-nothing-found", &mut window);
-
-        window.says(Message::Sought(String::new()));
-        window.says(Message::AsksToClearHistory);
-        self.takes("22-question", &mut window);
-
-        let mut window = self.window(kept, USUAL);
-
-        let menu = window.app().menu_of_the_window();
-
-        window.offers(menu);
-        self.takes("23-menu", &mut window);
-    }
-
-    fn takes_the_programmer(&self) {
-        let mut window = self.open(Choices::default(), USUAL);
-
-        window.says(Message::Goes(Mode::Programmer));
-        self.typed(&mut window, "0x0A50 | 0x000F");
-        self.takes("30-programmer", &mut window);
-
-        window.says(Message::Sized(64));
-        self.typed(&mut window, "0xDEADBEEFCAFE");
-        self.takes("31-programmer-64", &mut window);
-
-        window.says(Message::Sized(8));
-        window.says(Message::TogglesSigned);
-        self.typed(&mut window, "-5");
-        self.takes("32-programmer-8", &mut window);
-    }
-
-    fn takes_the_units(&self) {
-        let mut window = self.open(
-            Choices {
-                amount: "5.5".to_owned(),
+        let mut keysoff_kept = Kept {
+            choices: Choices {
+                has_keys: false,
                 ..Choices::default()
             },
-            USUAL,
+            sheet: self.sums(&[
+                ("1,480 − 325", 0, DEGREES),
+                ("2,400 ÷ 12", 0, DEGREES),
+                ("19.50 × 4 + 12", 0, DEGREES),
+                ("3,840 ÷ 16 × 9", 0, DEGREES),
+                ("26 mi + 385 yd in km", 0, DEGREES),
+            ]),
+            ..Kept::default()
+        };
+
+        self.reckons(&mut keysoff_kept);
+
+        let mut window = self.window(Appearance::Dark, 1.0, 1.0, keysoff_kept, (380, 420));
+
+        self.typed(&mut window, "(148 + 32) × 1.19");
+        window.waits(Duration::from_secs(1));
+
+        if let Some(more) = window.lies_at("More") {
+            let (x, y) =
+                window.on_the_surface((more.x + more.width / 2.0, more.y + more.height / 2.0));
+
+            window.points(Pointed::Moved { x, y });
+            window.points(Pointed::Pressed {
+                button: PointerButton::Left,
+                at: 0,
+            });
+            window.points(Pointed::Released {
+                button: PointerButton::Left,
+            });
+        }
+
+        self.takes("a-without-number-keys-dark", &mut window);
+
+        let mut large = self.window(
+            Appearance::Dark,
+            1.5,
+            1.0,
+            self.basic_kept(Choices::default()),
+            (380, 580),
         );
 
-        window.says(Message::Goes(Mode::Units));
-        self.takes("40-units", &mut window);
+        self.typed(&mut large, "(148 + 32) × 1.19");
+        self.takes("a-large-text-dark", &mut large);
 
-        window.says(Message::InCategory(3));
-        window.says(Message::Amount("2 +".to_owned()));
-        self.takes("41-units-data", &mut window);
+        for (name, scale) in [
+            ("a-scale-125-dark", 1.25_f32),
+            ("a-scale-150-dark", 1.5_f32),
+        ] {
+            let mut scaled = self.window(
+                Appearance::Dark,
+                1.0,
+                scale,
+                self.basic_kept(Choices::default()),
+                (380, 580),
+            );
 
-        window.says(Message::InCategory(2));
-        window.says(Message::Amount("5 /".to_owned() + " 0"));
-        self.takes("42-units-mistake", &mut window);
+            self.typed(&mut scaled, "(148 + 32) × 1.19");
+            self.takes(name, &mut scaled);
+        }
     }
 }
 
@@ -268,32 +444,14 @@ fn every_state_of_the_design_is_drawn_to_look_at() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    let look = |name, appearance, text, language| Look {
-        name,
-        appearance,
-        text,
-        language,
-    };
 
     fs::create_dir_all(INTO).unwrap();
+    vde_words::settle(Some(Language::English));
 
-    for look in [
-        look("dark", Appearance::Dark, 1.0, Language::English),
-        look("light", Appearance::Light, 1.0, Language::English),
-        look("large", Appearance::Dark, 1.5, Language::English),
-        look("right-to-left", Appearance::Dark, 1.0, Language::Arabic),
-    ] {
-        vde_words::settle(Some(look.language));
+    let stage = Stage {
+        renderer: &renderer,
+        now,
+    };
 
-        let stage = Stage {
-            renderer: &renderer,
-            look,
-            now,
-        };
-
-        stage.takes_the_sheet();
-        stage.takes_the_history();
-        stage.takes_the_programmer();
-        stage.takes_the_units();
-    }
+    stage.takes_all_a_states();
 }

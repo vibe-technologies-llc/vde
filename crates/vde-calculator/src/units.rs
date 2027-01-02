@@ -29,8 +29,8 @@ pub const CATEGORIES: [Category; 6] = [
             measured("cm", words::centimetres),
             measured("mm", words::millimetres),
             measured("mi", words::miles),
-            measured("ft", words::feet),
             measured("yd", words::yards),
+            measured("ft", words::feet),
             measured("in", words::inches),
             measured("nmi", words::nautical_miles),
         ],
@@ -103,17 +103,6 @@ pub const CATEGORIES: [Category; 6] = [
 ];
 
 impl Category {
-    pub fn others(&self, from: usize, to: usize) -> impl Iterator<Item = (usize, Measured)> {
-        const MOST_OTHERS: usize = 4;
-
-        self.units
-            .iter()
-            .copied()
-            .enumerate()
-            .filter(move |(place, _)| *place != from && *place != to)
-            .take(MOST_OTHERS)
-    }
-
     pub fn place_of(&self, name: &str) -> Option<usize> {
         self.units.iter().position(|unit| unit.name == name)
     }
@@ -139,16 +128,15 @@ mod tests {
     }
 
     #[test]
-    fn a_category_offers_two_of_its_units_and_others_beside_them() {
+    fn every_category_has_valid_default_units_found_by_name() {
         for category in CATEGORIES {
             let (from, to) = category.usual;
 
             assert!(from != to && from < category.units.len() && to < category.units.len());
-            assert!(
-                category
-                    .others(from, to)
-                    .all(|(place, _)| place != from && place != to)
-            );
+
+            for (place, unit) in category.units.iter().enumerate() {
+                assert_eq!(category.place_of(unit.name), Some(place));
+            }
         }
     }
 }

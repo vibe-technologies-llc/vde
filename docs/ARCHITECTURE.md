@@ -2281,12 +2281,7 @@ so that a name, a number or a word one searches for shows none. `converted` turn
   says, `^` parts bits instead of raising, and what is not whole is refused. A number that is typed and does not fit is
   refused too, not cut.
 
-**The calculator is a sheet of sums, with keys below it.** Its keys write where the cursor is, as typing does; those of a programmer begin a number with what
-tells its base. The line that is typed into is a field of the toolkit without a frame
-(`framed_by_what_holds_it`), so that selecting, undoing and input methods are those of every field; a key of the tray
-writes where its cursor is (`Desk::write_into`), and a digit or a bracket goes by what stands before and after it (`Desk::write_fitted`). What was reckoned is kept in `$XDG_STATE_HOME/vde/calculator`, for the
-person alone, written whole by a thread of its own. Only what was typed and how it was read are written down: the answers
-are reckoned again when it is read, on another thread, after the window is there.
+**The calculator is a card of paper on the bar, with keys below it.** Former sums sit above a hairline and the line being typed sits at its foot with the large answer below it; in Units every row of the list can be typed into and all others follow at once, and in Programmer the bases and grouped bit grid lie inside the same card with word size and sign below it. Each editable line uses `Element::Lettered` over a `TextField`, so selecting, undoing, cursor movement and input methods match every field while typing right-aligned at custom sizes, and keys write directly where the cursor is (a digit or bracket going by what stands before and after it). What was reckoned is kept in `$XDG_STATE_HOME/vde/calculator`, for the person alone, written whole by a thread of its own. Only what was typed and how it was read are written down: the answers are reckoned again when it is read, on another thread, after the window is there.
 
 ## Seeing
 
