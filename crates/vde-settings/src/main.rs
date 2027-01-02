@@ -1792,7 +1792,9 @@ impl App for SettingsApp {
                     self.turn_to(Page::Network, desk);
                 }
 
-                self.networks.take(asked, desk);
+                if let Some(change) = self.networks.take(asked, desk) {
+                    self.change(&change, desk);
+                }
             }
 
             Message::Bluetooth(asked) => self.connections.of_bluetooth(asked),

@@ -4041,10 +4041,20 @@ name = "vde-begin"
 version = "0.1.0"
 dependencies = [
  "rustix",
+ "vde-config",
  "vde-kin",
  "vde-words",
  "vde-words-build",
  "zbus",
+]
+
+[[package]]
+name = "vde-bpf"
+version = "0.1.0"
+dependencies = [
+ "aya",
+ "object",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -4589,6 +4599,7 @@ dependencies = [
  "roxmltree",
  "rustix",
  "thiserror 2.0.30",
+ "vde-bpf",
  "vde-core",
  "vde-fido",
  "vde-mice",
@@ -5313,6 +5324,7 @@ dependencies = [
  "i2cdev",
  "jiff",
  "parking_lot 0.13.0",
+ "postcard",
  "pulseaudio",
  "rustix",
  "serde",
@@ -5328,6 +5340,7 @@ dependencies = [
  "vde-stream",
  "vde-words",
  "vde-words-build",
+ "vde-work",
  "zbus",
  "zeroize",
 ]
@@ -5501,6 +5514,7 @@ dependencies = [
  "aya",
  "object",
  "thiserror 2.0.30",
+ "vde-bpf",
  "vde-load",
 ]
 

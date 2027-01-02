@@ -48,6 +48,11 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
 
             sheet.free("", how_it_stands(app, now, Told::WithoutIt));
             sheet.free("", changing.ways(other_by_itself(around, now)));
+            sheet.headed(
+                words::vpn_apps(),
+                None,
+                changing.apps(&app.settings, &app.faces),
+            );
         }
 
         Some(Changed::OpenVpn(_)) => {}

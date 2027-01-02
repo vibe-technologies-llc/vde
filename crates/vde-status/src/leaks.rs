@@ -1,8 +1,8 @@
 use std::{
     env, fs,
-    io::{self, Write},
-    net::{IpAddr, SocketAddr, UdpSocket},
-    path::Path,
+    io::{self, Read, Write},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -15,6 +15,12 @@ use rustix::{
         netlink::{GENERIC, SocketAddrNetlink},
         recv, sendto, socket_with,
     },
+};
+use vde_config::TunnelAppsMode;
+use vde_work::{
+    BYPASS_MARK, SteerMode, TUNNEL_APP_MARK, TUNNEL_APPS_BPF_PIN_ROOT,
+    TUNNEL_APPS_PROTOCOL_VERSION, TUNNEL_APPS_STATE_ROOT, TunnelAppsAction, TunnelAppsOutcome,
+    TunnelAppsRequest, TunnelAppsRule, TunnelAppsTrouble,
 };
 use zbus::{Connection, block_on};
 
@@ -44,6 +50,7 @@ const BLOCKS: Ways = Ways {
     by_itself: false,
     blocks: true,
     lets_the_house_through: true,
+    apps_mode: vde_config::TunnelAppsMode::All,
 };
 
 struct Lab {
@@ -661,4 +668,936 @@ fn what_makes_the_server() {
         refusal(&asked_of_the_kernel(family, SET_DEVICE, &server)),
         None
     );
+}
+
+const DIRECT_V4: &str = "192.168.77.2";
+const DIRECT_V6: &str = "2001:db8:77::2";
+const TUNNEL_V4: &str = "10.8.0.2";
+const TUNNEL_V6: &str = "fd08::2";
+const LAN_DNS_V4: &str = "192.168.77.1:53";
+const LAN_DNS_V6: &str = "[2001:db8:77::1]:53";
+const TUN_DNS_V4: &str = "10.8.0.1:53";
+const TUN_DNS_V6: &str = "[fd08::1]:53";
+const STUB_DNS_V4: &str = "127.0.0.53:53";
+
+fn probe_marked(kind: &str, to: &str, mark: u32) -> io::Result<(String, SocketAddr)> {
+    const SCRIPT: &str = "\
+import socket, sys
+kind, host, port, mark = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+family = socket.AF_INET6 if ':' in host else socket.AF_INET
+stype = socket.SOCK_STREAM if kind == 'tcp' else socket.SOCK_DGRAM
+s = socket.socket(family, stype)
+s.setsockopt(socket.SOL_SOCKET, 36, mark)
+s.settimeout(0.8)
+if kind == 'tcp':
+    s.connect((host, port))
+    peer = s.getpeername()
+    s.sendall(b'probe')
+    s.shutdown(socket.SHUT_WR)
+    data = s.recv(128)
+else:
+    s.sendto(b'probe', (host, port))
+    data, peer = s.recvfrom(128)
+print(data.decode() + '|' + peer[0] + '|' + str(peer[1]))
+";
+
+    let to: SocketAddr = to.parse().unwrap();
+    let out = Command::new("python3")
+        .args([
+            "-c",
+            SCRIPT,
+            kind,
+            &to.ip().to_string(),
+            &to.port().to_string(),
+            &mark.to_string(),
+        ])
+        .output()?;
+
+    if !out.status.success() {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        ));
+    }
+
+    let line = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let mut parts = line.splitn(3, '|');
+
+    let reply = parts.next().unwrap_or_default().to_owned();
+    let ip: IpAddr = parts
+        .next()
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| io::Error::other(line.clone()))?;
+    let port: u16 = parts
+        .next()
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| io::Error::other(line.clone()))?;
+
+    Ok((reply, SocketAddr::new(ip, port)))
+}
+
+fn probe_udp(to: &str, mark: Option<u32>) -> io::Result<(String, SocketAddr)> {
+    const PATIENCE: Duration = Duration::from_millis(600);
+
+    if let Some(mark) = mark {
+        return probe_marked("udp", to, mark);
+    }
+
+    let to: SocketAddr = to.parse().unwrap();
+    let from = if to.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
+    let socket = UdpSocket::bind(from)?;
+
+    socket.set_read_timeout(Some(PATIENCE))?;
+    socket.send_to(b"probe", to)?;
+
+    let mut buf = [0_u8; 128];
+
+    let (len, peer) = socket.recv_from(&mut buf)?;
+
+    Ok((String::from_utf8_lossy(&buf[..len]).into_owned(), peer))
+}
+
+fn probe_udp_connected(to: &str) -> io::Result<(String, SocketAddr)> {
+    const PATIENCE: Duration = Duration::from_millis(600);
+
+    let to: SocketAddr = to.parse().unwrap();
+    let from = if to.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
+    let socket = UdpSocket::bind(from)?;
+
+    socket.set_read_timeout(Some(PATIENCE))?;
+    socket.connect(to)?;
+    socket.send(b"probe")?;
+
+    let mut buf = [0_u8; 128];
+
+    let len = socket.recv(&mut buf)?;
+    let peer = socket.peer_addr()?;
+
+    Ok((String::from_utf8_lossy(&buf[..len]).into_owned(), peer))
+}
+
+fn probe_tcp(to: &str, mark: Option<u32>) -> io::Result<(String, SocketAddr)> {
+    const PATIENCE: Duration = Duration::from_millis(800);
+
+    if let Some(mark) = mark {
+        return probe_marked("tcp", to, mark);
+    }
+
+    let to: SocketAddr = to.parse().unwrap();
+    let mut stream = TcpStream::connect_timeout(&to, PATIENCE)?;
+
+    let peer = stream.peer_addr()?;
+
+    stream.set_read_timeout(Some(PATIENCE))?;
+    stream.set_write_timeout(Some(PATIENCE))?;
+    stream.write_all(b"probe")?;
+    stream.shutdown(std::net::Shutdown::Write)?;
+
+    let mut out = String::new();
+
+    stream.read_to_string(&mut out)?;
+
+    Ok((out, peer))
+}
+
+fn add_dual_stack_tunnel(connection: &Connection) {
+    let made = WireGuard {
+        name: "office".to_owned(),
+        private_key: Key::read(OURS).unwrap(),
+        addresses: ["10.8.0.2/32", "fd08::2/128"]
+            .iter()
+            .filter_map(|address| Address::read(address))
+            .collect(),
+        dns: vec!["10.8.0.1".parse().unwrap(), "fd08::1".parse().unwrap()],
+        peers: vec![Peer {
+            public_key: Key::read(OF_THE_SERVER)
+                .and_then(|key| key.public())
+                .unwrap(),
+            endpoint: Some("203.0.113.5:51820".to_owned()),
+            allowed: ["0.0.0.0/0", "::/0"]
+                .iter()
+                .filter_map(|address| Address::read(address))
+                .collect(),
+            ..Peer::default()
+        }],
+        ..WireGuard::default()
+    };
+
+    block_on(made.added_over(connection)).unwrap();
+}
+
+fn spawn_tagged_listeners(extra: &[(&str, &str)]) -> Vec<thread::JoinHandle<()>> {
+    let mut handles = Vec::new();
+
+    for &(addr, tag) in extra {
+        let tag_udp = tag.to_owned();
+        let udp = UdpSocket::bind(addr).unwrap();
+
+        handles.push(thread::spawn(move || {
+            let mut buf = [0_u8; 64];
+
+            while let Ok((_, from)) = udp.recv_from(&mut buf) {
+                let reply = format!("{tag_udp}:{}", from.ip());
+                let _ = udp.send_to(reply.as_bytes(), from);
+            }
+        }));
+
+        let tag_tcp = tag.to_owned();
+        let tcp = TcpListener::bind(addr).unwrap();
+
+        handles.push(thread::spawn(move || {
+            for stream in tcp.incoming() {
+                let Ok(mut stream) = stream else {
+                    continue;
+                };
+                let Ok(from) = stream.peer_addr() else {
+                    continue;
+                };
+                let mut req = [0_u8; 5];
+
+                let _ = stream.read_exact(&mut req);
+                let reply = format!("{tag_tcp}:{}", from.ip());
+                let _ = stream.write_all(reply.as_bytes());
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+                let _ = stream.read_to_end(&mut Vec::new());
+            }
+        }));
+    }
+
+    handles
+}
+
+fn has_vde_ip_rules() -> bool {
+    for args in [["rule", "show"].as_slice(), &["-6", "rule", "show"]] {
+        let out = Command::new("ip").args(args).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+
+        if text.lines().any(|line| {
+            line.starts_with("4390:")
+                || line.starts_with("4400:")
+                || line.starts_with("4401:")
+                || line.starts_with("4402:")
+                || line.starts_with("4403:")
+                || line.starts_with("4404:")
+                || line.starts_with("4405:")
+                || line.starts_with("4406:")
+        }) {
+            return true;
+        }
+    }
+
+    false
+}
+
+#[test]
+#[ignore = "only the tests below start it"]
+fn what_tags_outside() {
+    assert!(Path::new(IS_SEALED).exists());
+
+    let handles = spawn_tagged_listeners(&[
+        ("198.51.100.9:7", "out"),
+        ("[2001:db8:9::9]:7", "out"),
+        (LAN_DNS_V4, "lan"),
+        (LAN_DNS_V6, "lan"),
+    ]);
+
+    for handle in handles {
+        handle.join().unwrap();
+    }
+}
+
+#[test]
+#[ignore = "only the tests below start it"]
+fn what_tags_tunnel_dns() {
+    assert!(Path::new(IS_SEALED).exists());
+
+    let handles = spawn_tagged_listeners(&[(TUN_DNS_V4, "tun"), (TUN_DNS_V6, "tun")]);
+
+    for handle in handles {
+        handle.join().unwrap();
+    }
+}
+
+fn wait_until(what: &str, mut check: impl FnMut() -> bool) {
+    const PATIENCE: Duration = Duration::from_secs(12);
+
+    let until = Instant::now() + PATIENCE;
+
+    while !check() {
+        assert!(Instant::now() < until, "{what} did not settle");
+
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+#[ignore = "needs unshare with user namespaces, NetworkManager and WireGuard"]
+fn per_app_routing_rules_work_across_all_modes_families_and_drops() {
+    sealed("leaks::per_app_routing_in_unshare");
+}
+
+#[test]
+#[ignore = "only the test above starts it"]
+fn per_app_routing_in_unshare() {
+    assert!(Path::new(IS_SEALED).exists());
+
+    let mut tagged_out = outside(&["leaks::what_tags_outside"])
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut manager = network_manager();
+    let connection = block_on(Connection::system()).unwrap();
+
+    ran("nmcli device set eth0 managed yes");
+    ran(
+        "nmcli connection add type ethernet ifname eth0 con-name wire \
+         ipv4.method manual ipv4.addresses 192.168.77.2/24 ipv4.gateway 192.168.77.1 \
+         ipv4.dns 192.168.77.1 ipv6.method manual ipv6.addresses 2001:db8:77::2/64 \
+         ipv6.gateway 2001:db8:77::1 ipv6.dns 2001:db8:77::1",
+    );
+    ran("nmcli connection up wire");
+
+    wait_until("direct v4 and v6", || {
+        probe_udp("198.51.100.9:7", None).is_ok_and(|(r, _)| r == format!("out:{DIRECT_V4}"))
+            && probe_udp("[2001:db8:9::9]:7", None)
+                .is_ok_and(|(r, _)| r == format!("out:{DIRECT_V6}"))
+    });
+
+    add_dual_stack_tunnel(&connection);
+    server_comes();
+
+    let mut tun_dns = outside(&["leaks::what_tags_tunnel_dns"])
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+
+    let tunnel_of = || {
+        block_on(tunnels(&connection))
+            .unwrap()
+            .into_iter()
+            .find(|tunnel| tunnel.name == "office")
+            .unwrap()
+    };
+    let kept_of = || block_on(KeptTunnel::read_over(&connection, tunnel_of().kept())).unwrap();
+    let turn_to = |ways: Ways| block_on(kept_of().turned_over(&connection, ways)).unwrap();
+    let open = || block_on(tunnel_of().opened_over(&connection)).unwrap();
+    let close = || block_on(tunnel_of().closed_over(&connection)).unwrap();
+
+    let before = block_on(settings_at(&connection, tunnel_of().kept())).unwrap();
+
+    open();
+
+    for blocks in [false, true] {
+        turn_to(Ways {
+            by_itself: false,
+            blocks,
+            lets_the_house_through: true,
+            apps_mode: TunnelAppsMode::All,
+        });
+        wait_until("all mode", || {
+            probe_udp("198.51.100.9:7", None).is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V4}"))
+                && probe_tcp("[2001:db8:9::9]:7", None)
+                    .is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V6}"))
+                && probe_udp(TUN_DNS_V4, None).is_ok_and(|(r, _)| r == format!("tun:{TUNNEL_V4}"))
+                && probe_tcp(TUN_DNS_V6, None).is_ok_and(|(r, _)| r == format!("tun:{TUNNEL_V6}"))
+        });
+
+        turn_to(Ways {
+            by_itself: false,
+            blocks,
+            lets_the_house_through: true,
+            apps_mode: TunnelAppsMode::Except,
+        });
+        wait_until("except mode", || {
+            probe_udp("198.51.100.9:7", None).is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V4}"))
+                && probe_tcp("198.51.100.9:7", None)
+                    .is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V4}"))
+                && probe_udp("[2001:db8:9::9]:7", None)
+                    .is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V6}"))
+                && probe_tcp("[2001:db8:9::9]:7", None)
+                    .is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V6}"))
+                && probe_udp("198.51.100.9:7", Some(BYPASS_MARK))
+                    .is_ok_and(|(r, _)| r == format!("out:{DIRECT_V4}"))
+                && probe_tcp("198.51.100.9:7", Some(BYPASS_MARK))
+                    .is_ok_and(|(r, _)| r == format!("out:{DIRECT_V4}"))
+                && probe_udp("[2001:db8:9::9]:7", Some(BYPASS_MARK))
+                    .is_ok_and(|(r, _)| r == format!("out:{DIRECT_V6}"))
+                && probe_tcp("[2001:db8:9::9]:7", Some(BYPASS_MARK))
+                    .is_ok_and(|(r, _)| r == format!("out:{DIRECT_V6}"))
+                && probe_udp(LAN_DNS_V4, Some(BYPASS_MARK))
+                    .is_ok_and(|(r, _)| r == format!("lan:{DIRECT_V4}"))
+                && probe_udp(LAN_DNS_V6, Some(BYPASS_MARK))
+                    .is_ok_and(|(r, _)| r == format!("lan:{DIRECT_V6}"))
+        });
+
+        ran("nmcli connection down office");
+
+        if blocks {
+            assert!(probe_udp("198.51.100.9:7", None).is_err());
+            assert!(probe_udp("[2001:db8:9::9]:7", None).is_err());
+            assert!(probe_udp(LAN_DNS_V4, None).is_err());
+            assert_eq!(
+                probe_udp("198.51.100.9:7", Some(BYPASS_MARK)).unwrap().0,
+                format!("out:{DIRECT_V4}")
+            );
+            assert_eq!(
+                probe_udp("[2001:db8:9::9]:7", Some(BYPASS_MARK)).unwrap().0,
+                format!("out:{DIRECT_V6}")
+            );
+            assert_eq!(
+                probe_udp(LAN_DNS_V4, Some(BYPASS_MARK)).unwrap().0,
+                format!("lan:{DIRECT_V4}")
+            );
+            assert_eq!(
+                probe_udp(LAN_DNS_V6, Some(BYPASS_MARK)).unwrap().0,
+                format!("lan:{DIRECT_V6}")
+            );
+        }
+
+        open();
+
+        turn_to(Ways {
+            by_itself: false,
+            blocks,
+            lets_the_house_through: true,
+            apps_mode: TunnelAppsMode::Only,
+        });
+        wait_until("only mode", || {
+            probe_udp("198.51.100.9:7", None).is_ok_and(|(r, _)| r == format!("out:{DIRECT_V4}"))
+                && probe_tcp("198.51.100.9:7", None)
+                    .is_ok_and(|(r, _)| r == format!("out:{DIRECT_V4}"))
+                && probe_udp("[2001:db8:9::9]:7", None)
+                    .is_ok_and(|(r, _)| r == format!("out:{DIRECT_V6}"))
+                && probe_tcp("[2001:db8:9::9]:7", None)
+                    .is_ok_and(|(r, _)| r == format!("out:{DIRECT_V6}"))
+                && probe_udp(LAN_DNS_V4, None).is_ok_and(|(r, _)| r == format!("lan:{DIRECT_V4}"))
+                && probe_udp(LAN_DNS_V6, None).is_ok_and(|(r, _)| r == format!("lan:{DIRECT_V6}"))
+                && probe_udp("198.51.100.9:7", Some(TUNNEL_APP_MARK))
+                    .is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V4}"))
+                && probe_tcp("198.51.100.9:7", Some(TUNNEL_APP_MARK))
+                    .is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V4}"))
+                && probe_udp("[2001:db8:9::9]:7", Some(TUNNEL_APP_MARK))
+                    .is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V6}"))
+                && probe_tcp("[2001:db8:9::9]:7", Some(TUNNEL_APP_MARK))
+                    .is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V6}"))
+                && probe_udp(TUN_DNS_V4, Some(TUNNEL_APP_MARK))
+                    .is_ok_and(|(r, _)| r == format!("tun:{TUNNEL_V4}"))
+                && probe_tcp(TUN_DNS_V6, Some(TUNNEL_APP_MARK))
+                    .is_ok_and(|(r, _)| r == format!("tun:{TUNNEL_V6}"))
+        });
+
+        ran("nmcli connection down office");
+
+        if blocks {
+            assert!(probe_udp("198.51.100.9:7", Some(TUNNEL_APP_MARK)).is_err());
+            assert!(probe_tcp("198.51.100.9:7", Some(TUNNEL_APP_MARK)).is_err());
+            assert!(probe_udp("[2001:db8:9::9]:7", Some(TUNNEL_APP_MARK)).is_err());
+            assert!(probe_tcp("[2001:db8:9::9]:7", Some(TUNNEL_APP_MARK)).is_err());
+            assert!(probe_udp(TUN_DNS_V4, Some(TUNNEL_APP_MARK)).is_err());
+            assert_eq!(
+                probe_udp("198.51.100.9:7", None).unwrap().0,
+                format!("out:{DIRECT_V4}")
+            );
+            assert_eq!(
+                probe_udp("[2001:db8:9::9]:7", None).unwrap().0,
+                format!("out:{DIRECT_V6}")
+            );
+        }
+
+        open();
+    }
+
+    close();
+    turn_to(Ways::default());
+
+    let mut after = block_on(settings_at(&connection, tunnel_of().kept())).unwrap();
+    let mut before = before;
+
+    for settings in [&mut before, &mut after] {
+        settings.get_mut("connection").unwrap().remove("timestamp");
+    }
+
+    assert_eq!(after, before);
+    assert!(!has_vde_ip_rules());
+
+    let _ = tun_dns.kill();
+    let _ = tun_dns.wait();
+    let _ = tagged_out.kill();
+    let _ = tagged_out.wait();
+    let _ = manager.kill();
+    let _ = manager.wait();
+}
+
+fn call_helper_access(helper: &Path, uid: u32, allow: bool) -> Result<(), TunnelAppsTrouble> {
+    let mut child = Command::new(helper)
+        .args(["tunnel-apps-access", "en"])
+        .env("PKEXEC_UID", uid.to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let bytes = postcard::to_stdvec(&allow).unwrap();
+    let mut asks = child.stdin.take().unwrap();
+    let mut answer = Vec::new();
+
+    asks.write_all(&(bytes.len() as u64).to_le_bytes()).unwrap();
+    asks.write_all(&bytes).unwrap();
+    drop(asks);
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_end(&mut answer)
+        .unwrap();
+
+    assert!(child.wait().unwrap().success());
+
+    postcard::from_bytes(&answer[8..]).unwrap()
+}
+
+fn call_helper_steer(
+    helper: &Path,
+    uid: u32,
+    action: TunnelAppsAction,
+) -> Result<TunnelAppsOutcome, TunnelAppsTrouble> {
+    let req = TunnelAppsRequest {
+        version: TUNNEL_APPS_PROTOCOL_VERSION,
+        action,
+    };
+    let mut child = Command::new(helper)
+        .args(["tunnel-apps", "en"])
+        .env("PKEXEC_UID", uid.to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let bytes = postcard::to_stdvec(&req).unwrap();
+    let mut asks = child.stdin.take().unwrap();
+    let mut answer = Vec::new();
+
+    asks.write_all(&(bytes.len() as u64).to_le_bytes()).unwrap();
+    asks.write_all(&bytes).unwrap();
+    drop(asks);
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_end(&mut answer)
+        .unwrap();
+
+    assert!(child.wait().unwrap().success());
+
+    postcard::from_bytes(&answer[8..]).unwrap()
+}
+
+fn run_probe_in_cgroup(cgroup: &Path, kind: &str, addr: &str) -> Result<(String, String), String> {
+    let mut child = Command::new(env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "--nocapture",
+            "leaks::vm_probe_child",
+        ])
+        .env("VDE_PROBE_KIND", kind)
+        .env("VDE_PROBE_ADDR", addr)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    fs::write(cgroup.join("cgroup.procs"), child.id().to_string()).unwrap();
+
+    let cg = fs::read_to_string(format!("/proc/{}/cgroup", child.id())).unwrap();
+
+    assert!(
+        cg.contains(cgroup.file_name().unwrap().to_str().unwrap()),
+        "child not in cgroup: {cg}"
+    );
+
+    drop(child.stdin.take());
+
+    let output = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let line = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("PROBE:"))
+        .unwrap_or("");
+
+    if let Some(rest) = line.strip_prefix("OK:") {
+        let (reply, peer) = rest.split_once('|').unwrap_or((rest, ""));
+
+        Ok((reply.to_owned(), peer.to_owned()))
+    } else {
+        Err(line.to_owned())
+    }
+}
+
+#[test]
+#[ignore = "only the VM test starts it"]
+fn vm_probe_child() {
+    let _ = io::stdin().read_to_end(&mut Vec::new());
+
+    let kind = env::var("VDE_PROBE_KIND").unwrap();
+    let addr = env::var("VDE_PROBE_ADDR").unwrap();
+
+    let outcome = match kind.as_str() {
+        "udp" => probe_udp(&addr, None),
+        "udp_conn" => probe_udp_connected(&addr),
+        "tcp" => probe_tcp(&addr, None),
+        "burst" => (0..10).try_fold(
+            (String::new(), "0.0.0.0:0".parse::<SocketAddr>().unwrap()),
+            |_, _| probe_udp(&addr, None),
+        ),
+        other => panic!("unknown probe kind {other}"),
+    };
+
+    match outcome {
+        Ok((reply, peer)) => println!("PROBE:OK:{reply}|{peer}"),
+        Err(err) => println!("PROBE:ERR:{}", err.raw_os_error().unwrap_or(-1)),
+    }
+}
+
+#[test]
+#[ignore = "runs as root in a VM with cgroup2, bpffs, NetworkManager and WireGuard"]
+fn per_app_ebpf_steering_and_zero_gap_in_vm() {
+    let cmdline = fs::read_to_string("/proc/cmdline").unwrap();
+
+    assert!(
+        cmdline
+            .split_ascii_whitespace()
+            .any(|word| word == "vde.machine-of-its-own"),
+        "only runs inside the isolated test VM"
+    );
+
+    let helper = PathBuf::from(env::var_os("VDE_HELPER").unwrap());
+    let app_slice =
+        PathBuf::from("/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice");
+    let direct_slice = app_slice.join("app-vde_direct.slice");
+    let tunnel_slice = app_slice.join("app-vde_tunnel.slice");
+    let normal_scope = app_slice.join("app-VDE-normal.scope");
+    let direct_scope = direct_slice.join("app-VDE-excluded.scope");
+    let tunnel_scope = tunnel_slice.join("app-VDE-included.scope");
+    let nogap_scope = tunnel_slice.join("app-VDE-nogap.scope");
+
+    for dir in [&normal_scope, &direct_scope, &tunnel_scope, &nogap_scope] {
+        fs::create_dir_all(dir).unwrap();
+    }
+
+    call_helper_access(&helper, 1000, true).unwrap();
+
+    let _trap_stub = spawn_tagged_listeners(&[(STUB_DNS_V4, "stub")]);
+    let mut tagged_out = outside(&["leaks::what_tags_outside"])
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut manager = network_manager();
+    let connection = block_on(Connection::system()).unwrap();
+
+    ran("nmcli device set eth0 managed yes");
+    ran(
+        "nmcli connection add type ethernet ifname eth0 con-name wire \
+         ipv4.method manual ipv4.addresses 192.168.77.2/24 ipv4.gateway 192.168.77.1 \
+         ipv4.dns 192.168.77.1 ipv6.method manual ipv6.addresses 2001:db8:77::2/64 \
+         ipv6.gateway 2001:db8:77::1 ipv6.dns 2001:db8:77::1",
+    );
+    ran("nmcli connection up wire");
+
+    wait_until("vm direct connectivity", || {
+        probe_udp("198.51.100.9:7", None).is_ok_and(|(r, _)| r == format!("out:{DIRECT_V4}"))
+            && probe_udp("[2001:db8:9::9]:7", None)
+                .is_ok_and(|(r, _)| r == format!("out:{DIRECT_V6}"))
+    });
+
+    add_dual_stack_tunnel(&connection);
+    server_comes();
+
+    let mut tun_dns = outside(&["leaks::what_tags_tunnel_dns"])
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+
+    let tunnel_of = || {
+        block_on(tunnels(&connection))
+            .unwrap()
+            .into_iter()
+            .find(|tunnel| tunnel.name == "office")
+            .unwrap()
+    };
+    let kept_of = || block_on(KeptTunnel::read_over(&connection, tunnel_of().kept())).unwrap();
+    let turn_to = |ways: Ways| block_on(kept_of().turned_over(&connection, ways)).unwrap();
+    let open = || block_on(tunnel_of().opened_over(&connection)).unwrap();
+    let close = || block_on(tunnel_of().closed_over(&connection)).unwrap();
+    let uuid = kept_of().uuid.clone();
+
+    open();
+
+    for blocks in [false, true] {
+        turn_to(Ways {
+            by_itself: false,
+            blocks,
+            lets_the_house_through: true,
+            apps_mode: TunnelAppsMode::All,
+        });
+        call_helper_steer(&helper, 1000, TunnelAppsAction::Clear).unwrap();
+        wait_until("vm all mode", || {
+            run_probe_in_cgroup(&normal_scope, "udp", "198.51.100.9:7")
+                .is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V4}"))
+                && run_probe_in_cgroup(&normal_scope, "tcp", "[2001:db8:9::9]:7")
+                    .is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V6}"))
+        });
+
+        turn_to(Ways {
+            by_itself: false,
+            blocks,
+            lets_the_house_through: true,
+            apps_mode: TunnelAppsMode::Except,
+        });
+        call_helper_steer(
+            &helper,
+            1000,
+            TunnelAppsAction::Apply(TunnelAppsRule {
+                tunnel_uuid: uuid.clone(),
+                mode: SteerMode::Except,
+                cgroup: direct_slice.clone(),
+                mark: BYPASS_MARK,
+                target_v4: Some(Ipv4Addr::new(192, 168, 77, 1)),
+                target_v6: Some("2001:db8:77::1".parse::<Ipv6Addr>().unwrap()),
+                match_v4: vec![Ipv4Addr::new(10, 8, 0, 1)],
+                match_v6: vec!["fd08::1".parse::<Ipv6Addr>().unwrap()],
+            }),
+        )
+        .unwrap();
+
+        wait_until("vm except mode", || {
+            run_probe_in_cgroup(&normal_scope, "udp", "198.51.100.9:7")
+                .is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V4}"))
+                && run_probe_in_cgroup(&normal_scope, "tcp", "[2001:db8:9::9]:7")
+                    .is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V6}"))
+                && run_probe_in_cgroup(&direct_scope, "udp", "198.51.100.9:7")
+                    .is_ok_and(|(r, _)| r == format!("out:{DIRECT_V4}"))
+                && run_probe_in_cgroup(&direct_scope, "tcp", "198.51.100.9:7")
+                    .is_ok_and(|(r, _)| r == format!("out:{DIRECT_V4}"))
+                && run_probe_in_cgroup(&direct_scope, "udp", "[2001:db8:9::9]:7")
+                    .is_ok_and(|(r, _)| r == format!("out:{DIRECT_V6}"))
+                && run_probe_in_cgroup(&direct_scope, "tcp", "[2001:db8:9::9]:7")
+                    .is_ok_and(|(r, _)| r == format!("out:{DIRECT_V6}"))
+        });
+
+        assert_eq!(
+            run_probe_in_cgroup(&direct_scope, "udp", TUN_DNS_V4).unwrap(),
+            (format!("lan:{DIRECT_V4}"), TUN_DNS_V4.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&direct_scope, "udp_conn", STUB_DNS_V4).unwrap(),
+            (format!("lan:{DIRECT_V4}"), STUB_DNS_V4.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&direct_scope, "udp", STUB_DNS_V4).unwrap(),
+            (format!("lan:{DIRECT_V4}"), STUB_DNS_V4.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&direct_scope, "tcp", STUB_DNS_V4).unwrap(),
+            (format!("lan:{DIRECT_V4}"), STUB_DNS_V4.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&direct_scope, "udp", TUN_DNS_V6).unwrap(),
+            (format!("lan:{DIRECT_V6}"), TUN_DNS_V6.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&direct_scope, "tcp", TUN_DNS_V6).unwrap(),
+            (format!("lan:{DIRECT_V6}"), TUN_DNS_V6.to_owned())
+        );
+
+        ran("nmcli connection down office");
+
+        if blocks {
+            assert!(run_probe_in_cgroup(&normal_scope, "udp", "198.51.100.9:7").is_err());
+            assert_eq!(
+                run_probe_in_cgroup(&direct_scope, "udp", "198.51.100.9:7")
+                    .unwrap()
+                    .0,
+                format!("out:{DIRECT_V4}")
+            );
+            assert_eq!(
+                run_probe_in_cgroup(&direct_scope, "udp", STUB_DNS_V4)
+                    .unwrap()
+                    .0,
+                format!("lan:{DIRECT_V4}")
+            );
+        }
+
+        open();
+
+        turn_to(Ways {
+            by_itself: false,
+            blocks,
+            lets_the_house_through: true,
+            apps_mode: TunnelAppsMode::Only,
+        });
+        call_helper_steer(
+            &helper,
+            1000,
+            TunnelAppsAction::Apply(TunnelAppsRule {
+                tunnel_uuid: uuid.clone(),
+                mode: SteerMode::Only,
+                cgroup: tunnel_slice.clone(),
+                mark: TUNNEL_APP_MARK,
+                target_v4: Some(Ipv4Addr::new(10, 8, 0, 1)),
+                target_v6: Some("fd08::1".parse::<Ipv6Addr>().unwrap()),
+                match_v4: Vec::new(),
+                match_v6: Vec::new(),
+            }),
+        )
+        .unwrap();
+
+        wait_until("vm only mode", || {
+            run_probe_in_cgroup(&normal_scope, "udp", "198.51.100.9:7")
+                .is_ok_and(|(r, _)| r == format!("out:{DIRECT_V4}"))
+                && run_probe_in_cgroup(&normal_scope, "tcp", "[2001:db8:9::9]:7")
+                    .is_ok_and(|(r, _)| r == format!("out:{DIRECT_V6}"))
+                && run_probe_in_cgroup(&tunnel_scope, "udp", "198.51.100.9:7")
+                    .is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V4}"))
+                && run_probe_in_cgroup(&tunnel_scope, "tcp", "198.51.100.9:7")
+                    .is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V4}"))
+                && run_probe_in_cgroup(&tunnel_scope, "udp", "[2001:db8:9::9]:7")
+                    .is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V6}"))
+                && run_probe_in_cgroup(&tunnel_scope, "tcp", "[2001:db8:9::9]:7")
+                    .is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V6}"))
+        });
+
+        assert_eq!(
+            run_probe_in_cgroup(&tunnel_scope, "udp", LAN_DNS_V4).unwrap(),
+            (format!("tun:{TUNNEL_V4}"), LAN_DNS_V4.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&tunnel_scope, "udp_conn", STUB_DNS_V4).unwrap(),
+            (format!("tun:{TUNNEL_V4}"), STUB_DNS_V4.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&tunnel_scope, "udp", STUB_DNS_V4).unwrap(),
+            (format!("tun:{TUNNEL_V4}"), STUB_DNS_V4.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&tunnel_scope, "tcp", STUB_DNS_V4).unwrap(),
+            (format!("tun:{TUNNEL_V4}"), STUB_DNS_V4.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&tunnel_scope, "udp", LAN_DNS_V6).unwrap(),
+            (format!("tun:{TUNNEL_V6}"), LAN_DNS_V6.to_owned())
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&tunnel_scope, "tcp", LAN_DNS_V6).unwrap(),
+            (format!("tun:{TUNNEL_V6}"), LAN_DNS_V6.to_owned())
+        );
+
+        assert_eq!(
+            run_probe_in_cgroup(&nogap_scope, "burst", "198.51.100.9:7")
+                .unwrap()
+                .0,
+            format!("out:{TUNNEL_V4}")
+        );
+        assert_eq!(
+            run_probe_in_cgroup(&nogap_scope, "burst", "[2001:db8:9::9]:7")
+                .unwrap()
+                .0,
+            format!("out:{TUNNEL_V6}")
+        );
+
+        ran("nmcli connection down office");
+
+        if blocks {
+            assert!(run_probe_in_cgroup(&tunnel_scope, "udp", "198.51.100.9:7").is_err());
+            assert!(run_probe_in_cgroup(&tunnel_scope, "tcp", "198.51.100.9:7").is_err());
+            assert!(run_probe_in_cgroup(&tunnel_scope, "udp", "[2001:db8:9::9]:7").is_err());
+            assert!(run_probe_in_cgroup(&tunnel_scope, "udp", STUB_DNS_V4).is_err());
+            assert_eq!(
+                run_probe_in_cgroup(&normal_scope, "udp", "198.51.100.9:7")
+                    .unwrap()
+                    .0,
+                format!("out:{DIRECT_V4}")
+            );
+        }
+
+        open();
+
+        wait_until("vm only mode recovered after new app start", || {
+            run_probe_in_cgroup(&tunnel_scope, "udp", "198.51.100.9:7")
+                .is_ok_and(|(r, _)| r == format!("out:{TUNNEL_V4}"))
+        });
+    }
+
+    call_helper_steer(
+        &helper,
+        1000,
+        TunnelAppsAction::Apply(TunnelAppsRule {
+            tunnel_uuid: uuid.clone(),
+            mode: SteerMode::Only,
+            cgroup: tunnel_slice.clone(),
+            mark: TUNNEL_APP_MARK,
+            target_v4: None,
+            target_v6: None,
+            match_v4: Vec::new(),
+            match_v6: Vec::new(),
+        }),
+    )
+    .unwrap();
+
+    assert_eq!(
+        run_probe_in_cgroup(&tunnel_scope, "udp", STUB_DNS_V4),
+        Err(format!("ERR:{}", Errno::PERM.raw_os_error()))
+    );
+
+    close();
+    turn_to(Ways::default());
+    call_helper_steer(&helper, 1000, TunnelAppsAction::Clear).unwrap();
+
+    assert!(
+        !Path::new(TUNNEL_APPS_BPF_PIN_ROOT)
+            .join("uid-1000")
+            .exists()
+    );
+    assert!(
+        !Path::new(TUNNEL_APPS_STATE_ROOT)
+            .join("1000/state")
+            .exists()
+    );
+    assert!(!has_vde_ip_rules());
+    assert_eq!(
+        run_probe_in_cgroup(&tunnel_scope, "udp", "198.51.100.9:7")
+            .unwrap()
+            .0,
+        format!("out:{DIRECT_V4}")
+    );
+    assert_eq!(
+        run_probe_in_cgroup(&tunnel_scope, "udp", STUB_DNS_V4)
+            .unwrap()
+            .0,
+        "stub:127.0.0.1"
+    );
+
+    let _ = fs::remove_dir(&nogap_scope);
+    let _ = fs::remove_dir(&tunnel_scope);
+    let _ = fs::remove_dir(&direct_scope);
+    let _ = fs::remove_dir(&tunnel_slice);
+    let _ = fs::remove_dir(&direct_slice);
+
+    call_helper_steer(&helper, 1000, TunnelAppsAction::Clear).unwrap();
+
+    assert!(
+        !Path::new(TUNNEL_APPS_BPF_PIN_ROOT)
+            .join("uid-1000")
+            .exists()
+    );
+    assert!(
+        !Path::new(TUNNEL_APPS_STATE_ROOT)
+            .join("1000/state")
+            .exists()
+    );
+
+    let _ = tun_dns.kill();
+    let _ = tun_dns.wait();
+    let _ = tagged_out.kill();
+    let _ = tagged_out.wait();
+    let _ = manager.kill();
+    let _ = manager.wait();
 }

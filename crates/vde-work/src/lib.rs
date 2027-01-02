@@ -39,6 +39,7 @@ mod state;
 mod system;
 mod traffic;
 mod trouble;
+mod tunnel_apps;
 mod wanting;
 mod watch;
 mod whole;
@@ -109,6 +110,20 @@ pub use crate::{
         serve_traffic_access,
     },
     trouble::{Fault, Trouble, Why},
+    tunnel_apps::{
+        ALLOWED_IN as TUNNEL_APPS_ALLOWED_IN, BPF_PIN_ROOT as TUNNEL_APPS_BPF_PIN_ROOT,
+        BYPASS_MARK, CGROUP_ROOT as TUNNEL_APPS_CGROUP_ROOT, MAX_APP_MARK, MIN_APP_MARK,
+        MOST_CGROUP_PATH_BYTES, MOST_MATCH_V4, MOST_MATCH_V6, MOST_UUID_BYTES,
+        PROTOCOL_VERSION as TUNNEL_APPS_PROTOCOL_VERSION, SLICE_DIRECT, SLICE_TUNNEL,
+        STATE_ROOT as TUNNEL_APPS_STATE_ROOT, SteerMode, TUNNEL_APP_MARK, TunnelAppsAction,
+        TunnelAppsOutcome, TunnelAppsRequest, TunnelAppsRule, TunnelAppsTrouble, ValidatedAction,
+        ValidatedRule, allow_tunnel_apps, apply_tunnel_apps, cgroup_file_of, clear_tunnel_apps,
+        may_steer_tunnel_apps, pin_dir_path as tunnel_apps_pin_dir,
+        remove_state_file as remove_tunnel_apps_state, serve_tunnel_apps, serve_tunnel_apps_access,
+        serve_tunnel_apps_in, slice_cgroup_path, state_file_path as tunnel_apps_state_file,
+        validate_request as validate_tunnel_apps_request, verify_cgroup_still_present,
+        write_state_file as write_tunnel_apps_state,
+    },
     wanting::{Lasting, WantsPowers},
     watch::Watch,
     work::{Done, How, NewName, Outcome, Way, Work, is_on_the_same_drive},

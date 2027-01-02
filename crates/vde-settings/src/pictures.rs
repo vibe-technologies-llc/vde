@@ -131,6 +131,114 @@ fn remembered() -> Vec<Remembered> {
 
 #[test]
 #[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_tunnel_apps_on_the_page_of_vpn_are_drawn_in_dark_and_light() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let uuid = "7b0f1c5e-0d0b-4c9e-8a51-3f2f5f0f7a11";
+    let mut read = KeptTunnel::unknown(
+        "Office",
+        Address::read("10.8.0.2/32").into_iter().collect(),
+        vec!["10.8.0.1".parse().unwrap()],
+        vec![KeptPeer {
+            public_key: "3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=".to_owned(),
+            endpoint: "vpn.example.com:51820".to_owned(),
+            allowed: vec!["0.0.0.0/0".to_owned(), "::/0".to_owned()],
+            keepalive: 25,
+            has_a_preshared_key: false,
+        }],
+    );
+
+    read.uuid = uuid.to_owned();
+    read.takes_everything = true;
+    read.ways = Ways {
+        by_itself: true,
+        blocks: true,
+        lets_the_house_through: true,
+        apps_mode: vde_config::TunnelAppsMode::Only,
+    };
+
+    let programs = vec![
+        Entry {
+            id: "org.mozilla.firefox".to_owned(),
+            name: "Firefox".to_owned(),
+            about: "Web browser".to_owned(),
+            icon: None,
+            window: None,
+            command: "/usr/bin/firefox".to_owned(),
+            folder: None,
+            needs: None,
+            is_in_a_terminal: false,
+            group: Group::Internet,
+            kind: Kind::Other,
+            opens: Vec::new(),
+            actions: Vec::new(),
+        },
+        Entry {
+            id: "org.gnome.Geary".to_owned(),
+            name: "Geary".to_owned(),
+            about: "Send and receive email".to_owned(),
+            icon: None,
+            window: None,
+            command: "/usr/bin/geary".to_owned(),
+            folder: None,
+            needs: None,
+            is_in_a_terminal: false,
+            group: Group::Internet,
+            kind: Kind::Other,
+            opens: Vec::new(),
+            actions: Vec::new(),
+        },
+    ];
+
+    for (look, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let mut settings = Settings {
+            appearance,
+            language: Some(Language::English),
+            ..Settings::default()
+        };
+
+        settings.vpn.tunnels.insert(
+            uuid.to_owned(),
+            vde_config::TunnelApps {
+                mode: vde_config::TunnelAppsMode::Only,
+                apps: vec![
+                    "org.mozilla.firefox".to_owned(),
+                    "org.gnome.Geary".to_owned(),
+                    "org.old.RemovedApp".to_owned(),
+                ],
+            },
+        );
+        vde_words::settle(settings.language);
+
+        let changing = Changing::showing(a_tunnel("Office"), read.clone())
+            .with_programs(programs.clone())
+            .with_apps_fault(tunnel::AppsFault::Dismissed);
+        let app = SettingsApp {
+            page: Page::Vpn,
+            settings: settings.clone(),
+            networks: Networks::changing(changing),
+            ..SettingsApp::default()
+        };
+
+        let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+        let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+        window.is_sized(1060, 1520);
+
+        for said in stands(TunnelAnswer::Works, true) {
+            window.says(said);
+        }
+
+        let pixels = window.pictured(&renderer).unwrap();
+        let path = Path::new(INTO).join(format!("{look}-settings-vpn-tunnel-apps.png"));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
 fn the_fingers_on_the_page_of_security_are_drawn_in_every_look() {
     fs::create_dir_all(INTO).unwrap();
 
@@ -663,6 +771,7 @@ fn blocking_tunnel(blocks: bool) -> Networks {
         by_itself: blocks,
         blocks,
         lets_the_house_through: true,
+        ..Ways::default()
     };
     Networks::changing(Changing::showing(a_tunnel("Office"), read))
 }

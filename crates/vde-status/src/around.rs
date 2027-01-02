@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use vde_config::TunnelAppsMode;
 use vde_core::Secret;
 use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Variant, block_on};
 
@@ -134,6 +135,9 @@ pub struct Tunnel {
     pub(crate) uuid: String,
     pub(crate) interface: String,
     pub(crate) inside: Inside,
+    pub(crate) dns: Vec<IpAddr>,
+    pub(crate) fwmark: u32,
+    pub(crate) apps_mode: TunnelAppsMode,
     kept: OwnedObjectPath,
     active: Option<OwnedObjectPath>,
 }
@@ -212,6 +216,9 @@ pub(crate) struct Kept {
     pub(crate) data: HashMap<String, String>,
     pub(crate) takes_everything: bool,
     inside: Inside,
+    dns: Vec<IpAddr>,
+    fwmark: u32,
+    apps_mode: TunnelAppsMode,
     last_used: u64,
     has_a_password: bool,
     is_openvpn: bool,
@@ -645,9 +652,20 @@ impl Tunnel {
             uuid: String::new(),
             interface: String::new(),
             inside: Inside::default(),
+            dns: Vec::new(),
+            fwmark: 0,
+            apps_mode: TunnelAppsMode::All,
             kept,
             active: None,
         }
+    }
+
+    pub fn uuid(&self) -> &str {
+        &self.uuid
+    }
+
+    pub const fn apps_mode(&self) -> TunnelAppsMode {
+        self.apps_mode
     }
 
     pub(crate) const fn kept(&self) -> &OwnedObjectPath {
@@ -1238,6 +1256,9 @@ async fn tunnel(connection: &Connection, kept: &Kept, used: Option<&Used>) -> Tu
         uuid: kept.uuid.clone(),
         interface: kept.interface.clone(),
         inside: kept.inside.clone(),
+        dns: kept.dns.clone(),
+        fwmark: kept.fwmark,
+        apps_mode: kept.apps_mode,
         kept: kept.path.clone(),
         active: used
             .filter(|used| used.is_on_its_way_or_there())
@@ -1511,6 +1532,11 @@ pub(crate) async fn kept(connection: &Connection) -> zbus::Result<Vec<Kept>> {
 
         let (own, dns) = own_and_dns(&settings);
         let allowed = allowed_in(&settings);
+        let fwmark = settings
+            .get(WIREGUARD)
+            .and_then(|tunnel| taken::<u32>(tunnel, "fwmark"))
+            .unwrap_or(0);
+        let apps_mode = pins::apps_mode_of(&settings);
 
         all.push(Kept {
             path,
@@ -1522,6 +1548,9 @@ pub(crate) async fn kept(connection: &Connection) -> zbus::Result<Vec<Kept>> {
                 .unwrap_or_default(),
             takes_everything: takes_everything(&settings),
             inside: Inside::of(own, &dns, &allowed),
+            dns,
+            fwmark,
+            apps_mode,
             has_a_password: is_of_a_password(&settings),
             name: taken(about, "id").unwrap_or_default(),
             kind: taken(about, "type").unwrap_or_default(),
@@ -1575,10 +1604,16 @@ pub(crate) fn own_and_dns(settings: &Settings) -> (Vec<Address>, Vec<IpAddr>) {
         .flat_map(|(family, is_v4)| addresses_of(family, is_v4))
         .filter_map(|entry| address_in(&entry))
         .collect();
-    let dns = families()
+    let mut dns: Vec<IpAddr> = families()
         .flat_map(|(family, is_v4)| servers_of(family, is_v4))
         .filter_map(|server| server.parse().ok())
         .collect();
+
+    for stashed in pins::stashed_dns(settings) {
+        if !dns.contains(&stashed) {
+            dns.push(stashed);
+        }
+    }
 
     (own, dns)
 }
@@ -1591,14 +1626,16 @@ pub(crate) fn takes_everything(settings: &Settings) -> bool {
     let Some(tunnel) = settings.get(WIREGUARD) else {
         return false;
     };
+    let is_apps_only = pins::is_apps_only(settings);
 
     let has_ways_of_its_own = taken::<bool>(tunnel, "peer-routes") == Some(false)
-        || ["ip4-auto-default-route", "ip6-auto-default-route"]
-            .into_iter()
-            .any(|key| taken::<i32>(tunnel, key) == Some(LEFT_ALONE))
-        || ["ipv4", "ipv6"]
-            .into_iter()
-            .any(|family| says(family, "route-table") || says(family, "gateway"));
+        || (!is_apps_only
+            && ["ip4-auto-default-route", "ip6-auto-default-route"]
+                .into_iter()
+                .any(|key| taken::<i32>(tunnel, key) == Some(LEFT_ALONE)))
+        || ["ipv4", "ipv6"].into_iter().any(|family| {
+            (!is_apps_only && says(family, "route-table")) || says(family, "gateway")
+        });
 
     !has_ways_of_its_own
         && allowed_in(settings)

@@ -27,7 +27,11 @@ use vde_toolkit::{
 use vde_words::common;
 use vde_work::{Choosing, Rule, Sort};
 
-use crate::{Message, SettingsApp, chosen_by, sheet::Sheet, words};
+use crate::{
+    Message, SettingsApp, chosen_by,
+    sheet::{Change, Sheet},
+    words,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Place {
@@ -657,7 +661,7 @@ impl Networks {
         self.turn += 1;
     }
 
-    pub fn take(&mut self, asked: Asked, desk: &mut Desk<Message>) {
+    pub fn take(&mut self, asked: Asked, desk: &mut Desk<Message>) -> Option<Change> {
         match asked {
             Asked::Go(place) => {
                 self.failed = None;
@@ -850,7 +854,7 @@ impl Networks {
 
             Asked::Tunnel(asked) => {
                 if let Some(Changed::WireGuard(changing)) = &mut self.changing {
-                    changing.take(asked, self.turn, desk);
+                    return changing.take(asked, self.turn, desk);
                 }
             }
 
@@ -887,7 +891,7 @@ impl Networks {
                 let Some(Changed::WireGuard(changing)) =
                     self.changing.as_mut().filter(|_| self.turn == turn)
                 else {
-                    return;
+                    return None;
                 };
 
                 changing.is_pictured();
@@ -968,6 +972,8 @@ impl Networks {
 
             asked => self.edit(asked),
         }
+
+        None
     }
 
     fn edit(&mut self, asked: Asked) {
