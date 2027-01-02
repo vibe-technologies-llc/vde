@@ -76,7 +76,8 @@ impl Shell {
             | Command::StopMacros
             | Command::Enlarge
             | Command::Reduce
-            | Command::ShowTheUsualSize => return false,
+            | Command::ShowTheUsualSize
+            | Command::PressByLetters => return false,
         }
 
         true

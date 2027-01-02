@@ -4973,6 +4973,7 @@ dependencies = [
  "rustix",
  "smol",
  "thiserror 2.0.30",
+ "vde-aloud",
  "vde-config",
  "vde-core",
  "vde-pads",

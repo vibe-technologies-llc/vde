@@ -203,6 +203,10 @@ impl Seat {
         &self.keys
     }
 
+    pub(super) fn keys_mut(&mut self) -> &mut Keys {
+        &mut self.keys
+    }
+
     pub(super) const fn repeats_after(&self) -> u32 {
         self.repeats.1
     }
@@ -469,9 +473,19 @@ impl Shell {
         }
 
         match input {
-            Input::Key { code, is_pressed } => self.heed_a_key(code, is_pressed, time),
+            Input::Key { code, is_pressed } => {
+                if !self.heed_a_press_key(code, is_pressed, time) {
+                    self.heed_a_key(code, is_pressed, time);
+                }
+            }
 
-            Input::Button { code, is_pressed } => self.click(code, is_pressed, time),
+            Input::Button { code, is_pressed } => {
+                if is_pressed {
+                    self.cancel_press_by_letters();
+                }
+
+                self.click(code, is_pressed, time);
+            }
 
             Input::Moved { right, down, bare } => {
                 self.move_by((right, down), bare, at);
@@ -769,6 +783,7 @@ impl Shell {
 
         self.seat.typed_into = wanted;
         self.focus.forget_the_report();
+        self.check_press_state();
 
         if let Some(wanted) = wanted {
             self.gives_all_keys_to(wanted);
@@ -1229,7 +1244,7 @@ impl Shell {
         self.type_(changes, 0);
     }
 
-    fn type_(&mut self, changes: Vec<Change>, time: u32) {
+    pub(super) fn type_(&mut self, changes: Vec<Change>, time: u32) {
         let layout = self.seat.keys.modifiers().group;
 
         if layout != self.seat.layout_told {

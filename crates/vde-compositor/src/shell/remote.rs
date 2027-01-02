@@ -148,6 +148,7 @@ impl Shell {
 
     pub(super) fn heed_the_gates_of_remotes(&mut self) {
         self.heed_the_gates_of_elsewhere();
+        self.check_press_state();
 
         if !self.remotes.hold_anything() {
             return;

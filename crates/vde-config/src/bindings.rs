@@ -65,6 +65,7 @@ pub enum Does {
     Reduce,
     UsualSize,
     ScreenReader,
+    PressByLetters,
     StopMacros,
 }
 
@@ -206,7 +207,7 @@ impl Numbers {
 }
 
 impl Does {
-    pub const ALL: [Self; 56] = [
+    pub const ALL: [Self; 57] = [
         Self::SwitchWindows,
         Self::SwitchWindowsBack,
         Self::SwitchWindowsOfTheProgram,
@@ -262,6 +263,7 @@ impl Does {
         Self::Reduce,
         Self::UsualSize,
         Self::ScreenReader,
+        Self::PressByLetters,
         Self::StopMacros,
     ];
 
@@ -322,6 +324,7 @@ impl Does {
             Self::Reduce => "super+minus",
             Self::UsualSize => "super+0",
             Self::ScreenReader => "super+alt+s",
+            Self::PressByLetters => "super+u",
             Self::StopMacros => "ctrl+super+escape",
         }
     }

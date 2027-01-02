@@ -35,6 +35,7 @@ mod passes;
 mod places;
 mod pointer;
 mod popup;
+mod press;
 mod reader;
 mod remote;
 mod screens;
@@ -93,6 +94,7 @@ pub use crate::{
     passes::Pass,
     places::KnownPlace,
     popup::{Along, Spot},
+    press::{Press, PressAsk, PressFailed, PressFound, PressReport},
     reader::{ForTheReader, Grabbing, KeyRead, Reader, UnderPointer},
     remote::{FromTheDesktop, Remote, RemoteInput, RemoteScreen},
     screens::{ModeHere, ScreenHere, screens_here},

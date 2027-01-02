@@ -1193,6 +1193,7 @@ impl Shell {
             Does::Reduce => self.macros.pending_lens.push(LensStep::Reduce),
             Does::UsualSize => self.macros.pending_lens.push(LensStep::UsualSize),
             Does::ScreenReader => self.asks_for_the_screen_reader(),
+            Does::PressByLetters => {}
             Does::StopMacros => self.stop_macros(),
         }
     }

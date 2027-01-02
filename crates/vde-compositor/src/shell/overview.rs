@@ -49,6 +49,7 @@ pub enum Fill {
     NameOfAnotherDesk,
     NoWindows,
     Switcher,
+    Press,
     AroundTheChosen,
     Title(SurfaceId),
     Close { is_pointed: bool },
@@ -442,6 +443,7 @@ impl Shell {
                     };
 
                     self.lay_the_switcher(&mut laid);
+                    self.lay_the_press(&mut laid);
                     laid
                 }
 

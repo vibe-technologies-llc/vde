@@ -1,7 +1,6 @@
 use std::{
     collections::HashMap,
     future::poll_fn,
-    num::NonZeroUsize,
     pin::Pin,
     sync::Arc,
     task::Poll,
@@ -14,27 +13,19 @@ use parking_lot::Mutex;
 use smol::{Timer, channel, future};
 use vde_wayland::{Focus as WaylandFocus, FocusReport};
 use zbus::{
-    Connection, MatchRule, Message, MessageStream, OwnedVariant, Variant, block_on,
-    connection::Builder, fdo::DBusProxy, message::Type,
+    Connection, MatchRule, Message, MessageStream, OwnedVariant, block_on, fdo::DBusProxy,
+    message::Type,
 };
 
-const A11Y_BUS: &str = "org.a11y.Bus";
-const A11Y_AT: &str = "/org/a11y/bus";
-const A11Y_STATUS: &str = "org.a11y.Status";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
-const REGISTRY: &str = "org.a11y.atspi.Registry";
-const REGISTRY_AT: &str = "/org/a11y/atspi/registry";
-const EVENT_OBJECT: &str = "org.a11y.atspi.Event.Object";
-const COMPONENT: &str = "org.a11y.atspi.Component";
-const COORD_WINDOW: u32 = 1;
+#[cfg(test)]
+use crate::a11y::{A11Y_AT, A11Y_BUS};
+use crate::a11y::{
+    A11yHub, BUS_DEADLINE, COMPONENT, COORD_WINDOW, EVENT_OBJECT, MOST_NAME, MOST_PATH, REGISTRY,
+    REGISTRY_AT, valid_extents, with_deadline,
+};
 
-const BUS_DEADLINE: Duration = Duration::from_millis(500);
 const QUERY_DEADLINE: Duration = Duration::from_millis(200);
 const FRAME: Duration = Duration::from_millis(16);
-const WAITING_MESSAGES: NonZeroUsize = NonZeroUsize::new(256).unwrap();
-const MOST_EXTENT: i32 = 32_768;
-const MOST_NAME: usize = 255;
-const MOST_PATH: usize = 1024;
 
 pub trait Sink: Send + Sync + 'static {
     fn focused(&self, process: i32, x: i32, y: i32, width: i32, height: i32);
@@ -59,24 +50,33 @@ struct State {
 }
 
 pub struct Focus {
-    bus: Connection,
+    hub: Arc<A11yHub>,
     state: Mutex<State>,
     frame: Duration,
     query_deadline: Duration,
 }
 
 impl Focus {
-    pub fn over(bus: &Connection) -> Arc<Self> {
-        Self::over_with(bus, FRAME, QUERY_DEADLINE)
+    pub fn over_hub(hub: Arc<A11yHub>) -> Arc<Self> {
+        Self::over_hub_with(hub, FRAME, QUERY_DEADLINE)
     }
 
+    #[cfg(test)]
     pub(crate) fn over_with(
         bus: &Connection,
         frame: Duration,
         query_deadline: Duration,
     ) -> Arc<Self> {
+        Self::over_hub_with(A11yHub::over(bus), frame, query_deadline)
+    }
+
+    pub(crate) fn over_hub_with(
+        hub: Arc<A11yHub>,
+        frame: Duration,
+        query_deadline: Duration,
+    ) -> Arc<Self> {
         Arc::new(Self {
-            bus: bus.clone(),
+            hub,
             state: Mutex::default(),
             frame,
             query_deadline,
@@ -143,14 +143,14 @@ impl Focus {
                     return;
                 };
                 let (stop_tx, stop_rx) = channel::bounded(1);
-                let session = self.bus.clone();
+                let hub = Arc::clone(&self.hub);
                 let frame = self.frame;
                 let query_deadline = self.query_deadline;
 
                 let handle = thread::Builder::new()
                     .name("lens-focus".to_owned())
                     .spawn(move || {
-                        block_on(listen(session, sink, stop_rx, frame, query_deadline));
+                        block_on(listen(hub, sink, stop_rx, frame, query_deadline));
                     })
                     .ok();
 
@@ -194,97 +194,6 @@ fn stop_active(active: Option<Active>) {
     }
 }
 
-async fn with_deadline<T>(
-    deadline: Duration,
-    work: impl std::future::Future<Output = T>,
-) -> Option<T> {
-    future::or(async { Some(work.await) }, async {
-        Timer::after(deadline).await;
-        None
-    })
-    .await
-}
-
-async fn status(session: &Connection, property: &str) -> Option<bool> {
-    let reply = with_deadline(
-        BUS_DEADLINE,
-        session.call_method(
-            Some(A11Y_BUS),
-            A11Y_AT,
-            Some(PROPERTIES),
-            "Get",
-            &(A11Y_STATUS, property),
-        ),
-    )
-    .await?
-    .ok()?;
-    let value: OwnedVariant = reply.body().deserialize().ok()?;
-
-    value.downcast_ref::<bool>().ok()
-}
-
-async fn write_is_enabled(session: &Connection, enabled: bool) {
-    let _ = with_deadline(
-        BUS_DEADLINE,
-        session.call_method(
-            Some(A11Y_BUS),
-            A11Y_AT,
-            Some(PROPERTIES),
-            "Set",
-            &(A11Y_STATUS, "IsEnabled", Variant::from(enabled)),
-        ),
-    )
-    .await;
-}
-
-async fn a11y_address(session: &Connection) -> Option<String> {
-    let reply = with_deadline(
-        BUS_DEADLINE,
-        session.call_method(Some(A11Y_BUS), A11Y_AT, Some(A11Y_BUS), "GetAddress", &()),
-    )
-    .await?
-    .ok()?;
-    let address: String = reply.body().deserialize().ok()?;
-
-    (!address.is_empty() && address.len() <= MOST_PATH).then_some(address)
-}
-
-struct StatusGuard<'a> {
-    session: &'a Connection,
-    restore_to: Option<bool>,
-}
-
-impl<'a> StatusGuard<'a> {
-    async fn enable(session: &'a Connection) -> Self {
-        let before = status(session, "IsEnabled").await;
-
-        if before == Some(false) {
-            write_is_enabled(session, true).await;
-
-            Self {
-                session,
-                restore_to: Some(false),
-            }
-        } else {
-            Self {
-                session,
-                restore_to: None,
-            }
-        }
-    }
-
-    async fn restore(mut self) {
-        let does_a_screen_reader_run =
-            status(self.session, "ScreenReaderEnabled").await == Some(true);
-
-        if let Some(before) = self.restore_to.take()
-            && !does_a_screen_reader_run
-        {
-            write_is_enabled(self.session, before).await;
-        }
-    }
-}
-
 enum Step {
     Stop,
     Signal(Option<Message>),
@@ -292,33 +201,21 @@ enum Step {
 }
 
 async fn listen(
-    session: Connection,
+    hub: Arc<A11yHub>,
     sink: Arc<dyn Sink>,
     stop: channel::Receiver<()>,
     frame: Duration,
     query_deadline: Duration,
 ) {
-    let guard = StatusGuard::enable(&session).await;
+    let lease = hub.acquire().await;
 
     if stop.try_recv().is_ok() {
-        guard.restore().await;
+        lease.release().await;
         return;
     }
 
-    let Some(address) = a11y_address(&session).await else {
-        guard.restore().await;
-        return;
-    };
-
-    let Some(Ok(a11y)) = with_deadline(
-        BUS_DEADLINE,
-        Builder::address(address.as_str())
-            .max_queued(WAITING_MESSAGES)
-            .build(),
-    )
-    .await
-    else {
-        guard.restore().await;
+    let Some(a11y) = hub.connect().await else {
+        lease.release().await;
         return;
     };
 
@@ -341,7 +238,7 @@ async fn listen(
         .arg(0, "focused")
         .build()
     else {
-        guard.restore().await;
+        lease.release().await;
         return;
     };
 
@@ -351,7 +248,7 @@ async fn listen(
     )
     .await
     else {
-        guard.restore().await;
+        lease.release().await;
         return;
     };
 
@@ -419,7 +316,7 @@ async fn listen(
 
     drop(stream);
     drop(a11y);
-    guard.restore().await;
+    lease.release().await;
 }
 
 fn poll_stream_once(stream: &mut MessageStream) -> Option<Option<Message>> {
@@ -508,19 +405,6 @@ fn parse_focus_signal(message: &Message) -> Option<(String, String)> {
     }
 
     Some((sender.to_owned(), path.to_owned()))
-}
-
-fn valid_extents((x, y, width, height): (i32, i32, i32, i32)) -> Option<(i32, i32, i32, i32)> {
-    let is_valid = width > 0
-        && height > 0
-        && (-MOST_EXTENT..=MOST_EXTENT).contains(&x)
-        && (-MOST_EXTENT..=MOST_EXTENT).contains(&y)
-        && width <= MOST_EXTENT
-        && height <= MOST_EXTENT
-        && x.checked_add(width).is_some()
-        && y.checked_add(height).is_some();
-
-    is_valid.then_some((x, y, width, height))
 }
 
 async fn query_focus(

@@ -43,6 +43,7 @@ mod knobs;
 mod launcher;
 mod layer;
 mod leaves;
+mod letters;
 mod locking;
 mod macros;
 mod manners;
@@ -58,6 +59,7 @@ mod passes;
 mod pointers;
 mod popup;
 mod presented;
+mod press;
 mod profiles;
 mod reader;
 mod remote;
@@ -255,6 +257,7 @@ use self::{
     passes::Passes,
     pointers::Pointers,
     popup::Popup,
+    press::Press,
     profiles::ProfileReader,
     reader::Reader,
     remote::Remotes,
@@ -298,6 +301,7 @@ pub use self::{
     overview::{CORNER_FROM_ABOVE, CORNER_OF_A_DESK, Fill, Laid, Plate, RING, SIDE_OF_AN_ICON},
     pacing::{Beat, Haste},
     presented::Due,
+    press::{PressWord, SeenPress},
     ruling::Filling,
     sandbox::{Guest, Visitor},
     screens::{Repeating, Shown},
@@ -432,6 +436,7 @@ pub struct Shell {
     macros: Macros,
     reader: Reader,
     focus: Focus,
+    press: Press,
     remotes: Remotes,
     elsewhere: Elsewhere,
     asking: Asking,
@@ -552,7 +557,7 @@ impl Shell {
         const ASKING: u32 = 3;
         const MACROS: u32 = 1;
         const PASSES: u32 = 2;
-        const SHELL: u32 = 9;
+        const SHELL: u32 = 10;
         const LOOKOUT: u32 = 6;
         const REGIONS: u32 = 2;
         const IDLE: u32 = 2;
@@ -662,6 +667,7 @@ impl Shell {
             macros: Macros::with_defaults(&keys),
             reader: Reader::default(),
             focus: Focus::default(),
+            press: Press::default(),
             remotes: Remotes::default(),
             elsewhere: Elsewhere::default(),
             asking: Asking::default(),

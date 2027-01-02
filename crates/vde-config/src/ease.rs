@@ -104,6 +104,8 @@ pub struct Ease {
     pub enlarges_a_shaken_pointer: bool,
     #[serde(rename = "screen-reader")]
     pub reads_the_screen: bool,
+    #[serde(rename = "press-by-letters")]
+    pub presses_by_letters: bool,
     pub magnifier: Magnifier,
     pub hearing: Hearing,
 }
@@ -119,6 +121,7 @@ impl Default for Ease {
             do_keys_rest_for: 0,
             enlarges_a_shaken_pointer: true,
             reads_the_screen: false,
+            presses_by_letters: true,
             magnifier: Magnifier::default(),
             hearing: Hearing::default(),
         }
@@ -260,5 +263,34 @@ mod tests {
         assert_eq!(too_low.ease.hearing.balance, 0);
         assert_eq!(too_low.ease.hearing.flash, Flash::Screen);
         assert_eq!(skipped, ["ease.hearing.balance"]);
+    }
+
+    #[test]
+    fn press_by_letters_is_on_by_default_can_be_turned_off_and_strange_values_fall_back() {
+        let (older, skipped) = read("version = 1\n\n[ease]\ncolours = \"grey\"\n");
+
+        assert!(older.ease.presses_by_letters);
+        assert!(skipped.is_empty(), "{skipped:?}");
+
+        let usual = Settings::default()
+            .edited(Path::new("settings.toml"), "")
+            .unwrap();
+
+        assert!(!usual.contains("press-by-letters"), "{usual}");
+
+        let mut settings = Settings::default();
+
+        settings.ease.presses_by_letters = false;
+
+        let written = settings.edited(Path::new("settings.toml"), "").unwrap();
+        let (reread, skipped) = read(&written);
+
+        assert!(!reread.ease.presses_by_letters);
+        assert!(skipped.is_empty(), "{skipped:?}");
+
+        let (fallback, skipped) = read("[ease]\npress-by-letters = \"always\"\n");
+
+        assert!(fallback.ease.presses_by_letters);
+        assert_eq!(skipped, ["ease.press-by-letters"]);
     }
 }

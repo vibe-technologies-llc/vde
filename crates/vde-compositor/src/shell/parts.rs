@@ -1617,6 +1617,10 @@ impl Dispatch<VdeShellV1, ()> for Shell {
                 shell.lets_macro_pads_in(made);
             }
 
+            vde_shell_v1::Request::GetPress { id } => {
+                shell.press.is_heard_by(data.init(id, ()));
+            }
+
             vde_shell_v1::Request::StopFilms => shell.stop_the_films(),
             vde_shell_v1::Request::UseLayout { layout } => shell.use_the_layout(layout),
             vde_shell_v1::Request::ShowDesktop => shell.show_the_desk_or_the_windows(),
