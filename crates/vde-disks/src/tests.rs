@@ -5,7 +5,12 @@ use vde_drives::{
     Abilities, Deed, Disk, Error, Format, Free, Health, Holds, Image, Kind, OwnErase, OwnErases,
     Part, Piece, Reading, Readings, Resizes, Speed, Spot, Table, Test, Unit, Verdict,
 };
-use vde_toolkit::{Offscreen, Stepping, config::Settings, widgets::Measure};
+use vde_toolkit::{
+    Offscreen, Stepping,
+    config::Settings,
+    wayland::{Pointed, PointerButton},
+    widgets::Measure,
+};
 
 use crate::{
     app::{Disks, Message, Page},
@@ -81,7 +86,7 @@ fn of_the_machine() -> Disk {
 
 fn large() -> Disk {
     let archive = with(
-        Part::imagined("b1", 1, MEGABYTE, 3000 * GIGABYTE, files("ext4")),
+        Part::imagined("b1", 1, MEGABYTE, 3000 * GIGABYTE, files("ext4")).identified_by("2f6a-01"),
         |archive| {
             archive.label = "Archive".to_owned();
             archive.at = vec![PathBuf::from("/mnt/archive")];
@@ -256,9 +261,17 @@ fn window() -> Offscreen<Disks> {
 
 fn chosen(window: &Offscreen<Disks>) -> (String, u64) {
     let disk = window.app().disk().unwrap();
-    let piece = window.app().piece(disk).unwrap();
+    let stretch = window.app().stretch(disk).unwrap();
 
-    (disk.name.clone(), crate::view::start_of(piece))
+    (disk.name.clone(), stretch.start)
+}
+
+pub fn pressed_at(window: &mut Offscreen<Disks>, at: (f32, f32), button: PointerButton) {
+    let (x, y) = window.on_the_surface(at);
+
+    window.points(Pointed::Moved { x, y });
+    window.points(Pointed::Pressed { button, at: 0 });
+    window.points(Pointed::Released { button });
 }
 
 fn pressed(key: Key) -> KeyEvent {
@@ -269,6 +282,13 @@ fn pressed(key: Key) -> KeyEvent {
         text: String::new(),
         shifted: None,
         stroke: Stroke::Press,
+    }
+}
+
+fn with_control(key: Key) -> KeyEvent {
+    KeyEvent {
+        modifiers: Modifiers::CONTROL,
+        ..pressed(key)
     }
 }
 
@@ -285,15 +305,19 @@ fn the_keys_walk_over_the_drives_and_over_what_is_on_them() {
 
     assert_eq!(chosen(&window).1, 513 * MEGABYTE);
 
-    window.types(&pressed(Key::Down));
+    window.types(&with_control(Key::Down));
     window.types(&pressed(Key::Right));
     window.types(&pressed(Key::Right));
     window.types(&pressed(Key::Right));
 
     assert_eq!(chosen(&window), ("Boreal 4 TB".to_owned(), 3501 * GIGABYTE));
 
-    window.types(&pressed(Key::Down));
-    window.types(&pressed(Key::Down));
+    window.types(&pressed(Key::Up));
+
+    assert_eq!(chosen(&window).1, 3001 * GIGABYTE);
+
+    window.types(&with_control(Key::Down));
+    window.types(&with_control(Key::Down));
 
     assert_eq!(chosen(&window).0, "Pocket 64 GB");
 }
@@ -521,14 +545,14 @@ fn what_changed_over_the_months_is_shown_once_it_is_known() {
     window.says(Message::Readings(machine.id().to_owned(), readings()));
     window.says(Message::Goes(Page::Health));
 
-    assert!(!format!("{:?}", window.shapes()).contains("Change in"));
+    let drawn = |window: &Offscreen<Disks>| format!("{:?}", window.shapes());
+
+    assert!(drawn(&window).contains("The history builds up here"));
 
     window.says(Message::Remembered(history));
 
-    let drawn = format!("{:?}", window.shapes());
-
-    assert!(drawn.contains("Change in 5 months"));
-    assert!(drawn.contains("+4"));
+    assert!(!drawn(&window).contains("The history builds up here"));
+    assert!(drawn(&window).contains("+4"));
 }
 
 #[test]
@@ -544,6 +568,8 @@ fn work_on_a_drive_is_shown_on_its_page_alone() {
         told: None,
         left: None,
         can_be_stopped: true,
+        is_an_image_written: false,
+        pace: Arc::default(),
     }]));
 
     assert!(window.app().is_busy(&stick));
@@ -662,4 +688,232 @@ fn a_move_that_was_cut_off_is_offered_to_be_finished_on_its_own_drive_alone() {
 
     assert_eq!(window.app().move_left_on(&boreal), Some(&left));
     assert_eq!(window.app().move_left_on(&disk("Pocket")), None);
+}
+
+fn drawn(window: &Offscreen<Disks>) -> String {
+    format!("{:?}", window.shapes())
+}
+
+fn resizing_the_archive(window: &mut Offscreen<Disks>) {
+    let mut closed = seen();
+
+    for piece in &mut closed.disks[1].pieces {
+        if let Piece::Part(part) = piece {
+            part.at.clear();
+        }
+    }
+
+    window.says(Message::Seen(Arc::new(closed)));
+
+    let app = window.app();
+    let boreal = app.seen.disks[1].clone();
+    let archive = boreal.parts()[0].clone();
+
+    let resizes = app.on_a_part(&boreal, &archive).resizes.unwrap();
+
+    window.says(Message::Chooses(boreal.id().to_owned()));
+    window.says(resizes);
+}
+
+#[test]
+fn an_edge_that_is_dragged_only_drafts_a_size_and_the_question_comes_before_anything_is_done() {
+    let mut window = window();
+
+    resizing_the_archive(&mut window);
+
+    let size = |window: &Offscreen<Disks>| window.app().draft.as_ref().unwrap().sizing().now();
+    let whole = size(&window);
+
+    window.says(Message::AsksOfTheDraft);
+
+    assert!(window.app().asking.is_none(), "nothing was changed yet");
+
+    window.types(&pressed(Key::Left));
+
+    let smaller = size(&window);
+
+    assert!(smaller < whole);
+    assert!(drawn(&window).contains("Resize…"));
+
+    window.says(Message::AsksOfTheDraft);
+
+    assert!(
+        matches!(&window.app().asking, Some(Asks::Resizes(resizing)) if resizing.sizing.size() == Some(smaller))
+    );
+    assert!(window.app().draft.is_some());
+}
+
+#[test]
+fn the_edge_in_the_strip_follows_the_pointer_and_stops_at_its_bounds() {
+    const LEFT: f32 = 248.0;
+    const DOWN: f32 = 122.0;
+
+    let mut window = window();
+
+    window.is_sized(1000, 700);
+    resizing_the_archive(&mut window);
+
+    let app = window.app();
+    let draft = app.draft.as_ref().unwrap();
+    let boreal = app.disk().unwrap();
+
+    let (whole, room) = (draft.sizing().now(), app.room());
+    let edge = draft.edge_within(boreal, room).unwrap();
+    let now = |window: &Offscreen<Disks>| window.app().draft.as_ref().unwrap().sizing().clone();
+    let to = |window: &mut Offscreen<Disks>, across: f32| {
+        let (x, y) = window.on_the_surface((LEFT + across, DOWN));
+
+        window.points(Pointed::Moved { x, y });
+    };
+
+    to(&mut window, edge);
+    window.points(Pointed::Pressed {
+        button: PointerButton::Left,
+        at: 0,
+    });
+    to(&mut window, edge - 60.0);
+
+    let smaller = now(&window).now();
+
+    assert!(smaller < whole - 200 * GIGABYTE && smaller > whole - 700 * GIGABYTE);
+
+    to(&mut window, 4.0);
+
+    assert_eq!(now(&window).now(), now(&window).least);
+
+    window.points(Pointed::Released {
+        button: PointerButton::Left,
+    });
+    to(&mut window, edge);
+
+    assert_eq!(now(&window).now(), now(&window).least);
+    assert!(window.app().asking.is_none());
+}
+
+#[test]
+fn the_speed_at_the_pointer_is_told_while_it_is_over_the_curve() {
+    let mut window = window();
+    let to = |window: &mut Offscreen<Disks>, at| {
+        let (x, y) = window.on_the_surface(at);
+
+        window.points(Pointed::Moved { x, y });
+    };
+
+    window.is_sized(1000, 700);
+    window.says(Message::Measured(disk("Norden").id().to_owned(), speed()));
+    window.says(Message::Goes(Page::Speed));
+
+    to(&mut window, (600.0, 300.0));
+    to(&mut window, (620.0, 300.0));
+
+    assert!(drawn(&window).contains("at 50"));
+
+    to(&mut window, (620.0, 70.0));
+
+    assert!(!drawn(&window).contains("at 50"));
+}
+
+#[test]
+fn a_draft_is_dropped_when_it_is_canceled_or_when_the_drive_changes_below_it() {
+    let mut window = window();
+
+    resizing_the_archive(&mut window);
+    window.types(&pressed(Key::Escape));
+
+    assert!(window.app().draft.is_none());
+
+    resizing_the_archive(&mut window);
+    window.says(Message::Seen(Arc::new(seen())));
+
+    assert!(window.app().draft.is_none());
+
+    resizing_the_archive(&mut window);
+    window.says(Message::Chooses(disk("Norden").id().to_owned()));
+
+    assert!(window.app().draft.is_none());
+}
+
+#[test]
+fn a_drive_is_found_by_its_name_and_by_what_is_on_it() {
+    let mut window = window();
+    let found = |window: &Offscreen<Disks>| {
+        window
+            .app()
+            .listed()
+            .map(|disk| disk.name.clone())
+            .collect::<Vec<_>>()
+    };
+
+    window.says(Message::Searches("vault".to_owned()));
+
+    assert_eq!(found(&window), ["Boreal 4 TB"]);
+
+    window.says(Message::TakesTheFirstFound);
+
+    assert_eq!(chosen(&window), ("Boreal 4 TB".to_owned(), 3001 * GIGABYTE));
+    assert_eq!(found(&window).len(), 3);
+}
+
+#[test]
+fn a_stick_with_nothing_on_it_offers_to_format_it_and_to_write_an_image() {
+    let mut window = window();
+    let mut blank = seen();
+
+    blank.disks[2].pieces = vec![Piece::Free(Free {
+        start: MEGABYTE,
+        size: 63 * GIGABYTE,
+        is_inside: false,
+    })];
+    window.says(Message::Seen(Arc::new(blank)));
+    window.says(Message::Chooses(disk("Pocket").id().to_owned()));
+
+    let drawn = drawn(&window);
+
+    assert!(drawn.contains("This stick is empty"));
+    assert!(drawn.contains("Format…"));
+}
+
+#[test]
+fn what_is_known_of_a_partition_is_shown_in_its_properties() {
+    let mut window = window();
+    let archive = part_of("Boreal", 0);
+
+    window.says(Message::ShowsTheProperties(Some(archive.device.clone())));
+
+    assert!(drawn(&window).contains("/imagined/b1"));
+    assert!(drawn(&window).contains("Mount at startup"));
+
+    window.says(Message::ShowsTheProperties(None));
+
+    assert!(!drawn(&window).contains("/imagined/b1"));
+}
+
+#[test]
+fn an_image_being_written_takes_the_page_of_its_drive_and_tells_which_half_it_is_in() {
+    let mut window = window();
+    let stick = disk("Pocket");
+    let at = |share| {
+        Message::Underway(vec![Underway {
+            number: 7,
+            disk: stick.id().to_owned(),
+            what: "Writing".to_owned(),
+            share: Some(share),
+            told: Some(((share * 128.0) as u64 * GIGABYTE, 128 * GIGABYTE)),
+            left: Some(Duration::from_secs(170)),
+            can_be_stopped: true,
+            is_an_image_written: true,
+            pace: [(0.1, 38e6), (0.2, 40e6)].into(),
+        }])
+    };
+
+    window.says(Message::Chooses(stick.id().to_owned()));
+    window.says(at(0.25));
+
+    assert!(drawn(&window).contains("32 GB of 64 GB"));
+    assert!(drawn(&window).contains("Write speed"));
+
+    window.says(at(0.75));
+
+    assert!(drawn(&window).contains("32 GB of 64 GB"));
+    assert!(drawn(&window).contains("Read speed"));
 }

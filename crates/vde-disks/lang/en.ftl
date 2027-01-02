@@ -3,6 +3,8 @@ disks-about = Manage drives and partitions, and check their health.
 
 built-in = Internal
 plugged-in = Removable
+drive-or-partition = Drive or partition
+nothing-found = No matches
 take-out = Eject
 open-an-image = Open disk image…
 no-drives = No drives
@@ -38,17 +40,18 @@ whole-drive = Whole drive
 part-number = Partition { $number }
 locked = Locked
 holds-nothing = Empty
-format-encrypted = { $format }, encrypted
 no-table = Not partitioned
-parts-counted =
-    { $count ->
-        [one] { $count } partition
-       *[other] { $count } partitions
-    }
 unused-space = Unallocated space
+unallocated = Unallocated
+encrypted = Encrypted
+in-use = In use
+stick-is-empty = This stick is empty
+drive-is-empty = This drive is empty
+stick-is-empty-about = Format it to keep files on it, or write an image to start a computer from it.
 
 copy-the-serial = Copy serial number
 is-copied = Serial number copied
+what-is-shown-is-copied = Copied
 erase-for-gpt = Erase drive (GPT, recommended)…
 erase-for-mbr = Erase drive (MBR, for older computers)…
 erase-itself-ellipsis = Secure erase…
@@ -69,7 +72,14 @@ remove-part = Delete partition…
 new-part = New partition
 new-part-ellipsis = New partition…
 
-space-used = Used space
+properties = Properties
+part-of = Partition { $number } of { $drive }
+number = No.
+used = Used
+free = Free
+encryption = Encryption
+not-encrypted = Not encrypted
+table = Partition table
 format = File system
 mounted-at = Mounted at
 not-mounted = Not mounted
@@ -77,17 +87,26 @@ device = Device
 size = Size
 begins-at-start = Mount at startup
 
-drive-health = Drive health
-view-numbers = Details
-life-left = { $share }% life remaining
+health = Health
+life-remaining = Life remaining
+last-self-test = Last self-test
+last-self-test-was = Last self-test:
+no-errors = No errors
+errors-found = Errors found
+not-completed = Not completed
 speed = Speed
-measure = Test
 not-measured = Not tested yet
-reading = Reading
+reads = read
+writes = write
+tested = Tested
+at-place = at { $place }
 writing = Writing
-drive-images = Drive images
-images-about = Back up this drive or create a bootable USB stick
-images-not-of-the-machine = Not available for the system drive
+verifying = Verifying
+verifying-the = Verifying “{ $name }”
+verifying-about = Reads everything back and compares it
+writing-goes-on = You can close this window. A notification appears when the drive is ready.
+begin-of-the-image = Start of the image
+end-of-the-image = End of the image
 save-an-image = Save image…
 write-an-image = Write image…
 choose-what-to-write = Choose a disk image
@@ -98,22 +117,16 @@ back = Back
 look-again = Refresh
 no-health = No health information
 no-health-about = Most USB sticks and memory cards do not report it
-is-healthy = This drive is healthy
-is-healthy-about = No problems were reported.
 is-worn = This drive has reached its rated lifetime
 is-worn-about = It may still work for years, but back up important files.
 is-worth-watching = This drive has had errors
 is-worth-watching-about = It still works. Back up your files and check it regularly.
 is-failing = This drive is failing
 is-failing-about = Back up your files now and replace the drive.
-self-test = Self-test
 tests-about = The extended test reads the whole drive and can take hours. You can keep using the drive.
 test-shortly = Run short test
 test-thoroughly = Run extended test
 test-goes-on = Self-test running, { $share }% complete
-test-passed = Last self-test: no errors
-test-failed = Last self-test: errors found
-test-broken = Last self-test was not completed
 warmth = Temperature
 life-used = Lifetime used
 spare = Spare blocks left
@@ -124,18 +137,18 @@ was-begun = Power cycles
 was-cut-off = Unsafe shutdowns
 errors = Read and write errors
 bad-sectors = Bad sectors
-change-over-days =
-    { $count ->
-        [one] Change in { $count } day
-       *[other] Change in { $count } days
-    }
-change-over-months =
-    { $count ->
-        [one] Change in { $count } month
-       *[other] Change in { $count } months
-    }
+value = Value
+change = Change
+now = Now
+three-months = 3 months
+six-months = 6 months
+one-year = 1 year
+three-months-ago = 3 months ago
+six-months-ago = 6 months ago
+one-year-ago = 1 year ago
+history-comes = The history builds up here while you use the drive
+from-to = { $from } – { $to }
 grew-by = +{ $amount }
-has-not-changed = No change
 told-is-failing = “{ $name }” is failing
 told-has-errors = “{ $name }” has new errors
 told-has-errors-about = It still works. Back up your files and run an extended self-test.
@@ -228,11 +241,12 @@ power-cut-move-whole = If the power fails, the partition stays where it was and 
 move-was-cut-off = Moving “{ $name }” was interrupted
 move-was-cut-off-about = Its files cannot be read until the move is finished. Do not change this drive before.
 move-goes-on = Continue
+size-of = Size of { $name }
 resize-the = Resize “{ $name }”
 resize-about = Your files are kept. Make a backup first and do not turn off the computer.
 resize-it = Resize
-at-least = Minimum: { $size }
-at-most = Maximum: { $size }
+at-least = Minimum { $size }
+at-most = Maximum { $size }
 rename-the = Rename “{ $name }”
 unlock-the = Unlock “{ $name }”
 change-passphrase-of = Change the passphrase of “{ $name }”

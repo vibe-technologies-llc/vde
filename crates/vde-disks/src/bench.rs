@@ -7,7 +7,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use parking_lot::Mutex;
@@ -19,7 +19,11 @@ use vde_status::{AskedOfOngoing, Heeded, Ongoing, TellsOngoing, Tidings};
 use vde_toolkit::{Door, Post, Stay};
 use vde_words::sized;
 
-use crate::{app::Message, moves, naming, words};
+use crate::{
+    app::Message,
+    measured::{self, Tested},
+    moves, naming, words,
+};
 
 const ITSELF: &str = "vde-disks";
 const WORTH_SHOWING: Duration = Duration::from_millis(350);
@@ -75,6 +79,15 @@ pub struct Underway {
     pub told: Option<(u64, u64)>,
     pub left: Option<Duration>,
     pub can_be_stopped: bool,
+    pub is_an_image_written: bool,
+    pub pace: Arc<[(f32, f64)]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Phase {
+    pub is_verifying: bool,
+    pub share: f32,
+    pub bytes: Option<(u64, u64)>,
 }
 
 struct Running {
@@ -106,6 +119,61 @@ struct Meter {
     whole: AtomicU64,
     begun: Instant,
     told_at: Mutex<Instant>,
+    pace: Mutex<Pace>,
+}
+
+struct Pace {
+    since: Instant,
+    done: u64,
+    all: Vec<(f32, f64)>,
+}
+
+impl Underway {
+    const VERIFIES_FROM: f32 = 0.5;
+
+    pub fn phase(&self) -> Phase {
+        let share = self.share.unwrap_or_default();
+        let is_verifying = share >= Self::VERIFIES_FROM;
+        let begun = if is_verifying {
+            Self::VERIFIES_FROM
+        } else {
+            0.0
+        };
+
+        Phase {
+            share: ((share - begun) / Self::VERIFIES_FROM).clamp(0.0, 1.0),
+            bytes: self.told.map(|(done, whole)| {
+                let half = whole / 2;
+                let before = if is_verifying { half.min(done) } else { 0 };
+
+                ((done - before).min(half), half)
+            }),
+            is_verifying,
+        }
+    }
+
+    pub fn pace_of_the_phase(&self) -> Vec<(f32, f64)> {
+        let is_verifying = self.phase().is_verifying;
+        let begun = if is_verifying {
+            Self::VERIFIES_FROM
+        } else {
+            0.0
+        };
+
+        self.pace
+            .iter()
+            .filter(|(at, _)| (*at >= Self::VERIFIES_FROM) == is_verifying)
+            .map(|(at, pace)| ((at - begun) / Self::VERIFIES_FROM, *pace))
+            .collect()
+    }
+
+    pub fn shown_share(&self) -> Option<f32> {
+        if self.is_an_image_written {
+            Some(self.phase().share)
+        } else {
+            self.share
+        }
+    }
 }
 
 impl Errand {
@@ -254,7 +322,32 @@ impl Meter {
             whole: AtomicU64::new(0),
             begun: Instant::now(),
             told_at: Mutex::new(Instant::now()),
+            pace: Mutex::new(Pace {
+                since: Instant::now(),
+                done: 0,
+                all: Vec::new(),
+            }),
         }
+    }
+
+    fn pace(&self) -> Option<Arc<[(f32, f64)]>> {
+        const EVERY: Duration = Duration::from_millis(1000);
+
+        let (done, whole) = self.told();
+        let mut pace = self.pace.lock();
+
+        let gone = pace.since.elapsed();
+
+        if gone < EVERY || whole == 0 {
+            return None;
+        }
+
+        let speed = done.saturating_sub(pace.done) as f64 / gone.as_secs_f64();
+
+        pace.gains((done as f64 / whole as f64) as f32, speed);
+        pace.since = Instant::now();
+        pace.done = done;
+        Some(Arc::from(pace.all.as_slice()))
     }
 
     fn told(&self) -> (u64, u64) {
@@ -272,6 +365,28 @@ impl Meter {
 
         (gone >= KNOWN_AFTER && done > 0 && whole > done)
             .then(|| gone.mul_f64((whole - done) as f64 / done as f64))
+    }
+}
+
+impl Pace {
+    fn gains(&mut self, share: f32, speed: f64) {
+        const MOST: usize = 160;
+
+        self.all.push((share, speed));
+
+        if self.all.len() > MOST {
+            self.all = self
+                .all
+                .chunks(2)
+                .map(|pair| {
+                    let count = pair.len() as f64;
+                    let speed = pair.iter().map(|(_, speed)| speed).sum::<f64>() / count;
+                    let share = pair.iter().map(|(share, _)| share).sum::<f32>() / count as f32;
+
+                    (share, speed)
+                })
+                .collect();
+        }
     }
 }
 
@@ -342,6 +457,8 @@ impl Bench {
             told: None,
             left: None,
             can_be_stopped: errand.can_be_stopped(),
+            is_an_image_written: matches!(errand, Errand::Writes(..)),
+            pace: Arc::default(),
         };
         let stay = held.door.as_ref().and_then(Door::stays_without_a_window);
 
@@ -497,6 +614,10 @@ impl Bench {
             running.shown.share =
                 (whole > 0).then(|| (done as f64 / whole as f64).clamp(0.0, 1.0) as f32);
             running.shown.left = meter.left();
+
+            if let Some(pace) = meter.pace() {
+                running.shown.pace = pace;
+            }
         }
 
         drop(held);
@@ -523,6 +644,10 @@ impl Bench {
             && let Err(error) = moves::forgets_those_on(disk)
         {
             eprintln!("vde-disks: a move that no longer matters is still noted: {error}");
+        }
+
+        if let (Errand::Measures(disk), Outcome::Measured(speed)) = (&ended.errand, &outcome) {
+            notes_the_speed(disk, speed);
         }
 
         self.tells_what_goes_on();
@@ -645,5 +770,23 @@ impl From<&Underway> for Ongoing {
             can_be_stopped: underway.can_be_stopped,
             ..Self::default()
         }
+    }
+}
+
+fn notes_the_speed(disk: &Disk, speed: &Speed) {
+    if cfg!(test) || speed.reads.is_empty() {
+        return;
+    }
+
+    let tested = Tested {
+        at: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+        speed: speed.clone(),
+    };
+
+    if let Err(error) = measured::keeps(disk, tested) {
+        eprintln!("vde-disks: the speed of a drive is not kept: {error}");
     }
 }

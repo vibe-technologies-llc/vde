@@ -1,30 +1,57 @@
-use std::{collections::HashMap, path::PathBuf, sync::Arc, thread};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    thread,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use vde_core::{Chord, Key, KeyEvent, Modifiers, Picture};
-use vde_drives::{Deed, Disk, Error, Image, Kind, Move, Part, Piece, Readings, Speed, Verdict};
+use vde_dates::Dates;
+use vde_drives::{Deed, Disk, Error, Image, Move, Part, Readings, Speed, Verdict};
 use vde_programs::{Dress, own_icons};
 use vde_toolkit::{
-    About, App, Command, Desk, Dialog, Element, Heeded, Input, Post, Stepping, Visited,
+    About, App, Command, Desk, Dialog, Element, Heeded, Input, Post, Steer, Stepping, Stroke,
+    Towards, Visited,
     config::Settings,
     own_name,
+    soft_graph::Kept,
     widgets::{Icon, Measure, Rect},
 };
 use vde_work::{Asked, Choosing, Rule, Sort, Wanted};
 
 use crate::{
+    acts::{OnADrive, OnAPart, Standing},
     asking::{Asks, Erase, Erasing},
     bench::{BENCH, Errand, Finished, Outcome, Seen, Underway},
+    draft::{Draft, Stretch, stretches_of},
     history::History,
+    listing::Order,
+    measured::{Measured, Tested},
     moves,
-    naming::{part_called, told_of_an_errand, told_of_an_error, told_of_the_end},
-    view, words,
+    naming::{kind_of, part_called, told_of_an_errand, told_of_an_error, told_of_the_end},
+    values::Value,
+    view::{self, Hatched},
+    words,
 };
+
+pub const SEARCH: &str = "search";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
     #[default]
     Drive,
     Health,
+    Speed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Period {
+    Quarter,
+    #[default]
+    HalfAYear,
+    Year,
 }
 
 type Visit = (Option<String>, Page);
@@ -45,9 +72,24 @@ pub enum Message {
     Readings(String, Readings),
     Remembered(History),
     MovesLeft(Vec<Move>),
+    SpeedsKept(Measured),
     Chooses(String),
     ChoosesPiece(u64),
     Goes(Page),
+    GoesOn(String, Page),
+    Sorts(Order),
+    Searches(String),
+    TakesTheFirstFound,
+    LooksForSomething,
+    Drafts(Option<Box<Draft>>),
+    Drags(Stroke),
+    Steers(Steer),
+    AsksOfTheDraft,
+    PointsAtTheCurve(Stroke),
+    LooksAtTheCurve(bool),
+    ShowsTheProperties(Option<PathBuf>),
+    LooksAtTheLast(Period),
+    LooksAtTheValue(Value),
     Steps(Stepping),
     Asks(Box<Asks>),
     ShowsPassphrases,
@@ -60,6 +102,7 @@ pub enum Message {
     OpensAnImage,
     OpensInFiles(Box<Part>),
     Copies(String),
+    CopiesWhatIsShown(String),
     Failed(String),
     TakesOutWhatIsChosen,
 }
@@ -80,8 +123,34 @@ pub struct Disks {
     underway: Vec<Underway>,
     readings: HashMap<String, (u64, Readings)>,
     speeds: HashMap<String, Speed>,
+    measured: Measured,
+    pub order: Order,
+    pub sought: String,
+    is_looked_for: bool,
+    pub draft: Option<Draft>,
+    grabbed: Option<f32>,
+    is_over_the_edge: bool,
+    properties: Option<PathBuf>,
+    pub period: Period,
+    pub value: Option<Value>,
+    pub pointed: Option<(f32, f32)>,
+    graphs: RefCell<HashMap<String, Kept>>,
+    hatches: RefCell<HashMap<(usize, bool), Hatched>>,
+    pub dates: Dates,
     pub text_share: f32,
     icons: (Option<Picture>, Option<Picture>),
+}
+
+impl Period {
+    pub const ALL: [Self; 3] = [Self::Quarter, Self::HalfAYear, Self::Year];
+
+    pub const fn days(self) -> u16 {
+        match self {
+            Self::Quarter => 91,
+            Self::HalfAYear => 182,
+            Self::Year => 365,
+        }
+    }
 }
 
 impl Disks {
@@ -96,19 +165,82 @@ impl Disks {
             .or_else(|| self.seen.disks.first())
     }
 
-    pub fn piece<'a>(&self, disk: &'a Disk) -> Option<&'a Piece> {
-        let shown = view::shown_pieces(&disk.pieces);
+    pub fn stretches<'a>(&self, disk: &'a Disk) -> Vec<Stretch<'a>> {
+        stretches_of(disk, self.draft.as_ref())
+    }
 
-        shown
-            .iter()
-            .find(|piece| Some(view::start_of(piece)) == self.piece)
+    pub fn stretch<'a>(&self, disk: &'a Disk) -> Option<Stretch<'a>> {
+        let all = self.stretches(disk);
+
+        if let Some(draft) = &self.draft {
+            return all.into_iter().find(|stretch| {
+                stretch
+                    .part
+                    .is_some_and(|part| part.device == draft.part().device)
+            });
+        }
+
+        all.iter()
+            .find(|stretch| Some(stretch.start) == self.piece)
             .or_else(|| {
-                shown.iter().max_by_key(|piece| match piece {
-                    Piece::Part(part) => part.size,
-                    Piece::Free(_) => 0,
-                })
+                all.iter()
+                    .filter(|stretch| !stretch.is_free())
+                    .max_by_key(|stretch| stretch.size)
+                    .or_else(|| all.first())
             })
             .copied()
+    }
+
+    pub fn standing(&self, disk: &Disk) -> Standing {
+        Standing {
+            is_busy: self.is_busy(disk),
+            has_a_move_left: self.move_left_on(disk).is_some(),
+            reads_at: self.speed_of(disk).and_then(Speed::reads_at),
+        }
+    }
+
+    pub fn on_a_part(&self, disk: &Disk, part: &Part) -> OnAPart {
+        OnAPart::of(&self.seen, disk, part, self.standing(disk))
+    }
+
+    pub fn is_folded(&self) -> bool {
+        view::is_too_narrow_for_the_sidebar(self.width) && !self.is_looked_for
+    }
+
+    pub fn listed(&self) -> impl Iterator<Item = &Disk> {
+        let of = |is_plugged_in: bool| {
+            self.seen
+                .disks
+                .iter()
+                .filter(move |disk| disk.is_plugged_in == is_plugged_in)
+        };
+        let sought = self.sought.trim().to_lowercase();
+
+        of(false)
+            .chain(of(true))
+            .filter(move |disk| is_found(disk, &sought))
+    }
+
+    pub fn kept(&self, graph: &str) -> Kept {
+        self.graphs
+            .borrow_mut()
+            .entry(graph.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    pub fn hatched(&self, place: usize, is_low: bool) -> Hatched {
+        self.hatches
+            .borrow_mut()
+            .entry((place, is_low))
+            .or_default()
+            .clone()
+    }
+
+    pub fn is_looked_at_narrowly(&self) -> bool {
+        const LEAST: f32 = 600.0;
+
+        self.room() / self.text_share.max(1.0) < LEAST
     }
 
     pub fn grown(&self, wide: f32) -> f32 {
@@ -117,8 +249,12 @@ impl Disks {
         (wide * (1.0 + (self.text_share - 1.0).max(0.0) * GROWS_BY)).round()
     }
 
+    pub fn as_wide_as_its_text(&self, wide: f32) -> f32 {
+        (wide * self.text_share.max(1.0)).round()
+    }
+
     pub fn room(&self) -> f32 {
-        let sidebar = if view::is_folded(self.width) {
+        let sidebar = if self.is_folded() {
             view::FOLDED
         } else {
             self.grown(view::SIDEBAR)
@@ -154,10 +290,6 @@ impl Disks {
             .any(|underway| underway.what == asked)
     }
 
-    pub fn is_an_image(&self, disk: &Disk) -> bool {
-        matches!(disk.kind, Kind::Image(_))
-    }
-
     pub fn measures(&self, disk: &Disk) -> Option<u64> {
         let named = words::doing_measures(&disk.name);
 
@@ -171,7 +303,19 @@ impl Disks {
     }
 
     pub fn speed_of(&self, disk: &Disk) -> Option<&Speed> {
-        self.speeds.get(disk.id())
+        self.speeds
+            .get(disk.id())
+            .or_else(|| Some(&self.measured.of(disk).last()?.speed))
+    }
+
+    pub fn tests_of(&self, disk: &Disk) -> (Option<&Tested>, Option<&Tested>) {
+        let kept = self.measured.of(disk);
+
+        if self.speeds.contains_key(disk.id()) {
+            (None, kept.last())
+        } else {
+            (kept.last(), kept.iter().rev().nth(1))
+        }
     }
 
     pub fn used_of(&self, disk: &Disk) -> Option<(u64, u64)> {
@@ -232,81 +376,266 @@ impl Disks {
             }
 
             (Outcome::Measured(speed), Errand::Measures(disk)) => {
-                self.speeds.insert(disk.id().to_owned(), speed.clone());
+                let at = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+
+                self.speeds.remove(disk.id());
+                self.measured.gains(
+                    disk,
+                    Tested {
+                        speed: speed.clone(),
+                        at,
+                    },
+                );
             }
 
-            _ => {
-                if let Some((title, body)) = told_of_the_end(finished) {
-                    desk.say(if body.is_empty() {
-                        title
-                    } else {
-                        format!("{title}. {body}")
-                    });
-                }
+            (Outcome::Failed(_), Errand::Measures(disk)) => {
+                self.speeds.remove(disk.id());
+                self.says_how_it_ended(finished, desk);
             }
+
+            _ => self.says_how_it_ended(finished, desk),
         }
+    }
+
+    fn says_how_it_ended(&self, finished: &Finished, desk: &mut Desk<Message>) {
+        if let Some((title, body)) = told_of_the_end(finished) {
+            desk.say(if body.is_empty() {
+                title
+            } else {
+                format!("{title}. {body}")
+            });
+        }
+    }
+
+    fn leaves_what_was_begun(&mut self) {
+        self.draft = None;
+        self.grabbed = None;
+        self.pointed = None;
     }
 
     fn steps(&mut self, by: isize) -> Heeded {
-        let Some(chosen) = self.disk().map(|disk| disk.id().to_owned()) else {
+        let all: Vec<&str> = self.listed().map(Disk::id).collect();
+        let Some(chosen) = self.disk().map(Disk::id) else {
             return Heeded::Not;
         };
-        let at = self
-            .seen
-            .disks
-            .iter()
-            .position(|disk| disk.id() == chosen)
-            .unwrap_or_default();
-        let next = at.saturating_add_signed(by).min(self.seen.disks.len() - 1);
 
-        self.chosen = Some(self.seen.disks[next].id().to_owned());
+        let at = all.iter().position(|disk| *disk == chosen).unwrap_or(0);
+        let Some(next) = all.get(
+            at.saturating_add_signed(by)
+                .min(all.len().saturating_sub(1)),
+        ) else {
+            return Heeded::Not;
+        };
+
+        self.chosen = Some((*next).to_owned());
         self.piece = None;
+        self.leaves_what_was_begun();
         Heeded::Anew
     }
 
-    fn steps_along_the_map(&mut self, by: isize) -> Heeded {
-        let Some(disk) = self.disk().filter(|_| self.page == Page::Drive) else {
+    fn steps_among(&mut self, by: isize, is_in_the_table: bool) -> Heeded {
+        let Some(disk) = self
+            .disk()
+            .filter(|_| self.page == Page::Drive && self.draft.is_none())
+        else {
             return Heeded::Not;
         };
-        let shown = view::shown_pieces(&disk.pieces);
-        let chosen = self.piece(disk).map(view::start_of);
+        let mut all = self.stretches(disk);
 
-        let at = shown
+        if is_in_the_table {
+            self.order.sorts(&mut all, &self.seen);
+        }
+
+        let chosen = self.stretch(disk).map(|stretch| stretch.start);
+        let at = all
             .iter()
-            .position(|piece| Some(view::start_of(piece)) == chosen)
+            .position(|stretch| Some(stretch.start) == chosen)
             .unwrap_or_default();
         let next = at
             .saturating_add_signed(by)
-            .min(shown.len().saturating_sub(1));
+            .min(all.len().saturating_sub(1));
 
-        self.piece = shown.get(next).map(|piece| view::start_of(piece));
+        self.piece = all.get(next).map(|stretch| stretch.start);
         Heeded::Anew
     }
 
-    fn hears_a_key(&mut self, event: &KeyEvent) -> Heeded {
-        if self.asking.is_some() || !event.modifiers.without_locks().is_empty() {
+    fn asks_of_the_draft(&mut self) {
+        if let Some(draft) = self
+            .draft
+            .as_ref()
+            .filter(|draft| draft.changes_something())
+        {
+            self.asking = Some(draft.asks());
+        }
+    }
+
+    fn steers(&mut self, steer: Steer) {
+        const FAR: f64 = 10.0;
+
+        let Some(draft) = &self.draft else {
+            return;
+        };
+        let steps = match steer {
+            Steer::Moves(Towards::Left | Towards::Down) => -1.0,
+            Steer::Moves(Towards::Right | Towards::Up) => 1.0,
+            Steer::Sizes(Towards::Left | Towards::Down) => -FAR,
+            Steer::Sizes(Towards::Right | Towards::Up) => FAR,
+            Steer::Takes => return self.asks_of_the_draft(),
+            Steer::Back => return self.draft = None,
+        };
+
+        self.draft = Some(draft.with(draft.sizing().stepped_by(steps)));
+    }
+
+    fn is_dragged(&mut self, stroke: Stroke) {
+        let wide = self.room();
+        let (Some(disk), Some(draft)) = (self.disk(), &self.draft) else {
+            return;
+        };
+
+        match stroke {
+            Stroke::Over { across, .. } => {
+                self.is_over_the_edge = draft.is_held_at(disk, across * wide, wide);
+            }
+
+            Stroke::Begins { across, .. } => {
+                let x = across * wide;
+                let edge = draft.edge_within(disk, wide).unwrap_or(x);
+                let is_held = draft.is_held_at(disk, x, wide);
+
+                let grabbed = if is_held { x - edge } else { 0.0 };
+                let dragged = draft.dragged_to(disk, x - grabbed, wide);
+
+                self.grabbed = Some(grabbed);
+                self.is_over_the_edge = true;
+                self.draft = dragged.or_else(|| self.draft.take());
+            }
+
+            Stroke::Goes { across, .. } => {
+                let Some(grabbed) = self.grabbed else {
+                    return;
+                };
+                let dragged = draft.dragged_to(disk, across * wide - grabbed, wide);
+
+                self.draft = dragged.or_else(|| self.draft.take());
+            }
+
+            Stroke::Ends => self.grabbed = None,
+        }
+    }
+
+    fn act_by(&self, event: &KeyEvent) -> Option<Message> {
+        let disk = self.disk().filter(|_| self.page == Page::Drive)?;
+        let acts = self.on_a_part(disk, self.stretch(disk)?.part?);
+
+        match (event.key, event.modifiers.without_locks()) {
+            (Key::Enter, held) if held.is_empty() => acts.unlocks.or(acts.opens),
+            (Key::Enter, Modifiers::ALT) => acts.shows,
+            (Key::Function(2), held) if held.is_empty() => acts.renames,
+            (Key::Delete, held) if held.is_empty() => acts.removes,
+            _ => None,
+        }
+    }
+
+    fn hears_a_key(&mut self, event: &KeyEvent, desk: &mut Desk<Message>) -> Heeded {
+        if self.asking.is_some() || self.properties.is_some() {
             return Heeded::Not;
         }
 
+        let held = event.modifiers.without_locks();
         let onwards = if vde_words::spoken().is_leftward() {
             -1
         } else {
             1
         };
 
-        match event.key {
-            Key::Up => self.steps(-1),
-            Key::Down => self.steps(1),
-            Key::Left => self.steps_along_the_map(-onwards),
-            Key::Right => self.steps_along_the_map(onwards),
+        if self.draft.is_some() && held.is_empty() {
+            let steer = match event.key {
+                Key::Left => Steer::Moves(Towards::Left),
+                Key::Right => Steer::Moves(Towards::Right),
+                Key::Enter => Steer::Takes,
+                Key::Escape => Steer::Back,
+                _ => return Heeded::Not,
+            };
 
-            Key::Escape if self.page == Page::Health => {
+            self.steers(steer);
+            return Heeded::Anew;
+        }
+
+        if let Some(message) = self.draft.is_none().then(|| self.act_by(event)).flatten() {
+            self.update(message, desk);
+            return Heeded::Anew;
+        }
+
+        match (event.key, held) {
+            (Key::Up, Modifiers::CONTROL) => self.steps(-1),
+            (Key::Down, Modifiers::CONTROL) => self.steps(1),
+            (_, held) if !held.is_empty() => Heeded::Not,
+
+            (Key::Up, _) => self.steps_among(-1, true),
+            (Key::Down, _) => self.steps_among(1, true),
+            (Key::Left, _) => self.steps_among(-onwards, false),
+            (Key::Right, _) => self.steps_among(onwards, false),
+
+            (Key::Escape, _) if self.is_looked_for || !self.sought.is_empty() => {
+                self.is_looked_for = false;
+                self.sought.clear();
+                Heeded::Anew
+            }
+
+            (Key::Escape, _) if self.page != Page::Drive => {
                 self.page = Page::Drive;
+                self.pointed = None;
                 Heeded::Anew
             }
 
             _ => Heeded::Not,
         }
+    }
+
+    fn chooses(&mut self, disk: String, page: Page, desk: &mut Desk<Message>) {
+        self.visited.leaves(self.place());
+        self.chosen = Some(disk);
+        self.piece = None;
+        self.page = page;
+        self.is_looked_for = false;
+        self.leaves_what_was_begun();
+        desk.renew_the_commands();
+    }
+
+    fn takes_the_first_found(&mut self, desk: &mut Desk<Message>) {
+        let sought = self.sought.trim().to_lowercase();
+        let Some(disk) = self.listed().next().filter(|_| !sought.is_empty()) else {
+            return;
+        };
+        let id = disk.id().to_owned();
+
+        let piece = stretches_of(disk, None)
+            .into_iter()
+            .find(|stretch| {
+                stretch
+                    .part
+                    .is_some_and(|part| part_called(part).to_lowercase().contains(&sought))
+            })
+            .map(|stretch| stretch.start);
+
+        self.chooses(id, Page::Drive, desk);
+        self.piece = piece;
+        self.sought.clear();
+    }
+
+    fn part_at(&self, device: &Path) -> Option<(&Disk, &Part)> {
+        self.seen.disks.iter().find_map(|disk| {
+            let part = disk
+                .parts()
+                .into_iter()
+                .find(|part| part.device == device)?;
+
+            Some((disk, part))
+        })
     }
 }
 
@@ -335,8 +664,8 @@ impl App for Disks {
 
     fn size(&self) -> vde_core::Size {
         vde_core::Size {
-            width: 980,
-            height: 680,
+            width: 1000,
+            height: 700,
         }
     }
 
@@ -360,11 +689,25 @@ impl App for Disks {
     }
 
     fn dialog(&self) -> Option<Dialog<Message>> {
-        Some(
-            self.asking
-                .as_ref()?
-                .dialog(&self.seen, self.shows_passphrases),
-        )
+        if let Some(asks) = &self.asking {
+            return Some(asks.dialog(&self.seen, self.shows_passphrases));
+        }
+
+        let (disk, part) = self.part_at(self.properties.as_deref()?)?;
+
+        Some(view::properties(self, disk, part))
+    }
+
+    fn pointer(&self) -> &'static str {
+        if self.is_over_the_edge || self.grabbed.is_some() {
+            "col-resize"
+        } else {
+            "default"
+        }
+    }
+
+    fn strokes_past_its_edges(&self) -> bool {
+        true
     }
 
     fn begin(&mut self, desk: &mut Desk<Message>) {
@@ -374,6 +717,7 @@ impl App for Disks {
         self.reads_the_health();
         reads_the_history(desk.post());
         reads_the_moves(desk.post());
+        reads_the_speeds(desk.post());
         thread::spawn(move || {
             const SMALL: u32 = 20;
             const LARGE: u32 = 96;
@@ -386,6 +730,7 @@ impl App for Disks {
 
     fn settled(&mut self, settings: &Settings, _: &mut Desk<Message>) {
         self.text_share = settings.text_of(&own_name()).share() as f32;
+        self.dates = Dates::of_the_person(settings.time.hours);
     }
 
     fn is_fitted(&mut self, width: f32, height: f32) -> bool {
@@ -395,9 +740,16 @@ impl App for Disks {
         has_changed
     }
 
-    fn hears(&mut self, input: Input<'_>, _: Rect, _: &Measure, _: &mut Desk<Message>) -> Heeded {
+    fn hears(
+        &mut self,
+        input: Input<'_>,
+        _: Rect,
+        _: &Measure,
+        desk: &mut Desk<Message>,
+    ) -> Heeded {
         match input {
-            Input::Key(event) => self.hears_a_key(event),
+            Input::Key(event) => self.hears_a_key(event, desk),
+
             _ => Heeded::Not,
         }
     }
@@ -422,6 +774,12 @@ impl App for Disks {
             .chain([
                 Command::new(Icon::Open, words::open_an_image(), Message::OpensAnImage)
                     .on(Chord::new(Modifiers::CONTROL, Key::Letter('o'))),
+                Command::new(
+                    Icon::Search,
+                    words::drive_or_partition(),
+                    Message::LooksForSomething,
+                )
+                .on(Chord::new(Modifiers::CONTROL, Key::Letter('f'))),
             ])
             .collect()
     }
@@ -433,6 +791,17 @@ impl App for Disks {
             Message::Seen(seen) => {
                 self.seen = seen;
                 self.reads_the_health();
+
+                let holds_on = self
+                    .disk()
+                    .zip(self.draft.as_ref())
+                    .is_some_and(|(disk, draft)| draft.still_holds_on(disk));
+
+                if !holds_on {
+                    self.draft = None;
+                    self.grabbed = None;
+                }
+
                 desk.renew_the_commands();
             }
 
@@ -455,14 +824,51 @@ impl App for Disks {
 
             Message::Remembered(history) => self.history = history,
             Message::MovesLeft(left) => self.moves_left = left,
+            Message::SpeedsKept(measured) => self.measured = measured,
+            Message::Chooses(disk) => self.chooses(disk, Page::Drive, desk),
 
-            Message::Chooses(disk) => {
-                self.visited.leaves(self.place());
-                self.chosen = Some(disk);
-                self.piece = None;
-                self.page = Page::Drive;
-                desk.renew_the_commands();
+            Message::GoesOn(disk, page) => {
+                self.chooses(disk, page, desk);
+                reads_the_history(desk.post());
             }
+
+            Message::Sorts(order) => self.order = order,
+            Message::Searches(sought) => self.sought = sought,
+            Message::TakesTheFirstFound => self.takes_the_first_found(desk),
+
+            Message::LooksForSomething => {
+                self.is_looked_for = true;
+                desk.give_the_keys_to_a_field(SEARCH);
+            }
+
+            Message::Drafts(draft) => {
+                self.draft = draft.map(|draft| *draft);
+                self.grabbed = None;
+                self.page = Page::Drive;
+            }
+
+            Message::Drags(stroke) => self.is_dragged(stroke),
+            Message::Steers(steer) => self.steers(steer),
+            Message::AsksOfTheDraft => self.asks_of_the_draft(),
+
+            Message::PointsAtTheCurve(stroke) => {
+                if let Stroke::Over { across, down }
+                | Stroke::Begins { across, down }
+                | Stroke::Goes { across, down } = stroke
+                {
+                    self.pointed = Some((across, down));
+                }
+            }
+
+            Message::LooksAtTheCurve(is_looked_at) => {
+                if !is_looked_at {
+                    self.pointed = None;
+                }
+            }
+
+            Message::ShowsTheProperties(device) => self.properties = device,
+            Message::LooksAtTheLast(period) => self.period = period,
+            Message::LooksAtTheValue(value) => self.value = Some(value),
 
             Message::Steps(stepping) => {
                 let is_there = |(disk, _): &Visit| {
@@ -476,6 +882,7 @@ impl App for Disks {
                     self.chosen = disk;
                     self.piece = None;
                     self.page = page;
+                    self.leaves_what_was_begun();
                     desk.renew_the_commands();
                 }
             }
@@ -485,11 +892,17 @@ impl App for Disks {
             Message::Goes(page) => {
                 self.visited.leaves(self.place());
                 self.page = page;
+                self.leaves_what_was_begun();
                 reads_the_history(desk.post());
             }
 
             Message::Asks(asks) => {
                 self.shows_passphrases &= self.asking.is_some();
+
+                if let Some(draft) = Draft::of_what_is_asked(&asks) {
+                    self.draft = Some(draft);
+                }
+
                 self.asking = Some(*asks);
             }
 
@@ -507,6 +920,7 @@ impl App for Disks {
                     .take_if(|_| can_be_done)
                     .and_then(|asks| asks.errand())
                 {
+                    self.draft = None;
                     BENCH.begins(errand);
                 }
             }
@@ -546,24 +960,39 @@ impl App for Disks {
                 desk.say(words::is_copied());
             }
 
+            Message::CopiesWhatIsShown(text) => {
+                desk.copy(text);
+                desk.say(words::what_is_shown_is_copied());
+            }
+
             Message::Failed(why) => desk.say(why),
 
             Message::TakesOutWhatIsChosen => {
-                if let Some(disk) = self
-                    .disk()
-                    .filter(|disk| disk.is_plugged_in && !self.is_busy(disk))
+                if let Some(disk) = self.disk()
+                    && let Some(message) = OnADrive::of(disk, self.is_busy(disk)).takes_out
                 {
-                    let disk = Box::new(disk.clone());
-
-                    BENCH.begins(Errand::Does(if matches!(disk.kind, Kind::Image(_)) {
-                        Deed::CloseTheImage(disk)
-                    } else {
-                        Deed::TakeOut(disk)
-                    }));
+                    self.update(message, desk);
                 }
             }
         }
     }
+}
+
+fn is_found(disk: &Disk, sought: &str) -> bool {
+    let has = |name: &str| name.to_lowercase().contains(sought);
+
+    sought.is_empty()
+        || has(&disk.name)
+        || has(kind_of(disk))
+        || disk.parts().into_iter().any(|part| has(&part_called(part)))
+}
+
+fn reads_the_speeds(post: Post<Message>) {
+    if cfg!(test) {
+        return;
+    }
+
+    thread::spawn(move || post.send(Message::SpeedsKept(Measured::read())));
 }
 
 fn reads_the_history(post: Post<Message>) {

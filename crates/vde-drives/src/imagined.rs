@@ -58,6 +58,14 @@ impl Part {
         }
     }
 
+    #[must_use]
+    pub fn identified_by(self, uuid: &str) -> Self {
+        Self {
+            uuid: uuid.to_owned(),
+            ..self
+        }
+    }
+
     pub fn unlocked_behind(self, head: u64) -> Self {
         Self {
             is_encrypted: true,

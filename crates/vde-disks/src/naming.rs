@@ -6,6 +6,7 @@ use vde_words::sized;
 
 use crate::{
     bench::{Errand, Finished, Outcome},
+    draft::Stretch,
     words,
 };
 
@@ -82,20 +83,71 @@ pub fn part_called(part: &Part) -> String {
     }
 }
 
-pub fn holds_told(part: &Part) -> String {
-    let format = match &part.holds {
-        Holds::Files(format) | Holds::Other(format) => format_called(format),
-        Holds::Swap { .. } => words::swap().to_owned(),
-        Holds::Locked => return words::locked().to_owned(),
-        Holds::More(_) => words::more_parts().to_owned(),
-        Holds::Nothing => words::holds_nothing().to_owned(),
+pub fn name_of(stretch: &Stretch<'_>) -> String {
+    stretch
+        .part
+        .map_or_else(|| words::unused_space().to_owned(), part_called)
+}
+
+pub fn format_told(stretch: &Stretch<'_>) -> String {
+    let Some(part) = stretch.part else {
+        return String::new();
     };
 
-    if part.is_encrypted {
-        words::format_encrypted(format)
-    } else {
-        format
+    match &part.holds {
+        Holds::Files(format) | Holds::Other(format) => format_called(format),
+        Holds::Swap { .. } => words::swap().to_owned(),
+        Holds::Locked => words::encrypted().to_owned(),
+        Holds::More(_) => words::more_parts().to_owned(),
+        Holds::Nothing => words::holds_nothing().to_owned(),
     }
+}
+
+pub fn mounted_told(stretch: &Stretch<'_>) -> String {
+    let Some(part) = stretch.part else {
+        return String::new();
+    };
+    let root = Path::new("/");
+
+    let at = part
+        .at
+        .iter()
+        .find(|at| *at == root)
+        .or_else(|| part.at.first());
+
+    match (&part.holds, at) {
+        (_, Some(at)) => at.display().to_string(),
+        (Holds::Locked, None) => words::locked().to_owned(),
+        (Holds::Swap { is_used: true }, None) => words::in_use().to_owned(),
+        (Holds::Files(_), None) => words::not_mounted().to_owned(),
+        _ => String::new(),
+    }
+}
+
+pub fn lock_of(part: &Part) -> Option<Icon> {
+    part.is_encrypted.then_some(if part.holds == Holds::Locked {
+        Icon::Lock
+    } else {
+        Icon::Unlocked
+    })
+}
+
+pub fn is_blank(disk: &Disk) -> bool {
+    disk.is_plugged_in
+        && disk
+            .parts()
+            .iter()
+            .all(|part| part.number.is_none() && part.holds == Holds::Nothing)
+}
+
+pub fn about_of(disk: &Disk) -> String {
+    let warmth = disk.health.as_ref().and_then(|health| health.warmth);
+
+    [kind_of(disk).to_owned(), sized(disk.size)]
+        .into_iter()
+        .chain(warmth.map(warmth_told))
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ")
 }
 
 pub const fn table_called(table: Table) -> &'static str {

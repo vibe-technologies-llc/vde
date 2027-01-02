@@ -12,6 +12,7 @@ const KEPT_AT: &str = "vde/drives";
 const DRIVE: &str = "drive";
 const DAY: &str = "day";
 const UNKNOWN: &str = "-";
+const AN_HOUR: u64 = 60 * 60;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sample {
@@ -20,15 +21,11 @@ pub struct Sample {
     pub was_written: Option<u64>,
     pub errors: Option<u64>,
     pub bad_sectors: u64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Change {
-    pub days: u64,
-    pub life_used: Option<u8>,
-    pub was_written: Option<u64>,
-    pub errors: Option<u64>,
-    pub bad_sectors: u64,
+    pub was_read: Option<u64>,
+    pub worked: Option<u64>,
+    pub cut_off: Option<u64>,
+    pub begun: Option<u64>,
+    pub warmth: Option<u16>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +58,13 @@ impl Sample {
             was_written: readings.was_written,
             errors: readings.errors,
             bad_sectors: health.bad_sectors,
+            was_read: readings.was_read,
+            worked: health.worked.map(|worked| worked.as_secs() / AN_HOUR),
+            cut_off: readings.cut_off,
+            begun: readings.begun,
+            warmth: health
+                .warmth
+                .map(|warmth| warmth.round().clamp(0.0, 999.0) as u16),
         }
     }
 
@@ -76,6 +80,11 @@ impl Sample {
             was_written: known_in(words.next()?),
             errors: known_in(words.next()?),
             bad_sectors: words.next()?.parse().ok()?,
+            was_read: words.next().and_then(known_in),
+            worked: words.next().and_then(known_in),
+            cut_off: words.next().and_then(known_in),
+            begun: words.next().and_then(known_in),
+            warmth: words.next().and_then(known_in),
         })
     }
 }
@@ -140,24 +149,13 @@ impl Known {
 }
 
 impl Past {
-    pub fn change(&self) -> Option<Change> {
-        const WORTH_TELLING_AFTER: u64 = 7;
+    pub fn since(&self, days: u64) -> &[Sample] {
+        let newest = self.samples.last().map_or(0, |last| last.day);
+        let first = self
+            .samples
+            .partition_point(|sample| sample.day + days < newest);
 
-        let (first, last) = (self.samples.first()?, self.samples.last()?);
-
-        let days = last.day.saturating_sub(first.day);
-        let grown = |before: Option<u64>, now: Option<u64>| Some(now?.saturating_sub(before?));
-
-        (days >= WORTH_TELLING_AFTER).then(|| Change {
-            days,
-            life_used: last
-                .life_used
-                .zip(first.life_used)
-                .map(|(now, before)| now.saturating_sub(before)),
-            was_written: grown(first.was_written, last.was_written),
-            errors: grown(first.errors, last.errors),
-            bad_sectors: last.bad_sectors.saturating_sub(first.bad_sectors),
-        })
+        &self.samples[first..]
     }
 
     fn gains(&mut self, sample: Sample) {
@@ -261,12 +259,17 @@ impl History {
             for sample in samples {
                 let _ = writeln!(
                     text,
-                    "{DAY}\t{}\t{}\t{}\t{}\t{}",
+                    "{DAY}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                     sample.day,
                     or_unknown(sample.life_used),
                     or_unknown(sample.was_written),
                     or_unknown(sample.errors),
-                    sample.bad_sectors
+                    sample.bad_sectors,
+                    or_unknown(sample.was_read),
+                    or_unknown(sample.worked),
+                    or_unknown(sample.cut_off),
+                    or_unknown(sample.begun),
+                    or_unknown(sample.warmth)
                 );
             }
         }
@@ -275,7 +278,7 @@ impl History {
     }
 }
 
-fn key_of(disk: &Disk) -> Option<String> {
+pub fn key_of(disk: &Disk) -> Option<String> {
     (!disk.serial.is_empty())
         .then(|| format!("{} {}", disk.name, disk.serial).replace(char::is_control, " "))
 }
@@ -292,7 +295,7 @@ fn or_unknown(number: Option<impl Display>) -> String {
 mod tests {
     use vde_drives::{Disk, Health, Readings, Verdict};
 
-    use super::{Change, History, Worse};
+    use super::{History, Sample, Worse};
     use crate::tests::{disk, readings};
 
     fn with(verdict: Verdict, bad_sectors: u64) -> Disk {
@@ -395,24 +398,50 @@ mod tests {
         history.learns(&good, &readings(), 100);
         history.learns(&good, &readings(), 100);
 
-        assert_eq!(history.of(&good).unwrap().change(), None);
+        assert_eq!(history.of(&good).unwrap().since(365).len(), 1);
 
         history.learns(&with(Verdict::Watch, 3), &later, 190);
 
         let read = History::told_by(&history.written());
+        let kept = read.of(&good).unwrap();
 
         assert_eq!(read, history);
-        assert_eq!(read.of(&good).unwrap().samples.len(), 2);
+        assert_eq!(kept.since(365).len(), 2);
+        assert_eq!(kept.since(30).len(), 1);
         assert_eq!(
-            read.of(&good).unwrap().change(),
-            Some(Change {
-                days: 90,
-                life_used: Some(3),
-                was_written: Some(700),
+            kept.since(365).last(),
+            Some(&Sample {
+                day: 190,
+                life_used: Some(5),
+                was_written: later.was_written,
                 errors: Some(1),
                 bad_sectors: 3,
+                was_read: readings().was_read,
+                worked: None,
+                cut_off: readings().cut_off,
+                begun: readings().begun,
+                warmth: None,
             })
         );
+    }
+
+    #[test]
+    fn a_day_written_before_all_numbers_were_kept_is_still_read() {
+        let good = with(Verdict::Good, 0);
+        let mut history = History::default();
+
+        history.learns(&good, &readings(), 1);
+
+        let of_old = history
+            .written()
+            .lines()
+            .map(|line| line.split('\t').take(6).collect::<Vec<_>>().join("\t"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let read = History::told_by(&of_old);
+        let first = read.of(&good).unwrap().since(365)[0];
+
+        assert_eq!((first.life_used, first.was_read), (Some(2), None));
     }
 
     #[test]

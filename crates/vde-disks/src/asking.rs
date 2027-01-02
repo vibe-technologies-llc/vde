@@ -15,7 +15,7 @@ use crate::{
         file_called, format_called, format_is_for, part_called, power_cut_during, takes_about,
         time_of, time_to_move, way_called,
     },
-    parts::{View, button, main_button, prose},
+    parts::{View, button, fill, icon, main_button, prose, text},
     sizing::{MEBIBYTE, Sizing},
     words,
 };
@@ -516,7 +516,13 @@ impl Asks {
         }
 
         all.push(self.answers(word, lost.is_some(), seen));
-        (title, Icon::Drive, all)
+
+        let sign = match filling.place {
+            Place::Part(_) => Icon::Broom,
+            Place::Free(..) => Icon::Plus,
+        };
+
+        (title, sign, all)
     }
 
     fn erases(&self, erasing: &Erasing, seen: &Seen) -> (String, Icon, Vec<View>) {
@@ -950,17 +956,12 @@ fn warning(lost: &Lost) -> View {
 fn told_to_heed(head: impl Into<String>, tone: Tone, about: impl Into<String>) -> View {
     let head = head.into();
     let key = format!("heeded:{head}");
-    let told = Element::close(vec![
-        prose(head, Size::Plain, tone),
-        prose(about, Size::Small, Tone::Plain),
+    let told = Element::stacked(vec![
+        text(head, Size::Plain, tone, true),
+        prose(about, Size::Plain, Tone::Plain),
     ]);
 
-    vde_toolkit::Area {
-        ground: vde_toolkit::Ground::Warning,
-        around: (12.0, 10.0),
-        ..vde_toolkit::Area::of(key, told)
-    }
-    .into()
+    Element::beside(vec![icon(Icon::Warning, 24.0, tone), fill(key, told)])
 }
 
 fn typed_name(

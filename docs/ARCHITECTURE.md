@@ -2345,11 +2345,14 @@ followed through `holders` in `/sys/class/block` (`machine.rs`).
   is closed and locked first and then emptied.
 - **What was begun belongs to the process and not to the window** (`bench.rs` of `vde-disks`). It holds the process open once the window is closed, is told to the
   taskbar as `Ongoing`, and shows again in the next window. Its end is said in the window if there is one, else as a notification.
+- **An edge that is dragged only drafts.** The strip in `vde-disks` lays the parts of a drive out to scale (`draft.rs`). Dragging an edge, pushing a part or typing a size changes a `Draft`, which holds the same
+  `Resizing` or `Moving` as the question does. Only the question begins anything, with what the draft holds, and a draft falls away as soon as the part it is about looks different.
 - **What is not empty is only erased once its name was typed.** Drives the system runs from offer neither that nor an image to be written.
 - **A drive counts as worth watching** when it says so itself, when the life it was rated for is used up, or when it had errors.
 - **The health of a drive is kept over the months.** The session runs `vde-disks --watches`, which has no window. It reads the numbers a drive tells UDisks every six hours, and
-  at once when its state changes, and keeps one set a day for two years in `~/.local/state/vde/drives` (`history.rs`). A drive that gets worse is told of by one notice for each time it does:
+  at once when its state changes, and keeps one set a day for two years in `~/.local/state/vde/drives` (`history.rs`), of which the page of the health draws a curve for each number. A drive that gets worse is told of by one notice for each time it does:
   when it says that it is failing, when its errors more than double, and when the life it was rated for is used up. Being warm is none of these.
+- **The last two tests of the speed of a drive are kept** in `~/.local/state/vde/drive-speeds` (`measured.rs`), so that the new one is drawn above the one before.
 - **It is tried on drives that are made up.** `cargo xtask drives-test` does all of this in a virtual machine, and tries `vde-keeping` there too. The tests are not even built without the feature
   `throwaway-drives`, and refuse to run anywhere else, since they empty drives.
 

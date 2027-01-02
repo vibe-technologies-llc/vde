@@ -1,8 +1,14 @@
+mod acts;
 mod app;
 mod asking;
 mod bench;
+mod draft;
 mod error;
 mod history;
+#[cfg(test)]
+mod imagined;
+mod listing;
+mod measured;
 mod moves;
 mod naming;
 mod parts;
@@ -11,6 +17,7 @@ mod pictures;
 mod sizing;
 #[cfg(test)]
 mod tests;
+mod values;
 mod view;
 mod watcher;
 mod words;

@@ -350,7 +350,8 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - **Another entry of a sidebar comes a short way** (`Element::entry_of`): the old page is gone in the first picture, and the new one glides the last 24 into place, from below when it is further down
   the list and from above when it is further up, in full strength from the first picture. A whole page height would rush every line past the eye for what is one step in a list. The
   mark in the sidebar glides to the entry (`Element::with_one_mark` around what lies on the ground of the sidebar). An entry that is moved takes its mark along at once.
-- **What both pages have stands still.** A head that is the same on both, such as the name of a drive above its parts, lies outside of the strip, and so do the tabs themselves.
+- **What both pages have stands still.** A head that is the same on both lies outside of the strip, and so do the tabs themselves. A page that is opened from another and has a way back, such as
+  the health of a drive, brings a head of its own.
 - **Pressed in the middle, a strip goes on from where it is**, without a jump and without waiting for the first movement. What is pressed on the new page counts from the first picture. In Calm
   and with less movement the page is simply there.
 - **What is behind a question holds still.** When a dialog or a prompt of the system opens, the window behind it does not move, fade, grow, darken or lose its
