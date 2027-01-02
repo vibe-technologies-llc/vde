@@ -21,7 +21,7 @@ use crate::{
     faces::{AS_TEXT, EMOJI, Faces, Look, is_of},
     installed::Installed,
     variations::{Varied, canonical_axes, shape_varied},
-    voice::{Family, Metrics, REGULAR, Voice},
+    voice::{Family, Metrics, Voice},
 };
 
 mod columns;
@@ -572,14 +572,10 @@ impl Fonts {
 
         let mut line = self.laid_out([(&*on_one_line, look.dresses(leaned(&look)))], pixels);
 
-        let lighter = if weight > REGULAR {
-            self.lighter_in(&line, &family, weight)
-        } else {
-            Vec::new()
-        };
-
+        let borrowed = self.borrowed_in(&line, &family);
         let coloured = self.coloured_though_text(&line, &on_one_line);
-        let missing = missing_in(&line, &on_one_line, [lighter, coloured].concat());
+
+        let missing = missing_in(&line, &on_one_line, [borrowed, coloured].concat());
 
         if !missing.is_empty() {
             let mut parts: Vec<(Range<usize>, Look)> = Vec::new();
@@ -627,7 +623,7 @@ impl Fonts {
         line
     }
 
-    fn lighter_in(&self, line: &Line, family: &str, weight: u16) -> Vec<Range<usize>> {
+    fn borrowed_in(&self, line: &Line, family: &str) -> Vec<Range<usize>> {
         let asked = line
             .glyphs
             .iter()
@@ -635,7 +631,7 @@ impl Fonts {
                 self.system
                     .db()
                     .face(glyph.font_id)
-                    .is_some_and(|face| face.weight.0 < weight && !is_of(face, family))
+                    .is_some_and(|face| !is_of(face, family))
             })
             .map(|glyph| glyph.start..glyph.end);
 
@@ -910,7 +906,7 @@ mod tests {
     use vde_core::LetterSpan;
 
     use super::{Fonts, Writing};
-    use crate::voice::{Family, Voice};
+    use crate::voice::{BOLD, Family, REGULAR, Voice};
 
     fn plain() -> Voice {
         Voice::of(Family::Interface, 13.0)
@@ -1399,5 +1395,64 @@ mod tests {
 
         assert!(fonts.write_with(&Writing::default()));
         assert_eq!(fonts.metrics(&voice), usual);
+    }
+
+    #[test]
+    fn what_stands_in_for_a_letter_does_not_hang_on_what_was_written_before() {
+        const TEXTS: [&str; 7] = [
+            "日本語のテスト。",
+            "「漢字」、かな。",
+            "שלום, 123",
+            "مرحبا",
+            "வணக்கம் ሰላም",
+            "→ ✓ ★ ☂",
+            "Καλημέρα Привет",
+        ];
+
+        let drawn = |fonts: &mut Fonts, text: &str, weight: u16| {
+            let line = fonts.line(
+                text,
+                &Voice {
+                    weight,
+                    ..Voice::of(Family::Interface, 13.0)
+                },
+            );
+            let glyphs: Vec<(String, u16, u32)> = line
+                .glyphs
+                .iter()
+                .map(|glyph| {
+                    let face = fonts.system.db().face(glyph.font_id).unwrap();
+
+                    (
+                        face.post_script_name.clone(),
+                        glyph.glyph_id,
+                        glyph.x.to_bits(),
+                    )
+                })
+                .collect();
+
+            glyphs
+        };
+        let mut used = Fonts::default();
+
+        for weight in [REGULAR, BOLD] {
+            for text in TEXTS.iter().chain(TEXTS.iter().rev()) {
+                for letter in text.chars() {
+                    let _ = drawn(&mut used, &letter.to_string(), weight);
+                }
+            }
+        }
+
+        used.forget_the_lines();
+
+        for weight in [REGULAR, BOLD] {
+            for text in TEXTS {
+                assert_eq!(
+                    drawn(&mut used, text, weight),
+                    drawn(&mut Fonts::default(), text, weight),
+                    "{text}"
+                );
+            }
+        }
     }
 }

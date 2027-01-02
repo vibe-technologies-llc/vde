@@ -15,6 +15,8 @@ use crate::voice::REGULAR;
 pub(crate) const AS_TEXT: char = '\u{fe0e}';
 pub(crate) const EMOJI: &str = "Emoji";
 
+const HAN: char = '一';
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Look {
     family: Arc<str>,
@@ -122,7 +124,10 @@ impl Faces {
             self.stand_ins.clear();
         }
 
-        let found = self.search(letter);
+        let found = is_a_wide_sign(letter)
+            .then(|| self.search(&format!("{letter}{HAN}")))
+            .flatten()
+            .or_else(|| self.search(letter));
 
         self.stand_ins.insert(Box::from(letter), found.clone());
         found
@@ -239,6 +244,12 @@ const fn only_joins(part: char) -> bool {
         part,
         '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0020}'..='\u{e007f}'
     )
+}
+
+fn is_a_wide_sign(letter: &str) -> bool {
+    letter.chars().any(|part| {
+        matches!(part, '\u{3000}'..='\u{303f}' | '\u{30fb}'..='\u{30fc}' | '\u{ff00}'..='\u{ff65}' | '\u{ffe0}'..='\u{ffe6}')
+    })
 }
 
 fn is_a_picture(letter: &str) -> bool {

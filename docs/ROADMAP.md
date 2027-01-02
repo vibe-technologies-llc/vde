@@ -185,7 +185,7 @@ Asked for by the user. None of it needs a program of a maker, a driver of its ow
   motors, and what is set: dead zones, the range of sticks and triggers measured anew, buttons changed for others. To be settled first: how far the kernel does this for every program at once (`EVIOCSABS`, `EVIOCSKEYCODE`),
   and what has to go to SDL and Steam by their own mapping, so that no game gets a button twice or takes it for cheating.
 - [L] Settings → Gamepad: the gamepad drawn as it is, each part lit and moved as it is pressed, the sticks with their dead zone and the path they went, triggers with how far, rumble to feel, buttons changed by pressing them, one set for each
-  gamepad. Its look is chosen by the user from drawings.
+  gamepad. Its look is chosen: a calm page with the gamepad live in a card and what is set in short, behind it a page for sticks and triggers and one for the buttons, each with a way back.
 - [L] The DPI of a mouse in Settings → Mouse: its steps, the one in use, how often it reports, its battery. It is asked of the mouse itself: Logitech by HID++ first, then others whose way is written down, and a mouse nobody knows how to
   ask says so. What speaks to `hidraw` sees what is typed where a receiver carries a keyboard as well, so it is a helper with a short list of what it does, and never the session.
 - [L] Macros: a button of the mouse, a key or a button of a gamepad plays a row of keys, clicks and waits, or does what a shortcut of VDE does; recorded by doing it, changed by hand, once, while held or until pressed again, for every program or
