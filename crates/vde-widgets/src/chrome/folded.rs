@@ -350,47 +350,42 @@ pub fn is_cut(tab: &Tab, rect: Rect, measure: &Measure) -> bool {
 
 pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     let bar = on.wear.bar;
-
-    on.fill(chrome.whole, bar, 0.0);
-    on.clip_to(Some(if chrome.is_cut == (false, false) {
+    let are_all_shown = chrome.is_cut == (false, false);
+    let room = if are_all_shown {
         chrome.whole
     } else {
         chrome.strip
-    }));
+    };
 
-    let open = chrome
-        .placed(seen.tabs)
-        .find(|(tab, _)| seen.is_focused(tab));
-
+    on.fill(chrome.whole, bar, 0.0);
+    on.clip_to(Some(room));
     draw_what_parts(chrome, seen, on);
 
-    for (tab, placed) in chrome.placed(seen.tabs) {
-        if !seen.is_focused(tab) {
-            draw_a_tab(chrome, tab, placed, seen, on);
-        }
+    if !are_all_shown {
+        draw_the_quiet_ones(chrome, seen, on);
+        fade_the_ends(chrome, on);
     }
 
-    let settings = chrome.settings;
-    let are_settings_open = seen.look.is_in_the_settings;
-
-    if let Some(settings) = settings.filter(|_| !are_settings_open) {
-        draw_the_settings(settings, seen, on);
-    }
-
-    fade_the_ends(chrome, on);
     on.clip_to(None);
 
     if !chrome.has_a_side {
         draw_the_edge_of_the_page(chrome, on);
     }
 
+    let open = chrome
+        .placed(seen.tabs)
+        .find(|(tab, _)| seen.is_focused(tab));
+    let open_settings = chrome
+        .settings
+        .filter(|_| seen.look.is_in_the_settings);
+
     let held = open.is_some_and(|(_, placed)| chrome.is_held(placed));
     let lies = open
         .map(|(_, placed)| placed.rect)
-        .or(settings.filter(|_| are_settings_open).map(|at| at.rect));
+        .or(open_settings.map(|at| at.rect))
+        .filter(|_| open.is_none_or(|(tab, _)| chrome.awaited != Some(tab.id)));
 
-    if let Some(lies) = lies.filter(|_| open.is_none_or(|(tab, _)| chrome.awaited != Some(tab.id)))
-    {
+    if let Some(lies) = lies {
         let foot = on.of(FOOT);
 
         on.clip_to(Some(Rect {
@@ -400,20 +395,40 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
             height: chrome.whole.height + chrome.corner_of_the_page.height,
         }));
         lay_the_open_tab(chrome, lies, held, seen, on);
-    } else {
-        on.clip_to(Some(chrome.strip));
+    }
+
+    if are_all_shown {
+        on.clip_to(Some(room));
+        draw_the_quiet_ones(chrome, seen, on);
+    } else if lies.is_none() {
+        on.clip_to(Some(room));
     }
 
     if let Some((tab, placed)) = open {
         draw_a_tab(chrome, tab, placed, seen, on);
     }
 
-    if let Some(settings) = settings.filter(|_| are_settings_open) {
+    if let Some(settings) = open_settings {
         draw_the_settings(settings, seen, on);
     }
 
     on.clip_to(None);
     chrome.draw_buttons(on.of(CORNER_WITHIN), bar, seen, on);
+}
+
+fn draw_the_quiet_ones(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
+    for (tab, placed) in chrome.placed(seen.tabs) {
+        if !seen.is_focused(tab) {
+            draw_a_tab(chrome, tab, placed, seen, on);
+        }
+    }
+
+    if let Some(settings) = chrome
+        .settings
+        .filter(|_| !seen.look.is_in_the_settings)
+    {
+        draw_the_settings(settings, seen, on);
+    }
 }
 
 fn lay_the_open_tab(

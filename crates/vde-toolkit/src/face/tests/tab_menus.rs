@@ -1,13 +1,13 @@
 use std::time::Instant;
 
 use vde_aloud::{Act, Node, Role, State};
-use vde_core::{Key, Modifiers};
+use vde_core::{Chord, Key, Modifiers};
 use vde_wayland::PointerButton;
 use vde_widgets::{Icon, Moving, Pane, Part, Shape, Tab, TabId, Tabs};
 
 use super::{click, face, found, middle, point, press};
 use crate::{
-    app::{App, TabAsked},
+    app::{App, Command, TabAsked},
     desk::Desk,
     element::Element,
     face::{Face, titlebar::who_of_the_new_tab},
@@ -20,6 +20,7 @@ use crate::{
 enum Chosen {
     Visit(TabId),
     Elsewhere,
+    Turn(bool),
 }
 
 struct Rooms {
@@ -60,6 +61,15 @@ impl App for Rooms {
 
             _ => {}
         }
+    }
+
+    fn commands(&self) -> Vec<Command<Chosen>> {
+        [(Key::PageDown, true), (Key::PageUp, false)]
+            .map(|(key, is_on)| {
+                Command::new(Icon::Arrow, "Another tab", Chosen::Turn(is_on))
+                    .on(Chord::new(Modifiers::CONTROL, key))
+            })
+            .into()
     }
 
     fn can_give_away(&self, _: TabId) -> bool {
@@ -178,6 +188,20 @@ fn takes_by_keys(face: &mut Face<Rooms>) {
     face.settle(Instant::now());
     press(face, Key::Enter, Modifiers::NONE);
     face.settle(Instant::now());
+}
+
+#[test]
+fn control_and_tab_turns_to_another_tab_as_control_and_the_keys_for_pages_do() {
+    let mut face = rooms(false, false);
+
+    press(&mut face, Key::PageDown, Modifiers::CONTROL);
+    press(&mut face, Key::Tab, Modifiers::CONTROL);
+    press(&mut face, Key::Tab, Modifiers::CONTROL | Modifiers::SHIFT);
+
+    assert_eq!(
+        face.app.chosen,
+        [Chosen::Turn(true), Chosen::Turn(true), Chosen::Turn(false)]
+    );
 }
 
 #[test]
