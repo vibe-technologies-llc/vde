@@ -112,6 +112,7 @@ result_large_err = "deny"
 disallowed_types = "deny"
 
 [workspace.dependencies]
+allocation-counter = { version = "0.8.1", default-features = false }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 aes = { version = "0.9.4", default-features = false, features = ["zeroize"] }
 ash = { version = "0.38.0", default-features = false, features = ["loaded", "std"] }

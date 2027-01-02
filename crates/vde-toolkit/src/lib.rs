@@ -4,6 +4,8 @@ mod app;
 mod awaited;
 mod calendar;
 mod card;
+#[cfg(test)]
+mod cost;
 mod crew;
 mod desk;
 mod desktop;

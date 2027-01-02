@@ -118,18 +118,9 @@ impl Stage {
     ) -> Result<bool> {
         let &Picture {
             shapes,
-            cells,
-            tiles,
-            from,
-            framed,
             size,
-            stand,
-            grows_from,
-            is_still,
-            only_fades,
-            pace,
             shown,
-            seen_through,
+            ..
         } = picture;
 
         let asked = asked_for(
@@ -160,44 +151,13 @@ impl Stage {
             return Ok(false);
         }
 
-        let moment = Moment {
-            now,
-            is_still,
-            stand,
-        };
+        let Staged {
+            scene,
+            behind,
+            moves_at,
+        } = staged(&mut self.mover, picture, now);
 
-        self.mover.goes_at(pace);
-        self.mover.only_fades(only_fades);
-        self.mover.grows_from(grows_from);
-        self.mover.begin(tiles, moment);
-        self.moves_at = self.mover.place(shapes.iter(), moment);
-
-        let Glazed { shapes, panes } = match seen_through {
-            Some(seen_through) => glazed(self.mover.placed(), seen_through),
-
-            None => Glazed {
-                shapes: self.mover.placed().to_vec(),
-                panes: Vec::new(),
-            },
-        };
-        let behind = panes
-            .iter()
-            .map(|pane| on_the_surface(pane, from, stand.scale))
-            .collect();
-        let mut scene = Scene::default();
-
-        scene.framed = framed;
-
-        for placed in cells {
-            scene.cells(placed.clone());
-        }
-
-        scene.sketched(Sketched {
-            shapes,
-            from,
-            scale: stand.scale,
-            stretched: (1.0, 1.0),
-        });
+        self.moves_at = moves_at;
         self.drawing = sheets.draw(&scene)?.map(|(at, done)| Drawing {
             at,
             done,
@@ -233,6 +193,74 @@ impl Stage {
                 .show_changed(sheets.buffer(at), sheets.changed());
             self.awaits_a_frame = true;
         }
+    }
+}
+
+pub struct Staged {
+    pub scene: Scene,
+    pub behind: Vec<(vde_core::Rect, u32)>,
+    pub moves_at: Option<Instant>,
+}
+
+pub fn staged(mover: &mut Mover, picture: &Picture<'_>, now: Instant) -> Staged {
+    let &Picture {
+        shapes,
+        cells,
+        tiles,
+        from,
+        framed,
+        stand,
+        grows_from,
+        is_still,
+        only_fades,
+        pace,
+        seen_through,
+        ..
+    } = picture;
+
+    let moment = Moment {
+        now,
+        is_still,
+        stand,
+    };
+
+    mover.goes_at(pace);
+    mover.only_fades(only_fades);
+    mover.grows_from(grows_from);
+    mover.begin(tiles, moment);
+
+    let moves_at = mover.place(shapes.iter(), moment);
+    let Glazed { shapes, panes } = match seen_through {
+        Some(seen_through) => glazed(mover.placed(), seen_through),
+
+        None => Glazed {
+            shapes: mover.placed().to_vec(),
+            panes: Vec::new(),
+        },
+    };
+    let behind = panes
+        .iter()
+        .map(|pane| on_the_surface(pane, from, stand.scale))
+        .collect();
+    let mut scene = Scene::default();
+
+    scene.framed = framed;
+
+    for placed in cells {
+        scene.cells(placed.clone());
+    }
+
+    scene.sketched(Sketched {
+        shapes,
+        from,
+        scale: stand.scale,
+        stretched: (1.0, 1.0),
+    });
+
+    Staged {
+        scene,
+        behind,
+        moves_at,
     }
 }
 
