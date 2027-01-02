@@ -96,6 +96,7 @@ fn captured() -> Captured {
         identifier: name.to_owned(),
         is_active: false,
         alone: Some(alone),
+        panel: None,
     });
     let screens = Screens::laid_out(&[Seen {
         name: "DP-1".to_owned(),

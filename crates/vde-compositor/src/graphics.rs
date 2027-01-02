@@ -1782,7 +1782,7 @@ impl Graphics {
             return scene_of_the_pointer(pointed, view.area);
         }
 
-        let mut scene = if matches!(view.subject, Subject::Window(_)) {
+        let mut scene = if view.subject.is_shown_alone() {
             let mut scene = Scene::default();
 
             scene.framed = Some(Framed::see_through(view.area.size));
@@ -1876,7 +1876,7 @@ impl Graphics {
                     &mut scene,
                 );
             } else if let Some(kept) = self.kept.get(&surface) {
-                let is_blurred_behind = !matches!(view.subject, Subject::Window(_))
+                let is_blurred_behind = !view.subject.is_shown_alone()
                     && !placed.is_a_miniature
                     && !placed.is_former
                     && !monitor.trouble.is_without_blur();

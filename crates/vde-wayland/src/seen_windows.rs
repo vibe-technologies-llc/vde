@@ -15,7 +15,12 @@ use wayland_client::{
     protocol::wl_registry::{self, WlRegistry},
 };
 
-use crate::{Error, Result, hearing::Offers, lookout::Looking};
+use crate::{
+    Error, Result,
+    hearing::Offers,
+    lookout::Looking,
+    seen_panels::{SeenDesk, SeenPanel, SeenPiece},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeenWindow {
@@ -34,7 +39,7 @@ pub struct Sight {
 
 #[derive(Debug, Default)]
 struct Told {
-    sight: Sight,
+    desk: SeenDesk,
     is_all: bool,
 }
 
@@ -114,9 +119,17 @@ pub fn windows_seen() -> Result<Vec<SeenWindow>> {
 }
 
 pub fn what_is_seen() -> Result<Sight> {
+    told_over(Looking::out()?).map(|desk| desk.sight)
+}
+
+pub fn what_is_seen_with_panels() -> Result<SeenDesk> {
+    told_over(Looking::out_for_panels()?)
+}
+
+fn told_over(looking: Looking<Told>) -> Result<SeenDesk> {
     let Looking {
         mut queue, lookout, ..
-    } = Looking::out()?;
+    } = looking;
     let mut told = Told::default();
 
     let seen = lookout.get_windows_seen(&queue.handle());
@@ -131,7 +144,7 @@ pub fn what_is_seen() -> Result<Sight> {
 
     seen.destroy();
     lookout.destroy();
-    Ok(told.sight)
+    Ok(told.desk)
 }
 
 impl Dispatch<WlRegistry, Offers> for Told {
@@ -168,7 +181,7 @@ impl Dispatch<VdeWindowsSeenV1, ()> for Told {
                 is_active,
                 program,
                 identifier,
-            } => told.sight.windows.push(SeenWindow {
+            } => told.desk.sight.windows.push(SeenWindow {
                 screen,
                 area: Rect::new(x, y, width, height),
                 is_active: is_active != 0,
@@ -177,7 +190,49 @@ impl Dispatch<VdeWindowsSeenV1, ()> for Told {
             }),
 
             vde_windows_seen_v1::Event::InUse { screen } => {
-                told.sight.screen_in_use = Some(screen);
+                told.desk.sight.screen_in_use = Some(screen);
+            }
+
+            vde_windows_seen_v1::Event::Panel {
+                screen,
+                x,
+                y,
+                width,
+                height,
+                is_one,
+                is_exact,
+                program,
+                window,
+                identifier,
+            } => {
+                let panel = SeenPanel {
+                    screen,
+                    area: Rect::new(x, y, width, height),
+                    pieces: Vec::new(),
+                    is_one: is_one != 0,
+                    is_exact: is_exact != 0,
+                    program,
+                    window: Some(window).filter(|window| !window.is_empty()),
+                    identifier,
+                    windows_above: told.desk.sight.windows.len(),
+                };
+
+                told.desk.panels.push(panel);
+            }
+
+            vde_windows_seen_v1::Event::Piece {
+                x,
+                y,
+                width,
+                height,
+                corner,
+            } => {
+                if let Some(panel) = told.desk.panels.last_mut() {
+                    panel.pieces.push(SeenPiece {
+                        area: Rect::new(x, y, width, height),
+                        corner,
+                    });
+                }
             }
 
             vde_windows_seen_v1::Event::Done => told.is_all = true,

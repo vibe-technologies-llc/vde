@@ -1,5 +1,7 @@
 use vde_protocol::client::{
-    vde_lookout_v1::VdeLookoutV1, vde_shell_v1::VdeShellV1, vde_windows_seen_v1::VdeWindowsSeenV1,
+    vde_lookout_v1::VdeLookoutV1,
+    vde_shell_v1::VdeShellV1,
+    vde_windows_seen_v1::{self, VdeWindowsSeenV1},
     vde_windows_v1::VdeWindowsV1,
 };
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, protocol::wl_registry::WlRegistry};
@@ -28,21 +30,27 @@ where
         + 'static,
 {
     pub fn out() -> Result<Self> {
+        Self::out_up_to(1)
+    }
+
+    pub fn out_for_panels() -> Result<Self> {
+        Self::out_up_to(vde_windows_seen_v1::EVT_PANEL_SINCE)
+    }
+
+    fn out_up_to(version: u32) -> Result<Self> {
         let connection =
             Connection::connect_to_env().map_err(|source| Error::NoCompositor { source })?;
         let (globals, queue) =
             Globals::offered::<S>(&connection).map_err(|source| Error::NoRegistry { source })?;
 
-        let lookout = match globals.bind::<VdeShellV1, S, ()>(&queue.handle(), 1..=1, ()) {
+        let lookout = match globals.bind::<VdeShellV1, S, ()>(&queue.handle(), 1..=version, ()) {
             Ok(shell) => Lookout::OfAPart(shell),
 
-            Err(_) => {
-                Lookout::OfAHelper(globals.bind(&queue.handle(), 1..=1, ()).map_err(|_| {
-                    Error::NotOffered {
-                        interface: VdeLookoutV1::interface().name,
-                    }
-                })?)
-            }
+            Err(_) => Lookout::OfAHelper(globals.bind(&queue.handle(), 1..=version, ()).map_err(
+                |_| Error::NotOffered {
+                    interface: VdeLookoutV1::interface().name,
+                },
+            )?),
         };
 
         Ok(Self {

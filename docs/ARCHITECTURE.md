@@ -214,6 +214,16 @@ white in JPEG. While a window is pointed at it is drawn whole in its place, dark
 with Shift marks it instead: then it lies above the others on the board, and what is drawn goes onto its own picture. A click marks while a film is
 to be made, and the keys frame what the screen showed. A window whose picture did not come is cut out of the screen.
 
+**What is open over the windows is pointed at like them.** `vde_windows_seen_v1` tells menus, bars and notices too, each in its place among the
+windows (`seen_panels.rs` of the compositor): layer surfaces, popups and the menus of X11 programs, but no wallpaper. A notice is one card, and a bar is one however many
+pieces it has. Such a panel is cut out of the picture of the screen, as it was seen with what is blurred behind it, along its rounded edge
+and without its shadow (`shape.rs`). The edge is the one it told for its blur. Where a program tells none, or the scale is no whole number, so that what was told may be off by a pixel, the
+surface is captured alone as well (`create_source_of_a_panel` of `vde_regions_v1`) and its edge is read from how opaque it is. So it is where
+something lies over it, a notice over a menu, and what was covered is filled in from that picture. Pointing at a window
+behind such a panel leaves the panel above it, dark like all that is not chosen; what a click takes is the window alone and whole. A menu of the
+window itself is a part of that window while the window is pointed at, and its own while the menu is. What is recorded of a panel is its part of the screen.
+An older client binds an older version and hears of windows alone.
+
 **What is dragged over stays until it is taken.** `Taker` lies over every screen with the picture that was taken, and
 all of them change one `Selection`. The frame can be moved and sized by its handles or the arrows, Shift sizing and Ctrl going ten at once. An arrow begins
 one where there is none, a moved one leaps over where no screen is, and the page keys go through the windows. A mark is put down by M, shaped by the same

@@ -366,9 +366,9 @@ async fn done_after<T: Send + 'static>(
 
 async fn taken(server: &ObjectServer, handle: OwnedObjectPath, shot: Shot) -> (u32, Results) {
     let done = done_in_turn(server, handle, move |asked| {
-        let sight = vde_wayland::what_is_seen().unwrap_or_default();
+        let desk = vde_wayland::what_is_seen_with_panels().unwrap_or_default();
 
-        shot.taken(sight, asked)
+        shot.taken(&desk, asked)
     })
     .await;
 

@@ -54,6 +54,7 @@ mod representation;
 mod returning;
 mod ruling;
 mod screens;
+mod seen_panels;
 mod sessions;
 mod sight;
 mod snapping;
@@ -253,6 +254,7 @@ struct Heard {
     pings: Vec<(XdgWmBase, u32)>,
     seen: Vec<(String, [i32; 4], bool, String)>,
     screen_in_use: Option<String>,
+    seen_panels: Vec<seen_panels::SeenPanel>,
     taken: Vec<capture::Taken>,
     capture_shm: Vec<Format>,
     capture_damage: Vec<Rect>,

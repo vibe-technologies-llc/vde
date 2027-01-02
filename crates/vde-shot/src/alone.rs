@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ops::Deref,
     sync::mpsc::{Receiver, channel},
     thread,
@@ -7,7 +7,9 @@ use std::{
 };
 
 use vde_core::{Picture, Pixels, Point, Rect, scaled};
-use vde_toolkit::wayland::{SeenWindow, ToCast, picture_of};
+use vde_toolkit::wayland::{
+    self, SeenDesk, SeenPanel, SeenWindow, ToCast, picture_of, picture_of_a_panel,
+};
 
 use crate::{marks::At, pointer::laid_over};
 
@@ -76,6 +78,20 @@ impl Alone {
         )
     }
 
+    pub fn is_seen_at(&self, at: At) -> bool {
+        const LEAST: u8 = 128;
+
+        let (x, y) = self.pixel_at(at);
+        let row = self.bare.size.width as usize;
+
+        let dot = (y as usize * row + x as usize) * Pixels::BYTES_OF_ONE;
+
+        self.bare
+            .bytes
+            .get(dot..dot + Pixels::BYTES_OF_ONE)
+            .is_some_and(|dot| dot[3] >= LEAST)
+    }
+
     pub fn taken(&self, has_the_pointer: bool, marked: Option<(Rect, &Pixels)>) -> Pixels {
         let mut taken = self.seen(has_the_pointer).copied();
 
@@ -128,15 +144,14 @@ impl Awaited {
     }
 }
 
-pub fn taken_of(seen: &[SeenWindow]) -> Awaited {
+pub fn taken_of(desk: &SeenDesk) -> Awaited {
     let (says, said) = channel();
-
-    for window in not_covered(seen) {
-        let identifier = window.identifier.clone();
+    let take = |identifier: &str, picture: fn(&str) -> wayland::Result<Option<Pixels>>| {
+        let identifier = identifier.to_owned();
         let says = says.clone();
 
         thread::spawn(move || {
-            let taken = picture_of(&ToCast::Window(identifier.clone()))
+            let taken = picture(&identifier)
                 .inspect_err(|error| eprintln!("vde-shot: a window is not seen alone: {error}"))
                 .ok()
                 .flatten();
@@ -145,9 +160,53 @@ pub fn taken_of(seen: &[SeenWindow]) -> Awaited {
                 let _ = says.send((identifier, pixels));
             }
         });
+    };
+
+    for window in not_covered(&desk.sight.windows) {
+        take(&window.identifier, |window| {
+            picture_of(&ToCast::Window(window.to_owned()))
+        });
+    }
+
+    for panel in panels_to_be_taken(desk) {
+        take(panel, picture_of_a_panel);
     }
 
     Awaited(said)
+}
+
+fn panels_to_be_taken(desk: &SeenDesk) -> HashSet<&str> {
+    let seen_of = |panel: &SeenPanel| {
+        panel
+            .pieces
+            .iter()
+            .map(|piece| piece.area)
+            .reduce(|one, other| one.joined_with(&other))
+            .unwrap_or(panel.area)
+    };
+    let is_covered = |place: usize, panel: &SeenPanel| {
+        let windows = desk.sight.windows[..panel.windows_above.min(desk.sight.windows.len())]
+            .iter()
+            .map(|window| (&window.screen, window.area));
+        let panels = desk.panels[..place]
+            .iter()
+            .filter(|above| above.identifier != panel.identifier)
+            .map(|above| (&above.screen, seen_of(above)));
+        let seen = seen_of(panel);
+
+        windows
+            .chain(panels)
+            .any(|(screen, area)| *screen == panel.screen && area.meets(&seen))
+    };
+
+    desk.panels
+        .iter()
+        .enumerate()
+        .filter(|(place, panel)| {
+            !panel.is_exact || panel.pieces.is_empty() || is_covered(*place, panel)
+        })
+        .map(|(_, panel)| panel.identifier.as_str())
+        .collect()
 }
 
 fn not_covered(seen: &[SeenWindow]) -> impl Iterator<Item = &SeenWindow> {
@@ -234,10 +293,12 @@ fn put_into<Held: Deref<Target = [u8]>>(onto: &mut Pixels, what: &Pixels<Held>, 
 
 #[cfg(test)]
 mod tests {
-    use vde_core::{Pixels, Point, Rect, Size};
-    use vde_toolkit::wayland::SeenWindow;
+    use std::collections::HashSet;
 
-    use super::{Alone, not_covered};
+    use vde_core::{Pixels, Point, Rect, Size};
+    use vde_toolkit::wayland::{SeenDesk, SeenPanel, SeenPiece, SeenWindow, Sight};
+
+    use super::{Alone, not_covered, panels_to_be_taken};
     use crate::marks::At;
 
     fn filled(width: i32, height: i32, dot: [u8; 4]) -> Pixels {
@@ -274,6 +335,57 @@ mod tests {
             .collect();
 
         assert_eq!(taken, ["left", "right", "peeps", "elsewhere"]);
+    }
+
+    #[test]
+    fn a_panel_is_taken_alone_only_where_its_shape_is_unknown_or_something_lies_over_it() {
+        let panel = |identifier: &str, area: Rect, is_told: bool, windows_above: usize| SeenPanel {
+            screen: "DP-1".to_owned(),
+            area,
+            pieces: is_told
+                .then_some(SeenPiece { area, corner: 12 })
+                .into_iter()
+                .collect(),
+            is_one: false,
+            is_exact: true,
+            program: String::new(),
+            window: None,
+            identifier: identifier.to_owned(),
+            windows_above,
+        };
+        let card = Rect::new(500, 0, 200, 50);
+
+        let desk = SeenDesk {
+            sight: Sight {
+                windows: vec![SeenWindow {
+                    screen: "DP-1".to_owned(),
+                    area: Rect::new(0, 600, 100, 100),
+                    is_active: true,
+                    program: String::new(),
+                    identifier: "window".to_owned(),
+                }],
+                screen_in_use: None,
+            },
+            panels: vec![
+                panel("notices", card, true, 0),
+                panel("notices", Rect::new(500, 60, 200, 50), true, 0),
+                panel("below the notices", Rect::new(600, 0, 300, 300), true, 0),
+                panel("untold", Rect::new(0, 0, 50, 50), false, 0),
+                panel("free", Rect::new(200, 300, 50, 50), true, 0),
+                panel(
+                    "bar below the free one",
+                    Rect::new(200, 356, 500, 48),
+                    true,
+                    0,
+                ),
+                panel("below the window", Rect::new(50, 650, 90, 90), true, 1),
+            ],
+        };
+
+        assert_eq!(
+            panels_to_be_taken(&desk),
+            HashSet::from(["below the notices", "untold", "below the window"])
+        );
     }
 
     #[test]

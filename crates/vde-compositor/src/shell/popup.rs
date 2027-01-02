@@ -397,6 +397,14 @@ impl Shell {
         }
     }
 
+    pub(super) fn is_the_picture_of_a_window(&self, id: SurfaceId) -> bool {
+        self.window_at(id).is_some()
+    }
+
+    pub(super) fn geometry_of_a_popup(&self, id: SurfaceId) -> Option<Rect> {
+        self.popup(id)?.geometry
+    }
+
     fn is_a_window(&self, id: SurfaceId) -> bool {
         self.popup(id).is_some()
             || self

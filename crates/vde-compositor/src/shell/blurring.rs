@@ -361,11 +361,48 @@ fn corner_of(shape: &[Rect], around: Rect) -> Option<i32> {
             .fold(0.0, f64::max)
     };
 
-    (first_inset..=most.min(largest))
+    let corners = first_inset..=most.min(largest);
+
+    if let Some(corner) = corners
+        .clone()
+        .find(|corner| is_drawn_with(shape, around, *corner))
+    {
+        return Some(corner);
+    }
+
+    corners
         .map(|corner| (corner, astray(corner)))
         .min_by(|one, other| one.1.total_cmp(&other.1))
         .filter(|(_, astray)| *astray <= MOST_ASTRAY && last.origin.x > around.origin.x)
         .map(|(corner, _)| corner)
+}
+
+fn is_drawn_with(shape: &[Rect], around: Rect, corner: i32) -> bool {
+    let radius = f64::from(corner);
+
+    [f64::ceil, f64::floor, f64::round].iter().any(|rounded| {
+        (0..corner).all(|line| {
+            let away = radius - f64::from(line) - 0.5;
+            let inset = rounded(radius - (radius * radius - away * away).sqrt()) as i32;
+
+            [around.origin.y + line, around.bottom() - 1 - line]
+                .into_iter()
+                .all(|y| {
+                    shape
+                        .iter()
+                        .find(|row| row.origin.y <= y && y < row.bottom())
+                        .is_some_and(|row| {
+                            row.origin.x - around.origin.x == inset
+                                && around.right() - row.right() == inset
+                        })
+                })
+        }) && shape
+            .iter()
+            .filter(|row| {
+                row.origin.y <= around.origin.y + corner && row.bottom() > around.origin.y + corner
+            })
+            .all(|row| row.size.width == around.size.width)
+    })
 }
 
 fn joined(one: Rect, other: Rect) -> Rect {
@@ -601,7 +638,7 @@ mod tests {
 
                 assert_eq!(told.len(), 1, "{corner}");
                 assert_eq!((told[0].area, told[0].around), (area, area));
-                assert!((told[0].corner - corner).abs() <= 1, "{corner}: {told:?}");
+                assert_eq!(told[0].corner, corner, "{told:?}");
             }
         }
     }
