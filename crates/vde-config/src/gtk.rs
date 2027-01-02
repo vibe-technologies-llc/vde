@@ -4,7 +4,7 @@ use std::{
 };
 
 use vde_core::Rgb;
-use vde_theme::{Appearance, Wear, mixed};
+use vde_theme::{Appearance, Wear, legible, luminance, mixed};
 
 use crate::Settings;
 
@@ -59,6 +59,17 @@ pub fn name(settings: &Settings) -> String {
     format!("VDE-{:016x}", hasher.finish())
 }
 
+fn accent_below_lighter_words(wear: &Wear) -> [Rgb; 2] {
+    const WHITE: Rgb = Rgb::new(0xff, 0xff, 0xff);
+    const LEGIBLE: f32 = 4.5;
+
+    if luminance(wear.accent) < luminance(wear.on_accent) {
+        [wear.accent, wear.on_accent]
+    } else {
+        [legible(wear.accent, WHITE, LEGIBLE), WHITE]
+    }
+}
+
 pub fn sheet(settings: &Settings) -> String {
     let wear = Wear::of(settings.theme());
     let base = match settings.appearance {
@@ -69,6 +80,7 @@ pub fn sheet(settings: &Settings) -> String {
         Appearance::Dark => wear.text,
         Appearance::Light => wear.ground,
     };
+    let [deep_accent, on_deep_accent] = accent_below_lighter_words(&wear);
 
     let of_ours = [
         ("ground", wear.ground),
@@ -86,6 +98,8 @@ pub fn sheet(settings: &Settings) -> String {
         ("accent_lit", mixed(wear.accent, wear.text, 0.15)),
         ("accent_ink", wear.accent_ink),
         ("on_accent", wear.on_accent),
+        ("deep_accent", deep_accent),
+        ("on_deep_accent", on_deep_accent),
         ("danger", wear.danger),
         ("warning", wear.warning),
         ("success", wear.success),
@@ -104,10 +118,35 @@ pub fn sheet(settings: &Settings) -> String {
 
 #[cfg(test)]
 mod tests {
-    use vde_theme::Appearance;
+    use vde_theme::{Accent, Appearance, Wear, contrast, luminance};
 
-    use super::{RULES, name, sheet};
+    use super::{RULES, accent_below_lighter_words, name, sheet};
     use crate::Settings;
+
+    #[test]
+    fn firefox_finds_an_accent_that_is_darker_than_its_words_in_every_hue() {
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            for (_, chosen) in Accent::READY {
+                let settings = Settings {
+                    appearance,
+                    accent: chosen,
+                    ..Settings::default()
+                };
+                let wear = Wear::of(settings.theme());
+                let [accent, words] = accent_below_lighter_words(&wear);
+
+                assert!(
+                    luminance(accent) < luminance(words),
+                    "{appearance:?} {chosen:?}"
+                );
+                assert!(contrast(accent, words) >= 4.5, "{appearance:?} {chosen:?}");
+                assert!(
+                    contrast(accent, wear.raised) >= 1.5,
+                    "{appearance:?} {chosen:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn every_colour_the_rules_name_is_told_and_other_colours_are_another_theme() {

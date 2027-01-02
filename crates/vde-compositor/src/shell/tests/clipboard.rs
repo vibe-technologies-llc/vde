@@ -528,6 +528,46 @@ fn what_is_dragged_from_one_program_is_dropped_into_another() {
 }
 
 #[test]
+fn the_window_something_is_dropped_into_comes_forward_with_the_keys() {
+    let Dragging {
+        mut desk,
+        mut takes,
+        source: _source,
+        _held,
+        ..
+    } = dragging();
+    let front = |desk: &Desk| {
+        let windows = desk.shell.desktop.lowest_first();
+
+        windows.last().map(|window| window.id)
+    };
+
+    let before = front(&desk);
+
+    desk.point_at(350, 300);
+    desk.talk(&mut takes);
+
+    let offer = takes.heard.dragged_in.clone().unwrap();
+
+    offer.accept(0, Some(TEXT.to_owned()));
+    offer.set_actions(DndAction::Copy, DndAction::Copy);
+    desk.talk(&mut takes);
+
+    let into = desk
+        .shell
+        .desktop
+        .lowest_first()
+        .find(|window| Some(window.id) != before)
+        .map(|window| window.id);
+
+    desk.release(LEFT);
+
+    assert!(into.is_some());
+    assert_eq!(front(&desk), into);
+    assert_eq!(desk.shell.desktop.focused().map(|window| window.id), into);
+}
+
+#[test]
 fn a_program_that_forgets_what_it_gave_before_it_says_that_it_took_it_goes_on() {
     let Dragging {
         mut desk,
@@ -830,7 +870,7 @@ fn a_tab_is_only_offered_to_windows_of_the_program_it_is_from() {
 }
 
 #[test]
-fn a_carried_window_is_seen_through_while_another_takes_it_which_comes_to_the_front() {
+fn a_carried_window_is_seen_through_while_another_takes_it_and_lies_above_that_one_if_it_stays() {
     let (
         Dragging {
             mut desk,
@@ -879,11 +919,10 @@ fn a_carried_window_is_seen_through_while_another_takes_it_which_comes_to_the_fr
     desk.shell.time_is(Duration::from_millis(1000));
 
     assert_eq!(seen(&desk), Some(1.0));
-    assert_eq!(
-        desk.sizes().last(),
-        Some(&(400, 400)),
-        "the window that took it is on top"
-    );
+
+    let sizes = desk.sizes();
+
+    assert_eq!(sizes[sizes.len() - 2..], [(400, 400), (200, 150)]);
 }
 
 #[test]

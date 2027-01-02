@@ -600,7 +600,7 @@ impl Shell {
             x11.let_go(0);
         }
 
-        let joined = carrying.and_then(|_| self.window_of(over.surface));
+        let dropped_into = self.window_of(over.surface);
 
         if let Some(source) = source {
             if source.version() >= ACTS_SINCE {
@@ -616,11 +616,12 @@ impl Shell {
 
         self.is_stale = true;
 
-        if let Some(window) = joined {
+        if let Some(window) = dropped_into {
             self.bring(window);
         }
 
         if let Some(window) = carried {
+            self.bring(window);
             self.is_whole_again_unless_it_goes(window);
         }
     }
