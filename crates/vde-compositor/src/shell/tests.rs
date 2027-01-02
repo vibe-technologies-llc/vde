@@ -17,6 +17,7 @@ mod dressing;
 mod elsewhere;
 mod family;
 mod filling;
+mod flashing;
 mod following;
 mod frames;
 mod full_desk;

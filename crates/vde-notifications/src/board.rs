@@ -80,6 +80,7 @@ struct Pinned {
     lookers: Vec<Option<String>>,
     is_away: bool,
     is_locked: bool,
+    notices_stay: bool,
     is_filmed: bool,
     is_filled: bool,
     last: u32,
@@ -211,10 +212,15 @@ impl Pinned {
 
     fn settle_time(&mut self, now: Instant) {
         let is_unseen = self.is_unseen();
-        let Self { notices, held, .. } = self;
+        let Self {
+            notices,
+            held,
+            notices_stay,
+            ..
+        } = self;
 
         for shown in notices {
-            let waits_to_be_seen = is_unseen && !shown.notice.is_a_level;
+            let waits_to_be_seen = (is_unseen || *notices_stay) && !shown.notice.is_a_level;
 
             if waits_to_be_seen || held.contains(&shown.notice.id) {
                 shown.rest(now);
@@ -262,6 +268,7 @@ impl Board {
                 lookers: Vec::new(),
                 is_away: false,
                 is_locked: false,
+                notices_stay: false,
                 is_filmed: false,
                 is_filled: false,
                 last: 0,
@@ -498,6 +505,14 @@ impl Board {
 
     pub fn screen_is_locked(&self, is_locked: bool) {
         self.changes_who_sees(|pinned| pinned.is_locked = is_locked);
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.pinned.lock().is_locked
+    }
+
+    pub fn notices_stay(&self, stay: bool) {
+        self.changes_who_sees(|pinned| pinned.notices_stay = stay);
     }
 
     pub fn screen_shows(&self, is_filmed: bool, is_filled: bool) {
@@ -1397,5 +1412,41 @@ mod tests {
 
         board.is_lost();
         keeper.join().unwrap();
+    }
+
+    #[test]
+    fn cards_that_stay_do_not_expire_by_time_until_dismissed_or_withdrawn() {
+        let (says, said) = channel();
+        let board = Arc::new(Board::new(says));
+        let now = Instant::now();
+
+        board.notices_stay(true);
+
+        let stayed = board.pin(notice("Stayed"), 0, Some(now + Duration::from_millis(20)));
+        let withdrawn = board.pin(
+            notice("Withdrawn"),
+            0,
+            Some(now + Duration::from_millis(20)),
+        );
+
+        assert_eq!(board.expire_at(now + Duration::from_secs(60)), None);
+        assert_eq!(board.notices().len(), 2);
+
+        board.close(&[withdrawn], Why::Withdrawn);
+
+        assert_eq!(board.notices().len(), 1);
+        assert_eq!(board.notices()[0].id, stayed);
+        assert!(matches!(
+            said.try_recv(),
+            Ok(Said::Closed {
+                id,
+                why: Why::Withdrawn,
+                ..
+            }) if id == withdrawn
+        ));
+
+        board.close(&[stayed], Why::Dismissed);
+
+        assert!(board.notices().is_empty());
     }
 }

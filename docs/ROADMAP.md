@@ -24,7 +24,6 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
   window.
 - Begun on a third computer: the engine `vde-pads` for gamepads; the app for Android in `phones/android`;
-  for who hears little: one sound for both ears, balance, a flash, notices that stay;
   the line of `vde-tether` on Windows; `vde-phones`, the first of its two items: the part of the session, Settings → Phones, files and links both ways and the clipboard.
 
 ## 1. What goes wrong today
@@ -416,5 +415,4 @@ sends what is seen, heard or said to anybody: speech is made and understood on t
 - [L] What the computer plays and what is said to the microphone written along as captions over everything, in a window or on the screen, in any program. The models that understand speech well run here on the graphics card: measured first what that costs beside a
   game or a call, and how late the words come.
 - [L] By voice: dictating into any field, with marks and corrections said aloud, and working the desktop by words, with numbers on all that can be pressed. Built on the two above, and heard only while a key is held or the sign in the panel is lit.
-- [S] For who hears little: both ears mixed into one, the balance between them, a flash of the screen or the window in place of a sound, and notices that stay until they were seen.
 - [M] Tried by people who need it, for days, and with what they use: Orca, a Braille line by `brltty`, switches, trackers of eyes that act as a pointer. What they say decides the order of the rest.

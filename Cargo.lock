@@ -3743,6 +3743,7 @@ dependencies = [
  "vde-kms",
  "vde-nested",
  "vde-pace",
+ "vde-picture",
  "vde-protocol",
  "vde-render",
  "vde-seat",

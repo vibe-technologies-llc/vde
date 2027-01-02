@@ -247,11 +247,15 @@ impl Dispatch<XdgSystemBellV1, ()> for Shell {
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
-        if let xdg_system_bell_v1::Request::Ring {
-            surface: Some(surface),
-        } = request
-        {
-            shell.wants_to_be_seen(&surface);
+        if let xdg_system_bell_v1::Request::Ring { surface } = request {
+            let window = surface.as_ref().and_then(|surface| {
+                shell.wants_to_be_seen(surface);
+                surface
+                    .data::<SurfaceId>()
+                    .and_then(|id| shell.window_of(*id))
+            });
+
+            shell.flash_window(window);
         }
     }
 }

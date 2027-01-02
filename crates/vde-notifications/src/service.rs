@@ -17,7 +17,7 @@ use vde_kin::{Kin, Session, sandbox_of};
 use vde_programs::{Dress, Shelf};
 use vde_toolkit::{
     Art,
-    config::{Notifiers, Settings},
+    config::{Flash, Notifiers, Settings},
     theme::Appearance,
 };
 use zbus::{
@@ -92,6 +92,7 @@ struct Service {
     settings: SettingsFrom,
     callers: Arc<Callers>,
     rings: Box<dyn Fn(Wanted) + Send + Sync>,
+    flashes: Box<dyn Fn(&str) + Send + Sync>,
     fetching: Fetching,
     tickets: AtomicU64,
 }
@@ -390,7 +391,9 @@ impl Service {
             self.remember(&sender);
         }
 
-        let settings = self.settings().notifications;
+        let all_settings = self.settings();
+        let settings = all_settings.notifications;
+        let hearing = all_settings.ease.hearing;
         let is_silenced = self.board.is_kept_quiet_by(&settings) || settings.is_silenced(&sender);
         let is_kept_back = is_silenced && urgency != Urgency::Critical && !answers_the_person;
 
@@ -411,17 +414,36 @@ impl Service {
             return sought(self.board.miss(notice, replaces_id));
         }
 
-        let is_heard = settings.sounds && (!is_silenced || urgency == Urgency::Critical);
-
-        if let Some(sound) = is_heard
+        let sound = (!is_silenced || urgency == Urgency::Critical)
             .then(|| sound_of(&hints, settings.sound_theme.clone()))
-            .flatten()
+            .flatten();
+
+        if settings.sounds
+            && let Some(sound) = sound.clone()
         {
             (self.rings)(sound);
         }
 
-        let usual = (settings.seconds > 0).then(|| Duration::from_secs(settings.seconds.into()));
-        let ends = ends_at(Instant::now(), urgency.lasts(expire_timeout, usual));
+        if hearing.flash != Flash::Off
+            && sound.is_some()
+            && !self.board.is_locked()
+            && !answers_the_person
+        {
+            let program = said::<String>(&hints, "desktop-entry")
+                .filter(|program| is_a_program(program))
+                .unwrap_or_default();
+
+            (self.flashes)(&program);
+        }
+
+        let ends = if hearing.notices_stay && !answers_the_person {
+            None
+        } else {
+            let usual =
+                (settings.seconds > 0).then(|| Duration::from_secs(settings.seconds.into()));
+
+            ends_at(Instant::now(), urgency.lasts(expire_timeout, usual))
+        };
 
         sought(self.board.pin(notice, replaces_id, ends))
     }
@@ -583,6 +605,11 @@ pub fn offered(board: &Arc<Board>, said: Receiver<Said>) -> Result<()> {
         SettingsFrom::Person,
         Notifiers::place(),
         move |sound| speaker.ring(sound),
+        |program| {
+            if let Err(error) = vde_toolkit::wayland::flash_for(program) {
+                eprintln!("vde-notifications: no flash: {error}");
+            }
+        },
         Callers::PartsOf(Box::new(Mutex::new(Session::of_this_process()))),
         sandbox_of,
         read_from_disk(),
@@ -615,6 +642,7 @@ fn served_with<'a>(
     settings: SettingsFrom,
     notifiers: Option<PathBuf>,
     rings: impl Fn(Wanted) + Send + Sync + 'static,
+    flashes: impl Fn(&str) + Send + Sync + 'static,
     callers: Callers,
     of_a_process: fn(u32) -> Option<String>,
     looks: Looks,
@@ -636,6 +664,7 @@ fn served_with<'a>(
         settings,
         callers: Arc::clone(&callers),
         rings: Box::new(rings),
+        flashes: Box::new(flashes),
         fetching: Fetching::into_the(board, &looks),
         tickets: AtomicU64::new(0),
     };
@@ -900,7 +929,7 @@ mod tests {
     use vde_kin::Session;
     use vde_toolkit::{
         Art,
-        config::{Notifiers, Settings},
+        config::{Flash, Notifiers, Settings},
     };
     use zbus::{
         Connection, Guid, Message, MessageStream, OwnedVariant, Variant, block_on,
@@ -912,7 +941,7 @@ mod tests {
         sent, served_with, tell_of,
     };
     use crate::{
-        board::Said,
+        board::{Said, Why},
         chime::Wanted,
         fetching::{HANDS, Looks},
         notice::{Notice, Urgency},
@@ -1005,6 +1034,18 @@ mod tests {
         callers: Callers,
         looks: Looks,
     ) -> (Connection, Connection) {
+        connected_with_flash(board, settings, notifiers, rings, |_| {}, callers, looks)
+    }
+
+    fn connected_with_flash(
+        board: &Arc<Board>,
+        settings: SettingsFrom,
+        notifiers: Option<std::path::PathBuf>,
+        rings: impl Fn(Wanted) + Send + Sync + 'static,
+        flashes: impl Fn(&str) + Send + Sync + 'static,
+        callers: Callers,
+        looks: Looks,
+    ) -> (Connection, Connection) {
         let (ours, theirs) = UnixStream::pair().unwrap();
         let board = Arc::clone(board);
 
@@ -1017,6 +1058,7 @@ mod tests {
                 settings,
                 notifiers,
                 rings,
+                flashes,
                 callers,
                 stand_in_sandbox_of,
                 looks,
@@ -1975,5 +2017,183 @@ mod tests {
 
         part.kill().unwrap();
         part.wait().unwrap();
+    }
+
+    #[test]
+    fn notices_that_stay_have_no_timeout_until_put_away_or_closed_by_their_program() {
+        let (says, said) = channel();
+        let board = Arc::new(Board::new(says));
+        let mut settings = Settings::default();
+
+        settings.ease.hearing.notices_stay = true;
+
+        let (client, _server) = reached_with(&board, SettingsFrom::Fixed(Box::new(settings)), None);
+        let id: u32 = block_on(client.call_method(
+            Some(NAME),
+            PLACE,
+            Some(NAME),
+            "Notify",
+            &(
+                "Mail",
+                0_u32,
+                "",
+                "New message",
+                "Hello",
+                Vec::<&str>::new(),
+                HashMap::<&str, Variant<'_>>::new(),
+                1_000_i32,
+            ),
+        ))
+        .unwrap()
+        .body()
+        .deserialize()
+        .unwrap();
+
+        let shown = board.shown(crate::board::Sort::Notices);
+
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].notice.id, id);
+        assert!(shown[0].left.is_none());
+
+        block_on(client.call_method(Some(NAME), PLACE, Some(NAME), "CloseNotification", &(id,)))
+            .unwrap();
+
+        assert!(board.notices().is_empty());
+        assert!(matches!(
+            said.recv_timeout(Duration::from_secs(2)),
+            Ok(Said::Closed {
+                id: closed,
+                why: Why::Withdrawn,
+                ..
+            }) if closed == id
+        ));
+    }
+
+    #[test]
+    fn notices_flash_when_they_would_sound_and_never_when_locked_or_quiet() {
+        let run = |settings: Settings,
+                   is_locked: bool,
+                   hints: HashMap<&str, Variant<'_>>|
+         -> Vec<String> {
+            let (says, _said) = channel();
+            let board = Arc::new(Board::new(says));
+            let flashed = Arc::new(Mutex::new(Vec::new()));
+            let heard = Arc::clone(&flashed);
+
+            board.screen_is_locked(is_locked);
+
+            let (client, _server) = connected_with_flash(
+                &board,
+                SettingsFrom::Fixed(Box::new(settings)),
+                None,
+                |_| {},
+                move |program| heard.lock().push(program.to_owned()),
+                Callers::Anybody,
+                read_from_disk(),
+            );
+
+            let _: u32 = block_on(client.call_method(
+                Some(NAME),
+                PLACE,
+                Some(NAME),
+                "Notify",
+                &(
+                    "Mail",
+                    0_u32,
+                    "",
+                    "New message",
+                    "",
+                    Vec::<&str>::new(),
+                    hints,
+                    -1_i32,
+                ),
+            ))
+            .unwrap()
+            .body()
+            .deserialize()
+            .unwrap();
+
+            flashed.lock().clone()
+        };
+
+        let mut with_flash = Settings::default();
+
+        with_flash.ease.hearing.flash = Flash::Window;
+
+        assert_eq!(
+            run(
+                with_flash.clone(),
+                false,
+                HashMap::from([
+                    ("sound-name", Variant::from("message-new-instant")),
+                    ("desktop-entry", Variant::from("org.example.Mail")),
+                ]),
+            ),
+            ["org.example.Mail"]
+        );
+
+        let mut without_sounds = with_flash.clone();
+
+        without_sounds.notifications.sounds = false;
+
+        assert_eq!(
+            run(
+                without_sounds,
+                false,
+                HashMap::from([("sound-name", Variant::from("message-new-instant"))]),
+            ),
+            [""]
+        );
+
+        assert_eq!(
+            run(
+                with_flash.clone(),
+                false,
+                HashMap::from([
+                    ("sound-name", Variant::from("message-new-instant")),
+                    ("suppress-sound", Variant::from(true)),
+                ]),
+            ),
+            Vec::<String>::new()
+        );
+
+        assert_eq!(
+            run(with_flash.clone(), false, HashMap::new()),
+            Vec::<String>::new()
+        );
+
+        assert_eq!(
+            run(
+                with_flash.clone(),
+                true,
+                HashMap::from([("sound-name", Variant::from("message-new-instant"))]),
+            ),
+            Vec::<String>::new()
+        );
+
+        let mut quiet = with_flash;
+
+        quiet.notifications.is_quiet = true;
+
+        assert_eq!(
+            run(
+                quiet.clone(),
+                false,
+                HashMap::from([("sound-name", Variant::from("message-new-instant"))]),
+            ),
+            Vec::<String>::new()
+        );
+
+        assert_eq!(
+            run(
+                quiet,
+                false,
+                HashMap::from([
+                    ("sound-name", Variant::from("message-new-instant")),
+                    ("urgency", Variant::from(2_u8)),
+                ]),
+            ),
+            [""]
+        );
     }
 }

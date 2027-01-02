@@ -52,7 +52,7 @@ mod window;
 
 pub use crate::{
     asked_keys::{AskedKey, AskedKeys, Listening},
-    awake::{Awake, lock_the_session, rest_the_screens, wake_the_screens},
+    awake::{Awake, flash_for, lock_the_session, rest_the_screens, wake_the_screens},
     buffer::{Brightness, Buffer},
     canvas::{Canvas, Margins, Shown},
     carrying::{Carried, Carrier, Dragged, Hung},

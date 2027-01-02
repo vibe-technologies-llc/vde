@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="vde_shell_v1">
-  <interface name="vde_shell_v1" version="3">
+  <interface name="vde_shell_v1" version="4">
     <description summary="places the parts of the desktop shell">
       Offered only to the processes the session started as parts of the shell. Each part is a client of its
       own, and one that goes away takes nothing with it but its own surfaces.
@@ -231,6 +231,12 @@
         One that asks later takes the place of the one before.
       </description>
       <arg name="id" type="new_id" interface="vde_unanswering_v1"/>
+    </request>
+    <request name="flash" since="4">
+      <description summary="flashes the window of a program, or the screen, in place of a sound">
+        Heeded only when visual alerts are turned on. At most once a second over everything.
+      </description>
+      <arg name="program" type="string" summary="app_id of the window to flash, empty for the screen"/>
     </request>
   </interface>
   <interface name="vde_unanswering_v1" version="1">

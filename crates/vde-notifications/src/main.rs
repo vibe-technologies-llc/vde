@@ -186,6 +186,7 @@ impl App for Notifications {
         self.at_most = at_most(settings);
         self.corner = settings.notifications.corner;
         self.bell = bell(settings);
+        self.board.notices_stay(settings.ease.hearing.notices_stay);
         self.rest_what_is_looked_at(desk);
     }
 
@@ -394,6 +395,9 @@ fn done() -> Result<()> {
     let ready = Ready::new()?;
     let (says, said) = channel();
     let board = Arc::new(Board::new(says));
+
+    board.notices_stay(ready.settings().ease.hearing.notices_stay);
+
     let wait_until_lost = ready.wait_until_lost();
     let watched = Arc::clone(&board);
 

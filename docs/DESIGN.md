@@ -360,6 +360,7 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - An icon stays until another is there to take its place, whatever is looked up anew.
 - As light becomes dark, the grounds go over evenly and the words turn in the middle, quickly, so that they can be read before and after.
 - For who turns it on, the windows that are not used are 28 % darker, which goes over from one to the next in 180 ms. One that fills the screen never is.
+- A visual alert in place of a sound is a soft wash of the theme's text colour up to 40 % over 400 ms (at most once a second, never red), or a still border of 6 at 50 % when animations are off, around the asking window or the whole screen.
 - The numbers of a style are springs (`styles.rs`): how quick, how damped, how much of its speed it starts with, and after how long. What turns back half way
   keeps its place and its speed. A new surface gets a plan in each style, not a movement of its own.
 - Coming is a little slower than going. Nothing takes longer than about a quarter of a second, and nothing can only be done once it rests.

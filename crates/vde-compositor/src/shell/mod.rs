@@ -22,6 +22,7 @@ mod elsewhere;
 mod family;
 mod filling;
 mod filmed;
+pub(crate) mod flashing;
 mod following;
 mod frames;
 mod gamma;
@@ -221,6 +222,7 @@ use self::{
     elsewhere::Elsewhere,
     family::Families,
     filmed::FilmFrame,
+    flashing::Flashing,
     following::Following,
     frames::Frames,
     gamma::Gamma,
@@ -275,6 +277,7 @@ pub use self::{
     cards::KnownCard,
     drawn::{Drawn, Gpu},
     filling::Stale,
+    flashing::Flashed,
     frames::{Bars, Frame, Order, Piece, Round},
     gamma::Table,
     heads::{Head, HeadMode, HeadShown},
@@ -429,6 +432,7 @@ pub struct Shell {
     indicator: Option<Indicator>,
     ruling: Ruling,
     film_frames: Vec<FilmFrame>,
+    flashing: Flashing,
     buttons: HashMap<(WindowId, String), Rect>,
     seen_at: Option<Duration>,
     buttons_elsewhere: HashMap<(WindowId, SurfaceId), Rect>,
@@ -529,7 +533,7 @@ impl Shell {
         const X11: u32 = 2;
         const ASKING: u32 = 3;
         const PASSES: u32 = 2;
-        const SHELL: u32 = 3;
+        const SHELL: u32 = 4;
         const IDLE: u32 = 2;
         const INHIBITS: u32 = 1;
         const LOCKS: u32 = 1;
@@ -649,6 +653,7 @@ impl Shell {
             indicator: None,
             ruling: Ruling::default(),
             film_frames: Vec::new(),
+            flashing: Flashing::default(),
             buttons: HashMap::new(),
             seen_at: None,
             buttons_elsewhere: HashMap::new(),

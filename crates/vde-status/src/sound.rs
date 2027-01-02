@@ -10,11 +10,11 @@ use std::{
 };
 
 use pulseaudio::protocol::{
-    AuthParams, AuthReply, CardInfo, ChannelVolume, Command, CommandReply, MAX_VERSION,
-    MoveStreamParams, Prop, Props, ProtocolError, PulseError, ServerInfo, SetCardProfileParams,
-    SetClientNameReply, SetDeviceMuteParams, SetDeviceVolumeParams, SetPortParams,
-    SetStreamMuteParams, SetStreamVolumeParams, SinkInfo, SinkInputInfo, SourceInfo,
-    SourceOutputInfo, SubscriptionMask, Volume,
+    AuthParams, AuthReply, CardInfo, ChannelMap, ChannelPosition, ChannelVolume, Command,
+    CommandReply, MAX_VERSION, MoveStreamParams, Prop, Props, ProtocolError, PulseError,
+    ServerInfo, SetCardProfileParams, SetClientNameReply, SetDeviceMuteParams,
+    SetDeviceVolumeParams, SetPortParams, SetStreamMuteParams, SetStreamVolumeParams, SinkInfo,
+    SinkInputInfo, SourceInfo, SourceOutputInfo, SubscriptionMask, Volume,
     port_info::{PortAvailable, PortInfo},
     read_ack_message, read_command_message, read_reply_message, write_command_message,
 };
@@ -95,6 +95,7 @@ pub struct Sound {
 enum Asked {
     Put(Of, f32),
     Raise(f32),
+    Balance(i8),
     MuteOrNot(Of),
     MuteOrNotTheOutput,
     Choose(Of),
@@ -103,6 +104,13 @@ enum Asked {
     Set(u32, String),
     Changed(u32),
     Lost(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    Left,
+    Right,
+    Middle,
 }
 
 #[derive(Debug, Default)]
@@ -178,6 +186,10 @@ impl Mixer {
 
     pub fn raise(&self, by: f32) {
         let _ = self.asks.send(Asked::Raise(by));
+    }
+
+    pub fn balance(&self, balance: i8) {
+        let _ = self.asks.send(Asked::Balance(balance));
     }
 
     pub fn mute_or_not(&self, of: Of) {
@@ -257,23 +269,36 @@ impl Line {
         })
     }
 
-    fn do_what_is(&mut self, asked: Asked) -> Result<(), ProtocolError> {
+    fn do_what_is(&mut self, asked: Asked, balance: &mut i8) -> Result<(), ProtocolError> {
         let known = self.known()?;
         let output = known.output().map(|sink| Of::Output(sink.index));
 
         match asked {
-            Asked::Put(of, share) => self.put(&known, of, share),
+            Asked::Put(of, share) => self.put(&known, of, share, *balance),
             Asked::MuteOrNot(of) => self.mute(&known, of, |is_muted| !is_muted),
             Asked::Choose(of) => self.choose(&known, of),
             Asked::Move { player, output } => self.move_to(player, output),
             Asked::Lead(of, way) => self.lead(of, &way),
             Asked::Set(card, way) => self.set(card, &way),
 
+            Asked::Balance(wanted) => {
+                let wanted = wanted.clamp(-100, 100);
+                let was = *balance;
+
+                *balance = wanted;
+
+                if wanted != 0 || was != 0 {
+                    self.hold_balance(&known, wanted)?;
+                }
+
+                Ok(())
+            }
+
             Asked::Raise(by) => {
                 let loudest = known.output().map_or(0.0, |sink| share_of(&sink.cvolume));
 
                 output.map_or(Ok(()), |of| {
-                    self.put(&known, of, (loudest + by).min(loudest.max(1.0)))
+                    self.put(&known, of, (loudest + by).min(loudest.max(1.0)), *balance)
                 })
             }
 
@@ -285,11 +310,32 @@ impl Line {
         }
     }
 
-    fn put(&mut self, known: &Known, of: Of, share: f32) -> Result<(), ProtocolError> {
+    fn hold_balance(&mut self, known: &Known, balance: i8) -> Result<(), ProtocolError> {
+        let Some(sink) = known.output() else {
+            return Ok(());
+        };
+        let Some(wanted) = balanced_sink(sink, balance) else {
+            return Ok(());
+        };
+
+        heeded(self.told(&Command::SetSinkVolume(SetDeviceVolumeParams {
+            device_index: Some(sink.index),
+            device_name: None,
+            volume: wanted,
+        })))
+    }
+
+    fn put(&mut self, known: &Known, of: Of, share: f32, balance: i8) -> Result<(), ProtocolError> {
         let Some((volume, is_muted)) = known.volume_of(of) else {
             return Ok(());
         };
-        let louder = as_loud_as(volume, share);
+        let louder = match known.output() {
+            Some(sink) if balance != 0 && Of::Output(sink.index) == of => {
+                as_loud_as_balanced(sink, share, balance)
+            }
+
+            _ => as_loud_as(volume, share),
+        };
         let command = match of {
             Of::Output(index) => Command::SetSinkVolume(SetDeviceVolumeParams {
                 device_index: Some(index),
@@ -588,27 +634,32 @@ fn keep_up(asks: &Sender<Asked>, asked: &Receiver<Asked>, told: impl Fn(Option<S
     const LONGEST_WAIT: Duration = Duration::from_secs(4);
 
     let mut patience = Patience::up_to(LONGEST_WAIT);
+    let mut balance = 0;
 
     for round in 0.. {
         if let Ok(mut server) = Server::reached(asks, round) {
             patience = Patience::up_to(LONGEST_WAIT);
 
-            if matches!(follow(&mut server.asks, asked, round, &told), Ok(())) {
+            if matches!(
+                follow(&mut server.asks, asked, round, &mut balance, &told),
+                Ok(())
+            ) {
                 return;
             }
         }
 
-        if !told(None) || !pass(asked, patience.waits()) {
+        if !told(None) || !pass(asked, patience.waits(), &mut balance) {
             return;
         }
     }
 }
 
-fn pass(asked: &Receiver<Asked>, time: Duration) -> bool {
+fn pass(asked: &Receiver<Asked>, time: Duration, balance: &mut i8) -> bool {
     let until = Instant::now() + time;
 
     loop {
         match asked.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(Asked::Balance(wanted)) => *balance = wanted.clamp(-100, 100),
             Ok(_) => {}
             Err(RecvTimeoutError::Timeout) => return true,
             Err(RecvTimeoutError::Disconnected) => return false,
@@ -620,10 +671,31 @@ fn follow(
     line: &mut Line,
     asked: &Receiver<Asked>,
     round: u32,
+    balance: &mut i8,
     told: &impl Fn(Option<Sound>) -> bool,
 ) -> Result<(), Error> {
+    let mut left_at = None;
+
     loop {
-        let sound = Sound::from(&line.known()?);
+        let mut known = line.known()?;
+
+        if *balance != 0
+            && let Some(sink) = known.output()
+            && left_at != Some((sink.index, *balance, sink.cvolume))
+            && let Some(wanted) = balanced_sink(sink, *balance)
+        {
+            heeded(line.told(&Command::SetSinkVolume(SetDeviceVolumeParams {
+                device_index: Some(sink.index),
+                device_name: None,
+                volume: wanted,
+            })))?;
+            known = line.known()?;
+            left_at = known
+                .output()
+                .map(|sink| (sink.index, *balance, sink.cvolume));
+        }
+
+        let sound = Sound::from(&known);
 
         if !told((!sound.outputs.is_empty() || !sound.cards.is_empty()).then_some(sound)) {
             return Ok(());
@@ -641,6 +713,11 @@ fn follow(
                 true
             }
 
+            (Asked::Balance(_), Asked::Balance(_)) => {
+                earlier.clone_from(later);
+                true
+            }
+
             _ => false,
         });
 
@@ -648,7 +725,7 @@ fn follow(
             match asked {
                 Asked::Lost(of) if of == round => return Err(Error::NoServer),
                 Asked::Lost(_) | Asked::Changed(_) => {}
-                asked => line.do_what_is(asked)?,
+                asked => line.do_what_is(asked, balance)?,
             }
         }
     }
@@ -800,6 +877,94 @@ fn heeded(done: Result<(), ProtocolError>) -> Result<(), ProtocolError> {
     }
 }
 
+const fn side_of(position: ChannelPosition) -> Side {
+    match position {
+        ChannelPosition::FrontLeft
+        | ChannelPosition::RearLeft
+        | ChannelPosition::FrontLeftOfCenter
+        | ChannelPosition::SideLeft
+        | ChannelPosition::TopFrontLeft
+        | ChannelPosition::TopRearLeft => Side::Left,
+
+        ChannelPosition::FrontRight
+        | ChannelPosition::RearRight
+        | ChannelPosition::FrontRightOfCenter
+        | ChannelPosition::SideRight
+        | ChannelPosition::TopFrontRight
+        | ChannelPosition::TopRearRight => Side::Right,
+
+        _ => Side::Middle,
+    }
+}
+
+fn factor_for(side: Side, balance: i8) -> f64 {
+    let balance = f64::from(balance.clamp(-100, 100)) / 100.0;
+
+    match side {
+        Side::Left => (1.0 - balance).clamp(0.0, 1.0),
+        Side::Right => (1.0 + balance).clamp(0.0, 1.0),
+        Side::Middle => 1.0,
+    }
+}
+
+fn sides_of(channels: usize, map: &ChannelMap) -> Vec<Side> {
+    if usize::from(map.num_channels()) == channels {
+        map.into_iter().map(side_of).collect()
+    } else if channels == 2 {
+        vec![Side::Left, Side::Right]
+    } else {
+        vec![Side::Middle; channels]
+    }
+}
+
+fn balanced_channels(
+    loudest: u32,
+    channels: usize,
+    map: &ChannelMap,
+    balance: i8,
+) -> ChannelVolume {
+    let mut result = ChannelVolume::empty();
+
+    for side in sides_of(channels, map) {
+        let raw = (f64::from(loudest) * factor_for(side, balance)).round() as u32;
+
+        result.push(Volume::from_u32_clamped(raw));
+    }
+
+    result
+}
+
+fn balanced_sink(sink: &SinkInfo, balance: i8) -> Option<ChannelVolume> {
+    let channels = sink.cvolume.channels().len();
+
+    if channels <= 1 {
+        return None;
+    }
+
+    let loudest = sink
+        .cvolume
+        .channels()
+        .iter()
+        .map(Volume::as_u32)
+        .max()
+        .unwrap_or(0);
+    let wanted = balanced_channels(loudest, channels, &sink.channel_map, balance);
+
+    (wanted != sink.cvolume).then_some(wanted)
+}
+
+fn as_loud_as_balanced(sink: &SinkInfo, share: f32, balance: i8) -> ChannelVolume {
+    let channels = sink.cvolume.channels().len();
+
+    if channels <= 1 {
+        return as_loud_as(&sink.cvolume, share);
+    }
+
+    let loudest = (f64::from(Volume::NORM.as_u32()) * f64::from(share.max(0.0))).round() as u32;
+
+    balanced_channels(loudest, channels, &sink.channel_map, balance)
+}
+
 fn share_of(volume: &ChannelVolume) -> f32 {
     let loudest = volume.channels().iter().map(Volume::as_u32).max();
 
@@ -836,15 +1001,16 @@ mod tests {
     };
 
     use pulseaudio::protocol::{
-        AuthReply, CardInfo, CardProfileInfo, ChannelVolume, Command, MAX_VERSION, Prop, Props,
-        ServerInfo, SetClientNameReply, SinkInfo, SinkInputInfo, SourceInfo, SourceOutputInfo,
-        Volume,
+        AuthReply, CardInfo, CardProfileInfo, ChannelMap, ChannelPosition, ChannelVolume, Command,
+        MAX_VERSION, Prop, Props, ServerInfo, SetClientNameReply, SinkInfo, SinkInputInfo,
+        SourceInfo, SourceOutputInfo, Volume,
         port_info::{PortAvailable, PortDirection, PortInfo, PortType},
         read_command_message, write_ack_message, write_reply_message,
     };
 
     use super::{
-        Asked, Behind, Line, Of, Sound, Way, as_loud_as, behind, file_behind, follow, share_of,
+        Asked, Behind, Line, Of, Sound, Way, as_loud_as, as_loud_as_balanced, balanced_sink,
+        behind, file_behind, follow, share_of,
     };
 
     const PATIENCE: Duration = Duration::from_secs(5);
@@ -897,6 +1063,13 @@ mod tests {
     }
 
     fn serve(stream: UnixStream) -> JoinHandle<SinkInfo> {
+        serve_with(stream, |asked| asked)
+    }
+
+    fn serve_with(
+        stream: UnixStream,
+        mut kept_as: impl FnMut(ChannelVolume) -> ChannelVolume + Send + 'static,
+    ) -> JoinHandle<SinkInfo> {
         thread::spawn(move || {
             let mut stream = BufReader::new(stream);
             let mut sink = SinkInfo {
@@ -1031,7 +1204,7 @@ mod tests {
                     Command::SetSinkVolume(asked) => {
                         assert_eq!(asked.device_index, Some(7));
 
-                        sink.cvolume = asked.volume;
+                        sink.cvolume = kept_as(asked.volume);
                         write_ack_message(to, said).unwrap();
                     }
 
@@ -1098,8 +1271,11 @@ mod tests {
 
         let follower = thread::spawn(move || {
             let mut line = Line::greeted(ours, Vec::new()).unwrap();
+            let mut balance = 0;
 
-            follow(&mut line, &asked, 0, &|sound| says.send(sound).is_ok())
+            follow(&mut line, &asked, 0, &mut balance, &|sound| {
+                says.send(sound).is_ok()
+            })
         });
 
         let out = |sound: &Sound| {
@@ -1184,5 +1360,205 @@ mod tests {
         assert_eq!(as_loud_as(&uneven, 0.25), volume(&[QUARTER, QUARTER / 2]));
         assert_eq!(as_loud_as(&uneven, -1.0), volume(&[0, 0]));
         assert_eq!(as_loud_as(&volume(&[0, 0]), 0.5), volume(&[HALF, HALF]));
+    }
+
+    #[test]
+    fn balance_scales_the_quieter_side_across_one_two_and_six_channels_and_survives_zero() {
+        let sink = |channels: &[u32], map: &[ChannelPosition]| SinkInfo {
+            cvolume: volume(channels),
+            channel_map: ChannelMap::new(map.iter().copied()),
+            ..SinkInfo::default()
+        };
+
+        let mono = sink(&[HALF], &[ChannelPosition::Mono]);
+
+        assert_eq!(balanced_sink(&mono, -50), None);
+        assert_eq!(as_loud_as_balanced(&mono, 0.25, -50), volume(&[QUARTER]));
+
+        let stereo = sink(
+            &[HALF, HALF],
+            &[ChannelPosition::FrontLeft, ChannelPosition::FrontRight],
+        );
+
+        assert_eq!(balanced_sink(&stereo, -50), Some(volume(&[HALF, QUARTER])));
+        assert_eq!(balanced_sink(&stereo, 50), Some(volume(&[QUARTER, HALF])));
+        assert_eq!(balanced_sink(&stereo, -100), Some(volume(&[HALF, 0])));
+        assert_eq!(balanced_sink(&stereo, 100), Some(volume(&[0, HALF])));
+
+        let at_zero = sink(
+            &[0, 0],
+            &[ChannelPosition::FrontLeft, ChannelPosition::FrontRight],
+        );
+
+        assert_eq!(
+            as_loud_as_balanced(&at_zero, 0.5, -50),
+            volume(&[HALF, QUARTER])
+        );
+
+        let surround = sink(
+            &[HALF; 6],
+            &[
+                ChannelPosition::FrontLeft,
+                ChannelPosition::FrontRight,
+                ChannelPosition::FrontCenter,
+                ChannelPosition::Lfe,
+                ChannelPosition::RearLeft,
+                ChannelPosition::RearRight,
+            ],
+        );
+
+        assert_eq!(
+            balanced_sink(&surround, -50),
+            Some(volume(&[HALF, QUARTER, HALF, HALF, HALF, QUARTER]))
+        );
+        assert_eq!(
+            balanced_sink(&surround, 50),
+            Some(volume(&[QUARTER, HALF, HALF, HALF, QUARTER, HALF]))
+        );
+        assert_eq!(as_loud_as_balanced(&surround, 0.0, -50), volume(&[0; 6]));
+
+        let silent_surround = sink(
+            &[0; 6],
+            &[
+                ChannelPosition::FrontLeft,
+                ChannelPosition::FrontRight,
+                ChannelPosition::FrontCenter,
+                ChannelPosition::Lfe,
+                ChannelPosition::RearLeft,
+                ChannelPosition::RearRight,
+            ],
+        );
+
+        assert_eq!(
+            as_loud_as_balanced(&silent_surround, 0.5, -50),
+            volume(&[HALF, QUARTER, HALF, HALF, HALF, QUARTER])
+        );
+    }
+
+    #[test]
+    fn balance_in_the_middle_sends_nothing_and_non_zero_balance_is_held_and_put_back() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let server = serve(theirs);
+        let (asks, asked) = channel();
+        let (says, told) = channel();
+
+        let follower = thread::spawn(move || {
+            let mut line = Line::greeted(ours, Vec::new()).unwrap();
+            let mut balance = 0;
+
+            follow(&mut line, &asked, 0, &mut balance, &|sound| {
+                says.send(sound).is_ok()
+            })
+        });
+
+        let _ = heard(&told);
+
+        asks.send(Asked::Balance(0)).unwrap();
+
+        let _ = heard(&told);
+
+        asks.send(Asked::Balance(50)).unwrap();
+
+        let _ = heard(&told);
+
+        asks.send(Asked::Put(Of::Output(7), 0.0)).unwrap();
+
+        let _ = heard(&told);
+
+        asks.send(Asked::Put(Of::Output(7), 0.5)).unwrap();
+
+        let _ = heard(&told);
+
+        asks.send(Asked::Balance(0)).unwrap();
+
+        let _ = heard(&told);
+
+        asks.send(Asked::Lost(0)).unwrap();
+
+        assert!(follower.join().unwrap().is_err());
+
+        let sink = server.join().unwrap();
+
+        assert_eq!(sink.cvolume, volume(&[HALF, HALF]));
+    }
+
+    #[test]
+    fn a_device_that_rounds_its_volume_is_asked_once_for_the_balance() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let (sets, set) = channel();
+
+        let server = serve_with(theirs, move |asked| {
+            sets.send(()).unwrap();
+
+            let rounded: Vec<u32> = asked
+                .channels()
+                .iter()
+                .map(|channel| channel.as_u32() / 0x3000 * 0x3000)
+                .collect();
+
+            volume(&rounded)
+        });
+        let (asks, asked) = channel();
+        let (says, told) = channel();
+
+        let follower = thread::spawn(move || {
+            let mut line = Line::greeted(ours, Vec::new()).unwrap();
+            let mut balance = 30;
+
+            follow(&mut line, &asked, 0, &mut balance, &|sound| {
+                says.send(sound).is_ok()
+            })
+        });
+
+        let _ = heard(&told);
+
+        for _ in 0..5 {
+            asks.send(Asked::Changed(0)).unwrap();
+
+            let _ = heard(&told);
+        }
+
+        asks.send(Asked::Lost(0)).unwrap();
+
+        assert!(follower.join().unwrap().is_err());
+
+        server.join().unwrap();
+
+        assert_eq!(set.try_iter().count(), 1);
+    }
+
+    #[test]
+    fn balance_in_the_middle_leaves_what_another_program_set_untouched() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let server = serve(theirs);
+        let (asks, asked) = channel();
+        let (says, told) = channel();
+
+        let follower = thread::spawn(move || {
+            let mut line = Line::greeted(ours, Vec::new()).unwrap();
+            let mut balance = 0;
+
+            follow(&mut line, &asked, 0, &mut balance, &|sound| {
+                says.send(sound).is_ok()
+            })
+        });
+
+        let _ = heard(&told);
+
+        asks.send(Asked::Balance(0)).unwrap();
+
+        let _ = heard(&told);
+
+        asks.send(Asked::Changed(0)).unwrap();
+
+        let _ = heard(&told);
+
+        asks.send(Asked::Lost(0)).unwrap();
+
+        assert!(follower.join().unwrap().is_err());
+
+        let sink = server.join().unwrap();
+
+        assert_eq!(sink.cvolume, volume(&[HALF, QUARTER]));
     }
 }

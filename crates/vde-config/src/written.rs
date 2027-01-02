@@ -15,8 +15,8 @@ use vde_core::{Edge, Turn};
 use vde_theme::Appearance;
 
 use crate::{
-    Codec, DeviceSound, Does, Magnifier, Numbered, Numbers, OwnText, Power, Rule, Settings,
-    SideBySide, VERSION,
+    Codec, DeviceSound, Does, Hearing, Magnifier, Numbered, Numbers, OwnText, Power, Rule,
+    Settings, SideBySide, VERSION,
     error::{Error, Result},
     lock::Lock,
     screens::{ColourRange, Screen, Varies, turning},
@@ -1090,6 +1090,7 @@ impl Settings {
         self.write_the_sound(file.as_table_mut());
         self.write_the_tablets(file.as_table_mut());
         self.write_the_magnifier(file.as_table_mut());
+        self.write_the_hearing(file.as_table_mut());
         self.write_the_rules(file.as_table_mut());
         self.write_the_weather(file.as_table_mut());
 
@@ -1156,6 +1157,25 @@ impl Settings {
                 (
                     "turns-light-to-dark",
                     unless_usual(&chosen.turns_light_to_dark, &usual.turns_light_to_dark),
+                ),
+            ],
+        );
+    }
+
+    fn write_the_hearing(&self, file: &mut Table) {
+        let usual = Hearing::default();
+        let chosen = &self.ease.hearing;
+
+        put_all(
+            file,
+            ["ease", "hearing"],
+            vec![
+                ("mono", unless_usual(&chosen.is_mono, &usual.is_mono)),
+                ("balance", unless_usual(&chosen.balance(), &usual.balance())),
+                ("flash", unless_usual(&chosen.flash, &usual.flash)),
+                (
+                    "notices-stay",
+                    unless_usual(&chosen.notices_stay, &usual.notices_stay),
                 ),
             ],
         );
@@ -1945,17 +1965,17 @@ mod tests {
         Afterwards, Arranged, AskedFor, Backing, Bindings, Buttons, Captures, Clicks, Clipboard,
         Codec, ColourRange, Colours, Comes, Corner, Corners, Crosses, Day, Degrees, Depth, Desks,
         Detail, DeviceSound, Does, DrawingTablet, Ease, Editor, Error, Files, Filling, Films,
-        Fitting, FocusRing, Glass, GlobalShortcuts, Hiding, Hours, Icons, InACorner, InTheMenu,
-        InputCapture, Keyboard, Keyring, LastPart, LetterSpacing, Lid, LineSpacing, Magnifier,
-        MagnifierShape, Marking, Motion, Movement, NightLight, Notifications, Numbered, OfDay,
-        Offered, OnDesktop, Opens, OpensAt, OwnText, Pace, Painted, Panel, Part, PenButton,
-        PictureFile, Pictures, Pointer, Power, Powers, Preferences, ProgramSound, QuickMenu,
-        QuickPart, QuickTile, RemoteControl, Resampling, Rest, Rule, Ruled, Screen,
-        ScreenWallpaper, Session, SessionPart, Settings, SideBySide, SidePart, Sorted, Sound,
-        Start, StartButton, StartLists, StartPlace, Strangers, Stroked, SuperAlone, SuperScroll,
-        Switcher, Tasks, Tenths, Terminal, TerminalCursor, TerminalRightClick, Text, Tiles, Time,
-        TipFeel, TitleBars, TitleButtons, Touchpad, Touchscreen, Turns, Typing, Varies, Vpn,
-        Wallpaper, Weather, WeatherPlace, When, WhenEmpty, Windows, X11Scale,
+        Fitting, Flash, FocusRing, Glass, GlobalShortcuts, Hearing, Hiding, Hours, Icons,
+        InACorner, InTheMenu, InputCapture, Keyboard, Keyring, LastPart, LetterSpacing, Lid,
+        LineSpacing, Magnifier, MagnifierShape, Marking, Motion, Movement, NightLight,
+        Notifications, Numbered, OfDay, Offered, OnDesktop, Opens, OpensAt, OwnText, Pace, Painted,
+        Panel, Part, PenButton, PictureFile, Pictures, Pointer, Power, Powers, Preferences,
+        ProgramSound, QuickMenu, QuickPart, QuickTile, RemoteControl, Resampling, Rest, Rule,
+        Ruled, Screen, ScreenWallpaper, Session, SessionPart, Settings, SideBySide, SidePart,
+        Sorted, Sound, Start, StartButton, StartLists, StartPlace, Strangers, Stroked, SuperAlone,
+        SuperScroll, Switcher, Tasks, Tenths, Terminal, TerminalCursor, TerminalRightClick, Text,
+        Tiles, Time, TipFeel, TitleBars, TitleButtons, Touchpad, Touchscreen, Turns, Typing,
+        Varies, Vpn, Wallpaper, Weather, WeatherPlace, When, WhenEmpty, Windows, X11Scale,
     };
 
     struct Folder(PathBuf);
@@ -2500,6 +2520,12 @@ mod tests {
                 magnifier: Magnifier {
                     shape: MagnifierShape::PartOfTheScreen,
                     turns_light_to_dark: true,
+                },
+                hearing: Hearing {
+                    is_mono: true,
+                    balance: 25,
+                    flash: Flash::Screen,
+                    notices_stay: true,
                 },
             },
             corners: Corners {

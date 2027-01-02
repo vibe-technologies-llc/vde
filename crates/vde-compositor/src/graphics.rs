@@ -13,7 +13,7 @@ use std::{
 use rustix::fs::makedev;
 use vde_color::{Described, Filter, looks_otherwise};
 use vde_config::Glass;
-use vde_core::{DeviceNumber, DmaBuf, Layout, Point, Rect, Rgba, Scale, Seen, Size};
+use vde_core::{DeviceNumber, DmaBuf, Layout, Point, Rect, Rgb, Rgba, Scale, Seen, Size};
 use vde_edid::Edid;
 use vde_render::{Content, Framed, Image, Meter, Parcel, Picture, Quad, Renderer, Scene};
 use vde_vk::Priority;
@@ -37,9 +37,9 @@ use crate::{
     screen::best_mode,
     shapes::Shaped,
     shell::{
-        Attached, Beat, Behind, Buffer, Drawn, Fill, Gpu, Haste, Head, HeadMode, HeadShown,
-        KnownCard, Laid, Look, Piece, Placed, Plate, Pointer, PointerLook, Rows, Shape, Shell,
-        Stale, Subject, SurfaceId, View, Written,
+        Attached, Beat, Behind, Buffer, Drawn, Fill, Flashed, Gpu, Haste, Head, HeadMode,
+        HeadShown, KnownCard, Laid, Look, Piece, Placed, Plate, Pointer, PointerLook, Rows, Shape,
+        Shell, Stale, Subject, SurfaceId, View, Written,
     },
     stage::Stage,
     titles::{Titles, cut_of},
@@ -981,7 +981,8 @@ impl Graphics {
             let scene = self.scene_of(
                 monitor,
                 shell,
-                (&laid, pointed.as_ref(), &[]),
+                (&laid, pointed.as_ref()),
+                Overlays::NONE,
                 &capture.view,
             );
 
@@ -1753,15 +1754,26 @@ impl Graphics {
         };
 
         let frames = shell.frames_on(monitor.name());
+        let flash = shell.flash_on(monitor.name());
 
-        self.scene_of(monitor, shell, (laid.on(shell), pointed, &frames), &whole)
+        self.scene_of(
+            monitor,
+            shell,
+            (laid.on(shell), pointed),
+            Overlays {
+                frames: &frames,
+                flash,
+            },
+            &whole,
+        )
     }
 
     fn scene_of(
         &self,
         monitor: &Monitor,
         shell: &Shell,
-        (laid, pointed, frames): (&[Laid], Option<&Pointed>, &[(Rect, f32)]),
+        (laid, pointed): (&[Laid], Option<&Pointed>),
+        overlays: Overlays<'_>,
         view: &View,
     ) -> Scene {
         if view.subject == Subject::Pointer {
@@ -1899,7 +1911,7 @@ impl Graphics {
 
         scene.round(None);
 
-        for (part, opacity) in frames {
+        for (part, opacity) in overlays.frames {
             self.titles.frame_a_film(
                 (*part, view.area.size),
                 *opacity,
@@ -1907,6 +1919,10 @@ impl Graphics {
                 scale,
                 &mut scene,
             );
+        }
+
+        if let Some(flash) = overlays.flash {
+            draw_flash(flash, self.titles.wear().text, scale, &mut scene);
         }
 
         if let Some(pointed) = pointed {
@@ -2278,6 +2294,70 @@ const fn written_in(placed: &Placed) -> lights::Written {
     lights::Written {
         colours: placed.colours,
         stored: placed.stored,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Overlays<'a> {
+    frames: &'a [(Rect, f32)],
+    flash: Option<Flashed>,
+}
+
+impl Overlays<'_> {
+    const NONE: Self = Self {
+        frames: &[],
+        flash: None,
+    };
+}
+
+fn draw_flash(flash: Flashed, text: Rgb, scale: Scale, scene: &mut Scene) {
+    const BORDER: i32 = 6;
+
+    let alpha = (flash.opacity.clamp(0.0, 0.5) * 255.0).round() as u8;
+
+    if alpha == 0 || flash.area.size.width <= 0 || flash.area.size.height <= 0 {
+        return;
+    }
+
+    let colour = Rgba {
+        red: text.red,
+        green: text.green,
+        blue: text.blue,
+        alpha,
+    };
+
+    if !flash.is_still {
+        scene.quad(Quad {
+            area: flash.area,
+            colour,
+            corner: u16::try_from(flash.corner.max(0)).unwrap_or(u16::MAX),
+        });
+        return;
+    }
+
+    let border = scale.to_physical(BORDER).max(2);
+    let Rect {
+        origin: Point { x, y },
+        size: Size { width, height },
+    } = flash.area;
+
+    let across = border.min(width);
+    let down = border.min(height);
+    let middle = height.saturating_sub(2 * down);
+
+    for edge in [
+        Rect::new(x, y, width, down),
+        Rect::new(x, y + height - down, width, down),
+        Rect::new(x, y + down, across, middle),
+        Rect::new(x + width - across, y + down, across, middle),
+    ] {
+        if edge.size.width > 0 && edge.size.height > 0 {
+            scene.quad(Quad {
+                area: edge,
+                colour,
+                corner: 0,
+            });
+        }
     }
 }
 
@@ -2713,6 +2793,112 @@ mod tests {
                 after_clear(&refused(io::ErrorKind::InvalidInput), MOST_TRIES),
                 AfterClear::LetBe
             );
+        }
+    }
+
+    #[test]
+    #[ignore = "draws with a graphics card and is looked at by a person"]
+    fn the_flash_is_drawn_over_a_window_and_over_the_screen_in_both_themes() {
+        use std::{
+            fs::{self, File},
+            path::Path,
+        };
+
+        use vde_color::Display;
+        use vde_core::{Pixels, Rect, Rgba, Scale, Size};
+        use vde_picture::write_a_png;
+        use vde_render::{Onto, Quad, Renderer, Scene};
+        use vde_theme::{Appearance, Theme, Wear};
+
+        use super::{Flashed, draw_flash};
+        use crate::shell::flashing::PEAK;
+
+        const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/pictures");
+        const SIZE: Size = Size {
+            width: 800,
+            height: 500,
+        };
+
+        fs::create_dir_all(INTO).unwrap();
+
+        let renderer = Renderer::open_to_draw().unwrap();
+        let solid = |rgb: vde_core::Rgb| Rgba {
+            red: rgb.red,
+            green: rgb.green,
+            blue: rgb.blue,
+            alpha: u8::MAX,
+        };
+        let window = Rect::new(160, 80, 480, 320);
+
+        for (name, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+            let wear = Wear::of(Theme::of(appearance));
+
+            for (which, flash) in [
+                (
+                    "window",
+                    Flashed {
+                        area: window,
+                        opacity: PEAK,
+                        corner: 12,
+                        is_still: false,
+                    },
+                ),
+                (
+                    "screen",
+                    Flashed {
+                        area: Rect::new(0, 0, SIZE.width, SIZE.height),
+                        opacity: PEAK,
+                        corner: 0,
+                        is_still: false,
+                    },
+                ),
+            ] {
+                let mut canvas = renderer
+                    .canvas_to_read(Onto::plain(SIZE), &Display::SRGB)
+                    .unwrap();
+                let mut scene = Scene::default();
+
+                scene.quad(Quad {
+                    area: Rect::new(0, 0, SIZE.width, SIZE.height),
+                    colour: solid(wear.floor),
+                    corner: 0,
+                });
+                scene.quad(Quad {
+                    area: window,
+                    colour: solid(wear.ground),
+                    corner: 12,
+                });
+                scene.quad(Quad {
+                    area: Rect::new(window.origin.x, window.origin.y, window.size.width, 34),
+                    colour: solid(wear.bar),
+                    corner: 12,
+                });
+                scene.quad(Quad {
+                    area: Rect::new(window.origin.x + 24, window.origin.y + 64, 220, 18),
+                    colour: solid(wear.text),
+                    corner: 4,
+                });
+                scene.quad(Quad {
+                    area: Rect::new(window.origin.x + 24, window.origin.y + 98, 320, 12),
+                    colour: solid(wear.faint),
+                    corner: 4,
+                });
+                scene.quad(Quad {
+                    area: Rect::new(window.origin.x + 360, window.origin.y + 268, 96, 28),
+                    colour: solid(wear.accent),
+                    corner: 7,
+                });
+                draw_flash(flash, wear.text, Scale::ONE, &mut scene);
+                canvas.draw_to_read(&scene).unwrap();
+
+                let pixels = Pixels {
+                    size: SIZE,
+                    bytes: canvas.read().unwrap().unwrap(),
+                };
+                let path = Path::new(INTO).join(format!("{name}-flash-{which}.png"));
+
+                write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+            }
         }
     }
 }

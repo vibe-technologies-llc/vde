@@ -6,8 +6,8 @@ use std::{
 };
 
 use vde_config::{
-    Codec, ColourRange, Depth, DeviceSound, DrawingTablet, MagnifierShape, OfDay, Page, PenButton,
-    Power, ProgramSound, Resampling, Screen, ScreenWallpaper, SeenIcon, Settings, Shows,
+    Codec, ColourRange, Depth, DeviceSound, DrawingTablet, Flash, MagnifierShape, OfDay, Page,
+    PenButton, Power, ProgramSound, Resampling, Screen, ScreenWallpaper, SeenIcon, Settings, Shows,
     SideBySide, Sound as SoundSettings, Strangers, Tiles, TitleBars, Turns, Typing,
 };
 use vde_connections::{
@@ -418,6 +418,10 @@ fn the_page_of_accessibility_is_drawn_in_every_look() {
         settings.text.size = text;
         settings.ease.magnifier.shape = MagnifierShape::PartOfTheScreen;
         settings.ease.magnifier.turns_light_to_dark = true;
+        settings.ease.hearing.is_mono = true;
+        settings.ease.hearing.balance = -25;
+        settings.ease.hearing.flash = Flash::Window;
+        settings.ease.hearing.notices_stay = true;
 
         let app = SettingsApp {
             page: Page::Ease,
@@ -428,7 +432,7 @@ fn the_page_of_accessibility_is_drawn_in_every_look() {
 
         let mut window = Offscreen::of(app, &settings, measure);
 
-        window.is_sized(1060, if text > 1.0 { 2400 } else { 1700 });
+        window.is_sized(1060, if text > 1.0 { 2900 } else { 2100 });
 
         let pixels = window.pictured(&renderer).unwrap();
         let path = Path::new(INTO).join(format!("{look}-settings-accessibility.png"));

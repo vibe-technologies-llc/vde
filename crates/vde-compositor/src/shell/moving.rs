@@ -1076,6 +1076,10 @@ impl Moving {
 
         laid
     }
+
+    pub(super) fn is_still(&self) -> bool {
+        self.wished.is_some_and(|wished| !wished.is_on)
+    }
 }
 
 impl Shell {
@@ -1216,6 +1220,7 @@ impl Shell {
             || self.is_an_unused_one_fading()
             || self.is_a_veil_fading()
             || self.is_a_film_frame_fading()
+            || self.is_flashing()
             || self.is_anything_paling();
 
         if is_moving || self.moving.was_moving {
@@ -1230,6 +1235,7 @@ impl Shell {
         self.give_the_panels_their_place();
         self.forget_the_landing_once_unseen();
         self.forget_the_film_frames_once_unseen();
+        self.forget_the_flash_once_over();
 
         self.moving.was_moving = is_moving;
     }

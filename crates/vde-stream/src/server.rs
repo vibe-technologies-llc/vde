@@ -41,6 +41,12 @@ pub enum State {
     Failed,
 }
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Metadata {
+    Settings,
+    SessionManager,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Watching {
     Sound,
@@ -79,6 +85,7 @@ pub enum Event {
         param: Pod,
     },
     Property {
+        metadata: Metadata,
         subject: u32,
         key: Option<String>,
         value: Option<String>,
@@ -95,7 +102,7 @@ pub struct Server {
     watching: Watching,
     numbered: u32,
     bound: HashMap<u32, (u32, Kind)>,
-    settings: Option<u32>,
+    metadata: HashMap<Metadata, u32>,
 }
 
 impl Kind {
@@ -137,9 +144,7 @@ impl Kind {
                 props.get("device.api").is_some_and(|api| api == "bluez5")
             }
 
-            (Watching::Sound, Self::Metadata) => props
-                .get("metadata.name")
-                .is_some_and(|name| name == "settings"),
+            (Watching::Sound, Self::Metadata) => metadata_of(props).is_some(),
             (Watching::Sound, Self::Client) => true,
             (Watching::Cameras, Self::Node) => is_a_camera(),
             (Watching::Sound, Self::Link) | (Watching::Cameras, _) => false,
@@ -171,7 +176,7 @@ impl Server {
             watching,
             numbered: REGISTRY,
             bound: HashMap::new(),
-            settings: None,
+            metadata: HashMap::new(),
         };
         let ourselves = Pod::dictionary(&[("application.name", "VDE")]);
 
@@ -212,21 +217,24 @@ impl Server {
         )
     }
 
-    pub fn set_property(&mut self, subject: u32, key: &str, value: Option<&str>) -> Result<()> {
-        let Some(settings) = self.settings else {
+    pub fn set_property(
+        &mut self,
+        metadata: Metadata,
+        subject: u32,
+        key: &str,
+        kind: Option<&str>,
+        value: Option<&str>,
+    ) -> Result<()> {
+        let Some(&proxy) = self.metadata.get(&metadata) else {
             return Ok(());
         };
+        let kind = kind.map_or(Pod::None, Pod::text);
         let value = value.map_or(Pod::None, Pod::text);
 
         self.say(
-            settings,
+            proxy,
             calls::SET_PROPERTY,
-            vec![
-                Pod::Int(subject.cast_signed()),
-                Pod::text(key),
-                Pod::None,
-                value,
-            ],
+            vec![Pod::Int(subject.cast_signed()), Pod::text(key), kind, value],
         )
     }
 
@@ -302,6 +310,7 @@ impl Server {
             events::REMOVED => {
                 if let Some(proxy) = said.number() {
                     self.bound.remove(&proxy);
+                    self.metadata.retain(|_, kept| *kept != proxy);
                 }
             }
 
@@ -364,7 +373,13 @@ impl Server {
 
                         Kind::Node => self.subscribe(proxy, [PROPS, ENUM_FORMAT, FORMAT])?,
                         Kind::Device => self.subscribe(proxy, [PROP_INFO, PROPS])?,
-                        Kind::Metadata => self.settings = Some(proxy),
+
+                        Kind::Metadata => {
+                            if let Some(metadata) = metadata_of(&props) {
+                                self.metadata.insert(metadata, proxy);
+                            }
+                        }
+
                         Kind::Client | Kind::Link => {}
                     }
                 }
@@ -450,8 +465,14 @@ impl Server {
                 let subject = said.number()?;
                 let key = said.text();
                 let _ = said.pod()?;
+                let metadata = self
+                    .metadata
+                    .iter()
+                    .find(|(_, kept)| **kept == proxy)
+                    .map(|(metadata, _)| *metadata)?;
 
                 all.push(Event::Property {
+                    metadata,
                     subject,
                     key,
                     value: said.text(),
@@ -462,6 +483,14 @@ impl Server {
         }
 
         Some(())
+    }
+}
+
+fn metadata_of(props: &Dictionary) -> Option<Metadata> {
+    match props.get("metadata.name").map(String::as_str) {
+        Some("settings") => Some(Metadata::Settings),
+        Some("sm-settings") => Some(Metadata::SessionManager),
+        _ => None,
     }
 }
 
@@ -538,7 +567,9 @@ fn node(id: u32, said: &mut Reader) -> Option<Event> {
 mod tests {
     use std::os::unix::net::UnixStream;
 
-    use super::{Dictionary, ENUM_FORMAT, Event, Kind, PROP_INFO, PROPS, Server, State, Watching};
+    use super::{
+        Dictionary, ENUM_FORMAT, Event, Kind, Metadata, PROP_INFO, PROPS, Server, State, Watching,
+    };
     use crate::{pod::Pod, wire::Connection};
 
     fn said(of: &[(&str, &str)]) -> Dictionary {
@@ -667,6 +698,7 @@ mod tests {
                     param: Pod::Bool(true),
                 },
                 Event::Property {
+                    metadata: Metadata::Settings,
                     subject: 0,
                     key: Some("clock.rate".to_owned()),
                     value: Some("48000".to_owned()),
@@ -675,7 +707,9 @@ mod tests {
             ]
         );
 
-        server.set_property(0, "clock.force-rate", None).unwrap();
+        server
+            .set_property(Metadata::Settings, 0, "clock.force-rate", None, None)
+            .unwrap();
         server.set_param(40, PROPS, Pod::Int(1)).unwrap();
         server.set_param(41, PROPS, Pod::Int(1)).unwrap();
 
@@ -685,6 +719,94 @@ mod tests {
             .collect();
 
         assert_eq!(set, [(4, 1), (3, 3)]);
+    }
+
+    #[test]
+    fn wireplumber_settings_metadata_is_bound_read_and_written_with_its_type() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let mut peer = Connection::over(theirs);
+        let mut server = Server::greeted(Connection::over(ours), Watching::Sound).unwrap();
+
+        asked(&mut peer);
+
+        peer.say(
+            2,
+            0,
+            appeared(
+                42,
+                "PipeWire:Interface:Metadata",
+                &[("metadata.name", "settings")],
+            ),
+            &[],
+        )
+        .unwrap();
+        peer.say(
+            2,
+            0,
+            appeared(
+                43,
+                "PipeWire:Interface:Metadata",
+                &[("metadata.name", "sm-settings")],
+            ),
+            &[],
+        )
+        .unwrap();
+
+        assert_eq!(server.hear().unwrap().len(), 2);
+
+        let bound: Vec<(u32, u8)> = asked(&mut peer)
+            .iter()
+            .map(|(to, what, _)| (*to, *what))
+            .collect();
+
+        assert_eq!(bound, [(2, 1), (2, 1)]);
+
+        peer.say(
+            4,
+            0,
+            vec![
+                Pod::Int(0),
+                Pod::text("node.features.audio.mono"),
+                Pod::text("Spa:String:JSON"),
+                Pod::text("false"),
+            ],
+            &[],
+        )
+        .unwrap();
+
+        assert_eq!(
+            server.hear().unwrap(),
+            [Event::Property {
+                metadata: Metadata::SessionManager,
+                subject: 0,
+                key: Some("node.features.audio.mono".to_owned()),
+                value: Some("false".to_owned()),
+            }]
+        );
+
+        server
+            .set_property(
+                Metadata::SessionManager,
+                0,
+                "node.features.audio.mono",
+                Some("Spa:String:JSON"),
+                Some("true"),
+            )
+            .unwrap();
+
+        let sent = asked(&mut peer);
+
+        assert_eq!(sent.len(), 1);
+        assert_eq!((sent[0].0, sent[0].1), (4, 1));
+        assert_eq!(
+            sent[0].2,
+            Pod::Struct(vec![
+                Pod::Int(0),
+                Pod::text("node.features.audio.mono"),
+                Pod::text("Spa:String:JSON"),
+                Pod::text("true"),
+            ])
+        );
     }
 
     #[test]

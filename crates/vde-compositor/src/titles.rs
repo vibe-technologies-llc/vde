@@ -56,6 +56,10 @@ impl Titles {
         }
     }
 
+    pub const fn wear(&self) -> Wear {
+        self.head.wear
+    }
+
     pub fn forget(&self, frame: SurfaceId) {
         self.drawn
             .borrow_mut()

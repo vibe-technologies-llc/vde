@@ -13,7 +13,8 @@ use rustix::{
 };
 use vde_config::{Codec, Depth, ProgramSound, Sound};
 use vde_stream::{
-    Dictionary, ENUM_FORMAT, Event, FORMAT, Field, How, Kind, PROP_INFO, PROPS, Pod, Server, State,
+    Dictionary, ENUM_FORMAT, Event, FORMAT, Field, How, Kind, Metadata, PROP_INFO, PROPS, Pod,
+    Server, State,
 };
 
 use crate::patience::Patience;
@@ -29,6 +30,9 @@ const FORCED_BUFFER: &str = "clock.force-quantum";
 const OFFERS: &str = "vde.offers";
 const ASKED_CODEC: &str = "vde.codec";
 const CODEC_BEFORE: &str = "vde.was.codec";
+const MONO: &str = "node.features.audio.mono";
+const MONO_BEFORE: &str = "vde.was.node.features.audio.mono";
+const JSON: &str = "Spa:String:JSON";
 
 const BLUETOOTH: &str = "bluez5";
 const PROPS_OBJECT: u32 = 0x40002;
@@ -98,9 +102,15 @@ pub struct Tuned {
     pub sounding: Vec<Sounding>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Asked {
+    sound: Sound,
+    is_mono: bool,
+}
+
 #[derive(Debug)]
 pub struct Tuner {
-    wishes: Sender<Sound>,
+    wishes: Sender<Asked>,
     wakes: UnixStream,
 }
 
@@ -120,15 +130,18 @@ struct Graph {
     devices: BTreeMap<u32, Object>,
     clients: BTreeMap<u32, Dictionary>,
     links: BTreeMap<u32, (u32, u32)>,
-    metadata: BTreeMap<(u32, String), String>,
+    metadata: BTreeMap<(Metadata, u32, String), String>,
+    sm_settings: Option<u32>,
     running: BTreeMap<u32, Option<Instant>>,
 }
 
 #[derive(Debug, PartialEq)]
 enum Deed {
     Property {
+        metadata: Metadata,
         subject: u32,
         key: String,
+        kind: Option<&'static str>,
         value: Option<String>,
     },
     Param {
@@ -145,8 +158,8 @@ enum Followed {
 }
 
 struct Wishes {
-    wanted: Option<Sound>,
-    asked: Receiver<Sound>,
+    wanted: Option<Asked>,
+    asked: Receiver<Asked>,
     woken: UnixStream,
 }
 
@@ -364,7 +377,13 @@ impl Graph {
                 self.devices.remove(&id);
                 self.clients.remove(&id);
                 self.links.remove(&id);
-                self.metadata.retain(|(subject, _), _| *subject != id);
+                self.metadata.retain(|(_, subject, _), _| *subject != id);
+
+                if self.sm_settings == Some(id) {
+                    self.sm_settings = None;
+                    self.metadata
+                        .retain(|(metadata, _, _), _| *metadata != Metadata::SessionManager);
+                }
             }
 
             Event::Node {
@@ -408,41 +427,59 @@ impl Graph {
             }
 
             Event::Property {
+                metadata,
                 subject,
                 key: Some(key),
                 value,
-            } => self.keep(subject, key, value),
+            } => self.keep(metadata, subject, key, value),
 
             Event::Property {
-                subject, key: None, ..
-            } => self.metadata.retain(|(kept, _), _| *kept != subject),
+                metadata,
+                subject,
+                key: None,
+                ..
+            } => self
+                .metadata
+                .retain(|(kept_in, kept, _), _| *kept_in != metadata || *kept != subject),
 
             Event::Ready => self.is_ready = true,
 
             Event::Refused { why } => eprintln!("vde: PipeWire refuses to tune sound: {why}"),
 
             Event::Came {
+                id,
                 kind: Kind::Metadata,
-                ..
-            } => {}
+                props,
+            } => {
+                if props
+                    .get("metadata.name")
+                    .is_some_and(|name| name == "sm-settings")
+                {
+                    self.sm_settings = Some(id);
+                }
+            }
         }
     }
 
-    fn keep(&mut self, subject: u32, key: String, value: Option<String>) {
+    fn keep(&mut self, metadata: Metadata, subject: u32, key: String, value: Option<String>) {
         match value {
             Some(value) => {
-                self.metadata.insert((subject, key), value);
+                self.metadata.insert((metadata, subject, key), value);
             }
 
             None => {
-                self.metadata.remove(&(subject, key));
+                self.metadata.remove(&(metadata, subject, key));
             }
         }
     }
 
     fn kept(&self, subject: u32, key: &str) -> Option<&str> {
+        self.kept_in(Metadata::Settings, subject, key)
+    }
+
+    fn kept_in(&self, metadata: Metadata, subject: u32, key: &str) -> Option<&str> {
         self.metadata
-            .get(&(subject, key.to_owned()))
+            .get(&(metadata, subject, key.to_owned()))
             .map(String::as_str)
     }
 
@@ -517,7 +554,7 @@ impl Graph {
             .min()
     }
 
-    fn deeds(&self, wanted: &Sound) -> Vec<Deed> {
+    fn deeds(&self, wanted: &Sound, is_mono: bool) -> Vec<Deed> {
         let mut deeds = Vec::new();
 
         let running: Vec<&ProgramSound> = self
@@ -550,6 +587,7 @@ impl Graph {
             buffer.map(|buffer| buffer.to_string()),
             &mut deeds,
         );
+        self.hold_mono(is_mono, &mut deeds);
 
         for (&id, node) in &self.nodes {
             let quality = self
@@ -584,8 +622,10 @@ impl Graph {
         let was = self.kept_for(id, device, CODEC_BEFORE);
 
         let property = |key: &str, value: Option<String>| Deed::Property {
+            metadata: Metadata::Settings,
             subject: id,
             key: key.to_owned(),
+            kind: None,
             value: value.map(|value| format!("{} {value}", device.serial())),
         };
         let param = |codec: u32| Deed::Param {
@@ -670,12 +710,50 @@ impl Graph {
         wireless
     }
 
+    fn hold_mono(&self, is_mono: bool, deeds: &mut Vec<Deed>) {
+        if self.sm_settings.is_none() {
+            return;
+        }
+
+        let was = self.kept(EVERYTHING, MONO_BEFORE);
+        let now = self.kept_in(Metadata::SessionManager, EVERYTHING, MONO);
+        let remember = |value: Option<&str>| Deed::Property {
+            metadata: Metadata::Settings,
+            subject: EVERYTHING,
+            key: MONO_BEFORE.to_owned(),
+            kind: None,
+            value: value.map(str::to_owned),
+        };
+        let set = |value: Option<&str>| Deed::Property {
+            metadata: Metadata::SessionManager,
+            subject: EVERYTHING,
+            key: MONO.to_owned(),
+            kind: value.map(|_| JSON),
+            value: value.map(str::to_owned),
+        };
+
+        if is_mono {
+            if now != Some("true") {
+                if was.is_none() {
+                    deeds.push(remember(Some(now.unwrap_or_default())));
+                }
+
+                deeds.push(set(Some("true")));
+            }
+        } else if let Some(before) = was {
+            deeds.push(set((!before.is_empty()).then_some(before)));
+            deeds.push(remember(None));
+        }
+    }
+
     fn hold(&self, key: &str, wanted: Option<String>, deeds: &mut Vec<Deed>) {
         let was_key = format!("vde.was.{key}");
         let was = self.kept(EVERYTHING, &was_key);
         let property = |key: &str, value: Option<&str>| Deed::Property {
+            metadata: Metadata::Settings,
             subject: EVERYTHING,
             key: key.to_owned(),
+            kind: None,
             value: value.map(str::to_owned),
         };
 
@@ -713,8 +791,10 @@ impl Graph {
     ) {
         let was = self.kept_for(id, node, knob.was);
         let property = |key: &str, value: Option<&str>| Deed::Property {
+            metadata: Metadata::Settings,
             subject: id,
             key: key.to_owned(),
+            kind: None,
             value: value.map(|value| format!("{} {value}", node.serial())),
         };
         let param = |value: &str| Deed::Param {
@@ -796,8 +876,10 @@ impl Graph {
 
         if shape.is_some() && self.kept_for(id, node, OFFERS).is_none() {
             deeds.push(Deed::Property {
+                metadata: Metadata::Settings,
                 subject: id,
                 key: OFFERS.to_owned(),
+                kind: None,
                 value: Some(format!(
                     "{} {}/{}",
                     node.serial(),
@@ -812,12 +894,14 @@ impl Graph {
 
     fn did(&mut self, deed: Deed) {
         if let Deed::Property {
+            metadata,
             subject,
             key,
             value,
+            ..
         } = deed
         {
-            self.keep(subject, key, value);
+            self.keep(metadata, subject, key, value);
         }
     }
 
@@ -939,8 +1023,8 @@ impl Graph {
 }
 
 impl Tuner {
-    pub fn keeping(wanted: Sound) -> std::io::Result<Self> {
-        Self::begun(Some(wanted), None)
+    pub fn keeping(sound: Sound, is_mono: bool) -> std::io::Result<Self> {
+        Self::begun(Some(Asked { sound, is_mono }), None)
     }
 
     pub fn watching(
@@ -949,13 +1033,13 @@ impl Tuner {
         Self::begun(None, Some(Box::new(told)))
     }
 
-    pub fn wants(&self, wanted: Sound) {
-        if self.wishes.send(wanted).is_ok() {
+    pub fn wants(&self, sound: Sound, is_mono: bool) {
+        if self.wishes.send(Asked { sound, is_mono }).is_ok() {
             let _ = (&self.wakes).write(&[0]);
         }
     }
 
-    fn begun(wanted: Option<Sound>, told: Option<Told>) -> std::io::Result<Self> {
+    fn begun(wanted: Option<Asked>, told: Option<Told>) -> std::io::Result<Self> {
         let (wishes, asked) = channel();
         let (wakes, woken) = UnixStream::pair()?;
 
@@ -991,7 +1075,7 @@ impl Wishes {
     fn wants_nothing(&self) -> bool {
         self.wanted
             .as_ref()
-            .is_some_and(|wanted| *wanted == Sound::default())
+            .is_some_and(|wanted| wanted.sound == Sound::default() && !wanted.is_mono)
     }
 
     fn rest(&mut self) -> bool {
@@ -1084,18 +1168,19 @@ fn follow(
         let quiet_in = graph.mark_who_runs(Instant::now());
 
         if graph.is_ready {
-            let deeds = wishes
-                .wanted
-                .as_ref()
-                .map_or_else(Vec::new, |wanted| graph.deeds(wanted));
+            let deeds = wishes.wanted.as_ref().map_or_else(Vec::new, |wanted| {
+                graph.deeds(&wanted.sound, wanted.is_mono)
+            });
 
             for deed in deeds {
                 match &deed {
                     Deed::Property {
+                        metadata,
                         subject,
                         key,
+                        kind,
                         value,
-                    } => server.set_property(*subject, key, value.as_deref())?,
+                    } => server.set_property(*metadata, *subject, key, *kind, value.as_deref())?,
 
                     Deed::Param { id, of, param } => {
                         server.set_param(*id, *of, param.clone())?;
@@ -1292,10 +1377,13 @@ mod tests {
 
     use vde_config::{Codec, Depth, DeviceSound, ProgramSound, Resampling, Sound};
     use vde_stream::{
-        Dictionary, ENUM_FORMAT, Event, FORMAT, Field, How, Kind, PROP_INFO, PROPS, Pod, State,
+        Dictionary, ENUM_FORMAT, Event, FORMAT, Field, How, Kind, Metadata, PROP_INFO, PROPS, Pod,
+        State,
     };
 
-    use super::{Deed, Graph, Shape, Wireless, codec_props, is_called, props_of};
+    use super::{
+        Deed, Graph, JSON, MONO, MONO_BEFORE, Shape, Wireless, codec_props, is_called, props_of,
+    };
 
     fn said(of: &[(&str, &str)]) -> Dictionary {
         of.iter()
@@ -1305,6 +1393,7 @@ mod tests {
 
     fn property(subject: u32, key: &str, value: &str) -> Event {
         Event::Property {
+            metadata: Metadata::Settings,
             subject,
             key: Some(key.to_owned()),
             value: Some(value.to_owned()),
@@ -1422,17 +1511,19 @@ mod tests {
     }
 
     fn told(graph: &mut Graph, wanted: &Sound) -> Vec<(u32, String, Option<String>)> {
-        let deeds = graph.deeds(wanted);
+        let deeds = graph.deeds(wanted, false);
 
         deeds
             .into_iter()
             .filter_map(|deed| match deed {
                 Deed::Property {
+                    metadata,
                     subject,
                     key,
                     value,
+                    ..
                 } => {
-                    graph.keep(subject, key.clone(), value.clone());
+                    graph.keep(metadata, subject, key.clone(), value.clone());
                     Some((subject, key, value))
                 }
 
@@ -1451,7 +1542,7 @@ mod tests {
 
     #[test]
     fn nothing_is_touched_while_all_is_as_usual() {
-        assert_eq!(server().deeds(&Sound::default()), []);
+        assert_eq!(server().deeds(&Sound::default(), false), []);
     }
 
     #[test]
@@ -1553,15 +1644,15 @@ mod tests {
         let quality = |quality: &str| props_of(&["resample.quality"], quality);
 
         assert_eq!(
-            asked(graph.deeds(&wanted)),
+            asked(graph.deeds(&wanted, false)),
             [(30, quality("10")), (50, quality("14"))]
         );
 
         told(&mut graph, &wanted);
 
-        assert_eq!(asked(graph.deeds(&wanted)), []);
+        assert_eq!(asked(graph.deeds(&wanted, false)), []);
         assert_eq!(
-            asked(graph.deeds(&Sound::default())),
+            asked(graph.deeds(&Sound::default(), false)),
             [(30, quality("4")), (50, quality("4"))]
         );
 
@@ -1572,7 +1663,7 @@ mod tests {
             unset: Vec::new(),
         });
 
-        assert_eq!(asked(graph.deeds(&wanted)), [(30, quality("10"))]);
+        assert_eq!(asked(graph.deeds(&wanted, false)), [(30, quality("10"))]);
     }
 
     #[test]
@@ -1592,7 +1683,7 @@ mod tests {
         };
 
         assert_eq!(
-            graph.deeds(&chosen(Some(Depth::TwentyFour), Some(192_000))),
+            graph.deeds(&chosen(Some(Depth::TwentyFour), Some(192_000)), false),
             []
         );
 
@@ -1610,7 +1701,7 @@ mod tests {
             param: props_of(&["audio.format", "audio.rate"], "UNKNOWN 0"),
         });
 
-        let deeds = graph.deeds(&wanted);
+        let deeds = graph.deeds(&wanted, false);
 
         assert!(deeds.contains(&form("S32LE 96000")), "{deeds:?}");
 
@@ -1630,7 +1721,11 @@ mod tests {
                 vec![44_100, 48_000, 88_200, 96_000]
             )
         );
-        assert!(graph.deeds(&Sound::default()).contains(&form("UNKNOWN 0")));
+        assert!(
+            graph
+                .deeds(&Sound::default(), false)
+                .contains(&form("UNKNOWN 0"))
+        );
     }
 
     #[test]
@@ -1725,12 +1820,16 @@ mod tests {
         recorder(&mut graph, &[]);
         graph.mark_who_runs(start);
 
-        assert!(graph.deeds(&wanted).contains(&quality("14")));
+        assert!(graph.deeds(&wanted, false).contains(&quality("14")));
 
         told(&mut graph, &wanted);
 
         assert_eq!(held(&graph), ["96000", "128"]);
-        assert!(graph.deeds(&Sound::default()).contains(&quality("4")));
+        assert!(
+            graph
+                .deeds(&Sound::default(), false)
+                .contains(&quality("4"))
+        );
 
         told(&mut graph, &Sound::default());
 
@@ -1746,7 +1845,7 @@ mod tests {
 
             assert_eq!(graph.mark_who_runs(Instant::now()), None);
             assert!(graph.running.is_empty(), "{key}");
-            assert_eq!(graph.deeds(&player()), [], "{key}");
+            assert_eq!(graph.deeds(&player(), false), [], "{key}");
             assert_eq!(graph.tuned().sounding, [], "{key}");
         }
     }
@@ -1854,16 +1953,18 @@ mod tests {
     }
 
     fn switched(graph: &mut Graph, wanted: &Sound) -> Vec<u32> {
-        let deeds = graph.deeds(wanted);
+        let deeds = graph.deeds(wanted, false);
         let mut codecs = Vec::new();
 
         for deed in deeds {
             match deed {
                 Deed::Property {
+                    metadata,
                     subject,
                     key,
                     value,
-                } => graph.keep(subject, key, value),
+                    ..
+                } => graph.keep(metadata, subject, key, value),
 
                 Deed::Param { id, of, param } => {
                     let Some(&Pod::Id(codec)) = param.field(0x10E).map(|field| &field.pod) else {
@@ -1925,7 +2026,7 @@ mod tests {
         assert_eq!(switched(&mut graph, &wanted), [8]);
         assert_eq!(switched(&mut graph, &Sound::default()), [4]);
         assert_eq!(switched(&mut graph, &Sound::default()), []);
-        assert!(graph.metadata.keys().all(|(subject, _)| *subject != 80));
+        assert!(graph.metadata.keys().all(|(_, subject, _)| *subject != 80));
     }
 
     #[test]
@@ -1970,5 +2071,148 @@ mod tests {
         offering(&mut graph, &[1, 4, 8], 8);
 
         assert_eq!(switched(&mut graph, &Sound::default()), [4]);
+    }
+
+    #[test]
+    fn mono_is_asked_for_held_when_changed_elsewhere_and_put_back_once_off() {
+        let mut graph = server();
+
+        graph.take(Event::Came {
+            id: 43,
+            kind: Kind::Metadata,
+            props: said(&[("metadata.name", "sm-settings")]),
+        });
+        graph.take(Event::Property {
+            metadata: Metadata::SessionManager,
+            subject: 0,
+            key: Some(MONO.to_owned()),
+            value: Some("false".to_owned()),
+        });
+
+        assert_eq!(graph.deeds(&Sound::default(), false), []);
+
+        let turned_on = graph.deeds(&Sound::default(), true);
+
+        assert_eq!(
+            turned_on,
+            [
+                Deed::Property {
+                    metadata: Metadata::Settings,
+                    subject: 0,
+                    key: MONO_BEFORE.to_owned(),
+                    kind: None,
+                    value: Some("false".to_owned()),
+                },
+                Deed::Property {
+                    metadata: Metadata::SessionManager,
+                    subject: 0,
+                    key: MONO.to_owned(),
+                    kind: Some(JSON),
+                    value: Some("true".to_owned()),
+                },
+            ]
+        );
+
+        for deed in turned_on {
+            graph.did(deed);
+        }
+
+        assert_eq!(graph.deeds(&Sound::default(), true), []);
+
+        graph.take(Event::Property {
+            metadata: Metadata::SessionManager,
+            subject: 0,
+            key: Some(MONO.to_owned()),
+            value: Some("false".to_owned()),
+        });
+
+        let held = graph.deeds(&Sound::default(), true);
+
+        assert_eq!(
+            held,
+            [Deed::Property {
+                metadata: Metadata::SessionManager,
+                subject: 0,
+                key: MONO.to_owned(),
+                kind: Some(JSON),
+                value: Some("true".to_owned()),
+            }]
+        );
+
+        for deed in held {
+            graph.did(deed);
+        }
+
+        let put_back = graph.deeds(&Sound::default(), false);
+
+        assert_eq!(
+            put_back,
+            [
+                Deed::Property {
+                    metadata: Metadata::SessionManager,
+                    subject: 0,
+                    key: MONO.to_owned(),
+                    kind: Some(JSON),
+                    value: Some("false".to_owned()),
+                },
+                Deed::Property {
+                    metadata: Metadata::Settings,
+                    subject: 0,
+                    key: MONO_BEFORE.to_owned(),
+                    kind: None,
+                    value: None,
+                },
+            ]
+        );
+
+        for deed in put_back {
+            graph.did(deed);
+        }
+
+        assert_eq!(graph.deeds(&Sound::default(), false), []);
+    }
+
+    #[test]
+    fn mono_that_was_unset_is_cleared_when_off_and_missing_metadata_does_nothing() {
+        let without_wireplumber = server();
+
+        assert_eq!(without_wireplumber.deeds(&Sound::default(), true), []);
+        assert_eq!(without_wireplumber.deeds(&Sound::default(), false), []);
+
+        let mut graph = server();
+
+        graph.take(Event::Came {
+            id: 43,
+            kind: Kind::Metadata,
+            props: said(&[("metadata.name", "sm-settings")]),
+        });
+
+        let turned_on = graph.deeds(&Sound::default(), true);
+
+        for deed in turned_on {
+            graph.did(deed);
+        }
+
+        let put_back = graph.deeds(&Sound::default(), false);
+
+        assert_eq!(
+            put_back,
+            [
+                Deed::Property {
+                    metadata: Metadata::SessionManager,
+                    subject: 0,
+                    key: MONO.to_owned(),
+                    kind: None,
+                    value: None,
+                },
+                Deed::Property {
+                    metadata: Metadata::Settings,
+                    subject: 0,
+                    key: MONO_BEFORE.to_owned(),
+                    kind: None,
+                    value: None,
+                },
+            ]
+        );
     }
 }

@@ -1022,7 +1022,9 @@ asked is still on the bus.
 
 **A card waits to be seen.** Its time stands still while it waits for room behind those that are shown, while nobody has
 touched anything for half a minute and no window keeps the screens lit (`ext-idle-notify-v1`), and while the session is locked, by
-whichever program, as the compositor tells it over `vde_windows_v1`. While the notification centre is open, what comes goes into it and not
+whichever program, as the compositor tells it over `vde_windows_v1`. With `[ease.hearing] notices-stay` on, no card ends by its
+time at all until the person dismisses or opens it, though what its program withdraws is still closed and the most shown at once
+stays as set. While the notification centre is open, what comes goes into it and not
 over it: the panel says when it looks (`Gather`) and when it looks away (`LookAway`), and one that leaves the bus looks no
 more. A card dragged toward the panel is carried as a drag of a kind of its own with nothing to read. The bell only says
 that it takes it, and `vde-notifications`, which began the drag, puts the card into the centre, so no program learns
@@ -1035,13 +1037,25 @@ action and names a program by `desktop-entry`, its window is brought up instead.
 
 **A notice sounds where its program asks for it**, by `sound-name` or `sound-file`, and while not to be disturbed only if it
 is urgent. A name is looked up in the chosen sound theme and in `freedesktop`. A thread of its own finds, reads and decodes
-the sound and hands it to the sound server as an event; what comes while one plays, or just after, is let go.
+the sound and hands it to the sound server as an event; what comes while one plays, or just after, is let go. With visual alerts
+on (`[ease.hearing] flash`), a notice that sounds — or would if sounds were on and is not silenced — asks the compositor to flash
+over `vde_shell_v1::flash` (which only parts of the shell may send), never while locked or kept quiet; `xdg_system_bell_v1`
+triggers the same flash. The compositor caps flashes to at most one a second over everything (dropping what arrives meanwhile),
+fades a soft wash of the theme's text colour up to 40 % over 400 ms (or holds a still border of 6 logical pixels at 50 % when
+animations are off) around the asking window or the whole screen, and leaves it out of screenshots and films like other screen
+overlays.
 
 **How sound is played is changed while PipeWire runs**, never by a file of its own and never by restarting it. What was chosen
 lies under `[sound]` in the settings file, and `vde-panel`, which is always there, holds PipeWire to it (`tuning.rs` of
 `vde-status`): the rates and the buffer in the `settings` metadata, resampling on each node, the bits and rate of a device on
 its ALSA node, and a program's own resampling on every stream it has, playing or recording, with its own rate and buffer for all
-sound while one of them runs and three seconds after, as a change of either stops its stream for a moment. A stream that only
+sound while one of them runs and three seconds after, as a change of either stops its stream for a moment. Mono audio
+(`[ease.hearing] mono`) is held the same way through WirePlumber's `sm-settings` metadata (`node.features.audio.mono`, type
+`Spa:String:JSON`, subject 0), noting what was there before in `settings` metadata and restoring it once turned off, and doing
+nothing where `sm-settings` is absent. Audio balance (`[ease.hearing] balance`, -100 to 100) is held on the default sink by
+`Mixer` in `vde-status`: the quieter side is scaled down by the channel map while the louder side and middle channels keep their
+volume, single-channel sinks are left alone, changes of volume including through zero keep the balance, and nothing is sent while
+it sits in the middle. A stream that only
 meters a level (`stream.monitor`, `resample.peaks`) or is half of a loopback is nobody's. What was there before is noted in that metadata, so that it lives just as long as PipeWire does,
 and comes back once a choice is as usual again. With nothing chosen it lets go of PipeWire and waits for a choice. The settings watch the graph only while that part of the page is unfolded.
 

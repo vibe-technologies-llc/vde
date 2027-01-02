@@ -1,9 +1,13 @@
-use vde_config::{Colours, Does, Ease, FocusRing, LetterSpacing, LineSpacing, MagnifierShape};
-use vde_toolkit::{Element, Tone};
+use std::rc::Rc;
+
+use vde_config::{
+    Colours, Does, Ease, Flash, FocusRing, Hearing, LetterSpacing, LineSpacing, MagnifierShape,
+};
+use vde_toolkit::{Element, Setting, Tone, widgets::Number};
 
 use super::shortcuts;
 use crate::{
-    sheet::{Lens, Reach, Row, Sheet},
+    sheet::{Change, Lens, Reach, Row, Sheet},
     words,
 };
 
@@ -117,6 +121,28 @@ pub fn fill(sheet: &mut Sheet) {
             words::ease_by_the_wheel_keys(),
         )])
         .collect();
+    let flash = [
+        (words::ease_flash_off(), Flash::Off),
+        (words::ease_flash_window(), Flash::Window),
+        (words::ease_flash_screen(), Flash::Screen),
+    ];
+    let hearing = vec![
+        sheet.switch(words::ease_mono(), words::ease_mono_about(), |settings| {
+            &mut settings.ease.hearing.is_mono
+        }),
+        balance(sheet),
+        sheet.choice(
+            words::ease_flash(),
+            words::ease_flash_about(),
+            &flash,
+            |settings| &mut settings.ease.hearing.flash,
+        ),
+        sheet.switch(
+            words::ease_notices_stay(),
+            words::ease_notices_stay_about(),
+            |settings| &mut settings.ease.hearing.notices_stay,
+        ),
+    ];
     let typing = vec![
         sheet.switch(
             words::ease_keys_stick(),
@@ -143,7 +169,44 @@ pub fn fill(sheet: &mut Sheet) {
 
     sheet.group(words::ease_group_seeing(), seeing);
     sheet.group(words::ease_group_magnifier(), magnifier);
+    sheet.group(words::ease_group_hearing(), hearing);
     sheet.group(words::ease_group_typing(), typing);
+}
+
+fn balance(sheet: &mut Sheet) -> Row {
+    let value = sheet.now(|settings| &mut settings.ease.hearing.balance);
+    let undo = (value != 0).then(|| Change::to(|settings| &mut settings.ease.hearing.balance, 0));
+    let control = Setting::Slider {
+        of: String::new(),
+        number: Number {
+            value: f64::from(value.clamp(-Hearing::MOST_BALANCE, Hearing::MOST_BALANCE)),
+            least: -f64::from(Hearing::MOST_BALANCE),
+            most: f64::from(Hearing::MOST_BALANCE),
+            step: 5.0,
+            unit: "",
+            is_whole: true,
+            is_slid: true,
+            is_said_at_the_end: false,
+        },
+        slid: Rc::new(|value| {
+            Change::to(
+                |settings| &mut settings.ease.hearing.balance,
+                (value.round() as i8).clamp(-Hearing::MOST_BALANCE, Hearing::MOST_BALANCE),
+            )
+            .into()
+        }),
+    };
+
+    Row::of(
+        words::ease_balance(),
+        words::ease_balance_about(),
+        Element::setting(
+            words::ease_balance(),
+            words::ease_balance_about(),
+            control,
+            undo.map(Into::into),
+        ),
+    )
 }
 
 fn told(name: &str, how: &str) -> Row {

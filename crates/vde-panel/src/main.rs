@@ -355,7 +355,13 @@ impl App for Panel {
         }
 
         if let Some(tuner) = &self.tuner {
-            tuner.wants(settings.sound.clone());
+            tuner.wants(settings.sound.clone(), settings.ease.hearing.is_mono);
+        }
+
+        if settings.ease.hearing.balance() != self.settings.ease.hearing.balance() {
+            let balance = settings.ease.hearing.balance();
+
+            self.mix(|mixer| mixer.balance(balance));
         }
 
         let comes_back_as_before = settings.windows.come_back == self.settings.windows.come_back;
@@ -405,6 +411,13 @@ impl App for Panel {
         read_what_was_used(desk.post());
         clock.tell_every_minute(move |told| of_the_clock.send(Message::Told(told)));
         self.status.watch(&desk.post());
+
+        let balance = self.settings.ease.hearing.balance();
+
+        if balance != 0 {
+            self.mix(|mixer| mixer.balance(balance));
+        }
+
         self.basket.watch(&desk.post());
         self.at_work.watch(&desk.post());
         self.plugged.watch(&desk.post());
@@ -2142,10 +2155,13 @@ fn done() -> Result<()> {
     let crew = Crew::default();
     let memory = Memory::default();
 
-    let tuner = Tuner::keeping(ready.settings().sound.clone())
-        .inspect_err(|error| eprintln!("vde-panel: sound is not tuned: {error}"))
-        .ok()
-        .map(Arc::new);
+    let tuner = Tuner::keeping(
+        ready.settings().sound.clone(),
+        ready.settings().ease.hearing.is_mono,
+    )
+    .inspect_err(|error| eprintln!("vde-panel: sound is not tuned: {error}"))
+    .ok()
+    .map(Arc::new);
 
     let were_open = Arc::new(WereOpen::kept());
     let lights = Lights::watched(|| {

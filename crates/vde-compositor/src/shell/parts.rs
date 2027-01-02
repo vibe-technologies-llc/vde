@@ -1626,6 +1626,7 @@ impl Dispatch<VdeShellV1, ()> for Shell {
 
             vde_shell_v1::Request::Rest => shell.rest_the_screens(),
             vde_shell_v1::Request::Wake => shell.wake_the_screens(),
+            vde_shell_v1::Request::Flash { program } => shell.flash_program(&program),
 
             _ => {}
         }

@@ -46,7 +46,7 @@ pub use crate::{
     },
     console::Console,
     corners::{Corners, InACorner},
-    ease::{Colours, Ease, FocusRing, Magnifier, MagnifierShape},
+    ease::{Colours, Ease, Flash, FocusRing, Hearing, Magnifier, MagnifierShape},
     error::{Error, Result},
     films::Films,
     first_start::FirstStart,

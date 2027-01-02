@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -37,6 +37,45 @@ pub struct Magnifier {
     pub turns_light_to_dark: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Flash {
+    #[default]
+    Off,
+    Window,
+    Screen,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Hearing {
+    #[serde(rename = "mono")]
+    pub is_mono: bool,
+    #[serde(deserialize_with = "read_balance")]
+    pub balance: i8,
+    pub flash: Flash,
+    pub notices_stay: bool,
+}
+
+impl Hearing {
+    pub const MOST_BALANCE: i8 = 100;
+
+    pub fn balance(self) -> i8 {
+        self.balance.clamp(-Self::MOST_BALANCE, Self::MOST_BALANCE)
+    }
+}
+
+fn read_balance<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i8, D::Error> {
+    let value = i64::deserialize(deserializer)?;
+
+    i8::try_from(value)
+        .ok()
+        .filter(|value| (-Hearing::MOST_BALANCE..=Hearing::MOST_BALANCE).contains(value))
+        .ok_or_else(|| {
+            de::Error::invalid_value(de::Unexpected::Signed(value), &"a balance from -100 to 100")
+        })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Ease {
@@ -55,6 +94,7 @@ pub struct Ease {
     #[serde(rename = "screen-reader")]
     pub reads_the_screen: bool,
     pub magnifier: Magnifier,
+    pub hearing: Hearing,
 }
 
 impl Default for Ease {
@@ -69,6 +109,7 @@ impl Default for Ease {
             enlarges_a_shaken_pointer: true,
             reads_the_screen: false,
             magnifier: Magnifier::default(),
+            hearing: Hearing::default(),
         }
     }
 }
@@ -89,7 +130,7 @@ impl Ease {
 mod tests {
     use std::path::Path;
 
-    use super::{Magnifier, MagnifierShape};
+    use super::{Flash, Hearing, Magnifier, MagnifierShape};
     use crate::Settings;
 
     fn read(text: &str) -> (Settings, Vec<String>) {
@@ -131,5 +172,63 @@ mod tests {
             skipped,
             ["ease.magnifier.shape", "ease.magnifier.turns-light-to-dark"]
         );
+    }
+
+    #[test]
+    fn an_older_file_has_hearing_off_and_in_the_middle_and_nothing_written_when_usual() {
+        let (settings, skipped) = read("version = 1\n\n[ease]\ncolours = \"grey\"\n");
+
+        assert_eq!(settings.ease.hearing, Hearing::default());
+        assert!(!settings.ease.hearing.is_mono);
+        assert_eq!(settings.ease.hearing.balance, 0);
+        assert_eq!(settings.ease.hearing.flash, Flash::Off);
+        assert!(!settings.ease.hearing.notices_stay);
+        assert!(skipped.is_empty(), "{skipped:?}");
+
+        let written = Settings::default()
+            .edited(Path::new("settings.toml"), "")
+            .unwrap();
+
+        assert!(!written.contains("hearing"), "{written}");
+    }
+
+    #[test]
+    fn hearing_settings_are_read_written_and_strange_values_fall_back_to_the_usual() {
+        let mut settings = Settings::default();
+
+        settings.ease.hearing = Hearing {
+            is_mono: true,
+            balance: -35,
+            flash: Flash::Window,
+            notices_stay: true,
+        };
+
+        let written = settings.edited(Path::new("settings.toml"), "").unwrap();
+        let (reread, skipped) = read(&written);
+
+        assert_eq!(reread.ease.hearing, settings.ease.hearing);
+        assert!(skipped.is_empty(), "{skipped:?}");
+
+        let (fallback, skipped) = read(
+            "[ease]\ncolours = \"grey\"\n\n[ease.hearing]\nmono = 3\nbalance = 120\nflash = \"strobe\"\nnotices-stay = \"yes\"\n",
+        );
+
+        assert_eq!(fallback.ease.hearing, Hearing::default());
+        assert_eq!(fallback.ease.colours, crate::Colours::Grey);
+        assert_eq!(
+            skipped,
+            [
+                "ease.hearing.balance",
+                "ease.hearing.flash",
+                "ease.hearing.mono",
+                "ease.hearing.notices-stay",
+            ]
+        );
+
+        let (too_low, skipped) = read("[ease.hearing]\nbalance = -101\nflash = \"screen\"\n");
+
+        assert_eq!(too_low.ease.hearing.balance, 0);
+        assert_eq!(too_low.ease.hearing.flash, Flash::Screen);
+        assert_eq!(skipped, ["ease.hearing.balance"]);
     }
 }

@@ -1,6 +1,9 @@
-use vde_protocol::client::{vde_awake_v1::VdeAwakeV1, vde_shell_v1::VdeShellV1};
+use vde_protocol::client::{
+    vde_awake_v1::VdeAwakeV1,
+    vde_shell_v1::{self, VdeShellV1},
+};
 use wayland_client::{
-    Connection, Dispatch, QueueHandle, delegate_noop,
+    Connection, Dispatch, Proxy, QueueHandle, delegate_noop,
     protocol::wl_registry::{self, WlRegistry},
 };
 
@@ -54,6 +57,14 @@ pub fn rest_the_screens() -> Result<()> {
 
 pub fn wake_the_screens() -> Result<()> {
     ask_the_shell(VdeShellV1::wake)
+}
+
+pub fn flash_for(program: &str) -> Result<()> {
+    ask_the_shell(|shell| {
+        if shell.version() >= vde_shell_v1::REQ_FLASH_SINCE {
+            shell.flash(program.to_owned());
+        }
+    })
 }
 
 fn ask_the_shell(ask: impl FnOnce(&VdeShellV1)) -> Result<()> {
