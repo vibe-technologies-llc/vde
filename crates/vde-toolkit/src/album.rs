@@ -7,7 +7,6 @@ pub const BETWEEN: f32 = 6.0;
 const ABOVE_A_DAY: f32 = 8.0;
 const SQUAREST: f32 = 0.4;
 const WIDEST: f32 = 3.0;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Day {
     pub name: String,
@@ -19,6 +18,7 @@ pub struct Album {
     pub days: Vec<Day>,
     pub shapes: Arc<[f32]>,
     pub tall: f32,
+    keeps_its_height: bool,
     laid: RefCell<Vec<(Room, Rc<LaidAlbum>)>>,
 }
 
@@ -29,6 +29,7 @@ struct Room {
     between: f32,
     head: f32,
     above: f32,
+    keeps_its_height: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,7 +59,16 @@ impl Album {
             days,
             shapes,
             tall,
+            keeps_its_height: false,
             laid: RefCell::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn keeping_its_height(self) -> Self {
+        Self {
+            keeps_its_height: true,
+            ..self
         }
     }
 
@@ -72,6 +82,7 @@ impl Album {
             between: measure.of(BETWEEN).round(),
             head: measure.of(HEAD).max(letters).round(),
             above: measure.of(ABOVE_A_DAY).round(),
+            keeps_its_height: self.keeps_its_height,
         };
         let mut laid = self.laid.borrow_mut();
 
@@ -233,6 +244,7 @@ fn strips_of(shapes: &[f32], room: Room) -> Vec<Strip> {
     const TALLEST: f32 = 1.3;
     const LOWEST: f32 = 0.5;
     const EMPTY_ROOM_COSTS: f32 = 0.35;
+    const LEFT_EMPTY_IN_THE_MIDST: f32 = 1.0;
 
     let (tallest, lowest) = (room.tall * TALLEST, room.tall * LOWEST);
     let mut least = vec![f32::INFINITY; shapes.len() + 1];
@@ -259,7 +271,14 @@ fn strips_of(shapes: &[f32], room: Room) -> Vec<Strip> {
             let off = (tall - room.tall) / room.tall;
             let empty = (1.0 - tall / whole).max(0.0) * EMPTY_ROOM_COSTS;
 
-            let costs = least[first] + off * off + empty;
+            let costs = least[first]
+                + if room.keeps_its_height && past == shapes.len() && whole > room.tall {
+                    0.0
+                } else if room.keeps_its_height && whole > tallest {
+                    LEFT_EMPTY_IN_THE_MIDST
+                } else {
+                    off * off + empty
+                };
 
             if costs < least[past] {
                 least[past] = costs;
@@ -275,10 +294,16 @@ fn strips_of(shapes: &[f32], room: Room) -> Vec<Strip> {
         let first = begins[past];
         let sum: f32 = shapes[first..past].iter().map(|shape| held(*shape)).sum();
 
+        let most = if room.keeps_its_height && past == shapes.len() {
+            room.tall
+        } else {
+            tallest
+        };
+
         strips.push(Strip {
             items: first..past,
             top: 0.0,
-            tall: filled(sum, past - first).min(tallest).floor().max(1.0),
+            tall: filled(sum, past - first).min(most).floor().max(1.0),
         });
         past = first;
     }
@@ -299,6 +324,7 @@ mod tests {
         between: 6.0,
         head: 34.0,
         above: 8.0,
+        keeps_its_height: false,
     };
 
     fn days(counts: &[usize]) -> Vec<Day> {
@@ -415,5 +441,23 @@ mod tests {
 
         assert_eq!(laid.across.len(), 50_000);
         assert!(begun.elapsed() < Duration::from_millis(500));
+    }
+
+    #[test]
+    fn the_last_row_of_a_day_keeps_its_height_and_those_before_it_fill_theirs() {
+        let shapes = [1.78, 0.67, 1.5, 1.5, 0.67, 1.78, 1.5];
+        let room = Room {
+            keeps_its_height: true,
+            wide: 922.0,
+            ..ROOM
+        };
+
+        let laid = LaidAlbum::of(&days(&[shapes.len()]), &shapes, room);
+        let rects: Vec<_> = (0..shapes.len()).map(|at| laid.rect_of(at)).collect();
+
+        assert_eq!(rects[4].right(), 922.0);
+        assert!((rects[4].height - 150.0).abs() < 10.0 && rects[4].y < rects[5].y);
+        assert_eq!(rects[6].height, 150.0);
+        assert!(rects[6].right() < 700.0);
     }
 }

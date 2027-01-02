@@ -1024,6 +1024,7 @@ pub enum Look {
     Fitted,
     PixelByPixel,
     Along(f32),
+    Scaled(f32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

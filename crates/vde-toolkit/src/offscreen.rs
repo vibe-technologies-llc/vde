@@ -164,6 +164,10 @@ impl<A: App> Offscreen<A> {
         self.face.settle(Instant::now());
     }
 
+    pub const fn moves(&mut self) {
+        self.face.is_still = false;
+    }
+
     pub fn waits(&mut self, time: Duration) {
         self.face.go_on(Instant::now() + time);
         self.face.settle(Instant::now());

@@ -76,16 +76,18 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     fn stands_as_a_side(&self, rect: Rect) -> Option<Stands> {
         const WIDEST_SHARE: f32 = 0.6;
         const LOWEST_SHARE: f32 = 0.5;
+        const TALLEST_FOOT: f32 = 64.0;
 
         let view = self.view;
         let meets = |one: f32, other: f32| (one - other).abs() < 1.0;
         let is_narrow = rect.width < view.width * WIDEST_SHARE;
 
         let reaches_the_foot = meets(rect.bottom(), view.bottom());
+        let ends_above_a_foot = view.bottom() - rect.bottom() <= self.on.of(TALLEST_FOOT);
 
-        if !is_narrow || !reaches_the_foot {
+        if !is_narrow || !ends_above_a_foot {
             None
-        } else if meets(rect.x, view.x) && meets(rect.y, view.y) {
+        } else if reaches_the_foot && meets(rect.x, view.x) && meets(rect.y, view.y) {
             Some(Stands::Left)
         } else if meets(rect.right(), view.right()) && rect.height > view.height * LOWEST_SHARE {
             Some(Stands::Right)

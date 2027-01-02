@@ -2031,7 +2031,8 @@ impl<A: App> Face<A> {
             return has_been_kept
                 || self.shows_where_it_stands()
                 || has_been_followed
-                || self.sets_off(now);
+                || self.sets_off(now)
+                || self.looks_at_what_has_just_come(now);
         }
 
         if self.keeps_what_is_below() {
@@ -2077,7 +2078,7 @@ impl<A: App> Face<A> {
 
                 if let Some(way) = self.way_to_the_title() {
                     chrome.draw_titled("", part, look, on);
-                    self.draw_the_way_to_the_title(&way, &title, on);
+                    self.draw_the_way_to_the_title(&way, &title, look.is_active, on);
                 } else {
                     chrome.draw_titled(&title, part, look, on);
 

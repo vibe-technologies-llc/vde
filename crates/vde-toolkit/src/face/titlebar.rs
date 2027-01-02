@@ -1,7 +1,8 @@
 use std::time::Instant;
 
 use vde_widgets::{
-    Chrome, Entry, Icon, Ink, Measure, Menu, Part, Rect, Size, Sketch, TabId, TabSign, Tabs, named,
+    Chrome, Entry, Icon, Ink, Measure, Menu, Part, Rect, Size, Sketch, TabId, TabSign, Tabs, mixed,
+    named,
 };
 use vde_words::common;
 
@@ -15,12 +16,15 @@ use crate::{
 };
 
 const ICON: f32 = 16.0;
+const AROUND_WHAT_IS_SAID: f32 = 10.0;
 const BEFORE_WHAT_IS_SAID: f32 = 7.0;
 const SLOT: f32 = 30.0;
 const BETWEEN_SLOTS: f32 = 2.0;
 const ROUND: f32 = 8.0;
 const AROUND_THE_WAY: f32 = 7.0;
 const CHEVRON_OF_THE_WAY: f32 = 11.0;
+const BESIDE_THE_TITLE: f32 = 10.0;
+const CHOSEN: f32 = 0.28;
 const BEHIND_THE_ICON: f32 = 30.0;
 const THE_SETTINGS: &str = "Ctrl+,";
 
@@ -44,7 +48,8 @@ impl<A: App> Face<A> {
 
     pub(super) fn way_to_the_title(&self) -> Option<WayToTheTitle<A::Message>> {
         const WIDEST: f32 = 220.0;
-        const LEAST_FOR_THE_TITLE: f32 = 150.0;
+        const NARROWEST: f32 = 90.0;
+        const LEAST_FOR_THE_TITLE: f32 = 120.0;
         const BEFORE_THE_TITLE: f32 = 6.0;
 
         let (text, means) = self.app.title_before().filter(|_| !is_leftward_now())?;
@@ -52,17 +57,31 @@ impl<A: App> Face<A> {
         let measure = &self.measure;
         let (beside, tall) = (measure.of(AROUND_THE_WAY), measure.of(SLOT).round());
 
-        let wide = measure.width_of(&text).ceil().min(measure.of(WIDEST)) + 2.0 * beside;
+        let after = self.app.title_beside().map_or(0.0, |beside| {
+            measure.width_of(&beside).ceil() + measure.of(BESIDE_THE_TITLE)
+        });
+        let between = measure.of(CHEVRON_OF_THE_WAY + BEFORE_THE_TITLE);
+
+        let room = strip.width - after - between - beside;
+        let wanted = measure.width_of(&text).ceil().min(measure.of(WIDEST));
+        let named = measure
+            .width_as(Size::Plain, true, &self.app.title())
+            .ceil();
+
+        let wide = wanted
+            .min((room - named).max(measure.of(NARROWEST)))
+            .max(1.0)
+            + 2.0 * beside;
         let whole = Rect {
             x: strip.x - beside,
             width: wide,
             ..strip
         }
         .centered(wide, tall.min(strip.height));
-        let left = (whole.right() + measure.of(CHEVRON_OF_THE_WAY + BEFORE_THE_TITLE)).round();
+        let left = (whole.right() + between).round();
         let title = Rect {
             x: left,
-            width: strip.right() - left,
+            width: strip.right() - left - after,
             ..strip
         };
 
@@ -83,11 +102,11 @@ impl<A: App> Face<A> {
         &self,
         way: &WayToTheTitle<A::Message>,
         title: &str,
+        is_active: bool,
         on: &mut Sketch<'_>,
     ) {
-        const BESIDE_THE_TITLE: f32 = 10.0;
-
         let wear = *on.wear;
+        let ink = if is_active { wear.text } else { wear.faint };
         let who = who_of_the_way();
         let is_pointed = self.over.is_none()
             && self.dialog.is_none()
@@ -130,20 +149,18 @@ impl<A: App> Face<A> {
             wear.bar,
         );
 
-        let written = on.left(way.title, title, Ink::of(wear.text, wear.bar).bold());
+        let written = on.left(way.title, title, Ink::of(ink, wear.bar).bold());
         let Some(beside) = self.app.title_beside() else {
             return;
         };
-        let before = written + on.of(BESIDE_THE_TITLE);
+
         let left = Rect {
-            x: way.title.x + before,
-            width: way.title.width - before,
+            x: way.title.x + written + on.of(BESIDE_THE_TITLE),
+            width: on.measure.width_of(&beside).ceil(),
             ..way.title
         };
 
-        if on.measure.width_of(&beside) <= left.width {
-            on.left(left, &beside, Ink::of(wear.faint, wear.bar));
-        }
+        on.left(left, &beside, Ink::of(wear.faint, wear.bar));
     }
 
     pub(super) fn take_the_title_bar(&self, page: &mut Page<A::Message>) {
@@ -325,17 +342,24 @@ impl<A: App> Face<A> {
     }
 
     fn room_of_a_title_button(&self, chrome: &Chrome, place: usize) -> Option<Rect> {
-        let before: usize = self.title_buttons[..place]
+        let between = self.measure.of(BETWEEN_SLOTS).round();
+        let slots: usize = self
+            .title_buttons
             .iter()
             .map(|button| slots_of(button, &self.measure))
             .sum();
-        let last = before + slots_of(&self.title_buttons[place], &self.measure) - 1;
-        let first = chrome.part_rect(Part::Own(before))?;
-        let last = chrome.part_rect(Part::Own(last))?;
+        let last = chrome.part_rect(Part::Own(slots.checked_sub(1)?))?;
+
+        let after: f32 = self.title_buttons[place + 1..]
+            .iter()
+            .map(|button| wide_of(button, last.width, &self.measure) + between)
+            .sum();
+        let wide = wide_of(&self.title_buttons[place], last.width, &self.measure);
 
         Some(Rect {
-            width: last.right() - first.x,
-            ..first
+            x: last.right() - after - wide,
+            width: wide,
+            ..last
         })
     }
 
@@ -407,6 +431,8 @@ impl<A: App> Face<A> {
 
             let behind = if is_held {
                 pressed(wear.raised, &wear)
+            } else if button.is_on {
+                mixed(wear.bar, wear.accent, CHOSEN)
             } else if is_open {
                 wear.lifted
             } else if is_pointed {
@@ -416,6 +442,7 @@ impl<A: App> Face<A> {
             };
             let ink = match button.tone {
                 _ if !is_pressable => wear.off,
+                _ if button.is_on => wear.accent_ink,
                 Tone::Plain => wear.text,
                 Tone::Faint => wear.off,
                 Tone::Accent => wear.accent_ink,
@@ -443,7 +470,7 @@ impl<A: App> Face<A> {
             match button.said {
                 Some(said) => {
                     let sign = Rect {
-                        x: rect.x + on.of(BEFORE_WHAT_IS_SAID),
+                        x: rect.x + on.of(AROUND_WHAT_IS_SAID),
                         width: on.of(ICON),
                         ..rect
                     };
@@ -574,22 +601,24 @@ impl<A: App> Face<A> {
     }
 }
 
-pub(super) fn slots_of<M>(button: &TitleButton<M>, measure: &Measure) -> usize {
-    const AS_WIDE_AS_A_SHARE: usize = 2;
-
+fn wide_of<M>(button: &TitleButton<M>, slot: f32, measure: &Measure) -> f32 {
     if matches!(button.looks, Some(Looking::HowClose(_))) {
-        return AS_WIDE_AS_A_SHARE;
+        return 2.0 * slot + measure.of(BETWEEN_SLOTS).round();
     }
 
-    let Some(said) = button.said else {
-        return 1;
-    };
-    let wanted = measure.of(2.0 * BEFORE_WHAT_IS_SAID + ICON)
-        + measure.width_in(Size::Small, said).ceil()
-        + measure.of(BEFORE_WHAT_IS_SAID);
-    let (slot, between) = (measure.of(SLOT).round(), measure.of(BETWEEN_SLOTS));
+    button.said.map_or(slot, |said| {
+        (measure.of(2.0 * AROUND_WHAT_IS_SAID + ICON + BEFORE_WHAT_IS_SAID)
+            + measure.width_in(Size::Small, said))
+        .ceil()
+    })
+}
 
-    ((wanted + between) / (slot + between)).ceil().max(1.0) as usize
+pub(super) fn slots_of<M>(button: &TitleButton<M>, measure: &Measure) -> usize {
+    let (slot, between) = (measure.of(SLOT).round(), measure.of(BETWEEN_SLOTS).round());
+
+    ((wide_of(button, slot, measure) + between) / (slot + between))
+        .ceil()
+        .max(1.0) as usize
 }
 
 pub(super) fn who_of_a_button(place: usize) -> u64 {

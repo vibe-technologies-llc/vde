@@ -2195,6 +2195,7 @@ impl<A: App> Face<A> {
                 .find(|(_, easel)| easel.key == key)
                 .cloned()
             else {
+                self.desk.looks.push((key, looks));
                 continue;
             };
             let goal = self.where_it_goes(&easel);
@@ -2217,6 +2218,7 @@ impl<A: App> Face<A> {
                 Looks::As(Look::Along(along)) => easel.seen_along(along),
                 Looks::As(Look::Fitted) => Seeing::fitted(easel.seeing.size),
                 Looks::As(Look::PixelByPixel) => easel.at_scale(middle, 1.0),
+                Looks::As(Look::Scaled(scale)) => easel.at_scale(middle, scale),
 
                 Looks::Aside {
                     by: (across, down), ..
@@ -2232,6 +2234,21 @@ impl<A: App> Face<A> {
 
             self.goes_to_see(&easel, seeing, now);
         }
+    }
+
+    pub(super) fn looks_at_what_has_just_come(&mut self, now: Instant) -> bool {
+        if self.desk.looks.is_empty() {
+            return false;
+        }
+
+        let asked = self.desk.looks.len();
+
+        self.do_the_looks(now);
+
+        let has_looked = self.desk.looks.len() < asked;
+
+        self.desk.looks.clear();
+        has_looked
     }
 
     pub fn release(&mut self, button: PointerButton, now: Instant) {

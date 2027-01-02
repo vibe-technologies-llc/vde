@@ -49,6 +49,8 @@ impl<A: App> Face<A> {
             return false;
         };
 
+        self.pressed = None;
+
         if self.is_still || self.settled.glides_in.is_zero() {
             return false;
         }

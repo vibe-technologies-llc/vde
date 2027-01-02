@@ -113,6 +113,7 @@ pub struct TitleButton<M> {
     pub menu: Option<Menus<M>>,
     pub raises: Option<&'static str>,
     pub said: Option<&'static str>,
+    pub is_on: bool,
     pub looks: Option<Looking>,
 }
 
@@ -522,6 +523,7 @@ impl<M> TitleButton<M> {
             menu: None,
             raises: None,
             said: None,
+            is_on: false,
             looks: None,
         }
     }

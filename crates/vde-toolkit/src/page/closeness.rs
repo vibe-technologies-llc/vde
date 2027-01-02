@@ -22,14 +22,12 @@ const BEFORE_THE_CARET: f32 = 7.0;
 const ROUND: f32 = 7.0;
 
 pub fn wide_of_a_closeness<M>(closeness: &Closeness<M>, measure: &Measure) -> f32 {
-    let word = measure
-        .of(ROOM_FOR_THE_WORD)
-        .max(measure.width_of(&words::percent(numbers().whole(800))) + around_the_word(measure));
+    let widest = measure.width_of(&words::percent(numbers().whole(800))) + around_the_word(measure);
 
     if closeness.is_small {
-        measure.of(SIDE) + word
+        measure.of(SIDE) + widest
     } else {
-        measure.of(2.0 * SIDE + TRACK + 3.0 * APART) + word
+        measure.of(2.0 * SIDE + TRACK + 3.0 * APART) + measure.of(ROOM_FOR_THE_WORD).max(widest)
     }
 }
 
@@ -154,7 +152,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         const THICK: f32 = 4.0;
         const STOP: (f32, f32) = (2.0, 8.0);
         const KNOB: f32 = 14.0;
-        const RIM: f32 = 2.5;
+        const RIM: f32 = 2.0;
         const STEP: f64 = 0.02;
 
         let wear = *self.on.wear;
