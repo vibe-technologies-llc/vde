@@ -159,11 +159,11 @@ fn chosen_by(
 }
 
 fn looks_like_the_last_desktop() {
-    let Ok(last) = env::var(LOOKS_LIKE) else {
+    let Some(look) = env::var(LOOKS_LIKE).ok().and_then(|last| look_of(&last)) else {
         return;
     };
 
-    if let Err(error) = Settings::wears_the_look_in(&look_of(&last), true) {
+    if let Err(error) = Settings::wears_the_look_in(&look, true) {
         tracing::info!(
             error = &error as &dyn std::error::Error,
             "the login screen looks as it did"

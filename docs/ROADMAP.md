@@ -55,7 +55,6 @@ Found by reading the code, not by running it: each begins with a test that shows
   picture that breaks a decoder or asks for all memory takes them all along. Through `vde-apart`, as everywhere else. One picture may also outgrow `MOST_BYTES_HELD`, as the one just kept is never dropped.
 - [S] What a provider of downloads names may not lead into the local network, but a redirect from there may (`real_link` in `vde-fetch/src/providers/errands.rs` looks at the first address only). `Manners` has to
   know it.
-- [S] A program in the terminal, in a tab behind too, writes up to 24 MB into the clipboard unasked (OSC 52, and `Copy` of iTerm2). A limit of about 1 MiB, only from the pane in use, and a switch in the settings.
 - [S] A single packed file (`.gz`, `.xz`, `.zst`, `.bz2`) is unpacked whole, up to 64 GiB, only to tell its size in the list (`listed_alone` in `vde-packing/src/unpacking.rs`). Past a modest measure the list says that the size is
   not known.
 - [S] A phone hides `Android/data` and `Android/obb` from a computer that browses it, but lets it rename `Android`, after which both lie open (`vde-tether/src/sftp`). Nothing above a hidden folder is renamed or deleted, and a

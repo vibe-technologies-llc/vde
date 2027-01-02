@@ -387,10 +387,14 @@ impl Terminals {
         match event {
             Event::Titled(title) => self.shows_the_title(pane, Some(&title)),
 
-            Event::Copied { to, text } => match to {
-                Clipboard::Clipboard => desk.copy(text),
-                Clipboard::Primary => desk.copy_as_primary(text),
-            },
+            Event::Copied { to, text } => {
+                if self.may_copy(pane, &text) {
+                    match to {
+                        Clipboard::Clipboard => desk.copy(text),
+                        Clipboard::Primary => desk.copy_as_primary(text),
+                    }
+                }
+            }
 
             Event::Pointed(pointer) => {
                 if let Some(pane) = self.panes.get_mut(&pane) {
@@ -408,6 +412,14 @@ impl Terminals {
                 self.has_ended_a_command(pane, line, took, code);
             }
         }
+    }
+
+    fn may_copy(&self, pane: PaneId, text: &str) -> bool {
+        const LONGEST: usize = 1 << 20;
+
+        self.own.now().terminal.lets_programs_copy
+            && self.tabs.focused().focused() == pane
+            && text.len() <= LONGEST
     }
 
     fn do_what_is_wanted(&mut self, pane: PaneId, wanted: Wanted, desk: &mut Desk<Message>) {

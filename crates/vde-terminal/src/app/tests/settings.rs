@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use vde_core::{Key, Modifiers};
 use vde_toolkit::{
     App, Desk, GridSaid, Wish,
     config::{Settings, TerminalRightClick},
@@ -7,7 +8,7 @@ use vde_toolkit::{
     wayland::PointerButton,
 };
 
-use super::{Terminals, Window, at, says, wait_for, wait_for_text, window};
+use super::{Terminals, Window, at, says, strike, wait_for, wait_for_text, window};
 
 const SHOWN: &str = "printf 'one two'; read word; echo got $word; read word";
 
@@ -77,6 +78,31 @@ fn what_is_selected_is_copied_at_once_only_where_that_is_asked_for() {
             Wish::CopyPrimary("one".to_owned())
         ]
     );
+}
+
+#[test]
+fn a_program_copies_only_where_it_may_and_only_from_the_tab_in_use() {
+    const COPIES: &str = "stty -echo; echo up; \
+        while read word; do printf '\\033]52;c;aGk=\\007'; echo said $word; done";
+
+    let mut window = window(COPIES);
+
+    let copied = |window: &mut Window, letter: char, row: usize| {
+        strike(window, Key::Letter(letter), Modifiers::NONE);
+        strike(window, Key::Enter, Modifiers::NONE);
+        wait_for_text(window, row, &format!("said {letter}"));
+        window.wishes().contains(&Wish::Copy("hi".to_owned()))
+    };
+
+    wait_for_text(&mut window, 0, "up");
+
+    assert!(copied(&mut window, 'a', 1));
+
+    set(&mut window, |settings| {
+        settings.terminal.lets_programs_copy = false;
+    });
+
+    assert!(!copied(&mut window, 'b', 2));
 }
 
 #[test]

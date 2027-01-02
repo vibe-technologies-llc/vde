@@ -1004,6 +1004,13 @@ impl Settings {
                 ),
             ),
             (
+                ["terminal", "apps-can-copy"],
+                unless_usual(
+                    &self.terminal.lets_programs_copy,
+                    &usual.terminal.lets_programs_copy,
+                ),
+            ),
+            (
                 ["terminal", "right-click"],
                 unless_usual(&self.terminal.right_click, &usual.terminal.right_click),
             ),
@@ -3388,6 +3395,7 @@ mod tests {
                 shell: Some("/usr/bin/fish".to_owned()),
                 rings: false,
                 copies_on_select: true,
+                lets_programs_copy: false,
                 right_click: TerminalRightClick::Extend,
                 asks_before_closing: false,
                 tabs: TerminalTabs::Side,

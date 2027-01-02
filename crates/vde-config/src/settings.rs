@@ -711,6 +711,8 @@ pub struct Terminal {
     pub rings: bool,
     #[serde(rename = "copy-on-select")]
     pub copies_on_select: bool,
+    #[serde(rename = "apps-can-copy")]
+    pub lets_programs_copy: bool,
     pub right_click: TerminalRightClick,
     pub asks_before_closing: bool,
     pub tabs: TerminalTabs,
@@ -1221,6 +1223,7 @@ impl Default for Terminal {
             shell: None,
             rings: true,
             copies_on_select: false,
+            lets_programs_copy: true,
             right_click: TerminalRightClick::default(),
             asks_before_closing: true,
             tabs: TerminalTabs::default(),
