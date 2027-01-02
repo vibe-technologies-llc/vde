@@ -407,6 +407,39 @@ fn nobody_can_write_more_than_was_offered() {
 }
 
 #[test]
+fn a_size_that_runs_over_the_largest_number_is_more_than_was_offered() {
+    let items = [file(&["a"], 1), file(&["b"], 9)];
+    let scratch = Scratch::new();
+
+    let mut taking = taking(&items, scratch.path());
+
+    taking.begin().unwrap();
+
+    for frame in [
+        CarryFrame::Begins {
+            index: 0,
+            item: items[0].clone(),
+            from: 0,
+        },
+        CarryFrame::Piece(&[7]),
+        CarryFrame::Ends(*blake3::hash(&[7]).as_bytes()),
+    ] {
+        taking.heard(&frame.written()).unwrap();
+    }
+
+    let larger = taking.heard(
+        &CarryFrame::Begins {
+            index: 1,
+            item: file(&["b"], u64::MAX),
+            from: 0,
+        }
+        .written(),
+    );
+
+    assert!(matches!(larger, Err(Fault::NotAsOffered { .. })));
+}
+
+#[test]
 fn a_place_to_go_on_from_that_does_not_exist_is_refused() {
     let items = [file(&["a"], 10)];
 

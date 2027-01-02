@@ -32,7 +32,7 @@ pub struct Settings {
 
 impl Settings {
     pub const GRACE: Duration = Duration::from_millis(1500);
-    pub const CODE_LIVES: Duration = Duration::from_mins(2);
+    pub const CODE_LIVES: Duration = Duration::from_mins(5);
 
     pub fn new(name: &str, kind: Kind) -> Self {
         Self {

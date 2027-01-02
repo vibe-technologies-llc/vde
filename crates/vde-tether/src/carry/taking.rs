@@ -147,7 +147,7 @@ impl Taking {
         if index >= self.count
             || item.path.is_empty()
             || offset > item.size()
-            || bytes - offset.min(bytes) + item.size() > self.bytes
+            || (bytes - offset.min(bytes)).saturating_add(item.size()) > self.bytes
         {
             return Err(Fault::NotAsOffered { index });
         }
