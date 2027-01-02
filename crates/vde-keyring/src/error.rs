@@ -89,7 +89,7 @@ impl From<vde_wallets::Error> for NotBroughtOver {
             vde_wallets::Error::NotThePassword => Self::NotThePassword,
             vde_wallets::Error::SealedWithGnuPg => Self::SealedWithGnuPg,
             error => Self::NotRead {
-                why: error.to_string(),
+                why: vde_words::reason(&error),
             },
         }
     }

@@ -168,7 +168,7 @@ impl Error {
             Some(io::ErrorKind::ReadOnlyFilesystem) => return words::drive_only_read().to_owned(),
             kind => kind
                 .and_then(reason_of)
-                .map_or_else(|| source.to_string(), str::to_owned),
+                .map_or_else(|| vde_words::reason(source), str::to_owned),
         };
 
         format!("{self}: {reason}")
@@ -186,7 +186,7 @@ impl Error {
             io::ErrorKind::StorageFull => words::drive_is_full().to_owned(),
             io::ErrorKind::QuotaExceeded => words::room_is_used_up().to_owned(),
             io::ErrorKind::ReadOnlyFilesystem => words::drive_only_read().to_owned(),
-            kind => reason_of(kind).map_or_else(|| source.to_string(), str::to_owned),
+            kind => reason_of(kind).map_or_else(|| vde_words::reason(source), str::to_owned),
         };
 
         Some(Fault {

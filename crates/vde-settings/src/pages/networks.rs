@@ -1836,7 +1836,9 @@ fn choose_a_vpn_file(takes_openvpn: bool, post: Post<Message>) {
             Ok(None) => {}
 
             Err(error) => {
-                post.send(Message::Failed(words::no_file_chosen(error)));
+                post.send(Message::Failed(words::no_file_chosen(vde_words::reason(
+                    &error,
+                ))));
             }
         }
     });
@@ -1871,7 +1873,9 @@ fn choose_a_picture(post: Post<Message>) {
             Ok(None) => {}
 
             Err(error) => {
-                post.send(Message::Failed(words::no_file_chosen(error)));
+                post.send(Message::Failed(words::no_file_chosen(vde_words::reason(
+                    &error,
+                ))));
             }
         }
     });

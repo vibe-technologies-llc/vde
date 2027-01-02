@@ -797,7 +797,9 @@ fn follow_the_lock(post: Post<Message>) {
 
         Err(error) => {
             eprintln!("vde-consent: whether the session is locked is not seen: {error}");
-            post.send(Message::Heard(Heard::Unreachable(error.to_string())));
+            post.send(Message::Heard(Heard::Unreachable(vde_words::reason(
+                &error,
+            ))));
         }
     }
 }

@@ -16,9 +16,9 @@ const MOST_FILES: usize = 500;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Unremembered {
-    #[error("{}", words::folder_not_made(folder.display(), source))]
+    #[error("{}", words::folder_not_made(folder.display(), vde_words::reason(source)))]
     Folder { folder: PathBuf, source: io::Error },
-    #[error("{}", words::file_not_private(file.display(), source))]
+    #[error("{}", words::file_not_private(file.display(), vde_words::reason(source)))]
     Private { file: PathBuf, source: io::Error },
     #[error(transparent)]
     Written(#[from] Unsaved),
