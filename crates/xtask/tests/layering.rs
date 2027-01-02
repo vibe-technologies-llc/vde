@@ -219,7 +219,13 @@ const ALLOWED: Allowed<'static> = &[
     ),
     (
         "vde-afar",
-        &["vde-core", "vde-phones-client", "vde-sftp", "vde-shares", "vde-tether"],
+        &[
+            "vde-core",
+            "vde-phones-client",
+            "vde-sftp",
+            "vde-shares",
+            "vde-tether",
+        ],
     ),
     ("vde-sftp", &[]),
     ("vde-secrets-client", &["vde-core", "vde-vault"]),
