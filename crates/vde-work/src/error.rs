@@ -31,6 +31,10 @@ pub enum Error {
     IntoItself { path: PathBuf },
     #[error("{}", words::not_a_name(name.display()))]
     NotAName { name: OsString },
+    #[error("{}", words::not_an_export(export))]
+    NotAnExport { export: String },
+    #[error("{}", words::not_a_port())]
+    NotAPort,
     #[error("{}", words::name_too_long(name.display()))]
     TooLong { name: OsString },
     #[error("{}", words::not_binned(path.display()))]

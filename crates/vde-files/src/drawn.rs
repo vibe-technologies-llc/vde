@@ -11,6 +11,7 @@ use std::{
 use vde_compress::{Part, PartSize, Said};
 use vde_core::{Secret, Size};
 use vde_picture::write_a_png;
+use vde_shares::{Joined, Neighbour, ShareKind};
 use vde_toolkit::{
     App, Desk, Offscreen,
     config::{Arranged, Settings},
@@ -18,7 +19,7 @@ use vde_toolkit::{
     theme::Appearance,
     widgets::Icon,
 };
-use vde_work::{Choosing, Clash, Format, How, Orders, Sort, Told, Way, Work};
+use vde_work::{Choosing, Clash, Format, How, Orders, Sort, Told, Way, Work, WriteAccess};
 
 use crate::{
     behind::Line,
@@ -26,6 +27,7 @@ use crate::{
     files::{Files, Message},
     packing::Packs,
     places::{Place, Places},
+    shares::Net,
 };
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/pictures");
@@ -436,6 +438,129 @@ fn what_is_asked_about_files_is_drawn() {
 
             write_a_png(&pixels, File::create(path).unwrap()).unwrap();
         }
+    }
+
+    fs::remove_dir_all(&scratch).unwrap();
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn nfs_shares_and_read_only_folder_are_drawn() {
+    let renderer = Renderer::open_to_draw().unwrap();
+    let scratch = env::temp_dir().join(format!("vde-files-nfs-{}", process::id()));
+    let folder = scratch.join("archive");
+
+    fs::create_dir_all(INTO).unwrap();
+    fs::create_dir_all(&folder).unwrap();
+
+    for name in [
+        "Field recordings 2026.flac",
+        "Harbour notes.txt",
+        "Old maps.pdf",
+        "Summer photographs",
+    ] {
+        if name.contains('.') {
+            fs::write(folder.join(name), vec![b'a'; 12_000]).unwrap();
+        } else {
+            fs::create_dir_all(folder.join(name)).unwrap();
+        }
+    }
+
+    let neighbours = vec![
+        Neighbour {
+            name: "studio-nas".to_owned(),
+            address: "10.0.0.20".to_owned(),
+            shares: true,
+            nfs_port: Some(2049),
+            ssh_port: Some(22),
+        },
+        Neighbour {
+            name: "archive-box".to_owned(),
+            address: "10.0.0.21".to_owned(),
+            shares: false,
+            nfs_port: Some(2049),
+            ssh_port: None,
+        },
+    ];
+    let joined = vec![Joined::Share {
+        kind: ShareKind::Nfs,
+        host: "studio-nas".to_owned(),
+        share: "/srv/archive".to_owned(),
+        at: folder.clone(),
+    }];
+    let other_owner = rustix::process::getuid().as_raw().wrapping_add(42);
+
+    for (look, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.files.arranged = Arranged::List;
+
+        let network = Files::new(folder.clone());
+        let measure = Offscreen::<Files>::measure_of(&renderer, &settings);
+
+        let mut window = Offscreen::of(network, &settings, measure);
+
+        window.is_sized(960, 620);
+        window.says(Message::Begun(Orders::default()));
+        window.says(Message::Placed(Arc::new(places())));
+
+        for _ in 0..ROUNDS {
+            thread::sleep(A_MOMENT);
+            window.hears_what_is_posted();
+        }
+
+        window.says(Message::Net(Net::Around(neighbours.clone())));
+        window.says(Message::Net(Net::Joined(joined.clone())));
+        window.says(Message::Net(Net::Connect));
+
+        for _ in 0..ROUNDS {
+            thread::sleep(A_MOMENT);
+            window.hears_what_is_posted();
+            window.pictured(&renderer).unwrap();
+        }
+
+        let path = Path::new(INTO).join(format!("{look}-nfs-network.png"));
+        let pixels = window.pictured(&renderer).unwrap();
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+
+        let read_only = Files::new(folder.clone());
+        let measure = Offscreen::<Files>::measure_of(&renderer, &settings);
+
+        let mut window = Offscreen::of(read_only, &settings, measure);
+
+        window.is_sized(960, 620);
+        window.says(Message::Begun(Orders::default()));
+        window.says(Message::Placed(Arc::new(places())));
+
+        for _ in 0..ROUNDS {
+            thread::sleep(A_MOMENT);
+            window.hears_what_is_posted();
+        }
+
+        {
+            let shown = Arc::make_mut(&mut window.app_mut().shown_mut().listing.folder);
+
+            shown.owner = Some(other_owner);
+            shown.write_access = WriteAccess::Denied;
+        }
+
+        window.says(Message::Net(Net::Around(neighbours.clone())));
+        window.says(Message::Net(Net::Joined(joined.clone())));
+
+        for _ in 0..ROUNDS {
+            thread::sleep(A_MOMENT);
+            window.hears_what_is_posted();
+            window.pictured(&renderer).unwrap();
+        }
+
+        let path = Path::new(INTO).join(format!("{look}-nfs-read-only.png"));
+        let pixels = window.pictured(&renderer).unwrap();
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
     }
 
     fs::remove_dir_all(&scratch).unwrap();

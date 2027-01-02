@@ -28,6 +28,7 @@ cargo xtask <task>
           `wheel down 3`, `wait 500`, `picture name`, `film name 12`, `plug 1280x720`, `unplug`
   drives-test what `vde-drives` does to drives, done to made-up ones in a virtual machine
   traffic-test what `vde-traffic` counts, over a made-up network in a virtual machine
+  nfs-test what `vde-helper` mounts over NFS, against a loopback server in a virtual machine
   pack    every program built for good and put where a system wants it, below
           `target/pack` or the folder named after it
   emoji   the names of emoji and symbols made anew from the files of Unicode and CLDR in the
@@ -52,6 +53,7 @@ pub enum Task {
     VmTry,
     DrivesTest,
     TrafficTest,
+    NfsTest,
     Pack,
     Emoji,
     Help,
@@ -222,7 +224,7 @@ impl Task {
             Self::Test => &[TEST],
             Self::Nested => &[BUILD_FOR_A_WINDOW],
             Self::Vm | Self::VmLogin | Self::VmTest | Self::VmTry => &[BUILD],
-            Self::TrafficTest => &[BUILD_THE_HELPER],
+            Self::TrafficTest | Self::NfsTest => &[BUILD_THE_HELPER],
             Self::Pack => &[RELEASE],
 
             Self::DrivesTest | Self::PhonesAndroid | Self::PhonesIos | Self::Emoji | Self::Help => {
@@ -253,6 +255,7 @@ pub fn parsed(words: impl IntoIterator<Item = String>) -> Result<Asked> {
         "vm-try" => Task::VmTry,
         "drives-test" => Task::DrivesTest,
         "traffic-test" => Task::TrafficTest,
+        "nfs-test" => Task::NfsTest,
         "pack" => Task::Pack,
         "emoji" => Task::Emoji,
         "help" => Task::Help,

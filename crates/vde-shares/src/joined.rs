@@ -13,6 +13,7 @@ use rustix::{
 };
 
 use crate::{
+    address::ShareKind,
     afar::{SUBTYPE, folder_of_the_computers},
     computer::Computer,
 };
@@ -22,6 +23,7 @@ pub(crate) const MOUNTED: &str = "/proc/self/mountinfo";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Joined {
     Share {
+        kind: ShareKind,
         host: String,
         share: String,
         at: PathBuf,
@@ -99,18 +101,37 @@ fn in_the_table(text: &str, computers: Option<&Path>) -> Vec<Joined> {
                     .map(|computer| Joined::Computer { computer, at });
             }
 
-            if !matches!(format, "cifs" | "smb3" | "nfs" | "nfs4") {
-                return None;
-            }
+            let share_kind = match format {
+                "cifs" | "smb3" => ShareKind::Smb,
+                "nfs" | "nfs4" => ShareKind::Nfs,
+                _ => return None,
+            };
 
-            let (host, share) = match source.strip_prefix("//") {
-                Some(rest) => rest.split_once('/')?,
-                None => source.split_once(":/")?,
+            let (host, share) = match share_kind {
+                ShareKind::Smb => {
+                    let (host, share) = source.strip_prefix("//")?.split_once('/')?;
+
+                    (host.to_owned(), share.to_owned())
+                }
+
+                ShareKind::Nfs => {
+                    let (host, path) = source.split_once(":/")?;
+                    let host = host.trim_matches(['[', ']']).to_owned();
+                    let path = path.trim_end_matches('/');
+                    let share = if path.is_empty() {
+                        "/".to_owned()
+                    } else {
+                        format!("/{path}")
+                    };
+
+                    (host, share)
+                }
             };
 
             Some(Joined::Share {
-                host: host.to_owned(),
-                share: share.to_owned(),
+                kind: share_kind,
+                host,
+                share,
                 at,
             })
         })
@@ -139,14 +160,16 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{Joined, in_the_table};
-    use crate::Computer;
+    use crate::{Computer, ShareKind};
 
     #[test]
     fn shares_are_found_among_what_is_mounted() {
         let text = "36 35 98:0 / / rw,noatime shared:1 - ext4 /dev/root rw\n\
                     90 36 0:50 / /run/My\\040Music rw,nosuid - cifs //box/My\\040Music rw\n\
-                    91 36 0:51 / /srv rw - nfs4 other:/srv/all rw\n";
-        let share = |host: &str, share: &str, at: &str| Joined::Share {
+                    91 36 0:51 / /srv rw - nfs4 other:/srv/all rw\n\
+                    92 36 0:52 / /mnt/root rw - nfs4 [fd00::1]:/ rw\n";
+        let share = |kind, host: &str, share: &str, at: &str| Joined::Share {
+            kind,
             host: host.to_owned(),
             share: share.to_owned(),
             at: PathBuf::from(at),
@@ -155,8 +178,9 @@ mod tests {
         assert_eq!(
             in_the_table(text, None),
             [
-                share("box", "My Music", "/run/My Music"),
-                share("other", "srv/all", "/srv"),
+                share(ShareKind::Smb, "box", "My Music", "/run/My Music"),
+                share(ShareKind::Nfs, "other", "/srv/all", "/srv"),
+                share(ShareKind::Nfs, "fd00::1", "/", "/mnt/root"),
             ]
         );
     }

@@ -24,7 +24,7 @@ use crate::{
     error::{Error, Result},
     folder::Folder,
     said,
-    share::{self, ToJoin},
+    share::{self, ToJoin, ToJoinNfs},
     trouble::Trouble,
     work::{Outcome, Work},
 };
@@ -37,8 +37,9 @@ enum Request {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-enum Errand {
+pub(crate) enum Errand {
     Join(ToJoin),
+    JoinNfs(ToJoinNfs),
     PartWith(#[serde(with = "said::path")] PathBuf),
 }
 
@@ -183,6 +184,10 @@ pub fn join(to_join: ToJoin) -> std::result::Result<PathBuf, Trouble> {
     run(Errand::Join(to_join))
 }
 
+pub fn join_nfs(to_join: ToJoinNfs) -> std::result::Result<PathBuf, Trouble> {
+    run(Errand::JoinNfs(to_join))
+}
+
 pub fn part_with(share: PathBuf) -> std::result::Result<PathBuf, Trouble> {
     run(Errand::PartWith(share))
 }
@@ -190,6 +195,7 @@ pub fn part_with(share: PathBuf) -> std::result::Result<PathBuf, Trouble> {
 pub fn serve_shares(mut from: impl Read, mut into: impl Write) -> Result<()> {
     let done = match hear_secret(&mut from)? {
         Errand::Join(to_join) => to_join.join(),
+        Errand::JoinNfs(to_join) => to_join.join(),
         Errand::PartWith(path) => share::part_with(&path).map(|()| path),
     };
 
@@ -342,7 +348,7 @@ mod tests {
     use crate::{
         bin::Bin,
         scratch::Scratch,
-        share::ToJoin,
+        share::{NfsVersion, ToJoin, ToJoinNfs},
         work::{Done, Work},
     };
 
@@ -385,6 +391,27 @@ mod tests {
 
         assert_eq!(heard, to_join);
         assert_eq!(heard.password.reveal(), "hunter2");
+    }
+
+    #[test]
+    fn an_nfs_share_to_join_goes_over_the_pipe_and_back() {
+        let to_join = ToJoinNfs {
+            host: "nas".to_owned(),
+            export: "/srv/music".to_owned(),
+            port: Some(2049),
+            mount_port: Some(20048),
+            version: NfsVersion::V4_2,
+        };
+        let errand = Errand::JoinNfs(to_join.clone());
+        let (mut from, mut into) = io::pipe().unwrap();
+
+        say_secret(&mut into, &errand).unwrap();
+
+        let Errand::JoinNfs(heard) = hear_secret(&mut from).unwrap() else {
+            panic!("not an nfs join errand");
+        };
+
+        assert_eq!(heard, to_join);
     }
 
     #[test]

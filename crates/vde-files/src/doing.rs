@@ -985,6 +985,15 @@ impl Files {
             return;
         }
 
+        if is_denied
+            && is_on_a_share
+            && let Some(note) = self.shares.nfs_denied_writing(&self.shown().listing.folder)
+        {
+            desk.say(note);
+            self.leave_once_done(desk);
+            return;
+        }
+
         if let Some(work) =
             work.filter(|_| is_denied && !is_on_a_share && self.admin.helper().is_none())
         {
@@ -2129,6 +2138,7 @@ mod tests {
             let mut desk = Desk::default();
 
             files.shares.joined = vec![Joined::Share {
+                kind: vde_shares::ShareKind::Smb,
                 host: "box".to_owned(),
                 share: "share".to_owned(),
                 at: share.clone(),

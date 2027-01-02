@@ -6,7 +6,7 @@ use std::{
 
 use vde_core::Chord;
 use vde_programs::{FOLDER, Kinds, Openers};
-use vde_shares::{Computer, Joined};
+use vde_shares::{Joined, Neighbour};
 use vde_status::{Drive, Make};
 use vde_toolkit::{
     OwnAsked, Pick,
@@ -551,12 +551,32 @@ pub fn of_a_drive(drive: &Drive) -> Menu {
         .collect()
 }
 
-pub fn of_a_neighbour(computer: &Computer) -> Menu {
-    vec![vec![entry(
-        Icon::Network,
-        words::computer_over_ssh(),
-        Message::Net(Net::Reach(computer.clone())),
-    )]]
+pub fn of_a_neighbour(neighbour: &Neighbour) -> Menu {
+    let mut entries = Vec::new();
+
+    if neighbour.shares
+        && let Some(address) = neighbour.nfs_address()
+    {
+        entries.push(entry(
+            Icon::Network,
+            words::share_over_nfs(),
+            Message::Net(Net::Visit(address)),
+        ));
+    }
+
+    if let Some(computer) = neighbour.computer() {
+        entries.push(entry(
+            Icon::Network,
+            words::computer_over_ssh(),
+            Message::Net(Net::Reach(computer)),
+        ));
+    }
+
+    if entries.is_empty() {
+        Vec::new()
+    } else {
+        vec![entries]
+    }
 }
 
 pub fn of_a_share(share: &Joined) -> Menu {

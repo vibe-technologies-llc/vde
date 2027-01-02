@@ -1,5 +1,6 @@
 use std::{
-    env,
+    env, fs,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     thread,
 };
@@ -7,11 +8,11 @@ use std::{
 use vde_core::Secret;
 use vde_shares::{
     Address, Arrived, CallOff, Computer, Error, Joined, KeyringLine, Knocked, Login, Meant,
-    Neighbour, Neighbours, Place, Share, Unreached, knocked, look_for_windows_computers, shares_of,
-    try_the_door,
+    Neighbour, Neighbours, Place, Share, ShareKind, Unreached, knocked, look_for_windows_computers,
+    nfs_shares_of, shares_of, try_the_door,
 };
 use vde_toolkit::{Desk, Post};
-use vde_work::{ToJoin, Trouble, Why};
+use vde_work::{Folder, NfsVersion, ToJoin, ToJoinNfs, Trouble, Why, WriteAccess};
 
 use crate::{
     files::{Files, Message, told},
@@ -34,7 +35,8 @@ pub enum Net {
     Remembered(u64, Login, bool),
     NotKept(String),
     Listed(u64, Result<Vec<Share>, Shut>),
-    Open(String),
+    ListedNfs(u64, Result<(Vec<Share>, Option<u16>), Shut>),
+    Open(ShareKind, String),
     IsLetIn(u64, Result<(), Shut>),
     IsJoined(u64, Result<PathBuf, Trouble>),
     LetGo(PathBuf),
@@ -74,6 +76,7 @@ pub struct Visit {
     pub stage: Stage,
     pub trouble: Option<String>,
     pub remembers: bool,
+    pub mount_port: Option<u16>,
     has_signed_in: bool,
     kept_was_wrong: bool,
 }
@@ -135,6 +138,7 @@ impl Visit {
             stage: Stage::Address,
             trouble: None,
             remembers: false,
+            mount_port: None,
             has_signed_in: false,
             kept_was_wrong: false,
         }
@@ -264,6 +268,17 @@ impl Shares {
 
     pub fn short_name_of<'a>(&'a self, joined: &'a Joined) -> &'a str {
         match joined {
+            Joined::Share {
+                kind: ShareKind::Nfs,
+                host,
+                share,
+                ..
+            } => share
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .filter(|part| !part.is_empty())
+                .unwrap_or_else(|| self.called(host)),
             Joined::Share { share, .. } => share,
             Joined::Computer { computer, .. } => self.called(computer.host()),
         }
@@ -273,6 +288,77 @@ impl Shares {
         self.joined
             .iter()
             .any(|joined| path.starts_with(joined.at()))
+    }
+
+    pub fn is_smb(&self, path: &Path) -> bool {
+        self.joined.iter().any(|joined| {
+            matches!(
+                joined,
+                Joined::Share {
+                    kind: ShareKind::Smb,
+                    at,
+                    ..
+                } if path.starts_with(at)
+            )
+        })
+    }
+
+    pub fn is_nfs(&self, path: &Path) -> bool {
+        self.joined.iter().any(|joined| {
+            matches!(
+                joined,
+                Joined::Share {
+                    kind: ShareKind::Nfs,
+                    at,
+                    ..
+                } if path.starts_with(at)
+            )
+        })
+    }
+
+    pub fn nfs_read_only_note(&self, folder: &Folder) -> Option<String> {
+        if !self.is_nfs(&folder.path) {
+            return None;
+        }
+
+        let yours = rustix::process::getuid().as_raw();
+
+        match folder.write_access {
+            WriteAccess::Allowed => None,
+            WriteAccess::ReadOnly => Some(words::nfs_exported_read_only().to_owned()),
+            WriteAccess::Denied => Some(match folder.owner {
+                Some(owner) if owner != yours => words::nfs_read_only_owner(owner, yours),
+                _ => words::nfs_read_only(yours),
+            }),
+        }
+    }
+
+    pub fn nfs_denied_reading(&self, path: &Path) -> Option<String> {
+        if !self.is_nfs(path) {
+            return None;
+        }
+
+        let yours = rustix::process::getuid().as_raw();
+        let name = vde_work::name_of(path);
+        let owner = fs::metadata(path).ok().map(|about| about.uid());
+
+        Some(match owner {
+            Some(owner) if owner != yours => words::nfs_cannot_read_owner(name, owner, yours),
+            _ => words::nfs_cannot_read(name, yours),
+        })
+    }
+
+    pub fn nfs_denied_writing(&self, folder: &Folder) -> Option<String> {
+        if !self.is_nfs(&folder.path) {
+            return None;
+        }
+
+        let yours = rustix::process::getuid().as_raw();
+
+        Some(match folder.owner {
+            Some(owner) if owner != yours => words::nfs_cannot_write_owner(owner, yours),
+            _ => words::nfs_cannot_write(yours),
+        })
     }
 
     pub fn computer_holding(&self, path: &Path) -> Option<(Computer, PathBuf)> {
@@ -290,11 +376,16 @@ impl Shares {
 
         self.joined.iter().find_map(|joined| match joined {
             Joined::Share {
+                kind,
                 host,
                 share: joined_share,
                 at,
-            } if host.eq_ignore_ascii_case(&address.host)
-                && joined_share.eq_ignore_ascii_case(share) =>
+            } if *kind == address.kind
+                && host.eq_ignore_ascii_case(&address.host)
+                && match kind {
+                    ShareKind::Smb => joined_share.eq_ignore_ascii_case(share),
+                    ShareKind::Nfs => joined_share == share,
+                } =>
             {
                 Some(at.join(&address.below))
             }
@@ -406,19 +497,21 @@ impl Files {
                 }
             }
 
-            Net::Open(share) => {
+            Net::Open(kind, share) => {
                 if let Some(address) = self
                     .shares
                     .visit
                     .as_mut()
                     .and_then(|visit| visit.address.as_mut())
                 {
+                    address.kind = kind;
                     address.share = Some(share);
 
                     let address = address.clone();
 
                     match self.shares.opened(&address) {
                         Some(path) => self.arrive(path, desk),
+                        None if address.is_nfs() => self.join_nfs(desk),
                         None => self.knock(desk),
                     }
                 }
@@ -427,6 +520,18 @@ impl Files {
             Net::Listed(number, listed) if number == self.shares.number => match listed {
                 Ok(shares) => {
                     self.keep_the_password(desk);
+                    self.reach(Stage::Shares(shares), None);
+                }
+
+                Err(shut) => self.be_shut_out(shut),
+            },
+
+            Net::ListedNfs(number, listed) if number == self.shares.number => match listed {
+                Ok((shares, mount_port)) => {
+                    if let Some(visit) = &mut self.shares.visit {
+                        visit.mount_port = mount_port;
+                    }
+
                     self.reach(Stage::Shares(shares), None);
                 }
 
@@ -459,7 +564,11 @@ impl Files {
                 }
             }
 
-            Net::Listed(..) | Net::IsLetIn(..) | Net::IsJoined(..) | Net::IsReached(..) => {}
+            Net::Listed(..)
+            | Net::ListedNfs(..)
+            | Net::IsLetIn(..)
+            | Net::IsJoined(..)
+            | Net::IsReached(..) => {}
 
             Net::LetGo(at) => {
                 let post = desk.post();
@@ -492,6 +601,29 @@ impl Files {
             return;
         }
 
+        if address.is_nfs() {
+            let has_path = address.share.is_some();
+
+            if !has_path && !self.shares.is_at_the_door() {
+                desk.raise(view::VISITING);
+            }
+
+            self.shares.drop_the_visit();
+            self.shares.visit = Some(Visit {
+                typed: address.to_string(),
+                address: Some(address),
+                ..Visit::new()
+            });
+
+            if has_path {
+                self.join_nfs(desk);
+            } else {
+                self.list_nfs(desk);
+            }
+
+            return;
+        }
+
         let name = address
             .person
             .clone()
@@ -513,6 +645,74 @@ impl Files {
             ..Visit::new()
         });
         self.knock(desk);
+    }
+
+    fn list_nfs(&mut self, desk: &Desk<Message>) {
+        self.shares.number += 1;
+
+        let number = self.shares.number;
+        let Some(visit) = &mut self.shares.visit else {
+            return;
+        };
+        let Some(address) = visit.address.clone() else {
+            return;
+        };
+        let post = desk.post();
+
+        visit.stage = Stage::Asking;
+        visit.trouble = None;
+        thread::spawn(move || {
+            let listed = nfs_shares_of(&address.host, address.port)
+                .map(|listed| {
+                    let shares = listed
+                        .exports
+                        .into_iter()
+                        .map(|export| Share {
+                            kind: ShareKind::Nfs,
+                            name: export.path,
+                            about: export.groups.join(", "),
+                        })
+                        .collect();
+
+                    (shares, listed.mount_port)
+                })
+                .map_err(Shut::from);
+
+            post.send(Message::Net(Net::ListedNfs(number, listed)));
+        });
+    }
+
+    fn join_nfs(&mut self, desk: &mut Desk<Message>) {
+        self.shares.number += 1;
+
+        let number = self.shares.number;
+        let Some(visit) = &mut self.shares.visit else {
+            return;
+        };
+        let Some(address) = visit.address.clone() else {
+            return;
+        };
+        let Some(export) = address.share else {
+            return;
+        };
+
+        let to_join = ToJoinNfs {
+            host: address.host,
+            export,
+            port: address.port,
+            mount_port: visit.mount_port,
+            version: NfsVersion::Auto,
+        };
+        let post = desk.post();
+
+        visit.stage = Stage::Joining;
+        desk.leave_the_leaf();
+        thread::spawn(move || {
+            post.send(Message::Net(Net::IsJoined(
+                number,
+                vde_work::join_nfs(to_join),
+            )))
+        });
     }
 
     fn reach_a_computer(&mut self, computer: Computer, desk: &mut Desk<Message>) {
@@ -823,9 +1023,10 @@ mod tests {
     use vde_core::Secret;
     use vde_shares::{
         Address, Arrived, CallOff, Computer, Joined, Keyring, KeyringError, KeyringLine, Login,
-        Meant, Neighbour, Share, Unreached,
+        Meant, Neighbour, Share, ShareKind, Unreached,
     };
     use vde_toolkit::{App, Desk, Keys, Post};
+    use vde_work::{Folder, WriteAccess};
 
     use super::{Field, LookBy, Net, ReachBy, Shares, Shut, Stage, Visit, meant};
     use crate::{
@@ -932,6 +1133,7 @@ mod tests {
             name: name.to_owned(),
             address: address.to_owned(),
             shares: true,
+            nfs_port: None,
             ssh_port: None,
         }
     }
@@ -1208,11 +1410,15 @@ mod tests {
         let (mut files, mut desk) = a_visit(Stage::Shares(Vec::new()));
 
         files.shares.joined = vec![Joined::Share {
+            kind: ShareKind::Smb,
             host: "127.0.0.77".to_owned(),
             share: "Music".to_owned(),
             at: PathBuf::from("/usr"),
         }];
-        files.update(Message::Net(Net::Open("music".to_owned())), &mut desk);
+        files.update(
+            Message::Net(Net::Open(ShareKind::Smb, "music".to_owned())),
+            &mut desk,
+        );
 
         assert!(files.shares.visit.is_none());
         assert_eq!(
@@ -1355,6 +1561,86 @@ mod tests {
 
         assert!(at_the_door(&files).trouble.is_some());
         assert!(!at_the_door(&files).is_put_aside);
+    }
+
+    #[test]
+    fn nfs_addresses_short_names_and_read_only_notes_explain_what_the_server_means() {
+        let nfs = Address::read("nfs://nas/srv/music").map(Meant::from);
+
+        assert_eq!(meant("nfs://nas/srv/music"), nfs);
+        assert_eq!(meant("nas:/srv/music"), nfs);
+
+        let shares = Shares {
+            joined: vec![
+                Joined::Share {
+                    kind: ShareKind::Nfs,
+                    host: "nas".to_owned(),
+                    share: "/srv/music".to_owned(),
+                    at: PathBuf::from("/run/vde/shares/7/nfs:nas/music"),
+                },
+                Joined::Share {
+                    kind: ShareKind::Nfs,
+                    host: "nas".to_owned(),
+                    share: "/".to_owned(),
+                    at: PathBuf::from("/run/vde/shares/7/nfs:nas/root"),
+                },
+            ],
+            ..Shares::default()
+        };
+
+        assert_eq!(shares.short_name_of(&shares.joined[0]), "music");
+        assert_eq!(shares.short_name_of(&shares.joined[1]), "nas");
+        assert_eq!(
+            shares.opened(&Address::read("nfs://nas/srv/music").unwrap()),
+            Some(PathBuf::from("/run/vde/shares/7/nfs:nas/music"))
+        );
+        assert_eq!(
+            shares.opened(&Address::read("nfs://nas/srv/Music").unwrap()),
+            None
+        );
+
+        let yours = rustix::process::getuid().as_raw();
+        let other_owner = yours.wrapping_add(1);
+        let folder = |write_access, owner| Folder {
+            path: PathBuf::from("/run/vde/shares/7/nfs:nas/music/albums"),
+            owner,
+            write_access,
+            ..Folder::default()
+        };
+
+        assert_eq!(
+            shares.nfs_read_only_note(&folder(WriteAccess::Allowed, Some(other_owner))),
+            None
+        );
+        assert_eq!(
+            shares
+                .nfs_read_only_note(&folder(WriteAccess::ReadOnly, Some(other_owner)))
+                .as_deref(),
+            Some("Read-only: the server shared this folder for reading only.")
+        );
+        assert_eq!(
+            shares
+                .nfs_read_only_note(&folder(WriteAccess::Denied, Some(other_owner)))
+                .as_deref(),
+            Some(
+                format!(
+                    "Read-only: this folder belongs to user ID {other_owner} on the server, \
+                     while yours is {yours}."
+                )
+                .as_str()
+            )
+        );
+        assert_eq!(
+            shares
+                .nfs_read_only_note(&folder(WriteAccess::Denied, Some(yours)))
+                .as_deref(),
+            Some(
+                format!(
+                    "Read-only: the server does not allow user ID {yours} to change this folder."
+                )
+                .as_str()
+            )
+        );
     }
 
     #[test]

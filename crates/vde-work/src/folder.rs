@@ -13,6 +13,10 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use rustix::{
+    fs::{Access, access},
+    io::Errno,
+};
 use serde::{Deserialize, Serialize};
 use vde_config::{Files, Sorted};
 use vde_programs::{FOLDER, Mimes};
@@ -54,6 +58,14 @@ enum Part {
     Words(String),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub enum WriteAccess {
+    #[default]
+    Allowed,
+    ReadOnly,
+    Denied,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Folder {
     #[serde(with = "said::path")]
@@ -66,6 +78,8 @@ pub struct Folder {
     pub bin: Option<PathBuf>,
     pub is_far_away: bool,
     pub changed: i64,
+    pub owner: Option<u32>,
+    pub write_access: WriteAccess,
     #[serde(skip)]
     pub gathered_from: Vec<PathBuf>,
 }
@@ -268,7 +282,10 @@ impl Folder {
             Default::default()
         };
 
-        let changed = fs::metadata(&path).map_or(0, |about| about.mtime());
+        let about = fs::metadata(&path).ok();
+        let changed = about.as_ref().map_or(0, Metadata::mtime);
+        let owner = about.as_ref().map(Metadata::uid);
+        let write_access = write_access_of(&path);
 
         match entries_of(&path, mimes) {
             Ok(mut entries) => {
@@ -300,6 +317,8 @@ impl Folder {
                         .map(Path::to_path_buf),
                     is_far_away: is_far_away(&path),
                     changed,
+                    owner,
+                    write_access,
                     path,
                     entries,
                     kinds,
@@ -563,6 +582,15 @@ fn heard_in_time<T: Send + 'static>(
     }
 
     heard
+}
+
+fn write_access_of(path: &Path) -> WriteAccess {
+    match access(path, Access::WRITE_OK) {
+        Ok(()) => WriteAccess::Allowed,
+        Err(Errno::ROFS) => WriteAccess::ReadOnly,
+        Err(Errno::ACCESS | Errno::PERM) => WriteAccess::Denied,
+        Err(_) => WriteAccess::Allowed,
+    }
 }
 
 fn entries_of(path: &Path, mimes: &Mimes) -> io::Result<Vec<Entry>> {
@@ -911,6 +939,8 @@ mod tests {
             bin: None,
             is_far_away: false,
             changed: 0,
+            owner: None,
+            write_access: super::WriteAccess::Allowed,
             gathered_from: Vec::new(),
         };
 

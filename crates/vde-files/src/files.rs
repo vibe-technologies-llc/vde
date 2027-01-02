@@ -503,6 +503,11 @@ impl Files {
                     }
 
                     (None, _) => {
+                        let denied_nfs = seen
+                            .asked
+                            .as_ref()
+                            .filter(|_| trouble.why == Why::Denied)
+                            .and_then(|asked| self.shares.nfs_denied_reading(&asked.path));
                         let lost = seen
                             .asked
                             .take()
@@ -513,12 +518,13 @@ impl Files {
                                 Some((computer, at, asked.path))
                             });
 
-                        match lost {
-                            Some((computer, at, path)) => {
+                        match (lost, denied_nfs) {
+                            (Some((computer, at, path)), _) => {
                                 self.offer_to_reach_again(&computer, at, &path, desk);
                             }
 
-                            None => desk.say(trouble.told),
+                            (None, Some(note)) => desk.say(note),
+                            (None, None) => desk.say(trouble.told),
                         }
                     }
                 }

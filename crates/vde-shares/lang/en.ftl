@@ -2,6 +2,7 @@ wants-a-login = { $host } requires a user name and password
 host-not-found = { $host } could not be found
 no-such-share = { $host } has no share named { $share }
 no-answer = { $host } did not answer
+nfs-kerberos-not-supported = { $host } requires Kerberos, which is not supported
 refused = { $host } denied access: { $why }
 keyring-not-there = The keyring is not available: { $why }
 keyring-refused = The keyring denied access: { $why }

@@ -2,6 +2,7 @@ mod drives;
 mod emoji;
 mod headset;
 mod nested;
+mod nfs;
 mod pack;
 mod phones;
 mod run;
@@ -57,6 +58,7 @@ fn done() -> Result<()> {
         Task::VmTry => trying::tried(&program),
         Task::DrivesTest => drives::tested(),
         Task::TrafficTest => traffic::tested(),
+        Task::NfsTest => nfs::tested(),
         Task::Pack => pack::packed(program.first().map(String::as_str)),
         Task::PhonesAndroid => phones::built_for_android(),
         Task::PhonesIos => phones::built_for_iphones(),

@@ -3,7 +3,10 @@ use std::time::Duration;
 use smb2::{ClientConfig, SmbClient};
 use vde_core::Secret;
 
-use crate::error::{Error, Result};
+use crate::{
+    address::ShareKind,
+    error::{Error, Result},
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Login {
@@ -13,6 +16,7 @@ pub struct Login {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Share {
+    pub kind: ShareKind,
     pub name: String,
     pub about: String,
 }
@@ -41,6 +45,7 @@ pub fn shares_of(host: &str, login: &Login) -> Result<Vec<Share>> {
         .map_err(|source| Error::told_by(host, None, source))?
         .into_iter()
         .map(|share| Share {
+            kind: ShareKind::Smb,
             name: share.name,
             about: share.comment,
         })

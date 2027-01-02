@@ -129,6 +129,7 @@ impl Round {
                 name,
                 address,
                 shares: true,
+                nfs_port: None,
                 ssh_port: None,
             });
         });
@@ -524,6 +525,7 @@ mod tests {
             name: name.to_owned(),
             address: "127.0.0.1".to_owned(),
             shares: true,
+            nfs_port: None,
             ssh_port: None,
         }
     }

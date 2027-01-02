@@ -377,10 +377,13 @@ copies is marked as a secret and taken back after half a minute. The service kno
 can read only of a process that may be dumped, so this window closes itself to the others once the service has answered it,
 not before. What is removed is held back in the window while Undo is offered, and carried out when it closes or locks.
 
-**Shares of the network are folders like any other.** `vde-shares` finds computers over mDNS, lists what they share and
+**Shares of the network are folders like any other.** `vde-shares` finds computers over mDNS (`_smb._tcp`, `_nfs._tcp`
+and `_sftp-ssh._tcp`, combining a computer that offers more than one into a single entry), lists what they share and
 tries the door without any right over the machine; only then does `vde-helper`, started for that one errand, have the
-kernel mount the share below `/run/vde/shares`, for that person alone and with nothing on it trusted as a program of root
-or a device. Every program sees the files, and the file manager needs no second way to copy them.
+kernel mount the share below `/run/vde/shares/<uid>`, with `nosuid`, `nodev` and `soft`. The folders down to it belong to root and
+nobody else may write there, or a person could put a link in place of one and have root mount or unmount elsewhere. They are opened
+one by one with `O_NOFOLLOW`. The files of SMB are shown as that person's alone; over NFS the server goes by the number of whoever
+asks, also for other people of this computer. Every program sees the files, and the file manager needs no second way to copy them.
 A computer of Windows tells nothing over mDNS. It is asked for by WS-Discovery (`discovery.rs`), only once somebody is about to
 connect and for a few seconds, with a message that says nothing of this computer, and its name is asked for at the address it
 answered from and no other. What it sends is read by a small reader of our own (`envelope.rs`) that takes only so much.
@@ -389,6 +392,17 @@ A password is kept only where the person ticked that, in the keyring over `org.f
 the computer says it is wrong.
 A guest knocks only where no name was said: one that was typed, or stands before the address, is tried as it is, with no password
 too. The kernel takes one address for a mount, so of a computer with several `vde-helper` asks each in turn and gives the kernel the first that answers.
+**Shares over NFS need no `nfs-utils` (`mount.nfs`).** Addresses typed as `nfs://host/path` or `host:/path` connect without
+discovery. To list exports, `vde-shares` speaks ONC RPC and XDR itself (`rpc.rs`, `nfs.rs`) with strict bounds on lengths,
+fragment counts, item counts, control characters and total wait time: it asks `rpcbind` on port 111 (or tries port 20048
+directly) and calls MOUNT `EXPORT` for v3, or sends an NFSv4 `COMPOUND` (`PUTROOTFH` and `READDIR`) on port 2049, offering
+`/` when a server answers NFSv4 `NULL` without allowing an unprivileged root listing. `vde-helper` checks host, export path,
+ports and version anew (refusing commas, whitespace, control characters and `..`), mounts straight through `fsopen`, `fsconfig`,
+`fsmount` and `move_mount` with `sec=sys`, `soft`, `timeo=50` and `retrans=2` (trying NFSv4.2 down to 4.0 with `clientaddr`,
+then v3 with `nolock`, `mountproto`, `mountvers=3` and `mountaddr`), and unmounts only what lies directly below that person's
+folder. Kerberos is not supported and is refused in plain words. Because `AUTH_SYS` goes by numeric user IDs on the server,
+Files checks write access on the folder it reads and shows a plain note comparing the server's owner ID to the user's own
+whenever an NFS folder cannot be written to or opened.
 **Another computer over SSH is a folder too** (`vde-afar`). It is the `ssh` of the system that connects, started with the
 subsystem `sftp`, so the person's keys, configuration, agent and known hosts count, and what `ssh` asks goes to `vde-askpass`:
 VDE has no SSH and no cryptography of its own. Who, where and which port are refused unless they are plain names, and stand

@@ -16,6 +16,8 @@ pub enum Error {
     NoSuchShare { host: String, share: String },
     #[error("{}", words::no_answer(host))]
     NoAnswer { host: String },
+    #[error("{}", words::nfs_kerberos_not_supported(host))]
+    KerberosNotSupported { host: String },
     #[error("{}", words::refused(host, source))]
     Refused {
         host: String,

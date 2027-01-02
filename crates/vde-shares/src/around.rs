@@ -5,9 +5,10 @@ use zbus::{
     Connection, MatchRule, Message, MessageStream, OwnedObjectPath, block_on, message::Type,
 };
 
-use crate::computer::Computer;
+use crate::{address::Address, computer::Computer};
 
 const SHARES: &str = "_smb._tcp";
+const NFS: &str = "_nfs._tcp";
 const FILES_OVER_SSH: &str = "_sftp-ssh._tcp";
 const AVAHI: &str = "org.freedesktop.Avahi";
 const SERVER: &str = "org.freedesktop.Avahi.Server";
@@ -20,6 +21,7 @@ pub struct Neighbour {
     pub name: String,
     pub address: String,
     pub shares: bool,
+    pub nfs_port: Option<u16>,
     pub ssh_port: Option<u16>,
 }
 
@@ -45,6 +47,12 @@ type Resolved = (
 impl Neighbour {
     pub fn computer(&self) -> Option<Computer> {
         Computer::announced(&self.address, self.ssh_port?)
+    }
+
+    pub fn nfs_address(&self) -> Option<Address> {
+        let port = self.nfs_port?;
+
+        Some(Address::of_nfs_host(&self.address, Some(port)))
     }
 }
 
@@ -87,7 +95,7 @@ async fn look_around(told: &impl Fn(Vec<Neighbour>) -> bool) -> zbus::Result<boo
     let mut heard = MessageStream::for_match_rule(rule, &connection, MOST_AT_ONCE).await?;
     let mut around = Around::new();
 
-    for kind in [SHARES, FILES_OVER_SSH] {
+    for kind in [SHARES, NFS, FILES_OVER_SSH] {
         let _: OwnedObjectPath = connection
             .call_method(
                 Some(AVAHI),
@@ -166,6 +174,7 @@ fn listed(around: &Around) -> Vec<Neighbour> {
                 name: name.clone(),
                 address: address.clone(),
                 shares: false,
+                nfs_port: None,
                 ssh_port: None,
             });
         }
@@ -177,6 +186,12 @@ fn listed(around: &Around) -> Vec<Neighbour> {
         if kind == SHARES && !neighbour.shares {
             neighbour.shares = true;
             neighbour.address.clone_from(address);
+        } else if kind == NFS {
+            if !neighbour.shares && neighbour.nfs_port.is_none() {
+                neighbour.address.clone_from(address);
+            }
+
+            neighbour.nfs_port.get_or_insert(*port);
         } else if kind == FILES_OVER_SSH {
             neighbour.ssh_port.get_or_insert(*port);
         }
@@ -187,8 +202,8 @@ fn listed(around: &Around) -> Vec<Neighbour> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Around, FILES_OVER_SSH, Neighbour, SHARES, listed};
-    use crate::Computer;
+    use super::{Around, FILES_OVER_SSH, NFS, Neighbour, SHARES, listed};
+    use crate::{Address, Computer};
 
     fn heard(
         name: &str,
@@ -203,11 +218,18 @@ mod tests {
         )
     }
 
-    fn neighbour(name: &str, address: &str, shares: bool, ssh_port: Option<u16>) -> Neighbour {
+    fn neighbour(
+        name: &str,
+        address: &str,
+        shares: bool,
+        nfs_port: Option<u16>,
+        ssh_port: Option<u16>,
+    ) -> Neighbour {
         Neighbour {
             name: name.to_owned(),
             address: address.to_owned(),
             shares,
+            nfs_port,
             ssh_port,
         }
     }
@@ -224,8 +246,8 @@ mod tests {
         assert_eq!(
             listed(&around),
             [
-                neighbour("nas", "10.0.0.2", true, None),
-                neighbour("tower", "10.0.0.3", true, None),
+                neighbour("nas", "10.0.0.2", true, None, None),
+                neighbour("tower", "10.0.0.3", true, None, None),
             ]
         );
     }
@@ -243,11 +265,33 @@ mod tests {
         assert_eq!(
             all,
             [
-                neighbour("nas", "10.0.0.2", true, Some(22)),
-                neighbour("pi", "10.0.0.4", false, Some(2022)),
+                neighbour("nas", "10.0.0.2", true, None, Some(22)),
+                neighbour("pi", "10.0.0.4", false, None, Some(2022)),
             ]
         );
         assert_eq!(all[1].computer(), Computer::read("sftp://10.0.0.4:2022"));
         assert_eq!(all[0].computer(), Computer::read("sftp://10.0.0.2"));
+    }
+
+    #[test]
+    fn a_computer_that_offers_smb_and_nfs_is_shown_once_with_both() {
+        let around: Around = [
+            heard("nas", 2, NFS, "10.0.0.2", 2049),
+            heard("nas", 2, SHARES, "10.0.0.2", 445),
+            heard("nas", 2, FILES_OVER_SSH, "10.0.0.2", 22),
+            heard("storage", 2, NFS, "10.0.0.5", 12049),
+        ]
+        .into();
+        let all = listed(&around);
+
+        assert_eq!(
+            all,
+            [
+                neighbour("nas", "10.0.0.2", true, Some(2049), Some(22)),
+                neighbour("storage", "10.0.0.5", false, Some(12049), None),
+            ]
+        );
+        assert_eq!(all[0].nfs_address(), Address::read("nfs://10.0.0.2"));
+        assert_eq!(all[1].nfs_address(), Address::read("nfs://10.0.0.5:12049"));
     }
 }

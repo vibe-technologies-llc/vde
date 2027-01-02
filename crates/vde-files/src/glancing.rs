@@ -194,15 +194,15 @@ impl Files {
         } else {
             Vec::new()
         };
-        let (of_computers, of_shares): (Vec<_>, Vec<_>) = folders
+        let (of_smb, polled): (Vec<_>, Vec<_>) = folders
             .into_iter()
-            .partition(|(folder, _)| self.shares.computer_holding(folder).is_some());
+            .partition(|(folder, _)| self.shares.is_smb(folder));
         let post = desk.post();
         let told = move |folder| post.send(Message::Changed(folder));
 
         self.glances
-            .listen_at(of_shares, &self.shares.keyring, told.clone());
-        self.glances.cast_at(of_computers, told);
+            .listen_at(of_smb, &self.shares.keyring, told.clone());
+        self.glances.cast_at(polled, told);
     }
 
     fn far_folders_in_view(&self) -> Vec<(PathBuf, i64)> {
@@ -241,7 +241,7 @@ mod tests {
         time::{Duration, Instant, SystemTime},
     };
 
-    use vde_shares::{Computer, Joined};
+    use vde_shares::{Computer, Joined, ShareKind};
     use vde_toolkit::{App, Desk};
     use vde_work::Orders;
 
@@ -313,8 +313,21 @@ mod tests {
         at_what_is_joined(
             scratch,
             Joined::Share {
+                kind: ShareKind::Smb,
                 host: "box".to_owned(),
                 share: "photos".to_owned(),
+                at: scratch.0.clone(),
+            },
+        )
+    }
+
+    fn at_an_nfs_share(scratch: &Scratch) -> (Files, Desk<Message>) {
+        at_what_is_joined(
+            scratch,
+            Joined::Share {
+                kind: ShareKind::Nfs,
+                host: "nas".to_owned(),
+                share: "/srv/photos".to_owned(),
                 at: scratch.0.clone(),
             },
         )
@@ -367,6 +380,25 @@ mod tests {
             fs::write(scratch.0.join(name), name).unwrap();
             hears_until(&mut files, &mut desk, |files| lists(files, name));
         }
+
+        files.keys_left(&mut desk);
+
+        assert!(!files.glances.are_cast());
+    }
+
+    #[test]
+    fn what_somebody_else_changes_on_an_nfs_share_appears_while_it_is_seen() {
+        let scratch = Scratch::new("nfs");
+        let (mut files, mut desk) = at_an_nfs_share(&scratch);
+
+        assert!(!files.glances.are_cast());
+
+        files.keys_came(&mut desk);
+
+        assert!(files.glances.are_cast());
+
+        fs::write(scratch.0.join("fresh"), "fresh").unwrap();
+        hears_until(&mut files, &mut desk, |files| lists(files, "fresh"));
 
         files.keys_left(&mut desk);
 

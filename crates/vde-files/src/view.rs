@@ -116,6 +116,14 @@ pub fn of(files: &Files) -> Element<Message> {
             Element::Spread,
             Element::button(common::stop(), Message::Admin(Asking::Stop)),
         ]));
+    } else if let Some(note) = files
+        .shares
+        .nfs_read_only_note(&files.shown().listing.folder)
+    {
+        head.push(Element::row(vec![
+            Element::toned(note, Tone::Warning),
+            Element::Spread,
+        ]));
     }
 
     match &files.chooser {
@@ -773,22 +781,24 @@ fn joined_of(files: &Files, joined: &Joined) -> Element<Message> {
 }
 
 fn neighbour_of(neighbour: &Neighbour) -> Option<Element<Message>> {
-    let over_ssh = neighbour.computer();
-    let (menu, means) = if neighbour.shares {
-        let means = Message::Net(Net::Visit(Address::of_a_host(&neighbour.address)));
-
-        (over_ssh, means)
+    let means = if neighbour.shares {
+        Message::Net(Net::Visit(Address::of_a_host(&neighbour.address)))
+    } else if let Some(address) = neighbour.nfs_address() {
+        Message::Net(Net::Visit(address))
     } else {
-        (None, Message::Net(Net::Reach(over_ssh?)))
+        Message::Net(Net::Reach(neighbour.computer()?))
     };
+    let has_menu = (neighbour.shares && neighbour.nfs_port.is_some())
+        || ((neighbour.shares || neighbour.nfs_port.is_some()) && neighbour.computer().is_some());
+    let menu = has_menu.then(|| {
+        let of_the_menu = neighbour.clone();
+        let build: Rc<dyn Fn() -> Menu> = Rc::new(move || menus::of_a_neighbour(&of_the_menu));
+
+        build
+    });
 
     Some(Element::Spot(Spot {
-        menu: menu.map(|computer| {
-            let of_the_menu: Rc<dyn Fn() -> Menu> =
-                Rc::new(move || menus::of_a_neighbour(&computer));
-
-            of_the_menu
-        }),
+        menu,
         ..Spot::of(Icon::Screen, &neighbour.name, means)
     }))
 }
@@ -864,7 +874,7 @@ pub fn visiting(files: &Files) -> Option<Leaf<Message>> {
                     tone: Tone::Plain,
                     about: share.about.clone(),
                     is_chosen: false,
-                    means: Some(Message::Net(Net::Open(share.name.clone()))),
+                    means: Some(Message::Net(Net::Open(share.kind, share.name.clone()))),
                     menu: None,
                 })
             }))
@@ -905,19 +915,37 @@ fn computers_nearby(files: &Files) -> Option<Element<Message>> {
         .shares
         .nearby()
         .into_iter()
-        .filter(|neighbour| neighbour.shares)
+        .filter(|neighbour| neighbour.shares || neighbour.nfs_port.is_some())
         .map(|neighbour| {
-            let visits = Message::Net(Net::Visit(Address::of_a_host(&neighbour.address)));
+            let about = match (neighbour.shares, neighbour.nfs_port.is_some()) {
+                (true, true) => words::share_kind_both().to_owned(),
+                (false, true) => words::share_kind_nfs().to_owned(),
+                _ => String::new(),
+            };
+            let visits = if neighbour.shares {
+                Message::Net(Net::Visit(Address::of_a_host(&neighbour.address)))
+            } else {
+                Message::Net(Net::Visit(neighbour.nfs_address().unwrap_or_else(|| {
+                    Address::of_nfs_host(&neighbour.address, neighbour.nfs_port)
+                })))
+            };
+            let menu = (neighbour.shares && neighbour.nfs_port.is_some()).then(|| {
+                let of_the_menu = neighbour.clone();
+                let build: Rc<dyn Fn() -> Menu> =
+                    Rc::new(move || menus::of_a_neighbour(&of_the_menu));
+
+                build
+            });
 
             Element::Item(Item {
                 icon: Some(Icon::Screen),
                 picture: None,
                 text: neighbour.name,
                 tone: Tone::Plain,
-                about: String::new(),
+                about,
                 is_chosen: false,
                 means: Some(visits),
-                menu: None,
+                menu,
             })
         })
         .collect();
