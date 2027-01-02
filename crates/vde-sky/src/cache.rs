@@ -7,7 +7,7 @@ use std::{
     time::SystemTime,
 };
 
-use crate::{CacheFault, Coords, Error, Forecast, parse::resolve_timezone};
+use crate::{CacheFault, Coords, Error, Forecast, parse::validate_forecast};
 
 pub const CACHE_MAGIC: [u8; 8] = *b"VDESKY\0\0";
 pub const CACHE_FORMAT_VERSION: u32 = 1;
@@ -15,9 +15,6 @@ pub const MAX_CACHE_FILE_BYTES: usize = 512 * 1024;
 pub const MAX_CACHED_PLACES: usize = 64;
 
 const HEADER_BYTES: usize = 16;
-const MAX_QUARTER_HOURS: usize = 1024;
-const MAX_HOURS: usize = 512;
-const MAX_DAYS: usize = 32;
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
@@ -221,51 +218,6 @@ pub fn decode_cached(bytes: &[u8]) -> Result<Forecast, CacheFault> {
     let forecast: Forecast =
         postcard::from_bytes(payload).map_err(|_| CacheFault::CorruptPayload)?;
 
-    validate_forecast(&forecast)?;
+    validate_forecast(&forecast).map_err(|_| CacheFault::InvalidData)?;
     Ok(forecast)
-}
-
-fn validate_forecast(forecast: &Forecast) -> Result<(), CacheFault> {
-    Coords::new(forecast.coords.latitude, forecast.coords.longitude)
-        .map_err(|_| CacheFault::InvalidData)?;
-    resolve_timezone(&forecast.timezone, forecast.utc_offset_seconds)
-        .map_err(|_| CacheFault::InvalidData)?;
-
-    if forecast.quarter_hours.len() > MAX_QUARTER_HOURS
-        || forecast.hourly.len() > MAX_HOURS
-        || forecast.daily.len() > MAX_DAYS
-    {
-        return Err(CacheFault::InvalidData);
-    }
-
-    let current_ok = forecast.current.temperature_c.is_finite()
-        && forecast.current.apparent_temperature_c.is_finite()
-        && forecast.current.precipitation_mm.is_finite()
-        && forecast.current.rain_mm.is_finite()
-        && forecast.current.snowfall_cm.is_finite()
-        && forecast.current.wind_speed_kmh.is_finite()
-        && forecast.current.wind_gusts_kmh.is_finite();
-
-    if !current_ok {
-        return Err(CacheFault::InvalidData);
-    }
-
-    let hours_ok = forecast.hourly.iter().all(|point| {
-        point.temperature_c.is_finite()
-            && point.precipitation_mm.is_finite()
-            && point.wind_speed_kmh.is_finite()
-            && point.wind_gusts_kmh.is_finite()
-    });
-    let days_ok = forecast.daily.iter().all(|day| {
-        day.temp_max_c.is_finite()
-            && day.temp_min_c.is_finite()
-            && day.precipitation_sum_mm.is_finite()
-            && day.snowfall_sum_cm.is_finite()
-    });
-
-    if !hours_ok || !days_ok {
-        return Err(CacheFault::InvalidData);
-    }
-
-    Ok(())
 }

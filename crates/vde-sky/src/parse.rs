@@ -6,16 +6,21 @@ use jiff::{
 use serde::Deserialize;
 
 use crate::{
-    AirQuality, Coords, Current, DayForecast, Error, Forecast, HourPoint, Malformed, Place,
-    PollenKind, PollenLevel, PollenReading, QuarterHour, Sky,
+    AirQuality, Coords, Current, DayForecast, Error, Forecast, HOUR_SECONDS, HourPoint, Malformed,
+    Place, PollenKind, PollenLevel, PollenReading, QUARTER_HOUR_SECONDS, QuarterHour, Sky, Span,
 };
 
 const MAX_QUARTER_HOURS: usize = 1024;
 const MAX_HOURS: usize = 512;
 const MAX_DAYS: usize = 32;
 const MAX_PLACES: usize = 100;
+const MAX_POLLEN: usize = 16;
+const MAX_TIMEZONE_LEN: usize = 64;
+const MAX_LABEL_LEN: usize = 256;
 const MAX_OFFSET_SECONDS: i32 = 18 * 3600;
 const MIN_VALID_YEAR: i16 = 1980;
+const MIN_ELEVATION_M: f32 = -1_000.0;
+const MAX_ELEVATION_M: f32 = 10_000.0;
 
 #[derive(Deserialize)]
 struct ErrorEnvelope {
@@ -70,7 +75,11 @@ struct RawMinutely15 {
     #[serde(default)]
     weather_code: Option<Vec<Option<i32>>>,
     #[serde(default)]
+    wind_speed_10m: Option<Vec<Option<f32>>>,
+    #[serde(default)]
     wind_gusts_10m: Option<Vec<Option<f32>>>,
+    #[serde(default)]
+    is_day: Option<Vec<Option<i32>>>,
 }
 
 #[derive(Deserialize)]
@@ -215,7 +224,7 @@ pub fn parse_forecast(bytes: &[u8], fetched_at: Timestamp) -> Result<Forecast, E
         .transpose()?
         .unwrap_or_default();
 
-    Ok(Forecast {
+    let forecast = Forecast {
         coords,
         timezone: timezone_name,
         utc_offset_seconds,
@@ -226,7 +235,10 @@ pub fn parse_forecast(bytes: &[u8], fetched_at: Timestamp) -> Result<Forecast, E
         hourly,
         daily,
         air: None,
-    })
+    };
+
+    validate_forecast(&forecast).map_err(|what| Error::NotUnderstood { what })?;
+    Ok(forecast)
 }
 
 pub fn parse_air_quality(bytes: &[u8]) -> Result<AirQuality, Error> {
@@ -425,24 +437,28 @@ fn parse_quarter_hours(raw: RawMinutely15, tz: &TimeZone) -> Result<Vec<QuarterH
     check_opt_len(&raw.rain, len)?;
     check_opt_len(&raw.snowfall, len)?;
     check_opt_len(&raw.weather_code, len)?;
+    check_opt_len(&raw.wind_speed_10m, len)?;
     check_opt_len(&raw.wind_gusts_10m, len)?;
+    check_opt_len(&raw.is_day, len)?;
 
     let mut out = Vec::with_capacity(len);
     let mut previous = None;
 
     for idx in 0..len {
-        let time = parse_local_timestamp(&raw.time[idx], tz, previous)?;
+        let end = parse_local_timestamp(&raw.time[idx], tz, previous)?;
 
-        previous = Some(time);
+        previous = Some(end);
 
         out.push(QuarterHour {
-            time,
+            span: Span::preceding(end, QUARTER_HOUR_SECONDS),
             temperature_c: get_opt(&raw.temperature_2m, idx).filter(|value| value.is_finite()),
             precipitation_mm: finite_non_negative(get_opt(&raw.precipitation, idx)).unwrap_or(0.0),
             rain_mm: finite_non_negative(get_opt(&raw.rain, idx)).unwrap_or(0.0),
             snowfall_cm: finite_non_negative(get_opt(&raw.snowfall, idx)).unwrap_or(0.0),
             sky: get_opt(&raw.weather_code, idx).map(|code| parse_sky(Some(code))),
+            wind_speed_kmh: finite_non_negative(get_opt(&raw.wind_speed_10m, idx)),
             wind_gusts_kmh: finite_non_negative(get_opt(&raw.wind_gusts_10m, idx)),
+            is_day: get_opt(&raw.is_day, idx).map(|flag| flag != 0),
         });
     }
 
@@ -474,9 +490,9 @@ fn parse_hourly(raw: RawHourly, tz: &TimeZone) -> Result<Vec<HourPoint>, Error> 
     let mut previous = None;
 
     for idx in 0..len {
-        let time = parse_local_timestamp(&raw.time[idx], tz, previous)?;
+        let end = parse_local_timestamp(&raw.time[idx], tz, previous)?;
 
-        previous = Some(time);
+        previous = Some(end);
 
         let Some(temperature_c) =
             get_opt(&raw.temperature_2m, idx).filter(|value| value.is_finite())
@@ -485,7 +501,7 @@ fn parse_hourly(raw: RawHourly, tz: &TimeZone) -> Result<Vec<HourPoint>, Error> 
         };
 
         out.push(HourPoint {
-            time,
+            span: Span::preceding(end, HOUR_SECONDS),
             temperature_c,
             apparent_temperature_c: get_opt(&raw.apparent_temperature, idx)
                 .filter(|value| value.is_finite()),
@@ -686,7 +702,153 @@ fn parse_sky(code: Option<i32>) -> Sky {
 fn sanitize_label(text: &str) -> String {
     text.chars()
         .filter(|character| !character.is_control())
+        .take(MAX_LABEL_LEN)
         .collect::<String>()
         .trim()
         .to_owned()
+}
+
+pub(crate) fn validate_forecast(forecast: &Forecast) -> Result<(), Malformed> {
+    Coords::new(forecast.coords.latitude, forecast.coords.longitude)
+        .map_err(|_| Malformed::Coordinate)?;
+
+    if forecast.timezone.is_empty()
+        || forecast.timezone.len() > MAX_TIMEZONE_LEN
+        || forecast.timezone.chars().any(char::is_control)
+        || !(-MAX_OFFSET_SECONDS..=MAX_OFFSET_SECONDS).contains(&forecast.utc_offset_seconds)
+    {
+        return Err(Malformed::TimeZone {
+            name: forecast.timezone.clone(),
+        });
+    }
+
+    resolve_timezone(&forecast.timezone, forecast.utc_offset_seconds).map_err(|_| {
+        Malformed::TimeZone {
+            name: forecast.timezone.clone(),
+        }
+    })?;
+
+    if let Some(elevation) = forecast.elevation_m
+        && (!elevation.is_finite() || !(MIN_ELEVATION_M..=MAX_ELEVATION_M).contains(&elevation))
+    {
+        return Err(Malformed::NonFiniteNumber);
+    }
+
+    if forecast.quarter_hours.len() > MAX_QUARTER_HOURS
+        || forecast.hourly.len() > MAX_HOURS
+        || forecast.daily.len() > MAX_DAYS
+    {
+        return Err(Malformed::SeriesLength);
+    }
+
+    validate_current(&forecast.current)?;
+
+    for slot in &forecast.quarter_hours {
+        if slot.span.start >= slot.span.end
+            || !opt_finite(slot.temperature_c)
+            || !non_neg(slot.precipitation_mm)
+            || !non_neg(slot.rain_mm)
+            || !non_neg(slot.snowfall_cm)
+            || !opt_non_neg(slot.wind_speed_kmh)
+            || !opt_non_neg(slot.wind_gusts_kmh)
+        {
+            return Err(Malformed::NonFiniteNumber);
+        }
+    }
+
+    for point in &forecast.hourly {
+        if point.span.start >= point.span.end
+            || !point.temperature_c.is_finite()
+            || !opt_finite(point.apparent_temperature_c)
+            || !non_neg(point.precipitation_mm)
+            || !non_neg(point.rain_mm)
+            || !non_neg(point.snowfall_cm)
+            || !non_neg(point.wind_speed_kmh)
+            || !non_neg(point.wind_gusts_kmh)
+            || point
+                .precipitation_probability_pct
+                .is_some_and(|pct| pct > 100)
+            || point.wind_direction_deg.is_some_and(|deg| deg >= 360)
+        {
+            return Err(Malformed::NonFiniteNumber);
+        }
+    }
+
+    for day in &forecast.daily {
+        if !day.temp_max_c.is_finite()
+            || !day.temp_min_c.is_finite()
+            || !non_neg(day.precipitation_sum_mm)
+            || !non_neg(day.snowfall_sum_cm)
+            || !non_neg(day.wind_speed_max_kmh)
+            || !non_neg(day.wind_gusts_max_kmh)
+            || !opt_non_neg(day.daylight_seconds)
+            || day
+                .precipitation_probability_max_pct
+                .is_some_and(|pct| pct > 100)
+            || day
+                .wind_direction_dominant_deg
+                .is_some_and(|deg| deg >= 360)
+        {
+            return Err(Malformed::NonFiniteNumber);
+        }
+    }
+
+    if let Some(air) = &forecast.air {
+        validate_air(air)?;
+    }
+
+    Ok(())
+}
+
+fn validate_current(current: &Current) -> Result<(), Malformed> {
+    if !current.temperature_c.is_finite()
+        || !current.apparent_temperature_c.is_finite()
+        || !non_neg(current.precipitation_mm)
+        || !non_neg(current.rain_mm)
+        || !non_neg(current.snowfall_cm)
+        || !opt_non_neg(current.pressure_hpa)
+        || !non_neg(current.wind_speed_kmh)
+        || !non_neg(current.wind_gusts_kmh)
+        || current.relative_humidity_pct.is_some_and(|pct| pct > 100)
+        || current.cloud_cover_pct.is_some_and(|pct| pct > 100)
+        || current.wind_direction_deg.is_some_and(|deg| deg >= 360)
+    {
+        return Err(Malformed::NonFiniteNumber);
+    }
+
+    Ok(())
+}
+
+fn validate_air(air: &AirQuality) -> Result<(), Malformed> {
+    if air.pollen.len() > MAX_POLLEN {
+        return Err(Malformed::SeriesLength);
+    }
+
+    if !opt_non_neg(air.pm2_5)
+        || !opt_non_neg(air.pm10)
+        || !opt_non_neg(air.ozone)
+        || !opt_non_neg(air.nitrogen_dioxide)
+    {
+        return Err(Malformed::NonFiniteNumber);
+    }
+
+    for reading in &air.pollen {
+        if !non_neg(reading.grains_per_m3) {
+            return Err(Malformed::NonFiniteNumber);
+        }
+    }
+
+    Ok(())
+}
+
+fn non_neg(value: f32) -> bool {
+    value.is_finite() && value >= 0.0
+}
+
+fn opt_finite(value: Option<f32>) -> bool {
+    value.is_none_or(f32::is_finite)
+}
+
+fn opt_non_neg(value: Option<f32>) -> bool {
+    value.is_none_or(non_neg)
 }

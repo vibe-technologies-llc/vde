@@ -5,12 +5,19 @@ use jiff::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{DayForecast, Forecast, QuarterHour, Sky, parse::resolve_timezone, words};
+use crate::{
+    DayForecast, Forecast, HOUR_SECONDS, HourPoint, QuarterHour, Sky, Span,
+    parse::resolve_timezone, words,
+};
 
 pub const PRECIPITATION_TRACE_MM: f32 = 0.1;
 pub const RAIN_LIGHT_MM_H: f32 = 1.0;
 pub const RAIN_HEAVY_MM_H: f32 = 4.0;
 pub const SNOW_TRACE_CM: f32 = 0.1;
+pub const DAY_PRECIP_MIN_MM: f32 = 0.5;
+pub const DAY_SNOW_MIN_CM: f32 = 0.3;
+pub const HOUR_WET_MIN_MM: f32 = 0.2;
+pub const HOUR_WET_PROBABILITY_PCT: u8 = 30;
 pub const GALE_GUST_KMH: f32 = 62.0;
 pub const WINDY_SPEED_KMH: f32 = 39.0;
 pub const FROST_TEMP_C: f32 = 0.0;
@@ -82,12 +89,35 @@ enum PrecipKind {
     None,
     Rain,
     Snow,
+    Sleet,
     Storm,
+}
+
+impl PrecipKind {
+    fn lower(self) -> &'static str {
+        match self {
+            Self::Rain => words::precip_rain(),
+            Self::Snow => words::precip_snow(),
+            Self::Sleet => words::precip_sleet(),
+            Self::Storm => words::precip_storms(),
+            Self::None => "",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Rain => words::precip_title_rain(),
+            Self::Snow => words::precip_title_snow(),
+            Self::Sleet => words::precip_title_sleet(),
+            Self::Storm => words::precip_title_storms(),
+            Self::None => "",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Slot {
-    time: Timestamp,
+    span: Span,
     precip: PrecipKind,
     rate_mm_h: f32,
     gust_kmh: f32,
@@ -98,75 +128,16 @@ struct Slot {
 
 pub fn describe_now(forecast: &Forecast, now: Timestamp, clock: ClockFormat) -> String {
     let tz = timezone_of(forecast);
-    let end = Timestamp::from_second(now.as_second() + NOW_HORIZON_SECONDS).unwrap_or(now);
-    let slots = collect_slots(forecast, now, end);
+    let end =
+        Timestamp::from_second(now.as_second().saturating_add(NOW_HORIZON_SECONDS)).unwrap_or(now);
+
+    let slots = collect_slots(forecast, now, end, &tz);
 
     if slots.is_empty() {
         return describe_current_alone(forecast);
     }
 
-    let first_precip = slots.first().map_or(PrecipKind::None, |slot| slot.precip);
-    let any_precip = slots.iter().find(|slot| slot.precip != PrecipKind::None);
-    let first_gale = slots.iter().find(|slot| slot.gust_kmh >= GALE_GUST_KMH);
-
-    if first_precip == PrecipKind::None {
-        if let Some(starts) = any_precip {
-            let at = format_at(starts.time, &tz, clock);
-
-            return match starts.precip {
-                PrecipKind::Rain => words::sentence_dry_until_rain(&at),
-                PrecipKind::Snow => words::sentence_dry_until_snow(&at),
-                PrecipKind::Storm => words::sentence_dry_until_storm(&at),
-                PrecipKind::None => unreachable!(),
-            };
-        }
-
-        if let Some(gale) = first_gale {
-            if gale.time.as_second() <= now.as_second() + 900 {
-                if let Some(ends) = gale_end(&slots) {
-                    return words::sentence_gale_until_dry(format_at(ends, &tz, clock));
-                }
-
-                return words::sentence_gale().to_owned();
-            }
-
-            return words::sentence_gale_from(format_at(gale.time, &tz, clock));
-        }
-
-        return describe_dry_sky(
-            forecast.current.sky,
-            forecast.current.is_day,
-            forecast.current.wind_speed_kmh,
-        );
-    }
-
-    if is_intermittent(&slots) {
-        return match dominant_precip(&slots) {
-            PrecipKind::Snow => words::sentence_snow_on_and_off().to_owned(),
-            _ => words::sentence_rain_on_and_off().to_owned(),
-        };
-    }
-
-    if let Some(dry_at) = precipitation_end(&slots) {
-        let at = format_at(dry_at, &tz, clock);
-
-        return match first_precip {
-            PrecipKind::Snow => words::sentence_snow_until_dry(&at),
-            PrecipKind::Storm => words::sentence_storm_until_dry(&at),
-            _ => words::sentence_rain_until_dry(&at),
-        };
-    }
-
-    if let Some(gale) = first_gale {
-        let at = format_at(gale.time, &tz, clock);
-
-        return match first_precip {
-            PrecipKind::Snow => words::sentence_snow_gale_from(&at),
-            _ => words::sentence_rain_gale_from(&at),
-        };
-    }
-
-    describe_steady_precip(first_precip, max_rate(&slots))
+    describe_window(&slots, &tz, clock, true)
 }
 
 pub fn describe_part(
@@ -176,81 +147,156 @@ pub fn describe_part(
     clock: ClockFormat,
 ) -> String {
     let tz = timezone_of(forecast);
-    let slots = collect_slots(forecast, start, end);
+    let slots = collect_slots(forecast, start, end, &tz);
 
     if slots.is_empty() {
         return describe_current_alone(forecast);
     }
 
+    describe_window(&slots, &tz, clock, false)
+}
+
+fn describe_window(
+    slots: &[Slot],
+    tz: &TimeZone,
+    clock: ClockFormat,
+    say_dry_until: bool,
+) -> String {
     let first_precip = slots[0].precip;
     let first_wet = slots.iter().find(|slot| slot.precip != PrecipKind::None);
+    let gale_active = slots[0].gust_kmh >= GALE_GUST_KMH;
     let first_gale = slots.iter().find(|slot| slot.gust_kmh >= GALE_GUST_KMH);
 
-    if let Some(gale) = first_gale {
-        let gale_starts_here = gale.time.as_second() > start.as_second() + 900;
+    if gale_active {
+        if let Some(gale_ends_idx) = slots.iter().position(|slot| slot.gust_kmh < GALE_GUST_KMH) {
+            let gale_end_time = format_at(slots[gale_ends_idx].span.start, tz, clock);
+            let wet_during = dominant_precip(&slots[..gale_ends_idx]);
+            let wet_after = dominant_precip(&slots[gale_ends_idx..]);
 
-        if first_precip != PrecipKind::None && gale_starts_here {
-            let at = format_at(gale.time, &tz, clock);
+            return match (wet_during, wet_after) {
+                (PrecipKind::None, PrecipKind::None) => words::sentence_gale_until(gale_end_time),
 
-            return match first_precip {
-                PrecipKind::Snow => words::sentence_snow_gale_from(&at),
-                _ => words::sentence_rain_gale_from(&at),
+                (PrecipKind::None, _) => {
+                    describe_what_follows_a_gale(&slots[gale_ends_idx..], tz, clock)
+                }
+
+                (during, PrecipKind::None) => {
+                    words::sentence_and_gale_until_dry(during.title(), gale_end_time)
+                }
+
+                (during, _) => words::sentence_with_gale_until(
+                    describe_steady_precip(during, max_rate(slots)),
+                    gale_end_time,
+                ),
             };
         }
 
-        if !gale_starts_here && let Some(ends) = gale_end(&slots) {
-            return words::sentence_gale_until_dry(format_at(ends, &tz, clock));
+        if first_precip == PrecipKind::None {
+            if let Some(starts) = first_wet {
+                let at = format_at(starts.span.start, tz, clock);
+
+                return if say_dry_until {
+                    words::sentence_dry_until_and_gale(starts.precip.lower(), at)
+                } else {
+                    words::sentence_and_gale_from(starts.precip.title(), at)
+                };
+            }
+
+            return words::sentence_gale().to_owned();
         }
 
-        if first_wet.is_none() {
-            return if gale_starts_here {
-                words::sentence_gale_from(format_at(gale.time, &tz, clock))
-            } else {
-                words::sentence_gale().to_owned()
-            };
+        if let Some(dry_at) = precipitation_end(slots) {
+            return words::sentence_with_gale(words::sentence_until_dry(
+                first_precip.title(),
+                format_at(dry_at, tz, clock),
+            ));
         }
+
+        return words::sentence_and_gale(dominant_precip(slots).title());
     }
 
     if first_precip == PrecipKind::None {
         if let Some(starts) = first_wet {
-            let at = format_at(starts.time, &tz, clock);
+            let start_time = format_at(starts.span.start, tz, clock);
 
-            return match starts.precip {
-                PrecipKind::Rain => words::sentence_rain_from(&at),
-                PrecipKind::Snow => words::sentence_snow_from(&at),
-                PrecipKind::Storm => words::sentence_storm_from(&at),
-                PrecipKind::None => unreachable!(),
+            if let Some(gale) = first_gale {
+                let gale_time = format_at(gale.span.start, tz, clock);
+
+                if gale.span.start == starts.span.start {
+                    return if say_dry_until {
+                        words::sentence_dry_until_and_gale(starts.precip.lower(), start_time)
+                    } else {
+                        words::sentence_and_gale_from(starts.precip.title(), start_time)
+                    };
+                }
+
+                let base = if say_dry_until {
+                    words::sentence_dry_until(starts.precip.lower(), start_time)
+                } else {
+                    words::sentence_from(starts.precip.title(), start_time)
+                };
+
+                return words::sentence_with_gale_from(base, gale_time);
+            }
+
+            return if say_dry_until {
+                words::sentence_dry_until(starts.precip.lower(), start_time)
+            } else {
+                words::sentence_from(starts.precip.title(), start_time)
             };
+        }
+
+        if let Some(gale) = first_gale {
+            return words::sentence_gale_from(format_at(gale.span.start, tz, clock));
         }
 
         let max_wind = slots
             .iter()
             .map(|slot| slot.wind_kmh)
             .fold(0.0_f32, f32::max);
-        let dominant_sky = representative_sky(&slots);
-        let is_day = slots.iter().any(|slot| slot.is_day);
+        let dominant_sky = representative_sky(slots);
+        let lit = slots.iter().filter(|slot| slot.is_day).count();
+        let is_day = if say_dry_until {
+            slots[0].is_day
+        } else {
+            2 * lit >= slots.len()
+        };
 
         return describe_dry_sky(dominant_sky, is_day, max_wind);
     }
 
-    if is_intermittent(&slots) {
-        return match dominant_precip(&slots) {
-            PrecipKind::Snow => words::sentence_snow_on_and_off().to_owned(),
-            _ => words::sentence_rain_on_and_off().to_owned(),
-        };
+    let base = if is_intermittent(slots) {
+        words::sentence_on_and_off(dominant_precip(slots).title())
+    } else if let Some(dry_at) = precipitation_end(slots) {
+        words::sentence_until_dry(first_precip.title(), format_at(dry_at, tz, clock))
+    } else {
+        describe_steady_precip(dominant_precip(slots), max_rate(slots))
+    };
+
+    if let Some(gale) = first_gale {
+        return words::sentence_with_gale_from(base, format_at(gale.span.start, tz, clock));
     }
 
-    if let Some(dry_at) = precipitation_end(&slots) {
-        let at = format_at(dry_at, &tz, clock);
+    base
+}
 
-        return match first_precip {
-            PrecipKind::Snow => words::sentence_snow_until_dry(&at),
-            PrecipKind::Storm => words::sentence_storm_until_dry(&at),
-            _ => words::sentence_rain_until_dry(&at),
-        };
+fn describe_what_follows_a_gale(after: &[Slot], tz: &TimeZone, clock: ClockFormat) -> String {
+    let calm = after[0].span.start;
+    let until = format_at(calm, tz, clock);
+
+    let Some(wet) = after.iter().find(|slot| slot.precip != PrecipKind::None) else {
+        return words::sentence_gale_until(until);
+    };
+
+    if wet.span.start.as_second() - calm.as_second() < HOUR_SECONDS {
+        words::sentence_gale_until_then(wet.precip.lower(), until)
+    } else {
+        words::sentence_gale_until_and_from(
+            format_at(wet.span.start, tz, clock),
+            wet.precip.lower(),
+            until,
+        )
     }
-
-    describe_steady_precip(first_precip, max_rate(&slots))
 }
 
 pub fn describe_day(forecast: &Forecast, day: &DayForecast, _clock: ClockFormat) -> String {
@@ -258,106 +304,140 @@ pub fn describe_day(forecast: &Forecast, day: &DayForecast, _clock: ClockFormat)
     let hours: Vec<_> = forecast
         .hourly
         .iter()
-        .filter(|point| tz.to_datetime(point.time).date() == day.date)
+        .filter(|point| tz.to_datetime(point.span.start).date() == day.date)
         .collect();
+    let has_daylight = day.daylight_seconds.is_none_or(|secs| secs > 0.0)
+        && (hours.is_empty() || hours.iter().any(|point| point.is_day));
 
-    if !hours.is_empty() {
-        let slots: Vec<Slot> = hours.iter().map(|point| slot_from_hour(point)).collect();
-        let wet_count = slots
-            .iter()
-            .filter(|slot| slot.precip != PrecipKind::None)
-            .count();
+    let max_gust = hours
+        .iter()
+        .map(|point| point.wind_gusts_kmh)
+        .fold(day.wind_gusts_max_kmh, f32::max);
+    let has_gale = max_gust >= GALE_GUST_KMH;
 
-        if wet_count > 0 {
-            let kind = dominant_precip(&slots);
-            let morning_wet = hours_in_range(&hours, &tz, 6, 12)
-                .iter()
-                .any(|point| precip_of_hour(point) != PrecipKind::None);
-            let afternoon_wet = hours_in_range(&hours, &tz, 12, 18)
-                .iter()
-                .any(|point| precip_of_hour(point) != PrecipKind::None);
-            let evening_wet = hours_in_range(&hours, &tz, 18, 24)
-                .iter()
-                .any(|point| precip_of_hour(point) != PrecipKind::None);
+    let base = if !hours.is_empty() {
+        describe_day_from_hours(&hours, day, &tz, has_daylight)
+    } else {
+        describe_day_from_aggregates(day, has_daylight)
+    };
 
-            if !morning_wet && afternoon_wet && evening_wet {
-                return match kind {
-                    PrecipKind::Snow => words::sentence_snow_from_noon().to_owned(),
-                    _ => words::sentence_rain_from_noon().to_owned(),
-                };
-            }
+    if has_gale && base != words::sentence_gale() {
+        words::sentence_with_gale(base)
+    } else {
+        base
+    }
+}
 
-            if wet_count * 2 >= slots.len() {
-                if is_intermittent(&slots) {
-                    return match kind {
-                        PrecipKind::Snow => words::sentence_snow_on_and_off_all_day().to_owned(),
-                        _ => words::sentence_rain_on_and_off_all_day().to_owned(),
-                    };
+fn describe_day_from_hours(
+    hours: &[&HourPoint],
+    day: &DayForecast,
+    tz: &TimeZone,
+    has_daylight: bool,
+) -> String {
+    let slots: Vec<Slot> = hours
+        .iter()
+        .map(|point| slot_from_hour_for_day(point))
+        .collect();
+    let total_precip: f32 = hours.iter().map(|point| point.precipitation_mm).sum();
+    let total_snow: f32 = hours.iter().map(|point| point.snowfall_cm).sum();
+    let has_storm = slots.iter().any(|slot| slot.precip == PrecipKind::Storm);
+    let wet_count = slots
+        .iter()
+        .filter(|slot| slot.precip != PrecipKind::None)
+        .count();
+
+    let is_significant = has_storm
+        || total_precip >= DAY_PRECIP_MIN_MM
+        || total_snow >= DAY_SNOW_MIN_CM
+        || day.precipitation_sum_mm >= DAY_PRECIP_MIN_MM
+        || day.snowfall_sum_cm >= DAY_SNOW_MIN_CM;
+
+    if wet_count > 0 && is_significant {
+        let kind = dominant_precip_day(&slots, hours);
+        let night_wet = bucket_wet(hours, tz, 0, 6);
+        let morning_wet = bucket_wet(hours, tz, 6, 12);
+        let afternoon_wet = bucket_wet(hours, tz, 12, 18);
+        let evening_wet = bucket_wet(hours, tz, 18, 24);
+
+        return match (night_wet, morning_wet, afternoon_wet, evening_wet) {
+            (true, false, false, false) => words::sentence_in_the_night(kind.title()),
+            (false, true, false, false) => words::sentence_in_the_morning(kind.title()),
+            (false, false, true, false) => words::sentence_in_the_afternoon(kind.title()),
+            (_, false, false, true) => words::sentence_in_the_evening(kind.title()),
+            (true, true, false, false) => words::sentence_until_noon(kind.title()),
+            (_, true, true, false) => words::sentence_until_the_evening(kind.title()),
+            (false, false, true, true) => words::sentence_from_noon(kind.title()),
+
+            _ => {
+                if wet_count * 2 >= slots.len() && !is_intermittent(&slots) {
+                    if kind == PrecipKind::Storm {
+                        kind.title().to_owned()
+                    } else {
+                        words::sentence_all_day(kind.title())
+                    }
+                } else {
+                    words::sentence_on_and_off_all_day(kind.title())
                 }
-
-                return match kind {
-                    PrecipKind::Snow => words::sentence_snow_all_day().to_owned(),
-                    _ => words::sentence_rain_all_day().to_owned(),
-                };
             }
-
-            if morning_wet && !afternoon_wet && !evening_wet {
-                return match kind {
-                    PrecipKind::Snow => words::sentence_snow_in_the_morning().to_owned(),
-                    _ => words::sentence_rain_in_the_morning().to_owned(),
-                };
-            }
-
-            if !morning_wet && afternoon_wet && !evening_wet {
-                return match kind {
-                    PrecipKind::Snow => words::sentence_snow_in_the_afternoon().to_owned(),
-                    _ => words::sentence_rain_in_the_afternoon().to_owned(),
-                };
-            }
-
-            if !morning_wet && !afternoon_wet && evening_wet {
-                return match kind {
-                    PrecipKind::Snow => words::sentence_snow_in_the_evening().to_owned(),
-                    _ => words::sentence_rain_in_the_evening().to_owned(),
-                };
-            }
-
-            return match kind {
-                PrecipKind::Snow => words::sentence_snow_on_and_off_all_day().to_owned(),
-                _ => words::sentence_rain_on_and_off_all_day().to_owned(),
-            };
-        }
-
-        let morning_frost = hours_in_range(&hours, &tz, 5, 10)
-            .iter()
-            .any(|point| point.temperature_c <= FROST_TEMP_C);
-
-        if morning_frost && day.sky.is_clear() {
-            return words::sentence_sunny_frost_morning().to_owned();
-        }
+        };
     }
 
-    if day.snowfall_sum_cm >= SNOW_TRACE_CM {
-        return words::sentence_snow_all_day().to_owned();
+    let morning_frost = hours_in_range(hours, tz, 5, 10)
+        .iter()
+        .any(|point| point.temperature_c <= FROST_TEMP_C);
+
+    if morning_frost && day.sky.is_clear() {
+        return if has_daylight {
+            words::sentence_sunny_frost_morning().to_owned()
+        } else {
+            words::sentence_clear_frost_morning().to_owned()
+        };
     }
 
-    if day.precipitation_sum_mm >= PRECIPITATION_TRACE_MM {
-        return words::sentence_rain_on_and_off_all_day().to_owned();
+    describe_dry_day(day, has_daylight)
+}
+
+fn describe_day_from_aggregates(day: &DayForecast, has_daylight: bool) -> String {
+    if day.sky.is_storm() {
+        return PrecipKind::Storm.title().to_owned();
     }
 
+    let has_snow = day.snowfall_sum_cm >= DAY_SNOW_MIN_CM;
+    let has_rain = day.precipitation_sum_mm >= DAY_PRECIP_MIN_MM;
+
+    if has_snow && has_rain && day.precipitation_sum_mm > day.snowfall_sum_cm * 2.0 {
+        return words::sentence_all_day(PrecipKind::Sleet.title());
+    }
+
+    if has_snow {
+        return words::sentence_all_day(PrecipKind::Snow.title());
+    }
+
+    if has_rain {
+        return words::sentence_on_and_off_all_day(PrecipKind::Rain.title());
+    }
+
+    if day.temp_min_c <= FROST_TEMP_C && day.sky.is_clear() {
+        return if has_daylight {
+            words::sentence_sunny_frost_morning().to_owned()
+        } else {
+            words::sentence_clear_frost_morning().to_owned()
+        };
+    }
+
+    describe_dry_day(day, has_daylight)
+}
+
+fn describe_dry_day(day: &DayForecast, has_daylight: bool) -> String {
     if day.wind_gusts_max_kmh >= GALE_GUST_KMH {
         return words::sentence_gale().to_owned();
     }
 
-    if day.temp_min_c <= FROST_TEMP_C && day.sky.is_clear() {
-        return words::sentence_sunny_frost_morning().to_owned();
-    }
-
-    if matches!(day.sky, Sky::PartlyCloudy | Sky::MainlyClear) {
+    if matches!(day.sky, Sky::PartlyCloudy | Sky::MainlyClear) && has_daylight {
         return words::sentence_dry_some_sun().to_owned();
     }
 
-    describe_dry_sky(day.sky, true, day.wind_speed_max_kmh)
+    describe_dry_sky(day.sky, has_daylight, day.wind_speed_max_kmh)
 }
 
 pub fn day_parts(forecast: &Forecast, now: Timestamp, clock: ClockFormat) -> Vec<DayPartSummary> {
@@ -503,7 +583,7 @@ pub fn day_parts(forecast: &Forecast, now: Timestamp, clock: ClockFormat) -> Vec
         }
 
         let start = if start < now { now } else { start };
-        let slots = collect_slots(forecast, start, end);
+        let slots = collect_slots(forecast, start, end, &tz);
 
         if slots.is_empty() {
             continue;
@@ -512,16 +592,16 @@ pub fn day_parts(forecast: &Forecast, now: Timestamp, clock: ClockFormat) -> Vec
         let temperature_c = forecast
             .hourly
             .iter()
-            .filter(|point| point.time >= start && point.time < end)
+            .filter(|point| point.span.overlaps(start, end))
             .map(|point| point.temperature_c)
             .next()
             .unwrap_or(forecast.current.temperature_c);
         let sky = representative_sky(&slots);
-        let sentence = describe_part(forecast, start, end, clock);
+        let sentence = describe_window(&slots, &tz, clock, false);
         let quarter_hours = forecast
             .quarter_hours
             .iter()
-            .filter(|slot| slot.time >= start && slot.time < end)
+            .filter(|slot| slot.span.overlaps(start, end))
             .cloned()
             .collect();
 
@@ -555,46 +635,103 @@ fn format_at(timestamp: Timestamp, tz: &TimeZone, clock: ClockFormat) -> String 
     clock.format_time(time)
 }
 
-fn collect_slots(forecast: &Forecast, start: Timestamp, end: Timestamp) -> Vec<Slot> {
-    let start_sec = start.as_second() - 899;
-    let end_sec = end.as_second();
-
+fn collect_slots(
+    forecast: &Forecast,
+    start: Timestamp,
+    end: Timestamp,
+    tz: &TimeZone,
+) -> Vec<Slot> {
     let mut slots: Vec<Slot> = forecast
         .quarter_hours
         .iter()
-        .filter(|slot| {
-            let sec = slot.time.as_second();
+        .filter(|slot| slot.span.overlaps(start, end))
+        .map(|slot| {
+            let clamped = Span {
+                start: slot.span.start.max(start),
+                end: slot.span.end.min(end),
+            };
+            let enclosing = enclosing_hour(forecast, slot.span);
 
-            sec >= start_sec && sec < end_sec
-        })
-        .map(|slot| Slot {
-            time: slot.time,
-            precip: precip_of_quarter(slot),
-            rate_mm_h: slot.precipitation_mm * 4.0,
-            gust_kmh: slot.wind_gusts_kmh.unwrap_or(0.0),
-            wind_kmh: 0.0,
-            sky: slot.sky.unwrap_or(forecast.current.sky),
-            is_day: forecast.current.is_day,
+            let is_day = slot
+                .is_day
+                .or_else(|| enclosing.map(|hour| hour.is_day))
+                .or_else(|| infer_is_day_from_sun(forecast, clamped.start, tz))
+                .unwrap_or(false);
+            let wind_kmh = slot
+                .wind_speed_kmh
+                .or_else(|| enclosing.map(|hour| hour.wind_speed_kmh))
+                .unwrap_or(0.0);
+            let gust_kmh = slot
+                .wind_gusts_kmh
+                .or_else(|| enclosing.map(|hour| hour.wind_gusts_kmh))
+                .unwrap_or(0.0);
+            let sky = slot
+                .sky
+                .or_else(|| enclosing.map(|hour| hour.sky))
+                .unwrap_or(forecast.current.sky);
+
+            Slot {
+                span: clamped,
+                precip: precip_of_quarter(slot),
+                rate_mm_h: slot.precipitation_mm * 4.0,
+                gust_kmh,
+                wind_kmh,
+                sky,
+                is_day,
+            }
         })
         .collect();
 
-    let covered_until = slots.last().map_or(start_sec, |slot| slot.time.as_second());
+    let covered_until = slots.last().map_or(start, |slot| slot.span.end);
 
     for point in &forecast.hourly {
-        let sec = point.time.as_second();
+        if point.span.end > covered_until && point.span.start < end {
+            let clamped = Span {
+                start: point.span.start.max(covered_until),
+                end: point.span.end.min(end),
+            };
 
-        if sec > covered_until && sec < end_sec && sec >= start.as_second() - 3599 {
-            slots.push(slot_from_hour(point));
+            if clamped.start < clamped.end {
+                slots.push(Slot {
+                    span: clamped,
+                    precip: precip_of_hour(point),
+                    rate_mm_h: point.precipitation_mm,
+                    gust_kmh: point.wind_gusts_kmh,
+                    wind_kmh: point.wind_speed_kmh,
+                    sky: point.sky,
+                    is_day: point.is_day,
+                });
+            }
         }
     }
 
     slots
 }
 
-fn slot_from_hour(point: &crate::HourPoint) -> Slot {
+fn enclosing_hour(forecast: &Forecast, span: Span) -> Option<&HourPoint> {
+    forecast
+        .hourly
+        .iter()
+        .find(|hour| hour.span.overlaps(span.start, span.end))
+}
+
+fn infer_is_day_from_sun(forecast: &Forecast, at: Timestamp, tz: &TimeZone) -> Option<bool> {
+    let date = tz.to_datetime(at).date();
+    let day = forecast.daily.iter().find(|day| day.date == date)?;
+
+    if let (Some(sunrise), Some(sunset)) = (day.sunrise, day.sunset) {
+        return Some(at >= sunrise && at < sunset);
+    }
+
+    day.daylight_seconds.map(|secs| secs >= 43_200.0)
+}
+
+fn slot_from_hour_for_day(point: &HourPoint) -> Slot {
+    let precip = precip_of_hour_for_day(point);
+
     Slot {
-        time: point.time,
-        precip: precip_of_hour(point),
+        span: point.span,
+        precip,
         rate_mm_h: point.precipitation_mm,
         gust_kmh: point.wind_gusts_kmh,
         wind_kmh: point.wind_speed_kmh,
@@ -605,32 +742,72 @@ fn slot_from_hour(point: &crate::HourPoint) -> Slot {
 
 fn precip_of_quarter(slot: &QuarterHour) -> PrecipKind {
     if slot.sky.is_some_and(Sky::is_storm) {
-        PrecipKind::Storm
-    } else if slot.snowfall_cm >= SNOW_TRACE_CM || slot.sky.is_some_and(Sky::is_snow) {
-        PrecipKind::Snow
-    } else if slot.precipitation_mm >= PRECIPITATION_TRACE_MM
-        || slot.rain_mm >= PRECIPITATION_TRACE_MM
-        || slot.sky.is_some_and(Sky::is_rain)
-    {
-        PrecipKind::Rain
-    } else {
-        PrecipKind::None
+        return PrecipKind::Storm;
+    }
+
+    let snow = slot.snowfall_cm >= SNOW_TRACE_CM || slot.sky.is_some_and(Sky::is_snow);
+    let rain = slot.rain_mm >= PRECIPITATION_TRACE_MM
+        || (slot.precipitation_mm >= PRECIPITATION_TRACE_MM && !snow)
+        || slot.sky.is_some_and(Sky::is_rain);
+
+    match (rain, snow) {
+        (true, true) => PrecipKind::Sleet,
+        (false, true) => PrecipKind::Snow,
+        (true, false) => PrecipKind::Rain,
+        (false, false) => PrecipKind::None,
     }
 }
 
-fn precip_of_hour(point: &crate::HourPoint) -> PrecipKind {
+fn precip_of_hour(point: &HourPoint) -> PrecipKind {
     if point.sky.is_storm() {
-        PrecipKind::Storm
-    } else if point.snowfall_cm >= SNOW_TRACE_CM || point.sky.is_snow() {
-        PrecipKind::Snow
-    } else if point.precipitation_mm >= PRECIPITATION_TRACE_MM
-        || point.rain_mm >= PRECIPITATION_TRACE_MM
-        || point.sky.is_rain()
-    {
-        PrecipKind::Rain
-    } else {
-        PrecipKind::None
+        return PrecipKind::Storm;
     }
+
+    let snow = point.snowfall_cm >= SNOW_TRACE_CM || point.sky.is_snow();
+    let rain = point.rain_mm >= PRECIPITATION_TRACE_MM
+        || (point.precipitation_mm >= PRECIPITATION_TRACE_MM && !snow)
+        || point.sky.is_rain();
+
+    match (rain, snow) {
+        (true, true) => PrecipKind::Sleet,
+        (false, true) => PrecipKind::Snow,
+        (true, false) => PrecipKind::Rain,
+        (false, false) => PrecipKind::None,
+    }
+}
+
+fn precip_of_hour_for_day(point: &HourPoint) -> PrecipKind {
+    if point.sky.is_storm() {
+        return PrecipKind::Storm;
+    }
+
+    let probable = point
+        .precipitation_probability_pct
+        .is_none_or(|pct| pct >= HOUR_WET_PROBABILITY_PCT);
+    let strong_amount =
+        point.precipitation_mm >= DAY_PRECIP_MIN_MM || point.snowfall_cm >= DAY_SNOW_MIN_CM;
+
+    if !probable && !strong_amount {
+        return PrecipKind::None;
+    }
+
+    let snow = point.snowfall_cm >= SNOW_TRACE_CM || point.sky.is_snow();
+    let rain = point.rain_mm >= HOUR_WET_MIN_MM
+        || (point.precipitation_mm >= HOUR_WET_MIN_MM && !snow)
+        || point.sky.is_rain();
+
+    match (rain, snow) {
+        (true, true) => PrecipKind::Sleet,
+        (false, true) => PrecipKind::Snow,
+        (true, false) => PrecipKind::Rain,
+        (false, false) => PrecipKind::None,
+    }
+}
+
+fn bucket_wet(hours: &[&HourPoint], tz: &TimeZone, start_hour: i8, end_hour: i8) -> bool {
+    hours_in_range(hours, tz, start_hour, end_hour)
+        .iter()
+        .any(|point| precip_of_hour_for_day(point) != PrecipKind::None)
 }
 
 fn is_intermittent(slots: &[Slot]) -> bool {
@@ -658,7 +835,7 @@ fn precipitation_end(slots: &[Slot]) -> Option<Timestamp> {
     for slot in slots.iter().skip(1) {
         if slot.precip == PrecipKind::None {
             if dry_start.is_none() {
-                dry_start = Some(slot.time);
+                dry_start = Some(slot.span.start);
             }
 
             dry_run += 1;
@@ -675,22 +852,16 @@ fn precipitation_end(slots: &[Slot]) -> Option<Timestamp> {
     dry_start
 }
 
-fn gale_end(slots: &[Slot]) -> Option<Timestamp> {
-    slots
-        .iter()
-        .skip(1)
-        .find(|slot| slot.gust_kmh < GALE_GUST_KMH)
-        .map(|slot| slot.time)
-}
-
 fn dominant_precip(slots: &[Slot]) -> PrecipKind {
-    let mut snow = 0_usize;
     let mut storm = 0_usize;
+    let mut sleet = 0_usize;
+    let mut snow = 0_usize;
     let mut rain = 0_usize;
 
     for slot in slots {
         match slot.precip {
             PrecipKind::Storm => storm += 1,
+            PrecipKind::Sleet => sleet += 1,
             PrecipKind::Snow => snow += 1,
             PrecipKind::Rain => rain += 1,
             PrecipKind::None => {}
@@ -699,13 +870,30 @@ fn dominant_precip(slots: &[Slot]) -> PrecipKind {
 
     if storm > 0 {
         PrecipKind::Storm
-    } else if snow >= rain && snow > 0 {
+    } else if sleet > 0 || (rain > 0 && snow > 0) {
+        PrecipKind::Sleet
+    } else if snow > 0 {
         PrecipKind::Snow
     } else if rain > 0 {
         PrecipKind::Rain
     } else {
         PrecipKind::None
     }
+}
+
+fn dominant_precip_day(slots: &[Slot], hours: &[&HourPoint]) -> PrecipKind {
+    if slots.iter().any(|slot| slot.precip == PrecipKind::Storm) {
+        return PrecipKind::Storm;
+    }
+
+    let rain_sum: f32 = hours.iter().map(|point| point.rain_mm).sum();
+    let snow_sum: f32 = hours.iter().map(|point| point.snowfall_cm).sum();
+
+    if rain_sum >= DAY_PRECIP_MIN_MM && snow_sum >= DAY_SNOW_MIN_CM {
+        return PrecipKind::Sleet;
+    }
+
+    dominant_precip(slots)
 }
 
 fn max_rate(slots: &[Slot]) -> f32 {
@@ -717,7 +905,8 @@ fn max_rate(slots: &[Slot]) -> f32 {
 
 fn describe_steady_precip(kind: PrecipKind, rate_mm_h: f32) -> String {
     match kind {
-        PrecipKind::Storm => words::sky_thunderstorm().to_owned(),
+        PrecipKind::Storm => words::precip_title_storms().to_owned(),
+        PrecipKind::Sleet => words::precip_title_sleet().to_owned(),
         PrecipKind::Snow => words::sky_snow().to_owned(),
         PrecipKind::Rain if rate_mm_h >= RAIN_HEAVY_MM_H => words::sky_heavy_rain().to_owned(),
 
@@ -781,16 +970,16 @@ fn representative_sky(slots: &[Slot]) -> Sky {
 }
 
 fn hours_in_range<'a>(
-    hours: &[&'a crate::HourPoint],
+    hours: &[&'a HourPoint],
     tz: &TimeZone,
     start_hour: i8,
     end_hour: i8,
-) -> Vec<&'a crate::HourPoint> {
+) -> Vec<&'a HourPoint> {
     hours
         .iter()
         .copied()
         .filter(|point| {
-            let hour = tz.to_datetime(point.time).hour();
+            let hour = tz.to_datetime(point.span.start).hour();
 
             hour >= start_hour && hour < end_hour
         })

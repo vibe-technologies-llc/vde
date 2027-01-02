@@ -5,12 +5,14 @@ use jiff::Timestamp;
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(30 * 60);
 pub const INITIAL_BACKOFF: Duration = Duration::from_secs(60);
 pub const MAX_BACKOFF: Duration = Duration::from_secs(30 * 60);
+pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(24 * 3600);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RefreshPolicy {
     last_success: Option<Timestamp>,
     consecutive_failures: u32,
     next_allowed: Option<Timestamp>,
+    server_hold_until: Option<Timestamp>,
     network_online: bool,
 }
 
@@ -26,6 +28,7 @@ impl RefreshPolicy {
             last_success: None,
             consecutive_failures: 0,
             next_allowed: None,
+            server_hold_until: None,
             network_online,
         }
     }
@@ -50,8 +53,16 @@ impl RefreshPolicy {
         self.next_allowed
     }
 
+    pub fn held_until(&self, now: Timestamp) -> Option<Timestamp> {
+        self.server_hold_until.filter(|until| now < *until)
+    }
+
     pub fn should_fetch(&self, now: Timestamp, forced: bool) -> bool {
         if !self.network_online {
+            return false;
+        }
+
+        if self.held_until(now).is_some() {
             return false;
         }
 
@@ -65,6 +76,7 @@ impl RefreshPolicy {
     pub fn record_success(&mut self, at: Timestamp) {
         self.last_success = Some(at);
         self.consecutive_failures = 0;
+        self.server_hold_until = None;
         self.next_allowed = add_duration(at, REFRESH_INTERVAL);
     }
 
@@ -75,9 +87,16 @@ impl RefreshPolicy {
         let exponential = INITIAL_BACKOFF
             .saturating_mul(1_u32 << shift)
             .min(MAX_BACKOFF);
-        let wait = retry_after.map_or(exponential, |hint| hint.max(exponential).min(MAX_BACKOFF));
 
-        self.next_allowed = add_duration(at, wait);
+        if let Some(hint) = retry_after {
+            let clamped = hint.min(MAX_RETRY_AFTER);
+            let hold = add_duration(at, clamped);
+
+            self.server_hold_until = hold;
+            self.next_allowed = add_duration(at, clamped.max(exponential));
+        } else {
+            self.next_allowed = add_duration(at, exponential);
+        }
     }
 }
 
@@ -93,7 +112,7 @@ mod tests {
 
     use jiff::Timestamp;
 
-    use super::{INITIAL_BACKOFF, MAX_BACKOFF, REFRESH_INTERVAL, RefreshPolicy};
+    use super::{INITIAL_BACKOFF, MAX_BACKOFF, MAX_RETRY_AFTER, REFRESH_INTERVAL, RefreshPolicy};
 
     fn at(seconds: i64) -> Timestamp {
         Timestamp::from_second(seconds).expect("timestamp")
@@ -163,12 +182,21 @@ mod tests {
     }
 
     #[test]
-    fn retry_after_hint_is_honoured_up_to_the_cap() {
+    fn retry_after_is_honoured_up_to_one_day_and_blocks_forced_fetches() {
         let mut policy = RefreshPolicy::new(true);
         let t0 = at(1_700_000_000);
 
-        policy.record_failure(t0, Some(Duration::from_secs(300)));
+        policy.record_failure(t0, Some(Duration::from_secs(6 * 3600)));
 
-        assert_eq!(policy.next_allowed(), Some(at(t0.as_second() + 300)));
+        assert_eq!(policy.held_until(t0), Some(at(t0.as_second() + 6 * 3600)));
+        assert!(!policy.should_fetch(at(t0.as_second() + 3 * 3600), true));
+        assert!(policy.should_fetch(at(t0.as_second() + 6 * 3600), false));
+
+        policy.record_failure(t0, Some(Duration::from_secs(48 * 3600)));
+
+        assert_eq!(
+            policy.held_until(t0),
+            Some(at(t0.as_second() + MAX_RETRY_AFTER.as_secs() as i64))
+        );
     }
 }

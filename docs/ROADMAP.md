@@ -25,7 +25,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
   further along. How fast a drive writes is measured in what is finished above, for Disks too.
 - Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
   window.
-- Begun elsewhere: the line between phone and computer (`vde-tether`) and then both phone apps; windows, Alt+Tab, snapping, desktops and the panel tried in a virtual machine and mended; the data
+- Begun elsewhere: the line between phone and computer (`vde-tether`) and then both phone apps; windows, Alt+Tab, snapping, desktops and the panel tried in a virtual machine and mended; the window
   of `vde-weather`; how good a film looks measured by VMAF (`vde-seeing`); what `vde-fonts` has to know of fonts, without its window.
 - Begun on a third computer: printers: a crate that speaks with CUPS, and then their page in Settings;
   aria2's JSON-RPC in `vde-fetch`; people who are not in `/etc/passwd` offered as administrators and shown in Settings → People;
@@ -353,7 +353,14 @@ The small ones come first, as they are of use soonest.
   and its OpenType features tried live; its licence and who made it. Installed by opening a file, for the person without a password or for everybody, with a word where one is there twice or is broken. Put away for programs
   without being deleted, by a rule of fontconfig. Fonts from the network are not part of it. Settled: a page of lines, each a font with one's own words, which unfolds where it lies to its axes, letters and licence; one is pinned to the top and the others
   scroll past it. Fonts without the letters that were typed stand below the rest and say so.
-- [M] `vde-weather`: the window, the panel tile, the lock screen and official warnings, over `vde-sky` (which already finds places, fetches and caches Open-Meteo forecasts, air quality and pollen, reckons the moon, converts units and writes the sentences). Settled: places at the side, one line for the next 24 hours with the rain below it, then the week and the facts; the tile and the lock screen say it in a sentence, "Dry until 15:45, then rain", for who wants it there. Official warnings are not in Open-Meteo; free keyless CAP/GeoJSON sources cover large regions: US NWS (`api.weather.gov/alerts/active`, US only, sends rounded coordinates or zone and `User-Agent`, asks for a `User-Agent` header), MeteoAlarm (`api.meteoalarm.org` OGC EDR / GeoJSON and country Atom-CAP feeds, 30+ European countries, sends country or rounded coordinates, asks for attribution to EUMETNET/national services), and the WMO SWIC CAP directory / national CAP feeds (such as MET Norway `alert.met.no/feed`, sends country/feed request and `User-Agent`, asks for attribution and adherence to each service's terms). None covers the whole world alone, so regional routing by country code with clear attribution is needed.
+- [M] `vde-weather`: the window, the panel tile, the lock screen and official warnings, over `vde-sky` (which already finds places, fetches and caches Open-Meteo
+  forecasts, air quality and pollen, reckons the moon, converts units and writes the sentences). Settled: places at the side, one line for the next 24 hours with
+  the rain below it, then the week and the facts; the tile and the lock screen say it in a sentence, "Dry until 15:45, then rain", for who wants it there. Official
+  warnings are not in Open-Meteo; free keyless CAP/GeoJSON sources cover large regions: US NWS (`api.weather.gov/alerts/active`, US only, sends rounded coordinates
+  or zone and `User-Agent`, asks for a `User-Agent` header), MeteoAlarm (`api.meteoalarm.org` OGC EDR / GeoJSON and country Atom-CAP feeds, 30+ European countries,
+  sends country or rounded coordinates, asks for attribution to EUMETNET/national services), and the WMO SWIC CAP directory / national CAP feeds (such as MET Norway
+  `alert.met.no/feed`, sends country/feed request and `User-Agent`, asks for attribution and adherence to each service's terms). None covers the whole world alone,
+  so regional routing by country code with clear attribution is needed.
 - [M] `vde-scan`: paper made into pictures and PDF. Scanners on the network and on USB without drivers, by eSCL (AirScan) and IPP over USB, which nearly all of the last ten years speak; older ones need SANE,
   which is C, and are told of as not supported. The preview with the frame found by itself, several pages by the feeder or one after another, straightened, cleaned of shadows, empty backs left out, turned and put in order. Letters read from it
   (`ocrs`, pure Rust) so that the PDF can be searched. A phone of section 9 is a scanner too.

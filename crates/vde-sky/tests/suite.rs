@@ -214,16 +214,18 @@ fn synthetic_forecast_json() -> &'static str {
         },
         "minutely_15": {
             "time": [
-                "2026-01-02T14:00", "2026-01-02T14:15", "2026-01-02T14:30", "2026-01-02T14:45",
-                "2026-01-02T15:00", "2026-01-02T15:15", "2026-01-02T15:30", "2026-01-02T15:45",
-                "2026-01-02T16:00", "2026-01-02T16:15"
+                "2026-01-02T14:15", "2026-01-02T14:30", "2026-01-02T14:45", "2026-01-02T15:00",
+                "2026-01-02T15:15", "2026-01-02T15:30", "2026-01-02T15:45", "2026-01-02T16:00",
+                "2026-01-02T16:15", "2026-01-02T16:30"
             ],
             "temperature_2m": [9.2, 9.1, 9.0, 8.9, 8.8, 8.6, 8.4, 8.0, 7.8, 7.6],
             "precipitation": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.6, 0.9, 1.1],
             "rain": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.6, 0.9, 1.1],
             "snowfall": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             "weather_code": [3, 3, 3, 3, 3, 3, 3, 61, 63, 63],
-            "wind_gusts_10m": [48.0, 48.0, 50.0, 50.0, 52.0, 52.0, 54.0, 58.0, 60.0, 60.0]
+            "wind_speed_10m": [32.0, 32.0, 34.0, 34.0, 36.0, 36.0, 38.0, 38.0, 40.0, 40.0],
+            "wind_gusts_10m": [48.0, 48.0, 50.0, 50.0, 52.0, 52.0, 54.0, 58.0, 60.0, 60.0],
+            "is_day": [1, 1, 1, 1, 1, 1, 1, 1, 0, 0]
         },
         "hourly": {
             "time": [
@@ -367,7 +369,7 @@ fn whole_answer_rounds_coordinates_sends_agent_and_caches_forecast() {
 
     assert_eq!(
         describe_now(&forecast, now, ClockFormat::TwentyFour),
-        "Dry until 15:45, then rain"
+        "Dry until 15:45, then rain; gale from 16:30"
     );
 
     let cached = client
@@ -467,11 +469,13 @@ fn dst_ambiguous_hour_and_nonexistent_hour_both_parse_cleanly() {
 
     assert_eq!(parsed_fallback.hourly.len(), 4);
     assert_eq!(
-        parsed_fallback.hourly[2].time.as_second() - parsed_fallback.hourly[1].time.as_second(),
+        parsed_fallback.hourly[2].span.end.as_second()
+            - parsed_fallback.hourly[1].span.end.as_second(),
         3600
     );
     assert_eq!(
-        parsed_fallback.hourly[3].time.as_second() - parsed_fallback.hourly[2].time.as_second(),
+        parsed_fallback.hourly[3].span.end.as_second()
+            - parsed_fallback.hourly[2].span.end.as_second(),
         3600
     );
 

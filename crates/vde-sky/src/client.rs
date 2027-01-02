@@ -17,7 +17,7 @@ pub const GEOCODING_COUNT: u8 = 10;
 
 const CURRENT_FIELDS: &str = "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,snowfall,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m";
 const MINUTELY_15_FIELDS: &str =
-    "temperature_2m,precipitation,rain,snowfall,weather_code,wind_gusts_10m";
+    "temperature_2m,precipitation,rain,snowfall,weather_code,wind_speed_10m,wind_gusts_10m,is_day";
 const HOURLY_FIELDS: &str = "temperature_2m,apparent_temperature,precipitation,precipitation_probability,rain,snowfall,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,is_day";
 const DAILY_FIELDS: &str = "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,daylight_duration,precipitation_sum,snowfall_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant";
 const AIR_QUALITY_FIELDS: &str = "european_aqi,us_aqi,pm2_5,pm10,ozone,nitrogen_dioxide,alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen";

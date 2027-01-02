@@ -3,10 +3,37 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Coords, Moon, moon_at, words};
 
+pub const QUARTER_HOUR_SECONDS: i64 = 15 * 60;
+pub const HOUR_SECONDS: i64 = 60 * 60;
 pub const POLLEN_LOW_GRAINS: f32 = 1.0;
 pub const POLLEN_MODERATE_GRAINS: f32 = 20.0;
 pub const POLLEN_HIGH_GRAINS: f32 = 80.0;
 pub const POLLEN_VERY_HIGH_GRAINS: f32 = 200.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Span {
+    #[serde(with = "serde_timestamp")]
+    pub start: Timestamp,
+    #[serde(with = "serde_timestamp")]
+    pub end: Timestamp,
+}
+
+impl Span {
+    pub fn preceding(end: Timestamp, duration_seconds: i64) -> Self {
+        let start =
+            Timestamp::from_second(end.as_second().saturating_sub(duration_seconds)).unwrap_or(end);
+
+        Self { start, end }
+    }
+
+    pub fn overlaps(self, start: Timestamp, end: Timestamp) -> bool {
+        self.end > start && self.start < end
+    }
+
+    pub fn contains(self, at: Timestamp) -> bool {
+        self.start <= at && at < self.end
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Sky {
@@ -355,20 +382,20 @@ pub struct Current {
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct QuarterHour {
-    #[serde(with = "serde_timestamp")]
-    pub time: Timestamp,
+    pub span: Span,
     pub temperature_c: Option<f32>,
     pub precipitation_mm: f32,
     pub rain_mm: f32,
     pub snowfall_cm: f32,
     pub sky: Option<Sky>,
+    pub wind_speed_kmh: Option<f32>,
     pub wind_gusts_kmh: Option<f32>,
+    pub is_day: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct HourPoint {
-    #[serde(with = "serde_timestamp")]
-    pub time: Timestamp,
+    pub span: Span,
     pub temperature_c: f32,
     pub apparent_temperature_c: Option<f32>,
     pub precipitation_mm: f32,
@@ -419,33 +446,27 @@ pub struct Forecast {
 
 impl Forecast {
     pub fn next_24_hours(&self, now: Timestamp) -> Vec<&HourPoint> {
-        let start = now.as_second() - 3599;
-        let end = now.as_second() + 24 * 3600;
+        let end = Timestamp::from_second(now.as_second().saturating_add(24 * HOUR_SECONDS))
+            .unwrap_or(now);
 
         self.hourly
             .iter()
-            .filter(|point| {
-                let sec = point.time.as_second();
-
-                sec >= start && sec <= end
-            })
+            .filter(|point| point.span.overlaps(now, end))
             .take(24)
             .collect()
     }
 
-    pub fn peak_gust_next_24h(&self, now: Timestamp) -> Option<(f32, Timestamp)> {
+    pub fn peak_gust_next_24h(&self, now: Timestamp) -> Option<(f32, Span)> {
         self.next_24_hours(now)
             .into_iter()
             .max_by(|left, right| left.wind_gusts_kmh.total_cmp(&right.wind_gusts_kmh))
-            .map(|point| (point.wind_gusts_kmh, point.time))
+            .map(|point| (point.wind_gusts_kmh, point.span))
     }
 
     pub fn upcoming_quarter_hours(&self, now: Timestamp, count: usize) -> Vec<&QuarterHour> {
-        let start = now.as_second() - 899;
-
         self.quarter_hours
             .iter()
-            .filter(|slot| slot.time.as_second() >= start)
+            .filter(|slot| slot.span.end > now)
             .take(count)
             .collect()
     }
