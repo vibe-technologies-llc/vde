@@ -29,7 +29,7 @@ pub mod pointing;
 pub mod printers;
 pub mod quick;
 pub mod region;
-mod rest;
+pub mod rest;
 pub mod screens;
 pub mod security;
 pub mod security_keys;

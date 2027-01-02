@@ -221,6 +221,17 @@ impl Connections {
             .is_some_and(|network| matches!(network.link, Link::Wired | Link::Wireless { .. }))
     }
 
+    pub fn name_of_the_network(&self) -> Option<&str> {
+        self.network
+            .as_ref()
+            .filter(|_| self.is_joined())
+            .map(|network| network.name.as_str())
+    }
+
+    pub const fn knows_the_network(&self) -> bool {
+        self.network.is_some()
+    }
+
     pub fn could_join_a_network(&self) -> bool {
         let has_an_antenna = self
             .air

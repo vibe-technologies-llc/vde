@@ -5,7 +5,7 @@ use vde_config::{
     Day, Fitting, Icons, LetterSpacing, LineSpacing, OfDay, Painted, Settings, Text, Turns, Wall,
     Wallpaper,
 };
-use vde_core::{Edge, Picture, Rgb};
+use vde_core::{Picture, Rgb};
 use vde_dates::{Dates, Place, is_light_at, light_changes_after};
 use vde_programs::{Dress, Shelf};
 use vde_scenery::Scenery;
@@ -36,14 +36,6 @@ const WALLS: [Painted; 4] = [
     Painted::Ember,
 ];
 
-#[derive(Clone, Copy)]
-struct Look {
-    wall: Rgb,
-    window: Rgb,
-    bar: Rgb,
-    line: Rgb,
-}
-
 #[derive(Default)]
 pub struct Walls {
     painted: Vec<Scenery>,
@@ -55,75 +47,6 @@ pub struct Walls {
 #[derive(Default)]
 pub struct Packs {
     pictures: HashMap<String, Vec<Picture>>,
-}
-
-impl Look {
-    const DARK: Self = Self {
-        wall: Rgb::new(0x26, 0x23, 0x2e),
-        window: Rgb::new(0x17, 0x17, 0x1a),
-        bar: Rgb::new(0x22, 0x22, 0x27),
-        line: Rgb::new(0x4a, 0x4a, 0x54),
-    };
-    const LIGHT: Self = Self {
-        wall: Rgb::new(0xd9, 0xd3, 0xe6),
-        window: Rgb::new(0xfa, 0xfa, 0xfa),
-        bar: Rgb::new(0xec, 0xec, 0xef),
-        line: Rgb::new(0xc9, 0xc9, 0xd0),
-    };
-
-    fn draw(self, within: Rect, on: &mut Sketch<'_>) {
-        let radius = on.of(5.0);
-        let window = Rect::new(
-            within.x + within.width * 0.18,
-            within.y + within.height * 0.16,
-            within.width * 0.64,
-            within.height * 0.6,
-        );
-        let bar = on.of(12.0);
-        let foot = on.of(10.0);
-        let thick = on.of(5.0);
-
-        on.fill(within, self.wall, 0.0);
-        on.fill(window, self.window, radius);
-        on.fill(
-            Rect {
-                height: bar,
-                ..window
-            },
-            self.bar,
-            radius,
-        );
-        on.fill(
-            Rect {
-                y: window.y + bar / 2.0,
-                height: bar / 2.0,
-                ..window
-            },
-            self.bar,
-            0.0,
-        );
-
-        for (place, share) in [0.55, 0.36].into_iter().enumerate() {
-            let line = Rect::new(
-                window.x + bar * 0.8,
-                window.y + bar * 1.7 + place as f32 * thick * 2.6,
-                window.width * share,
-                thick,
-            );
-
-            on.fill(line, self.line, thick / 2.0);
-        }
-
-        on.fill(
-            Rect {
-                y: within.bottom() - foot,
-                height: foot,
-                ..within
-            },
-            self.bar,
-            0.0,
-        );
-    }
 }
 
 impl Walls {
@@ -264,6 +187,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp, part: Option<Part>) {
 
 fn of_the_theme(sheet: &mut Sheet, app: &SettingsApp) {
     const BELOW: f32 = 16.0;
+    const TALL: f32 = 142.0;
 
     let now = ZonedDateTime::now();
     let colours = vec![
@@ -276,7 +200,7 @@ fn of_the_theme(sheet: &mut Sheet, app: &SettingsApp) {
         |settings| &mut settings.dresses_others,
     );
 
-    sheet.picture("", BELOW, looks_to_pick(app));
+    sheet.picture("", BELOW, looks_to_pick(app, TALL));
     sheet.found(
         "",
         vec![changes_row(
@@ -428,8 +352,7 @@ pub fn told_with_the_sun(
     )
 }
 
-fn looks_to_pick(app: &SettingsApp) -> Element<Message> {
-    const TALL: f32 = 142.0;
+pub fn looks_to_pick(app: &SettingsApp, tall: f32) -> Element<Message> {
     const LEAST_WIDE: f32 = 150.0;
     const SPLIT: (f32, f32) = (0.58, 0.42);
 
@@ -447,21 +370,21 @@ fn looks_to_pick(app: &SettingsApp) -> Element<Message> {
     let all = vec![
         scenes::pick(
             words::appearance_light(),
-            TALL,
+            tall,
             is(Appearance::Light),
             always(Appearance::Light).into(),
             move |within, on| light(within, on),
         ),
         scenes::pick(
             words::appearance_dark(),
-            TALL,
+            tall,
             is(Appearance::Dark),
             always(Appearance::Dark).into(),
             move |within, on| dark(within, on),
         ),
         scenes::pick(
             words::appearance_follow_day(),
-            TALL,
+            tall,
             follows_the_day,
             follows(app).into(),
             move |within, on| {
@@ -473,12 +396,12 @@ fn looks_to_pick(app: &SettingsApp) -> Element<Message> {
 
                 let (begins, ends) = (within.width * SPLIT.0, within.width * SPLIT.1);
                 let steps = (begins - ends).ceil().max(1.0);
-                let tall = within.height / steps;
+                let high = within.height / steps;
 
                 for step in 0..steps as usize {
                     let (top, bottom) = (
-                        (within.y + tall * step as f32).round(),
-                        (within.y + tall * (step + 1) as f32).round(),
+                        (within.y + high * step as f32).round(),
+                        (within.y + high * (step + 1) as f32).round(),
                     );
                     let from = (within.x + begins - step as f32).round();
                     let strip = Rect::new(from, top, within.right() - from, bottom - top);
@@ -666,117 +589,6 @@ pub fn sun_of_the_day(place: &Place, now: &ZonedDateTime) -> (Option<OfDay>, Opt
     }
 
     times
-}
-
-pub fn looks(settings: &Settings) -> Element<Message> {
-    const TALL: f32 = 112.0;
-
-    let look = |name: &str, is_chosen, draw: Pen, change| {
-        Element::Shown(Shown {
-            name: name.to_owned(),
-            tall: TALL,
-            draw,
-            is_chosen,
-            is_open: false,
-            means: Some(Message::Change(change)),
-            menu: None,
-        })
-    };
-    let always = |appearance: Appearance| {
-        Change::by(move |settings| {
-            settings.day.follows = false;
-            settings.appearance = appearance;
-        })
-    };
-    let follows = settings.day.follows;
-    let is = |appearance| !follows && settings.appearance == appearance;
-
-    Element::row(vec![
-        look(
-            words::appearance_dark(),
-            is(Appearance::Dark),
-            Rc::new(|within, on| Look::DARK.draw(within, on)),
-            always(Appearance::Dark),
-        ),
-        look(
-            words::appearance_light(),
-            is(Appearance::Light),
-            Rc::new(|within, on| Look::LIGHT.draw(within, on)),
-            always(Appearance::Light),
-        ),
-        look(
-            words::appearance_follow_day(),
-            follows,
-            Rc::new(|within, on| {
-                let half = Rect {
-                    width: (within.width / 2.0).round(),
-                    ..within
-                };
-
-                Look::LIGHT.draw(half, on);
-                Look::DARK.draw(half.moved(half.width, 0.0), on);
-            }),
-            Change::to(|settings: &mut Settings| &mut settings.day.follows, true),
-        ),
-    ])
-}
-
-pub fn desk_with_its_bar(edge: Edge, is_on_dark: bool) -> Pen {
-    const THICK: f32 = 9.0;
-    const SIGN: f32 = 4.0;
-    const SIGNS: usize = 3;
-
-    Rc::new(move |within, on| {
-        let look = if is_on_dark { Look::DARK } else { Look::LIGHT };
-        let thick = on.of(THICK);
-        let bar = match edge {
-            Edge::Top => Rect {
-                height: thick,
-                ..within
-            },
-            Edge::Bottom => Rect {
-                y: within.bottom() - thick,
-                height: thick,
-                ..within
-            },
-            Edge::Left => Rect {
-                width: thick,
-                ..within
-            },
-            Edge::Right => Rect {
-                x: within.right() - thick,
-                width: thick,
-                ..within
-            },
-        };
-        let is_upright = matches!(edge, Edge::Left | Edge::Right);
-        let sign = on.of(SIGN);
-
-        let inside = (thick - sign) / 2.0;
-
-        on.fill(within, look.wall, 0.0);
-        on.fill(bar, look.window, 0.0);
-
-        for place in 0..SIGNS {
-            let along = inside + place as f32 * sign * 1.8;
-            let (across, down) = if is_upright {
-                (inside, along)
-            } else {
-                (along, inside)
-            };
-            let ink = if place == 0 {
-                on.wear.accent
-            } else {
-                look.line
-            };
-
-            on.fill(
-                Rect::new(bar.x + across, bar.y + down, sign, sign),
-                ink,
-                sign / 4.0,
-            );
-        }
-    })
 }
 
 fn walls(app: &SettingsApp) -> Element<Message> {
@@ -1384,7 +1196,7 @@ mod tests {
     }
 
     fn picked(app: &SettingsApp) -> Vec<(String, bool)> {
-        let Element::Wrapped(_, _, all) = looks_to_pick(app) else {
+        let Element::Wrapped(_, _, all) = looks_to_pick(app, 142.0) else {
             panic!("no pictures to pick from");
         };
 

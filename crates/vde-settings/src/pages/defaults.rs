@@ -12,6 +12,8 @@ use crate::{
     writing::Write,
 };
 
+const KINDS_WORTH_ASKING_FOR: [Kind; 5] =
+    [Kind::Web, Kind::Mail, Kind::Films, Kind::Music, Kind::Pdf];
 const WEB_SOUGHT: [&str; 2] = ["x-scheme-handler/http", "x-scheme-handler/https"];
 const WEB_WRITTEN: [&str; 3] = [
     "x-scheme-handler/http",
@@ -214,6 +216,22 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     sheet.group(words::defaults_group_internet(), rows(&INTERNET));
     sheet.group(words::defaults_group_files(), rows(&FILES));
     sheet.group(words::defaults_group_system(), system);
+}
+
+pub fn worth_asking_for(app: &SettingsApp) -> Vec<Row> {
+    KINDS_WORTH_ASKING_FOR
+        .into_iter()
+        .filter(|kind| !app.defaults.is_loaded || !app.defaults.openers_of(*kind).is_empty())
+        .map(|kind| row_of(kind, &app.defaults, &app.faces))
+        .collect()
+}
+
+pub fn names_worth_telling(app: &SettingsApp) -> Vec<String> {
+    KINDS_WORTH_ASKING_FOR
+        .into_iter()
+        .filter_map(|kind| app.defaults.openers_of(kind).first().copied())
+        .map(|program| program.name.clone())
+        .collect()
 }
 
 fn row_of_the_terminal(defaults: &Defaults, faces: &Faces) -> Row {

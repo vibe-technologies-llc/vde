@@ -657,6 +657,8 @@ pub enum Ground {
     Well,
     Strip,
     Foot,
+    Window,
+    AboveTheFoot,
     Warning,
     Button,
     Ruled(Ruled),

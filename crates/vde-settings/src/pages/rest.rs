@@ -269,13 +269,17 @@ fn lid(sheet: &mut Sheet) -> [Row; 2] {
     ]
 }
 
+pub fn locks_with_the_screens(sheet: &mut Sheet) -> Row {
+    sheet.switch(
+        words::rest_lock_when_off(),
+        words::rest_lock_when_off_about(),
+        |settings| &mut settings.rest.locks,
+    )
+}
+
 fn of_the_lock(sheet: &mut Sheet) -> Vec<Row> {
     vec![
-        sheet.switch(
-            words::rest_lock_when_off(),
-            words::rest_lock_when_off_about(),
-            |settings| &mut settings.rest.locks,
-        ),
+        locks_with_the_screens(sheet),
         sheet
             .switch(
                 words::rest_shows_what_plays(),

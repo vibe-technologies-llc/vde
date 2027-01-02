@@ -448,6 +448,7 @@ impl SettingsApp {
 
         Self::look_for_what_is_here(desk);
         self.walls.look(&self.settings, None, &desk.post());
+        self.defaults.look(&desk.post());
         self.connections
             .turn_to(Some(Connection::Network), &desk.post());
     }

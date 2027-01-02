@@ -2884,8 +2884,9 @@ Its look is vibeterm's, and its parts can be taken one by one.
   anew each time, so the search is all pages made and their rows sorted out.
 - **The first start is `vde-settings --first-start`**: a card over the desktop that wraps the same `SettingsApp`, so each
   choice is worn and written as on its page. The taskbar begins it once, for a person with neither a settings file nor
-  the mark `vde/first-start` in the state folder (`FirstStart`), and the About page begins it again. Skipping a page puts
-  back what that page alone can change.
+  the mark `vde/first-start` in the state folder (`FirstStart`), and the About page begins it again. Every question has an
+  answer from the start, one can be opened at a time, and only the network opens by itself, where a computer with an antenna is not connected.
+  Starting leaves one notification with the keys worth knowing. `Ground::Window` with `Ground::AboveTheFoot` is the card with a foot.
 - **Light or dark is said by the application, else by the desktop over its settings portal, else by VDE's settings
   file.** In VDE the file alone counts. Less motion is asked of the portal too. `org.freedesktop.appearance` defines
   `color-scheme`, `accent-color`, `contrast`, `reduced-motion` and `button-placement`, and has no words for room between
