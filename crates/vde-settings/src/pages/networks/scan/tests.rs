@@ -269,7 +269,7 @@ fn camera_yuy2_of(
 
     let mut yuy2 = Vec::with_capacity(wide * tall * 2);
 
-    for pair in gray.chunks_exact(2) {
+    for pair in gray.as_chunks::<2>().0 {
         let y0 = 16 + ((u32::from(pair[0]) * 219) / 255) as u8;
         let y1 = 16 + ((u32::from(pair[1]) * 219) / 255) as u8;
 
