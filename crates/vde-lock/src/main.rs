@@ -736,9 +736,13 @@ fn done() -> Result<()> {
             Guarded::FallsAsleep(sleep) => {
                 key_of_the_sleeper.sleeps(true);
 
+                let mut held = held.lock();
+
                 if !is_covered.load(Ordering::Acquire) {
-                    *held.lock() = Some(sleep);
+                    *held = Some(sleep);
                 }
+
+                drop(held);
 
                 latch.locks();
             }

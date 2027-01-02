@@ -166,6 +166,8 @@ impl Asking {
                         self.reply.answers_as(first.clone());
                         self.wants = None;
                         self.finger = None;
+                        self.by_key.stops();
+                        self.was_the_key_refused = false;
                         self.said.clear();
                         self.is_wrong = false;
                         self.is_ready = false;
@@ -229,6 +231,7 @@ impl Asking {
 
             Heard::AccountNotFound => {
                 self.typed.clear();
+                self.by_key.stops();
                 self.finger = None;
                 self.wants = None;
                 self.is_wrong = false;
@@ -239,6 +242,7 @@ impl Asking {
 
             Heard::DirectorySilent => {
                 self.typed.clear();
+                self.by_key.stops();
                 self.finger = None;
                 self.wants = None;
                 self.is_wrong = false;
@@ -1414,6 +1418,29 @@ mod tests {
         asking.update(Message::UseThePassword, &mut desk);
 
         assert!(!asking.by_key.asks_the_pin() && asking.typed.is_empty());
+    }
+
+    #[test]
+    fn a_key_asked_for_one_person_is_let_go_of_once_it_is_about_another_or_nobody() {
+        let another = || Person::of("bert".to_owned(), 1001);
+
+        for heard in [
+            Heard::People(vec![another()]),
+            Heard::AccountNotFound,
+            Heard::DirectorySilent,
+        ] {
+            let (mut asking, mut desk) = asking();
+
+            let of_the_key = by_a_key(&mut asking, &mut desk);
+
+            says(&mut asking, &mut desk, heard);
+            asking.update(
+                of_the_key(KeyWink::Stands(KeyStands::Awaits(Proves::Touch))),
+                &mut desk,
+            );
+
+            assert!(asking.touched_key().is_none());
+        }
     }
 
     #[test]

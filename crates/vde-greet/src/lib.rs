@@ -5,7 +5,10 @@ mod message;
 mod session;
 mod wire;
 
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
 
 pub use vde_core::Secret;
 
@@ -29,6 +32,27 @@ pub fn session_on_the_bus(console: u32) -> String {
     format!("/org/freedesktop/DisplayManager/Session{console}")
 }
 
-pub fn look_of(person: &str) -> PathBuf {
-    Path::new(LOOKS).join(person)
+pub fn look_of(person: &str) -> Option<PathBuf> {
+    let is_one_name = Path::new(person).file_name() == Some(OsStr::new(person));
+
+    is_one_name.then(|| Path::new(LOOKS).join(person))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::look_of;
+
+    #[test]
+    fn the_look_of_a_person_never_lies_outside_of_the_folder_of_looks() {
+        assert_eq!(
+            look_of("anna"),
+            Some(PathBuf::from("/var/lib/vde-looks/anna"))
+        );
+
+        for name in ["", ".", "..", "/tmp/x", "../x", "x/", "a/b", "./a"] {
+            assert_eq!(look_of(name), None, "{name:?}");
+        }
+    }
 }

@@ -7,6 +7,7 @@ use std::{
 
 use vde_core::Picture;
 use vde_greet::{Welcome, look_of};
+use vde_password::is_a_name;
 use vde_picture::{Cut, made_small_outside};
 use vde_programs::{Dress, Icons, Shelf};
 use vde_toolkit::config::Settings;
@@ -53,8 +54,11 @@ pub fn worn() -> Arc<dyn Fn(&str) + Send + Sync> {
     thread::spawn(move || {
         while let Ok(person) = heard.recv() {
             let latest = heard.try_iter().last().unwrap_or(person);
+            let Some(look) = look_of(&latest).filter(|_| is_a_name(&latest)) else {
+                continue;
+            };
 
-            if let Err(error) = Settings::wears_the_look_in(&look_of(&latest), false) {
+            if let Err(error) = Settings::wears_the_look_in(&look, false) {
                 eprintln!("vde-greeter: it looks as before: {error}");
             }
         }

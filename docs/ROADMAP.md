@@ -47,14 +47,6 @@ Found by reading the code, not by running it: each begins with a test that shows
   sandbox can post and take away notices in the name of another app, and end what another shares.
 - [S] One notice that is slow to read or to be shown holds up those of all apps, as the list in `vde-portal/src/notification.rs` stays locked meanwhile.
 
-### Logging in
-
-- [S] A name typed at the login screen is made part of a path unchecked (`look_of` of `vde-greet`): `/tmp/x` or `../x` has the login screen wear, and keep, the `settings.toml` that somebody laid there. `is_a_name`
-  is asked before the name is used, and `look_of` refuses what is more than one name.
-- [S] `vde-consent` leaves a security key asked for the person before, when the list of people arrives and another comes first, so a touch then counts as a wrong try for them. It also goes on blinking once an account was not
-  found or the directory is silent. `by_key.stops()` is missing in three branches of `hear`.
-- [S] A lock that covers the screens in the very moment the computer falls asleep can leave `vde-lock` holding the sleep up until logind loses its patience: `is_covered` is asked outside the lock of `held`.
-
 ### Files, the network and phones
 
 - [M] With a proxy set, torrents go past it: only uTP is switched off (`Swarms::open` in `vde-fetching/src/torrent/mod.rs`), while peers over TCP, the DHT, the search in the local network and trackers over UDP
