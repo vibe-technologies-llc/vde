@@ -49,7 +49,11 @@ impl Watching for Stop {
 }
 
 impl Compress {
-    pub fn begins<M: Send + 'static>(&mut self, post: Post<M>, says: fn(Said) -> M) {
+    pub fn begins<M: Send + 'static>(
+        &mut self,
+        post: Post<M>,
+        says: impl Fn(Said) -> M + Copy + Send + 'static,
+    ) {
         let counting = self.counting();
 
         thread::spawn(move || {
@@ -61,7 +65,11 @@ impl Compress {
         });
     }
 
-    pub fn counts_anew<M: Send + 'static>(&mut self, post: Post<M>, says: fn(Said) -> M) {
+    pub fn counts_anew<M: Send + 'static>(
+        &mut self,
+        post: Post<M>,
+        says: impl Fn(Said) -> M + Copy + Send + 'static,
+    ) {
         let counting = self.counting();
 
         thread::spawn(move || counting.counts(&post, says));
@@ -71,7 +79,7 @@ impl Compress {
         &self,
         parent: Option<String>,
         post: Post<M>,
-        says: fn(Said) -> M,
+        says: impl Fn(Said) -> M + Copy + Send + 'static,
     ) {
         let choosing = Choosing {
             title: words::choose_folder().to_owned(),
@@ -92,7 +100,7 @@ impl Compress {
 }
 
 impl Counting {
-    fn counts<M>(self, post: &Post<M>, says: fn(Said) -> M) {
+    fn counts<M>(self, post: &Post<M>, says: impl Fn(Said) -> M + Copy + Send + 'static) {
         if let Ok(counted) = weighed(&self.sources, &self.skips, &self.stop) {
             post.send(says(Said::Counted(self.number, Arc::new(counted))));
         }

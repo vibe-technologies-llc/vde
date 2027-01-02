@@ -1,6 +1,5 @@
 use std::{
     ffi::OsString,
-    mem,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -40,6 +39,7 @@ pub enum Said {
     Squeezed(Level),
     Into(PathBuf),
     ChoosesAnotherFolder,
+    Locks,
     Typed(Secret),
     Again(Secret),
     Shows,
@@ -82,6 +82,8 @@ pub(crate) enum Trouble {
     NotRepeated,
     Differs,
     NothingLeft,
+    NothingAdded,
+    NoPassword,
 }
 
 #[derive(Debug)]
@@ -89,6 +91,9 @@ pub struct Compress {
     pub(crate) sources: Vec<PathBuf>,
     pub(crate) name: String,
     pub(crate) selects: usize,
+    is_named: bool,
+    is_placed: bool,
+    pub(crate) is_to_be_locked: bool,
     pub(crate) part: Part,
     pub(crate) format: Format,
     level: Level,
@@ -151,6 +156,9 @@ impl Compress {
             sources,
             selects: name.len(),
             name,
+            is_named: false,
+            is_placed: false,
+            is_to_be_locked: false,
             part: Part::default(),
             format: remembered.format(),
             level: remembered.level(),
@@ -178,6 +186,49 @@ impl Compress {
         self.format
     }
 
+    pub fn folder(&self) -> &Path {
+        &self.into
+    }
+
+    pub fn whole_name(&self) -> String {
+        self.file_name()
+    }
+
+    pub fn sources(&self) -> &[PathBuf] {
+        &self.sources
+    }
+
+    pub fn takes(&mut self, paths: Vec<PathBuf>, is_one_file: bool) {
+        let is_first = self.sources.is_empty();
+
+        for path in paths {
+            if !self.sources.contains(&path) {
+                self.sources.push(path);
+            }
+        }
+
+        let Some(folder) = self.sources.first().and_then(|path| path.parent()) else {
+            return;
+        };
+
+        if is_first && !self.is_placed {
+            self.into = folder.to_path_buf();
+
+            if !self.places.contains(&self.into) {
+                self.places.insert(0, self.into.clone());
+            }
+        }
+
+        if !self.is_named {
+            self.name = name_for(&self.sources, folder, is_first && is_one_file);
+            self.selects = self.name.len();
+        }
+    }
+
+    pub fn leaves(&mut self, paths: &[PathBuf]) {
+        self.sources.retain(|source| !paths.contains(source));
+    }
+
     pub fn hears(&mut self, said: Said) -> Then {
         match said {
             Said::Turned(part) => {
@@ -185,7 +236,11 @@ impl Compress {
                 self.adding = None;
             }
 
-            Said::Named(name) => self.name = name,
+            Said::Named(name) => {
+                self.name = name;
+                self.is_named = true;
+            }
+
             Said::As(format) => self.format = format,
             Said::Squeezed(level) => self.level = level,
 
@@ -195,9 +250,17 @@ impl Compress {
                 }
 
                 self.into = into;
+                self.is_placed = true;
             }
 
             Said::ChoosesAnotherFolder => return Then::ChoosesAFolder,
+
+            Said::Locks => {
+                self.is_to_be_locked = !self.is_to_be_locked;
+                self.password = Secret::default();
+                self.again = Secret::default();
+            }
+
             Said::Typed(password) => self.password = password,
             Said::Again(again) => self.again = again,
             Said::Shows => self.is_hidden = !self.is_hidden,
@@ -273,6 +336,11 @@ impl Compress {
         }
     }
 
+    pub fn typed_in_the_pane(&self, event: &KeyEvent) -> Option<Said> {
+        self.typed(event)
+            .filter(|said| matches!(said, Said::Starts) || self.adding.is_some())
+    }
+
     pub fn keeps_its_choices(&self) {
         Remembered::of(self.format, self.level().unwrap_or_default()).keeps();
     }
@@ -323,6 +391,10 @@ impl Compress {
             _ => format!("{file_name}{LONGEST_NUMBER}"),
         };
 
+        if self.sources.is_empty() {
+            return Some(Trouble::NothingAdded);
+        }
+
         if self.name.trim().is_empty() {
             return Some(Trouble::NoName);
         }
@@ -333,6 +405,10 @@ impl Compress {
                 Err(WorkError::TooLong { .. }) => return Some(Trouble::NameTooLong),
                 Err(_) => return Some(Trouble::NameNotAllowed),
             }
+        }
+
+        if self.is_to_be_locked && self.format.supports_password() && !self.is_locked() {
+            return Some(Trouble::NoPassword);
         }
 
         if self.is_locked() && self.again.is_empty() {
@@ -371,11 +447,11 @@ impl Compress {
             return if is_added { Then::Counts } else { Then::Stays };
         }
 
-        let password = mem::take(&mut self.password);
+        let password = self.password.clone();
         let level = self.level().unwrap_or_default();
 
         Then::Starts(Order {
-            paths: mem::take(&mut self.sources),
+            paths: self.sources.clone(),
             into: self.into.clone(),
             name: self.file_name().into(),
             how: How {

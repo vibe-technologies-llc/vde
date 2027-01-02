@@ -294,6 +294,7 @@ fn art(files: &Files, compress: &Compress) -> Art {
     Art {
         archive: view::icon(&files.pictures, kind_of(compress.format()), LARGE),
         folder: view::icon(&files.pictures, "folder", SMALL),
+        ..Art::default()
     }
 }
 

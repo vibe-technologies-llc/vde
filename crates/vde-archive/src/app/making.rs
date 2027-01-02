@@ -76,6 +76,7 @@ impl ArchiveApp {
         Art {
             archive: self.icon_at(kind_of(compress.format()), LARGE),
             folder: self.icon_at(vde_programs::FOLDER, SMALL),
+            ..Art::default()
         }
     }
 

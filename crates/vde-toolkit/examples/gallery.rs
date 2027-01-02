@@ -10,10 +10,10 @@ use vde_theme::Appearance;
 use vde_toolkit::{
     Album, App, Area, Branch, Button, Calendar, Canvas, Cell, Choice, Chosen, Column, Command,
     Crumb, Day, Desk, Dialog, Drawn, DropDown, Element, Face, FieldEnd, Fold, Folded, Footed,
-    Gathered, Greeting, Grid, GridScroll, Ground, Guest, Head, Heading, Item, Keyword, Line, Many,
-    Mixer, MixerPart, Offer, Offers, PasswordPill, Photo, Pick, Picks, Piece, Plane, PlaneMoved,
-    PlaneSpan, Ruled, Said, SecretTyping, Setting, Sign, Stepper, Stroke, Swatch, Tag, Ticked,
-    Tone, Tool, Tools, Trail, Tried, Way, Wide, Word,
+    Gathered, Greeting, Grid, GridScroll, Ground, Guest, Head, Heading, Item, Keyword, Line,
+    LineEnd, Many, Mixer, MixerPart, Offer, Offers, PasswordPill, Photo, Pick, Picks, Piece, Plane,
+    PlaneMoved, PlaneSpan, Ruled, Said, SecretTyping, Setting, Sign, Stepper, Stroke, Swatch, Tag,
+    Ticked, Tone, Tool, Tools, Trail, Tried, Way, Wide, Word,
     document::{Action, Document},
     in_a_card::{self, CardRow},
     render::{
@@ -915,7 +915,7 @@ impl App for Gallery {
             text: "A line".to_owned(),
             tone: Tone::Plain,
             after: None,
-            ends_with: None,
+            ends_with: Some(LineEnd::Share(0.6)),
             columns: vec![Column {
                 text: "12 kB".to_owned(),
                 tone: Tone::Plain,

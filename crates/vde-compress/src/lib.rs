@@ -1,5 +1,6 @@
 mod compress;
 mod counting;
+mod pane;
 mod remembered;
 #[cfg(test)]
 mod tests;

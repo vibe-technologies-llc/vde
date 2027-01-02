@@ -284,3 +284,66 @@ fn an_archive_is_named_after_what_is_in_it() {
     assert_eq!(of(&["/a/b", "/a/c"], false), "Lisbon spring");
     assert_eq!(name_for(&[], Path::new("/"), false), "Archive");
 }
+
+#[test]
+fn an_archive_begun_with_nothing_goes_where_the_first_of_its_files_lies_and_is_named_after_it() {
+    let mut compress = Compress::of(Vec::new(), PathBuf::from("/home"), "Archive".to_owned());
+
+    assert_eq!(compress.trouble(), Some(Trouble::NothingAdded));
+
+    compress.takes(vec![PathBuf::from("/a/Budget.ods")], true);
+
+    assert_eq!(compress.trouble(), None);
+    assert_eq!(compress.folder(), Path::new("/a"));
+    assert_eq!(compress.name(), "Budget");
+
+    compress.takes(
+        vec![
+            PathBuf::from("/b/Notes.txt"),
+            PathBuf::from("/a/Budget.ods"),
+        ],
+        false,
+    );
+
+    assert_eq!(compress.sources().len(), 2);
+    assert_eq!(compress.folder(), Path::new("/a"));
+
+    compress.leaves(&[PathBuf::from("/a/Budget.ods")]);
+
+    assert_eq!(compress.sources(), [PathBuf::from("/b/Notes.txt")]);
+}
+
+#[test]
+fn a_name_and_a_folder_that_were_chosen_stay_when_files_are_added() {
+    let mut compress = Compress::of(Vec::new(), PathBuf::from("/home"), "Archive".to_owned());
+
+    told(
+        &mut compress,
+        [
+            Said::Named("Garden".to_owned()),
+            Said::Into(PathBuf::from("/kept")),
+        ],
+    );
+    compress.takes(vec![PathBuf::from("/a/Budget.ods")], true);
+
+    assert_eq!(compress.name(), "Garden");
+    assert_eq!(compress.folder(), Path::new("/kept"));
+}
+
+#[test]
+fn a_lock_that_is_turned_on_wants_a_password_and_forgets_it_when_it_is_turned_off() {
+    let mut compress = asked();
+
+    told(&mut compress, [Said::As(Format::Zip), Said::Locks]);
+
+    assert_eq!(compress.trouble(), Some(Trouble::NoPassword));
+
+    compress.hears(Said::Typed(Secret::of("words")));
+
+    assert_eq!(compress.trouble(), Some(Trouble::NotRepeated));
+
+    compress.hears(Said::Locks);
+
+    assert_eq!(compress.trouble(), None);
+    assert!(order_of(&mut compress).how.password.is_none());
+}

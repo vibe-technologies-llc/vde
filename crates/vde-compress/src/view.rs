@@ -1,4 +1,8 @@
-use std::{path::Path, rc::Rc};
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use vde_core::Picture;
 use vde_toolkit::{
@@ -14,8 +18,8 @@ use crate::{
     words,
 };
 
-const TWO_LINES: f32 = 44.0;
-const SMALL_LINE: f32 = 16.0;
+pub(crate) const TWO_LINES: f32 = 44.0;
+pub(crate) const SMALL_LINE: f32 = 16.0;
 const LINE: f32 = 18.0;
 const BETWEEN: f32 = 10.0;
 
@@ -23,6 +27,16 @@ const BETWEEN: f32 = 10.0;
 pub struct Art {
     pub archive: Option<Picture>,
     pub folder: Option<Picture>,
+    pub places: Vec<(PathBuf, Option<Picture>)>,
+}
+
+impl Art {
+    fn of_the(&self, folder: &Path) -> Option<Picture> {
+        self.places
+            .iter()
+            .find(|(place, _)| place == folder)
+            .map_or_else(|| self.folder.clone(), |(_, picture)| picture.clone())
+    }
 }
 
 impl Compress {
@@ -38,7 +52,11 @@ impl Compress {
         }
     }
 
-    pub fn dialog<M: Clone + 'static>(&self, art: &Art, says: fn(Said) -> M) -> Dialog<M> {
+    pub fn dialog<M: Clone + 'static>(
+        &self,
+        art: &Art,
+        says: impl Fn(Said) -> M + Copy + Send + 'static,
+    ) -> Dialog<M> {
         let title = match self.sources.as_slice() {
             [path] => words::compress_one(name_of(path)),
             several => words::compress_many(several.len() as u64),
@@ -82,11 +100,43 @@ impl Compress {
         }
     }
 
-    fn archive<M: Clone + 'static>(&self, art: &Art, says: fn(Said) -> M) -> Vec<Element<M>> {
+    fn archive<M: Clone + 'static>(
+        &self,
+        art: &Art,
+        says: impl Fn(Said) -> M + Copy + Send + 'static,
+    ) -> Vec<Element<M>> {
         const AS_WIDE_AS_A_FOLDER: f32 = 200.0;
         const SAVED_TO: f32 = 34.0;
 
-        let name = Element::Typing(Typing {
+        let mut all = vec![
+            self.named(says),
+            Element::gap(BETWEEN),
+            Element::label(words::format()).as_tall(SMALL_LINE),
+            Element::gap(6.0),
+            self.formats(0..Format::ALL.len(), says),
+            Element::gap(6.0),
+            small(self.hint()),
+            Element::gap(BETWEEN),
+        ];
+
+        all.extend(self.compression(says));
+        all.extend([
+            Element::gap(BETWEEN),
+            Element::row(vec![
+                Element::text(words::save_to()),
+                Element::Spread,
+                self.saved_to(art, AS_WIDE_AS_A_FOLDER, says),
+            ])
+            .as_tall(SAVED_TO),
+        ]);
+        all
+    }
+
+    pub(crate) fn named<M: Clone + 'static>(
+        &self,
+        says: impl Fn(Said) -> M + Copy + Send + 'static,
+    ) -> Element<M> {
+        Element::Typing(Typing {
             key: "compress as".to_owned(),
             text: self.name.clone(),
             unless_typed: common::name().to_owned(),
@@ -96,28 +146,54 @@ impl Compress {
             selects: Some(self.selects),
             typed: Rc::new(move |name| says(Said::Named(name))),
             entered: Some(says(Said::Starts)),
-        });
+        })
+        .ended(FieldEnd::Told(self.format.ending().to_owned()))
+    }
 
-        let formats = Format::ALL.map(|format| Choice {
-            text: format_name(format).to_owned(),
-            tone: Tone::Plain,
-            means: says(Said::As(format)),
-        });
-        let hint = match self.format {
+    pub(crate) fn formats<M: Clone + 'static>(
+        &self,
+        shown: Range<usize>,
+        says: impl Fn(Said) -> M + Copy + Send + 'static,
+    ) -> Element<M> {
+        let formats = &Format::ALL[shown];
+        let choices = formats
+            .iter()
+            .map(|format| Choice {
+                text: format_name(*format).to_owned(),
+                tone: Tone::Plain,
+                means: says(Said::As(*format)),
+            })
+            .collect();
+
+        Element::Tiles(
+            choices,
+            formats.iter().position(|format| *format == self.format),
+        )
+    }
+
+    pub(crate) fn hint(&self) -> &'static str {
+        match self.format {
             Format::Zip => words::format_zip(),
             Format::SevenZip => words::format_seven_zip(),
             Format::TarZstd => words::format_tar_zstd(),
             Format::TarXz => words::format_tar_xz(),
             Format::TarGzip => words::format_tar_gzip(),
             Format::Tar => words::format_tar(),
-        };
+        }
+    }
 
+    pub(crate) fn saved_to<M: Clone + 'static>(
+        &self,
+        art: &Art,
+        wide: f32,
+        says: impl Fn(Said) -> M + Copy + Send + 'static,
+    ) -> Element<M> {
         let folders = self
             .places
             .iter()
             .map(|place| Offer {
                 text: folder_name(place),
-                picture: art.folder.clone(),
+                picture: art.of_the(place),
                 means: says(Said::Into(place.clone())),
             })
             .chain([Offer {
@@ -126,40 +202,22 @@ impl Compress {
                 means: says(Said::ChoosesAnotherFolder),
             }])
             .collect();
-        let into = Element::DropDown(DropDown {
+
+        Element::DropDown(DropDown {
             name: words::save_to().to_owned(),
-            wide: AS_WIDE_AS_A_FOLDER,
+            wide,
             offers: Offers {
                 all: folders,
                 chosen: self.places.iter().position(|place| *place == self.into),
                 unless_chosen: folder_name(&self.into),
             },
-        });
-
-        let mut all = vec![
-            name.ended(FieldEnd::Told(self.format.ending().to_owned())),
-            Element::gap(BETWEEN),
-            Element::label(words::format()).as_tall(SMALL_LINE),
-            Element::gap(6.0),
-            Element::Tiles(
-                formats.into(),
-                Format::ALL.iter().position(|format| *format == self.format),
-            ),
-            Element::gap(6.0),
-            small(hint),
-            Element::gap(BETWEEN),
-        ];
-
-        all.extend(self.compression(says));
-        all.extend([
-            Element::gap(BETWEEN),
-            Element::row(vec![Element::text(words::save_to()), Element::Spread, into])
-                .as_tall(SAVED_TO),
-        ]);
-        all
+        })
     }
 
-    fn compression<M: Clone + 'static>(&self, says: fn(Said) -> M) -> [Element<M>; 3] {
+    pub(crate) fn compression<M: Clone + 'static>(
+        &self,
+        says: impl Fn(Said) -> M + Copy + Send + 'static,
+    ) -> [Element<M>; 3] {
         let levels = self.format.levels();
         let level = self.level();
 
@@ -211,7 +269,32 @@ impl Compress {
         ]
     }
 
-    fn password<M: Clone + 'static>(&self, says: fn(Said) -> M) -> Vec<Element<M>> {
+    fn password<M: Clone + 'static>(
+        &self,
+        says: impl Fn(Said) -> M + Copy + Send + 'static,
+    ) -> Vec<Element<M>> {
+        let [first, second] = self.fields_of_the_password(says);
+
+        vec![
+            Element::label(words::password()).as_tall(SMALL_LINE),
+            Element::gap(6.0),
+            first,
+            Element::gap(6.0),
+            second,
+            Element::gap(BETWEEN),
+            self.hides(says),
+            Element::gap(12.0),
+            Element::row(vec![
+                Element::Alone(Icon::Info, 16.0),
+                small(words::password_forgotten()),
+            ]),
+        ]
+    }
+
+    pub(crate) fn fields_of_the_password<M: Clone + 'static>(
+        &self,
+        says: impl Fn(Said) -> M + Copy + Send + 'static,
+    ) -> [Element<M>; 2] {
         let is_repeated = self.again.reveal() == self.password.reveal();
         let is_begun_well = self.password.reveal().starts_with(self.again.reveal());
 
@@ -248,6 +331,16 @@ impl Compress {
             (_, true, _) => FieldEnd::Right,
             _ => FieldEnd::Wrong,
         };
+        [
+            first.ended(FieldEnd::Shows(says(Said::Shows))),
+            second.ended(end),
+        ]
+    }
+
+    pub(crate) fn hides<M: Clone + 'static>(
+        &self,
+        says: impl Fn(Said) -> M + Copy + Send + 'static,
+    ) -> Element<M> {
         let hides = |about: String, is_on| {
             Element::setting(
                 words::hide_names(),
@@ -261,27 +354,17 @@ impl Compress {
             .as_tall(TWO_LINES)
         };
 
-        vec![
-            Element::label(words::password()).as_tall(SMALL_LINE),
-            Element::gap(6.0),
-            first.ended(FieldEnd::Shows(says(Said::Shows))),
-            Element::gap(6.0),
-            second.ended(end),
-            Element::gap(BETWEEN),
-            if self.format.hides_names() {
-                hides(words::hide_names_about().to_owned(), self.hides_names())
-            } else {
-                hides(words::hide_names_not(format_name(self.format)), false).off()
-            },
-            Element::gap(12.0),
-            Element::row(vec![
-                Element::Alone(Icon::Info, 16.0),
-                small(words::password_forgotten()),
-            ]),
-        ]
+        if self.format.hides_names() {
+            hides(words::hide_names_about().to_owned(), self.hides_names())
+        } else {
+            hides(words::hide_names_not(format_name(self.format)), false).off()
+        }
     }
 
-    fn no_password<M: Clone + 'static>(&self, says: fn(Said) -> M) -> Vec<Element<M>> {
+    fn no_password<M: Clone + 'static>(
+        &self,
+        says: impl Fn(Said) -> M + Copy + Send + 'static,
+    ) -> Vec<Element<M>> {
         let others = Format::ALL
             .into_iter()
             .filter(|format| format.supports_password())
@@ -307,7 +390,10 @@ impl Compress {
         ]
     }
 
-    fn files<M: Clone + 'static>(&self, says: fn(Said) -> M) -> Vec<Element<M>> {
+    fn files<M: Clone + 'static>(
+        &self,
+        says: impl Fn(Said) -> M + Copy + Send + 'static,
+    ) -> Vec<Element<M>> {
         const AS_WIDE_AS_A_SIZE: f32 = 150.0;
         const MOST_OF_THE_NAMES: f32 = 50.0;
 
@@ -321,22 +407,6 @@ impl Compress {
                 _ => words::skip_hidden_none().to_owned(),
             },
         );
-        let sizes = Element::DropDown(DropDown {
-            name: words::split().to_owned(),
-            wide: AS_WIDE_AS_A_SIZE,
-            offers: Offers {
-                all: PartSize::ALL
-                    .map(|size| Offer {
-                        text: size_name(size),
-                        picture: None,
-                        means: says(Said::Splits(size)),
-                    })
-                    .into(),
-                chosen: PartSize::ALL.iter().position(|size| *size == self.size),
-                unless_chosen: String::new(),
-            },
-        });
-
         let switch = |name: &str, about: &str, is_on, turned| {
             Element::setting(name, about, Setting::Switch { is_on, turned }, None)
                 .as_tall(TWO_LINES)
@@ -362,7 +432,7 @@ impl Compress {
                     None,
                 )
                 .as_tall(TWO_LINES),
-                sizes,
+                self.sizes(AS_WIDE_AS_A_SIZE, says),
             ])
             .as_tall(TWO_LINES),
             Element::gap(BETWEEN),
@@ -375,7 +445,32 @@ impl Compress {
         ]
     }
 
-    fn skipped<M: Clone + 'static>(&self, says: fn(Said) -> M) -> Element<M> {
+    pub(crate) fn sizes<M: Clone + 'static>(
+        &self,
+        wide: f32,
+        says: impl Fn(Said) -> M + Copy + Send + 'static,
+    ) -> Element<M> {
+        Element::DropDown(DropDown {
+            name: words::split().to_owned(),
+            wide,
+            offers: Offers {
+                all: PartSize::ALL
+                    .map(|size| Offer {
+                        text: size_name(size),
+                        picture: None,
+                        means: says(Said::Splits(size)),
+                    })
+                    .into(),
+                chosen: PartSize::ALL.iter().position(|size| *size == self.size),
+                unless_chosen: String::new(),
+            },
+        })
+    }
+
+    pub(crate) fn skipped<M: Clone + 'static>(
+        &self,
+        says: impl Fn(Said) -> M + Copy + Send + 'static,
+    ) -> Element<M> {
         const AS_TALL_AS_A_KEYWORD: f32 = 24.0;
 
         let mut all: Vec<Element<M>> = self
@@ -422,7 +517,10 @@ impl Compress {
         Element::Flowing(6.0, all)
     }
 
-    fn foot<M: Clone + 'static>(&self, says: fn(Said) -> M) -> Element<M> {
+    fn foot<M: Clone + 'static>(
+        &self,
+        says: impl Fn(Said) -> M + Copy + Send + 'static,
+    ) -> Element<M> {
         let trouble = self.trouble();
 
         let told = match trouble {
@@ -453,7 +551,7 @@ impl Compress {
     }
 }
 
-fn small<M>(text: impl Into<String>) -> Element<M> {
+pub(crate) fn small<M>(text: impl Into<String>) -> Element<M> {
     toned_small(text, Tone::Faint)
 }
 
@@ -461,7 +559,7 @@ fn plain_small<M>(text: impl Into<String>) -> Element<M> {
     toned_small(text, Tone::Plain)
 }
 
-fn toned_small<M>(text: impl Into<String>, tone: Tone) -> Element<M> {
+pub(crate) fn toned_small<M>(text: impl Into<String>, tone: Tone) -> Element<M> {
     Element::Text(Text {
         text: text.into(),
         size: Size::Small,
@@ -530,13 +628,14 @@ fn short(bytes: u64) -> String {
     format!("{} {unit}", numbers().whole(amount))
 }
 
-fn trouble_told(trouble: Trouble) -> &'static str {
+pub(crate) fn trouble_told(trouble: Trouble) -> &'static str {
     match trouble {
         Trouble::NoName => words::name_needed(),
         Trouble::NameNotAllowed => words::name_not_allowed(),
         Trouble::NameTooLong => words::name_too_long(),
         Trouble::NotRepeated => words::password_not_repeated(),
         Trouble::Differs => words::passwords_differ(),
-        Trouble::NothingLeft => words::nothing_left(),
+        Trouble::NothingLeft | Trouble::NothingAdded => words::nothing_left(),
+        Trouble::NoPassword => words::password_needed(),
     }
 }
