@@ -21,6 +21,19 @@ impl FetchApp {
         }
     }
 
+    pub fn shown_folder_of(&self, at: usize) -> PathBuf {
+        let usual = self.prefs.folder();
+        let looked = self
+            .adding
+            .as_ref()
+            .and_then(|adding| Some((adding, adding.looked.get(at)?)));
+
+        match looked {
+            Some((adding, looked)) => self.goes_to_folder(adding, looked, &usual).folder,
+            None => usual,
+        }
+    }
+
     pub(super) fn chooses_a_folder(
         &self,
         folder: PathBuf,

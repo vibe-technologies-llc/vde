@@ -1,6 +1,7 @@
 use std::{
     collections::HashSet,
     net::Ipv4Addr,
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime},
@@ -44,6 +45,12 @@ pub struct Speeds {
     pub up: u32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pace {
+    pub down: u64,
+    pub up: u64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Download {
     pub number: Number,
@@ -53,8 +60,8 @@ pub struct Download {
     pub size: Option<u64>,
     pub done: u64,
     pub speed: u64,
+    pub up: u64,
     pub time_left: Option<Duration>,
-    pub parts: Arc<[(f32, f32)]>,
     pub is_torrent: bool,
     pub has_files: bool,
     pub limits: Speeds,
@@ -64,6 +71,8 @@ pub struct Download {
 pub struct Told {
     pub downloads: Arc<Vec<Arc<Download>>>,
     pub speed: u64,
+    pub up: u64,
+    pub lately: Arc<[Pace]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +80,22 @@ pub struct Server {
     pub host: String,
     pub connections: usize,
     pub speed: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Filling {
+    pub at: u64,
+    pub until: u64,
+    pub server: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Peer {
+    pub address: String,
+    pub program: String,
+    pub percent_held: u8,
+    pub down: u64,
+    pub up: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,8 +119,13 @@ pub enum Checksum {
 pub struct Details {
     pub number: Number,
     pub host: String,
-    pub speeds: Arc<[u64]>,
+    pub last_minute: Arc<[Pace]>,
+    pub there: Arc<[Range<u64>]>,
+    pub filling: Arc<[Filling]>,
     pub servers: Arc<[Server]>,
+    pub peers: Arc<[Peer]>,
+    pub known_people: u32,
+    pub sent: u64,
     pub files: Arc<[Held]>,
     pub checksum: Checksum,
 }
@@ -197,6 +227,10 @@ pub trait Fetches: Served + Send + Sync {
         None
     }
 
+    fn paces(&self, _long: Duration, count: usize) -> Vec<Pace> {
+        vec![Pace::default(); count]
+    }
+
     fn ends(&self) {}
 
     fn browsers(&self) -> Vec<String> {
@@ -296,6 +330,12 @@ impl Download {
         let size = self.size.filter(|size| *size > 0)?;
 
         Some((self.done as f64 / size as f64).clamp(0.0, 1.0) as f32)
+    }
+}
+
+impl Details {
+    pub fn connections(&self) -> usize {
+        self.servers.iter().map(|server| server.connections).sum()
     }
 }
 

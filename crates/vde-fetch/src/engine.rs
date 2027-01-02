@@ -24,9 +24,9 @@ use crate::{
     cookies,
     error::{Error, Result},
     fetches::{
-        Checksum, DAYS, Details, Download, Event, Fetches, Found, HOURS, Held, Hour, Limits,
-        NotFound, Number, Order, Server, SignIn, Speeds, Stand, Tells, Told, Why, Wish,
-        is_a_list_of_files,
+        Checksum, DAYS, Details, Download, Event, Fetches, Filling, Found, HOURS, Held, Hour,
+        Limits, NotFound, Number, Order, Pace, Peer, Server, SignIn, Speeds, Stand, Tells, Told,
+        Why, Wish, is_a_list_of_files,
     },
     prefs::Prefs,
     remembered,
@@ -155,6 +155,8 @@ impl Engine {
 
     fn told(&self) -> Told {
         const MOST_LOOKED_INTO: usize = 20;
+        const LATELY: Duration = Duration::from_secs(44);
+        const LATELY_IN: usize = 22;
 
         let snapshot = self.fetcher.snapshot();
         let mut looked_into = 0;
@@ -171,15 +173,16 @@ impl Engine {
                     return Arc::clone(row);
                 }
 
-                let has_parts = matches!(seen.state, State::Downloading)
-                    || matches!(seen.state, State::Paused) && seen.done > 0;
-                let details = (has_parts && looked_into < MOST_LOOKED_INTO)
-                    .then(|| self.fetcher.details(seen.id))
-                    .flatten();
+                let is_to_be_looked_into = seen.is_torrent
+                    && looked_into < MOST_LOOKED_INTO
+                    && !self.book.lock().with_files.contains_key(&seen.id);
 
-                looked_into += usize::from(details.is_some());
+                if is_to_be_looked_into {
+                    looked_into += 1;
+                    self.learns_of_its_files(seen.id);
+                }
 
-                let row = Arc::new(self.row_of(seen, details.as_ref()));
+                let row = Arc::new(self.row_of(seen));
 
                 self.book
                     .lock()
@@ -200,15 +203,24 @@ impl Engine {
         Told {
             downloads: Arc::new(downloads),
             speed: snapshot.down,
+            up: snapshot.up,
+            lately: paces_of(&self.fetcher.paces(LATELY, LATELY_IN)).into(),
         }
     }
 
-    fn row_of(&self, seen: &Seen, details: Option<&vde_fetching::Details>) -> Download {
-        let mut book = self.book.lock();
+    fn learns_of_its_files(&self, id: Id) {
+        let count = self
+            .fetcher
+            .details(id)
+            .map_or(0, |details| details.files.len());
 
-        if let Some(details) = details {
-            book.with_files.insert(seen.id, details.files.len() > 1);
+        if count > 0 {
+            self.book.lock().with_files.insert(id, count > 1);
         }
+    }
+
+    fn row_of(&self, seen: &Seen) -> Download {
+        let mut book = self.book.lock();
 
         let has_files = book
             .with_files
@@ -224,8 +236,8 @@ impl Engine {
             size: seen.size,
             done: seen.done,
             speed: seen.down,
+            up: seen.up,
             time_left: seen.time_left,
-            parts: details.map_or_else(|| Arc::from([]), |details| parts_of(details, seen.size)),
             is_torrent: seen.is_torrent,
             has_files,
             limits: speeds_of(seen.limits),
@@ -697,6 +709,10 @@ impl Fetches for Running {
         Some(self.engine.fetcher.details(id)?.source.to_string())
     }
 
+    fn paces(&self, long: Duration, count: usize) -> Vec<Pace> {
+        paces_of(&self.engine.fetcher.paces(long, count))
+    }
+
     fn browsers(&self) -> Vec<String> {
         cookies::browsers()
     }
@@ -1038,56 +1054,6 @@ fn stand_of(state: &State) -> Stand {
     }
 }
 
-fn parts_of(details: &vde_fetching::Details, size: Option<u64>) -> Arc<[(f32, f32)]> {
-    const MOST: usize = 48;
-
-    let Some(size) = size.filter(|size| *size > 0) else {
-        return Arc::from([]);
-    };
-    let share = |at: u64| (at as f64 / size as f64).clamp(0.0, 1.0) as f32;
-    let mut spans: Vec<(f32, f32)> = details
-        .finished_parts
-        .iter()
-        .map(|part| (share(part.start), share(part.end)))
-        .collect();
-
-    spans.sort_by(|one, other| one.0.total_cmp(&other.0));
-    joined_to(&spans, MOST).into()
-}
-
-fn joined_to(spans: &[(f32, f32)], most: usize) -> Vec<(f32, f32)> {
-    if spans.len() <= most {
-        return spans.to_vec();
-    }
-
-    let mut held = vec![0.0_f32; most];
-
-    for (from, until) in spans {
-        let (first, last) = (from * most as f32, until * most as f32);
-
-        for (at, held) in held
-            .iter_mut()
-            .enumerate()
-            .skip(first as usize)
-            .take((last - first).ceil() as usize + 1)
-        {
-            let covered = last.min(at as f32 + 1.0) - first.max(at as f32);
-
-            *held += covered.max(0.0);
-        }
-    }
-
-    held.iter()
-        .enumerate()
-        .filter(|(_, held)| **held > 0.0)
-        .map(|(at, held)| {
-            let from = at as f32 / most as f32;
-
-            (from, from + held.min(1.0) / most as f32)
-        })
-        .collect()
-}
-
 fn details_of(number: Number, details: &vde_fetching::Details) -> Details {
     let mut servers: Vec<Server> = Vec::new();
 
@@ -1115,10 +1081,31 @@ fn details_of(number: Number, details: &vde_fetching::Details) -> Details {
 
     servers.sort_by_key(|server| Reverse(server.speed));
 
+    let server_of = |connection: usize| {
+        let host = &details.connections.get(connection)?.host;
+
+        servers.iter().position(|server| server.host == *host)
+    };
+    let filling = details
+        .worked_parts
+        .iter()
+        .map(|part| Filling {
+            at: part.at,
+            until: part.until,
+            server: part.by.and_then(server_of),
+        })
+        .collect();
+    let swarm = details.swarm.as_ref();
+
     Details {
         number,
         host: host_of(&details.source),
-        speeds: details.speed.down.as_slice().into(),
+        last_minute: paces_of(&details.last_minute).into(),
+        there: details.finished_parts.as_slice().into(),
+        filling,
+        peers: swarm.map_or_else(|| Arc::from([]), |swarm| peers_of(&swarm.peers)),
+        known_people: swarm.map_or(0, |swarm| swarm.known_people),
+        sent: swarm.map_or(0, |swarm| swarm.sent),
         servers: servers.into(),
         files: details
             .files
@@ -1138,6 +1125,38 @@ fn details_of(number: Number, details: &vde_fetching::Details) -> Details {
             ChecksumState::Differs(_) => Checksum::Differs,
         },
     }
+}
+
+fn paces_of(paces: &[vde_fetching::Pace]) -> Vec<Pace> {
+    paces
+        .iter()
+        .map(|pace| Pace {
+            down: pace.down,
+            up: pace.up,
+        })
+        .collect()
+}
+
+fn peers_of(peers: &[vde_fetching::Peer]) -> Arc<[Peer]> {
+    let mut all: Vec<Peer> = peers
+        .iter()
+        .map(|peer| Peer {
+            address: peer.address.ip().to_string(),
+            program: peer.program.clone(),
+            percent_held: (peer.part_held * 100.0) as u8,
+            down: peer.down,
+            up: peer.up,
+        })
+        .collect();
+
+    all.sort_by(|one, other| {
+        (Reverse(one.down), Reverse(one.up), &one.address).cmp(&(
+            Reverse(other.down),
+            Reverse(other.up),
+            &other.address,
+        ))
+    });
+    all.into()
 }
 
 fn found_of(found: &vde_fetching::Found) -> Found {
@@ -1251,21 +1270,7 @@ fn why_of(reason: &vde_fetching::Reason) -> Why {
 mod tests {
     use vde_fetching::{NotASource, Reason};
 
-    use super::{joined_to, why_not, why_of};
-
-    #[test]
-    fn many_finished_parts_are_told_as_a_few_that_cover_as_much() {
-        let spans: Vec<(f32, f32)> = (0..500)
-            .map(|at| (at as f32 / 1000.0, (at as f32 + 0.5) / 1000.0))
-            .collect();
-        let joined = joined_to(&spans, 48);
-        let covered: f32 = joined.iter().map(|(from, until)| until - from).sum();
-
-        assert!(joined.len() <= 48);
-        assert!((covered - 0.25).abs() < 0.01);
-        assert!(joined.iter().all(|(_, until)| *until <= 0.53));
-        assert_eq!(joined_to(&spans[..3], 48), &spans[..3]);
-    }
+    use super::{why_not, why_of};
 
     #[test]
     fn a_torrent_of_version_two_alone_is_told_by_its_shortened_name() {

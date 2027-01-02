@@ -17,17 +17,17 @@ use vde_toolkit::{
 use vde_words::Language;
 
 use crate::{
-    app::{FetchApp, Message, Part, Place},
-    fetches::{Event, Found, Hour, NotFound, Speeds, Told},
+    app::{Column, FetchApp, Group, Message, Part, Place},
+    fetches::{Download, Event, Found, Hour, NotFound, Speeds, Told},
     kinds::Sort,
-    made_up::{app_with, atlas, details, found, full, many, says, told, usual},
+    made_up::{app_with, atlas, details, download, failed, found, full, many, says, told, usual},
     prefs::OtherPrograms,
     rpc::SecretFile,
 };
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/fetch");
-const USUAL: (u32, u32) = (1020, 600);
-const NARROW: (u32, u32) = (498, 600);
+const USUAL: (u32, u32) = (1000, 660);
+const NARROW: (u32, u32) = (560, 660);
 
 struct Stage<'a> {
     renderer: &'a Renderer,
@@ -47,9 +47,10 @@ impl Stage<'_> {
         settings.text.size = self.text;
 
         let measure = Offscreen::<FetchApp>::measure_of(self.renderer, &settings);
-        let (app, _) = app_with(told);
+        let (mut app, _) = app_with(told);
 
         LazyLock::force(&app.kinds);
+        desk_has_room(&mut app);
 
         let mut window = Offscreen::of(app, &settings, measure);
 
@@ -95,8 +96,9 @@ impl Stage<'_> {
 fn links() -> Vec<String> {
     [
         "https://mirror.kestrel.example/26.12/kestrel-26.12-desktop.iso",
-        "https://tiles.openharbour.example/2027/harbour-map-tiles.tar.zst",
+        "https://media.coast.example/seagulls",
         "https://media.coast.example/lighthouse/uncut.mp4",
+        "magnet:?xt=urn:btih:5b1e&dn=Open+Harbour+Atlas+2027",
     ]
     .map(str::to_owned)
     .to_vec()
@@ -128,71 +130,176 @@ fn every_state_is_drawn_to_look_at() {
     }
 }
 
+fn desk_has_room(app: &mut FetchApp) {
+    app.room.space = Some(vde_work::Space {
+        free: 588_000_000_000,
+        whole: 1_000_000_000_000,
+    });
+}
+
+fn opened(number: u64, has_files: bool) -> Vec<Message> {
+    vec![
+        Message::SearchTyped(String::new()),
+        Message::Picked(Pick::Only(number as usize)),
+        Message::TellsDetails,
+        Message::Heard(details(number, has_files)),
+    ]
+}
+
 fn draws_all(stage: &Stage<'_>) {
-    let usual = || told(usual());
+    let few = || {
+        let mut downloads = usual();
+
+        downloads[1] = Download {
+            name: "Lighthouse documentary.mp4".to_owned(),
+            size: Some(12_000_000_000),
+            speed: 50_000_000,
+            limits: Speeds { down: 50, up: 0 },
+            ..downloads[1].clone()
+        };
+        downloads.insert(6, failed_one());
+        downloads[7] = Download {
+            folder: std::sync::Arc::from(Path::new("/home/ines/Music")),
+            ..downloads[7].clone()
+        };
+        downloads[8] = Download {
+            folder: std::sync::Arc::from(Path::new("/home/ines/Documents")),
+            ..downloads[8].clone()
+        };
+
+        let as_long_ago = downloads[10].stand.clone();
+
+        downloads.push(download(12, "Reef sketches.zip", 310_000_000, as_long_ago));
+        told(downloads)
+    };
     let links = links();
     let magnet = "magnet:?xt=urn:btih:00".to_owned();
-    let club = "https://members.rowingclub.example/Rowing%20club%20photos%202026.zip".to_owned();
+    let club = "https://members.rowingclub.example/Rowing%20photos%202026.zip".to_owned();
 
-    stage.says("01-list", usual(), USUAL, Vec::new());
-    stage.says("02-narrow", usual(), NARROW, Vec::new());
+    stage.says("01-list", few(), USUAL, Vec::new());
+    stage.says("02-narrow", few(), NARROW, Vec::new());
     stage.says(
         "03-selected",
-        usual(),
+        few(),
+        USUAL,
+        vec![Message::Picked(Pick::Only(2))],
+    );
+    stage.says("04-one", few(), USUAL, opened(1, false));
+    stage.says("05-one-narrow", few(), NARROW, opened(1, false));
+    stage.says(
+        "06-one-pointed",
+        few(),
+        USUAL,
+        [opened(1, false), vec![Message::PointsAt(Some(1))]].concat(),
+    );
+
+    for (name, part) in [
+        ("07-torrent-files", Part::Files),
+        ("08-torrent-peers", Part::Peers),
+        ("09-torrent-overview", Part::Overview),
+    ] {
+        stage.says(
+            name,
+            few(),
+            USUAL,
+            [opened(3, true), vec![Message::Turns(part)]].concat(),
+        );
+    }
+
+    stage.says(
+        "10-torrent-narrow",
+        few(),
+        NARROW,
+        [opened(3, true), vec![Message::Turns(Part::Peers)]].concat(),
+    );
+    stage.says("11-full", told(full()), USUAL, Vec::new());
+    stage.says(
+        "12-failed",
+        few(),
         USUAL,
         vec![
-            Message::Picked(Pick::Only(0)),
-            Message::Heard(details(1, false)),
+            Message::Goes(Place::Of(Group::Failed)),
+            Message::Picked(Pick::Only(1)),
+            Message::TellsDetails,
         ],
     );
+    stage.says("13-many", many(10_000), USUAL, Vec::new());
     stage.says(
-        "04-servers",
-        usual(),
+        "14-nothing-found",
+        few(),
+        USUAL,
+        vec![Message::SearchTyped("walrus".to_owned())],
+    );
+    stage.says(
+        "15-sorted-and-folded",
+        few(),
         USUAL,
         vec![
-            Message::Picked(Pick::Only(0)),
-            Message::Heard(details(1, false)),
-            Message::Turns(Part::Servers),
+            Message::Sorts(Column::Size),
+            Message::Folds(Group::Waiting),
+            Message::Picked(Pick::Only(4)),
         ],
     );
+    stage.says("16-empty", Told::default(), USUAL, Vec::new());
+
+    for (name, size) in [("17-speed", USUAL), ("18-speed-narrow", NARROW)] {
+        let mut speed = stage.window(few(), size);
+
+        let limited = &mut speed.app_mut().prefs.limits;
+
+        (limited.down, limited.up, limited.has_schedule) = (400, 5, true);
+        limited.week.paints(((0, 8), (4, 17)), Hour::Limited);
+        limited.week.paints(((0, 20), (4, 22)), Hour::Paused);
+        speed.says(Message::Goes(Place::Speed));
+        stage.takes(name, &mut speed);
+    }
+
+    let mut menu = stage.window(few(), USUAL);
+
+    right_clicks(&mut menu, (430.0, 211.0));
+    stage.takes("19-menu", &mut menu);
+    menu.says(Message::OffersLimits);
+    stage.takes("20-menu-limits", &mut menu);
+
     stage.says(
-        "05-torrent",
-        usual(),
-        (1020, 640),
-        vec![
-            Message::Picked(Pick::Only(2)),
-            Message::Heard(details(3, true)),
-            Message::Turns(Part::Files),
-            Message::Unfolds("Films".into()),
-        ],
+        "21-settings",
+        few(),
+        USUAL,
+        vec![Message::Own(vde_toolkit::OwnAsked::Open)],
     );
     stage.says(
-        "06-add-one",
-        usual(),
+        "22-add-one",
+        few(),
         USUAL,
         vec![
             Message::Brings(links[..1].to_vec()),
             says(&links[0], no_files("kestrel-26.12-desktop.iso", 4_700)),
         ],
     );
+
+    let mut several = stage.window(few(), USUAL);
+
+    with_folders(&mut several);
+    several.says(Message::Brings(links.clone()));
+    several.says(says(
+        &links[0],
+        no_files("kestrel-26.12-desktop.iso", 4_700),
+    ));
+    several.says(says(&links[1], no_files("Seagulls.mp3", 5)));
+    several.says(says(
+        &links[2],
+        no_files("Lighthouse documentary.mp4", 12_400),
+    ));
+    several.says(says(
+        &links[3],
+        found("Open Harbour Atlas 2027", 38_000, atlas()),
+    ));
+    several.says(Message::Ticks(3));
+    stage.takes("23-add-several", &mut several);
+
     stage.says(
-        "07-add-several",
-        usual(),
-        USUAL,
-        vec![
-            Message::Brings(links.clone()),
-            says(&links[0], no_files("kestrel-26.12-desktop.iso", 4_700)),
-            says(&links[1], no_files("harbour-map-tiles.tar.zst", 2_100)),
-            says(
-                &links[2],
-                no_files("Lighthouse documentary, uncut.mp4", 12_400),
-            ),
-            Message::Ticks(2),
-        ],
-    );
-    stage.says(
-        "08-add-torrent",
-        usual(),
+        "24-add-torrent",
+        few(),
         USUAL,
         vec![
             Message::Brings(vec![magnet.clone()]),
@@ -201,8 +308,8 @@ fn draws_all(stage: &Stage<'_>) {
         ],
     );
     stage.says(
-        "09-sign-in",
-        usual(),
+        "25-sign-in",
+        few(),
         USUAL,
         vec![
             Message::Brings(vec![club.clone()]),
@@ -212,66 +319,39 @@ fn draws_all(stage: &Stage<'_>) {
                     host: "members.rowingclub.example".to_owned(),
                 }),
             )),
-            Message::UserTyped("mira.holm".to_owned()),
+            Message::UserTyped("tern.holm".to_owned()),
             Message::PasswordTyped(vde_core::Secret::of("a boat at sea")),
         ],
     );
-    stage.says("10-empty", Told::default(), (760, 470), Vec::new());
-    stage.says("11-full", told(full()), USUAL, Vec::new());
     stage.says(
-        "12-failed",
-        told(full()),
+        "26-limit-dialog",
+        few(),
         USUAL,
-        vec![Message::Goes(Place::Failed), Message::Picked(Pick::Only(0))],
+        vec![
+            Message::Picked(Pick::Only(1)),
+            Message::Picked(Pick::UpTo(3)),
+            Message::AsksForALimit,
+        ],
     );
-    stage.says("13-many", many(10_000), USUAL, Vec::new());
-    stage.says(
-        "14-nothing-found",
-        usual(),
-        USUAL,
-        vec![Message::SearchTyped("walrus".to_owned())],
-    );
+    draws_a_drag(stage, few());
+    draws_other_programs(stage);
+}
 
-    let mut limits = stage.window(usual(), USUAL);
+fn failed_one() -> Download {
+    download(
+        11,
+        "Tide tables north coast.ods",
+        2_400_000,
+        failed("File not found", "The file is no longer on the server."),
+    )
+}
 
-    let limited = &mut limits.app_mut().prefs.limits;
-
-    (limited.down, limited.up, limited.has_schedule) = (50, 5, true);
-    limited.week.paints(((0, 8), (4, 17)), Hour::Limited);
-    limited.week.paints(((0, 20), (4, 22)), Hour::Paused);
-    limits.says(Message::Goes(Place::Limits));
-    stage.takes("15-limits", &mut limits);
-
-    let mut menu = stage.window(usual(), USUAL);
-
-    let at = menu.on_the_surface((400.0, 180.0));
-
-    menu.points(Pointed::Moved { x: at.0, y: at.1 });
-
-    for pointed in [
-        Pointed::Pressed {
-            button: PointerButton::Right,
-            at: 0,
-        },
-        Pointed::Released {
-            button: PointerButton::Right,
-        },
-    ] {
-        menu.points(pointed);
-    }
-
-    stage.takes("16-menu", &mut menu);
-
-    let mut places = stage.window(usual(), NARROW);
-
-    places.raises(crate::view::PLACES);
-    stage.takes("17-places", &mut places);
-
-    let mut dragged = stage.window(usual(), USUAL);
+fn draws_a_drag(stage: &Stage<'_>, told: Told) {
+    let mut dragged = stage.window(told, USUAL);
 
     let (from, to) = (
-        dragged.on_the_surface((400.0, 220.0)),
-        dragged.on_the_surface((420.0, 150.0)),
+        dragged.on_the_surface((430.0, 340.0)),
+        dragged.on_the_surface((450.0, 300.0)),
     );
 
     dragged.points(Pointed::Moved {
@@ -287,20 +367,11 @@ fn draws_all(stage: &Stage<'_>) {
         x: to.0,
         y: to.1 + 2.0,
     });
-    stage.takes("18-dragged", &mut dragged);
-
-    stage.says(
-        "19-settings",
-        usual(),
-        USUAL,
-        vec![Message::Own(vde_toolkit::OwnAsked::Open)],
-    );
-    draws_use(stage);
-    draws_other_programs(stage);
+    stage.takes("27-dragged", &mut dragged);
 }
 
 fn draws_other_programs(stage: &Stage<'_>) {
-    const TALL: (u32, u32) = (1020, 1500);
+    const TALL: (u32, u32) = (1000, 1500);
 
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();
     let folder = std::env::temp_dir().join(format!("vde-fetch-pictures-{}", std::process::id()));
@@ -330,16 +401,12 @@ fn draws_other_programs(stage: &Stage<'_>) {
     let _ = fs::remove_dir_all(folder);
 }
 
-fn limited() -> Told {
-    let mut downloads = crate::made_up::usual();
-
-    downloads[0].limits = Speeds { down: 5, up: 0 };
-    downloads[2].limits = Speeds { down: 5, up: 1 };
-    told(downloads)
-}
-
 fn with_folders(window: &mut Offscreen<FetchApp>) {
-    for (sort, folder) in [(Sort::Music, "Music"), (Sort::Videos, "Videos")] {
+    for (sort, folder) in [
+        (Sort::Music, "Music"),
+        (Sort::Videos, "Videos"),
+        (Sort::Archives, "Disk images"),
+    ] {
         window
             .app_mut()
             .prefs
@@ -364,77 +431,4 @@ fn right_clicks(window: &mut Offscreen<FetchApp>, at: (f32, f32)) {
     ] {
         window.points(pointed);
     }
-}
-
-fn draws_use(stage: &Stage<'_>) {
-    let mut menu = stage.window(limited(), (1020, 700));
-
-    right_clicks(&mut menu, (400.0, 130.0));
-    stage.takes("20-menu-limit", &mut menu);
-
-    stage.says(
-        "21-pane-limited",
-        limited(),
-        (1020, 700),
-        vec![
-            Message::Picked(Pick::Only(0)),
-            Message::Heard(details(1, false)),
-        ],
-    );
-    stage.says(
-        "22-pane-torrent-limited",
-        limited(),
-        (1020, 700),
-        vec![
-            Message::Picked(Pick::Only(2)),
-            Message::Heard(details(3, true)),
-        ],
-    );
-    stage.says(
-        "23-limit-dialog",
-        limited(),
-        USUAL,
-        vec![
-            Message::Picked(Pick::Only(0)),
-            Message::Picked(Pick::UpTo(2)),
-            Message::AsksForALimit,
-        ],
-    );
-
-    let mut settings = stage.window(limited(), (1020, 900));
-
-    with_folders(&mut settings);
-    settings.says(Message::Own(vde_toolkit::OwnAsked::Open));
-    stage.takes("24-settings-folders", &mut settings);
-
-    let mut one = stage.window(limited(), USUAL);
-    let song = "https://media.coast.example/seagulls".to_owned();
-
-    with_folders(&mut one);
-    one.says(Message::Brings(vec![song.clone()]));
-    one.says(says(&song, no_files("Seagulls.mp3", 5)));
-    stage.takes("25-add-by-kind", &mut one);
-
-    let mut several = stage.window(limited(), USUAL);
-    let all = links();
-
-    with_folders(&mut several);
-    several.says(Message::Brings(all.clone()));
-    several.says(says(&all[0], no_files("kestrel-26.12-desktop.iso", 4_700)));
-    several.says(says(&all[1], no_files("Seagulls.mp3", 5)));
-    several.says(says(
-        &all[2],
-        no_files("Lighthouse documentary, uncut.mp4", 12_400),
-    ));
-    stage.takes("26-add-several-by-kind", &mut several);
-
-    stage.says(
-        "27-not-made",
-        limited(),
-        USUAL,
-        vec![Message::Heard(Event::FolderNotMade {
-            folder: PathBuf::from("/mnt/boat/Music"),
-            instead: PathBuf::from("/home/ines/Downloads"),
-        })],
-    );
 }

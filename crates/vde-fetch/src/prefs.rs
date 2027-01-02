@@ -20,8 +20,6 @@ pub struct Prefs {
     pub folder: Option<PathBuf>,
     pub notifies: bool,
     pub begins_at_once: bool,
-    pub shows_details: bool,
-    pub share: Option<f32>,
     pub limits: Limits,
     pub folders: BTreeMap<Sort, PathBuf>,
     pub stays_awake: bool,
@@ -50,8 +48,6 @@ impl Default for Prefs {
             folder: None,
             notifies: true,
             begins_at_once: true,
-            shows_details: true,
-            share: None,
             limits: Limits::default(),
             folders: BTreeMap::new(),
             stays_awake: true,
@@ -128,7 +124,6 @@ mod tests {
     fn what_was_chosen_is_read_back_as_it_was_written() {
         let mut prefs = Prefs {
             notifies: false,
-            share: Some(0.6),
             ..Prefs::default()
         };
 

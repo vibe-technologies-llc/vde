@@ -2,15 +2,16 @@ use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 use vde_programs::{DrawnIcons, Kinds, WantedIcon};
 use vde_toolkit::{
-    Area, Button, Dialog, Element, Many, Tick, Ticked, Tone, Typing, Way,
-    widgets::{Icon, named},
+    Answer, Answered, Area, BarButton, Button, Dialog, Element, Leads, Many, OnTheFoot, Room, Tick,
+    Ticked, Tone, Typing, Way,
+    widgets::{Entry, Icon, named},
 };
 use vde_words::{common, sized};
 use vde_work::name_of;
 
 use super::{
     files,
-    parts::{View, fill, fixed, main_button, pictured, small},
+    parts::{View, entry, fill, fixed, pictured, pictured_as, small},
 };
 use crate::{
     app::{Adding, FetchApp, Looked, LookedUp, Message, kind_of},
@@ -24,7 +25,7 @@ const LINK: &str = "link";
 const LINKS: &str = "links";
 const PICTURE: u32 = 20;
 const TALLEST: f32 = 260.0;
-const TALL: f32 = 34.0;
+const TALL: f32 = 32.0;
 
 struct Pictures {
     icons: Rc<DrawnIcons>,
@@ -45,22 +46,43 @@ pub fn dialog(app: &FetchApp, adding: &Adding) -> Dialog<Message> {
         (
             words::add_torrent(),
             560.0,
-            of_a_torrent(app, adding, torrent),
+            Element::column(vec![of_a_torrent(app, adding, torrent), saved_to(app)]),
         )
     } else if adding.written.is_some() {
-        (words::add_downloads(), 700.0, of_several(app, adding))
+        (words::add_downloads(), 540.0, of_several(app, adding))
     } else {
-        (words::add_download(), 480.0, of_one(app, adding))
+        (
+            words::add_download(),
+            480.0,
+            Element::column(vec![of_one(app, adding), saved_to(app)]),
+        )
     };
 
     Dialog {
         title: title.to_owned(),
         icon: Icon::Fetch,
-        view: Element::column(vec![body, saved_to(app, adding), answers(adding)]),
+        view: Answered::by(body, answers(adding))
+            .with_aside(summed_up(adding).map(OnTheFoot::Said))
+            .into(),
         wide: wide * app.grown(),
         tall: AS_TALL_AS_WHAT_IT_HOLDS,
         closed: Message::PutsAway,
     }
+}
+
+fn summed_up(adding: &Adding) -> Option<String> {
+    let count = adding.count();
+
+    if adding.written.is_none() || count == 0 {
+        return None;
+    }
+
+    let files = words::files_count(count as u64);
+
+    Some(match adding.size() {
+        0 => files,
+        size => format!("{files} \u{b7} {}", sized(size)),
+    })
 }
 
 fn of_one(app: &FetchApp, adding: &Adding) -> View {
@@ -81,14 +103,14 @@ fn of_one(app: &FetchApp, adding: &Adding) -> View {
         adding
             .looked
             .first()
-            .map(|looked| found(&Pictures::of(app), looked, None, None)),
+            .map(|looked| found(&Pictures::of(app), looked, None)),
     );
     Element::column(all)
 }
 
 fn of_several(app: &FetchApp, adding: &Adding) -> View {
-    const LINKS_WIDE: f32 = 280.0;
-    const LINKS_TALL: f32 = 148.0;
+    const LINKS_TALL: f32 = 92.0;
+    const OF_A_LINK: f32 = 0.9;
 
     let Some(document) = &adding.written else {
         return Element::Spread;
@@ -102,19 +124,22 @@ fn of_several(app: &FetchApp, adding: &Adding) -> View {
     );
 
     if let Element::Editor(editor) = &mut editor {
-        editor.is_written_as_the_interface = true;
         editor.takes_the_keys = true;
         editor.wraps = false;
+        editor.share = OF_A_LINK;
     }
 
     let pictures = Pictures::of(app);
     let (made, known) = (Rc::clone(&adding.looked), Rc::clone(&adding.looked));
 
-    let folders = Rc::new(
-        folders_of_each(app, adding)
+    let usual = app.prefs.folder();
+    let offered = Rc::new(folders_offered(app));
+    let folders: Rc<Vec<String>> = Rc::new(
+        adding
+            .looked
             .iter()
-            .map(|folder| name_of(folder))
-            .collect::<Vec<_>>(),
+            .map(|looked| name_of(&app.goes_to_folder(adding, looked, &usual).folder))
+            .collect(),
     );
 
     let all = Element::Many(Many {
@@ -124,7 +149,12 @@ fn of_several(app: &FetchApp, adding: &Adding) -> View {
         is_a_table: false,
         made: Rc::new(move |at| {
             made.get(at).map_or(Element::Spread, |looked| {
-                found(&pictures, looked, Some(at), folders.get(at).cloned())
+                let folder = folders
+                    .get(at)
+                    .filter(|_| looked.can_be_added())
+                    .map(|folder| (folder.clone(), Rc::clone(&offered)));
+
+                found(&pictures, looked, Some((at, folder)))
             })
         }),
         picks: None,
@@ -136,20 +166,44 @@ fn of_several(app: &FetchApp, adding: &Adding) -> View {
         })),
     });
 
-    Element::Several(
-        Way::Beside,
-        vec![
-            fixed("links of the dialog", LINKS_WIDE * app.grown(), editor),
-            fill(
-                "found of the dialog",
-                Element::no_taller_than(TALLEST, "found", all),
-            ),
-        ],
-    )
+    Element::column(vec![editor, Element::no_taller_than(TALLEST, "found", all)])
+}
+
+fn folders_offered(app: &FetchApp) -> Vec<PathBuf> {
+    let mut all = vec![app.prefs.folder()];
+
+    for folder in app.prefs.folders.values() {
+        if !all.contains(folder) {
+            all.push(folder.clone());
+        }
+    }
+
+    all
+}
+
+fn another_folder(at: usize, folders: &[PathBuf]) -> Vec<Vec<Entry<Message>>> {
+    vec![
+        folders
+            .iter()
+            .map(|folder| {
+                entry(
+                    Icon::Folder,
+                    name_of(folder),
+                    Message::SavesOneTo(at, folder.clone()),
+                )
+            })
+            .collect(),
+        vec![entry(
+            Icon::FolderOpen,
+            words::choose_folder(),
+            Message::ChoosesWhereFor(at),
+        )],
+    ]
 }
 
 fn of_a_torrent(app: &FetchApp, adding: &Adding, torrent: &Looked) -> View {
     const LEFT: f32 = 168.0;
+    const WITHIN_A_ROW: f32 = 8.0;
     const SIDE: u32 = 40;
     const KIND: &str = "application/x-bittorrent";
 
@@ -194,13 +248,23 @@ fn of_a_torrent(app: &FetchApp, adding: &Adding, torrent: &Looked) -> View {
             ),
             fill(
                 "files of the torrent",
-                Element::no_taller_than(TALLEST, "files", rows),
+                Element::with_room(
+                    Room {
+                        after: -WITHIN_A_ROW,
+                        ..Room::default()
+                    },
+                    Element::no_taller_than(TALLEST, "files", rows),
+                ),
             ),
         ],
     )
 }
 
-fn found(pictures: &Pictures, looked: &Looked, at: Option<usize>, folder: Option<String>) -> View {
+type Listed = (usize, Option<(String, Rc<Vec<PathBuf>>)>);
+
+fn found(pictures: &Pictures, looked: &Looked, listed: Option<Listed>) -> View {
+    const FOLDER: f32 = 132.0;
+
     let ending = name_in(&looked.link);
 
     let (name, told, tone, has_files) = match &looked.stand {
@@ -234,6 +298,8 @@ fn found(pictures: &Pictures, looked: &Looked, at: Option<usize>, folder: Option
     let picture = pictures.icons.of(WantedIcon::at(kind, PICTURE));
     let mut row = Vec::new();
 
+    let (at, folder) = listed.unzip();
+
     row.extend(at.map(|at| {
         Element::Tick(Tick {
             ticked: if looked.is_ticked && looked.can_be_added() {
@@ -246,12 +312,43 @@ fn found(pictures: &Pictures, looked: &Looked, at: Option<usize>, folder: Option
         })
         .called(name)
     }));
+
+    let is_left_out = at.is_some() && !looked.is_ticked;
+    let (seen, name_tone) = if is_left_out {
+        (0.5, Tone::Faint)
+    } else {
+        (1.0, Tone::Plain)
+    };
+
     row.extend([
-        pictured(picture, PICTURE as f32),
-        fill(format!("found {}", looked.link), Element::text(name)),
+        pictured_as(picture, PICTURE as f32, seen),
+        fill(
+            format!("found {}", looked.link),
+            Element::toned(name, name_tone),
+        ),
         small(told, tone),
     ]);
-    row.extend(folder.map(|folder| small(folder, Tone::Faint)));
+
+    if let (Some(at), Some((folder, offered))) = (at, folder.flatten()) {
+        row.push(fixed(
+            format!("folder of {}", looked.link),
+            FOLDER,
+            Element::row(vec![
+                Element::Spread,
+                Element::BarButton(BarButton {
+                    icon: None,
+                    swatch: None,
+                    text: folder,
+                    is_chosen: false,
+                    is_main: false,
+                    is_small: true,
+                    leads: Leads::ToAList,
+                    means: None,
+                    menu: Some(Rc::new(move || another_folder(at, &offered))),
+                }),
+            ]),
+        ));
+    }
 
     Area {
         least: TALL,
@@ -261,33 +358,10 @@ fn found(pictures: &Pictures, looked: &Looked, at: Option<usize>, folder: Option
     .into()
 }
 
-fn folders_of_each(app: &FetchApp, adding: &Adding) -> Vec<PathBuf> {
-    if app.prefs.folders.is_empty() || adding.chosen.is_some() {
-        return Vec::new();
-    }
+fn saved_to(app: &FetchApp) -> View {
+    let folder = app.shown_folder();
+    let (name, told) = (name_of(&folder), folder.display().to_string());
 
-    let usual = app.prefs.folder();
-    let all: Vec<PathBuf> = adding
-        .looked
-        .iter()
-        .map(|looked| app.goes_to_folder(adding, looked, &usual).folder)
-        .collect();
-
-    if all.windows(2).all(|pair| pair[0] == pair[1]) {
-        Vec::new()
-    } else {
-        all
-    }
-}
-
-fn saved_to(app: &FetchApp, adding: &Adding) -> View {
-    let (name, told) = if !folders_of_each(app, adding).is_empty() {
-        (words::by_kind().to_owned(), words::by_kind().to_owned())
-    } else {
-        let folder = app.shown_folder();
-
-        (name_of(&folder), folder.display().to_string())
-    };
     let folder = Element::Button(Button {
         text: name,
         icon: Some(Icon::Folder),
@@ -301,7 +375,7 @@ fn saved_to(app: &FetchApp, adding: &Adding) -> View {
     ])
 }
 
-fn answers(adding: &Adding) -> View {
+fn answers(adding: &Adding) -> Vec<Answer<Message>> {
     let count = adding.count();
     let text = if adding.written.is_some() && count > 0 {
         words::download_count(count as u64)
@@ -309,8 +383,8 @@ fn answers(adding: &Adding) -> View {
         words::download().to_owned()
     };
 
-    Element::answers(vec![
-        Element::button(common::cancel(), Message::PutsAway),
-        main_button(text, None, (count > 0).then_some(Message::AddsNow)),
-    ])
+    vec![
+        Answer::quiet(common::cancel(), Message::PutsAway),
+        Answer::main(text, (count > 0).then_some(Message::AddsNow)),
+    ]
 }

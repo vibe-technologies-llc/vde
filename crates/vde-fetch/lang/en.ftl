@@ -1,13 +1,13 @@
 app-name = Downloads
 app-about = Download files, torrents and everything behind a link
 
-all = All
+all-downloads = All downloads
+search-downloads = Search downloads
 downloading = Downloading
 waiting = Waiting
 finished = Finished
 failed = Failed
 folders = Folders
-sections = Sections
 speed-limits = Speed limits
 
 add = Add
@@ -17,7 +17,9 @@ retry = Retry
 pause-all = Pause all
 go-on-all = Resume all
 remove = Remove
-select-a-download = Select a download first
+remove-from-list = Remove from list
+more = More
+back = Back
 move-to-top = Move to top
 copy-link = Copy link
 link-copied = Link copied
@@ -57,21 +59,23 @@ only-lists-of-files = Only torrent and Metalink files can be added
 
 overview = Overview
 servers = Servers
-from = From
-saved-to = Saved to
+peers = Peers
+has = Has
+address = Address
+program = App
+saved-to = saved to { $folder }
+saved-to-alone = Saved to { $folder }
 downloaded-so-far = Downloaded
-problem = Problem
+shared-so-far = Shared
+selected = { $part } selected
+all-selected = { $size }, all selected
+connected-of = { $connected } of { $known } connected
 torrent = Torrent
 checksum = Checksum
 checked-when-finished = Checked when finished
 checksum-matches = Correct
 checksum-differs = Wrong, the file is damaged
 connections = Connections
-connections-count =
-    { $count ->
-        [one] { $count } connection
-       *[other] { $count } connections
-    }
 not-connected = Not connected
 
 add-download = Add download
@@ -80,8 +84,15 @@ add-torrent = Add torrent
 paste-a-link = Paste a link
 looking = Checking
 download = Download
+upload = Upload
 download-count = Download { $count }
 save-to = Save to
+choose-folder = Choose folder…
+files-count =
+    { $count ->
+        [one] { $count } file
+       *[other] { $count } files
+    }
 size-selected = { $part } of { $whole } selected
 people-sharing =
     { $count ->
@@ -98,12 +109,17 @@ user-name = User name
 remember = Remember
 wrong-password = Wrong user name or password
 
-download-speed = Download
-upload-speed = Upload
+highest = Highest
+one-minute = 1 min
+five-minutes = 5 min
+one-hour = 1 hour
+minute-ago = 1 min ago
+five-minutes-ago = 5 min ago
+hour-ago = 1 hour ago
+now = Now
+free = { $size } free
 at-once = Downloads at once
-at-once-about = The others wait
 schedule = Schedule
-schedule-about = Drag over the hours to set them
 unlimited = Unlimited
 limited = Limited
 monday = Mon
@@ -127,10 +143,9 @@ sort-archives = Archives
 sort-programs = Programs
 usual-folder = Usual folder
 use-the-usual-folder = Use the usual folder
-by-kind = By kind
 folder-not-made = { $folder } cannot be made. Saved to { $instead } instead.
 speed-limit = Speed limit
-speed-limit-of = Speed limit…
+custom = Custom…
 download-limit = Download limit
 upload-limit = Upload limit
 remove-speed-limit = Remove limit

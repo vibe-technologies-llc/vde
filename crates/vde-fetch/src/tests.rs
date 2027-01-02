@@ -3,12 +3,13 @@ use std::{path::PathBuf, sync::Arc};
 use vde_core::Secret;
 use vde_document::Action;
 use vde_toolkit::{
-    App, Desk, Input, Pick, Shuffle, Stroke, Wish as Asked,
-    widgets::{Measure, Rect},
+    App, Desk, Input, Offscreen, Pick, Shuffle, Stroke, Wish as Asked,
+    config::Settings,
+    widgets::{Measure, Rect, Shape},
 };
 
 use crate::{
-    app::{FetchApp, LookedUp, Message, Part, Place},
+    app::{Column, FetchApp, Group, LookedUp, Message, Part, Place, Row},
     behind::Listening,
     fetches::{Event, Found, Hour, Limits, NotFound, Order, SignIn, Speeds, Stand, Told, Wish},
     kinds::Sort,
@@ -28,8 +29,22 @@ fn begun(told: Told) -> (FetchApp, Arc<MadeUp>, Desk<Message>) {
 fn names(app: &FetchApp) -> Vec<String> {
     app.shown
         .iter()
-        .map(|at| app.told.downloads[*at].name.clone())
+        .filter_map(|row| row.download())
+        .map(|at| app.told.downloads[at].name.clone())
         .collect()
+}
+
+fn chooses(app: &mut FetchApp, number: u64, desk: &mut Desk<Message>) {
+    let place = app
+        .shown
+        .iter()
+        .position(|row| {
+            row.download()
+                .is_some_and(|at| app.told.downloads[at].number == number)
+        })
+        .unwrap();
+
+    app.update(Message::Picked(Pick::Only(place)), desk);
 }
 
 fn wishes(engine: &MadeUp) -> Vec<Wish> {
@@ -70,7 +85,7 @@ fn the_sidebar_counts_what_runs_waits_is_finished_and_has_failed() {
         ["Downloads", "Disk images", "Videos"]
     );
 
-    app.update(Message::Goes(Place::Waiting), &mut desk);
+    app.update(Message::Goes(Place::Of(Group::Waiting)), &mut desk);
 
     assert_eq!(
         names(&app),
@@ -87,7 +102,7 @@ fn the_sidebar_counts_what_runs_waits_is_finished_and_has_failed() {
 fn what_is_selected_stays_selected_while_others_come_and_go() {
     let (mut app, _, mut desk) = begun(told(usual()));
 
-    app.update(Message::Picked(Pick::Only(3)), &mut desk);
+    chooses(&mut app, 4, &mut desk);
 
     let mut later = usual();
 
@@ -104,24 +119,79 @@ fn what_is_selected_stays_selected_while_others_come_and_go() {
 }
 
 #[test]
-fn a_dragged_row_moves_at_once_and_the_engine_is_told_when_it_is_let_go() {
-    let (mut app, engine, mut desk) = begun(told(usual()));
+fn a_dragged_row_moves_at_once_within_its_group_and_the_engine_is_told_when_it_is_let_go() {
+    let mut downloads = usual();
 
-    app.update(Message::Picked(Pick::Only(3)), &mut desk);
-    app.update(Message::Carried(4, Shuffle::To(1)), &mut desk);
-    app.update(Message::Carried(4, Shuffle::To(0)), &mut desk);
+    downloads.insert(4, download(40, "second.zip", 1, Stand::Waiting));
 
-    assert_eq!(names(&app)[0], "harbour-map-tiles.tar.zst");
-    assert_eq!(app.only_chosen().unwrap().number, 4);
+    let (mut app, engine, mut desk) = begun(told(downloads.clone()));
+    let waiting = |app: &FetchApp| names(app)[3..6].to_vec();
 
-    app.update(Message::Heard(Event::Told(told(usual()))), &mut desk);
+    chooses(&mut app, 5, &mut desk);
+    app.update(Message::Carried(5, Shuffle::To(6)), &mut desk);
+    app.update(Message::Carried(5, Shuffle::To(0)), &mut desk);
 
-    assert_eq!(names(&app)[0], "harbour-map-tiles.tar.zst");
+    assert_eq!(waiting(&app)[0], "Storm over the pier, raw.7z");
+    assert_eq!(app.only_chosen().unwrap().number, 5);
+
+    app.update(Message::Heard(Event::Told(told(downloads))), &mut desk);
+
+    assert_eq!(waiting(&app)[0], "Storm over the pier, raw.7z");
     assert_eq!(wishes(&engine), []);
 
-    app.update(Message::Carried(4, Shuffle::LetGo), &mut desk);
+    app.update(Message::Carried(5, Shuffle::LetGo), &mut desk);
 
-    assert_eq!(wishes(&engine), [Wish::Move(4, 0)]);
+    assert_eq!(wishes(&engine), [Wish::Move(5, 3)]);
+}
+
+#[test]
+fn a_group_folds_and_its_downloads_are_still_counted_in_the_totals() {
+    let (mut app, _, mut desk) = begun(told(usual()));
+    let all = names(&app).len();
+    let before = app.totals;
+
+    assert!(matches!(app.shown[0], Row::Heading(Group::Downloading, 3)));
+
+    app.update(Message::Folds(Group::Downloading), &mut desk);
+
+    assert_eq!(names(&app).len(), all - 3);
+    assert_eq!(app.totals, before);
+
+    app.update(Message::Picked(Pick::Open(0)), &mut desk);
+
+    assert_eq!(names(&app).len(), all);
+
+    app.update(Message::Goes(Place::Of(Group::Failed)), &mut desk);
+
+    assert!(!app.shown.iter().any(|row| matches!(row, Row::Heading(..))));
+}
+
+#[test]
+fn selecting_everything_selects_the_downloads_and_not_their_headings() {
+    let (mut app, engine, mut desk) = begun(told(usual()));
+
+    app.update(Message::Picked(Pick::All), &mut desk);
+
+    assert_eq!(app.chosen_downloads().len(), 10);
+
+    app.update(Message::Pauses, &mut desk);
+
+    assert_eq!(wishes(&engine), [Wish::Pause(vec![1, 2, 3, 4])]);
+}
+
+#[test]
+fn what_is_sorted_is_not_dragged_and_keeps_what_is_selected() {
+    let (mut app, engine, mut desk) = begun(told(usual()));
+
+    chooses(&mut app, 1, &mut desk);
+    app.update(Message::Sorts(Column::Size), &mut desk);
+
+    assert_eq!(names(&app)[0], "Open Harbour Atlas 2027");
+    assert_eq!(app.only_chosen().unwrap().number, 1);
+
+    app.update(Message::Moves(-1), &mut desk);
+
+    assert_eq!(wishes(&engine), []);
 }
 
 #[test]
@@ -297,7 +367,7 @@ fn with_nothing_selected_pause_is_for_all_and_with_all_paused_it_resumes() {
 
     assert_eq!(wishes(&engine), [Wish::Pause(vec![1, 2, 3, 4])]);
 
-    app.update(Message::Picked(Pick::Only(4)), &mut desk);
+    chooses(&mut app, 5, &mut desk);
     app.update(Message::PausesOrGoesOn, &mut desk);
 
     assert_eq!(wishes(&engine), [Wish::GoOn(vec![5])]);
@@ -307,7 +377,7 @@ fn with_nothing_selected_pause_is_for_all_and_with_all_paused_it_resumes() {
 fn what_is_finished_is_removed_at_once_and_what_is_half_done_only_after_a_question() {
     let (mut app, engine, mut desk) = begun(told(usual()));
 
-    app.update(Message::Picked(Pick::Only(6)), &mut desk);
+    chooses(&mut app, 7, &mut desk);
     app.update(Message::Removes, &mut desk);
 
     assert!(!desk.is_asking());
@@ -319,7 +389,7 @@ fn what_is_finished_is_removed_at_once_and_what_is_half_done_only_after_a_questi
         }]
     );
 
-    app.update(Message::Picked(Pick::Only(0)), &mut desk);
+    chooses(&mut app, 1, &mut desk);
     app.update(Message::Removes, &mut desk);
 
     assert!(desk.is_asking());
@@ -368,10 +438,14 @@ fn hours_are_painted_as_the_pointer_goes_and_told_once_it_is_let_go() {
 }
 
 #[test]
-fn details_are_only_asked_for_while_their_pane_is_open() {
+fn details_are_only_asked_for_while_their_page_is_open() {
     let (mut app, engine, mut desk) = begun(told(usual()));
 
-    app.update(Message::Picked(Pick::Only(2)), &mut desk);
+    chooses(&mut app, 3, &mut desk);
+
+    assert_eq!(engine.takes(), []);
+
+    app.update(Message::TellsDetails, &mut desk);
 
     assert_eq!(engine.takes().last(), Some(&Wish::Watch(Some(3))));
 
@@ -379,11 +453,126 @@ fn details_are_only_asked_for_while_their_pane_is_open() {
     app.update(Message::Turns(Part::Files), &mut desk);
 
     assert_eq!(app.tree.nodes.len(), 7);
+    assert_eq!(app.unfolded.len(), 2);
 
-    app.update(Message::ClosesDetails, &mut desk);
+    app.update(Message::StepBack, &mut desk);
 
     assert_eq!(engine.takes().last(), Some(&Wish::Watch(None)));
     assert!(app.details.is_none());
+    assert_eq!(app.only_chosen().unwrap().number, 3);
+}
+
+#[test]
+fn the_page_of_a_download_acts_on_it_whatever_is_listed_and_closes_once_it_is_removed() {
+    let (mut app, engine, mut desk) = begun(told(usual()));
+
+    app.update(Message::Goes(Place::Of(Group::Downloading)), &mut desk);
+    chooses(&mut app, 2, &mut desk);
+    app.update(Message::TellsDetails, &mut desk);
+
+    let mut later = usual();
+
+    later[1].stand = Stand::Paused;
+    app.update(Message::Heard(Event::Told(told(later.clone()))), &mut desk);
+
+    assert_eq!(names(&app).len(), 2);
+    assert_eq!(app.only_chosen().unwrap().number, 2);
+
+    engine.takes();
+    app.update(Message::PausesOrGoesOn, &mut desk);
+
+    assert_eq!(wishes(&engine), [Wish::GoOn(vec![2])]);
+
+    later.remove(1);
+    app.update(Message::Heard(Event::Told(told(later))), &mut desk);
+
+    assert!(app.opened.is_none() && app.only_chosen().is_none());
+}
+
+#[test]
+fn the_speed_goes_on_to_be_told_after_the_last_download_until_it_is_gone_from_sight() {
+    let (mut app, _, mut desk) = begun(told(usual()));
+
+    assert_eq!(app.catches_up_at(), None);
+
+    app.update(Message::Goes(Place::Speed), &mut desk);
+
+    assert_eq!(app.past.len(), 60);
+    assert_eq!(app.catches_up_at(), None);
+
+    app.update(
+        Message::Heard(Event::Told(told(vec![download(1, "a", 1, Stand::Paused)]))),
+        &mut desk,
+    );
+
+    assert!(app.catches_up_at().is_some());
+
+    app.past = [crate::fetches::Pace::default(); 60].into();
+
+    assert_eq!(app.catches_up_at(), None);
+}
+
+#[test]
+fn the_end_of_a_row_retries_or_signs_in_without_selecting_it_first() {
+    let mut downloads = usual();
+
+    downloads.push(download(
+        40,
+        "tides.ods",
+        1,
+        crate::made_up::failed("File not found", ""),
+    ));
+
+    let (mut app, engine, mut desk) = begun(told(downloads));
+
+    app.update(Message::Retries(40), &mut desk);
+
+    assert_eq!(wishes(&engine), [Wish::GoOn(vec![40])]);
+
+    app.update(Message::SignsInTo(6), &mut desk);
+
+    assert_eq!(
+        app.signing.as_ref().unwrap().host,
+        "members.rowingclub.example"
+    );
+}
+
+#[test]
+fn a_limit_from_the_menu_leaves_the_one_for_uploads_as_it_is() {
+    let mut downloads = usual();
+
+    downloads[2].limits = Speeds { down: 0, up: 3 };
+
+    let (mut app, engine, mut desk) = begun(told(downloads));
+
+    chooses(&mut app, 3, &mut desk);
+    app.update(Message::LimitsTo(50), &mut desk);
+
+    assert_eq!(
+        wishes(&engine),
+        [Wish::LimitEach(vec![(3, Speeds { down: 50, up: 3 })])]
+    );
+}
+
+#[test]
+fn one_of_several_links_is_saved_where_it_alone_is_told_to() {
+    let (mut app, engine, mut desk) = begun(Told::default());
+    let links = ["https://one.example/a", "https://two.example/b"].map(str::to_owned);
+
+    app.update(Message::Brings(links.to_vec()), &mut desk);
+    app.update(
+        Message::SavesOneTo(1, PathBuf::from("/mnt/boat")),
+        &mut desk,
+    );
+    engine.takes();
+    app.update(Message::AddsNow, &mut desk);
+
+    let folders: Vec<PathBuf> = added(&engine)
+        .into_iter()
+        .map(|order| order.folder)
+        .collect();
+
+    assert_eq!(folders, [usual_folder(), PathBuf::from("/mnt/boat")]);
 }
 
 #[test]
@@ -392,7 +581,7 @@ fn ten_thousand_downloads_are_told_and_drawn_in_no_time() {
 
     let (mut app, _, mut desk) = begun(many(10_000));
 
-    app.update(Message::Picked(Pick::Only(5_000)), &mut desk);
+    chooses(&mut app, 5_000, &mut desk);
 
     let begun = Instant::now();
 
@@ -570,8 +759,8 @@ fn a_limit_is_set_for_all_that_are_selected_and_taken_away_in_one_step() {
 
     let (mut app, engine, mut desk) = begun(told(downloads));
 
-    app.update(Message::Picked(Pick::Only(0)), &mut desk);
-    app.update(Message::Picked(Pick::UpTo(2)), &mut desk);
+    chooses(&mut app, 1, &mut desk);
+    app.update(Message::Picked(Pick::UpTo(3)), &mut desk);
     engine.takes();
     app.update(Message::AsksForALimit, &mut desk);
 
@@ -615,13 +804,13 @@ fn a_limit_is_set_for_all_that_are_selected_and_taken_away_in_one_step() {
 fn what_is_done_has_no_limit_and_what_is_not_torrent_has_none_for_sending() {
     let (mut app, engine, mut desk) = begun(told(usual()));
 
-    app.update(Message::Picked(Pick::Only(6)), &mut desk);
+    chooses(&mut app, 7, &mut desk);
     engine.takes();
     app.update(Message::AsksForALimit, &mut desk);
 
     assert!(app.limiting.is_none() && !app.can_be_limited());
 
-    app.update(Message::Picked(Pick::Only(0)), &mut desk);
+    chooses(&mut app, 1, &mut desk);
     app.update(Message::AsksForALimit, &mut desk);
 
     assert!(!app.limiting.as_ref().unwrap().sends);
@@ -711,4 +900,61 @@ fn a_limit_set_by_another_program_is_shown_by_the_window() {
     app.update(Message::LimitsAre(limits.clone()), &mut desk);
 
     assert_eq!(app.prefs.limits, limits);
+}
+
+#[test]
+fn a_tick_draws_only_the_numbers_bars_and_blocks_that_changed() {
+    const FEW: usize = 12;
+
+    let after = |tick: u64| {
+        let mut all = usual();
+
+        all[0].done += tick * 1_000_000;
+        all[0].speed += tick * 1_000_000;
+        told(all)
+    };
+    let (app, _) = app_with(after(0));
+    let mut window = Offscreen::of(app, &Settings::default(), Measure::like(1.0, 8.0, 17.0));
+    let changed = |before: &[Shape], after: &[Shape]| {
+        after.iter().filter(|shape| !before.contains(shape)).count()
+    };
+
+    window.is_sized(1000, 660);
+    window.says(Message::Heard(Event::Told(after(0))));
+
+    let listed = window.shapes();
+
+    window.says(Message::Heard(Event::Told(after(1))));
+
+    let ticked = window.shapes();
+
+    assert!(listed.len() > 100);
+    assert!((1..=FEW).contains(&changed(&listed, &ticked)));
+
+    window.says(Message::Picked(Pick::Only(1)));
+    window.says(Message::TellsDetails);
+    window.says(Message::Heard(details(1, false)));
+    window.waits(std::time::Duration::from_secs(1));
+
+    let opened = window.shapes();
+
+    let Event::Details(mut later) = details(1, false) else {
+        panic!("details are told otherwise");
+    };
+    let mut filling = later.filling.to_vec();
+
+    filling[0].at += 15_000_000;
+    later.there = later
+        .there
+        .iter()
+        .enumerate()
+        .map(|(at, part)| part.start..if at == 0 { filling[0].at } else { part.end })
+        .collect();
+    later.filling = filling.into();
+    window.says(Message::Heard(Event::Details(later)));
+
+    let filled = window.shapes();
+
+    assert!(opened.len() > 392);
+    assert!((1..=FEW).contains(&changed(&opened, &filled)));
 }

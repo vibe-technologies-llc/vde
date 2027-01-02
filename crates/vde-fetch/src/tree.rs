@@ -104,6 +104,22 @@ impl Tree {
         (0..self.nodes.len()).filter(|at| is_open[*at]).collect()
     }
 
+    pub fn folders_at_the_top(&self) -> HashSet<PathBuf> {
+        self.nodes
+            .iter()
+            .filter(|node| node.is_folder && node.depth == 0)
+            .map(|node| node.path.clone())
+            .collect()
+    }
+
+    pub fn done_of(&self, node: &Node, files: &[Held]) -> u64 {
+        self.files_of(node)
+            .map(|at| &files[at])
+            .filter(|file| file.is_wanted)
+            .map(|file| file.done)
+            .sum()
+    }
+
     pub fn ticked(&self, node: &Node, files: &[Held]) -> Ticked {
         let wanted = self
             .files_of(node)

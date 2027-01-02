@@ -1,53 +1,55 @@
 mod adding;
+mod blocks;
+mod details;
 mod files;
 mod graph;
 mod limiting;
-mod limits;
 mod menus;
-mod pane;
 mod parts;
+mod peers;
 mod settings;
 mod sidebar;
 mod signing;
+mod speed;
 mod table;
 
 use std::rc::Rc;
 
-use vde_toolkit::{Dialog, Element, Halves, Leaf, Typing, Way, widgets::Icon};
-use vde_words::common;
+use vde_toolkit::{
+    Dialog, Element, Menus, Tone, Typing, Way,
+    page_head::{PageHead, Quiet, parting},
+    widgets::{Icon, Size},
+};
 
+pub use self::{menus::limits_of_what_is_chosen, settings::settings};
 use self::{
-    parts::{View, fill, fixed, main_button},
+    parts::{View, fill, line, text},
     table::heads,
 };
-pub use self::{settings::settings, table::key_of_a_row};
 use crate::{
-    app::{FetchApp, Message, Part, Place},
+    app::{FetchApp, Group, Message, Place},
     words,
 };
 
 pub const SEARCH: &str = "search";
-pub const PLACES: &str = "places";
+const AROUND: f32 = 16.0;
 
 pub fn window(app: &FetchApp) -> View {
-    let page = if app.place == Place::Limits {
-        limits::view(app)
-    } else {
-        list(app)
+    let (depth, page) = match app.opened_download() {
+        Some(download) => (1, details::view(app, download)),
+        None if app.place == Place::Speed => (0, speed::view(app)),
+        None => (0, list(app)),
     };
-    let page = fill("page", page)
+    let opened = app.opened.unwrap_or_default();
+
+    let shown = Element::tab_of("deeper", (depth, format!("{depth} {opened}")), page);
+    let shown = Element::entry_of("places", (place_of(app), app.place.key()), shown);
+
+    let page = fill("page", shown)
         .takes(Message::BringsFiles)
         .keeps(|gift| Message::Brings(gift.address.into_iter().collect()));
 
-    if app.is_narrow() {
-        Element::stacked(vec![page])
-    } else {
-        Element::Several(Way::Joined, vec![sidebar::view(app), page])
-    }
-}
-
-pub fn places_in_a_leaf(app: &FetchApp) -> Leaf<Message> {
-    sidebar::in_a_leaf(app)
+    Element::Several(Way::Joined, vec![sidebar::view(app), page])
 }
 
 pub fn dialog(app: &FetchApp) -> Option<Dialog<Message>> {
@@ -64,109 +66,148 @@ pub fn dialog(app: &FetchApp) -> Option<Dialog<Message>> {
         .map(|adding| adding::dialog(app, adding))
 }
 
-fn list(app: &FetchApp) -> View {
-    let tools = tools(app);
+fn place_of(app: &FetchApp) -> usize {
+    match &app.place {
+        Place::All => 0,
+        Place::Of(Group::Downloading) => 1,
+        Place::Of(Group::Waiting) => 2,
+        Place::Of(Group::Failed) => 3,
+        Place::Of(Group::Finished) => 4,
+        Place::Speed => 5,
 
-    if app.shown.is_empty() {
-        return Element::stacked(vec![tools, nothing(app)]);
+        Place::Folder(folder) => {
+            let among = app
+                .counts
+                .folders
+                .iter()
+                .position(|saved| saved.folder == *folder);
+
+            6 + among.unwrap_or_default()
+        }
     }
-
-    let table = Element::stacked(vec![tools, heads(app), parts::line(), table::rows(app)]);
-
-    if !app.shows_details() {
-        return table;
-    }
-
-    Element::halves(Halves {
-        first: table,
-        second: pane::view(app),
-        share: Some(app.prefs.share.unwrap_or_else(|| usual_share(app))),
-        is_stacked: true,
-        shared: Rc::new(Message::Shares),
-    })
 }
 
-fn usual_share(app: &FetchApp) -> f32 {
-    const OF_THE_FILES: f32 = 236.0;
-    const OF_THE_OTHERS: f32 = 196.0;
-    const TITLE: f32 = 34.0;
-    const LEAST: f32 = 0.35;
+fn has_room(app: &FetchApp, needed: f32) -> bool {
+    app.size.0 <= 0.0 || app.size.0 - sidebar::wide(app) >= needed * app.grown()
+}
 
-    let tall = if app.part == Part::Files {
-        OF_THE_FILES
-    } else {
-        OF_THE_OTHERS
+fn headed(app: &FetchApp, name: &str, commands: Vec<View>) -> View {
+    let head = PageHead {
+        name: text(name, Size::Large, Tone::Plain, true),
+        ..PageHead::of("", commands)
     };
+    let is_sought = app.is_searching || !app.search.is_empty();
+    let mut above = vec![head.element()];
 
-    let room = app.size.1 - TITLE * app.grown();
-
-    (1.0 - tall * app.grown() / room.max(1.0)).max(LEAST)
-}
-
-fn tools(app: &FetchApp) -> View {
-    const AROUND: (f32, f32) = (10.0, 7.0);
-    const SEARCH_WIDE: (f32, f32) = (150.0, 220.0);
-
-    let has_any = !app.told.downloads.is_empty();
-    let mut row = Vec::new();
-
-    if app.is_narrow() {
-        row.push(
-            Element::icon(Icon::List, None)
-                .raises(PLACES)
-                .told(words::sections()),
-        );
-    }
-
-    row.push(main_button(
-        words::add(),
-        Some(Icon::Plus),
-        Some(Message::Adds),
-    ));
-
-    if has_any {
-        let (icon, name, means) = if app.goes_on_next() {
-            (Icon::Play, words::go_on(), Message::GoesOn)
-        } else {
-            (Icon::Pause, words::pause(), Message::Pauses)
-        };
-        let is_chosen = !app.chosen.is_empty();
-
-        let removes = Element::icon(Icon::Trash, is_chosen.then_some(Message::Removes));
-
-        row.extend([
-            Element::icon(icon, app.can_be_paused_or_go_on().then_some(means)).told(name),
-            removes.told(if is_chosen {
-                words::remove()
-            } else {
-                words::select_a_download()
-            }),
+    if app.is_narrow() && is_sought {
+        above.extend([
+            Element::around(AROUND, 0.0, Element::Typing(search(app))),
+            Element::gap(8.0),
         ]);
     }
 
-    let (narrow, wide) = SEARCH_WIDE;
-    let search = Element::Typing(Typing {
+    Element::stacked(above)
+}
+
+fn search(app: &FetchApp) -> Typing<Message> {
+    Typing {
         key: SEARCH.to_owned(),
         text: app.search.clone(),
-        unless_typed: common::search().to_owned(),
+        unless_typed: words::search_downloads().to_owned(),
         icon: Some(Icon::Search),
         takes_the_keys: false,
         is_wide: true,
         selects: None,
         typed: Rc::new(Message::SearchTyped),
         entered: None,
-    });
+    }
+}
 
-    row.extend([
-        Element::Spread,
-        fixed(
-            "search-room",
-            if app.is_narrow() { narrow } else { wide },
-            search,
-        ),
-    ]);
+fn list(app: &FetchApp) -> View {
+    let name: &str = match &app.place {
+        Place::All | Place::Speed => words::app_name(),
+        Place::Of(group) => name_of_a_group(*group),
 
-    Element::around(AROUND.0, AROUND.1, Element::row(row))
+        Place::Folder(folder) => app
+            .counts
+            .folders
+            .iter()
+            .find(|saved| saved.folder == *folder)
+            .map_or(words::app_name(), |saved| &saved.name),
+    };
+    let head = headed(app, name, commands(app));
+
+    if app.shown.is_empty() {
+        return Element::stacked(vec![head, nothing(app)]);
+    }
+
+    Element::stacked(vec![head, heads(app), line(), table::rows(app)])
+}
+
+pub fn name_of_a_group(group: Group) -> &'static str {
+    match group {
+        Group::Downloading => words::downloading(),
+        Group::Waiting => words::waiting(),
+        Group::Failed => words::failed(),
+        Group::Finished => words::finished(),
+    }
+}
+
+fn commands(app: &FetchApp) -> Vec<View> {
+    const ROOM_FOR_THE_WORDS: f32 = 560.0;
+
+    let has_words = has_room(app, ROOM_FOR_THE_WORDS);
+    let is_chosen = !app.chosen_downloads().is_empty();
+
+    vec![
+        Quiet {
+            has_words,
+            ..Quiet::of("add", Icon::Plus, words::add(), Some(Message::Adds))
+        }
+        .element(),
+        parting(),
+        pauses_or_goes_on(app, has_words),
+        Quiet {
+            has_words,
+            tone: if is_chosen { Tone::Danger } else { Tone::Plain },
+            ..Quiet::of(
+                "remove",
+                Icon::Trash,
+                words::remove(),
+                is_chosen.then_some(Message::Removes),
+            )
+        }
+        .element(),
+        more(menus::of_all(app)),
+    ]
+}
+
+fn pauses_or_goes_on(app: &FetchApp, has_words: bool) -> View {
+    let (icon, name, means) = if app.goes_on_next() {
+        (Icon::Play, words::go_on(), Message::GoesOn)
+    } else {
+        (Icon::Pause, words::pause(), Message::Pauses)
+    };
+
+    Quiet {
+        has_words,
+        ..Quiet::of(
+            "pause",
+            icon,
+            name,
+            app.can_be_paused_or_go_on().then_some(means),
+        )
+    }
+    .element()
+}
+
+fn more(menu: Menus<Message>) -> View {
+    Quiet {
+        has_words: false,
+        menu: Some(menu),
+        ..Quiet::of("more", Icon::More, words::more(), None)
+    }
+    .element()
 }
 
 fn nothing(app: &FetchApp) -> View {
@@ -191,7 +232,7 @@ fn nothing(app: &FetchApp) -> View {
             Element::Spread,
             told,
             Element::Spread,
-            Element::gap(48.0),
+            Element::gap(60.0),
         ]),
     )
 }

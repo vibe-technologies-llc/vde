@@ -16,10 +16,10 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun: the taskbar with its editor (`vde-panel` and its page in Settings), Settings, Downloads, Archives, Disk Usage, fonts and the calculator, the color picker, the
+- Begun: the taskbar with its editor (`vde-panel` and its page in Settings), Settings, Archives, Disk Usage, fonts and the calculator, the color picker, the
   keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
 - Begun on a third computer: the phone as a touchpad, a keyboard and a remote for a talk, peers over uTP, wrong blocks and `so=` in `vde-fetching`, programs left out of a tunnel of WireGuard or only they within, a check that no window goes without, and official warnings in `vde-weather`.
-- Chosen by the user and built one after another, so please leave how these look: Disks, Disk Usage, Archives, Downloads, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
+- Chosen by the user and built one after another, so please leave how these look: Disks, Disk Usage, Archives, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
   editor for it, the start menu, Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording,
   first start, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
 

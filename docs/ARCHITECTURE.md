@@ -857,8 +857,7 @@ the next start takes away every such folder that nobody holds.
 **`vde-fetch` is the window over the engine `vde-fetching`, and the two meet in one file.** `engine.rs` turns what the engine tells into the
 plain types of `fetches.rs`, which the window, its tests and its pictures are built on with a made-up engine (`made_up.rs`). Rows that did
 not change keep their counted pointer on both sides, so a list of ten thousand costs a walk over pointers four times a second while
-something runs, and nothing at rest. The parts that are there are asked for only for what runs, and the details only for the one
-selected download while its pane is open. Of a thousand links that were pasted two dozen are looked up at once and the others wait, and what
+something runs, and nothing at rest. The details are asked for only for the one download whose page is open. Of a thousand links that were pasted two dozen are looked up at once and the others wait, and what
 waits is dropped with the dialog. The keyring is asked on a thread of its own, as it may have to be unlocked first. One program serves all its windows (`behind.rs`): it tells the taskbar how far all of it is,
 says once when a download is done or has failed unless somebody looks at the list, puts what ends within a second into one notification, and goes on without a window as an `Ongoing` of the
 taskbar when it is closed with "Keep downloading". A second start hands its links to the first. A row is dragged with `shuffled` inside the list it can be selected in: the window moves it
@@ -869,7 +868,16 @@ which the settings let them do under the default apps. Who turns it on is offere
 begins `vde-fetch --offer` for a link that ends like a file, and that process shows the notification and lives as long as it is there. `real.rs` tries the window with the real engine against a
 server and a second engine on this computer.
 
-- **One download can have a limit of its own**, set from its menu or its pane with the control of the limits of all, for several rows at once. It is the
+- **The list is one table in groups** (`app/ordering.rs`): what loads, waits, has failed and is finished, each with its number, folded by its arrow. A head sorts within the
+  groups, a second press turns it round and a third gives back the order of the queue, which alone can be changed by dragging. The totals over the columns are of
+  what is not finished, folded or not.
+- **A file is shown as it fills up** (`view/blocks.rs`), eight rows of blocks in the order of the file, seven for a torrent. The connections begin at even parts, so each of eight begins
+  a row of its own. A block is full only once every byte of it is there, in four steps before, so that a tick changes a few blocks and the painter draws those alone. The engine tells which connection
+  fills which part (`WorkedPart::by`), and a server that is pointed at lights what is still to come from it.
+- **The speed of the last hour lies in the engine** (`lately.rs` of `vde-fetching`), one average for each second in which something ran, 3600 at most, and a minute of it for each download. The window
+  asks for sixty points of a minute, five minutes or an hour, always of whole seconds, so the curve moves once a step and not with every tick. With nothing left that loads, the page of the
+  speed wakes once a step until the curve has left it, and then rests.
+- **One download can have a limit of its own**, set from its menu or its page with a few usual speeds, or a dialog with the control of the limits of all, for several rows at once. It is the
   engine's `Fetcher::limit`, kept in its list and told back in each row of the snapshot, so the window keeps no copy. Both limits hold, and the lower one rules.
 - **A kind of file can have a folder of its own** (`kinds.rs`, by the ending of the name). The folder is chosen when a download is added, by the name the looking
   up told. One that is chosen by hand wins, a torrent of several files and what nobody has told a name of go to the usual folder. The engine's side makes the

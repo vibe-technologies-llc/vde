@@ -18,7 +18,7 @@ use vde_words::{common, sized};
 use crate::{
     app::Message,
     awake::Awake,
-    fetches::{Download, Event, Fetches, Limits, Number, Tells, Told, Wish},
+    fetches::{Download, Event, Fetches, Limits, Number, Pace, Tells, Told, Wish},
     opening,
     prefs::Prefs,
     rpc::{CannotListen, Patience, SecretFile, Server},
@@ -112,6 +112,13 @@ impl Behind {
 
     pub fn link_of(&self, number: Number) -> Option<String> {
         self.fetches.get()?.link_of(number)
+    }
+
+    pub fn paces(&self, long: Duration, count: usize) -> Vec<Pace> {
+        self.fetches
+            .get()
+            .map(|fetches| fetches.paces(long, count))
+            .unwrap_or_default()
     }
 
     pub fn browsers(&self) -> Vec<String> {

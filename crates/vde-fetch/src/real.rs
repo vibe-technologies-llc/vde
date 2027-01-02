@@ -30,9 +30,11 @@ use crate::{
     behind::Behind,
     engine::begun_with,
     fetches::{
-        Checksum, DAYS, Download, Event, HOURS, Hour, NotFound, Number, Order, Speeds, Stand, Wish,
+        Checksum, DAYS, Download, Event, HOURS, Hour, NotFound, Number, Order, Speeds, Stand, Told,
+        Wish,
     },
     kinds::Sort,
+    made_up::{app_with, download, told, usual},
     prefs::Prefs,
 };
 
@@ -170,10 +172,12 @@ impl Person {
     fn chooses(&mut self, number: Number) {
         let at = self
             .app
-            .told
-            .downloads
+            .shown
             .iter()
-            .position(|row| row.number == number)
+            .position(|row| {
+                row.download()
+                    .is_some_and(|at| self.app.told.downloads[at].number == number)
+            })
             .unwrap();
 
         self.says(Message::Picked(Pick::Only(at)));
@@ -493,6 +497,7 @@ fn a_torrent_comes_from_another_person_goes_on_after_a_restart_and_leaves_out_wh
     assert_eq!(person.what_was_got(), ["Atlas"]);
 
     person.chooses(number);
+    person.says(Message::TellsDetails);
     person.until("details", |app| app.details.is_some());
 
     let details = person.app.details.as_ref().unwrap();
@@ -809,6 +814,7 @@ fn a_checksum_of_a_metalink_is_compared_and_a_damaged_file_is_told_of() {
     assert_eq!(person.what_was_got(), ["right.bin"]);
 
     person.chooses(numbers[0]);
+    person.says(Message::TellsDetails);
     person.until("details", |app| {
         app.details
             .as_ref()
@@ -916,7 +922,7 @@ fn a_list_of_a_thousand_answers_keys_and_the_wheel_within_a_frame_while_it_loads
     let measure = Window::measure_of(&renderer, &settings);
     let mut window = Window::of(app, &settings, measure);
 
-    window.is_sized(1020, 600);
+    window.is_sized(1000, 660);
     window.points(Pointed::Moved { x: 600.0, y: 250.0 });
 
     for _ in 0..30 {
@@ -972,4 +978,87 @@ fn a_list_of_a_thousand_answers_keys_and_the_wheel_within_a_frame_while_it_loads
     });
 
     assert!(key < A_FRAME_AT_144 && wheel < A_FRAME_AT_144);
+}
+
+#[test]
+#[ignore = "needs a GPU and measures"]
+fn the_first_picture_and_a_tick_while_it_loads() {
+    const TIMES: usize = 40;
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let settings = Settings::default();
+
+    let measure = Window::measure_of(&renderer, &settings);
+
+    let told_after = |tick: usize, count: u64| {
+        let mut all = usual();
+
+        all.extend((0..count).map(|number| {
+            download(
+                100 + number,
+                &format!("survey-sheet-{number:05}.tar.zst"),
+                40_000_000,
+                Stand::Waiting,
+            )
+        }));
+
+        all[0].speed += tick as u64 * 1_000_000;
+        all[0].done += tick as u64 * 5_000_000;
+        told(all)
+    };
+    let middle = |mut all: Vec<Duration>| {
+        all.sort();
+        all[all.len() / 2]
+    };
+
+    for count in [0, 1_000] {
+        let (mut first, mut ticks, mut moves) = (Vec::new(), Vec::new(), Vec::new());
+
+        for _ in 0..TIMES {
+            let (app, _) = app_with(told_after(0, count));
+            let begun = Instant::now();
+            let mut window = Window::of(app, &settings, measure.clone());
+
+            window.is_sized(1000, 660);
+
+            let begins = Told {
+                lately: Arc::from([]),
+                ..told_after(0, count)
+            };
+
+            window.says(Message::Heard(Event::Told(begins)));
+
+            let _ = window.pictured(&renderer).unwrap();
+
+            first.push(begun.elapsed());
+
+            for tick in 1..6 {
+                let later = told_after(tick, count);
+                let begun = Instant::now();
+
+                window.says(Message::Heard(Event::Told(later)));
+
+                let _ = window.pictured(&renderer).unwrap();
+
+                ticks.push(begun.elapsed());
+            }
+
+            for place in 4..9 {
+                let begun = Instant::now();
+
+                window.says(Message::Picked(Pick::Only(place)));
+
+                let _ = window.pictured(&renderer).unwrap();
+
+                moves.push(begun.elapsed());
+            }
+        }
+
+        println!(
+            "{count} more waiting: first picture {:?}, a tick {:?}, another selected {:?}",
+            middle(first),
+            middle(ticks),
+            middle(moves)
+        );
+    }
 }

@@ -56,7 +56,9 @@ impl FetchApp {
         if let Some(download) = self.only_chosen()
             && let Stand::NeedsSignIn { host } = &download.stand
         {
-            self.signing = Some(Signing::in_at(Of::Download(download.number), host.clone()));
+            let of = Of::Download(download.number);
+
+            self.signing = Some(Signing::in_at(of, host.clone()));
         }
     }
 
