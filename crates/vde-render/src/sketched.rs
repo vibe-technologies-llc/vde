@@ -281,7 +281,11 @@ impl<'a> Drawing<'_, 'a> {
                         gloss.map_or(Paint::Edge { width: *width }, |gloss| Paint::LitEdge {
                             width: *width,
                             brighter: self.brighter_by(tint.colour, &gloss),
-                            from: 0.0,
+                            from: if matches!(tint.finish, Finish::Surface | Finish::Page) {
+                                rect.y.max(0.0)
+                            } else {
+                                0.0
+                            },
                             reach: gloss.reach * *scale,
                         });
 
@@ -744,6 +748,8 @@ fn gloss_of(rect: &Rect, tint: Tint, radius: f32, scale: f32) -> Option<(Gloss, 
     const TOO_LOW_FOR_A_RIM: f32 = 14.0;
     const HARDLY_OUT_OF_ROUND: f32 = 1.5;
     const SMALL: f32 = 26.0;
+    const PATCH: f32 = 24.0;
+    const BELOW_A_BAR: f32 = 60.0;
 
     let least = rect.width.min(rect.height);
     let is_round = (rect.width - rect.height).abs() < HARDLY_OUT_OF_ROUND
@@ -756,7 +762,6 @@ fn gloss_of(rect: &Rect, tint: Tint, radius: f32, scale: f32) -> Option<(Gloss, 
     }
 
     let gloss = tint.finish.gloss_on(tint.colour, tint.opacity)?;
-    let is_of_the_window = radius <= 0.0 && matches!(tint.finish, Finish::Surface | Finish::Page);
     let is_a_piece = !matches!(tint.finish, Finish::Surface | Finish::Page);
 
     let reach = if is_a_piece {
@@ -764,10 +769,12 @@ fn gloss_of(rect: &Rect, tint: Tint, radius: f32, scale: f32) -> Option<(Gloss, 
     } else {
         gloss.reach * scale
     };
-    let from = if is_of_the_window {
-        rect.y.max(0.0)
-    } else {
+    let begins_by_itself =
+        least >= PATCH * scale && (rect.y > BELOW_A_BAR * scale || rect.x.min(rect.y) > 0.0);
+    let from = if is_a_piece || begins_by_itself {
         0.0
+    } else {
+        rect.y.max(0.0)
     };
     let rim = if rect.height < TOO_LOW_FOR_A_RIM * scale {
         0.0

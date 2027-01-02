@@ -961,6 +961,8 @@ fn every_page_of_a_whole_computer_is_drawn() {
         ("light", Appearance::Light, 1060, 1.0),
         ("narrow", Appearance::Dark, 640, 1.0),
         ("large", Appearance::Dark, 1060, 1.5),
+        ("drawn-satin", Appearance::Dark, 1060, 1.0),
+        ("drawn-satin-light", Appearance::Light, 1060, 1.0),
     ] {
         if !looks.is_empty() && !looks.split(',').any(|one| one == look) {
             continue;
@@ -971,6 +973,10 @@ fn every_page_of_a_whole_computer_is_drawn() {
             as_it_is_drawn(appearance)
         } else {
             settings_of(appearance, text)
+        };
+        let settings = Settings {
+            is_satin: look.contains("satin"),
+            ..settings
         };
         let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
 

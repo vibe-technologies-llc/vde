@@ -90,6 +90,30 @@ impl<'a> Sketch<'a> {
         });
     }
 
+    pub fn sunk(&mut self, rect: Rect, colour: Rgb, radius: f32) {
+        let finish = if self.wear.is_satin {
+            Finish::Sunk
+        } else {
+            Finish::Flat
+        };
+
+        self.shapes.push(Shape::Fill {
+            rect,
+            tint: Tint::solid(colour).finished(finish),
+            radius,
+        });
+    }
+
+    pub fn finished(mut self) -> Vec<Shape> {
+        if self.wear.is_satin {
+            for shape in &mut self.shapes {
+                shape.is_finished_as(self.wear);
+            }
+        }
+
+        self.shapes
+    }
+
     pub fn fade(&mut self, over: Rect, behind: Rgb, is_thick_first: bool) {
         const STEPS: usize = 12;
 

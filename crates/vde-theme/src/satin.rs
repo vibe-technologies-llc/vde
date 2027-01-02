@@ -61,7 +61,8 @@ impl Finish {
             (Self::Raised, true) => (whiter(0.6), whiter(0.2), 0.6, AS_FAR_AS_IT_GOES),
             (Self::Sunk, false) => (darker(0.4), darker(0.16), 0.0, AS_FAR_AS_IT_GOES),
             (Self::Sunk, true) => (darker(0.07), darker(0.015), 0.0, AS_FAR_AS_IT_GOES),
-            (Self::Bright, _) => (whiter(0.26), darker(0.09), 0.45, AS_FAR_AS_IT_GOES),
+            (Self::Bright, true) => (whiter(0.26), darker(0.09), 0.45, AS_FAR_AS_IT_GOES),
+            (Self::Bright, false) => (whiter(0.1), darker(0.09), 0.35, AS_FAR_AS_IT_GOES),
 
             (Self::Chosen(accent), false) => (
                 mixed(colour, accent, 0.2),
