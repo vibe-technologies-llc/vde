@@ -53,7 +53,6 @@ Found by reading the code, not by running it: each begins with a test that shows
   tell everybody one's own address. They go through a SOCKS proxy or not at all, and the window says which.
 - [M] The terminal decodes pictures itself, those of kitty's protocol, PNG, JPEG and Sixel, from whatever is printed in it, a far computer's output too (`vde-vt-pictures`, `shell.rs`). All its windows are one process, so a
   picture that breaks a decoder or asks for all memory takes them all along. Through `vde-apart`, as everywhere else. One picture may also outgrow `MOST_BYTES_HELD`, as the one just kept is never dropped.
-- [S] A server that answers every signed-in request with 401 and `stale=true` is asked again without end (`travel` in `vde-fetching/src/http/client.rs`). Once or twice is enough.
 - [S] What a provider of downloads names may not lead into the local network, but a redirect from there may (`real_link` in `vde-fetch/src/providers/errands.rs` looks at the first address only). `Manners` has to
   know it.
 - [S] A program in the terminal, in a tab behind too, writes up to 24 MB into the clipboard unasked (OSC 52, and `Copy` of iTerm2). A limit of about 1 MiB, only from the pane in use, and a switch in the settings.
@@ -66,9 +65,6 @@ Found by reading the code, not by running it: each begins with a test that shows
 
 ### Editor, calculator and toolkit
 
-- [S] The calculator loses the unit of an answer that is too long for its row, in the list and in "Copy with calculation": `5 km in mi = 3.106856`. `fitted_for_room` reckons the number anew and does not put
-  `answer.unit` back.
-- [S] Where the clock has twice twelve hours, `0:30` typed as a time of day is offered for the afternoon as well (`read_time_of_day` in `vde-dates`): only 1 to 12 have two meanings.
 - [S] A long field of one line is cut between two letters that the font moves closer together: with a proportional Japanese font "ト。" stands 0.26 px apart from the
   uncut line, and `a_cut_long_field_places_every_letter_where_shaping_the_whole_line_does` fails where such a font is installed. Cut elsewhere, or bring a font of its own.
 - [S] A drag is told to `update` for every move the mouse sends, and the page is laid out for each, which a mouse of 8000 Hz makes too much on a deep page: 0.1 to 0.25 ms a move. Fewer moves would be other messages to programs, so it has to be settled first whether a program may miss the ones between two pictures.

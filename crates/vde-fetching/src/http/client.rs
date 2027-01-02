@@ -313,7 +313,7 @@ impl Client {
 
     pub(crate) async fn travel(&self, mut ask: Ask, manners: &Manners) -> Result<Arrived, Halt> {
         let mut redirects = 0;
-        let mut answered = false;
+        let mut answers = 0;
 
         loop {
             let arrived = within(
@@ -351,16 +351,16 @@ impl Client {
                     }
 
                     arrived.put_away().await;
-                    answered = false;
+                    answers = 0;
                     ask.address = next;
                 }
 
                 401 => {
                     let challenge = Challenge::best(arrived.head.all("www-authenticate"));
 
-                    match manners.asked(&ask.address, challenge, answered) {
+                    match manners.asked(&ask.address, challenge, answers) {
                         Asked::Answered => {
-                            answered = true;
+                            answers += 1;
                             arrived.put_away().await;
                         }
 

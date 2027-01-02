@@ -118,8 +118,10 @@ impl Manners {
         &self,
         address: &Address,
         challenge: Option<Challenge>,
-        was_answered: bool,
+        answers: usize,
     ) -> Asked {
+        const MOST_ANSWERS: usize = 3;
+
         let realm = challenge
             .as_ref()
             .map(|challenge| challenge.realm().to_owned())
@@ -133,7 +135,9 @@ impl Manners {
                 .filter(|known| known.server.same_server(address)),
             challenge,
         ) {
-            (Some(known), Some(challenge)) if !was_answered || challenge.is_stale() => {
+            (Some(known), Some(challenge))
+                if answers == 0 || challenge.is_stale() && answers < MOST_ANSWERS =>
+            {
                 known.challenge = Some(challenge);
 
                 Asked::Answered
@@ -265,6 +269,27 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_calls_every_answer_stale_is_not_answered_without_end() {
+        let manners = manners(SignIn::Password {
+            user: "mira".to_owned(),
+            password: Secret::new("secret"),
+        });
+        let asked = |answers| {
+            let challenge = Challenge::best(
+                ["Digest realm=\"a\", nonce=\"1\", qop=\"auth\", stale=true"].into_iter(),
+            );
+
+            assert!(challenge.as_ref().is_some_and(Challenge::is_stale));
+
+            manners.asked(&address("https://a.example/"), challenge, answers)
+        };
+
+        assert!(matches!(asked(0), Asked::Answered));
+        assert!(matches!(asked(1), Asked::Answered));
+        assert!(matches!(asked(3), Asked::Refused { .. }));
+    }
+
+    #[test]
     fn a_password_goes_only_to_the_server_it_was_given_for() {
         let manners = manners(SignIn::Password {
             user: "mira".to_owned(),
@@ -277,11 +302,11 @@ mod tests {
         };
 
         assert!(matches!(
-            manners.asked(&address("https://b.example/"), challenge(), false),
+            manners.asked(&address("https://b.example/"), challenge(), 0),
             Asked::Unknown { .. }
         ));
         assert!(matches!(
-            manners.asked(&address("https://a.example/"), challenge(), false),
+            manners.asked(&address("https://a.example/"), challenge(), 0),
             Asked::Answered
         ));
         assert!(

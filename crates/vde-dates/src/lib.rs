@@ -161,7 +161,7 @@ impl Dates {
         };
         let says_no_half = !rest.contains(char::is_alphabetic);
 
-        if self.is_in_halves && says_no_half && time.hour() <= NOON {
+        if self.is_in_halves && says_no_half && (1..=NOON).contains(&time.hour()) {
             vec![time, time.later_by(HALF_A_DAY)]
         } else {
             vec![time]
@@ -480,6 +480,23 @@ mod tests {
             assert_eq!(dates.date_in_numbers(day), numbers, "{locale}");
             assert_eq!(dates.time_with_its_seconds(now), clock, "{locale}");
         }
+    }
+
+    #[test]
+    fn only_hours_from_one_to_twelve_are_meant_for_both_halves_of_a_day() {
+        let dates = of("en_US");
+        let read = |typed: &str| {
+            dates
+                .read_time_of_day(typed)
+                .into_iter()
+                .map(|time| dates.time_of_day(time))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(read("0:30"), ["12:30 AM"]);
+        assert_eq!(read("7:20"), ["7:20 AM", "7:20 PM"]);
+        assert_eq!(read("12:30").len(), 2);
+        assert_eq!(read("19:20"), ["7:20 PM"]);
     }
 
     #[test]

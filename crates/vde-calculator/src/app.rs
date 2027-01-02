@@ -306,8 +306,10 @@ impl Calculator {
             ..self.ways(written)
         };
 
-        vde_sums::reckoned(&answer.copied, &ways)
-            .map_or_else(|_| answer.shown.clone(), |fitted| fitted.shown)
+        vde_sums::reckoned(&answer.copied, &ways).map_or_else(
+            |_| answer.shown.clone(),
+            |fitted| fitted.shown + after_the_number_of(answer),
+        )
     }
 
     pub fn shown_answer(&self, sum: &Sum) -> Option<String> {
@@ -1399,6 +1401,10 @@ pub fn place_of_a_row(key: &str) -> Option<usize> {
         .or_else(|| key.strip_prefix("answer:"))?
         .parse()
         .ok()
+}
+
+fn after_the_number_of(answer: &Answer) -> &str {
+    &answer.shown[answer.number().len()..]
 }
 
 fn keypad_key_of(event: &KeyEvent, mode: Mode) -> Option<&'static str> {

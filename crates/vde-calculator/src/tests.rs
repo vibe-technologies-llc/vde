@@ -750,6 +750,29 @@ fn the_keys_and_the_line_being_typed_are_in_sight_in_a_wide_and_low_window() {
 }
 
 #[test]
+fn an_answer_too_long_for_its_row_keeps_its_unit() {
+    let mut settings = Settings::default();
+
+    settings.text.size = 2.0;
+
+    let mut window = Window::open_with(&settings, Measure::like(1.0, 16.0, 34.0));
+
+    window.face.is_sized(300, 420);
+    window.reckons("5 km in mi");
+
+    let app = window.app();
+    let sum = app.book().sums.last().unwrap();
+
+    let shown = app.shown_answer(sum).unwrap();
+
+    assert!(shown.len() < sum.answer.as_ref().unwrap().shown.len());
+    assert!(
+        shown.starts_with("3.1") && shown.ends_with(" mi"),
+        "{shown}"
+    );
+}
+
+#[test]
 fn a_long_answer_shrinks_to_fit_without_cutting_and_copies_whole() {
     for share in [1.0_f64, 1.5] {
         let mut settings = Settings::default();
