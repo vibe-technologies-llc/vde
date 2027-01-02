@@ -580,12 +580,22 @@ impl Chrome {
         }
     }
 
+    fn lay_the_strip(&self, on: &mut Sketch<'_>) {
+        on.come(Coming {
+            is_held: true,
+            is_there: true,
+            ..Coming::from(Entrance::Of(named("strip of tabs")), (0.0, 0.0))
+                .at((self.strip.x, self.strip.y))
+        });
+    }
+
     fn carry(&self, who: Entrance, placed: &Placed, on: &mut Sketch<'_>) {
         let is_held = self.is_held(placed);
         let at = (placed.rect.x, placed.rect.y);
 
         on.come(Coming {
             is_held,
+            is_at_in_the_window: true,
             ..Coming::from(who, (0.0, 0.0))
                 .at(at)
                 .unfolding(placed.rect.width)
@@ -936,12 +946,14 @@ fn scrolled_to_show(focused: (f32, f32), shown: f32, whole: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use vde_theme::{Appearance, Hue, Theme};
 
     use super::{Chrome, ChromeLook, Folds, Part, TabStyle, Thickness};
     use crate::{
-        Host, Measure, Moving, Name, Pane, Rect, Shape, Sketch, Tab, TabId, Tabs, Tint, Wear,
-        Working,
+        Host, Measure, Moment, Mover, Moving, Name, Pane, Rect, Shape, Sketch, Stand, Tab, TabId,
+        Tabs, Tiles, Tint, Wear, Working,
     };
 
     const WINDOW: Rect = Rect::new(0.0, 0.0, 1140.0, 680.0);
@@ -1667,6 +1679,53 @@ mod tests {
         let quiet = place_of(&|shape| matches!(shape, Shape::Text { text, .. } if text == "one"));
 
         assert!(quiet.unwrap() > open.unwrap());
+    }
+
+    #[test]
+    fn tabs_stay_with_the_edge_of_the_page_while_the_sidebar_is_resized() {
+        let wear = Wear::of(Theme::of(Appearance::Dark));
+        let measure = measure();
+        let tabs = many(3);
+
+        let window = Rect::new(0.0, 0.0, 1600.0, 600.0);
+        let began = Instant::now();
+        let mut mover = Mover::default();
+        let mut folds = Folds::default();
+
+        let mut seen_at = |frame: u32, edge: f32| {
+            let moment = Moment {
+                now: began + frame * Duration::from_millis(16),
+                is_still: false,
+                stand: Stand {
+                    size: (1600, 600),
+                    scale: 1.0,
+                },
+            };
+            let mut sketch = Sketch::new(&wear, &measure);
+
+            folds.begin_with_the_page(Some(edge));
+            folded(&tabs, window, &mut folds).draw(&tabs, None, OF_A_PROGRAM, &mut sketch);
+            mover.begin(&Tiles::NONE, moment);
+            mover.place(sketch.shapes.iter(), moment);
+
+            mover
+                .placed()
+                .iter()
+                .filter_map(|shape| match shape {
+                    Shape::Text { text, x, .. } if text.starts_with("one") => Some(*x),
+                    Shape::Text { text, x, .. } if text.starts_with("another") => Some(*x),
+                    _ => None,
+                })
+                .collect::<Vec<f32>>()
+        };
+
+        let before = seen_at(0, 200.0);
+
+        let moved_by = |across: f32| before.iter().map(|x| x + across).collect::<Vec<f32>>();
+
+        assert_eq!(before.len(), 3);
+        assert_eq!(seen_at(1, 240.0), moved_by(40.0));
+        assert_eq!(seen_at(2, 217.0), moved_by(17.0));
     }
 
     #[test]

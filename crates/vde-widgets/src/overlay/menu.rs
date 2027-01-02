@@ -47,6 +47,7 @@ pub struct Menu<T> {
     lines: Vec<Line<T>>,
     at: (f32, f32),
     chosen: Option<usize>,
+    is_marked: bool,
     scrolled: f32,
     is_let_go_of: bool,
     came_at: Option<(f32, f32)>,
@@ -160,6 +161,7 @@ impl<T: Clone> Menu<T> {
             lines,
             at,
             chosen: None,
+            is_marked: true,
             scrolled: 0.0,
             is_let_go_of: false,
             came_at: None,
@@ -183,6 +185,7 @@ impl<T: Clone> Menu<T> {
     ) -> Self {
         Self {
             chosen: ticked,
+            is_marked: false,
             list: Some(List {
                 ticked,
                 pictures,
@@ -266,6 +269,7 @@ impl<T: Clone> Menu<T> {
         let is_untouched = sought.field.text.trim().is_empty();
         let first = sought.first_of(&self.lines);
 
+        self.is_marked = true;
         self.chosen = if is_untouched {
             ticked.or(first)
         } else {
@@ -291,6 +295,7 @@ impl<T: Clone> Menu<T> {
     pub fn led_by_keys(self) -> Self {
         Self {
             chosen: self.chosen.or(Some(0)),
+            is_marked: true,
             is_let_go_of: true,
             ..self
         }
@@ -298,6 +303,10 @@ impl<T: Clone> Menu<T> {
 
     pub const fn chosen_place(&self) -> Option<usize> {
         self.chosen
+    }
+
+    fn marked(&self) -> Option<usize> {
+        self.chosen.filter(|_| self.is_marked)
     }
 
     pub fn leads_on(&self, place: usize) -> bool {
@@ -309,9 +318,10 @@ impl<T: Clone> Menu<T> {
     }
 
     pub fn marks(&mut self, place: Option<usize>) -> bool {
-        let is_another = self.chosen != place;
+        let is_another = self.marked() != place;
 
         self.chosen = place;
+        self.is_marked = true;
         is_another
     }
 
@@ -436,6 +446,8 @@ impl<T: Clone> Menu<T> {
         if let Some(picked) = self.types_into_its_search(event, window, measure) {
             return picked;
         }
+
+        self.is_marked = true;
 
         let count = self.lines.len();
         let last = count - 1;
@@ -578,9 +590,10 @@ impl<T: Clone> Menu<T> {
             self.is_let_go_of |= far_from(self.at) && far_from(came_at);
         }
 
-        let has_moved = chosen != self.chosen;
+        let has_moved = chosen != self.marked();
 
         self.chosen = chosen;
+        self.is_marked = true;
         has_moved
     }
 
@@ -603,6 +616,7 @@ impl<T: Clone> Menu<T> {
 
         self.goes_on_by_its_arrows(x, y, window, measure);
         self.chosen = self.place_at(x, y, window, measure);
+        self.is_marked = true;
         self.is_let_go_of = true;
         Picked::Nothing
     }
@@ -855,7 +869,7 @@ impl<T: Clone> Menu<T> {
 
             match line {
                 Line::Item(item) => {
-                    let is_chosen = self.chosen == Some(place);
+                    let is_chosen = self.marked() == Some(place);
 
                     match &self.list {
                         Some(list) => item.draw_in_a_list(list, place, row, is_chosen, on),
@@ -1194,6 +1208,37 @@ mod tests {
         assert_eq!((card.x, card.width), (100.0, 196.0));
         assert_eq!(wide.laid_out(WINDOW, &measure()).card.width, 300.0);
         assert_eq!(wide.picked(), None);
+    }
+
+    #[test]
+    fn a_list_marks_what_is_chosen_only_once_the_mouse_or_a_key_reaches_it() {
+        let measure = measure();
+        let opened = || {
+            Menu::of(
+                vec![["Cut", "Copy", "Paste"].map(item).into()],
+                (100.0, 0.0),
+            )
+            .unwrap()
+            .as_a_list(Some(1), Vec::new(), 128.0)
+        };
+
+        let mut pointed = opened();
+        let mut typed = opened();
+        let row = pointed.row_at(1, WINDOW, &measure).unwrap();
+
+        assert_eq!(pointed.marked(), None);
+        assert_eq!(opened().led_by_keys().marked(), Some(1));
+
+        assert!(pointed.point(row.x + 4.0, row.y + 4.0, WINDOW, &measure));
+        assert_eq!(pointed.marked(), Some(1));
+
+        typed.typed(
+            &KeyEvent::pressed(Key::Down, Modifiers::NONE),
+            WINDOW,
+            &measure,
+        );
+
+        assert_eq!(typed.marked(), Some(2));
     }
 
     #[test]
