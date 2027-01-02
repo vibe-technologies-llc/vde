@@ -18,7 +18,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 
 - Begun: the taskbar with its editor (`vde-panel` and its page in Settings), Settings, Downloads, Archives, menus and questions, the color picker, the
   keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
-- Begun on a third computer: macros (all but their page), the DPI of mice of other makers, the notices of an Android phone in `vde-phones`, and the rest of what `vde-aloud` tells (tables, links, headings, lists), and titles and rows of `vde-toolkit` at the largest text and in narrow windows.
+- Begun on a third computer: the DPI of mice of other makers, the notices of an Android phone in `vde-phones`, and the rest of what `vde-aloud` tells (tables, links, headings, lists), and titles and rows of `vde-toolkit` at the largest text and in narrow windows.
 - Chosen by the user and built one after another, so please leave how these look: Disks, Disk Usage, Archives, Downloads, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
   editor for it, the start menu, Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording,
   first start, weather, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
@@ -184,8 +184,9 @@ Asked for by the user. None of it needs a program of a maker, a driver of its ow
 - [S] `vde-mice` tried with real mice of Logitech: by cable, over Bluetooth and behind each of the three receivers. What is set lies in the mouse only until it is switched off, and a mouse switched on again
   behind a receiver that stayed plugged in brings no event of `hidraw`, so its DPI is not put back then: find what tells of it without the helper staying open.
 - [M] The DPI of mice of other makers (Razer, SteelSeries, Roccat, Corsair, Glorious), which tell nothing of what they can: each model from a table, and only where what is sent is written down.
-- [L] Macros: a button of the mouse, a key or a button of a gamepad plays a row of keys, clicks and waits, or does what a shortcut of VDE does; recorded by doing it, changed by hand, once, while held or until pressed again, for every program or
-  the chosen ones. The compositor plays them, they stop at once by one key and at the lock, and what is typed while a password is asked for is never recorded.
+- [M] Macros in Settings, drawn in look C: the list with a switch for each, what begins one, how it repeats, for which programs, and the editor with its row of steps, recorded by doing it (`MacroRecorder` of `vde-wayland`, `push_recorded_step`) and changed
+  by hand. The engine in the compositor and its `[[macros]]` stand.
+- [S] Macros tried live, with a real mouse, keyboard and gamepad: in a game under Wine and through X11, a chord held while it plays, and how the 50 ms of a repeating round feel.
 
 ## 7. Logging in
 

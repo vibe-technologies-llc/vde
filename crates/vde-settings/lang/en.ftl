@@ -764,6 +764,7 @@ does-enlarge = Zoom in
 does-reduce = Zoom out
 does-usual-size = Reset zoom
 does-screen-reader = Toggle screen reader
+does-stop-macros = Stop all macros
 does-louder = Volume up
 does-quieter = Volume down
 does-silent = Mute

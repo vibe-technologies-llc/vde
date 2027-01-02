@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="vde_shell_v1">
-  <interface name="vde_shell_v1" version="7">
+  <interface name="vde_shell_v1" version="8">
     <description summary="places the parts of the desktop shell">
       Offered only to the processes the session started as parts of the shell. Each part is a client of its
       own, and one that goes away takes nothing with it but its own surfaces.
@@ -247,6 +247,12 @@
         One that asks later takes the place of the one before.
       </description>
       <arg name="id" type="new_id" interface="vde_focus_v1"/>
+    </request>
+    <request name="get_macro_pads" since="8">
+      <description summary="becomes the part that tells the compositor when a gamepad button wanted by a macro is pressed or released">
+        Only a part of the session may use this. Destroying it lets go of any gamepad button held through it.
+      </description>
+      <arg name="id" type="new_id" interface="vde_macro_pads_v1"/>
     </request>
   </interface>
   <interface name="vde_focus_v1" version="1">
@@ -1576,5 +1582,78 @@
       <arg name="width" type="int"/>
       <arg name="height" type="int"/>
     </request>
+  </interface>
+  <interface name="vde_macro_pads_v1" version="1">
+    <description summary="tells the compositor of gamepad buttons for macros">
+      Offered only through vde_shell_v1, which only a part of the session may bind.
+    </description>
+    <request name="destroy" type="destructor">
+      <description summary="sends no more gamepad buttons and releases any held"/>
+    </request>
+    <request name="button">
+      <description summary="says that a gamepad button was pressed or released on a connected gamepad"/>
+      <arg name="pad" type="uint" summary="identifies the gamepad while it stays connected"/>
+      <arg name="button" type="string" summary="button name as in vde-config, such as right-bumper"/>
+      <arg name="is_pressed" type="uint" summary="1 while held, 0 when released"/>
+    </request>
+    <request name="pad_gone">
+      <description summary="says that a gamepad was disconnected, stopping any macro held by it"/>
+      <arg name="pad" type="uint" summary="identifies the gamepad that left"/>
+    </request>
+  </interface>
+  <interface name="vde_macros_v1" version="1">
+    <description summary="records keys, buttons and wheel steps for the settings">
+      Offered only to VDE's own programs, and only the settings window may record while it has the keys.
+    </description>
+    <request name="destroy" type="destructor">
+      <description summary="done with the manager; any active recording keeps going until destroyed"/>
+    </request>
+    <request name="record">
+      <description summary="begins recording input for a macro while the settings window has the keys">
+        Refused unless called by vde-settings while its window is focused.
+      </description>
+      <arg name="id" type="new_id" interface="vde_macro_recorder_v1"/>
+      <arg name="surface" type="object" interface="wl_surface" allow-null="true" summary="the settings surface, or null to match the focused window of the same process"/>
+    </request>
+  </interface>
+  <interface name="vde_macro_recorder_v1" version="1">
+    <description summary="receives recorded input events until stopped, focus leaves, or a limit is reached">
+      Nothing is sent while a password is asked for; only omitted is sent instead.
+    </description>
+    <enum name="reason">
+      <entry name="stopped" value="0" summary="ended by the stop chord"/>
+      <entry name="left_window" value="1" summary="the settings window lost focus"/>
+      <entry name="limit" value="2" summary="the step or time limit was reached"/>
+      <entry name="refused" value="3" summary="the caller may not record"/>
+    </enum>
+    <request name="destroy" type="destructor">
+      <description summary="stops recording"/>
+    </request>
+    <event name="key">
+      <description summary="a key was pressed or released"/>
+      <arg name="code" type="uint" summary="evdev key code"/>
+      <arg name="name" type="string" summary="key name as in chords, empty if unknown"/>
+      <arg name="is_pressed" type="uint" summary="1 for press, 0 for release"/>
+      <arg name="time" type="uint" summary="milliseconds since recording started"/>
+    </event>
+    <event name="button">
+      <description summary="a mouse button was pressed or released"/>
+      <arg name="button" type="uint" summary="evdev button code"/>
+      <arg name="is_pressed" type="uint" summary="1 for press, 0 for release"/>
+      <arg name="time" type="uint" summary="milliseconds since recording started"/>
+    </event>
+    <event name="wheel">
+      <description summary="the mouse wheel was turned"/>
+      <arg name="x" type="int" summary="horizontal notches, negative left, positive right"/>
+      <arg name="y" type="int" summary="vertical notches, negative up, positive down"/>
+      <arg name="time" type="uint" summary="milliseconds since recording started"/>
+    </event>
+    <event name="omitted">
+      <description summary="input was withheld because a password or secret field was in front"/>
+    </event>
+    <event name="ended">
+      <description summary="recording has ended and no further events will be sent"/>
+      <arg name="reason" type="uint" enum="reason"/>
+    </event>
   </interface>
 </protocol>

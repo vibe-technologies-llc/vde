@@ -10,7 +10,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use vde_config::Gamepad;
+use vde_config::{Gamepad, Macro};
 #[cfg(test)]
 use vde_pads::HotplugSource;
 use vde_pads::{
@@ -19,13 +19,15 @@ use vde_pads::{
 };
 use zbus::{Connection, block_on};
 
-use crate::surroundings;
+use crate::{macro_pads::MacroPadListener, surroundings};
 
 type Publish = Arc<dyn Fn(&SessionEnvironment) + Send + Sync>;
 type OpenSetter = Arc<dyn Fn(&GamepadInfo) -> vde_pads::Result<Box<dyn AbsSetter>> + Send + Sync>;
 
 struct Inner {
     settings: BTreeMap<String, Gamepad>,
+    macros: Vec<Macro>,
+    macro_pads: MacroPadListener,
     pads: Vec<GamepadInfo>,
     cache: FactoryAbsCache,
     last_env: SessionEnvironment,
@@ -42,7 +44,7 @@ pub struct Pads {
 }
 
 impl Pads {
-    pub fn watch(bus: Connection, initial: &BTreeMap<String, Gamepad>) -> Self {
+    pub fn watch(bus: Connection, initial: &BTreeMap<String, Gamepad>, macros: &[Macro]) -> Self {
         let runtime_dir = env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute());
@@ -61,6 +63,8 @@ impl Pads {
             .unwrap_or_default();
         let inner = Arc::new(Mutex::new(Inner {
             settings: initial.clone(),
+            macros: macros.to_vec(),
+            macro_pads: MacroPadListener::new(),
             pads: Vec::new(),
             cache,
             last_env: SessionEnvironment::default(),
@@ -127,6 +131,8 @@ impl Pads {
             .unwrap_or_default();
         let inner = Arc::new(Mutex::new(Inner {
             settings: initial.clone(),
+            macros: Vec::new(),
+            macro_pads: MacroPadListener::new(),
             pads: Vec::new(),
             cache,
             last_env: SessionEnvironment::default(),
@@ -159,15 +165,16 @@ impl Pads {
         }
     }
 
-    pub fn settled(&self, settings: &BTreeMap<String, Gamepad>) {
+    pub fn settled(&self, settings: &BTreeMap<String, Gamepad>, macros: &[Macro]) {
         let pending = {
             let mut guard = self.inner.lock();
 
-            if guard.settings == *settings {
+            if guard.settings == *settings && guard.macros == macros {
                 return;
             }
 
             guard.settings = settings.clone();
+            guard.macros = macros.to_vec();
             guard.sync()
         };
 
@@ -185,6 +192,8 @@ impl Drop for Pads {
 
         {
             let mut guard = self.inner.lock();
+
+            guard.macro_pads.close_all();
 
             let pads = guard.pads.clone();
             let open_setter = Arc::clone(&guard.open_setter);
@@ -211,6 +220,9 @@ impl Inner {
         let env = apply_all(&self.pads, &self.settings, &mut self.cache, |pad| {
             open_setter(pad)
         });
+
+        self.macro_pads
+            .sync(&self.pads, &self.settings, &self.macros);
 
         if let Some(runtime_dir) = &self.runtime_dir {
             if let Err(error) = self.cache.save(runtime_dir) {
@@ -403,7 +415,7 @@ mod tests {
 
         assert!(setter_b.current(AbsoluteAxisCode::ABS_X).unwrap().flat > 8000);
 
-        pads.settled(&BTreeMap::new());
+        pads.settled(&BTreeMap::new(), &[]);
 
         assert_eq!(setter_b.current(AbsoluteAxisCode::ABS_X).unwrap(), base_abs);
         assert!(read_session_env_file(&runtime).is_empty());
@@ -525,7 +537,7 @@ mod tests {
             first_trimmed
         );
 
-        pads3.settled(&BTreeMap::new());
+        pads3.settled(&BTreeMap::new(), &[]);
 
         assert_eq!(
             crashed_kernel.current(AbsoluteAxisCode::ABS_X).unwrap(),
@@ -605,8 +617,8 @@ mod tests {
 
         let started = Instant::now();
 
-        pads.settled(&tuned_one);
-        pads.settled(&tuned_two);
+        pads.settled(&tuned_one, &[]);
+        pads.settled(&tuned_two, &[]);
 
         assert!(started.elapsed() < Duration::from_millis(100));
 

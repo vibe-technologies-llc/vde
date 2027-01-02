@@ -103,10 +103,9 @@ impl Wayland {
 
 fn who_is(session: &mut Session, client: &UnixStream) -> Visitor {
     let kin = session.knows(client);
-    let stranger = (kin == Kin::Stranger)
-        .then(|| socket_peercred(client).ok())
-        .flatten()
-        .map(|peer| peer.pid);
+    let process = socket_peercred(client).ok().map(|peer| peer.pid);
+
+    let stranger = (kin == Kin::Stranger).then_some(process).flatten();
 
     let Names { own, others } = stranger
         .map(|process| names_of(process.as_raw_pid().unsigned_abs()))
@@ -114,7 +113,7 @@ fn who_is(session: &mut Session, client: &UnixStream) -> Visitor {
 
     Visitor {
         program: own,
-        process: stranger,
+        process,
         other_names: others,
         is_ours: kin != Kin::Stranger
             || stranger.is_some_and(|process| session.is_from_home(process)),

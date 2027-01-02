@@ -355,6 +355,7 @@ impl Shell {
         self.let_go_of_keys();
         self.seat.keymap = sealed(keys.keymap().as_bytes())?;
         self.seat.keys = keys;
+        self.recompile_macros();
         self.every_keyboard_has_its_own_keys();
 
         for keyboard in &self.seat.keyboards {
@@ -427,6 +428,10 @@ impl Shell {
         self.the_person_acts();
 
         if self.goes_elsewhere(input, at) {
+            return;
+        }
+
+        if self.hear_for_macros(input) {
             return;
         }
 
@@ -666,6 +671,7 @@ impl Shell {
     }
 
     pub fn sleep(&mut self) {
+        self.stop_macros_and_clear_triggers();
         self.let_go_of_what_remotes_hold();
         self.stop_gesturing();
         self.lift_every_finger();
@@ -697,6 +703,7 @@ impl Shell {
     }
 
     pub fn let_go_of_keys(&mut self) {
+        self.stop_macros_and_clear_triggers();
         self.bring_the_input_back();
         self.let_go_of_what_remotes_hold();
         self.stop_gesturing();
@@ -741,6 +748,8 @@ impl Shell {
             self.types_what_waited();
             return;
         }
+
+        self.focus_changed_for_macros();
 
         let serial = self.next_serial();
 

@@ -554,7 +554,7 @@ pub fn tells_of_changes(
             mice.settled(&settings.mice);
             settles_who_may_control_and_take_the_input(bus, settings);
             wants.settled(&settings.powers);
-            pads.settled(&settings.gamepads);
+            pads.settled(&settings.gamepads, &settings.macros);
 
             if settings.rest != rest {
                 rest = settings.rest.clone();

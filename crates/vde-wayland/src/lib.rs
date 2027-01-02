@@ -25,6 +25,7 @@ mod keeping;
 mod keyboard;
 mod knobs;
 mod lookout;
+mod macros;
 mod main_device;
 mod miniatures;
 mod nameplate;
@@ -81,6 +82,10 @@ pub use crate::{
     idle::Idle,
     keyboard::{Keyboard, SetTo},
     knobs::{Knob, Knobs, Struck},
+    macros::{
+        MacroPadSender, MacroPads, MacroRecordStopper, MacroRecorder, RecordEndReason,
+        RecordedEvent,
+    },
     nameplate::Nameplate,
     open_windows::{
         Desks, Open, OpenWindow, OpenWindows, StuckKeys, open_windows_now, tell_of_the_open_windows,

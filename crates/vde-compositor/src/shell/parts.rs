@@ -1618,6 +1618,12 @@ impl Dispatch<VdeShellV1, ()> for Shell {
                 shell.let_watch_the_films(made);
             }
 
+            vde_shell_v1::Request::GetMacroPads { id } => {
+                let made = data.init(id, ());
+
+                shell.lets_macro_pads_in(made);
+            }
+
             vde_shell_v1::Request::StopFilms => shell.stop_the_films(),
             vde_shell_v1::Request::UseLayout { layout } => shell.use_the_layout(layout),
             vde_shell_v1::Request::ShowDesktop => shell.show_the_desk_or_the_windows(),
@@ -1680,6 +1686,7 @@ impl Dispatch<VdeShellSurfaceV1, Option<SurfaceId>> for Shell {
                 }
 
                 shell.heed_the_gates_of_remotes();
+                shell.heed_the_gates_of_macros();
             }
 
             vde_shell_surface_v1::Request::Card {

@@ -9,7 +9,7 @@ use kbvm::{
     state_machine::{Direction, Event, State, StateMachine},
     xkb::{Context, Keymap, diagnostic::Diagnostic, rmlvo::Group},
 };
-use vde_core::{Key, Media};
+use vde_core::{Held, Key, Keypad, Media};
 
 use crate::device::Lights;
 
@@ -158,6 +158,23 @@ impl Keys {
 
         self.typing(letter, ModifierMask::default())
             .find(|code| is_on_the_number_pad(*code))
+    }
+
+    pub fn key_of(&self, code: u16) -> Option<Key> {
+        if let Some(key) = key_named(KeyCode(code)) {
+            return Some(key);
+        }
+
+        self.lookup
+            .lookup(
+                GroupIndex::ZERO,
+                ModifierMask::default(),
+                Keycode::from_evdev(code.into()),
+            )
+            .into_iter()
+            .find_map(|symbol| symbol.char())
+            .filter(|letter| !letter.is_control())
+            .map(|letter| Key::Letter(letter.to_ascii_lowercase()))
     }
 
     fn typing(&self, letter: char, held: ModifierMask) -> impl Iterator<Item = u16> {
@@ -333,6 +350,93 @@ const fn named(key: Key) -> Option<KeyCode> {
         Key::Function(number @ 1..=10) => KeyCode(KeyCode::KEY_F1.0 + number as u16 - 1),
         Key::Function(number @ 11..=12) => KeyCode(KeyCode::KEY_F11.0 + number as u16 - 11),
         Key::Function(number @ 13..=24) => KeyCode(KeyCode::KEY_F13.0 + number as u16 - 13),
+        Key::CapsLock => KeyCode::KEY_CAPSLOCK,
+        Key::ScrollLock => KeyCode::KEY_SCROLLLOCK,
+        Key::NumLock => KeyCode::KEY_NUMLOCK,
+        Key::Held(Held::LeftShift) => KeyCode::KEY_LEFTSHIFT,
+        Key::Held(Held::RightShift) => KeyCode::KEY_RIGHTSHIFT,
+        Key::Held(Held::LeftControl) => KeyCode::KEY_LEFTCTRL,
+        Key::Held(Held::RightControl) => KeyCode::KEY_RIGHTCTRL,
+        Key::Held(Held::LeftAlt) => KeyCode::KEY_LEFTALT,
+        Key::Held(Held::RightAlt | Held::LevelThree) => KeyCode::KEY_RIGHTALT,
+        Key::Held(Held::LeftSuper | Held::LeftMeta) => KeyCode::KEY_LEFTMETA,
+        Key::Held(Held::RightSuper | Held::RightMeta) => KeyCode::KEY_RIGHTMETA,
+        Key::Keypad(Keypad::Digit(0)) => KeyCode::KEY_KP0,
+        Key::Keypad(Keypad::Digit(1)) => KeyCode::KEY_KP1,
+        Key::Keypad(Keypad::Digit(2)) => KeyCode::KEY_KP2,
+        Key::Keypad(Keypad::Digit(3)) => KeyCode::KEY_KP3,
+        Key::Keypad(Keypad::Digit(4)) => KeyCode::KEY_KP4,
+        Key::Keypad(Keypad::Digit(5)) => KeyCode::KEY_KP5,
+        Key::Keypad(Keypad::Digit(6)) => KeyCode::KEY_KP6,
+        Key::Keypad(Keypad::Digit(7)) => KeyCode::KEY_KP7,
+        Key::Keypad(Keypad::Digit(8)) => KeyCode::KEY_KP8,
+        Key::Keypad(Keypad::Digit(9)) => KeyCode::KEY_KP9,
+        Key::Keypad(Keypad::Decimal) => KeyCode::KEY_KPDOT,
+        Key::Keypad(Keypad::Divide) => KeyCode::KEY_KPSLASH,
+        Key::Keypad(Keypad::Multiply) => KeyCode::KEY_KPASTERISK,
+        Key::Keypad(Keypad::Subtract) => KeyCode::KEY_KPMINUS,
+        Key::Keypad(Keypad::Add) => KeyCode::KEY_KPPLUS,
+        Key::Keypad(Keypad::Enter) => KeyCode::KEY_KPENTER,
+        Key::Keypad(Keypad::Equal) => KeyCode::KEY_KPEQUAL,
+        Key::Keypad(Keypad::Separator) => KeyCode::KEY_KPCOMMA,
+        _ => return None,
+    })
+}
+
+const fn key_named(code: KeyCode) -> Option<Key> {
+    Some(match code {
+        KeyCode::KEY_ENTER => Key::Enter,
+        KeyCode::KEY_TAB => Key::Tab,
+        KeyCode::KEY_BACKSPACE => Key::Backspace,
+        KeyCode::KEY_ESC => Key::Escape,
+        KeyCode::KEY_INSERT => Key::Insert,
+        KeyCode::KEY_DELETE => Key::Delete,
+        KeyCode::KEY_HOME => Key::Home,
+        KeyCode::KEY_END => Key::End,
+        KeyCode::KEY_PAGEUP => Key::PageUp,
+        KeyCode::KEY_PAGEDOWN => Key::PageDown,
+        KeyCode::KEY_UP => Key::Up,
+        KeyCode::KEY_DOWN => Key::Down,
+        KeyCode::KEY_LEFT => Key::Left,
+        KeyCode::KEY_RIGHT => Key::Right,
+        KeyCode::KEY_COMPOSE => Key::Menu,
+        KeyCode::KEY_SYSRQ => Key::PrintScreen,
+        KeyCode::KEY_PAUSE => Key::Pause,
+        KeyCode::KEY_VOLUMEUP => Key::Media(Media::RaiseVolume),
+        KeyCode::KEY_VOLUMEDOWN => Key::Media(Media::LowerVolume),
+        KeyCode::KEY_MUTE => Key::Media(Media::Mute),
+        KeyCode::KEY_MICMUTE => Key::Media(Media::Microphone),
+        KeyCode::KEY_BRIGHTNESSUP => Key::Media(Media::Brighter),
+        KeyCode::KEY_BRIGHTNESSDOWN => Key::Media(Media::Darker),
+        KeyCode::KEY_PLAYPAUSE => Key::Media(Media::PlayPause),
+        KeyCode::KEY_STOPCD => Key::Media(Media::Stop),
+        KeyCode::KEY_NEXTSONG => Key::Media(Media::Next),
+        KeyCode::KEY_PREVIOUSSONG => Key::Media(Media::Previous),
+        KeyCode::KEY_RECORD => Key::Media(Media::Record),
+        KeyCode::KEY_CAPSLOCK => Key::CapsLock,
+        KeyCode::KEY_SCROLLLOCK => Key::ScrollLock,
+        KeyCode::KEY_NUMLOCK => Key::NumLock,
+        KeyCode::KEY_LEFTSHIFT => Key::Held(Held::LeftShift),
+        KeyCode::KEY_RIGHTSHIFT => Key::Held(Held::RightShift),
+        KeyCode::KEY_LEFTCTRL => Key::Held(Held::LeftControl),
+        KeyCode::KEY_RIGHTCTRL => Key::Held(Held::RightControl),
+        KeyCode::KEY_LEFTALT => Key::Held(Held::LeftAlt),
+        KeyCode::KEY_RIGHTALT => Key::Held(Held::RightAlt),
+        KeyCode::KEY_LEFTMETA => Key::Held(Held::LeftSuper),
+        KeyCode::KEY_RIGHTMETA => Key::Held(Held::RightSuper),
+
+        KeyCode(number) if number >= KeyCode::KEY_F1.0 && number <= KeyCode::KEY_F10.0 => {
+            Key::Function((number - KeyCode::KEY_F1.0 + 1) as u8)
+        }
+
+        KeyCode(number) if number >= KeyCode::KEY_F11.0 && number <= KeyCode::KEY_F12.0 => {
+            Key::Function((number - KeyCode::KEY_F11.0 + 11) as u8)
+        }
+
+        KeyCode(number) if number >= KeyCode::KEY_F13.0 && number <= KeyCode::KEY_F24.0 => {
+            Key::Function((number - KeyCode::KEY_F13.0 + 13) as u8)
+        }
+
         _ => return None,
     })
 }

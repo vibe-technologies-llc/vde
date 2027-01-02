@@ -10,6 +10,7 @@ mod focus;
 mod keys;
 mod leave;
 mod looks;
+mod macro_pads;
 mod mice;
 mod notification;
 mod pads;
@@ -90,7 +91,7 @@ fn done() -> Result<()> {
 
     let keeper = block_on(service::keeps_awake(&bus))?;
     let power = Power::watch(bus.clone(), keeper, settings.rest);
-    let pads = Pads::watch(bus.clone(), &settings.gamepads);
+    let pads = Pads::watch(bus.clone(), &settings.gamepads, &settings.macros);
 
     let reading = Reading::over(&bus, Finds::HERE)?;
 

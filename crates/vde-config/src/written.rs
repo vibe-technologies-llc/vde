@@ -20,6 +20,7 @@ use crate::{
     error::{Error, Result},
     gamepads::{AxisRange, StickSettings, TriggerRange, TriggerSettings},
     lock::Lock,
+    macros::{MAX_MACROS, Macro, MacroRepeat, MacroStep, MacroTrigger},
     screens::{ColourRange, Screen, Varies, turning},
     settings::place,
     tablets::DrawingTablet,
@@ -1123,6 +1124,7 @@ impl Settings {
         self.write_the_mice(file.as_table_mut());
         self.write_the_tablets(file.as_table_mut());
         self.write_the_gamepads(file.as_table_mut());
+        self.write_the_macros(file.as_table_mut());
         self.write_the_magnifier(file.as_table_mut());
         self.write_the_hearing(file.as_table_mut());
         self.write_the_rules(file.as_table_mut());
@@ -1473,6 +1475,26 @@ impl Settings {
                 }
             }
         }
+    }
+
+    fn write_the_macros(&self, file: &mut Table) {
+        const MACROS: &str = "macros";
+
+        let clean: Vec<Macro> = self
+            .macros
+            .iter()
+            .take(MAX_MACROS)
+            .map(Macro::sanitized)
+            .collect();
+
+        if clean.is_empty() {
+            file.remove(MACROS);
+            return;
+        }
+
+        let macros: ArrayOfTables = clean.iter().map(macro_as_table).collect();
+
+        file.insert(MACROS, Item::ArrayOfTables(macros));
     }
 
     fn write_the_rules(&self, file: &mut Table) {
@@ -2095,6 +2117,115 @@ fn number(number: u32) -> Value {
     Value::from(i64::from(number))
 }
 
+fn macro_as_table(entry: &Macro) -> Table {
+    let mut table = Table::new();
+
+    if !entry.name.is_empty() {
+        table.insert("name", Item::Value(Value::from(entry.name.as_str())));
+    }
+
+    if !entry.is_on {
+        table.insert("on", Item::Value(Value::from(false)));
+    }
+
+    if let Some(trigger) = entry.trigger {
+        table.insert("trigger", Item::Value(trigger_value(trigger)));
+    }
+
+    if entry.repeat != MacroRepeat::Once
+        && let Ok(repeat) = entry.repeat.serialize(ValueSerializer::new())
+    {
+        table.insert("repeat", Item::Value(repeat));
+    }
+
+    if !entry.programs.is_empty() {
+        table.insert(
+            "programs",
+            Item::Value(Value::Array(Array::from_iter(&entry.programs))),
+        );
+    }
+
+    if !entry.steps.is_empty() {
+        let mut steps = Array::new();
+
+        for step in &entry.steps {
+            steps.push(step_value(*step));
+        }
+
+        table.insert("steps", Item::Value(Value::Array(steps)));
+    }
+
+    table
+}
+
+fn trigger_value(trigger: MacroTrigger) -> Value {
+    let mut table = toml_edit::InlineTable::new();
+
+    match trigger {
+        MacroTrigger::Key(chord) => {
+            table.insert("key", Value::from(chord.to_string()));
+        }
+
+        MacroTrigger::Button(button) => {
+            table.insert("button", Value::from(button.key()));
+        }
+
+        MacroTrigger::Gamepad(button) => {
+            table.insert("gamepad", Value::from(button.key()));
+        }
+    }
+
+    Value::InlineTable(table)
+}
+
+fn step_value(step: MacroStep) -> Value {
+    let mut table = toml_edit::InlineTable::new();
+
+    match step {
+        MacroStep::KeyDown(key) => {
+            table.insert("key-down", Value::from(key.to_string()));
+        }
+
+        MacroStep::KeyUp(key) => {
+            table.insert("key-up", Value::from(key.to_string()));
+        }
+
+        MacroStep::ButtonDown(button) => {
+            table.insert("button-down", Value::from(button.key()));
+        }
+
+        MacroStep::ButtonUp(button) => {
+            table.insert("button-up", Value::from(button.key()));
+        }
+
+        MacroStep::Wheel { x, y } => {
+            let mut wheel = toml_edit::InlineTable::new();
+
+            if x != 0 {
+                wheel.insert("x", Value::from(i64::from(x)));
+            }
+
+            if y != 0 {
+                wheel.insert("y", Value::from(i64::from(y)));
+            }
+
+            table.insert("wheel", Value::InlineTable(wheel));
+        }
+
+        MacroStep::Wait(ms) => {
+            table.insert("wait", Value::from(i64::from(ms)));
+        }
+
+        MacroStep::Shortcut(does) => {
+            if let Ok(value) = does.serialize(ValueSerializer::new()) {
+                table.insert("shortcut", value);
+            }
+        }
+    }
+
+    Value::InlineTable(table)
+}
+
 fn axis_range_value(range: AxisRange) -> Value {
     let mut table = toml_edit::InlineTable::new();
 
@@ -2219,17 +2350,17 @@ mod tests {
         Depth, Desks, Detail, DeviceSound, Does, DrawingTablet, Ease, Editor, Error, Files,
         Filling, Films, Fitting, Flash, FocusRing, Gamepad, GamepadButton, Glass, GlobalShortcuts,
         Hearing, Hiding, Hours, Icons, InACorner, InTheMenu, InputCapture, Keyboard, Keyring,
-        LastPart, LetterSpacing, Lid, LineSpacing, Magnifier, MagnifierShape, Marking, Motion,
-        Movement, NightLight, Notifications, Numbered, OfDay, Offered, OnDesktop, Opens, OpensAt,
-        OwnText, Pace, PageColours, PageFit, PageLayout, Painted, Panel, Part, Pdf, PenButton,
-        PictureFile, Pictures, Pointer, Power, Powers, Preferences, ProgramSound, QuickMenu,
-        QuickPart, QuickTile, RemoteControl, Resampling, Rest, Rule, Ruled, Screen,
-        ScreenWallpaper, Session, SessionPart, Settings, SideBySide, SidePart, Sorted, Sound,
-        Start, StartButton, StartLists, StartPlace, StickSettings, Strangers, Stroked, SuperAlone,
-        SuperScroll, Switcher, Tasks, Tenths, Terminal, TerminalCursor, TerminalRightClick, Text,
-        Tiles, Time, TipFeel, TitleBars, TitleButtons, Touchpad, Touchscreen, TriggerRange,
-        TriggerSettings, Turns, Typing, Varies, Vpn, Wallpaper, Weather, WeatherPlace, When,
-        WhenEmpty, Windows, X11Scale,
+        LastPart, LetterSpacing, Lid, LineSpacing, Macro, MacroRepeat, MacroStep, MacroTrigger,
+        Magnifier, MagnifierShape, Marking, Motion, MouseButton, Movement, NightLight,
+        Notifications, Numbered, OfDay, Offered, OnDesktop, Opens, OpensAt, OwnText, Pace,
+        PageColours, PageFit, PageLayout, Painted, Panel, Part, Pdf, PenButton, PictureFile,
+        Pictures, Pointer, Power, Powers, Preferences, ProgramSound, QuickMenu, QuickPart,
+        QuickTile, RemoteControl, Resampling, Rest, Rule, Ruled, Screen, ScreenWallpaper, Session,
+        SessionPart, Settings, SideBySide, SidePart, Sorted, Sound, Start, StartButton, StartLists,
+        StartPlace, StickSettings, Strangers, Stroked, SuperAlone, SuperScroll, Switcher, Tasks,
+        Tenths, Terminal, TerminalCursor, TerminalRightClick, Text, Tiles, Time, TipFeel,
+        TitleBars, TitleButtons, Touchpad, Touchscreen, TriggerRange, TriggerSettings, Turns,
+        Typing, Varies, Vpn, Wallpaper, Weather, WeatherPlace, When, WhenEmpty, Windows, X11Scale,
     };
 
     struct Folder(PathBuf);
@@ -2343,6 +2474,20 @@ mod tests {
 
     fn everything() -> Settings {
         Settings {
+            macros: vec![Macro {
+                name: "Quick ping".to_owned(),
+                is_on: true,
+                trigger: Some(MacroTrigger::Button(MouseButton::Side)),
+                repeat: MacroRepeat::WhileHeld,
+                programs: vec!["steam_app_730".to_owned()],
+                steps: vec![
+                    MacroStep::KeyDown("e".parse().unwrap()),
+                    MacroStep::Wait(45),
+                    MacroStep::ButtonDown(MouseButton::Left),
+                    MacroStep::ButtonUp(MouseButton::Left),
+                    MacroStep::KeyUp("e".parse().unwrap()),
+                ],
+            }],
             appearance: Appearance::Light,
             accent: Accent::Own(Rgb::new(0x12, 0xab, 0x34)),
             dresses_others: false,

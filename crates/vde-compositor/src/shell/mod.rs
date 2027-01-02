@@ -42,6 +42,7 @@ mod launcher;
 mod layer;
 mod leaves;
 mod locking;
+mod macros;
 mod manners;
 mod methods;
 mod miniatures;
@@ -113,8 +114,8 @@ use vde_protocol::{
     server::{
         vde_asking_v1::VdeAskingV1, vde_film_colours_v1::VdeFilmColoursV1,
         vde_film_frames_v1::VdeFilmFramesV1, vde_knobs_v1::VdeKnobsV1,
-        vde_lookout_v1::VdeLookoutV1, vde_passes_v1::VdePassesV1, vde_regions_v1::VdeRegionsV1,
-        vde_shell_v1::VdeShellV1, vde_switching_v1::VdeSwitchingV1,
+        vde_lookout_v1::VdeLookoutV1, vde_macros_v1::VdeMacrosV1, vde_passes_v1::VdePassesV1,
+        vde_regions_v1::VdeRegionsV1, vde_shell_v1::VdeShellV1, vde_switching_v1::VdeSwitchingV1,
     },
     session_management::server::xdg_session_manager_v1::XdgSessionManagerV1,
     x11::server::vde_x11_v1::VdeX11V1,
@@ -241,6 +242,7 @@ use self::{
     launcher::Launchers,
     leaves::Leaves,
     locking::Locking,
+    macros::Macros,
     manners::Tokens,
     methods::Methods,
     miniatures::Miniatures,
@@ -289,6 +291,7 @@ pub use self::{
     gamma::Table,
     heads::{Head, HeadMode, HeadShown},
     headsets::HeadsetsOf,
+    macros::LensStep,
     overview::{CORNER_FROM_ABOVE, CORNER_OF_A_DESK, Fill, Laid, Plate, RING, SIDE_OF_AN_ICON},
     pacing::{Beat, Haste},
     presented::Due,
@@ -423,6 +426,7 @@ pub struct Shell {
     tokens: Tokens,
     knobs: Option<VdeKnobsV1>,
     asked_keys: Option<AskedKeys>,
+    macros: Macros,
     reader: Reader,
     focus: Focus,
     remotes: Remotes,
@@ -542,8 +546,9 @@ impl Shell {
         const X11: u32 = 2;
         const FILMS: u32 = 2;
         const ASKING: u32 = 3;
+        const MACROS: u32 = 1;
         const PASSES: u32 = 2;
-        const SHELL: u32 = 7;
+        const SHELL: u32 = 8;
         const LOOKOUT: u32 = 6;
         const REGIONS: u32 = 2;
         const IDLE: u32 = 2;
@@ -602,6 +607,7 @@ impl Shell {
         offering.offer::<ZwlrGammaControlManagerV1>(&handle, INHIBITS);
         offering.offer::<VdeShellV1>(&handle, SHELL);
         offering.offer::<VdeAskingV1>(&handle, ASKING);
+        offering.offer::<VdeMacrosV1>(&handle, MACROS);
         offering.offer::<VdeFilmFramesV1>(&handle, FILMS);
         offering.offer::<VdeLookoutV1>(&handle, LOOKOUT);
         offering.offer::<VdePassesV1>(&handle, PASSES);
@@ -649,6 +655,7 @@ impl Shell {
             tokens: Tokens::default(),
             knobs: None,
             asked_keys: None,
+            macros: Macros::with_defaults(&keys),
             reader: Reader::default(),
             focus: Focus::default(),
             remotes: Remotes::default(),

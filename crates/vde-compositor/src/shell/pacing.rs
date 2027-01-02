@@ -84,6 +84,7 @@ impl Shell {
         self.bring_what_is_held_over();
         self.let_go_of_what_stays_too_long();
         self.take_back_what_was_lent_when_due();
+        self.play_macros_due();
     }
 
     pub fn beats_on(&mut self, screen: &str, beat: Beat) {
@@ -157,6 +158,7 @@ impl Shell {
             .chain(self.what_stays_goes_at())
             .chain(self.clipboard.takes_back_at())
             .chain(self.looks_at_the_controls_at())
+            .chain(self.macros_due_at())
             .min()
     }
 

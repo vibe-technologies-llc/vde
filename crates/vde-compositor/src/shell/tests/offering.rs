@@ -102,6 +102,7 @@ fn is_meant_for(interface: &str, kind: Kind, said: Option<Offered>, guest: Guest
 
         (
             "vde_asking_v1"
+            | "vde_macros_v1"
             | "vde_film_frames_v1"
             | "vde_regions_v1"
             | "vde_film_colours_v1"

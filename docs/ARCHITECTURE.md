@@ -659,6 +659,37 @@ person changes them like all others. The compositor strikes them for `vde-portal
 hears goes to the window below, and each that is held is let go of when the session is locked. Under `[global-shortcuts.programs]` a program is given the keys it
 wishes for without a question, as far as they are free, or is refused all, those it had too. What is not said is asked.
 
+**Macros are played by the compositor on its own clock** (`shell/macros.rs`, `[[macros]]` in `settings.toml`), never by sleeping,
+and wake nothing while none is playing or recording; when none is configured a key press pays a single branch check. Each macro
+carries a name, whether it is on, a trigger (a key or chord, a mouse button, or a gamepad button), how it repeats (once, while
+held, or until pressed again), an optional list of program names (matched like window rules against `app_id` or VDE's program
+name), and steps of key down/up (using the same key names as chords, plus modifier and lock keys), button down/up, wheel
+notches, waits in milliseconds, or any changeable VDE shortcut (`Does`). Bounds keep a macro or a hostile settings file from
+flooding a program or the compositor: at most 128 macros (enough for dozens of programs while keeping trigger compilation and
+lookup tiny), 256 steps per macro (bounds memory, file size and recording length), 30 s per single wait (long enough for real
+cooldowns without looking stuck), 20 notches per wheel step, 64 program names per macro, 8 macros running at once, and a 50 ms
+floor (at most 20 rounds a second) on each round of a repeating macro so a wait-free loop cannot spin the compositor or flood
+an app. The trigger key or mouse button is taken from the window on both press and release; what the person holds and what a
+macro holds are counted apart so one letting go never releases the other's. Played steps go straight to the focused window and
+never trigger another macro or themselves. The modifiers of a chord that begins a macro are let go of for the window while it plays
+and given back after, so that Ctrl+Alt+M types what was recorded and not its shortcuts, and a window given all keys by `keyboard-shortcuts-inhibit` (such as a virtual
+machine) keeps them as before. Rescue chords come before everything, and `stop-macros` (Ctrl+Super+Escape by default,
+changeable in `[keys]`, chosen to collide with no other shortcut or rescue chord), locking, sleep, switching sessions, focus
+changes, settings reloads, sensitive prompts and device removal all stop running macros at once and release every key and
+button they held. Gamepad triggers are watched by `vde-portal` (`macro_pads.rs` inside `Pads::watch`), chosen because it
+already runs in every session as a part of the shell, watches `settings.toml` and gamepad hotplug without adding a daemon, and
+can speak `vde_macro_pads_v1` through `vde_shell_v1` which only a part of the session may bind; it opens gamepads only while at
+least one enabled macro wants a gamepad and only for devices carrying a wanted button, sending `pad_gone` on unplug. Because
+VDE cannot take a gamepad button away from a game (as under [Gamepads](#gamepads)), the game still receives the button press
+itself. Recording is offered only to VDE's own programs via `vde_macros_v1` (`vde_macro_recorder_v1`, client half `MacroRecorder`
+in `vde-wayland`), and the compositor refuses anyone other than `vde-settings` while its window has focus; it streams keys,
+buttons and wheel notches with compositor timestamps, each release only if its press was recorded too, until the stop chord, focus loss, 256 events or 60 s. Nothing is recorded
+while locked, asleep, while a `vde_asking_v1` question or `hides_its_keys` prompt (polkit, keyring unlock, `vde-askpass`) is
+shown, in `vde-keyring`, or in any `text-input-v3` field marked password, PIN, hidden text or sensitive data—only a single
+`omitted` notice per sensitive stretch is sent, leaking neither characters nor length. As with the screen reader, the compositor
+can only know what a program declares: a password prompt in a terminal or an X11 window that does not speak `text-input` cannot
+be told apart from ordinary text.
+
 **What can be picked is data that is built in** (`vde-emoji`): every emoji of Unicode 18.0, all of which Noto Color Emoji draws, symbols
 and special letters, with their names and search words in the four languages. `assets/unicode/items.txt` holds them in the usual
 order, with the patterns by which tones are put on, and one file beside it for each language says one line for each of them; only that

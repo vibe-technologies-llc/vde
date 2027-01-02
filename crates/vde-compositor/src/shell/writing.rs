@@ -231,6 +231,7 @@ impl Shell {
         }
 
         self.heed_the_gates_of_remotes();
+        self.heed_the_gates_of_macros();
     }
 }
 

@@ -66,6 +66,7 @@ pub enum Command {
         takes_the_window: bool,
     },
     HearThemAgain,
+    StopMacros,
     Enlarge,
     Reduce,
     ShowTheUsualSize,

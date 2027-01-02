@@ -55,7 +55,7 @@ use crate::{
     },
     rules::Rules,
     shapes::Pointers,
-    shell::{Bars, Order, Repeating, Stale, Stride, Unread, is_the_computer_busy},
+    shell::{Bars, LensStep, Order, Repeating, Stale, Stride, Unread, is_the_computer_busy},
     speaking::Speaking,
     stage::Stage,
     titles::Letterhead,
@@ -396,6 +396,7 @@ impl Server {
         self.hold_the_real_pointer();
         self.take_pictures();
         self.warm_the_screens();
+        self.apply_macro_lens_steps(now);
         self.look_through_the_lens();
         self.darken_what_was_never_shown(now);
         self.tell_the_screen_reader();
@@ -407,6 +408,18 @@ impl Server {
     fn tell_the_screen_reader(&mut self) {
         if let Some(speaking) = &mut self.speaking {
             speaking.tells(&mut self.wayland.shell);
+        }
+    }
+
+    fn apply_macro_lens_steps(&mut self, now: Duration) {
+        const A_STEP: f64 = 1.5;
+
+        for step in self.wayland.shell.take_lens_steps() {
+            match step {
+                LensStep::Enlarge => self.lens.enlarges_by(A_STEP, now),
+                LensStep::Reduce => self.lens.enlarges_by(A_STEP.recip(), now),
+                LensStep::UsualSize => self.lens.shows_the_usual_size(now),
+            }
         }
     }
 
@@ -1357,6 +1370,8 @@ impl Server {
         shell.flashes_as(self.settings.ease.hearing.flash);
         shell.is_of_glass(self.settings.glass);
         shell.is_ruled_by(&self.settings.rules);
+        shell.has_macros(&self.settings.macros);
+        shell.has_stop_macros_chords(&self.settings.keys.of(Does::StopMacros));
 
         let line = Wear::of(self.settings.theme()).faint;
 
@@ -1643,6 +1658,20 @@ impl Server {
 
             if command == Some(Command::HearThemAgain) {
                 self.wayland.shell.end_the_remotes();
+                self.wayland.shell.stop_macros();
+                self.wayland.shell.stop_macro_recording();
+            }
+
+            if command == Some(Command::StopMacros) {
+                let stops_something = self.wayland.shell.has_running_macros()
+                    || self.wayland.shell.is_recording_macro();
+
+                if stops_something || !self.wayland.shell.takes_all_keys() {
+                    self.wayland.shell.stop_macros();
+                    self.wayland.shell.stop_macro_recording();
+                    self.measure_an_input(at, input, typed_on);
+                    continue;
+                }
             }
 
             if let Input::Key { code, is_pressed } = input
@@ -1669,10 +1698,12 @@ impl Server {
                     )
                 );
 
-            let is_learned = self.wayland.shell.learns_a_key();
+            let is_learned = self.wayland.shell.learns_a_key()
+                || self.wayland.shell.is_recording_macro_unsensitively();
             let is_the_programs = is_passed_by(
                 command,
-                self.wayland.shell.takes_all_keys(),
+                self.wayland.shell.takes_all_keys()
+                    || self.wayland.shell.is_recording_macro_unsensitively(),
                 is_learned,
                 is_sent_elsewhere,
             );
@@ -1691,7 +1722,10 @@ impl Server {
                     }
                 }
 
-                Some(Command::Leave) => return Course::Leave,
+                Some(Command::Leave) => {
+                    self.wayland.shell.stop_macros();
+                    return Course::Leave;
+                }
 
                 Some(Command::OpenTheLauncher) => {
                     self.wayland.shell.hear(input, now());
@@ -1731,6 +1765,11 @@ impl Server {
 
                 Some(Command::HearThemAgain) => {
                     self.wayland.shell.hear_the_shortcuts_again();
+                }
+
+                Some(Command::StopMacros) => {
+                    self.wayland.shell.stop_macros();
+                    self.wayland.shell.stop_macro_recording();
                 }
 
                 Some(Command::Enlarge) => self.lens.enlarges_by(A_STEP, now()),
@@ -1846,6 +1885,8 @@ impl Server {
                 }
 
                 Some(Command::SwitchTo { console }) => {
+                    self.wayland.shell.stop_macros();
+
                     if let Err(error) = self.control.switch_to(console) {
                         tracing::warn!(
                             console,
@@ -2268,6 +2309,7 @@ const fn command_of(does: Does) -> Command {
         Does::Reduce => Command::Reduce,
         Does::UsualSize => Command::ShowTheUsualSize,
         Does::ScreenReader => Command::TurnTheScreenReader,
+        Does::StopMacros => Command::StopMacros,
     }
 }
 

@@ -202,6 +202,7 @@ impl Shell {
     }
 
     fn lock(&mut self, holder: Holder) {
+        self.stop_macros_and_clear_triggers();
         self.let_go_of_what_remotes_hold();
 
         let told = Rc::new(Told(holder.clone()));

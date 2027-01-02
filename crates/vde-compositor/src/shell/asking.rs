@@ -122,6 +122,7 @@ impl Shell {
         if let Some(appeared) = self.asking.questions.get_mut(&surface) {
             *appeared = Appeared::at(self.now);
             self.heed_the_gates_of_remotes();
+            self.heed_the_gates_of_macros();
         }
     }
 
@@ -355,6 +356,7 @@ impl Shell {
             .or_insert(Appeared::at(self.now));
         self.is_stale = true;
         self.heed_the_gates_of_remotes();
+        self.heed_the_gates_of_macros();
         self.focus();
     }
 }

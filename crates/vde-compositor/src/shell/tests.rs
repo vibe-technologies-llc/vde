@@ -36,6 +36,7 @@ mod layer;
 mod leaves;
 mod leaving;
 mod locking;
+mod macros;
 mod manners;
 mod miniatures;
 mod moving;
@@ -225,6 +226,8 @@ struct Heard {
     asked_about: Vec<veiling::AskedAbout>,
     over: Vec<&'static str>,
     asked_keys: Vec<asked_keys::Asked>,
+    macro_recorded: Vec<macros::Recorded>,
+    macro_timed: Vec<macros::TimedEvent>,
     read: Vec<reader::Read>,
     focus_wanted: Vec<bool>,
     from_remote: Vec<remote::Told>,
@@ -981,10 +984,23 @@ impl Dispatch<WlKeyboard, ()> for Heard {
 
             wl_keyboard::Event::Enter { .. } => Typed::Enter,
             wl_keyboard::Event::Leave { .. } => Typed::Leave,
-            wl_keyboard::Event::Key { key, state, .. } => Typed::Key {
-                code: key,
-                is_pressed: state == WEnum::Value(KeyState::Pressed),
-            },
+
+            wl_keyboard::Event::Key {
+                time, key, state, ..
+            } => {
+                let is_pressed = state == WEnum::Value(KeyState::Pressed);
+
+                heard.macro_timed.push(macros::TimedEvent::Key {
+                    time,
+                    code: key,
+                    is_pressed,
+                });
+                Typed::Key {
+                    code: key,
+                    is_pressed,
+                }
+            }
+
             wl_keyboard::Event::Modifiers { mods_depressed, .. } => Typed::Modifiers {
                 pressed: mods_depressed,
             },
@@ -1036,11 +1052,34 @@ impl Dispatch<WlPointer, ()> for Heard {
                 surface_y: y,
                 ..
             } => Pointed::Motion { x, y },
-            wl_pointer::Event::Button { button, state, .. } => Pointed::Button {
-                code: button,
-                is_pressed: state == WEnum::Value(ButtonState::Pressed),
-            },
-            wl_pointer::Event::AxisValue120 { value120, .. } => Pointed::Turned { by: value120 },
+
+            wl_pointer::Event::Button {
+                time,
+                button,
+                state,
+                ..
+            } => {
+                let is_pressed = state == WEnum::Value(ButtonState::Pressed);
+
+                heard.macro_timed.push(macros::TimedEvent::Button {
+                    time,
+                    code: button,
+                    is_pressed,
+                });
+                Pointed::Button {
+                    code: button,
+                    is_pressed,
+                }
+            }
+
+            wl_pointer::Event::AxisValue120 { axis, value120 } => {
+                heard.macro_timed.push(macros::TimedEvent::Wheel {
+                    axis: format!("{axis:?}"),
+                    value120,
+                });
+                Pointed::Turned { by: value120 }
+            }
+
             _ => return,
         });
     }

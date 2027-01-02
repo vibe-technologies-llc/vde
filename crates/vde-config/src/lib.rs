@@ -14,6 +14,7 @@ mod known;
 mod layouts;
 mod lock;
 mod login_look;
+mod macros;
 mod menus;
 mod mice;
 mod motion;
@@ -56,6 +57,11 @@ pub use crate::{
     glass::{BEHIND_A_PANE, Glass, Pane, hidden_by_a_pane, light_of},
     layouts::Layout,
     lock::Lock,
+    macros::{
+        MAX_MACROS, MAX_NAME_LEN, MAX_PROGRAM_LEN, MAX_PROGRAMS, MAX_STEPS, MAX_WAIT_MS,
+        MAX_WHEEL_NOTCHES, MIN_REPEAT_ROUND_MS, Macro, MacroKey, MacroRepeat, MacroStep,
+        MacroTrigger, MouseButton, NotAMacroKey, push_recorded_step,
+    },
     menus::{QuickMenu, QuickPart, QuickTile, StartButton, StartLists, StartPlace},
     mice::{MOST_MOUSE_STEPS, MouseSettings},
     motion::{Comes, Crosses, Motion, Movement},
