@@ -31,6 +31,7 @@ pub enum Power {
     ActOnNotices,
     ShowBattery,
     Ring,
+    Steer,
 }
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq, Deserialize, Serialize)]
@@ -49,6 +50,8 @@ pub struct Powers {
     pub show_battery: bool,
     #[serde(default)]
     pub ring: bool,
+    #[serde(default)]
+    pub steer: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -224,6 +227,7 @@ impl Powers {
         act_on_notices: false,
         show_battery: false,
         ring: false,
+        steer: false,
     };
 
     pub const ALL: Self = Self {
@@ -234,6 +238,7 @@ impl Powers {
         act_on_notices: true,
         show_battery: true,
         ring: true,
+        steer: true,
     };
 
     pub const DEFAULT_MAY: Self = Self {
@@ -244,6 +249,7 @@ impl Powers {
         act_on_notices: true,
         show_battery: true,
         ring: true,
+        steer: false,
     };
 
     pub const fn has(self, power: Power) -> bool {
@@ -255,6 +261,7 @@ impl Powers {
             Power::ActOnNotices => self.act_on_notices,
             Power::ShowBattery => self.show_battery,
             Power::Ring => self.ring,
+            Power::Steer => self.steer,
         }
     }
 
@@ -268,6 +275,7 @@ impl Powers {
             Power::ActOnNotices => self.act_on_notices = enabled,
             Power::ShowBattery => self.show_battery = enabled,
             Power::Ring => self.ring = enabled,
+            Power::Steer => self.steer = enabled,
         }
 
         self
@@ -309,6 +317,14 @@ impl Device {
     pub const fn has_ring(&self) -> bool {
         if self.has_introduced {
             return self.can.ring;
+        }
+
+        matches!(self.kind, DeviceKind::Phone | DeviceKind::Tablet)
+    }
+
+    pub const fn has_steer(&self) -> bool {
+        if self.has_introduced {
+            return self.can.steer;
         }
 
         matches!(self.kind, DeviceKind::Phone | DeviceKind::Tablet)
@@ -433,5 +449,21 @@ const fn nibble(byte: u8) -> Result<u8, InvalidHex> {
         b'a'..=b'f' => Ok(byte - b'a' + 10),
         b'A'..=b'F' => Ok(byte - b'A' + 10),
         _ => Err(InvalidHex),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Power, Powers};
+
+    #[test]
+    fn powers_from_before_steer_load_with_steer_off() {
+        let older = r#"{"send_files":true,"open_links":true,"set_clipboard":false,"show_notices":true,"act_on_notices":true,"show_battery":true,"ring":true}"#;
+        let parsed: Powers = serde_json::from_str(older).unwrap();
+
+        assert_eq!(parsed, Powers::DEFAULT_MAY);
+        assert!(!parsed.steer);
+        assert!(!parsed.has(Power::Steer));
+        assert!(parsed.with(Power::Steer, true).has(Power::Steer));
     }
 }

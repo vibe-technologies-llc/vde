@@ -75,6 +75,63 @@
     <string name="action_previous">Previous</string>
     <string name="action_next">Next</string>
     <string name="action_play">Play</string>
+    <string name="action_touchpad">Touchpad</string>
+    <string name="action_talk_remote">Talk remote</string>
+    <string name="action_keyboard">Keyboard</string>
+    <string name="action_pointer_speed">Pointer speed</string>
+    <string name="action_reset">Reset</string>
+    <string name="action_start">Start</string>
+
+    <string name="steer_off_title">Control is off on %1$s</string>
+    <string name="steer_off_body">On %1$s, open Settings, go to Phones and turn on Control this computer.</string>
+    <string name="steer_away_title">%1$s is away</string>
+    <string name="steer_away_body">Control works while %1$s is connected.</string>
+
+    <string name="touchpad_title">Touchpad</string>
+    <string name="touchpad_surface_desc">Touchpad surface</string>
+    <string name="touchpad_hint">Move · Tap to click · Two fingers to scroll</string>
+    <string name="touchpad_talkback_note">Touchpad gestures cannot be used while TalkBack is on. Use the keyboard, the buttons below, or the talk remote.</string>
+    <string name="touchpad_left_click">Left click</string>
+    <string name="touchpad_right_click">Right click</string>
+    <string name="touchpad_middle_click">Middle click</string>
+    <string name="touchpad_scroll_up">Scroll up</string>
+    <string name="touchpad_scroll_down">Scroll down</string>
+    <string name="touchpad_speed_title">Pointer speed</string>
+    <string name="touchpad_speed_slow">Slow</string>
+    <string name="touchpad_speed_fast">Fast</string>
+    <string name="touchpad_natural_scroll">Natural scrolling</string>
+    <string name="touchpad_natural_scroll_desc">Content moves with your fingers</string>
+
+    <string name="key_ctrl">Ctrl</string>
+    <string name="key_alt">Alt</string>
+    <string name="key_super">Super</string>
+    <string name="key_shift">Shift</string>
+    <string name="key_esc">Esc</string>
+    <string name="key_tab">Tab</string>
+    <string name="key_ctrl_desc">Control modifier</string>
+    <string name="key_alt_desc">Alt modifier</string>
+    <string name="key_super_desc">Super modifier</string>
+    <string name="key_shift_desc">Shift modifier</string>
+    <string name="key_esc_desc">Escape</string>
+    <string name="key_tab_desc">Tab</string>
+    <string name="key_left_desc">Left arrow</string>
+    <string name="key_up_desc">Up arrow</string>
+    <string name="key_down_desc">Down arrow</string>
+    <string name="key_right_desc">Right arrow</string>
+    <string name="key_backspace_desc">Backspace</string>
+    <string name="key_enter_desc">Enter</string>
+    <string name="key_modifier_on">Held</string>
+    <string name="key_modifier_off">Off</string>
+
+    <string name="talk_title">Talk remote</string>
+    <string name="talk_clock_desc">Talk timer, %1$s</string>
+    <string name="talk_next">Next</string>
+    <string name="talk_previous">Previous</string>
+    <string name="talk_black_screen">Black screen</string>
+    <string name="talk_start_here">Begin from here</string>
+    <string name="talk_end">End</string>
+    <string name="talk_volume_keys">Use volume keys</string>
+    <string name="talk_volume_keys_desc">Volume down for next slide, volume up for previous</string>
 
     <string name="status_connected">Connected</string>
     <string name="status_paired_moment_ago">Paired a moment ago</string>

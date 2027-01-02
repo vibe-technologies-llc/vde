@@ -38,6 +38,10 @@ use crate::{
     notices::{BusNotices, NoticeSink},
     phone_notices::{MAX_PICTURE_SIDE, MOST_NOTICE_CHANGES_PER_WINDOW, MOST_NOTICES_PER_DEVICE},
     service::{Config, OpenedAction, RunningService, ServiceHandle},
+    steer::{
+        FOR_NOW_DISCRETE_MAX_AGE, FOR_NOW_MOTION_MAX_AGE, STEER_HANDOFF, STEER_SILENCE,
+        default_remote_opener,
+    },
 };
 
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -363,6 +367,11 @@ impl BusHarness {
             opener: Arc::new(move |action| opened_sink.lock().push(action)),
             clipboard: Arc::new(QuietClipboard),
             is_locked: Arc::new(move || is_locked.load(Ordering::Relaxed)),
+            remote_opener: default_remote_opener(),
+            steer_silence: STEER_SILENCE,
+            steer_handoff: STEER_HANDOFF,
+            for_now_motion_max_age: FOR_NOW_MOTION_MAX_AGE,
+            for_now_discrete_max_age: FOR_NOW_DISCRETE_MAX_AGE,
         };
         let service = RunningService::start(config).unwrap();
         let _ = handle_slot.set(service.handle());

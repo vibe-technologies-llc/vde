@@ -36,6 +36,8 @@ pub struct DeviceMeta {
     pub sends_clipboard: bool,
     #[serde(default)]
     pub accepted_files: bool,
+    #[serde(default)]
+    pub steer_revoked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

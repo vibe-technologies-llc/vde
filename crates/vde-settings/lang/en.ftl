@@ -1961,6 +1961,8 @@ phones-power-battery = Show battery
 phones-power-battery-about = Shows this device's battery level and whether it is charging.
 phones-power-ring = Ring this computer
 phones-power-ring-about = Lets this device play an alert to help you find this computer.
+phones-power-steer = Control this computer
+phones-power-steer-about = Lets this device move the pointer, scroll and type on this computer.
 phones-transfers = Active transfers
 phones-transfer-files =
     { $count ->

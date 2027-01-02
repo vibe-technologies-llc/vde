@@ -29,6 +29,8 @@ zeroize.workspace = true
 vde-words-build.workspace = true
 
 [dev-dependencies]
+vde-protocol = { workspace = true, features = ["server"] }
+wayland-server.workspace = true
 zbus = { workspace = true, features = ["p2p"] }
 
 [lints]

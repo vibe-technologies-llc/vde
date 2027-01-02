@@ -198,6 +198,9 @@ data class AppUiState(
     val pendingExternalPair: PendingExternalPair? = null,
     val keyLostNotice: Boolean = false,
     val openFilesRequested: Boolean = false,
+    val touchpadSpeed: Float = 0f,
+    val touchpadNaturalScroll: Boolean = true,
+    val presentationVolumeKeys: Boolean = false,
 ) {
     val activeComputer: ComputerUi?
         get() =
