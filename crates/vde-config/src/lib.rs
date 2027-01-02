@@ -33,6 +33,7 @@ mod tablets;
 mod trial;
 mod understood;
 mod watch;
+mod weather;
 mod words;
 mod written;
 
@@ -82,5 +83,6 @@ pub use crate::{
     trial::Trial,
     understood::Skipped,
     watch::Watch,
+    weather::{Deep, Degrees, Fast, Tenths, Weather, WeatherPlace},
     written::{replaced, state_file},
 };

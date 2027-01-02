@@ -95,6 +95,7 @@ members = [
     "crates/vde-wallpaper",
     "crates/vde-wallets",
     "crates/vde-wayland",
+    "crates/vde-weather",
     "crates/vde-widgets",
     "crates/vde-wm",
     "crates/vde-words",
@@ -297,6 +298,7 @@ vde-search = { version = "0.1.0", path = "crates/vde-search" }
 vde-seat = { version = "0.1.0", path = "crates/vde-seat" }
 vde-secrets-client = { version = "0.1.0", path = "crates/vde-secrets-client" }
 vde-shares = { version = "0.1.0", path = "crates/vde-shares" }
+vde-sky = { version = "0.1.0", path = "crates/vde-sky" }
 vde-sqlite = { version = "0.1.0", path = "crates/vde-sqlite" }
 vde-status = { version = "0.1.0", path = "crates/vde-status" }
 vde-stream = { version = "0.1.0", path = "crates/vde-stream" }

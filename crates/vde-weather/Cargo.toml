@@ -1,0 +1,26 @@
+[package]
+name = "vde-weather"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+jiff.workspace = true
+thiserror.workspace = true
+vde-core.workspace = true
+vde-dates.workspace = true
+vde-fetching.workspace = true
+vde-programs.workspace = true
+vde-sky.workspace = true
+vde-toolkit.workspace = true
+vde-words.workspace = true
+
+[dev-dependencies]
+parking_lot.workspace = true
+vde-picture.workspace = true
+
+[build-dependencies]
+vde-words-build.workspace = true
+
+[lints]
+workspace = true

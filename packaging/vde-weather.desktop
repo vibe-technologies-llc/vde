@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Weather
+GenericName=Weather
+Comment=The forecast for your places
+Exec=/usr/lib/vde/vde-weather
+TryExec=/usr/lib/vde/vde-weather
+Icon=vde-weather
+Categories=Utility;
+OnlyShowIn=VDE;
+StartupNotify=true

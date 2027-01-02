@@ -23,6 +23,7 @@ use crate::{
     settings::place,
     tablets::DrawingTablet,
     understood::{keep_what_was_skipped, understood},
+    weather::{Deep, Degrees, Fast, Weather, WeatherPlace},
 };
 
 impl Settings {
@@ -1089,6 +1090,7 @@ impl Settings {
         self.write_the_sound(file.as_table_mut());
         self.write_the_tablets(file.as_table_mut());
         self.write_the_rules(file.as_table_mut());
+        self.write_the_weather(file.as_table_mut());
 
         for (name, screen) in &self.screens {
             let scale = screen.scale.map(Value::from);
@@ -1240,6 +1242,69 @@ impl Settings {
             file.remove(RULES);
         } else {
             file.insert(RULES, Item::ArrayOfTables(rules));
+        }
+    }
+
+    fn write_the_weather(&self, file: &mut Table) {
+        const PLACES: &str = "places";
+
+        let weather = &self.weather;
+        let is_needed = *weather != Weather::default();
+        let Some(table) = table_in(file, "weather", is_needed) else {
+            return;
+        };
+
+        put(
+            table,
+            "temperature",
+            weather.temperature.map(Degrees::written),
+        );
+        put(table, "wind", weather.wind.map(Fast::written));
+        put(
+            table,
+            "precipitation",
+            weather.precipitation.map(Deep::written),
+        );
+
+        let before = places_written_in(table.get(PLACES));
+
+        if before
+            .iter()
+            .map(|(_, place)| Some(place))
+            .eq(weather.places.iter().map(Some))
+        {
+            return;
+        }
+
+        let mut before: Vec<Option<(Table, WeatherPlace)>> = before.into_iter().map(Some).collect();
+
+        let position = before
+            .iter()
+            .flatten()
+            .filter_map(|(table, _)| table.position())
+            .min();
+        let places: ArrayOfTables = weather
+            .places
+            .iter()
+            .filter_map(|place| {
+                let kept = before
+                    .iter_mut()
+                    .find(|one| one.as_ref().is_some_and(|(_, before)| before == place))
+                    .and_then(Option::take);
+                let mut table = match kept {
+                    Some((table, _)) => table,
+                    None => to_document(place).ok()?.as_table().clone(),
+                };
+
+                move_to(&mut table, position);
+                Some(table)
+            })
+            .collect();
+
+        if places.is_empty() {
+            table.remove(PLACES);
+        } else {
+            table.insert(PLACES, Item::ArrayOfTables(places));
         }
     }
 
@@ -1646,8 +1711,19 @@ fn table_in<'a>(within: &'a mut Table, name: &str, is_needed: bool) -> Option<&'
     item.as_table_mut()
 }
 
-fn rules_written_in(item: Option<&Item>) -> Vec<(Table, Rule)> {
-    let tables: Vec<Table> = match item {
+fn places_written_in(item: Option<&Item>) -> Vec<(Table, WeatherPlace)> {
+    tables_written_in(item)
+        .into_iter()
+        .filter_map(|table| {
+            let (place, _) = understood(&DocumentMut::from(table.clone()).to_string()).ok()?;
+
+            Some((table, place))
+        })
+        .collect()
+}
+
+fn tables_written_in(item: Option<&Item>) -> Vec<Table> {
+    match item {
         Some(Item::ArrayOfTables(tables)) => tables.iter().cloned().collect(),
 
         Some(Item::Value(Value::Array(array))) => array
@@ -1657,9 +1733,11 @@ fn rules_written_in(item: Option<&Item>) -> Vec<(Table, Rule)> {
             .collect(),
 
         _ => Vec::new(),
-    };
+    }
+}
 
-    tables
+fn rules_written_in(item: Option<&Item>) -> Vec<(Table, Rule)> {
+    tables_written_in(item)
         .into_iter()
         .filter_map(|table| {
             let (rule, _) = understood(&DocumentMut::from(table.clone()).to_string()).ok()?;
@@ -1847,18 +1925,19 @@ mod tests {
 
     use crate::{
         Afterwards, Arranged, AskedFor, Backing, Bindings, Buttons, Captures, Clicks, Clipboard,
-        Codec, ColourRange, Colours, Comes, Corner, Corners, Crosses, Day, Depth, Desks, Detail,
-        DeviceSound, Does, DrawingTablet, Ease, Editor, Error, Files, Filling, Films, Fitting,
-        FocusRing, Glass, GlobalShortcuts, Hiding, Hours, Icons, InACorner, InTheMenu,
+        Codec, ColourRange, Colours, Comes, Corner, Corners, Crosses, Day, Degrees, Depth, Desks,
+        Detail, DeviceSound, Does, DrawingTablet, Ease, Editor, Error, Files, Filling, Films,
+        Fitting, FocusRing, Glass, GlobalShortcuts, Hiding, Hours, Icons, InACorner, InTheMenu,
         InputCapture, Keyboard, Keyring, LastPart, LetterSpacing, Lid, LineSpacing, Marking,
         Motion, Movement, NightLight, Notifications, Numbered, OfDay, Offered, OnDesktop, Opens,
         OpensAt, OwnText, Pace, Painted, Panel, Part, PenButton, PictureFile, Pictures, Pointer,
         Power, Powers, Preferences, ProgramSound, QuickMenu, QuickPart, QuickTile, RemoteControl,
         Resampling, Rest, Rule, Ruled, Screen, ScreenWallpaper, Session, SessionPart, Settings,
         SideBySide, SidePart, Sorted, Sound, Start, StartButton, StartLists, StartPlace, Strangers,
-        Stroked, SuperAlone, SuperScroll, Switcher, Tasks, Terminal, TerminalCursor,
+        Stroked, SuperAlone, SuperScroll, Switcher, Tasks, Tenths, Terminal, TerminalCursor,
         TerminalRightClick, Text, Tiles, Time, TipFeel, TitleBars, TitleButtons, Touchpad,
-        Touchscreen, Turns, Typing, Varies, Vpn, Wallpaper, When, WhenEmpty, Windows, X11Scale,
+        Touchscreen, Turns, Typing, Varies, Vpn, Wallpaper, Weather, WeatherPlace, When, WhenEmpty,
+        Windows, X11Scale,
     };
 
     struct Folder(PathBuf);
@@ -1876,6 +1955,48 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn the_places_of_the_weather_are_kept_in_their_order_and_no_finer_than_a_tenth() {
+        let path = Path::new("settings.toml");
+        let before = "[weather]\n\n[[weather.places]] # home\nname = \"Elmsby\"\nlatitude = \
+                      52.4987\nlongitude = -13.44\n";
+
+        let (mut settings, _) = Settings::parsed(path, before).unwrap();
+        let elmsby = settings.weather.places[0].clone();
+
+        assert_eq!(elmsby.latitude.degrees().to_bits(), 52.5_f64.to_bits());
+        assert_eq!(elmsby.longitude.degrees().to_bits(), (-13.4_f64).to_bits());
+        assert_eq!(settings.edited(path, before).unwrap(), before);
+
+        let nordhaven = WeatherPlace {
+            name: "Nordhaven".to_owned(),
+            region: "Aurland".to_owned(),
+            latitude: Tenths::of(61.23456),
+            longitude: Tenths::of(5.0),
+        };
+
+        settings.weather.temperature = Some(Degrees::Fahrenheit);
+        settings.weather.places.insert(0, nordhaven);
+
+        let after = settings.edited(path, before).unwrap();
+        let (again, skipped) = Settings::parsed(path, &after).unwrap();
+
+        assert!(skipped.is_empty());
+        assert_eq!(again.weather, settings.weather);
+        assert!(after.contains("latitude = 61.2\n"), "{after}");
+        assert!(after.contains("# home"), "{after}");
+
+        settings.weather.places.clear();
+        settings.weather.temperature = None;
+
+        let emptied = settings.edited(path, &after).unwrap();
+
+        assert_eq!(
+            Settings::parsed(path, &emptied).unwrap().0.weather,
+            Weather::default()
+        );
     }
 
     #[test]

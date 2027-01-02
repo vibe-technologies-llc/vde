@@ -198,6 +198,17 @@ outlines! {
     Backspace => "backspace",
     UpAndDown => "arrows-down-up",
     Fingerprint => "fingerprint",
+    Cloud => "cloud",
+    Rain => "cloud-rain",
+    Snowfall => "cloud-snow",
+    SunThroughCloud => "cloud-sun",
+    MoonThroughCloud => "cloud-moon",
+    Fog => "cloud-fog",
+    Lightning => "cloud-lightning",
+    Wind => "wind",
+    Place => "map-pin",
+    Horizon => "sun-horizon",
+    Flower => "flower",
 }
 
 impl Icon {
@@ -437,6 +448,17 @@ mod tests {
             Icon::Backspace,
             Icon::UpAndDown,
             Icon::Fingerprint,
+            Icon::Cloud,
+            Icon::Rain,
+            Icon::Snowfall,
+            Icon::SunThroughCloud,
+            Icon::MoonThroughCloud,
+            Icon::Fog,
+            Icon::Lightning,
+            Icon::Wind,
+            Icon::Place,
+            Icon::Horizon,
+            Icon::Flower,
         ] {
             for side in [12, 14, 56] {
                 let pixels = icon.drawn(side);

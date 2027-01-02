@@ -23,7 +23,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
   no longer answer, a desktop that stands when memory for its pictures runs out, and for `vde-terminal` sent files and screen readers.
 - Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
   window.
-- Begun elsewhere: the window of `vde-weather`; how good a film looks measured by VMAF (`vde-seeing`).
+- Begun elsewhere: how good a film looks measured by VMAF (`vde-seeing`).
 - Begun on a third computer: the window of `vde-fonts`; the app for Android in `phones/android`; the page of printers in Settings, with its errand in `vde-helper`;
   long fields of one line, and the clock that is drawn twice as the panel changes its width;
   the magnifier as a lens, as a part of the screen and with light turned to dark. Programs of Wine told apart in the keyring is already finished
@@ -345,9 +345,9 @@ The small ones come first, as they are of use soonest.
   language and what it can do, and two beside each other; all its letters with their names, found and copied; axes and OpenType features tried live. A font is installed by opening its file, with a word where one is there
   twice or is broken. Fonts from the network are not part of it. Settled: a page of lines, each a font with one's own words, which unfolds where it lies to its axes, letters and licence; one is pinned to the top and the
   others scroll past it. Fonts without the letters that were typed stand below the rest and say so. Installing for everybody is left too: a `SystemInstallPlan` carried out under `/usr/local/share/fonts` by `vde-helper`.
-- [M] `vde-weather`: the window, the panel tile, the lock screen and official warnings, over `vde-sky` (which already finds places, fetches and caches Open-Meteo
-  forecasts, air quality and pollen, reckons the moon, converts units and writes the sentences). Settled: places at the side, one line for the next 24 hours with
-  the rain below it, then the week and the facts; the tile and the lock screen say it in a sentence, "Dry until 15:45, then rain", for who wants it there. Official
+- [M] `vde-weather`: the panel tile, the weather in the taskbar and on the lock screen, and official warnings. The window is there and keeps its places and units
+  in `[weather]` of the settings. Settled: the tile and the lock screen say it in a sentence, "Dry until 15:45, then rain", for who wants it there; in the window a
+  warning takes the place of the sentence in the list of places and stands above the day, as in the chosen drawing. Official
   warnings are not in Open-Meteo; free keyless CAP/GeoJSON sources cover large regions: US NWS (`api.weather.gov/alerts/active`, US only, sends rounded coordinates
   or zone and `User-Agent`, asks for a `User-Agent` header), MeteoAlarm (`api.meteoalarm.org` OGC EDR / GeoJSON and country Atom-CAP feeds, 30+ European countries,
   sends country or rounded coordinates, asks for attribution to EUMETNET/national services), and the WMO SWIC CAP directory / national CAP feeds (such as MET Norway

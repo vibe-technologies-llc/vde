@@ -15,8 +15,8 @@ use vde_core::{Columns, LetterSpan, Point, Rect, Seen, Size, Turned};
 use vde_text::{Family, Fonts, GlyphId, Shape, Voice, Writing};
 use vde_vk::{Pipelines, Texture};
 use vde_widgets::{
-    HUGE_BY_LARGE, Icon, Lettered, Letters as Metrics, Measure, POINTS_OF_A_CELL, RowFont, Ruler,
-    Size as Written, Wrapping,
+    DISPLAY_BY_LARGE, HUGE_BY_LARGE, Icon, Lettered, Letters as Metrics, Measure, POINTS_OF_A_CELL,
+    RowFont, Ruler, Size as Written, Wrapping,
 };
 
 use crate::{
@@ -490,6 +490,7 @@ pub(crate) fn voice_of(size: Written, is_bold: bool, scale: f32) -> Voice {
         Written::Plain | Written::Fixed => 13.0,
         Written::Large => LARGE,
         Written::Huge => LARGE * HUGE_BY_LARGE,
+        Written::Display => LARGE * DISPLAY_BY_LARGE,
     };
     let family = if size.is_fixed() {
         Family::Fixed

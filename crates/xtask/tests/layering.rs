@@ -303,6 +303,20 @@ const ALLOWED: Allowed<'static> = &[
         ],
     ),
     (
+        "vde-weather",
+        &[
+            "vde-core",
+            "vde-dates",
+            "vde-fetching",
+            "vde-picture",
+            "vde-programs",
+            "vde-sky",
+            "vde-toolkit",
+            "vde-words",
+            "vde-words-build",
+        ],
+    ),
+    (
         "vde-calculator",
         &[
             "vde-core",
@@ -699,12 +713,13 @@ fn the_graph_reaches_only_crates_it_places() {
     }
 }
 
-const PROCESSES: [&str; 35] = [
+const PROCESSES: [&str; 36] = [
     "vde-afar",
     "vde-archive",
     "vde-askpass",
     "vde-begin",
     "vde-calculator",
+    "vde-weather",
     "vde-camera",
     "vde-cast",
     "vde-clipboard",

@@ -15,6 +15,7 @@ pub const SPACE: &str = "vde-space";
 pub const TASKS: &str = "vde-tasks";
 pub const TERMINAL: &str = "vde-terminal";
 pub const VIEW: &str = "vde-view";
+pub const WEATHER: &str = "vde-weather";
 
 struct OwnIcon {
     name: &'static str,
@@ -49,7 +50,7 @@ macro_rules! own {
     };
 }
 
-static ALL: [OwnIcon; 14] = [
+static ALL: [OwnIcon; 15] = [
     own!(ARCHIVE, "vde-archive"),
     own!(CALCULATOR, "vde-calculator"),
     own!(CAMERA, "vde-camera"),
@@ -64,6 +65,7 @@ static ALL: [OwnIcon; 14] = [
     own!(TASKS, "vde-tasks"),
     own!(TERMINAL, "vde-terminal"),
     own!(VIEW, "vde-view"),
+    own!(WEATHER, "vde-weather"),
 ];
 
 impl OwnIcon {

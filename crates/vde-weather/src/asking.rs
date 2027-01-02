@@ -1,0 +1,114 @@
+use std::{
+    sync::{
+        Arc,
+        mpsc::{Sender, channel},
+    },
+    thread,
+    time::Duration,
+};
+
+use vde_fetching::Stop;
+use vde_sky::{Coords, Error, SkyClient};
+use vde_toolkit::Post;
+
+use crate::app::Message;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    NoNetwork,
+    Refused,
+    Untrusted,
+    Patience(Option<Duration>),
+    Trouble,
+    Silent,
+    Nonsense,
+}
+
+impl Failure {
+    pub const fn retry_after(self) -> Option<Duration> {
+        match self {
+            Self::Patience(retry_after) => retry_after,
+            _ => None,
+        }
+    }
+
+    pub fn of(error: &Error) -> Self {
+        match error {
+            Error::NoNetwork => Self::NoNetwork,
+            Error::Refused { .. } => Self::Refused,
+            Error::Untrusted => Self::Untrusted,
+            Error::TooManyQuestions { retry_after } => Self::Patience(*retry_after),
+            Error::ServiceTrouble { .. } => Self::Trouble,
+            Error::TimedOut { .. } => Self::Silent,
+
+            Error::Stopped
+            | Error::TooLarge { .. }
+            | Error::NotUnderstood { .. }
+            | Error::NoSuchPlace { .. }
+            | Error::CacheUnreadable { .. }
+            | Error::CacheUnwritable { .. }
+            | Error::InvalidAddress(_) => Self::Nonsense,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Job {
+    Read(Coords),
+    Fetch(Coords),
+}
+
+pub fn forecasts(client: Arc<SkyClient>, post: Post<Message>) -> Sender<Job> {
+    let (asks, jobs) = channel();
+
+    thread::spawn(move || {
+        let stop = Stop::new();
+
+        for job in jobs {
+            let message = match job {
+                Job::Read(coords) => {
+                    let kept = client.cached_forecast(coords).ok().flatten();
+
+                    Message::Read(coords, kept.map(Box::new))
+                }
+
+                Job::Fetch(coords) => {
+                    let answer = client
+                        .fetch_forecast(coords, &stop)
+                        .map(Box::new)
+                        .map_err(|error| Failure::of(&error));
+
+                    Message::Answered(coords, answer)
+                }
+            };
+
+            if !post.send(message) {
+                return;
+            }
+        }
+    });
+
+    asks
+}
+
+pub fn search(
+    client: Arc<SkyClient>,
+    post: Post<Message>,
+    (serial, query, language): (u64, String, String),
+) -> Stop {
+    let stop = Stop::new();
+    let stopped = stop.clone();
+
+    thread::spawn(move || {
+        let found = match client.search_places(&query, &language, &stopped) {
+            Ok(places) => Ok(places),
+            Err(Error::NoSuchPlace { .. }) => Ok(Vec::new()),
+            Err(Error::Stopped) => return,
+            Err(error) => Err(Failure::of(&error)),
+        };
+
+        post.send(Message::Found(serial, found));
+    });
+
+    stop
+}

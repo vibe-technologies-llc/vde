@@ -209,6 +209,17 @@ pub enum Icon {
     Backspace,
     UpAndDown,
     Fingerprint,
+    Cloud,
+    Rain,
+    Snowfall,
+    SunThroughCloud,
+    MoonThroughCloud,
+    Fog,
+    Lightning,
+    Wind,
+    Place,
+    Horizon,
+    Flower,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -29,19 +29,6 @@ pub struct Core {
     pub curve: Curve,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Row {
-    top: i32,
-    tall: i32,
-    covered: f32,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct Stroke {
-    middle: f32,
-    rows: Vec<Row>,
-}
-
 #[derive(Clone)]
 pub struct Told {
     pub resource: Resource,
@@ -115,66 +102,6 @@ impl Curve {
             (Some((from, last)), None) => (across - from < HOLDS_FOR).then_some(*last),
             _ => None,
         }
-    }
-}
-
-impl Stroke {
-    fn through(column: f32, thick: f32, height_at: impl Fn(f32) -> Option<f32>) -> Option<Self> {
-        const LOOKS: usize = 8;
-        const STEEPEST: f32 = 12.0;
-        const SHADES: f32 = 32.0;
-
-        let middle = height_at(column + 0.5)?;
-        let mut spans = [(0.0, 0.0); LOOKS];
-
-        for (at, span) in spans.iter_mut().enumerate() {
-            let (from, to) = (
-                column + at as f32 / LOOKS as f32,
-                column + (at + 1) as f32 / LOOKS as f32,
-            );
-            let before = height_at(from).unwrap_or(middle);
-            let after = height_at(to).unwrap_or(middle);
-
-            let steep = ((after - before) * LOOKS as f32).clamp(-STEEPEST, STEEPEST);
-            let reach = thick / 2.0 * steep.hypot(1.0);
-
-            let amid = (before + after) / 2.0;
-
-            *span = (amid - reach, amid + reach);
-        }
-
-        let (top, bottom) = spans
-            .iter()
-            .fold((f32::MAX, f32::MIN), |(top, bottom), (from, to)| {
-                (top.min(*from), bottom.max(*to))
-            });
-        let mut rows: Vec<Row> = Vec::new();
-
-        for row in top.floor() as i32..bottom.ceil() as i32 {
-            let (above, below) = (row as f32, row as f32 + 1.0);
-
-            let covered: f32 = spans
-                .iter()
-                .map(|(from, to)| (to.min(below) - from.max(above)).max(0.0))
-                .sum();
-            let covered = (covered / LOOKS as f32 * SHADES).round() / SHADES;
-
-            match rows.last_mut() {
-                Some(last) if last.covered == covered => last.tall += 1,
-                _ if covered == 0.0 => {}
-
-                _ => rows.push(Row {
-                    top: row,
-                    tall: 1,
-                    covered,
-                }),
-            }
-        }
-
-        Some(Self {
-            middle: middle.round(),
-            rows,
-        })
     }
 }
 
@@ -360,43 +287,13 @@ fn draw(curve: &Curve, most: f32, rect: Rect, on: &mut Sketch<'_>) {
     const BELOW: f32 = 0.05;
 
     let (accent, thick) = (on.wear.accent, on.of(THICK).max(1.0));
-    let columns = rect.width.floor() as usize;
     let height_at = |across: f32| {
         let share = curve.at(across / rect.width.max(1.0))? / most.max(f32::EPSILON);
 
         Some(rect.bottom() - thick / 2.0 - (rect.height - thick) * share.clamp(0.0, 1.0))
     };
-    let mut begun: Option<(usize, Stroke)> = None;
 
-    for column in 0..=columns {
-        let here = (column < columns)
-            .then(|| Stroke::through(column as f32, thick, height_at))
-            .flatten();
-        let goes_on = matches!((&begun, &here), (Some((_, before)), Some(now)) if before == now);
-
-        if goes_on {
-            continue;
-        }
-
-        if let Some((from, stroke)) = begun {
-            let (left, wide) = (rect.x.round() + from as f32, (column - from) as f32);
-
-            let below = Rect::new(left, stroke.middle, wide, rect.bottom() - stroke.middle);
-
-            on.faded(below, accent, BELOW, 0.0);
-
-            for Row { top, tall, covered } in stroke.rows {
-                on.faded(
-                    Rect::new(left, top as f32, wide, tall as f32),
-                    accent,
-                    covered,
-                    0.0,
-                );
-            }
-        }
-
-        begun = here.map(|stroke| (column, stroke));
-    }
+    on.curve(rect, thick, accent, BELOW, height_at);
 }
 
 fn draw_the_moment(curve: &Curve, most: f32, told: &Told, within: Rect, on: &mut Sketch<'_>) {
@@ -526,15 +423,7 @@ fn told_in_a_line(
 
 #[cfg(test)]
 mod tests {
-    use super::{Curve, Row, Stroke, columns_for};
-
-    fn covered(stroke: &Stroke) -> f32 {
-        stroke
-            .rows
-            .iter()
-            .map(|row| row.covered * row.tall as f32)
-            .sum()
-    }
+    use super::{Curve, columns_for};
 
     #[test]
     fn a_curve_bends_from_point_to_point_and_never_beyond_them() {
@@ -548,22 +437,6 @@ mod tests {
         assert!(all.iter().all(|value| (0.999..=9.001).contains(value)));
         assert!(all[24..50].is_sorted());
         assert!((all[49] - 9.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn a_line_covers_as_much_of_each_pixel_as_it_lies_on() {
-        let level = Stroke::through(4.0, 2.0, |_| Some(10.5)).unwrap();
-        let part = |top, tall, covered| Row { top, tall, covered };
-
-        assert_eq!(
-            level.rows,
-            [part(9, 1, 0.5), part(10, 1, 1.0), part(11, 1, 0.5)]
-        );
-
-        let slanted = Stroke::through(4.0, 2.0, Some).unwrap();
-
-        assert!((covered(&slanted) - 2.0 * 2.0_f32.sqrt()).abs() < 0.2);
-        assert!(slanted.rows.len() >= 3);
     }
 
     #[test]

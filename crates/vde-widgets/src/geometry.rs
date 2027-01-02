@@ -6,6 +6,7 @@ use vde_core::{Columns, LetterSpan, columns};
 use crate::shape::Lettered;
 
 pub const HUGE_BY_LARGE: f32 = 3.6;
+pub const DISPLAY_BY_LARGE: f32 = 2.4;
 pub const POINTS_OF_A_CELL: f32 = 9.75;
 const LOST_BY_ROUNDING: f32 = 1.1;
 
@@ -93,6 +94,7 @@ pub enum Size {
     Plain,
     Large,
     Huge,
+    Display,
     Fixed,
     Code,
 }
@@ -244,6 +246,7 @@ impl Measure {
             Size::Plain => self.plain,
             Size::Large => self.large,
             Size::Huge => self.large.larger(HUGE_BY_LARGE),
+            Size::Display => self.large.larger(DISPLAY_BY_LARGE),
             Size::Fixed => self.fixed,
             Size::Code => self.code,
         }

@@ -32,6 +32,7 @@ use crate::{
     sound::Sound,
     tablets::{DrawingTablet, Touchscreen},
     understood::{Skipped, understood},
+    weather::Weather,
 };
 
 pub const VERSION: u32 = 1;
@@ -780,6 +781,7 @@ pub struct Settings {
     pub pictures: Pictures,
     pub films: Films,
     pub sound: Sound,
+    pub weather: Weather,
     pub vpn: Vpn,
     pub ease: Ease,
     pub session: Session,
@@ -1563,6 +1565,7 @@ impl Default for Settings {
             tasks: Tasks::default(),
             pictures: Pictures::default(),
             films: Films::default(),
+            weather: Weather::default(),
             sound: Sound::default(),
             vpn: Vpn::default(),
             ease: Ease::default(),

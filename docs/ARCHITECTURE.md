@@ -29,7 +29,7 @@ vde-dm                root: checks passwords, starts sessions
         └── vde-x11             replaceable; starts Xwayland once a program wants it
 
 vde-editor, vde-files           applications like any other, as are vde-settings, vde-keyring, vde-disks, vde-space, vde-tasks, vde-view,
-                                vde-calculator, vde-camera, vde-archive, vde-fetch and vde-terminal
+                                vde-calculator, vde-weather, vde-camera, vde-archive, vde-fetch and vde-terminal
 vde-shot                        started for each picture of the screen, and to mark one
 vde-cast                        started for each screen or window that a program is shown
 vde-film                        started for each film of the screen
@@ -1821,6 +1821,8 @@ vde-fetching          downloads over HTTP and BitTorrent: queued, split over con
 vde-sky               places found, Open-Meteo forecasts, air quality and pollen fetched and cached, moon reckoned, and a day told in a sentence; no window
   ├── vde-fetching        (above)
   └── vde-words           (below)
+vde-weather           bin: the forecast for the places a person keeps
+  └── vde-sky             (above)
 vde-words             the language that is spoken, its numbers and plurals, and the words crates share
   └── vde-words-build     Fluent catalogues turned into functions while a crate is built
 vde-dates             days and times in the words of the person's language, and when a night is warm
@@ -2050,6 +2052,15 @@ of its own.
   honouring `Retry-After`), and asks nothing while offline.
 - **Sentences and moon.** `describe_now`, `describe_part`, `day_parts` and `describe_day` are pure functions over named thresholds using `vde-sky`'s Fluent
   catalogue. `moon_at` computes moon phase and illumination locally from the timestamp.
+
+`vde-weather` is the window over it: the places at the side, and for the one that is opened the next 24 hours as one drawing, the week and the facts.
+
+- **Places are settings.** They lie in `[weather]` of the settings file, with the units somebody chose, at tenths of a degree by their very type, so that
+  whatever else comes to show the weather reads the same list and nothing finer than what is sent is ever written down.
+- **Nothing is waited for where the window is drawn.** One thread reads what is kept and then asks, one request at a time and the opened place first; each
+  search has a thread and a way to be stopped of its own; the places are written by a third. A place is asked about again when `RefreshPolicy` allows it,
+  and only while the window is open.
+- **A drawing says what it shows.** The day of 24 hours is walked with the arrows, and a screen reader is given it as a list of hours in words.
 
 ## Drives
 

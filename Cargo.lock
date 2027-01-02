@@ -4982,6 +4982,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-weather"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "parking_lot 0.13.0",
+ "thiserror 2.0.30",
+ "vde-core",
+ "vde-dates",
+ "vde-fetching",
+ "vde-picture",
+ "vde-programs",
+ "vde-sky",
+ "vde-toolkit",
+ "vde-words",
+ "vde-words-build",
+]
+
+[[package]]
 name = "vde-widgets"
 version = "0.1.0"
 dependencies = [
