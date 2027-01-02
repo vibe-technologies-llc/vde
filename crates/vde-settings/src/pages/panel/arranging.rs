@@ -147,13 +147,6 @@ impl Arranging {
             .map_or_else(|| saved.clone(), |carried| carried.taskbar);
 
         put(&mut taskbar, &what, shuffle);
-
-        let is_there = match &what {
-            Chosen::Item(part) => taskbar.items().contains(part),
-            Chosen::App(program) => taskbar.pinned.contains(program),
-        };
-
-        self.chosen = is_there.then(|| what.clone());
         self.carried = Some(Carried { what, taskbar });
     }
 }
@@ -398,6 +391,8 @@ impl SettingsApp {
             Chosen::App(program) => taskbar.pinned.iter().position(|known| known == program),
         };
         let shuffle = place.map_or(Shuffle::Away, Shuffle::To);
+
+        self.taskbar.chosen = place.map(|_| what.clone());
 
         self.change(
             &Change::by(move |settings| put(&mut settings.panel, &what, shuffle)),

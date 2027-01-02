@@ -76,7 +76,6 @@ impl Arranging {
         let mut start = self.carried.take().unwrap_or_else(|| saved.clone());
 
         carry(&mut start, what, shuffle);
-        self.chosen = is_there(&start, what).then(|| what.clone());
         self.carried = Some(start);
     }
 
@@ -113,12 +112,14 @@ impl SettingsApp {
                 self.start_menu.chosen = Some(chosen);
             }
 
-            Asked::Carried(_, Shuffle::LetGo) => {
+            Asked::Carried(what, Shuffle::LetGo) => {
                 if let Some(carried) = self.start_menu.carried.take() {
                     self.change(
                         &Change::by(move |settings| settings.start = carried.clone()),
                         desk,
                     );
+                    self.start_menu.chosen = Some(what);
+                    self.start_menu.chooses_what_is_left(&self.settings.start);
                 }
             }
 
