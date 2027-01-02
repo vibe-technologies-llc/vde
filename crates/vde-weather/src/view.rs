@@ -2,6 +2,7 @@ mod air;
 mod head;
 mod hours;
 mod side;
+mod warnings;
 mod week;
 
 use std::rc::Rc;
@@ -118,21 +119,24 @@ fn place_page(app: &Weather, place: &vde_toolkit::config::WeatherPlace, room: Ro
             hours::view(app, forecast, within),
         );
 
+        let mut top_parts = vec![head::headline(app, forecast, within)];
+
+        if app.chosen_day_of(forecast).is_none()
+            && let Some(panel) =
+                known.and_then(|known| warnings::view(app, place, forecast, known, within))
+        {
+            top_parts.extend([Element::gap(12.0), panel]);
+        }
+
+        top_parts.extend([Element::gap(14.0), line, Element::gap(4.0)]);
+
         body.push(Element::with_room(
             Padding {
                 before: pad,
                 after: pad,
                 ..Padding::default()
             },
-            Element::Several(
-                Way::Flush,
-                vec![
-                    head::headline(app, forecast, within),
-                    Element::gap(14.0),
-                    line,
-                    Element::gap(4.0),
-                ],
-            ),
+            Element::Several(Way::Flush, top_parts),
         ));
         body.push(Element::with_room(
             Padding {

@@ -1,7 +1,7 @@
 use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 
-use crate::{Coords, Moon, moon_at, words};
+use crate::{Coords, Moon, Warning, active_warnings, moon_at, words};
 
 pub const QUARTER_HOUR_SECONDS: i64 = 15 * 60;
 pub const HOUR_SECONDS: i64 = 60 * 60;
@@ -442,9 +442,17 @@ pub struct Forecast {
     pub hourly: Vec<HourPoint>,
     pub daily: Vec<DayForecast>,
     pub air: Option<AirQuality>,
+    pub warnings: Vec<Warning>,
+    #[serde(with = "serde_opt_timestamp")]
+    pub warnings_fetched_at: Option<Timestamp>,
+    pub warnings_incomplete: bool,
 }
 
 impl Forecast {
+    pub fn active_warnings(&self, now: Timestamp) -> Vec<&Warning> {
+        active_warnings(&self.warnings, now)
+    }
+
     pub fn next_24_hours(&self, now: Timestamp) -> Vec<&HourPoint> {
         let end = Timestamp::from_second(now.as_second().saturating_add(24 * HOUR_SECONDS))
             .unwrap_or(now);
@@ -476,7 +484,7 @@ impl Forecast {
     }
 }
 
-mod serde_timestamp {
+pub(crate) mod serde_timestamp {
     use jiff::Timestamp;
     use serde::{Deserialize, Deserializer, Serializer, de};
 
@@ -496,7 +504,7 @@ mod serde_timestamp {
     }
 }
 
-mod serde_opt_timestamp {
+pub(crate) mod serde_opt_timestamp {
     use jiff::Timestamp;
     use serde::{Deserialize, Deserializer, Serializer, de};
 
@@ -521,7 +529,7 @@ mod serde_opt_timestamp {
     }
 }
 
-mod serde_date {
+pub(crate) mod serde_date {
     use jiff::civil::Date;
     use serde::{Deserialize, Deserializer, Serializer, de};
 

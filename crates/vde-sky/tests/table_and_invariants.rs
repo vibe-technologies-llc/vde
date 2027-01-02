@@ -215,6 +215,9 @@ fn build_day_forecast(
         hourly,
         daily: vec![day.clone()],
         air: None,
+        warnings: Vec::new(),
+        warnings_fetched_at: None,
+        warnings_incomplete: false,
     };
 
     (forecast, day)
@@ -806,6 +809,9 @@ fn random_forecasts_keep_time_dry_and_sunny_invariants() {
             hourly,
             daily: Vec::new(),
             air: None,
+            warnings: Vec::new(),
+            warnings_fetched_at: None,
+            warnings_incomplete: false,
         };
 
         let sentence = describe_now(&forecast, now, ClockFormat::TwentyFour);

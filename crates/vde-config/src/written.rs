@@ -2570,6 +2570,7 @@ mod tests {
         let nordhaven = WeatherPlace {
             name: "Nordhaven".to_owned(),
             region: "Aurland".to_owned(),
+            country_code: "NO".to_owned(),
             latitude: Tenths::of(61.23456),
             longitude: Tenths::of(5.0),
         };

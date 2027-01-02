@@ -120,3 +120,9 @@ sentence-from-noon = { $kind } from noon
 sentence-sunny-frost-morning = Sunny, frost in the morning
 sentence-clear-frost-morning = Clear, frost in the morning
 sentence-dry-some-sun = Dry, some sun
+
+warning-severity-extreme = Extreme
+warning-severity-severe = Severe
+warning-severity-moderate = Moderate
+warning-severity-minor = Minor
+warning-severity-unknown = Advisory

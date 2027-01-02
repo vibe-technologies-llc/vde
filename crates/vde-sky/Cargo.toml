@@ -10,7 +10,10 @@ doctest = false
 [dependencies]
 crc32fast.workspace = true
 jiff.workspace = true
+parking_lot.workspace = true
 postcard.workspace = true
+quick-xml.workspace = true
+roxmltree.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

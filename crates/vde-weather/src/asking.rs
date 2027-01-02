@@ -52,10 +52,19 @@ impl Failure {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Job {
     Read(Coords),
-    Fetch(Coords),
+    Fetch {
+        coords: Coords,
+        country_code: Option<String>,
+        language: String,
+    },
+    Locate {
+        name: String,
+        coords: Coords,
+        language: String,
+    },
 }
 
 pub fn forecasts(client: Arc<SkyClient>, post: Post<Message>) -> Sender<Job> {
@@ -72,13 +81,27 @@ pub fn forecasts(client: Arc<SkyClient>, post: Post<Message>) -> Sender<Job> {
                     Message::Read(coords, kept.map(Box::new))
                 }
 
-                Job::Fetch(coords) => {
+                Job::Fetch {
+                    coords,
+                    country_code,
+                    language,
+                } => {
                     let answer = client
-                        .fetch_forecast(coords, &stop)
+                        .fetch_forecast_for_place(coords, country_code.as_deref(), &language, &stop)
                         .map(Box::new)
                         .map_err(|error| Failure::of(&error));
 
                     Message::Answered(coords, answer)
+                }
+
+                Job::Locate {
+                    name,
+                    coords,
+                    language,
+                } => {
+                    let found = locate_place(&client, &name, coords, &language, &stop);
+
+                    Message::Located(coords, found)
                 }
             };
 
@@ -89,6 +112,28 @@ pub fn forecasts(client: Arc<SkyClient>, post: Post<Message>) -> Sender<Job> {
     });
 
     asks
+}
+
+pub fn locate_place(
+    client: &SkyClient,
+    name: &str,
+    coords: Coords,
+    language: &str,
+    stop: &Stop,
+) -> Option<String> {
+    let rounded = coords.rounded();
+
+    client
+        .search_places(name, language, stop)
+        .ok()
+        .and_then(|places| {
+            places.into_iter().find_map(|place| {
+                (place.coords.rounded() == rounded)
+                    .then_some(place.country_code)
+                    .flatten()
+                    .filter(|code| !code.trim().is_empty())
+            })
+        })
 }
 
 pub fn search(

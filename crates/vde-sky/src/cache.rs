@@ -7,14 +7,97 @@ use std::{
     time::SystemTime,
 };
 
-use crate::{CacheFault, Coords, Error, Forecast, parse::validate_forecast};
+use jiff::Timestamp;
+use serde::Deserialize;
+
+use crate::{
+    AirQuality, CacheFault, Coords, Current, DayForecast, Error, Forecast, HourPoint, QuarterHour,
+    Warning,
+    parse::validate_forecast,
+    weather::{serde_opt_timestamp, serde_timestamp},
+};
 
 pub const CACHE_MAGIC: [u8; 8] = *b"VDESKY\0\0";
-pub const CACHE_FORMAT_VERSION: u32 = 1;
+pub const CACHE_FORMAT_VERSION: u32 = 3;
+const CACHE_FORMAT_VERSION_V2: u32 = 2;
+const CACHE_FORMAT_VERSION_V1: u32 = 1;
 pub const MAX_CACHE_FILE_BYTES: usize = 512 * 1024;
 pub const MAX_CACHED_PLACES: usize = 64;
 
 const HEADER_BYTES: usize = 16;
+
+#[derive(Deserialize)]
+struct ForecastV1 {
+    coords: Coords,
+    timezone: String,
+    utc_offset_seconds: i32,
+    elevation_m: Option<f32>,
+    #[serde(with = "serde_timestamp")]
+    fetched_at: Timestamp,
+    current: Current,
+    quarter_hours: Vec<QuarterHour>,
+    hourly: Vec<HourPoint>,
+    daily: Vec<DayForecast>,
+    air: Option<AirQuality>,
+}
+
+#[derive(Deserialize)]
+struct ForecastV2 {
+    coords: Coords,
+    timezone: String,
+    utc_offset_seconds: i32,
+    elevation_m: Option<f32>,
+    #[serde(with = "serde_timestamp")]
+    fetched_at: Timestamp,
+    current: Current,
+    quarter_hours: Vec<QuarterHour>,
+    hourly: Vec<HourPoint>,
+    daily: Vec<DayForecast>,
+    air: Option<AirQuality>,
+    warnings: Vec<Warning>,
+    #[serde(with = "serde_opt_timestamp")]
+    warnings_fetched_at: Option<Timestamp>,
+}
+
+impl From<ForecastV1> for Forecast {
+    fn from(old: ForecastV1) -> Self {
+        Self {
+            coords: old.coords,
+            timezone: old.timezone,
+            utc_offset_seconds: old.utc_offset_seconds,
+            elevation_m: old.elevation_m,
+            fetched_at: old.fetched_at,
+            current: old.current,
+            quarter_hours: old.quarter_hours,
+            hourly: old.hourly,
+            daily: old.daily,
+            air: old.air,
+            warnings: Vec::new(),
+            warnings_fetched_at: None,
+            warnings_incomplete: false,
+        }
+    }
+}
+
+impl From<ForecastV2> for Forecast {
+    fn from(old: ForecastV2) -> Self {
+        Self {
+            coords: old.coords,
+            timezone: old.timezone,
+            utc_offset_seconds: old.utc_offset_seconds,
+            elevation_m: old.elevation_m,
+            fetched_at: old.fetched_at,
+            current: old.current,
+            quarter_hours: old.quarter_hours,
+            hourly: old.hourly,
+            daily: old.daily,
+            air: old.air,
+            warnings: old.warnings,
+            warnings_fetched_at: old.warnings_fetched_at,
+            warnings_incomplete: false,
+        }
+    }
+}
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
@@ -204,7 +287,10 @@ pub fn decode_cached(bytes: &[u8]) -> Result<Forecast, CacheFault> {
 
     let version = u32::from_le_bytes(bytes[8..12].try_into().unwrap_or_default());
 
-    if version != CACHE_FORMAT_VERSION {
+    if version != CACHE_FORMAT_VERSION
+        && version != CACHE_FORMAT_VERSION_V2
+        && version != CACHE_FORMAT_VERSION_V1
+    {
         return Err(CacheFault::UnsupportedVersion { found: version });
     }
 
@@ -215,8 +301,17 @@ pub fn decode_cached(bytes: &[u8]) -> Result<Forecast, CacheFault> {
         return Err(CacheFault::BadChecksum);
     }
 
-    let forecast: Forecast =
-        postcard::from_bytes(payload).map_err(|_| CacheFault::CorruptPayload)?;
+    let forecast: Forecast = if version == CACHE_FORMAT_VERSION_V1 {
+        postcard::from_bytes::<ForecastV1>(payload)
+            .map(Forecast::from)
+            .map_err(|_| CacheFault::CorruptPayload)?
+    } else if version == CACHE_FORMAT_VERSION_V2 {
+        postcard::from_bytes::<ForecastV2>(payload)
+            .map(Forecast::from)
+            .map_err(|_| CacheFault::CorruptPayload)?
+    } else {
+        postcard::from_bytes(payload).map_err(|_| CacheFault::CorruptPayload)?
+    };
 
     validate_forecast(&forecast).map_err(|_| CacheFault::InvalidData)?;
     Ok(forecast)
