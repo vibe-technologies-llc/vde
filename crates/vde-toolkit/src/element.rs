@@ -663,6 +663,8 @@ pub enum Ground {
     Card,
     Stage,
     Opened,
+    Folded,
+    Unfolded,
     Well,
     Strip,
     Foot,

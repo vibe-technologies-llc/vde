@@ -19,7 +19,7 @@ use vde_start::name_of_a_page;
 use vde_status::{Heeded, Tidings};
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
-    Answer as FootButton, Answered, App, Area, Desk, Drawn, Element, Leaf, OnTheFoot,
+    Answer as FootButton, Answered, App, Area, Desk, Drawn, Element, Ground, Leaf, OnTheFoot,
     Place as Lies, Prompt, Room, Setting, Text, Tone, Typing,
     config::Settings as Worn,
     in_a_card::{self, CardRow},
@@ -271,7 +271,7 @@ impl Welcome {
             Answer::Privacy => on_a_card(&self.app, privacy),
         };
 
-        Element::uncovered(
+        Element::gliding(
             format!("opened {answer:?}"),
             Element::with_room(UNDER_THE_NAMES, held),
         )
@@ -442,12 +442,16 @@ impl Welcome {
     }
 
     fn rows(&self) -> Element<Message> {
-        let rows = self.answers().flat_map(|answer| {
+        let rows = self.answers().map(|answer| {
             let opened = (self.opened == Some(answer)).then(|| self.opened(answer));
 
-            [Element::gliding(format!("{answer:?}"), self.row(answer))]
-                .into_iter()
-                .chain(opened)
+            Element::from(Area {
+                ground: Ground::Folded,
+                ..Area::of(
+                    format!("folds {answer:?}"),
+                    Element::stacked([self.row(answer)].into_iter().chain(opened).collect()),
+                )
+            })
         });
 
         Element::stacked(rows.collect())

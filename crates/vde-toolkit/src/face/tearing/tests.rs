@@ -635,6 +635,7 @@ fn a_tab_at_the_side_is_pulled_out_over_the_text_and_joins_another_window() {
     assert_eq!(card.title, "b");
 
     let (across, down) = middle_of(&two, y);
+
     let over = on_the_surface(&two, (across, down - 4.0));
 
     assert!(two.tab_hangs(Some(over), Instant::now()));
