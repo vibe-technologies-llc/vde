@@ -327,6 +327,35 @@ fn desktops(windows: &[OpenWindow], desks: u32) -> Vec<Entry<Message>> {
         .collect()
 }
 
+fn what_begins(program: &Program, is_open: bool) -> Vec<Entry<Message>> {
+    let text = if is_open {
+        words::open_another()
+    } else {
+        common::open()
+    };
+    let is_offered_by_itself = program
+        .actions
+        .iter()
+        .any(|action| action.name.to_lowercase() == text.to_lowercase());
+
+    let plainly = (!is_offered_by_itself).then(|| {
+        entry(
+            Icon::Plus,
+            text.to_owned(),
+            Message::Begin(Box::new(program.clone())),
+        )
+    });
+    let actions = program.actions.iter().map(|action| {
+        entry(
+            Icon::Plus,
+            action.name.clone(),
+            Message::Begin(Box::new(program.doing(action))),
+        )
+    });
+
+    plainly.into_iter().chain(actions).collect()
+}
+
 pub fn menu_of(stack: Stack<OpenWindow>, program: Option<Program>, desks: u32) -> Menus<Message> {
     Rc::new(move || {
         let windows = stack
@@ -346,19 +375,10 @@ pub fn menu_of(stack: Stack<OpenWindow>, program: Option<Program>, desks: u32) -
                 _ => Vec::new(),
             })
             .collect();
-        let start = program.iter().map(|program| {
-            let text = if stack.windows.is_empty() {
-                common::open()
-            } else {
-                words::open_another()
-            };
-
-            entry(
-                Icon::Plus,
-                text.to_owned(),
-                Message::Begin(Box::new(program.clone())),
-            )
-        });
+        let begins = program
+            .as_ref()
+            .map(|program| what_begins(program, !stack.windows.is_empty()))
+            .unwrap_or_default();
         let pin = (stack.is_pinned || program.is_some()).then(|| {
             let text = if stack.is_pinned {
                 words::take_off_panel()
@@ -388,7 +408,8 @@ pub fn menu_of(stack: Stack<OpenWindow>, program: Option<Program>, desks: u32) -
 
         [
             windows,
-            start.chain(pin).collect(),
+            begins,
+            pin.into_iter().collect(),
             if stack.windows.len() > 1 {
                 desktops(&stack.windows, desks)
             } else {
@@ -404,13 +425,13 @@ pub fn menu_of(stack: Stack<OpenWindow>, program: Option<Program>, desks: u32) -
 
 #[cfg(test)]
 mod tests {
-    use vde_programs::Entry as Program;
+    use vde_programs::{Action, Entry as Program};
     use vde_toolkit::{
         config::Settings,
         widgets::{Entry, Icon},
     };
 
-    use super::{menu_of_the_desktop, menu_of_the_panel};
+    use super::{menu_of_the_desktop, menu_of_the_panel, what_begins};
     use crate::Message;
 
     fn shown(groups: &[Vec<Entry<Message>>]) -> Vec<Vec<(Icon, &str, String)>> {
@@ -464,6 +485,39 @@ mod tests {
                 vec!["Change wallpaper", "Display settings", "Settings"],
             ]
         );
+    }
+
+    #[test]
+    fn a_button_offers_what_its_program_offers_and_a_new_window_only_once() {
+        let action = |name: &str, command: &str| Action {
+            name: name.to_owned(),
+            command: command.to_owned(),
+        };
+        let browser = Program {
+            actions: vec![
+                action("New Window", "browser --new-window"),
+                action("New Private Window", "browser --private-window"),
+            ],
+            ..Program::of_a_command("browser".to_owned(), "browser".to_owned())
+        };
+        let begun = |is_open| -> Vec<(String, String)> {
+            what_begins(&browser, is_open)
+                .into_iter()
+                .map(|entry| match entry.means {
+                    Message::Begin(program) => (entry.text, program.command),
+                    other => panic!("{other:?} begins nothing"),
+                })
+                .collect()
+        };
+        let said = |name: &str, command: &str| (name.to_owned(), command.to_owned());
+        let offered = [
+            said("New Window", "browser --new-window"),
+            said("New Private Window", "browser --private-window"),
+        ];
+
+        assert_eq!(begun(true), offered);
+        assert_eq!(begun(false)[0], said("Open", "browser"));
+        assert_eq!(begun(false)[1..], offered);
     }
 
     #[test]
