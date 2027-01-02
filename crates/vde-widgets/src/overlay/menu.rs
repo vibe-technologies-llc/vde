@@ -1015,7 +1015,7 @@ impl<T> Entry<T> {
         );
 
         let warns = match self.icon {
-            Icon::Prohibited => Some(wear.danger),
+            Icon::Prohibited | Icon::Trash => Some(wear.danger),
             Icon::Pause => Some(wear.warning),
             _ => None,
         };
@@ -1552,6 +1552,35 @@ mod tests {
 
         assert_eq!(keys_in_short("ctrl+page-up"), "Ctrl+PgUp");
         assert!(written.contains(&"Ctrl+Shift+C"));
+    }
+
+    #[test]
+    fn what_deletes_stands_out_and_what_closes_does_not() {
+        let wear = Wear::of(Theme::of(Appearance::Dark));
+        let measure = measure();
+        let with = |icon, text| Entry { icon, ..item(text) };
+        let rows = vec![
+            with(Icon::Copy, "Copy"),
+            with(Icon::Close, "Close"),
+            with(Icon::Trash, "Delete"),
+        ];
+
+        let mut sketch = Sketch::new(&wear, &measure);
+
+        Menu::of(vec![rows], (10.0, 10.0))
+            .unwrap()
+            .draw(WINDOW, &mut sketch);
+
+        let tint_of = |name: &str| {
+            sketch.shapes.iter().find_map(|shape| match shape {
+                Shape::Text { text, tint, .. } if text.as_str() == name => Some(*tint),
+                _ => None,
+            })
+        };
+
+        assert!(tint_of("Delete").is_some());
+        assert_eq!(tint_of("Close"), tint_of("Copy"));
+        assert_ne!(tint_of("Delete"), tint_of("Copy"));
     }
 
     #[test]

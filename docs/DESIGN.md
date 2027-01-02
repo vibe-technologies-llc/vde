@@ -336,8 +336,8 @@ thin rails, and lie flat.
 - **A window whose app is not responding** keeps its last picture below a veil: `raised` a fifth lighter, at 72 % where it is dark and 55 % where it is light, which comes and goes in 200 ms. Its title ends with "(Not responding)", which is never cut
   off, and the pointer over it is the busy one. It is moved, sized and put away as ever, its picture stays where it is, and what is new beside it is `ground`. The taskbar marks its icon with an
   hourglass. The question "… is not responding" hangs in the middle of that window alone, with "Wait" and "Close app", and goes by itself. An app that was paused has the same question, says "(Paused)" and keeps its colours.
-- **A menu** is for actions on the one thing it was opened on. Groups lie apart, keys stand at the end, dangerous ones come last. What ends something is
-  in `danger`, what halts it in `warning`. Where no entry has an icon there is no room for one.
+- **A menu** is for actions on the one thing it was opened on. Groups lie apart, keys stand at the end, dangerous ones come last. What ends something,
+  deletes it or moves it to the trash is in `danger`, what halts it in `warning`. Closing a window is neither. Where no entry has an icon there is no room for one.
   A row is 30 high with corners of 6 and 10 aside, its sign 16 and `faint` in a place of 18, its name 10 after it, and its key small and `faint` at least 24 after that, in line with the keys of the other rows.
   Groups are 9 apart, without a line. A tick is in the accent and takes the place of the sign. A menu that is longer than its room ends with an arrow of 22 above and below, which scrolls it while the pointer rests there.
 - **A submenu** never takes the place of its menu. It opens beside its row, with its first row level with it and 4 over the edge of the menu, which stays open
