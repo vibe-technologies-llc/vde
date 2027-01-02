@@ -779,7 +779,7 @@ fn fade_the_end(within: Rect, behind: Rgb, on: &mut Sketch<'_>) {
     let over = on.of(FADES_OVER).min(within.width);
     let within_its_line = on.of(WITHIN_ITS_TAB);
 
-    fade(
+    on.fade(
         Rect {
             x: within.right() - over,
             y: within.y + within_its_line,
@@ -788,7 +788,6 @@ fn fade_the_end(within: Rect, behind: Rgb, on: &mut Sketch<'_>) {
         },
         behind,
         false,
-        on,
     );
 }
 
@@ -800,19 +799,18 @@ fn fade_the_ends(chrome: &Chrome, on: &mut Sketch<'_>) {
     let (starts_before, ends_after) = chrome.is_cut;
 
     if starts_before {
-        fade(
+        on.fade(
             Rect {
                 width: wide,
                 ..chrome.strip
             },
             bar,
             true,
-            on,
         );
     }
 
     if ends_after {
-        fade(
+        on.fade(
             Rect {
                 x: chrome.strip.right() - wide,
                 width: wide,
@@ -820,33 +818,6 @@ fn fade_the_ends(chrome: &Chrome, on: &mut Sketch<'_>) {
             },
             bar,
             false,
-            on,
-        );
-    }
-}
-
-fn fade(over: Rect, behind: Rgb, is_thick_first: bool, on: &mut Sketch<'_>) {
-    const STEPS: usize = 12;
-
-    let left = |step: usize| (over.x + over.width * step as f32 / STEPS as f32).round();
-
-    for step in 0..STEPS {
-        let share = (step as f32 + 1.0) / STEPS as f32;
-        let opacity = if is_thick_first {
-            1.0 - share + 1.0 / STEPS as f32
-        } else {
-            share
-        };
-
-        on.faded(
-            Rect {
-                x: left(step),
-                width: left(step + 1) - left(step),
-                ..over
-            },
-            behind,
-            opacity,
-            0.0,
         );
     }
 }
