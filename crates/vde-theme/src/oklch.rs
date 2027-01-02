@@ -1,3 +1,5 @@
+use std::{array, sync::LazyLock};
+
 use vde_core::Rgb;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -91,13 +93,19 @@ impl From<Rgb> for Oklch {
 }
 
 pub fn linear(part: u8) -> f32 {
-    let value = f32::from(part) / 255.0;
+    static OF_EACH: LazyLock<[f32; 256]> = LazyLock::new(|| {
+        array::from_fn(|part| {
+            let value = part as f32 / 255.0;
 
-    if value <= 0.04045 {
-        value / 12.92
-    } else {
-        ((value + 0.055) / 1.055).powf(2.4)
-    }
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        })
+    });
+
+    OF_EACH[usize::from(part)]
 }
 
 #[cfg(test)]
