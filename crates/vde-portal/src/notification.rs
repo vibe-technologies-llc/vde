@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs::File,
     future::poll_fn,
     io::{Read, Seek},
@@ -10,13 +10,14 @@ use std::{
 };
 
 use futures_core::Stream;
+use parking_lot::Mutex;
 use zbus::{
     Connection, MatchRule, Message, MessageStream, OwnedVariant, Variant, block_on, interface,
     message::{Header, Type},
     wire::{LE, serialized::Context, serialized_size},
 };
 
-use crate::{error::Result, files::Options};
+use crate::{asker::is_the_portal, error::Result, files::Options};
 
 pub const SERVICE: &str = "org.freedesktop.Notifications";
 pub const SERVICE_AT: &str = "/org/freedesktop/Notifications";
@@ -27,12 +28,77 @@ const REPLY: &str = "inline-reply";
 const PROGRAMS_OWN: &str = "app.";
 const LONGEST_ID: usize = 255;
 const LARGEST_FILE: u64 = 4 << 20;
+const MOST_OF_ONE: usize = 32;
+const MOST: usize = 256;
+const MOST_WAITING_OF_ONE: usize = 32;
+const MOST_APPS: usize = 256;
+const MOST_EARLY: usize = 128;
 
 pub struct Notification(pub Arc<Posted>);
 
 pub struct Posted {
-    shown: smol::lock::Mutex<Vec<Shown>>,
+    table: Mutex<Table>,
     raises: Box<dyn Fn(&str) + Send + Sync>,
+}
+
+#[derive(Default)]
+struct Table {
+    shown: Vec<Shown>,
+    gates: HashMap<String, Gate>,
+    in_flight: usize,
+    early: VecDeque<Early>,
+}
+
+struct Gate {
+    lock: Arc<smol::lock::Mutex<()>>,
+    waiting: usize,
+}
+
+struct WaitingSlot<'a> {
+    table: &'a Mutex<Table>,
+    app_id: String,
+    guard: Option<smol::lock::MutexGuardArc<()>>,
+}
+
+struct InFlight<'a> {
+    table: &'a Mutex<Table>,
+    active: bool,
+}
+
+enum EarlyEvent {
+    Token(String),
+    Action(String),
+    Reply(String),
+    Closed,
+}
+
+struct Early {
+    from: Option<String>,
+    server: u32,
+    event: EarlyEvent,
+}
+
+enum Triggered {
+    Open {
+        app_id: String,
+        token: Option<String>,
+    },
+    Activate {
+        app_id: String,
+        action: String,
+        target: Option<OwnedVariant>,
+        response: Option<String>,
+        token: Option<String>,
+    },
+    Signal {
+        caller: Option<String>,
+        app_id: String,
+        id: String,
+        action: String,
+        target: Option<OwnedVariant>,
+        response: Option<String>,
+        token: Option<String>,
+    },
 }
 
 struct Shown {
@@ -68,6 +134,258 @@ struct Wanted {
 enum Unsent {
     #[error("the notifications could not be reached")]
     NotReached(#[from] Box<zbus::Error>),
+    #[error("too many notifications of this app are already waiting")]
+    TooManyPending,
+}
+
+impl Drop for WaitingSlot<'_> {
+    fn drop(&mut self) {
+        drop(self.guard.take());
+
+        let mut table = self.table.lock();
+
+        if let Some(gate) = table.gates.get_mut(&self.app_id) {
+            gate.waiting = gate.waiting.saturating_sub(1);
+
+            if gate.waiting == 0 {
+                table.gates.remove(&self.app_id);
+            }
+        }
+    }
+}
+
+impl<'a> InFlight<'a> {
+    fn begin(table: &'a Mutex<Table>) -> Self {
+        table.lock().in_flight += 1;
+        Self {
+            table,
+            active: true,
+        }
+    }
+
+    fn finish(mut self, table: &mut Table) {
+        self.active = false;
+        table.finish_in_flight();
+    }
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            self.table.lock().finish_in_flight();
+        }
+    }
+}
+
+impl Table {
+    fn finish_in_flight(&mut self) {
+        self.in_flight = self.in_flight.saturating_sub(1);
+
+        if self.in_flight == 0 {
+            self.early.clear();
+        }
+    }
+
+    fn record_or_buffer(
+        &mut self,
+        from: Option<String>,
+        server: u32,
+        event: EarlyEvent,
+    ) -> zbus::Result<Option<Triggered>> {
+        let Some(at) = self
+            .shown
+            .iter()
+            .position(|shown| shown.server == server && shown.service == from)
+        else {
+            if self.in_flight > 0 {
+                if self.early.len() >= MOST_EARLY {
+                    self.early.pop_front();
+                }
+
+                self.early.push_back(Early {
+                    from,
+                    server,
+                    event,
+                });
+            }
+
+            return Ok(None);
+        };
+
+        apply_event(&mut self.shown, at, event)
+    }
+
+    fn take_early(&mut self, service: Option<&str>, server: u32) -> Vec<Triggered> {
+        let mut kept = VecDeque::with_capacity(self.early.len());
+        let mut matched = Vec::new();
+
+        for entry in self.early.drain(..) {
+            if entry.server == server && entry.from.as_deref() == service {
+                matched.push(entry.event);
+            } else {
+                kept.push_back(entry);
+            }
+        }
+
+        self.early = kept;
+
+        let mut triggered = Vec::new();
+
+        for event in matched {
+            let Some(at) = self
+                .shown
+                .iter()
+                .position(|shown| shown.server == server && shown.service.as_deref() == service)
+            else {
+                break;
+            };
+
+            if let Ok(Some(action)) = apply_event(&mut self.shown, at, event) {
+                triggered.push(action);
+            }
+        }
+
+        triggered
+    }
+
+    fn take_matching(&mut self, app_id: &str, id: &str) -> Option<Shown> {
+        self.shown
+            .iter()
+            .position(|shown| shown.app_id == app_id && shown.id == id)
+            .map(|at| self.shown.remove(at))
+    }
+
+    fn take_over_limit(&mut self, app_id: &str) -> Option<Shown> {
+        let of_the_app = self
+            .shown
+            .iter()
+            .filter(|shown| shown.app_id == app_id)
+            .count();
+        let oldest_of_the_app = (of_the_app > MOST_OF_ONE)
+            .then(|| self.shown.iter().position(|shown| shown.app_id == app_id))
+            .flatten();
+        let over = oldest_of_the_app.or_else(|| (self.shown.len() > MOST).then_some(0));
+
+        over.map(|at| self.shown.remove(at))
+    }
+}
+
+fn apply_event(
+    shown: &mut Vec<Shown>,
+    at: usize,
+    event: EarlyEvent,
+) -> zbus::Result<Option<Triggered>> {
+    match event {
+        EarlyEvent::Token(token) => {
+            shown[at].token = Some(token);
+            Ok(None)
+        }
+
+        EarlyEvent::Action(key) => Ok(triggered_for(&mut shown[at], &key, None)?),
+        EarlyEvent::Reply(said) => Ok(triggered_for(&mut shown[at], REPLY, Some(said))?),
+
+        EarlyEvent::Closed => {
+            shown.remove(at);
+            Ok(None)
+        }
+    }
+}
+
+fn triggered_for(
+    shown: &mut Shown,
+    key: &str,
+    response: Option<String>,
+) -> zbus::Result<Option<Triggered>> {
+    let token = shown.token.take();
+    let Some(press) = shown.presses.get(key) else {
+        return Ok(None);
+    };
+    let target = press
+        .target
+        .as_ref()
+        .map(|target| target.try_clone())
+        .transpose()?;
+
+    Ok(Some(match &press.action {
+        None => Triggered::Open {
+            app_id: shown.app_id.clone(),
+            token,
+        },
+
+        Some(action) => match action.strip_prefix(PROGRAMS_OWN) {
+            Some(own) => Triggered::Activate {
+                app_id: shown.app_id.clone(),
+                action: own.to_owned(),
+                target,
+                response,
+                token,
+            },
+
+            None => Triggered::Signal {
+                caller: shown.caller.clone(),
+                app_id: shown.app_id.clone(),
+                id: shown.id.clone(),
+                action: action.clone(),
+                target,
+                response,
+                token,
+            },
+        },
+    }))
+}
+
+impl Triggered {
+    async fn run(self, posted: &Arc<Posted>, bus: &Connection) -> zbus::Result<()> {
+        match self {
+            Self::Open { app_id, token } => {
+                posted.opens(bus, app_id, platform_data(token));
+            }
+
+            Self::Activate {
+                app_id,
+                action,
+                target,
+                response,
+                token,
+            } => {
+                let parameter: Vec<Variant<'_>> = target
+                    .map(Variant::from)
+                    .into_iter()
+                    .chain(response.map(Variant::from))
+                    .collect();
+
+                activates(bus, &app_id, &action, parameter, platform_data(token));
+            }
+
+            Self::Signal {
+                caller,
+                app_id,
+                id,
+                action,
+                target,
+                response,
+                token,
+            } => {
+                let parameter: Vec<Variant<'_>> = target
+                    .map(Variant::from)
+                    .into_iter()
+                    .chain([Variant::from(platform_data(token))])
+                    .chain(response.map(Variant::from))
+                    .collect();
+
+                bus.emit_signal(
+                    caller.as_deref(),
+                    crate::service::PLACE,
+                    INTERFACE,
+                    "ActionInvoked",
+                    &(&app_id, &id, &action, parameter),
+                )
+                .await?;
+            }
+        }
+
+        Ok(())
+    }
 }
 
 impl Posted {
@@ -77,29 +395,65 @@ impl Posted {
 
     pub fn new(raises: impl Fn(&str) + Send + Sync + 'static) -> Arc<Self> {
         Arc::new(Self {
-            shown: smol::lock::Mutex::default(),
+            table: Mutex::default(),
             raises: Box::new(raises),
         })
     }
 
+    async fn turn(&self, app_id: &str, most_waiting: usize) -> Option<WaitingSlot<'_>> {
+        let lock = {
+            let mut table = self.table.lock();
+
+            if let Some(gate) = table.gates.get_mut(app_id) {
+                if gate.waiting >= most_waiting {
+                    return None;
+                }
+
+                gate.waiting += 1;
+                Arc::clone(&gate.lock)
+            } else {
+                if table.gates.len() >= MOST_APPS {
+                    return None;
+                }
+
+                let lock = Arc::new(smol::lock::Mutex::new(()));
+
+                table.gates.insert(
+                    app_id.to_owned(),
+                    Gate {
+                        lock: Arc::clone(&lock),
+                        waiting: 1,
+                    },
+                );
+                lock
+            }
+        };
+        let mut slot = WaitingSlot {
+            table: &self.table,
+            app_id: app_id.to_owned(),
+            guard: None,
+        };
+
+        slot.guard = Some(lock.lock_arc().await);
+        Some(slot)
+    }
+
     async fn post(
-        &self,
+        self: &Arc<Self>,
         bus: &Connection,
         (app_id, id): (String, String),
         caller: Option<String>,
         notification: Options,
     ) -> std::result::Result<(), Unsent> {
-        const MOST_OF_ONE: usize = 32;
-        const MOST: usize = 256;
+        let _turn = self
+            .turn(&app_id, MOST_WAITING_OF_ONE)
+            .await
+            .ok_or(Unsent::TooManyPending)?;
 
-        let mut shown = self.shown.lock().await;
         let program = app_id.clone();
         let wanted = smol::unblock(move || Wanted::read(&program, &notification)).await;
 
-        let before = shown
-            .iter()
-            .position(|shown| shown.app_id == app_id && shown.id == id)
-            .map(|at| shown.remove(at));
+        let before = self.table.lock().take_matching(&app_id, &id);
         let replaced = match before {
             Some(before) if wanted.is_shown_as_new => {
                 close(bus, &before).await;
@@ -109,6 +463,7 @@ impl Posted {
             before => before,
         };
 
+        let in_flight = InFlight::begin(&self.table);
         let (server, service) = match &replaced {
             Some(before) => {
                 let kept = notify(bus, before.service.as_deref(), before.server, &wanted).await;
@@ -122,36 +477,44 @@ impl Posted {
             None => notify(bus, Some(SERVICE), 0, &wanted).await?,
         };
 
-        shown.push(Shown {
-            app_id: app_id.clone(),
-            id,
-            server,
-            service,
-            caller,
-            presses: wanted.presses,
-            token: None,
-        });
+        let (triggered, over) = {
+            let mut table = self.table.lock();
 
-        let of_the_app = shown.iter().filter(|shown| shown.app_id == app_id).count();
-        let oldest_of_the_app = (of_the_app > MOST_OF_ONE)
-            .then(|| shown.iter().position(|shown| shown.app_id == app_id))
-            .flatten();
-        let over = oldest_of_the_app.or_else(|| (shown.len() > MOST).then_some(0));
+            table.shown.push(Shown {
+                app_id: app_id.clone(),
+                id,
+                server,
+                service: service.clone(),
+                caller,
+                presses: wanted.presses,
+                token: None,
+            });
 
-        if let Some(at) = over {
-            close(bus, &shown.remove(at)).await;
+            let triggered = table.take_early(service.as_deref(), server);
+
+            in_flight.finish(&mut table);
+
+            let over = table.take_over_limit(&app_id);
+
+            (triggered, over)
+        };
+
+        if let Some(over) = over {
+            close(bus, &over).await;
+        }
+
+        for action in triggered {
+            let _ = action.run(self, bus).await;
         }
 
         Ok(())
     }
 
     async fn withdraw(&self, bus: &Connection, app_id: &str, id: &str) {
-        let mut shown = self.shown.lock().await;
-
-        let gone = shown
-            .iter()
-            .position(|shown| shown.app_id == app_id && shown.id == id)
-            .map(|at| shown.remove(at));
+        let Some(_turn) = self.turn(app_id, MOST_WAITING_OF_ONE * 2).await else {
+            return;
+        };
+        let gone = self.table.lock().take_matching(app_id, id);
 
         if let Some(gone) = gone {
             close(bus, &gone).await;
@@ -163,88 +526,38 @@ impl Posted {
         let from = header.sender().map(ToString::to_string);
         let member = header.member().map_or("", |member| member.as_str());
 
-        let (server, said) = match member {
-            "ActivationToken" | "ActionInvoked" | "NotificationReplied" => {
-                message.body().deserialize::<(u32, String)>()?
+        let (server, event) = match member {
+            "ActivationToken" => {
+                let (server, token) = message.body().deserialize::<(u32, String)>()?;
+
+                (server, EarlyEvent::Token(token))
+            }
+
+            "ActionInvoked" => {
+                let (server, key) = message.body().deserialize::<(u32, String)>()?;
+
+                (server, EarlyEvent::Action(key))
+            }
+
+            "NotificationReplied" => {
+                let (server, said) = message.body().deserialize::<(u32, String)>()?;
+
+                (server, EarlyEvent::Reply(said))
             }
 
             "NotificationClosed" => {
                 let (server, _) = message.body().deserialize::<(u32, u32)>()?;
 
-                (server, String::new())
+                (server, EarlyEvent::Closed)
             }
 
             _ => return Ok(()),
         };
-        let mut shown = self.shown.lock().await;
-        let Some(at) = shown
-            .iter()
-            .position(|shown| shown.server == server && shown.service == from)
-        else {
-            return Ok(());
-        };
 
-        match member {
-            "ActivationToken" => shown[at].token = Some(said),
-            "ActionInvoked" => self.pressed(bus, &mut shown[at], &said, None).await?,
+        let triggered = self.table.lock().record_or_buffer(from, server, event)?;
 
-            "NotificationReplied" => {
-                self.pressed(bus, &mut shown[at], REPLY, Some(said)).await?;
-            }
-
-            _ => {
-                shown.remove(at);
-            }
-        }
-
-        Ok(())
-    }
-
-    async fn pressed(
-        self: &Arc<Self>,
-        bus: &Connection,
-        shown: &mut Shown,
-        key: &str,
-        response: Option<String>,
-    ) -> zbus::Result<()> {
-        let token = shown.token.take();
-        let Some(press) = shown.presses.get(key) else {
-            return Ok(());
-        };
-        let target = press.target.as_ref().map(|target| target.try_clone());
-        let target = target.transpose()?.map(Variant::from);
-        let data = platform_data(token);
-
-        match &press.action {
-            None => self.opens(bus, shown.app_id.clone(), data),
-
-            Some(action) => match action.strip_prefix(PROGRAMS_OWN) {
-                Some(own) => {
-                    let parameter: Vec<Variant<'_>> = target
-                        .into_iter()
-                        .chain(response.map(Variant::from))
-                        .collect();
-
-                    activates(bus, &shown.app_id, own, parameter, data);
-                }
-
-                None => {
-                    let parameter: Vec<Variant<'_>> = target
-                        .into_iter()
-                        .chain([Variant::from(data)])
-                        .chain(response.map(Variant::from))
-                        .collect();
-
-                    bus.emit_signal(
-                        shown.caller.as_deref(),
-                        crate::service::PLACE,
-                        INTERFACE,
-                        "ActionInvoked",
-                        &(&shown.app_id, &shown.id, action, parameter),
-                    )
-                    .await?;
-                }
-            },
+        if let Some(triggered) = triggered {
+            triggered.run(self, bus).await?;
         }
 
         Ok(())
@@ -291,6 +604,12 @@ impl Notification {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
     ) -> zbus::fdo::Result<()> {
+        if !is_the_portal(bus, &header).await {
+            return Err(zbus::fdo::Error::AccessDenied(
+                "only the portal may post notifications".to_owned(),
+            ));
+        }
+
         if app_id.len() > LONGEST_ID || id.len() > LONGEST_ID {
             return Err(zbus::fdo::Error::InvalidArgs(
                 "the name of a notification is too long".to_owned(),
@@ -302,15 +621,23 @@ impl Notification {
         self.0
             .post(bus, (app_id, id), caller, notification)
             .await
-            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+            .map_err(|error| match error {
+                Unsent::TooManyPending => zbus::fdo::Error::LimitsExceeded(error.to_string()),
+                Unsent::NotReached(_) => zbus::fdo::Error::Failed(error.to_string()),
+            })
     }
 
     async fn remove_notification(
         &self,
         app_id: &str,
         id: &str,
+        #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
     ) {
+        if !is_the_portal(bus, &header).await {
+            return;
+        }
+
         self.0.withdraw(bus, app_id, id).await;
     }
 
@@ -766,6 +1093,7 @@ mod tests {
         collections::HashMap,
         env, fs,
         future::poll_fn,
+        io::{Seek, SeekFrom},
         os::unix::net::UnixStream,
         pin::Pin,
         process,
@@ -775,17 +1103,18 @@ mod tests {
             mpsc::{Receiver, Sender, channel},
         },
         thread,
-        time::Duration,
+        time::{Duration, Instant},
     };
 
     use futures_core::Stream;
+    use parking_lot::{Condvar, Mutex};
     use zbus::{
         Connection, Fd, Guid, Message, MessageStream, OwnedVariant, Variant, block_on,
         connection::Builder, export::serde::Serialize, interface, message::Type, wire::DynamicType,
     };
 
     use super::{INTERFACE, Notification, Posted, SERVICE, SERVICE_AT, bounded, listens, place_of};
-    use crate::service::PLACE;
+    use crate::{service::PLACE, strangers};
 
     const PATIENCE: Duration = Duration::from_secs(5);
     const APP: &str = "org.example.Mail";
@@ -816,6 +1145,14 @@ mod tests {
     struct Service {
         asks: Sender<Asked>,
         last: AtomicU32,
+        held: Option<Held>,
+    }
+
+    #[derive(Clone)]
+    struct Held {
+        app: String,
+        entered: Arc<(Mutex<bool>, Condvar)>,
+        released: Arc<(Mutex<bool>, Condvar)>,
     }
 
     struct Application(Sender<Asked>);
@@ -824,13 +1161,14 @@ mod tests {
         client: Connection,
         asked: Receiver<Asked>,
         raised: Receiver<String>,
+        posted: Arc<Posted>,
         _server: Connection,
     }
 
     #[interface(name = "org.freedesktop.Notifications")]
     impl Service {
         #[allow(clippy::too_many_arguments)]
-        fn notify(
+        async fn notify(
             &self,
             name: String,
             replaces: u32,
@@ -841,6 +1179,27 @@ mod tests {
             hints: Data,
             lasts: i32,
         ) -> u32 {
+            if let Some(held) = self.held.as_ref().filter(|held| held.app == name) {
+                let held = held.clone();
+
+                smol::unblock(move || {
+                    {
+                        let (lock, arrived) = &*held.entered;
+
+                        *lock.lock() = true;
+                        arrived.notify_all();
+                    }
+
+                    let (lock, released) = &*held.released;
+                    let mut open = lock.lock();
+
+                    while !*open {
+                        released.wait(&mut open);
+                    }
+                })
+                .await;
+            }
+
             let shown = Shown {
                 name,
                 replaces,
@@ -881,26 +1240,32 @@ mod tests {
 
     impl Desk {
         fn reached() -> Self {
+            Self::reached_with(None)
+        }
+
+        fn reached_with(held: Option<Held>) -> Self {
             let (ours, theirs) = UnixStream::pair().unwrap();
             let (raises, raised) = channel();
             let (asks, asked) = channel();
+            let posted = Posted::new(move |program: &str| {
+                raises.send(program.to_owned()).unwrap();
+            });
+            let served_posted = Arc::clone(&posted);
 
             let server = thread::spawn(move || {
-                let posted = Posted::new(move |program: &str| {
-                    raises.send(program.to_owned()).unwrap();
-                });
                 let builder = Builder::unix_stream(theirs)
                     .server(Guid::generate())
                     .p2p()
-                    .serve_at(PLACE, Notification(Arc::clone(&posted)));
+                    .serve_at(PLACE, Notification(Arc::clone(&served_posted)));
                 let bus = block_on(builder.build()).unwrap();
 
-                listens(&bus, &posted).unwrap();
+                listens(&bus, &served_posted).unwrap();
                 bus
             });
             let service = Service {
                 asks: asks.clone(),
                 last: AtomicU32::new(0),
+                held,
             };
             let client = Builder::unix_stream(ours)
                 .p2p()
@@ -912,6 +1277,7 @@ mod tests {
                 client,
                 asked,
                 raised,
+                posted,
                 _server: server.join().unwrap(),
             }
         }
@@ -1254,5 +1620,385 @@ mod tests {
         assert!(bounded(Variant::from("small")).is_some());
         assert!(bounded(Variant::from("a".repeat(20_000))).is_none());
         assert_eq!(place_of("org.example-x.App"), "/org/example_x/App");
+    }
+
+    #[test]
+    fn only_the_portal_posts_and_withdraws_notifications() {
+        let desk = Desk::reached();
+        let told = Told::new();
+
+        let answer = strangers::asked_by(
+            &desk.client,
+            ":1.66",
+            (PLACE, INTERFACE, "AddNotification"),
+            &(APP, "one", &told),
+        );
+
+        assert_eq!(answer.message_type(), Type::Error);
+        assert!(desk.asked.try_recv().is_err());
+
+        desk.add(APP, "one", &told);
+
+        strangers::asked_by(
+            &desk.client,
+            ":1.66",
+            (PLACE, INTERFACE, "RemoveNotification"),
+            &(APP, "one"),
+        );
+
+        assert!(desk.asked.try_recv().is_err());
+
+        desk.call("RemoveNotification", &(APP, "one"));
+
+        assert_eq!(desk.closed(), 1);
+    }
+
+    #[test]
+    fn a_slow_notice_does_not_hold_up_another_apps() {
+        let entered = Arc::new((Mutex::new(false), Condvar::new()));
+        let released = Arc::new((Mutex::new(false), Condvar::new()));
+
+        let held = Held {
+            app: "org.example.Slow".to_owned(),
+            entered: Arc::clone(&entered),
+            released: Arc::clone(&released),
+        };
+        let desk = Desk::reached_with(Some(held));
+        let slow_client = desk.client.clone();
+        let slow = thread::spawn(move || {
+            block_on(slow_client.call_method(
+                None::<&str>,
+                PLACE,
+                Some(INTERFACE),
+                "AddNotification",
+                &("org.example.Slow", "1", Told::new()),
+            ))
+            .unwrap();
+        });
+
+        {
+            let (lock, arrived) = &*entered;
+            let mut here = lock.lock();
+
+            while !*here {
+                assert!(
+                    !arrived.wait_for(&mut here, PATIENCE).timed_out(),
+                    "slow notice never reached service"
+                );
+            }
+        }
+
+        let fast_client = desk.client.clone();
+        let (done, finished) = channel();
+
+        thread::spawn(move || {
+            let result = block_on(fast_client.call_method(
+                None::<&str>,
+                PLACE,
+                Some(INTERFACE),
+                "AddNotification",
+                &("org.example.Fast", "1", Told::new()),
+            ));
+
+            let _ = done.send(result.is_ok());
+        });
+
+        let fast_ok = finished.recv_timeout(Duration::from_secs(2));
+
+        {
+            let (lock, open) = &*released;
+
+            *lock.lock() = true;
+            open.notify_all();
+        }
+
+        slow.join().unwrap();
+
+        assert_eq!(fast_ok, Ok(true));
+    }
+
+    #[test]
+    fn what_came_along_is_read_in_the_turn_of_its_app_so_that_no_withdraw_overtakes_it() {
+        const UNREAD: u64 = 3;
+
+        let desk = Desk::reached();
+        let folder = env::temp_dir().join(format!("vde-portal-turns-{}", process::id()));
+
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("picture"), "picture").unwrap();
+
+        let mut picture = fs::File::open(folder.join("picture")).unwrap();
+
+        picture.seek(SeekFrom::Start(UNREAD)).unwrap();
+
+        let sent = Fd::from(std::os::fd::OwnedFd::from(picture.try_clone().unwrap()));
+        let turn = block_on(desk.posted.turn(APP, 1)).unwrap();
+        let client = desk.client.clone();
+
+        let posting = thread::spawn(move || {
+            let icon = Variant::from(("file-descriptor", Variant::from(sent)));
+
+            block_on(client.call_method(
+                None::<&str>,
+                PLACE,
+                Some(INTERFACE),
+                "AddNotification",
+                &(APP, "picture", Told::from([("icon", icon)])),
+            ))
+            .unwrap();
+        });
+        let until = Instant::now() + PATIENCE;
+
+        while desk.posted.table.lock().gates[APP].waiting < 2 {
+            assert!(Instant::now() < until);
+
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        assert_eq!(picture.stream_position().unwrap(), UNREAD);
+
+        drop(turn);
+
+        assert!(desk.shown().hints.contains_key("x-vde-image-bytes"));
+
+        posting.join().unwrap();
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_withdraw_does_not_overtake_an_in_flight_post_of_the_same_app() {
+        let entered = Arc::new((Mutex::new(false), Condvar::new()));
+        let released = Arc::new((Mutex::new(false), Condvar::new()));
+
+        let held = Held {
+            app: APP.to_owned(),
+            entered: Arc::clone(&entered),
+            released: Arc::clone(&released),
+        };
+        let desk = Desk::reached_with(Some(held));
+        let post_client = desk.client.clone();
+        let posting = thread::spawn(move || {
+            block_on(post_client.call_method(
+                None::<&str>,
+                PLACE,
+                Some(INTERFACE),
+                "AddNotification",
+                &(APP, "ordered", Told::new()),
+            ))
+            .unwrap();
+        });
+
+        {
+            let (lock, arrived) = &*entered;
+            let mut here = lock.lock();
+
+            while !*here {
+                assert!(!arrived.wait_for(&mut here, PATIENCE).timed_out());
+            }
+        }
+
+        let withdraw_client = desk.client.clone();
+        let withdrawing = thread::spawn(move || {
+            block_on(withdraw_client.call_method(
+                None::<&str>,
+                PLACE,
+                Some(INTERFACE),
+                "RemoveNotification",
+                &(APP, "ordered"),
+            ))
+            .unwrap();
+        });
+
+        let until = Instant::now() + PATIENCE;
+
+        while desk
+            .posted
+            .table
+            .lock()
+            .gates
+            .get(APP)
+            .is_none_or(|gate| gate.waiting < 2)
+        {
+            assert!(Instant::now() < until);
+
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        assert!(desk.asked.try_recv().is_err());
+
+        {
+            let (lock, open) = &*released;
+
+            *lock.lock() = true;
+            open.notify_all();
+        }
+
+        posting.join().unwrap();
+        withdrawing.join().unwrap();
+
+        assert!(matches!(
+            desk.asked.recv_timeout(PATIENCE),
+            Ok(Asked::Notify(_))
+        ));
+        assert!(matches!(
+            desk.asked.recv_timeout(PATIENCE),
+            Ok(Asked::Close(1))
+        ));
+    }
+
+    #[test]
+    fn one_app_cannot_pile_up_waiting_posts_without_limit() {
+        let entered = Arc::new((Mutex::new(false), Condvar::new()));
+        let released = Arc::new((Mutex::new(false), Condvar::new()));
+
+        let held = Held {
+            app: APP.to_owned(),
+            entered: Arc::clone(&entered),
+            released: Arc::clone(&released),
+        };
+        let desk = Desk::reached_with(Some(held));
+        let mut waiting = Vec::new();
+        let first_client = desk.client.clone();
+
+        waiting.push(thread::spawn(move || {
+            block_on(first_client.call_method(
+                None::<&str>,
+                PLACE,
+                Some(INTERFACE),
+                "AddNotification",
+                &(APP, "0", Told::new()),
+            ))
+            .is_ok()
+        }));
+
+        {
+            let (lock, arrived) = &*entered;
+            let mut here = lock.lock();
+
+            while !*here {
+                assert!(!arrived.wait_for(&mut here, PATIENCE).timed_out());
+            }
+        }
+
+        for index in 1..super::MOST_WAITING_OF_ONE {
+            let client = desk.client.clone();
+
+            waiting.push(thread::spawn(move || {
+                block_on(client.call_method(
+                    None::<&str>,
+                    PLACE,
+                    Some(INTERFACE),
+                    "AddNotification",
+                    &(APP, index.to_string(), Told::new()),
+                ))
+                .is_ok()
+            }));
+        }
+
+        let until = Instant::now() + PATIENCE;
+
+        while desk
+            .posted
+            .table
+            .lock()
+            .gates
+            .get(APP)
+            .is_none_or(|gate| gate.waiting < super::MOST_WAITING_OF_ONE)
+        {
+            assert!(Instant::now() < until);
+
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let overflow = block_on(desk.client.call_method(
+            None::<&str>,
+            PLACE,
+            Some(INTERFACE),
+            "AddNotification",
+            &(APP, "overflow", Told::new()),
+        ));
+
+        assert!(overflow.is_err());
+
+        {
+            let (lock, open) = &*released;
+
+            *lock.lock() = true;
+            open.notify_all();
+        }
+
+        for handle in waiting {
+            assert!(handle.join().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_press_and_a_close_arriving_before_a_post_is_recorded_are_not_lost() {
+        let mut table = super::Table {
+            in_flight: 1,
+            ..super::Table::default()
+        };
+
+        assert!(
+            table
+                .record_or_buffer(
+                    Some(":1.5".to_owned()),
+                    9,
+                    super::EarlyEvent::Token("tok".to_owned()),
+                )
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            table
+                .record_or_buffer(
+                    Some(":1.5".to_owned()),
+                    9,
+                    super::EarlyEvent::Action(super::DEFAULT.to_owned()),
+                )
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            table
+                .record_or_buffer(Some(":1.5".to_owned()), 9, super::EarlyEvent::Closed)
+                .unwrap()
+                .is_none()
+        );
+
+        let mut presses = HashMap::new();
+
+        presses.insert(
+            super::DEFAULT.to_owned(),
+            super::Press {
+                action: Some("open".to_owned()),
+                target: None,
+            },
+        );
+        table.shown.push(super::Shown {
+            app_id: APP.to_owned(),
+            id: "early".to_owned(),
+            server: 9,
+            service: Some(":1.5".to_owned()),
+            caller: Some(":1.2".to_owned()),
+            presses,
+            token: None,
+        });
+
+        let triggered = table.take_early(Some(":1.5"), 9);
+
+        table.finish_in_flight();
+
+        assert!(table.shown.is_empty());
+        assert!(table.early.is_empty());
+        assert_eq!(triggered.len(), 1);
+        assert!(matches!(
+            &triggered[0],
+            super::Triggered::Signal {
+                action,
+                token: Some(token),
+                ..
+            } if action == "open" && token == "tok"
+        ));
     }
 }
