@@ -28,3 +28,4 @@ quick-night-light = Night light
 quick-dark = Dark mode
 quick-screenshot = Screenshot
 quick-recording = Screen recording
+quick-color-picker = Color picker

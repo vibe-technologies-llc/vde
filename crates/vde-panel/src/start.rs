@@ -818,6 +818,7 @@ fn meant_by(does: Does) -> Message {
         Does::Copies(text) => Message::Copy(text),
         Does::Locks => Message::Lock,
         Does::SwitchesPerson => Message::SwitchPerson,
+        Does::PicksAColor => Message::Quick(crate::quick::Asked::PicksAColor),
         Does::Ends(ending) => Message::Start(Asked::End(Some(ending))),
         Does::Begins(program) => Message::Begin(program),
         Does::OpensAPage(page) => Message::OpenTheSettings(page.id()),

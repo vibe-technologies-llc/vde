@@ -26,7 +26,7 @@ use crate::{
     bar::{self, Act, Offered},
     board::Flat,
     drawing::{Drawing, Opened},
-    loupe::{self, Told},
+    loupe::{self, Glass},
     marks::{At, Tool, between},
     outline::{self, Scene},
     part::Lit,
@@ -348,6 +348,11 @@ impl Captured {
 
     fn has_windows(&self) -> bool {
         self.windows.iter().any(|window| window.panel.is_none())
+    }
+
+    #[cfg(test)]
+    pub fn opened_picture(&self) -> Picture {
+        self.picture(0, false).clone()
     }
 
     fn alone(&self, window: usize) -> Option<&Alone> {
@@ -1861,13 +1866,13 @@ impl Taker {
                         bar.get().inset(-on.of(24.0)).holds(pointer.0, pointer.1)
                     });
 
-                    if !is_on_the_bar {
-                        let seen = raised
-                            .as_ref()
-                            .and_then(|raised| Some((&raised.picture, raised.pixel?)))
-                            .unwrap_or((&picture, pixel));
+                    let (seen, at) = raised
+                        .as_ref()
+                        .and_then(|raised| Some((&raised.picture, raised.pixel?)))
+                        .unwrap_or((&picture, pixel));
 
-                        loupe::draw(screen, on, seen, pointer, (pixel, Told::Place));
+                    if !is_on_the_bar && let Some(glass) = Glass::over(seen, at, pixel) {
+                        loupe::draw(screen, on, glass, pointer);
                     }
                 }
             }),

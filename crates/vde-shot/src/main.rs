@@ -2,17 +2,23 @@ mod alone;
 mod asking;
 mod bar;
 mod board;
+mod colours;
+mod contrast;
 mod cover;
 mod drawing;
 mod editor;
 mod error;
 mod filmed;
+mod hidden;
 mod kept;
+mod lately;
+mod light;
 mod loupe;
 mod marks;
 mod outline;
 mod part;
 mod parts;
+mod picked;
 #[cfg(test)]
 mod pictures;
 mod placing;
@@ -52,16 +58,19 @@ use vde_toolkit::{
     reached, run_on_each_screen,
     wayland::{
         Pass, PointerApart, Screen, SeenDesk, SeenWindow, Taken, TakenApart, ToCast, picture_of,
+        screens_here,
     },
 };
 use vde_work::Asked as AskedAlong;
 
 use crate::{
     alone::Awaited,
-    cover::Cover,
+    cover::{Aiming, Cover, Covers, Others as OtherCovers, Picked},
     error::{Error, Result},
     filmed::Filmed,
+    hidden::Hidden,
     kept::Offer,
+    light::Unclipped,
     part::{Lit, Share, seen_on},
     screens::{Screens, Seen},
     signs::Signs,
@@ -72,6 +81,7 @@ use crate::{
 
 const KEEP: &str = "keep";
 const HOLD: &str = "hold";
+const HOLDS_WORDS: &str = "hold-words";
 const EDIT: &str = "edit";
 const FILMED: &str = "filmed";
 const TELL: &str = "--tell";
@@ -208,6 +218,12 @@ fn done() -> Result<()> {
         return kept::hold();
     }
 
+    if arguments.next_if(|said| said == HOLDS_WORDS).is_some() {
+        let words = arguments.next().ok_or(Error::NothingChosen)?;
+
+        return kept::hold_the_words(&words.to_string_lossy());
+    }
+
     if arguments.next_if(|said| said == EDIT).is_some() {
         let said = arguments.next().ok_or(Error::NoFileNamed)?;
 
@@ -239,9 +255,16 @@ fn done() -> Result<()> {
     let mut pictures_to_take = pictures.clone();
     let mut seen = asked.seen;
     let mut is_a_film = asked.wish == Wish::AFilm;
+    let is_a_colour = asked.wish == Wish::AColour;
+
+    if is_a_colour && !asked.is_told {
+        picked::puts_the_last_one_away();
+    }
 
     let (shown, screens, take) = loop {
+        let awaited = is_a_colour.then(|| light::Awaited::of(names_of_the_screens()));
         let shown = all_shown(asked.wish, pictures.shows_the_pointer, &seen)?;
+        let light = awaited.map_or_else(Vec::new, light::Awaited::taken);
 
         if shown.is_empty() {
             return Err(Error::NothingTaken);
@@ -251,13 +274,23 @@ fn done() -> Result<()> {
 
         let take = match asked.wish {
             Wish::AColour => {
-                if let Some(colour) = colour_chosen(&shown)? {
-                    let [red, green, blue] =
-                        colour.map(|part| f64::from(part) / f64::from(u8::MAX));
+                let chosen = colour_chosen(&shown, screens, light, &pictures, starter.is_told)?;
+                let Some((picked, aiming)) = chosen else {
+                    return Ok(());
+                };
 
-                    println!("{red} {green} {blue}");
+                if !asked.is_told {
+                    let screen = shown[picked.screen].name.clone();
+
+                    return picked::take(picked, screen, aiming, &pictures);
                 }
 
+                let [red, green, blue] = picked
+                    .colour
+                    .near
+                    .map(|part| f64::from(part) / f64::from(u8::MAX));
+
+                println!("{red} {green} {blue}");
                 return Ok(());
             }
 
@@ -443,6 +476,15 @@ fn all_shown(wish: Wish, shows_the_pointer: bool, seen: &SeenDesk) -> Result<Vec
             windows,
         })
         .collect())
+}
+
+fn names_of_the_screens() -> Vec<String> {
+    screens_here()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|screen| screen.is_on)
+        .map(|screen| screen.name)
+        .collect()
 }
 
 fn laid_out(shown: &[Shown]) -> Screens {
@@ -691,20 +733,67 @@ fn part_chosen(
     Ok(answer)
 }
 
-fn colour_chosen(shown: &[Shown]) -> Result<Option<[u8; 3]>> {
-    let covers: Vec<_> = shown
+fn colour_chosen(
+    shown: &[Shown],
+    screens: Screens,
+    mut light: Vec<(String, Unclipped)>,
+    pictures: &Pictures,
+    is_told: bool,
+) -> Result<Option<(Picked, Aiming)>> {
+    let known: Vec<_> = shown.iter().map(|shown| shown.screen).collect();
+    let hidden = Hidden::now();
+    let programs = hidden.programs();
+    let light = shown
         .iter()
-        .map(|shown| (shown.screen, shown.picture.clone()))
+        .map(|shown| {
+            let at = light.iter().position(|(name, _)| *name == shown.name)?;
+
+            Some(light.swap_remove(at).1)
+        })
         .collect();
 
-    answered(move |says| {
-        run_on_each_screen(move |screen| {
-            let place = place_of(screen, covers.iter().map(|(known, _)| *known));
+    let covers = Arc::new(Covers {
+        screens,
+        pictures: shown.iter().map(|shown| shown.picture.clone()).collect(),
+        light,
+        hidden,
+    });
+    let aiming = Aiming::new(
+        pictures.colour_sample,
+        (!is_told).then_some(pictures.colour_format),
+    );
+    let (shared, others) = (Arc::new(Mutex::new(aiming)), OtherCovers::default());
+    let kept = Arc::clone(&shared);
+    let signs = Signs::default();
+    let told = Arc::clone(&others);
 
-            Cover::over(covers[place].1.clone(), says.clone())
+    signs.look_for(programs, move || {
+        for (_, cover) in told.lock().iter() {
+            cover.send(cover::Message::Changed);
+        }
+    });
+
+    let (picked, covering) = answered(move |says| {
+        run_on_each_screen(move |screen| {
+            let place = place_of(screen, known.iter().copied());
+
+            Cover::over(
+                (place, Arc::clone(&covers)),
+                Arc::clone(&shared),
+                says.clone(),
+                Arc::clone(&others),
+            )
+            .naming(signs.clone())
         })
-    })
-    .map(|(colour, _)| colour)
+    })?;
+
+    if picked.is_some() && !is_told {
+        let _ = covering.join();
+    }
+
+    let aiming = *kept.lock();
+
+    Ok(picked.map(|picked| (picked, aiming)))
 }
 
 fn place_of(screen: Screen, mut known: impl Iterator<Item = Screen>) -> usize {

@@ -5238,6 +5238,7 @@ dependencies = [
  "futures-core",
  "jiff",
  "parking_lot 0.13.0",
+ "rustix",
  "thiserror 2.0.30",
  "vde-core",
  "vde-picture",

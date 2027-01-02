@@ -10,7 +10,7 @@ use vde_core::{Modifiers, Pixels, Point, Rect, Size};
 use vde_picture::write_a_png;
 use vde_toolkit::{
     App, BESIDE_WHAT_IS_RAISED, Desk, Input, Offscreen, Stroke,
-    config::{Films, Settings},
+    config::{ColourFormat, ColourSample, Films, Settings},
     render::Renderer,
     theme::Appearance,
     wayland::{Pointed, PointerButton},
@@ -19,10 +19,13 @@ use vde_toolkit::{
 
 use crate::{
     alone::Alone,
-    cover::{Cover, Message as CoverMessage},
+    colours::Colour,
+    cover::{self, Aiming, Cover, Covers},
     editor::{Editor, Message as EditorMessage},
+    hidden::Hidden,
     marks::Tool,
     part::{Lit, Share},
+    picked::{self, Picked},
     screens::{Screens, Seen},
     signs::{Sign, Signs},
     taker::{Captured, Message, Others, Selection, Taker},
@@ -559,45 +562,7 @@ fn every_state_at_the_area_is_drawn_to_look_at() {
 
         stage.cover.says(Message::Whole);
         stage.takes("whole");
-        draws_the_color_picker(asked, &renderer);
     }
-}
-
-fn draws_the_color_picker((look, settings, size): (&str, &Settings, Size), renderer: &Renderer) {
-    let Some(path) = std::env::var_os(DESK) else {
-        return;
-    };
-    let screen = Pixels {
-        size: SCREEN,
-        bytes: fs::read(path).unwrap(),
-    };
-    let (says, _said) = channel();
-    let whole = Rect {
-        size,
-        ..Rect::default()
-    };
-    let measure = Offscreen::<Cover>::measure_of(renderer, settings);
-
-    let mut cover = Offscreen::of(
-        Cover::over(cut(&screen, whole).into(), says),
-        settings,
-        measure,
-    );
-
-    cover.is_sized(size.width as u32, size.height as u32);
-    cover.says(CoverMessage::Stroke(Stroke::Over {
-        across: 0.61,
-        down: 0.32,
-    }));
-    cover.waits(Duration::from_secs(1));
-
-    let path = Path::new(INTO).join(format!("{look}-color-picker.png"));
-
-    write_a_png(
-        &cover.pictured(renderer).unwrap(),
-        File::create(path).unwrap(),
-    )
-    .unwrap();
 }
 
 #[test]
@@ -695,5 +660,132 @@ fn the_editor_and_the_countdown_are_drawn_to_look_at() {
             File::create(path).unwrap(),
         )
         .unwrap();
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn a_color_that_is_picked_and_shown_is_drawn_to_look_at() {
+    let renderer = Renderer::open_to_draw().unwrap();
+    let captured = captured();
+    let behind = captured.opened_picture();
+    let orange_past_srgb = Colour::seen([255, 107, 0], Some([1.06, 0.42, -0.2]));
+    let lilac = Colour::plain([0xc4, 0xa7, 0xe7]);
+
+    let lately = [
+        lilac,
+        orange_past_srgb,
+        Colour::plain([0x1f, 0x4e, 0x79]),
+        Colour::plain([0xe0, 0xb8, 0x72]),
+        Colour::plain([0x2f, 0x7a, 0x34]),
+        Colour::plain([0xf5, 0xf5, 0xf5]),
+    ];
+    let mut with_a_hidden_one = behind.copied();
+
+    for y in OVER.origin.y..OVER.bottom() {
+        let from = ((y * SCREEN.width + OVER.origin.x) * 4) as usize;
+        let to = ((y * SCREEN.width + OVER.right().min(SCREEN.width)) * 4) as usize;
+
+        with_a_hidden_one.bytes[from..to].fill(0);
+    }
+
+    fs::create_dir_all(INTO).unwrap();
+
+    for (look, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size *= text;
+
+        let save = |name: &str, pixels: &Pixels| {
+            let path = Path::new(INTO).join(format!("{look}-{name}.png"));
+
+            write_a_png(pixels, File::create(path).unwrap()).unwrap();
+        };
+
+        for (name, picture, hidden) in [
+            ("picking", behind.clone(), Hidden::default()),
+            (
+                "picking-hidden",
+                with_a_hidden_one.clone().into(),
+                Hidden::one("DP-1", "Savings Bank", OVER),
+            ),
+        ] {
+            let covers = Arc::new(Covers {
+                screens: captured.screens.clone(),
+                pictures: vec![picture],
+                light: Vec::new(),
+                hidden,
+            });
+            let (says, _said) = channel();
+            let aiming = Aiming::new(ColourSample::Five, Some(ColourFormat::Oklch));
+
+            let cover = Cover::over(
+                (0, covers),
+                Arc::new(Mutex::new(aiming)),
+                says,
+                cover::Others::default(),
+            );
+            let measure = Offscreen::<Cover>::measure_of(&renderer, &settings);
+
+            let mut cover = Offscreen::of(cover, &settings, measure);
+
+            cover.is_sized(SCREEN.width as u32, SCREEN.height as u32);
+            cover.says(cover::Message::Stroke(Stroke::Over {
+                across: 0.5,
+                down: 0.45,
+            }));
+            cover.waits(Duration::from_secs(1));
+            save(name, &cover.pictured(&renderer).unwrap());
+
+            cover.says(cover::Message::Move(4, 2));
+            cover.waits(Duration::from_secs(1));
+            save(
+                &format!("{name}-by-keys"),
+                &cover.pictured(&renderer).unwrap(),
+            );
+        }
+
+        for (name, colour, at, is_unfolded) in [
+            ("picked", lilac, (0.4, 0.3), false),
+            ("picked-unfolded", lilac, (0.4, 0.15), true),
+            ("picked-past-srgb", orange_past_srgb, (0.9, 0.3), false),
+            (
+                "picked-past-srgb-unfolded",
+                orange_past_srgb,
+                (0.9, 0.85),
+                true,
+            ),
+        ] {
+            let measure = Offscreen::<Picked>::measure_of(&renderer, &settings);
+            let picked = Picked::of(colour, ColourFormat::Hex, lately.to_vec())
+                .in_text_of(&settings)
+                .at(at);
+
+            let mut window = Offscreen::of(picked, &settings, measure);
+
+            window.is_sized(SCREEN.width as u32, SCREEN.height as u32);
+
+            if is_unfolded {
+                let _ = window.pictured(&renderer).unwrap();
+
+                window.says(picked::Message::Unfold);
+            }
+
+            window.waits(Duration::from_secs(1));
+
+            let drawn = window.pictured(&renderer).unwrap();
+
+            save(
+                name,
+                &crate::pointer::laid_over(&behind.copied(), &drawn, Point::default()),
+            );
+        }
     }
 }

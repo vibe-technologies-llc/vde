@@ -10,6 +10,7 @@ use std::{
     rc::Rc,
     sync::{Arc, mpsc::channel},
     thread,
+    time::Duration,
 };
 
 use parking_lot::Mutex;
@@ -96,6 +97,14 @@ impl Launcher {
             }
 
             Does::Locks => self.begin_by(|| rung(Bell::lock), desk),
+
+            Does::PicksAColor => {
+                const UNTIL_THE_SEARCH_IS_GONE: Duration = Duration::from_millis(250);
+
+                vde_search::pick_a_color(UNTIL_THE_SEARCH_IS_GONE);
+                desk.close();
+            }
+
             Does::SwitchesPerson => self.begin_by(|| rung(Bell::lock_for_another), desk),
 
             Does::Ends(ending) => {
@@ -312,6 +321,7 @@ impl App for Launcher {
                 Does::Copies(_)
                 | Does::Locks
                 | Does::SwitchesPerson
+                | Does::PicksAColor
                 | Does::Ends(_)
                 | Does::Begins(_) => command,
             }

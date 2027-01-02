@@ -74,6 +74,14 @@ pub fn arrows<M>(
     )
 }
 
+pub fn steps<M: 'static>(moved: fn(i32, i32) -> M) -> impl Iterator<Item = Command<M>> {
+    arrows(moved, moved).filter(|command| {
+        command
+            .chord
+            .is_some_and(|chord| !chord.held.has(Modifiers::SHIFT))
+    })
+}
+
 pub fn choosing<M>(chooses: fn(bool) -> M) -> [Command<M>; 2] {
     [
         (Icon::Down, words::choose_the_next(), true, Key::PageDown),

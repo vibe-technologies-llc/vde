@@ -51,6 +51,7 @@ pub enum Command {
     OpenATerminal,
     OpenTheTaskManager,
     ChooseWhatTheScreensShow,
+    PickAColor,
     BeginAProgram {
         place: usize,
     },

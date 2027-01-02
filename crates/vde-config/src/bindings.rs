@@ -5,6 +5,7 @@ use vde_core::{Chord, Holding, Key, Modifiers};
 
 pub const THE_TASK_MANAGER: &str = "vde:task-manager";
 pub const THE_SECOND_SCREEN: &str = "vde:second-screen";
+pub const THE_COLOR_PICKER: &str = "vde:color-picker";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -59,6 +60,7 @@ pub enum Does {
     PictureOfTheScreen,
     PictureOfTheWindow,
     Film,
+    PickAColor,
     Enlarge,
     Reduce,
     UsualSize,
@@ -204,7 +206,7 @@ impl Numbers {
 }
 
 impl Does {
-    pub const ALL: [Self; 55] = [
+    pub const ALL: [Self; 56] = [
         Self::SwitchWindows,
         Self::SwitchWindowsBack,
         Self::SwitchWindowsOfTheProgram,
@@ -255,6 +257,7 @@ impl Does {
         Self::PictureOfTheScreen,
         Self::PictureOfTheWindow,
         Self::Film,
+        Self::PickAColor,
         Self::Enlarge,
         Self::Reduce,
         Self::UsualSize,
@@ -314,6 +317,7 @@ impl Does {
             Self::PictureOfTheScreen => "shift+print",
             Self::PictureOfTheWindow => "alt+print",
             Self::Film => "shift+super+r",
+            Self::PickAColor => "shift+super+c",
             Self::Enlarge => "super+plus",
             Self::Reduce => "super+minus",
             Self::UsualSize => "super+0",

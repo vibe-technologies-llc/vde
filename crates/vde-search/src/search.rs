@@ -20,6 +20,7 @@ pub enum Does {
     Copies(String),
     Locks,
     SwitchesPerson,
+    PicksAColor,
     Ends(Ending),
     Begins(Box<Entry>),
     OpensAPage(Page),
@@ -188,8 +189,20 @@ impl Search {
             does: Does::SwitchesPerson,
         });
 
+        let picks = is_called(
+            [words::color_picker(), words::color_picker_also()],
+            &self.sought,
+        )
+        .then(|| Finding {
+            icon: Icon::Palette,
+            text: words::color_picker().to_owned(),
+            about: String::new(),
+            does: Does::PicksAColor,
+        });
+
         lock.into_iter()
             .chain(switches)
+            .chain(picks)
             .chain(
                 ends.filter(|ending| {
                     is_called([ending.name(), ending.also_called()], &self.sought)
@@ -390,6 +403,15 @@ mod tests {
         for typed in ["switch", "change user", "switch user"] {
             assert!(found(&mut search, typed), "{typed}");
         }
+    }
+
+    #[test]
+    fn a_color_is_picked_by_any_of_the_usual_names() {
+        for typed in ["color", "pick col", "colour picker", "eyedropper"] {
+            assert!(done_by(typed).contains(&Does::PicksAColor), "{typed}");
+        }
+
+        assert!(!done_by("co").contains(&Does::PicksAColor));
     }
 
     #[test]

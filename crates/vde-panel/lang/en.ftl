@@ -165,6 +165,7 @@ panel-icon-power = Battery and power
 start-settings = Start menu settings
 hide-from-start = Hide from Start
 quick-take-one = Choose area
+quick-pick-a-color = Pick from screen
 keyboard-settings = Keyboard settings
 start-menu = Start menu
 background-apps = Background apps

@@ -34,6 +34,7 @@ pub fn name_of_a_tile(tile: QuickTile) -> &'static str {
         QuickTile::Dark => words::quick_dark(),
         QuickTile::Screenshot => words::quick_screenshot(),
         QuickTile::Recording => words::quick_recording(),
+        QuickTile::ColorPicker => words::quick_color_picker(),
     }
 }
 
@@ -49,6 +50,7 @@ pub const fn icon_of_a_tile(tile: QuickTile) -> Icon {
         QuickTile::Dark => Icon::Look,
         QuickTile::Screenshot => Icon::Camera,
         QuickTile::Recording => Icon::Film,
+        QuickTile::ColorPicker => Icon::Palette,
     }
 }
 

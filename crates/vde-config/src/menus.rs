@@ -24,6 +24,7 @@ pub enum QuickTile {
     Dark,
     Screenshot,
     Recording,
+    ColorPicker,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -52,7 +53,7 @@ impl QuickPart {
 }
 
 impl QuickTile {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Network,
         Self::Bluetooth,
         Self::Tunnels,
@@ -63,6 +64,7 @@ impl QuickTile {
         Self::Dark,
         Self::Screenshot,
         Self::Recording,
+        Self::ColorPicker,
     ];
     const USUALLY: [Self; 6] = [
         Self::Network,

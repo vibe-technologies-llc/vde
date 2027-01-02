@@ -23,5 +23,7 @@ stop-and-restart = Stop it and restart?
 stop-and-turn-off = Stop it and turn off?
 cannot-be-stopped = “{ $what }” cannot be interrupted. Wait until it is finished.
 did-not-stop = “{ $what }” did not stop, so nothing was closed.
+color-picker = Color picker
+color-picker-also = pick color, colour picker, pick colour, eyedropper, pipette
 switch-person-also = switch user, change user, sign in as another user
 somebody-else-is-signed-in = Another user is signed in. Their unsaved work will be lost.

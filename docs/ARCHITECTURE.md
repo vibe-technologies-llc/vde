@@ -258,6 +258,19 @@ Pictures are kept as PNG, WebP without loss or JPEG, and copied as PNG always. T
 where it was: `[pictures] last-part` names it as every screen it touched saw it, so it follows a screen that was moved,
 and what is left of it is offered where one is gone.
 
+**A color is picked from the same still pictures** (`vde-shot colour`, `cover.rs`), for a program that asks over the portal and for the person, from the
+search, a tile of the quick settings or Super+Shift+C. The glass follows the pointer or the arrows, which go on over to the next screen, and the
+wheel takes the mean of 3 by 3 or 5 by 5 pixels. What it finds is what the program painted, as night light, HDR and the profile of the
+screen stay out of captures. Every screen is taken a second time in linear light that nothing clips (`light.rs`, half floats over `vde_film_colours_v1`), so a color past sRGB is told as
+one and written exactly in OKLCH and `color(display-p3 …)`; hex, RGB and HSL give the nearest within sRGB, as does the portal. That picture stays in the memory the
+compositor wrote, and only the pixels in the glass are read. Where it does not come within half a second, colors are told within sRGB. A window
+that hides from screenshots is black in every capture, so what is black in the uppermost window there is no color but the name of that window (`hidden.rs`).
+
+**What was picked is copied at once, and no window opens** (`picked.rs`). A bar where it was picked says so and unfolds to the formats, the contrast that WCAG asks for
+and the last eight, which lie in `$XDG_RUNTIME_DIR/vde-colors` and go with the session. It lies over the desktop on a surface of its own as large as the
+screen, so a click elsewhere puts it away, and another pick puts away the one before. The words are kept in the clipboard by a process that outlives the bar. What is
+remembered in the settings is the format copied last and how many pixels are taken.
+
 **A picture is marked at its own size, and what is seen is what is saved.** The editor (`vde-shot edit`) holds the
 picture in tiles and draws the marks into them itself, so that the window only shows those very pixels and saving puts
 them side by side. A stroke redraws the tiles it changes and no others. A step keeps what those tiles held before, never

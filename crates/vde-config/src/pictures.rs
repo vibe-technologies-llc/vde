@@ -64,6 +64,26 @@ pub enum PictureFile {
     Webp,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ColourFormat {
+    #[default]
+    Hex,
+    Rgb,
+    Hsl,
+    Oklch,
+    Css,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ColourSample {
+    #[default]
+    One,
+    Three,
+    Five,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct LastPart {
@@ -104,6 +124,57 @@ pub struct Pictures {
     pub recent: Vec<Marking>,
     pub file: PictureFile,
     pub last_part: Option<LastPart>,
+    pub colour_format: ColourFormat,
+    pub colour_sample: ColourSample,
+}
+
+impl ColourFormat {
+    pub const ALL: [Self; 5] = [Self::Hex, Self::Rgb, Self::Hsl, Self::Oklch, Self::Css];
+
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Hex => Self::Rgb,
+            Self::Rgb => Self::Hsl,
+            Self::Hsl => Self::Oklch,
+            Self::Oklch => Self::Css,
+            Self::Css => Self::Hex,
+        }
+    }
+}
+
+impl ColourSample {
+    pub const ALL: [Self; 3] = [Self::One, Self::Three, Self::Five];
+
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::One => Self::Three,
+            Self::Three => Self::Five,
+            Self::Five => Self::One,
+        }
+    }
+
+    #[must_use]
+    pub const fn grown(self, is_larger: bool) -> Self {
+        match (self, is_larger) {
+            (Self::One, true) | (Self::Five, false) => Self::Three,
+            (Self::Three | Self::Five, true) => Self::Five,
+            (Self::One | Self::Three, false) => Self::One,
+        }
+    }
+
+    pub const fn reach(self) -> i32 {
+        match self {
+            Self::One => 0,
+            Self::Three => 1,
+            Self::Five => 2,
+        }
+    }
+
+    pub const fn across(self) -> i32 {
+        2 * self.reach() + 1
+    }
 }
 
 impl LastPart {
@@ -160,6 +231,8 @@ impl Default for Pictures {
             recent: Vec::new(),
             file: PictureFile::default(),
             last_part: None,
+            colour_format: ColourFormat::default(),
+            colour_sample: ColourSample::default(),
         }
     }
 }

@@ -16,7 +16,7 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun: the PDF reader, the color picker, the
+- Begun: the PDF reader, the
   keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
 - Begun on a third computer: the phone as a touchpad, a keyboard and a remote for a talk, FTP and SFTP in `vde-fetching`, programs left out of a tunnel of WireGuard or only they within, a check that no window goes without, and everything pressed without a pointer, by letters.
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
@@ -170,6 +170,7 @@ the settings say so. For one in a sandbox it is a wall.
 - [L] System security: what only the kernel's command line sets, such as lockdown from the first moment, `init_on_free`, `slab_nomerge`, `module.sig_enforce`, IOMMU and the mitigations of the processor. The
   loader is recognised (systemd-boot, GRUB, Limine, rEFInd, a unified kernel image), changed by its own means, and the entry that started this time stays to go back to. Where the loader is
   not known, the words to add are shown to be copied and nothing is written.
+- [S] The color picker tried on real screens: one whose colors reach past sRGB with a picture of Display P3 on it, one in HDR, and two of different scales that the arrows go across.
 - [S] The codec of a Bluetooth device tried with real headphones: changed, refused, from music to a call and back, taken back, and connected anew. No device was
   there when it was built.
 - [M] AirPods and the headphones like them tried with real ones, as none were there when they were built: that BlueZ hands the line over, left and right are not swapped, each model offers

@@ -1,23 +1,55 @@
 use vde_core::{Picture, Rgb};
 use vde_toolkit::{
+    config::ColourFormat,
     widgets,
     widgets::{Coming, Entrance, Ink, Rect, Sketch, named},
 };
 
-use crate::{part::colour_at, placing};
+use crate::{
+    colours::{self, Colour},
+    part::colour_at,
+    placing,
+};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Told {
-    Place,
-    Colour,
+pub struct Glass<'a> {
+    pub picture: &'a Picture,
+    pub pixel: (i32, i32),
+    pub is_wide: bool,
+    pub reach: i32,
+    pub colour: [u8; 3],
+    pub written: String,
+    pub below: String,
+}
+
+impl<'a> Glass<'a> {
+    pub fn over(picture: &'a Picture, pixel: (i32, i32), place: (i32, i32)) -> Option<Self> {
+        let colour = colour_at(picture, pixel)?;
+
+        Some(Self {
+            picture,
+            pixel,
+            is_wide: false,
+            reach: 0,
+            colour,
+            written: colours::written(Colour::plain(colour), ColourFormat::Hex),
+            below: format!("{}, {}", place.0, place.1),
+        })
+    }
 }
 
 pub fn draw(
     screen: Rect,
     on: &mut Sketch<'_>,
-    (picture, (x, y)): (&Picture, (i32, i32)),
+    Glass {
+        picture,
+        pixel: (x, y),
+        is_wide,
+        reach: sampled,
+        colour: [red, green, blue],
+        written,
+        below,
+    }: Glass<'_>,
     pointer: (f32, f32),
-    (place, tells): ((i32, i32), Told),
 ) {
     const DOWN: i32 = 7;
     const SIDE: f32 = 9.0;
@@ -30,13 +62,7 @@ pub fn draw(
     const WHITE: Rgb = Rgb::new(255, 255, 255);
     const CELLS_OF_A_CORNER: i32 = 2;
 
-    let Some([red, green, blue]) = colour_at(picture, (x, y)) else {
-        return;
-    };
-    let reach = match tells {
-        Told::Place => DOWN,
-        Told::Colour => DOWN + 2,
-    };
+    let reach = if is_wide { DOWN + 2 } else { DOWN };
     let side = on.of(SIDE).round().max(1.0);
 
     let across = side * (2 * reach + 1) as f32;
@@ -95,12 +121,12 @@ pub fn draw(
     }
 
     let middle = Rect::new(
-        glass.x + reach as f32 * side,
-        glass.y + DOWN as f32 * side,
-        side,
-        side,
+        glass.x + (reach - sampled) as f32 * side,
+        glass.y + (DOWN - sampled) as f32 * side,
+        side * (2 * sampled + 1) as f32,
+        side * (2 * sampled + 1) as f32,
     );
-    let in_the_middle = ((side - thin) / 2.0).floor();
+    let in_the_middle = ((middle.width - thin) / 2.0).floor();
 
     for line in [
         Rect::new(middle.x + in_the_middle, glass.y, thin, middle.y - glass.y),
@@ -151,18 +177,7 @@ pub fn draw(
 
     on.fill(at, Rgb::new(red, green, blue), on.of(3.0));
     on.border(at, wear.line, on.of(3.0), thin);
-    on.left(
-        beside_the_sample,
-        &format!("#{red:02X}{green:02X}{blue:02X}"),
-        Ink::of(wear.text, wear.bar),
-    );
-    on.left(
-        place_row,
-        &match tells {
-            Told::Place => format!("{}, {}", place.0, place.1),
-            Told::Colour => format!("rgb {red}, {green}, {blue}"),
-        },
-        Ink::of(wear.faint, wear.bar).small(),
-    );
+    on.left(beside_the_sample, &written, Ink::of(wear.text, wear.bar));
+    on.left(place_row, &below, Ink::of(wear.faint, wear.bar).small());
     on.entered();
 }

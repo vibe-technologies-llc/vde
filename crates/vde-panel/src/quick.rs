@@ -75,6 +75,7 @@ pub enum Asked {
     NotLetFly(String),
     Warm(bool),
     Takes(Knob),
+    PicksAColor,
     Stands(Option<Place>),
     Remembered(Option<Aeroplane>),
     Tick,
@@ -475,6 +476,11 @@ impl Quick {
 
             QuickTile::Screenshot => Some(Part::Switch(pressed(Knob::Picture))),
             QuickTile::Recording => Some(Part::Switch(pressed(Knob::Film))),
+            QuickTile::ColorPicker => Some(Part::Switch(Switch {
+                about: words::quick_pick_a_color().to_owned(),
+                means: Some(Message::Quick(Asked::PicksAColor)),
+                ..named()
+            })),
         };
 
         tile.map(Element::from).into_iter().collect()
@@ -597,7 +603,11 @@ fn menu_of_a_tile(tile: QuickTile) -> Menus<Message> {
             QuickTile::Quiet => Some(config::Page::Notifications),
             QuickTile::StaysLit => Some(config::Page::Rest),
             QuickTile::Dark => Some(config::Page::Appearance),
-            QuickTile::Screenshot | QuickTile::Recording => Some(config::Page::Pictures),
+
+            QuickTile::Screenshot | QuickTile::Recording | QuickTile::ColorPicker => {
+                Some(config::Page::Pictures)
+            }
+
             QuickTile::Airplane => None,
         }
     }

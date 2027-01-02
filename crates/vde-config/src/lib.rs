@@ -47,7 +47,7 @@ pub use crate::{
     aeroplane::Aeroplane,
     bindings::{
         AskedFor, Bindings, Does, Fixed, Numbered, Numbers, SuperAlone, SuperScroll,
-        THE_SECOND_SCREEN, THE_TASK_MANAGER, Taken,
+        THE_COLOR_PICKER, THE_SECOND_SCREEN, THE_TASK_MANAGER, Taken,
     },
     console::Console,
     corners::{Corners, InACorner},
@@ -71,7 +71,10 @@ pub use crate::{
     notifiers::Notifiers,
     of_day::{NotATime, OfDay},
     pages::Page,
-    pictures::{Afterwards, Backing, Filling, LastPart, Marking, PictureFile, Pictures, Stroked},
+    pictures::{
+        Afterwards, Backing, ColourFormat, ColourSample, Filling, LastPart, Marking, PictureFile,
+        Pictures, Stroked,
+    },
     powers::{Power, Powers, Strangers},
     protocols::{Kind, Offered, PROTOCOLS, Permitted, Protocol, WithoutEffect, without_effect},
     rules::{Allowed, Bar, Kinds, Large, Meets, OnDesktop, OpensAs, OpensAt, Reads, Rule, Ruled},

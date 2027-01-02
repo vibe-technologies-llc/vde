@@ -641,6 +641,7 @@ fn told(does: Does) -> (Group, &'static str) {
         Does::PictureOfTheScreen => (Group::Pictures, words::does_picture_screen()),
         Does::PictureOfTheWindow => (Group::Pictures, words::does_picture_window()),
         Does::Film => (Group::Pictures, words::does_film()),
+        Does::PickAColor => (Group::Pictures, words::does_pick_a_color()),
         Does::Enlarge => (Group::Magnifier, words::does_enlarge()),
         Does::Reduce => (Group::Magnifier, words::does_reduce()),
         Does::UsualSize => (Group::Magnifier, words::does_usual_size()),

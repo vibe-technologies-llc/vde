@@ -1018,6 +1018,14 @@ impl Settings {
                     .and_then(|last| last.serialize(ValueSerializer::new()).ok()),
             ),
             (
+                ["pictures", "colour-format"],
+                unless_usual(&self.pictures.colour_format, &usual.pictures.colour_format),
+            ),
+            (
+                ["pictures", "colour-sample"],
+                unless_usual(&self.pictures.colour_sample, &usual.pictures.colour_sample),
+            ),
+            (
                 ["pictures", "folder"],
                 self.pictures
                     .folder
@@ -2515,14 +2523,14 @@ mod tests {
 
     use crate::{
         Afterwards, Arranged, AskedFor, AxisRange, Backing, Bindings, Buttons, Captures, Clicks,
-        Clipboard, Codec, ColourRange, Colours, Comes, Corner, Corners, Crosses, Day, Degrees,
-        Depth, Desks, Detail, DeviceSound, Does, DrawingTablet, Ease, Editor, Error, Files,
-        Filling, Films, Fitting, Flash, FocusRing, Gamepad, GamepadButton, Glass, GlobalShortcuts,
-        Hearing, Hiding, Hours, Icons, InACorner, InTheMenu, InputCapture, Keyboard, Keyring,
-        LastPart, LetterSpacing, Lid, LineSpacing, Macro, MacroRepeat, MacroStep, MacroTrigger,
-        Magnifier, MagnifierShape, Marking, Motion, MouseButton, Movement, NightLight,
-        Notifications, Numbered, OfDay, Offered, OnDesktop, Opens, OpensAt, OwnText, Pace,
-        PageColours, PageFit, PageLayout, Painted, Panel, Part, Pdf, PenButton, PictureFile,
+        Clipboard, Codec, ColourFormat, ColourRange, ColourSample, Colours, Comes, Corner, Corners,
+        Crosses, Day, Degrees, Depth, Desks, Detail, DeviceSound, Does, DrawingTablet, Ease,
+        Editor, Error, Files, Filling, Films, Fitting, Flash, FocusRing, Gamepad, GamepadButton,
+        Glass, GlobalShortcuts, Hearing, Hiding, Hours, Icons, InACorner, InTheMenu, InputCapture,
+        Keyboard, Keyring, LastPart, LetterSpacing, Lid, LineSpacing, Macro, MacroRepeat,
+        MacroStep, MacroTrigger, Magnifier, MagnifierShape, Marking, Motion, MouseButton, Movement,
+        NightLight, Notifications, Numbered, OfDay, Offered, OnDesktop, Opens, OpensAt, OwnText,
+        Pace, PageColours, PageFit, PageLayout, Painted, Panel, Part, Pdf, PenButton, PictureFile,
         Pictures, Pointer, Power, Powers, Preferences, ProgramSound, QuickMenu, QuickPart,
         QuickTile, RemoteControl, Resampling, Rest, Rule, Ruled, Screen, ScreenWallpaper, Session,
         SessionPart, Settings, SideBySide, SidePart, Sorted, Sound, Start, StartButton, StartPage,
@@ -3203,6 +3211,8 @@ mod tests {
                         also: Vec::new(),
                     }],
                 }),
+                colour_format: ColourFormat::Oklch,
+                colour_sample: ColourSample::Five,
             },
             films: Films {
                 shows_the_pointer: false,

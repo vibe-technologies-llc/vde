@@ -68,7 +68,7 @@ use vde_toolkit::{
     App, Crew, Desk, Element, Heeded, Input, Keys, Leaf, Place, Ready, Seat, Shuffle, Stretches,
     config::{
         self, Aeroplane, Hiding, OwnSign, Panel as Taskbar, Part, Rule, SeenIcon, Settings, Shows,
-        StartStands, THE_SECOND_SCREEN, THE_TASK_MANAGER, taskbar::ClockShows,
+        StartStands, THE_COLOR_PICKER, THE_SECOND_SCREEN, THE_TASK_MANAGER, taskbar::ClockShows,
     },
     launched::StandsAt,
     sheet::Change,
@@ -1612,6 +1612,10 @@ impl Panel {
                 }
             }
 
+            Message::Run(command) if command == THE_COLOR_PICKER => {
+                vde_search::pick_a_color(Duration::ZERO);
+            }
+
             Message::Run(command) => Self::run(command, desk),
             Message::ShowTheDesktop => self.ring(Bell::show_the_desktop),
             Message::ShowAllWindows => self.ring(Bell::show_all_windows),
@@ -1968,6 +1972,8 @@ impl Panel {
     }
 
     fn asked_of_quick(&mut self, asked: quick::Asked, desk: &mut Desk<Message>) {
+        const UNTIL_THE_MENU_IS_GONE: Duration = Duration::from_millis(250);
+
         match asked {
             quick::Asked::Go(page) => self.turn_to_the_page(page, desk),
             quick::Asked::Unfold(fold) => self.quick.unfold(fold),
@@ -2003,9 +2009,12 @@ impl Panel {
 
             quick::Asked::NotLetFly(why) => self.is_not_let_fly(why),
 
-            quick::Asked::Takes(knob) => {
-                const UNTIL_THE_MENU_IS_GONE: Duration = Duration::from_millis(250);
+            quick::Asked::PicksAColor => {
+                desk.leave_the_leaf();
+                vde_search::pick_a_color(UNTIL_THE_MENU_IS_GONE);
+            }
 
+            quick::Asked::Takes(knob) => {
                 let post = desk.post();
 
                 desk.leave_the_leaf();

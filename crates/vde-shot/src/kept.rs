@@ -21,7 +21,10 @@ use jiff::ZonedDateTime;
 use vde_core::{Pixels, address_of};
 use vde_picture::Format;
 use vde_programs::{Mimes, Openers, own_folder};
-use vde_toolkit::config::{PictureFile, Pictures};
+use vde_toolkit::{
+    config::{PictureFile, Pictures},
+    wayland::Pass,
+};
 use vde_words::common;
 use wayland_client::Connection as Compositor;
 use zbus::{Connection, MatchRule, Message, MessageStream, Variant, block_on, message::Type};
@@ -375,6 +378,42 @@ pub fn hold() -> Result<()> {
 
     vde_toolkit::reached()?.keep_in_the_clipboard(vec![("image/png".to_owned(), bytes)])?;
     Ok(())
+}
+
+pub fn hold_the_words(words: &str) -> Result<()> {
+    const KINDS: [&str; 4] = [
+        "text/plain;charset=utf-8",
+        "text/plain",
+        "UTF8_STRING",
+        "STRING",
+    ];
+
+    let wire = vde_toolkit::reached()?;
+
+    lets_who_waits_go();
+    wire.keep_in_the_clipboard(
+        KINDS
+            .map(|kind| (kind.to_owned(), words.as_bytes().to_vec()))
+            .into(),
+    )?;
+    Ok(())
+}
+
+pub fn words_held(words: &str) -> Result<bool> {
+    if !vde_toolkit::reached()?.can_keep_in_the_clipboard()? {
+        return Ok(false);
+    }
+
+    let not_copied = |source| Error::NotCopied { source };
+    let mut holder = Command::new(env::current_exe().map_err(not_copied)?);
+
+    holder
+        .arg(crate::HOLDS_WORDS)
+        .arg(words)
+        .env_remove(Pass::ENTERED_WITH)
+        .stdout(Stdio::null());
+    crate::once_it_is_in(holder).map_err(not_copied)?;
+    Ok(true)
 }
 
 pub fn offer(path: &Path, offer: Offer) -> Result<()> {

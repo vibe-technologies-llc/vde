@@ -799,6 +799,7 @@ does-picture = Select area
 does-picture-screen = Full screen
 does-picture-window = Active window
 does-film = Start or stop screen recording
+does-pick-a-color = Color picker
 does-enlarge = Zoom in
 does-reduce = Zoom out
 does-usual-size = Reset zoom

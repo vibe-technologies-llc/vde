@@ -2,7 +2,7 @@ use std::{mem, time::Duration};
 
 use vde_config::{
     Does, Fixed, GamepadButton, MAX_STEPS, MAX_WHEEL_NOTCHES, MIN_REPEAT_ROUND_MS, Macro, MacroKey,
-    MacroRepeat, MacroStep, MacroTrigger, THE_SECOND_SCREEN, THE_TASK_MANAGER,
+    MacroRepeat, MacroStep, MacroTrigger, THE_COLOR_PICKER, THE_SECOND_SCREEN, THE_TASK_MANAGER,
 };
 use vde_core::{Chord, Edge, Modifiers};
 use vde_input::{Input, Knob};
@@ -1188,6 +1188,7 @@ impl Shell {
             Does::PictureOfTheScreen => strike_knob(self, Knob::PictureOfTheScreen),
             Does::PictureOfTheWindow => strike_knob(self, Knob::PictureOfTheWindow),
             Does::Film => strike_knob(self, Knob::Film),
+            Does::PickAColor => self.begin_a_program(THE_COLOR_PICKER),
             Does::Enlarge => self.macros.pending_lens.push(LensStep::Enlarge),
             Does::Reduce => self.macros.pending_lens.push(LensStep::Reduce),
             Does::UsualSize => self.macros.pending_lens.push(LensStep::UsualSize),

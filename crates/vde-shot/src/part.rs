@@ -191,11 +191,30 @@ pub fn colour_at<Held: Deref<Target = [u8]>>(
     Some([red, green, blue])
 }
 
+pub fn mean_around<Held: Deref<Target = [u8]>>(
+    pixels: &Pixels<Held>,
+    (x, y): (i32, i32),
+    reach: i32,
+) -> Option<[u8; 3]> {
+    let (sums, count) = (-reach..=reach)
+        .flat_map(|down| (-reach..=reach).map(move |right| (x + right, y + down)))
+        .filter_map(|at| colour_at(pixels, at))
+        .fold(([0_u32; 3], 0_u32), |(mut sums, count), colour| {
+            for (sum, part) in sums.iter_mut().zip(colour) {
+                *sum += u32::from(part);
+            }
+
+            (sums, count + 1)
+        });
+
+    (count > 0).then(|| sums.map(|sum| ((sum + count / 2) / count) as u8))
+}
+
 #[cfg(test)]
 mod tests {
     use vde_core::{Pixels, Rect, Size};
 
-    use super::{Share, colour_at};
+    use super::{Share, colour_at, mean_around};
 
     fn numbered(width: i32, height: i32) -> Pixels {
         Pixels {
@@ -204,6 +223,16 @@ mod tests {
                 .flat_map(|at| [at as u8, 1, 2, 255])
                 .collect(),
         }
+    }
+
+    #[test]
+    fn the_mean_is_of_the_pixels_around_that_are_there() {
+        let pixels = numbered(5, 4);
+
+        assert_eq!(mean_around(&pixels, (2, 1), 0), Some([2, 1, 7]));
+        assert_eq!(mean_around(&pixels, (2, 1), 1), Some([2, 1, 7]));
+        assert_eq!(mean_around(&pixels, (0, 0), 1), Some([2, 1, 3]));
+        assert_eq!(mean_around(&pixels, (20, 20), 1), None);
     }
 
     #[test]
