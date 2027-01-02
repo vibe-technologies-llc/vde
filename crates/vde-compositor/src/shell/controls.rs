@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use vde_core::{Point, Rect, Size};
-use vde_protocol::server::vde_film_v1::VdeFilmV1;
+use vde_protocol::server::vde_film_v1::{Ear, VdeFilmV1};
 use vde_widgets::{Measure, Rect as Spot};
 use vde_wm::Placement;
 
@@ -10,6 +10,7 @@ use super::{
     carried::Fade,
     filling::{Spoilt, Stale},
     filmed::Around,
+    films::Clock,
     screens::Screen,
     seat::LEFT,
 };
@@ -18,17 +19,30 @@ use crate::words;
 const LASTS: u32 = 200;
 const FOLDS_IN: u32 = 220;
 const CALM_AFTER: Duration = Duration::from_secs(3);
+pub const LEVELS: usize = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlPart {
     Body,
     Pause,
+    Computer,
+    Microphone,
     Stop,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Hearing {
+    pub computer: Option<bool>,
+    pub microphone: Option<bool>,
+    pub levels: [f32; LEVELS],
+    pub count: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ControlLook {
     pub seconds: u64,
+    pub kilobytes: Option<u32>,
+    pub hearing: Hearing,
     pub is_paused: bool,
     pub pointed: Option<ControlPart>,
     pub held: Option<ControlPart>,
@@ -47,7 +61,12 @@ pub struct ControlLayout {
     pub size: (f32, f32),
     pub dot: Spot,
     pub time: Spot,
+    pub size_of_the_film: Option<Spot>,
+    pub line: Spot,
     pub pause: Spot,
+    pub computer: Option<Spot>,
+    pub microphone: Option<Spot>,
+    pub wave: Option<Spot>,
     pub stop: Spot,
 }
 
@@ -87,13 +106,16 @@ struct Anchor<'a> {
 }
 
 impl ControlLayout {
-    pub fn of(measure: &Measure, seconds: u64, unfolded: f32) -> Self {
+    pub fn of(measure: &Measure, look: &ControlLook) -> Self {
         const HEIGHT: f32 = 40.0;
         const ASIDE: f32 = 13.0;
         const DOT: f32 = 9.0;
         const APART: f32 = 8.0;
         const ROUND_A_BUTTON: f32 = 5.0;
         const SIGN: f32 = 13.0;
+        const BETWEEN_BUTTONS: f32 = 3.0;
+        const LINE: f32 = 18.0;
+        const WAVE: (f32, f32) = (46.0, 20.0);
 
         let of = |length: f32| measure.of(length);
         let height = of(HEIGHT).max(measure.plain.height + of(2.0 * ROUND_A_BUTTON));
@@ -101,7 +123,7 @@ impl ControlLayout {
         let side = height - of(2.0 * ROUND_A_BUTTON);
         let top = of(ROUND_A_BUTTON);
 
-        let time = cells_of(&clock_of(seconds), measure).1.ceil();
+        let time = cells_of(&clock_of(look.seconds), measure).1.ceil();
         let dot = Spot::new(
             of(ASIDE),
             ((height - of(DOT)) / 2.0).round(),
@@ -112,11 +134,46 @@ impl ControlLayout {
         let time = Spot::new(dot.right() + of(APART), 0.0, time, height);
         let folded = time.right() + of(ASIDE);
 
-        let pause = Spot::new(time.right() + of(APART), top, side, side);
+        let size_of_the_film = look.kilobytes.map(|kilobytes| {
+            let wide = cells_of(&size_said(kilobytes), measure).1.ceil();
+
+            Spot::new(time.right() + of(APART), 0.0, wide, height)
+        });
+        let told = size_of_the_film.map_or(time.right(), |size| size.right());
+
+        let line = Spot::new(
+            (told + of(APART)).round(),
+            ((height - of(LINE)) / 2.0).round(),
+            of(1.0).max(1.0),
+            of(LINE),
+        );
+        let pause = Spot::new(line.right() + of(ROUND_A_BUTTON), top, side, side);
+        let mut reached = pause.right();
+
+        let mut button = |is_there: Option<bool>| {
+            is_there.map(|_| {
+                let spot = Spot::new(reached + of(BETWEEN_BUTTONS), top, side, side);
+
+                reached = spot.right();
+                spot
+            })
+        };
+        let computer = button(look.hearing.computer);
+        let microphone = button(look.hearing.microphone);
+
+        let wave = microphone.map(|microphone| {
+            Spot::new(
+                microphone.right() + of(ROUND_A_BUTTON),
+                ((height - of(WAVE.1)) / 2.0).round(),
+                of(WAVE.0),
+                of(WAVE.1),
+            )
+        });
+        let reached = wave.map_or(reached, |wave| wave.right() + of(ROUND_A_BUTTON));
         let words = measure.width_as(vde_widgets::Size::Plain, true, words::stop_recording());
 
         let stop = Spot::new(
-            pause.right() + of(ROUND_A_BUTTON),
+            reached + of(ROUND_A_BUTTON),
             top,
             (of(10.0) + of(SIGN) + of(8.0) + words + of(10.0)).ceil(),
             side,
@@ -125,12 +182,17 @@ impl ControlLayout {
 
         Self {
             size: (
-                (folded + (whole - folded) * unfolded).round().max(folded),
+                (folded + (whole - folded) * look.unfolded).round().max(folded),
                 height,
             ),
             dot,
             time,
+            size_of_the_film,
+            line,
             pause,
+            computer,
+            microphone,
+            wave,
             stop,
         }
     }
@@ -148,6 +210,10 @@ impl ControlLayout {
 
         if holds(&self.pause) {
             ControlPart::Pause
+        } else if self.computer.as_ref().is_some_and(holds) {
+            ControlPart::Computer
+        } else if self.microphone.as_ref().is_some_and(holds) {
+            ControlPart::Microphone
         } else if holds(&self.stop) {
             ControlPart::Stop
         } else {
@@ -156,15 +222,23 @@ impl ControlLayout {
     }
 }
 
-impl ControlLook {
-    const fn at_rest(seconds: u64, is_paused: bool) -> Self {
-        Self {
-            seconds,
-            is_paused,
-            pointed: None,
-            held: None,
-            unfolded: 0.0,
+impl Hearing {
+    fn hears(&mut self, ear: Ear, is_on: bool) {
+        match ear {
+            Ear::Computer => self.computer = Some(is_on),
+            Ear::Microphone => self.microphone = Some(is_on),
+            _ => {}
         }
+    }
+
+    fn is_as_loud_as(&mut self, loudness: f32) {
+        self.levels.rotate_left(1);
+        self.levels[LEVELS - 1] = loudness.clamp(0.0, 1.0).sqrt();
+        self.count = (self.count + 1) % LEVELS as u8;
+    }
+
+    fn falls_silent(&mut self) {
+        self.levels = [0.0; LEVELS];
     }
 }
 
@@ -226,17 +300,22 @@ impl Shell {
         let (control, clock) = (film.control.as_ref()?, film.clock?);
 
         let unfolded = eased(control.unfolds.at(now));
-        let layout = ControlLayout::of(&self.measured_by(), control.seconds, unfolded);
         let held = self.films.held.as_ref().filter(|held| held.film == *of);
+
+        let look = ControlLook {
+            seconds: control.seconds,
+            kilobytes: film.kilobytes,
+            hearing: film.hearing,
+            is_paused: !clock.is_running(),
+            pointed: control.pointed,
+            held: held.filter(|held| !held.is_carried).map(|held| held.part),
+            unfolded,
+        };
+        let layout = ControlLayout::of(&self.measured_by(), &look);
 
         Some(SeenControl {
             area: self.where_the_control_floats(control, &layout)?,
-            look: ControlLook {
-                pointed: control.pointed,
-                held: held.filter(|held| !held.is_carried).map(|held| held.part),
-                unfolded,
-                ..ControlLook::at_rest(control.seconds, !clock.is_running())
-            },
+            look,
             opacity: control.comes.at(now) * control.fades.at(now),
         })
     }
@@ -514,6 +593,49 @@ impl Shell {
             self.films.stale.join(was_on);
             self.films.stale.join(self.spoilt_by_controls());
         }
+
+        self.measure_what_is_seen();
+    }
+
+    fn measure_what_is_seen(&mut self) {
+        let may_be_seen = self.may_show_controls();
+
+        for film in &mut self.films.told {
+            let is_seen = may_be_seen
+                && film.hearing.microphone == Some(true)
+                && film.clock.is_some_and(Clock::is_running)
+                && film.control.as_ref().is_some_and(Control::is_unfolded);
+
+            if std::mem::replace(&mut film.is_measured, is_seen) != is_seen {
+                film.raw.measure(is_seen.into());
+
+                if !is_seen {
+                    film.hearing.falls_silent();
+                }
+            }
+        }
+    }
+
+    pub(super) fn a_film_hears(&mut self, film: &VdeFilmV1, ear: Ear, is_on: bool) {
+        if let Some(film) = self.films.told.iter_mut().find(|told| told.raw == *film) {
+            film.hearing.hears(ear, is_on);
+        }
+
+        self.the_control_was_stirred(film);
+        self.keep_the_controls();
+    }
+
+    pub(super) fn a_film_is_as_loud_as(&mut self, film: &VdeFilmV1, loudness: f32) {
+        let heard = self
+            .films
+            .told
+            .iter_mut()
+            .find(|told| told.raw == *film && told.is_measured);
+
+        if let Some(film) = heard {
+            film.hearing.is_as_loud_as(loudness);
+            self.films.stale.join(self.spoilt_by_controls());
+        }
     }
 
     pub(super) fn looks_at_the_controls_at(&self) -> Option<Duration> {
@@ -551,8 +673,7 @@ impl Shell {
                 return None;
             }
 
-            let layout =
-                ControlLayout::of(&self.measured_by(), seen.look.seconds, seen.look.unfolded);
+            let layout = ControlLayout::of(&self.measured_by(), &seen.look);
             let within = (
                 (at.x - seen.area.origin.x) as f32,
                 (at.y - seen.area.origin.y) as f32,
@@ -641,31 +762,47 @@ impl Shell {
     }
 
     fn does_what_was_pressed(&self, held: &Held) {
-        let is_running = self
+        let film = self
             .films
             .told
             .iter()
-            .find(|film| film.raw == held.film)
+            .find(|film| film.raw == held.film);
+        let is_running = film
             .and_then(|film| film.clock)
             .is_some_and(|clock| clock.is_running());
+        let hearing = film.map(|film| film.hearing).unwrap_or_default();
+
+        let turn = |ear: Ear, is_on: Option<bool>| {
+            if let Some(is_on) = is_on {
+                held.film.hear(ear, (!is_on).into());
+            }
+        };
 
         match held.part {
             ControlPart::Stop => held.film.stop(),
             ControlPart::Pause if is_running => held.film.pause(),
             ControlPart::Pause => held.film.resume(),
+            ControlPart::Computer => turn(Ear::Computer, hearing.computer),
+            ControlPart::Microphone => turn(Ear::Microphone, hearing.microphone),
             ControlPart::Body => {}
         }
     }
 
     fn carried_from_its_place(&self, of: &VdeFilmV1) -> Point {
+        let seen = self.seen_control(of, self.now);
         let found = self
             .films
             .told
             .iter()
             .find(|film| film.raw == *of)
             .and_then(|film| film.control.as_ref())
-            .and_then(|control| {
-                let layout = ControlLayout::of(&self.measured_by(), control.seconds, 1.0);
+            .zip(seen)
+            .and_then(|(control, seen)| {
+                let open = ControlLook {
+                    unfolded: 1.0,
+                    ..seen.look
+                };
+                let layout = ControlLayout::of(&self.measured_by(), &open);
                 let floats = self.where_the_control_floats(control, &layout)?;
                 let Anchor { place, size, .. } = self.anchor_of(&control.around, &layout)?;
 
@@ -720,6 +857,10 @@ impl Shell {
         self.films.stale.join(self.spoilt_by_controls());
         true
     }
+}
+
+pub fn size_said(kilobytes: u32) -> String {
+    vde_words::sized(u64::from(kilobytes) * 1000)
 }
 
 pub fn clock_of(seconds: u64) -> String {

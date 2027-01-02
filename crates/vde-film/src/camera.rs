@@ -2,7 +2,7 @@ use std::{
     fs,
     io::{self, Write},
     os::fd::{AsFd, BorrowedFd},
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -15,7 +15,7 @@ use vde_core::{DeviceNumber, Point, Rect, Size};
 use vde_filming::{Hears, Microphones, Sound, Writer};
 use vde_render::{Filmer, Studio, Together};
 use vde_status::Ear;
-use vde_wayland::{Cast, CastNews, FilmFrame, FilmWish, Pace, ToCast};
+use vde_wayland::{Cast, CastNews, FilmEar, FilmFrame, FilmWish, Pace, ToCast};
 
 use crate::{
     door::Door,
@@ -26,6 +26,8 @@ use crate::{
 const AT_MOST_A_SECOND: u32 = 60;
 const BEGAN: &[u8] = b"it films\n";
 const STILL_FOR: Duration = Duration::from_secs(1);
+const SIZE_TOLD_EVERY: Duration = Duration::from_secs(1);
+const LOUDNESS_TOLD_EVERY: Duration = Duration::from_millis(66);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Piece {
@@ -78,6 +80,11 @@ pub struct Camera {
     pictures: u32,
     microphones: Option<Microphones>,
     sound: Option<Sound>,
+    ears: Vec<Ear>,
+    path: PathBuf,
+    size_told_at: Option<Instant>,
+    loudness_told_at: Option<Instant>,
+    is_measured: bool,
 }
 
 impl Lens {
@@ -293,11 +300,16 @@ impl Camera {
             pictures: 0,
             microphones: None,
             sound: None,
+            ears: Vec::new(),
+            path: PathBuf::new(),
+            size_told_at: None,
+            loudness_told_at: None,
+            is_measured: false,
         })
     }
 
     pub fn films(mut self, path: &Path, ears: Vec<Ear>) -> Result<()> {
-        let microphones = Microphones::of(ears.into_iter().map(listening).collect())?;
+        let microphones = Microphones::of(ears.iter().copied().map(listening).collect())?;
         let writer = Writer::begin(
             path,
             self.filmer.size(),
@@ -306,6 +318,8 @@ impl Camera {
         )?;
 
         self.microphones = microphones;
+        self.ears = ears;
+        self.path = path.to_path_buf();
 
         let went = self.runs(&writer);
 
@@ -376,6 +390,8 @@ impl Camera {
                 return Ok(());
             }
 
+            self.tell_how_it_goes(Instant::now());
+
             let taken = taken.filter(|_| self.together.is_none());
 
             if let Some((_, at, shown)) = taken {
@@ -428,6 +444,8 @@ impl Camera {
             match wish {
                 FilmWish::Pause => self.rests(Instant::now()),
                 FilmWish::Resume => self.goes_on(Instant::now()),
+                FilmWish::Hear(ear, is_on) => self.hears(*ear, *is_on),
+                FilmWish::Measure(is_measured) => self.is_measured = *is_measured,
                 FilmWish::Stop => {}
             }
         }
@@ -461,6 +479,44 @@ impl Camera {
         }
 
         self.tell_the_time(now);
+    }
+
+    fn hears(&self, ear: FilmEar, is_on: bool) {
+        let place = self.ears.iter().position(|own| named(*own) == Some(ear));
+
+        if let (Some(place), Some(sound), Some(first)) = (place, &self.sound, self.lenses.first()) {
+            sound.is_silenced(place, !is_on);
+            first.cast.hears(ear, is_on);
+        }
+    }
+
+    fn tell_how_it_goes(&mut self, now: Instant) {
+        let Some(first) = self.lenses.first().filter(|_| self.pictures > 0) else {
+            return;
+        };
+
+        if is_due(self.size_told_at, SIZE_TOLD_EVERY, now) {
+            self.size_told_at = Some(now);
+
+            if let Ok(known) = fs::metadata(&self.path) {
+                first.cast.has_grown_to(known.len());
+            }
+        }
+
+        if let Some(ear) = self.ear_that_is_measured()
+            && let Some(sound) = &self.sound
+            && is_due(self.loudness_told_at, LOUDNESS_TOLD_EVERY, now)
+        {
+            self.loudness_told_at = Some(now);
+            first.cast.is_as_loud_as(sound.loudest_since_last_asked(ear));
+        }
+    }
+
+    fn ear_that_is_measured(&self) -> Option<usize> {
+        self.ears
+            .iter()
+            .position(|ear| *ear == Ear::Microphone)
+            .filter(|_| self.is_measured && self.rests_since.is_none())
     }
 
     fn tell_the_time(&self, now: Instant) {
@@ -614,6 +670,10 @@ impl Camera {
 
         if let Some(first) = self.lenses.first() {
             first.shows_its_control(self.part, film);
+
+            for ear in self.ears.iter().copied().filter_map(named) {
+                first.cast.hears(ear, true);
+            }
         }
 
         self.tell_the_time(Instant::now());
@@ -650,6 +710,11 @@ impl Camera {
                 .min(),
             self.last.map(|_| still),
             self.is_filmed_in(),
+            self.ear_that_is_measured().map(|_| {
+                self.loudness_told_at.map_or(Duration::ZERO, |at| {
+                    LOUDNESS_TOLD_EVERY.saturating_sub(at.elapsed())
+                })
+            }),
         ]
         .into_iter()
         .flatten()
@@ -703,6 +768,18 @@ fn rest_after(refused_times: u32) -> Duration {
     FIRST
         .saturating_mul(1 << refused_times.saturating_sub(1).min(5))
         .min(LONGEST)
+}
+
+const fn named(ear: Ear) -> Option<FilmEar> {
+    match ear {
+        Ear::Computer => Some(FilmEar::Computer),
+        Ear::Microphone => Some(FilmEar::Microphone),
+        Ear::Source(_) => None,
+    }
+}
+
+fn is_due(last: Option<Instant>, every: Duration, now: Instant) -> bool {
+    last.is_none_or(|last| now.saturating_duration_since(last) >= every)
 }
 
 fn listening(ear: Ear) -> Hears {

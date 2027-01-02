@@ -9,7 +9,7 @@ use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, WEnum, backend::
 
 use super::{
     Shell,
-    controls::{Control, Held, Leaving},
+    controls::{Control, Hearing, Held, Leaving},
     filling::Stale,
     filmed::Around,
     sandbox::Visitor,
@@ -26,6 +26,9 @@ pub(super) struct Film {
     pub raw: VdeFilmV1,
     pub clock: Option<Clock>,
     pub control: Option<Control>,
+    pub kilobytes: Option<u32>,
+    pub hearing: Hearing,
+    pub is_measured: bool,
     client: ClientId,
     who: Who,
 }
@@ -286,6 +289,9 @@ impl Shell {
             raw,
             clock: None,
             control: None,
+            kilobytes: None,
+            hearing: Hearing::default(),
+            is_measured: false,
             client: client.id(),
             who: Who {
                 origin: self.origin_of_the_film(&client.id()),
@@ -368,6 +374,21 @@ impl Dispatch<VdeFilmV1, ()> for Shell {
 
             vde_film_v1::Request::Rests { milliseconds } => {
                 shell.the_film_is_timed(raw, milliseconds, false);
+            }
+
+            vde_film_v1::Request::Grows { kilobytes } => {
+                if let Some(film) = shell.films.told.iter_mut().find(|film| film.raw == *raw) {
+                    film.kilobytes = Some(kilobytes);
+                }
+            }
+
+            vde_film_v1::Request::Hears {
+                ear: WEnum::Value(ear),
+                on,
+            } => shell.a_film_hears(raw, ear, on != 0),
+
+            vde_film_v1::Request::IsAsLoudAs { thousandths } => {
+                shell.a_film_is_as_loud_as(raw, thousandths as f32 / 1000.0);
             }
 
             _ => {}

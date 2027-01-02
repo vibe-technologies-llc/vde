@@ -562,7 +562,7 @@ impl Shell {
         const SCALES: u32 = 1;
         const PARTS: u32 = 1;
         const X11: u32 = 2;
-        const FILMS: u32 = 2;
+        const FILMS: u32 = 3;
         const ASKING: u32 = 3;
         const MACROS: u32 = 1;
         const PASSES: u32 = 2;

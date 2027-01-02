@@ -39,12 +39,17 @@ struct Desk {
     rests_since: Option<Instant>,
 }
 
+#[derive(Default)]
+struct Dial {
+    is_silent: AtomicBool,
+    loudest: AtomicU32,
+}
+
 struct Shared {
     desk: Mutex<Desk>,
     ends: Condvar,
     is_over: AtomicBool,
-    is_silent: AtomicBool,
-    loudness: AtomicU32,
+    dials: Vec<Dial>,
 }
 
 pub struct Microphones {
@@ -80,6 +85,19 @@ impl Kept {
     }
 }
 
+impl Dial {
+    fn hears(&self, samples: &mut [f32]) {
+        if self.is_silent.load(Ordering::Relaxed) {
+            samples.fill(0.0);
+        }
+
+        let before = f32::from_bits(self.loudest.load(Ordering::Relaxed));
+
+        self.loudest
+            .store(peak_of(samples).max(before).to_bits(), Ordering::Relaxed);
+    }
+}
+
 impl Desk {
     fn time_at(&self, now: Instant, begun: Instant) -> Duration {
         self.rests_since
@@ -88,13 +106,21 @@ impl Desk {
             .saturating_sub(self.rested)
     }
 
-    fn next(&mut self) -> Vec<f32> {
+    fn next(&mut self, dials: &[Dial]) -> Vec<f32> {
         let mut mixed = vec![0.0; OF_A_PACKET * CHANNELS];
+        let mut heard = vec![0.0; OF_A_PACKET * CHANNELS];
 
-        for kept in &mut self.kept {
-            let there = kept.samples.len().min(mixed.len());
+        for (kept, dial) in self.kept.iter_mut().zip(dials) {
+            let there = kept.samples.len().min(heard.len());
 
-            for (into, sample) in mixed.iter_mut().zip(kept.samples.drain(..there)) {
+            for (into, sample) in heard.iter_mut().zip(kept.samples.drain(..there)) {
+                *into = sample;
+            }
+
+            heard[there..].fill(0.0);
+            dial.hears(&mut heard);
+
+            for (into, sample) in mixed.iter_mut().zip(&heard) {
                 *into += sample;
             }
         }
@@ -137,8 +163,7 @@ impl Microphones {
             }),
             ends: Condvar::new(),
             is_over: AtomicBool::new(false),
-            is_silent: AtomicBool::new(false),
-            loudness: AtomicU32::new(0),
+            dials: self.ears.iter().map(|_| Dial::default()).collect(),
         });
 
         for (place, ear) in self.ears.into_iter().enumerate() {
@@ -173,12 +198,16 @@ impl Microphones {
 }
 
 impl Sound {
-    pub fn is_silenced(&self, is_silent: bool) {
-        self.shared.is_silent.store(is_silent, Ordering::Relaxed);
+    pub fn is_silenced(&self, ear: usize, is_silent: bool) {
+        if let Some(dial) = self.shared.dials.get(ear) {
+            dial.is_silent.store(is_silent, Ordering::Relaxed);
+        }
     }
 
-    pub fn loudness(&self) -> f32 {
-        f32::from_bits(self.shared.loudness.load(Ordering::Relaxed))
+    pub fn loudest_since_last_asked(&self, ear: usize) -> f32 {
+        self.shared.dials.get(ear).map_or(0.0, |dial| {
+            f32::from_bits(dial.loudest.swap(0, Ordering::Relaxed))
+        })
     }
 
     pub fn rests(&self, now: Instant) {
@@ -236,15 +265,7 @@ fn code(mut coder: OpusEncoder, shared: &Shared, begun: Instant, says: &Says) {
             }
         }
 
-        let mut mixed = desk.next();
-
-        if shared.is_silent.load(Ordering::Relaxed) {
-            mixed.fill(0.0);
-        }
-
-        shared
-            .loudness
-            .store(peak_of(&mixed).to_bits(), Ordering::Relaxed);
+        let mixed = desk.next(&shared.dials);
 
         parking_lot::MutexGuard::unlocked(&mut desk, || {
             let coded = coder.encode(&mixed, OF_A_PACKET, &mut packet);
@@ -285,17 +306,21 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use super::{CHANNELS, Desk, Kept, Microphones, OF_A_PACKET, RATE, WAITS_FOR_LATE_ONES};
+    use super::{CHANNELS, Desk, Dial, Hears, Kept, Microphones, OF_A_PACKET, RATE, WAITS_FOR_LATE_ONES};
     use crate::writer::Said;
 
     #[test]
-    fn what_is_heard_is_coded_and_how_loud_it_was_is_told_until_it_is_silenced() {
+    fn what_is_heard_is_coded_and_how_loud_each_was_is_told_until_it_is_silenced() {
+        fn as_loud_as(loudness: f32) -> Hears {
+            Box::new(move |hears| {
+                while hears(&[loudness; OF_A_PACKET * CHANNELS]) {
+                    thread::sleep(Duration::from_millis(20));
+                }
+            })
+        }
+
         let (says, said) = sync_channel(64);
-        let microphones = Microphones::of(vec![Box::new(|hears| {
-            while hears(&[0.5; OF_A_PACKET * CHANNELS]) {
-                thread::sleep(Duration::from_millis(20));
-            }
-        })])
+        let microphones = Microphones::of(vec![as_loud_as(0.25), as_loud_as(0.5)])
         .unwrap()
         .unwrap();
 
@@ -310,16 +335,23 @@ mod tests {
             next();
         }
 
-        assert!(sound.loudness() > 0.4);
+        assert_eq!(
+            [0, 1, 2].map(|ear| sound.loudest_since_last_asked(ear)),
+            [0.25, 0.5, 0.0]
+        );
 
-        sound.is_silenced(true);
+        sound.is_silenced(1, true);
 
         let fell_silent = (0..100).any(|_| {
             next();
-            sound.loudness() < f32::EPSILON
+            sound.loudest_since_last_asked(1) < f32::EPSILON
         });
 
         assert!(fell_silent);
+
+        next();
+        next();
+        assert_eq!(sound.loudest_since_last_asked(0), 0.25);
 
         sound.ends(Instant::now());
     }
@@ -376,6 +408,7 @@ mod tests {
     #[test]
     fn two_that_are_heard_at_once_are_laid_over_each_other_and_never_too_loud() {
         let samples = [0.75; OF_A_PACKET * CHANNELS];
+        let dials = [Dial::default(), Dial::default()];
         let mut desk = Desk {
             kept: vec![Kept::default(), Kept::default()],
             ..Desk::default()
@@ -383,13 +416,13 @@ mod tests {
 
         desk.kept[0].hears(&samples, OF_A_PACKET, 0);
 
-        assert_eq!(desk.next()[7], 0.75);
+        assert_eq!(desk.next(&dials)[7], 0.75);
 
         desk.kept[0].hears(&samples, 2 * OF_A_PACKET, OF_A_PACKET);
         desk.kept[1].hears(&samples, 2 * OF_A_PACKET, OF_A_PACKET);
 
-        assert_eq!(desk.next()[7], 1.0);
-        assert_eq!(desk.next()[7], 0.0);
+        assert_eq!(desk.next(&dials)[7], 1.0);
+        assert_eq!(desk.next(&dials)[7], 0.0);
         assert_eq!(desk.taken, 3 * OF_A_PACKET);
     }
 

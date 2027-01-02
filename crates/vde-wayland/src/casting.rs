@@ -99,6 +99,14 @@ pub enum FilmWish {
     Stop,
     Pause,
     Resume,
+    Hear(FilmEar, bool),
+    Measure(bool),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilmEar {
+    Computer,
+    Microphone,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -370,7 +378,7 @@ impl Cast {
             colours: globals.bind(&handle, 1..=1, ()).ok(),
             colour: None,
             writing: None,
-            films: globals.bind(&handle, 2..=2, ()).ok(),
+            films: globals.bind(&handle, 2..=3, ()).ok(),
             film: None,
             queue,
             heard,
@@ -427,6 +435,36 @@ impl Cast {
             } else {
                 film.rests(milliseconds);
             }
+        }
+
+        let _ = self.queue.flush();
+    }
+
+    fn told_of_more(&self) -> Option<&VdeFilmV1> {
+        const SINCE: u32 = 3;
+
+        self.film.as_ref().filter(|film| film.version() >= SINCE)
+    }
+
+    pub fn has_grown_to(&self, bytes: u64) {
+        if let Some(film) = self.told_of_more() {
+            film.grows(u32::try_from(bytes / 1000).unwrap_or(u32::MAX));
+        }
+
+        let _ = self.queue.flush();
+    }
+
+    pub fn hears(&self, ear: FilmEar, is_on: bool) {
+        if let Some(film) = self.told_of_more() {
+            film.hears(ear.into(), is_on.into());
+        }
+
+        let _ = self.queue.flush();
+    }
+
+    pub fn is_as_loud_as(&self, loudness: f32) {
+        if let Some(film) = self.told_of_more() {
+            film.is_as_loud_as((loudness.clamp(0.0, 1.0) * 1000.0).round() as u32);
         }
 
         let _ = self.queue.flush();
@@ -921,6 +959,15 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, ()> for Heard {
     }
 }
 
+impl From<FilmEar> for vde_film_v1::Ear {
+    fn from(ear: FilmEar) -> Self {
+        match ear {
+            FilmEar::Computer => Self::Computer,
+            FilmEar::Microphone => Self::Microphone,
+        }
+    }
+}
+
 impl Dispatch<VdeFilmV1, ()> for Heard {
     fn event(
         heard: &mut Self,
@@ -934,6 +981,17 @@ impl Dispatch<VdeFilmV1, ()> for Heard {
             vde_film_v1::Event::Stop => Some(FilmWish::Stop),
             vde_film_v1::Event::Pause => Some(FilmWish::Pause),
             vde_film_v1::Event::Resume => Some(FilmWish::Resume),
+            vde_film_v1::Event::Measure { on } => Some(FilmWish::Measure(on != 0)),
+
+            vde_film_v1::Event::Hear {
+                ear: WEnum::Value(ear),
+                on,
+            } => match ear {
+                vde_film_v1::Ear::Computer => Some(FilmWish::Hear(FilmEar::Computer, on != 0)),
+                vde_film_v1::Ear::Microphone => Some(FilmWish::Hear(FilmEar::Microphone, on != 0)),
+                _ => None,
+            },
+
             _ => None,
         });
     }

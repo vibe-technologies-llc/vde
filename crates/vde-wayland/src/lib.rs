@@ -63,7 +63,7 @@ pub use crate::{
     canvas::{Canvas, Margins, Shown},
     carrying::{Carried, Carrier, Dragged, Hung},
     casting::{
-        Cast, CastNews, Depth, FilmWish, Gamut, Light, ScreenRegion, Sheet, ToCast, WindowHere,
+        Cast, CastNews, Depth, FilmEar, FilmWish, Gamut, Light, ScreenRegion, Sheet, ToCast, WindowHere,
         Writing, picture_of, picture_of_a_panel, windows_here,
     },
     clerk::Writes,

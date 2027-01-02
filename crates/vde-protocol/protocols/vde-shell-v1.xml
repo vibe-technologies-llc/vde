@@ -717,7 +717,7 @@
     </request>
   </interface>
 
-<interface name="vde_film_frames_v1" version="2">
+<interface name="vde_film_frames_v1" version="3">
     <description summary="frames what is filmed">
       Offered to the parts of the shell and to what they start themselves, such as the program that films.
     </description>
@@ -751,11 +751,15 @@
       <arg name="program" type="string" summary="the app it is for, empty if that is not known"/>
     </request>
   </interface>
-  <interface name="vde_film_v1" version="2">
+  <interface name="vde_film_v1" version="3">
     <description summary="a recording or a share">
-      A recording that says where it is made is given a small control there with its time, a button to pause and one to stop.
-      The control is seen on the screen alone and in no picture taken of it.
+      A recording that says where it is made is given a small control there with its time, its size, what it hears, a button to pause
+      and one to stop. The control is seen on the screen alone and in no picture taken of it.
     </description>
+    <enum name="ear" since="3">
+      <entry name="computer" value="0" summary="what the computer plays"/>
+      <entry name="microphone" value="1"/>
+    </enum>
     <request name="destroy" type="destructor">
       <description summary="says that it is over"/>
     </request>
@@ -779,6 +783,21 @@
       <description summary="says that the recording is paused"/>
       <arg name="milliseconds" type="uint" summary="how long it is by now"/>
     </request>
+    <request name="grows" since="3">
+      <description summary="says how large it is by now"/>
+      <arg name="kilobytes" type="uint"/>
+    </request>
+    <request name="hears" since="3">
+      <description summary="says that it can hear one of these and whether it does just now"/>
+      <arg name="ear" type="uint" enum="ear"/>
+      <arg name="on" type="uint" summary="0 while that is muted"/>
+    </request>
+    <request name="is_as_loud_as" since="3">
+      <description summary="says how loud the microphone was since this was last said">
+        Only said between measure with 1 and measure with 0.
+      </description>
+      <arg name="thousandths" type="uint" summary="of the loudest there can be"/>
+    </request>
     <event name="stop">
       <description summary="asks it to end and to keep what it has"/>
     </event>
@@ -787,6 +806,17 @@
     </event>
     <event name="resume">
       <description summary="asks it to go on"/>
+    </event>
+    <event name="hear" since="3">
+      <description summary="asks it to hear one of these or to mute it">
+        Followed by hears once it does.
+      </description>
+      <arg name="ear" type="uint" enum="ear"/>
+      <arg name="on" type="uint" summary="0 to mute it"/>
+    </event>
+    <event name="measure" since="3">
+      <description summary="says whether anybody sees how loud the microphone is"/>
+      <arg name="on" type="uint" summary="0 if nobody does, as at first"/>
     </event>
   </interface>
   <interface name="vde_film_frame_v1" version="1">
