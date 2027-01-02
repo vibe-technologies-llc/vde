@@ -13,6 +13,7 @@ use crate::{
 pub const GENERATION: u8 = 1;
 pub const PREFACE: usize = 5;
 pub const LONGEST_MESSAGE: usize = 1024;
+pub const FEATURE_BROWSE_FILES: u64 = 1 << 0;
 
 const SIGN: [u8; 3] = *b"VDE";
 const MEANT_FOR: &[u8] = b"vde-tether";
@@ -56,7 +57,7 @@ impl Speaks {
     pub const HERE: Self = Self {
         oldest: 1,
         newest: 1,
-        features: 0,
+        features: FEATURE_BROWSE_FILES,
     };
 }
 
@@ -109,6 +110,7 @@ pub enum Seat {
 pub enum Purpose {
     Words(Seat),
     Files(TransferId),
+    Browse(u64),
 }
 
 said! {
@@ -132,6 +134,7 @@ said! {
         2 errand: Option<u64>,
         3 files: Option<TransferId>,
         4 introduction: Option<Introduction>,
+        5 browse: Option<u64>,
     }
 }
 
@@ -227,9 +230,13 @@ impl ComputerProven {
             },
             files: match purpose {
                 Purpose::Files(transfer) => Some(transfer),
-                Purpose::Words(_) => None,
+                Purpose::Words(_) | Purpose::Browse(_) => None,
             },
             introduction,
+            browse: match purpose {
+                Purpose::Browse(session) => Some(session),
+                Purpose::Words(_) | Purpose::Files(_) => None,
+            },
         };
         let mut out = Vec::new();
 
@@ -317,14 +324,16 @@ impl Answering {
             errand,
             files,
             introduction,
+            browse,
         } = PhoneSays::read_from(Reader::new(&says))?;
 
         Ok(Caller {
             phone,
-            purpose: match (files, errand) {
-                (Some(transfer), _) => Purpose::Files(transfer),
-                (None, Some(errand)) => Purpose::Words(Seat::Errand(errand)),
-                (None, None) => Purpose::Words(Seat::Main),
+            purpose: match (files, browse, errand) {
+                (Some(transfer), _, _) => Purpose::Files(transfer),
+                (None, Some(session), _) => Purpose::Browse(session),
+                (None, None, Some(errand)) => Purpose::Words(Seat::Errand(errand)),
+                (None, None, None) => Purpose::Words(Seat::Main),
             },
             introduction,
             agreed: Agreed::between(self.speaks, speaks)?,
@@ -496,6 +505,7 @@ pub(crate) mod tests {
             Purpose::Words(Seat::Main),
             Purpose::Words(Seat::Errand(7)),
             Purpose::Files(TransferId::new([3; 16])),
+            Purpose::Browse(42),
         ] {
             let (_, agreed, caller) = shaken(&pair, None, [Speaks::HERE; 2], purpose).unwrap();
 

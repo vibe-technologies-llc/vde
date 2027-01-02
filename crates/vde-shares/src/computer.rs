@@ -9,6 +9,10 @@ use vde_core::without_percents;
 use crate::address::Address;
 
 const SCHEMES: [&str; 2] = ["sftp://", "ssh://"];
+const PHONE_SCHEME: &str = "phone://";
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct PhoneAddress(pub [u8; 32]);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Computer {
@@ -22,6 +26,61 @@ pub struct Computer {
 pub enum Meant {
     Share(Address),
     Computer(Computer),
+}
+
+impl PhoneAddress {
+    pub fn read(text: &str) -> Option<Self> {
+        let hex = text.trim().strip_prefix(PHONE_SCHEME)?;
+        let bytes = hex.as_bytes();
+
+        if bytes.len() != 64 {
+            return None;
+        }
+
+        let mut key = [0_u8; 32];
+
+        for (slot, pair) in key.iter_mut().zip(bytes.as_chunks::<2>().0) {
+            let high = hex_nibble(pair[0])?;
+            let low = hex_nibble(pair[1])?;
+
+            *slot = (high << 4) | low;
+        }
+
+        Some(Self(key))
+    }
+
+    pub fn folder_name(&self) -> String {
+        let mut out = String::with_capacity(6 + 64);
+
+        out.push_str("phone-");
+
+        for byte in self.0 {
+            let _ = fmt::Write::write_fmt(&mut out, format_args!("{byte:02x}"));
+        }
+
+        out
+    }
+}
+
+impl fmt::Display for PhoneAddress {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(PHONE_SCHEME)?;
+
+        for byte in self.0 {
+            write!(formatter, "{byte:02x}")?;
+        }
+
+        Ok(())
+    }
+}
+
+const fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 impl Computer {

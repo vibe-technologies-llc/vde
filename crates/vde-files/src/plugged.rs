@@ -55,9 +55,13 @@ impl Plugged {
     }
 
     pub fn measure(&mut self, desk: &Desk<Message>) {
+        self.measure_with_extra(Vec::new(), desk);
+    }
+
+    pub fn measure_with_extra(&mut self, extra: Vec<PathBuf>, desk: &Desk<Message>) {
         const EVERY: Duration = Duration::from_secs(3);
 
-        if self.measured.is_some_and(|last| last.elapsed() < EVERY) {
+        if extra.is_empty() && self.measured.is_some_and(|last| last.elapsed() < EVERY) {
             return;
         }
 
@@ -67,6 +71,7 @@ impl Plugged {
             .iter()
             .filter_map(|drive| drive.at.clone())
             .chain([PathBuf::from(THIS_COMPUTER)])
+            .chain(extra)
             .collect();
 
         self.measured = Some(Instant::now());

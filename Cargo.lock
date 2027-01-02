@@ -3959,13 +3959,17 @@ dependencies = [
 name = "vde-afar"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "fuser",
  "parking_lot 0.13.0",
  "rustix",
  "signal-hook",
  "thiserror 2.0.30",
  "vde-core",
+ "vde-phones-client",
  "vde-shares",
+ "vde-tether",
+ "zeroize",
 ]
 
 [[package]]

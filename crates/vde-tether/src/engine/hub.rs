@@ -13,6 +13,7 @@ use smol::{
 };
 
 use super::{
+    browse::BrowseState,
     computer::Hosting,
     events::{Event, Job, Refused, Settings},
     phone::Calls,
@@ -24,7 +25,7 @@ use crate::{
     frames::Goodbye,
     kept::{Kept, Known},
     keys::{Identity, NoChance, PictureId, PublicKey, by_chance},
-    powers::Powers,
+    powers::{Power, Powers},
     pulse::{Pace, Part},
     shake::Seat,
     talk::{Heard, Next, NotTold, Talk},
@@ -59,6 +60,7 @@ pub(crate) struct State {
     pub(crate) calls: Calls,
     pub(crate) hosting: Hosting,
     pub(crate) pictures: Pictures,
+    pub(crate) browse: BrowseState,
     pub(crate) is_over: bool,
     lines: u64,
 }
@@ -127,6 +129,7 @@ impl Hub {
                 calls: Calls::default(),
                 hosting: Hosting::default(),
                 pictures: Pictures::default(),
+                browse: BrowseState::default(),
                 is_over: false,
                 lines: 0,
             }),
@@ -360,6 +363,7 @@ impl Hub {
 
         if end.line.is_none() && end.is_near && end.last_line == number {
             end.is_near = false;
+            state.browse.cancel_for(with);
             self.happened(Event::Away { other: *with });
         }
     }
@@ -456,7 +460,12 @@ impl Hub {
                 }
 
                 if known.said(&who) {
+                    let allows_browse = known.allows.has(Power::BrowseFiles);
                     let other = known.clone();
+
+                    if !allows_browse {
+                        state.browse.cancel_for(with);
+                    }
 
                     self.save(state);
                     self.happened(Event::Met { other });
@@ -473,6 +482,8 @@ impl Hub {
             Word::Taken(taken) => self.taken(state, with, taken.transfer),
             Word::Arrived(arrived) => self.arrived(state, with, arrived.transfer),
             Word::Stopped(stopped) => self.stopped_by_them(state, with, stopped),
+            Word::BrowseWanted(wanted) => self.browse_wanted(state, with, seat, wanted.session),
+            Word::BrowseRefused(refused) => self.browse_refused(state, with, refused.session),
 
             Word::PictureWanted(PictureWanted { picture }) => match state.pictures.get(picture) {
                 Some(bytes) => {
@@ -547,6 +558,7 @@ impl Hub {
 
         state.transfers.forget(with);
         state.calls.forget(with);
+        state.browse.cancel_for(with);
         self.save(&state);
         true
     }
@@ -584,6 +596,7 @@ impl Hub {
         state.transfers = Transfers::default();
         state.calls = Calls::default();
         state.hosting = Hosting::default();
+        state.browse.cancel_all();
 
         for end in state.ends.values_mut() {
             end.talk.say_goodbye(Goodbye::Stops);

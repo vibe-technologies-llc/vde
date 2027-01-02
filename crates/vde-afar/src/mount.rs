@@ -9,7 +9,7 @@ use std::{
 
 use fuser::{Config, MountOption, Session, SessionACL};
 use rustix::io::Errno;
-use vde_shares::{Computer, Joined, SUBTYPE, let_go};
+use vde_shares::{Joined, SUBTYPE, let_go};
 
 use crate::{fuse::Fuse, served::Served};
 
@@ -25,7 +25,7 @@ pub fn clears_what_is_dead() {
     const PATIENCE: Duration = Duration::from_millis(500);
 
     for joined in Joined::now() {
-        let Joined::Computer { at, .. } = joined else {
+        let (Joined::Computer { at, .. } | Joined::Phone { at, .. }) = joined else {
             continue;
         };
         let (says, heard) = mpsc::channel();
@@ -63,15 +63,14 @@ pub fn removes(at: &Path) {
 
 pub fn mounted<S: Served>(
     served: &Arc<S>,
-    computer: &Computer,
+    source: &str,
     at: &Path,
 ) -> io::Result<Session<Fuse<S>>> {
     let mut config = Config::default();
-    let source = computer.without_a_path().to_string();
 
     config.acl = SessionACL::Owner;
     config.mount_options = vec![
-        MountOption::FSName(source),
+        MountOption::FSName(source.to_owned()),
         MountOption::Subtype(SUBTYPE.to_owned()),
         MountOption::NoSuid,
         MountOption::NoDev,

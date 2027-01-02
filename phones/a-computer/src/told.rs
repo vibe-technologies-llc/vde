@@ -5,7 +5,7 @@ use vde_tether::{
     words::{Kind, PlayerCommand, PlayingState, Refusal, StopReason, Word},
 };
 
-pub(crate) const POWERS: [(Power, &str); 11] = [
+pub(crate) const POWERS: [(Power, &str); 12] = [
     (Power::SendFiles, "send-files"),
     (Power::OpenLinks, "open-links"),
     (Power::SetClipboard, "set-clipboard"),
@@ -17,6 +17,7 @@ pub(crate) const POWERS: [(Power, &str); 11] = [
     (Power::Ring, "ring"),
     (Power::Steer, "steer"),
     (Power::PauseForCalls, "pause-for-calls"),
+    (Power::BrowseFiles, "browse-files"),
 ];
 
 pub(crate) enum Told<'a> {
@@ -36,6 +37,12 @@ pub(crate) enum Told<'a> {
     PictureCame {
         picture: vde_tether::PictureId,
         bytes: usize,
+    },
+    Browsed {
+        names: &'a [String],
+    },
+    ReadText {
+        text: &'a str,
     },
     Gone,
     Failed {
@@ -150,6 +157,18 @@ impl fmt::Display for Told<'_> {
             Self::PictureCame { picture, bytes } => {
                 write!(formatter, "picture {} {bytes}", Hex(picture.bytes()))
             }
+
+            Self::Browsed { names } => {
+                formatter.write_str("browsed")?;
+
+                for name in *names {
+                    write!(formatter, " |{}", Plain(name))?;
+                }
+
+                Ok(())
+            }
+
+            Self::ReadText { text } => write!(formatter, "read-file {}", Plain(text)),
 
             Self::Gone => formatter.write_str("gone"),
             Self::Failed { why } => write!(formatter, "failed {}", Plain(&why.to_string())),

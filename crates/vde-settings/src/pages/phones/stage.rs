@@ -66,6 +66,7 @@ pub fn pc_device(key: u8, name: &str, is_near: bool) -> Device {
         ring: false,
         steer: false,
         pause_for_calls: false,
+        browse_files: false,
     };
 
     Device {
@@ -108,6 +109,7 @@ pub fn laptop_device(key: u8, name: &str, is_near: bool) -> Device {
         ring: false,
         steer: false,
         pause_for_calls: false,
+        browse_files: false,
     };
 
     Device {
@@ -239,6 +241,8 @@ impl World {
             }
 
             Request::Ring { .. } | Request::SendLink { .. } => Ok(Reply::Done),
+
+            Request::OpenFiles { .. } => Ok(Reply::FilesOpened),
 
             Request::SendFiles { .. } => Ok(Reply::Transfer {
                 transfer: TransferId([9; 16]),

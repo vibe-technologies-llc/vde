@@ -5,6 +5,7 @@ enum class PermissionKind {
     CAMERA,
     NOTIFICATIONS,
     NOTIFICATION_ACCESS,
+    ALL_FILES_ACCESS,
 }
 
 enum class HomeMode {
@@ -25,6 +26,7 @@ enum class ComputerPower {
     RING,
     STEER,
     PAUSE_FOR_CALLS,
+    BROWSE_FILES,
 }
 
 enum class PairingErrorKind {
@@ -192,6 +194,7 @@ data class AppUiState(
     val ringingComputerId: String? = null,
     val localNetworkGranted: Boolean = true,
     val notificationAccessGranted: Boolean = false,
+    val allFilesAccessGranted: Boolean = false,
     val postNotificationsGranted: Boolean = true,
     val tileAdded: Boolean = false,
     val currentNetworkName: String? = null,

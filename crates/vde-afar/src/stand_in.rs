@@ -137,10 +137,10 @@ impl Server {
 }
 
 impl Dials for Never {
-    fn dials(&self) -> Result<Sftp, Unreached> {
-        Err(Unreached::NotReached {
+    fn dials(&self) -> Result<Sftp, crate::link::DialFailure> {
+        Err(crate::link::DialFailure::GiveUp(Unreached::NotReached {
             host: "box".to_owned(),
-        })
+        }))
     }
 }
 

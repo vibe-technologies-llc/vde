@@ -1,8 +1,10 @@
 use std::{
-    env, fs, io,
+    env, fs,
+    io::{self, Read as _, Write as _},
     path::{Path, PathBuf},
     process,
     sync::{Arc, OnceLock, Weak},
+    time::Duration,
 };
 
 use thiserror::Error;
@@ -49,6 +51,8 @@ pub(crate) enum Failed {
     NoPhone,
     #[error("there is no randomness")]
     NoChance(#[from] vde_tether::NoChance),
+    #[error("browsing failed: {message}")]
+    Browse { message: String },
 }
 
 pub(crate) struct Stand {
@@ -370,6 +374,8 @@ impl Stand {
             Asked::Take(transfer) => self.manners.takes(self.here()?, transfer)?,
             Asked::Refuse(transfer) => self.here()?.refuse(transfer, Refusal::ByThePerson)?,
             Asked::CallOff(transfer) => self.here()?.call_off(transfer)?,
+            Asked::Browse(path) => self.browses(&path)?,
+            Asked::ReadFile(path) => self.reads_file(&path)?,
             Asked::GoAway | Asked::Quit => self.goes_away(),
             Asked::ComeBack => self.comes_back()?,
 
@@ -411,6 +417,278 @@ impl Stand {
             )?)
         })
     }
+
+    #[cfg(unix)]
+    fn browses(&self, path: &str) -> Result<(), Failed> {
+        self.to_each_phone(|computer, phone| {
+            let mut stream = computer.open_files(phone, Duration::from_secs(10))?;
+
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .map_err(|error| Failed::Browse {
+                    message: error.to_string(),
+                })?;
+
+            sftp_init(&mut stream)?;
+
+            let mut open = Vec::new();
+
+            open.extend_from_slice(&1_u32.to_be_bytes());
+            sftp_put_bytes(&mut open, path.as_bytes());
+            sftp_send(&mut stream, 11, &open)?;
+
+            let (kind, body) = sftp_recv(&mut stream)?;
+
+            if kind != 102 {
+                return Err(Failed::Browse {
+                    message: format!("opendir refused ({kind})"),
+                });
+            }
+
+            let handle = sftp_take_bytes(&body[4..])?;
+            let mut names = Vec::new();
+            let mut id = 2_u32;
+
+            loop {
+                let mut req = Vec::new();
+
+                req.extend_from_slice(&id.to_be_bytes());
+                sftp_put_bytes(&mut req, &handle);
+                id += 1;
+                sftp_send(&mut stream, 12, &req)?;
+
+                let (kind, body) = sftp_recv(&mut stream)?;
+
+                if kind == 101 {
+                    let status = u32::from_be_bytes(body[4..8].try_into().unwrap_or([0; 4]));
+
+                    if status == 1 {
+                        break;
+                    }
+
+                    return Err(Failed::Browse {
+                        message: format!("readdir status {status}"),
+                    });
+                }
+
+                if kind != 104 {
+                    return Err(Failed::Browse {
+                        message: format!("unexpected reply {kind}"),
+                    });
+                }
+
+                let mut at = 4;
+
+                let count = sftp_take_u32(&body, &mut at)?;
+
+                for _ in 0..count {
+                    let name = sftp_take_slice(&body, &mut at)?;
+                    let _long = sftp_take_slice(&body, &mut at)?;
+
+                    sftp_skip_attrs(&body, &mut at)?;
+                    names.push(String::from_utf8_lossy(name).into_owned());
+                }
+            }
+
+            names.sort();
+            say(&Told::Browsed { names: &names });
+            Ok(())
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn browses(&self, _: &str) -> Result<(), Failed> {
+        Err(Failed::Browse {
+            message: "unsupported on this platform".to_owned(),
+        })
+    }
+
+    #[cfg(unix)]
+    fn reads_file(&self, path: &str) -> Result<(), Failed> {
+        self.to_each_phone(|computer, phone| {
+            let mut stream = computer.open_files(phone, Duration::from_secs(10))?;
+
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .map_err(|error| Failed::Browse {
+                    message: error.to_string(),
+                })?;
+
+            sftp_init(&mut stream)?;
+
+            let mut open = Vec::new();
+
+            open.extend_from_slice(&1_u32.to_be_bytes());
+            sftp_put_bytes(&mut open, path.as_bytes());
+            open.extend_from_slice(&1_u32.to_be_bytes());
+            open.extend_from_slice(&0_u32.to_be_bytes());
+            sftp_send(&mut stream, 3, &open)?;
+
+            let (kind, body) = sftp_recv(&mut stream)?;
+
+            if kind != 102 {
+                return Err(Failed::Browse {
+                    message: format!("open refused ({kind})"),
+                });
+            }
+
+            let handle = sftp_take_bytes(&body[4..])?;
+            let mut req = Vec::new();
+
+            req.extend_from_slice(&2_u32.to_be_bytes());
+            sftp_put_bytes(&mut req, &handle);
+            req.extend_from_slice(&0_u64.to_be_bytes());
+            req.extend_from_slice(&65536_u32.to_be_bytes());
+            sftp_send(&mut stream, 5, &req)?;
+
+            let (kind, body) = sftp_recv(&mut stream)?;
+
+            if kind != 103 {
+                return Err(Failed::Browse {
+                    message: format!("read refused ({kind})"),
+                });
+            }
+
+            let data = sftp_take_bytes(&body[4..])?;
+            let text = String::from_utf8_lossy(&data);
+
+            say(&Told::ReadText { text: &text });
+            Ok(())
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn reads_file(&self, _: &str) -> Result<(), Failed> {
+        Err(Failed::Browse {
+            message: "unsupported on this platform".to_owned(),
+        })
+    }
+}
+
+#[cfg(unix)]
+fn sftp_put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+    out.extend_from_slice(bytes);
+}
+
+#[cfg(unix)]
+fn sftp_send(
+    stream: &mut std::os::unix::net::UnixStream,
+    kind: u8,
+    payload: &[u8],
+) -> Result<(), Failed> {
+    let len = (1 + payload.len()) as u32;
+    let map = |error: io::Error| Failed::Browse {
+        message: error.to_string(),
+    };
+
+    stream.write_all(&len.to_be_bytes()).map_err(map)?;
+    stream.write_all(&[kind]).map_err(map)?;
+    stream.write_all(payload).map_err(map)?;
+    stream.flush().map_err(map)
+}
+
+#[cfg(unix)]
+fn sftp_recv(stream: &mut std::os::unix::net::UnixStream) -> Result<(u8, Vec<u8>), Failed> {
+    let map = |error: io::Error| Failed::Browse {
+        message: error.to_string(),
+    };
+    let mut head = [0_u8; 5];
+
+    stream.read_exact(&mut head).map_err(map)?;
+
+    let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+
+    if len == 0 || len > 512 * 1024 {
+        return Err(Failed::Browse {
+            message: format!("invalid sftp packet len {len}"),
+        });
+    }
+
+    let mut body = vec![0_u8; len - 1];
+
+    stream.read_exact(&mut body).map_err(map)?;
+    Ok((head[4], body))
+}
+
+#[cfg(unix)]
+fn sftp_init(stream: &mut std::os::unix::net::UnixStream) -> Result<(), Failed> {
+    sftp_send(stream, 1, &3_u32.to_be_bytes())?;
+
+    let (kind, _) = sftp_recv(stream)?;
+
+    if kind != 2 {
+        return Err(Failed::Browse {
+            message: format!("expected version reply, got {kind}"),
+        });
+    }
+
+    Ok(())
+}
+
+#[cfg(unix)]
+fn sftp_take_u32(body: &[u8], at: &mut usize) -> Result<u32, Failed> {
+    let end = at.saturating_add(4);
+    let chunk: [u8; 4] = body
+        .get(*at..end)
+        .and_then(|slice| slice.try_into().ok())
+        .ok_or_else(|| Failed::Browse {
+            message: "short sftp reply".to_owned(),
+        })?;
+
+    *at = end;
+    Ok(u32::from_be_bytes(chunk))
+}
+
+#[cfg(unix)]
+fn sftp_take_slice<'a>(body: &'a [u8], at: &mut usize) -> Result<&'a [u8], Failed> {
+    let len = sftp_take_u32(body, at)? as usize;
+    let end = at.saturating_add(len);
+    let slice = body.get(*at..end).ok_or_else(|| Failed::Browse {
+        message: "short sftp string".to_owned(),
+    })?;
+
+    *at = end;
+    Ok(slice)
+}
+
+#[cfg(unix)]
+fn sftp_take_bytes(body: &[u8]) -> Result<Vec<u8>, Failed> {
+    let mut at = 0;
+
+    Ok(sftp_take_slice(body, &mut at)?.to_vec())
+}
+
+#[cfg(unix)]
+fn sftp_skip_attrs(body: &[u8], at: &mut usize) -> Result<(), Failed> {
+    let flags = sftp_take_u32(body, at)?;
+
+    if flags & 0x01 != 0 {
+        *at = at.saturating_add(8);
+    }
+
+    if flags & 0x02 != 0 {
+        *at = at.saturating_add(8);
+    }
+
+    if flags & 0x04 != 0 {
+        *at = at.saturating_add(4);
+    }
+
+    if flags & 0x08 != 0 {
+        *at = at.saturating_add(8);
+    }
+
+    if flags & 0x8000_0000 != 0 {
+        let count = sftp_take_u32(body, at)?;
+
+        for _ in 0..count {
+            let _ = sftp_take_slice(body, at)?;
+            let _ = sftp_take_slice(body, at)?;
+        }
+    }
+
+    Ok(())
 }
 
 impl Manners {

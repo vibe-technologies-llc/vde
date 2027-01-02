@@ -35,6 +35,7 @@ pub enum Power {
     Ring,
     Steer,
     PauseForCalls,
+    BrowseFiles,
 }
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq, Deserialize, Serialize)]
@@ -61,6 +62,7 @@ pub struct Powers {
     pub steer: bool,
     #[serde(default)]
     pub pause_for_calls: bool,
+    pub browse_files: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -186,6 +188,9 @@ pub enum Request {
     Stop {
         transfer: TransferId,
     },
+    OpenFiles {
+        device: DeviceKey,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Error, Serialize)]
@@ -224,6 +229,7 @@ pub enum Reply {
     Code(Box<CodeShown>),
     Transfer { transfer: TransferId },
     Done,
+    FilesOpened,
     Refused { refusal: Refusal },
     UnsupportedVersion { got: u8, supported: u8 },
     Malformed,
@@ -242,6 +248,7 @@ impl Powers {
         ring: false,
         steer: false,
         pause_for_calls: false,
+        browse_files: false,
     };
 
     pub const ALL: Self = Self {
@@ -256,6 +263,7 @@ impl Powers {
         ring: true,
         steer: true,
         pause_for_calls: true,
+        browse_files: true,
     };
 
     pub const DEFAULT_MAY: Self = Self {
@@ -270,6 +278,7 @@ impl Powers {
         ring: true,
         steer: false,
         pause_for_calls: true,
+        browse_files: false,
     };
 
     pub const fn has(self, power: Power) -> bool {
@@ -285,6 +294,7 @@ impl Powers {
             Power::Ring => self.ring,
             Power::Steer => self.steer,
             Power::PauseForCalls => self.pause_for_calls,
+            Power::BrowseFiles => self.browse_files,
         }
     }
 
@@ -302,6 +312,7 @@ impl Powers {
             Power::Ring => self.ring = enabled,
             Power::Steer => self.steer = enabled,
             Power::PauseForCalls => self.pause_for_calls = enabled,
+            Power::BrowseFiles => self.browse_files = enabled,
         }
 
         self
@@ -375,6 +386,14 @@ impl Device {
     pub const fn has_pause_for_calls(&self) -> bool {
         if self.has_introduced {
             return self.can.pause_for_calls;
+        }
+
+        matches!(self.kind, DeviceKind::Phone | DeviceKind::Tablet)
+    }
+
+    pub const fn has_browse_files(&self) -> bool {
+        if self.has_introduced {
+            return self.can.browse_files;
         }
 
         matches!(self.kind, DeviceKind::Phone | DeviceKind::Tablet)
@@ -521,6 +540,14 @@ mod tests {
         assert!(!parsed.steer);
         assert!(!parsed.has(Power::Steer));
         assert!(parsed.with(Power::Steer, true).has(Power::Steer));
+        assert!(!parsed.browse_files);
+        assert!(!parsed.has(Power::BrowseFiles));
+        assert!(
+            parsed
+                .with(Power::BrowseFiles, true)
+                .has(Power::BrowseFiles)
+        );
+
         const {
             assert!(Powers::DEFAULT_MAY.show_playing);
             assert!(Powers::DEFAULT_MAY.control_playing);

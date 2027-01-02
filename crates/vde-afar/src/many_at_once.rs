@@ -6,8 +6,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vde_shares::Computer;
-
 use crate::{
     mount::{is_fuse_here, mounted},
     stand_in::{Folder, Server, tree_of},
@@ -62,7 +60,7 @@ fn many_small_files_go_far_away_and_come_back_sooner_several_at_once() {
 
     let (_server, sftp) = Server::far_away(EACH_WAY);
     let tree = Arc::new(tree_of(sftp, there.path()));
-    let _session = mounted(&tree, &Computer::read("sftp://box").unwrap(), at.path())
+    let _session = mounted(&tree, "sftp://box", at.path())
         .and_then(|session| session.spawn())
         .unwrap();
 

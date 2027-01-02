@@ -501,8 +501,8 @@ impl<S: Served> Filesystem for Fuse<S> {
         reply.ok();
     }
 
-    fn statfs(&self, _: &Request, _: INodeNo, reply: ReplyStatfs) {
-        self.does(move |served, _| match served.measures() {
+    fn statfs(&self, _: &Request, number: INodeNo, reply: ReplyStatfs) {
+        self.does(move |served, _| match served.measures(number.0) {
             Ok(room) => reply.statfs(
                 room.blocks,
                 room.free,

@@ -24,6 +24,7 @@ pub enum Power {
     Ring,
     Steer,
     PauseForCalls,
+    BrowseFiles,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -106,6 +107,7 @@ the_same_powers!(
     Ring,
     Steer,
     PauseForCalls,
+    BrowseFiles,
 );
 
 pub(crate) fn together(powers: &[Power]) -> Powers {

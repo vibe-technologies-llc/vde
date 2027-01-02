@@ -5,7 +5,7 @@ use std::{
 };
 
 use vde_core::Chord;
-use vde_phones_client::{Device, DeviceKind};
+use vde_phones_client::{Device, DeviceKey, DeviceKind};
 use vde_programs::{FOLDER, Kinds, Openers};
 use vde_shares::{Joined, Neighbour};
 use vde_status::{Drive, Make};
@@ -659,6 +659,33 @@ pub fn of_a_share(share: &Joined) -> Menu {
     std::iter::once(opened).chain(let_go).collect()
 }
 
+pub fn of_a_phone(device: DeviceKey, mounted_at: Option<PathBuf>) -> Menu {
+    match mounted_at {
+        Some(at) => vec![
+            vec![
+                entry(Icon::Open, common::open(), Message::Go(at.clone())),
+                entry(
+                    Icon::Plus,
+                    words::menu_open_in_new_tab(),
+                    Message::GoInATab(at.clone()),
+                ),
+                beside(at.clone()),
+            ],
+            vec![entry(
+                Icon::Eject,
+                words::drive_let_it_go(),
+                Message::Net(Net::LetGo(at)),
+            )],
+        ],
+
+        None => vec![vec![entry(
+            Icon::Open,
+            common::open(),
+            Message::Net(Net::ReachPhone(device)),
+        )]],
+    }
+}
+
 fn with_something_in_each(groups: impl IntoIterator<Item = Vec<Entry<Message>>>) -> Menu {
     groups
         .into_iter()
@@ -753,7 +780,7 @@ fn send_to_entries(files: &Around, paths: &[PathBuf]) -> Vec<Entry<Message>> {
         .collect()
 }
 
-fn clean_device_name(raw: &str) -> String {
+pub(crate) fn clean_device_name(raw: &str) -> String {
     const LONGEST: usize = 40;
 
     let mut out = String::new();
