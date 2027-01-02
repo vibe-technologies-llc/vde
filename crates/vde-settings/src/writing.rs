@@ -94,7 +94,8 @@ impl<L: Fn() -> vde_config::Result<Lock>> Writer<L> {
                     })),
 
                     Err(error) => {
-                        self.post.send(Message::Failed(words::not_saved(error)));
+                        self.post
+                            .send(Message::Failed(words::not_saved(vde_words::reason(&error))));
                         None
                     }
                 }
@@ -146,7 +147,7 @@ impl<L: Fn() -> vde_config::Result<Lock>> Writer<L> {
         });
 
         if let Err(error) = kept {
-            let told = words::not_saved(error);
+            let told = words::not_saved(vde_words::reason(&error));
 
             self.post.send(Message::Kept(count, Err(told)));
         }
@@ -165,7 +166,8 @@ impl<L: Fn() -> vde_config::Result<Lock>> Writer<L> {
 
     fn tell_of_the_defaults(&self, kept: vde_programs::Result<()>) {
         if let Err(error) = kept {
-            self.post.send(Message::Failed(words::not_saved(error)));
+            self.post
+                .send(Message::Failed(words::not_saved(vde_words::reason(&error))));
             self.post
                 .send(Message::Defaults(defaults::Defaults::loaded()));
         }

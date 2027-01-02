@@ -88,12 +88,12 @@ pub struct ByItself {
 
 #[derive(Debug, thiserror::Error)]
 enum Unmade {
-    #[error("{}", words::people_picture_not_read(source))]
+    #[error("{}", words::people_picture_not_read(vde_words::reason(source)))]
     NotRead {
         #[source]
         source: vde_picture::Error,
     },
-    #[error("{}", words::people_picture_not_made(source))]
+    #[error("{}", words::people_picture_not_made(vde_words::reason(source)))]
     NotWritten {
         #[source]
         source: io::Error,
@@ -1716,7 +1716,7 @@ fn choose_a_picture(post: Post<Message>) {
             }
 
             Ok(None) => return,
-            Err(error) => Asked::Failed(words::no_picture_chosen(error)),
+            Err(error) => Asked::Failed(words::no_picture_chosen(vde_words::reason(&error))),
         };
 
         post.send(Message::People(asked));

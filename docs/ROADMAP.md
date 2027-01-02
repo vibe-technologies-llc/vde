@@ -19,6 +19,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
   backup (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
+- `vde-play`, the player of films and music: its looks are drawn for the user to choose from, then it is built with FFmpeg in a process of its own.
 
 ## 1. What goes wrong today
 
@@ -236,8 +237,8 @@ Asked for by the user. None of it needs a program of a maker, a driver of its ow
   and interlaced films are heeded. Each picture keeps step with the screen and its variable refresh, none is dropped or shown twice without need, sound and picture stay together
   over Bluetooth as well, and a jump lands on the very picture. Subtitles with their looks (SRT, ASS, PGS), several tracks of sound, chapters, speed without a changed pitch, and
   the place it was left at. Checked against known test films and measured, not by eye. Designs to choose from come first.
-- [S] How `vde-play` decodes, settled before it is begun: Vulkan Video is there already, but not on every card and for every format, and decoders by the processor for H.264, HEVC,
-  VP9 and AV1 hardly exist in pure Rust. The person is asked before a C library is taken in.
+- [S] How `vde-play` decodes: with FFmpeg, as settled by the user, as decoders by the processor for H.264, HEVC, VP9 and AV1 hardly exist in pure Rust. It runs in a process
+  of its own that is allowed nothing but the film it is handed, and Vulkan Video is used where the card has it.
 - [S] `vde-terminal`: pictures tried with the programs that send them (`kitten icat`, `chafa`, `yazi`), in kitty's protocol with and without placeholders. They are
   decoded and drawn, but a picture from a file of another computer is only known by who is in front at that moment, while vibeterm also
   remembers it for a while (`shell.rs`, `may_be_from_elsewhere`).

@@ -1108,7 +1108,7 @@ impl SettingsApp {
 
         match numbers::begin() {
             Ok(numbers) => self.numbers = Some(numbers),
-            Err(error) => desk.say(words::numbers_not_shown(error)),
+            Err(error) => desk.say(words::numbers_not_shown(vde_words::reason(&error))),
         }
     }
 }
@@ -1812,13 +1812,13 @@ impl App for SettingsApp {
 
             Message::ShowTheFirstStart => {
                 if let Err(error) = first_start::begin() {
-                    desk.say(words::first_start_not_shown(error));
+                    desk.say(words::first_start_not_shown(vde_words::reason(&error)));
                 }
             }
 
             Message::ForgetRecentFiles => match vde_programs::RecentFiles::forget() {
                 Ok(()) => desk.say(words::start_forgotten()),
-                Err(error) => desk.say(words::start_not_forgotten(error)),
+                Err(error) => desk.say(words::start_not_forgotten(vde_words::reason(&error))),
             },
 
             Message::CopyAbout => {
