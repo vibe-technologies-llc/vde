@@ -175,6 +175,30 @@ fn permissions(page: &Phones, device: &Device) -> Vec<Row> {
         switch(sends_clipboard, may, !sends_clipboard),
     ));
 
+    if device.has_notices() {
+        rows.push(in_a_row(
+            words::phones_power_notices(),
+            words::phones_power_notices_about(),
+            switch(
+                may.show_notices,
+                may.with(Power::ShowNotices, !may.show_notices),
+                sends_clipboard,
+            ),
+        ));
+    }
+
+    if device.has_notice_actions() {
+        rows.push(in_a_row(
+            words::phones_power_notice_actions(),
+            words::phones_power_notice_actions_about(),
+            switch(
+                may.act_on_notices,
+                may.with(Power::ActOnNotices, !may.act_on_notices),
+                sends_clipboard,
+            ),
+        ));
+    }
+
     if device.has_battery() {
         rows.push(in_a_row(
             words::phones_power_battery(),

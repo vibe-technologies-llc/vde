@@ -3245,3 +3245,180 @@ fn the_page_of_gamepad_is_drawn_narrow_and_large() {
         Some(&["active-xbox", "sticks", "buttons", "empty"]),
     );
 }
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_pages_for_narrow_and_largest_text_are_drawn() {
+    use evdev::AbsoluteAxisCode;
+    use vde_config::{Gamepad, GamepadButton, StickSettings, TriggerSettings};
+
+    let out = std::env::var("VDE_PICTURES_DIR").unwrap_or_else(|_| INTO.to_owned());
+
+    fs::create_dir_all(&out).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let looks = [
+        ("usual-dark", Appearance::Dark, 1.0, 1060u32),
+        ("usual-light", Appearance::Light, 1.0, 1060),
+        ("narrow-dark", Appearance::Dark, 1.0, 640),
+        ("narrow-light", Appearance::Light, 1.0, 640),
+        (
+            "largest-dark",
+            Appearance::Dark,
+            vde_config::Text::LARGEST,
+            1060,
+        ),
+        (
+            "largest-light",
+            Appearance::Light,
+            vde_config::Text::LARGEST,
+            1060,
+        ),
+        (
+            "narrow-largest-dark",
+            Appearance::Dark,
+            vde_config::Text::LARGEST,
+            640,
+        ),
+        (
+            "narrow-largest-light",
+            Appearance::Light,
+            vde_config::Text::LARGEST,
+            640,
+        ),
+    ];
+
+    for (look, appearance, text, width) in looks {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size = text;
+
+        let tall = if text > 1.0 { 1600 } else { 1100 };
+
+        {
+            let world = World {
+                jobs: JOBS.to_owned(),
+                ..World::having(&[STUDY, HALL, ATTIC])
+            };
+            let stage = Stage::with(world);
+            let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+
+            stage.cups.folder.write(
+                "home/.cups/lpoptions",
+                "Dest Study sides=two-sided-long-edge\n",
+            );
+
+            let mut window = Window::sized(stage.door(), &settings, measure, (width, tall));
+
+            window.until("the first look", Printers::has_read);
+            window.says(AskedOfPrinters::ReadAgain);
+            window.until("the own choice", Printers::has_an_own_choice);
+            opened(&mut window, "Study");
+            window.shown.waits(Duration::from_secs(1));
+
+            let pixels = window.shown.pictured(&renderer).unwrap();
+            let path = Path::new(&out).join(format!("{look}-printer-one.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
+
+        {
+            let xbox = xbox_pad("xb-pic", "Wireless Controller");
+            let mut tuned = settings.clone();
+
+            tuned.gamepads.insert(
+                xbox.id.as_str().to_owned(),
+                Gamepad {
+                    left_stick: StickSettings {
+                        inner_dead_zone: 0.12,
+                        outer_dead_zone: 0.05,
+                        ..StickSettings::default()
+                    },
+                    right_stick: StickSettings {
+                        inner_dead_zone: 0.10,
+                        ..StickSettings::default()
+                    },
+                    left_trigger: TriggerSettings {
+                        inner_dead_zone: 0.10,
+                        outer_dead_zone: 0.05,
+                        ..TriggerSettings::default()
+                    },
+                    buttons: [(GamepadButton::RightStick, GamepadButton::South)]
+                        .into_iter()
+                        .collect(),
+                    ..Gamepad::default()
+                },
+            );
+
+            let stage = GamepadStage::with(vec![xbox.clone()]);
+            let measure = Offscreen::<Drawing>::measure_of(&renderer, &tuned);
+
+            let mut window = GamepadWindow::sized(stage.door(), &tuned, measure, (width, tall));
+
+            window.until("opened", |page| page.is_open());
+            window.says(AskedOfGamepad::Open(GamepadDepth::Sticks));
+
+            let ctrl = stage.control(&xbox.id).unwrap();
+
+            ctrl.push(pad_axis_events(&[
+                (AbsoluteAxisCode::ABS_X, 19500),
+                (AbsoluteAxisCode::ABS_Y, -14500),
+            ]));
+            window.until("step", |page| page.state.left_stick.raw_x == 19500);
+            window.shown.waits(Duration::from_secs(1));
+
+            let pixels = window.shown.pictured(&renderer).unwrap();
+            let path = Path::new(&out).join(format!("{look}-gamepad-sticks.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
+
+        {
+            let app = SettingsApp {
+                page: Page::Pointing,
+                settings: settings.clone(),
+                ..SettingsApp::default()
+            };
+            let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+
+            let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+            window.is_sized(width, tall);
+            window.waits(Duration::from_secs(1));
+
+            let pixels = window.pictured(&renderer).unwrap();
+            let path = Path::new(&out).join(format!("{look}-pointing.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
+
+        {
+            let mut ease = settings.clone();
+
+            ease.ease.magnifier.shape = MagnifierShape::PartOfTheScreen;
+            ease.ease.hearing.is_mono = true;
+            ease.ease.hearing.balance = -25;
+            ease.ease.hearing.flash = Flash::Window;
+
+            let app = SettingsApp {
+                page: Page::Ease,
+                settings: ease.clone(),
+                ..SettingsApp::default()
+            };
+            let measure = Offscreen::<Drawing>::measure_of(&renderer, &ease);
+
+            let mut window = Offscreen::of(Drawing(app), &ease, measure);
+
+            window.is_sized(width, tall);
+            window.waits(Duration::from_secs(1));
+
+            let pixels = window.pictured(&renderer).unwrap();
+            let path = Path::new(&out).join(format!("{look}-accessibility.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
+    }
+}

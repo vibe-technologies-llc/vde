@@ -1,5 +1,6 @@
 package org.vde.phone.service
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -11,6 +12,7 @@ import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Icon
 import android.os.Bundle
+import android.os.PowerManager
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
@@ -76,14 +78,27 @@ class NoticeBridge(
         }
 
         for (sbn in localNotices.values) {
-            val notice = buildBridgeNotice(sbn) ?: continue
+            val notice =
+                buildBridgeNotice(
+                    sbn = sbn,
+                    isPhoneLookedAt = false,
+                    isAlreadyMirrored = true,
+                    forceSilent = true,
+                ) ?: continue
 
             controller.tellWordAsync(computerId, Word.NoticeShown(notice))
         }
     }
 
     fun onLocalNotificationPosted(sbn: StatusBarNotification) {
-        val notice = buildBridgeNotice(sbn) ?: return
+        val alreadyMirrored = localNotices.containsKey(sbn.key)
+        val notice =
+            buildBridgeNotice(
+                sbn = sbn,
+                isPhoneLookedAt = isPhoneLookedAt(),
+                isAlreadyMirrored = alreadyMirrored,
+                forceSilent = false,
+            ) ?: return
 
         localNotices[sbn.key] = sbn
 
@@ -313,7 +328,12 @@ class NoticeBridge(
         notificationManager.notify(notifId, builder.build())
     }
 
-    private fun buildBridgeNotice(sbn: StatusBarNotification): Notice? {
+    private fun buildBridgeNotice(
+        sbn: StatusBarNotification,
+        isPhoneLookedAt: Boolean,
+        isAlreadyMirrored: Boolean,
+        forceSilent: Boolean,
+    ): Notice? {
         val notif = sbn.notification ?: return null
         val extras = notif.extras
         val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
@@ -329,6 +349,8 @@ class NoticeBridge(
                 isGroupSummary = (flags and Notification.FLAG_GROUP_SUMMARY) != 0,
                 isForegroundService = (flags and Notification.FLAG_FOREGROUND_SERVICE) != 0,
                 isLocalOnly = (flags and Notification.FLAG_LOCAL_ONLY) != 0,
+                isPhoneLookedAt = isPhoneLookedAt,
+                isAlreadyMirrored = isAlreadyMirrored,
                 title = title,
                 text = text,
             )
@@ -369,7 +391,7 @@ class NoticeBridge(
             isSecret =
                 notif.visibility == Notification.VISIBILITY_PRIVATE ||
                     notif.visibility == Notification.VISIBILITY_SECRET,
-            isSilent = (flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0,
+            isSilent = forceSilent || (flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0,
             buttons = buttons,
         )
     }
@@ -402,5 +424,14 @@ class NoticeBridge(
 
             controller.keepPicture(stream.toByteArray())
         }.getOrNull()
+    }
+
+    private fun isPhoneLookedAt(): Boolean {
+        val power = context.getSystemService(PowerManager::class.java)
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        val interactive = power?.isInteractive == true
+        val locked = keyguard?.isKeyguardLocked == true
+
+        return interactive && !locked
     }
 }

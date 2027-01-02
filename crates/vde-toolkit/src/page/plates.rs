@@ -330,5 +330,5 @@ pub fn wide_of_a_link(text: &str, measure: &Measure) -> f32 {
 }
 
 pub fn tall_of_a_link(measure: &Measure) -> f32 {
-    measure.of(CONTROL)
+    measure.of(CONTROL).max(line_height(Size::Plain, measure))
 }

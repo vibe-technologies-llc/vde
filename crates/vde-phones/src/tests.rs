@@ -8,7 +8,7 @@ use std::{
     process,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
     thread,
@@ -35,7 +35,8 @@ use crate::{
     clipboard::{ClipboardPort, SECRET_MIME},
     door::{DoorServer, MOST_CLIENTS},
     files::RoomCheck,
-    notices::{NoticeSink, NoticeSpec},
+    notices::{NoticeEvent, NoticeHandle, NoticeSink, NoticeSpec},
+    phone_notices::FRESH_RECONCILE_GRACE,
     service::{Config, OpenedAction, RunningService},
 };
 
@@ -92,42 +93,25 @@ impl Store for MemoryStore {
     }
 }
 
+#[derive(Default)]
 struct RecordedNotices {
-    next: AtomicU32,
-    posted: Mutex<Vec<(u32, NoticeSpec)>>,
-    closed: Mutex<Vec<u32>>,
-}
-
-impl Default for RecordedNotices {
-    fn default() -> Self {
-        Self {
-            next: AtomicU32::new(1),
-            posted: Mutex::default(),
-            closed: Mutex::default(),
-        }
-    }
+    posted: Mutex<Vec<(NoticeHandle, NoticeSpec)>>,
+    closed: Mutex<Vec<NoticeHandle>>,
 }
 
 impl RecordedNotices {
-    fn all(&self) -> Vec<(u32, NoticeSpec)> {
+    fn all(&self) -> Vec<(NoticeHandle, NoticeSpec)> {
         self.posted.lock().clone()
     }
 }
 
 impl NoticeSink for RecordedNotices {
-    fn post(&self, spec: NoticeSpec) -> Option<u32> {
-        let id = if spec.replaces != 0 {
-            spec.replaces
-        } else {
-            self.next.fetch_add(1, Ordering::Relaxed)
-        };
-
-        self.posted.lock().push((id, spec));
-        Some(id)
+    fn post(&self, handle: NoticeHandle, spec: NoticeSpec) {
+        self.posted.lock().push((handle, spec));
     }
 
-    fn close(&self, id: u32) {
-        self.closed.lock().push(id);
+    fn close(&self, handle: NoticeHandle) {
+        self.closed.lock().push(handle);
     }
 }
 
@@ -174,6 +158,7 @@ impl Harness {
             is_on_the_network: false,
             code_lives,
             grace: Duration::from_millis(80),
+            fresh_reconcile_grace: FRESH_RECONCILE_GRACE,
             disk_reserve,
             room,
             notices: Arc::clone(&notices) as _,
@@ -315,6 +300,14 @@ fn pair_device(harness: &Harness, phone: &TestPhone) -> PublicKey {
             .any(|device| device.key == phone.key() && device.is_near && device.has_introduced)
     });
 
+    wait_until("phone knows computer powers", || {
+        phone
+            .phone
+            .known()
+            .iter()
+            .any(|known| known.key == other.key && known.allows != TetherPowers::NONE)
+    });
+
     other.key
 }
 
@@ -445,7 +438,8 @@ fn every_power_given_and_taken_away_is_heeded_at_once() {
     let phone_knows = phone.phone.known();
 
     assert!(!phone_knows[0].allows.has(TetherPower::Steer));
-    assert!(!phone_knows[0].allows.has(TetherPower::ShowNotices));
+    assert!(phone_knows[0].allows.has(TetherPower::ShowNotices));
+    assert!(phone_knows[0].allows.has(TetherPower::ActOnNotices));
     assert!(!phone_knows[0].allows.has(TetherPower::ShowPlaying));
 
     phone
@@ -608,10 +602,11 @@ fn files_and_folders_move_both_ways_without_overwriting_or_escaping_and_first_fi
         .unwrap()
         .0;
 
-    harness
-        .service
-        .handle()
-        .notice_action(ask_id, "accept".to_owned(), None);
+    harness.service.handle().notice_event(NoticeEvent::Action {
+        handle: ask_id,
+        action: "accept".to_owned(),
+        token: None,
+    });
 
     phone.wait_event(|event| {
         matches!(
@@ -967,10 +962,11 @@ fn links_show_a_notice_with_the_full_address_and_only_open_when_pressed() {
 
     assert_eq!(spec.actions, vec![("open".to_owned(), "Open".to_owned())]);
 
-    harness
-        .service
-        .handle()
-        .notice_action(notice_id, "open".to_owned(), Some("tok-1".to_owned()));
+    harness.service.handle().notice_event(NoticeEvent::Action {
+        handle: notice_id,
+        action: "open".to_owned(),
+        token: Some("tok-1".to_owned()),
+    });
 
     wait_until("link opened on press", || {
         harness.opened.lock().as_slice()

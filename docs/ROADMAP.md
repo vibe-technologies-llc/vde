@@ -16,9 +16,9 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun: the taskbar with its editor (`vde-panel` and its page in Settings), Settings, Downloads, Archives, menus and questions, the color picker, the
+- Begun: the taskbar with its editor (`vde-panel` and its page in Settings), Settings, Downloads, Archives, Disk Usage, Weather and the calculator, the color picker, the
   keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
-- Begun on a third computer: the page of macros in Settings, the DPI of mice of other makers, the notices of an Android phone in `vde-phones`, and the rest of what `vde-aloud` tells (tables, links, headings, lists), and titles and rows of `vde-toolkit` at the largest text and in narrow windows.
+- Begun on a third computer: the page of macros in Settings, the DPI of mice of other makers, the rest of what `vde-aloud` tells (tables, links, headings, lists), the phone as a touchpad, a keyboard and a remote for a talk, and peers over uTP, wrong blocks and `so=` in `vde-fetching`.
 - Chosen by the user and built one after another, so please leave how these look: Disks, Disk Usage, Archives, Downloads, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
   editor for it, the start menu, Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording,
   first start, weather, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
@@ -29,7 +29,7 @@ Found by reading the code, not by running it: each begins with a test that shows
 
 ### Settings
 
-- [S] The title of a deeper page is cut at the bottom at the largest text, as `back_head` of `vde-toolkit` has a fixed height: seen on the page of one printer.
+- [S] The title of a page in a narrow window at the largest text ends in "…", and beside a button nothing of it is left ("Sticks and triggers"): let it wrap, and let the button go below it, in `back_head` and `page_head` of `vde-toolkit`. The same for the names in the sidebar.
 
 ### Editor, calculator and toolkit
 
@@ -305,8 +305,7 @@ In the order they are built:
   clipboard, notices of what arrived, a sign beside the clock, begun with the session if wanted, and an installer. What it is drawn with is settled first, and its look is chosen by the user from drawings.
 - [S] `vde-phones`: a tile in the panel with the phone, whether it is near and its battery, over the control line that Settings and Files use (`vde-phones-client`). Quick settings get their new look first.
 - [S] `vde-phones` tried with a real phone and with a PC: pairing, files both ways, and a firewall that keeps port 23833 shut. So far it is tried over the loopback with the phone's own side of `vde-tether`.
-- [M] `vde-phones`: the notices of an Android phone among those of the computer, with their pictures and answers; put away on one side, they are gone on the other. None while the phone is looked at,
-  and none that says it is secret while the screen is locked.
+- [S] The notices of an Android phone tried with a real phone: with pictures, answered, put away on either side, secret ones at the lock, and none that is new while the phone is looked at.
 - [M] The notices of an iPhone, over Bluetooth by Apple's ANCS, and what plays on it by AMS. BlueZ carries them, without an app that has to be open.
 - [S] What plays on the phone in the panel beside what plays here, and what plays here pausing for a call.
 - [M] The phone as a touchpad, a keyboard and a remote for a talk, as precise as a real touchpad, with the scrolling and gestures of one.

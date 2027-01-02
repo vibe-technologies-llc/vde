@@ -571,7 +571,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         };
         let row = Rect {
             y: rect.y + lower,
-            height: self.on.of(ROW).max(self.on.measure.plain.height),
+            height: self
+                .on
+                .of(ROW)
+                .max(line_height(Size::Plain, self.on.measure)),
             ..rect
         };
 
@@ -1098,7 +1101,7 @@ fn is_a_sign_alone(width: f32, measure: &Measure) -> bool {
 pub fn tall_of_a_spot<M>(spot: &Spot<M>, measure: &Measure) -> f32 {
     let below = spot.full.map_or(0.0, |_| measure.of(BELOW_A_SPOT));
 
-    measure.of(ROW).max(measure.plain.height) + below
+    measure.of(ROW).max(line_height(Size::Plain, measure)) + below
 }
 
 pub fn tall_of_what_is_shown<M>(shown: &Shown<M>, measure: &Measure) -> f32 {

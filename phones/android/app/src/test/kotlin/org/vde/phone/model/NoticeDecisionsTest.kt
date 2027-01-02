@@ -16,6 +16,8 @@ class NoticeDecisionsTest {
                 isGroupSummary = false,
                 isForegroundService = false,
                 isLocalOnly = false,
+                isPhoneLookedAt = false,
+                isAlreadyMirrored = false,
                 title = "Connected",
                 text = "Studio",
             ),
@@ -28,6 +30,8 @@ class NoticeDecisionsTest {
                 isGroupSummary = false,
                 isForegroundService = false,
                 isLocalOnly = false,
+                isPhoneLookedAt = false,
+                isAlreadyMirrored = false,
                 title = "Syncing",
                 text = "Mail",
             ),
@@ -40,6 +44,8 @@ class NoticeDecisionsTest {
                 isGroupSummary = true,
                 isForegroundService = false,
                 isLocalOnly = false,
+                isPhoneLookedAt = false,
+                isAlreadyMirrored = false,
                 title = "2 messages",
                 text = "",
             ),
@@ -52,6 +58,54 @@ class NoticeDecisionsTest {
                 isGroupSummary = false,
                 isForegroundService = false,
                 isLocalOnly = false,
+                isPhoneLookedAt = false,
+                isAlreadyMirrored = false,
+                title = "Ada",
+                text = "See you at eight?",
+            ),
+        )
+    }
+
+    @Test
+    fun newNotificationsHoldBackWhileLookedAtButUpdatesAndFreshReannouncementsPass() {
+        assertFalse(
+            NoticeDecisions.shouldMirrorLocalNotification(
+                packageName = "org.example.mail",
+                ownPackageName = "org.vde.phone",
+                isOngoing = false,
+                isGroupSummary = false,
+                isForegroundService = false,
+                isLocalOnly = false,
+                isPhoneLookedAt = true,
+                isAlreadyMirrored = false,
+                title = "Ada",
+                text = "See you at eight?",
+            ),
+        )
+        assertTrue(
+            NoticeDecisions.shouldMirrorLocalNotification(
+                packageName = "org.example.mail",
+                ownPackageName = "org.vde.phone",
+                isOngoing = false,
+                isGroupSummary = false,
+                isForegroundService = false,
+                isLocalOnly = false,
+                isPhoneLookedAt = true,
+                isAlreadyMirrored = true,
+                title = "Ada",
+                text = "Updated message",
+            ),
+        )
+        assertTrue(
+            NoticeDecisions.shouldMirrorLocalNotification(
+                packageName = "org.example.mail",
+                ownPackageName = "org.vde.phone",
+                isOngoing = false,
+                isGroupSummary = false,
+                isForegroundService = false,
+                isLocalOnly = false,
+                isPhoneLookedAt = false,
+                isAlreadyMirrored = false,
                 title = "Ada",
                 text = "See you at eight?",
             ),

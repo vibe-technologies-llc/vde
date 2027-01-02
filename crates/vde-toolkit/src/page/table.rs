@@ -583,7 +583,9 @@ pub fn tall_of_the_heads<M>(heads: &[Head<M>], measure: &Measure) -> f32 {
     if heads.iter().any(|head| head.total.is_some()) {
         measure.of(ABOVE_THE_HEADS) + 2.0 * line_of_a_head(measure) + measure.of(BELOW)
     } else {
-        measure.of(CONTROL)
+        measure
+            .of(CONTROL)
+            .max(super::line_height(vde_widgets::Size::Small, measure))
     }
 }
 

@@ -5,7 +5,9 @@ show = Show
 open = Open
 cancel = Cancel
 stop = Stop
+reply = Reply
 unnamed-device = Device
+phone-notice-app = { $app } · { $device }
 offer-one = { $device } wants to send { $name }
 offer-many =
     { $count ->

@@ -5,7 +5,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        mpsc::{self, Receiver, Sender},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -16,7 +16,7 @@ use vde_phones_client::{
     Request, State, Transfer, TransferDirection, TransferId, TransferStage,
 };
 use vde_tether::{
-    CarryEnded, CodeEnded, Computer, Event, FromPaths, IntoFolder, Item, Known,
+    CarryEnded, CodeEnded, Computer, Event, FromPaths, IntoFolder, Item, Known, PictureId,
     Power as TetherPower, Powers as TetherPowers, PublicKey, Refused, Sending, Settings, Text,
     TransferId as TetherTransferId, gathered,
     words::{
@@ -36,7 +36,8 @@ use crate::{
         default_room_check, is_executable_or_program, open_received_file, open_received_link,
         show_in_files,
     },
-    notices::{NoticeSink, NoticeSpec},
+    notices::{NoticeEvent, NoticeHandle, NoticeImage, NoticeSink, NoticeSpec},
+    phone_notices::{DeliveryContext, FRESH_RECONCILE_GRACE, PhoneNotices},
     store::{
         KeptFile, KeptStatus, LocalState, PendingLink, PendingTransfer, WEEK_SECS,
         ensure_private_folder, inspect_kept, load_local_state, now_secs, save_local_state,
@@ -76,6 +77,7 @@ pub struct Config {
     pub is_on_the_network: bool,
     pub code_lives: Duration,
     pub grace: Duration,
+    pub fresh_reconcile_grace: Duration,
     pub disk_reserve: u64,
     pub room: RoomCheck,
     pub notices: Arc<dyn NoticeSink>,
@@ -99,6 +101,7 @@ impl Config {
             is_on_the_network: true,
             code_lives: Settings::CODE_LIVES,
             grace: Settings::GRACE,
+            fresh_reconcile_grace: FRESH_RECONCILE_GRACE,
             disk_reserve: DISK_RESERVE,
             room: default_room_check(),
             notices,
@@ -163,11 +166,12 @@ enum Command {
         id: u64,
     },
     Tether(Box<Event>),
-    NoticeAction {
-        id: u32,
-        action: String,
-        token: Option<String>,
+    NoticeEvent(NoticeEvent),
+    PictureDecoded {
+        id: PictureId,
+        image: Option<NoticeImage>,
     },
+    ScreenLocked(bool),
     LocalClipboard {
         kinds: Vec<String>,
         text: String,
@@ -175,6 +179,10 @@ enum Command {
     #[cfg(test)]
     Port {
         reply: Sender<Option<u16>>,
+    },
+    #[cfg(test)]
+    NextDue {
+        reply: Sender<Option<Instant>>,
     },
     Shutdown,
 }
@@ -194,7 +202,7 @@ struct TrackedTransfer {
     count: u32,
     bytes: u64,
     carried: u64,
-    notice_id: u32,
+    notice: Option<NoticeHandle>,
     last_notice_at: Option<Instant>,
     last_percent: Option<u8>,
 }
@@ -219,7 +227,10 @@ struct Core {
     transfers: BTreeMap<TransferId, TrackedTransfer>,
     active_code: Option<ActiveCode>,
     last_code_ended: Option<CodeEnd>,
-    bound_notices: HashMap<u32, BoundNotice>,
+    next_notice: u64,
+    bound_notices: HashMap<NoticeHandle, BoundNotice>,
+    phone_notices: PhoneNotices,
+    is_locked: bool,
     last_from_remote: Option<(DeviceKey, String)>,
     next_watcher: u64,
     watchers: HashMap<u64, Sender<State>>,
@@ -268,10 +279,12 @@ impl ServiceHandle {
         let _ = self.commands.send(Command::Unwatch { id });
     }
 
-    pub fn notice_action(&self, id: u32, action: String, token: Option<String>) {
-        let _ = self
-            .commands
-            .send(Command::NoticeAction { id, action, token });
+    pub fn notice_event(&self, event: NoticeEvent) {
+        let _ = self.commands.send(Command::NoticeEvent(event));
+    }
+
+    pub fn screen_locked(&self, locked: bool) -> bool {
+        self.commands.send(Command::ScreenLocked(locked)).is_ok()
     }
 
     pub fn local_clipboard(&self, kinds: Vec<String>, text: String) {
@@ -283,6 +296,16 @@ impl ServiceHandle {
         let (reply_tx, reply_rx) = mpsc::channel();
 
         self.commands.send(Command::Port { reply: reply_tx }).ok()?;
+        reply_rx.recv().ok().flatten()
+    }
+
+    #[cfg(test)]
+    pub fn next_due(&self) -> Option<Instant> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+
+        self.commands
+            .send(Command::NextDue { reply: reply_tx })
+            .ok()?;
         reply_rx.recv().ok().flatten()
     }
 
@@ -359,7 +382,12 @@ impl Core {
         };
         let store_damaged = kept_damaged || local_damaged;
         let kept_file = Arc::new(KeptFile::in_folder(&config.state_folder));
+        let pic_tx = commands_tx.clone();
+        let phone_notices = PhoneNotices::new(move |id, image| {
+            let _ = pic_tx.send(Command::PictureDecoded { id, image });
+        });
 
+        let is_locked = (config.is_locked)();
         let mut core = Self {
             config,
             kept_file,
@@ -372,7 +400,10 @@ impl Core {
             transfers: BTreeMap::new(),
             active_code: None,
             last_code_ended: None,
+            next_notice: 0,
             bound_notices: HashMap::new(),
+            phone_notices,
+            is_locked,
             last_from_remote: None,
             next_watcher: 0,
             watchers: HashMap::new(),
@@ -396,7 +427,32 @@ impl Core {
     }
 
     fn run(&mut self, commands: Receiver<Command>) {
-        while let Ok(command) = commands.recv() {
+        loop {
+            let command = match self
+                .phone_notices
+                .next_due(self.is_locked, self.config.fresh_reconcile_grace)
+            {
+                Some(due) => {
+                    let wait = due.saturating_duration_since(Instant::now());
+
+                    match commands.recv_timeout(wait) {
+                        Ok(command) => command,
+
+                        Err(RecvTimeoutError::Timeout) => {
+                            self.tick_phone_notices();
+                            continue;
+                        }
+
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+
+                None => match commands.recv() {
+                    Ok(command) => command,
+                    Err(_) => break,
+                },
+            };
+
             match command {
                 Command::Ask { request, reply } => {
                     let answer = self.handle_request(request);
@@ -440,8 +496,16 @@ impl Core {
 
                 Command::Tether(event) => self.handle_tether(*event),
 
-                Command::NoticeAction { id, action, token } => {
-                    self.handle_notice_action(id, &action, token);
+                Command::NoticeEvent(event) => {
+                    self.handle_notice_event(event);
+                }
+
+                Command::PictureDecoded { id, image } => {
+                    self.handle_picture_decoded(id, image);
+                }
+
+                Command::ScreenLocked(locked) => {
+                    self.handle_screen_locked(locked);
                 }
 
                 Command::LocalClipboard { kinds, text } => {
@@ -454,14 +518,131 @@ impl Core {
                     let _ = reply.send(port);
                 }
 
+                #[cfg(test)]
+                Command::NextDue { reply } => {
+                    let due = self
+                        .phone_notices
+                        .next_due(self.is_locked, self.config.fresh_reconcile_grace);
+                    let _ = reply.send(due);
+                }
+
                 Command::Shutdown => {
                     self.config.clipboard.set_active(false);
+                    self.phone_notices.stop();
                     self.stop_computer();
                     self.watchers.clear();
                     break;
                 }
             }
         }
+    }
+
+    fn next_notice_handle(&mut self) -> NoticeHandle {
+        self.next_notice += 1;
+        NoticeHandle(self.next_notice)
+    }
+
+    fn can_act_on_notices(&self, device: DeviceKey) -> bool {
+        self.computer.as_ref().is_some_and(|computer| {
+            computer
+                .known()
+                .into_iter()
+                .find(|known| *known.key.bytes() == device.0)
+                .is_some_and(|known| {
+                    known.may.has(TetherPower::ActOnNotices)
+                        && known.allows.has(TetherPower::ActOnNotices)
+                })
+        })
+    }
+
+    fn may_show_notices(&self, device: DeviceKey) -> bool {
+        self.computer.as_ref().is_some_and(|computer| {
+            computer
+                .known()
+                .into_iter()
+                .find(|known| *known.key.bytes() == device.0)
+                .is_some_and(|known| known.may.has(TetherPower::ShowNotices))
+        })
+    }
+
+    fn tell_if_can_act(&self, device: DeviceKey, word: Word) {
+        if !self.can_act_on_notices(device) {
+            return;
+        }
+
+        if let Some(computer) = &self.computer {
+            let _ = computer.tell(&PublicKey::new(device.0), word);
+        }
+    }
+
+    fn with_delivery(&mut self, action: impl FnOnce(&mut PhoneNotices, &mut DeliveryContext<'_>)) {
+        let is_locked = self.is_locked;
+        let now = Instant::now();
+        let known_info = self.device_notice_info_map();
+        let mut next = self.next_notice;
+
+        let mut allocate = || {
+            next += 1;
+            NoticeHandle(next)
+        };
+        let info = |device: DeviceKey| {
+            known_info
+                .get(&device)
+                .cloned()
+                .unwrap_or_else(|| (words::unnamed_device().to_owned(), false))
+        };
+
+        let mut ctx = DeliveryContext {
+            is_locked,
+            now,
+            device_info: &info,
+            next_handle: &mut allocate,
+            notices: &*self.config.notices,
+        };
+
+        action(&mut self.phone_notices, &mut ctx);
+        self.next_notice = next;
+    }
+
+    fn handle_screen_locked(&mut self, locked: bool) {
+        if self.is_locked == locked {
+            return;
+        }
+
+        self.is_locked = locked;
+        self.with_delivery(|phone_notices, ctx| phone_notices.on_lock_changed(ctx));
+    }
+
+    fn tick_phone_notices(&mut self) {
+        let grace = self.config.fresh_reconcile_grace;
+
+        self.with_delivery(|phone_notices, ctx| phone_notices.on_tick(grace, ctx));
+    }
+
+    fn handle_picture_decoded(&mut self, picture: PictureId, image: Option<NoticeImage>) {
+        self.with_delivery(|phone_notices, ctx| {
+            phone_notices.on_picture_decoded(picture, image, ctx);
+        });
+    }
+
+    fn device_notice_info_map(&self) -> HashMap<DeviceKey, (String, bool)> {
+        self.computer
+            .as_ref()
+            .map(|computer| {
+                computer
+                    .known()
+                    .into_iter()
+                    .map(|known| {
+                        let key = DeviceKey(*known.key.bytes());
+                        let name = self.device_view(&known).name;
+                        let can_act = known.may.has(TetherPower::ActOnNotices)
+                            && known.allows.has(TetherPower::ActOnNotices);
+
+                        (key, (name, can_act))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn ensure_computer(&mut self) -> std::result::Result<(), Refusal> {
@@ -534,6 +715,7 @@ impl Core {
 
     fn handle_local_clipboard(&mut self, kinds: &[String], text: String) {
         if text_mime_to_share(kinds).is_none()
+            || self.is_locked
             || (self.config.is_locked)()
             || text.is_empty()
             || text.len() > LONGEST_CLIP
@@ -871,6 +1053,8 @@ impl Core {
         self.save_local();
         self.batteries.remove(&device);
         self.clear_transfers_for(device);
+        self.phone_notices
+            .clear_device(device, &*self.config.notices);
         self.known_snapshot = remaining;
         self.sync_clipboard_active();
         self.maybe_go_idle();
@@ -892,6 +1076,11 @@ impl Core {
 
         if !may.show_battery {
             self.batteries.remove(&device);
+        }
+
+        if !may.show_notices {
+            self.phone_notices
+                .clear_device(device, &*self.config.notices);
         }
 
         let meta = self.local.devices.entry(device).or_default();
@@ -1014,7 +1203,7 @@ impl Core {
                         count,
                         bytes,
                         carried: 0,
-                        notice_id: 0,
+                        notice: None,
                         last_notice_at: None,
                         last_percent: None,
                     },
@@ -1050,7 +1239,7 @@ impl Core {
                 count,
                 bytes,
                 carried: 0,
-                notice_id: 0,
+                notice: None,
                 last_notice_at: None,
                 last_percent: None,
             },
@@ -1205,7 +1394,7 @@ impl Core {
 
         let device = tracked.device;
         let needed = tracked.bytes;
-        let old_notice = tracked.notice_id;
+        let old_notice = tracked.notice;
         let tether_id = TetherTransferId::new(transfer.0);
         let folder = BoundedFolder::new(
             self.config.downloads_folder.clone(),
@@ -1259,10 +1448,10 @@ impl Core {
             .map_err(map_refused)?;
 
         if let Some(tracked) = self.transfers.remove(&transfer)
-            && tracked.notice_id != 0
+            && let Some(notice) = tracked.notice
         {
-            self.bound_notices.remove(&tracked.notice_id);
-            self.config.notices.close(tracked.notice_id);
+            self.bound_notices.remove(&notice);
+            self.config.notices.close(notice);
         }
 
         Ok(())
@@ -1279,10 +1468,10 @@ impl Core {
         let removed = self.transfers.remove(&transfer);
 
         if let Some(tracked) = &removed
-            && tracked.notice_id != 0
+            && let Some(notice) = tracked.notice
         {
-            self.bound_notices.remove(&tracked.notice_id);
-            self.config.notices.close(tracked.notice_id);
+            self.bound_notices.remove(&notice);
+            self.config.notices.close(notice);
         }
 
         if let Some(computer) = &self.computer {
@@ -1320,8 +1509,12 @@ impl Core {
                 self.notify_watchers();
             }
 
-            Event::Near { other, .. } => {
+            Event::Near { other, is_fresh } => {
                 let device = DeviceKey(*other.bytes());
+
+                if is_fresh {
+                    self.phone_notices.on_fresh_near(device, Instant::now());
+                }
 
                 self.flush_pending_for(device);
                 self.notify_watchers();
@@ -1356,6 +1549,8 @@ impl Core {
                 self.save_local();
                 self.batteries.remove(&device);
                 self.clear_transfers_for(device);
+                self.phone_notices
+                    .clear_device(device, &*self.config.notices);
                 self.known_snapshot = self
                     .computer
                     .as_ref()
@@ -1407,9 +1602,18 @@ impl Core {
                 tracing::warn!(?why, "tether store could not be saved");
             }
 
-            Event::NotPaired { .. }
-            | Event::PictureArrived { .. }
-            | Event::PictureMissed { .. } => {}
+            Event::PictureArrived { by, picture } => {
+                if let Some(bytes) = self
+                    .computer
+                    .as_ref()
+                    .and_then(|computer| computer.picture(picture))
+                {
+                    self.phone_notices
+                        .on_picture_arrived(DeviceKey(*by.bytes()), picture, bytes);
+                }
+            }
+
+            Event::NotPaired { .. } | Event::PictureMissed { .. } => {}
         }
     }
 
@@ -1443,46 +1647,100 @@ impl Core {
                 };
                 let name = self.device_name(device);
                 let shown = clean_text(&address, LONGEST_LINK_SHOWN);
+                let handle = self.next_notice_handle();
 
-                if let Some(id) = self.config.notices.post(NoticeSpec {
-                    summary: words::link_from(&name),
-                    body: shown,
-                    actions: vec![("open".to_owned(), words::open().to_owned())],
-                    ..NoticeSpec::default()
-                }) {
-                    self.bound_notices.insert(id, BoundNotice::Link { address });
-                }
+                self.bound_notices
+                    .insert(handle, BoundNotice::Link { address });
+                self.config.notices.post(
+                    handle,
+                    NoticeSpec {
+                        summary: words::link_from(&name),
+                        body: shown,
+                        actions: vec![("open".to_owned(), words::open().to_owned())],
+                        ..NoticeSpec::default()
+                    },
+                );
             }
 
             Word::Ring(Ring { rings: true }) => {
                 let name = self.device_name(device);
+                let handle = self.next_notice_handle();
 
-                if let Some(id) = self.config.notices.post(NoticeSpec {
-                    icon: "bell".to_owned(),
-                    summary: words::ring_title(&name),
-                    body: words::ring_body().to_owned(),
-                    actions: vec![("dismiss".to_owned(), words::stop().to_owned())],
-                    persistent: true,
-                    urgent: true,
-                    ..NoticeSpec::default()
-                }) {
-                    self.bound_notices
-                        .insert(id, BoundNotice::Ring { by: device });
-                }
+                self.bound_notices
+                    .insert(handle, BoundNotice::Ring { by: device });
+                self.config.notices.post(
+                    handle,
+                    NoticeSpec {
+                        icon: "bell".to_owned(),
+                        summary: words::ring_title(&name),
+                        body: words::ring_body().to_owned(),
+                        actions: vec![("dismiss".to_owned(), words::stop().to_owned())],
+                        persistent: true,
+                        urgent: true,
+                        ..NoticeSpec::default()
+                    },
+                );
             }
 
             Word::Ring(Ring { rings: false }) => {
-                let ringing: Vec<u32> = self
+                let ringing: Vec<NoticeHandle> = self
                     .bound_notices
                     .iter()
                     .filter(|(_, bound)| matches!(bound, BoundNotice::Ring { by } if *by == device))
-                    .map(|(id, _)| *id)
+                    .map(|(handle, _)| *handle)
                     .collect();
 
-                for id in ringing {
-                    self.bound_notices.remove(&id);
-                    self.config.notices.close(id);
+                for handle in ringing {
+                    self.bound_notices.remove(&handle);
+                    self.config.notices.close(handle);
                 }
+            }
+
+            Word::Notice(notice) => {
+                if !self.may_show_notices(device) {
+                    return;
+                }
+
+                let is_locked = self.is_locked || (self.config.is_locked)();
+                let now = Instant::now();
+                let known_info = self.device_notice_info_map();
+                let mut next = self.next_notice;
+
+                let mut allocate = || {
+                    next += 1;
+                    NoticeHandle(next)
+                };
+                let info = |dev: DeviceKey| {
+                    known_info
+                        .get(&dev)
+                        .cloned()
+                        .unwrap_or_else(|| (words::unnamed_device().to_owned(), false))
+                };
+                let computer = self.computer.as_ref();
+
+                let mut ctx = DeliveryContext {
+                    is_locked,
+                    now,
+                    device_info: &info,
+                    next_handle: &mut allocate,
+                    notices: &*self.config.notices,
+                };
+
+                self.phone_notices.on_notice(
+                    device,
+                    notice,
+                    &|pic_id| computer.and_then(|comp| comp.picture(pic_id)),
+                    &mut ctx,
+                );
+                self.next_notice = next;
+            }
+
+            Word::NoticeEnded(ended) => {
+                self.phone_notices.on_notice_ended(
+                    device,
+                    ended.key.as_str(),
+                    &*self.config.notices,
+                );
             }
 
             _ => {}
@@ -1520,7 +1778,7 @@ impl Core {
                 let _ = computer.refuse(offer.transfer, TetherRefusal::NoRoom);
             }
 
-            self.post_no_room_here(device, 0, free, needed);
+            self.post_no_room_here(device, None, free, needed);
             return;
         }
 
@@ -1541,7 +1799,7 @@ impl Core {
                 count: offer.count,
                 bytes: offer.bytes,
                 carried: 0,
-                notice_id: 0,
+                notice: None,
                 last_notice_at: None,
                 last_percent: None,
             },
@@ -1556,24 +1814,27 @@ impl Core {
             } else {
                 words::offer_many(u64::from(offer.count), &device_name)
             };
+            let handle = self.next_notice_handle();
 
-            if let Some(id) = self.config.notices.post(NoticeSpec {
-                summary,
-                body: sized(offer.bytes),
-                actions: vec![
-                    ("accept".to_owned(), words::accept().to_owned()),
-                    ("refuse".to_owned(), words::refuse().to_owned()),
-                ],
-                persistent: true,
-                ..NoticeSpec::default()
-            }) {
-                if let Some(tracked) = self.transfers.get_mut(&transfer) {
-                    tracked.notice_id = id;
-                }
-
-                self.bound_notices
-                    .insert(id, BoundNotice::Offer { transfer });
+            if let Some(tracked) = self.transfers.get_mut(&transfer) {
+                tracked.notice = Some(handle);
             }
+
+            self.bound_notices
+                .insert(handle, BoundNotice::Offer { transfer });
+            self.config.notices.post(
+                handle,
+                NoticeSpec {
+                    summary,
+                    body: sized(offer.bytes),
+                    actions: vec![
+                        ("accept".to_owned(), words::accept().to_owned()),
+                        ("refuse".to_owned(), words::refuse().to_owned()),
+                    ],
+                    persistent: true,
+                    ..NoticeSpec::default()
+                },
+            );
         }
 
         self.notify_watchers();
@@ -1581,10 +1842,10 @@ impl Core {
 
     fn handle_carry_ended(&mut self, device: DeviceKey, transfer: TransferId, how: CarryEnded) {
         let tracked = self.transfers.remove(&transfer);
-        let old_notice = tracked.as_ref().map_or(0, |tracked| tracked.notice_id);
+        let old_notice = tracked.as_ref().and_then(|tracked| tracked.notice);
 
-        if old_notice != 0 {
-            self.bound_notices.remove(&old_notice);
+        if let Some(handle) = old_notice {
+            self.bound_notices.remove(&handle);
         }
 
         self.local
@@ -1600,13 +1861,16 @@ impl Core {
                     .as_ref()
                     .map(|tracked| describe_items(&tracked.names, tracked.count))
                     .unwrap_or_default();
+                let handle = old_notice.unwrap_or_else(|| self.next_notice_handle());
 
-                let _ = self.config.notices.post(NoticeSpec {
-                    replaces: old_notice,
-                    summary: words::sent_to(&device_name),
-                    body,
-                    ..NoticeSpec::default()
-                });
+                self.config.notices.post(
+                    handle,
+                    NoticeSpec {
+                        summary: words::sent_to(&device_name),
+                        body,
+                        ..NoticeSpec::default()
+                    },
+                );
             }
 
             CarryEnded::Arrived { names } => {
@@ -1637,22 +1901,24 @@ impl Core {
                             .join(", "),
                     )
                 };
+                let handle = old_notice.unwrap_or_else(|| self.next_notice_handle());
 
-                if let Some(id) = self.config.notices.post(NoticeSpec {
-                    replaces: old_notice,
-                    summary,
-                    body,
-                    actions,
-                    ..NoticeSpec::default()
-                }) {
-                    self.bound_notices.insert(
-                        id,
-                        BoundNotice::Arrived {
-                            path: primary,
-                            can_open,
-                        },
-                    );
-                }
+                self.bound_notices.insert(
+                    handle,
+                    BoundNotice::Arrived {
+                        path: primary,
+                        can_open,
+                    },
+                );
+                self.config.notices.post(
+                    handle,
+                    NoticeSpec {
+                        summary,
+                        body,
+                        actions,
+                        ..NoticeSpec::default()
+                    },
+                );
             }
 
             CarryEnded::RefusedByThem { why } => {
@@ -1663,13 +1929,16 @@ impl Core {
                     TetherRefusal::TooManyAtOnce => words::transfer_too_many().to_owned(),
                     TetherRefusal::Unknown => words::transfer_broken().to_owned(),
                 };
+                let handle = old_notice.unwrap_or_else(|| self.next_notice_handle());
 
-                let _ = self.config.notices.post(NoticeSpec {
-                    replaces: old_notice,
-                    summary: words::transfer_refused(&device_name),
-                    body,
-                    ..NoticeSpec::default()
-                });
+                self.config.notices.post(
+                    handle,
+                    NoticeSpec {
+                        summary: words::transfer_refused(&device_name),
+                        body,
+                        ..NoticeSpec::default()
+                    },
+                );
             }
 
             CarryEnded::StoppedByThem { why } => {
@@ -1681,19 +1950,22 @@ impl Core {
                     StopReason::Spoilt => words::transfer_spoilt().to_owned(),
                     _ => words::transfer_broken().to_owned(),
                 };
+                let handle = old_notice.unwrap_or_else(|| self.next_notice_handle());
 
-                let _ = self.config.notices.post(NoticeSpec {
-                    replaces: old_notice,
-                    summary: words::transfer_failed(&device_name),
-                    body,
-                    ..NoticeSpec::default()
-                });
+                self.config.notices.post(
+                    handle,
+                    NoticeSpec {
+                        summary: words::transfer_failed(&device_name),
+                        body,
+                        ..NoticeSpec::default()
+                    },
+                );
             }
 
             CarryEnded::StoppedHere { why } => {
                 if why == StopReason::CalledOff {
-                    if old_notice != 0 {
-                        self.config.notices.close(old_notice);
+                    if let Some(handle) = old_notice {
+                        self.config.notices.close(handle);
                     }
                 } else {
                     let body = match why {
@@ -1703,13 +1975,16 @@ impl Core {
                         StopReason::Changed => words::transfer_changed().to_owned(),
                         _ => words::transfer_broken().to_owned(),
                     };
+                    let handle = old_notice.unwrap_or_else(|| self.next_notice_handle());
 
-                    let _ = self.config.notices.post(NoticeSpec {
-                        replaces: old_notice,
-                        summary: words::transfer_failed(&device_name),
-                        body,
-                        ..NoticeSpec::default()
-                    });
+                    self.config.notices.post(
+                        handle,
+                        NoticeSpec {
+                            summary: words::transfer_failed(&device_name),
+                            body,
+                            ..NoticeSpec::default()
+                        },
+                    );
                 }
             }
         }
@@ -1745,55 +2020,106 @@ impl Core {
         } else {
             words::receiving_many_progress(u64::from(tracked.count), &done, &total)
         };
-        let replaces = tracked.notice_id;
+        let existing = tracked.notice;
+        let handle = existing.unwrap_or_else(|| self.next_notice_handle());
 
-        if let Some(id) = self.config.notices.post(NoticeSpec {
-            replaces,
-            summary: words::receiving(&device_name),
-            body,
-            actions: vec![("stop".to_owned(), words::cancel().to_owned())],
-            progress: Some(percent),
-            transient: true,
-            silent: true,
-            ..NoticeSpec::default()
-        }) {
-            if let Some(tracked) = self.transfers.get_mut(&transfer) {
-                tracked.notice_id = id;
-                tracked.last_notice_at = Some(now);
-                tracked.last_percent = Some(percent);
+        if let Some(tracked) = self.transfers.get_mut(&transfer) {
+            tracked.notice = Some(handle);
+            tracked.last_notice_at = Some(now);
+            tracked.last_percent = Some(percent);
+        }
+
+        self.bound_notices
+            .insert(handle, BoundNotice::Transfer { transfer });
+        self.config.notices.post(
+            handle,
+            NoticeSpec {
+                summary: words::receiving(&device_name),
+                body,
+                actions: vec![("stop".to_owned(), words::cancel().to_owned())],
+                progress: Some(percent),
+                transient: true,
+                silent: true,
+                ..NoticeSpec::default()
+            },
+        );
+    }
+
+    fn post_no_room_here(
+        &mut self,
+        device: DeviceKey,
+        replaces: Option<NoticeHandle>,
+        free: u64,
+        needed: u64,
+    ) {
+        let device_name = self.device_name(device);
+        let handle = replaces.unwrap_or_else(|| self.next_notice_handle());
+
+        self.config.notices.post(
+            handle,
+            NoticeSpec {
+                summary: words::transfer_no_room_here(&device_name),
+                body: words::transfer_no_room_here_body(sized(free), sized(needed)),
+                ..NoticeSpec::default()
+            },
+        );
+    }
+
+    fn post_store_damaged_notice(&mut self) {
+        let handle = self.next_notice_handle();
+
+        self.config.notices.post(
+            handle,
+            NoticeSpec {
+                icon: "dialog-warning".to_owned(),
+                summary: words::store_damaged_title().to_owned(),
+                body: words::store_damaged_body().to_owned(),
+                ..NoticeSpec::default()
+            },
+        );
+    }
+
+    fn handle_notice_event(&mut self, event: NoticeEvent) {
+        match event {
+            NoticeEvent::Action {
+                handle,
+                action,
+                token,
+            } => {
+                if self.bound_notices.contains_key(&handle) {
+                    self.handle_own_notice_action(handle, &action, token);
+                } else if let Some((device, word)) = self.phone_notices.on_action(handle, &action) {
+                    self.tell_if_can_act(device, word);
+                }
             }
 
-            if replaces != 0 && replaces != id {
-                self.bound_notices.remove(&replaces);
+            NoticeEvent::Replied { handle, text } => {
+                if let Some((device, word)) = self.phone_notices.on_replied(handle, &text) {
+                    self.tell_if_can_act(device, word);
+                }
             }
 
-            self.bound_notices
-                .insert(id, BoundNotice::Transfer { transfer });
+            NoticeEvent::Closed { handle, reason } => {
+                self.bound_notices.remove(&handle);
+
+                if let Some((device, word)) = self.phone_notices.on_closed(handle, reason) {
+                    self.tell_if_can_act(device, word);
+                }
+            }
+
+            NoticeEvent::ServiceRestarted => {
+                self.with_delivery(|phone_notices, ctx| phone_notices.on_service_restarted(ctx));
+            }
         }
     }
 
-    fn post_no_room_here(&self, device: DeviceKey, replaces: u32, free: u64, needed: u64) {
-        let device_name = self.device_name(device);
-
-        let _ = self.config.notices.post(NoticeSpec {
-            replaces,
-            summary: words::transfer_no_room_here(&device_name),
-            body: words::transfer_no_room_here_body(sized(free), sized(needed)),
-            ..NoticeSpec::default()
-        });
-    }
-
-    fn post_store_damaged_notice(&self) {
-        let _ = self.config.notices.post(NoticeSpec {
-            icon: "dialog-warning".to_owned(),
-            summary: words::store_damaged_title().to_owned(),
-            body: words::store_damaged_body().to_owned(),
-            ..NoticeSpec::default()
-        });
-    }
-
-    fn handle_notice_action(&mut self, id: u32, action: &str, token: Option<String>) {
-        let Some(bound) = self.bound_notices.get(&id) else {
+    fn handle_own_notice_action(
+        &mut self,
+        handle: NoticeHandle,
+        action: &str,
+        token: Option<String>,
+    ) {
+        let Some(bound) = self.bound_notices.get(&handle) else {
             return;
         };
 
@@ -1844,8 +2170,8 @@ impl Core {
             }
 
             (BoundNotice::Ring { .. }, "dismiss") => {
-                self.bound_notices.remove(&id);
-                self.config.notices.close(id);
+                self.bound_notices.remove(&handle);
+                self.config.notices.close(handle);
             }
 
             _ => {}
@@ -1853,19 +2179,19 @@ impl Core {
     }
 
     fn clear_transfers_for(&mut self, device: DeviceKey) {
-        let gone: Vec<(TransferId, u32)> = self
+        let gone: Vec<(TransferId, Option<NoticeHandle>)> = self
             .transfers
             .iter()
             .filter(|(_, tracked)| tracked.device == device)
-            .map(|(id, tracked)| (*id, tracked.notice_id))
+            .map(|(id, tracked)| (*id, tracked.notice))
             .collect();
 
-        for (id, notice_id) in gone {
+        for (id, notice) in gone {
             self.transfers.remove(&id);
 
-            if notice_id != 0 {
-                self.bound_notices.remove(&notice_id);
-                self.config.notices.close(notice_id);
+            if let Some(handle) = notice {
+                self.bound_notices.remove(&handle);
+                self.config.notices.close(handle);
             }
         }
     }
@@ -1899,6 +2225,8 @@ fn supported_tether_powers() -> TetherPowers {
         | TetherPower::SendFiles
         | TetherPower::OpenLinks
         | TetherPower::SetClipboard
+        | TetherPower::ShowNotices
+        | TetherPower::ActOnNotices
         | TetherPower::ShowBattery
         | TetherPower::Ring
 }
@@ -1918,6 +2246,14 @@ fn to_tether_powers(powers: Powers) -> TetherPowers {
         out = out.with(TetherPower::SetClipboard);
     }
 
+    if powers.show_notices {
+        out = out.with(TetherPower::ShowNotices);
+    }
+
+    if powers.act_on_notices {
+        out = out.with(TetherPower::ActOnNotices);
+    }
+
     if powers.show_battery {
         out = out.with(TetherPower::ShowBattery);
     }
@@ -1934,6 +2270,8 @@ fn from_tether_powers(powers: TetherPowers) -> Powers {
         send_files: powers.has(TetherPower::SendFiles),
         open_links: powers.has(TetherPower::OpenLinks),
         set_clipboard: powers.has(TetherPower::SetClipboard),
+        show_notices: powers.has(TetherPower::ShowNotices),
+        act_on_notices: powers.has(TetherPower::ActOnNotices),
         show_battery: powers.has(TetherPower::ShowBattery),
         ring: powers.has(TetherPower::Ring),
     }

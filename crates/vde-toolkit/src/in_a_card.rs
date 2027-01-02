@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use vde_core::{Picture, Rgb};
 use vde_theme::Wear;
-use vde_widgets::{Hop, Icon, Ink, Moving, Rect, Size, Tint};
+use vde_widgets::{Hop, Icon, Moving, Rect, Size, Tint};
 
 use crate::{
     element::{Area, Drawn, Element, Ground, Menus, Pen, Room, Text, Tone, Wide, Words},
@@ -352,23 +352,19 @@ pub fn back_head<M>(
     const BEYOND_THE_EDGE: f32 = -6.0;
     const BETWEEN: u16 = 8;
 
-    let name = name.into();
-    let title = Element::Drawn(Drawn {
-        wide: None,
-        tall: 28.0,
-        draw: {
-            let name = name.clone();
-
-            Rc::new(move |rect, on| {
-                let ink = Ink::of(on.wear.text, on.wear.ground)
-                    .sized(Size::Large)
-                    .bold();
-
-                on.left(rect, &name, ink);
-            })
-        },
-    })
-    .hushed(name);
+    let title = Area::of(
+        "back-head-title",
+        Element::as_tall_as(
+            28.0,
+            Element::Text(Text {
+                text: name.into(),
+                size: Size::Large,
+                tone: Tone::Plain,
+                is_bold: true,
+            }),
+        ),
+    )
+    .into();
     let parts = [Element::icon(Icon::Back, Some(back)).told(told), title]
         .into_iter()
         .chain(end)

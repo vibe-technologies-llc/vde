@@ -15,7 +15,7 @@ use vde_fetching::{Proxies, Trust};
 use vde_sky::{Coords, Endpoints, SkyClient, parse_forecast};
 use vde_toolkit::{
     Offscreen, OwnAsked, Shuffle, Steer, Towards,
-    config::{Degrees, Fast, Settings, WeatherPlace},
+    config::{Deep, Degrees, Fast, Settings, WeatherPlace},
     widgets::{Measure, Shape},
 };
 
@@ -167,6 +167,9 @@ impl Window {
         let mut settings = Settings::default();
 
         settings.weather.places = places;
+        settings.weather.temperature = Some(Degrees::Celsius);
+        settings.weather.wind = Some(Fast::KilometresAnHour);
+        settings.weather.precipitation = Some(Deep::Millimetres);
 
         let mut face = Offscreen::of(app, &settings, Measure::like(1.0, 8.0, 17.0));
 
