@@ -16,7 +16,7 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun on a third computer: a check that no window goes without, a tunnel of WireGuard by a code held before the camera, the first day of the week, and the phone as a camera and a microphone.
+- Begun on a third computer: a check that no window goes without, a tunnel of WireGuard by a code held before the camera, the first day of the week, the phone as a camera and a microphone, and which app opens which type of file.
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
   backup (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
