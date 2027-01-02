@@ -2,12 +2,10 @@ use std::{io::BufReader, net::Shutdown, os::unix::net::UnixStream, sync::Arc, ti
 
 use rustix::io::Errno;
 use vde_phones_client::{Client, DeviceKey, Error as ClientError, Refusal};
+use vde_sftp::Sftp;
 use vde_shares::Unreached;
 
-use crate::{
-    link::{DialFailure, Dials},
-    sftp::Sftp,
-};
+use crate::link::{DialFailure, Dials};
 
 pub const PHONE_PATIENCE: Duration = Duration::from_secs(6);
 

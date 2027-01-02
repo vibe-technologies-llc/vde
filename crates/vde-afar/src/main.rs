@@ -1,6 +1,5 @@
 mod error;
 mod fuse;
-mod line;
 mod link;
 #[cfg(test)]
 mod many_at_once;
@@ -12,12 +11,9 @@ mod phone;
 mod phone_tests;
 mod reading;
 mod served;
-mod sftp;
-mod ssh;
 #[cfg(test)]
 mod stand_in;
 mod tree;
-mod wire;
 mod writing;
 
 use std::{
@@ -39,6 +35,7 @@ use std::{
 use fuser::Session;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use vde_phones_client::{Client as PhonesClient, DeviceKey};
+use vde_sftp::{Destination, Sftp, Ssh, Unreached as SftpUnreached, sftp};
 use vde_shares::{
     Arrived, Computer, PhoneAddress, Unreached, folder_of_the_computers, let_go, said,
 };
@@ -49,8 +46,6 @@ use crate::{
     link::{DialFailure, Dials, Link},
     phone::PhoneDialer,
     served::Served,
-    sftp::Sftp,
-    ssh::Ssh,
     tree::Tree,
 };
 
@@ -78,10 +73,34 @@ struct Ending {
 
 impl Dials for Again {
     fn dials(&self) -> std::result::Result<Sftp, DialFailure> {
-        self.ssh
-            .dials(&self.computer, true, &|| false)
-            .map_err(DialFailure::GiveUp)
+        dial(&self.ssh, &self.computer, true, &|| false).map_err(DialFailure::GiveUp)
     }
+}
+
+fn dial(
+    ssh: &Ssh,
+    computer: &Computer,
+    is_quiet: bool,
+    is_called_off: &dyn Fn() -> bool,
+) -> std::result::Result<Sftp, Unreached> {
+    let target =
+        Destination::new(computer.host(), computer.person(), computer.port()).ok_or_else(|| {
+            Unreached::NotReached {
+                host: computer.host().to_owned(),
+            }
+        })?;
+
+    ssh.dials(&target, is_quiet, is_called_off)
+        .map_err(|why| match why {
+            SftpUnreached::NotReached { host } => Unreached::NotReached { host },
+            SftpUnreached::NotKnown { host } => Unreached::NotKnown { host },
+            SftpUnreached::KeyChanged { host } => Unreached::KeyChanged { host },
+            SftpUnreached::NotTrusted { host } => Unreached::NotTrusted { host },
+            SftpUnreached::Refused { host } => Unreached::Refused { host },
+            SftpUnreached::NoSftp { host } => Unreached::NoSftp { host },
+            SftpUnreached::NoSsh { host } => Unreached::NoSsh { host },
+            SftpUnreached::CalledOff { host } => Unreached::CalledOff { host },
+        })
 }
 
 impl Ending {
@@ -190,7 +209,7 @@ fn arrives(
     }
 
     let ssh = Ssh::of_the_system();
-    let sftp = ssh.dials(computer, false, &|| ending.is_called_off())?;
+    let sftp = dial(&ssh, computer, false, &|| ending.is_called_off())?;
     let below = match &computer.below {
         Some(below) => below.clone(),
         None => home_of(&sftp).unwrap_or_else(|| PathBuf::from("/")),

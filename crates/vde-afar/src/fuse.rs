@@ -20,10 +20,10 @@ use rustix::{
     fs::OFlags,
     process::{getegid, geteuid},
 };
+use vde_sftp::{Answer, Opens};
 
 use crate::{
     served::{About, Change, Kind, Moment, Replacing, Served},
-    sftp::{Answer, Opens},
     tree::KEPT,
 };
 

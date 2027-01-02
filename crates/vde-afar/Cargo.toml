@@ -12,10 +12,12 @@ signal-hook.workspace = true
 thiserror.workspace = true
 vde-core.workspace = true
 vde-phones-client.workspace = true
+vde-sftp.workspace = true
 vde-shares.workspace = true
 
 [dev-dependencies]
 blake3.workspace = true
+vde-sftp = { workspace = true, features = ["stand-in"] }
 vde-tether.workspace = true
 zeroize.workspace = true
 

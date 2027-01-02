@@ -5,9 +5,8 @@ use std::{
 
 use parking_lot::Mutex;
 use rustix::io::Errno;
+use vde_sftp::{Answer, Sftp};
 use vde_shares::Unreached;
-
-use crate::sftp::{Answer, Sftp};
 
 const RETRY_COOLDOWN: Duration = Duration::from_secs(1);
 

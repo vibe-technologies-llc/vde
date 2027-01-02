@@ -1,0 +1,19 @@
+[package]
+name = "vde-sftp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+stand-in = []
+
+[dependencies]
+parking_lot.workspace = true
+rustix.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

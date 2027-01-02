@@ -82,6 +82,7 @@ members = [
     "crates/vde-secrets-client",
     "crates/vde-seeing",
     "crates/vde-session",
+    "crates/vde-sftp",
     "crates/vde-shares",
     "crates/vde-shot",
     "crates/vde-sky",
@@ -332,6 +333,7 @@ vde-scenery = { version = "0.1.0", path = "crates/vde-scenery" }
 vde-search = { version = "0.1.0", path = "crates/vde-search" }
 vde-seat = { version = "0.1.0", path = "crates/vde-seat" }
 vde-secrets-client = { version = "0.1.0", path = "crates/vde-secrets-client" }
+vde-sftp = { version = "0.1.0", path = "crates/vde-sftp" }
 vde-shares = { version = "0.1.0", path = "crates/vde-shares" }
 vde-sky = { version = "0.1.0", path = "crates/vde-sky" }
 vde-sqlite = { version = "0.1.0", path = "crates/vde-sqlite" }

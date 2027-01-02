@@ -1,8 +1,7 @@
 use std::collections::VecDeque;
 
 use rustix::io::Errno;
-
-use crate::sftp::Answer;
+use vde_sftp::Answer;
 
 const MOST_ON_THE_WAY: usize = 4 << 20;
 

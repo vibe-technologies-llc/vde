@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::sftp::{Answer, Opens, Room};
+use vde_sftp::{Answer, Opens, Room};
 
 pub const TOP: u64 = 1;
 

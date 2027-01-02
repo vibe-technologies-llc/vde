@@ -15,16 +15,14 @@ use rustix::{
     io::Errno,
     process::{getegid, geteuid},
 };
+use vde_sftp::{Answer, Attrs, Named, Opens, Pending, Room, Sftp, sftp};
 
 use crate::{
-    line::Pending,
     link::Link,
     names::{Led, is_a_name, led_to},
     nodes::Nodes,
     reading::{Ahead, Piece},
     served::{About, Change, Kind, Moment, Replacing, Served, Take},
-    sftp::{self, Answer, Opens, Room, Sftp},
-    wire::{Attrs, Named},
     writing::Behind,
 };
 
@@ -1088,13 +1086,13 @@ mod tests {
     };
 
     use rustix::io::Errno;
+    use vde_sftp::{Opens, Sftp};
     use vde_shares::Unreached;
 
     use super::Tree;
     use crate::{
         link::{Dials, Link},
         served::{About, Change, Kind, Moment, Replacing, Served, TOP},
-        sftp::{Opens, Sftp},
         stand_in::{Folder, Says, Server, made_up, tree_of},
     };
 

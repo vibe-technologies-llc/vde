@@ -3,6 +3,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs,
     io::{self, Read},
+    net::Ipv6Addr,
     os::unix::{ffi::OsStrExt, process::CommandExt},
     path::PathBuf,
     process::{Child, ChildStderr, Command, Stdio},
@@ -13,9 +14,35 @@ use std::{
 
 use parking_lot::Mutex;
 use rustix::process::{Pid, Signal, kill_process_group};
-use vde_shares::{Computer, Unreached};
 
 use crate::sftp::Sftp;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Destination {
+    host: String,
+    user: Option<String>,
+    port: Option<u16>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Unreached {
+    #[error("{host} cannot be reached")]
+    NotReached { host: String },
+    #[error("no server is called {host}")]
+    NotKnown { host: String },
+    #[error("the host key of {host} has changed")]
+    KeyChanged { host: String },
+    #[error("the host key of {host} is not trusted")]
+    NotTrusted { host: String },
+    #[error("{host} refused the sign-in")]
+    Refused { host: String },
+    #[error("{host} does not offer SFTP")]
+    NoSftp { host: String },
+    #[error("ssh is not installed on this computer")]
+    NoSsh { host: String },
+    #[error("connecting to {host} was called off")]
+    CalledOff { host: String },
+}
 
 #[derive(Clone, Debug)]
 pub struct Ssh {
@@ -23,6 +50,41 @@ pub struct Ssh {
     pub first: Vec<OsString>,
     pub askpass: Option<OsString>,
     pub longest_to_connect: Duration,
+}
+
+impl Destination {
+    pub fn new(host: &str, user: Option<&str>, port: Option<u16>) -> Option<Self> {
+        let host = host.trim_matches(['[', ']']);
+        let is_a_user = user.is_none_or(|user| is_a_word(user, "._-@+"));
+        let is_a_host =
+            host.parse::<Ipv6Addr>().is_ok() || (is_a_word(host, "._-") && !host.starts_with('.'));
+
+        (is_a_host && is_a_user && port != Some(0)).then(|| Self {
+            host: host.to_owned(),
+            user: user.map(str::to_owned),
+            port,
+        })
+    }
+
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    pub fn user(&self) -> Option<&str> {
+        self.user.as_deref()
+    }
+
+    pub const fn port(&self) -> Option<u16> {
+        self.port
+    }
+}
+
+fn is_a_word(text: &str, beside_letters: &str) -> bool {
+    !text.is_empty()
+        && !text.starts_with('-')
+        && text
+            .chars()
+            .all(|letter| letter.is_ascii_alphanumeric() || beside_letters.contains(letter))
 }
 
 impl Ssh {
@@ -49,16 +111,16 @@ impl Ssh {
 
     pub fn dials(
         &self,
-        computer: &Computer,
+        target: &Destination,
         is_quiet: bool,
         is_called_off: &dyn Fn() -> bool,
     ) -> Result<Sftp, Unreached> {
-        let host = || computer.host().to_owned();
+        let host = || target.host().to_owned();
         let not_started = |error: io::Error| match error.kind() {
             io::ErrorKind::NotFound => Unreached::NoSsh { host: host() },
             _ => Unreached::NotReached { host: host() },
         };
-        let mut command = self.command(computer, is_quiet, self.is_careless(computer));
+        let mut command = self.command(target, is_quiet, self.is_careless(target));
 
         let mut child = command
             .stdin(Stdio::piped())
@@ -95,7 +157,7 @@ impl Ssh {
                 let why = why(&said, is_garbled, host());
 
                 if matches!(why, Unreached::NotReached { .. }) {
-                    eprintln!("vde-afar: ssh ended ({error}): {}", said.trim());
+                    eprintln!("vde-sftp: ssh ended ({error}): {}", said.trim());
                 }
 
                 Err(why)
@@ -143,23 +205,23 @@ impl Ssh {
         None
     }
 
-    fn of_the_computer(&self, computer: &Computer) -> Command {
+    fn of_the_computer(&self, target: &Destination) -> Command {
         let mut command = Command::new(&self.program);
 
         command.args(&self.first);
 
-        if let Some(person) = computer.person() {
+        if let Some(person) = target.user() {
             command.arg("-l").arg(person);
         }
 
-        if let Some(port) = computer.port() {
+        if let Some(port) = target.port() {
             command.arg("-p").arg(port.to_string());
         }
 
         command
     }
 
-    fn command(&self, computer: &Computer, is_quiet: bool, is_careless: bool) -> Command {
+    fn command(&self, target: &Destination, is_quiet: bool, is_careless: bool) -> Command {
         const ALWAYS: [&str; 10] = [
             "-oForwardX11=no",
             "-oForwardAgent=no",
@@ -173,7 +235,7 @@ impl Ssh {
             "-oServerAliveCountMax=2",
         ];
 
-        let mut command = self.of_the_computer(computer);
+        let mut command = self.of_the_computer(target);
 
         command.args(ALWAYS);
 
@@ -191,14 +253,14 @@ impl Ssh {
                 .env("SSH_ASKPASS_REQUIRE", "force");
         }
 
-        command.args(["-s", "--", computer.host(), "sftp"]);
+        command.args(["-s", "--", target.host(), "sftp"]);
         command
     }
 
-    fn is_careless(&self, computer: &Computer) -> bool {
+    fn is_careless(&self, target: &Destination) -> bool {
         let told = self
-            .of_the_computer(computer)
-            .args(["-G", "--", computer.host()])
+            .of_the_computer(target)
+            .args(["-G", "--", target.host()])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output();
@@ -224,12 +286,12 @@ fn ends(child: &Mutex<Child>) {
     }
 
     if let Err(errno) = kill_process_group(Pid::from_child(&held), Signal::TERM) {
-        eprintln!("vde-afar: ssh goes on: {errno}");
+        eprintln!("vde-sftp: ssh goes on: {errno}");
         return;
     }
 
     if let Err(error) = held.wait() {
-        eprintln!("vde-afar: ssh is not waited for: {error}");
+        eprintln!("vde-sftp: ssh is not waited for: {error}");
     }
 }
 
@@ -314,9 +376,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use vde_shares::{Computer, Unreached};
-
-    use super::{Ssh, why};
+    use super::{Destination, Ssh, Unreached, why};
     use crate::{sftp::Sftp, stand_in::Folder};
 
     const PASSPHRASE: &str = "secret words";
@@ -373,8 +433,8 @@ mod tests {
             }
         }
 
-        fn computer(&self) -> Computer {
-            Computer::read(&format!("sftp://127.0.0.1:{}", self.port)).unwrap()
+        fn target(&self) -> Destination {
+            Destination::new("127.0.0.1", None, Some(self.port)).unwrap()
         }
 
         fn knows_the_host(&self, key: &str) {
@@ -443,8 +503,8 @@ mod tests {
         assert!(made.success());
     }
 
-    fn dialled(ssh: &Ssh, computer: &Computer) -> Result<(), Unreached> {
-        ssh.dials(computer, false, &|| false).map(|_| ())
+    fn dialled(ssh: &Ssh, target: &Destination) -> Result<(), Unreached> {
+        ssh.dials(target, false, &|| false).map(|_| ())
     }
 
     fn lists_the_top(sftp: &Sftp) -> bool {
@@ -463,7 +523,7 @@ mod tests {
 
         let sftp = sshd
             .ssh("")
-            .dials(&sshd.computer(), false, &|| false)
+            .dials(&sshd.target(), false, &|| false)
             .unwrap_or_else(|why| panic!("{why}"));
 
         assert!(lists_the_top(&sftp));
@@ -481,7 +541,7 @@ mod tests {
         };
         let began = Instant::now();
 
-        assert_eq!(dialled(&ssh, &sshd.computer()), Ok(()));
+        assert_eq!(dialled(&ssh, &sshd.target()), Ok(()));
         assert!(began.elapsed() >= Duration::from_secs(4));
     }
 
@@ -491,7 +551,7 @@ mod tests {
         let ssh = sshd.askpass("echo no");
 
         assert!(matches!(
-            dialled(&ssh, &sshd.computer()),
+            dialled(&ssh, &sshd.target()),
             Err(Unreached::NotTrusted { .. })
         ));
     }
@@ -509,7 +569,7 @@ mod tests {
         ] {
             sshd.knows_the_host("other");
 
-            let outcome = dialled(&sshd.ssh(set), &sshd.computer());
+            let outcome = dialled(&sshd.ssh(set), &sshd.target());
 
             assert!(
                 matches!(outcome, Err(Unreached::KeyChanged { .. })),
@@ -531,7 +591,7 @@ mod tests {
         .unwrap();
 
         assert!(matches!(
-            dialled(&sshd.ssh(""), &sshd.computer()),
+            dialled(&sshd.ssh(""), &sshd.target()),
             Err(Unreached::Refused { .. })
         ));
     }
@@ -544,7 +604,7 @@ mod tests {
 
         let asked = sshd.folder.path().join("asked");
         let ssh = sshd.askpass(&format!("touch '{}'", asked.display()));
-        let outcome = ssh.dials(&sshd.computer(), true, &|| false).map(|_| ());
+        let outcome = ssh.dials(&sshd.target(), true, &|| false).map(|_| ());
 
         assert!(
             matches!(outcome, Err(Unreached::Refused { .. })),
@@ -560,7 +620,7 @@ mod tests {
         sshd.knows_the_host("host");
 
         assert!(matches!(
-            dialled(&sshd.ssh(""), &sshd.computer()),
+            dialled(&sshd.ssh(""), &sshd.target()),
             Err(Unreached::NoSftp { .. })
         ));
     }
@@ -579,9 +639,7 @@ mod tests {
             looks.set(looks.get() + 1);
             mark.exists() && looks.get() > 3
         };
-        let outcome = ssh
-            .dials(&sshd.computer(), false, &is_called_off)
-            .map(|_| ());
+        let outcome = ssh.dials(&sshd.target(), false, &is_called_off).map(|_| ());
 
         assert!(
             matches!(outcome, Err(Unreached::CalledOff { .. })),
@@ -611,10 +669,10 @@ mod tests {
             askpass: None,
             longest_to_connect: Duration::from_secs(20),
         };
-        let computer = Computer::read("sftp://127.0.0.1:1").unwrap();
+        let target = Destination::new("127.0.0.1", None, Some(1)).unwrap();
 
         assert!(matches!(
-            dialled(&nowhere, &computer),
+            dialled(&nowhere, &target),
             Err(Unreached::NoSsh { .. })
         ));
 
@@ -624,7 +682,7 @@ mod tests {
         };
 
         assert!(matches!(
-            dialled(&closed, &computer),
+            dialled(&closed, &target),
             Err(Unreached::NotReached { .. })
         ));
     }
@@ -647,9 +705,9 @@ mod tests {
             askpass: None,
             longest_to_connect: Duration::from_secs(1),
         };
-        let computer = Computer::read("sftp://ada@box:2222/srv").unwrap();
+        let target = Destination::new("box", Some("ada"), Some(2222)).unwrap();
 
-        let command = ssh.command(&computer, true, true);
+        let command = ssh.command(&target, true, true);
         let words: Vec<_> = command
             .get_args()
             .map(|word| word.to_string_lossy().into_owned())
@@ -660,6 +718,9 @@ mod tests {
         assert_eq!(words[words.len() - 4..], ["-s", "--", "box", "sftp"]);
         assert!(words.contains(&"-oStrictHostKeyChecking=ask".to_owned()));
         assert!(words.contains(&"-oBatchMode=yes".to_owned()));
-        assert!(!words.iter().any(|word| word.contains("srv")), "{words:?}");
+
+        assert!(Destination::new("-oProxyCommand=sh", None, None).is_none());
+        assert!(Destination::new("box", Some("-l"), None).is_none());
+        assert!(Destination::new("box", None, Some(0)).is_none());
     }
 }
