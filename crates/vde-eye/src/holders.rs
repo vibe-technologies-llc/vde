@@ -38,7 +38,7 @@ mod tests {
 
     #[test]
     fn who_holds_the_camera_is_found_and_what_only_carries_it_is_passed_by() {
-        let processes = env::temp_dir().join(format!("vde-camera-holders-{}", process::id()));
+        let processes = env::temp_dir().join(format!("vde-eye-holders-{}", process::id()));
         let device = Path::new("/dev/video-made-up");
 
         for (number, program, holds) in [

@@ -1,0 +1,25 @@
+[package]
+name = "vde-eye"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+futures-core.workspace = true
+parking_lot.workspace = true
+rustix.workspace = true
+thiserror.workspace = true
+vde-core.workspace = true
+vde-picture.workspace = true
+vde-stream.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+jpeg-encoder.workspace = true
+vde-stream = { workspace = true, features = ["stand-ins"] }
+
+[lints]
+workspace = true

@@ -26,16 +26,25 @@ pub trait Gate: Send {
     fn forget_the_refusal(&mut self) -> Result<()>;
 }
 
-#[derive(Default)]
 pub struct Portal {
+    program: &'static str,
     bus: Option<Connection>,
     asked: u32,
 }
 
 impl Portal {
-    #[cfg(test)]
-    pub fn on(bus: Connection) -> Self {
+    pub const fn for_program(program: &'static str) -> Self {
         Self {
+            program,
+            bus: None,
+            asked: 0,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn on(program: &'static str, bus: Connection) -> Self {
+        Self {
+            program,
             bus: Some(bus),
             asked: 0,
         }
@@ -57,7 +66,8 @@ impl Gate for Portal {
     fn opened(&mut self) -> Result<()> {
         self.asked += 1;
 
-        let token = format!("vde_camera_{}_{}", process::id(), self.asked);
+        let name = self.program.replace('-', "_");
+        let token = format!("{name}_{}_{}", process::id(), self.asked);
         let bus = self.bus()?;
 
         block_on(asked(&bus, &token))
@@ -72,7 +82,7 @@ impl Gate for Portal {
     fn forget_the_refusal(&mut self) -> Result<()> {
         let bus = self.bus()?;
 
-        block_on(forgotten(&bus))
+        block_on(forgotten(&bus, self.program))
     }
 }
 
@@ -134,12 +144,11 @@ async fn remote_of(bus: &Connection) -> Result<OwnedFd> {
     Ok(remote.into())
 }
 
-async fn forgotten(bus: &Connection) -> Result<()> {
+async fn forgotten(bus: &Connection, program: &str) -> Result<()> {
     const STORE: &str = "org.freedesktop.impl.portal.PermissionStore";
     const STORE_AT: &str = "/org/freedesktop/impl/portal/PermissionStore";
     const TABLE: &str = "devices";
     const OF_THE_CAMERA: &str = "camera";
-    const AS_WHOM_WE_MAY_BE_KNOWN: [&str; 2] = ["vde-camera", ""];
 
     let (answers, _): (HashMap<String, Vec<String>>, OwnedVariant) = bus
         .call_method(
@@ -153,9 +162,9 @@ async fn forgotten(bus: &Connection) -> Result<()> {
         .body()
         .deserialize()?;
 
-    for program in AS_WHOM_WE_MAY_BE_KNOWN {
+    for known_as in [program, ""] {
         let was_turned_down = answers
-            .get(program)
+            .get(known_as)
             .is_some_and(|said| said.iter().any(|word| word == "no"));
 
         if was_turned_down {
@@ -164,7 +173,7 @@ async fn forgotten(bus: &Connection) -> Result<()> {
                 STORE_AT,
                 Some(STORE),
                 "DeletePermission",
-                &(TABLE, OF_THE_CAMERA, program),
+                &(TABLE, OF_THE_CAMERA, known_as),
             )
             .await?;
         }

@@ -44,7 +44,7 @@ struct Desk {
 
 impl Bus {
     fn new(name: &str) -> Self {
-        let folder = env::temp_dir().join(format!("vde-camera-{name}-{}", process::id()));
+        let folder = env::temp_dir().join(format!("vde-eye-{name}-{}", process::id()));
 
         fs::create_dir_all(&folder).unwrap();
 
@@ -166,7 +166,7 @@ impl Desk {
     }
 
     fn gate(&self) -> Portal {
-        Portal::on(self.bus.joined())
+        Portal::on("vde-camera", self.bus.joined())
     }
 }
 

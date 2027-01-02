@@ -4,17 +4,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("the camera was not allowed")]
-    Refused,
-    #[error("the desktop could not be asked for the camera")]
-    Portal {
-        #[source]
-        source: Box<zbus::Error>,
-    },
-    #[error("the desktop gave no answer about the camera")]
-    NoAnswer,
-    #[error("the camera could not be spoken to")]
-    Stream(#[from] vde_stream::Error),
+    #[error(transparent)]
+    Eye(#[from] vde_eye::Error),
     #[error("{} could not be read", path.display())]
     NotRead {
         path: PathBuf,
@@ -40,11 +31,6 @@ pub enum Error {
     },
     #[error("{} has no name left for another", folder.display())]
     NoName { folder: PathBuf },
-    #[error("could not wait for what comes next")]
-    Waiting {
-        #[source]
-        source: io::Error,
-    },
     #[error("the camera gave no picture to film")]
     NothingSeen,
     #[error("there is no folder for pictures and films")]
@@ -59,14 +45,6 @@ pub enum Error {
     Picture(#[from] vde_picture::Error),
     #[error(transparent)]
     Window(#[from] vde_toolkit::Error),
-}
-
-impl From<zbus::Error> for Error {
-    fn from(source: zbus::Error) -> Self {
-        Self::Portal {
-            source: Box::new(source),
-        }
-    }
 }
 
 #[cfg(test)]

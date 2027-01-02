@@ -2176,6 +2176,9 @@ vde-programs          desktop entries, icon themes, starting programs
       ├── vde-color           the curves and primaries their colours are brought into sRGB by
       └── vde-apart           a process that may only read what it is handed, for decoders
 vde-stream            PipeWire's own protocol: pictures handed to other programs and taken from cameras, and the sound graph heard and tuned
+vde-eye               cameras asked of the portal, listed live over PipeWire and developed to BGRA on a thread of their own
+  ├── vde-picture         (above)
+  └── vde-stream          (above)
 vde-filming           a film written as it is made, for vde-film and vde-camera: what is heard coded in Opus beside the pictures
   └── vde-reel              MP4 written in parts, so that a film cut off still plays
 vde-tether            the sealed line between a phone and this computer: paired by a code, found again after every break; no window, no D-Bus

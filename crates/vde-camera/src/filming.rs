@@ -13,13 +13,12 @@ use std::{
 
 use rustix::process::nice;
 use vde_core::{Picture, Pixels, Rect, Size};
+use vde_eye::{Frame, mirror};
 use vde_filming::{Hears, Microphones, Sound, Writer};
 use vde_toolkit::render::{Filmer, Studio};
 
 use crate::{
-    develop::mirror,
     error::{Error, Result},
-    eye::Frame,
     takes::{no_wider_than, room_in},
 };
 

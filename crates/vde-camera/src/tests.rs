@@ -11,6 +11,7 @@ use std::{
 };
 
 use vde_core::{Key, KeyEvent, Modifiers, Picture, Pixels, Size, Written};
+use vde_eye::{Frame, Lensed, Order, Sight};
 use vde_filming::Hears;
 use vde_status::Device;
 use vde_stream::{Dial, Knob, Mode, Packing, Rate, knobs};
@@ -19,7 +20,6 @@ use vde_toolkit::{App, Desk, Offscreen, Wish, config::Settings, widgets::Measure
 use crate::{
     app::{Camera, Message, Stage},
     error::{Error, Result},
-    eye::{Frame, Lensed, Order, Sight},
     filming::{Coders, Codes, Reached},
     kept::Kept,
     takes::{Folders, Sort, Take},
