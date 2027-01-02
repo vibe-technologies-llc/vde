@@ -26,7 +26,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Begun on a third computer: the window of `vde-fonts`; the app for Android in `phones/android`;
   long fields of one line, and the clock that is drawn twice as the panel changes its width;
   the icon of a window in the list of Alt+Tab, and a torn-off tab put back in reach; for who hears little: one sound for both ears, balance, a flash, notices that stay;
-  `vde-phones`, the first of its two items: the part of the session, Settings → Phones, files and links both ways and the clipboard.
+  the line of `vde-tether` on Windows; `vde-phones`, the first of its two items: the part of the session, Settings → Phones, files and links both ways and the clipboard.
 
 ## 1. What goes wrong today
 
@@ -297,6 +297,10 @@ In the order they are built:
 - [L] `phones/ios`: the app, in CI on a Mac with its tests in a simulator: pairing, files and links from the share sheet and back, the clipboard, what plays on the computer, battery, ringing.
   To be looked up before it is built, as it was told from memory: that the phone rings only while the app is open, whether iOS lets a file go on after one left the app, and whether the share sheet may reach the local network.
   First `cargo xtask phones-ios`, which was written without a Mac: that it builds the framework, and that Xcode takes it.
+- [M] The line of `vde-tether` on Windows, asked for by the user: another PC or laptop talks to this computer as a phone does, and calls it. It lacks eight places to be built for Windows (`carry/folder.rs`, `carry/paths.rs`, `engine/line.rs`),
+  names that Windows forbids or reads as something else (`CON`, `a:b`, a dot at the end), and a stand-in for a phone that runs there, tried on a real Windows in CI.
+- [L] `phones/windows`: the app, one page about the computer as on the phones: paired by a code that is typed or pasted, as a PC has no camera to scan with, files and links both ways with an entry "Send to" in the Explorer, text of the
+  clipboard, notices of what arrived, a sign beside the clock, begun with the session if wanted, and an installer. What it is drawn with is settled first, and its look is chosen by the user from drawings.
 - [L] `vde-phones`: the part of the session that answers phones and has them known to the rest: Settings → Phones with the code and what each may do, a tile in the panel with the battery, "Send to" in
   Files, files that arrive in Downloads with a notice, and the clipboard.
 - [M] `vde-phones`: the notices of an Android phone among those of the computer, with their pictures and answers; put away on one side, they are gone on the other. None while the phone is looked at,
