@@ -209,6 +209,8 @@ impl<A: App> Face<A> {
                 Deed::Say(way.means),
             );
             page.tell_of_the_last(way.text);
+        } else {
+            self.take_the_word_of_the_title(page);
         }
 
         if let Some(rect) = chrome.part_rect(Part::OpenTab)

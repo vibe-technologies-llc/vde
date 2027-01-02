@@ -900,12 +900,33 @@ impl<A: App> Face<A> {
             return false;
         }
 
-        let Some(Deed::Spin { wheeled, .. }) = self.focused.and_then(|who| self.deed(who)) else {
-            return false;
+        let means = match self.focused.and_then(|who| self.deed(who)) {
+            Some(Deed::Spin { wheeled, .. }) => Some(wheeled(notches)),
+
+            Some(Deed::Choose {
+                means,
+                chosen,
+                parts,
+            }) if are_stacked(&parts) => {
+                let last = means.len().saturating_sub(1);
+                let next = chosen.map_or(0, |chosen| {
+                    chosen.saturating_add_signed(notches as isize).min(last)
+                });
+
+                (Some(next) != chosen)
+                    .then(|| means.get(next).cloned())
+                    .flatten()
+            }
+
+            _ => return false,
         };
 
         self.is_led_by_keys = true;
-        self.say(wheeled(notches), now);
+
+        if let Some(means) = means {
+            self.say(means, now);
+        }
+
         true
     }
 
@@ -1185,6 +1206,10 @@ impl<A: App> Face<A> {
         self.composing = Secret::new(text);
         self.is_stale = true;
     }
+}
+
+fn are_stacked(parts: &[Rect]) -> bool {
+    parts.len() > 1 && parts.is_sorted_by(|one, other| one.bottom() <= other.y)
 }
 
 fn as_it_turns_to_another_tab(event: &KeyEvent) -> Option<KeyEvent> {

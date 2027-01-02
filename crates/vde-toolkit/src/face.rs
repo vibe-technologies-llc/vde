@@ -16,6 +16,7 @@ mod pointing;
 mod rising;
 mod stretching;
 mod tearing;
+mod title_word;
 mod titlebar;
 mod typing;
 
@@ -2077,12 +2078,21 @@ impl<A: App> Face<A> {
 
             None => {
                 let title = self.app.title_over_the_side();
+                let word = self.word_of_the_title();
+                let look = ChromeLook {
+                    is_active: look.is_active && word.is_none(),
+                    ..look
+                };
 
                 if let Some(way) = self.way_to_the_title() {
                     chrome.draw_titled("", part, look, on);
                     self.draw_the_way_to_the_title(&way, &title, look.is_active, on);
                 } else {
                     chrome.draw_titled(&title, part, look, on);
+
+                    if let Some(word) = word {
+                        self.draw_the_word_of_the_title(&word, on);
+                    }
 
                     if let Some(beside) = self.app.title_beside() {
                         chrome.draw_beside_the_title(&title, &beside, on);
@@ -2271,7 +2281,11 @@ impl<A: App> Face<A> {
             .as_ref()?
             .part_at(x, y)
             .filter(|part| !matches!(part, Part::Own(_)))
-            .filter(|part| *part != Part::Empty || !self.is_on_the_way_to_the_title((x, y)))
+            .filter(|part| {
+                *part != Part::Empty
+                    || !(self.is_on_the_way_to_the_title((x, y))
+                        || self.is_on_the_word_of_the_title((x, y)))
+            })
     }
 
     fn deed(&self, who: u64) -> Option<Deed<A::Message>> {

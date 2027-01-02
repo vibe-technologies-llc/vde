@@ -134,6 +134,11 @@ impl<A: App> Offscreen<A> {
     }
 
     #[cfg(test)]
+    pub(crate) fn opens_beside(&self) -> Option<(Rect, vde_core::Edge)> {
+        self.face.to_raise()?.beside
+    }
+
+    #[cfg(test)]
     pub(crate) fn surface(&self) -> (i32, i32) {
         let window = self.face.extent.window();
 

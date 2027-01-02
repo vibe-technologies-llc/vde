@@ -1898,7 +1898,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     } else {
                         rect
                     };
-                    let lit = mixed(behind, self.on.wear.accent, 0.2);
+                    let is_a_value = matches!(inner.bare(), Element::Area(area)
+                        if area.ground == crate::element::Ground::Clear && area.menu.is_some());
+                    let lit = if is_a_value {
+                        mixed(behind, self.on.wear.text, 0.07)
+                    } else {
+                        mixed(behind, self.on.wear.accent, 0.2)
+                    };
                     let radius = self.on.of(RADIUS);
 
                     self.on.fill(around, lit, radius);

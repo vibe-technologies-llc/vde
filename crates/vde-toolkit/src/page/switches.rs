@@ -33,6 +33,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let names: Vec<&str> = choices.iter().map(|choice| choice.text.as_str()).collect();
         let wanted = wide_of_pages(names.iter().copied(), self.on.measure);
 
+        let stands_upright = is_upright(names.len(), rect, wanted, self.on.measure);
+
         if rect.width > wanted * A_STRIP_IS_WIDER_BY {
             let hairline = Rect {
                 y: rect.bottom() - thin,
@@ -47,7 +49,16 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             width: rect.width.min(wanted),
             ..rect
         };
-        let Laid { words, parts } = laid(&names, rect, self.on.measure);
+        let Laid { words, parts } = if stands_upright {
+            laid_upright(&names, rect, self.on.measure)
+        } else {
+            laid(&names, rect, self.on.measure)
+        };
+        let along = if stands_upright {
+            Along::Both
+        } else {
+            Along::Across
+        };
 
         for (place, ((choice, word), part)) in choices.iter().zip(&words).zip(&parts).enumerate() {
             let touch = self.touch_of_a_part(who, *part);
@@ -65,7 +76,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         }
 
         if let Some(word) = chosen.and_then(|chosen| words.get(chosen)) {
-            self.draw_the_line_under(*word, Glider::Of(who));
+            self.draw_the_line_under(*word, (Glider::Of(who), along));
         }
 
         self.call(who, || {
@@ -94,12 +105,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         }
     }
 
-    fn draw_the_line_under(&mut self, word: Rect, who: Glider) {
+    fn draw_the_line_under(&mut self, word: Rect, (who, along): (Glider, Along)) {
         let line = self.line_under(word);
         let colour = self.on.wear.accent_ink;
 
-        self.on
-            .gliding(who, Along::Across, line, colour, line.height / 2.0);
+        self.on.gliding(who, along, line, colour, line.height / 2.0);
     }
 
     fn light_the_line_under(&mut self, who: (u64, usize), word: Rect, touch: Touch) {
@@ -138,7 +148,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         }
 
         if let Some(part) = chosen.and_then(|chosen| parts.get(chosen)) {
-            self.draw_the_line_under(self.room_of_an_icon(*part), Glider::Of(who));
+            self.draw_the_line_under(
+                self.room_of_an_icon(*part),
+                (Glider::Of(who), Along::Across),
+            );
         }
 
         Deed::Choose {
@@ -249,6 +262,30 @@ fn laid(names: &[&str], within: Rect, measure: &Measure) -> Laid {
     Laid { words, parts }
 }
 
+fn is_upright(names: usize, within: Rect, wanted: f32, measure: &Measure) -> bool {
+    const LEAST: f32 = 24.0;
+
+    names > 1 && within.width < wanted && within.height >= measure.of(LEAST) * names as f32
+}
+
+fn laid_upright(names: &[&str], within: Rect, measure: &Measure) -> Laid {
+    let tall = (within.height / names.len().max(1) as f32).floor();
+    let parts: Vec<Rect> = (0..names.len())
+        .map(|place| Rect {
+            y: within.y + tall * place as f32,
+            height: tall,
+            ..within
+        })
+        .collect();
+    let words = parts
+        .iter()
+        .zip(widths_of(names.iter().copied(), measure))
+        .map(|(part, width)| part.centered(width.min(part.width), part.height))
+        .collect();
+
+    Laid { words, parts }
+}
+
 fn widths_of<'a>(names: impl Iterator<Item = &'a str>, measure: &Measure) -> Vec<f32> {
     names
         .map(|name| measure.width_in(Size::Plain, name).ceil())
@@ -259,7 +296,7 @@ fn widths_of<'a>(names: impl Iterator<Item = &'a str>, measure: &Measure) -> Vec
 mod tests {
     use vde_widgets::{Measure, Rect};
 
-    use super::{laid, wide_of_pages};
+    use super::{is_upright, laid, laid_upright, wide_of_pages};
 
     #[test]
     fn words_stand_side_by_side_from_the_left_and_their_parts_leave_no_gap() {
@@ -285,5 +322,45 @@ mod tests {
                     .all(|pair| pair[1].x - pair[0].right() >= 9.0)
             );
         }
+    }
+
+    #[test]
+    fn words_stand_one_above_the_other_where_only_the_height_has_room_for_them() {
+        let measure = Measure::like(1.0, 8.0, 17.0);
+        let names = ["Photo", "Video"];
+
+        let wanted = wide_of_pages(names.into_iter(), &measure);
+        let within = Rect::new(4.0, 10.0, 72.0, 60.0);
+
+        assert!(is_upright(names.len(), within, wanted, &measure));
+        assert!(!is_upright(
+            names.len(),
+            Rect {
+                height: 32.0,
+                ..within
+            },
+            wanted,
+            &measure
+        ));
+        assert!(!is_upright(
+            names.len(),
+            Rect {
+                width: wanted,
+                ..within
+            },
+            wanted,
+            &measure
+        ));
+
+        let laid = laid_upright(&names, within, &measure);
+
+        assert_eq!(laid.parts[0].bottom(), laid.parts[1].y);
+        assert_eq!(laid.parts[1].bottom(), within.bottom());
+        assert!(
+            laid.words
+                .iter()
+                .zip(&laid.parts)
+                .all(|(word, part)| (word.x - part.x - (part.right() - word.right())).abs() < 1.1)
+        );
     }
 }

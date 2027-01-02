@@ -7,7 +7,7 @@ use vde_widgets::{
 };
 use vde_words::common;
 
-use super::{Face, Meant, Over, dialog::who_closes_the_dialog, titlebar};
+use super::{Face, Meant, Over, dialog::who_closes_the_dialog, title_word, titlebar};
 use crate::{
     app::{App, Place, TabAsked, Voiced},
     desk::Wish,
@@ -296,7 +296,7 @@ impl<A: App> Face<A> {
 
         (0..self.title_buttons.len())
             .map(titlebar::who_of_a_button)
-            .chain([titlebar::who_of_the_icon()])
+            .chain([titlebar::who_of_the_icon(), title_word::who_of_the_word()])
             .collect()
     }
 

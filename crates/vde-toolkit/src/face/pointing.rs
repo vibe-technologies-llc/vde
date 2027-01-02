@@ -2052,7 +2052,7 @@ impl<A: App> Face<A> {
                 marked.is_outlined = false;
             }
 
-            self.menu_beside = Some(self.beside(rect));
+            self.menu_beside = Some(self.beside_what_opens(rect));
         }
     }
 

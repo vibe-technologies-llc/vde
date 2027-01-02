@@ -116,24 +116,42 @@ impl<A: App> Face<A> {
                     Self::unconstrained_room(),
                     self.measure_for_what_is_raised(),
                 ),
-                self.menu_beside.map(|beside| (beside, away)),
+                self.menu_beside
+                    .map(|beside| (beside, self.edge_of_a_menu(beside))),
                 self.menu_at.filter(|_| self.menu_beside.is_none()),
                 self.menu_takes_the_keys,
             )),
-            (Some(Over::Leaf(open)), _) => Some(rise(
-                self.card_of(open),
-                open.beside.map(|beside| {
-                    let edge = if self.app.leaf_opens_above(open.name) {
-                        Edge::Top
-                    } else {
-                        away
-                    };
 
-                    (beside, edge)
-                }),
-                None,
-                open.takes_the_keys,
-            )),
+            (Some(Over::Leaf(open)), _) => {
+                let is_over_the_page = open
+                    .beside
+                    .is_some_and(|beside| self.gap_above(beside).is_some());
+
+                let risen = rise(
+                    self.card_of(open),
+                    open.beside.map(|beside| {
+                        let edge = if is_over_the_page || self.app.leaf_opens_above(open.name) {
+                            Edge::Top
+                        } else {
+                            away
+                        };
+
+                        (beside, edge)
+                    }),
+                    None,
+                    open.takes_the_keys,
+                );
+
+                Some(Rise {
+                    along: if is_over_the_page {
+                        Along::Middle
+                    } else {
+                        risen.along
+                    },
+                    ..risen
+                })
+            }
+
             (None, Some(hint)) if hint.rises() => Some(Rise {
                 along: Along::Middle,
                 ..rise(
@@ -185,7 +203,7 @@ impl<A: App> Face<A> {
         {
             if let Some(rect) = page.and_then(|page| page.visible_of(who)) {
                 if self.menu_beside.is_some() {
-                    self.menu_beside = Some(self.beside(rect));
+                    self.menu_beside = Some(self.beside_what_opens(rect));
                 } else if let (Some(at), Some(owner_at)) =
                     (&mut self.menu_at, &mut self.menu_owner_at)
                 {
@@ -654,7 +672,11 @@ impl<A: App> Face<A> {
                 ..room
             },
         };
-        let gap = if self.is_joined(name) { 0.0 } else { AWAY };
+        let gap = if self.is_joined(name) {
+            0.0
+        } else {
+            self.gap_above(target).unwrap_or(AWAY)
+        };
 
         self.beside_by(along, self.measure.of(gap))
     }
@@ -765,6 +787,29 @@ impl<A: App> Face<A> {
 
     pub(super) fn beside(&self, target: Rect) -> Rect {
         self.beside_by(target, self.measure.of(AWAY))
+    }
+
+    pub(super) fn beside_what_opens(&self, target: Rect) -> Rect {
+        let gap = self.gap_above(target).unwrap_or(AWAY);
+
+        self.beside_by(target, self.measure.of(gap))
+    }
+
+    fn gap_above(&self, target: Rect) -> Option<f32> {
+        let room = self.room.window;
+        let is_low = target.y + target.height / 2.0 > room.y + room.height / 2.0;
+
+        self.app
+            .opens_above()
+            .filter(|_| is_low && self.app.place() == Place::Window)
+    }
+
+    fn edge_of_a_menu(&self, beside: Rect) -> Edge {
+        if self.gap_above(beside).is_some() {
+            Edge::Top
+        } else {
+            self.away_from_the_edge()
+        }
     }
 
     fn beside_by(&self, target: Rect, gap: f32) -> Rect {

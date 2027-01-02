@@ -69,7 +69,7 @@ pub use crate::{
     alone::{Alone, AskedAgain, Started, bound_for_the_same_person, of_the_same_person},
     app::{
         App, Asking, Command, Heeded, Input, Looking, Place, Ready, SettingsTab, TabAsked,
-        TitleButton, Voiced, once_there_is_a_screen, own_name, reached, run,
+        TitleButton, TitleWord, Voiced, once_there_is_a_screen, own_name, reached, run,
         run_on_each_named_screen, run_on_each_screen, run_on_every_screen,
     },
     awaited::Awaited,

@@ -76,7 +76,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     fn stands_as_a_side(&self, rect: Rect) -> Option<Stands> {
         const WIDEST_SHARE: f32 = 0.6;
         const LOWEST_SHARE: f32 = 0.5;
-        const TALLEST_FOOT: f32 = 64.0;
+        const TALLEST_FOOT: f32 = 96.0;
 
         let view = self.view;
         let meets = |one: f32, other: f32| (one - other).abs() < 1.0;
@@ -191,7 +191,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         if let Some(stands) = stands {
             self.sides.keeps(SidePane { lies: rect, stands });
-        } else if area.ground == Ground::Bar {
+        } else if area.ground == Ground::Bar && rect.width < self.view.width {
             let (thin, line) = (self.on.thin(), wear.line);
             let edge = Rect {
                 x: rect.right() - thin,

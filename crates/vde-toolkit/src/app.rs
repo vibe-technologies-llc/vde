@@ -117,6 +117,13 @@ pub struct TitleButton<M> {
     pub looks: Option<Looking>,
 }
 
+#[derive(Clone)]
+pub struct TitleWord<M> {
+    pub text: String,
+    pub told: String,
+    pub menu: Option<Menus<M>>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Looking {
     Closer(String, f32),
@@ -217,6 +224,10 @@ pub trait App {
 
     fn leaf_opens_above(&self, _leaf: &str) -> bool {
         false
+    }
+
+    fn opens_above(&self) -> Option<f32> {
+        None
     }
 
     fn grows_out_of_the_bar(&self, _leaf: &str) -> bool {
@@ -424,6 +435,10 @@ pub trait App {
     }
 
     fn title_beside(&self) -> Option<String> {
+        None
+    }
+
+    fn title_word(&self) -> Option<TitleWord<Self::Message>> {
         None
     }
 
