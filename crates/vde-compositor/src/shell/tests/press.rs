@@ -16,7 +16,7 @@ use vde_aloud::{Act, Aloud, Bounds, Node, Program as AloudProgram, Role, State, 
 use vde_color::{Described, Display, Stored};
 use vde_config::Settings;
 use vde_core::{Point, Rect, Scale, Size};
-use vde_input::Input;
+use vde_input::{Abilities, Buttons, Drives, Input, Pen, TabletId, Tool, ToolKind, Touch};
 use vde_protocol::client::{
     vde_asking_v1::VdeAskingV1,
     vde_locker_v1::VdeLockerV1,
@@ -25,7 +25,7 @@ use vde_protocol::client::{
     vde_shell_v1::VdeShellV1,
 };
 use vde_render::{Image, Onto, Picture, Renderer, Scene, Writing};
-use vde_theme::{Appearance, Wear};
+use vde_theme::{Appearance, Wear, contrast};
 use wayland_client::{Connection, Dispatch, QueueHandle, protocol::wl_seat::WlSeat};
 use zbus::{
     Connection as BusConnection, OwnedObjectPath, block_on, connection::Builder, interface,
@@ -33,8 +33,8 @@ use zbus::{
 
 use super::{Desk, Heard, Pointed, Program, Typed, parts::PART, screen};
 use crate::{
-    shell::{Fill, Laid, Order, Piece, Subject},
-    titles::{Letterhead, Titles, cut_of},
+    shell::{Fill, Laid, Order, Piece, PressWord, Subject},
+    titles::{Letterhead, Titles, badge_colours, cut_of},
 };
 
 const ESCAPE: u16 = 1;
@@ -1169,6 +1169,166 @@ fn end_to_end_with_real_vde_aloud_window_on_unseen_session() {
 
     part.raw.pressed(request);
     desk.talk(&mut part.program);
+
+    assert!(!desk.shell.is_pressing_by_letters());
+}
+
+#[test]
+fn notice_schedules_wakeup_and_clears_when_time_arrives_without_input() {
+    let mut desk = Desk::new();
+
+    let mut app = desk.enter();
+
+    let _window = app.opened(&mut desk, 400, 300);
+    let mut part = PressPart::listens(&mut desk);
+
+    desk.shell.time_is(Duration::from_secs(10));
+    desk.shell.press_by_letters(KEY_U);
+    desk.talk(&mut part.program);
+
+    let Some(Asked::Find { request, .. }) = part.program.heard.press_asked.last().copied() else {
+        panic!("expected Find");
+    };
+
+    part.raw.done(request, FindStatus::NoAccessibility);
+    desk.talk(&mut part.program);
+
+    assert_eq!(
+        desk.shell.seen_press().and_then(|seen| seen.notice),
+        Some(PressWord::NoAccessibility)
+    );
+
+    let due = desk.shell.has_to_look_at().expect("expected notice wakeup");
+
+    assert_eq!(due, Duration::from_millis(12_200));
+
+    desk.shell.time_is(Duration::from_millis(12_199));
+
+    assert!(desk.shell.seen_press().is_some());
+
+    desk.shell.time_is(due);
+
+    assert!(desk.shell.seen_press().is_none());
+    assert_eq!(desk.shell.has_to_look_at(), None);
+}
+
+#[test]
+fn badge_colours_meet_contrast_in_dark_light_and_high_contrast() {
+    for appearance in [Appearance::Dark, Appearance::Light] {
+        for high_contrast in [false, true] {
+            let mut settings = Settings {
+                appearance,
+                ..Settings::default()
+            };
+
+            settings.ease.is_in_high_contrast = high_contrast;
+
+            let wear = Wear::of(settings.theme());
+            let (ground, _, letter, typed) = badge_colours(wear);
+
+            let letter_ratio = contrast(ground, letter);
+            let typed_ratio = contrast(ground, typed);
+            let floor_ratio = contrast(ground, wear.floor);
+            let control_ratio = contrast(ground, wear.lifted);
+
+            assert!(
+                letter_ratio >= 7.0,
+                "{appearance:?} hc={high_contrast}: letter contrast {letter_ratio:.2} < 7.0"
+            );
+            assert!(
+                floor_ratio >= 4.5,
+                "{appearance:?} hc={high_contrast}: floor contrast {floor_ratio:.2} < 4.5"
+            );
+            assert!(
+                control_ratio >= 4.5,
+                "{appearance:?} hc={high_contrast}: control contrast {control_ratio:.2} < 4.5"
+            );
+            assert!(
+                typed_ratio < letter_ratio,
+                "{appearance:?} hc={high_contrast}: typed {typed_ratio:.2} not weaker than {letter_ratio:.2}"
+            );
+        }
+    }
+}
+
+#[test]
+fn scrolling_gliding_touching_and_pen_end_press_by_letters() {
+    let mut desk = Desk::new();
+
+    let mut app = desk.enter();
+
+    let _window = app.opened(&mut desk, 400, 300);
+    let mut part = PressPart::listens(&mut desk);
+
+    let start = |desk: &mut Desk, part: &mut PressPart| {
+        desk.shell.press_by_letters(KEY_U);
+        desk.talk(&mut part.program);
+
+        assert!(desk.shell.is_pressing_by_letters());
+    };
+
+    start(&mut desk, &mut part);
+    desk.shell.hear(
+        Input::Scrolled {
+            right: 0,
+            down: 120,
+            is_inverted: false,
+        },
+        Duration::from_millis(10),
+    );
+
+    assert!(!desk.shell.is_pressing_by_letters());
+
+    start(&mut desk, &mut part);
+    desk.shell.hear(
+        Input::Glided {
+            right: 0.0,
+            down: 12.0,
+            by: Drives::Fingers,
+            is_inverted: false,
+        },
+        Duration::from_millis(20),
+    );
+
+    assert!(!desk.shell.is_pressing_by_letters());
+
+    start(&mut desk, &mut part);
+    desk.shell.hear(
+        Input::Touch(Touch::Lands {
+            finger: 0,
+            across: 0.5,
+            down: 0.5,
+        }),
+        Duration::from_millis(30),
+    );
+
+    assert!(!desk.shell.is_pressing_by_letters());
+
+    start(&mut desk, &mut part);
+    desk.shell.hear(
+        Input::Pen(Pen {
+            tablet: TabletId(1),
+            tool: Tool {
+                kind: ToolKind::Pen,
+                serial: 1,
+                hardware_id: 1,
+                can: Abilities::default(),
+            },
+            at: Duration::from_millis(40),
+            is_near: true,
+            is_down: false,
+            across: 0.5,
+            down: 0.5,
+            pressure: 0,
+            distance: 0,
+            tilt: (0.0, 0.0),
+            rotation: None,
+            slider: 0,
+            turned: 0,
+            buttons: Buttons::default(),
+        }),
+        Duration::from_millis(40),
+    );
 
     assert!(!desk.shell.is_pressing_by_letters());
 }

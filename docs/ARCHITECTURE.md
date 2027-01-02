@@ -3590,10 +3590,11 @@ keys from the keyboard.
     and deduplicating co-located controls to the innermost one with an action. Only window-relative extents cross to the compositor —
     control names and contents are neither logged nor kept. The compositor (`shell/letters.rs`, `shell/press.rs`, `titles/press.rs`)
     assigns deterministic, prefix-free letters from the active keyboard layout's home row outward (easiest nearest the window middle,
-    extending late batches without changing letters already shown), draws badges in `Wear::raised` with `Wear::line`, shadow and
-    `Wear::accent_ink` for typed prefixes without overlap, swallows all keys cleanly while active so nothing leaks or sticks (Escape
-    or the toggle key ends it, Backspace steps back, Shift with the last letter requests a right click), and cancels on focus change,
-    window move/close, pointer click, lock, login, password/permission questions, never allowing remotes or macros to trigger or drive it.
+    extending late batches without changing letters already shown), draws high-contrast inverted badges (`Wear::text` ground,
+    `Wear::floor` border and letters, and muted typed prefixes) without overlap, swallows all keys cleanly while active so nothing
+    leaks or sticks (Escape or the toggle key ends it, Backspace steps back, Shift with the last letter requests a right click),
+    and cancels on focus change, window move/close, pointer click, scrolling, gliding, touch, pen, lock, login, and password/permission
+    questions, never allowing remotes or macros to trigger or drive it.
     Right before pressing, `vde-portal` re-queries `GetState` and `GetExtents` so stale places are never pressed: it triggers AT-SPI2
     `DoAction`, `GrabFocus` for fields, or asks the compositor for a fresh-place click if neither works, and shows a brief notice at the
     foot of the window when a control is gone, cannot be pressed, or the program speaks no AT-SPI2.

@@ -1799,6 +1799,7 @@ impl Server {
 
                     self.wayland.shell.press_by_letters(code);
                 }
+
                 Some(Command::BeginAProgram { place }) => {
                     if let Some(command) = self.settings.keys.programs.values().nth(place) {
                         self.wayland.shell.begin_a_program(command);

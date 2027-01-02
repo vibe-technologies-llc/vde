@@ -10,7 +10,6 @@ use std::{
 
 use parking_lot::Mutex;
 use smol::Timer;
-use vde_aloud::{Act, Aloud, Bounds, Node, Program, Role, State, States};
 use vde_wayland::{PressAsk, PressFailed, PressFound};
 use zbus::{Connection, OwnedObjectPath, block_on, interface};
 
@@ -207,6 +206,7 @@ struct FakeNodeState {
     do_action_result: bool,
     grab_focus_result: bool,
     delay: Duration,
+    action_delay: Duration,
     did_actions: Arc<Mutex<Vec<i32>>>,
     did_focus: Arc<AtomicUsize>,
 }
@@ -222,6 +222,7 @@ impl FakeNodeState {
             do_action_result: true,
             grab_focus_result: true,
             delay: Duration::ZERO,
+            action_delay: Duration::ZERO,
             did_actions: Arc::new(Mutex::new(Vec::new())),
             did_focus: Arc::new(AtomicUsize::new(0)),
         }
@@ -298,7 +299,7 @@ impl FakeComponent {
             let state = self.0.lock();
 
             (
-                state.delay,
+                state.delay.max(state.action_delay),
                 state.grab_focus_result,
                 Arc::clone(&state.did_focus),
             )
@@ -334,7 +335,7 @@ impl FakeAction {
             let state = self.0.lock();
 
             (
-                state.delay,
+                state.delay.max(state.action_delay),
                 state.do_action_result,
                 Arc::clone(&state.did_actions),
             )
@@ -1034,67 +1035,42 @@ fn restores_is_enabled_respecting_magnifier_and_screen_reader() {
 }
 
 #[test]
-fn real_vde_aloud_window_finds_under_150ms_and_presses_button() {
-    let stage = Stage::started("vde-aloud-e2e", true, Limits::default());
-    let aloud = Aloud::on_the_bus_at(
-        stage._session_daemon.address.clone(),
-        Program {
-            name: "Demo".to_owned(),
-            toolkit: "vde-toolkit".to_owned(),
-            version: "0.1.0".to_owned(),
-            locale: "en_US".to_owned(),
-        },
-    )
-    .unwrap();
-    let voice = aloud.window(|| {});
-
-    let showing = States::default()
-        .with(State::Showing)
-        .with(State::Visible)
-        .with(State::Enabled)
-        .with(State::Sensitive);
-    let win_states = showing.with(State::Active);
-
+fn sixteen_control_window_finds_under_150ms_and_presses_button() {
+    let stage = Stage::started("latency-16", true, Limits::default());
+    let bus = stage.bus_name();
     let mut children = Vec::new();
+    let mut first_ref = None;
 
-    for i in 0..16u64 {
-        let mut button = Node::of(i + 2, Role::Button);
+    for i in 0..16i32 {
+        let path = format!("/node/btn_{i}");
+        let mut button = FakeNodeState::new(
+            ROLE_PUSH_BUTTON,
+            &[STATE_SHOWING, STATE_SENSITIVE],
+            (20 + (i % 4) * 140, 20 + (i / 4) * 50, 120, 34),
+        );
 
-        button.name = format!("Action {i}");
-        button.states = showing;
-        button.bounds = Bounds {
-            x: 20 + (i as i32 % 4) * 140,
-            y: 20 + (i as i32 / 4) * 50,
-            width: 120,
-            height: 34,
-        };
-        button.acts.press = true;
-        children.push(button);
+        button
+            .actions
+            .push(("press".into(), String::new(), String::new()));
+
+        let added = stage.add_node(&path, button);
+
+        if i == 0 {
+            first_ref = Some(added);
+        }
+
+        children.push(obj(&bus, &path));
     }
 
-    let mut root = Node::of(0, Role::Window);
+    let mut win = FakeNodeState::new(
+        ROLE_FRAME,
+        &[STATE_ACTIVE, STATE_SHOWING, STATE_SENSITIVE],
+        (0, 0, 800, 600),
+    );
 
-    root.name = "Demo".to_owned();
-    root.states = win_states;
-    root.bounds = Bounds {
-        x: 0,
-        y: 0,
-        width: 800,
-        height: 600,
-    };
-    root.children = children;
-
-    let deadline = Instant::now() + PATIENCE;
-
-    while (!aloud.is_heard() || stage.apps.lock().is_empty()) && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(10));
-    }
-
-    assert!(aloud.is_heard());
-    assert!(!stage.apps.lock().is_empty());
-
-    voice.shows(root);
-    thread::sleep(Duration::from_millis(20));
+    win.children = children;
+    stage.add_node("/node/win", win);
+    stage.register_app("/app", &["/node/win"]);
 
     let started = Instant::now();
 
@@ -1105,16 +1081,11 @@ fn real_vde_aloud_window_finds_under_150ms_and_presses_button() {
         height: 600,
     });
 
-    let events = stage.recorded.wait_until(|ev| {
+    let _events = stage.recorded.wait_until(|ev| {
         ev.iter()
             .any(|e| matches!(e, Event::Batch(1) | Event::Done(1, _)))
     });
     let first_batch = started.elapsed();
-
-    eprintln!(
-        "vde-aloud 16-control window first batch: {:.1} ms, events={events:?}",
-        first_batch.as_secs_f64() * 1000.0
-    );
 
     assert!(
         first_batch < Duration::from_millis(150),
@@ -1148,9 +1119,276 @@ fn real_vde_aloud_window_finds_under_150ms_and_presses_button() {
         .wait_until(|ev| ev.contains(&Event::Pressed(1)));
 
     assert!(events.contains(&Event::Pressed(1)));
+    assert_eq!(*first_ref.unwrap().lock().did_actions.lock(), [0]);
+}
 
-    let asked: Vec<_> = voice.asked().collect();
+#[test]
+fn press_during_slow_scan_is_not_lost_and_ends_scan_without_done() {
+    let limits = Limits {
+        node_deadline: Duration::from_millis(200),
+        total_deadline: Duration::from_millis(2000),
+        first_batch_by: Duration::from_millis(20),
+        max_nodes: 100,
+        max_targets: 100,
+        max_depth: 8,
+        max_children: 50,
+    };
+    let stage = Stage::started("press-during-scan", true, limits);
+    let bus = stage.bus_name();
 
-    assert_eq!(asked.len(), 1);
-    assert_eq!(asked[0].act, Act::Press);
+    let mut fast = FakeNodeState::new(
+        ROLE_PUSH_BUTTON,
+        &[STATE_SHOWING, STATE_SENSITIVE],
+        (20, 20, 80, 30),
+    );
+
+    fast.actions
+        .push(("press".into(), String::new(), String::new()));
+
+    let fast_ref = stage.add_node("/node/fast", fast);
+
+    let mut children = vec![obj(&bus, "/node/fast")];
+
+    for i in 0..8 {
+        let path = format!("/node/slow_{i}");
+        let mut slow = FakeNodeState::new(
+            ROLE_PUSH_BUTTON,
+            &[STATE_SHOWING, STATE_SENSITIVE],
+            (20, 60 + i * 40, 80, 30),
+        );
+
+        slow.delay = Duration::from_millis(80);
+        stage.add_node(&path, slow);
+        children.push(obj(&bus, &path));
+    }
+
+    let mut win = FakeNodeState::new(
+        ROLE_FRAME,
+        &[STATE_ACTIVE, STATE_SHOWING, STATE_SENSITIVE],
+        (0, 0, 800, 600),
+    );
+
+    win.children = children;
+    stage.add_node("/node/win", win);
+    stage.register_app("/app", &["/node/win"]);
+
+    stage.press.handle(PressAsk::Find {
+        request: 1,
+        process: process::id() as i32,
+        width: 800,
+        height: 600,
+    });
+
+    let events = stage
+        .recorded
+        .wait_until(|ev| ev.iter().any(|e| matches!(e, Event::Batch(1))));
+    let target_id = events
+        .iter()
+        .find_map(|e| match e {
+            Event::Target { target, .. } => Some(*target),
+            _ => None,
+        })
+        .unwrap();
+
+    stage.press.handle(PressAsk::Press {
+        request: 1,
+        target: target_id,
+        is_secondary: false,
+    });
+
+    let events = stage
+        .recorded
+        .wait_until(|ev| ev.contains(&Event::Pressed(1)));
+
+    assert!(events.contains(&Event::Pressed(1)));
+    assert!(!events.iter().any(|e| matches!(e, Event::Done(1, _))));
+    assert_eq!(*fast_ref.lock().did_actions.lock(), [0]);
+}
+
+#[test]
+fn slow_do_action_and_slow_grab_focus_are_not_pressed_twice() {
+    let limits = Limits {
+        node_deadline: Duration::from_millis(60),
+        ..Limits::default()
+    };
+    let stage = Stage::started("no-double-press", true, limits);
+    let bus = stage.bus_name();
+
+    let mut slow_btn = FakeNodeState::new(
+        ROLE_PUSH_BUTTON,
+        &[STATE_SHOWING, STATE_SENSITIVE],
+        (20, 20, 80, 30),
+    );
+
+    slow_btn
+        .actions
+        .push(("press".into(), String::new(), String::new()));
+
+    let slow_field = FakeNodeState::new(
+        ROLE_ENTRY,
+        &[
+            STATE_SHOWING,
+            STATE_SENSITIVE,
+            STATE_EDITABLE,
+            STATE_FOCUSABLE,
+        ],
+        (20, 80, 160, 30),
+    );
+
+    let btn_ref = stage.add_node("/node/slow_btn", slow_btn);
+    let field_ref = stage.add_node("/node/slow_field", slow_field);
+
+    let mut win = FakeNodeState::new(
+        ROLE_FRAME,
+        &[STATE_ACTIVE, STATE_SHOWING, STATE_SENSITIVE],
+        (0, 0, 800, 600),
+    );
+
+    win.children = vec![obj(&bus, "/node/slow_btn"), obj(&bus, "/node/slow_field")];
+    stage.add_node("/node/win", win);
+    stage.register_app("/app", &["/node/win"]);
+
+    let pid = process::id() as i32;
+
+    stage.press.handle(PressAsk::Find {
+        request: 1,
+        process: pid,
+        width: 800,
+        height: 600,
+    });
+
+    let events = stage
+        .recorded
+        .wait_until(|ev| ev.iter().any(|e| matches!(e, Event::Done(1, _))));
+    let btn_id = events
+        .iter()
+        .find_map(|e| match e {
+            Event::Target { target, y: 20, .. } => Some(*target),
+            _ => None,
+        })
+        .unwrap();
+
+    btn_ref.lock().action_delay = Duration::from_millis(250);
+    stage.press.handle(PressAsk::Press {
+        request: 1,
+        target: btn_id,
+        is_secondary: false,
+    });
+
+    let events = stage
+        .recorded
+        .wait_until(|ev| ev.contains(&Event::Pressed(1)));
+
+    assert!(events.contains(&Event::Pressed(1)));
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, Event::Click { request: 1, .. }))
+    );
+
+    thread::sleep(Duration::from_millis(320));
+
+    assert_eq!(*btn_ref.lock().did_actions.lock(), [0]);
+
+    stage.recorded.clear();
+    stage.press.handle(PressAsk::Find {
+        request: 2,
+        process: pid,
+        width: 800,
+        height: 600,
+    });
+
+    let events = stage
+        .recorded
+        .wait_until(|ev| ev.iter().any(|e| matches!(e, Event::Done(2, _))));
+    let field_id = events
+        .iter()
+        .find_map(|e| match e {
+            Event::Target { target, y: 80, .. } => Some(*target),
+            _ => None,
+        })
+        .unwrap();
+
+    field_ref.lock().action_delay = Duration::from_millis(250);
+    stage.press.handle(PressAsk::Press {
+        request: 2,
+        target: field_id,
+        is_secondary: false,
+    });
+
+    let events = stage
+        .recorded
+        .wait_until(|ev| ev.contains(&Event::Pressed(2)));
+
+    assert!(events.contains(&Event::Pressed(2)));
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, Event::Click { request: 2, .. }))
+    );
+
+    thread::sleep(Duration::from_millis(320));
+
+    assert_eq!(field_ref.lock().did_focus.load(Ordering::Acquire), 1);
+}
+
+#[test]
+fn control_scrolled_out_of_viewport_gets_no_letter_and_toggle_button_is_found() {
+    const ROLE_VIEWPORT: u32 = 68;
+    const ROLE_TOGGLE_BUTTON: u32 = 62;
+
+    let stage = Stage::started("viewport-clip", true, Limits::default());
+    let bus = stage.bus_name();
+
+    let toggle = FakeNodeState::new(
+        ROLE_TOGGLE_BUTTON,
+        &[STATE_SHOWING, STATE_SENSITIVE],
+        (20, 20, 80, 30),
+    );
+    let scrolled_out = FakeNodeState::new(
+        ROLE_PUSH_BUTTON,
+        &[STATE_SHOWING, STATE_SENSITIVE],
+        (20, 300, 80, 30),
+    );
+    let mut viewport = FakeNodeState::new(
+        ROLE_VIEWPORT,
+        &[STATE_SHOWING, STATE_SENSITIVE],
+        (0, 0, 400, 200),
+    );
+
+    viewport.children = vec![obj(&bus, "/node/toggle"), obj(&bus, "/node/scrolled_out")];
+
+    let mut win = FakeNodeState::new(
+        ROLE_FRAME,
+        &[STATE_ACTIVE, STATE_SHOWING, STATE_SENSITIVE],
+        (0, 0, 800, 600),
+    );
+
+    win.children = vec![obj(&bus, "/node/viewport")];
+
+    stage.add_node("/node/toggle", toggle);
+    stage.add_node("/node/scrolled_out", scrolled_out);
+    stage.add_node("/node/viewport", viewport);
+    stage.add_node("/node/win", win);
+    stage.register_app("/app", &["/node/win"]);
+
+    stage.press.handle(PressAsk::Find {
+        request: 1,
+        process: process::id() as i32,
+        width: 800,
+        height: 600,
+    });
+
+    let events = stage
+        .recorded
+        .wait_until(|ev| ev.iter().any(|e| matches!(e, Event::Done(1, _))));
+    let targets: Vec<i32> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Target { y, .. } => Some(*y),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(targets, [20]);
 }

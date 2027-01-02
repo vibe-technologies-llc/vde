@@ -55,13 +55,13 @@ const ROLE_RADIO_BUTTON: u32 = 44;
 const ROLE_RADIO_MENU_ITEM: u32 = 45;
 const ROLE_SPIN_BUTTON: u32 = 52;
 const ROLE_TABLE_CELL: u32 = 56;
-const ROLE_TOGGLE_BUTTON: u32 = 59;
 const ROLE_TEXT: u32 = 61;
+const ROLE_TOGGLE_BUTTON: u32 = 62;
+const ROLE_WINDOW: u32 = 69;
 const ROLE_ENTRY: u32 = 79;
 const ROLE_LINK: u32 = 88;
 const ROLE_TABLE_ROW: u32 = 90;
 const ROLE_TREE_ITEM: u32 = 91;
-const ROLE_WINDOW: u32 = 68;
 const ROLE_SWITCH: u32 = 130;
 
 pub trait PressSink: Send + Sync + 'static {
@@ -125,14 +125,14 @@ impl Default for Limits {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Box2 {
+struct Place {
     x: i32,
     y: i32,
     width: i32,
     height: i32,
 }
 
-impl Box2 {
+impl Place {
     fn intersect(self, other: Self) -> Option<Self> {
         let left = self.x.max(other.x);
         let top = self.y.max(other.y);
@@ -169,7 +169,7 @@ struct FoundTarget {
     id: u32,
     bus: String,
     path: String,
-    area: Box2,
+    area: Place,
     depth: usize,
     action: Option<i32>,
     is_field: bool,
@@ -179,6 +179,23 @@ struct FoundTarget {
 enum Command {
     Press { target: u32, is_secondary: bool },
     Cancel,
+}
+
+enum ScanOutcome {
+    Finished(PressFound),
+    PressedEarly { target: u32, is_secondary: bool },
+    Cancelled,
+}
+
+struct ScanContext<'a> {
+    a11y: &'a Connection,
+    lease: &'a A11yLease,
+    sink: &'a Arc<dyn PressSink>,
+    request: u32,
+    process: i32,
+    window: Place,
+    commands: &'a channel::Receiver<Command>,
+    limits: &'a Limits,
 }
 
 struct Session {
@@ -321,7 +338,7 @@ impl Press {
                         sink,
                         request,
                         process,
-                        Box2 {
+                        Place {
                             x: 0,
                             y: 0,
                             width: width.max(0),
@@ -376,13 +393,13 @@ async fn run_session(
     sink: Arc<dyn PressSink>,
     request: u32,
     process: i32,
-    window: Box2,
+    window: Place,
     commands: channel::Receiver<Command>,
     limits: Limits,
 ) {
     let lease = hub.acquire().await;
 
-    if is_cancelled(&commands) {
+    if matches!(commands.try_recv(), Ok(Command::Cancel)) {
         lease.release().await;
         return;
     }
@@ -394,102 +411,133 @@ async fn run_session(
     };
 
     let mut targets: HashMap<u32, FoundTarget> = HashMap::new();
-
-    let status = scan_window(
-        &a11y,
-        &lease,
-        &sink,
+    let context = ScanContext {
+        a11y: &a11y,
+        lease: &lease,
+        sink: &sink,
         request,
         process,
         window,
-        &commands,
-        &limits,
-        &mut targets,
-    )
-    .await;
+        commands: &commands,
+        limits: &limits,
+    };
 
-    if is_cancelled(&commands) {
-        drop(a11y);
-        lease.release().await;
-        return;
-    }
+    match scan_window(&context, &mut targets).await {
+        ScanOutcome::Cancelled => {}
 
-    sink.done(request, status);
-
-    if !targets.is_empty()
-        && let Ok(Command::Press {
+        ScanOutcome::PressedEarly {
             target,
             is_secondary,
-        }) = commands.recv().await
-    {
-        execute_press(
-            &a11y,
-            &sink,
-            request,
-            window,
-            targets.get(&target),
-            is_secondary,
-            limits.node_deadline,
-        )
-        .await;
+        } => {
+            execute_press(
+                &a11y,
+                &sink,
+                request,
+                window,
+                targets.get(&target),
+                is_secondary,
+                limits.node_deadline,
+            )
+            .await;
+        }
+
+        ScanOutcome::Finished(status) => {
+            sink.done(request, status);
+
+            if !targets.is_empty()
+                && let Ok(Command::Press {
+                    target,
+                    is_secondary,
+                }) = commands.recv().await
+            {
+                execute_press(
+                    &a11y,
+                    &sink,
+                    request,
+                    window,
+                    targets.get(&target),
+                    is_secondary,
+                    limits.node_deadline,
+                )
+                .await;
+            }
+        }
     }
 
     drop(a11y);
     lease.release().await;
 }
 
-fn is_cancelled(commands: &channel::Receiver<Command>) -> bool {
-    matches!(commands.try_recv(), Ok(Command::Cancel))
+fn check_command(commands: &channel::Receiver<Command>) -> Option<ScanOutcome> {
+    match commands.try_recv() {
+        Ok(Command::Cancel) => Some(ScanOutcome::Cancelled),
+
+        Ok(Command::Press {
+            target,
+            is_secondary,
+        }) => Some(ScanOutcome::PressedEarly {
+            target,
+            is_secondary,
+        }),
+
+        Err(_) => None,
+    }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn scan_window(
-    a11y: &Connection,
-    lease: &A11yLease,
-    sink: &Arc<dyn PressSink>,
-    request: u32,
-    process: i32,
-    window: Box2,
-    commands: &channel::Receiver<Command>,
-    limits: &Limits,
+    ctx: &ScanContext<'_>,
     targets: &mut HashMap<u32, FoundTarget>,
-) -> PressFound {
-    if process <= 0 || window.width < LEAST_SIDE || window.height < LEAST_SIDE {
-        return PressFound::Ok;
+) -> ScanOutcome {
+    if ctx.process <= 0 || ctx.window.width < LEAST_SIDE || ctx.window.height < LEAST_SIDE {
+        return ScanOutcome::Finished(PressFound::Ok);
     }
 
     let started = Instant::now();
-    let mut apps = matching_apps(a11y, process, limits.node_deadline).await;
+    let mut apps = matching_apps(ctx.a11y, ctx.process, ctx.limits.node_deadline).await;
 
-    if apps.is_empty() && lease.was_just_enabled() {
+    if let Some(early) = check_command(ctx.commands) {
+        return early;
+    }
+
+    if apps.is_empty() && ctx.lease.was_just_enabled() {
         Timer::after(JUST_ENABLED_GRACE).await;
 
-        if is_cancelled(commands) {
-            return PressFound::Ok;
+        if let Some(early) = check_command(ctx.commands) {
+            return early;
         }
 
-        apps = matching_apps(a11y, process, limits.node_deadline).await;
+        apps = matching_apps(ctx.a11y, ctx.process, ctx.limits.node_deadline).await;
 
         if apps.is_empty() {
-            return PressFound::JustEnabled;
+            return ScanOutcome::Finished(PressFound::JustEnabled);
         }
     }
 
     if apps.is_empty() {
-        return PressFound::NoAccessibility;
+        return ScanOutcome::Finished(PressFound::NoAccessibility);
     }
 
-    let roots = active_roots(a11y, &apps, limits.node_deadline, limits.max_children).await;
+    let roots = active_roots(
+        ctx.a11y,
+        &apps,
+        ctx.limits.node_deadline,
+        ctx.limits.max_children,
+    )
+    .await;
+
+    if let Some(early) = check_command(ctx.commands) {
+        return early;
+    }
 
     if roots.is_empty() {
-        return PressFound::Ok;
+        return ScanOutcome::Finished(PressFound::Ok);
     }
 
     let mut visited: HashSet<(String, String)> = HashSet::new();
-    let mut stack: Vec<(String, String, usize, Box2)> = roots
+    let mut stack: Vec<(String, String, usize, Place)> = roots
         .into_iter()
         .rev()
-        .map(|(bus, path)| (bus, path, 0, window))
+        .map(|(bus, path)| (bus, path, 0, ctx.window))
         .collect();
 
     let mut sent_order: Vec<u32> = Vec::new();
@@ -500,16 +548,16 @@ async fn scan_window(
     let mut hit_limit = false;
 
     while let Some((bus, path, depth, clip)) = stack.pop() {
-        if is_cancelled(commands) {
-            return PressFound::Ok;
+        if let Some(early) = check_command(ctx.commands) {
+            return early;
         }
 
-        if started.elapsed() >= limits.total_deadline || visited_count >= limits.max_nodes {
+        if started.elapsed() >= ctx.limits.total_deadline || visited_count >= ctx.limits.max_nodes {
             hit_limit = true;
             break;
         }
 
-        if depth > limits.max_depth || !valid_object(&bus, &path) {
+        if depth > ctx.limits.max_depth || !valid_object(&bus, &path) {
             continue;
         }
 
@@ -519,9 +567,13 @@ async fn scan_window(
 
         visited_count += 1;
 
-        let Some(info) = inspect_node(a11y, &bus, &path, limits.node_deadline).await else {
+        let Some(info) = inspect_node(ctx.a11y, &bus, &path, ctx.limits.node_deadline).await else {
             continue;
         };
+
+        if let Some(early) = check_command(ctx.commands) {
+            return early;
+        }
 
         if has_state(&info.states, STATE_DEFUNCT) {
             continue;
@@ -531,7 +583,7 @@ async fn scan_window(
             info.role,
             ROLE_MENU | ROLE_POPUP_MENU | ROLE_DIALOG | ROLE_WINDOW
         );
-        let effective_clip = if is_popup_root { window } else { clip };
+        let effective_clip = if is_popup_root { ctx.window } else { clip };
 
         let child_clip = if info.extents.is_some()
             && !is_popup_root
@@ -584,7 +636,7 @@ async fn scan_window(
                     *slot = candidate;
                     slot.id = kept_id;
                 }
-            } else if targets.len() + pending_batch.len() < limits.max_targets {
+            } else if targets.len() + pending_batch.len() < ctx.limits.max_targets {
                 next_id += 1;
                 pending_batch.push(candidate);
             } else {
@@ -593,10 +645,16 @@ async fn scan_window(
             }
         }
 
-        if depth < limits.max_depth
+        if depth < ctx.limits.max_depth
             && is_showing
-            && let Some(children) =
-                fetch_children(a11y, &bus, &path, limits.node_deadline, limits.max_children).await
+            && let Some(children) = fetch_children(
+                ctx.a11y,
+                &bus,
+                &path,
+                ctx.limits.node_deadline,
+                ctx.limits.max_children,
+            )
+            .await
         {
             for (child_bus, child_path) in children.into_iter().rev() {
                 if valid_object(&child_bus, &child_path) {
@@ -608,26 +666,42 @@ async fn scan_window(
         let should_flush = if !first_batch_sent {
             !pending_batch.is_empty()
                 && (pending_batch.len() >= FIRST_BATCH_TARGET_COUNT
-                    || started.elapsed() >= limits.first_batch_by)
+                    || started.elapsed() >= ctx.limits.first_batch_by)
         } else {
             pending_batch.len() >= LATER_BATCH_TARGET_COUNT
         };
 
         if should_flush {
-            flush_batch(sink, request, &mut pending_batch, &mut sent_order, targets);
+            flush_batch(
+                ctx.sink,
+                ctx.request,
+                &mut pending_batch,
+                &mut sent_order,
+                targets,
+            );
             first_batch_sent = true;
         }
     }
 
-    if !pending_batch.is_empty() {
-        flush_batch(sink, request, &mut pending_batch, &mut sent_order, targets);
+    if let Some(early) = check_command(ctx.commands) {
+        return early;
     }
 
-    if hit_limit {
+    if !pending_batch.is_empty() {
+        flush_batch(
+            ctx.sink,
+            ctx.request,
+            &mut pending_batch,
+            &mut sent_order,
+            targets,
+        );
+    }
+
+    ScanOutcome::Finished(if hit_limit {
         PressFound::TimedOut
     } else {
         PressFound::Ok
-    }
+    })
 }
 
 fn flush_batch(
@@ -656,7 +730,7 @@ fn flush_batch(
 fn find_same_place(
     sent_order: &[u32],
     targets: &HashMap<u32, FoundTarget>,
-    area: Box2,
+    area: Place,
 ) -> Option<u32> {
     sent_order.iter().copied().find(|id| {
         targets
@@ -680,7 +754,7 @@ fn should_replace(existing: Option<&FoundTarget>, candidate: &FoundTarget) -> bo
 struct NodeInfo {
     states: Vec<u32>,
     role: u32,
-    extents: Option<Box2>,
+    extents: Option<Place>,
     actions: Vec<String>,
 }
 
@@ -720,7 +794,7 @@ async fn inspect_node(
         let raw: (i32, i32, i32, i32) = reply.body().deserialize().ok()?;
         let (x, y, width, height) = valid_extents(raw)?;
 
-        Some(Box2 {
+        Some(Place {
             x,
             y,
             width,
@@ -874,11 +948,70 @@ async fn active_roots(
     }
 }
 
+enum CallResult {
+    Accepted,
+    Refused,
+    StillRunning,
+}
+
+async fn call_bool_without_cancelling(
+    a11y: &Connection,
+    bus: &str,
+    path: &str,
+    interface: &'static str,
+    method: &'static str,
+    body: Option<i32>,
+    deadline: Duration,
+) -> CallResult {
+    let (tx, rx) = channel::bounded(1);
+    let conn = a11y.clone();
+    let bus = bus.to_owned();
+    let path = path.to_owned();
+
+    smol::spawn(async move {
+        let reply = match body {
+            Some(index) => {
+                conn.call_method(
+                    Some(bus.as_str()),
+                    path.as_str(),
+                    Some(interface),
+                    method,
+                    &index,
+                )
+                .await
+            }
+
+            None => {
+                conn.call_method(
+                    Some(bus.as_str()),
+                    path.as_str(),
+                    Some(interface),
+                    method,
+                    &(),
+                )
+                .await
+            }
+        };
+        let accepted = reply
+            .ok()
+            .and_then(|msg| msg.body().deserialize::<bool>().ok())
+            .unwrap_or(false);
+        let _ = tx.try_send(accepted);
+    })
+    .detach();
+
+    match with_deadline(deadline, rx.recv()).await {
+        Some(Ok(true)) => CallResult::Accepted,
+        Some(Ok(false) | Err(_)) => CallResult::Refused,
+        None => CallResult::StillRunning,
+    }
+}
+
 async fn execute_press(
     a11y: &Connection,
     sink: &Arc<dyn PressSink>,
     request: u32,
-    window: Box2,
+    window: Place,
     target: Option<&FoundTarget>,
     is_secondary: bool,
     deadline: Duration,
@@ -899,46 +1032,44 @@ async fn execute_press(
     }
 
     if let Some(action_index) = target.action {
-        let acted = with_deadline(
+        match call_bool_without_cancelling(
+            a11y,
+            &target.bus,
+            &target.path,
+            ACTION,
+            "DoAction",
+            Some(action_index),
             deadline,
-            a11y.call_method(
-                Some(target.bus.as_str()),
-                target.path.as_str(),
-                Some(ACTION),
-                "DoAction",
-                &action_index,
-            ),
         )
         .await
-        .and_then(Result::ok)
-        .and_then(|reply| reply.body().deserialize::<bool>().ok())
-        .unwrap_or(false);
+        {
+            CallResult::Accepted | CallResult::StillRunning => {
+                sink.pressed(request);
+                return;
+            }
 
-        if acted {
-            sink.pressed(request);
-            return;
+            CallResult::Refused => {}
         }
     }
 
     if target.is_field || target.is_focusable && target.action.is_none() {
-        let focused = with_deadline(
+        match call_bool_without_cancelling(
+            a11y,
+            &target.bus,
+            &target.path,
+            COMPONENT,
+            "GrabFocus",
+            None,
             deadline,
-            a11y.call_method(
-                Some(target.bus.as_str()),
-                target.path.as_str(),
-                Some(COMPONENT),
-                "GrabFocus",
-                &(),
-            ),
         )
         .await
-        .and_then(Result::ok)
-        .and_then(|reply| reply.body().deserialize::<bool>().ok())
-        .unwrap_or(false);
+        {
+            CallResult::Accepted | CallResult::StillRunning if target.is_field => {
+                sink.pressed(request);
+                return;
+            }
 
-        if focused && target.is_field {
-            sink.pressed(request);
-            return;
+            CallResult::Accepted | CallResult::StillRunning | CallResult::Refused => {}
         }
     }
 
@@ -948,9 +1079,9 @@ async fn execute_press(
 async fn recheck_target(
     a11y: &Connection,
     target: &FoundTarget,
-    window: Box2,
+    window: Place,
     deadline: Duration,
-) -> Option<Box2> {
+) -> Option<Place> {
     let states_fut = async {
         let reply = a11y
             .call_method(
@@ -979,7 +1110,7 @@ async fn recheck_target(
         let raw: (i32, i32, i32, i32) = reply.body().deserialize().ok()?;
         let (x, y, width, height) = valid_extents(raw)?;
 
-        Some(Box2 {
+        Some(Place {
             x,
             y,
             width,

@@ -18,7 +18,6 @@ const ESCAPE: u16 = 1;
 const BACKSPACE: u16 = 14;
 const MOST_EXTENT: i32 = 32_768;
 const NOTICE_DURATION: Duration = Duration::from_millis(2200);
-const FADE_DURATION: Duration = Duration::from_millis(90);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PressWord {
@@ -37,12 +36,11 @@ pub struct SeenBadge {
     pub typed_chars: usize,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeenPress {
     pub window: Rect,
     pub badges: Vec<SeenBadge>,
     pub notice: Option<PressWord>,
-    pub opacity: f32,
 }
 
 #[derive(Debug)]
@@ -56,7 +54,6 @@ struct Active {
     pool: LetterPool,
     pending: Vec<(u32, Rect)>,
     typed: String,
-    shown_at: Duration,
     awaiting_press: bool,
     finished_scan: bool,
 }
@@ -163,7 +160,6 @@ impl Shell {
             pool: LetterPool::new(alphabet),
             pending: Vec::new(),
             typed: String::new(),
-            shown_at: self.now,
             awaiting_press: false,
             finished_scan: false,
         });
@@ -184,13 +180,23 @@ impl Shell {
         }
     }
 
-    pub fn check_press_state(&mut self) {
+    pub(super) fn press_notice_ends_at(&self) -> Option<Duration> {
+        self.press
+            .notice
+            .map(|notice| notice.shown_at.saturating_add(NOTICE_DURATION))
+    }
+
+    pub(super) fn clear_press_notice_when_due(&mut self) {
         if let Some(notice) = self.press.notice
-            && self.now.saturating_sub(notice.shown_at) >= NOTICE_DURATION
+            && self.now >= notice.shown_at.saturating_add(NOTICE_DURATION)
         {
             self.press.notice = None;
             self.is_stale = true;
         }
+    }
+
+    pub fn check_press_state(&mut self) {
+        self.clear_press_notice_when_due();
 
         let Some(active) = &self.press.active else {
             return;
@@ -369,20 +375,10 @@ impl Shell {
                 return None;
             }
 
-            let wished = self.moving.wished();
-            let opacity = if !wished.is_on || wished.is_reduced() {
-                1.0
-            } else {
-                (self.now.saturating_sub(active.shown_at).as_secs_f32()
-                    / FADE_DURATION.as_secs_f32())
-                .clamp(0.0, 1.0)
-            };
-
             return Some(SeenPress {
                 window: active.bounds,
                 badges,
                 notice: None,
-                opacity,
             });
         }
 
@@ -390,7 +386,6 @@ impl Shell {
             window: notice.window,
             badges: Vec::new(),
             notice: Some(notice.word),
-            opacity: 1.0,
         })
     }
 
@@ -399,7 +394,7 @@ impl Shell {
             laid.push(Laid::Plate(Plate {
                 area: seen.window,
                 fill: Fill::Press,
-                opacity: seen.opacity,
+                opacity: 1.0,
             }));
         }
     }

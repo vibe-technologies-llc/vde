@@ -513,6 +513,8 @@ impl Shell {
                 down,
                 is_inverted,
             } => {
+                self.cancel_press_by_letters();
+
                 if self.is_switching() {
                     self.scroll_the_switched(f64::from(down) / A_NOTCH);
                 } else if self.is_seen_from_above() && self.seat.pointed_at.is_none() {
@@ -528,6 +530,8 @@ impl Shell {
                 by,
                 is_inverted,
             } => {
+                self.cancel_press_by_letters();
+
                 if self.is_switching() {
                     self.scroll_the_switched(down / AS_FAR_AS_A_NOTCH);
                 } else {
@@ -538,8 +542,17 @@ impl Shell {
             Input::GlideEnds(by) => self.stop_gliding(by, time),
             Input::MovedInAWindow(_) => {}
             Input::Gesture(gesture) => self.gestured(gesture, time),
-            Input::Touch(touch) => self.touched(touch, time),
-            Input::Pen(pen) => self.penned(pen),
+
+            Input::Touch(touch) => {
+                self.cancel_press_by_letters();
+                self.touched(touch, time);
+            }
+
+            Input::Pen(pen) => {
+                self.cancel_press_by_letters();
+                self.penned(pen);
+            }
+
             Input::Pad(pad) => self.padded(pad),
         }
     }

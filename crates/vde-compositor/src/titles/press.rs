@@ -1,5 +1,6 @@
-use vde_core::{Rect, Scale};
+use vde_core::{Rect, Rgb, Scale};
 use vde_render::{Letters, Scene, Sketched};
+use vde_theme::{Wear, mixed};
 use vde_widgets::{Ink, Measure, Rect as BoxRect, Size, Sketch};
 
 use super::{Titles, rect_of};
@@ -18,6 +19,16 @@ const NOTICE_PAD_X: f32 = 12.0;
 const NOTICE_PAD_Y: f32 = 7.0;
 const NOTICE_MARGIN_BOTTOM: f32 = 16.0;
 const GAP: f32 = 2.0;
+const TYPED_WEAKEN: f32 = 0.45;
+
+pub(crate) fn badge_colours(wear: Wear) -> (Rgb, Rgb, Rgb, Rgb) {
+    let ground = wear.text;
+    let border = wear.floor;
+    let letter = wear.floor;
+    let typed = mixed(wear.floor, wear.text, TYPED_WEAKEN);
+
+    (ground, border, letter, typed)
+}
 
 impl Titles {
     pub fn draw_the_press(
@@ -63,6 +74,7 @@ impl Titles {
             return on.shapes;
         }
 
+        let (badge_ground, badge_border, badge_letter, badge_typed) = badge_colours(wear);
         let pad_x = on.of(PAD_X);
         let pad_y = on.of(PAD_Y);
         let corner = on.of(CORNER);
@@ -70,10 +82,10 @@ impl Titles {
         let gap = on.of(GAP);
         let thin = on.thin();
         let is_rtl = self.head.order.is_leftward;
-        let small_ink = Ink::of(wear.text, wear.raised).small().bold();
-        let typed_ink = Ink::of(wear.accent_ink, wear.raised).small().bold();
-        let small_letters = measure.letters(Size::Small);
 
+        let small_ink = Ink::of(badge_letter, badge_ground).small().bold();
+        let typed_ink = Ink::of(badge_typed, badge_ground).small().bold();
+        let small_letters = measure.letters(Size::Small);
         let badge_height = (small_letters.height + pad_y * 2.0).ceil();
 
         let mut placed: Vec<BoxRect> = Vec::with_capacity(seen.badges.len());
@@ -101,8 +113,8 @@ impl Titles {
             placed.push(rect);
 
             on.shade(rect, shadow_reach, SHADOW_OPACITY);
-            on.fill(rect, wear.raised, corner);
-            on.border(rect, wear.line, corner, thin);
+            on.fill(rect, badge_ground, corner);
+            on.border(rect, badge_border, corner, thin);
 
             let text_x = (rect.x + ((rect.width - text_width) / 2.0).max(pad_x)).round();
             let text_y = small_letters.top_within(rect.y, rect.height);

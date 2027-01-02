@@ -17,7 +17,7 @@ pub const EVENT_OBJECT: &str = "org.a11y.atspi.Event.Object";
 pub const COORD_WINDOW: u32 = 1;
 
 pub const BUS_DEADLINE: Duration = Duration::from_millis(500);
-pub const WAITING_MESSAGES: NonZeroUsize = NonZeroUsize::new(256).unwrap();
+pub const WAITING_MESSAGES: NonZeroUsize = NonZeroUsize::MIN.saturating_add(255);
 pub const MOST_EXTENT: i32 = 32_768;
 pub const MOST_NAME: usize = 255;
 pub const MOST_PATH: usize = 1024;
