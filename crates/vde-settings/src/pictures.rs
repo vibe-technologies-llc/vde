@@ -2038,6 +2038,7 @@ fn every_page_is_reached_by_keys_alone_and_nothing_on_it_is_without_words() {
     let mut settings = Settings::default();
 
     settings.day.follows = true;
+    settings.notifications.quiet_hours.is_on = true;
 
     let parts = Page::all().flat_map(|page| {
         let parts = Part::of(page, &SettingsApp::default());

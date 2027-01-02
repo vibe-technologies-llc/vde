@@ -3234,9 +3234,9 @@ mod tests {
             panel.dates.begins_on(),
             Dates::of_the_person(settings.time.hours).begins_on()
         );
-}
+    }
 
-#[test]
+    #[test]
     fn panel_phone_quick_settings_pass_the_window_check() {
         use vde_phones_client::{
             Battery as PhoneBattery, Device as PhoneDevice, DeviceKey, DeviceKind, Powers, State,

@@ -16,7 +16,7 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun on a third computer: a check that no window goes without, a tunnel of WireGuard by a code held before the camera, the phone as a camera and a microphone, and which app opens which type of file.
+- Begun on a third computer: a tunnel of WireGuard by a code held before the camera, the phone as a camera and a microphone, which app opens which type of file, the weather in the taskbar, quick settings and on the lock screen, and a control of recording that tells size and sound.
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
   backup (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
@@ -372,10 +372,7 @@ sends what is seen, heard or said to anybody: speech is made and understood on t
 
 ### The toolkit sees to it
 
-- [M] A check that no window goes without: a walk over everything `vde-toolkit` can draw and every page of every program, in the tests and so in CI, which fails where something that can be pressed has no name, no role or no way to it by
-  the keys, where the focus is not seen, goes in circles or is lost as a dialog closes, where letters have less contrast than `Wear` promises in any theme, where a target is smaller than 24 by 24, where a word is cut off at twice the
-  size of text, and where something is told by color alone. What it finds on its first run is mended with it.
-- [S] A looking glass for who builds programs: what is under the pointer, with its name, role, state, place in the order of Tab and its contrast, and all that is wrong with it by the check above, for any program on the desktop that
+- [S] A looking glass for who builds programs: what is under the pointer, with its name, role, state, place in the order of Tab and its contrast, and all that is wrong with it by the check of every window (`Offscreen::check`), for any program on the desktop that
   speaks AT-SPI2.
 
 ### Tools
