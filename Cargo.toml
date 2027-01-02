@@ -42,6 +42,7 @@ members = [
     "crates/vde-helper",
     "crates/vde-holds",
     "crates/vde-input",
+    "crates/vde-keeping",
     "crates/vde-keyring",
     "crates/vde-kin",
     "crates/vde-kms",
@@ -154,6 +155,7 @@ drm = { version = "0.15.0", default-features = false }
 drm-ffi = { version = "0.9.1", default-features = false }
 encoding_rs = { version = "0.8.44", default-features = false, features = ["alloc"] }
 evdev = { version = "0.13.2", default-features = false }
+fastcdc = { version = "5.0.0", default-features = false }
 flate2 = { version = "1.2.0", default-features = false, features = ["rust_backend"] }
 fluent-syntax = { version = "0.12.0", default-features = false }
 fontconfig-parser = { version = "0.5.9", default-features = false }
@@ -371,6 +373,9 @@ opt-level = 2
 
 [profile.dev.package.vde-coding]
 opt-level = 3
+
+[profile.dev.package.vde-keeping]
+opt-level = 2
 
 [profile.dev.package.vde-picture]
 opt-level = 2

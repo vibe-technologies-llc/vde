@@ -1005,6 +1005,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastcdc"
+version = "5.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0431c3132902a1bed6fe77dcfa5d03844e083f263b81288246a2d43dd7d4b2ad"
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4189,6 +4195,25 @@ dependencies = [
  "kbvm",
  "thiserror 2.0.30",
  "vde-core",
+]
+
+[[package]]
+name = "vde-keeping"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "blake3",
+ "chacha20poly1305",
+ "fastcdc",
+ "getrandom 0.4.4",
+ "jiff",
+ "parking_lot 0.13.0",
+ "rustix",
+ "ruzstd",
+ "thiserror 2.0.30",
+ "vde-core",
+ "vde-packing",
+ "zeroize",
 ]
 
 [[package]]

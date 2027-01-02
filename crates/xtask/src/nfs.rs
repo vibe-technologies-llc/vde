@@ -13,7 +13,6 @@ pub fn tested() -> Result<()> {
     println!("== a virtual machine with a loopback NFS server");
 
     let trial = Trial {
-        of: "nfs",
         guest: "nfs.sh",
         log: "vm-nfs-boot.log",
         words: format!(

@@ -1895,6 +1895,9 @@ vde-sky               places found, Open-Meteo forecasts, air quality and pollen
   └── vde-words           (below)
 vde-weather           bin: the forecast for the places a person keeps
   └── vde-sky             (above)
+vde-keeping           deduplicated, compressed and encrypted backups, checked, thinned out and restored; no window
+  ├── vde-core            (below)
+  └── vde-packing         zstd compression in pure Rust
 vde-words             the language that is spoken, its numbers and plurals, and the words crates share
   └── vde-words-build     Fluent catalogues turned into functions while a crate is built
 vde-dates             days and times in the words of the person's language, and when a night is warm
@@ -1930,6 +1933,51 @@ The start menu and the search over the whole screen ask the same `Search` in `vd
   typed. In a terminal, a shell stays open after it.
 - **What ends something asks first**, a sum is only reckoned up to 200 letters, and files are looked for on a thread of their own
   that stops when another letter is typed.
+
+## Backups
+
+`vde-keeping` is the backup engine, without a window or D-Bus. What it writes, and why nothing needed is ever deleted, stands in
+[`BACKUP-FORMAT.md`](BACKUP-FORMAT.md); a store of version 1 is kept in `crates/vde-keeping/tests/fixtures/v1_store`, and a test opens, checks and restores it.
+
+- **Pieces and packs.** Files are cut by what they hold (FastCDC, 512 KiB mostly) at places that depend on the main key, and named by a BLAKE3 keyed with it. Small files share frames of 256 KiB, which are squeezed by `vde-packing` and sealed
+  by XChaCha20-Poly1305 together. That is what makes many small files small: one by one they squeeze badly, and each would need a seal of its own. Frames go into packs of 64 KiB to 16 MiB, filled up by 6 % at most, so a run that changed
+  little adds little. What a small file costs is that up to 384 KiB are read to get it back.
+- **Keys.** A random main key, sealed by each password (Argon2id, 256 MiB and 4 passes) and by a recovery key that is written on paper. A new password changes one object. It doesn't lock out who had the old one and a copy of the store.
+- **Nothing is written over.** `Store` puts, reads, lists and deletes, and `put` refuses a name that is taken. `LocalStore` syncs a file, names it, syncs it again and syncs its folder; the second sync is for FAT, which loses the length of a
+  file otherwise. `MemoryStore` is for tests.
+- **Claims and retirements instead of a lock.** A run says that it goes on, and thinning marks packs a day before it deletes them. A claim that was not renewed for three days counts as dead; a run that outlives its claim finds out before it
+  says that it is done. Four computers with wrong clocks play against each other in `tests/beside.rs`.
+- **What did not change is not opened.** A file counts as unchanged when inode, size, `mtime` and `ctime` are the same, its pieces are still there, and it had not changed within moments of being read. `atime` is kept but makes no run
+  write anything. Other file systems below are left out and told of, unless asked for.
+- **btrfs** freezes the folder for the run, and the frozen copy goes when the run ends, or at the next run if it was killed. A person can only delete such a copy where the drive is mounted with `user_subvol_rm_allowed`; elsewhere no
+  copy is made, and files that change while they are read are tried again and then marked.
+- **One bad thing costs one thing.** A file that can't be read, a spoilt index, key slot, backup or piece is told of and the rest goes on. Packs speak for themselves, so a lost index costs time only. A piece that is gone is carried over again by the
+  next run that meets it, which heals older backups too, and `repair` looks for it in the files on the computer.
+- **Thinning keeps what it is not told to drop.** `plan_retention` is counted for each computer and folder apart, a policy that says nothing drops nothing, and every decision says why.
+- **Getting back** never follows a link and never leaves the folder (every folder is opened with `O_NOFOLLOW` from the one above it, by a name that holds no `/`). Each file is written beside its place and named when it is whole, so a file that is there is replaced whole or not
+  at all. What lets a program act as another person (setuid, setgid, file capabilities) and devices come back only when asked for. `RestoreReport` names what failed and what is lacking on what came back.
+- **Settled limits.** Folders nested deeper than 500 and a folder whose listing is longer than 512 MiB (some millions of files) are told of and left out. On FAT, which has no `ctime`, a change whose `mtime` was set back is not found. So isn't what a program writes through a mapping of a
+  file before the kernel has written it back.
+- **How it was tried.** `tests/cut_off.rs` stops each step of the disk in turn, in first and later runs, thinning and a change of password, and loses what was not synced. `src/strangers.rs` seals lies with the right key.
+  `cargo xtask drives-test` runs it on btrfs and ext4. Beside that, a virtual machine was switched off in the middle of runs 14 times on each of ext4, btrfs, FAT, exFAT and NTFS: none of about 370 backups reported as done was lost.
+- **In memory** it needs about 50 bytes for each piece in the store and 35 in its indexes: 50 MB and 36 MB for a million pieces, which are a million small files or 500 GB of large ones. Each run loads all indexes.
+
+Measured in release, in memory (`/tmp`), beside `borg` 1.4.5 (`repokey-blake2`, `-C zstd,3`). About 0.28 s of each time and the 265 MB of memory are what the password costs; `borg` takes about 93 MB. Not measured beside `restic`, which was not at hand.
+
+| | `vde-keeping` | stored | `borg` | stored |
+|---|---|---|---|---|
+| 20,000 small files (78 MB), first run | 0.93 s | 12.78 MB | 1.44 s | 19.74 MB |
+| nothing changed | 0.35 s | +0 | 0.69 s | |
+| one file changed | 0.39 s | 12.85 MB | 0.70 s | 19.78 MB |
+| everything read and checked | 0.50 s | | 0.87 s | |
+| restored | 0.67 s | | 1.08 s | |
+| 8 large files (268 MB), first run | 0.48 s | 180.37 MB | 0.89 s | 178.31 MB |
+| nothing changed | 0.30 s | +0 | 0.20 s | |
+| a few bytes changed in the middle of one | 0.36 s | 180.69 MB | 0.32 s | 183.62 MB |
+| everything read and checked | 0.39 s | | 0.69 s | |
+| restored | 0.55 s | | 0.70 s | |
+
+400,000 tiny files take 2.2 s at first, 1.4 s when nothing changed, and 4.6 s to restore.
 
 ## Downloads
 
@@ -2201,7 +2249,7 @@ followed through `holders` in `/sys/class/block` (`machine.rs`).
 - **The health of a drive is kept over the months.** The session runs `vde-disks --watches`, which has no window. It reads the numbers a drive tells UDisks every six hours, and
   at once when its state changes, and keeps one set a day for two years in `~/.local/state/vde/drives` (`history.rs`). A drive that gets worse is told of by one notice for each time it does:
   when it says that it is failing, when its errors more than double, and when the life it was rated for is used up. Being warm is none of these.
-- **It is tried on drives that are made up.** `cargo xtask drives-test` does all of this in a virtual machine. The tests are not even built without the feature
+- **It is tried on drives that are made up.** `cargo xtask drives-test` does all of this in a virtual machine, and tries `vde-keeping` there too. The tests are not even built without the feature
   `throwaway-drives`, and refuse to run anywhere else, since they empty drives.
 
 ## What fills a drive
@@ -3684,7 +3732,7 @@ Pure Rust, and few. What was chosen:
 - **`jiff`** reads the system's time zones, for the clock.
 - **`zbus`** speaks to logind and to the settings portal, to NetworkManager, and serves notifications, without libdbus or libsystemd.
 - **`argon2`**, **`chacha20poly1305`**, **`sha2`** and **`hmac`** seal the keyring; **`aes`**, **`cbc`** and **`crypto-bigint`** speak the sealed line that
-  `libsecret` asks for.
+  `libsecret` asks for. **`vde-keeping`** also uses **`argon2`**, **`chacha20poly1305`**, **`blake3`** (`pure`), **`fastcdc`** and **`ruzstd`** (with `vde-packing`'s pure-Rust zstd encoder) for backups.
 - **`p256`** checks the signatures of security keys and agrees on the secret their PINs are sent under. It is RustCrypto's and pure Rust.
 - **`snow`** speaks Noise on the line to phones. Its own resolver stays unused: keys and ciphers come from **`curve25519-dalek`** and `chacha20poly1305` in
   `noise.rs` of `vde-tether`, which wipe what they hold. **`blake3`** checks the files, and **`smol`** carries the sockets.
@@ -3745,6 +3793,9 @@ The EDID, the colour conversions and the frame clock are VDE's own.
   `text-input` that it holds a password, PIN or other secret, as every secret field of the toolkit does, and on a surface that hides
   its keys, as every question of `vde-consent` does. It can only know what a program says: a prompt in a terminal or a field of an
   X11 program looks like any other. And as below, this holds no wall against a program without a sandbox.
+
+- **A backup store is a stranger's.** Nothing in it is believed before its seal is opened, each seal is bound to the store, the kind and the name of its object, and even then `vde-keeping` bounds what it says: lengths, depth, entries, and what swells when it is unsqueezed.
+  Restoring stays beneath its folder whatever a listing says. What who holds the store can still do is delete things or put back an older whole state, which [`BACKUP-FORMAT.md`](BACKUP-FORMAT.md) says plainly. `fuzz/fuzz_targets/keeping.rs` feeds every reader.
 
 - **What a program says of its planes is checked before Vulkan hears of it**: how many there are, that they are of one
   layout and lie within their file, and for a film that no side is odd, that every row holds its pixels, that a linear luma

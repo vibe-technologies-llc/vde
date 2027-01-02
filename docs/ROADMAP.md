@@ -21,8 +21,6 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Chosen by the user and built one after another, so please leave how these look: Files, Disks, Disk Usage, Archives, Downloads, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
   editor for it, the start menu, Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording,
   first start, weather, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
-- Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
-  window.
 - Begun on a third computer: the engine `vde-pads` for gamepads; what asks a mouse for its DPI, with its errand in `vde-helper`; installing fonts for everybody; the app for Android in `phones/android`;
   the line of `vde-tether` on Windows; `vde-phones`, the first of its two items: the part of the session, Settings → Phones, files and links both ways and the clipboard.
 
@@ -366,14 +364,16 @@ The small ones come first, as they are of use soonest.
   a minute. Its picture comes as memory of the graphics card over QEMU's D-Bus display, so that the compositor shows it uncopied, with the pointer on its plane, sizes that follow the window, several screens, and 3D by virtio-gpu (Venus). Sound, the
   clipboard, files dragged in and folders shared by virtiofs, USB devices handed over, TPM and Secure Boot for Windows 11 with its virtio drivers put in. Saved states as a tree to go back to, paused with the computer, copied, imported from VirtualBox and
   VMware. QEMU runs confined as a stranger's program, as it holds one.
-- [L] `vde-backup`: backups that somebody really makes and can rely on, with an engine of our own and not a window over Borg or restic. Three questions and it is on: what (the home folder, with what is never worth keeping left out by
-  itself), where (a drive, a share, a computer over SSH, S3 and what speaks like it), how long. Then it does its work unseen: as the drive is plugged in, on power and not on a line that is paid for by size, slower while somebody works.
-  - The engine: pieces cut by their content (FastCDC), known by BLAKE3, squeezed by zstd and sealed by XChaCha20-Poly1305 under a key from Argon2id, so the place where they lie learns neither names nor sizes of files. What is
-    there is never rewritten, so a break at any moment costs the last run at most. Taken from a snapshot where the file system is btrfs, so that a file is never kept half written. Several computers in one place, each of them
-    telling the other nothing but shared pieces. What the key is derived from is printed on a sheet, as a forgotten password is the end of it. The format is written down, so that the files can be read without us.
-  - Getting back is the point: a folder as it was on any day, scrolled through like time in Files itself, a file looked at before it is taken, and all of a computer onto a new one at the first start.
-  - Trust: it reads back a part of what is kept every week and restores a sample, and says when the last good backup was. It is loud when none was made for too long, and silent otherwise. Before anybody
-    is offered it, it has been cut off, spoilt and filled up at every point in tests, and measured against restic and Borg.
+- [L] `vde-backup`: the window, store backends and session integration over `vde-keeping` (designs to choose from come first). Three questions to turn it on (what, where, how long), printable recovery key sheet, and unseen runs triggered on drive plug-in, on power and off metered connections, throttled while somebody works. Remaining pieces:
+  - Remote `Store` implementations for SSH/SFTP and S3-compatible object stores (local drives are in `vde-keeping`).
+  - Mounted shares (NFS, SMB, SSHFS) tried with two computers at once: `LocalStore` should do there, but none was tried, and NFS remembers each folder apart (`BACKUP-FORMAT.md`, what is left open).
+  - Before anybody's only copy lies in it: some weeks of daily runs of real folders onto real drives beside another backup, restored whole and compared, with the drive pulled out now and then.
+  - How far a run is, and stopping one, asked of `Repository`, and which key slots there are, for a list of passwords and sheets.
+  - The newest backup remembered on the computer, so that a store put back to an older state is noticed.
+  - An index need not be loaded whole for each run: a store of 10 million pieces takes about 500 MB of memory.
+  - Browsing past days as a folder in Files over FUSE (using `vde-keeping`'s directory listing and range reads), previewing a file before restoring, and restoring a whole computer onto a new one at first start.
+  - Scheduled rotating checks and sample restores in the session, showing when the last good backup was and alerting when none succeeded for too long.
+  - Measure `vde-keeping` alongside `restic` once `restic` is available on a test machine (measured against Borg already).
 - [M] `vde-listen`: which song that is, heard from the microphone or from what the computer plays, by a key, the quick settings or the search. Ten seconds at most, drawn as they are heard. Found songs are kept in a list with their
   covers, and open in the player or the browser. What is heard is made into a fingerprint here, and only that is sent, never the sound. It never listens by itself. One's own music is known without the network, by prints of one's own.
 - [S] Whom `vde-listen` asks is decided first. Shazam has the songs, and its way is known (`SongRec` speaks it), but it is not offered to others and may end or be forbidden any day. AcoustID is free and open, and

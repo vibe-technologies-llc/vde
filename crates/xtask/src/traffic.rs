@@ -13,7 +13,6 @@ pub fn tested() -> Result<()> {
     println!("== a virtual machine with a network that is made up");
 
     let trial = Trial {
-        of: "traffic",
         guest: "traffic.sh",
         log: "vm-traffic-boot.log",
         words: format!(

@@ -26,7 +26,8 @@ cargo xtask <task>
           `ask pgrep vde-files`, `tap alt+tab 2`, `hold alt`, `release alt`, `type hello`,
           `move 960 540 300` (the last in ms), `press left`, `lift left`, `click right`,
           `wheel down 3`, `wait 500`, `picture name`, `film name 12`, `plug 1280x720`, `unplug`
-  drives-test what `vde-drives` does to drives, done to made-up ones in a virtual machine
+  drives-test what `vde-drives` and `vde-keeping` do to drives, done to made-up ones in a virtual
+          machine
   traffic-test what `vde-traffic` counts, over a made-up network in a virtual machine
   nfs-test what `vde-helper` mounts over NFS, against a loopback server in a virtual machine
   keys-test a security key made of software signs in and answers polkit in a virtual machine

@@ -12,7 +12,6 @@ use crate::vm::{Folder, files_served, kernel, lines_of, programs, spawned};
 const MEBIBYTE: u64 = 1 << 20;
 
 pub struct Trial {
-    pub of: &'static str,
     pub guest: &'static str,
     pub log: &'static str,
     pub words: String,
@@ -24,7 +23,7 @@ impl Trial {
         folder: &Folder,
         adds: impl FnOnce(&mut Command) -> Result<()>,
     ) -> Result<()> {
-        const PATIENCE: Duration = Duration::from_secs(120);
+        const PATIENCE: Duration = Duration::from_secs(240);
 
         let _files = files_served(&folder.0)?;
         let boot_log = programs()?.join(self.log);
@@ -73,9 +72,9 @@ impl Trial {
                 return Ok(());
             }
 
-            if line.strip_prefix("vm: FAILED ") == Some(self.of) {
+            if let Some(check) = line.strip_prefix("vm: FAILED ") {
                 return Err(Error::CheckFailed {
-                    check: self.of.to_owned(),
+                    check: check.to_owned(),
                 });
             }
 
@@ -87,18 +86,22 @@ impl Trial {
 }
 
 pub fn tested() -> Result<()> {
-    println!("== the tests of vde-drives");
+    println!("== the tests of vde-drives and of what vde-keeping keeps on drives");
 
     let tests = tests_of("vde-drives", "throwaway-drives")?;
+    let keeping = built("vde-keeping", &["--test", "on_drives"])?;
 
     println!("== a virtual machine with drives that are made up");
 
     let folder = Folder::new()?;
     let trial = Trial {
-        of: "drives",
         guest: "drives.sh",
         log: "vm-drives-boot.log",
-        words: format!("vde.throwaway-drives vde.tests={}", tests.display()),
+        words: format!(
+            "vde.throwaway-drives vde.tests={} vde.keeping={}",
+            tests.display(),
+            keeping.display()
+        ),
     };
 
     trial.is_passed(&folder, |machine| {
@@ -131,11 +134,13 @@ pub fn tested() -> Result<()> {
 }
 
 pub fn tests_of(package: &'static str, feature: &str) -> Result<PathBuf> {
-    const SAYS_WHERE: &str = "Executable unittests src/lib.rs (";
+    built(package, &["--lib", "--features", feature])
+}
 
+fn built(package: &'static str, tests: &[&str]) -> Result<PathBuf> {
     let built = Command::new("cargo")
-        .args(["test", "-p", package, "--lib", "--no-run"])
-        .args(["--features", feature])
+        .args(["test", "-p", package, "--no-run"])
+        .args(tests)
         .output()
         .map_err(|source| Error::Spawn {
             program: "cargo",
@@ -153,7 +158,13 @@ pub fn tests_of(package: &'static str, feature: &str) -> Result<PathBuf> {
 
     let path = said
         .lines()
-        .find_map(|line| line.trim().strip_prefix(SAYS_WHERE)?.strip_suffix(')'))
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("Executable ")?
+                .strip_suffix(')')?
+                .rsplit_once('(')
+        })
+        .map(|(_, path)| path)
         .ok_or(Error::NoTests { package })?;
 
     std::path::absolute(path).map_err(|source| Error::Read {

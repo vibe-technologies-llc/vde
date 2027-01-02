@@ -22,6 +22,16 @@ mod whole;
 mod zipped;
 mod zstd;
 
+pub fn zstd_compressed(bytes: &[u8], level: Level) -> Vec<u8> {
+    let effort = match level {
+        Level::Fast => zstd::Effort::FAST,
+        Level::Normal => zstd::Effort::NORMAL,
+        Level::Small => zstd::Effort::SMALL,
+    };
+
+    zstd::compressed(bytes, effort)
+}
+
 pub use crate::{
     apart::{list_apart, reads_apart},
     error::{Error, Result},
