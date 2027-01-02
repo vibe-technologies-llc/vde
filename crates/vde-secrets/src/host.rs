@@ -98,6 +98,21 @@ pub struct Host {
     turn: smol::lock::Mutex<()>,
 }
 
+struct Asking(Arc<Mutex<Safe>>);
+
+impl Asking {
+    fn for_the(program: &str, safe: &Arc<Mutex<Safe>>) -> Self {
+        safe.lock().is_asking_for(Some(program.to_owned()));
+        Self(Arc::clone(safe))
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        self.0.lock().is_asking_for(None);
+    }
+}
+
 impl Wish {
     pub fn comes_to_nothing_as(&self) -> Variant<'static> {
         match self {
@@ -604,10 +619,11 @@ impl Host {
             items,
         };
         let (questions, question) = (Arc::clone(&self.questions), asked.clone());
+        let asking = Asking::for_the(&asker.program, &self.safe);
 
         let leave = smol::unblock(move || questions.for_leave(&wants, &question)).await;
 
-        drop(turn);
+        drop((asking, turn));
 
         if asked.is_stopped() {
             refused.extend(places);
@@ -671,10 +687,11 @@ impl Host {
             })
         })?;
         let (questions, question) = (Arc::clone(&self.questions), asked.clone());
+        let asking = Asking::for_the(&asker.program, &self.safe);
 
         let answer = smol::unblock(move || questions.to_reshape(&wants, &question)).await;
 
-        drop(turn);
+        drop((asking, turn));
 
         if asked.is_stopped() {
             return Err(Refusal::Never);

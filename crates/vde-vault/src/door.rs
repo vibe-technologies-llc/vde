@@ -135,6 +135,12 @@ pub enum Trouble {
     IsNotReached,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct LocksWithin {
+    pub seconds: u64,
+    pub of: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Listed {
@@ -146,6 +152,8 @@ pub struct Listed {
     pub asks: bool,
     pub heed: Option<Heed>,
     pub answered_by_another: Option<String>,
+    pub asking: Option<String>,
+    pub locks_within: Option<LocksWithin>,
 }
 
 #[derive(Debug)]
@@ -162,6 +170,8 @@ impl Default for Listed {
             asks: true,
             heed: None,
             answered_by_another: None,
+            asking: None,
+            locks_within: None,
         }
     }
 }

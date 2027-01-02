@@ -5118,6 +5118,7 @@ name = "vde-secrets"
 version = "0.1.0"
 dependencies = [
  "futures-core",
+ "jiff",
  "parking_lot 0.13.0",
  "rustix",
  "serde",

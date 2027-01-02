@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     bytes::Bytes,
     error::{Error, Result},
-    item::{Attributes, Id, Item},
+    item::{Attributes, Day, Id, Item},
 };
 
 pub const USUAL: &str = "login";
@@ -64,6 +64,12 @@ pub enum May {
     Read,
     Ask,
     Never,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moment {
+    pub second: u64,
+    pub day: Day,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -340,6 +346,14 @@ impl Content {
         }
     }
 
+    pub fn forgets_what_was_read(&mut self) {
+        self.lately.clear();
+
+        for item in self.rings.iter_mut().flat_map(|ring| &mut ring.items) {
+            item.by_day.clear();
+        }
+    }
+
     pub fn has_moved(&mut self, program: &str, to: &str) {
         for ring in &mut self.rings {
             if ring.by == program {
@@ -375,7 +389,7 @@ impl Content {
         id: Id,
         program: &str,
         came_of_it: Outcome,
-        now: u64,
+        Moment { second: now, day }: Moment,
     ) -> Result<()> {
         const MOST: usize = 500;
         const THE_SAME_WITHIN: u64 = 60;
@@ -396,6 +410,7 @@ impl Content {
             });
 
         if !is_known {
+            self.item_mut(id)?.counts(came_of_it, day);
             self.lately.push_front(Read {
                 at: now,
                 program: program.to_owned(),
@@ -430,12 +445,19 @@ fn is_missing(from: Option<&Ring>, item: &Item) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Content, May, Outcome, Rule, UNKNOWN_PROGRAM, USUAL};
+    use super::{Content, May, Moment, Outcome, Rule, UNKNOWN_PROGRAM, USUAL};
     use crate::{
         bytes::Bytes,
         error::Error,
-        item::{Attributes, Id, Item},
+        item::{Attributes, Day, Id, Item, OnADay},
     };
+
+    const fn at(second: u64) -> Moment {
+        Moment {
+            second,
+            day: Day(20_000),
+        }
+    }
 
     fn attributes(user: &str) -> Attributes {
         [("server", "example.org"), ("user", user)]
@@ -540,7 +562,9 @@ mod tests {
         let allowed = content.keeps(USUAL, of_another, true, 2).unwrap();
 
         content.is_ruled("/usr/bin/gh".to_owned(), Rule::Never);
-        content.was_asked_for(own, OLD, Outcome::Read, 3).unwrap();
+        content
+            .was_asked_for(own, OLD, Outcome::Read, at(3))
+            .unwrap();
         content.has_moved(OLD, NEW);
 
         for id in [own, allowed] {
@@ -605,7 +629,7 @@ mod tests {
             (200, Outcome::Read),
         ] {
             content
-                .was_asked_for(id, "/usr/bin/gh", came_of_it, now)
+                .was_asked_for(id, "/usr/bin/gh", came_of_it, at(now))
                 .unwrap();
         }
 
@@ -624,11 +648,80 @@ mod tests {
             ]
         );
         assert_eq!(content.item(id).unwrap().read, Some(200));
+        assert_eq!(
+            content.item(id).unwrap().by_day,
+            [OnADay {
+                day: Day(20_000),
+                reads: 2,
+                refusals: 1,
+            }]
+        );
         assert!(
             content
-                .was_asked_for(Id(99), "x", Outcome::Read, 1)
+                .was_asked_for(Id(99), "x", Outcome::Read, at(1))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn what_was_read_is_counted_by_day_for_thirty_days_and_goes_along_with_its_entry() {
+        const A_DAY: u64 = 24 * 60 * 60;
+
+        let mut content = Content::default();
+
+        let id = content.keeps(USUAL, item("ada", b"1"), true, 1).unwrap();
+        let on = |day: u32| Moment {
+            second: u64::from(day) * A_DAY,
+            day: Day(day),
+        };
+
+        for day in [100, 101, 129, 130] {
+            content
+                .was_asked_for(id, "/usr/bin/gh", Outcome::Read, on(day))
+                .unwrap();
+        }
+
+        let counted = |content: &Content| -> Vec<(u32, u32)> {
+            content
+                .item(id)
+                .unwrap()
+                .by_day
+                .iter()
+                .map(|on| (on.day.0, on.reads))
+                .collect()
+        };
+
+        assert_eq!(counted(&content), [(101, 1), (129, 1), (130, 1)]);
+
+        let work = content
+            .adds_a_ring("Work".to_owned(), String::new(), 5)
+            .id
+            .clone();
+
+        content.moves(id, &work, 6).unwrap();
+
+        assert_eq!(counted(&content).len(), 3);
+
+        content.forgets_what_was_read();
+
+        assert!(counted(&content).is_empty() && content.lately.is_empty());
+    }
+
+    #[test]
+    fn a_keyring_from_before_days_were_counted_opens_and_what_is_counted_is_numbers_alone() {
+        let before = r#"{"rings":[{"id":"login","items":[{"id":7,"label":"Mail","read":5}]}]}"#;
+        let mut content: Content = serde_json::from_str(before).unwrap();
+
+        assert!(content.item(Id(7)).unwrap().by_day.is_empty());
+
+        content
+            .was_asked_for(Id(7), "/usr/bin/gh", Outcome::Read, at(9))
+            .unwrap();
+
+        let told = serde_json::to_string(&content).unwrap();
+
+        assert!(told.contains(r#""by_day":[[20000,1,0]]"#), "{told}");
+        assert_eq!(serde_json::from_str::<Content>(&told).unwrap(), content);
     }
 
     #[test]

@@ -5,12 +5,16 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use jiff::{
+    ZonedDateTime,
+    civil::{Date, date},
+};
 use smol::channel::{Receiver, Sender, bounded, unbounded};
 use vde_kin::{Process, SCRIPT, is_of_one_runtime};
 use vde_vault::{
-    Attributes, By, Bytes, Closed, Content, Error as VaultError, Heed, Id, Index, Item, Key,
-    Listed, May, Outcome, PASSING, Place, Recipe, Ring, Rule, Seen, Stands, Trouble,
-    UNKNOWN_PROGRAM, Vault,
+    Attributes, By, Bytes, Closed, Content, Day, Error as VaultError, Heed, Id, Index, Item, Key,
+    Listed, LocksWithin, May, Moment, Outcome, PASSING, Place, Recipe, Ring, Rule, Seen, Stands,
+    Trouble, UNKNOWN_PROGRAM, Vault,
 };
 use vde_work::Doing;
 
@@ -126,7 +130,8 @@ pub struct Safe {
     used: Instant,
     asks_by_the_settings: Option<bool>,
     answered_by_another: Option<String>,
-    pub rests_for: Option<Duration>,
+    asking: Option<String>,
+    rests_for: Option<Duration>,
 }
 
 impl From<VaultError> for Refusal {
@@ -204,6 +209,7 @@ impl Safe {
             used: Instant::now(),
             asks_by_the_settings: None,
             answered_by_another: None,
+            asking: None,
             rests_for: None,
         })
     }
@@ -477,8 +483,35 @@ impl Safe {
         saved
     }
 
-    pub fn has_rested_for(&self) -> Duration {
-        self.used.elapsed()
+    pub fn is_used(&mut self) {
+        const TOLD_EVERY: Duration = Duration::from_secs(60);
+
+        let had_rested_for = self.used.elapsed();
+
+        self.used = Instant::now();
+
+        if self.rests_for.is_some() && had_rested_for >= TOLD_EVERY {
+            self.tells(News::Else);
+        }
+    }
+
+    pub fn rests(&mut self, rests_for: Option<Duration>) {
+        if self.rests_for != rests_for {
+            self.rests_for = rests_for;
+            self.tells(News::Else);
+        }
+    }
+
+    pub fn locks_within(&self) -> Option<Duration> {
+        self.rests_for
+            .map(|rests_for| rests_for.saturating_sub(self.used.elapsed()))
+    }
+
+    pub fn is_asking_for(&mut self, program: Option<String>) {
+        if self.asking != program {
+            self.asking = program;
+            self.tells(News::Else);
+        }
     }
 
     pub fn rings(&self) -> Vec<String> {
@@ -633,7 +666,7 @@ impl Safe {
     pub fn reads(&mut self, place: &Place, asker: &Asker) -> Result<(Bytes, String), Refusal> {
         let may = self.may(place, asker);
 
-        self.used = Instant::now();
+        self.is_used();
 
         let came_of_it = match may {
             Ok(()) => Some(Outcome::Read),
@@ -646,7 +679,7 @@ impl Safe {
                 place.item,
                 &asker.program,
                 came_of_it,
-                now(),
+                moment(),
             )?;
             self.is_unsaved |= place.ring != PASSING;
             self.tells(News::Else);
@@ -977,7 +1010,7 @@ impl Safe {
                     place.item,
                     &asker.program,
                     Outcome::PersonSaidNo,
-                    now(),
+                    moment(),
                 )?)
             });
 
@@ -1086,6 +1119,14 @@ impl Safe {
             asks: self.asks(),
             heed: content.heed,
             answered_by_another: self.answered_by_another.clone(),
+            asking: self.asking.clone(),
+            locks_within: self
+                .locks_within()
+                .zip(self.rests_for)
+                .map(|(left, of)| LocksWithin {
+                    seconds: left.as_secs(),
+                    of: of.as_secs(),
+                }),
         })
     }
 
@@ -1240,7 +1281,7 @@ impl Safe {
     }
 
     fn vault_mut(&mut self) -> Result<&mut Content, Refusal> {
-        self.used = Instant::now();
+        self.is_used();
 
         match &mut self.state {
             State::Open(vault) => Ok(&mut vault.content),
@@ -1340,6 +1381,19 @@ fn placed(ring: &str, item: Id) -> Place {
     }
 }
 
+fn moment() -> Moment {
+    const EPOCH: Date = date(1970, 1, 1);
+    const HOURS_OF_A_DAY: i64 = 24;
+
+    let today = ZonedDateTime::now().date();
+    let days = today.duration_since(EPOCH).as_hours() / HOURS_OF_A_DAY;
+
+    Moment {
+        second: now(),
+        day: Day(u32::try_from(days).unwrap_or_default()),
+    }
+}
+
 pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1353,7 +1407,7 @@ mod tests {
         env, fs,
         path::{Path, PathBuf},
         process,
-        time::UNIX_EPOCH,
+        time::{Duration, Instant, UNIX_EPOCH},
     };
 
     use vde_core::Secret;
@@ -2468,6 +2522,71 @@ mod tests {
         }
 
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn what_is_listed_says_how_often_an_entry_was_read_when_it_locks_and_who_is_asked_about() {
+        let path = at("says-when");
+        let git = asker("git");
+        let mut safe = Safe::at(path.clone()).unwrap();
+
+        opens(&mut safe, "open", true).unwrap();
+
+        let place = safe.keeps(USUAL, item("ada", "git"), true, &git).unwrap();
+
+        safe.reads(&place, &git).unwrap();
+        safe.was_answered(&[place], Doing::Reads, &asker("other"), false);
+
+        let listed = safe.listed().unwrap();
+        let [today] = listed.rings[0].items[0].by_day[..] else {
+            panic!("only today was counted");
+        };
+
+        assert_eq!((today.reads, today.refusals), (1, 1));
+        assert_eq!((listed.locks_within, listed.asking), (None, None));
+
+        safe.rests(Some(Duration::from_secs(900)));
+        safe.is_asking_for(Some("other".to_owned()));
+
+        let listed = safe.listed().unwrap();
+
+        assert!(
+            listed.locks_within.is_some_and(|within| {
+                within.of == 900 && (890..=900).contains(&within.seconds)
+            })
+        );
+        assert_eq!(listed.asking.as_deref(), Some("other"));
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn who_listens_hears_that_the_time_until_it_locks_begins_again_but_not_at_every_reading() {
+        let path = at("begins-again");
+        let mut safe = Safe::at(path.clone()).unwrap();
+
+        opens(&mut safe, "open", true).unwrap();
+        safe.rests(Some(Duration::from_secs(900)));
+
+        let news = safe.listens();
+
+        safe.is_used();
+
+        assert!(news.try_recv().is_err());
+
+        if let Some(earlier) = Instant::now().checked_sub(Duration::from_secs(120)) {
+            safe.used = earlier;
+            safe.is_used();
+
+            assert_eq!(news.try_recv(), Ok(News::Else));
+        }
+
+        safe.rests(None);
+
+        assert_eq!(news.try_recv(), Ok(News::Else));
+        assert_eq!(safe.locks_within(), None);
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
