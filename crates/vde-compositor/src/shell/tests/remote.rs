@@ -1,16 +1,19 @@
 use std::time::{Duration, Instant};
 
-use vde_core::Point;
-use vde_input::Input;
+use vde_core::{Chord, Key, Modifiers, Point};
+use vde_input::{Chords, Command, Input, Keys, Shortcuts};
 use vde_protocol::client::{
     vde_remote_v1::{self, VdeRemoteV1},
     vde_shell_surface_v1::VdeShellSurfaceV1,
     vde_shell_v1::VdeShellV1,
 };
 use wayland_client::{Connection, Dispatch, QueueHandle, protocol::wl_seat::WlSeat};
-use wayland_protocols::wp::text_input::zv3::client::{
-    zwp_text_input_manager_v3::ZwpTextInputManagerV3,
-    zwp_text_input_v3::{ContentHint, ContentPurpose},
+use wayland_protocols::wp::{
+    keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1,
+    text_input::zv3::client::{
+        zwp_text_input_manager_v3::ZwpTextInputManagerV3,
+        zwp_text_input_v3::{ContentHint, ContentPurpose},
+    },
 };
 
 use super::{
@@ -967,4 +970,227 @@ fn fingers_of_what_is_gone_are_taken_back() {
     helper.does(&mut desk, VdeRemoteV1::destroy);
 
     assert_eq!(fingers(&mut desk, &mut window), [Touched::Cancel]);
+}
+
+const CTRL: u32 = 29;
+const ALT: u32 = 56;
+const SUPER: u32 = 125;
+const TAB: u32 = 15;
+const RIGHT: u32 = 106;
+const ESCAPE: u32 = 1;
+
+fn heeds_shortcuts(desk: &mut Desk) {
+    let chord = |held, key| Chord::new(held, key);
+    let chords = Chords {
+        struck: vec![
+            (
+                chord(Modifiers::CONTROL | Modifiers::SUPER, Key::Right),
+                Command::StepTheDesk {
+                    is_backwards: false,
+                    takes_the_window: false,
+                },
+            ),
+            (chord(Modifiers::SUPER, Key::Tab), Command::ShowAllWindows),
+            (
+                chord(Modifiers::ALT, Key::Tab),
+                Command::SwitchWindows {
+                    is_backwards: false,
+                },
+            ),
+        ],
+        numbered: Vec::new(),
+        super_alone: Some(Command::ShowAllWindows),
+    };
+    let mut shortcuts = Shortcuts::default();
+
+    shortcuts.bound(chords, &Keys::of(Some("us"), "", &[]));
+    desk.shell.is_commanded_from_afar_by(&shortcuts);
+}
+
+fn strikes(helper: &mut Helper, desk: &mut Desk, codes: &[u32]) {
+    helper.does(desk, |remote| {
+        for code in codes {
+            remote.key(*code, 1);
+        }
+
+        for code in codes.iter().rev() {
+            remote.key(*code, 0);
+        }
+    });
+}
+
+#[test]
+fn a_shortcut_of_the_desktop_struck_from_afar_is_done_and_not_typed() {
+    let mut desk = Desk::new();
+
+    desk.shell.has_desks(3, false);
+
+    let mut window = Seen::window(&mut desk);
+    let mut before = Helper::allowed(&mut desk, BOTH);
+
+    heeds_shortcuts(&mut desk);
+
+    let mut after = Helper::allowed(&mut desk, BOTH);
+
+    strikes(&mut before, &mut desk, &[SUPER, TAB]);
+
+    assert!(desk.shell.is_seen_from_above());
+    assert!(!window.keys(&mut desk).contains(&(TAB, true)));
+
+    strikes(&mut after, &mut desk, &[SUPER, TAB]);
+
+    assert!(!desk.shell.is_seen_from_above());
+
+    strikes(&mut after, &mut desk, &[CTRL, SUPER, RIGHT]);
+
+    assert_eq!(desk.areas().len(), 0);
+    assert!(!window.keys(&mut desk).contains(&(RIGHT, true)));
+    assert!(!desk.shell.is_seen_from_above());
+}
+
+#[test]
+fn super_alone_from_afar_counts_only_where_nothing_was_done_meanwhile() {
+    let mut desk = Desk::new();
+
+    let mut helper = Helper::allowed(&mut desk, BOTH);
+
+    desk.shell.time_is(Duration::from_secs(10));
+    heeds_shortcuts(&mut desk);
+    helper.does(&mut desk, |remote| {
+        remote.key(SUPER, 1);
+        remote.scroll(0.0, 10.0);
+        remote.key(SUPER, 0);
+        remote.key(SUPER, 1);
+        remote.button(LEFT.into(), 1);
+        remote.button(LEFT.into(), 0);
+        remote.key(SUPER, 0);
+    });
+
+    assert!(!desk.shell.is_seen_from_above());
+
+    strikes(&mut helper, &mut desk, &[SUPER]);
+
+    assert!(desk.shell.is_seen_from_above());
+}
+
+#[test]
+fn windows_are_switched_from_afar_while_the_modifier_is_held() {
+    let mut desk = Desk::new();
+
+    let _first = Seen::window(&mut desk);
+    let _second = Seen::window(&mut desk);
+    let before = desk.shell.desktop.focused().unwrap().id;
+    let mut helper = Helper::allowed(&mut desk, BOTH);
+
+    heeds_shortcuts(&mut desk);
+    helper.does(&mut desk, |remote| {
+        remote.key(ALT, 1);
+        remote.key(TAB, 1);
+        remote.key(TAB, 0);
+    });
+
+    assert!(desk.shell.is_switching());
+
+    helper.does(&mut desk, |remote| remote.key(ALT, 0));
+
+    assert!(!desk.shell.is_switching());
+    assert_ne!(desk.shell.desktop.focused().unwrap().id, before);
+}
+
+#[test]
+fn a_switch_begun_from_afar_is_given_up_however_the_remote_lets_go() {
+    let ends: [fn(&mut Helper, &mut Desk); 4] = [
+        |helper, desk| helper.does(desk, VdeRemoteV1::let_go),
+        |helper, desk| helper.does(desk, VdeRemoteV1::destroy),
+        |_, desk| desk.hear(Input::moved(1.0, 0.0)),
+        |_, desk| desk.shell.end_the_remotes(),
+    ];
+
+    for end in ends {
+        let mut desk = Desk::new();
+
+        let _first = Seen::window(&mut desk);
+        let _second = Seen::window(&mut desk);
+        let before = desk.shell.desktop.focused().unwrap().id;
+        let mut helper = Helper::allowed(&mut desk, BOTH);
+
+        heeds_shortcuts(&mut desk);
+        helper.does(&mut desk, |remote| {
+            remote.key(ALT, 1);
+            remote.key(TAB, 1);
+        });
+
+        assert!(desk.shell.is_switching());
+
+        end(&mut helper, &mut desk);
+
+        assert!(!desk.shell.is_switching());
+        assert_eq!(desk.shell.desktop.focused().unwrap().id, before);
+        assert!(desk.shell.seat.keys().held().is_empty());
+    }
+}
+
+#[test]
+fn no_shortcut_is_done_from_afar_at_the_lock_in_a_question_or_to_end_what_works_it() {
+    let mut desk = Desk::new();
+
+    desk.shell.has_desks(3, false);
+
+    let _window = Seen::window(&mut desk);
+    let mut helper = Helper::allowed(&mut desk, BOTH);
+
+    heeds_shortcuts(&mut desk);
+    strikes(&mut helper, &mut desk, &[SUPER, ESCAPE]);
+
+    assert_eq!(desk.shell.remotes(), 1);
+
+    let question = asks_a_question(&mut desk, Marked::Asks);
+    let shown = desk.areas().len();
+
+    strikes(&mut helper, &mut desk, &[SUPER, TAB]);
+    strikes(&mut helper, &mut desk, &[CTRL, SUPER, RIGHT]);
+
+    assert!(!desk.shell.is_seen_from_above());
+    assert_eq!(desk.areas().len(), shown);
+
+    drop(question);
+    desk.display.dispatch_clients(&mut desk.shell).unwrap();
+
+    let mut locker = desk.let_in(PART);
+
+    let _lock = lock_with(&mut locker, &mut desk);
+
+    assert!(desk.shell.is_locked());
+
+    strikes(&mut helper, &mut desk, &[SUPER, TAB]);
+
+    assert!(!desk.shell.is_seen_from_above());
+}
+
+#[test]
+fn a_program_that_takes_all_keys_is_given_the_shortcuts_from_afar_as_well() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+
+    program.seat();
+
+    let pane = program.opened(&mut desk, 200, 100);
+    let manager: ZwpKeyboardShortcutsInhibitManagerV1 = program.global();
+
+    manager.inhibit_shortcuts(&pane.surface, &program.global(), &program.handle, ());
+    desk.talk(&mut program);
+    desk.shell.time_is(Duration::from_secs(10));
+
+    let mut helper = Helper::allowed(&mut desk, BOTH);
+
+    heeds_shortcuts(&mut desk);
+    strikes(&mut helper, &mut desk, &[SUPER, TAB]);
+    desk.talk(&mut program);
+
+    assert!(!desk.shell.is_seen_from_above());
+    assert!(program.heard.typed.contains(&Typed::Key {
+        code: TAB,
+        is_pressed: true,
+    }));
 }

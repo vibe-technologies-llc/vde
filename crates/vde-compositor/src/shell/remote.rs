@@ -1,6 +1,6 @@
 use std::{mem, os::fd::AsFd, time::Duration};
 
-use vde_input::{Drives, Touch, letter_of};
+use vde_input::{Drives, Shortcuts, Touch, letter_of};
 use vde_protocol::server::vde_remote_v1::{self, VdeRemoteV1};
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, backend::ClientId};
 
@@ -24,18 +24,28 @@ struct Remote {
     keys: Vec<Down>,
     buttons: Vec<u16>,
     fingers: Vec<(u32, i32)>,
+    shortcuts: Shortcuts,
     is_over: bool,
 }
 
 #[derive(Debug, Default)]
 pub struct Remotes {
     open: Vec<Remote>,
+    shortcuts: Shortcuts,
     person_acted_at: Option<Duration>,
 }
 
 impl Remotes {
     pub fn count(&self) -> u32 {
         self.open.iter().filter(|remote| !remote.is_over).count() as u32
+    }
+
+    pub(super) fn are_bound_as(&mut self, shortcuts: &Shortcuts) {
+        self.shortcuts.bound_as(shortcuts);
+
+        for remote in &mut self.open {
+            remote.shortcuts.bound_as(shortcuts);
+        }
     }
 
     fn of(&mut self, raw: &VdeRemoteV1) -> Option<&mut Remote> {
@@ -123,6 +133,7 @@ impl Shell {
             keys: Vec::new(),
             buttons: Vec::new(),
             fingers: Vec::new(),
+            shortcuts: self.remotes.shortcuts.clone(),
             is_over: false,
         });
         self.tell_a_remote_of_the_desk(&raw);
@@ -187,19 +198,53 @@ impl Shell {
             .iter_mut()
             .flat_map(|remote| mem::take(&mut remote.keys))
             .collect();
+        let was_switching = self.remotes.open.iter_mut().any(|remote| {
+            let was_switching = remote.shortcuts.is_switching();
+
+            remote.shortcuts.let_go();
+            was_switching
+        });
+
+        self.drop_remote_keys(keys, was_switching);
+    }
+
+    fn drop_remote_keys(&mut self, keys: Vec<Down>, was_switching: bool) {
+        let time = self.now.as_millis() as u32;
 
         for down in keys.into_iter().rev() {
-            self.let_a_remote_key_up(down);
+            self.heed_a_key(down.code, false, time);
+
+            for with in down.with.into_iter().rev() {
+                self.heed_a_key(with, false, time);
+            }
+        }
+
+        if was_switching {
+            self.stop_switching(false);
         }
     }
 
-    fn let_a_remote_key_up(&mut self, down: Down) {
-        let time = self.now.as_millis() as u32;
+    fn strike_from_afar(&mut self, raw: &VdeRemoteV1, code: u16, is_pressed: bool, time: u32) {
+        let command = self
+            .remotes
+            .of(raw)
+            .and_then(|remote| remote.shortcuts.heard(code, is_pressed))
+            .filter(|_| !self.takes_all_keys() && !self.is_recording_macro_unsensitively());
 
-        self.heed_a_key(down.code, false, time);
+        if !is_pressed {
+            self.heed_a_key(code, false, time);
+        }
 
-        for with in down.with.into_iter().rev() {
-            self.heed_a_key(with, false, time);
+        let is_done = command.is_some_and(|command| self.does_as_told(command));
+
+        if is_pressed && !is_done {
+            self.heed_a_key(code, true, time);
+        }
+    }
+
+    fn a_shortcut_is_interrupted_from_afar(&mut self, raw: &VdeRemoteV1) {
+        if let Some(remote) = self.remotes.of(raw) {
+            remote.shortcuts.interrupted();
         }
     }
 
@@ -352,6 +397,7 @@ impl Shell {
 
         let number = self.remotes.an_unused_finger();
 
+        self.a_shortcut_is_interrupted_from_afar(raw);
         self.a_finger_lands(number, place, time);
 
         if let Some(remote) = self.remotes.of(raw)
@@ -412,6 +458,7 @@ impl Shell {
             remote.buttons.push(button);
         }
 
+        self.a_shortcut_is_interrupted_from_afar(raw);
         self.show_the_pointer();
         self.click(button, true, time);
     }
@@ -501,10 +548,10 @@ impl Shell {
         remote.keys.push(down);
 
         for with in with {
-            self.heed_a_key(with, true, time);
+            self.strike_from_afar(raw, with, true, time);
         }
 
-        self.heed_a_key(code, true, time);
+        self.strike_from_afar(raw, code, true, time);
     }
 
     fn let_go_of_a_remote_key(&mut self, raw: &VdeRemoteV1, is_meant: impl Fn(&Down) -> bool) {
@@ -514,8 +561,15 @@ impl Shell {
             Some(remote.keys.remove(at))
         });
 
-        if let Some(down) = down {
-            self.let_a_remote_key_up(down);
+        let Some(down) = down else {
+            return;
+        };
+        let time = self.now.as_millis() as u32;
+
+        self.strike_from_afar(raw, down.code, false, time);
+
+        for with in down.with.into_iter().rev() {
+            self.strike_from_afar(raw, with, false, time);
         }
     }
 
@@ -567,9 +621,7 @@ impl Shell {
             self.click(button, false, time);
         }
 
-        for down in gone.keys.into_iter().rev() {
-            self.let_a_remote_key_up(down);
-        }
+        self.drop_remote_keys(gone.keys, gone.shortcuts.is_switching());
 
         self.cancel_the_fingers(gone.fingers);
         self.remotes_have_changed();
@@ -657,6 +709,7 @@ impl Dispatch<VdeRemoteV1, ()> for Shell {
                         dy.clamp(-FARTHEST_SCROLL, FARTHEST_SCROLL),
                     );
 
+                    shell.a_shortcut_is_interrupted_from_afar(raw);
                     shell.glide(by, Drives::Fingers, false, time);
                 }
             }
@@ -668,6 +721,7 @@ impl Dispatch<VdeRemoteV1, ()> for Shell {
                         y.clamp(-MOST_NOTCHES, MOST_NOTCHES),
                     );
 
+                    shell.a_shortcut_is_interrupted_from_afar(raw);
                     shell.scroll(by, false, time);
                 }
             }
@@ -692,16 +746,17 @@ impl Dispatch<VdeRemoteV1, ()> for Shell {
                 };
                 let (buttons, keys) = (mem::take(&mut remote.buttons), mem::take(&mut remote.keys));
                 let fingers = mem::take(&mut remote.fingers);
+                let was_switching = remote.shortcuts.is_switching();
+
+                remote.shortcuts.let_go();
+
                 let time = shell.now.as_millis() as u32;
 
                 for button in buttons {
                     shell.click(button, false, time);
                 }
 
-                for down in keys.into_iter().rev() {
-                    shell.let_a_remote_key_up(down);
-                }
-
+                shell.drop_remote_keys(keys, was_switching);
                 shell.cancel_the_fingers(fingers);
             }
 

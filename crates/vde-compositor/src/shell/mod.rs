@@ -12,6 +12,7 @@ mod cards;
 mod carried;
 mod clipboard;
 mod colours;
+mod commanded;
 mod compositor;
 mod controls;
 mod corners;

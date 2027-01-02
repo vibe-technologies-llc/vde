@@ -1656,6 +1656,9 @@ hands the compositor plain requests (`vde_remote_v1`), the next batch only once 
 the program's own socket. The gates are in one place (`shell/holding_back.rs`): nothing reaches a locked or sleeping
 session or a question of the desktop, no key reaches a password field, the person at the computer goes first, and what
 is held from afar is let go of when any of that begins. The panel shows it, and a click there or Super+Escape ends it.
+Keys from afar are heard by the desktop's shortcuts first, each remote with modifiers of its own, so that a phone or a remote desktop opens the overview
+or goes to another desktop (`shell/commanded.rs`, shared with the keyboard here). What ends the remotes, leaves the session, goes to another console, turns a knob or begins a program of the person's own
+chords is no shortcut from afar and is typed instead, and a program that takes all keys is given those from afar as well. A switch of windows begun from afar is given up when its remote lets go.
 A finger from afar goes the way of one on a screen here: it is a finger to a program that knows them and the pointer to
 one that does not, and the seat offers touch while somebody may use it, even where no screen here can be touched. It is
 cancelled rather than lifted where the gates close, so that nothing is tapped by that. A letter that no key of the layout

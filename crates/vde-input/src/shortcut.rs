@@ -234,6 +234,16 @@ impl Shortcuts {
         };
     }
 
+    pub fn bound_as(&mut self, other: &Self) {
+        self.bound.clone_from(&other.bound);
+        self.numbered.clone_from(&other.numbered);
+        self.super_alone = other.super_alone;
+    }
+
+    pub const fn is_switching(&self) -> bool {
+        self.switching.is_some()
+    }
+
     pub fn holds_super_alone(&self) -> bool {
         self.holding() == Modifiers::SUPER
     }
