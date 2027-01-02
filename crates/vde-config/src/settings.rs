@@ -1255,6 +1255,18 @@ impl Desks {
     pub fn there_are(&self) -> u32 {
         self.count.clamp(1, Self::MOST)
     }
+
+    pub fn name(&mut self, place: usize, name: &str) {
+        if self.names.len() <= place {
+            self.names.resize(place + 1, String::new());
+        }
+
+        name.clone_into(&mut self.names[place]);
+
+        while self.names.last().is_some_and(String::is_empty) {
+            self.names.pop();
+        }
+    }
 }
 
 impl Default for Desks {

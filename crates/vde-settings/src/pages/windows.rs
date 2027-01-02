@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::rc::Rc;
 
 use vde_config::{
@@ -15,7 +18,7 @@ use crate::{
     Message, SettingsApp,
     pages::parts::Part,
     scenes::{self, Scene, rounded_on},
-    sheet::{Change, Lens, Reach, Row, Sheet, only_the_value},
+    sheet::{Change, Head, Lens, Reach, Row, Sheet, field, only_the_value},
     words,
 };
 
@@ -73,10 +76,14 @@ fn general(sheet: &mut Sheet, app: &SettingsApp) {
         words::windows_desktops_follow_about(),
         |settings| &mut settings.desks.follows_the_window,
     );
+    let names = names_of_the_desktops(app);
     let corners = of_the_corners(sheet);
 
     sheet.group("", typing);
-    sheet.group(words::group_desktops(), vec![desks, are_apart, follows]);
+    sheet.group(
+        words::group_desktops(),
+        vec![desks, names, are_apart, follows],
+    );
     sheet.group(words::windows_group_switching(), vec![switcher]);
     sheet.picture(
         words::windows_group_corners(),
@@ -84,6 +91,56 @@ fn general(sheet: &mut Sheet, app: &SettingsApp) {
         corners_around_a_desk(app, &corners),
     );
     sheet.found(words::windows_group_corners(), corners);
+}
+
+fn names_of_the_desktops(app: &SettingsApp) -> Row {
+    let desks = &app.settings.desks;
+    let rows = (0..desks.there_are())
+        .map(|place| {
+            let kept = desks.names.get(place as usize).map_or("", String::as_str);
+
+            name_of_a_desktop(place, kept)
+        })
+        .collect();
+
+    Row::opening(
+        Head::of(
+            words::windows_desktop_names(),
+            words::windows_desktop_names_about(),
+            Vec::new(),
+        ),
+        app.fold("names of the desktops"),
+        rows,
+    )
+    .only_to_open()
+}
+
+fn name_of_a_desktop(place: u32, kept: &str) -> Row {
+    const WIDE: f32 = 232.0;
+
+    let numbered = words::rules_now_desktop(place + 1);
+    let typed = field(
+        &format!("name of desktop {place}"),
+        kept,
+        &numbered,
+        move |name: String| {
+            Message::Change(Change::by(move |settings: &mut Settings| {
+                settings.desks.name(place as usize, &name);
+            }))
+        },
+    );
+
+    Row::of(
+        &numbered,
+        "",
+        Element::apart(
+            12,
+            vec![
+                in_a_card::words(&numbered, ""),
+                Element::at_most(WIDE, Element::Typing(typed)),
+            ],
+        ),
+    )
 }
 
 fn side_by_side(sheet: &mut Sheet, app: &SettingsApp) {
