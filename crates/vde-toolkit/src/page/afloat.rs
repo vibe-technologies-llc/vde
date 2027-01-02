@@ -1,9 +1,9 @@
 use vde_core::Rgb;
-use vde_widgets::{Coming, Entrance, Rect, named};
+use vde_widgets::{Coming, Entrance, Measure, Rect, Wear, named};
 
 use super::{Deed, Pen, tall, tools::wide_of_a_bar_within, wide};
 use crate::{
-    element::{Afloat, Element, Ground},
+    element::{Afloat, Element, Ground, Slab, SlabGround},
     in_a_card::PLAINLY,
 };
 
@@ -28,7 +28,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         who: u64,
     ) {
         let is_its_own_card = match afloat.inner.bare() {
-            Element::Bar(_) | Element::Zoom(_) | Element::Floating(..) => true,
+            Element::Bar(_) | Element::Zoom(_) | Element::Floating(..) | Element::Slab(_) => true,
             Element::AtMost(_, inner) => matches!(inner.bare(), Element::Editor(_)),
             Element::Area(area) => area.ground == Ground::Button || area.key == PLAINLY,
             _ => false,
@@ -96,6 +96,28 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.on.card(card, ground, radius);
         self.target(named((who, "ground")), card, Deed::Nothing, None);
         self.draw(&afloat.inner, card.inset(around), who);
+        self.behind = behind;
+    }
+
+    pub(super) fn draw_a_slab(&mut self, slab: &Slab<M>, rect: Rect, who: u64) {
+        let ground = ground_of_a_slab(slab.ground, self.on.wear);
+        let radius = self.on.of(slab.corner);
+        let (before, above) = (
+            self.on.of(slab.around.before),
+            self.on.of(slab.around.above),
+        );
+
+        let within = Rect::new(
+            (rect.x + before).round(),
+            (rect.y + above).round(),
+            (rect.width - before - self.on.of(slab.around.after)).max(1.0),
+            (rect.height - above - self.on.of(slab.around.below)).max(1.0),
+        );
+        let behind = std::mem::replace(&mut self.behind, ground);
+
+        self.on.card(rect, ground, radius);
+        self.target(named((who, "ground")), rect, Deed::Nothing, None);
+        self.draw(&slab.inner, within, named((who, "within")));
         self.behind = behind;
     }
 
@@ -197,4 +219,28 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             board.covered = Some(card);
         }
     }
+}
+
+const fn ground_of_a_slab(ground: SlabGround, wear: &Wear) -> Rgb {
+    match ground {
+        SlabGround::Bar => wear.bar,
+        SlabGround::Page => wear.ground,
+        SlabGround::Raised => wear.raised,
+    }
+}
+
+pub(super) fn wide_of_a_slab<M>(slab: &Slab<M>, measure: &Measure) -> f32 {
+    let inner = wide(&slab.inner, measure);
+
+    if inner < f32::MAX {
+        inner + measure.of(slab.around.before + slab.around.after)
+    } else {
+        inner
+    }
+}
+
+pub(super) fn tall_of_a_slab<M>(slab: &Slab<M>, width: f32, measure: &Measure) -> f32 {
+    let within = (width - measure.of(slab.around.before + slab.around.after)).max(1.0);
+
+    tall(&slab.inner, within, measure) + measure.of(slab.around.above + slab.around.below)
 }

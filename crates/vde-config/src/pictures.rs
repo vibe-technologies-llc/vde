@@ -168,7 +168,7 @@ impl Pictures {
     pub const LONGEST_DELAY: u32 = 60;
     pub const TEXT_SIZE: u32 = 24;
     pub const NAME: &str = "Screen %Y-%m-%d %H.%M.%S";
-    pub const RED: Rgb = Rgb::new(0xe0, 0x1b, 0x24);
+    pub const RED: Rgb = Rgb::new(0xe5, 0x48, 0x4d);
 
     pub fn turn(&mut self, tool: Marking) {
         if self.tools.contains(&tool) {

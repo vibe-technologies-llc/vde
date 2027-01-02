@@ -2019,6 +2019,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             Element::Facts(facts) => self.draw_the_facts(facts, rect),
             Element::Floating(_, inner) => self.draw_a_floating_card(inner, rect, who),
+            Element::Slab(slab) => self.draw_a_slab(slab, rect, who),
             Element::Toggled(typing, toggles) => self.draw_toggled(typing, toggles, rect),
 
             Element::Strip(inner) => self.draw_a_strip(inner, rect, who),
@@ -4938,6 +4939,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         }
 
         Element::Floating(wide, _) => measure.of(*wide),
+        Element::Slab(slab) => afloat::wide_of_a_slab(slab, measure),
         Element::Toggled(typing, _) if !typing.is_wide => measure.of(220.0),
         Element::Setting { name, control, .. } if name.is_empty() => size_of(control, measure).0,
         Element::Setting { .. } => f32::MAX,
@@ -5181,6 +5183,8 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Quiet { is_small, .. } => row(if *is_small { cards::QUIET } else { cards::BARE }),
         Element::Facts(facts) => cards::tall_of_a_fact(measure) * facts.len() as f32,
         Element::Toggled(..) => row(cards::TOGGLED),
+
+        Element::Slab(slab) => afloat::tall_of_a_slab(slab, width, measure),
 
         Element::Floating(wide, inner) => {
             let around = 2.0 * measure.of(cards::AROUND_A_CARD);

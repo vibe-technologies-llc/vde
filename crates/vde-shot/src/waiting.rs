@@ -1,75 +1,222 @@
 use std::{
-    collections::HashMap,
-    future::poll_fn,
-    pin::Pin,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{RecvTimeoutError, Sender, channel},
-    },
+    rc::Rc,
+    sync::mpsc::{RecvTimeoutError, Sender, channel},
     thread,
     time::{Duration, Instant},
 };
 
-use futures_core::Stream;
-use parking_lot::Mutex;
-use vde_toolkit::config::Pictures;
-use vde_words::common;
-use zbus::{Connection, MatchRule, Message, MessageStream, Variant, block_on, message::Type};
+use vde_core::Size;
+use vde_toolkit::{
+    App, Area, Desk, Drawn, Element, Place, Tone, Wide,
+    config::{Pictures, Settings},
+    widgets::{Icon, Rect},
+};
 
 use crate::{
-    kept::{NOTIFICATIONS, NOTIFICATIONS_AT, Noted, OPENS},
+    parts::{self, Word},
     words,
 };
 
 pub const UNTIL_THE_COVER_IS_GONE: Duration = Duration::from_millis(200);
+const LEAVES_IN: Duration = Duration::from_millis(600);
 
-struct Listener {
-    shown: Arc<Mutex<Noted>>,
-    is_stopped: Arc<AtomicBool>,
-    stops: Sender<()>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    Now,
+    Stopped,
 }
 
-impl Listener {
-    async fn hears(self, mut signals: MessageStream) {
-        while let Some(Ok(signal)) =
-            poll_fn(|context| Pin::new(&mut signals).poll_next(context)).await
-        {
-            if is_stopped_by(&signal, &self.shown.lock()) {
-                self.is_stopped.store(true, Ordering::Relaxed);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Message {
+    Goes,
+    Ends(Ended),
+}
 
-                let _ = self.stops.send(());
+pub struct Countdown {
+    began: Instant,
+    over: Instant,
+    screen: Option<String>,
+    says: Sender<Ended>,
+    is_still: bool,
+}
 
-                return;
+impl Countdown {
+    fn left(&self) -> u32 {
+        let left = self.over.saturating_duration_since(Instant::now());
+
+        (left.as_secs_f32().ceil() as u32).max(1)
+    }
+
+    fn share_left(&self) -> f32 {
+        let whole = self.over.duration_since(self.began).as_secs_f32();
+        let left = self.over.saturating_duration_since(Instant::now());
+
+        (left.as_secs_f32() / whole.max(f32::EPSILON)).clamp(0.0, 1.0)
+    }
+
+    fn is_to_be_gone(&self) -> bool {
+        Instant::now() + LEAVES_IN >= self.over
+    }
+
+    fn rail(&self) -> Element<Message> {
+        const WIDE: f32 = 120.0;
+        const TALL: f32 = 3.0;
+
+        let share = if self.is_still {
+            self.left() as f32 / self.over.duration_since(self.began).as_secs_f32().max(1.0)
+        } else {
+            self.share_left()
+        };
+
+        Element::Drawn(Drawn {
+            wide: Some(WIDE),
+            tall: TALL,
+            draw: Rc::new(move |rect, on| {
+                let (rest, filled) = (on.wear.lifted, on.wear.accent);
+                let round = rect.height / 2.0;
+
+                on.fill(rect, rest, round);
+                on.fill(
+                    Rect {
+                        width: (rect.width * share.min(1.0)).max(rect.height),
+                        ..rect
+                    },
+                    filled,
+                    round,
+                );
+            }),
+        })
+    }
+}
+
+impl App for Countdown {
+    type Message = Message;
+
+    fn title(&self) -> String {
+        words::screenshot().to_owned()
+    }
+
+    fn place(&self) -> Place {
+        Place::Level
+    }
+
+    fn screen(&self) -> Option<String> {
+        self.screen.clone()
+    }
+
+    fn size(&self) -> Size {
+        Size {
+            width: 640,
+            height: 100,
+        }
+    }
+
+    fn settled(&mut self, settings: &Settings, _desk: &mut Desk<Message>) {
+        self.is_still = settings.motion.is_reduced();
+    }
+
+    fn begin(&mut self, desk: &mut Desk<Message>) {
+        const OFTEN: Duration = Duration::from_millis(33);
+
+        let post = desk.post();
+        let over = self.over;
+
+        thread::spawn(move || {
+            while Instant::now() < over && post.send(Message::Goes) {
+                thread::sleep(OFTEN);
+            }
+        });
+    }
+
+    fn view(&self) -> Element<Message> {
+        const ABOVE: f32 = 16.0;
+        const REACHES_TO_THE_TOP: f32 = 2400.0;
+        const LEAST: f32 = 28.0;
+
+        let seconds = Element::heading(words::delay_seconds(self.left()));
+        let told = Element::apart(4, vec![Element::text(words::capturing_in()), seconds]);
+        let now = Area {
+            ground: vde_toolkit::Ground::Button,
+            wide: Wide::Snug,
+            around: (10.0, 0.0),
+            least: LEAST,
+            means: Some(Message::Ends(Ended::Now)),
+            ..Area::of("now", Element::text(words::capture_now()))
+        };
+        let stops = Word::sign(
+            Icon::Close,
+            15.0,
+            words::take_nothing(),
+            Some(Message::Ends(Ended::Stopped)),
+        );
+
+        let bar = parts::top_bar(vec![Element::apart(
+            10,
+            vec![
+                parts::sign(Icon::Timer, 16.0, Tone::Accent),
+                told,
+                self.rail(),
+                now.into(),
+                stops.element(),
+            ],
+        )]);
+
+        Element::stacked(vec![
+            Element::gap(ABOVE),
+            Element::middle(Element::LookedAt(Rc::new(|_| Message::Goes), Box::new(bar))),
+            Element::gap(REACHES_TO_THE_TOP),
+        ])
+    }
+
+    fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
+        match message {
+            Message::Goes if self.is_to_be_gone() => desk.close(),
+            Message::Goes => {}
+
+            Message::Ends(ended) => {
+                let _ = self.says.send(ended);
+
+                desk.close();
             }
         }
     }
 }
 
-pub fn waits(delay: u32) -> bool {
+pub fn waits(delay: u32, screen: Option<String>) -> bool {
     const LEAST_COUNTED: u32 = 2;
 
     let delay = delay.min(Pictures::LONGEST_DELAY);
     let length = Duration::from_secs(delay.into()).max(UNTIL_THE_COVER_IS_GONE);
-    let over = Instant::now() + length;
 
-    let (stops, stopped) = channel();
+    let (says, said) = channel();
 
-    let counts = (delay >= LEAST_COUNTED).then(|| {
+    if delay >= LEAST_COUNTED {
+        let began = Instant::now();
+        let countdown = Countdown {
+            began,
+            over: began + length,
+            screen,
+            says,
+            is_still: false,
+        };
+
         thread::spawn(move || {
-            if let Err(error) = block_on(counts_down(delay, over, stops)) {
+            if let Err(error) = vde_toolkit::run(countdown) {
                 eprintln!("vde-shot: nobody sees how long it waits: {error}");
             }
-        })
-    });
+        });
+    }
 
-    match stopped.recv_timeout(length) {
-        Ok(()) => {
-            if let Some(counts) = counts {
-                let _ = counts.join();
-            }
+    goes_on_after(length, Instant::now() + length, &said)
+}
 
-            false
+fn goes_on_after(length: Duration, over: Instant, said: &std::sync::mpsc::Receiver<Ended>) -> bool {
+    match said.recv_timeout(length) {
+        Ok(Ended::Stopped) => false,
+
+        Ok(Ended::Now) => {
+            thread::sleep(LEAVES_IN.min(over.saturating_duration_since(Instant::now())));
+            true
         }
 
         Err(RecvTimeoutError::Timeout) => true,
@@ -81,164 +228,61 @@ pub fn waits(delay: u32) -> bool {
     }
 }
 
-async fn counts_down(delay: u32, over: Instant, stops: Sender<()>) -> zbus::Result<()> {
-    let bus = Connection::session().await?;
-    let signals = MatchRule::builder()
-        .msg_type(Type::Signal)
-        .interface(NOTIFICATIONS)
-        .build()?;
-
-    let signals = MessageStream::for_match_rule(signals, &bus, None).await?;
-    let (shown, is_stopped) = (Arc::<Mutex<Noted>>::default(), Arc::default());
-
-    let listener = Listener {
-        shown: Arc::clone(&shown),
-        is_stopped: Arc::clone(&is_stopped),
-        stops,
+#[cfg(test)]
+pub mod tests {
+    use std::{
+        sync::mpsc::channel,
+        time::{Duration, Instant},
     };
 
-    thread::spawn(move || block_on(listener.hears(signals)));
+    use vde_toolkit::{App, Desk};
 
-    for left in (1..=delay).rev() {
-        if is_stopped.load(Ordering::Relaxed) {
-            break;
-        }
+    use super::{Countdown, Ended, LEAVES_IN, Message, goes_on_after};
 
-        let before = shown.lock().number;
-        let noted = told(&bus, left, delay, before).await?;
+    pub fn countdown(left: Duration) -> (Countdown, std::sync::mpsc::Receiver<Ended>) {
+        let (says, said) = channel();
+        let now = Instant::now();
 
-        *shown.lock() = noted;
-        thread::sleep(told_until(left, over).saturating_duration_since(Instant::now()));
-    }
-
-    let last = shown.lock().number;
-
-    put_away(&bus, last).await
-}
-
-async fn put_away(bus: &Connection, number: u32) -> zbus::Result<()> {
-    bus.call_method(
-        Some(NOTIFICATIONS),
-        NOTIFICATIONS_AT,
-        Some(NOTIFICATIONS),
-        "CloseNotification",
-        &number,
-    )
-    .await
-    .map(drop)
-}
-
-fn is_stopped_by(signal: &Message, noted: &Noted) -> bool {
-    noted.is_shown_by_who_said(signal) && stopped_by(signal) == Some(noted.number)
-}
-
-fn stopped_by(signal: &Message) -> Option<u32> {
-    const PUT_AWAY_BY_THE_PERSON: u32 = 2;
-
-    match signal.header().member()?.as_str() {
-        "ActionInvoked" => {
-            let (number, _): (u32, String) = signal.body().deserialize().ok()?;
-
-            Some(number)
-        }
-
-        "NotificationClosed" => {
-            let (number, why): (u32, u32) = signal.body().deserialize().ok()?;
-
-            (why == PUT_AWAY_BY_THE_PERSON).then_some(number)
-        }
-
-        _ => None,
-    }
-}
-
-fn told_until(left: u32, over: Instant) -> Instant {
-    const LEAVES_IN: Duration = Duration::from_millis(600);
-
-    let after_it = Duration::from_secs(left.saturating_sub(1).into());
-
-    over - after_it.max(LEAVES_IN)
-}
-
-async fn told(bus: &Connection, left: u32, delay: u32, before: u32) -> zbus::Result<Noted> {
-    const ICON: &str = "camera-photo";
-    const LASTS: i32 = 1500;
-    const STOPS: &str = "process-stop";
-
-    let share = (100 * left / delay).cast_signed();
-    let hints = HashMap::from([
-        ("value", Variant::from(share)),
-        ("transient", Variant::from(true)),
-        ("x-canonical-private-synchronous", Variant::from(ICON)),
-    ]);
-    let (title, body) = (words::picture_in(left), words::delay_seconds(left));
-    let actions = [OPENS, common::stop(), STOPS, common::stop()];
-
-    let answer = bus
-        .call_method(
-            Some(NOTIFICATIONS),
-            NOTIFICATIONS_AT,
-            Some(NOTIFICATIONS),
-            "Notify",
-            &(
-                words::screenshots(),
-                before,
-                ICON,
-                title.as_str(),
-                body.as_str(),
-                actions.as_slice(),
-                hints,
-                LASTS,
-            ),
+        (
+            Countdown {
+                began: now,
+                over: now + left,
+                screen: None,
+                says,
+                is_still: false,
+            },
+            said,
         )
-        .await?;
-
-    Noted::of(&answer)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::{Duration, Instant};
-
-    use zbus::Message;
-
-    use super::{NOTIFICATIONS, NOTIFICATIONS_AT, Noted, is_stopped_by, told_until};
-
-    #[test]
-    fn a_click_on_the_seconds_or_putting_them_away_stops_the_wait() {
-        let noted = Noted {
-            number: 7,
-            by: Some(":1.5".to_owned()),
-        };
-        let signal =
-            |from, member| Message::signal(NOTIFICATIONS_AT, NOTIFICATIONS, member).sender(from);
-        let closed = |from, why: u32| {
-            signal(from, "NotificationClosed")
-                .build(&(7_u32, why))
-                .unwrap()
-        };
-        let clicked = |from, number: u32| {
-            signal(from, "ActionInvoked")
-                .build(&(number, "default"))
-                .unwrap()
-        };
-        let stops = |signal: Message| is_stopped_by(&signal, &noted);
-
-        assert!(stops(clicked(":1.5", 7)));
-        assert!(stops(closed(":1.5", 2)));
-        assert!(!stops(clicked(":1.5", 8)));
-        assert!(!stops(closed(":1.5", 1)));
-        assert!(!stops(closed(":1.5", 3)));
-        assert!(!stops(clicked(":1.66", 7)));
-        assert!(!stops(closed(":1.66", 2)));
     }
 
     #[test]
-    fn each_second_is_told_until_the_next_and_the_last_is_gone_before_the_picture() {
-        let over = Instant::now() + Duration::from_secs(60);
+    fn escape_does_not_end_the_countdown() {
+        let (countdown, _said) = countdown(Duration::from_secs(5));
 
-        assert_eq!(over - told_until(3, over), Duration::from_secs(2));
-        assert_eq!(over - told_until(2, over), Duration::from_secs(1));
-        assert_eq!(over - told_until(1, over), Duration::from_millis(600));
+        assert!(countdown.commands().is_empty());
+    }
+
+    #[test]
+    fn the_countdown_takes_it_now_or_not_at_all_as_it_is_told() {
+        for (ended, goes_on) in [(Ended::Now, true), (Ended::Stopped, false)] {
+            let (mut countdown, said) = countdown(Duration::from_millis(50));
+
+            countdown.update(Message::Ends(ended), &mut Desk::default());
+
+            let length = Duration::from_secs(60);
+            let over = Instant::now() + Duration::from_millis(20);
+
+            assert_eq!(goes_on_after(length, over, &said), goes_on);
+        }
+    }
+
+    #[test]
+    fn what_counts_is_gone_well_before_the_picture_is_taken() {
+        let (early, _said) = countdown(Duration::from_secs(5));
+        let (late, _said) = countdown(LEAVES_IN);
+
+        assert!(!early.is_to_be_gone());
+        assert!(late.is_to_be_gone());
+        assert_eq!(early.left(), 5);
     }
 }

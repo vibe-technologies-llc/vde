@@ -22,6 +22,15 @@ impl Signs {
         self.0.get()?.get(program)
     }
 
+    #[cfg(test)]
+    pub fn known<const COUNT: usize>(signs: [(&str, Sign); COUNT]) -> Self {
+        let signs: HashMap<_, _> = signs
+            .map(|(program, sign)| (program.to_owned(), sign))
+            .into();
+
+        Self(Arc::new(OnceLock::from(signs)))
+    }
+
     pub fn look_for(&self, programs: Vec<String>, told: impl FnOnce() + Send + 'static) {
         if programs.is_empty() || self.0.get().is_some() {
             return;

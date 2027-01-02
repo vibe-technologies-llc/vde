@@ -12,6 +12,7 @@ mod loupe;
 mod marks;
 mod outline;
 mod part;
+mod parts;
 #[cfg(test)]
 mod pictures;
 mod placing;
@@ -19,6 +20,7 @@ mod pointer;
 mod screens;
 mod shape;
 mod signs;
+mod size;
 mod steering;
 mod straight;
 mod taker;
@@ -199,7 +201,7 @@ fn done() -> Result<()> {
     if arguments.next_if(|said| said == WAIT).is_some() {
         let delay = Settings::load().unwrap_or_default().pictures.delay;
 
-        return waits(delay).then_some(()).ok_or(Error::Stopped);
+        return waits(delay, None).then_some(()).ok_or(Error::Stopped);
     }
 
     if arguments.next_if(|said| said == HOLD).is_some() {
@@ -267,12 +269,13 @@ fn done() -> Result<()> {
                         delay,
                         films,
                         has_the_pointer,
+                        screen,
                     }) => {
                         is_a_film = films;
                         pictures_to_take.delay = delay;
                         pictures_to_take.shows_the_pointer = has_the_pointer;
 
-                        if waits(delay) {
+                        if waits(delay, Some(screens.get(screen).name.clone())) {
                             seen = if asked.can_ask {
                                 seen_now()
                             } else {

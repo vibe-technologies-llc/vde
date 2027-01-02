@@ -634,7 +634,7 @@ pub(crate) const fn room_after(icon: Icon) -> f32 {
     }
 }
 
-pub(crate) const fn ink_of(tone: Tone, wear: &Wear) -> Rgb {
+pub const fn ink_of(tone: Tone, wear: &Wear) -> Rgb {
     match tone {
         Tone::Plain => wear.text,
         Tone::Faint => wear.faint,

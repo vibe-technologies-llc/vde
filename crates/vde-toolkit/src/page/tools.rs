@@ -14,12 +14,15 @@ const ROUND_OF_A_BAR: f32 = 13.0;
 const ROUND: f32 = 8.0;
 const SIDE: f32 = 36.0;
 const SMALL_SIDE: f32 = 32.0;
+const SMALL_MAIN_SIDE: f32 = 30.0;
 const SIGN: f32 = 18.0;
 const SIGN_BESIDE_WORDS: f32 = 16.0;
 const CHEVRON: f32 = 12.0;
 const BEFORE_WORDS: f32 = 12.0;
 const AFTER_WORDS: f32 = 12.0;
 const AFTER_MAIN_WORDS: f32 = 14.0;
+const BESIDE_SMALL_MAIN_WORDS: f32 = 10.0;
+const BESIDE_LONE_MAIN_WORDS: f32 = 14.0;
 const BETWEEN_SIGN_AND_WORDS: f32 = 8.0;
 const STEP_OF_A_ZOOM: f32 = 28.0;
 const SHARE_OF_A_ZOOM: f32 = 52.0;
@@ -162,7 +165,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         behind: vde_core::Rgb,
     ) {
         let side = sign_beside_words(button);
-        let mut left = rect.x + self.on.of(BEFORE_WORDS);
+        let mut left = rect.x + self.on.of(beside_words(button).0);
 
         if let Some(icon) = button.icon {
             let at = Rect {
@@ -278,8 +281,21 @@ const fn sign_beside_words<M>(button: &BarButton<M>) -> f32 {
     }
 }
 
+const fn beside_words<M>(button: &BarButton<M>) -> (f32, f32) {
+    match (button.is_small, button.is_main) {
+        (true, true) if button.icon.is_none() => (BESIDE_LONE_MAIN_WORDS, BESIDE_LONE_MAIN_WORDS),
+        (true, true) => (BESIDE_SMALL_MAIN_WORDS, BESIDE_SMALL_MAIN_WORDS),
+        (false, true) => (BEFORE_WORDS, AFTER_MAIN_WORDS),
+        (_, false) => (BEFORE_WORDS, AFTER_WORDS),
+    }
+}
+
 pub(super) fn side_of_a_button<M>(button: &BarButton<M>, measure: &Measure) -> f32 {
-    let side = if button.is_small { SMALL_SIDE } else { SIDE };
+    let side = match (button.is_small, button.is_main) {
+        (true, true) => SMALL_MAIN_SIDE,
+        (true, false) => SMALL_SIDE,
+        (false, _) => SIDE,
+    };
 
     measure
         .of(side)
@@ -300,18 +316,14 @@ pub(super) fn wide_of_a_button<M>(button: &BarButton<M>, measure: &Measure) -> f
     } else {
         0.0
     };
-    let after = if button.is_main {
-        AFTER_MAIN_WORDS
-    } else {
-        AFTER_WORDS
-    };
+    let (before, after) = beside_words(button);
     let words = if button.is_main {
         measure.width_as(vde_widgets::Size::Plain, true, &button.text)
     } else {
         measure.width_of(&button.text)
     };
 
-    (words + measure.of(BEFORE_WORDS + icon + chevron + after)).ceil()
+    (words + measure.of(before + icon + chevron + after)).ceil()
 }
 
 pub(super) fn wide_of_a_bar<M>(all: &[Element<M>], measure: &Measure) -> f32 {

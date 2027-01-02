@@ -440,13 +440,13 @@ fn lets_who_waits_go() {
 }
 
 async fn notice(path: &Path, offer: Offer) -> zbus::Result<()> {
-    let about = if offer.is_saved {
+    let about = if offer.is_copied {
+        words::can_be_pasted().to_owned()
+    } else {
         path.file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned()
-    } else {
-        words::can_be_pasted().to_owned()
     };
     let mut actions = vec![(OPENS, common::open()), (EDITS, words::edit())];
 

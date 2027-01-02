@@ -44,9 +44,12 @@ impl Titles {
 }
 
 fn draw_the_control(on: &mut Sketch<'_>, look: ControlLook, area: Rect) {
-    const CORNER: f32 = 12.0;
-    const CORNER_OF_A_BUTTON: f32 = 8.0;
+    const CORNER: f32 = 11.0;
+    const CORNER_OF_A_BUTTON: f32 = 7.0;
     const SIDE_OF_A_SIGN: f32 = 14.0;
+    const SIDE_OF_THE_SQUARE: f32 = 9.0;
+    const ROOM_OF_THE_SQUARE: f32 = 13.0;
+    const TINT: f32 = 0.18;
     const LEAST_TO_BE_SEEN: f32 = 0.5;
 
     let wear = on.wear;
@@ -59,7 +62,9 @@ fn draw_the_control(on: &mut Sketch<'_>, look: ControlLook, area: Rect) {
         ..
     } = ControlLayout::of(on.measure, look.seconds, look.unfolded);
 
-    on.card(whole, wear.raised, on.of(CORNER));
+    let tinted = mixed(wear.ground, wear.danger, TINT);
+
+    on.card(whole, wear.bar, on.of(CORNER));
 
     if look.is_paused {
         on.border(dot, wear.faint, dot.height / 2.0, on.of(2.0));
@@ -79,7 +84,7 @@ fn draw_the_control(on: &mut Sketch<'_>, look: ControlLook, area: Rect) {
         on.middle(
             cell,
             digit.encode_utf8(&mut [0; 4]),
-            Ink::of(ink, wear.raised),
+            Ink::of(ink, wear.bar).bold(),
         );
     }
 
@@ -88,16 +93,16 @@ fn draw_the_control(on: &mut Sketch<'_>, look: ControlLook, area: Rect) {
     }
 
     let share = (look.unfolded - LEAST_TO_BE_SEEN) / (1.0 - LEAST_TO_BE_SEEN);
-    let seen = |colour: Rgb| mixed(wear.raised, colour, share);
+    let seen = |colour: Rgb| mixed(wear.bar, colour, share);
     let before = on.clip_within(whole);
 
     for (part, rect, rests) in [
-        (ControlPart::Pause, pause, wear.raised),
-        (ControlPart::Stop, stop, wear.lifted),
+        (ControlPart::Pause, pause, wear.bar),
+        (ControlPart::Stop, stop, tinted),
     ] {
         let ground = seen(lit(look, part, rests, wear.text));
 
-        if ground != wear.raised {
+        if ground != wear.bar {
             on.fill(rect, ground, on.of(CORNER_OF_A_BUTTON));
         }
     }
@@ -107,25 +112,27 @@ fn draw_the_control(on: &mut Sketch<'_>, look: ControlLook, area: Rect) {
     } else {
         Icon::Paused
     };
-    let ground = seen(lit(look, ControlPart::Pause, wear.raised, wear.text));
+    let ground = seen(lit(look, ControlPart::Pause, wear.bar, wear.text));
 
     on.icon_within(pause, SIDE_OF_A_SIGN, sign, seen(wear.text), ground);
 
-    let ground = seen(lit(look, ControlPart::Stop, wear.lifted, wear.text));
-    let side = dot.height;
+    let ground = seen(lit(look, ControlPart::Stop, tinted, wear.text));
+    let side = on.of(SIDE_OF_THE_SQUARE).round();
+    let room = on.of(ROOM_OF_THE_SQUARE);
+
     let square = vde_widgets::Rect::new(
-        stop.x + on.of(10.0),
+        (stop.x + on.of(10.0) + (room - side) / 2.0).round(),
         (stop.y + (stop.height - side) / 2.0).round(),
         side,
         side,
     );
-    let words_at = square.right() + on.of(6.0);
+    let words_at = (stop.x + on.of(10.0 + 8.0) + room).round();
 
     on.fill(square, seen(wear.danger), on.of(2.0));
     on.left(
         vde_widgets::Rect::new(words_at, stop.y, stop.right() - words_at, stop.height),
         words::stop_recording(),
-        Ink::of(seen(wear.text), ground).bold(),
+        Ink::of(seen(wear.danger), ground).bold(),
     );
     on.clip_to(before);
 }

@@ -1,46 +1,66 @@
 use vde_core::{Picture, Rgb};
-use vde_toolkit::widgets::{Coming, Entrance, Ink, Rect, Sketch, named};
+use vde_toolkit::{
+    widgets,
+    widgets::{Coming, Entrance, Ink, Rect, Sketch, named},
+};
 
 use crate::{part::colour_at, placing};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Told {
+    Place,
+    Colour,
+}
 
 pub fn draw(
     screen: Rect,
     on: &mut Sketch<'_>,
     (picture, (x, y)): (&Picture, (i32, i32)),
     pointer: (f32, f32),
-    place: (i32, i32),
+    (place, tells): ((i32, i32), Told),
 ) {
-    const REACH: i32 = 8;
-    const SIDE: f32 = 8.0;
-    const LINE: f32 = 18.0;
-    const ABOVE_THE_LINES: f32 = 5.0;
-    const ASIDE: f32 = 9.0;
-    const SAMPLE: f32 = 10.0;
+    const DOWN: i32 = 7;
+    const SIDE: f32 = 9.0;
+    const LINE: f32 = 17.0;
+    const ABOVE_THE_LINES: f32 = 7.0;
+    const ASIDE: f32 = 10.0;
+    const SAMPLE: f32 = 12.0;
     const BESIDE_THE_SAMPLE: f32 = 7.0;
-    const ROUND: f32 = 12.0;
+    const ROUND: f32 = 10.0;
+    const WHITE: Rgb = Rgb::new(255, 255, 255);
     const CELLS_OF_A_CORNER: i32 = 2;
 
     let Some([red, green, blue]) = colour_at(picture, (x, y)) else {
         return;
     };
+    let reach = match tells {
+        Told::Place => DOWN,
+        Told::Colour => DOWN + 2,
+    };
     let side = on.of(SIDE).round().max(1.0);
-    let across = side * (2 * REACH + 1) as f32;
-    let told = 2.0 * (on.of(LINE).round() + on.of(ABOVE_THE_LINES).round());
+
+    let across = side * (2 * reach + 1) as f32;
+    let down = side * (2 * DOWN + 1) as f32;
+    let line = on
+        .of(LINE)
+        .max(on.measure.letters(widgets::Size::Plain).height)
+        .round();
+    let told = 2.0 * (line + on.of(ABOVE_THE_LINES).round());
     let thin = on.thin().round();
 
-    let size = (across + 2.0 * thin, across + told + 2.0 * thin);
+    let size = (across + 2.0 * thin, down + told + 2.0 * thin);
     let aside = placing::of_the_loupe(pointer, screen, size, on.measure);
     let (left, top) = ((pointer.0 + aside.0).round(), (pointer.1 + aside.1).round());
 
     let card = Rect::new(left, top, size.0, size.1);
-    let glass = Rect::new(left + thin, top + thin, across, across);
+    let glass = Rect::new(left + thin, top + thin, across, down);
     let wear = *on.wear;
 
     on.come(Coming {
         is_there: true,
         ..Coming::from(Entrance::Of(named("the loupe")), (0.0, 0.0)).at(aside)
     });
-    on.card(card, wear.ground, on.of(ROUND));
+    on.card(card, wear.bar, on.of(ROUND));
 
     let inner = on.of(ROUND) - thin;
     let rounded_above = Rect {
@@ -48,19 +68,19 @@ pub fn draw(
         ..glass
     };
 
-    for down in -REACH..=REACH {
-        for right in -REACH..=REACH {
+    for down in -DOWN..=DOWN {
+        for right in -reach..=reach {
             if let Some([red, green, blue]) = colour_at(picture, (x + right, y + down)) {
                 let cell = Rect::new(
-                    glass.x + (right + REACH) as f32 * side,
-                    glass.y + (down + REACH) as f32 * side,
+                    glass.x + (right + reach) as f32 * side,
+                    glass.y + (down + DOWN) as f32 * side,
                     side,
                     side,
                 );
 
                 let colour = Rgb::new(red, green, blue);
                 let is_at_a_corner =
-                    down < -REACH + CELLS_OF_A_CORNER && right.abs() > REACH - CELLS_OF_A_CORNER;
+                    down < -DOWN + CELLS_OF_A_CORNER && right.abs() > reach - CELLS_OF_A_CORNER;
 
                 if is_at_a_corner {
                     let outer = on.clip_within(cell);
@@ -75,8 +95,8 @@ pub fn draw(
     }
 
     let middle = Rect::new(
-        glass.x + REACH as f32 * side,
-        glass.y + REACH as f32 * side,
+        glass.x + reach as f32 * side,
+        glass.y + DOWN as f32 * side,
         side,
         side,
     );
@@ -98,12 +118,13 @@ pub fn draw(
             thin,
         ),
     ] {
-        on.faded(line, wear.accent, 0.8, 0.0);
+        on.faded(line, WHITE, 0.5, 0.0);
     }
 
-    on.border(middle.inset(-thin), wear.text, 0.0, thin);
+    let edge = on.of(1.5).round().max(1.0);
 
-    let line = on.of(LINE).round();
+    on.border(middle.inset(-edge), WHITE, 0.0, edge);
+
     let colour_row = Rect::new(
         glass.x + on.of(ASIDE),
         glass.bottom() + on.of(ABOVE_THE_LINES).round(),
@@ -132,13 +153,16 @@ pub fn draw(
     on.border(at, wear.line, on.of(3.0), thin);
     on.left(
         beside_the_sample,
-        &format!("#{red:02x}{green:02x}{blue:02x}"),
-        Ink::of(wear.text, wear.ground).small(),
+        &format!("#{red:02X}{green:02X}{blue:02X}"),
+        Ink::of(wear.text, wear.bar),
     );
     on.left(
         place_row,
-        &format!("{}, {}", place.0, place.1),
-        Ink::of(wear.faint, wear.ground).small(),
+        &match tells {
+            Told::Place => format!("{}, {}", place.0, place.1),
+            Told::Colour => format!("rgb {red}, {green}, {blue}"),
+        },
+        Ink::of(wear.faint, wear.bar).small(),
     );
     on.entered();
 }

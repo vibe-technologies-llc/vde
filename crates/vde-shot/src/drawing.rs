@@ -6,7 +6,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use vde_core::{Pixels, Rect, Size};
+use vde_core::{Pixels, Rect, Rgb, Size};
 use vde_toolkit::{
     TypedBy,
     config::{Backing, Filling, Pictures, Stroked},
@@ -208,7 +208,7 @@ impl Drawing {
             board: None,
             brush: Brush {
                 tool,
-                colour: pictures.colour,
+                colour: as_offered(pictures.colour),
                 thickness: pictures.stroke,
                 filling: pictures.filling,
                 is_rounded: pictures.is_rounded,
@@ -1034,6 +1034,16 @@ impl Drawing {
                 ..Shown::default()
             }
         })
+    }
+}
+
+fn as_offered(kept: Rgb) -> Rgb {
+    const RED_OF_BEFORE: Rgb = Rgb::new(0xe0, 0x1b, 0x24);
+
+    if kept == RED_OF_BEFORE {
+        Pictures::RED
+    } else {
+        kept
     }
 }
 

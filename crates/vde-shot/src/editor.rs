@@ -1,5 +1,6 @@
 use std::{
     cell::Cell,
+    fs,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -10,32 +11,34 @@ use std::{
 use vde_core::{Chord, Key, Modifiers, Picture, Rect, Rgb, Size};
 use vde_programs::{Dress, own_icons};
 use vde_toolkit::{
-    About, Afloat, App, Canvas, Command, Desk, Element, Frame, Hand, Heeded, Input, Leaf, Pen,
-    Stroke, Tone, Written,
-    config::{Afterwards, Pictures, Settings},
+    About, App, Area, Canvas, Command, Desk, Drawn, Element, Frame, Ground, Hand, Heeded, Input,
+    Leaf, Look, Pen, Room, Stroke, Tone, Way, Wide, Written,
+    config::{Afterwards, Pictures, Settings, Stroked},
+    page_head::parting,
     theme::Appearance,
-    widgets::{self, Icon, Measure, Question},
+    widgets::{self, Entry, Icon, Ink, Measure, Question},
 };
 use vde_words::common;
 use vde_work::{Asked, Choosing, name_of};
 
 use crate::{
     asking,
-    bar::{self, Act, Offered},
+    bar::{self, Act},
     board::Board,
     drawing::{Drawing, Opened},
     error::{Error, Result},
     kept::{self, Copied},
     marks::{At, Tool},
     outline::{self, Scene},
-    placing, steering,
+    parts::{self, Choice, Word, list},
+    steering,
     tools::{self, Keeps, Rack, Turn},
     words,
 };
 
 const PICTURE: &str = "picture";
-const BELOW_THE_BAR: f32 = 10.0;
-const BAR: f32 = 48.0;
+const OPTIONS: &str = "options";
+const RAIL: f32 = 48.0;
 
 #[derive(Clone)]
 pub enum Message {
@@ -70,6 +73,9 @@ pub enum Message {
     Close,
     Discard,
     Icons(Option<Picture>, Option<Picture>),
+    Weighs(Option<u64>),
+    Looks(Look),
+    Nothing,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -79,13 +85,26 @@ enum Closing {
     OnceDone,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeadRoom {
+    Words,
+    Signs,
+    Narrow,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Looks {
+    share: f32,
+    is_fitted: bool,
+}
+
 pub struct Editor {
     path: PathBuf,
     drawing: Drawing,
     rack: Rack,
     keeps: Keeps,
     afterwards: Afterwards,
-    picture_at: Rc<Cell<widgets::Rect>>,
+    looks: Rc<Cell<Option<Looks>>>,
     over: Option<At>,
     failed: Option<String>,
     is_saving: bool,
@@ -96,6 +115,9 @@ pub struct Editor {
     icon: Option<Picture>,
     big_icon: Option<Picture>,
     has_asked_for_the_icon: bool,
+    weight: Option<u64>,
+    wide: f32,
+    grown: f32,
 }
 
 impl From<Act> for Message {
@@ -124,7 +146,7 @@ impl Editor {
             rack: Rack::of(pictures).with_the_crop(),
             keeps: tools::keeps_nothing,
             afterwards: pictures.afterwards,
-            picture_at: Rc::default(),
+            looks: Rc::default(),
             over: None,
             failed: None,
             is_saving: false,
@@ -135,6 +157,9 @@ impl Editor {
             icon: None,
             big_icon: None,
             has_asked_for_the_icon: false,
+            weight: None,
+            wide: 1100.0,
+            grown: 1.0,
         }
     }
 
@@ -292,22 +317,6 @@ impl Editor {
         desk.close();
     }
 
-    fn offered(&self) -> Offered {
-        let usual = match self.afterwards {
-            Afterwards::SaveAndCopy => (Icon::Check, words::save_and_copy()),
-            Afterwards::Copy => (Icon::Copy, common::copy()),
-            Afterwards::Save | Afterwards::Edit => (Icon::Save, common::save()),
-        };
-
-        Offered {
-            usual,
-            copies: self.afterwards != Afterwards::Copy,
-            saves: !matches!(self.afterwards, Afterwards::Save | Afterwards::Edit),
-            opens_the_editor: false,
-            is_ready: self.drawing.board.is_some(),
-        }
-    }
-
     fn usual(&mut self, desk: &mut Desk<Message>) {
         match self.afterwards {
             Afterwards::SaveAndCopy => {
@@ -320,69 +329,23 @@ impl Editor {
         }
     }
 
-    fn afloat(&self, crop: Rect) -> Vec<Afloat<Message>> {
-        const FROM_THE_CORNER: (f32, f32) = (14.0, 4.0);
-        const BESIDE_THE_BAR: f32 = 8.0;
-
-        let mut all = vec![Afloat {
-            place: Rc::new(|over, (width, _), measure| {
-                let (beside, below) = FROM_THE_CORNER;
-
-                (
-                    over.right() - width - measure.of(beside),
-                    over.y + measure.of(below),
-                )
-            }),
-            inner: Element::Zoom(PICTURE.to_owned()),
-        }];
-        let mark = self.drawing.chosen_area();
-        let is_being_moved = mark.is_none() && self.drawing.has_chosen();
-
-        if !is_being_moved && let Some(options) = bar::options(&self.drawing) {
-            let picture_at = Rc::clone(&self.picture_at);
-
-            all.push(Afloat {
-                place: Rc::new(move |over, size, measure| {
-                    let bar = widgets::Rect::new(
-                        over.x,
-                        over.bottom() - measure.of(BELOW_THE_BAR + BAR),
-                        over.width,
-                        measure.of(BAR),
-                    );
-
-                    match mark {
-                        Some(mark) => {
-                            let scene = Scene {
-                                picture: crop,
-                                on_the_screen: picture_at.get(),
-                            };
-
-                            placing::of_the_options(scene.area(mark), bar, over, size, measure)
-                        }
-
-                        None => (
-                            (over.x + (over.width - size.0) / 2.0).round(),
-                            bar.y - measure.of(BESIDE_THE_BAR) - size.1,
-                        ),
-                    }
-                }),
-                inner: options,
-            });
-        }
-
-        all
-    }
-
     fn over(&self) -> Option<Pen> {
         let crop = self.drawing.board.as_ref()?.crop();
         let cut = (self.drawing.brush.tool == Tool::Crop)
             .then(|| self.drawing.cut_out())
             .flatten();
         let shown = self.drawing.shown();
-        let picture_at = Rc::clone(&self.picture_at);
+        let looks = Rc::clone(&self.looks);
 
         Some(Rc::new(move |picture, on| {
-            picture_at.set(picture);
+            let share = picture.width / crop.size.width.max(1) as f32;
+            let is_fitted = on.clip.is_some_and(|view| {
+                let (beside, below) = (view.width - picture.width, view.height - picture.height);
+
+                beside.min(below) > -1.0 && (beside.min(below) < 1.0 || share > 0.999)
+            });
+
+            looks.set(Some(Looks { share, is_fitted }));
 
             let across = |x: f32| {
                 picture.x
@@ -458,59 +421,359 @@ impl Editor {
         )
     }
 
-    fn body(&self) -> Element<Message> {
-        const AROUND: (f32, f32) = (14.0, 4.0);
-        const ABOVE_THE_PICTURE: f32 = 30.0;
+    fn head_room(&self) -> HeadRoom {
+        const ALWAYS: f32 = RAIL + 590.0;
+        const DEEDS: f32 = 122.0;
+        const A_VALUE: f32 = 37.0;
+        const WORDS_LEFT_OUT: f32 = 92.0;
+        const ROOM_LEFT_OUT: f32 = 28.0;
 
-        let bar = Element::middle(bar::tools(&self.rack, &self.drawing, self.offered(), None));
-
-        if let Some(board) = &self.drawing.board {
-            let crop = board.crop();
-            let canvas = Canvas {
-                key: PICTURE.to_owned(),
-                size: crop.size,
-                tall: 0.0,
-                pieces: board.pieces().into(),
-                closer: None,
-                under: None,
-                over: self.over(),
-                hand: Hand::Draws(Rc::new(Message::Stroke)),
-                gives: None,
-            };
-            let (beside, above) = AROUND;
-
-            return Element::stacked(vec![
-                Element::gap(ABOVE_THE_PICTURE),
-                Element::around(
-                    beside,
-                    above,
-                    self.typed_on(canvas, crop)
-                        .called(words::picture_by_keys())
-                        .spoken(
-                            self.drawing
-                                .marked()
-                                .map(|(tool, area)| steering::told_of_a_mark(tool, area))
-                                .unwrap_or_default(),
-                        ),
-                ),
-                bar,
-                Element::gap(BELOW_THE_BAR),
-            ])
-            .under(self.afloat(crop));
-        }
-
-        let told = match &self.failed {
-            Some(why) => Element::toned(why.clone(), Tone::Danger),
-            None => Element::toned(words::opening_the_picture(), Tone::Faint),
+        let (values, words) = match self.drawing.brush_for_options().tool {
+            Tool::Box => (4.0, 233.0),
+            Tool::Ellipse => (3.0, 125.0),
+            Tool::Pen | Tool::Arrow | Tool::Line => (2.0, 110.0),
+            _ => (1.0, 90.0),
         };
 
+        let in_words = ALWAYS + values * A_VALUE + (DEEDS + words) * self.grown;
+        let in_signs = in_words - ROOM_LEFT_OUT - WORDS_LEFT_OUT * self.grown;
+
+        if self.wide >= in_words {
+            HeadRoom::Words
+        } else if self.wide >= in_signs {
+            HeadRoom::Signs
+        } else {
+            HeadRoom::Narrow
+        }
+    }
+
+    fn rail(&self) -> Element<Message> {
+        const ABOVE: f32 = 8.0;
+
+        Area {
+            ground: Ground::Bar,
+            wide: Wide::Fixed(RAIL),
+            around: ((RAIL - parts::TOOL.0) / 2.0, ABOVE),
+            is_from_the_top: true,
+            ..Area::of(
+                "tools",
+                Element::close(bar::tools(&self.rack, &self.drawing, false)),
+            )
+        }
+        .into()
+    }
+
+    fn head(&self) -> Element<Message> {
+        const LEAST: f32 = 48.0;
+        const BEFORE: f32 = 7.0;
+        const AFTER: f32 = 10.0;
+
+        let room = self.head_room();
+        let options = bar::options(&self.rack, &self.drawing, 18.0);
+
+        let first = match options {
+            Some(_) if room == HeadRoom::Narrow => self.options_when_narrow(),
+            Some(options) => options.in_one_row(),
+            None => Vec::new(),
+        };
+        let all = first
+            .into_iter()
+            .chain([Element::Spread])
+            .chain(self.deeds(room))
+            .collect();
+
+        Area {
+            least: LEAST,
+            ..Area::of(
+                "head",
+                Element::with_room(
+                    Room {
+                        before: BEFORE,
+                        after: AFTER,
+                        ..Room::default()
+                    },
+                    Element::apart(2, all),
+                ),
+            )
+        }
+        .into()
+    }
+
+    fn options_when_narrow(&self) -> Vec<Element<Message>> {
+        const SIDE: f32 = 18.0;
+
+        let brush = self.drawing.brush_for_options();
+        let about = words::options();
+        let sign = |icon, side| Word::sign(icon, side, about, Some(Message::Nothing)).element();
+
+        let colour = || parts::dot((brush.colour, about), SIDE, false, Message::Nothing);
+        let weight = || {
+            let icon = match brush.thickness {
+                Stroked::Thin => Icon::SmallDot,
+                Stroked::Medium => Icon::MiddleDot,
+                Stroked::Thick => Icon::BigDot,
+            };
+
+            sign(icon, SIDE)
+        };
+
+        let line = if brush.is_dashed {
+            Icon::Dashes
+        } else {
+            Icon::Minus
+        };
+        let all = match brush.tool {
+            Tool::Pixelate | Tool::Blur => vec![sign(Icon::Sliders, 16.0)],
+            Tool::Text => vec![colour(), sign(Icon::Bold, 16.0)],
+            Tool::Number | Tool::Highlighter => vec![colour(), weight()],
+            _ => vec![colour(), weight(), sign(line, 14.0)],
+        };
+
+        vec![Element::apart(2, all).raises(OPTIONS)]
+    }
+
+    fn deeds(&self, room: HeadRoom) -> Vec<Element<Message>> {
+        let board = self.drawing.board.as_ref();
+        let ready = |message: Message| board.map(|_| message);
+        let worded = |text: &str| {
+            if room == HeadRoom::Words {
+                text.to_owned()
+            } else {
+                String::new()
+            }
+        };
+        let undo = Word::sign(
+            Icon::Undo,
+            16.0,
+            format!("{}\tCtrl+Z", common::undo()),
+            board
+                .is_some_and(|board| board.can_undo())
+                .then_some(Message::Undo),
+        );
+        let redo = Word::sign(
+            Icon::Redo,
+            16.0,
+            format!("{}\tCtrl+Shift+Z", common::redo()),
+            board
+                .is_some_and(|board| board.can_redo())
+                .then_some(Message::Redo),
+        );
+
+        let copy = Word {
+            text: worded(common::copy()),
+            ..Word::sign(
+                Icon::Copy,
+                16.0,
+                format!("{}\tCtrl+C", words::copy_the_picture()),
+                ready(Message::Copy),
+            )
+        };
+        let save = [
+            Element::blank(2.0, 1.0),
+            parts::main(None, (common::save(), "Ctrl+S"), ready(Message::Save)),
+        ];
+
+        if room == HeadRoom::Narrow {
+            let more = Word {
+                menu: Some(list(self.more())),
+                ..Word::sign(Icon::More, 18.0, words::more(), None)
+            };
+
+            return [undo.element(), copy.element(), more.element()]
+                .into_iter()
+                .chain(save)
+                .collect();
+        }
+
+        let save_as = Word {
+            text: worded(words::save_as_more()),
+            ..Word::sign(
+                Icon::SaveAs,
+                16.0,
+                format!("{}\tCtrl+Shift+S", words::save_as()),
+                ready(Message::SaveAs),
+            )
+        };
+
+        [
+            undo.element(),
+            redo.element(),
+            parting(),
+            copy.element(),
+            save_as.element(),
+        ]
+        .into_iter()
+        .chain(save)
+        .collect()
+    }
+
+    fn more(&self) -> Vec<Choice<Message>> {
+        let choice = |icon, text: &str, chord: &str, means| Choice {
+            icon,
+            text: text.to_owned(),
+            chord: Some(chord.to_owned()),
+            means,
+        };
+
+        vec![
+            choice(Icon::Redo, common::redo(), "ctrl+shift+z", Message::Redo),
+            choice(
+                Icon::SaveAs,
+                words::save_as_more(),
+                "ctrl+shift+s",
+                Message::SaveAs,
+            ),
+            choice(Icon::Check, self.usual_told(), "enter", Message::Usual),
+        ]
+    }
+
+    fn usual_told(&self) -> &'static str {
+        match self.afterwards {
+            Afterwards::SaveAndCopy => words::save_and_copy(),
+            Afterwards::Copy => common::copy(),
+            Afterwards::Save | Afterwards::Edit => common::save(),
+        }
+    }
+
+    fn told_of_the_picture(&self, crop: Rect) -> String {
+        let size = steering::told_size(crop.size);
+        let kind = self
+            .path
+            .extension()
+            .map(|kind| kind.to_string_lossy().to_uppercase())
+            .unwrap_or_default();
+
+        let about = [Some(kind), self.weight.map(vde_words::sized)]
+            .into_iter()
+            .flatten()
+            .filter(|told| !told.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        if about.is_empty() {
+            size
+        } else {
+            format!("{size} · {about}")
+        }
+    }
+
+    fn foot(&self, crop: Rect) -> Element<Message> {
+        const LEAST: f32 = 40.0;
+        const WIDE: f32 = 50.0;
+        const TALL: f32 = 18.0;
+        const WHOLE: f32 = 100.0;
+
+        let seen = Rc::clone(&self.looks);
+        let zoom = Element::Drawn(Drawn {
+            wide: Some(WIDE * self.grown),
+            tall: TALL,
+            draw: Rc::new(move |rect, on| {
+                let Some(Looks { share, is_fitted }) = seen.get() else {
+                    return;
+                };
+
+                let told = if is_fitted {
+                    words::fit().to_owned()
+                } else {
+                    words::percent((share * WHOLE).round())
+                };
+                let (text, ground) = (on.wear.text, on.wear.ground);
+
+                on.right(rect, &told, Ink::of(text, ground));
+            }),
+        });
+        let looks = [
+            (words::fit(), Look::Fitted),
+            (words::actual_size(), Look::PixelByPixel),
+        ]
+        .map(|(text, look)| Choice {
+            icon: Icon::Blank,
+            text: text.to_owned(),
+            chord: None,
+            means: Message::Looks(look),
+        });
+
+        Area {
+            least: LEAST,
+            ..Area::of(
+                "foot",
+                Element::with_room(
+                    Room {
+                        before: 14.0,
+                        after: 8.0,
+                        ..Room::default()
+                    },
+                    Element::apart(
+                        2,
+                        vec![
+                            Element::toned(self.told_of_the_picture(crop), Tone::Faint),
+                            Element::Spread,
+                            parts::value_of(("zoom", words::zoom()), zoom, list(looks.into())),
+                        ],
+                    ),
+                ),
+            )
+        }
+        .into()
+    }
+
+    fn page(&self) -> Element<Message> {
+        const AROUND: (f32, f32) = (14.0, 4.0);
+
+        let Some(board) = &self.drawing.board else {
+            let told = match &self.failed {
+                Some(why) => Element::toned(why.clone(), Tone::Danger),
+                None => Element::toned(words::opening_the_picture(), Tone::Faint),
+            };
+
+            return Element::stacked(vec![
+                self.head(),
+                Element::Spread,
+                Element::middle(told),
+                Element::Spread,
+            ]);
+        };
+
+        let crop = board.crop();
+        let canvas = Canvas {
+            key: PICTURE.to_owned(),
+            size: crop.size,
+            tall: 0.0,
+            pieces: board.pieces().into(),
+            closer: None,
+            under: None,
+            over: self.over(),
+            hand: Hand::Draws(Rc::new(Message::Stroke)),
+            gives: None,
+        };
+        let (beside, above) = AROUND;
+
         Element::stacked(vec![
-            Element::Spread,
-            Element::middle(told),
-            Element::Spread,
-            bar,
-            Element::gap(BELOW_THE_BAR),
+            self.head(),
+            Element::around(
+                beside,
+                above,
+                self.typed_on(canvas, crop)
+                    .called(words::picture_by_keys())
+                    .spoken(
+                        self.drawing
+                            .marked()
+                            .map(|(tool, area)| steering::told_of_a_mark(tool, area))
+                            .unwrap_or_default(),
+                    ),
+            ),
+            self.foot(crop),
         ])
+    }
+
+    fn weighs(path: PathBuf, desk: &Desk<Message>) {
+        let post = desk.post();
+
+        thread::spawn(move || {
+            post.send(Message::Weighs(
+                fs::metadata(path).ok().map(|known| known.len()),
+            ))
+        });
     }
 }
 
@@ -542,6 +805,8 @@ impl App for Editor {
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
         const SIDE: u32 = 32;
         const BIG_SIDE: u32 = 96;
+
+        self.grown = settings.text.size as f32;
 
         if self.has_asked_for_the_icon {
             return;
@@ -584,7 +849,7 @@ impl App for Editor {
 
     fn least_size(&self) -> Size {
         Size {
-            width: 760,
+            width: 520,
             height: 420,
         }
     }
@@ -593,19 +858,79 @@ impl App for Editor {
         Element::framed(Frame {
             aside: None,
             head: None,
-            body: self.body(),
+            body: Element::Several(Way::Joined, vec![self.rail(), self.page()]),
             foot: None,
         })
     }
 
     fn leaf(&self, name: &str) -> Option<Leaf<Message>> {
-        (name == bar::PALETTE && self.drawing.board.is_some()).then(|| bar::palette(&self.drawing))
+        const WIDE: f32 = 320.0;
+        const TALLEST: f32 = 160.0;
+
+        let options = bar::options(&self.rack, &self.drawing, 20.0).filter(|_| name == OPTIONS)?;
+
+        Some(Leaf {
+            view: options.within_a_leaf(),
+            wide: WIDE,
+            tallest: TALLEST,
+        })
+    }
+
+    fn menu(&self) -> Vec<Vec<Entry<Message>>> {
+        if self.drawing.board.is_none() {
+            return Vec::new();
+        }
+
+        let entry = |icon, text: &str, chord: &str, means| Entry {
+            means,
+            icon,
+            text: text.to_owned(),
+            about: String::new(),
+            chords: vec![chord.to_owned()],
+            marked: None,
+        };
+        let chosen = self.drawing.has_chosen().then(|| {
+            vec![entry(
+                Icon::Trash,
+                words::remove_it(),
+                "delete",
+                Message::Erase,
+            )]
+        });
+
+        [
+            vec![
+                entry(Icon::Copy, common::copy(), "ctrl+c", Message::Copy),
+                entry(
+                    Icon::SaveAs,
+                    words::save_as_more(),
+                    "ctrl+shift+s",
+                    Message::SaveAs,
+                ),
+                entry(Icon::Check, self.usual_told(), "enter", Message::Usual),
+            ],
+            vec![
+                entry(Icon::Undo, common::undo(), "ctrl+z", Message::Undo),
+                entry(Icon::Redo, common::redo(), "ctrl+shift+z", Message::Redo),
+            ],
+        ]
+        .into_iter()
+        .chain(chosen)
+        .collect()
+    }
+
+    fn is_fitted(&mut self, width: f32, _height: f32) -> bool {
+        let before = self.head_room();
+
+        self.wide = width;
+        before != self.head_room()
     }
 
     fn begin(&mut self, desk: &mut Desk<Message>) {
         let path = self.path.clone();
         let post = desk.post();
 
+        Self::weighs(path.clone(), desk);
         thread::spawn(move || post.send(Message::Opened(Arc::new(opened(&path)))));
     }
 
@@ -726,6 +1051,7 @@ impl App for Editor {
                             board.is_saved_at(number);
                         }
 
+                        Self::weighs(path.clone(), desk);
                         desk.say(words::saved_as(name_of(path)));
                         self.close_if_it_was_waiting(desk);
                     }
@@ -745,6 +1071,10 @@ impl App for Editor {
                 self.icon = icon;
                 self.big_icon = big_icon;
             }
+
+            Message::Weighs(weight) => self.weight = weight,
+            Message::Looks(look) => desk.look(PICTURE, look),
+            Message::Nothing => {}
         }
     }
 
@@ -860,7 +1190,7 @@ mod tests {
         App, Desk, Stroke, Written, config::Pictures, render::Fonts, widgets::TextField,
     };
 
-    use super::{Closing, Editor, Message, Opened};
+    use super::{Closing, Editor, HeadRoom, Message, Opened};
     use crate::{
         board::{tests::striped, tiled},
         marks::Tool,
@@ -890,6 +1220,25 @@ mod tests {
         for message in messages {
             editor.update(message, &mut desk);
         }
+    }
+
+    #[test]
+    fn the_head_gives_up_its_words_before_it_gives_up_what_can_be_changed() {
+        let mut editor = editor();
+        let room = |editor: &mut Editor, tool, wide| {
+            told(editor, [Message::Pick(tool)]);
+            editor.is_fitted(wide, 700.0);
+            editor.head_room()
+        };
+
+        assert_eq!(room(&mut editor, Tool::Arrow, 1100.0), HeadRoom::Words);
+        assert_eq!(room(&mut editor, Tool::Box, 1100.0), HeadRoom::Signs);
+        assert_eq!(room(&mut editor, Tool::Box, 1200.0), HeadRoom::Words);
+        assert_eq!(room(&mut editor, Tool::Arrow, 520.0), HeadRoom::Narrow);
+
+        editor.grown = 1.5;
+
+        assert_eq!(room(&mut editor, Tool::Box, 1100.0), HeadRoom::Narrow);
     }
 
     fn typed_in(text: &str) -> Message {
@@ -976,7 +1325,7 @@ mod tests {
         let pixels = shown(&editor);
         let middle = (100 * 200 + 100) * 4;
 
-        assert_eq!(pixels.bytes[middle..middle + 3], [0x24, 0x1b, 0xe0]);
+        assert_eq!(pixels.bytes[middle..middle + 3], [0x4d, 0x48, 0xe5]);
     }
 
     #[test]

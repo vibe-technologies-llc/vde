@@ -220,9 +220,13 @@ thin rails, and lie flat.
 - **What a key turns up or down**, the volume, the brightness or the microphone, is shown in a card of 248 in the middle of the screen, two thirds of the way down: sign, name and
   number in one row, and a plain bar of 4 below, without a knob, as it is only shown and not moved by the pointer. It grows in where it stands and fades away there in 260 ms.
   What is muted keeps its bar, in `faint`, and says "Muted" in place of the number. A muted microphone is its sign and "Microphone muted" alone.
-- **What records the screen has a control** right at what is recorded: below its lower edge, inside that edge where there is no room, and at the top in the middle for a whole screen. It is a
-  card of 36 with a red dot, the time, Pause and "Stop", never in the recording. After 3 s it folds to the dot and the time at 80 %, and unfolds as it is pointed at. It can be dragged
+- **What records the screen has a control** right at what is recorded: 14 below its lower right corner, inside that edge where there is no room, and at the top in the middle for a whole screen. It is a
+  card of 40 on `bar` with a red dot, the time in bold, Pause and "Stop" on 18 % of `danger`, never in the recording. What is recorded is marked by four red corners of 22 by 3 that stand 6 outside of it, without a line between them. After 3 s it folds to the dot and the time at 80 %, and unfolds as it is pointed at. It can be dragged
   away and then keeps its distance to what is recorded. Paused, its dot is hollow and its time faint.
+- **A screenshot is made at its area.** The size stands 10 above the upper left corner, the tools stand in a column beside the right edge, what can be changed of the tool in the hand hangs beside that column, and what
+  can be done with the area lies below its lower right corner, with what Enter does last and in the accent. Each moves inside the area where the screen has no room for it. They are cards on `bar` (`Element::Slab`) with corners
+  of 11 and 5 around buttons of 28 to 32, and nothing of them moves in like a window. What is left out is 50 % darker, 38 % while a window is pointed at.
+- **A screenshot that waits is counted down at the top** in the middle of the screen: the seconds, a line that empties, "Capture now" and a cross. Escape is left to the apps and does not end it. It is gone 600 ms before the picture.
 - **Each thing that sees the screen has a sign of its own on the taskbar**: the recording with its time, and one for each app the screen is shared with, which its hint names. A click ends that one alone.
 - **A level** is a line of 3 in `success` below its slider, with a mark of 2 at the loudest moment of the last second. It is measured only while it is seen.
 - **A tree** (`Element::branch`) is a list of rows of 32 to 34, lit as they are pointed at and when they are chosen, in which what is inside something is 22 further in, so that its picture lies below the name of what holds it. A sign before a row unfolds it, a box

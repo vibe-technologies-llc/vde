@@ -44,7 +44,7 @@ impl Scene {
 }
 
 pub fn draw(shown: &Shown, scene: Scene, on: &mut Sketch<'_>) {
-    const GRIP: f32 = 4.0;
+    const GRIP: f32 = 5.0;
     const SEEN_THROUGH: f32 = 0.35;
 
     let accent = on.wear.accent;
@@ -67,11 +67,10 @@ pub fn draw(shown: &Shown, scene: Scene, on: &mut Sketch<'_>) {
 }
 
 pub fn handle((x, y): (f32, f32), radius: f32, on: &mut Sketch<'_>) {
-    const RING: f32 = 1.75;
-    const HALO: f32 = 1.5;
-    const SHADE: f32 = 0.3;
+    const RING: f32 = 1.0;
+    const WHITE: Rgb = Rgb::new(255, 255, 255);
 
-    let wear = *on.wear;
+    let accent = on.wear.accent;
     let around = |radius: f32| {
         let side = (2.0 * radius).round();
 
@@ -82,13 +81,11 @@ pub fn handle((x, y): (f32, f32), radius: f32, on: &mut Sketch<'_>) {
             side,
         )
     };
-    let outer = around(on.of(radius + RING / 2.0));
-    let inner = around(on.of(radius - RING / 2.0));
-    let halo = around(on.of(radius + HALO));
+    let inner = around(on.of(radius));
+    let outer = inner.inset(-on.of(RING).round().max(1.0));
 
-    on.faded(halo, Rgb::new(0, 0, 0), SHADE, halo.width / 2.0);
-    on.fill(outer, light_of(wear.text, wear.ground), outer.width / 2.0);
-    on.fill(inner, wear.accent, inner.width / 2.0);
+    on.fill(outer, WHITE, outer.width / 2.0);
+    on.fill(inner, accent, inner.width / 2.0);
 }
 
 fn light_of(one: Rgb, other: Rgb) -> Rgb {

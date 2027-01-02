@@ -1,22 +1,18 @@
-use std::rc::Rc;
-
 use vde_toolkit::{
-    BarButton, Element, Leads, Leaf, Menus, Setting, Tone,
+    Element, Room, Slab, SlabGround, Tone,
     config::{Backing, Filling, Stroked},
-    widgets::{Entry, Icon},
+    page_head::parting,
+    widgets::Icon,
 };
 use vde_words::common;
 
 use crate::{
     drawing::Drawing,
     marks::{Brush, Tool},
+    parts::{self, Choice, Word, list, value},
     tools::{self, Group, Rack, Turn},
     words,
 };
-
-pub const PALETTE: &str = "palette";
-
-const BESIDE_A_SEPARATOR: f32 = 0.7;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Act {
@@ -40,144 +36,224 @@ pub struct Offered {
     pub copies: bool,
     pub saves: bool,
     pub opens_the_editor: bool,
-    pub is_ready: bool,
+    pub has_words: bool,
 }
 
-pub struct Choice<M> {
-    pub icon: Icon,
-    pub text: String,
-    pub chord: Option<String>,
-    pub means: M,
+pub struct Options<M> {
+    pub colours: Vec<Element<M>>,
+    pub lines: Vec<Vec<Vec<Element<M>>>>,
 }
 
-impl<M> Choice<M> {
-    pub fn checked(text: impl Into<String>, is_checked: bool, means: M) -> Self {
-        Self {
-            icon: if is_checked { Icon::Check } else { Icon::Blank },
-            text: text.into(),
-            chord: None,
-            means,
+impl<M: Clone + 'static> Options<M> {
+    pub fn in_one_row(self) -> Vec<Element<M>> {
+        let colours = (!self.colours.is_empty()).then(|| Element::apart(0, self.colours));
+
+        parted(
+            colours
+                .map(|colours| vec![colours])
+                .into_iter()
+                .chain(self.lines.into_iter().flatten())
+                .collect(),
+        )
+    }
+
+    pub fn on_a_card(self) -> Element<M> {
+        const CORNER: f32 = 10.0;
+        const AROUND: f32 = 8.0;
+        const ABOVE_THE_COLOURS: f32 = 6.0;
+
+        let above = if self.colours.is_empty() {
+            AROUND
+        } else {
+            ABOVE_THE_COLOURS
+        };
+
+        Slab {
+            ground: SlabGround::Raised,
+            corner: CORNER,
+            around: Room {
+                before: AROUND,
+                after: AROUND,
+                above,
+                below: AROUND,
+            },
+            inner: self.within_a_leaf(),
         }
+        .into()
+    }
+
+    pub fn within_a_leaf(self) -> Element<M> {
+        const BESIDE_THE_COLOURS: f32 = 3.0;
+        const BETWEEN: f32 = 4.0;
+
+        let colours = (!self.colours.is_empty())
+            .then(|| Element::around(BESIDE_THE_COLOURS, 0.0, Element::apart(0, self.colours)));
+        let lines = self
+            .lines
+            .into_iter()
+            .map(|groups| Element::apart(2, parted(groups)));
+        let mut all = Vec::new();
+
+        for line in colours.into_iter().chain(lines) {
+            if !all.is_empty() {
+                all.push(Element::blank(1.0, BETWEEN));
+            }
+
+            all.push(line);
+        }
+
+        Element::stacked(all)
     }
 }
 
-pub fn list<M: Clone + 'static>(choices: Vec<Choice<M>>) -> Menus<M> {
-    Rc::new(move || {
-        vec![
-            choices
-                .iter()
-                .map(|choice| Entry {
-                    means: choice.means.clone(),
-                    icon: choice.icon,
-                    text: choice.text.clone(),
-                    about: String::new(),
-                    chords: choice.chord.iter().cloned().collect(),
-                    marked: None,
-                })
-                .collect(),
-        ]
-    })
-}
+fn parted<M: 'static>(groups: Vec<Vec<Element<M>>>) -> Vec<Element<M>> {
+    let mut all = Vec::new();
 
-pub fn separator<M>() -> Element<M> {
-    Element::Fence(BESIDE_A_SEPARATOR)
+    for group in groups.into_iter().filter(|group| !group.is_empty()) {
+        if !all.is_empty() {
+            all.push(parting());
+        }
+
+        all.extend(group);
+    }
+
+    all
 }
 
 pub fn tools<M: From<Act> + Clone + 'static>(
     rack: &Rack,
     drawing: &Drawing,
-    offered: Offered,
-    besides: Option<Element<M>>,
-) -> Element<M> {
+    with_undo: bool,
+) -> Vec<Element<M>> {
     let in_hand = drawing.brush.tool;
-    let can = |act: Act| offered.is_ready.then(|| M::from(act));
-    let board = drawing.board.as_ref();
-    let can_undo = board.is_some_and(|board| board.can_undo());
-    let can_redo = board.is_some_and(|board| board.can_redo());
-
     let mut all: Vec<Element<M>> = rack
         .groups(in_hand)
         .iter()
         .map(|group| button_of(group, in_hand))
         .collect();
 
-    all.extend([
-        separator(),
-        Element::bar_button(Icon::Undo, can_undo.then(|| M::from(Act::Undo)))
-            .told(format!("{}\tCtrl+Z", common::undo())),
-        Element::bar_button(Icon::Redo, can_redo.then(|| M::from(Act::Redo)))
-            .told(format!("{}\tCtrl+Shift+Z", common::redo())),
-        separator(),
-    ]);
-    all.extend(besides);
+    if with_undo {
+        let board = drawing.board.as_ref();
+        let can_undo = board.is_some_and(|board| board.can_undo());
+        let can_redo = board.is_some_and(|board| board.can_redo());
 
-    if offered.copies {
-        all.push(
-            Element::bar_button(Icon::Copy, can(Act::Copy))
-                .told(format!("{}\tCtrl+C", common::copy())),
-        );
+        all.extend([
+            parts::line_across(),
+            parts::tool(
+                Icon::Undo,
+                (common::undo(), format!("{}\tCtrl+Z", common::undo())),
+                (false, false),
+                can_undo.then(|| M::from(Act::Undo)),
+                None,
+            ),
+            parts::tool(
+                Icon::Redo,
+                (common::redo(), format!("{}\tCtrl+Shift+Z", common::redo())),
+                (false, false),
+                can_redo.then(|| M::from(Act::Redo)),
+                None,
+            ),
+        ]);
     }
 
-    if offered.saves {
-        all.push(
-            Element::bar_button(Icon::Save, can(Act::Save))
-                .told(format!("{}\tCtrl+S", common::save())),
-        );
-    }
+    all
+}
 
-    let mut more = vec![Choice {
+pub fn place_of_the_tool(rack: &Rack, drawing: &Drawing) -> usize {
+    let in_hand = drawing.brush.tool;
+    let given = drawing.brush_for_options().tool;
+    let groups = rack.groups(in_hand);
+    let holds = |tool: Tool| {
+        groups
+            .iter()
+            .position(|group| group.members.contains(&tool))
+    };
+
+    holds(given).or_else(|| holds(in_hand)).unwrap_or_default()
+}
+
+pub fn answers<M: From<Act> + Clone + 'static>(
+    offered: Offered,
+    besides: Option<Element<M>>,
+) -> Vec<Element<M>> {
+    let worded = |icon, text: &'static str, keys: &str, act: Act| {
+        let told = format!("{text}\t{keys}");
+
+        if offered.has_words {
+            Word {
+                told,
+                ..Word::of(icon, text, Some(M::from(act)))
+            }
+            .element()
+        } else {
+            Word::sign(icon, 16.0, told, Some(M::from(act))).element()
+        }
+    };
+    let copies = offered
+        .copies
+        .then(|| worded(Icon::Copy, common::copy(), "Ctrl+C", Act::Copy));
+    let saves = offered
+        .saves
+        .then(|| worded(Icon::Save, common::save(), "Ctrl+S", Act::Save));
+    let (icon, usual) = offered.usual;
+
+    copies
+        .into_iter()
+        .chain(saves)
+        .chain(besides)
+        .chain([
+            Word {
+                menu: Some(list(more(offered.opens_the_editor))),
+                ..Word::sign(Icon::More, 18.0, words::more(), None)
+            }
+            .element(),
+            leaving(M::from(Act::Leave)),
+            Element::blank(2.0, 1.0),
+            parts::main(Some(icon), (usual, "Enter"), Some(M::from(Act::Usual))),
+        ])
+        .collect()
+}
+
+pub fn leaving<M: Clone + 'static>(means: M) -> Element<M> {
+    Word::sign(
+        Icon::Close,
+        15.0,
+        format!("{}\tEsc", words::take_nothing()),
+        Some(means),
+    )
+    .element()
+}
+
+fn more<M: From<Act>>(opens_the_editor: bool) -> Vec<Choice<M>> {
+    let saves = Choice {
         icon: Icon::SaveAs,
         text: words::save_as_more().to_owned(),
         chord: Some("ctrl+shift+s".to_owned()),
         means: M::from(Act::SaveAs),
-    }];
+    };
+    let edits = opens_the_editor.then(|| Choice {
+        icon: Icon::Edit,
+        text: words::open_in_the_editor().to_owned(),
+        chord: Some("ctrl+e".to_owned()),
+        means: M::from(Act::Edit),
+    });
 
-    if offered.opens_the_editor {
-        more.push(Choice {
-            icon: Icon::Edit,
-            text: words::open_in_the_editor().to_owned(),
-            chord: Some("ctrl+e".to_owned()),
-            means: M::from(Act::Edit),
-        });
-    }
+    [saves].into_iter().chain(edits).collect()
+}
 
-    let (icon, usual) = offered.usual;
+fn members_of<M: From<Act> + Clone + 'static>(group: &Group) -> Vec<Choice<M>> {
+    group
+        .members
+        .iter()
+        .map(|&tool| {
+            let (_, name, key) = tools::told(tool);
 
-    all.extend([
-        Element::BarButton(BarButton {
-            icon: Some(Icon::More),
-            swatch: None,
-            text: String::new(),
-            is_chosen: false,
-            is_main: false,
-            is_small: false,
-            leads: Leads::Nowhere,
-            means: None,
-            menu: offered.is_ready.then(|| list(more)),
+            Choice {
+                chord: Some(key.to_string()),
+                ..Choice::checked(name, tool == group.shown, M::from(Act::Use(tool)))
+            }
         })
-        .told(words::more()),
-        Element::bar_button(Icon::Close, Some(M::from(Act::Leave)))
-            .told(format!("{}\tEsc", common::close())),
-        Element::Drawn(vde_toolkit::Drawn {
-            wide: Some(2.0),
-            tall: 0.0,
-            draw: Rc::new(|_, _| {}),
-        }),
-        Element::BarButton(BarButton {
-            icon: Some(icon),
-            swatch: None,
-            text: usual.to_owned(),
-            is_chosen: false,
-            is_main: true,
-            is_small: false,
-            leads: Leads::Nowhere,
-            means: can(Act::Usual),
-            menu: None,
-        })
-        .told(format!("{usual}\tEnter")),
-    ]);
-
-    Element::Bar(all)
+        .collect()
 }
 
 fn button_of<M: From<Act> + Clone + 'static>(group: &Group, in_hand: Tool) -> Element<M> {
@@ -190,72 +266,20 @@ fn button_of<M: From<Act> + Clone + 'static>(group: &Group, in_hand: Tool) -> El
         (true, false) => Some(Act::Use(Tool::Select)),
         (true, true) => None,
     };
-    let menu = is_grouped.then(|| {
-        list(
-            group
-                .members
-                .iter()
-                .map(|&tool| {
-                    let (_, name, key) = tools::told(tool);
 
-                    Choice {
-                        chord: Some(key.to_string()),
-                        ..Choice::checked(name, tool == group.shown, M::from(Act::Use(tool)))
-                    }
-                })
-                .collect(),
-        )
-    });
-
-    Element::BarButton(BarButton {
-        icon: Some(icon),
-        swatch: None,
-        text: String::new(),
-        is_chosen,
-        is_main: false,
-        is_small: false,
-        leads: if is_grouped {
-            Leads::ToOthers
-        } else {
-            Leads::Nowhere
-        },
-        means: means.map(M::from),
-        menu,
-    })
-    .told(format!("{name}\t{}", key.to_ascii_uppercase()))
+    parts::tool(
+        icon,
+        (name, format!("{name}\t{}", key.to_ascii_uppercase())),
+        (is_chosen, is_grouped),
+        means.map(M::from),
+        is_grouped.then(|| list(members_of(group))),
+    )
 }
 
-fn small<M>(icon: Icon, is_chosen: bool, means: Option<M>) -> Element<M> {
-    Element::BarButton(BarButton {
-        icon: Some(icon),
-        swatch: None,
-        text: String::new(),
-        is_chosen,
-        is_main: false,
-        is_small: true,
-        leads: Leads::Nowhere,
-        means,
-        menu: None,
-    })
-}
-
-fn swatch<M>(brush: &Brush, told: &str) -> Element<M> {
-    Element::BarButton(BarButton {
-        icon: None,
-        swatch: Some(brush.colour),
-        text: String::new(),
-        is_chosen: false,
-        is_main: false,
-        is_small: true,
-        leads: Leads::Nowhere,
-        means: None,
-        menu: None,
-    })
-    .raises(PALETTE)
-    .told(told)
-}
-
-fn thicknesses<M: From<Act>>(brush: &Brush, names: [&'static str; 3]) -> Vec<Element<M>> {
+fn thicknesses<M: From<Act> + Clone + 'static>(
+    brush: &Brush,
+    names: [&'static str; 3],
+) -> Vec<Element<M>> {
     [
         (Icon::SmallDot, Stroked::Thin),
         (Icon::MiddleDot, Stroked::Medium),
@@ -264,243 +288,262 @@ fn thicknesses<M: From<Act>>(brush: &Brush, names: [&'static str; 3]) -> Vec<Ele
     .into_iter()
     .zip(names)
     .map(|((icon, stroke), name)| {
-        small(
-            icon,
-            brush.thickness == stroke,
-            Some(M::from(Act::Turn(Turn::Stroke(stroke)))),
-        )
-        .told(name)
+        Word {
+            is_chosen: brush.thickness == stroke,
+            ..Word::sign(
+                icon,
+                18.0,
+                name,
+                Some(M::from(Act::Turn(Turn::Stroke(stroke)))),
+            )
+        }
+        .element()
     })
     .collect()
 }
 
-fn line_of<M: From<Act> + Clone + 'static>(brush: &Brush) -> Element<M> {
-    let choices = [(words::solid_line(), false), (words::dashed_line(), true)]
-        .map(|(name, is_dashed)| {
-            Choice::checked(
-                name,
-                brush.is_dashed == is_dashed,
-                M::from(Act::Turn(Turn::Line { is_dashed })),
-            )
-        })
+fn one_of<M: From<Act> + Clone + 'static, const COUNT: usize>(
+    about: &'static str,
+    choices: [(&'static str, bool, Turn); COUNT],
+) -> Element<M> {
+    let chosen = choices
+        .iter()
+        .find(|(_, is_chosen, _)| *is_chosen)
+        .map_or("", |(name, ..)| name);
+    let choices = choices
+        .map(|(name, is_chosen, turn)| Choice::checked(name, is_chosen, M::from(Act::Turn(turn))))
         .into();
 
-    Element::BarButton(BarButton {
-        icon: Some(if brush.is_dashed {
-            Icon::Dashes
-        } else {
-            Icon::Minus
+    value((about, about), None, chosen, list(choices))
+}
+
+fn line_of<M: From<Act> + Clone + 'static>(brush: &Brush) -> Element<M> {
+    one_of(
+        words::line_style(),
+        [(words::solid_line(), false), (words::dashed_line(), true)].map(|(name, is_dashed)| {
+            (name, brush.is_dashed == is_dashed, Turn::Line { is_dashed })
         }),
-        swatch: None,
-        text: String::new(),
-        is_chosen: false,
-        is_main: false,
-        is_small: true,
-        leads: Leads::Nowhere,
-        means: None,
-        menu: Some(list(choices)),
-    })
-    .told(words::line_style())
+    )
 }
 
-fn shapes_of<M: From<Act>>(brush: &Brush) -> Vec<Element<M>> {
-    let mut all: Vec<Element<M>> = [
-        (Icon::Maximize, words::outline(), Filling::Outline),
-        (Icon::Filled, words::filled(), Filling::Filled),
-        (Icon::HalfFilled, words::half_filled(), Filling::Tinted),
-    ]
-    .into_iter()
-    .map(|(icon, name, filling)| {
-        small(
-            icon,
-            brush.filling == filling,
-            Some(M::from(Act::Turn(Turn::Filling(filling)))),
-        )
-        .told(name)
-    })
-    .collect();
-
-    if brush.tool == Tool::Box {
-        all.push(separator());
-        all.extend(
-            [
-                (Icon::SharpCorner, words::sharp_corners(), false),
-                (Icon::RoundCorner, words::round_corners(), true),
-            ]
-            .into_iter()
-            .map(|(icon, name, is_rounded)| {
-                small(
-                    icon,
-                    brush.is_rounded == is_rounded,
-                    Some(M::from(Act::Turn(Turn::Corners { is_rounded }))),
-                )
-                .told(name)
-            }),
-        );
-    }
-
-    all
+fn filling_of<M: From<Act> + Clone + 'static>(brush: &Brush) -> Element<M> {
+    one_of(
+        words::fill(),
+        [
+            (words::outline(), Filling::Outline),
+            (words::filled(), Filling::Filled),
+            (words::half_filled(), Filling::Tinted),
+        ]
+        .map(|(name, filling)| (name, brush.filling == filling, Turn::Filling(filling))),
+    )
 }
 
-fn words_of<M: From<Act> + Clone + 'static>(brush: &Brush) -> Vec<Element<M>> {
+fn corners_of<M: From<Act> + Clone + 'static>(brush: &Brush) -> Element<M> {
+    one_of(
+        words::corners(),
+        [
+            (words::sharp_corners(), false),
+            (words::round_corners(), true),
+        ]
+        .map(|(name, is_rounded)| {
+            (
+                name,
+                brush.is_rounded == is_rounded,
+                Turn::Corners { is_rounded },
+            )
+        }),
+    )
+}
+
+fn backing_of<M: From<Act> + Clone + 'static>(brush: &Brush) -> Element<M> {
+    one_of(
+        words::behind_the_text(),
+        [
+            (words::plain_text(), Backing::None),
+            (words::outlined(), Backing::Outline),
+            (words::on_a_card(), Backing::Card),
+        ]
+        .map(|(name, backing)| (name, brush.backing == backing, Turn::Backing(backing))),
+    )
+}
+
+fn kind_of<M: From<Act> + Clone + 'static>(rack: &Rack, tool: Tool) -> Option<Element<M>> {
+    let group = rack
+        .groups(tool)
+        .into_iter()
+        .find(|group| group.shown == tool && group.members.len() > 1)?;
+    let (_, name, _) = tools::told(tool);
+
+    Some(value(
+        (words::kind(), words::kind()),
+        None,
+        name,
+        list(members_of(&group)),
+    ))
+}
+
+fn letters_of<M: From<Act> + Clone + 'static>(brush: &Brush) -> Vec<Element<M>> {
+    const WIDE: f32 = 24.0;
+
     let sized =
         |by| tools::stepped(brush.letters, by).map(|to| M::from(Act::Turn(Turn::Letters(to))));
-    let backings = [
-        (words::plain_text(), Backing::None),
-        (words::outlined(), Backing::Outline),
-        (words::on_a_card(), Backing::Card),
-    ]
-    .map(|(name, backing)| {
-        Choice::checked(
-            name,
-            brush.backing == backing,
-            M::from(Act::Turn(Turn::Backing(backing))),
-        )
-    })
-    .into();
 
     vec![
-        separator(),
-        small(Icon::Minus, false, sized(-1)).told(words::smaller_text()),
-        Element::around(
-            6.0,
-            0.0,
-            Element::toned(brush.letters.to_string(), Tone::Plain),
-        ),
-        small(Icon::Plus, false, sized(1)).told(words::larger_text()),
-        separator(),
-        small(
-            Icon::Bold,
-            brush.is_bold,
-            Some(M::from(Act::Turn(Turn::Weight {
-                is_bold: !brush.is_bold,
-            }))),
-        )
-        .told(words::bold()),
-        Element::BarButton(BarButton {
-            icon: Some(Icon::Backed),
-            swatch: None,
-            text: String::new(),
-            is_chosen: brush.backing != Backing::None,
-            is_main: false,
-            is_small: true,
-            leads: Leads::Nowhere,
-            means: None,
-            menu: Some(list(backings)),
-        })
-        .told(words::behind_the_text()),
+        Word::sign(Icon::Minus, 14.0, words::smaller_text(), sized(-1)).element(),
+        as_wide_as(WIDE, brush.letters.to_string()),
+        Word::sign(Icon::Plus, 14.0, words::larger_text(), sized(1)).element(),
     ]
 }
 
-pub fn options<M: From<Act> + Clone + 'static>(drawing: &Drawing) -> Option<Element<M>> {
-    let brush = drawing.brush_for_options();
-    let is_writing = drawing.writing.is_some();
+fn as_wide_as<M: Clone + 'static>(wide: f32, text: String) -> Element<M> {
+    vde_toolkit::Area {
+        wide: vde_toolkit::Wide::Fixed(wide),
+        ..vde_toolkit::Area::of(
+            "size of the text",
+            Element::middle(Element::toned(text, Tone::Plain)),
+        )
+    }
+    .into()
+}
 
-    let mut all: Vec<Element<M>> = match brush.tool {
+pub fn options<M: From<Act> + Clone + 'static>(
+    rack: &Rack,
+    drawing: &Drawing,
+    side: f32,
+) -> Option<Options<M>> {
+    let brush = drawing.brush_for_options();
+    let kind = || kind_of(rack, brush.tool).into_iter().collect::<Vec<_>>();
+    let weights = || thicknesses(&brush, [words::thin(), words::medium(), words::thick()]);
+
+    let mut lines: Vec<Vec<Vec<Element<M>>>> = match brush.tool {
         Tool::Select | Tool::Crop => return None,
 
         Tool::Pixelate | Tool::Blur => {
-            thicknesses(&brush, [words::fine(), words::medium(), words::coarse()])
+            let weights = thicknesses(&brush, [words::fine(), words::medium(), words::coarse()]);
+
+            vec![vec![weights, kind()]]
         }
 
-        Tool::Number | Tool::Highlighter => vec![swatch(&brush, words::colour_and_thickness())],
+        Tool::Number => vec![vec![weights()]],
+        Tool::Highlighter => vec![vec![weights(), kind()]],
 
         Tool::Pen | Tool::Line | Tool::Arrow => {
+            let styles = [line_of(&brush)].into_iter().chain(kind()).collect();
+
+            vec![vec![weights(), styles]]
+        }
+
+        Tool::Box => vec![
             vec![
-                swatch(&brush, words::colour_and_thickness()),
-                line_of(&brush),
-            ]
-        }
+                weights(),
+                [line_of(&brush)].into_iter().chain(kind()).collect(),
+            ],
+            vec![vec![filling_of(&brush), corners_of(&brush)]],
+        ],
 
-        Tool::Box | Tool::Ellipse => {
-            let mut all = vec![
-                swatch(&brush, words::colour_and_thickness()),
-                line_of(&brush),
-                separator(),
-            ];
-
-            all.extend(shapes_of(&brush));
-            all
-        }
+        Tool::Ellipse => vec![
+            vec![
+                weights(),
+                [line_of(&brush)].into_iter().chain(kind()).collect(),
+            ],
+            vec![vec![filling_of(&brush)]],
+        ],
 
         Tool::Text => {
-            let mut all = vec![swatch(&brush, words::colour())];
+            let weight = Word {
+                is_chosen: brush.is_bold,
+                ..Word::sign(
+                    Icon::Bold,
+                    16.0,
+                    words::bold(),
+                    Some(M::from(Act::Turn(Turn::Weight {
+                        is_bold: !brush.is_bold,
+                    }))),
+                )
+            };
 
-            all.extend(words_of(&brush));
-            all
+            vec![vec![
+                letters_of(&brush),
+                vec![weight.element(), backing_of(&brush)],
+            ]]
         }
     };
-
-    if is_writing {
-        all.extend([
-            separator(),
-            small(Icon::Check, false, Some(M::from(Act::Written)))
-                .told(format!("{}\tEnter", words::done())),
-        ]);
+    let last = if drawing.writing.is_some() {
+        Some((
+            Icon::Check,
+            format!("{}\tEnter", words::done()),
+            Act::Written,
+        ))
     } else if drawing.has_chosen() {
-        all.extend([
-            separator(),
-            small(Icon::Trash, false, Some(M::from(Act::Erase)))
-                .told(format!("{}\tDelete", words::remove())),
-        ]);
-    }
-
-    Some(Element::Bar(all))
-}
-
-pub fn palette<M: From<Act> + Clone + 'static>(drawing: &Drawing) -> Leaf<M> {
-    const WIDE: f32 = 262.0;
-    const TALLEST: f32 = 130.0;
-
-    let brush = drawing.brush_for_options();
-    let colours = tools::colours();
-
-    let mut all = vec![Element::setting(
-        "",
-        "",
-        Setting::Colours {
-            chosen: colours.iter().position(|colour| *colour == brush.colour),
-            options: colours
-                .into_iter()
-                .map(|colour| (colour, M::from(Act::Turn(Turn::Colour(colour)))))
-                .collect(),
-            more: Vec::new(),
-        },
-        None,
-    )];
-    let across = match brush.tool {
-        Tool::Highlighter => Some(brush.marker()),
-        Tool::Number => Some(2.0 * brush.dot()),
-        Tool::Text => None,
-        _ => Some(brush.width()),
+        Some((
+            Icon::Trash,
+            format!("{}\tDelete", words::remove()),
+            Act::Erase,
+        ))
+    } else {
+        None
     };
 
-    if let Some(across) = across {
-        let mut row = thicknesses(&brush, [words::thin(), words::medium(), words::thick()]);
-
-        row.extend([
-            Element::Spread,
-            Element::toned(words::pixels(across.round()), Tone::Faint),
+    if let (Some(line), Some((icon, told, act))) = (lines.last_mut(), last) {
+        line.push(vec![
+            Word::sign(icon, 16.0, told, Some(M::from(act))).element(),
         ]);
-        all.push(Element::row(row));
     }
 
-    Leaf {
-        view: Element::column(all),
-        wide: WIDE,
-        tallest: TALLEST,
-    }
+    let colours = if matches!(brush.tool, Tool::Pixelate | Tool::Blur) {
+        Vec::new()
+    } else {
+        dots(&brush, side)
+    };
+
+    Some(Options { colours, lines })
+}
+
+fn dots<M: From<Act> + Clone + 'static>(brush: &Brush, side: f32) -> Vec<Element<M>> {
+    let own = tools::colours()
+        .iter()
+        .all(|(colour, _)| *colour != brush.colour)
+        .then(|| (brush.colour, String::new()));
+
+    tools::colours()
+        .map(|(colour, name)| (colour, name.to_owned()))
+        .into_iter()
+        .chain(own)
+        .map(|(colour, name)| {
+            let name = if name.is_empty() {
+                let vde_core::Rgb { red, green, blue } = colour;
+
+                format!("#{red:02X}{green:02X}{blue:02X}")
+            } else {
+                name
+            };
+
+            parts::dot(
+                (colour, &name),
+                side,
+                colour == brush.colour,
+                M::from(Act::Turn(Turn::Colour(colour))),
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use vde_toolkit::{Element, config::Pictures, widgets::Icon};
 
-    use super::{Act, Offered, options, tools};
+    use super::{Act, Offered, answers, options, tools};
     use crate::{drawing::Drawing, marks::Tool, tools::Rack};
 
     #[derive(Clone, Debug, PartialEq)]
     struct Done(Act);
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct Found {
+        key: String,
+        means: Option<Done>,
+        listed: Vec<String>,
+    }
 
     impl From<Act> for Done {
         fn from(act: Act) -> Self {
@@ -508,90 +551,126 @@ mod tests {
         }
     }
 
-    fn buttons(element: &Element<Done>) -> Vec<(Option<Icon>, Option<Done>, Vec<String>)> {
-        let Element::Bar(all) = element else {
-            panic!("no bar: {element:?}");
-        };
-
+    fn buttons(all: &[Element<Done>]) -> Vec<Found> {
         all.iter()
             .filter_map(|element| {
                 let mut element = element;
 
-                while let Element::Told(_, inner) | Element::Raises(_, inner) = element {
+                while let Element::Told(_, inner)
+                | Element::Called(_, inner)
+                | Element::Off(inner) = element
+                {
                     element = inner;
                 }
 
-                let Element::BarButton(button) = element else {
-                    return None;
-                };
-                let listed = button
-                    .menu
-                    .as_ref()
-                    .map(|menu| {
-                        menu()
-                            .into_iter()
-                            .flatten()
-                            .map(|entry| entry.text)
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                match element {
+                    Element::Area(area) => Some(Found {
+                        key: area.key.clone(),
+                        means: area.means.clone(),
+                        listed: area
+                            .menu
+                            .as_ref()
+                            .map(|menu| {
+                                menu()
+                                    .into_iter()
+                                    .flatten()
+                                    .map(|entry| entry.text)
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    }),
 
-                Some((button.icon, button.means.clone(), listed))
+                    Element::BarButton(button) => Some(Found {
+                        key: button.text.clone(),
+                        means: button.means.clone(),
+                        listed: Vec::new(),
+                    }),
+
+                    _ => None,
+                }
             })
             .collect()
+    }
+
+    fn of(all: &[Found], key: &str) -> Found {
+        all.iter()
+            .find(|found| found.key.contains(key))
+            .cloned()
+            .unwrap_or_else(|| panic!("no {key} in {all:?}"))
     }
 
     #[test]
     fn the_chosen_button_of_a_group_lists_its_tools_and_a_single_one_is_put_down() {
         let pictures = Pictures::default();
         let rack = Rack::of(&pictures);
+
+        let shown = |tool| buttons(&tools(&rack, &Drawing::by(&pictures, tool), true));
+
+        let boxed = shown(Tool::Box);
+        let rectangle = of(&boxed, "tool Rectangle");
+
+        assert_eq!(rectangle.means, None);
+        assert_eq!(rectangle.listed, ["Rectangle", "Ellipse"]);
+        assert_eq!(
+            of(&boxed, "tool Pen").means,
+            Some(Done(Act::Use(Tool::Pen)))
+        );
+        assert_eq!(
+            of(&shown(Tool::Text), "tool Text").means,
+            Some(Done(Act::Use(Tool::Select)))
+        );
+    }
+
+    #[test]
+    fn what_can_be_done_with_the_area_stands_below_it_in_words_and_the_usual_last() {
         let offered = Offered {
             usual: (Icon::Check, "Save and copy"),
             copies: true,
             saves: true,
             opens_the_editor: true,
-            is_ready: true,
+            has_words: true,
         };
+        let all = buttons(&answers(offered, None));
 
-        let shown = |tool| buttons(&tools(&rack, &Drawing::by(&pictures, tool), offered, None));
-        let of = |all: &[(Option<Icon>, Option<Done>, Vec<String>)], icon| {
-            all.iter()
-                .find(|(known, ..)| *known == Some(icon))
-                .cloned()
-                .unwrap()
-        };
-
-        let boxed = shown(Tool::Box);
-        let (_, means, listed) = of(&boxed, Icon::Maximize);
-
-        assert_eq!(means, None);
-        assert_eq!(listed, ["Rectangle", "Ellipse"]);
-        assert_eq!(of(&boxed, Icon::Pencil).1, Some(Done(Act::Use(Tool::Pen))));
-        assert_eq!(
-            of(&shown(Tool::Text), Icon::Letters).1,
-            Some(Done(Act::Use(Tool::Select)))
-        );
-        assert_eq!(of(&boxed, Icon::More).2, ["Save as…", "Open in editor"]);
-        assert_eq!(of(&boxed, Icon::Check).1, Some(Done(Act::Usual)));
+        assert_eq!(of(&all, "More").listed, ["Save as…", "Open in editor"]);
+        assert_eq!(all.last().unwrap().means, Some(Done(Act::Usual)));
+        assert_eq!(all.first().unwrap().means, Some(Done(Act::Copy)));
     }
 
     #[test]
     fn a_tool_is_offered_what_it_can_be_given() {
         let pictures = Pictures::default();
+        let rack = Rack::of(&pictures);
+
         let shown = |tool| {
-            options::<Done>(&Drawing::by(&pictures, tool))
-                .map(|element| buttons(&element))
-                .unwrap_or_default()
-                .len()
+            options::<Done>(&rack, &Drawing::by(&pictures, tool), 20.0).map_or((0, 0), |options| {
+                let lines = options.lines.iter().flatten().flatten().count();
+
+                (options.colours.len(), lines)
+            })
         };
 
-        assert_eq!(shown(Tool::Select), 0);
-        assert_eq!(shown(Tool::Crop), 0);
-        assert_eq!(shown(Tool::Box), 7);
-        assert_eq!(shown(Tool::Ellipse), 5);
-        assert_eq!(shown(Tool::Arrow), 2);
-        assert_eq!(shown(Tool::Highlighter), 1);
-        assert_eq!(shown(Tool::Blur), 3);
-        assert_eq!(shown(Tool::Text), 5);
+        assert_eq!(shown(Tool::Select), (0, 0));
+        assert_eq!(shown(Tool::Crop), (0, 0));
+        assert_eq!(shown(Tool::Box), (7, 7));
+        assert_eq!(shown(Tool::Ellipse), (7, 6));
+        assert_eq!(shown(Tool::Arrow), (7, 5));
+        assert_eq!(shown(Tool::Highlighter), (7, 4));
+        assert_eq!(shown(Tool::Number), (7, 3));
+        assert_eq!(shown(Tool::Blur), (0, 4));
+        assert_eq!(shown(Tool::Text), (7, 5));
+    }
+
+    #[test]
+    fn a_colour_that_is_not_among_the_offered_ones_stands_beside_them() {
+        let pictures = Pictures {
+            colour: vde_core::Rgb::new(1, 2, 3),
+            ..Pictures::default()
+        };
+        let rack = Rack::of(&pictures);
+
+        let options = options::<Done>(&rack, &Drawing::by(&pictures, Tool::Pen), 20.0).unwrap();
+
+        assert_eq!(options.colours.len(), 8);
     }
 }
