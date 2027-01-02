@@ -2,11 +2,13 @@ mod details;
 mod kept;
 pub mod openvpn;
 pub mod qr;
+pub mod scan;
 mod top;
 pub mod tunnel;
 pub mod vpn;
 
 use std::{
+    any::Any,
     env,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     path::Path,
@@ -16,6 +18,7 @@ use std::{
 
 use vde_connections::network;
 use vde_core::{Picture, Secret};
+use vde_eye::Sight;
 use vde_status::{
     Address, Domain, Family, LeftOver, Metered, Method, OpenVpn, Profile, Proxy, Routes, Saved,
     Tunnel, Values, WireGuard, WireGuardKey, WireGuardPeer, endpoint, is_a_server, longest_prefix,
@@ -100,6 +103,13 @@ pub enum Asked {
     OpenVpnTunnel(openvpn::Asked),
     ChooseAVpnFile(bool),
     ChooseAPicture,
+    CameraPresent(bool),
+    ScanWithCamera,
+    CancelScan,
+    ChooseCamera(String),
+    TryScanAgain,
+    CameraSight(u64, Sight),
+    Scanned(u64, Box<qr::Decoded>),
     RemoveTheLeftOver(Box<LeftOver>),
     LeftOverRemoved(u64, Result<(), String>),
     Shown(u64, Result<Option<Picture>, String>),
@@ -194,7 +204,6 @@ enum Changed {
     OpenVpn(Box<openvpn::Changing>),
 }
 
-#[derive(Default)]
 pub struct Networks {
     place: Place,
     open: Option<Open>,
@@ -204,6 +213,29 @@ pub struct Networks {
     removed: Vec<String>,
     failed: Option<String>,
     turn: u64,
+    cameras: Rc<dyn scan::CameraWorld>,
+    has_a_camera: bool,
+    presence: Option<Box<dyn Any>>,
+    scanning: Option<scan::Scanner>,
+}
+
+impl Default for Networks {
+    fn default() -> Self {
+        Self {
+            place: Place::default(),
+            open: None,
+            changing: None,
+            adding: None,
+            shown: None,
+            removed: Vec::new(),
+            failed: None,
+            turn: 0,
+            cameras: Rc::new(scan::RealCameras),
+            has_a_camera: false,
+            presence: None,
+            scanning: None,
+        }
+    }
 }
 
 impl Asked {
@@ -638,6 +670,10 @@ impl Networks {
             return Some(Message::Networks(Asked::Back));
         }
 
+        if self.scanning.is_some() {
+            return Some(Message::Networks(Asked::CancelScan));
+        }
+
         air.asks_something()
             .then_some(Message::Network(network::Asked::NotNow))
     }
@@ -651,6 +687,42 @@ impl Networks {
         }
     }
 
+    pub fn has_a_camera(&self) -> bool {
+        self.has_a_camera
+    }
+
+    pub fn scanner(&self) -> Option<&scan::Scanner> {
+        self.scanning.as_ref()
+    }
+
+    #[cfg(test)]
+    pub fn set_cameras(&mut self, cameras: Rc<dyn scan::CameraWorld>) {
+        self.cameras = cameras;
+    }
+
+    pub fn watch_cameras(&mut self, is_watching: bool, post: &Post<Message>) {
+        if !is_watching {
+            self.presence = None;
+            return;
+        }
+
+        if self.presence.is_some() {
+            return;
+        }
+
+        let post = post.clone();
+
+        self.presence = Some(self.cameras.watch_presence(Box::new(move |is_present| {
+            post.send(Message::Networks(Asked::CameraPresent(is_present)));
+        })));
+    }
+
+    pub fn stop_scanning(&mut self) {
+        if self.scanning.take().is_some() {
+            self.turn += 1;
+        }
+    }
+
     pub fn leave(&mut self) {
         self.place = Place::Top;
         self.open = None;
@@ -658,6 +730,8 @@ impl Networks {
         self.adding = None;
         self.shown = None;
         self.failed = None;
+        self.scanning = None;
+        self.presence = None;
         self.turn += 1;
     }
 
@@ -836,6 +910,7 @@ impl Networks {
             }
 
             Asked::OpenTunnel(of) => {
+                self.stop_scanning();
                 self.turn += 1;
                 self.failed = None;
 
@@ -865,10 +940,86 @@ impl Networks {
             }
 
             Asked::ChooseAVpnFile(takes_openvpn) => {
+                self.stop_scanning();
                 choose_a_vpn_file(takes_openvpn, desk.post());
             }
 
-            Asked::ChooseAPicture => choose_a_picture(desk.post()),
+            Asked::ChooseAPicture => {
+                self.stop_scanning();
+                choose_a_picture(desk.post());
+            }
+
+            Asked::CameraPresent(is_present) => {
+                self.has_a_camera = is_present;
+            }
+
+            Asked::ScanWithCamera => {
+                self.stop_scanning();
+                self.turn += 1;
+                self.failed = None;
+
+                let turn = self.turn;
+                let of_sight = desk.post();
+                let of_code = desk.post();
+
+                match scan::Scanner::open(
+                    self.cameras.as_ref(),
+                    turn,
+                    move |sight| {
+                        of_sight.send(Message::Networks(Asked::CameraSight(turn, sight)));
+                    },
+                    move |decoded| {
+                        of_code.send(Message::Networks(Asked::Scanned(turn, Box::new(decoded))));
+                    },
+                ) {
+                    Ok(scanner) => self.scanning = Some(scanner),
+                    Err(error) => self.failed = Some(error.to_string()),
+                }
+            }
+
+            Asked::CancelScan => self.stop_scanning(),
+
+            Asked::ChooseCamera(name) => {
+                if let Some(scanner) = &mut self.scanning {
+                    scanner.choose(name);
+                }
+            }
+
+            Asked::TryScanAgain => {
+                if let Some(scanner) = &mut self.scanning {
+                    scanner.try_again();
+                }
+            }
+
+            Asked::CameraSight(turn, sight) => {
+                if let Some(scanner) = self.scanning.as_mut().filter(|scanner| scanner.turn == turn)
+                {
+                    scanner.heard(sight);
+                }
+            }
+
+            Asked::Scanned(turn, decoded) => {
+                if self
+                    .scanning
+                    .as_ref()
+                    .is_some_and(|scanner| scanner.turn == turn)
+                {
+                    match *decoded {
+                        qr::Decoded::Tunnel(wireguard) => {
+                            self.stop_scanning();
+                            self.begin_to_add(What::OfAFile(Box::new(wireguard)));
+                        }
+
+                        qr::Decoded::SomethingElse => {
+                            if let Some(scanner) = &mut self.scanning {
+                                scanner.wrong_code();
+                            }
+                        }
+
+                        qr::Decoded::Nothing => {}
+                    }
+                }
+            }
 
             Asked::RemoveTheLeftOver(left) => {
                 let (turn, post) = (self.turn, desk.post());
@@ -916,10 +1067,13 @@ impl Networks {
                 Err(why) => self.failed = Some(why),
             },
 
-            Asked::AddByHand => self.begin_to_add(What::ByHand(Box::new(ByHand {
-                allowed: "0.0.0.0/0, ::/0".to_owned(),
-                ..ByHand::default()
-            }))),
+            Asked::AddByHand => {
+                self.stop_scanning();
+                self.begin_to_add(What::ByHand(Box::new(ByHand {
+                    allowed: "0.0.0.0/0, ::/0".to_owned(),
+                    ..ByHand::default()
+                })));
+            }
 
             Asked::MakeAKey => match WireGuardKey::made() {
                 Ok(key) => {

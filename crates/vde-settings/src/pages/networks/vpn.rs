@@ -69,6 +69,10 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
 }
 
 fn fill_the_list(sheet: &mut Sheet, app: &SettingsApp, around: &Around) {
+    if let Some(scanner) = app.networks.scanner() {
+        sheet.free("", scanner.view());
+    }
+
     for left in &around.left_over {
         sheet.free("", still_blocked(left));
     }
@@ -473,12 +477,12 @@ pub fn new_one(app: &SettingsApp) -> Option<Element<Message>> {
         "add a vpn",
         Icon::Plus,
         words::vpn_add_one(),
-        vec![ways_to_add(around)],
+        vec![ways_to_add(around, app.networks.has_a_camera())],
     ))
 }
 
-fn ways_to_add(around: &Around) -> Vec<Entry<Message>> {
-    [
+pub(super) fn ways_to_add(around: &Around, has_a_camera: bool) -> Vec<Entry<Message>> {
+    let mut ways = vec![
         (
             Icon::Page,
             words::vpn_from_a_file(),
@@ -489,17 +493,28 @@ fn ways_to_add(around: &Around) -> Vec<Entry<Message>> {
             words::vpn_from_a_picture(),
             Asked::ChooseAPicture,
         ),
-        (Icon::Pencil, words::vpn_by_hand(), Asked::AddByHand),
-    ]
-    .map(|(icon, name, asked)| Entry {
-        means: Message::Networks(asked),
-        icon,
-        text: name.to_owned(),
-        about: String::new(),
-        chords: Vec::new(),
-        marked: None,
-    })
-    .into()
+    ];
+
+    if has_a_camera {
+        ways.push((
+            Icon::Camera,
+            words::vpn_from_a_camera(),
+            Asked::ScanWithCamera,
+        ));
+    }
+
+    ways.push((Icon::Pencil, words::vpn_by_hand(), Asked::AddByHand));
+
+    ways.into_iter()
+        .map(|(icon, name, asked)| Entry {
+            means: Message::Networks(asked),
+            icon,
+            text: name.to_owned(),
+            about: String::new(),
+            chords: Vec::new(),
+            marked: None,
+        })
+        .collect()
 }
 
 #[cfg(test)]

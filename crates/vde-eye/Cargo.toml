@@ -20,6 +20,7 @@ zbus.workspace = true
 [dev-dependencies]
 jpeg-encoder.workspace = true
 vde-stream = { workspace = true, features = ["stand-ins"] }
+zbus = { workspace = true, features = ["service"] }
 
 [lints]
 workspace = true

@@ -229,6 +229,7 @@ pub enum Message {
     Pack(String, Vec<Picture>),
     Network(network::Asked),
     Networks(networks::Asked),
+    Locked,
     Bluetooth(bluetooth::Asked),
     Headphones(Box<Peer>),
     Sound(sound::Asked),
@@ -599,6 +600,17 @@ impl SettingsApp {
         self.look_at_the_mice(&desk.post());
         self.look_at_the_gamepads(&desk.post());
         self.look_at_the_macros(&desk.post());
+        self.look_at_the_cameras(&desk.post());
+    }
+
+    fn look_at_the_cameras(&mut self, post: &Post<Message>) {
+        let is_in_sight = self.page == Page::Vpn && !self.is_searching() && !self.is_out_of_sight;
+
+        self.networks.watch_cameras(is_in_sight, post);
+
+        if !is_in_sight {
+            self.networks.stop_scanning();
+        }
     }
 
     fn look_at_the_macros(&mut self, post: &Post<Message>) {
@@ -998,11 +1010,13 @@ impl SettingsApp {
         self.marked = None;
         desk.bring_into_view(finding::TOP);
         self.measure_the_levels(&desk.post());
+        self.look_at_the_cameras(&desk.post());
     }
 
     fn end_the_search(&mut self, desk: &mut Desk<Message>) {
         self.sought.clear();
         self.measure_the_levels(&desk.post());
+        self.look_at_the_cameras(&desk.post());
     }
 
     fn look_at_what_can_be_found(&mut self, desk: &Desk<Message>) {
@@ -1265,6 +1279,16 @@ impl App for SettingsApp {
             of_hibernate.send(Message::CanHibernate(can));
         });
 
+        let of_lock = desk.post();
+
+        vde_status::Guard::watched(move |guarded| match guarded {
+            vde_status::Guarded::IsToLock
+            | vde_status::Guarded::FallsAsleep(_)
+            | vde_status::Guarded::IsInFront(false) => of_lock.send(Message::Locked),
+
+            vde_status::Guarded::Wakes | vde_status::Guarded::IsInFront(true) => true,
+        });
+
         let shown = std::mem::take(&mut self.shown_first);
 
         self.turn_to(self.page, desk);
@@ -1286,6 +1310,7 @@ impl App for SettingsApp {
         self.look_at_the_mice(&desk.post());
         self.look_at_the_gamepads(&desk.post());
         self.look_at_the_macros(&desk.post());
+        self.look_at_the_cameras(&desk.post());
     }
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
@@ -1308,6 +1333,7 @@ impl App for SettingsApp {
 
         self.macros.leave();
         self.gamepad.leave();
+        self.networks.leave();
         desk.close();
     }
 
@@ -1827,6 +1853,8 @@ impl App for SettingsApp {
                     self.change(&change, desk);
                 }
             }
+
+            Message::Locked => self.networks.stop_scanning(),
 
             Message::Bluetooth(asked) => self.connections.of_bluetooth(asked),
             Message::Sound(asked) => self.connections.of_sound(asked),

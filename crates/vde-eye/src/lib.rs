@@ -6,6 +6,6 @@ mod portal;
 
 pub use develop::{developed, mirror};
 pub use error::{Error, Result};
-pub use eye::{Eye, Frame, Lensed, Newest, Order, Sight, Surroundings};
+pub use eye::{Eye, Frame, Lensed, Newest, Order, Sight, Surroundings, preferred_mode};
 pub use holders::holder_of;
-pub use portal::{Gate, Portal};
+pub use portal::{Gate, Portal, Presence};

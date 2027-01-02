@@ -7,6 +7,13 @@ use vde_status::WireGuard;
 
 use crate::words;
 
+#[derive(Clone, Debug)]
+pub enum Decoded {
+    Tunnel(WireGuard),
+    SomethingElse,
+    Nothing,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum NotReadable {
     #[error("{}", words::vpn_picture_unreadable())]
@@ -35,6 +42,17 @@ pub fn read(path: &Path) -> Result<WireGuard, NotReadable> {
     }
 
     Err(NotReadable::NoCode)
+}
+
+pub fn read_frame(picture: &Picture, is_mirrored: bool) -> Decoded {
+    let Some(text) = found_in_gray(picture, is_mirrored) else {
+        return Decoded::Nothing;
+    };
+
+    match WireGuard::parsed("", text.reveal()) {
+        Ok(tunnel) => Decoded::Tunnel(tunnel),
+        Err(_) => Decoded::SomethingElse,
+    }
 }
 
 pub fn drawn(text: &Secret) -> Option<Picture> {
@@ -77,6 +95,74 @@ pub fn drawn(text: &Secret) -> Option<Picture> {
 
 fn found_apart(picture: Picture) -> Option<Secret> {
     thread::spawn(move || found_in(&picture)).join().ok()?
+}
+
+fn found_in_gray(picture: &Picture, is_mirrored: bool) -> Option<Secret> {
+    const MAX_WIDE: usize = 1280;
+
+    let size = picture.size;
+    let (wide, tall) = (
+        usize::try_from(size.width).ok()?,
+        usize::try_from(size.height).ok()?,
+    );
+
+    if wide == 0 || tall == 0 {
+        return None;
+    }
+
+    let bytes: &[u8] = picture.bytes.as_ref();
+    let expected = wide.checked_mul(tall)?.checked_mul(Pixels::BYTES_OF_ONE)?;
+
+    if bytes.len() < expected {
+        return None;
+    }
+
+    let step = if wide > MAX_WIDE { 2 } else { 1 };
+    let (out_wide, out_tall) = (wide / step, tall / step);
+
+    if out_wide == 0 || out_tall == 0 {
+        return None;
+    }
+
+    let mut gray = vec![u8::MAX; out_wide * out_tall];
+    let row_bytes = wide * Pixels::BYTES_OF_ONE;
+
+    for y in 0..out_tall {
+        let row_from = &bytes[y * step * row_bytes..][..row_bytes];
+        let pixels = row_from.as_chunks::<{ Pixels::BYTES_OF_ONE }>().0;
+        let row_into = &mut gray[y * out_wide..][..out_wide];
+
+        for (x, into) in row_into.iter_mut().enumerate() {
+            let src_x = if is_mirrored {
+                wide - 1 - x * step
+            } else {
+                x * step
+            };
+            let [b, g, r, _] = pixels[src_x];
+
+            *into = ((u32::from(b) + 2 * u32::from(g) + u32::from(r)) >> 2) as u8;
+        }
+    }
+
+    let find = |flip: bool, invert: bool| {
+        let mut prepared = PreparedImage::prepare_from_greyscale(out_wide, out_tall, |x, y| {
+            let at = if flip { out_wide - 1 - x } else { x };
+            let shade = gray[y * out_wide + at];
+
+            if invert { u8::MAX - shade } else { shade }
+        });
+
+        prepared
+            .detect_grids()
+            .iter()
+            .find_map(|grid| grid.decode().ok())
+            .map(|(_, text)| Secret::new(text))
+    };
+
+    find(false, false)
+        .or_else(|| find(true, false))
+        .or_else(|| find(false, true))
+        .or_else(|| find(true, true))
 }
 
 fn found_in(picture: &Picture) -> Option<Secret> {

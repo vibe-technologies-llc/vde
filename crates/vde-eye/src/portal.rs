@@ -4,9 +4,16 @@ use std::{
     os::{fd::OwnedFd, unix::net::UnixStream},
     pin::Pin,
     process,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::{Context, Poll, Waker},
+    thread,
 };
 
 use futures_core::Stream;
+use parking_lot::Mutex;
 use zbus::{
     Connection, MatchRule, MessageStream, OwnedObjectPath, OwnedVariant, Variant, block_on,
     message::Type,
@@ -176,6 +183,138 @@ async fn forgotten(bus: &Connection, program: &str) -> Result<()> {
                 &(TABLE, OF_THE_CAMERA, known_as),
             )
             .await?;
+        }
+    }
+
+    Ok(())
+}
+
+pub struct Presence {
+    stop: Arc<Stop>,
+}
+
+struct Stop {
+    stopped: AtomicBool,
+    waker: Mutex<Option<Waker>>,
+}
+
+impl Stop {
+    fn new() -> Self {
+        Self {
+            stopped: AtomicBool::new(false),
+            waker: Mutex::new(None),
+        }
+    }
+
+    fn cancel(&self) {
+        self.stopped.store(true, Ordering::Release);
+
+        if let Some(waker) = self.waker.lock().take() {
+            waker.wake();
+        }
+    }
+
+    fn is_cancelled(&self, context: &Context<'_>) -> bool {
+        if self.stopped.load(Ordering::Acquire) {
+            return true;
+        }
+
+        *self.waker.lock() = Some(context.waker().clone());
+        self.stopped.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for Presence {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+
+impl Presence {
+    pub fn watched(told: impl Fn(bool) + Send + 'static) -> Self {
+        let stop = Arc::new(Stop::new());
+        let stopped = Arc::clone(&stop);
+
+        thread::spawn(move || {
+            let _ = block_on(async move {
+                let bus = Connection::session().await?;
+
+                watch_presence_on(&bus, &stopped, &told).await
+            });
+        });
+
+        Self { stop }
+    }
+
+    #[cfg(test)]
+    pub fn watched_on(bus: Connection, told: impl Fn(bool) + Send + 'static) -> Self {
+        let stop = Arc::new(Stop::new());
+        let stopped = Arc::clone(&stop);
+
+        thread::spawn(move || {
+            let _ = block_on(watch_presence_on(&bus, &stopped, &told));
+        });
+
+        Self { stop }
+    }
+}
+
+async fn watch_presence_on(
+    bus: &Connection,
+    stop: &Stop,
+    told: &impl Fn(bool),
+) -> Result<()> {
+    const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+
+    let rule = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .interface(PROPERTIES)
+        .member("PropertiesChanged")
+        .path(DESKTOP_AT)
+        .build()?;
+    let mut changes = MessageStream::for_match_rule(rule, bus, None).await?;
+
+    if let Ok(reply) = bus
+        .call_method(
+            Some(DESKTOP),
+            DESKTOP_AT,
+            Some(PROPERTIES),
+            "Get",
+            &(CAMERA, "IsCameraPresent"),
+        )
+        .await
+        && let Ok(value) = reply.body().deserialize::<OwnedVariant>()
+        && let Ok(is_present) = bool::try_from(value)
+    {
+        told(is_present);
+    }
+
+    while let Some(heard) = poll_fn(|context| {
+        if stop.is_cancelled(context) {
+            return Poll::Ready(None);
+        }
+
+        Pin::new(&mut changes).poll_next(context)
+    })
+    .await
+    {
+        let Ok(message) = heard else {
+            break;
+        };
+        let Ok((iface, changed, _)): zbus::Result<(
+            String,
+            HashMap<String, OwnedVariant>,
+            Vec<String>,
+        )> = message.body().deserialize()
+        else {
+            continue;
+        };
+
+        if iface == CAMERA
+            && let Some(value) = changed.get("IsCameraPresent")
+            && let Ok(is_present) = bool::try_from(value)
+        {
+            told(is_present);
         }
     }
 

@@ -705,5 +705,55 @@ fn report(program: &str, error: &Error) {
     eprintln!("{program}: {told}");
 }
 
+pub fn preferred_mode(modes: &[Mode]) -> Option<Mode> {
+    const SMOOTH: u32 = 30;
+    const MOST_WIDE: i32 = 1920;
+    const MOST_TALL: i32 = 1080;
+
+    let mut sizes: Vec<vde_core::Size> = modes.iter().map(|mode| mode.size).collect();
+
+    sizes.sort_by_key(|size| {
+        (
+            -(i64::from(size.width) * i64::from(size.height)),
+            -size.width,
+        )
+    });
+    sizes.dedup();
+
+    let rates_of = |size: vde_core::Size| {
+        let mut rates: Vec<u32> = modes
+            .iter()
+            .filter(|mode| mode.size == size)
+            .map(|mode| mode.rate.a_second())
+            .collect();
+
+        rates.sort_unstable_by(|one, other| other.cmp(one));
+        rates.dedup();
+        rates
+    };
+    let smooth = sizes.iter().find(|size| {
+        size.width <= MOST_WIDE
+            && size.height <= MOST_TALL
+            && rates_of(**size).first().is_some_and(|rate| *rate >= SMOOTH)
+    });
+    let size = *smooth.or_else(|| sizes.first())?;
+    let rates = rates_of(size);
+    let rate = rates
+        .iter()
+        .copied()
+        .find(|rate| *rate <= SMOOTH)
+        .or_else(|| rates.last().copied())?;
+
+    modes
+        .iter()
+        .filter(|mode| mode.size == size && mode.rate.a_second() == rate)
+        .min_by_key(|mode| match mode.packing {
+            vde_stream::Packing::Yuy2 => 0,
+            vde_stream::Packing::Nv12 => 1,
+            vde_stream::Packing::Mjpeg => 2,
+        })
+        .copied()
+}
+
 #[cfg(test)]
 mod tests;

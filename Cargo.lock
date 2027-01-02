@@ -4089,15 +4089,14 @@ dependencies = [
 name = "vde-camera"
 version = "0.1.0"
 dependencies = [
- "futures-core",
  "jiff",
- "jpeg-encoder",
  "parking_lot 0.13.0",
  "rustix",
  "serde",
  "thiserror 2.0.30",
  "toml_edit",
  "vde-core",
+ "vde-eye",
  "vde-filming",
  "vde-picture",
  "vde-programs",
@@ -4107,7 +4106,6 @@ dependencies = [
  "vde-words",
  "vde-words-build",
  "vde-work",
- "zbus",
 ]
 
 [[package]]
@@ -4381,6 +4379,21 @@ dependencies = [
  "unicode-normalization",
  "vde-config",
  "vde-words",
+]
+
+[[package]]
+name = "vde-eye"
+version = "0.1.0"
+dependencies = [
+ "futures-core",
+ "jpeg-encoder",
+ "parking_lot 0.13.0",
+ "rustix",
+ "thiserror 2.0.30",
+ "vde-core",
+ "vde-picture",
+ "vde-stream",
+ "zbus",
 ]
 
 [[package]]
@@ -5242,6 +5255,7 @@ dependencies = [
  "vde-core",
  "vde-dates",
  "vde-edid",
+ "vde-eye",
  "vde-input",
  "vde-pads",
  "vde-password",
@@ -5252,6 +5266,7 @@ dependencies = [
  "vde-scenery",
  "vde-start",
  "vde-status",
+ "vde-stream",
  "vde-taskbar",
  "vde-theme",
  "vde-toolkit",

@@ -18,6 +18,7 @@ vde-connections.workspace = true
 vde-core.workspace = true
 vde-dates.workspace = true
 vde-edid.workspace = true
+vde-eye.workspace = true
 vde-input.workspace = true
 vde-pads.workspace = true
 vde-password.workspace = true
@@ -40,6 +41,7 @@ evdev.workspace = true
 rustix.workspace = true
 vde-printing = { workspace = true, features = ["stand-in"] }
 vde-status = { workspace = true, features = ["stand-in"] }
+vde-stream = { workspace = true, features = ["stand-ins"] }
 
 [build-dependencies]
 vde-words-build.workspace = true

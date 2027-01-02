@@ -5,7 +5,8 @@ use std::{
     os::{fd::OwnedFd, unix::net::UnixStream},
     path::PathBuf,
     process::{self, Child, Command, Stdio},
-    sync::Arc,
+    sync::{Arc, mpsc::channel},
+    time::Duration,
 };
 
 use parking_lot::Mutex;
@@ -14,7 +15,7 @@ use zbus::{
     interface, message::Header,
 };
 
-use super::{DESKTOP, DESKTOP_AT, Gate, Portal};
+use super::{DESKTOP, DESKTOP_AT, Gate, Portal, Presence};
 use crate::error::Error;
 
 struct Bus {
@@ -26,6 +27,7 @@ struct Bus {
 #[derive(Default)]
 struct Said {
     answer: u32,
+    is_present: bool,
     refusals: HashMap<String, Vec<String>>,
     forgotten: Vec<String>,
     remotes: Vec<UnixStream>,
@@ -117,6 +119,11 @@ impl Camera {
 
         self.0.lock().remotes.push(ours);
         OwnedFd::from(theirs).into()
+    }
+
+    #[zbus(property)]
+    fn is_camera_present(&self) -> bool {
+        self.0.lock().is_present
     }
 }
 
@@ -222,4 +229,36 @@ fn only_our_own_refusal_is_forgotten() {
     desk.gate().forget_the_refusal().unwrap();
 
     assert_eq!(desk.said.lock().forgotten, ["vde-camera"]);
+}
+
+#[test]
+fn camera_presence_is_read_and_heard_live_without_asking_permission() {
+    let desk = Desk::new("presence");
+    let (sent, heard) = channel();
+    let watching = Presence::watched_on(desk.bus.joined(), move |is_present| {
+        let _ = sent.send(is_present);
+    });
+
+    assert_eq!(heard.recv_timeout(Duration::from_secs(5)), Ok(false));
+
+    desk.said.lock().is_present = true;
+    block_on(async {
+        let iface = desk
+            ._service
+            .object_server()
+            .interface::<_, Camera>(DESKTOP_AT)
+            .await
+            .unwrap();
+
+        iface
+            .get()
+            .await
+            .is_camera_present_changed(iface.signal_emitter())
+            .await
+            .unwrap();
+    });
+
+    assert_eq!(heard.recv_timeout(Duration::from_secs(5)), Ok(true));
+
+    drop(watching);
 }
