@@ -1,9 +1,21 @@
+mod door;
+mod feel;
+mod mice;
+#[cfg(test)]
+mod mice_tests;
+mod said;
+#[cfg(test)]
+pub mod stage;
+
 use std::{path::PathBuf, thread};
 
 use vde_config::{Clicks, DrawingTablet, Pace, PenButton, Settings, TipFeel, Watch};
 use vde_input::{Kind, PluggedIn, plugged_in};
 use vde_toolkit::Post;
 
+#[cfg(test)]
+pub use self::door::{Door, Watching};
+pub use self::mice::{Asked, Mice};
 use crate::{
     Message, SettingsApp,
     sheet::{Lens, Reach, Row, Sheet},
@@ -24,6 +36,13 @@ const SCROLLING: Reach<f64> = Reach {
 };
 
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
+    mice::fill(
+        sheet,
+        &app.mice,
+        app.is_narrow(),
+        app.settings.text.size > 1.25,
+    );
+
     let mouse = of_the_mouse(sheet);
     let touchpad = of_the_touchpad(sheet);
 

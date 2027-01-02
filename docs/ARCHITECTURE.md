@@ -3003,7 +3003,10 @@ bounded axis and line caches). Its own state (typed words, size, opened font, ta
   in `Stylus` of its own device and where it points in the shell, so a mouse and a keyboard pay nothing for it. A screen that is not there counts as
   none chosen. The settings find what is plugged in by `plugged_in` of `vde-input`, from `/sys/class/input`, as only the session may open the devices, and show nothing of what is not.
 - **Mice keep their DPI and report rate by stable identity** (`[mice]` in `vde-config`, keyed by HID++ unit id or serial). Settings and `vde-portal` speak to them only through
-  `vde-helper mice` (`vde-mice`), never opening `hidraw` in the session.
+  `vde-helper mice` (`vde-mice`), never opening `hidraw` in the session. Settings (`pages/pointing/mice.rs`) lists mice when the page comes into sight and when `hidraw` uevents
+  arrive (`vde-status`'s `Uevents`), never on a clock; every errand runs off the drawing thread, slider drags coalesce to at most one queued latest value while a write is in flight,
+  settings are written only after the helper confirms the value (so `vde-portal` sees the mouse already at that value and never applies it twice), and troubles or onboard-memory
+  control are shown inline on that mouse's card with the value the mouse really holds.
 
 ## Gamepads
 

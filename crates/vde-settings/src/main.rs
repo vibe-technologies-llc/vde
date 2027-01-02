@@ -119,6 +119,7 @@ pub struct SettingsApp {
     system_security: SystemSecurity,
     printers: Printers,
     phones: Phones,
+    mice: pointing::Mice,
     about: About,
     notifiers: Notifiers,
     remembered: Vec<Remembered>,
@@ -211,6 +212,7 @@ pub enum Message {
     SystemSecurity(system_security::Asked),
     Printers(printers::Asked),
     Phones(phones::Asked),
+    Mice(pointing::Asked),
     About(Box<About>),
     CopyAbout,
     Notifiers(Notifiers),
@@ -512,6 +514,7 @@ impl SettingsApp {
         self.measure_the_levels(&desk.post());
         self.look_at_the_printers(&desk.post());
         self.look_at_the_phones(&desk.post());
+        self.look_at_the_mice(&desk.post());
     }
 
     fn look_at_the_printers(&mut self, post: &Post<Message>) {
@@ -524,6 +527,12 @@ impl SettingsApp {
         let is_in_sight = self.page == Page::Phones && !self.is_out_of_sight;
 
         self.phones.turn_to(is_in_sight, post);
+    }
+
+    fn look_at_the_mice(&mut self, post: &Post<Message>) {
+        let is_in_sight = self.page == Page::Pointing && !self.is_out_of_sight;
+
+        self.mice.turn_to(is_in_sight, post);
     }
 
     fn measure_the_levels(&mut self, post: &Post<Message>) {
@@ -641,7 +650,21 @@ impl SettingsApp {
                 })
         };
 
-        Page::all().flat_map(of_a_page).collect()
+        let mut listed: Vec<OneSetting> = Page::all().flat_map(of_a_page).collect();
+
+        listed.push(OneSetting {
+            page: Page::Pointing.id().to_owned(),
+            group: words::pointing_mouse().to_owned(),
+            name: words::pointing_dpi_search_dpi().to_owned(),
+            about: words::pointing_dpi_search_dpi_about().to_owned(),
+        });
+        listed.push(OneSetting {
+            page: Page::Pointing.id().to_owned(),
+            group: words::pointing_mouse().to_owned(),
+            name: words::pointing_dpi_search_rate().to_owned(),
+            about: words::pointing_dpi_search_rate_about().to_owned(),
+        });
+        listed
     }
 
     fn look_at_what_is_shown(&mut self, desk: &Desk<Message>) {
@@ -1025,6 +1048,7 @@ impl App for SettingsApp {
         self.measure_the_levels(&desk.post());
         self.look_at_the_printers(&desk.post());
         self.look_at_the_phones(&desk.post());
+        self.look_at_the_mice(&desk.post());
     }
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
@@ -1401,6 +1425,13 @@ impl App for SettingsApp {
 
             Message::Printers(asked) => self.printers.take(asked, desk),
             Message::Phones(asked) => self.phones.take(asked, desk),
+
+            Message::Mice(asked) => {
+                if let Some(change) = self.mice.take(asked, &self.settings, desk) {
+                    self.change(&change, desk);
+                }
+            }
+
             Message::About(about) => self.about = *about,
 
             Message::FirstStart(_) => {}
@@ -1649,6 +1680,7 @@ fn done() -> Result<()> {
         system_security: SystemSecurity::of_the_machine(),
         printers: Printers::of_this_computer(),
         phones: Phones::of_this_computer(),
+        mice: pointing::Mice::of_this_computer(),
         ..SettingsApp::default()
     })?)
 }
