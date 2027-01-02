@@ -2,6 +2,7 @@ mod common;
 
 use std::{
     fs::{self, File},
+    io::Write,
     iter,
     os::unix::fs::{FileExt, MetadataExt},
     path::{Path, PathBuf},
@@ -224,21 +225,20 @@ fn opening_a_file_does_not_make_the_next_run_write() {
 fn a_file_changing_while_it_is_read_is_tried_again_and_marked() {
     let scratch = Scratch::new("changing");
     let (repository, _) = in_memory();
-    let file = scratch.at("src/churn");
+    let path = scratch.at("src/churn");
     let is_over = Arc::new(AtomicBool::new(false));
 
-    fs::write(&file, vec![0; 512 << 10]).unwrap();
+    fs::write(&path, vec![0; 8 << 20]).unwrap();
 
     let writer = {
         let is_over = Arc::clone(&is_over);
 
+        let mut file = File::options().append(true).open(&path).unwrap();
+
         thread::spawn(move || {
-            let mut turn = 0_u8;
-
             while !is_over.load(Ordering::Relaxed) {
-                turn = turn.wrapping_add(1);
-
-                let _ = fs::write(&file, vec![turn; (512 << 10) + usize::from(turn)]);
+                file.write_all(&[1]).unwrap();
+                thread::sleep(Duration::from_micros(100));
             }
         })
     };
@@ -254,7 +254,7 @@ fn a_file_changing_while_it_is_read_is_tried_again_and_marked() {
     is_over.store(true, Ordering::Relaxed);
     writer.join().unwrap();
 
-    let marked = marked.expect("the file changed faster than it was read");
+    let marked = marked.expect("the file was read before it grew");
     let about = repository
         .stat_entry(marked.snapshot_id, Path::new("churn"))
         .unwrap();

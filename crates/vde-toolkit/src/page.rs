@@ -1193,6 +1193,12 @@ impl<M: Clone + 'static> Page<M> {
         }
     }
 
+    pub fn name_the_last(&mut self, name: &str) {
+        if let Some((target, hearing)) = self.targets.last().zip(self.heard.as_mut()) {
+            hearing.labels.insert(target.who, Label::named(name));
+        }
+    }
+
     pub fn first_choice(&self) -> Option<u64> {
         self.targets
             .iter()

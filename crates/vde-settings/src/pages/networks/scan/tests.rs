@@ -325,6 +325,7 @@ fn pump_until(window: &mut Offscreen<SettingsApp>, done: impl Fn(&SettingsApp) -
 }
 
 #[test]
+#[ignore = "needs a PipeWire daemon"]
 fn a_turned_smaller_unsharp_and_mirrored_code_goes_through_the_camera_and_becomes_a_tunnel() {
     let daemon = Arc::new(Daemon::started());
     let _matchmaker = Matchmaker::running(&daemon);
@@ -353,6 +354,7 @@ fn a_turned_smaller_unsharp_and_mirrored_code_goes_through_the_camera_and_become
 }
 
 #[test]
+#[ignore = "needs a PipeWire daemon"]
 fn a_code_of_something_else_says_so_and_keeps_reading_until_a_tunnel_comes() {
     let daemon = Arc::new(Daemon::started());
     let _matchmaker = Matchmaker::running(&daemon);
@@ -391,6 +393,7 @@ fn a_code_of_something_else_says_so_and_keeps_reading_until_a_tunnel_comes() {
 }
 
 #[test]
+#[ignore = "needs a PipeWire daemon"]
 fn frames_without_a_code_keep_showing_and_reading_without_error() {
     let daemon = Arc::new(Daemon::started());
     let _matchmaker = Matchmaker::running(&daemon);
@@ -429,6 +432,7 @@ fn frames_without_a_code_keep_showing_and_reading_without_error() {
 }
 
 #[test]
+#[ignore = "needs a PipeWire daemon"]
 fn a_camera_that_goes_away_is_told_in_its_place() {
     let daemon = Arc::new(Daemon::started());
     let _matchmaker = Matchmaker::running(&daemon);
@@ -464,6 +468,7 @@ fn a_camera_that_goes_away_is_told_in_its_place() {
 }
 
 #[test]
+#[ignore = "needs a PipeWire daemon"]
 fn several_cameras_offer_a_choice_and_switch_when_chosen() {
     let daemon = Arc::new(Daemon::started());
     let _matchmaker = Matchmaker::running(&daemon);

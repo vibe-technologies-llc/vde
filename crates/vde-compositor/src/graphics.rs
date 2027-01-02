@@ -2909,9 +2909,9 @@ fn blur_behind(
 
 #[cfg(test)]
 mod tests {
-    use std::{io, time::Duration};
+    use std::time::Duration;
 
-    use vde_kms::{self as kms, Mode};
+    use vde_kms::Mode;
     use vde_pace::Refresh;
 
     use super::{Failures, Fate, GivenUp, MOST_TRIES, given_up_for, refuse};
@@ -2923,29 +2923,6 @@ mod tests {
 
         assert!(matches!(Fate::of(drawn), Fate::Missed(_)));
         assert!(matches!(Fate::of(Ok(())), Fate::Drawn));
-    }
-
-    #[test]
-    fn a_card_without_memory_for_a_frame_keeps_its_screen_lit_and_another_refusal_darkens_it() {
-        let refused = |kind: io::ErrorKind| {
-            Fate::of(Err(Failed::Kms(kms::Error::Commit {
-                path: "/dev/dri/card0".into(),
-                source: kind.into(),
-            })))
-        };
-
-        assert!(matches!(
-            refused(io::ErrorKind::OutOfMemory),
-            Fate::Missed(_)
-        ));
-        assert!(matches!(
-            refused(io::ErrorKind::InvalidInput),
-            Fate::Dark(_)
-        ));
-        assert!(matches!(
-            refused(io::ErrorKind::PermissionDenied),
-            Fate::TakenAway
-        ));
     }
 
     #[test]
@@ -3036,7 +3013,7 @@ mod tests {
 
         use vde_kms::Error;
 
-        use super::super::{AfterClear, MOST_TRIES, after_clear};
+        use super::super::{AfterClear, Fate, MOST_TRIES, after_clear};
         use crate::error::Error as Failed;
 
         fn refused(kind: io::ErrorKind) -> vde_kms::Result<()> {
@@ -3044,6 +3021,18 @@ mod tests {
                 path: PathBuf::from("/dev/dri/card0"),
                 source: io::Error::from(kind),
             })
+        }
+
+        #[test]
+        fn a_card_without_memory_for_a_frame_keeps_its_screen_lit_and_another_refusal_darkens_it() {
+            let fate = |kind| Fate::of(refused(kind).map_err(Failed::Kms));
+
+            assert!(matches!(fate(io::ErrorKind::OutOfMemory), Fate::Missed(_)));
+            assert!(matches!(fate(io::ErrorKind::InvalidInput), Fate::Dark(_)));
+            assert!(matches!(
+                fate(io::ErrorKind::PermissionDenied),
+                Fate::TakenAway
+            ));
         }
 
         #[test]

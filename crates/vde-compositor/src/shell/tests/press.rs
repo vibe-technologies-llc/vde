@@ -490,6 +490,7 @@ fn blocked_by_setting_lock_question_and_remote() {
 }
 
 #[test]
+#[ignore = "needs a GPU"]
 fn two_screens_of_different_scale_and_rendered_pictures() {
     let mut desk = Desk::new();
 

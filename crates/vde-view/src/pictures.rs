@@ -458,9 +458,10 @@ fn a_see_through_picture_of_sixteen_bits_is_mixed_in_light_with_the_squares_belo
 #[test]
 fn viewer_window_passes_the_window_check() {
     let dir = std::env::temp_dir().join(format!("vde-view-window-check-{}", std::process::id()));
-    let path = dir.join("sample.png");
+    let album = dir.join("Harbour");
+    let path = album.join("sample.png");
 
-    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(&album).unwrap();
 
     let pixels = Pixels {
         size: vde_core::Size {

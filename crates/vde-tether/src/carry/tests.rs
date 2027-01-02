@@ -540,6 +540,25 @@ fn every_frame_is_read_back_as_it_was_written() {
     }
 }
 
+#[cfg(unix)]
+fn plant_link(link: &Path, target: &Path) {
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+#[cfg(windows)]
+fn plant_link(link: &Path, target: &Path) {
+    let with_backslashes = |path: &Path| path.components().collect::<PathBuf>();
+
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(with_backslashes(link))
+        .arg(with_backslashes(target))
+        .status()
+        .unwrap();
+
+    assert!(status.success());
+}
+
 #[test]
 fn what_lies_on_the_disk_is_gathered_with_its_folders_and_without_its_links() {
     let scratch = Scratch::new();
@@ -551,20 +570,7 @@ fn what_lies_on_the_disk_is_gathered_with_its_folders_and_without_its_links() {
     fs::write(scratch.join("a.txt"), "one").unwrap();
     fs::write(outside.join("secret.txt"), "outside").unwrap();
 
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(outside.path(), scratch.join("album/root")).unwrap();
-
-    #[cfg(windows)]
-    {
-        let status = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(scratch.join("album/root"))
-            .arg(outside.path())
-            .status()
-            .unwrap();
-
-        assert!(status.success());
-    }
+    plant_link(&scratch.join("album/root"), outside.path());
 
     let (items, mut source) = gathered(&[scratch.join("a.txt"), scratch.join("album")]).unwrap();
     let paths: Vec<String> = items.iter().map(|item| item.path.join("/")).collect();
@@ -980,23 +986,6 @@ fn a_folder_is_listed_at_most_once_per_transfer_and_sitting() {
 
 #[test]
 fn a_link_below_the_hidden_folder_is_never_followed_as_a_folder() {
-    let plant_link = |link: &Path, target: &Path| {
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(target, link).unwrap();
-
-        #[cfg(windows)]
-        {
-            let status = std::process::Command::new("cmd")
-                .args(["/C", "mklink", "/J"])
-                .arg(link)
-                .arg(target)
-                .status()
-                .unwrap();
-
-            assert!(status.success());
-        }
-    };
-
     for windows_names in [false, true] {
         let scratch = Scratch::new();
         let outside = Scratch::new();

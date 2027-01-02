@@ -31,6 +31,7 @@ const THE_SETTINGS: &str = "Ctrl+,";
 pub(super) struct WayToTheTitle<M> {
     whole: Rect,
     text: String,
+    is_cut: bool,
     means: M,
     title: Rect,
 }
@@ -63,15 +64,16 @@ impl<A: App> Face<A> {
         let between = measure.of(CHEVRON_OF_THE_WAY + BEFORE_THE_TITLE);
 
         let room = strip.width - after - between - beside;
-        let wanted = measure.width_of(&text).ceil().min(measure.of(WIDEST));
+        let whole_text = measure.width_of(&text).ceil();
+        let wanted = whole_text.min(measure.of(WIDEST));
         let named = measure
             .width_as(Size::Plain, true, &self.app.title())
             .ceil();
 
-        let wide = wanted
+        let shown = wanted
             .min((room - named).max(measure.of(NARROWEST)))
-            .max(1.0)
-            + 2.0 * beside;
+            .max(1.0);
+        let wide = shown + 2.0 * beside;
         let whole = Rect {
             x: strip.x - beside,
             width: wide,
@@ -87,6 +89,7 @@ impl<A: App> Face<A> {
 
         (title.width >= measure.of(LEAST_FOR_THE_TITLE)).then_some(WayToTheTitle {
             whole,
+            is_cut: whole_text > shown,
             text,
             means,
             title,
@@ -208,7 +211,11 @@ impl<A: App> Face<A> {
                 who_of_the_way(),
                 Deed::Say(way.means),
             );
-            page.tell_of_the_last(way.text);
+            page.name_the_last(&way.text);
+
+            if way.is_cut {
+                page.tell_of_the_last(way.text);
+            }
         } else {
             self.take_the_word_of_the_title(page);
         }
