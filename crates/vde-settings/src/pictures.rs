@@ -17,7 +17,7 @@ use vde_connections::{
 use vde_core::{Picture, Pixels, Point, Secret, Size};
 use vde_dates::Place;
 use vde_input::{Kind as InputKind, PluggedIn};
-use vde_password::{FingerForPolkit, KeyForPolkit, People, SecurityKey, Ways};
+use vde_password::{FingerForPolkit, KeyForPolkit, People, SecurityKey, Ways as WaysIn};
 use vde_picture::write_a_png;
 use vde_programs::{Entry, Group, Kind};
 use vde_status::{
@@ -225,9 +225,9 @@ fn the_security_keys_on_the_page_of_security_are_drawn_in_every_look() {
                 .clone();
             let found = security_keys::Found {
                 person,
-                ways: Ways {
+                ways: WaysIn {
                     key_signs_in: true,
-                    ..Ways::default()
+                    ..WaysIn::default()
                 },
                 may_sign_in: true,
                 polkit: KeyForPolkit::Off,
