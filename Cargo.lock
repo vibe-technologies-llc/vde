@@ -4580,12 +4580,26 @@ dependencies = [
  "vde-core",
  "vde-dates",
  "vde-greet",
+ "vde-keys",
  "vde-password",
  "vde-picture",
  "vde-programs",
  "vde-proof",
  "vde-scenery",
  "vde-status",
+ "vde-toolkit",
+ "vde-words",
+ "vde-words-build",
+]
+
+[[package]]
+name = "vde-hands"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.30",
+ "vde-core",
+ "vde-keys",
+ "vde-picture",
  "vde-toolkit",
  "vde-words",
  "vde-words-build",
@@ -4671,6 +4685,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-keys"
+version = "0.1.0"
+dependencies = [
+ "kbvm",
+ "vde-core",
+ "vde-toolkit",
+ "vde-words",
+ "vde-words-build",
+]
+
+[[package]]
 name = "vde-kin"
 version = "0.1.0"
 dependencies = [
@@ -4725,6 +4750,7 @@ dependencies = [
  "vde-core",
  "vde-dates",
  "vde-greet",
+ "vde-keys",
  "vde-password",
  "vde-picture",
  "vde-scenery",

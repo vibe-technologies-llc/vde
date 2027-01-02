@@ -478,7 +478,13 @@ impl Shell {
         }
 
         self.lay_parts(
-            &[Layer::Edge, Layer::Corner, Layer::Above, Layer::Question],
+            &[
+                Layer::Edge,
+                Layer::Corner,
+                Layer::Above,
+                Layer::Question,
+                Layer::Keyboard,
+            ],
             1.0,
             &mut laid,
         );

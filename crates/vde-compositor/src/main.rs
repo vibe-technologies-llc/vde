@@ -18,6 +18,7 @@ mod outside;
 mod planned;
 mod raised;
 mod rhythm;
+mod ring;
 mod rules;
 mod screen;
 mod serve;

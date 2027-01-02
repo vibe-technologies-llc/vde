@@ -8,7 +8,7 @@ use xtask::{Error, Result};
 
 use crate::{icon_theme::lay_the_icons, run::lay_the_pointers};
 
-pub const PROGRAMS: [&str; 39] = [
+pub const PROGRAMS: [&str; 40] = [
     "vde-afar",
     "vde-archive",
     "vde-askpass",
@@ -28,6 +28,7 @@ pub const PROGRAMS: [&str; 39] = [
     "vde-film",
     "vde-fonts",
     "vde-greeter",
+    "vde-hands",
     "vde-helper",
     "vde-keyring",
     "vde-launcher",

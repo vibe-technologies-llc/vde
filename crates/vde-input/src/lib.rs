@@ -7,6 +7,7 @@ mod pad;
 mod plugged;
 mod shortcut;
 mod steady;
+mod steering;
 mod stylus;
 mod tablet;
 mod touchpad;
@@ -29,6 +30,7 @@ pub use crate::{
     plugged::{PluggedIn, plugged_in},
     shortcut::{Chords, Command, Knob, Numbered, Shortcuts},
     steady::{Steady, Struck, Stuck, Ways, is_held_with_others},
+    steering::{Button, Steer, Steering},
     stylus::{Abilities, Buttons, Pen, PenManner, Tool, ToolKind},
     tablet::{About, PadShape, PadSide, Tablet, TabletDevice, TabletId},
     touchpad::{Clicks, TouchManner},

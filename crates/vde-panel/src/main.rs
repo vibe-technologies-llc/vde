@@ -68,7 +68,8 @@ use vde_toolkit::{
     App, Crew, Desk, Element, Heeded, Input, Keys, Leaf, Place, Ready, Seat, Shuffle, Stretches,
     config::{
         self, Aeroplane, Hiding, OwnSign, Panel as Taskbar, Part, Rule, SeenIcon, Settings, Shows,
-        StartStands, THE_COLOR_PICKER, THE_SECOND_SCREEN, THE_TASK_MANAGER, taskbar::ClockShows,
+        StartStands, THE_COLOR_PICKER, THE_SCREEN_KEYBOARD, THE_SECOND_SCREEN, THE_TASK_MANAGER,
+        taskbar::ClockShows,
     },
     launched::StandsAt,
     sheet::Change,
@@ -1605,6 +1606,13 @@ impl Panel {
             Message::Run(command) if command == THE_TASK_MANAGER => {
                 self.open_the_task_manager(desk);
             }
+
+            Message::Run(command) if command == THE_SCREEN_KEYBOARD => self.change(
+                |settings| {
+                    settings.ease.types_on_the_screen = !settings.ease.types_on_the_screen;
+                },
+                desk,
+            ),
 
             Message::Run(command) if command == THE_SECOND_SCREEN => {
                 if let Some(second_screen) = vde_search::second_screen() {

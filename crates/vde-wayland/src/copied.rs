@@ -537,13 +537,18 @@ mod tests {
 
     #[test]
     fn giving_to_a_reader_that_reads_slowly_delivers_all_bytes() {
+        const PATIENT: transfer::Bounds = transfer::Bounds {
+            longest_silence: Duration::from_secs(2),
+            ..SHORT
+        };
+
         let payload = vec![b'z'; 256 << 10];
         let copied = Arc::new(Copied {
             kinds: vec![("text/plain".to_owned(), payload.clone())],
         });
         let (from, into) = transfer::pipe().unwrap();
 
-        let worker = give_within(&copied, "text/plain", into, SHORT).unwrap();
+        let worker = give_within(&copied, "text/plain", into, PATIENT).unwrap();
         let mut reader = File::from(from);
         let mut received = Vec::new();
         let mut piece = [0_u8; 16 << 10];

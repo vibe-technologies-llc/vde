@@ -142,6 +142,8 @@ impl<A: App> Window<A> {
             wire.keeps_what_is_brought();
         }
 
+        lies_as_wished(&mut wire, stands);
+
         if app.is_a_question() {
             wire.asks_the_person();
         }
@@ -301,6 +303,10 @@ impl<A: App> Window<A> {
             && now != self.stands
         {
             self.wire.bears_itself(thickness, bearing);
+        }
+
+        if now != self.stands {
+            lies_as_wished(&mut self.wire, now);
         }
 
         self.stands = now;
@@ -1314,7 +1320,11 @@ impl<A: App> Window<A> {
 
         self.most = width.zip(height);
 
-        let is_as_large_as_its_page = self.face.height_of_the_page().is_some();
+        let fills_its_edge = matches!(
+            self.face.app.place(),
+            Place::Keyboard { kept_free: 1.., .. }
+        );
+        let is_as_large_as_its_page = !fills_its_edge && self.face.height_of_the_page().is_some();
         let extent = Extent {
             width: match width {
                 Some(most) if is_as_large_as_its_page => most.min(self.floating.0),
@@ -1409,6 +1419,7 @@ impl<A: App> Window<A> {
                 Wish::FillTheScreen(on) => self.wire_of_the_window().fill_the_screen(on),
                 Wish::TakeTheKeys(wanted) => self.wire.asks_for_the_keys(wanted),
                 Wish::Stay(wanted) => self.wire.stays(wanted),
+                Wish::CarryTheKeyboard => self.wire.is_carried_as_a_keyboard(),
 
                 Wish::CopyFiles(files) => self.wire.copy_files(&files),
                 Wish::Announce(words) => self.listening.says(words),
@@ -1680,6 +1691,17 @@ impl<A: App> Window<A> {
                 ..Newcomer::default()
             });
         }
+    }
+}
+
+fn lies_as_wished(wire: &mut vde_wayland::Window, place: Place) {
+    if let Place::Keyboard {
+        name,
+        kept_free,
+        lies,
+    } = place
+    {
+        wire.is_typed_with(name, kept_free, lies);
     }
 }
 

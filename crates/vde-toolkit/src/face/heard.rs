@@ -30,6 +30,7 @@ impl<A: App> Face<A> {
             | Place::Notices
             | Place::Level
             | Place::List
+            | Place::Keyboard { .. }
             | Place::Wallpaper
             | Place::Cover => Role::Panel,
         };

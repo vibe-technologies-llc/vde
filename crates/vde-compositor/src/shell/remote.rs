@@ -137,6 +137,8 @@ impl Shell {
 
     pub(super) fn heed_the_gates_of_remotes(&mut self) {
         self.heed_the_gates_of_elsewhere();
+        self.let_go_of_what_hands_hold_if_shut();
+        self.tell_the_hands_where_it_is_typed();
 
         if !self.remotes.hold_anything() {
             return;
@@ -519,7 +521,7 @@ impl Shell {
         }
     }
 
-    fn how_a_symbol_is_typed(&self, wanted: u32) -> Option<(u16, Vec<u16>)> {
+    pub(super) fn how_a_symbol_is_typed(&self, wanted: u32) -> Option<(u16, Vec<u16>)> {
         const LAST_KEY: u16 = 255;
         const SHIFT: (u32, u16) = (0x01, 42);
         const LEVEL_THREE: (u32, u16) = (0x80, 100);

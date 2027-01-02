@@ -9,8 +9,9 @@ use vde_core::DeviceNumber;
 use vde_protocol::{
     server::{
         vde_asking_v1::VdeAskingV1, vde_film_colours_v1::VdeFilmColoursV1,
-        vde_film_frames_v1::VdeFilmFramesV1, vde_lookout_v1::VdeLookoutV1,
-        vde_macros_v1::VdeMacrosV1, vde_passes_v1::VdePassesV1, vde_regions_v1::VdeRegionsV1,
+        vde_film_frames_v1::VdeFilmFramesV1, vde_hands_v1::VdeHandsV1,
+        vde_lookout_v1::VdeLookoutV1, vde_macros_v1::VdeMacrosV1, vde_passes_v1::VdePassesV1,
+        vde_regions_v1::VdeRegionsV1,
     },
     x11::server::vde_x11_v1::VdeX11V1,
 };
@@ -128,6 +129,7 @@ impl Audience {
         } else if interface == VdeFilmFramesV1::interface().name
             || interface == VdeAskingV1::interface().name
             || interface == VdeMacrosV1::interface().name
+            || interface == VdeHandsV1::interface().name
             || interface == VdeLookoutV1::interface().name
             || interface == VdePassesV1::interface().name
             || interface == VdeRegionsV1::interface().name

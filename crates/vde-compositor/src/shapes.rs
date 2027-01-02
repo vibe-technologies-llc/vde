@@ -12,6 +12,7 @@ use xcursor::{
 use crate::{
     arrow,
     error::Result,
+    ring::{Pixels, ringed},
     shell::{Shaken, Shape},
 };
 
@@ -48,6 +49,7 @@ pub struct Shapes {
     scale: Scale,
     kept: HashMap<Shape, Kept>,
     enlarged: HashMap<Shape, Kept>,
+    ringed: HashMap<(Shape, u32), Shaped>,
     last_number: u64,
     changes_at: Option<Duration>,
 }
@@ -94,6 +96,7 @@ impl Shapes {
             scale,
             kept: HashMap::new(),
             enlarged: HashMap::new(),
+            ringed: HashMap::new(),
             last_number: u64::MAX,
             changes_at: None,
         }
@@ -117,6 +120,7 @@ impl Shapes {
     pub fn forget_what_is_drawn(&mut self) {
         self.kept.clear();
         self.enlarged.clear();
+        self.ringed.clear();
     }
 
     pub const fn changes_at(&self) -> Option<Duration> {
@@ -140,6 +144,8 @@ impl Shapes {
     ) -> Result<Shaped> {
         let usual = self.scale.to_physical(self.theme.size as i32).max(1);
 
+        self.ringed.clear();
+
         if larger_by <= 1.0 {
             self.enlarged.clear();
             return self.shaped_at(shape, (usual, false), now, renderer);
@@ -149,6 +155,56 @@ impl Shapes {
         let shaped = self.shaped_at(shape, (largest, true), now, renderer)?;
 
         Ok(shaped.larger_by(larger_by / Shaken::LARGEST))
+    }
+
+    pub fn ringed(&mut self, shape: Shape, share: f32, renderer: &Renderer) -> Result<Shaped> {
+        const STEPS: f32 = 36.0;
+
+        let step = (share.clamp(0.0, 1.0) * STEPS).round();
+        let key = (shape, step as u32);
+
+        if let Some(known) = self.ringed.get(&key) {
+            return Ok(known.clone());
+        }
+
+        let usual = self.scale.to_physical(self.theme.size as i32).max(1);
+        let pointer = self
+            .images(shape, usual)
+            .into_iter()
+            .next()
+            .map(|image| Pixels {
+                size: Size {
+                    width: image.width as i32,
+                    height: image.height as i32,
+                },
+                tip: Point {
+                    x: image.xhot as i32,
+                    y: image.yhot as i32,
+                },
+                bytes: image.pixels_rgba,
+            })
+            .unwrap_or_else(|| Pixels::of_our_arrow(self.scale));
+        let Pixels { size, tip, bytes } = ringed(&pointer, step / STEPS, self.scale.factor());
+        let picture = renderer.picture(size, true)?;
+
+        picture.fill(size.width as u32 * 4, |pixels| {
+            pixels.copy_from_slice(&bytes);
+            Ok(())
+        })?;
+        self.last_number -= 1;
+
+        let shaped = Shaped {
+            number: self.last_number,
+            picture,
+            tip,
+            size,
+            seen: Seen::WHOLE,
+            colours: Described::SRGB,
+            stored: Stored::default(),
+        };
+
+        self.ringed.insert(key, shaped.clone());
+        Ok(shaped)
     }
 
     fn shaped_at(

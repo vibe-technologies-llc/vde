@@ -541,6 +541,8 @@ fn the_page_of_accessibility_is_drawn_in_every_look() {
         };
 
         settings.text.size = text;
+        settings.ease.types_on_the_screen = true;
+        settings.ease.clicks_by_resting = true;
         settings.ease.magnifier.shape = MagnifierShape::PartOfTheScreen;
         settings.ease.magnifier.turns_light_to_dark = true;
         settings.ease.hearing.is_mono = true;
@@ -557,7 +559,7 @@ fn the_page_of_accessibility_is_drawn_in_every_look() {
 
         let mut window = Offscreen::of(app, &settings, measure);
 
-        window.is_sized(1060, if text > 1.0 { 2900 } else { 2100 });
+        window.is_sized(1060, if text > 1.0 { 4200 } else { 3000 });
 
         let pixels = window.pictured(&renderer).unwrap();
         let path = Path::new(INTO).join(format!("{look}-settings-accessibility.png"));
@@ -617,7 +619,7 @@ fn the_page_of_the_mouse_with_a_tablet_is_drawn_in_every_look() {
 
         let mut window = Offscreen::of(app, &settings, measure);
 
-        window.is_sized(width, if text > 1.0 { 2900 } else { 2100 });
+        window.is_sized(width, if text > 1.0 { 4200 } else { 3000 });
 
         let pixels = window.pictured(&renderer).unwrap();
         let path = Path::new(INTO).join(format!("{look}-settings-pointing.png"));

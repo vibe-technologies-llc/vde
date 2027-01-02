@@ -87,6 +87,15 @@ fn read_balance<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i8, D::Err
         })
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KeyboardSize {
+    Small,
+    #[default]
+    Usual,
+    Large,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Ease {
@@ -106,6 +115,22 @@ pub struct Ease {
     pub reads_the_screen: bool,
     pub magnifier: Magnifier,
     pub hearing: Hearing,
+    #[serde(rename = "screen-keyboard")]
+    pub types_on_the_screen: bool,
+    #[serde(rename = "screen-keyboard-size")]
+    pub keyboard_size: KeyboardSize,
+    #[serde(rename = "screen-keyboard-floats")]
+    pub does_the_keyboard_float: bool,
+    #[serde(rename = "screen-keyboard-proposes")]
+    pub proposes_words: bool,
+    #[serde(rename = "number-pad-moves-the-pointer")]
+    pub steers_by_the_number_pad: bool,
+    #[serde(rename = "keys-move-the-pointer-at")]
+    pub steers_at: u32,
+    #[serde(rename = "resting-clicks")]
+    pub clicks_by_resting: bool,
+    #[serde(rename = "resting-clicks-after")]
+    pub clicks_after: u32,
 }
 
 impl Default for Ease {
@@ -121,12 +146,22 @@ impl Default for Ease {
             reads_the_screen: false,
             magnifier: Magnifier::default(),
             hearing: Hearing::default(),
+            types_on_the_screen: false,
+            keyboard_size: KeyboardSize::default(),
+            does_the_keyboard_float: false,
+            proposes_words: true,
+            steers_by_the_number_pad: false,
+            steers_at: 1200,
+            clicks_by_resting: false,
+            clicks_after: 800,
         }
     }
 }
 
 impl Ease {
     pub const LONGEST: u32 = 1000;
+    pub const SPEEDS: [u32; 2] = [200, 4000];
+    pub const RESTS: [u32; 2] = [300, 3000];
 
     pub fn held_for(&self) -> Duration {
         Duration::from_millis(self.are_keys_held_for.min(Self::LONGEST).into())
@@ -134,6 +169,19 @@ impl Ease {
 
     pub fn rests_for(&self) -> Duration {
         Duration::from_millis(self.do_keys_rest_for.min(Self::LONGEST).into())
+    }
+
+    pub fn steers_at(&self) -> f64 {
+        let [slowest, fastest] = Self::SPEEDS;
+
+        self.steers_at.clamp(slowest, fastest).into()
+    }
+
+    pub fn clicks_once_rested_for(&self) -> Option<Duration> {
+        let [shortest, longest] = Self::RESTS;
+
+        self.clicks_by_resting
+            .then(|| Duration::from_millis(self.clicks_after.clamp(shortest, longest).into()))
     }
 }
 

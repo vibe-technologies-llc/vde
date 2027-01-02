@@ -26,6 +26,7 @@ mod full_desk;
 mod games;
 mod gamma;
 mod gestures;
+mod hands;
 mod heads;
 mod headsets;
 mod idle;
@@ -232,6 +233,7 @@ struct Heard {
     read: Vec<reader::Read>,
     focus_wanted: Vec<bool>,
     from_remote: Vec<remote::Told>,
+    from_hands: hands::Told,
     told_remotes: Vec<u32>,
     told_layouts: Vec<u32>,
     told_stuck: Vec<(u32, u32)>,

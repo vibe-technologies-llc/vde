@@ -28,6 +28,7 @@ enum Group {
     Pictures,
     Media,
     Magnifier,
+    Pointer,
 }
 
 impl Group {
@@ -39,6 +40,7 @@ impl Group {
             Self::Pictures => words::shortcuts_group_pictures(),
             Self::Media => words::shortcuts_group_media(),
             Self::Magnifier => words::ease_group_magnifier(),
+            Self::Pointer => words::ease_group_without_a_mouse(),
         }
     }
 }
@@ -637,6 +639,13 @@ fn told(does: Does) -> (Group, &'static str) {
         Does::SecondScreen => (Group::Programs, words::second_screen()),
         Does::ScreenReader => (Group::Programs, words::does_screen_reader()),
         Does::StopMacros => (Group::Programs, words::does_stop_macros()),
+        Does::ScreenKeyboard => (Group::Programs, words::does_screen_keyboard()),
+        Does::PointerLeft => (Group::Pointer, words::does_pointer_left()),
+        Does::PointerRight => (Group::Pointer, words::does_pointer_right()),
+        Does::PointerUp => (Group::Pointer, words::does_pointer_up()),
+        Does::PointerDown => (Group::Pointer, words::does_pointer_down()),
+        Does::PointerClick => (Group::Pointer, words::does_pointer_click()),
+        Does::PointerRightClick => (Group::Pointer, words::does_pointer_right_click()),
         Does::Picture => (Group::Pictures, words::does_picture()),
         Does::PictureOfTheScreen => (Group::Pictures, words::does_picture_screen()),
         Does::PictureOfTheWindow => (Group::Pictures, words::does_picture_window()),

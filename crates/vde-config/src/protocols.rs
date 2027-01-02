@@ -80,7 +80,7 @@ const fn needed(
     }
 }
 
-pub const PROTOCOLS: [Protocol; 72] = [
+pub const PROTOCOLS: [Protocol; 73] = [
     power(
         "ext_image_copy_capture_manager_v1",
         words::protocol_pictures_of_the_screen,
@@ -410,6 +410,11 @@ pub const PROTOCOLS: [Protocol; 72] = [
         "vde_macros_v1",
         words::protocol_macros,
         words::protocol_macros_about,
+    ),
+    needed(
+        "vde_hands_v1",
+        words::protocol_hands,
+        words::protocol_hands_about,
     ),
     needed(
         "vde_passes_v1",

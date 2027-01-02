@@ -12,6 +12,7 @@ use parking_lot::Mutex;
 use vde_core::{Chord, Key, Modifiers, Picture, Rgb, Secret};
 use vde_dates::Dates;
 use vde_greet::{Desktop, Guest, Refusal, Welcome, WithoutAPassword};
+use vde_keys::Inside;
 use vde_programs::Dress;
 use vde_scenery::Scenery;
 use vde_status::{
@@ -19,9 +20,11 @@ use vde_status::{
 };
 use vde_toolkit::{
     App, Command, Crew, Desk, Element, Face, Greeting, Guest as Shown, Hangs, Heeded, Hung, Input,
-    Leaf, Offered, PasswordPill, Place, Seat, SecretTyping, Square, Tag, Text, Tone, Tried, Word,
+    Leaf, Offered, PasswordPill, Place, Seat, SecretTyping, Square, Stroke, Tag, Text, Tone, Tried,
+    Word,
     config::{Console, Layout, Settings},
     theme::Appearance,
+    wayland::ForTheHands,
     widgets::{Icon, Measure, Rect, Size, Sketch},
 };
 use vde_words::common;
@@ -86,6 +89,7 @@ pub struct Greeter {
     finger: Touched,
     security_key: KeyStands,
     asks_the_pin: bool,
+    keys: Inside,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -151,6 +155,9 @@ pub enum Message {
     UsesThePassword,
     TryPin,
     Tick,
+    Hands(ForTheHands),
+    TurnsTheKeys,
+    Stroked(Stroke),
 }
 
 impl Teller {
@@ -200,6 +207,7 @@ impl Greeter {
             finger: Touched::Silent,
             security_key: KeyStands::Silent,
             asks_the_pin: false,
+            keys: Inside::default(),
         }
     }
 
@@ -775,9 +783,10 @@ impl Greeter {
 
     fn who(&self) -> Vec<(Hangs, Element<Message>)> {
         const FACE: f32 = 64.0;
-        const AT: Hangs = Hangs::At(0.393);
-        const SEVERAL_AT: Hangs = Hangs::At(0.378);
         const WIDEST_NAME: f32 = 600.0;
+
+        let at = self.keys.lets_hang(Hangs::At(0.393));
+        let several_at = self.keys.lets_hang(Hangs::At(0.378));
 
         if self.naming.is_some() {
             let heading = Element::Text(Text {
@@ -788,7 +797,7 @@ impl Greeter {
             });
 
             return vec![
-                (AT, Greeting::Face(Face::of_a_name(""), FACE).into()),
+                (at, Greeting::Face(Face::of_a_name(""), FACE).into()),
                 (Hangs::Below(9.0), Element::at_most(WIDEST_NAME, heading)),
                 (Hangs::Below(10.0), Element::gap(0.0)),
             ];
@@ -816,7 +825,7 @@ impl Greeter {
                 });
 
                 [
-                    (AT, Greeting::Face(self.face_of(person), FACE).into()),
+                    (at, Greeting::Face(self.face_of(person), FACE).into()),
                     (Hangs::Below(9.0), Element::at_most(WIDEST_NAME, name)),
                 ]
                 .into_iter()
@@ -826,7 +835,7 @@ impl Greeter {
             }
 
             _ => vec![
-                (SEVERAL_AT, self.row_of_people()),
+                (several_at, self.row_of_people()),
                 (Hangs::Below(14.0), Element::gap(0.0)),
             ],
         }
@@ -1080,7 +1089,12 @@ impl Greeter {
             .raises(POWER)
         });
 
-        battery.into_iter().chain(power).collect()
+        self.keys
+            .button(Message::TurnsTheKeys)
+            .into_iter()
+            .chain(battery)
+            .chain(power)
+            .collect()
     }
 
     fn leaf_of_desktops(&self) -> Leaf<Message> {
@@ -1219,6 +1233,7 @@ impl App for Greeter {
             clock.tell_every_minute(move |now| of_the_clock.send(Message::Minute(now)));
         }
 
+        Inside::begins(desk.post(), Message::Hands);
         Battery::watched(move |battery| of_the_battery.send(Message::Battery(battery)));
         Leaving::possible_without_asking(move |ends| {
             of_ends.send(Message::Ends(ends));
@@ -1232,6 +1247,7 @@ impl App for Greeter {
         self.dates = Dates::of_the_person(settings.time.hours);
         self.scenery.show(&wall, move || post.send(Message::Ready));
         self.settings = settings.clone();
+        self.keys.shows(settings.ease.types_on_the_screen);
         self.layouts = offered(settings);
     }
 
@@ -1262,7 +1278,7 @@ impl App for Greeter {
             .into();
         }
 
-        Greeting::Arriving(
+        let hung = Greeting::Arriving(
             "column",
             Greeting::Hung(Hung {
                 column: self.column(),
@@ -1270,8 +1286,9 @@ impl App for Greeter {
                 after: self.after(),
             })
             .into(),
-        )
-        .into()
+        );
+
+        self.keys.over(hung.into(), Message::Stroked)
     }
 
     fn leaf(&self, name: &str) -> Option<Leaf<Message>> {
@@ -1431,6 +1448,18 @@ impl App for Greeter {
             }
 
             Message::Unread(unread) => self.unread = unread,
+            Message::Hands(told) => self.keys.hears(told),
+
+            Message::TurnsTheKeys => {
+                self.keys.shows(!self.keys.is_shown());
+                self.keeps_the_keys();
+            }
+
+            Message::Stroked(stroke) => {
+                for event in self.keys.types(stroke) {
+                    desk.strikes(event);
+                }
+            }
 
             Message::Layout(place) => {
                 let chosen = self.layouts.get(place).cloned();
@@ -1469,6 +1498,19 @@ impl App for Greeter {
 }
 
 impl Greeter {
+    fn keeps_the_keys(&mut self) {
+        let is_shown = self.keys.is_shown();
+        let changed = Settings::change(|settings| settings.ease.types_on_the_screen = is_shown);
+
+        match changed {
+            Ok(settings) => self.settings = settings,
+
+            Err(error) => {
+                eprintln!("vde-greeter: the keyboard is hidden at the next start: {error}");
+            }
+        }
+    }
+
     fn use_the_layout(&mut self, layout: &Layout) {
         let changed = Settings::change(|settings| {
             settings.keyboard.layout = Some(layout.layout.clone());

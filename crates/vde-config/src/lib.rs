@@ -48,11 +48,11 @@ pub use crate::{
     aeroplane::Aeroplane,
     bindings::{
         AskedFor, Bindings, Does, Fixed, Numbered, Numbers, SuperAlone, SuperScroll,
-        THE_COLOR_PICKER, THE_SECOND_SCREEN, THE_TASK_MANAGER, Taken,
+        THE_COLOR_PICKER, THE_SCREEN_KEYBOARD, THE_SECOND_SCREEN, THE_TASK_MANAGER, Taken,
     },
     console::Console,
     corners::{Corners, InACorner},
-    ease::{Colours, Ease, Flash, FocusRing, Hearing, Magnifier, MagnifierShape},
+    ease::{Colours, Ease, Flash, FocusRing, Hearing, KeyboardSize, Magnifier, MagnifierShape},
     error::{Error, Result},
     films::Films,
     first_start::FirstStart,

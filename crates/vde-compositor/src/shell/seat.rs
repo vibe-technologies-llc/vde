@@ -67,6 +67,7 @@ pub struct Pointer {
     pub is_where_the_input_said: bool,
     pub look: Look,
     pub larger_by: f64,
+    pub rested: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -364,6 +365,7 @@ impl Shell {
 
         self.tell_the_grab_the_keymap();
         self.tell_the_remotes_of_the_desk();
+        self.tell_the_hands_the_keymap();
         self.tell_the_takers_of_the_desk();
 
         self.type_(vec![Change::Modifiers], 0);
@@ -528,6 +530,9 @@ impl Shell {
             Input::Pen(pen) => self.penned(pen),
             Input::Pad(pad) => self.padded(pad),
         }
+
+        self.the_person_writes_elsewhere(input);
+        self.look_whether_the_pointer_rests(input);
     }
 
     pub(super) fn hears_a_key_for_elsewhere(&mut self, code: u16, is_pressed: bool) -> Vec<Change> {
@@ -667,6 +672,7 @@ impl Shell {
                 self.seat.look
             },
             larger_by: self.pointer_is_larger_by(),
+            rested: self.share_of_the_rest(),
         })
     }
 
@@ -1191,6 +1197,7 @@ impl Shell {
 
     fn drop_the_grab(&mut self) {
         self.puts_the_prompt_down();
+        self.puts_the_keyboard_down();
         self.landing = None;
         self.stop_indicating(Landed::Elsewhere);
 
@@ -1236,6 +1243,8 @@ impl Shell {
             self.seat.layout_told = layout;
             self.tell_the_watchers();
         }
+
+        self.tell_the_hands_the_layout();
 
         let changes = self.let_the_method_have(changes, time);
 
@@ -1624,6 +1633,7 @@ impl Shell {
         }
 
         self.carries_a_prompt();
+        self.carries_a_keyboard();
 
         if self.seat.grab.is_some() {
             self.follow_the_pointer();

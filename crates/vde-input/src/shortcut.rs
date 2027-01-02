@@ -1,7 +1,7 @@
 use evdev::KeyCode;
 use vde_core::{Chord, Edge, Key, Modifiers};
 
-use crate::keys::Keys;
+use crate::{keys::Keys, steering::Steer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Knob {
@@ -95,6 +95,11 @@ pub enum Command {
     SendTheWindowBehind,
     TakeTheWindow,
     KeepTheWindow,
+    TurnTheScreenKeyboard,
+    SteerThePointer {
+        steer: Steer,
+        is_pressed: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,6 +161,10 @@ impl Command {
             },
             Self::StrikeForAProgram { place, .. } => Self::StrikeForAProgram {
                 place,
+                is_pressed: false,
+            },
+            Self::SteerThePointer { steer, .. } => Self::SteerThePointer {
+                steer,
                 is_pressed: false,
             },
             _ => return None,
@@ -399,7 +408,9 @@ impl Shortcuts {
         let command = self.whatever_was_chosen(key).or_else(|| self.does(code))?;
 
         match command {
-            Command::Turn { .. } | Command::StrikeForAProgram { .. } => {
+            Command::Turn { .. }
+            | Command::StrikeForAProgram { .. }
+            | Command::SteerThePointer { .. } => {
                 self.held.push((code, command));
             }
 

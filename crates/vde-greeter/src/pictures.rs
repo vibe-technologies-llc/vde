@@ -7,10 +7,12 @@ use std::{
 
 use vde_core::{Pixels, Secret};
 use vde_greet::{Desktop, Guest, Refusal, Welcome, WithoutAPassword};
+use vde_keys::stand_in;
 use vde_picture::write_a_png;
 use vde_status::{Battery, KeyRack, KeyStands, Leaving, Power, Proves, Scan, Touched};
 use vde_toolkit::{
     BESIDE_WHAT_IS_RAISED, Offscreen, config::Settings, render::Renderer, theme::Appearance,
+    wayland::ForTheHands,
 };
 use vde_words::Language;
 
@@ -47,8 +49,16 @@ fn host_heard_by(asks: Sender<Incoming>) -> Host {
 
 impl Stage<'_> {
     fn takes(&self, name: &str, people: &[&str], messages: Vec<Message>) {
-        let mut settings = Settings::default();
+        self.takes_with(Settings::default(), name, people, messages);
+    }
 
+    fn takes_with(
+        &self,
+        mut settings: Settings,
+        name: &str,
+        people: &[&str],
+        messages: Vec<Message>,
+    ) {
         settings.text.size = self.look.text;
 
         let (asks, _asked) = channel();
@@ -329,6 +339,46 @@ fn every_state_of_the_login_screen_is_drawn_to_look_at() {
             look,
         }
         .takes_all();
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn the_login_screen_with_its_keyboard_is_drawn() {
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    fs::create_dir_all(INTO).unwrap();
+    vde_words::settle(Some(Language::English));
+
+    for (name, appearance, screen) in [
+        ("dark", Appearance::Dark, (1280, 800)),
+        ("light", Appearance::Light, (1280, 720)),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.ease.types_on_the_screen = true;
+
+        Stage {
+            renderer: &renderer,
+            look: Look {
+                name,
+                text: 1.0,
+                screen,
+                language: Language::English,
+            },
+        }
+        .takes_with(
+            settings,
+            "18-keyboard",
+            &["Ada Lovelace"],
+            vec![
+                Message::Hands(ForTheHands::Keymap(stand_in::keymap("us"))),
+                Message::Typed(Secret::of("harbour")),
+            ],
+        );
     }
 }
 

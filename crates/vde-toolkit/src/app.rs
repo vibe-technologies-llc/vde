@@ -41,6 +41,11 @@ pub enum Place {
     List,
     Lock,
     Cover,
+    Keyboard {
+        name: &'static str,
+        kept_free: u32,
+        lies: (u32, u32),
+    },
     NoneYet,
 }
 
@@ -343,7 +348,8 @@ pub trait App {
     fn pane(&self) -> Option<Pane> {
         match self.place() {
             Place::Panel { .. } => Some(Pane::Taskbar),
-            Place::Notices | Place::Level => Some(Pane::Notice),
+            Place::Keyboard { kept_free, .. } if kept_free > 0 => Some(Pane::Taskbar),
+            Place::Notices | Place::Level | Place::Keyboard { .. } => Some(Pane::Notice),
             Place::List => Some(Pane::Search),
             _ => None,
         }
@@ -525,7 +531,7 @@ impl Place {
             })),
             Self::Wallpaper => Ok(Some(Station::Wallpaper)),
             Self::Overlay => Ok(Some(Station::Overlay)),
-            Self::Notices => Ok(Some(Station::Notices)),
+            Self::Notices | Self::Keyboard { .. } => Ok(Some(Station::Notices)),
             Self::Level => Ok(Some(Station::Level)),
             Self::List => Ok(Some(Station::List)),
             Self::Lock => Ok(Some(Station::Lock)),

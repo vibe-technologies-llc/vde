@@ -1,0 +1,26 @@
+[package]
+name = "vde-keys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+stand-in = ["dep:kbvm"]
+
+[dependencies]
+kbvm = { workspace = true, optional = true }
+vde-core.workspace = true
+vde-toolkit.workspace = true
+vde-words.workspace = true
+
+[dev-dependencies]
+kbvm.workspace = true
+
+[build-dependencies]
+vde-words-build.workspace = true
+
+[lints]
+workspace = true

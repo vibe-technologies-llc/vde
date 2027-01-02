@@ -19,6 +19,7 @@ mod gate;
 mod gift;
 mod given;
 mod graphics_memory;
+mod hands;
 mod hearing;
 mod icons;
 mod idle;
@@ -79,9 +80,10 @@ pub use crate::{
     gift::Gift,
     given::Files,
     graphics_memory::GraphicsMemory,
+    hands::{Click, ForTheHands, Hands, Strikes, WritesInto},
     icons::{IconsLookElse, IconsWanted, KnowsPrograms, WindowIcon},
     idle::Idle,
-    keyboard::{Keyboard, SetTo},
+    keyboard::{KeyFace, Keyboard, SetTo},
     knobs::{Knob, Knobs, Struck},
     macros::{
         MacroPadSender, MacroPads, MacroRecordStopper, MacroRecorder, RecordEndReason,

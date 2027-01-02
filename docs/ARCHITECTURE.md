@@ -28,6 +28,7 @@ vde-dm                root: checks passwords, starts sessions
         ├── vde-clipboard       replaceable
         ├── vde-phones          replaceable; opens no network socket until a device is paired or a code is shown
         ├── vde-portal          replaceable
+        │     └── vde-hands         one for the on-screen keyboard and one for the click bar, each only while its setting is on
         └── vde-x11             replaceable; starts Xwayland once a program wants it
 
 vde-editor, vde-files           applications like any other, as are vde-settings, vde-keyring, vde-disks, vde-space, vde-tasks, vde-view,
@@ -2068,6 +2069,8 @@ vde-lock, vde-settings  bins
         │     ├── vde-proof         what is given them to sign, and what they signed checked; no device and no parser of one
         │     └── vde-password      which of them belong to whom, as only root writes it
         └── vde-password      (below)
+vde-hands             bin: the on-screen keyboard, and the bar that says what the next click is
+  └── vde-keys            a keyboard as keys, what is held on it and how it is drawn, for vde-lock and vde-greeter too
 vde-dm, vde-greeter   bins
   ├── vde-greet           what they, and a session, `vde-seats` and `vde-dm`, say to each other, and the order it goes in
   ├── vde-proof           (above), for `vde-helper` and `vde-consent` too
@@ -3267,6 +3270,30 @@ and removal of fonts installed under `/usr/local/share/fonts` confirm first and 
   - Devices whose event node lacks write access cannot take `EVIOCSABS` (`Gap::NoWritePermission`).
 - **Wired into the session without a new process.** `vde-portal`, which runs in every session, watches `settings.toml` and manages the bus and systemd environment, owns `Pads::watch`: on session start, settings change and netlink hotplug it applies `EVIOCSABS`, persists factory ranges in `$XDG_RUNTIME_DIR/vde/gamepads-abs.state` (restoring them on clean exit), writes `$XDG_RUNTIME_DIR/vde/gamepads.env` (removed when empty), and publishes `SDL_GAMECONTROLLERCONFIG` / `SDL_JOYSTICK_LINUX_DEADZONES` to `systemd --user` and D-Bus (`surroundings.rs`) on an ordered worker thread outside its mutex so a slow bus never stalls `settled`. On a clean start with no gamepad settings nothing is written to systemd or the bus, while stale values left by an unclean previous session are cleared. `vde-programs` loads `$XDG_RUNTIME_DIR/vde/gamepads.env` beneath per-command overrides so launchers and panels pass updated mappings without logging out, and `vde-session` unsets or restores both SDL variables from `systemd --user` on logout.
 - **How the Settings page listens.** `vde-settings` (`pages/gamepad`) only starts a `vde_pads::Watcher` and opens a `LivePad` for the selected gamepad while the Gamepad page is in sight; leaving the page, hiding or closing the window, unplugging the controller or choosing another immediately stops any motor test and drops both `LivePad` and `Watcher` so no device descriptor stays open. Device opens and rumble tests run on worker threads and post results back through `Post`, guarded by a generation counter so late arrivals after leaving or switching are dropped immediately and nothing ever blocks the thread that draws. `LivePad` coalesces high-rate reports and stays silent when state is unchanged, and the page's controller and stick-plot diagrams cache their rasterized pictures by look so an idle gamepad draws nothing anew; gamepad presses only update preview state or record a pending remap without ever moving window focus. Every tuning change, calibration and button remap is written solely through `Settings.gamepads[pad.id]` via `Change`, leaving `vde-portal` to apply it.
+
+### Without a keyboard, and without a mouse
+
+What `[ease]` turns on here costs nothing while it is off: `vde-portal` begins `vde-hands` as a setting is turned on and ends it as it is turned off, and the
+compositor keeps no clock for it.
+
+- **The on-screen keyboard is a program, its keys are the compositor's.** `vde-hands` draws it from the keymap and the layout it is told, so every layout of the computer
+  is on it, with its AltGr and its dead keys, and says which key is struck by `strike` of `vde_hands_v1`. The compositor hears that where it hears a device, so sticky keys,
+  shortcuts and programs take it for a key. It has no keys of its own, and a press on it neither moves them nor closes a menu.
+- **Nobody else gets this.** `vde_hands_v1` is offered to the parts of the session and to the helpers they began (`Audience::Own`), as the one for questions is. It is a global of its own, so that a helper gets
+  no more of `vde_shell_v1` for it. Programs in a sandbox, over X11 or begun by the person never see it.
+- **It never reaches the lock.** While the session is locked or asleep no press of `vde-hands` is heard, what it held is let go of at once, and its window is not
+  shown. A word it proposes is written by `write`, which is refused at a secret and at a question of the desktop as well, where it proposes nothing either.
+- **The lock and the login screen have a keyboard of their own**, drawn in their own window by `Inside` of `vde-keys`. What is pressed on it goes to the field of the same process
+  (`Desk::strikes`) and over no socket, so no door was opened for it: a program that could type into the lock would still need one. Of `vde_hands_v1` they take the keymap and the
+  layout, and they strike nothing with it. What the lock shows moves up below the date for it, so that the field stays in sight. The lock shows it where the person uses one, the login screen remembers it for the computer.
+- **It keeps off what is typed into.** Docked it is the first of the parts that keep an edge free, so windows and the panel end above it. A window that made way for it goes back once it is gone, unless it was moved meanwhile. Floating it lies where it was put, as shares of a
+  thousand of what is free, and goes above or below the line of the text cursor where it would cover it.
+- **Words are proposed by `vde-hands` alone**, from a list of its own or the dictionaries of hunspell, by what was typed since the last space. Nothing of it is kept or told to anybody.
+- **The pointer is moved by keys in `Steering` of `vde-input`**, one for the number pad while Num Lock is off and for the shortcuts "Move pointer …". It goes faster the longer a key is
+  held, up to the speed of `[ease]`, and is asked for a step only while one is.
+- **A click by resting is the compositor's** (`dwelling.rs`). The pointer rests once it stays within a few units, the ring fills for as long as `[ease]` says, and then it clicks as a
+  button would. It clicks once for each rest and not while a button is held by hand, and at the lock too, where the keyboard of the lock is pressed
+  with it. After one click the next is a left one again. The ring is drawn into the picture of the pointer, so that only the pointer is drawn anew and nothing of a program.
 
 ## Programs that speak X11
 

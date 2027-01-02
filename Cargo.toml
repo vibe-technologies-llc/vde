@@ -40,11 +40,13 @@ members = [
     "crates/vde-filming",
     "crates/vde-greet",
     "crates/vde-greeter",
+    "crates/vde-hands",
     "crates/vde-helper",
     "crates/vde-holds",
     "crates/vde-input",
     "crates/vde-keeping",
     "crates/vde-keyring",
+    "crates/vde-keys",
     "crates/vde-kin",
     "crates/vde-kms",
     "crates/vde-nested",
@@ -306,6 +308,7 @@ vde-fido = { version = "0.1.0", path = "crates/vde-fido" }
 vde-filming = { version = "0.1.0", path = "crates/vde-filming" }
 vde-greet = { version = "0.1.0", path = "crates/vde-greet" }
 vde-input = { version = "0.1.0", path = "crates/vde-input" }
+vde-keys = { version = "0.1.0", path = "crates/vde-keys" }
 vde-kin = { version = "0.1.0", path = "crates/vde-kin" }
 vde-kms = { version = "0.1.0", path = "crates/vde-kms" }
 vde-load = { version = "0.1.0", path = "crates/vde-load" }

@@ -68,6 +68,15 @@ pub struct Keys {
     held: Option<Weights>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeyFace {
+    #[default]
+    Nothing,
+    Letter(char),
+    Accent(char),
+    Named(Key),
+}
+
 #[derive(Debug)]
 pub struct Keyboard {
     table: LookupTable,
@@ -168,6 +177,31 @@ impl Keyboard {
         self.held.mods_locked = ModifierMask(locked);
         self.held.group_locked = GroupIndex(group);
         self.held.update_effective();
+    }
+
+    pub fn holds(&mut self, pressed: u32, locked: u32, group: u32) {
+        self.hold(Weights {
+            pressed,
+            latched: 0,
+            locked,
+            group,
+        });
+    }
+
+    pub fn face_of(&self, code: u32, held: u32) -> KeyFace {
+        let Some(symbol) = self.symbol(Keycode::from_evdev(code), ModifierMask(held)) else {
+            return KeyFace::Nothing;
+        };
+
+        if let Some(accent) = accent_of(symbol) {
+            return KeyFace::Accent(accent);
+        }
+
+        match (key_of(symbol), symbol.char()) {
+            (Some(key), _) => KeyFace::Named(key),
+            (None, Some(letter)) if !letter.is_control() => KeyFace::Letter(letter),
+            _ => KeyFace::Nothing,
+        }
     }
 
     pub fn repeats(&self, code: u32) -> bool {
@@ -314,6 +348,26 @@ impl Masks {
             num_lock: named("NumLock").unwrap_or(NUM_LOCK_UNLESS_SAID),
         }
     }
+}
+
+const fn accent_of(symbol: Keysym) -> Option<char> {
+    Some(match symbol.0 {
+        0xfe50 => '`',
+        0xfe51 => '´',
+        0xfe52 => '^',
+        0xfe53 => '~',
+        0xfe54 => '¯',
+        0xfe55 => '˘',
+        0xfe56 => '˙',
+        0xfe57 => '¨',
+        0xfe58 => '˚',
+        0xfe59 => '˝',
+        0xfe5a => 'ˇ',
+        0xfe5b => '¸',
+        0xfe5c => '˛',
+        0xfe5d..=0xfe93 => '◌',
+        _ => return None,
+    })
 }
 
 fn latin_letter(code: u32) -> Option<char> {

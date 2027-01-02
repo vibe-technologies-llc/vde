@@ -2,10 +2,11 @@ use std::{mem, time::Duration};
 
 use vde_config::{
     Does, Fixed, GamepadButton, MAX_STEPS, MAX_WHEEL_NOTCHES, MIN_REPEAT_ROUND_MS, Macro, MacroKey,
-    MacroRepeat, MacroStep, MacroTrigger, THE_COLOR_PICKER, THE_SECOND_SCREEN, THE_TASK_MANAGER,
+    MacroRepeat, MacroStep, MacroTrigger, THE_COLOR_PICKER, THE_SCREEN_KEYBOARD, THE_SECOND_SCREEN,
+    THE_TASK_MANAGER,
 };
 use vde_core::{Chord, Edge, Modifiers};
-use vde_input::{Input, Knob};
+use vde_input::{Input, Knob, Steer, Steering};
 use vde_protocol::server::{
     vde_macro_pads_v1::{self, VdeMacroPadsV1},
     vde_macro_recorder_v1::{self, Reason, VdeMacroRecorderV1},
@@ -1193,7 +1194,26 @@ impl Shell {
             Does::Reduce => self.macros.pending_lens.push(LensStep::Reduce),
             Does::UsualSize => self.macros.pending_lens.push(LensStep::UsualSize),
             Does::ScreenReader => self.asks_for_the_screen_reader(),
+            Does::ScreenKeyboard => self.begin_a_program(THE_SCREEN_KEYBOARD),
+            Does::PointerLeft => self.steers_once(Steer::Goes { right: -1, down: 0 }),
+            Does::PointerRight => self.steers_once(Steer::Goes { right: 1, down: 0 }),
+            Does::PointerUp => self.steers_once(Steer::Goes { right: 0, down: -1 }),
+            Does::PointerDown => self.steers_once(Steer::Goes { right: 0, down: 1 }),
+            Does::PointerClick => self.steers_once(Steer::Presses),
+            Does::PointerRightClick => self.steers_once(Steer::PressesRight),
             Does::StopMacros => self.stop_macros(),
+        }
+    }
+
+    fn steers_once(&mut self, steer: Steer) {
+        let now = self.now;
+
+        let mut steering = Steering::default();
+
+        for is_pressed in [true, false] {
+            for input in steering.steered(steer, is_pressed, now) {
+                self.hear(input, now);
+            }
         }
     }
 

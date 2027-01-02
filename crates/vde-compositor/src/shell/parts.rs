@@ -24,6 +24,7 @@ use wayland_server::{
 use super::{
     Placed, Shell,
     asked_keys::AskedKeys,
+    hands::Lying,
     layer::{Layered, Wants},
     moving::{Cast, Goal, Kind, Who},
     offering::Audience,
@@ -42,6 +43,7 @@ pub enum Layer {
     Above,
     Lock,
     Question,
+    Keyboard,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +61,7 @@ pub enum Station {
     List,
     Overlay,
     Lock,
+    Keyboard(Lying),
     Layered(Layered),
 }
 
@@ -102,6 +105,7 @@ impl Station {
             Self::Notices | Self::Level => Layer::Corner,
             Self::Overlay | Self::List => Layer::Above,
             Self::Lock => Layer::Lock,
+            Self::Keyboard(_) => Layer::Keyboard,
             Self::Layered(layered) => layered.layer,
         }
     }
@@ -113,6 +117,7 @@ impl Station {
     const fn keeps_a_place_free(self) -> bool {
         match self {
             Self::Panel { .. } => true,
+            Self::Keyboard(lying) => !lying.floats(),
             Self::Layered(layered) => layered.keeps_a_place_free(),
             Self::Wallpaper
             | Self::Notices
@@ -242,6 +247,7 @@ impl ShellPart {
             | Station::Overlay
             | Station::List
             | Station::Lock => free,
+            Station::Keyboard(lying) => free.without(Edge::Bottom, lying.kept_free),
             Station::Layered(layered) => layered.leaves_free(free),
         }
     }
@@ -250,6 +256,8 @@ impl ShellPart {
         match self.station {
             Station::Wallpaper | Station::Lock => whole,
             Station::Notices | Station::Level | Station::Overlay | Station::List => free,
+            Station::Keyboard(lying) if lying.floats() => free,
+            Station::Keyboard(lying) => along(free, Edge::Bottom, lying.kept_free),
 
             Station::Panel { edge, thickness } => {
                 let Bearing { floats, shades, .. } = self.bearing;
@@ -465,6 +473,7 @@ impl Shell {
             | Station::Panel { .. }
             | Station::Level
             | Station::List
+            | Station::Keyboard(_)
             | Station::Lock => false,
             Station::Notices => part.wants_keys && self.clicked == Some(part.surface),
 
@@ -685,7 +694,8 @@ impl Shell {
         match (part.station, part.station.layer()) {
             (Station::Panel { edge, .. }, _) => Kind::At(edge),
             (Station::Notices, _) => Kind::in_the(self.corner),
-            (Station::Level, _) => Kind::Level,
+            (Station::Keyboard(lying), _) if !lying.floats() => Kind::At(Edge::Bottom),
+            (Station::Level | Station::Keyboard(_), _) => Kind::Level,
             (_, Layer::Lock) => Kind::Lock,
             (_, Layer::Ground | Layer::Below) => Kind::Ground,
             (Station::Layered(_), _) if area == screen => Kind::Cover,
@@ -916,6 +926,7 @@ impl Shell {
             Station::List => centred(size, area),
             Station::Notices => in_the_corner(self.corner, size, area),
             Station::Level => in_the_lower_third(size, area),
+            Station::Keyboard(lying) => self.where_a_keyboard_lies(part, lying, size, area),
             Station::Wallpaper | Station::Lock => area.origin,
             Station::Panel { edge, .. } => along_the(edge, size, area),
 
@@ -1100,6 +1111,7 @@ impl Shell {
         };
 
         self.dismiss_those_of(id);
+        self.forget_the_keyboard_on(id);
 
         if let Some(window) = self.asking.hangs_no_more(id) {
             self.is_answered_about(window);

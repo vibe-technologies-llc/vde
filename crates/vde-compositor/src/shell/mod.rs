@@ -20,6 +20,7 @@ mod desks;
 mod dragging;
 mod drawn;
 mod dressing;
+mod dwelling;
 mod elsewhere;
 mod family;
 mod filling;
@@ -31,6 +32,7 @@ mod following;
 mod frames;
 mod gamma;
 mod gestures;
+mod hands;
 mod heads;
 mod headsets;
 mod holding_back;
@@ -115,7 +117,7 @@ use vde_kms::Timelines;
 use vde_protocol::{
     server::{
         vde_asking_v1::VdeAskingV1, vde_film_colours_v1::VdeFilmColoursV1,
-        vde_film_frames_v1::VdeFilmFramesV1, vde_knobs_v1::VdeKnobsV1,
+        vde_film_frames_v1::VdeFilmFramesV1, vde_hands_v1::VdeHandsV1, vde_knobs_v1::VdeKnobsV1,
         vde_lookout_v1::VdeLookoutV1, vde_macros_v1::VdeMacrosV1, vde_passes_v1::VdePassesV1,
         vde_regions_v1::VdeRegionsV1, vde_shell_v1::VdeShellV1,
     },
@@ -226,6 +228,7 @@ use self::{
     dragging::Dragging,
     drawn::{Advised, Assembled},
     dressing::Dress,
+    dwelling::Dwelling,
     elsewhere::Elsewhere,
     family::Families,
     filmed::FilmFrame,
@@ -236,6 +239,7 @@ use self::{
     frames::Frames,
     gamma::Gamma,
     gestures::Gestures,
+    hands::Hands,
     heads::Heads,
     headsets::Headsets,
     icons::Icons,
@@ -424,6 +428,8 @@ pub struct Shell {
     watchers: Vec<Watcher>,
     running_out: RunningOut,
     sticking: Sticking,
+    hands: Hands,
+    dwelling: Dwelling,
     pagers: Vec<Pager>,
     inhibitors: Vec<Inhibitor>,
     bared: Vec<WindowId>,
@@ -613,6 +619,7 @@ impl Shell {
         offering.offer::<ZwlrGammaControlManagerV1>(&handle, INHIBITS);
         offering.offer::<VdeShellV1>(&handle, SHELL);
         offering.offer::<VdeAskingV1>(&handle, ASKING);
+        offering.offer::<VdeHandsV1>(&handle, PARTS);
         offering.offer::<VdeMacrosV1>(&handle, MACROS);
         offering.offer::<VdeFilmFramesV1>(&handle, FILMS);
         offering.offer::<VdeLookoutV1>(&handle, LOOKOUT);
@@ -655,6 +662,8 @@ impl Shell {
             watchers: Vec::new(),
             running_out: RunningOut::default(),
             sticking: Sticking::default(),
+            hands: Hands::default(),
+            dwelling: Dwelling::default(),
             pagers: Vec::new(),
             inhibitors: Vec::new(),
             bared: Vec::new(),
@@ -814,6 +823,7 @@ impl Shell {
             self.sessions_have_moved();
             self.tell_x11_where_windows_lie();
             self.tell_the_input_popups_where_the_text_is();
+            self.look_where_the_text_is();
             self.let_the_others_pale();
             self.look_which_are_unused();
             self.prompts_go_where_their_windows_go();
@@ -935,7 +945,7 @@ impl Shell {
             Act::Parts(Layer::Below),
             Act::Edge(Depth::BelowTheWindows),
         ];
-        const ABOVE_THE_WINDOWS: [Act<'_>; 8] = [
+        const ABOVE_THE_WINDOWS: [Act<'_>; 9] = [
             Act::Edge(Depth::AboveTheWindows),
             Act::Loose,
             Act::Parts(Layer::Corner),
@@ -944,6 +954,7 @@ impl Shell {
             Act::InputPopups,
             Act::Dragged,
             Act::Parts(Layer::Question),
+            Act::Parts(Layer::Keyboard),
         ];
 
         let is_locked = self.is_locked();

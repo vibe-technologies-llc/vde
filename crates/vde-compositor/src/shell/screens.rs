@@ -4,7 +4,7 @@ use vde_color::Described;
 use vde_config::{Side, Stands};
 use vde_core::{Point, Rect, Scale, Size, Turn};
 use vde_input::{Input, MovementInAWindow, PlaceInAWindow, ScreenWindow, Tablet};
-use vde_wm::{Beside, Stand, Standing, stood};
+use vde_wm::{Beside, Stand, Standing, WindowId, stood};
 use wayland_protocols::xdg::xdg_output::zv1::server::zxdg_output_v1::ZxdgOutputV1;
 use wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
@@ -279,12 +279,39 @@ impl Shell {
             .map(|screen| self.free_on(screen))
             .collect();
 
+        let mut changes = Vec::new();
+
         for (screen, now) in self.screens.iter_mut().zip(free) {
             let before = std::mem::replace(&mut screen.left_free, now);
 
             if before != now {
-                self.desktop.makes_way(before, now);
+                changes.push((before, now));
             }
+        }
+
+        if changes.is_empty() {
+            return;
+        }
+
+        let lay: Vec<(WindowId, Rect)> = self.where_windows_float();
+
+        if !self.is_a_keyboard_docked() {
+            self.puts_back_what_made_way();
+        }
+
+        for (before, now) in changes {
+            self.desktop.makes_way(before, now);
+        }
+
+        let have_moved = self.where_windows_float() != lay;
+
+        if self.is_a_keyboard_docked() {
+            self.remembers_what_made_way(&lay);
+        }
+
+        if have_moved {
+            self.asks_for_the_size_that_is_left(&lay);
+            self.tell_windows();
         }
     }
 

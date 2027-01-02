@@ -29,6 +29,7 @@ use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 use vde_config::state_file;
 use vde_core::{Chord, Key, Modifiers, Rgb, Secret};
 use vde_dates::Dates;
+use vde_keys::Inside;
 use vde_password::{
     CHECKED_AT_LOGIN, Checker, People, Person, SecurityKeys, Standing, waits_after,
 };
@@ -39,10 +40,10 @@ use vde_status::{
 };
 use vde_toolkit::{
     App, Command, Desk, Element, Greeting, Hangs, Heeded, Hung, Input, Leaf, PasswordPill, Place,
-    SecretTyping, Text, Tone, Tried, Word,
+    SecretTyping, Stroke, Text, Tone, Tried, Word,
     config::Settings,
     theme::Appearance,
-    wayland::{Gate, Gated, Latch},
+    wayland::{ForTheHands, Gate, Gated, Latch},
     widgets::{Icon, Measure, Rect, Size, Sketch},
 };
 use vde_words::common;
@@ -87,6 +88,7 @@ struct Lock {
     security_key: KeyStands,
     asks_the_pin: bool,
     switching: Stands,
+    keys: Inside,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,6 +118,9 @@ enum Message {
     Clear,
     Around(News),
     Layout(LayoutNews),
+    Hands(ForTheHands),
+    TurnsTheKeys,
+    Stroked(Stroke),
 }
 
 impl From<News> for Message {
@@ -149,6 +154,7 @@ impl Lock {
             security_key: KeyStands::Silent,
             asks_the_pin: false,
             switching: Stands::default(),
+            keys: Inside::default(),
         }
     }
 
@@ -421,6 +427,8 @@ impl App for Lock {
 
         self.around.is_watched(&self.way.person, &desk.post());
 
+        Inside::begins(desk.post(), Message::Hands);
+
         let post = desk.post();
 
         self.way
@@ -446,6 +454,7 @@ impl App for Lock {
 
         self.dates = Dates::of_the_person(settings.time.hours);
         self.appearance = settings.appearance;
+        self.keys.shows(settings.ease.types_on_the_screen);
         self.scenery.show(&wall, move || post.send(Message::Ready));
         self.around
             .hears_what_plays(settings.rest.shows_what_plays, &desk.post());
@@ -502,7 +511,7 @@ impl App for Lock {
                 written(self.dates.day(self.now.date()), Size::Title, false),
             ),
             (
-                Hangs::At(0.393),
+                self.keys.lets_hang(Hangs::At(0.393)),
                 Greeting::Face(self.around.face(person), FACE).into(),
             ),
             (
@@ -523,20 +532,28 @@ impl App for Lock {
             .is_offered
             .then(|| way_to(common::switch_person(), Message::SwitchPerson));
 
-        Greeting::Hung(Hung {
+        let hung = Greeting::Hung(Hung {
             column,
-            before: self.around.what_plays().into_iter().flatten().collect(),
+            before: self
+                .around
+                .what_plays()
+                .filter(|_| !self.keys.is_shown())
+                .into_iter()
+                .flatten()
+                .collect(),
             after: [
                 switch,
                 self.layouts.tag(),
+                self.keys.button(Message::TurnsTheKeys),
                 self.around.link(),
                 self.around.battery(),
             ]
             .into_iter()
             .flatten()
             .collect(),
-        })
-        .into()
+        });
+
+        self.keys.over(hung.into(), Message::Stroked)
     }
 
     fn leaf(&self, name: &str) -> Option<Leaf<Message>> {
@@ -577,6 +594,14 @@ impl App for Lock {
             Message::Try => self.try_it(desk),
             Message::Shows => self.is_hidden = !self.is_hidden,
             Message::Around(news) => self.around.take(news, &desk.post()),
+            Message::Hands(told) => self.keys.hears(told),
+            Message::TurnsTheKeys => self.keys.shows(!self.keys.is_shown()),
+
+            Message::Stroked(stroke) => {
+                for event in self.keys.types(stroke) {
+                    desk.strikes(event);
+                }
+            }
 
             Message::Layout(news) => {
                 if matches!(news, LayoutNews::Chosen(_)) {

@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use vde_core::{Edge, Picture, Secret};
+use vde_core::{Edge, KeyEvent, Picture, Secret};
 use vde_wayland::{Files, Nameplate, Sides, Waker};
 use vde_widgets::{Entry, Question};
 
@@ -54,6 +54,7 @@ pub enum Wish {
     FillTheScreen(bool),
     TakeTheKeys(bool),
     Stay(bool),
+    CarryTheKeyboard,
     Announce(String),
 }
 
@@ -103,6 +104,7 @@ pub(crate) enum Looks<M> {
 #[derive(Debug)]
 pub struct Desk<M> {
     pub(crate) wishes: Vec<Wish>,
+    pub(crate) struck: Vec<KeyEvent>,
     pub(crate) said: Option<String>,
     pub(crate) asked: Option<Question<M>>,
     pub(crate) offered: Option<Offered<M>>,
@@ -192,6 +194,7 @@ impl<M> Desk<M> {
 
         Self {
             wishes: Vec::new(),
+            struck: Vec::new(),
             said: None,
             asked: None,
             offered: None,
@@ -261,6 +264,14 @@ impl<M> Desk<M> {
 
     pub fn takes_the_keys(&mut self, wanted: bool) {
         self.wishes.push(Wish::TakeTheKeys(wanted));
+    }
+
+    pub fn strikes(&mut self, event: KeyEvent) {
+        self.struck.push(event);
+    }
+
+    pub fn carries_the_keyboard(&mut self) {
+        self.wishes.push(Wish::CarryTheKeyboard);
     }
 
     pub fn stays(&mut self, wanted: bool) {

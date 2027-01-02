@@ -400,6 +400,12 @@ thin rails, and lie flat.
 - **Pages of a document** (`Element::Plane`) lie on `floor`, 16 from its edges and 12 apart, with a thin `line` and a soft shade. They are paper: white whatever the theme, until
   the person chooses dark pages. A page that is not drawn sharp yet is shown blurred, never empty where a small picture of it is there, and nothing moves as it becomes sharp. What is found has the tint of `warning`,
   the one that is gone to a stronger one with an edge, and what is chosen that of the accent; on white paper both are as bright as the paper, and the letters stay black.
+- **A keyboard on the screen** has keys 4 apart with corners of 7: what writes is `lifted`, what does something is `raised`, or `ground` where the card below is `raised` itself. One that is held for the next key has the tint of what is
+  chosen, and one that stays until it is pressed again has a line of 2 below its name as well. What Shift gives stands small in the corner. Above the keys are the proposed words, docking or floating, and the cross.
+  Docked its keys lie in the middle and its ground reaches both edges, floating it is a card like a menu.
+- **What floats over the windows** (the floating keyboard by the free part of its head, the click bar by its grip) is carried from there alone and stays where it was let go of, in the same place of a larger or a smaller screen.
+- **A click that is waited for** is a ring around the tip of the pointer, 15 from it and 3.5 thick, dark and half seen at first, that fills with white from the top as a clock goes, so that it is seen on any ground. It comes after
+  120 ms, so that a pointer that only slows down has none.
 - **Nothing here yet**: an icon, a bold line, and a quiet one that says what will come here or what to do.
 - **A message** of a program stands at the foot of its window, in the middle, over nothing that is pressed. A click on it puts it away.
 - **Where something goes** lies at the right of what it comes from, in Archives 280 wide on an `Area` of `Ground::Bar`: the folder as a drop-down, what is in it already at half strength, and

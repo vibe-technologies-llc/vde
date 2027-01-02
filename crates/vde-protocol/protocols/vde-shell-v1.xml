@@ -350,6 +350,91 @@
       <arg name="is_full" type="uint" summary="1 while it is"/>
     </event>
   </interface>
+  <interface name="vde_hands_v1" version="1">
+    <description summary="a keyboard on the screen, and what the next click by resting is">
+      Given to VDE's own programs alone. What is struck counts as struck on a keyboard of the person, so the shortcuts of the desktop
+      hear it as well. Nothing is struck while the session is locked or asleep: the lock has a keyboard of its own.
+    </description>
+    <enum name="error">
+      <entry name="role" value="0" summary="the surface is something else already"/>
+    </enum>
+    <enum name="writes">
+      <description summary="what is typed into"/>
+      <entry name="nothing_told" value="0" summary="a window that says nothing of its text"/>
+      <entry name="text" value="1"/>
+      <entry name="a_secret" value="2" summary="a password or a PIN, of which nothing may be remembered"/>
+    </enum>
+    <enum name="click">
+      <entry name="left" value="0"/>
+      <entry name="right" value="1"/>
+      <entry name="double" value="2"/>
+      <entry name="drag" value="3" summary="the first rest takes hold and the next lets go"/>
+    </enum>
+    <request name="destroy" type="destructor">
+      <description summary="lets go of every key that is still held"/>
+    </request>
+    <request name="get_card">
+      <description summary="takes a surface that lies above the windows and takes no keys">
+        It is one of the notices until lies says more of it.
+      </description>
+      <arg name="id" type="new_id" interface="vde_shell_surface_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="output" type="object" interface="wl_output" allow-null="true"/>
+    </request>
+    <request name="lies">
+      <description summary="says where a surface lies that is worked without taking the keys">
+        The surface is a card of the same connection. From then on it lies above all but the lock, and a press on it neither
+        moves the keys nor closes a menu. Where it floats it keeps clear of the text that is typed into.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="name" type="string" summary="what laid calls it"/>
+      <arg name="kept_free" type="uint" summary="logical pixels along the lower edge that windows are kept off, 0 where it floats"/>
+      <arg name="across" type="uint" summary="thousandths of the free room to its left"/>
+      <arg name="down" type="uint" summary="thousandths of the free room above it"/>
+    </request>
+    <request name="carry">
+      <description summary="lets the pointer or the finger that holds the surface move it, until it lets go"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+    <request name="strike">
+      <description summary="presses a key or lets go of it"/>
+      <arg name="code" type="uint" summary="as the kernel numbers keys"/>
+      <arg name="is_pressed" type="uint"/>
+    </request>
+    <request name="write">
+      <description summary="types a few letters, with whatever keys have them"/>
+      <arg name="text" type="string"/>
+    </request>
+    <request name="click_next">
+      <description summary="says what the pointer does once it rests"/>
+      <arg name="click" type="uint" enum="click"/>
+    </request>
+    <event name="keymap">
+      <description summary="what the keys write, told at first and whenever it changes"/>
+      <arg name="fd" type="fd"/>
+      <arg name="size" type="uint"/>
+    </event>
+    <event name="layout">
+      <description summary="which layout is in use and which modifiers stay on, such as Caps Lock"/>
+      <arg name="layout" type="uint"/>
+      <arg name="locked" type="uint"/>
+    </event>
+    <event name="writes_into">
+      <description summary="says that the next letter begins anew, and into what"/>
+      <arg name="what" type="uint" enum="writes"/>
+    </event>
+    <event name="laid">
+      <description summary="says where the person put a surface"/>
+      <arg name="name" type="string"/>
+      <arg name="across" type="uint"/>
+      <arg name="down" type="uint"/>
+    </event>
+    <event name="clicks_next">
+      <description summary="says what the pointer does once it rests"/>
+      <arg name="click" type="uint" enum="click"/>
+      <arg name="is_holding" type="uint" summary="1 while something is held and dragged"/>
+    </event>
+  </interface>
   <interface name="vde_stuck_keys_v1" version="1">
     <description summary="says which keys stick, for who turned that on">
       Nothing is said while none does. Both numbers are 1 for Shift, 2 for Alt, 4 for Ctrl and 8 for Super, added.

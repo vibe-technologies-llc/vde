@@ -80,6 +80,7 @@ impl Shell {
         self.follow_the_pointer_once_it_rested();
         self.wait_no_longer_for_owed_pictures();
         self.enlarge_the_pointer();
+        self.clicks_once_it_rested();
         self.do_what_the_corner_does();
         self.stop_waiting_for_those_that_filled();
         self.bring_what_is_held_over();
@@ -153,6 +154,7 @@ impl Shell {
             .chain(self.follows_the_pointer_at())
             .chain(self.waits_for_an_owed_picture_until())
             .chain(self.enlarges_the_pointer_next())
+            .chain(self.rests_the_pointer_until())
             .chain(self.does_what_the_corner_does_at())
             .chain(self.indicates_where_it_lands_at())
             .chain(self.stops_waiting_for_one_that_filled_at())

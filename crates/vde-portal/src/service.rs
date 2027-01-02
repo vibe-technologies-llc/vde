@@ -19,6 +19,7 @@ use crate::{
     controlling::RemoteDesktop,
     error::{Error, Result},
     files::{self, How, Options, Results},
+    hands::Tools,
     keys::{Given, GlobalShortcuts, Keys},
     leave,
     looks::{self, Changed, Looks},
@@ -537,6 +538,7 @@ pub fn tells_of_changes(
     let initial = Settings::load().unwrap_or_default();
     let mut bound = Given::from(&initial);
     let mut rest = initial.rest;
+    let tools = Tools::default();
 
     loop {
         let settings = Settings::load();
@@ -552,6 +554,7 @@ pub fn tells_of_changes(
             refusals.settled(&settings.powers);
             reading.settled(settings.ease.reads_the_screen);
             mice.settled(&settings.mice);
+            tools.settled(&settings.ease);
             settles_who_may_control_and_take_the_input(bus, settings);
             wants.settled(&settings.powers);
             pads.settled(&settings.gamepads, &settings.macros);

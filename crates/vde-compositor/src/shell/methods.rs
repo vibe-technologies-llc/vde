@@ -360,7 +360,9 @@ impl Shell {
             })
         };
 
-        self.is_an_input_popup(root) || self.is_a_part_without_keys(root) && types()
+        self.is_an_input_popup(root)
+            || self.is_a_keyboard(root)
+            || self.is_a_part_without_keys(root) && types()
     }
 
     pub(super) fn forget_the_input_popups_on(&mut self, id: SurfaceId) {

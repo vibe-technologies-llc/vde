@@ -2177,6 +2177,7 @@ impl Graphics {
             exactly_at: [x, y],
             look,
             larger_by,
+            rested,
             is_where_the_input_said,
             ..
         } = shell.pointer()?;
@@ -2193,6 +2194,18 @@ impl Graphics {
             stored,
         } = match look {
             Look::Nothing => return None,
+
+            Look::Shape(_) | Look::Surface { .. }
+                if let Some(share) = rested.filter(|_| larger_by <= 1.0) =>
+            {
+                let shape = match look {
+                    Look::Shape(shape) => shape,
+                    _ => Shape::Default,
+                };
+
+                monitor.shapes.ringed(shape, share, &self.renderer).ok()?
+            }
+
             Look::Surface { .. } if larger_by > 1.0 => monitor
                 .shapes
                 .shaped(Shape::Default, larger_by, now, &self.renderer)

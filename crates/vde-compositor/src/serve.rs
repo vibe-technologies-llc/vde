@@ -21,14 +21,14 @@ use vde_color::{Filter, Measured, Sight};
 use vde_config::{
     Bindings, Clicks, Colours, Console, Does, DrawingTablet, Keyboard, NightLight, Numbered, Opens,
     Pace, PenButton, Pointer, Settings, Stands, SuperAlone, SuperScroll, THE_COLOR_PICKER,
-    THE_SECOND_SCREEN, THE_TASK_MANAGER, Text, TitleBars, TitleButtons, Trial, Varies, Watch, When,
-    WishedMode, X11Scale, repeated_by,
+    THE_SCREEN_KEYBOARD, THE_SECOND_SCREEN, THE_TASK_MANAGER, Text, TitleBars, TitleButtons, Trial,
+    Varies, Watch, When, WishedMode, X11Scale, repeated_by,
 };
 use vde_core::{Edge, Scale};
 use vde_dates::{Place, ZoneWatch, warmth_changes_after};
 use vde_input::{
     Chords, Command, Gesture, Input, Keys, Knob, Lights, Manner, Manners, PenManner, Shortcuts,
-    Steady, Struck, TabletDevice, Touch, TouchManner, Ways, is_held_with_others,
+    Steady, Steer, Steering, Struck, TabletDevice, Touch, TouchManner, Ways, is_held_with_others,
 };
 use vde_protocol::server::vde_shell_v1::Way;
 use vde_render::Writing;
@@ -110,6 +110,7 @@ struct Server {
     lens: Lens,
     scrolled_by: f64,
     steady: Steady,
+    steering: Steering,
     alarm: Option<Alarm>,
     measures: Option<Measures>,
     profiles: Profiles,
@@ -291,6 +292,7 @@ impl Server {
             lens: Lens::default(),
             scrolled_by: 0.0,
             steady: Steady::default(),
+            steering: Steering::default(),
             alarm: Alarm::new()
                 .inspect_err(|error| {
                     tracing::warn!(
@@ -367,16 +369,25 @@ impl Server {
             .chain(self.dusk.due())
             .chain(self.wayland.lets_in_again_at(now))
             .chain(self.steady.due())
+            .chain(self.steering.due())
             .chain(self.lens.is_gliding(now).then(|| now + BETWEEN_GLIDES))
             .min();
         let sources = self.wait(next.map(|next| next.saturating_sub(now)))?;
 
         self.tell_the_time();
 
+        if self.heed_what_was_struck_on_the_screen() == Course::Leave {
+            return Ok(Course::Leave);
+        }
+
         for source in sources {
             if self.hear(source)? == Course::Leave {
                 return Ok(Course::Leave);
             }
+        }
+
+        if self.heed_what_was_struck_on_the_screen() == Course::Leave {
+            return Ok(Course::Leave);
         }
 
         if self.hear_what_is_due() == Course::Leave {
@@ -1358,6 +1369,35 @@ impl Server {
     fn let_go_of_the_shortcuts(&mut self) {
         self.shortcuts.let_go();
         self.steady.let_go();
+
+        let let_go = self.steering.let_go();
+
+        self.heed_the_inputs(at_this_time(let_go));
+    }
+
+    fn heed_what_was_struck_on_the_screen(&mut self) -> Course {
+        let struck = self.wayland.shell.what_was_struck();
+
+        if struck.is_empty() {
+            return Course::Stay;
+        }
+
+        let mut heard = Vec::with_capacity(struck.len());
+
+        for (at, input) in at_this_time(struck) {
+            heard.push((at, input));
+
+            if let Input::Button { code, is_pressed } = input {
+                let let_go = self.steady.clicked(Struck { code, is_pressed });
+
+                heard.extend(let_go.into_iter().map(|struck| (at, typed(struck))));
+            }
+        }
+
+        let course = self.heed_the_inputs(heard);
+
+        self.wayland.shell.what_was_struck_is_heard();
+        course
     }
 
     fn steady_the_keys(&mut self) {
@@ -1368,14 +1408,13 @@ impl Server {
             rests_for: ease.rests_for(),
         });
 
-        let at = now();
+        let steered = self
+            .steering
+            .behaves(ease.steers_by_the_number_pad, ease.steers_at());
 
-        self.heed_the_inputs(
-            let_go
-                .into_iter()
-                .map(|struck| (at, typed(struck)))
-                .collect(),
-        );
+        self.heed_the_inputs(at_this_time(
+            let_go.into_iter().map(typed).chain(steered).collect(),
+        ));
     }
 
     fn tell_the_shell(&mut self) {
@@ -1396,6 +1435,7 @@ impl Server {
         );
         shell.darkens_the_unused(self.settings.windows.darkens_unused);
         shell.enlarges_a_shaken_pointer(self.settings.ease.enlarges_a_shaken_pointer);
+        shell.clicks_by_resting(self.settings.ease.clicks_once_rested_for());
         shell.has_corners_that_do(self.settings.corners);
         shell.has_desks(
             self.settings.desks.there_are(),
@@ -1544,7 +1584,12 @@ impl Server {
                 Input::Key { code, is_pressed } => {
                     let struck = self.steady.heard(Struck { code, is_pressed }, now);
 
-                    steadied.extend(struck.into_iter().map(at_the_same_time));
+                    steadied.extend(
+                        struck
+                            .into_iter()
+                            .flat_map(|struck| self.steered(struck, now))
+                            .map(|input| (at, input)),
+                    );
                 }
 
                 Input::Button { code, is_pressed } => {
@@ -1561,6 +1606,14 @@ impl Server {
         steadied
     }
 
+    fn steered(&mut self, struck: Struck, now: Duration) -> Vec<Input> {
+        let are_numbers_typed = self.wayland.shell.lights().numbers;
+
+        self.steering
+            .heard(struck, are_numbers_typed, now)
+            .unwrap_or_else(|| vec![typed(struck)])
+    }
+
     fn hear_what_is_due(&mut self) -> Course {
         let now = now();
         let due: Vec<(Duration, Input)> = self
@@ -1574,7 +1627,20 @@ impl Server {
         let mut due = self.steadied(due);
         let struck = self.steady.strikes(now);
 
-        due.extend(struck.into_iter().map(|struck| (now, typed(struck))));
+        for struck in struck {
+            due.extend(
+                self.steered(struck, now)
+                    .into_iter()
+                    .map(|input| (now, input)),
+            );
+        }
+
+        due.extend(
+            self.steering
+                .moves(now)
+                .into_iter()
+                .map(|input| (now, input)),
+        );
         self.heed_the_inputs(due)
     }
 
@@ -1738,6 +1804,7 @@ impl Server {
                             | Command::Reduce
                             | Command::ShowTheUsualSize
                             | Command::TurnTheScreenReader
+                            | Command::SteerThePointer { .. }
                     )
                 );
 
@@ -1821,6 +1888,16 @@ impl Server {
 
                 Some(Command::TurnTheScreenReader) => {
                     self.wayland.shell.asks_for_the_screen_reader();
+                }
+
+                Some(Command::TurnTheScreenKeyboard) => {
+                    self.wayland.shell.begin_a_program(THE_SCREEN_KEYBOARD);
+                }
+
+                Some(Command::SteerThePointer { steer, is_pressed }) => {
+                    for input in self.steering.steered(steer, is_pressed, now()) {
+                        self.wayland.shell.hear(input, now());
+                    }
                 }
 
                 Some(Command::Search) => self.wayland.shell.search(),
@@ -2272,6 +2349,13 @@ const fn turned(knob: Knob) -> Command {
     }
 }
 
+const fn steered(steer: Steer) -> Command {
+    Command::SteerThePointer {
+        steer,
+        is_pressed: true,
+    }
+}
+
 const fn command_of(does: Does) -> Command {
     match does {
         Does::Close => Command::CloseTheWindow,
@@ -2358,6 +2442,13 @@ const fn command_of(does: Does) -> Command {
         Does::UsualSize => Command::ShowTheUsualSize,
         Does::ScreenReader => Command::TurnTheScreenReader,
         Does::StopMacros => Command::StopMacros,
+        Does::ScreenKeyboard => Command::TurnTheScreenKeyboard,
+        Does::PointerLeft => steered(Steer::Goes { right: -1, down: 0 }),
+        Does::PointerRight => steered(Steer::Goes { right: 1, down: 0 }),
+        Does::PointerUp => steered(Steer::Goes { right: 0, down: -1 }),
+        Does::PointerDown => steered(Steer::Goes { right: 0, down: 1 }),
+        Does::PointerClick => steered(Steer::Presses),
+        Does::PointerRightClick => steered(Steer::PressesRight),
     }
 }
 
@@ -2549,6 +2640,12 @@ fn pen_manner_of(wished: &DrawingTablet) -> PenManner {
 
 const fn typed(Struck { code, is_pressed }: Struck) -> Input {
     Input::Key { code, is_pressed }
+}
+
+fn at_this_time(inputs: Vec<Input>) -> Vec<(Duration, Input)> {
+    let at = now();
+
+    inputs.into_iter().map(|input| (at, input)).collect()
 }
 
 pub fn now() -> Duration {

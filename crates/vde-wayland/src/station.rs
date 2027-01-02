@@ -1,5 +1,6 @@
 use vde_core::{Edge, Rect};
 use vde_protocol::client::{
+    vde_hands_v1::VdeHandsV1,
     vde_shell_surface_v1::{Hiding, VdeShellSurfaceV1},
     vde_shell_v1::{self, VdeShellV1},
 };
@@ -176,6 +177,10 @@ impl Station {
             return Ok(Frame::Cover(cover));
         }
 
+        if self == Self::Notices && !is_a_part() {
+            return card(surface, output.as_ref(), globals, queue).map(Frame::Part);
+        }
+
         let shell: VdeShellV1 = globals
             .bind(queue, 1..=2, ())
             .map_err(|_| Error::NotOffered {
@@ -259,6 +264,21 @@ fn lies_at_the_top_without_the_keys(level: &ZwlrLayerSurfaceV1) {
     level.set_anchor(Anchor::Top | Anchor::Left | Anchor::Right);
     level.set_size(0, HEIGHT);
     level.set_keyboard_interactivity(KeyboardInteractivity::None);
+}
+
+fn card(
+    surface: &WlSurface,
+    output: Option<&WlOutput>,
+    globals: &Globals,
+    queue: &QueueHandle<State>,
+) -> Result<VdeShellSurfaceV1> {
+    let hands: VdeHandsV1 = globals
+        .bind(queue, 1..=1, ())
+        .map_err(|_| Error::NotOffered {
+            interface: VdeHandsV1::interface().name,
+        })?;
+
+    Ok(hands.get_card(surface, output, queue, ()))
 }
 
 const fn named(edge: Edge) -> vde_shell_v1::Edge {

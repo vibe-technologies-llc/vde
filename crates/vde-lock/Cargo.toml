@@ -12,6 +12,7 @@ thiserror.workspace = true
 vde-config.workspace = true
 vde-core.workspace = true
 vde-dates.workspace = true
+vde-keys.workspace = true
 vde-password.workspace = true
 vde-picture.workspace = true
 vde-scenery.workspace = true
@@ -22,6 +23,7 @@ vde-words.workspace = true
 
 [dev-dependencies]
 vde-greet.workspace = true
+vde-keys = { workspace = true, features = ["stand-in"] }
 vde-status = { workspace = true, features = ["stand-in"] }
 
 [build-dependencies]

@@ -1,0 +1,9 @@
+float = Undock
+dock = Dock at the bottom
+turn-off = Turn off
+move-it = Move
+click-bar = Next click
+click-left = Left
+click-right = Right
+click-double = Double
+click-drag = Drag

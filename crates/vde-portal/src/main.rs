@@ -7,6 +7,7 @@ mod eis;
 mod error;
 mod files;
 mod focus;
+mod hands;
 mod keys;
 mod leave;
 mod looks;

@@ -6,6 +6,7 @@ use vde_core::{Chord, Holding, Key, Modifiers};
 pub const THE_TASK_MANAGER: &str = "vde:task-manager";
 pub const THE_SECOND_SCREEN: &str = "vde:second-screen";
 pub const THE_COLOR_PICKER: &str = "vde:color-picker";
+pub const THE_SCREEN_KEYBOARD: &str = "vde:screen-keyboard";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -66,6 +67,13 @@ pub enum Does {
     UsualSize,
     ScreenReader,
     StopMacros,
+    ScreenKeyboard,
+    PointerLeft,
+    PointerRight,
+    PointerUp,
+    PointerDown,
+    PointerClick,
+    PointerRightClick,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -206,7 +214,7 @@ impl Numbers {
 }
 
 impl Does {
-    pub const ALL: [Self; 56] = [
+    pub const ALL: [Self; 63] = [
         Self::SwitchWindows,
         Self::SwitchWindowsBack,
         Self::SwitchWindowsOfTheProgram,
@@ -263,6 +271,13 @@ impl Does {
         Self::UsualSize,
         Self::ScreenReader,
         Self::StopMacros,
+        Self::ScreenKeyboard,
+        Self::PointerLeft,
+        Self::PointerRight,
+        Self::PointerUp,
+        Self::PointerDown,
+        Self::PointerClick,
+        Self::PointerRightClick,
     ];
 
     const fn written(self) -> &'static str {
@@ -323,6 +338,13 @@ impl Does {
             Self::UsualSize => "super+0",
             Self::ScreenReader => "super+alt+s",
             Self::StopMacros => "ctrl+super+escape",
+            Self::ScreenKeyboard => "super+alt+k",
+            Self::PointerLeft
+            | Self::PointerRight
+            | Self::PointerUp
+            | Self::PointerDown
+            | Self::PointerClick
+            | Self::PointerRightClick => "",
         }
     }
 
@@ -477,8 +499,23 @@ mod tests {
     fn everything_has_a_key_of_its_own_from_the_start() {
         let mut seen = Vec::new();
 
+        let has_none = [
+            Does::PointerLeft,
+            Does::PointerRight,
+            Does::PointerUp,
+            Does::PointerDown,
+            Does::PointerClick,
+            Does::PointerRightClick,
+        ];
+
         for does in Does::ALL {
             let usual = does.usual();
+
+            if has_none.contains(&does) {
+                assert!(usual.is_empty(), "{does:?}");
+
+                continue;
+            }
 
             assert_eq!(usual.len(), does.written().split(' ').count(), "{does:?}");
             assert!(usual.iter().all(|chord| !seen.contains(chord)), "{does:?}");

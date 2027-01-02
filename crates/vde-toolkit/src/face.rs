@@ -1141,6 +1141,11 @@ impl<A: App> Face<A> {
     }
 
     pub(crate) fn take_back(&mut self, now: Instant) {
+        for event in std::mem::take(&mut self.desk.struck) {
+            self.typed(&event, now);
+            drop(Secret::new(event.text));
+        }
+
         if let Some(text) = self.desk.said.take() {
             self.message = Some(Message::new(&text, now));
         }
@@ -2228,6 +2233,14 @@ impl<A: App> Face<A> {
             return;
         }
 
+        if matches!(self.app.place(), Place::Keyboard { .. }) {
+            let window = self.extent.window();
+            let card = self.app.card(window, &self.measure).unwrap_or(window);
+
+            self.takes = vec![self.extent.on_the_surface(card)];
+            return;
+        }
+
         if !self.app.place().shows_cards() {
             return;
         }
@@ -2251,6 +2264,7 @@ impl<A: App> Face<A> {
 
     pub fn takes_input_at(&self) -> Option<&[vde_core::Rect]> {
         let is_taken_in_parts = self.app.place().shows_cards()
+            || matches!(self.app.place(), Place::Keyboard { .. })
             || self.is_afloat()
             || self.card_of_a_prompt_that_waits().is_some();
 
@@ -2315,14 +2329,18 @@ impl<A: App> Face<A> {
     pub fn is_see_through(&self) -> bool {
         matches!(
             self.app.place(),
-            Place::Overlay | Place::Notices | Place::Level | Place::List
+            Place::Overlay | Place::Notices | Place::Level | Place::List | Place::Keyboard { .. }
         ) || self.is_afloat()
     }
 
     pub fn height_of_the_page(&self) -> Option<u32> {
         let place = self.app.place();
 
-        matches!(place, Place::Notices | Place::Level | Place::List).then(|| {
+        matches!(
+            place,
+            Place::Notices | Place::Level | Place::List | Place::Keyboard { .. }
+        )
+        .then(|| {
             let width = self.extent.window().width;
             let height = Page::height_of(&self.view, width, around(place), &self.measure);
 
@@ -2377,6 +2395,7 @@ fn worn_at(place: Place, theme: Theme) -> Wear {
         | Place::Notices
         | Place::Level
         | Place::List
+        | Place::Keyboard { .. }
         | Place::NoneYet => wear,
     }
 }
@@ -2384,7 +2403,7 @@ fn worn_at(place: Place, theme: Theme) -> Wear {
 const fn around(place: Place) -> (f32, f32) {
     match place {
         Place::Window | Place::Overlay | Place::Lock | Place::NoneYet => (AROUND, AROUND),
-        Place::Wallpaper | Place::Cover => (0.0, 0.0),
+        Place::Wallpaper | Place::Cover | Place::Keyboard { .. } => (0.0, 0.0),
         Place::Notices => (8.0, 8.0),
         Place::Level | Place::List => (12.0, 12.0),
 

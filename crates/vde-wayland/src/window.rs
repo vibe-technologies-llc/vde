@@ -15,7 +15,7 @@ use rustix::{
 };
 use vde_core::{DmaBuf, Pixels, Rect, Secret};
 use vde_protocol::{
-    client::{vde_asking_v1::VdeAskingV1, vde_shell_v1::VdeShellV1},
+    client::{vde_asking_v1::VdeAskingV1, vde_hands_v1::VdeHandsV1, vde_shell_v1::VdeShellV1},
     session_management::client::xdg_session_manager_v1::Reason,
 };
 use wayland_client::{
@@ -228,6 +228,7 @@ pub struct Window {
     shm: Option<WlShm>,
     carried: Option<Seen>,
     asking: Option<VdeAskingV1>,
+    hands: Option<VdeHandsV1>,
     maker: Option<Maker>,
     chief: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
     takes_all: Option<ZwpKeyboardShortcutsInhibitorV1>,
@@ -645,6 +646,7 @@ impl Window {
             shm,
             carried: None,
             asking: None,
+            hands: None,
             maker,
             chief,
             takes_all: None,
@@ -936,6 +938,35 @@ impl Window {
         {
             asking.hang(&self.canvas.surface, window.to_owned());
         }
+    }
+
+    pub fn is_typed_with(&mut self, name: &str, kept_free: u32, (across, down): (u32, u32)) {
+        if self.hands.is_none() {
+            self.hands = self.said_to_have_hands();
+        }
+
+        if let Some(hands) = &self.hands {
+            hands.lies(
+                &self.canvas.surface,
+                name.to_owned(),
+                kept_free,
+                across,
+                down,
+            );
+        }
+    }
+
+    pub fn is_carried_as_a_keyboard(&self) {
+        if let Some(hands) = &self.hands {
+            hands.carry(&self.canvas.surface);
+        }
+    }
+
+    fn said_to_have_hands(&self) -> Option<VdeHandsV1> {
+        let handle = self.queue.handle();
+        let (globals, _queue) = Globals::offered::<State>(&self.connection).ok()?;
+
+        globals.bind::<VdeHandsV1, _, _>(&handle, 1..=1, ()).ok()
     }
 
     fn said_to_ask(&self) -> Option<VdeAskingV1> {

@@ -74,6 +74,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-core",
             "vde-dates",
             "vde-greet",
+            "vde-keys",
             "vde-password",
             "vde-picture",
             "vde-programs",
@@ -92,6 +93,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-core",
             "vde-dates",
             "vde-greet",
+            "vde-keys",
             "vde-password",
             "vde-picture",
             "vde-scenery",
@@ -194,6 +196,21 @@ const ALLOWED: Allowed<'static> = &[
             "vde-greet",
             "vde-picture",
             "vde-scenery",
+            "vde-toolkit",
+            "vde-words",
+            "vde-words-build",
+        ],
+    ),
+    (
+        "vde-keys",
+        &["vde-core", "vde-toolkit", "vde-words", "vde-words-build"],
+    ),
+    (
+        "vde-hands",
+        &[
+            "vde-core",
+            "vde-keys",
+            "vde-picture",
             "vde-toolkit",
             "vde-words",
             "vde-words-build",
@@ -823,7 +840,7 @@ fn the_graph_reaches_only_crates_it_places() {
     }
 }
 
-const PROCESSES: [&str; 40] = [
+const PROCESSES: [&str; 41] = [
     "vde-afar",
     "vde-archive",
     "vde-askpass",
@@ -843,6 +860,7 @@ const PROCESSES: [&str; 40] = [
     "vde-film",
     "vde-fonts",
     "vde-greeter",
+    "vde-hands",
     "vde-helper",
     "vde-keyring",
     "vde-launcher",

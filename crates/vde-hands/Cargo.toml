@@ -1,0 +1,22 @@
+[package]
+name = "vde-hands"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+vde-core.workspace = true
+vde-keys.workspace = true
+vde-toolkit.workspace = true
+vde-words.workspace = true
+
+[dev-dependencies]
+vde-keys = { workspace = true, features = ["stand-in"] }
+vde-picture.workspace = true
+
+[build-dependencies]
+vde-words-build.workspace = true
+
+[lints]
+workspace = true

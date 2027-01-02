@@ -9,6 +9,7 @@ use parking_lot::Mutex;
 use vde_core::{Rect, Stroke};
 use vde_protocol::client::{
     vde_asking_v1::VdeAskingV1,
+    vde_hands_v1::VdeHandsV1,
     vde_shell_surface_v1::{self, VdeShellSurfaceV1},
     vde_shell_v1::VdeShellV1,
 };
@@ -1163,6 +1164,7 @@ delegate_noop!(State: ignore ZwpLinuxDmabufV1);
 delegate_noop!(State: ignore ZwpLinuxBufferParamsV1);
 delegate_noop!(State: ignore WlOutput);
 delegate_noop!(State: VdeShellV1);
+delegate_noop!(State: ignore VdeHandsV1);
 
 fn layouts_in(table: &[u8]) -> Vec<(u32, u64)> {
     table

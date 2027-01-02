@@ -5,12 +5,16 @@ use std::{
 };
 
 use vde_core::{Pixels, Secret, Size};
+use vde_keys::stand_in;
 use vde_password::{Checker, People};
 use vde_picture::write_a_png;
 use vde_status::{
     Battery, KeyStands, Link, Playing, Power, Proves, Scan, SigningIn, Slip, Touched,
 };
-use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearance};
+use vde_toolkit::{
+    Offscreen, Stroke, config::Settings, render::Renderer, theme::Appearance, wayland::ForTheHands,
+    widgets::Measure,
+};
 use vde_words::Language;
 
 use crate::{
@@ -104,6 +108,10 @@ const LOOKS: [(&str, Appearance, Language); 3] = [
 ];
 
 fn drawn(states: &[(&str, Vec<Message>)]) {
+    drawn_at((1280, 800), states);
+}
+
+fn drawn_at((width, height): (u32, u32), states: &[(&str, Vec<Message>)]) {
     fs::create_dir_all(INTO).unwrap();
 
     let renderer = Renderer::open_to_draw().unwrap();
@@ -121,7 +129,7 @@ fn drawn(states: &[(&str, Vec<Message>)]) {
             let measure = Offscreen::<Lock>::measure_of(&renderer, &settings);
             let mut window = Offscreen::of(Lock::new(way(), None), &settings, measure);
 
-            window.is_sized(1280, 800);
+            window.is_sized(width, height);
 
             for message in said {
                 window.says(message.clone());
@@ -276,4 +284,57 @@ fn the_lock_is_drawn_as_it_was_designed() {
             write_a_png(&pixels, File::create(path).unwrap()).unwrap();
         }
     }
+}
+
+fn keymap() -> Message {
+    Message::Hands(ForTheHands::Keymap(stand_in::keymap("us")))
+}
+
+fn taps(row: f32, units: f32) -> [Message; 2] {
+    let (across, down) = (units / vde_keys::UNITS_ACROSS, (row + 0.5) / vde_keys::ROWS);
+
+    [
+        Message::Stroked(Stroke::Begins { across, down }),
+        Message::Stroked(Stroke::Ends),
+    ]
+}
+
+#[test]
+fn a_password_is_typed_with_the_keyboard_on_the_lock_itself() {
+    const SHIFT: (f32, f32) = (3.0, 1.0);
+    const Q: (f32, f32) = (1.0, 2.0);
+    const W: (f32, f32) = (1.0, 3.0);
+    const BACKSPACE: (f32, f32) = (0.0, 14.8);
+
+    let settings = Settings::default();
+    let mut window = Offscreen::of(
+        Lock::new(way(), None),
+        &settings,
+        Measure::like(1.0, 8.0, 17.0),
+    );
+
+    window.is_sized(1280, 800);
+    window.says(keymap());
+    window.says(Message::TurnsTheKeys);
+
+    for (row, units) in [SHIFT, Q, W, W, BACKSPACE] {
+        for message in taps(row, units) {
+            window.says(message);
+        }
+    }
+
+    assert_eq!(window.app().typed.reveal(), "Qw");
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_lock_with_a_keyboard_is_drawn() {
+    let said = vec![
+        keymap(),
+        Message::TurnsTheKeys,
+        Message::Typed(Secret::of("harbour")),
+    ];
+
+    drawn(&[("keyboard", said.clone())]);
+    drawn_at((1280, 720), &[("keyboard-low", said)]);
 }

@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use vde_config::{
-    Colours, Does, Ease, Flash, FocusRing, Hearing, LetterSpacing, LineSpacing, MagnifierShape,
-    Settings,
+    Bindings, Colours, Does, Ease, Flash, FocusRing, Hearing, KeyboardSize, LetterSpacing,
+    LineSpacing, MagnifierShape, Settings,
 };
 use vde_core::Rgb;
 use vde_toolkit::{
@@ -99,6 +99,8 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     .collect();
     let hearing = of_hearing(sheet);
     let typing = of_typing(sheet);
+    let on_the_screen = on_the_screen(sheet, &keys);
+    let without_a_mouse = pointer(sheet, &keys);
     let reader = vec![
         sheet.switch(
             words::ease_screen_reader(),
@@ -121,6 +123,8 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     sheet.group(words::ease_group_magnifier(), magnifier);
     sheet.group(words::ease_group_hearing(), hearing);
     sheet.group(words::ease_group_typing_and_pointer(), typing);
+    sheet.group(words::ease_group_screen_keyboard(), on_the_screen);
+    sheet.group(words::ease_group_without_a_mouse(), without_a_mouse);
 }
 
 fn of_seeing(sheet: &mut Sheet) -> Vec<Row> {
@@ -337,6 +341,105 @@ fn balance(sheet: &mut Sheet) -> Row {
             undo.map(Into::into),
         ),
     )
+}
+
+fn on_the_screen(sheet: &mut Sheet, keys: &Bindings) -> Vec<Row> {
+    let mut rows = vec![
+        sheet.switch(
+            words::ease_screen_keyboard(),
+            words::ease_screen_keyboard_about(),
+            |settings| &mut settings.ease.types_on_the_screen,
+        ),
+        shortcuts::row_of(sheet, keys, Does::ScreenKeyboard),
+    ];
+
+    if sheet.now(|settings| &mut settings.ease.types_on_the_screen) {
+        rows.extend([
+            sheet.choice(
+                words::ease_screen_keyboard_size(),
+                "",
+                &[
+                    (words::ease_screen_keyboard_small(), KeyboardSize::Small),
+                    (words::ease_screen_keyboard_usual(), KeyboardSize::Usual),
+                    (words::ease_screen_keyboard_large(), KeyboardSize::Large),
+                ],
+                |settings| &mut settings.ease.keyboard_size,
+            ),
+            sheet.choice(
+                words::ease_screen_keyboard_place(),
+                words::ease_screen_keyboard_place_about(),
+                &[
+                    (words::ease_screen_keyboard_docked(), false),
+                    (words::ease_screen_keyboard_floating(), true),
+                ],
+                |settings| &mut settings.ease.does_the_keyboard_float,
+            ),
+            sheet.switch(
+                words::ease_screen_keyboard_words(),
+                words::ease_screen_keyboard_words_about(),
+                |settings| &mut settings.ease.proposes_words,
+            ),
+        ]);
+    }
+
+    rows
+}
+
+fn pointer(sheet: &mut Sheet, keys: &Bindings) -> Vec<Row> {
+    let [slowest, fastest] = Ease::SPEEDS;
+    let [shortest, longest] = Ease::RESTS;
+
+    let mut rows = vec![sheet.switch(
+        words::ease_number_pad(),
+        words::ease_number_pad_about(),
+        |settings| &mut settings.ease.steers_by_the_number_pad,
+    )];
+
+    rows.extend(
+        [
+            Does::PointerLeft,
+            Does::PointerRight,
+            Does::PointerUp,
+            Does::PointerDown,
+            Does::PointerClick,
+            Does::PointerRightClick,
+        ]
+        .map(|does| shortcuts::row_of(sheet, keys, does)),
+    );
+    rows.extend([
+        sheet.number(
+            words::ease_pointer_speed(),
+            words::ease_pointer_speed_about(),
+            Reach {
+                least: slowest,
+                most: fastest,
+                step: 100.0,
+                unit: "px/s",
+            },
+            |settings| &mut settings.ease.steers_at,
+        ),
+        sheet.switch(
+            words::ease_resting_clicks(),
+            words::ease_resting_clicks_about(),
+            |settings| &mut settings.ease.clicks_by_resting,
+        ),
+    ]);
+
+    if sheet.now(|settings| &mut settings.ease.clicks_by_resting) {
+        rows.push(sheet.number(
+            words::ease_resting_time(),
+            words::ease_resting_time_about(),
+            Reach {
+                least: shortest,
+                most: longest,
+                step: 50.0,
+                unit: "ms",
+            },
+            |settings| &mut settings.ease.clicks_after,
+        ));
+    }
+
+    rows
 }
 
 fn told(name: &str, how: &str) -> Row {
