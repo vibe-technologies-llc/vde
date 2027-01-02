@@ -1,11 +1,7 @@
 use std::{env, fs, process};
 
 use vde_core::{Key, Modifiers};
-use vde_toolkit::{
-    GridAt, GridSaid,
-    render::{CellText, Underlined},
-    wayland::PointerButton,
-};
+use vde_toolkit::{GridAt, GridSaid, render::Underlined, wayland::PointerButton};
 
 use super::{Window, at, says, strike, wait_for, wait_for_text, window};
 use crate::{
@@ -175,18 +171,10 @@ fn a_link_is_chosen_by_the_letters_over_it() {
     wait_for(&mut window, |window| pane(window).is_labelled());
     window.hears_what_is_posted();
 
-    let labels: Vec<CellText> = [0, 1]
-        .map(|row| {
-            pane(&window).screen().cells().rows[row]
-                .letters
-                .last()
-                .unwrap()
-                .text
-                .clone()
-        })
-        .to_vec();
-
-    assert_eq!(labels, [CellText::Letter('s'), CellText::Letter('a')]);
+    assert_eq!(
+        pane(&window).first_and_last_label(),
+        Some(("A".to_owned(), "S".to_owned()))
+    );
 
     let typed = GridSaid::Key(vde_core::KeyEvent::pressed(
         Key::Letter('s'),

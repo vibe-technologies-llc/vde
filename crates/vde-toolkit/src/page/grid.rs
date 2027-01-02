@@ -3,7 +3,7 @@ use vde_widgets::{Lettered, Rect, Shape, Word, named};
 
 use super::{Bar, BarOf, Deed, LANE, Pen, Region};
 use crate::{
-    grid::{Grid, LaidGrid},
+    grid::{Grid, GridLaid, LaidGrid},
     heard::Label,
 };
 
@@ -12,13 +12,18 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let who = named(("grid", &grid.key));
         let letters = self.on.measure.cells_of(&grid.cells.lettered);
         let cell = (letters.width.max(1.0), letters.height.max(1.0));
-        let around = self.on.of(grid.around);
+        let (across, down) = (self.on.of(grid.around.0), self.on.of(grid.around.1));
+
+        let gives_way = self
+            .on
+            .of(grid.down.by)
+            .min(grid.down.free_rows.max(0.0) * cell.1);
 
         let area = Rect::new(
-            (rect.x + around).round(),
-            (rect.y + around).round(),
-            (rect.width - 2.0 * around).max(cell.0),
-            (rect.height - 2.0 * around).max(cell.1),
+            (rect.x + across).round(),
+            (rect.y + down + gives_way).round(),
+            (rect.width - 2.0 * across).max(cell.0),
+            (rect.height - 2.0 * down).max(cell.1),
         );
         let laid = LaidGrid {
             who,
@@ -39,7 +44,21 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             ..area
         };
 
+        let told = GridLaid {
+            whole: rect,
+            rows: written,
+            cell,
+            shift: grid.cells.shift,
+            has_its_menu_open: self.look.marked.is_some_and(|marked| marked.who == who),
+        };
+
         self.on.fill(rect, grid.ground, 0.0);
+
+        let clip = self.on.clip_within(rect);
+
+        if let Some(draw) = &grid.beneath {
+            draw(told, self.on);
+        }
 
         let outer = self.on.clip_within(Rect {
             x: rect.x,
@@ -59,11 +78,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         self.on.clip_to(outer);
 
-        let region = self.draw_the_bar_of(grid, rect, cell.1);
-
         if let Some(draw) = &grid.over {
-            draw(rect, self.on);
+            draw(told, self.on);
         }
+
+        self.on.clip_to(clip);
+
+        let region = self.draw_the_bar_of(grid, rect, cell.1);
 
         self.grids.push(LaidGrid { region, ..laid });
         self.call(who, || {

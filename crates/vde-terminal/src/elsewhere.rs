@@ -365,6 +365,35 @@ fn names(title: &str, host: &Host) -> bool {
     })
 }
 
+pub fn folder_of_a_prompt(title: &str) -> Option<&str> {
+    let title = title.trim();
+    let is_a_path = |text: &&str| {
+        *text == "~" || (text.starts_with('/') || text.starts_with("~/")) && !text.contains(' ')
+    };
+
+    Some(title).filter(is_a_path).or_else(|| {
+        let (who, path) = title.split_once(':')?;
+        let is_a_person = who.contains('@') && !who.contains(char::is_whitespace);
+
+        Some(path.trim_start()).filter(|path| is_a_person && is_a_path(path))
+    })
+}
+
+pub fn name_of_a_folder(path: &str) -> Name {
+    let last = path
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|last| !last.is_empty())
+        .unwrap_or("/");
+
+    Name {
+        what: last.to_owned(),
+        folder: None,
+        whole: path.to_owned(),
+    }
+}
+
 pub fn titled(title: &str, program: &str, host: Option<&Host>) -> (String, Name) {
     let name = Name::of(title, program, "");
     let Some(host) = host.filter(|host| !names(title, host)) else {

@@ -928,6 +928,14 @@ impl Settings {
                 ),
             ),
             (
+                ["terminal", "tabs"],
+                unless_usual(&self.terminal.tabs, &usual.terminal.tabs),
+            ),
+            (
+                ["terminal", "sidebar"],
+                unless_usual(&self.terminal.sidebar, &usual.terminal.sidebar),
+            ),
+            (
                 ["tasks", "each-core"],
                 unless_usual(&self.tasks.shows_each_core, &usual.tasks.shows_each_core),
             ),
@@ -2519,10 +2527,10 @@ mod tests {
         QuickTile, RemoteControl, Resampling, Rest, Rule, Ruled, Screen, ScreenWallpaper, Session,
         SessionPart, Settings, SideBySide, SidePart, Sorted, Sound, Start, StartButton, StartPage,
         StartPart, StartPlace, StartStands, StickSettings, Strangers, Stroked, SuperAlone,
-        SuperScroll, Switcher, Tasks, Tenths, Terminal, TerminalCursor, TerminalRightClick, Text,
-        Tiles, Time, TipFeel, TitleBars, TitleButtons, Touchpad, Touchscreen, TriggerRange,
-        TriggerSettings, Turns, Typing, Varies, Vpn, Wallpaper, Weather, WeatherPlace, When,
-        WhenEmpty, Windows, X11Scale,
+        SuperScroll, Switcher, Tasks, Tenths, Terminal, TerminalCursor, TerminalRightClick,
+        TerminalTabs, Text, Tiles, Time, TipFeel, TitleBars, TitleButtons, Touchpad, Touchscreen,
+        TriggerRange, TriggerSettings, Turns, Typing, Varies, Vpn, Wallpaper, Weather,
+        WeatherPlace, When, WhenEmpty, Windows, X11Scale,
         taskbar::{
             self, ClockShows, DateLook, DesksLook, LetterSize, MiddleClick, OwnApp, OwnItem,
             PlayerButtons, ProgressLook,
@@ -3153,6 +3161,8 @@ mod tests {
                 copies_on_select: true,
                 right_click: TerminalRightClick::Extend,
                 asks_before_closing: false,
+                tabs: TerminalTabs::Side,
+                sidebar: Some(220),
                 keys: BTreeMap::from([("copy".to_owned(), "ctrl+alt+c".parse().unwrap())]),
             },
             tasks: Tasks {

@@ -73,7 +73,7 @@ fn click_button(window: &mut Window, label: &str) {
 }
 
 fn open_shortcuts(window: &mut Window) {
-    window.is_sized(760, 560);
+    window.is_sized(760, 2400);
     window.says(Message::Own(OwnAsked::Open));
     window.says(Message::Keys(Keying::Open));
 }
@@ -261,7 +261,7 @@ fn keyboard_alone_opens_binds_and_steps_back() {
     window.types(&KeyEvent::pressed(Key::Function(8), Modifiers::NONE));
 
     assert_eq!(
-        chord_for("copy", &window.app().own.now().terminal.keys),
+        chord_for("open-tab", &window.app().own.now().terminal.keys),
         Some(chord("f8"))
     );
 

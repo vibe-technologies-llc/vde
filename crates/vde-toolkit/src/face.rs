@@ -1,5 +1,6 @@
 mod afloat;
 mod apart;
+mod aside;
 mod branching;
 mod dialog;
 mod editor;
@@ -53,6 +54,7 @@ use self::{
     tearing::{Gap, Loose},
 };
 pub use self::{
+    aside::key_of_a_tab_at_the_side,
     picking::Band,
     rising::Rise,
     tearing::{Lifted, Views},
@@ -1512,7 +1514,7 @@ impl<A: App> Face<A> {
         folds.awaits(self.gap.as_ref().map(Gap::tab));
         folds.begin_with_the_page(self.side_ends.map(|ends| ends - self.before_the_icon(look)));
 
-        let mut chrome = match self.strip_tabs() {
+        let mut chrome = match self.tabs_on_the_bar() {
             Some(tabs) if !self.extent.states.is_full_screen || tabs.open().len() > 1 => {
                 let mut chrome = Chrome::folded(&tabs, window, &self.measure, look, &mut folds);
 
@@ -2059,7 +2061,7 @@ impl<A: App> Face<A> {
         };
         let look = self.look();
 
-        match self.strip_tabs() {
+        match self.tabs_on_the_bar() {
             Some(tabs) => {
                 chrome.draw(&tabs, part, look, on);
 
@@ -2074,7 +2076,7 @@ impl<A: App> Face<A> {
             }
 
             None => {
-                let title = self.app.title();
+                let title = self.app.title_over_the_side();
 
                 if let Some(way) = self.way_to_the_title() {
                     chrome.draw_titled("", part, look, on);

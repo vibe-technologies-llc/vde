@@ -1,54 +1,82 @@
-mod above;
+pub mod above;
+pub mod aside;
+pub mod drawn;
 mod offered;
+mod schemed;
 
 use std::rc::Rc;
 
+use vde_core::Chord;
 use vde_toolkit::{
-    Element, OwnAsked, Rows, Setting, TitleButton,
-    config::{self, TerminalCursor, TerminalRightClick},
-    sheet::{Change, POINTS, Reach, Row, Sheet as Page},
-    widgets::{Entry, Icon, Side},
+    Element, OwnAsked, Rows, Setting, Text, TitleButton,
+    config::{self, TerminalCursor, TerminalRightClick, TerminalTabs},
+    sheet::{self, Change, POINTS, Reach, Row, Sheet as Page},
+    widgets::{Entry, Icon, Side, Size},
 };
 use vde_words::common;
 
 pub use self::offered::menu as menu_of;
 use crate::{
-    app::{Computer, Message, Terminals, There},
+    app::{Computer, Find, Message, Terminals, There},
     keybinds::{self, Keying, Keys},
-    pane::Pane,
-    paned,
-    schemes::SCHEMES,
-    shells, words,
+    pane::{Pane, Stands},
+    paned, shells, words,
 };
 
 pub fn of(terminals: &Terminals) -> Element<Message> {
+    let is_at_the_side = terminals.has_tabs_at_the_side();
+    let page = page(terminals, is_at_the_side);
+
+    if is_at_the_side {
+        aside::with_tabs_beside(terminals, page)
+    } else {
+        page
+    }
+}
+
+fn page(terminals: &Terminals, is_at_the_side: bool) -> Element<Message> {
     if terminals.own.is_in_front() {
         return if terminals.shows_keys {
             keybinds::page(terminals.own.now())
         } else {
-            terminals.own.view(words::terminal(), settings)
+            settings_page(terminals)
         };
     }
 
     let tab = terminals.tabs.focused();
+    let strip = "tabs of the window";
+    let page = (terminals.tabs.focused_place(), format!("{:?}", tab.id));
+    let panes = paned::of(terminals);
 
-    Element::tab_of(
-        "tabs of the window",
-        (terminals.tabs.focused_place(), format!("{:?}", tab.id)),
-        paned::of(terminals),
-    )
+    if is_at_the_side {
+        Element::entry_of(strip, page, panes)
+    } else {
+        Element::tab_of(strip, page, panes)
+    }
 }
 
 pub fn shown(terminals: &Terminals, pane: &Pane, title: &str) -> Element<Message> {
     let id = pane.id;
+    let tab = terminals.tabs.focused();
 
+    let is_focused = tab.focused() == id;
+
+    let stands = Stands {
+        covered_by: above::covered_by(terminals, pane),
+        steps_back: tab.is_split() && !is_focused && !tab.is_typing_in_all(),
+        landing: terminals.lands_on(id),
+    };
     let mut grid = pane.view(
         title.to_owned(),
         move |said| Message::Grid(id, said),
         Rc::new(paned::menu_of(terminals, pane)),
+        stands,
     );
 
-    paned::shows_who_has_the_keys(&mut grid, terminals, id);
+    if let Element::Grid(grid) = &mut grid {
+        grid.takes_the_keys = is_focused;
+    }
+
     above::with_what_lies_above(grid, terminals, pane)
 }
 
@@ -72,20 +100,6 @@ fn menu(has_a_selection: bool) -> Vec<Vec<Entry<Message>>> {
 
     vec![
         text,
-        vec![
-            entry(
-                Icon::Plus,
-                words::new_tab(),
-                "Ctrl+Shift+T",
-                Message::NewTab,
-            ),
-            entry(
-                Icon::Window,
-                words::new_window(),
-                "Ctrl+Shift+N",
-                Message::NewWindow,
-            ),
-        ],
         vec![entry(
             Icon::Broom,
             words::clear_scrollback(),
@@ -163,6 +177,14 @@ pub fn menu_of_new_tab(computers: Vec<Computer>, keys: &Keys) -> Vec<Vec<Entry<M
     keybinds::in_a_menu(vec![vec![here], there], keys)
 }
 
+pub fn finds(chord: Option<Chord>) -> TitleButton<Message> {
+    TitleButton {
+        chord,
+        means: Some(Message::Find(Find::Open)),
+        ..TitleButton::of(Icon::Search, words::find())
+    }
+}
+
 pub fn more(keys: Keys, on: Option<String>) -> TitleButton<Message> {
     TitleButton {
         menu: Some(Rc::new(move || {
@@ -216,7 +238,43 @@ pub fn entry(icon: Icon, text: &str, key: &str, means: Message) -> Entry<Message
     }
 }
 
-fn settings(rows: &mut Rows<'_, Message>) {
+fn settings_page(terminals: &Terminals) -> Element<Message> {
+    const WIDE: f32 = 680.0;
+    const ACROSS: f32 = 16.0;
+    const DOWN: f32 = 20.0;
+    const BELOW_THE_TITLE: f32 = 12.0;
+
+    let mut rows = terminals.own.rows();
+
+    settings(&mut rows, terminals.shows_all_schemes);
+
+    let head = Element::Text(Text {
+        text: common::settings().to_owned(),
+        size: Size::Large,
+        is_bold: true,
+        ..Text::default()
+    });
+    let page = Element::stacked(vec![
+        head,
+        Element::gap(BELOW_THE_TITLE),
+        sheet::laid(rows.sheet.groups),
+    ]);
+
+    Element::stacked(vec![Element::scrolled(
+        "own settings",
+        Element::around(
+            ACROSS,
+            DOWN,
+            Element::row(vec![
+                Element::Spread,
+                Element::at_most(WIDE, page),
+                Element::Spread,
+            ]),
+        ),
+    )])
+}
+
+fn settings(rows: &mut Rows<'_, Message>, shows_all_schemes: bool) {
     const KEPT: [u32; 6] = [0, 1_000, 10_000, 50_000, 100_000, 1_000_000];
 
     let zoom = rows.sheet.now(|settings| &mut settings.terminal).zoomed();
@@ -233,19 +291,15 @@ fn settings(rows: &mut Rows<'_, Message>) {
         ..Reach::OF_LETTERS
     };
 
-    let schemes = [(words::as_the_desktop().to_owned(), None)]
-        .into_iter()
-        .chain(
-            SCHEMES
-                .iter()
-                .map(|scheme| (scheme.name.to_owned(), Some(scheme.id.to_owned()))),
-        )
-        .collect();
-    let cursors = [
+    let undo = (zoom != config::Terminal::USUAL).then(|| zoomed(POINTS));
+
+    let shapes = [
         (words::block(), TerminalCursor::Block),
         (words::bar(), TerminalCursor::Bar),
         (words::underline(), TerminalCursor::Underline),
-    ];
+    ]
+    .map(|(name, shape)| (name.to_owned(), shape))
+    .to_vec();
     let lines = rows
         .sheet
         .now(|settings| &mut settings.terminal.scrollback_lines);
@@ -254,8 +308,13 @@ fn settings(rows: &mut Rows<'_, Message>) {
         .chain((!KEPT.contains(&lines)).then_some(lines))
         .map(|lines| (grouped(lines), lines))
         .collect();
+    let places = [
+        (words::at_the_top(), TerminalTabs::Top),
+        (words::at_the_side(), TerminalTabs::Side),
+    ]
+    .map(|(name, place)| (name.to_owned(), place))
+    .to_vec();
 
-    let undo = (zoom != config::Terminal::USUAL).then(|| zoomed(POINTS));
     let text = vec![
         rows.fixed_font(words::font()),
         Page::slid((words::size(), ""), (points(zoom), reach), undo, zoomed),
@@ -265,15 +324,10 @@ fn settings(rows: &mut Rows<'_, Message>) {
                 &mut settings.terminal.ligatures
             }),
     ];
-    let colours = vec![
-        rows.sheet
-            .drops(words::color_scheme(), "", schemes, |settings| {
-                &mut settings.terminal.colours
-            }),
-        rows.sheet
-            .choice(words::cursor(), "", &cursors, |settings| {
-                &mut settings.terminal.cursor
-            }),
+    let cursor = vec![
+        rows.sheet.drops(words::shape(), "", shapes, |settings| {
+            &mut settings.terminal.cursor
+        }),
         rows.sheet.switch(words::blinking_cursor(), "", |settings| {
             &mut settings.terminal.cursor_blinks
         }),
@@ -284,20 +338,20 @@ fn settings(rows: &mut Rows<'_, Message>) {
         kept,
         |settings| &mut settings.terminal.scrollback_lines,
     )];
-    let starting =
-        vec![
-            rows.sheet
-                .switch(words::restores(), words::restores_about(), |settings| {
-                    &mut settings.terminal.restores
-                }),
-        ];
+    let window = vec![
+        rows.sheet.drops(words::tabs(), "", places, |settings| {
+            &mut settings.terminal.tabs
+        }),
+        padding(rows),
+    ];
     let behaviour = behaviour(rows);
-    let around = vec![padding(rows), rows.font(), rows.text_size()];
+    let around = vec![rows.font(), rows.text_size()];
 
+    schemed::pictured(rows, shows_all_schemes);
     rows.sheet.group(words::text(), text);
-    rows.sheet.group(words::colors(), colours);
+    rows.sheet.group(words::cursor(), cursor);
     rows.sheet.group(words::scrolling(), scrolling);
-    rows.sheet.group(words::starting(), starting);
+    rows.sheet.group(words::window(), window);
     rows.sheet.group(words::behavior(), behaviour);
     rows.sheet.group(words::menus_and_buttons(), around);
 }
@@ -391,15 +445,15 @@ fn behaviour(rows: &mut Rows<'_, Message>) -> Vec<Row<Message>> {
             .drops(words::shell(), words::shell_about(), shells, |settings| {
                 &mut settings.terminal.shell
             }),
+        rows.sheet
+            .drops(words::right_click(), "", right_clicks, |settings| {
+                &mut settings.terminal.right_click
+            }),
         rows.sheet.switch(
             words::copy_on_select(),
             words::copy_on_select_about(),
             |settings| &mut settings.terminal.copies_on_select,
         ),
-        rows.sheet
-            .drops(words::right_click(), "", right_clicks, |settings| {
-                &mut settings.terminal.right_click
-            }),
         rows.sheet
             .switch(words::bell(), words::bell_about(), |settings| {
                 &mut settings.terminal.rings
@@ -409,6 +463,10 @@ fn behaviour(rows: &mut Rows<'_, Message>) -> Vec<Row<Message>> {
             words::ask_before_closing_about(),
             |settings| &mut settings.terminal.asks_before_closing,
         ),
+        rows.sheet
+            .switch(words::restores(), words::restores_about(), |settings| {
+                &mut settings.terminal.restores
+            }),
         shortcuts,
     ]
 }

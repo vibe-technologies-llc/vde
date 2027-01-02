@@ -1,24 +1,21 @@
-mod labelled;
-
 use std::{collections::HashMap, num::NonZeroU32, rc::Rc, sync::Arc};
 
 use vde_core::{Picture, Pixels, Rgb, Seen, Size};
 use vde_toolkit::{
-    Grid, GridAloud, GridSaid, GridScroll, Menus, Turned,
+    Grid, GridAloud, GridDown, GridPen, GridSaid, GridScroll, Menus, Turned,
     render::{
         CellCursor, CellCursorShape, CellGround, CellLetter, CellLine, CellPicture, CellPlace,
         CellRow, CellText, Cells, Underlined,
     },
     theme::{Wear, contrast, mixed},
-    widgets::{Lettered, Rect},
+    widgets::{Lettered, Rect, Word},
 };
 use vde_vt::{
-    Attributes, Cell, CellSize, Colours, CursorShape, GridSize, Highlight, PLACEHOLDER, Reason,
-    RowSeen, Shown, Span, Underline, View,
+    Attributes, Cell, CellSize, Colours, CursorShape, Ended, GridSize, Highlight, PLACEHOLDER,
+    Reason, Row, RowSeen, Shown, Span, Underline, View,
 };
 
-use self::labelled::labelled;
-use crate::labels::Label;
+use crate::{labels::Label, view::drawn::Said};
 
 const LEAST_CONTRAST: f32 = 1.6;
 
@@ -46,7 +43,8 @@ pub struct Screen {
     cells: Rc<Cells>,
     pictures: HashMap<u64, Picture>,
     dressed_in: Option<Dress>,
-    labels: Vec<Label>,
+    ended: Rc<[(usize, Ended)]>,
+    labels: Rc<[Label]>,
     first_line: u64,
 }
 
@@ -57,7 +55,10 @@ pub struct Showing<M> {
     pub takes_the_pointer: bool,
     pub follows_the_pointer: bool,
     pub glides: bool,
-    pub around: f32,
+    pub around: (f32, f32),
+    pub down: GridDown,
+    pub beneath: Option<GridPen>,
+    pub over: Option<GridPen>,
     pub pointer: &'static str,
     pub said: Turned<M, GridSaid>,
     pub menu: Option<Menus<M>>,
@@ -88,14 +89,14 @@ impl Screen {
             }),
             pictures: HashMap::new(),
             dressed_in: None,
-            labels: Vec::new(),
+            ended: Rc::default(),
+            labels: Rc::default(),
             first_line: 0,
         }
     }
 
     pub fn wears_labels(&mut self, labels: Vec<Label>) {
-        self.labels = labels;
-        self.view.look_again_at_all();
+        self.labels = labels.into();
     }
 
     pub fn shows_what_was_seen(&mut self, dress: &Dress, has_the_keys: bool) {
@@ -112,16 +113,18 @@ impl Screen {
         let before = &self.cells.rows;
         let moved = self.view.first_line.wrapping_sub(self.first_line) as usize;
 
-        let rows = (self.view.first_line..)
-            .zip(&self.view.rows)
+        let rows = self
+            .view
+            .rows
+            .iter()
             .enumerate()
-            .map(|(place, (line, seen))| {
+            .map(|(place, seen)| {
                 before
                     .get(place)
                     .filter(|_| !seen.has_changed && !is_dressed_anew)
                     .map_or_else(
                         || {
-                            let row = self.labelled(inking.row(seen), line, dress);
+                            let row = inking.row(seen);
 
                             before
                                 .get(place.wrapping_add(moved))
@@ -134,6 +137,17 @@ impl Screen {
             .collect();
 
         let cursor = inking.cursor(has_the_keys);
+        let ended: Vec<(usize, Ended)> = self
+            .view
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(place, seen)| Some((place, seen.row.ended()?)))
+            .collect();
+
+        if *self.ended != *ended {
+            self.ended = ended.into();
+        }
 
         self.first_line = self.view.first_line;
         self.pictures.retain(|serial, _| {
@@ -160,18 +174,67 @@ impl Screen {
         });
     }
 
-    fn labelled(&self, row: CellRow, line: u64, dress: &Dress) -> CellRow {
-        if self.labels.is_empty() {
-            return row;
+    pub fn said(&self, dress: &Rc<Dress>) -> Said {
+        Said {
+            cells: Rc::clone(&self.cells),
+            ended: Rc::clone(&self.ended),
+            labels: Rc::clone(&self.labels),
+            first_line: self.view.first_line,
+            found: self.view.found.clone(),
+            found_here: self.view.found_here,
+            landing: None,
+            steps_back: false,
+            covered_by: 0.0,
+            dress: Rc::clone(dress),
+        }
+    }
+
+    pub fn free_rows(&self, covered: f32) -> f32 {
+        let view = &self.view;
+        let rows = view.rows.len();
+
+        if view.lines_above > 0.0 {
+            return (covered - (view.lines_kept as f32 - view.lines_above)).max(0.0);
         }
 
-        labelled(
-            row,
-            line,
-            self.view.size.columns.get(),
-            &self.labels,
-            &dress.wear,
-        )
+        let written = view.rows.iter().rposition(|seen| !seen.row.is_blank());
+        let typed = view.cursor.map(|cursor| usize::from(cursor.at.row));
+
+        written
+            .max(typed)
+            .map_or(rows, |last| rows - 1 - last.min(rows - 1)) as f32
+    }
+
+    pub fn in_coloured_words(&self, row: &Row, dress: &Dress) -> Vec<Word> {
+        let mut seen = RowSeen::default();
+
+        seen.row = row.clone();
+
+        let inking = Inking {
+            view: &self.view,
+            dress,
+        };
+        let has_its_own_ground = dress.colours.background != dress.wear.ground;
+
+        inking
+            .row(&seen)
+            .letters
+            .into_iter()
+            .map(|letter| Word {
+                row: 0,
+                column: usize::from(letter.columns.start),
+                text: match letter.text {
+                    CellText::Letter(letter) => letter.to_string(),
+                    CellText::Joined(text) | CellText::Run(text) => text.to_string(),
+                },
+                colour: if has_its_own_ground {
+                    dress.wear.text
+                } else {
+                    letter.colour
+                },
+                is_bold: letter.is_bold,
+            })
+            .collect()
     }
 
     pub fn lights_the_cursor(&mut self, is_lit: bool, dress: &Dress, has_the_keys: bool) {
@@ -201,6 +264,7 @@ impl Screen {
             cells: Rc::clone(&self.cells),
             ground: self.ground(),
             around: showing.around,
+            down: showing.down,
             tall: None,
             scroll: GridScroll {
                 above: self.view.lines_above,
@@ -213,7 +277,8 @@ impl Screen {
             pointer: showing.pointer,
             said: showing.said,
             menu: showing.menu,
-            over: None,
+            beneath: showing.beneath,
+            over: showing.over,
             aloud: showing.aloud,
         }
     }
@@ -352,7 +417,7 @@ impl Inking<'_> {
     }
 
     fn highlighted(&self, ink: Ink, column: u16, highlights: &[Highlight]) -> (Ink, bool) {
-        const FOUND_SHARE: f32 = 0.4;
+        const FOUND_SHARE: f32 = 0.26;
 
         let colours = &self.view.colours;
         let wear = &self.dress.wear;

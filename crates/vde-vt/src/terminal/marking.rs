@@ -376,6 +376,10 @@ impl Terminal {
         });
     }
 
+    pub fn is_covered_above_by(&mut self, rows: u16) {
+        self.covered_above = rows.min(self.size().rows.get() / 2);
+    }
+
     fn show_the_marker(&mut self) {
         let Some(Marker { at, .. }) = self.marker else {
             return;
@@ -384,8 +388,10 @@ impl Terminal {
         let top = self.first_line_seen();
         let on_screen = self.first_line_on_screen();
 
-        let wanted = if at.line < top {
-            at.line
+        let covered = u64::from(self.covered_above);
+
+        let wanted = if at.line < top + covered {
+            at.line.saturating_sub(covered)
         } else if at.line >= top + rows {
             at.line + 1 - rows
         } else {

@@ -30,7 +30,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let is_its_own_card = match afloat.inner.bare() {
             Element::Bar(_) | Element::Zoom(_) | Element::Floating(..) | Element::Slab(_) => true,
             Element::AtMost(_, inner) => matches!(inner.bare(), Element::Editor(_)),
-            Element::Area(area) => area.ground == Ground::Button || area.key == PLAINLY,
+
+            Element::Area(area) => {
+                matches!(area.ground, Ground::Button | Ground::Band) || area.key == PLAINLY
+            }
+
             _ => false,
         };
         let around = if is_its_own_card {

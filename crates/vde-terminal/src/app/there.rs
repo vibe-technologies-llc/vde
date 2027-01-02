@@ -1,14 +1,17 @@
+use std::{env, path::PathBuf};
+
 use vde_toolkit::{
     Desk,
-    widgets::{Host, PaneId, Side, TabId},
+    widgets::{Host, Name, PaneId, Side, TabId},
 };
 
 use super::{Message, Terminals};
 use crate::{
     again::{Refusal, arguments_again, says_something_relative, ssh_on},
     asked::Start,
-    elsewhere::{host_in, titled},
+    elsewhere::{folder_of_a_prompt, host_in, name_of_a_folder, titled},
     pane::Pane,
+    view::aside::shortened,
     words,
 };
 
@@ -39,7 +42,7 @@ impl Terminals {
         self.computer_at(tab.focused())
     }
 
-    pub(super) fn computers(&self) -> Vec<Computer> {
+    pub(crate) fn computers(&self) -> Vec<Computer> {
         let mut computers: Vec<Computer> = Vec::new();
         let panes = self.tabs.open().iter().flat_map(|tab| {
             let focused = tab.focused();
@@ -108,7 +111,27 @@ impl Terminals {
             None if is_a_command => &program,
             None => words::terminal(),
         };
-        let (title, name) = titled(title, &program, host.as_ref());
+        let (title, mut name) = titled(title, &program, host.as_ref());
+
+        if let Some(prompt) = folder_of_a_prompt(told.unwrap_or_default()) {
+            name = match &host {
+                None => name_of_a_folder(prompt),
+
+                Some(host) => Name {
+                    what: host.name.clone(),
+                    folder: None,
+                    whole: title.clone(),
+                },
+            };
+        } else if told.is_none() && host.is_none() && !is_a_command {
+            let folder = self.panes.get(&pane).and_then(Pane::folder);
+
+            if let Some(folder) = folder {
+                let home = env::var_os("HOME").map(PathBuf::from);
+
+                name = name_of_a_folder(&shortened(folder, home.as_deref()));
+            }
+        }
 
         if let Some(place) = self.tabs.pane_mut(pane) {
             place.title = title;

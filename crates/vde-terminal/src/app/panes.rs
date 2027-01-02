@@ -1,12 +1,11 @@
 use vde_toolkit::{
-    Desk, GridSaid, Stroke,
+    Desk, GridAt, GridSaid, Stroke,
     widgets::{
-        Hearing, Landing, Pane as Place, PaneId, Parted, Question, Rect, Side, Split, Tab,
+        Hearing, Icon, Landing, Pane as Place, PaneId, Parted, Question, Rect, Side, Split, Tab,
         who_hears,
     },
 };
 use vde_vt::Pasting;
-use vde_words::common;
 
 use super::{Message, Terminals, still_running, title_of};
 use crate::{
@@ -18,6 +17,8 @@ use crate::{
 #[derive(Clone, Debug)]
 pub enum Paning {
     Split(Side),
+    SplitOf(PaneId, Side),
+    BarOf(PaneId, bool),
     TurnTo(Side),
     Grow(Side),
     Swap(usize),
@@ -82,6 +83,19 @@ impl Terminals {
         match paning {
             Paning::Split(side) => self.splits_with(side, None, desk),
 
+            Paning::SplitOf(pane, side) => {
+                self.turns_to_the_pane(pane);
+                self.splits_with(side, None, desk);
+            }
+
+            Paning::BarOf(pane, is_out) => {
+                if is_out {
+                    self.bar = Some(pane);
+                } else if self.bar == Some(pane) {
+                    self.bar = None;
+                }
+            }
+
             Paning::TurnTo(side) => {
                 let split = self.tabs.focused().split();
                 let beside = laid_out(split).beside(self.tabs.focused().focused(), side);
@@ -135,6 +149,7 @@ impl Terminals {
 
                 tab.types_in_all = tab.is_split() && !tab.types_in_all;
                 tab.is_filled_by_one &= !tab.types_in_all;
+                self.tells_the_focus();
             }
 
             Paning::MoveToATab(pane) => self.moves_to_a_tab(pane),
@@ -144,11 +159,26 @@ impl Terminals {
         }
     }
 
+    fn takes_the_keys_from_the_search(&mut self) {
+        if std::mem::take(&mut self.finding.has_the_keys) {
+            self.tells_the_focus();
+        }
+    }
+
     pub(super) fn said_in(&mut self, pane: PaneId, said: GridSaid) -> Option<Wanted> {
+        if matches!(
+            said,
+            GridSaid::Key(_) | GridSaid::Written(_) | GridSaid::Entered | GridSaid::Pressed { .. }
+        ) {
+            self.takes_the_keys_from_the_search();
+        }
+
         match said {
             GridSaid::Key(_) | GridSaid::Written(_) | GridSaid::Pasted(_) => {
                 return self.types_where_it_is_heard(pane, said);
             }
+
+            GridSaid::Pointed(Some(at)) => self.brings_out_its_bar(pane, at),
 
             GridSaid::Crossed { across, down } => {
                 self.pulled = self.pulled.map(|pulled| pulled.over(pane, (across, down)));
@@ -163,6 +193,29 @@ impl Terminals {
         }
 
         self.panes.get_mut(&pane)?.hears(said)
+    }
+
+    fn brings_out_its_bar(&mut self, pane: PaneId, at: GridAt) {
+        const ROWS_BELOW_THE_BAR: f32 = 1.0;
+
+        let Some(pointed) = self.panes.get(&pane) else {
+            return;
+        };
+        let reaches = if pointed.hears_the_mouse() {
+            0.0
+        } else {
+            ROWS_BELOW_THE_BAR
+        };
+
+        let is_wanted = self.is_split() && !pointed.is_selecting() && at.row < reaches;
+
+        self.bar = is_wanted.then_some(pane);
+    }
+
+    pub fn has_its_bar_out(&self, pane: PaneId) -> bool {
+        let is_pulled = self.pulled.is_some_and(|pulled| pulled.pane == pane);
+
+        (self.bar == Some(pane) || is_pulled) && self.is_split()
     }
 
     fn types_where_it_is_heard(&mut self, pane: PaneId, said: GridSaid) -> Option<Wanted> {
@@ -284,6 +337,11 @@ impl Terminals {
         self.turned_to_another();
     }
 
+    #[cfg(test)]
+    pub(crate) fn splits_to_run(&mut self, side: Side, start: Start) {
+        self.splits_with(side, Some(start), &mut Desk::default());
+    }
+
     fn moves_to_a_tab(&mut self, pane: PaneId) {
         if let Some(tab) = self.tabs.focused_mut().take_out(pane) {
             self.tabs.open_beside_the_focused(tab);
@@ -306,10 +364,11 @@ impl Terminals {
             Question::new(
                 words::close_the_pane_asked().to_owned(),
                 still_running(&[running]),
-                common::close(),
+                words::close_pane(),
                 Message::Panes(Paning::CloseForSure(pane)),
             )
-            .or(words::cancel()),
+            .or(words::cancel())
+            .destroys(Icon::Terminal),
         );
     }
 

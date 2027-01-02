@@ -341,6 +341,13 @@ impl Shell {
         self.looked.lock().away.clone()
     }
 
+    pub fn leads_to_another(&self) -> bool {
+        self.reaches
+            .as_ref()
+            .is_some_and(|start| start.reaches.is_some())
+            || self.looked.lock().away.is_some()
+    }
+
     pub fn title(&self) -> Option<String> {
         self.looked.lock().title.clone()
     }

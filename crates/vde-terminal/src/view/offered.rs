@@ -15,7 +15,7 @@ pub fn menu(offered: &Offered) -> Vec<Vec<Entry<Message>>> {
 
     if let Some(output) = offered.output() {
         groups.insert(
-            1,
+            0,
             vec![
                 entry(
                     Icon::Copy,
@@ -34,7 +34,7 @@ pub fn menu(offered: &Offered) -> Vec<Vec<Entry<Message>>> {
     }
 
     if offered.is_connected_by_ssh() {
-        groups.insert(1, over_the_line(offered));
+        groups.insert(0, over_the_line(offered));
     }
 
     if let Some(thing) = &offered.thing {

@@ -236,8 +236,52 @@ impl Terminals {
         self.turned_to_another();
     }
 
+    pub fn works_since(&self, tab: &Tab) -> Option<Instant> {
+        tab.panes()
+            .iter()
+            .filter_map(|place| self.watch.panes.get(&place.id)?.since)
+            .min()
+    }
+
+    pub(super) fn seconds_shown(&self) -> Option<u64> {
+        let tabs = self
+            .has_tabs_at_the_side()
+            .then(|| self.tabs.open().iter())
+            .into_iter()
+            .flatten();
+
+        tabs.filter_map(|tab| self.works_since(tab))
+            .map(|since| since.elapsed().as_secs())
+            .reduce(|all, one| all.wrapping_mul(31).wrapping_add(one))
+    }
+
+    pub(super) fn clocked_next_at(&self, now: Instant) -> Option<Instant> {
+        const SECOND: Duration = Duration::from_secs(1);
+
+        if !self.has_tabs_at_the_side() {
+            return None;
+        }
+
+        self.tabs
+            .open()
+            .iter()
+            .filter_map(|tab| self.works_since(tab))
+            .map(|since| {
+                let shown = now.saturating_duration_since(since).as_secs();
+
+                since + SECOND * u32::try_from(shown + 1).unwrap_or(u32::MAX)
+            })
+            .min()
+    }
+
     pub(super) fn is_as_far_as(&mut self, pane: PaneId, progress: Progress) {
+        let now = Instant::now();
         let watched = self.watch.panes.entry(pane).or_default();
+
+        watched.since = match progress {
+            Progress::None | Progress::Failed(_) => None,
+            _ => watched.since.or(Some(now)),
+        };
 
         watched.progress = progress;
         self.shows_the_work(pane);
@@ -409,7 +453,7 @@ fn key_of_what_goes_on(pane: PaneId) -> String {
     format!("{pane:?} goes on")
 }
 
-fn lasted(took: Duration) -> String {
+pub fn lasted(took: Duration) -> String {
     let seconds = took.as_secs();
 
     match (seconds / 3600, seconds / 60 % 60, seconds % 60) {

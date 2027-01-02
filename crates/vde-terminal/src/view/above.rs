@@ -1,45 +1,57 @@
 use std::rc::Rc;
 
 use vde_toolkit::{
-    Afloat, Drawn, Element, Sign, Toggle, Tone, Typing,
-    widgets::{Icon, Ink, Size},
+    Afloat, Area, Drawn, Element, Ground, Room, Text, Toggle, Tone, Typing, Wide,
+    in_a_card::small_sign,
+    widgets::{Icon, Ink, PaneId, Rect, Size},
 };
 use vde_vt::{CommandSeen, laid_bare};
 use vde_words::common;
 
+use super::drawn::{in_words, write_in_cells};
 use crate::{
     app::{Find, Message, Reach, Terminals},
     pane::{Output, Pane},
+    paned,
     searching::Found,
     words,
 };
 
-const FROM_THE_RIGHT: f32 = 16.0;
-const FROM_ABOVE: f32 = 8.0;
+const TALL_OF_THE_FIND_ROW: f32 = 44.0;
+const TALL_OF_THE_COMMAND_ROW: f32 = 34.0;
+const SIDE_OF_A_HINT: f32 = 12.0;
+
+pub fn covered_by(terminals: &Terminals, pane: &Pane) -> f32 {
+    if terminals.finding.is_in(pane.id) {
+        TALL_OF_THE_FIND_ROW
+    } else if pane.command_above().is_some() {
+        TALL_OF_THE_COMMAND_ROW
+    } else {
+        0.0
+    }
+}
 
 pub fn with_what_lies_above(
     grid: Element<Message>,
     terminals: &Terminals,
     pane: &Pane,
 ) -> Element<Message> {
-    let at_the_top = if terminals.finding.is_in(pane.id) {
-        Some(find_card(terminals))
+    let at_the_top = if terminals.has_its_bar_out(pane.id) {
+        Some(paned::bar(terminals, pane.id))
+    } else if terminals.finding.is_in(pane.id) {
+        Some(find_row(terminals))
     } else {
         pane.command_above()
-            .map(|(command, line)| command_strip(command, line))
+            .map(|(command, line)| command_row(pane, command, line))
     };
     let above: Vec<Afloat<Message>> = at_the_top
         .map(|inner| Afloat {
-            place: Rc::new(|over, (width, _), measure| {
-                (
-                    over.right() - width - measure.of(FROM_THE_RIGHT),
-                    over.y + measure.of(FROM_ABOVE),
-                )
-            }),
+            place: Rc::new(|over, _, _| (over.x, over.y)),
             inner,
         })
         .into_iter()
         .chain(address_strip(pane))
+        .chain(how_to_choose(pane))
         .collect();
 
     if above.is_empty() {
@@ -47,6 +59,31 @@ pub fn with_what_lies_above(
     } else {
         grid.under(above)
     }
+}
+
+pub fn row_over_the_text(
+    key: &str,
+    tall: f32,
+    (before, after): (f32, f32),
+    parts: Vec<Element<Message>>,
+) -> Element<Message> {
+    Area {
+        ground: Ground::Band,
+        around: (0.0, 0.0),
+        least: tall,
+        ..Area::of(
+            key,
+            Element::with_room(
+                Room {
+                    before,
+                    after,
+                    ..Room::default()
+                },
+                Element::apart(0, parts),
+            ),
+        )
+    }
+    .into()
 }
 
 fn address_strip(pane: &Pane) -> Option<Afloat<Message>> {
@@ -58,7 +95,7 @@ fn address_strip(pane: &Pane) -> Option<Afloat<Message>> {
 
     Some(Afloat {
         place: Rc::new(move |over, (_, height), measure| {
-            let aside = measure.of(FROM_ABOVE);
+            let aside = measure.of(SIDE_OF_A_HINT);
             let y = if is_low {
                 over.y + aside
             } else {
@@ -71,42 +108,158 @@ fn address_strip(pane: &Pane) -> Option<Afloat<Message>> {
     })
 }
 
-fn command_strip(command: &CommandSeen, line: u64) -> Element<Message> {
-    const WIDE: f32 = 420.0;
+fn how_to_choose(pane: &Pane) -> Option<Afloat<Message>> {
+    const BESIDE: f32 = 6.0;
+    const ABOVE: f32 = 2.0;
+    const BETWEEN: u16 = 8;
+    const APART: u16 = 16;
 
-    let has_failed = command.ended.is_some_and(|ended| ended.code != 0);
-    let (icon, tone) = if has_failed {
-        (Icon::Warning, Tone::Danger)
-    } else {
-        (Icon::Terminal, Tone::Plain)
+    let (first, last) = pane.first_and_last_label()?;
+    let told = |keys: Vec<Element<Message>>, text: &str| {
+        let parts = keys.into_iter().chain([Element::text(text)]).collect();
+
+        Element::apart(BETWEEN, parts)
     };
-    let text = laid_bare(command.text.lines().next().unwrap_or_default());
 
-    Element::row(vec![
-        Element::at_most(
-            WIDE,
-            Element::Sign(Sign {
-                text,
-                tone,
-                means: Some(Message::Reach(Reach::Line(command.begins))),
-                ..Sign::of(icon)
-            }),
-        )
-        .told(words::go_to_the_command()),
-        sign(
-            Icon::Copy,
-            words::copy_output(),
-            Message::Reach(Reach::CopyOutput(Output::At(line))),
+    let opens = if first == last {
+        vec![key(&first)]
+    } else {
+        vec![key(&first), Element::text(words::to()), key(&last)]
+    };
+
+    Some(Afloat {
+        place: Rc::new(|over, (_, height), measure| {
+            let aside = measure.of(SIDE_OF_A_HINT);
+
+            (over.x + aside, over.bottom() - height - aside)
+        }),
+        inner: Element::around(
+            BESIDE,
+            ABOVE,
+            Element::apart(
+                APART,
+                vec![
+                    told(opens, common::open()),
+                    told(vec![key("Shift")], words::copy_instead()),
+                    told(vec![key("Esc")], words::cancel()),
+                ],
+            ),
         ),
-    ])
+    })
 }
 
-fn sign(icon: Icon, about: &str, means: Message) -> Element<Message> {
-    Element::Sign(Sign {
-        means: Some(means),
-        ..Sign::of(icon)
+fn key(name: &str) -> Element<Message> {
+    const LEAST: f32 = 22.0;
+    const BESIDE: f32 = 7.0;
+
+    Area {
+        ground: Ground::Button,
+        wide: Wide::Snug,
+        around: (BESIDE, 0.0),
+        least: LEAST,
+        ..Area::of(
+            format!("key {name}"),
+            Element::Text(Text {
+                text: name.to_owned(),
+                size: Size::Small,
+                tone: Tone::Plain,
+                is_bold: true,
+            }),
+        )
+    }
+    .into()
+}
+
+fn command_row(pane: &Pane, command: &CommandSeen, line: u64) -> Element<Message> {
+    const BEFORE: f32 = 14.0;
+    const AFTER: f32 = 3.0;
+    const BEFORE_A_SIGN: f32 = 6.0;
+
+    let words = pane.in_coloured_words(&command.line);
+    let lettered = pane.lettered().clone();
+    let typed = laid_bare(command.text.lines().next().unwrap_or_default());
+
+    let drawn = Element::Drawn(Drawn {
+        wide: None,
+        tall: 24.0,
+        draw: Rc::new(move |rect, on| {
+            let height = on.measure.cells_of(&lettered).height;
+            let at = Rect {
+                y: (rect.y + (rect.height - height) / 2.0).round(),
+                height: 0.0,
+                ..rect
+            };
+            let outer = on.clip_within(rect);
+
+            write_in_cells(words.clone(), &lettered, (at, on.wear.bar), on);
+            on.clip_to(outer);
+        }),
     })
-    .told(about)
+    .spoken(typed);
+    let how = command.ended.and_then(in_words).map(|(text, has_failed)| {
+        let tone = if has_failed {
+            Tone::Danger
+        } else {
+            Tone::Faint
+        };
+
+        Element::with_room(
+            Room {
+                before: SIDE_OF_A_HINT,
+                after: BEFORE_A_SIGN,
+                ..Room::default()
+            },
+            Element::Text(Text {
+                text,
+                size: Size::Small,
+                tone,
+                is_bold: false,
+            }),
+        )
+    });
+
+    let parts = [drawn]
+        .into_iter()
+        .chain(how)
+        .chain([
+            sign(
+                Icon::Copy,
+                words::copy_output(),
+                Message::Reach(Reach::CopyOutput(Output::At(line))),
+            ),
+            sign(
+                Icon::Above,
+                words::go_to_the_command(),
+                Message::Reach(Reach::Line(command.begins)),
+            ),
+        ])
+        .collect();
+
+    row_over_the_text(
+        "the command above",
+        TALL_OF_THE_COMMAND_ROW,
+        (BEFORE, AFTER),
+        parts,
+    )
+}
+
+pub fn sign(icon: Icon, about: &str, means: Message) -> Element<Message> {
+    Element::bar_button(icon, Some(means)).told(about)
+}
+
+pub fn quiet_sign(key: &str, icon: Icon, about: &str, means: Message) -> Element<Message> {
+    const LEAST: f32 = 24.0;
+    const BESIDE: f32 = 6.0;
+
+    Area {
+        wide: Wide::Snug,
+        around: (BESIDE, 0.0),
+        least: LEAST,
+        means: Some(means),
+        told: Some(about.to_owned()),
+        ..Area::of(format!("{key} {about}"), small_sign(icon, Tone::Faint))
+    }
+    .into()
 }
 
 fn tally_of(terminals: &Terminals) -> String {
@@ -124,10 +277,13 @@ fn tally_of(terminals: &Terminals) -> String {
     }
 }
 
-fn find_card(terminals: &Terminals) -> Element<Message> {
-    const WIDE: f32 = 432.0;
-    const FIELD: f32 = 248.0;
-    const TALLY: f32 = 72.0;
+fn find_row(terminals: &Terminals) -> Element<Message> {
+    const FIELD: f32 = 320.0;
+    const LEAST_TALLY: f32 = 58.0;
+    const A_LETTER: f32 = 7.0;
+    const BEFORE: f32 = 10.0;
+    const AFTER: f32 = 3.0;
+    const BEFORE_THE_TALLY: f32 = 10.0;
 
     let finding = &terminals.finding;
     let options = finding.options;
@@ -168,39 +324,49 @@ fn find_card(terminals: &Terminals) -> Element<Message> {
         key: format!("find-{}", finding.number),
         text: finding.sought.clone(),
         unless_typed: words::find().to_owned(),
-        icon: None,
+        icon: Some(Icon::Search),
         takes_the_keys: true,
         is_wide: true,
         selects: Some(finding.sought.len()),
         typed: Rc::new(|typed| Message::Find(Find::Sought(typed))),
         entered: Some(Message::Find(Find::Previous)),
     };
+    let size = terminals.size_of_text();
+    let wide = BEFORE_THE_TALLY + size * A_LETTER * tally.chars().count() as f32;
     let counted = Element::Drawn(Drawn {
-        wide: Some(TALLY),
+        wide: Some(wide.max(size * LEAST_TALLY)),
         tall: 20.0,
         draw: Rc::new(move |rect, on| {
-            let ink = Ink::of(on.wear.faint, on.wear.raised).sized(Size::Small);
+            let before = on.of(BEFORE_THE_TALLY);
+            let at = Rect {
+                x: rect.x + before,
+                width: rect.width - before,
+                ..rect
+            };
 
-            on.middle(rect, &tally, ink);
+            on.left(at, &tally, Ink::of(on.wear.faint, on.wear.bar).small());
         }),
     });
 
-    Element::Floating(
-        WIDE,
-        Box::new(Element::close(vec![Element::around(
-            0.0,
-            1.0,
-            Element::row(vec![
-                Element::at_most(FIELD, Element::Toggled(sought, toggles)),
-                counted.spoken(said),
-                sign(
-                    Icon::Above,
-                    words::previous_match(),
-                    Message::Find(Find::Previous),
-                ),
-                sign(Icon::Below, words::next_match(), Message::Find(Find::Next)),
-                sign(Icon::Close, common::close(), Message::Find(Find::Close)),
-            ]),
-        )])),
+    row_over_the_text(
+        "find in the text",
+        TALL_OF_THE_FIND_ROW,
+        (BEFORE, AFTER),
+        vec![
+            Element::at_most(FIELD, Element::Toggled(sought, toggles)),
+            counted.spoken(said),
+            sign(
+                Icon::Above,
+                words::previous_match(),
+                Message::Find(Find::Previous),
+            ),
+            sign(Icon::Below, words::next_match(), Message::Find(Find::Next)),
+            Element::Spread,
+            sign(Icon::Close, common::close(), Message::Find(Find::Close)),
+        ],
     )
+}
+
+pub fn name_of_a_bar(pane: PaneId) -> String {
+    format!("bar of {pane:?}")
 }

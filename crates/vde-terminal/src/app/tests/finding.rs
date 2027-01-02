@@ -1,5 +1,5 @@
 use vde_core::{Key, Modifiers};
-use vde_toolkit::{GridSaid, widgets::Entry};
+use vde_toolkit::{App, Desk, GridSaid, render::CellCursorShape, widgets::Entry};
 
 use super::{Window, says, strike, wait_for, wait_for_text, window, written};
 use crate::{
@@ -61,6 +61,31 @@ fn every_match_is_marked_and_walked_through_and_escape_ends_it() {
     strike(&mut window, Key::Enter, Modifiers::NONE);
 
     assert_eq!(window.app().finding.sought, "lake");
+}
+
+fn cursor(window: &Window) -> CellCursorShape {
+    let pane = window.app().focused().unwrap();
+
+    pane.screen().cells().cursor.as_ref().unwrap().shape
+}
+
+#[test]
+fn the_cursor_is_hollow_while_a_search_is_typed_and_full_once_the_text_has_the_keys() {
+    let mut window = window("stty -echo; echo lake; read word");
+
+    window.app_mut().keys_came(&mut Desk::default());
+    wait_for_text(&mut window, 0, "lake");
+
+    assert_eq!(cursor(&window), CellCursorShape::Block);
+
+    window.says(Message::Find(Find::Open));
+    wait_for(&mut window, |window| {
+        cursor(window) == CellCursorShape::Hollow
+    });
+    says(&mut window, GridSaid::Entered);
+    wait_for(&mut window, |window| {
+        cursor(window) == CellCursorShape::Block
+    });
 }
 
 #[test]

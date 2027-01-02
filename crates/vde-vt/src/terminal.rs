@@ -183,6 +183,7 @@ pub struct Terminal {
     skimming: skimming::Skimming,
     matches: Vec<Match>,
     match_shown: usize,
+    covered_above: u16,
     lines_era: u64,
 }
 
@@ -244,6 +245,7 @@ impl Terminal {
             skimming: skimming::Skimming::default(),
             matches: Vec::new(),
             match_shown: 0,
+            covered_above: 0,
             lines_era: 0,
         }
     }

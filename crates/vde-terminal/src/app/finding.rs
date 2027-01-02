@@ -40,6 +40,7 @@ pub struct Finding {
     pub options: SearchOptions,
     pub number: u64,
     pub found: Option<Found>,
+    pub has_the_keys: bool,
     pane: Option<PaneId>,
     asked: u64,
     awaits: Awaits,
@@ -63,6 +64,7 @@ impl Terminals {
 
             Find::Sought(sought) => {
                 self.finding.sought = sought;
+                self.finding.has_the_keys = true;
                 self.searches(false);
             }
 
@@ -85,6 +87,8 @@ impl Terminals {
             Find::Previous => self.steps_to_a_match(-1),
             Find::Found(number, found) => self.takes_what_was_found(number, found),
         }
+
+        self.tells_the_focus();
     }
 
     fn opens_the_search(&mut self) {
@@ -112,6 +116,7 @@ impl Terminals {
 
         self.finding.number += 1;
         self.finding.pane = Some(id);
+        self.finding.has_the_keys = true;
         self.searches(false);
     }
 
@@ -124,6 +129,7 @@ impl Terminals {
             searcher.stop();
         }
 
+        self.finding.has_the_keys = false;
         self.finding.found = None;
         self.finding.awaits = Awaits::Nothing;
         self.finding.is_behind = false;
@@ -163,6 +169,8 @@ impl Terminals {
         let Some(shell) = pane.shell().cloned() else {
             return;
         };
+
+        pane.keeps_clear_of_the_find_row(true);
 
         if !is_renewed {
             self.finding.found = None;
