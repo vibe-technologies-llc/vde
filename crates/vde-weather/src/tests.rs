@@ -11,6 +11,7 @@ use std::{
 
 use parking_lot::Mutex;
 use vde_core::{Key, KeyEvent, Modifiers, Stroke};
+use vde_dates::Dates;
 use vde_fetching::{Proxies, Trust};
 use vde_sky::{Coords, Endpoints, SkyClient, parse_forecast};
 use vde_toolkit::{
@@ -174,6 +175,8 @@ impl Window {
         let mut face = Offscreen::of(app, &settings, Measure::like(1.0, 8.0, 17.0));
 
         face.is_sized(980, 668);
+        face.app_mut().telling.dates = Dates::default();
+
         Self {
             face,
             server,
