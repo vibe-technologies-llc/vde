@@ -15,8 +15,7 @@ use vde_greet::{Desktop, Guest, Refusal, Welcome, WithoutAPassword};
 use vde_programs::Dress;
 use vde_scenery::Scenery;
 use vde_status::{
-    Battery, BesideThePassword, Clock, KeyStands, Leaving, Mood, Power, Proves, ToldOfAReader,
-    Touched,
+    Battery, BesideThePassword, Clock, KeyStands, Leaving, Mood, Power, ToldOfAReader, Touched,
 };
 use vde_toolkit::{
     App, Beside, Command, Crew, Desk, Element, Face, Greeting, Guest as Shown, Hangs, Heeded, Hung,

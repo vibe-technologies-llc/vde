@@ -33,8 +33,8 @@ use vde_password::{
 };
 use vde_scenery::Scenery;
 use vde_status::{
-    BesideThePassword, Clock, Fprint, Guard, Guarded, Held, KeyStands, Keyholes, Mood, Proves,
-    SigningIn, ToldOfAReader, Touched,
+    BesideThePassword, Clock, Fprint, Guard, Guarded, Held, KeyStands, Keyholes, Mood, SigningIn,
+    ToldOfAReader, Touched,
 };
 use vde_toolkit::{
     App, Command, Desk, Element, Greeting, Hangs, Heeded, Hung, Input, PasswordPill, Place,

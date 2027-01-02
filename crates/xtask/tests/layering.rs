@@ -727,7 +727,7 @@ fn the_graph_reaches_only_crates_it_places() {
     }
 }
 
-const PROCESSES: [&str; 36] = [
+const PROCESSES: [&str; 37] = [
     "vde-afar",
     "vde-archive",
     "vde-askpass",
