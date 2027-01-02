@@ -1189,6 +1189,7 @@ impl Settings {
         self.write_the_magnifier(file.as_table_mut());
         self.write_the_hearing(file.as_table_mut());
         self.write_the_rules(file.as_table_mut());
+        self.write_the_vpn_tunnels(file.as_table_mut());
         self.write_the_weather(file.as_table_mut());
         self.write_the_items_of_the_taskbar(file.as_table_mut());
 
@@ -1455,6 +1456,70 @@ impl Settings {
             .is_some_and(|table| table.is_empty())
         {
             file.remove("mice");
+        }
+    }
+
+    fn write_the_vpn_tunnels(&self, file: &mut Table) {
+        if let Some(vpn) = file.get_mut("vpn").and_then(Item::as_table_like_mut)
+            && let Some(existing) = vpn.get_mut("tunnels").and_then(Item::as_table_like_mut)
+        {
+            let gone: Vec<String> = existing
+                .iter()
+                .map(|(uuid, _)| uuid.to_owned())
+                .filter(|uuid| {
+                    self.vpn
+                        .tunnels
+                        .get(uuid)
+                        .is_none_or(|tunnel| tunnel.is_usual())
+                })
+                .collect();
+
+            for uuid in gone {
+                existing.remove(&uuid);
+            }
+        }
+
+        for (uuid, tunnel) in &self.vpn.tunnels {
+            if tunnel.is_usual() {
+                continue;
+            }
+
+            let apps = tunnel.chosen_apps();
+            let told = [
+                (
+                    "mode",
+                    (tunnel.mode != crate::TunnelAppsMode::All)
+                        .then(|| Value::from(tunnel.mode.as_str())),
+                ),
+                (
+                    "apps",
+                    (!apps.is_empty()).then(|| Value::Array(Array::from_iter(apps))),
+                ),
+            ];
+            let is_needed = told.iter().any(|(_, value)| value.is_some());
+
+            if let Some(table) = table_in(file, "vpn", is_needed)
+                .and_then(|vpn| table_in(vpn, "tunnels", is_needed))
+                .and_then(|tunnels| table_in(tunnels, uuid, is_needed))
+            {
+                for (key, value) in told {
+                    put(table, key, value);
+                }
+            }
+        }
+
+        if let Some(vpn) = file.get_mut("vpn").and_then(Item::as_table_like_mut) {
+            if vpn
+                .get("tunnels")
+                .and_then(Item::as_table_like)
+                .is_some_and(|table| table.is_empty())
+            {
+                vpn.remove("tunnels");
+            }
+
+            if vpn.is_empty() {
+                file.remove("vpn");
+            }
         }
     }
 
@@ -3057,6 +3122,13 @@ mod tests {
             },
             vpn: Vpn {
                 trusted: vec!["7b0f1c5e-0d0b-4c9e-8a51-3f2f5f0f7a11".to_owned()],
+                tunnels: BTreeMap::from([(
+                    "7b0f1c5e-0d0b-4c9e-8a51-3f2f5f0f7a11".to_owned(),
+                    crate::TunnelApps {
+                        mode: crate::TunnelAppsMode::Except,
+                        apps: vec!["org.mozilla.firefox".to_owned()],
+                    },
+                )]),
             },
             language: Some(Language::German),
             time: Time {

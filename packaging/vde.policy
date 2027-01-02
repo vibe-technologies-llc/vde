@@ -169,4 +169,28 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/vde/vde-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">network</annotate>
   </action>
+  <action id="vde.helper.tunnel-apps-access">
+    <description>Allow choosing which apps use a VPN tunnel</description>
+    <message>Authentication is required to change per-app VPN routing</message>
+    <icon_name>network-vpn</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/vde/vde-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">tunnel-apps-access</annotate>
+  </action>
+  <action id="vde.helper.tunnel-apps">
+    <description>Apply per-app VPN routing to your own apps</description>
+    <message>Authentication is required to apply per-app VPN routing</message>
+    <icon_name>network-vpn</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/vde/vde-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">tunnel-apps</annotate>
+  </action>
 </policyconfig>

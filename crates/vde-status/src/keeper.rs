@@ -1,17 +1,27 @@
 use std::{
     collections::HashMap,
+    fs,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
     ops::ControlFlow,
+    os::unix::fs::MetadataExt,
+    path::Path,
     sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel},
     thread,
     time::{Duration, Instant},
 };
 
-use vde_config::{Settings, Watch};
-use zbus::{Connection, MatchRule, block_on, message::Type};
+use rustix::process::getuid;
+use vde_config::{Settings, TunnelAppsMode, Watch};
+use vde_work::{
+    MOST_MATCH_V4, MOST_MATCH_V6, SteerMode, TUNNEL_APPS_STATE_ROOT, TunnelAppsOutcome,
+    TunnelAppsRule, apply_tunnel_apps, clear_tunnel_apps, may_steer_tunnel_apps, slice_cgroup_path,
+    tunnel_apps_state_file,
+};
+use zbus::{Connection, MatchRule, OwnedObjectPath, block_on, message::Type};
 
 use crate::{
     around::{Around, InUse, NotJoined, Tunnel},
-    blocking::{Aside, Opening},
+    blocking::{Aside, MARK, Opening, app_mark_for},
     network::{MANAGER, MANAGER_AT},
     patience::Patience,
     signals::Ears,
@@ -40,6 +50,11 @@ enum Deed {
 struct Keeping {
     was: Option<Whereabouts>,
     halves: HashMap<String, Instant>,
+}
+
+#[derive(Debug, Default)]
+struct SteeringKeeper {
+    applied: Option<(TunnelAppsRule, u64)>,
 }
 
 impl Whereabouts {
@@ -136,6 +151,191 @@ impl Keeping {
     }
 }
 
+impl SteeringKeeper {
+    fn reconcile(&mut self, around: &Around, settings: &Settings) {
+        let person = getuid().as_raw();
+        let desired = desired_steering_for(around, settings, person);
+
+        match desired {
+            Some(rule) => {
+                if !may_steer_tunnel_apps() {
+                    return;
+                }
+
+                if let Err(why) = ensure_user_slice(rule.mode.slice_name()) {
+                    eprintln!("vde-status: the slice for tunnel apps did not start: {why}");
+                    return;
+                }
+
+                let live_ino = fs::metadata(&rule.cgroup).ok().map(|meta| meta.ino());
+
+                if let Some(ino) = live_ino
+                    && self.applied.as_ref() == Some(&(rule.clone(), ino))
+                {
+                    return;
+                }
+
+                match apply_tunnel_apps(rule.clone()) {
+                    Ok(TunnelAppsOutcome::Applied { cgroup_ino }) => {
+                        self.applied = Some((rule, cgroup_ino));
+                    }
+
+                    Ok(TunnelAppsOutcome::Cleared) => {
+                        self.applied = None;
+                    }
+
+                    Err(why) => {
+                        eprintln!("vde-status: tunnel apps were not applied: {why}");
+                        self.applied = None;
+                    }
+                }
+            }
+
+            None => {
+                let state_exists =
+                    tunnel_apps_state_file(Path::new(TUNNEL_APPS_STATE_ROOT), person).exists();
+
+                if (self.applied.is_some() || state_exists) && may_steer_tunnel_apps() {
+                    if let Err(why) = clear_tunnel_apps() {
+                        eprintln!("vde-status: tunnel apps were not cleared: {why}");
+                    }
+
+                    self.applied = None;
+                }
+            }
+        }
+    }
+
+    fn clear_on_exit(&mut self) {
+        let person = getuid().as_raw();
+        let state_exists =
+            tunnel_apps_state_file(Path::new(TUNNEL_APPS_STATE_ROOT), person).exists();
+
+        if (self.applied.is_some() || state_exists) && may_steer_tunnel_apps() {
+            let _ = clear_tunnel_apps();
+
+            self.applied = None;
+        }
+    }
+}
+
+pub fn desired_steering_for(
+    around: &Around,
+    settings: &Settings,
+    person: u32,
+) -> Option<TunnelAppsRule> {
+    let tunnel = around.tunnels.iter().find(|tunnel| {
+        if !tunnel.is_wireguard || !tunnel.is_turned_on() || tunnel.stands_aside().is_some() {
+            return false;
+        }
+
+        let mode = settings
+            .vpn
+            .tunnels
+            .get(&tunnel.uuid)
+            .map_or(tunnel.apps_mode, |entry| entry.mode);
+
+        mode != TunnelAppsMode::All
+    })?;
+
+    let mode = settings
+        .vpn
+        .tunnels
+        .get(&tunnel.uuid)
+        .map_or(tunnel.apps_mode, |entry| entry.mode);
+    let wg_mark = if tunnel.fwmark > 0 {
+        tunnel.fwmark
+    } else {
+        MARK
+    };
+
+    let mark = app_mark_for(mode, wg_mark)?;
+    let steer_mode = match mode {
+        TunnelAppsMode::Except => SteerMode::Except,
+        TunnelAppsMode::Only => SteerMode::Only,
+        TunnelAppsMode::All => return None,
+    };
+
+    let tunnel_v4: Vec<Ipv4Addr> = tunnel
+        .dns
+        .iter()
+        .filter_map(|ip| match ip {
+            IpAddr::V4(ip) if !ip.is_unspecified() && !ip.is_multicast() => Some(*ip),
+            _ => None,
+        })
+        .take(MOST_MATCH_V4)
+        .collect();
+    let tunnel_v6: Vec<Ipv6Addr> = tunnel
+        .dns
+        .iter()
+        .filter_map(|ip| match ip {
+            IpAddr::V6(ip) if !ip.is_unspecified() && !ip.is_multicast() => Some(*ip),
+            _ => None,
+        })
+        .take(MOST_MATCH_V6)
+        .collect();
+
+    let net_v4 = around
+        .in_use
+        .iter()
+        .flat_map(|used| &used.dns)
+        .find_map(|ip| match ip {
+            IpAddr::V4(ip) if !ip.is_unspecified() && !ip.is_multicast() => Some(*ip),
+            _ => None,
+        });
+    let net_v6 = around
+        .in_use
+        .iter()
+        .flat_map(|used| &used.dns)
+        .find_map(|ip| match ip {
+            IpAddr::V6(ip) if !ip.is_unspecified() && !ip.is_multicast() => Some(*ip),
+            _ => None,
+        });
+
+    let (target_v4, target_v6, match_v4, match_v6) = match steer_mode {
+        SteerMode::Except => (net_v4, net_v6, tunnel_v4, tunnel_v6),
+        SteerMode::Only => (
+            tunnel_v4.first().copied(),
+            tunnel_v6.first().copied(),
+            Vec::new(),
+            Vec::new(),
+        ),
+    };
+
+    Some(TunnelAppsRule {
+        tunnel_uuid: tunnel.uuid.clone(),
+        mode: steer_mode,
+        cgroup: slice_cgroup_path(person, steer_mode.slice_name()),
+        mark,
+        target_v4,
+        target_v6,
+        match_v4,
+        match_v6,
+    })
+}
+
+pub fn ensure_user_slice(slice: &str) -> zbus::Result<()> {
+    const SYSTEMD: &str = "org.freedesktop.systemd1";
+    const SYSTEMD_AT: &str = "/org/freedesktop/systemd1";
+    const SYSTEMD_MANAGER: &str = "org.freedesktop.systemd1.Manager";
+
+    block_on(async {
+        let bus = Connection::session().await?;
+
+        bus.call_method(
+            Some(SYSTEMD),
+            SYSTEMD_AT,
+            Some(SYSTEMD_MANAGER),
+            "StartUnit",
+            &(slice, "replace"),
+        )
+        .await?
+        .body()
+        .deserialize::<OwnedObjectPath>()?;
+        Ok(())
+    })
+}
+
 fn is_a_half(tunnel: &Tunnel) -> bool {
     tunnel.is_blocking() && !tunnel.is_open && !tunnel.is_opening
 }
@@ -188,10 +388,12 @@ fn kept_up(
     });
 
     let mut keeping = Keeping::default();
+    let mut steering = SteeringKeeper::default();
 
     loop {
         if let Ok(around) = block_on(Around::read(&connection)) {
-            let place = Whereabouts::of(&around.in_use, &trusted_networks());
+            let settings = Settings::load().unwrap_or_default();
+            let place = Whereabouts::of(&around.in_use, &settings.vpn.trusted);
 
             *patience = Patience::default();
 
@@ -202,6 +404,8 @@ fn kept_up(
                     eprintln!("vde-status: a tunnel is not where it belongs: {why}");
                 }
             }
+
+            steering.reconcile(&around, &settings);
         }
 
         let waits = keeping
@@ -211,7 +415,11 @@ fn kept_up(
         match changes.recv_timeout(waits) {
             Ok(()) => thread::sleep(AT_REST),
             Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return ControlFlow::Break(()),
+
+            Err(RecvTimeoutError::Disconnected) => {
+                steering.clear_on_exit();
+                return ControlFlow::Break(());
+            }
         }
 
         while changes.try_recv().is_ok() {}
@@ -340,13 +548,19 @@ impl Tunnel {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::{
+        collections::BTreeMap,
+        net::{Ipv4Addr, Ipv6Addr},
+        time::{Duration, Instant},
+    };
 
+    use vde_config::{Settings, TunnelApps, TunnelAppsMode};
+    use vde_work::{BYPASS_MARK, SteerMode, TUNNEL_APP_MARK};
     use zbus::OwnedObjectPath;
 
-    use super::{Deed, Keeping, Whereabouts};
+    use super::{Deed, Keeping, Whereabouts, desired_steering_for};
     use crate::{
-        around::Tunnel,
+        around::{Around, InUse, Through, Tunnel},
         blocking::{Aside, Block},
     };
 
@@ -478,8 +692,6 @@ mod tests {
 
     #[test]
     fn a_place_is_trusted_only_if_every_network_in_use_is() {
-        use crate::around::{InUse, Through};
-
         let used = |uuid: &str| {
             let mut used = InUse::unknown(uuid, Through::Cable);
 
@@ -497,5 +709,58 @@ mod tests {
             Whereabouts::of(&[used("home"), used("cafe")], &trusted),
             Whereabouts::Strange(vec!["cafe".to_owned(), "home".to_owned()])
         );
+    }
+
+    #[test]
+    fn desired_steering_picks_the_right_slice_mark_and_dns_for_except_and_only() {
+        let mut office = tunnel(true);
+
+        office.dns = vec!["10.8.0.1".parse().unwrap(), "fd08::1".parse().unwrap()];
+
+        let mut wire = InUse::unknown("wire", Through::Cable);
+
+        wire.dns = vec![
+            "192.168.77.1".parse().unwrap(),
+            "2001:db8:77::1".parse().unwrap(),
+        ];
+
+        let around = Around {
+            in_use: vec![wire],
+            tunnels: vec![office],
+            ..Around::default()
+        };
+        let mut settings = Settings::default();
+
+        assert_eq!(desired_steering_for(&around, &settings, 1000), None);
+
+        settings.vpn.tunnels = BTreeMap::from([(
+            "office".to_owned(),
+            TunnelApps {
+                mode: TunnelAppsMode::Except,
+                apps: vec!["org.mozilla.firefox".to_owned()],
+            },
+        )]);
+
+        let except = desired_steering_for(&around, &settings, 1000).unwrap();
+
+        assert_eq!(except.mode, SteerMode::Except);
+        assert_eq!(except.mark, BYPASS_MARK);
+        assert_eq!(except.target_v4, Some(Ipv4Addr::new(192, 168, 77, 1)));
+        assert_eq!(
+            except.target_v6,
+            Some("2001:db8:77::1".parse::<Ipv6Addr>().unwrap())
+        );
+        assert_eq!(except.match_v4, [Ipv4Addr::new(10, 8, 0, 1)]);
+        assert_eq!(except.match_v6, ["fd08::1".parse::<Ipv6Addr>().unwrap()]);
+
+        settings.vpn.tunnels.get_mut("office").unwrap().mode = TunnelAppsMode::Only;
+
+        let only = desired_steering_for(&around, &settings, 1000).unwrap();
+
+        assert_eq!(only.mode, SteerMode::Only);
+        assert_eq!(only.mark, TUNNEL_APP_MARK);
+        assert_eq!(only.target_v4, Some(Ipv4Addr::new(10, 8, 0, 1)));
+        assert_eq!(only.target_v6, Some("fd08::1".parse::<Ipv6Addr>().unwrap()));
+        assert!(only.match_v4.is_empty() && only.match_v6.is_empty());
     }
 }

@@ -8,6 +8,7 @@ members = [
     "crates/vde-archive",
     "crates/vde-askpass",
     "crates/vde-begin",
+    "crates/vde-bpf",
     "crates/vde-buds",
     "crates/vde-calculator",
     "crates/vde-camera",
@@ -342,6 +343,7 @@ vde-tether = { version = "0.1.0", path = "crates/vde-tether" }
 vde-text = { version = "0.1.0", path = "crates/vde-text" }
 vde-theme = { version = "0.1.0", path = "crates/vde-theme" }
 vde-toolkit = { version = "0.1.0", path = "crates/vde-toolkit" }
+vde-bpf = { version = "0.1.0", path = "crates/vde-bpf" }
 vde-traffic = { version = "0.1.0", path = "crates/vde-traffic" }
 vde-vault = { version = "0.1.0", path = "crates/vde-vault" }
 vde-vk = { version = "0.1.0", path = "crates/vde-vk" }

@@ -40,6 +40,7 @@ use crate::{
         usually_behind_the_arrow,
     },
     understood::{Skipped, understood},
+    vpn::TunnelApps,
     weather::Weather,
 };
 
@@ -413,6 +414,7 @@ pub struct Touchpad {
 #[serde(default, rename_all = "kebab-case")]
 pub struct Vpn {
     pub trusted: Vec<String>,
+    pub tunnels: BTreeMap<String, TunnelApps>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

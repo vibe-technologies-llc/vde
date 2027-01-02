@@ -1,9 +1,11 @@
-use std::{net::IpAddr, rc::Rc, time::Duration};
+use std::{fs, net::IpAddr, rc::Rc, thread, time::Duration};
 
+use vde_config::{MOST_TUNNEL_APPS, Settings, TunnelApps, TunnelAppsMode, normalize_app_id};
 use vde_core::Secret;
+use vde_programs::Entry as Program;
 use vde_status::{
     Address, Domain, KeptPeer, KeptTunnel, PeerChange, Preshared, Tunnel, TunnelChange, Ways,
-    WireGuardKey, endpoint,
+    WireGuardKey, endpoint, ensure_user_slice,
 };
 use vde_toolkit::{
     Awaited, Button, Desk, Element, Post, SecretTyping, Setting, Tone, Typing,
@@ -11,9 +13,13 @@ use vde_toolkit::{
     widgets::{Icon, Size},
 };
 use vde_words::common;
+use vde_work::{
+    SLICE_DIRECT, SLICE_TUNNEL, TunnelAppsTrouble, allow_tunnel_apps, clear_tunnel_apps,
+    may_steer_tunnel_apps,
+};
 
 use super::{Asked as Network, addresses_of, labelled, listed, qr, with_trouble};
-use crate::{Message, words};
+use crate::{Message, faces::Faces, sheet::Change, words};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Line {
@@ -28,9 +34,20 @@ pub enum Line {
     Keepalive(usize),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppsFault {
+    Dismissed,
+    NotAllowed,
+    NoHelper,
+    KernelFailed,
+    CgroupFailed,
+    ProfileFailed(String),
+}
+
 #[derive(Clone, Debug)]
 pub enum Asked {
     Read(u64, Box<Result<KeptTunnel, String>>),
+    Programs(u64, Vec<Program>),
     Typed(Line, String),
     PrivateKey(Secret),
     MakeAKey,
@@ -48,6 +65,11 @@ pub enum Asked {
     Used(u64, Result<(), String>),
     Turn(Ways),
     Turned(u64, Box<Result<KeptTunnel, String>>),
+    SetAppsMode(TunnelAppsMode),
+    LookApps(String),
+    AddApp(String),
+    RemoveApp(String),
+    AppsApplied(u64, Box<Result<Option<KeptTunnel>, AppsFault>>),
     ShowAsAPicture,
 }
 
@@ -78,6 +100,11 @@ pub struct Changing {
     tunnel: Tunnel,
     read: Option<Result<KeptTunnel, String>>,
     typed: Typed,
+    programs: Vec<Program>,
+    apps_sought: String,
+    apps_fault: Option<AppsFault>,
+    nss_resolve_outside_vpn: bool,
+    is_applying_apps: bool,
     own_key: Option<Secret>,
     public_key: Option<WireGuardKey>,
     is_saving: bool,
@@ -330,12 +357,61 @@ impl OfTheWays {
     }
 }
 
+impl AppsFault {
+    fn of_trouble(trouble: TunnelAppsTrouble) -> Self {
+        match trouble {
+            TunnelAppsTrouble::Dismissed => Self::Dismissed,
+            TunnelAppsTrouble::NotAllowed | TunnelAppsTrouble::NotTurnedOn => Self::NotAllowed,
+            TunnelAppsTrouble::NoHelper | TunnelAppsTrouble::NobodyAsks => Self::NoHelper,
+
+            TunnelAppsTrouble::BadCgroup
+            | TunnelAppsTrouble::CgroupOutsideSlice
+            | TunnelAppsTrouble::CgroupHasSymlink
+            | TunnelAppsTrouble::CgroupNotCgroup2
+            | TunnelAppsTrouble::CgroupGone => Self::CgroupFailed,
+
+            TunnelAppsTrouble::NotKept
+            | TunnelAppsTrouble::UnknownVersion(_)
+            | TunnelAppsTrouble::BadUuid
+            | TunnelAppsTrouble::BadMark(_)
+            | TunnelAppsTrouble::BadAddress
+            | TunnelAppsTrouble::TooManyServers
+            | TunnelAppsTrouble::KernelRefused
+            | TunnelAppsTrouble::StateNotWritten => Self::KernelFailed,
+        }
+    }
+
+    pub fn told(&self, mode: TunnelAppsMode) -> String {
+        let is_only = mode == TunnelAppsMode::Only;
+
+        match self {
+            Self::Dismissed if is_only => words::vpn_apps_fault_dismissed_only().to_owned(),
+            Self::Dismissed => words::vpn_apps_fault_dismissed_except().to_owned(),
+            Self::NotAllowed if is_only => words::vpn_apps_fault_not_allowed_only().to_owned(),
+            Self::NotAllowed => words::vpn_apps_fault_not_allowed_except().to_owned(),
+            Self::NoHelper if is_only => words::vpn_apps_fault_helper_only().to_owned(),
+            Self::NoHelper => words::vpn_apps_fault_helper_except().to_owned(),
+            Self::KernelFailed if is_only => words::vpn_apps_fault_kernel_only().to_owned(),
+            Self::KernelFailed => words::vpn_apps_fault_kernel_except().to_owned(),
+            Self::CgroupFailed if is_only => words::vpn_apps_fault_cgroup_only().to_owned(),
+            Self::CgroupFailed => words::vpn_apps_fault_cgroup_except().to_owned(),
+            Self::ProfileFailed(why) if is_only => words::vpn_apps_fault_profile_only(why),
+            Self::ProfileFailed(why) => words::vpn_apps_fault_profile_except(why),
+        }
+    }
+}
+
 impl Changing {
     pub fn of(tunnel: Tunnel) -> Self {
         Self {
             tunnel,
             read: None,
             typed: Typed::default(),
+            programs: Vec::new(),
+            apps_sought: String::new(),
+            apps_fault: None,
+            nss_resolve_outside_vpn: lookups_use_nss_resolve(),
+            is_applying_apps: false,
             own_key: None,
             public_key: None,
             is_saving: false,
@@ -355,21 +431,48 @@ impl Changing {
         changing
     }
 
+    #[cfg(test)]
+    pub fn with_programs(mut self, programs: Vec<Program>) -> Self {
+        self.programs = programs;
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_apps_fault(mut self, fault: AppsFault) -> Self {
+        self.apps_fault = Some(fault);
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_nss_resolve(mut self, uses_resolve: bool) -> Self {
+        self.nss_resolve_outside_vpn = uses_resolve;
+        self
+    }
+
     pub fn fail(&mut self, why: String) {
         self.failed = Some(why);
     }
 
     pub fn read(&self, turn: u64, post: Post<Message>) {
+        let of_programs = post.clone();
+
         self.tunnel.clone().read(move |read| {
             let read = read.map_err(|why| why.to_string());
 
             post.send(told(Asked::Read(turn, Box::new(read))));
         });
+        thread::spawn(move || {
+            let mut programs = vde_programs::all();
+
+            programs.sort_by_cached_key(|entry| entry.name.to_lowercase());
+            of_programs.send(told(Asked::Programs(turn, programs)));
+        });
     }
 
-    pub fn take(&mut self, asked: Asked, turn: u64, desk: &mut Desk<Message>) {
+    pub fn take(&mut self, asked: Asked, turn: u64, desk: &mut Desk<Message>) -> Option<Change> {
         match asked {
             Asked::Read(of, read) if of == turn => self.took(*read),
+            Asked::Programs(of, programs) if of == turn => self.programs = programs,
 
             Asked::Saved(of, saved) if of == turn => {
                 self.is_saving = false;
@@ -412,11 +515,38 @@ impl Changing {
                 }
             }
 
+            Asked::AppsApplied(of, done) if of == turn => {
+                self.is_applying_apps = false;
+
+                match *done {
+                    Ok(Some(turned)) => {
+                        self.apps_fault = None;
+                        self.read = Some(Ok(turned));
+                    }
+
+                    Ok(None) => self.apps_fault = None,
+                    Err(fault) => self.apps_fault = Some(fault),
+                }
+            }
+
             Asked::Read(..)
+            | Asked::Programs(..)
             | Asked::Saved(..)
             | Asked::Used(..)
             | Asked::TheKey(..)
-            | Asked::Turned(..) => {}
+            | Asked::Turned(..)
+            | Asked::AppsApplied(..) => {}
+
+            Asked::SetAppsMode(mode) => return self.set_apps_mode(mode, turn, desk.post()),
+
+            Asked::LookApps(sought) => self.apps_sought = sought,
+
+            Asked::AddApp(id) => {
+                self.apps_sought.clear();
+                return self.add_app(id);
+            }
+
+            Asked::RemoveApp(id) => return self.remove_app(id),
 
             Asked::Turn(ways) => self.turn(ways, turn, desk.post()),
             Asked::ShowAsAPicture => self.show_as_a_picture(turn, desk.post()),
@@ -444,6 +574,312 @@ impl Changing {
             Asked::UseNow => self.use_now(turn, desk.post()),
             asked => self.edit(asked),
         }
+
+        None
+    }
+
+    fn uuid(&self) -> String {
+        if let Some(Ok(read)) = &self.read
+            && !read.uuid.is_empty()
+        {
+            return read.uuid.clone();
+        }
+
+        self.tunnel.uuid().to_owned()
+    }
+
+    fn tunnel_apps(&self, settings: &Settings) -> TunnelApps {
+        let uuid = self.uuid();
+
+        if !uuid.is_empty()
+            && let Some(configured) = settings.vpn.tunnels.get(&uuid)
+        {
+            return configured.clone();
+        }
+
+        let mode = match &self.read {
+            Some(Ok(read)) => read.ways.apps_mode,
+            _ => self.tunnel.apps_mode(),
+        };
+
+        TunnelApps {
+            mode,
+            apps: Vec::new(),
+        }
+    }
+
+    fn set_apps_mode(
+        &mut self,
+        mode: TunnelAppsMode,
+        turn: u64,
+        post: Post<Message>,
+    ) -> Option<Change> {
+        let uuid = self.uuid();
+
+        self.apps_fault = None;
+
+        if let Some(Ok(read)) = &self.read {
+            let read = read.clone();
+            let ways = Ways {
+                apps_mode: mode,
+                ..read.ways
+            };
+
+            self.is_applying_apps = true;
+            thread::spawn(move || {
+                if mode != TunnelAppsMode::All {
+                    if !may_steer_tunnel_apps()
+                        && let Err(trouble) = allow_tunnel_apps(true)
+                    {
+                        post.send(told(Asked::AppsApplied(
+                            turn,
+                            Box::new(Err(AppsFault::of_trouble(trouble))),
+                        )));
+                        return;
+                    }
+
+                    let slice = match mode {
+                        TunnelAppsMode::Except => SLICE_DIRECT,
+                        TunnelAppsMode::Only => SLICE_TUNNEL,
+                        TunnelAppsMode::All => unreachable!(),
+                    };
+
+                    if ensure_user_slice(slice).is_err() {
+                        post.send(told(Asked::AppsApplied(
+                            turn,
+                            Box::new(Err(AppsFault::CgroupFailed)),
+                        )));
+                        return;
+                    }
+                }
+
+                read.turn(ways, move |turned| {
+                    let outcome = match turned {
+                        Ok(kept) => {
+                            if mode == TunnelAppsMode::All {
+                                let _ = clear_tunnel_apps();
+                            }
+
+                            Ok(Some(kept))
+                        }
+
+                        Err(why) => Err(AppsFault::ProfileFailed(why.to_string())),
+                    };
+
+                    post.send(told(Asked::AppsApplied(turn, Box::new(outcome))));
+                });
+            });
+        }
+
+        if uuid.is_empty() {
+            return None;
+        }
+
+        Some(Change::by(move |settings| {
+            let entry = settings.vpn.tunnels.entry(uuid.clone()).or_default();
+
+            entry.mode = mode;
+
+            if entry.is_usual() {
+                settings.vpn.tunnels.remove(&uuid);
+            }
+        }))
+    }
+
+    fn add_app(&self, raw_id: String) -> Option<Change> {
+        let uuid = self.uuid();
+        let app_id = normalize_app_id(&raw_id)?;
+
+        if uuid.is_empty() {
+            return None;
+        }
+
+        Some(Change::by(move |settings| {
+            let entry = settings.vpn.tunnels.entry(uuid.clone()).or_default();
+
+            if !entry.contains_app(&app_id) && entry.apps.len() < MOST_TUNNEL_APPS {
+                entry.apps.push(app_id.clone());
+            }
+        }))
+    }
+
+    fn remove_app(&self, raw_id: String) -> Option<Change> {
+        let uuid = self.uuid();
+        let app_id = normalize_app_id(&raw_id)?;
+
+        if uuid.is_empty() {
+            return None;
+        }
+
+        Some(Change::by(move |settings| {
+            if let Some(entry) = settings.vpn.tunnels.get_mut(&uuid) {
+                entry
+                    .apps
+                    .retain(|existing| normalize_app_id(existing).as_deref() != Some(&app_id));
+
+                if entry.is_usual() {
+                    settings.vpn.tunnels.remove(&uuid);
+                }
+            }
+        }))
+    }
+
+    fn found_apps<'a>(&'a self, selected: &'a [String]) -> impl Iterator<Item = &'a Program> {
+        const MOST: usize = 8;
+
+        let sought = self.apps_sought.trim().to_lowercase();
+        let is_sought = !sought.is_empty();
+
+        self.programs
+            .iter()
+            .filter(move |entry| {
+                is_sought
+                    && (entry.name.to_lowercase().contains(&sought)
+                        || entry.id.to_lowercase().contains(&sought))
+            })
+            .filter(move |entry| {
+                let normalized = normalize_app_id(&entry.id);
+
+                normalized
+                    .as_deref()
+                    .is_some_and(|id| !selected.iter().any(|chosen| chosen == id))
+            })
+            .take(MOST)
+    }
+
+    pub fn apps(&self, settings: &Settings, faces: &Faces) -> Element<Message> {
+        let configured = self.tunnel_apps(settings);
+        let mode = configured.mode;
+        let selected = configured.chosen_apps();
+        let mode_about = match mode {
+            TunnelAppsMode::All => words::vpn_apps_all_about(),
+            TunnelAppsMode::Except => words::vpn_apps_except_about(),
+            TunnelAppsMode::Only => words::vpn_apps_only_about(),
+        };
+        let options = vec![
+            (
+                words::vpn_apps_all().to_owned(),
+                told(Asked::SetAppsMode(TunnelAppsMode::All)),
+            ),
+            (
+                words::vpn_apps_except().to_owned(),
+                told(Asked::SetAppsMode(TunnelAppsMode::Except)),
+            ),
+            (
+                words::vpn_apps_only().to_owned(),
+                told(Asked::SetAppsMode(TunnelAppsMode::Only)),
+            ),
+        ];
+        let chosen = TunnelAppsMode::ALL.iter().position(|item| *item == mode);
+
+        let mut rows = vec![in_a_card::setting(Element::setting(
+            words::vpn_apps_mode(),
+            mode_about,
+            Setting::Choice { options, chosen },
+            None,
+        ))];
+
+        if mode != TunnelAppsMode::All {
+            let search = Element::Typing(Typing {
+                key: "tunnel apps search".to_owned(),
+                text: self.apps_sought.clone(),
+                unless_typed: words::vpn_apps_search().to_owned(),
+                icon: Some(Icon::Search),
+                takes_the_keys: false,
+                is_wide: true,
+                selects: None,
+                typed: Rc::new(|sought| told(Asked::LookApps(sought))),
+                entered: None,
+            });
+
+            rows.push(Element::around(10.0, 6.0, search));
+
+            for entry in self.found_apps(&selected) {
+                let row = Element::setting(
+                    &entry.name,
+                    &entry.about,
+                    Setting::Press {
+                        text: words::vpn_apps_add().to_owned(),
+                        means: Some(told(Asked::AddApp(entry.id.clone()))),
+                    },
+                    None,
+                );
+
+                rows.push(in_a_card::setting(faces.beside(Some(entry), row)));
+            }
+
+            if selected.is_empty() {
+                let empty = match mode {
+                    TunnelAppsMode::Except => words::vpn_apps_none_except(),
+                    TunnelAppsMode::Only => words::vpn_apps_none_only(),
+                    TunnelAppsMode::All => "",
+                };
+
+                rows.push(Element::around(
+                    12.0,
+                    8.0,
+                    Element::prose(empty, Tone::Faint),
+                ));
+            } else {
+                for app_id in &selected {
+                    let entry = self
+                        .programs
+                        .iter()
+                        .find(|entry| normalize_app_id(&entry.id).as_deref() == Some(app_id));
+                    let (title, subtitle) = match entry {
+                        Some(entry) => (entry.name.as_str(), entry.about.as_str()),
+                        None => (app_id.as_str(), words::vpn_apps_not_installed()),
+                    };
+
+                    let row = Element::setting(
+                        title,
+                        subtitle,
+                        Setting::Press {
+                            text: words::vpn_apps_remove().to_owned(),
+                            means: Some(told(Asked::RemoveApp(app_id.clone()))),
+                        },
+                        None,
+                    );
+
+                    rows.push(in_a_card::setting(faces.beside(entry, row)));
+                }
+            }
+        }
+
+        let mut parts = vec![in_a_card::card("apps of the tunnel", rows)];
+
+        if let Some(fault) = &self.apps_fault {
+            parts.push(Element::prose(fault.told(mode), Tone::Danger));
+        }
+
+        if mode == TunnelAppsMode::Only && self.nss_resolve_outside_vpn {
+            parts.push(Element::prose(
+                words::vpn_apps_nss_resolve_only(),
+                Tone::Warning,
+            ));
+        } else if mode == TunnelAppsMode::Except && self.nss_resolve_outside_vpn {
+            parts.push(Element::prose(
+                words::vpn_apps_nss_resolve_except(),
+                Tone::Faint,
+            ));
+        }
+
+        if mode == TunnelAppsMode::Only
+            && let Some(Ok(read)) = &self.read
+            && read.dns.is_empty()
+        {
+            parts.push(Element::prose(
+                words::vpn_apps_no_dns_warning(),
+                Tone::Warning,
+            ));
+        }
+
+        if mode != TunnelAppsMode::All {
+            parts.push(Element::prose(words::vpn_apps_restart_note(), Tone::Faint));
+            parts.push(Element::prose(words::vpn_apps_limits_note(), Tone::Faint));
+        }
+
+        Element::column(parts)
     }
 
     fn took(&mut self, read: Result<KeptTunnel, String>) {
@@ -976,6 +1412,68 @@ pub(super) fn number_trouble(typed: &str) -> Option<&'static str> {
     number_typed(typed).is_none().then(words::vpn_bad_number)
 }
 
+fn lookups_use_nss_resolve() -> bool {
+    fs::read_to_string("/etc/nsswitch.conf")
+        .is_ok_and(|contents| nsswitch_uses_resolve_before_dns(&contents))
+}
+
+fn nsswitch_uses_resolve_before_dns(contents: &str) -> bool {
+    let mut joined = String::new();
+
+    for raw in contents.lines() {
+        let line = raw.split('#').next().unwrap_or("");
+        let trimmed = line.trim_end();
+
+        if let Some(continued) = trimmed.strip_suffix('\\') {
+            joined.push_str(continued);
+            joined.push(' ');
+            continue;
+        }
+
+        joined.push_str(trimmed);
+
+        if let Some((db, rest)) = joined.split_once(':')
+            && db.trim() == "hosts"
+        {
+            return hosts_has_resolve_before_dns(rest);
+        }
+
+        joined.clear();
+    }
+
+    false
+}
+
+fn hosts_has_resolve_before_dns(spec: &str) -> bool {
+    let mut in_bracket = false;
+
+    for token in spec.split_whitespace() {
+        if in_bracket {
+            if token.ends_with(']') {
+                in_bracket = false;
+            }
+
+            continue;
+        }
+
+        if token.starts_with('[') {
+            if !token.ends_with(']') {
+                in_bracket = true;
+            }
+
+            continue;
+        }
+
+        match token {
+            "resolve" => return true,
+            "dns" => return false,
+            _ => {}
+        }
+    }
+
+    false
+}
+
 fn told(asked: Asked) -> Message {
     Message::Networks(Network::Tunnel(asked))
 }
@@ -1019,12 +1517,14 @@ pub(super) fn secret(
 mod tests {
     use std::time::Duration;
 
+    use vde_config::{Settings, TunnelAppsMode};
     use vde_core::Secret;
+    use vde_programs::{Entry as Program, Group, Kind};
     use vde_status::{Address, KeptPeer, KeptTunnel, Preshared, Tunnel, Ways};
     use vde_toolkit::Desk;
 
-    use super::{Asked, Changing, Line, lasting};
-    use crate::Message;
+    use super::{AppsFault, Asked, Changing, Line, lasting};
+    use crate::{Message, faces::Faces};
 
     const PRIVATE: &str = "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=";
     const PUBLIC: &str = "hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=";
@@ -1261,5 +1761,291 @@ mod tests {
         ] {
             assert_eq!(lasting(Duration::from_secs(seconds)), told);
         }
+    }
+
+    fn sample_program(id: &str, name: &str, about: &str) -> Program {
+        Program {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            about: about.to_owned(),
+            icon: None,
+            window: None,
+            command: "/usr/bin/true".to_owned(),
+            folder: None,
+            needs: None,
+            is_in_a_terminal: false,
+            group: Group::Internet,
+            kind: Kind::Other,
+            opens: Vec::new(),
+            actions: Vec::new(),
+        }
+    }
+
+    fn element_text(element: &vde_toolkit::Element<Message>, out: &mut Vec<String>) {
+        use vde_toolkit::{Element, Setting};
+
+        match element {
+            Element::Text(text) | Element::Prose(text) | Element::Centred(text) => {
+                out.push(text.text.clone());
+            }
+
+            Element::Setting {
+                name,
+                about,
+                control,
+                ..
+            } => {
+                out.push(name.clone());
+                out.push(about.clone());
+
+                match control {
+                    Setting::Choice { options, .. } => {
+                        for (label, _) in options {
+                            out.push(label.clone());
+                        }
+                    }
+
+                    Setting::Press { text, .. } | Setting::Told(text) => out.push(text.clone()),
+                    _ => {}
+                }
+            }
+
+            Element::Typing(typing) => {
+                out.push(typing.text.clone());
+                out.push(typing.unless_typed.clone());
+            }
+
+            Element::Rows(items) | Element::Several(_, items) | Element::Snug(items) => {
+                for item in items {
+                    element_text(item, out);
+                }
+            }
+
+            Element::Card(inner) | Element::Around(_, inner) => element_text(inner, out),
+            Element::Area(area) => element_text(&area.inner, out),
+            _ => {}
+        }
+    }
+
+    fn rendered_text(element: &vde_toolkit::Element<Message>) -> String {
+        let mut lines = Vec::new();
+
+        element_text(element, &mut lines);
+        lines.join("\n")
+    }
+
+    #[test]
+    fn tunnel_apps_support_all_three_choices_adding_removing_and_uninstalled_programs() {
+        let uuid = "7b0f1c5e-0d0b-4c9e-8a51-3f2f5f0f7a11";
+        let mut read = kept();
+
+        read.uuid = uuid.to_owned();
+
+        let programs = vec![
+            sample_program("org.mozilla.firefox", "Firefox", "Web browser"),
+            sample_program("org.gnome.Geary", "Geary", "Email client"),
+        ];
+        let mut page = Changing::showing(Tunnel::unknown("Office"), read)
+            .with_programs(programs)
+            .with_nss_resolve(true);
+        let mut settings = Settings::default();
+        let mut desk = Desk::<Message>::default();
+        let faces = Faces::default();
+
+        let view_all = rendered_text(&page.apps(&settings, &faces));
+
+        assert!(view_all.contains("Every app uses this VPN."), "{view_all}");
+        assert!(!view_all.contains("Add an app"));
+
+        let change = page
+            .take(Asked::SetAppsMode(TunnelAppsMode::Except), 1, &mut desk)
+            .unwrap();
+
+        change.make(&mut settings);
+
+        assert_eq!(settings.vpn.tunnels[uuid].mode, TunnelAppsMode::Except);
+
+        let view_except = rendered_text(&page.apps(&settings, &faces));
+
+        assert!(view_except.contains("No apps excluded yet."));
+        assert!(view_except.contains("Changes apply the next time an app starts."));
+        assert!(
+            view_except.contains(
+                "The names of sites these apps visit are still looked up through the VPN."
+            )
+        );
+        assert!(view_except.contains(
+            "Flatpak apps, background services, and apps that reuse an open window may not follow this rule."
+        ));
+
+        page.take(Asked::LookApps("fire".to_owned()), 1, &mut desk);
+
+        let searching = rendered_text(&page.apps(&settings, &faces));
+
+        assert!(searching.contains("Firefox"));
+        assert!(!searching.contains("Geary"));
+
+        let add = page
+            .take(
+                Asked::AddApp("org.mozilla.firefox".to_owned()),
+                1,
+                &mut desk,
+            )
+            .unwrap();
+
+        add.make(&mut settings);
+
+        assert_eq!(settings.vpn.tunnels[uuid].apps, ["org.mozilla.firefox"]);
+        assert!(page.apps_sought.is_empty());
+
+        let add_missing = page
+            .take(Asked::AddApp("org.gone.OldApp".to_owned()), 1, &mut desk)
+            .unwrap();
+
+        add_missing.make(&mut settings);
+
+        let with_apps = rendered_text(&page.apps(&settings, &faces));
+
+        assert!(with_apps.contains("Firefox"));
+        assert!(with_apps.contains("org.gone.OldApp"));
+        assert!(with_apps.contains("No longer installed"));
+
+        let remove_missing = page
+            .take(Asked::RemoveApp("org.gone.OldApp".to_owned()), 1, &mut desk)
+            .unwrap();
+
+        remove_missing.make(&mut settings);
+
+        assert_eq!(settings.vpn.tunnels[uuid].apps, ["org.mozilla.firefox"]);
+
+        let to_only = page
+            .take(Asked::SetAppsMode(TunnelAppsMode::Only), 1, &mut desk)
+            .unwrap();
+
+        to_only.make(&mut settings);
+
+        assert_eq!(settings.vpn.tunnels[uuid].mode, TunnelAppsMode::Only);
+
+        let view_only = rendered_text(&page.apps(&settings, &faces));
+
+        assert!(view_only.contains("Only selected apps use this VPN."));
+
+        let remove_firefox = page
+            .take(
+                Asked::RemoveApp("org.mozilla.firefox".to_owned()),
+                1,
+                &mut desk,
+            )
+            .unwrap();
+
+        remove_firefox.make(&mut settings);
+
+        let to_all = page
+            .take(Asked::SetAppsMode(TunnelAppsMode::All), 1, &mut desk)
+            .unwrap();
+
+        to_all.make(&mut settings);
+
+        assert!(!settings.vpn.tunnels.contains_key(uuid));
+    }
+
+    #[test]
+    fn every_tunnel_apps_fault_and_missing_dns_warning_is_told_plainly() {
+        let uuid = "7b0f1c5e-0d0b-4c9e-8a51-3f2f5f0f7a11";
+        let mut read = kept();
+
+        read.uuid = uuid.to_owned();
+        read.dns.clear();
+
+        let faces = Faces::default();
+        let faults = [
+            AppsFault::Dismissed,
+            AppsFault::NotAllowed,
+            AppsFault::NoHelper,
+            AppsFault::KernelFailed,
+            AppsFault::CgroupFailed,
+            AppsFault::ProfileFailed("NetworkManager refused".to_owned()),
+        ];
+
+        for mode in [TunnelAppsMode::Except, TunnelAppsMode::Only] {
+            let mut settings = Settings::default();
+
+            settings.vpn.tunnels.insert(
+                uuid.to_owned(),
+                vde_config::TunnelApps {
+                    mode,
+                    apps: vec!["org.mozilla.firefox".to_owned()],
+                },
+            );
+
+            for fault in &faults {
+                let page = Changing::showing(Tunnel::unknown("Office"), read.clone())
+                    .with_apps_fault(fault.clone());
+                let rendered = format!("{:?}", page.apps(&settings, &faces));
+
+                assert!(rendered.contains(&fault.told(mode)), "{mode:?} {fault:?}");
+
+                if mode == TunnelAppsMode::Except {
+                    assert!(rendered.contains("Excluded apps still use the VPN."));
+                    assert!(!rendered.contains("Direct queries to local resolvers"));
+                } else {
+                    assert!(
+                        rendered.contains("Selected apps will not start while this VPN is on.")
+                    );
+                    assert!(rendered.contains("Direct queries to local resolvers"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nsswitch_resolve_warning_is_shown_only_when_resolve_precedes_dns() {
+        assert!(super::nsswitch_uses_resolve_before_dns(
+            "hosts: files myhostname mdns4_minimal [NOTFOUND=return] resolve [!UNAVAIL=return] dns\n"
+        ));
+        assert!(super::nsswitch_uses_resolve_before_dns(
+            "# hosts: files dns\nhosts: files resolve\n"
+        ));
+        assert!(!super::nsswitch_uses_resolve_before_dns(
+            "hosts: files dns resolve\n"
+        ));
+        assert!(!super::nsswitch_uses_resolve_before_dns(
+            "hosts: files dns myhostname\n"
+        ));
+
+        let uuid = "7b0f1c5e-0d0b-4c9e-8a51-3f2f5f0f7a11";
+        let mut read = kept();
+
+        read.uuid = uuid.to_owned();
+
+        let mut settings = Settings::default();
+
+        settings.vpn.tunnels.insert(
+            uuid.to_owned(),
+            vde_config::TunnelApps {
+                mode: TunnelAppsMode::Only,
+                apps: vec!["org.mozilla.firefox".to_owned()],
+            },
+        );
+
+        let faces = Faces::default();
+        let with_resolve =
+            Changing::showing(Tunnel::unknown("Office"), read.clone()).with_nss_resolve(true);
+
+        let text_with = rendered_text(&with_resolve.apps(&settings, &faces));
+
+        assert!(
+            text_with
+                .contains("The names of sites these apps visit are looked up outside the VPN.")
+        );
+
+        let without_resolve =
+            Changing::showing(Tunnel::unknown("Office"), read).with_nss_resolve(false);
+        let text_without = rendered_text(&without_resolve.apps(&settings, &faces));
+
+        assert!(
+            !text_without
+                .contains("The names of sites these apps visit are looked up outside the VPN.")
+        );
     }
 }

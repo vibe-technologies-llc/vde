@@ -3,6 +3,7 @@ mod finger;
 mod login;
 mod network;
 mod security_key;
+mod tunnel_apps;
 mod without_a_password;
 
 use std::{env, io, process::ExitCode};
@@ -30,6 +31,8 @@ fn main() -> ExitCode {
 
         "network" => network::told(),
         "network-access" => vde_work::serve_traffic_access(io::stdin(), io::stdout()),
+        "tunnel-apps" => tunnel_apps::steered(),
+        "tunnel-apps-access" => tunnel_apps::access(),
 
         "login" => {
             return vde_core::outcome("vde-helper", login::by_itself(env::args().nth(2)));

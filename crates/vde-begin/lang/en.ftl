@@ -6,3 +6,4 @@ library-too-old = It needs a newer version of { $library }
 made-for-another-processor = It was made for another type of processor
 needs-another-program = It needs { $program }, which is not installed
 not-executable = { $program } is not marked as executable
+vpn-rule-not-active = Its VPN rule is not active, so it was kept from connecting outside the VPN.

@@ -31,6 +31,7 @@ vde-greet.workspace = true
 vde-password.workspace = true
 vde-stream.workspace = true
 vde-words.workspace = true
+vde-work.workspace = true
 zbus = { workspace = true, features = ["service"] }
 zeroize.workspace = true
 
@@ -38,6 +39,7 @@ zeroize.workspace = true
 vde-words-build.workspace = true
 
 [dev-dependencies]
+postcard.workspace = true
 vde-buds = { workspace = true, features = ["stand-in"] }
 vde-fido = { workspace = true, features = ["stand-in"] }
 zbus = { workspace = true, features = ["p2p"] }

@@ -11,6 +11,7 @@ mod run;
 mod task;
 mod traffic;
 mod trying;
+mod tunnel_apps;
 mod vm;
 
 use std::{env, error::Error as _, process::ExitCode};
@@ -60,6 +61,7 @@ fn done() -> Result<()> {
         Task::VmTry => trying::tried(&program),
         Task::DrivesTest => drives::tested(),
         Task::TrafficTest => traffic::tested(),
+        Task::TunnelAppsTest => tunnel_apps::tested(),
         Task::NfsTest => nfs::tested(),
         Task::KeysTest => keys::tested(),
         Task::Pack => pack::packed(program.first().map(String::as_str)),

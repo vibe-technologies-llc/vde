@@ -39,7 +39,7 @@ use crate::{
         date_and_time::Asked as AskedOfTheClock,
         defaults::Defaults,
         fingers, key_care,
-        people::{Local, Origin, People as PeoplePage},
+        people::{ByItself, Local, Origin, People as PeoplePage},
         permitting::{Nameable, Permitting},
         phones::{
             Phones,
@@ -325,7 +325,10 @@ fn people() -> PeoplePage {
         ]),
         is_loaded: true,
         directory_cut_short: None,
-        by_itself: None,
+        by_itself: Some(ByItself {
+            named: None,
+            offered: vec!["ines".to_owned(), "mathis".to_owned()],
+        }),
     };
 
     PeoplePage::for_picture(local, Some(all), None)
@@ -658,7 +661,11 @@ fn all_that_is_found() -> BTreeSet<String> {
             Page::all()
                 .flat_map(|page| {
                     whole.turns(page);
-                    whole.window.app_mut().0.permitting.chosen = Some("/usr/bin/heron".to_owned());
+
+                    let app = &mut whole.window.app_mut().0;
+
+                    app.permitting.chosen = Some("/usr/bin/heron".to_owned());
+                    app.people = people();
 
                     let mut all = whole.window.app().0.all_single_settings();
 
@@ -716,7 +723,11 @@ fn every_setting_of_the_pages_before_is_still_found() {
             "Printers|Nearby printers|Add by address",
         ),
     ];
-    const ONLY_TOLD: [&str; 1] = ["Notifications|Apps|No app has sent a notification yet"];
+    const ONLY_TOLD: [&str; 3] = [
+        "Notifications|Apps|No app has sent a notification yet",
+        "People|Other users|Guest",
+        "People|Other users|Mathis",
+    ];
 
     let found = all_that_is_found();
     let without_its_group = |one: &str| {

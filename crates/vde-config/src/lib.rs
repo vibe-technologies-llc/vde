@@ -37,6 +37,7 @@ mod tablets;
 pub mod taskbar;
 mod trial;
 mod understood;
+mod vpn;
 mod watch;
 mod weather;
 mod words;
@@ -100,6 +101,7 @@ pub use crate::{
     taskbar::Part,
     trial::Trial,
     understood::Skipped,
+    vpn::{MOST_TUNNEL_APPS, TunnelApps, TunnelAppsMode, normalize_app_id},
     watch::Watch,
     weather::{Deep, Degrees, Fast, Tenths, Weather, WeatherPlace},
     written::{replaced, state_file},

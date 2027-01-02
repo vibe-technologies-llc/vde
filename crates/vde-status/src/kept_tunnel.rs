@@ -1,5 +1,6 @@
 use std::{collections::HashMap, net::IpAddr, thread};
 
+use vde_config::TunnelAppsMode;
 use vde_core::Secret;
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant, block_on};
 
@@ -48,6 +49,7 @@ pub struct KeptPeer {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeptTunnel {
+    pub uuid: String,
     pub name: String,
     pub addresses: Vec<Address>,
     pub dns: Vec<IpAddr>,
@@ -65,6 +67,7 @@ pub struct Ways {
     pub by_itself: bool,
     pub blocks: bool,
     pub lets_the_house_through: bool,
+    pub apps_mode: TunnelAppsMode,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -87,6 +90,7 @@ impl Default for Ways {
             by_itself: false,
             blocks: false,
             lets_the_house_through: true,
+            apps_mode: TunnelAppsMode::All,
         }
     }
 }
@@ -135,6 +139,7 @@ impl KeptTunnel {
         peers: Vec<KeptPeer>,
     ) -> Self {
         Self {
+            uuid: String::new(),
             name: name.into(),
             addresses,
             dns,
@@ -270,7 +275,15 @@ impl KeptTunnel {
 
         written?;
 
-        if ways.blocks && block.is_none() && tunnel.is_open {
+        let apps_changed = ways.apps_mode != self.ways.apps_mode;
+
+        if tunnel.is_open && ((ways.blocks && block.is_none()) || apps_changed) {
+            let live = self.tunnel_over(connection).await?;
+
+            if apps_changed {
+                live.left_alone_over(connection).await?;
+            }
+
             self.tunnel_over(connection)
                 .await?
                 .opened_over(connection)
@@ -287,18 +300,31 @@ impl KeptTunnel {
         ways: Ways,
     ) -> Result<Option<Guard>, NotKept> {
         let pinned = pins::released(settings)?;
+        let guard = if ways.blocks {
+            pins::held(settings, &pinned, ways.apps_mode, pins::looked_up)?
+                .map_err(|unknown| NotKept::ServerNotFound { name: unknown.name })?;
 
-        if !ways.blocks {
-            return Ok(None);
+            Some(guard_of(connection, &self.kept, settings, ways).await?)
+        } else {
+            None
+        };
+
+        if ways.apps_mode != TunnelAppsMode::All {
+            let (inside, of_other_tunnels) = match &guard {
+                Some(guard) => (guard.inside.clone(), guard.of_other_tunnels.clone()),
+                None => inside_and_others(connection, &self.kept, settings).await?,
+            };
+
+            pins::apply_apps_mode(
+                settings,
+                ways.apps_mode,
+                ways.blocks,
+                &inside,
+                &of_other_tunnels,
+            )?;
         }
 
-        pins::held(settings, &pinned, pins::looked_up)?
-            .map_err(|unknown| NotKept::ServerNotFound { name: unknown.name })?;
-
-        guard_of(connection, &self.kept, settings, ways)
-            .await
-            .map(Some)
-            .map_err(NotKept::from)
+        Ok(guard)
     }
 
     async fn comes_alone(&self, connection: &Connection) -> Result<(), NotDone> {
@@ -375,6 +401,7 @@ impl KeptTunnel {
         let search = searched_in(&settings);
 
         Ok(Self {
+            uuid: taken(group(CONNECTION), "uuid").unwrap_or_default(),
             name: taken(group(CONNECTION), "id").unwrap_or_default(),
             addresses,
             dns,
@@ -387,6 +414,7 @@ impl KeptTunnel {
                 by_itself: tunnel.as_ref().is_some_and(|tunnel| tunnel.by_itself),
                 blocks: block.is_some(),
                 lets_the_house_through: block.is_none_or(|block| block.lets_the_house_through),
+                apps_mode: pins::apps_mode_of(&settings),
             },
             takes_everything: tunnel.is_some_and(|tunnel| tunnel.takes_everything),
             listen_port: number_of(group(WIREGUARD), LISTEN_PORT),
@@ -445,8 +473,21 @@ impl KeptTunnel {
                 return Err(NotKept::NamesNoDns);
             }
 
-            pins::held(&mut settings, &pinned, pins::looked_up)?
+            pins::held(&mut settings, &pinned, self.ways.apps_mode, pins::looked_up)?
                 .map_err(|unknown| NotKept::ServerNotFound { name: unknown.name })?;
+        }
+
+        if self.ways.apps_mode != TunnelAppsMode::All {
+            let (inside, of_other_tunnels) =
+                inside_and_others(connection, &self.kept, &settings).await?;
+
+            pins::apply_apps_mode(
+                &mut settings,
+                self.ways.apps_mode,
+                self.ways.blocks,
+                &inside,
+                &of_other_tunnels,
+            )?;
         }
 
         written_over(connection, &self.kept, &settings).await?;
@@ -568,7 +609,7 @@ fn searched_in(settings: &Settings) -> Vec<String> {
         .filter_map(|family| taken::<Vec<String>>(settings.get(family)?, DNS_SEARCH))
         .flatten();
 
-    for name in written {
+    for name in written.chain(pins::stashed_search(settings)) {
         if name != EVERY_NAME && !search.contains(&name) {
             search.push(name);
         }
@@ -620,16 +661,13 @@ fn whole(settings: &Settings) -> Option<WireGuard> {
     })
 }
 
-async fn guard_of(
+async fn inside_and_others(
     connection: &Connection,
     kept: &OwnedObjectPath,
     settings: &Settings,
-    ways: Ways,
-) -> Result<Guard, NotDone> {
+) -> Result<(Vec<Address>, Vec<Address>), NotDone> {
     const MOST_OF_OTHERS: usize = 64;
 
-    let nothing = Said::new();
-    let about = settings.get(CONNECTION).unwrap_or(&nothing);
     let (own, dns) = own_and_dns(settings);
 
     let servers = dns.into_iter().map(|ip| Address {
@@ -652,6 +690,21 @@ async fn guard_of(
 
     of_other_tunnels.retain(|address| address.prefix > 0);
     of_other_tunnels.truncate(MOST_OF_OTHERS);
+    Ok((
+        servers.chain(of_more_than_this_computer).collect(),
+        of_other_tunnels,
+    ))
+}
+
+async fn guard_of(
+    connection: &Connection,
+    kept: &OwnedObjectPath,
+    settings: &Settings,
+    ways: Ways,
+) -> Result<Guard, NotDone> {
+    let nothing = Said::new();
+    let about = settings.get(CONNECTION).unwrap_or(&nothing);
+    let (inside, of_other_tunnels) = inside_and_others(connection, kept, settings).await?;
 
     Ok(Guard {
         tunnel: taken(about, "uuid").unwrap_or_default(),
@@ -663,7 +716,8 @@ async fn guard_of(
             .unwrap_or(MARK),
         by_itself: ways.by_itself,
         lets_the_house_through: ways.lets_the_house_through,
-        inside: servers.chain(of_more_than_this_computer).collect(),
+        apps_mode: ways.apps_mode,
+        inside,
         of_other_tunnels,
     })
 }
@@ -674,10 +728,12 @@ pub(crate) async fn guards_written_again(connection: &Connection) -> Result<(), 
             continue;
         };
         let settings = settings_at(connection, tunnel.kept()).await?;
+
         let ways = Ways {
             by_itself: tunnel.by_itself,
             blocks: true,
             lets_the_house_through: block.lets_the_house_through,
+            apps_mode: pins::apps_mode_of(&settings),
         };
 
         guard_of(connection, tunnel.kept(), &settings, ways)

@@ -343,10 +343,18 @@ pub fn files_served(folder: &Path) -> Result<Running> {
     let program = PLACES
         .into_iter()
         .find(|place| Path::new(place).is_file())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os("PATH").and_then(|paths| {
+                env::split_paths(&paths)
+                    .map(|dir| dir.join("virtiofsd"))
+                    .find(|candidate| candidate.is_file())
+            })
+        })
         .ok_or(Error::ToolMissing {
             tool: Tool::Virtiofsd,
         })?;
-    let mut server = Command::new(program);
+    let mut server = Command::new(&program);
 
     server
         .current_dir(folder)
@@ -383,6 +391,16 @@ pub fn spawned(mut command: Command, program: &'static str, tool: Tool) -> Resul
 pub fn kernel() -> Result<PathBuf> {
     const RELEASE: &str = "/proc/sys/kernel/osrelease";
     const MODULES: &str = "/usr/lib/modules";
+
+    if let Some(custom) = env::var_os("VDE_VM_KERNEL") {
+        let kernel = PathBuf::from(custom);
+
+        return if kernel.is_file() {
+            Ok(kernel)
+        } else {
+            Err(Error::NoKernel { path: kernel })
+        };
+    }
 
     let release = xtask::source::read(Path::new(RELEASE))?;
     let kernel = Path::new(MODULES).join(release.trim()).join("vmlinuz");

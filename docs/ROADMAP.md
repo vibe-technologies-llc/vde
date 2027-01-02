@@ -18,7 +18,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 
 - Begun: the PDF reader, the
   keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
-- Begun on a third computer: the phone as a touchpad, a keyboard and a remote for a talk, FTP and SFTP in `vde-fetching`, programs left out of a tunnel of WireGuard or only they within, a check that no window goes without, and everything pressed without a pointer, by letters.
+- Begun on a third computer: the phone as a touchpad, a keyboard and a remote for a talk, FTP and SFTP in `vde-fetching`, a check that no window goes without, and everything pressed without a pointer, by letters.
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
   backup and the PDF reader (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
@@ -327,8 +327,9 @@ The small ones come first, as they are of use soonest.
   enlarges what is under the pointer, moved by the arrows one pixel at a time, and the average of 3 by 3 or 5 by 5 by the wheel. Settled: the color is copied as it is picked, and no window opens but a bar where it was picked, which says so and
   goes at a click elsewhere. It unfolds to the color as hex, RGB, HSL, OKLCH and for CSS, each copied by a click, the contrast with another and what WCAG says of it, and the last ones picked. It is the color the program painted, not what
   the night light, HDR or the screen's profile made of it. One outside sRGB is told as such, and a window that hides from screenshots gives none and is named.
-- [M] Programs left out of a tunnel of WireGuard, or only they within. The rules that block (`blocking.rs` of `vde-status`) go by mark and address and know no program. What a program starts under has
-  a cgroup of its own, and only nftables marks a packet by it, which takes root: so this is for `vde-helper`. It has to leave names alone too, as all of them are asked of one resolver.
+- [S] Names that `nss-resolve` asks of `systemd-resolved` over its socket go the way of all others, whatever was chosen for a program; Settings says so. A hook of the kernel that sees which socket is opened
+  would send them to the plain servers, which are held already: found out first whether `cgroup/connect_unix` can read the path, or only the hooks for security modules (`lsm_cgroup`).
+- [S] Programs beside or within a tunnel tried for weeks on a real computer: with browsers, games, Flatpak and programs that hand over to one that runs, as the computer sleeps, and as the tunnel drops.
 - [M] Tunnels of WireGuard where no NetworkManager runs: made, given their keys, and blocked for by `vde-helper`, over the netlink of the kernel. The page says now that there is no service.
 - [S] A tunnel of WireGuard by QR code held before the camera. From a picture it is read already.
 - [S] The block of a tunnel tried for weeks on a real computer: as it sleeps and wakes, from a dock to Wi-Fi, with providers whose servers change their address, with a hotel's sign-in page, and with `systemd-resolved` and without.

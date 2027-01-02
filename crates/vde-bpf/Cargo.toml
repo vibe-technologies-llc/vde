@@ -1,0 +1,16 @@
+[package]
+name = "vde-bpf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+aya.workspace = true
+object.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
