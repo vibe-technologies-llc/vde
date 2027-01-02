@@ -20,7 +20,6 @@ Look here before an item is begun, and push a line of its own here first, so tha
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
   backup (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
 - `vde-play`, the player of films and music: look A was chosen, and it is being built with FFmpeg in a process of its own (`vde-decoding`, `vde-playing`, `Element::Film`, `Speaker` in `vde-stream`, `vde-play`).
-- AirPods (section 6): the settings of noise control, AAC by itself where no codec was chosen, and music that pauses when a bud is taken out.
 - The keymap of a virtual keyboard, and offers that are read behind the lock (section 1, "What a program can do to the desktop").
 
 ## 1. What goes wrong today
@@ -194,7 +193,9 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] The codec of a Bluetooth device tried with real headphones: changed, refused, from music to a call and back, taken back, and connected anew. No device was
   there when it was built.
 - [M] AirPods and the headphones like them tried with real ones, as none were there when they were built: that BlueZ hands the line over, left and right are not swapped, each model offers
-  only its modes, AirPods Max tell their battery, and a phone may take them over. Then music that pauses when a bud is taken out, what a press does, their name, and going over from another device.
+  only its modes, AirPods Max tell their battery, and a phone may take them over. Which of their settings they answer for (adaptive level, conversation awareness, one earbud, Off, press and hold, personalized
+  volume), that AAC holds through a call, a new connection and an SBC profile WirePlumber remembered, that music pauses and goes on with either bud, and that the sound is turned down and up again as somebody speaks.
+  Then what a press does, their name, and going over from another device.
 - [S] "Other app…" on the page which app opens which type of file, for an app that does not say it opens the type. The chooser of Files has it, tied to Files (`opening` in `vde-files/src/view.rs`), and would have to be lifted out first.
 
 ### Gamepads, mice and macros
