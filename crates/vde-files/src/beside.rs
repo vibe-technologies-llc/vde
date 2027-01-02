@@ -67,10 +67,20 @@ impl Files {
             .get(&tab)
             .is_none_or(|beside| beside.is_in_use == (beside.side == side));
 
-        if let (true, Some(seen), Some(tab)) =
-            (is_named_by_it, self.seen.get(&side), self.tabs.tab_mut(tab))
-        {
-            tab.rename(&seen.title());
+        if let (true, Some(seen)) = (is_named_by_it, self.seen.get(&side)) {
+            let title = self
+                .shares
+                .joined
+                .iter()
+                .find(|joined| joined.at() == seen.path())
+                .map_or_else(
+                    || seen.title(),
+                    |joined| crate::sidebar::name_of_a_joined(self, joined),
+                );
+
+            if let Some(tab) = self.tabs.tab_mut(tab) {
+                tab.rename(&title);
+            }
         }
     }
 

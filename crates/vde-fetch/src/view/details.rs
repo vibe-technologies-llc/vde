@@ -99,6 +99,16 @@ fn head(app: &FetchApp, download: &Arc<Download>) -> View {
             )
         }
         .element(),
+        Stand::NeedsPlainText { .. } => Quiet {
+            has_words,
+            ..Quiet::of(
+                "plain-text",
+                Icon::Key,
+                words::send_without_encryption(),
+                Some(Message::AllowsWithoutEncryption(download.number)),
+            )
+        }
+        .element(),
         stand if stand.has_failed() => Quiet {
             has_words,
             ..Quiet::of(
@@ -274,6 +284,7 @@ fn trouble(download: &Download) -> Option<View> {
     let told = match &download.stand {
         Stand::Failed(why) => why.about.clone(),
         Stand::NeedsSignIn { host } => words::host_needs_sign_in(host),
+        Stand::NeedsPlainText { host } => words::why_plain_text_about(host),
         Stand::NameTaken => words::name_taken().to_owned(),
         _ => return None,
     };

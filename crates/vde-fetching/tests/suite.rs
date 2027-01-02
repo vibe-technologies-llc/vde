@@ -1,9 +1,11 @@
 mod asking;
+mod ftp;
 mod hostile;
 mod loading;
 mod resuming;
 mod secure;
 mod seeds;
+mod sftp;
 mod sharing;
 mod steering;
 mod versions;

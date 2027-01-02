@@ -8,13 +8,14 @@ use rustix::fs::FlockOperation;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Address, CannotStart, Checksum, Clash, DownloadLimits, Link, Magnet, Priority, Reason, Source,
-    Torrent,
+    Address, CannotStart, Checksum, Clash, DownloadLimits, Link, Magnet, Pieces, Priority, Reason,
+    Source, Torrent,
     disk::write_whole,
     torrent::metainfo::{Identity, InfoHash},
 };
 
-const MARK: &[u8; 8] = b"fetched5";
+const MARK: &[u8; 8] = b"fetched6";
+const BEFORE_PROTOCOLS: &[u8; 8] = b"fetched5";
 const BEFORE_SELECT_ONLY: &[u8; 8] = b"fetched4";
 const BEFORE_SECOND_NAMES: &[u8; 8] = b"fetched3";
 const BEFORE_WEB_SEEDS: &[u8; 8] = b"fetched2";
@@ -119,6 +120,10 @@ fn read(bytes: &[u8]) -> Option<Vec<Kept>> {
         return postcard::from_bytes(body).ok();
     }
 
+    if let Some(body) = verified(bytes, BEFORE_PROTOCOLS) {
+        return read_before::<BeforeProtocolsSource>(body);
+    }
+
     if let Some(body) = verified(bytes, BEFORE_SELECT_ONLY) {
         return read_before::<BeforeSelectOnlySource>(body);
     }
@@ -148,6 +153,60 @@ fn verified<'a>(bytes: &'a [u8], mark: &[u8; 8]) -> Option<&'a [u8]> {
 }
 
 #[derive(Deserialize, Serialize)]
+struct BeforeProtocolsAddress {
+    secure: bool,
+    host: String,
+    port: u16,
+    path: String,
+}
+
+impl From<BeforeProtocolsAddress> for Address {
+    fn from(before: BeforeProtocolsAddress) -> Self {
+        Self::from_http_parts(before.secure, before.host, before.port, before.path)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct BeforeProtocolsLink {
+    address: BeforeProtocolsAddress,
+    mirrors: Vec<BeforeProtocolsAddress>,
+    name: Option<String>,
+    size: Option<u64>,
+    checksum: Option<Checksum>,
+    pieces: Option<Pieces>,
+}
+
+impl From<BeforeProtocolsLink> for Link {
+    fn from(before: BeforeProtocolsLink) -> Self {
+        Self {
+            address: before.address.into(),
+            mirrors: before.mirrors.into_iter().map(Address::from).collect(),
+            name: before.name,
+            size: before.size,
+            checksum: before.checksum,
+            pieces: before.pieces,
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+enum BeforeProtocolsSource {
+    Link(BeforeProtocolsLink),
+    Magnet(Magnet),
+    Torrent(Torrent),
+}
+
+impl From<BeforeProtocolsSource> for Source {
+    fn from(before: BeforeProtocolsSource) -> Self {
+        match before {
+            BeforeProtocolsSource::Link(link) => Self::Link(link.into()),
+            BeforeProtocolsSource::Magnet(magnet) => Self::Magnet(magnet),
+            BeforeProtocolsSource::Torrent(torrent) => Self::Torrent(torrent),
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
 struct KeptBefore<S> {
     id: u64,
     source: S,
@@ -162,7 +221,7 @@ struct KeptBefore<S> {
     may_leave_encryption: bool,
     added: SystemTime,
     path: Option<PathBuf>,
-    came_from: Option<Address>,
+    came_from: Option<BeforeProtocolsAddress>,
     size: Option<u64>,
     done: u64,
     sent: u64,
@@ -186,7 +245,7 @@ impl<S: Into<Source>> From<KeptBefore<S>> for Kept {
             may_leave_encryption: before.may_leave_encryption,
             added: before.added,
             path: before.path,
-            came_from: before.came_from,
+            came_from: before.came_from.map(Address::from),
             size: before.size,
             done: before.done,
             sent: before.sent,
@@ -207,7 +266,7 @@ struct BeforeSelectOnlyMagnet {
 
 #[derive(Deserialize, Serialize)]
 enum BeforeSelectOnlySource {
-    Link(Link),
+    Link(BeforeProtocolsLink),
     Magnet(BeforeSelectOnlyMagnet),
     Torrent(Torrent),
 }
@@ -223,7 +282,7 @@ struct BeforeSecondNamesMagnet {
 
 #[derive(Deserialize, Serialize)]
 enum BeforeSecondNamesSource {
-    Link(Link),
+    Link(BeforeProtocolsLink),
     Magnet(BeforeSecondNamesMagnet),
     Torrent(Torrent),
 }
@@ -238,15 +297,15 @@ struct BeforeMagnet {
 
 #[derive(Deserialize, Serialize)]
 enum BeforeWebSeedsSource {
-    Link(Link),
+    Link(BeforeProtocolsLink),
     Magnet(BeforeMagnet),
     Torrent(Torrent),
 }
 
 #[derive(Deserialize, Serialize)]
 struct BeforeLink {
-    address: Address,
-    mirrors: Vec<Address>,
+    address: BeforeProtocolsAddress,
+    mirrors: Vec<BeforeProtocolsAddress>,
     name: Option<String>,
     size: Option<u64>,
     checksum: Option<Checksum>,
@@ -301,8 +360,8 @@ impl From<BeforeMagnet> for Magnet {
 impl From<BeforeLink> for Link {
     fn from(before: BeforeLink) -> Self {
         Self {
-            address: before.address,
-            mirrors: before.mirrors,
+            address: before.address.into(),
+            mirrors: before.mirrors.into_iter().map(Address::from).collect(),
             name: before.name,
             size: before.size,
             checksum: before.checksum,
@@ -314,7 +373,7 @@ impl From<BeforeLink> for Link {
 impl From<BeforeSelectOnlySource> for Source {
     fn from(before: BeforeSelectOnlySource) -> Self {
         match before {
-            BeforeSelectOnlySource::Link(link) => Self::Link(link),
+            BeforeSelectOnlySource::Link(link) => Self::Link(link.into()),
             BeforeSelectOnlySource::Magnet(magnet) => Self::Magnet(magnet.into()),
             BeforeSelectOnlySource::Torrent(torrent) => Self::Torrent(torrent),
         }
@@ -324,7 +383,7 @@ impl From<BeforeSelectOnlySource> for Source {
 impl From<BeforeSecondNamesSource> for Source {
     fn from(before: BeforeSecondNamesSource) -> Self {
         match before {
-            BeforeSecondNamesSource::Link(link) => Self::Link(link),
+            BeforeSecondNamesSource::Link(link) => Self::Link(link.into()),
             BeforeSecondNamesSource::Magnet(magnet) => Self::Magnet(magnet.into()),
             BeforeSecondNamesSource::Torrent(torrent) => Self::Torrent(torrent),
         }
@@ -334,7 +393,7 @@ impl From<BeforeSecondNamesSource> for Source {
 impl From<BeforeWebSeedsSource> for Source {
     fn from(before: BeforeWebSeedsSource) -> Self {
         match before {
-            BeforeWebSeedsSource::Link(link) => Self::Link(link),
+            BeforeWebSeedsSource::Link(link) => Self::Link(link.into()),
             BeforeWebSeedsSource::Magnet(magnet) => Self::Magnet(magnet.into()),
             BeforeWebSeedsSource::Torrent(torrent) => Self::Torrent(torrent),
         }
@@ -360,12 +419,24 @@ mod tests {
         let address = Address::read("https://a.example/atlas.iso").expect("an address");
         let mirror = Address::read("https://b.example/atlas.iso").expect("a mirror");
         let checksum = Checksum::read(&"a".repeat(64)).expect("a checksum");
+        let old_address = BeforeProtocolsAddress {
+            secure: true,
+            host: "a.example".to_owned(),
+            port: 443,
+            path: "/atlas.iso".to_owned(),
+        };
+        let old_mirror = BeforeProtocolsAddress {
+            secure: true,
+            host: "b.example".to_owned(),
+            port: 443,
+            path: "/atlas.iso".to_owned(),
+        };
 
         let old = vec![KeptBefore {
             id: 7,
             source: BeforeSource::Link(BeforeLink {
-                address: address.clone(),
-                mirrors: vec![mirror.clone()],
+                address: old_address,
+                mirrors: vec![old_mirror],
                 name: Some("atlas.iso".to_owned()),
                 size: Some(4096),
                 checksum: Some(checksum.clone()),
@@ -381,7 +452,12 @@ mod tests {
             may_leave_encryption: false,
             added: SystemTime::UNIX_EPOCH,
             path: Some(PathBuf::from("/tmp/downloads/atlas.iso")),
-            came_from: Some(address.clone()),
+            came_from: Some(BeforeProtocolsAddress {
+                secure: true,
+                host: "a.example".to_owned(),
+                port: 443,
+                path: "/atlas.iso".to_owned(),
+            }),
             size: Some(4096),
             done: 1024,
             sent: 0,
@@ -562,6 +638,91 @@ mod tests {
                 select_only: Vec::new(),
             })
         );
+    }
+
+    #[test]
+    fn a_download_list_written_before_ftp_and_sftp_existed_still_loads() {
+        let old = vec![KeptBefore {
+            id: 15,
+            source: BeforeProtocolsSource::Link(BeforeProtocolsLink {
+                address: BeforeProtocolsAddress {
+                    secure: true,
+                    host: "a.example".to_owned(),
+                    port: 443,
+                    path: "/atlas.iso".to_owned(),
+                },
+                mirrors: vec![BeforeProtocolsAddress {
+                    secure: false,
+                    host: "b.example".to_owned(),
+                    port: 8080,
+                    path: "/atlas.iso".to_owned(),
+                }],
+                name: Some("atlas.iso".to_owned()),
+                size: Some(8192),
+                checksum: None,
+                pieces: None,
+            }),
+            folder: PathBuf::from("/tmp/downloads"),
+            name: None,
+            clash: Clash::AddNumber,
+            checksum: None,
+            matches: None,
+            referrer: None,
+            limits: DownloadLimits::default(),
+            files: Vec::new(),
+            may_leave_encryption: false,
+            added: SystemTime::UNIX_EPOCH,
+            path: None,
+            came_from: Some(BeforeProtocolsAddress {
+                secure: true,
+                host: "a.example".to_owned(),
+                port: 443,
+                path: "/atlas.iso".to_owned(),
+            }),
+            size: Some(8192),
+            done: 0,
+            sent: 0,
+            can_go_on: true,
+            stage: Stage::Paused,
+        }];
+        let body = postcard::to_stdvec(&old).expect("encoded");
+        let mut bytes = BEFORE_PROTOCOLS.to_vec();
+
+        bytes.extend_from_slice(&crc32fast::hash(&body).to_le_bytes());
+        bytes.extend_from_slice(&body);
+
+        let loaded = read(&bytes).expect("loaded");
+
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].id, 15);
+        assert_eq!(loaded[0].source.to_string(), "https://a.example/atlas.iso");
+        assert_eq!(
+            loaded[0].came_from.as_ref().map(ToString::to_string),
+            Some("https://a.example/atlas.iso".to_owned())
+        );
+
+        let mut next = loaded;
+        let ftp = Source::read("ftp://ada:secret@files.example/pub/a.iso").expect("ftp");
+        let sftp = Source::read("sftp://ada@box.example/srv/a.iso").expect("sftp");
+        let path = std::env::temp_dir().join(format!("fetching-list-proto-{}", std::process::id()));
+
+        next[0].source = ftp;
+        next.push(Kept {
+            id: 16,
+            source: sftp,
+            ..next[0].clone()
+        });
+        write(&path, &next);
+
+        let raw = std::fs::read(&path).expect("written");
+
+        assert!(!raw.windows(6).any(|window| window == b"secret"));
+
+        let reloaded = read(&raw).expect("reloaded");
+
+        assert_eq!(reloaded, next);
+
+        std::fs::remove_file(path).expect("removed");
     }
 
     #[test]

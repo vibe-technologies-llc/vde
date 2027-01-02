@@ -1,4 +1,5 @@
 mod basket;
+mod browse;
 mod code;
 mod errors;
 mod events;
@@ -10,6 +11,7 @@ mod words;
 
 pub use crate::{
     basket::{Basket, SendAs},
+    browse::{BrowseHost, BrowseRoot},
     code::{CodeAbout, code_scheme, read_code, service_type},
     errors::{CodeError, FileError, HookError, PhoneError, StartError, StoreError},
     events::{

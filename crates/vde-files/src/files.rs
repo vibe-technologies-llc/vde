@@ -733,6 +733,19 @@ impl Files {
                             .as_ref()
                             .filter(|_| trouble.why == Why::Denied)
                             .and_then(|asked| self.shares.nfs_denied_reading(&asked.path));
+                        let lost_phone = seen
+                            .asked
+                            .as_ref()
+                            .filter(|_| trouble.why == Why::Cut)
+                            .and_then(|asked| self.shares.phone_holding(&asked.path))
+                            .map(|(key, _)| {
+                                self.devices
+                                    .iter()
+                                    .find(|device| device.key == key)
+                                    .map(|device| menus::clean_device_name(&device.name))
+                                    .filter(|name| !name.is_empty())
+                                    .unwrap_or_else(|| words::phone_default_name().to_owned())
+                            });
                         let lost = seen
                             .asked
                             .take()
@@ -743,18 +756,43 @@ impl Files {
                                 Some((computer, at, asked.path))
                             });
 
-                        match (lost, denied_nfs) {
-                            (Some((computer, at, path)), _) => {
+                        match (lost, lost_phone, denied_nfs) {
+                            (Some((computer, at, path)), _, _) => {
                                 self.offer_to_reach_again(&computer, at, &path, desk);
                             }
 
-                            (None, Some(note)) => desk.say(note),
-                            (None, None) => desk.say(trouble.told),
+                            (None, Some(phone_name), _) => {
+                                desk.say(words::phone_away(&phone_name));
+                            }
+
+                            (None, None, Some(note)) => desk.say(note),
+                            (None, None, None) => desk.say(trouble.told),
                         }
                     }
                 }
             }
         }
+    }
+
+    pub fn measure_spaces(&mut self, desk: &Desk<Message>) {
+        let phone_mounts: Vec<PathBuf> = self
+            .shares
+            .joined
+            .iter()
+            .filter_map(|joined| match joined {
+                vde_shares::Joined::Phone { phone, at }
+                    if self.devices.iter().any(|device| {
+                        device.key.0 == phone.0 && device.is_near && device.allows.browse_files
+                    }) =>
+                {
+                    Some(at.clone())
+                }
+
+                _ => None,
+            })
+            .collect();
+
+        self.plugged.measure_with_extra(phone_mounts, desk);
     }
 
     pub fn watch_what_is_shown(&self) {
@@ -1807,7 +1845,31 @@ impl App for Files {
             }
 
             Message::Drive(said) => self.about_a_drive(said, desk),
-            Message::Devices(devices) => self.devices = devices,
+
+            Message::Devices(devices) => {
+                self.devices = devices;
+
+                let forgotten: Vec<PathBuf> = self
+                    .shares
+                    .joined
+                    .iter()
+                    .filter_map(|joined| match joined {
+                        vde_shares::Joined::Phone { phone, at }
+                            if !self.devices.iter().any(|device| device.key.0 == phone.0) =>
+                        {
+                            Some(at.clone())
+                        }
+
+                        _ => None,
+                    })
+                    .collect();
+
+                for at in forgotten {
+                    self.go_about_the_net(Net::LetGo(at), desk);
+                }
+
+                self.measure_spaces(desk);
+            }
 
             Message::SendToDevice(device, paths) => {
                 let found = self

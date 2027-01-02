@@ -66,6 +66,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "ftp"
+path = "fuzz_targets/ftp.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
 jiff = { version = "1.2.0", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 libfuzzer-sys = "0.4.13"

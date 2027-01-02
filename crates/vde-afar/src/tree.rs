@@ -15,16 +15,14 @@ use rustix::{
     io::Errno,
     process::{getegid, geteuid},
 };
+use vde_sftp::{Answer, Attrs, Named, Opens, Pending, Room, Sftp, sftp};
 
 use crate::{
-    line::Pending,
     link::Link,
     names::{Led, is_a_name, led_to},
     nodes::Nodes,
     reading::{Ahead, Piece},
     served::{About, Change, Kind, Moment, Replacing, Served, Take},
-    sftp::{self, Answer, Opens, Room, Sftp},
-    wire::{Attrs, Named},
     writing::Behind,
 };
 
@@ -75,7 +73,7 @@ pub struct Tree {
     mounted_at: PathBuf,
     nodes: Mutex<Nodes>,
     listings: Mutex<Listings>,
-    room: Mutex<Option<(Instant, Room)>>,
+    rooms: Mutex<HashMap<PathBuf, (Instant, Room)>>,
     opened: Mutex<Opened>,
     last_open: AtomicU64,
 }
@@ -145,7 +143,7 @@ impl Tree {
             mounted_at,
             nodes: Mutex::default(),
             listings: Mutex::default(),
-            room: Mutex::default(),
+            rooms: Mutex::default(),
             opened: Mutex::default(),
             last_open: AtomicU64::new(0),
         }
@@ -998,24 +996,35 @@ impl Served for Tree {
         self.opened.lock().folders.remove(&open);
     }
 
-    fn measures(&self) -> Answer<Room> {
-        let mut kept = self.room.lock();
+    fn measures(&self, number: u64) -> Answer<Room> {
+        const MANY_ROOMS: usize = 16;
 
-        if let Some((got, room)) = *kept
+        let path = self.path_of(number).unwrap_or_default();
+        let kept = self.rooms.lock();
+
+        if let Some((got, room)) = kept.get(&path).copied()
             && got.elapsed() < KEPT
         {
             return Ok(room);
         }
+
+        drop(kept);
 
         let asked = self
             .link
             .sftp()
             .ok()
             .filter(|sftp| sftp.can.statvfs)
-            .and_then(|sftp| sftp.room(&self.root).ok());
+            .and_then(|sftp| sftp.room(&self.afar(&path)).ok());
 
         if let Some(room) = asked {
-            *kept = Some((Instant::now(), room));
+            let mut kept = self.rooms.lock();
+
+            if kept.len() >= MANY_ROOMS {
+                kept.retain(|_, (got, _)| got.elapsed() < KEPT);
+            }
+
+            kept.insert(path, (Instant::now(), room));
         }
 
         Ok(asked.unwrap_or(Room {
@@ -1077,13 +1086,13 @@ mod tests {
     };
 
     use rustix::io::Errno;
+    use vde_sftp::{Opens, Sftp};
     use vde_shares::Unreached;
 
     use super::Tree;
     use crate::{
         link::{Dials, Link},
         served::{About, Change, Kind, Moment, Replacing, Served, TOP},
-        sftp::{Opens, Sftp},
         stand_in::{Folder, Says, Server, made_up, tree_of},
     };
 
@@ -1570,7 +1579,7 @@ mod tests {
     fn how_much_room_there_is_is_asked_of_the_other_computer() {
         let folder = Folder::new("room");
         let (_server, tree) = a_tree(&folder);
-        let room = tree.measures().unwrap();
+        let room = tree.measures(TOP).unwrap();
         let here = rustix::fs::statvfs(folder.path()).unwrap();
 
         assert_eq!(room.blocks, here.f_blocks);
@@ -1582,16 +1591,16 @@ mod tests {
     }
 
     impl Dials for Again {
-        fn dials(&self) -> Result<Sftp, Unreached> {
+        fn dials(&self) -> Result<Sftp, crate::link::DialFailure> {
             if self.dialled.fetch_add(1, Ordering::SeqCst) == 0 {
                 let (server, sftp) = Server::started();
 
                 std::mem::forget(server);
                 Ok(sftp)
             } else {
-                Err(Unreached::Refused {
+                Err(crate::link::DialFailure::GiveUp(Unreached::Refused {
                     host: "box".to_owned(),
-                })
+                }))
             }
         }
     }
@@ -1631,7 +1640,7 @@ mod tests {
         assert_eq!(opened(&tree), Err(Errno::NOTCONN));
         assert_eq!(opened(&tree), Err(Errno::NOTCONN));
         assert_eq!(tree.opens_a_folder(TOP), Err(Errno::NOTCONN));
-        assert_eq!(tree.measures().map(|room| room.blocks), Ok(0));
+        assert_eq!(tree.measures(TOP).map(|room| room.blocks), Ok(0));
         assert_eq!(dialled.load(Ordering::SeqCst), 2);
     }
 

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.Battery5Bar
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Notifications
@@ -63,6 +64,7 @@ fun PermissionsScreen(
     onBack: () -> Unit,
     onTogglePower: (String, ComputerPower, Boolean) -> Unit,
     onTogglePauseDuringCalls: (Boolean) -> Unit,
+    onToggleBrowseFiles: (String, Boolean) -> Unit = { _, _ -> },
     onRequestNotificationAccess: () -> Unit,
     onRenamePhone: (String) -> Unit,
     onForgetComputer: (String) -> Unit,
@@ -112,7 +114,7 @@ fun PermissionsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     PermissionToggleRow(
                         index = 0,
-                        count = 6,
+                        count = 7,
                         icon = Icons.Outlined.Download,
                         title = stringResource(R.string.permissions_send_files),
                         description = stringResource(R.string.permissions_send_files_desc),
@@ -123,7 +125,27 @@ fun PermissionsScreen(
                     )
                     PermissionToggleRow(
                         index = 1,
-                        count = 6,
+                        count = 7,
+                        icon = Icons.Outlined.FolderOpen,
+                        title = stringResource(R.string.permissions_browse_files),
+                        description =
+                            stringResource(
+                                if (state.allFilesAccessGranted) {
+                                    R.string.permissions_browse_files_desc_granted
+                                } else {
+                                    R.string.permissions_browse_files_desc_ungranted
+                                },
+                            ),
+                        checked =
+                            state.allFilesAccessGranted &&
+                                computer.may.contains(ComputerPower.BROWSE_FILES),
+                        onCheckedChange = {
+                            onToggleBrowseFiles(computer.id, it)
+                        },
+                    )
+                    PermissionToggleRow(
+                        index = 2,
+                        count = 7,
                         icon = Icons.Outlined.MusicNote,
                         title = stringResource(R.string.permissions_control_playing),
                         description = null,
@@ -133,8 +155,8 @@ fun PermissionsScreen(
                         },
                     )
                     PermissionToggleRow(
-                        index = 2,
-                        count = 6,
+                        index = 3,
+                        count = 7,
                         icon = Icons.Outlined.NotificationsActive,
                         title = stringResource(R.string.permissions_ring),
                         description = stringResource(R.string.permissions_ring_desc),
@@ -144,8 +166,8 @@ fun PermissionsScreen(
                         },
                     )
                     PermissionToggleRow(
-                        index = 3,
-                        count = 6,
+                        index = 4,
+                        count = 7,
                         icon = Icons.Outlined.Battery5Bar,
                         title = stringResource(R.string.permissions_battery),
                         description = null,
@@ -156,8 +178,8 @@ fun PermissionsScreen(
                     )
                     if (state.callDetectionSupported) {
                         PermissionToggleRow(
-                            index = 4,
-                            count = 6,
+                            index = 5,
+                            count = 7,
                             icon = Icons.Outlined.PhoneInTalk,
                             title = stringResource(R.string.permissions_pause_for_calls),
                             description = stringResource(R.string.permissions_pause_for_calls_desc),
@@ -165,7 +187,7 @@ fun PermissionsScreen(
                             onCheckedChange = onTogglePauseDuringCalls,
                         )
                     } else {
-                        GroupedListRow(index = 4, count = 6) {
+                        GroupedListRow(index = 5, count = 7) {
                             Icon(
                                 imageVector = Icons.Outlined.PhoneInTalk,
                                 contentDescription = null,
@@ -185,7 +207,7 @@ fun PermissionsScreen(
                             }
                         }
                     }
-                    GroupedListRow(index = 5, count = 6) {
+                    GroupedListRow(index = 6, count = 7) {
                         Icon(
                             imageVector = Icons.Outlined.Notifications,
                             contentDescription = null,

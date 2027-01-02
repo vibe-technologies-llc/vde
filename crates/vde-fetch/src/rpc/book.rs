@@ -49,7 +49,10 @@ impl Status {
             Stand::Waiting | Stand::WaitsForTheHour | Stand::TriesAgain => Self::Waiting,
             Stand::Starting | Stand::Downloading | Stand::Checking | Stand::Sharing => Self::Active,
             Stand::Paused => Self::Paused,
-            Stand::NeedsSignIn { .. } | Stand::NameTaken | Stand::Failed(_) => Self::Error,
+            Stand::NeedsSignIn { .. }
+            | Stand::NeedsPlainText { .. }
+            | Stand::NameTaken
+            | Stand::Failed(_) => Self::Error,
             Stand::Finished { .. } => Self::Complete,
         }
     }

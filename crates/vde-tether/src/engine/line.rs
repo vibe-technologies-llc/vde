@@ -41,6 +41,7 @@ pub(crate) enum Gone {
 pub(crate) enum Carries {
     Words,
     Files,
+    Browse,
 }
 
 pub(crate) struct Stream {
@@ -253,9 +254,9 @@ fn tuned(tcp: &Async<TcpStream>, carries: Carries) {
     const PROBED_EVERY: Duration = Duration::from_secs(5);
     const PROBES: u32 = 4;
 
-    system::set_user_timeout(tcp);
+    system::set_user_timeout(tcp, carries == Carries::Browse);
 
-    if carries == Carries::Files {
+    if matches!(carries, Carries::Files | Carries::Browse) {
         let _ = set_socket_keepalive(tcp, true);
         let _ = set_tcp_keepidle(tcp, PROBED_AFTER);
         let _ = set_tcp_keepintvl(tcp, PROBED_EVERY);
@@ -297,16 +298,16 @@ mod system {
         Ok((port, listeners))
     }
 
-    pub(super) fn set_user_timeout(tcp: &Async<TcpStream>) {
+    pub(super) fn set_user_timeout(tcp: &Async<TcpStream>, is_browse: bool) {
         #[cfg(any(target_os = "linux", target_os = "android"))]
         {
-            const UNCONFIRMED_MS: u32 = 15_000;
+            let unconfirmed_ms: u32 = if is_browse { 6_000 } else { 15_000 };
 
-            let _ = rustix::net::sockopt::set_tcp_user_timeout(tcp, UNCONFIRMED_MS);
+            let _ = rustix::net::sockopt::set_tcp_user_timeout(tcp, unconfirmed_ms);
         }
 
         #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        let _ = tcp;
+        let _ = (tcp, is_browse);
     }
 
     pub(super) fn set_urgent(tcp: &Async<TcpStream>) {
@@ -356,7 +357,7 @@ mod system {
         Ok((port, listeners))
     }
 
-    pub(super) const fn set_user_timeout(_: &Async<TcpStream>) {}
+    pub(super) const fn set_user_timeout(_: &Async<TcpStream>, _: bool) {}
 
     pub(super) const fn set_urgent(_: &Async<TcpStream>) {}
 }

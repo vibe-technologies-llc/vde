@@ -46,6 +46,10 @@ pub struct Setup {
     pub disable_utp: bool,
     #[doc(hidden)]
     pub disable_peer_encryption: bool,
+    #[doc(hidden)]
+    pub sftp_ssh: Option<vde_sftp::Ssh>,
+    #[doc(hidden)]
+    pub sftp_dial: Option<crate::sftp::SftpDial>,
     pub tell: Tell,
 }
 
@@ -89,6 +93,8 @@ impl Setup {
             disable_tcp_peers: false,
             disable_utp: false,
             disable_peer_encryption: false,
+            sftp_ssh: None,
+            sftp_dial: None,
             tell: Arc::new(tell),
         }
     }

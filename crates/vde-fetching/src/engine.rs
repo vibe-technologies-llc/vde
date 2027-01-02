@@ -28,6 +28,8 @@ use crate::{
     list::{self, Kept, Stage, Store},
     names::safe_name,
     progress::Progress,
+    protocol::Protocols,
+    sftp::SftpClient,
     throttle::Throttle,
     torrent,
 };
@@ -128,7 +130,7 @@ struct Keeper {
     setup: Setup,
     shared: Arc<Shared>,
     crew: Crew,
-    client: Arc<Client>,
+    protocols: Arc<Protocols>,
     swarm: Arc<torrent::Swarms>,
     messages: Receiver<Message>,
     store: Store,
@@ -235,6 +237,9 @@ pub(crate) fn start(setup: Setup) -> Result<(Arc<Shared>, JoinHandle<()>), Canno
         setup.trust.clone(),
         ProxyTable::new(&setup.proxies),
     );
+    let sftp = SftpClient::new(setup.sftp_ssh.clone(), setup.sftp_dial.clone());
+
+    let protocols = Arc::new(Protocols::new(client, sftp));
     let (ends, ended) = smol::channel::bounded::<()>(1);
     let workers = std::thread::available_parallelism()
         .map_or(1, |cores| cores.get().saturating_sub(1))
@@ -253,12 +258,12 @@ pub(crate) fn start(setup: Setup) -> Result<(Arc<Shared>, JoinHandle<()>), Canno
 
     let now = Instant::now();
     let mut keeper = Keeper {
-        swarm: torrent::Swarms::new(crew.clone(), client.clone(), &setup),
+        swarm: torrent::Swarms::new(crew.clone(), protocols.http().clone(), &setup),
         limits: setup.limits.clone(),
         setup,
         shared: shared.clone(),
         crew: crew.clone(),
-        client,
+        protocols,
         messages,
         store,
         hour: Hour::Limited,
@@ -688,7 +693,12 @@ impl Keeper {
                 if let Some(entry) = self.entry(id) {
                     entry.kept.may_leave_encryption = true;
 
-                    if let State::Failed(Reason::LeavesSecureConnection { .. }) = entry.state {
+                    if matches!(
+                        entry.state,
+                        State::Failed(
+                            Reason::LeavesSecureConnection { .. } | Reason::PlainTextSignIn { .. }
+                        )
+                    ) {
                         entry.wait_again();
                     }
                 }
@@ -782,7 +792,7 @@ impl Keeper {
 
     fn inspect(&mut self, inquiry: Inquiry, source: Source, sign_in: Option<SignIn>) {
         let told = self.shared.messages.clone();
-        let client = self.client.clone();
+        let protocols = self.protocols.clone();
         let swarm = self.swarm.clone();
 
         let task = self.crew.spawn(async move {
@@ -795,7 +805,7 @@ impl Keeper {
                         false,
                     );
 
-                    haul::inspect(&client, &manners, link).await
+                    haul::inspect(&protocols, &manners, link).await
                 }
 
                 Source::Torrent(torrent) => Ok(torrent::found(torrent, 0, Vec::new())),
@@ -1080,7 +1090,7 @@ impl Keeper {
             Source::Link(link) => {
                 let job = Job {
                     crew: self.crew.clone(),
-                    client: self.client.clone(),
+                    protocols: self.protocols.clone(),
                     manners: Arc::new(Manners::new(
                         link.address.clone(),
                         entry.sign_in.clone(),
@@ -1248,7 +1258,7 @@ impl Keeper {
 
         if self.lines_drop_at.is_some_and(|at| at <= now) {
             self.lines_drop_at = None;
-            self.client.drop_idle();
+            self.protocols.drop_idle();
         }
 
         if !self.unsettled.is_empty() && !self.is_settling && is_due(self.settled_at, SETTLED_EVERY)

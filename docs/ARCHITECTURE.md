@@ -525,6 +525,14 @@ order is asked for ahead, what is written is sent without waiting and a failure 
 a folder is listed with what each thing in it is. Where the line breaks, all that waits ends with an error, the next use
 connects once more if `ssh` needs nobody for it, and otherwise Files offers to connect again. While `ssh` asks, its window takes the
 keys, which closes the card of Files: `Desk::is_taken_away` tells that from a person who closed it, so it goes on without the card.
+A paired Android phone is mounted the same way (`phone.rs` of `vde-afar`): instead of spawning `ssh`, `vde-afar` asks
+`vde-phones` for a stream (`OpenFiles`), receives the computer's end as a file descriptor over the control socket by
+`SCM_RIGHTS` (through `rustix`, with no `unsafe`), and speaks the same SFTP version 3 over it with the same FUSE tree,
+bounds and read-ahead. When the phone sleeps or leaves the network, waiting requests fail within a few seconds without
+hanging Files, the mount stays in place, and the next access dials a fresh stream once the phone is near again; if the
+phone is forgotten, `vde-afar` exits and unmounts cleanly. In Files, each paired phone stands in the sidebar beside other
+computers with a phone icon, greyed while away or while file browsing is switched off in the app, and shows free space
+for the opened root via `statvfs@openssh.com`.
 SFTP tells of no change, so a window that comes to the front, with the keys and not hidden, reads the shown
 folder of another computer again, and while it stays there asks every ten seconds when the folder was changed, and no more
 (`glancing.rs`). What is added, taken away or renamed appears by that; a file that only grew shows it when the window is come back to.
@@ -2083,6 +2091,7 @@ vde-secrets           bin: the keyring, for programs and for VDE's own
 vde-askpass           bin: what ssh, git and sudo ask, put to the person or answered from the keyring
   └── vde-secrets-client      a keyring asked over org.freedesktop.secrets, for vde-shares and vde-consent too
 vde-afar              bin: a folder of another computer, served over SFTP
+  ├── vde-sftp                SFTP version 3 and the system's ssh, shared with vde-fetching
   └── vde-shares              addresses, computers found on the network, and what is mounted
 vde-wallets                 lib: reads what KDE and GNOME keep, for vde-keyring
 the shell and applications    bins
@@ -2126,7 +2135,8 @@ vde-sums              a sum as a person types it, with units, reckoned exactly w
 vde-sqlite            SQLite databases of other programs read, never written: a table whole, or a row and what an index has of a text;
                       for the cookies of Firefox in vde-fetch and the packages of RPM in vde-files
 vde-seeing            how far a coded film looks from its original, by XPSNR and VMAF; no window, no decoding
-vde-fetching          downloads over HTTP and BitTorrent: queued, split over connections and mirrors, gone on with after a crash; no window
+vde-fetching          downloads over HTTP, FTP, FTPS, SFTP and BitTorrent: queued, split over connections and mirrors, gone on with after a crash; no window
+  └── vde-sftp                (above)
 vde-sky               places found, Open-Meteo forecasts, air quality and pollen fetched and cached, moon reckoned, and a day told in a sentence; no window
   ├── vde-fetching        (above)
   └── vde-words           (below)
@@ -2234,7 +2244,9 @@ the list, and a few more load. `vde-fetch` is its window.
 - **Nothing a server says is believed.** A name is cut to its last step and to letters one can see. A part that is not the one asked for ends the use of parts.
   Sign-ins and cookies go to the server they were given for and to no other one after a redirect, and nobody is led from HTTPS to HTTP without being asked.
   Sign-ins are never written down.
-- **HTTP/1.1 and SOCKS are its own**, and so are magnet links, peers, trackers and the DHT. `examples/measure.rs` measures it against `aria2c` over loopback.
+- **HTTP/1.1, FTP, FTPS and SOCKS are its own**, and so are magnet links, peers, trackers and the DHT. `protocol.rs` sits between `haul.rs` and the protocols so the engine above asks only for size, ranges and streams. `examples/measure.rs` measures it against `aria2c` over loopback.
+- **FTP and FTPS** run in `ftp/` as a sans-IO reply parser and state machine over a thin async driver, reusing `rustls` and `Truster` without a switch to skip certificates. `ftp://` upgrades via `AUTH TLS`, `PBSZ 0` and `PROT P` whenever `FEAT` offers TLS, and fails rather than falling back to plain text. Named credentials are refused over plain text unless explicitly allowed for that download (`allow_without_encryption`); anonymous may be plain. `EPSV` is tried before `PASV`, the host inside a `PASV` reply is ignored in favour of the control host, ports below 1024 are refused, replies are bounded in length and line count, CR/LF/NUL in paths or names are refused before anything is sent, and folders are refused with `IsAFolder`.
+- **SFTP** runs in `sftp.rs` over `vde-sftp` (lifted out of `vde-afar`) and the system's `ssh`, so keys, agents, known hosts, `~/.ssh/config` and `vde-askpass` work as in `vde-afar`. Hosts and users beginning with `-` are refused, nothing from a link becomes an option of `ssh`, unknown or changed host keys are never accepted silently, folders are refused with `IsAFolder`, and up to 32 pipelined reads stay in flight per stream. An HTTP proxy never carries FTP or SFTP and is never bypassed silently (`ProxyNotSupported`).
 - **A Metalink's pieces are checked one by one before the whole checksum.** Both RFC 5854 and Metalink 3 forms are read, taking the strongest known algorithm
   and leaving out spoilt lists or those above `MOST_PIECES`. Wrong pieces are taken out of the journal and loaded again alone, from another mirror where there
   is one; the same piece wrong three times ends the download.
@@ -2256,8 +2268,8 @@ the list, and a few more load. `vde-fetch` is its window.
   - *What is refused.* Halves that describe different files, sums that do not lead to their root, one root for two sizes, trees deeper than 32 folders, more than
     a million files, and a tree that is not written in the one way bencode allows. Names follow `safe_name`, and those that fall together are kept apart. In
     the list of downloads a torrent whose halves differ is read by its first half alone, as it was before.
-  - *The list of downloads* is marked `fetched5`. `tests/lists` holds a `fetched3` and a journal written by the code before it, `tests/torrents` the torrents
-    libtorrent tests itself with. Earlier `fetched1` through `fetched4` lists continue to load unchanged.
+  - *The list of downloads* is marked `fetched6`. `tests/lists` holds a `fetched3` and a journal written by the code before it, `tests/torrents` the torrents
+    libtorrent tests itself with. Earlier `fetched1` through `fetched5` lists continue to load unchanged.
   - *Wrong blocks and `so=`.* Where a version 2 or hybrid piece fails its check and has more than one block, `Swarm` asks a peer that speaks version 2 and holds
     the piece for its leaf block sums (`base = 0`, `proofs = 0`), verifies them against the piece sum, and resets only the blocks that differ on disk; only the
     peer that sent a wrong block is blamed. So that the right one is, `one_lands_at_a_time` is held from asking whether a block is still needed until its
@@ -4082,11 +4094,27 @@ or sealed with DPAPI on Windows.
 **When somebody is near.** `Near` comes once both sides have said who they are, so what is allowed is known by then and an app may tell its state there and then. Its `is_fresh` says that one side had
 forgotten what was told before, such as after a start: then everything that lasts, the battery, the notices and what plays, is told anew.
 
-Measured on a Ryzen desktop, both sides in one process over the loopback, by the ignored tests of `tests/suite/measures.rs` in a release build:
+**Browsing the phone's files** (`sftp/` and `engine/browse.rs` of `vde-tether`). A pure-Rust SFTP version 3 server lives in
+`vde-tether` itself so it is tested on Linux against hostile requests. It exposes only the named roots offered by the phone's
+`BrowseProvider` (such as "Internal storage" and an SD card) under `/`, refuses writes at `/` and cross-root renames, hides
+configured subpaths (`Android/data` and `Android/obb`, case-insensitively), and caps open handles (64), in-flight requests
+(64), packet length (256 KiB), read/write length (128 KiB) and entries per directory reply (128). Every path is confined
+beneath its root: on Linux, `openat2` with `RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS` enforces containment in the kernel
+(falling back on `ENOSYS`); on Android, `openat2` is never called because Android's Zygote seccomp filter does not allowlist
+it across versions and kills the process with `SIGSYS` rather than returning `ENOSYS`, so Android uses a step-by-step
+`openat(..., O_NOFOLLOW | O_CLOEXEC)` walk from each root directory descriptor with bounded in-root symlink expansion. When
+the computer asks to open a phone's files (`BrowseWanted`), the phone checks `Power::BrowseFiles` and dials back a sealed
+stream (`Purpose::Browse`) on demand, keeping no handles or server threads while idle; revoking `BrowseFiles`, forgetting the
+device or closing the line tears down active browse streams at once. Browse streams carry normal TCP buffering without the
+word line's DSCP AF41 mark or 64 KiB cap, so words keep passing file reads by. The capability is advertised via
+`FEATURE_BROWSE_FILES` in the handshake without changing `Kept` format, so older phones and computers keep working unchanged.
+
+Measured on a Ryzen desktop, both sides in one process over the loopback, by the ignored tests of `tests/suite/measures.rs` and `vde-afar`'s `phone_tests.rs` in a release build:
 
 | What | Measured |
 | --- | --- |
 | A file of 2 GiB, sealed, checked and written to memory | 0.8 to 1.2 GB/s, and 1.6 to 2.1 s of a core for each GB, both sides together |
+| Phone browse over `vde-afar` FUSE (128 MiB read / write, 5000-file listing) | 612.7 MiB/s read, 552.0 MiB/s write, 30.1 ms to list 5000 files (beside 564.8 MiB/s tether transfer and 652.8 / 740.2 MiB/s, 43.1 ms for OpenSSH `sftp-server` FUSE) |
 | From "the network is back" to a line that speaks | half within 2 ms, the longest of 20 took 13 ms |
 | The same in front, if nobody says that it is back | half within 0.2 s, the longest 0.44 s |
 | A word on a line of 100 Mbit/s that a file fills | half within 0.2 ms, nine of ten within 0.9 ms, the longest 2.5 ms |
@@ -4099,7 +4127,7 @@ Measured on a Ryzen desktop, both sides in one process over the loopback, by the
 
 **Nothing runs when nobody is paired.** When no device is known and no pairing code is shown, `vde-phones` opens no TCP or UDP socket, announces nothing over mDNS, does not watch the clipboard, and sleeps on `poll` without wake-ups. `Computer` starts only when a device is known or a code is shown, and stops again if the last device is forgotten or a code ends with no devices paired. While the screen is locked the process keeps running so files and links can arrive, while outgoing clipboard sync pauses (`VDE_OPEN_WHILE_THERE_IS`); when the session ends it stops `Computer` and leaves the network.
 
-**The control line** (`vde-phones-client`) is a Unix stream socket at `$XDG_RUNTIME_DIR/vde-phones` (`0600`) shared by Settings, Files and the panel. A private socket was chosen over a name on the session bus so GUI crates need no D-Bus client for it, it matches `vde-clipboard` and `vde-secrets`, and `vde-phones` checks every caller directly with `SO_PEERCRED` (`uid` and `vde-kin` session membership, refusing sandboxed programs, which also have no access to the socket). Each message is a 4-byte little-endian length, a 1-byte version (`1`), and typed JSON, capped at 256 KiB; unknown versions, malformed frames, oversized frames, and callers that drop mid-write are rejected without blocking the listener or any other client. In `vde-panel`, `QuickTile::Phone` watches the line on a sleeping thread (`Client::watch_until_gone` plus `inotify` on the socket's folder to reconnect when `vde-phones` restarts; a line that ends while the socket is still there is tried again at most four times, a quarter of a second apart, before it sleeps), appears only when at least one phone or tablet is paired (near first, then last used), and opens a page in quick settings listing every phone with its battery, "Send files…" (via `vde-work::Choosing`), "Ring", and Settings.
+**The control line** (`vde-phones-client`) is a Unix stream socket at `$XDG_RUNTIME_DIR/vde-phones` (`0600`) shared by Settings, Files, `vde-afar` and the panel. A private socket was chosen over a name on the session bus so GUI crates need no D-Bus client for it, it matches `vde-clipboard` and `vde-secrets`, and `vde-phones` checks every caller directly with `SO_PEERCRED` (`uid` and `vde-kin` session membership, refusing sandboxed programs, which also have no access to the socket). Each message is a 4-byte little-endian length, a 1-byte version (`1`), and typed JSON, capped at 256 KiB; unknown versions, malformed frames, oversized frames, and callers that drop mid-write are rejected without blocking the listener or any other client. `Request::OpenFiles` asks `vde-phones` to open a sealed browse stream for a device without blocking the core thread and returns `Reply::FilesOpened` with the stream's Unix socket file descriptor attached via `SCM_RIGHTS` (`CMSG_CLOEXEC`, through `rustix`). In `vde-panel`, `QuickTile::Phone` watches the line on a sleeping thread (`Client::watch_until_gone` plus `inotify` on the socket's folder to reconnect when `vde-phones` restarts; a line that ends while the socket is still there is tried again at most four times, a quarter of a second apart, before it sleeps), appears only when at least one phone or tablet is paired (near first, then last used), and opens a page in quick settings listing every phone with its battery, "Send files…" (via `vde-work::Choosing`), "Ring", and Settings.
 
 **What is kept.** State lives in `$XDG_STATE_HOME/vde/phones` (`0700`) in two `0600` files replaced whole by writing a sibling temporary file, calling `sync_all`, renaming, and syncing the directory: `kept` (the `vde-tether` store with the computer's private key and paired devices) and `state.json` (custom device names, per-device outgoing clipboard switches, which devices have had a first file accepted, and undelivered outgoing links and file transfers). Undelivered links and transfers are kept for seven days and offered again under their old `TransferId` after a restart; clipboard text, battery readings and phone notices (with their pictures and answers) are never written to disk or logged. If `kept` or `state.json` is damaged at startup, it is moved aside (`*.damaged`) and reported via a notice and in Settings rather than discarded silently.
 
@@ -4119,6 +4147,7 @@ Measured on a Ryzen desktop, both sides in one process over the loopback, by the
 - **Show battery** (`ShowBattery`) and **Ring this computer** (`Ring`) — on where the device reports having them, and hidden in Settings for devices that do not (such as a desktop PC): battery is read-only status and ringing is a harmless alert.
 - **Show what is playing** (`ShowPlaying`), **Control media here** (`ControlPlaying`), and **Pause media during calls** (`PauseForCalls`) — on where the device reports having them (and migrated on once for devices paired before they existed), hidden in Settings for devices that do not advertise them: media status and controls are bounded and respect the lock screen's media setting.
 - **Control this computer** (`Steer`) — off after pairing and shown in Settings only for devices that advertise `Steer`, because whoever steers can do everything the person at the computer can.
+- **Browse phone files** (`BrowseFiles`) — off after pairing and controlled on the phone itself; the computer only sees whether the phone currently allows it (`Device::allows.browse_files`), and the phone refuses browse requests whenever its switch or system storage permission is off.
 
 **Firewall.** Devices reach this computer on the local network over TCP port 23833 (announced over mDNS). `vde-phones` does not change host firewall rules; Settings → Phones and PCs tells the person that TCP port 23833 must be allowed if a firewall blocks incoming connections.
 
@@ -4165,6 +4194,7 @@ the store and `FileTaker` are called on threads of the engine, one event after a
 | `accept_into(transfer, folder)`, `accept_with(transfer, taker)`, `refuse(transfer, why)` | the answers to `Offered` |
 | `call_off(transfer)` | ends one, whoever began it |
 | `keep_picture(bytes)`, `picture(id)` | a picture is kept under its hash, named in a notice or a song, and fetched by the other side if it has none of that hash |
+| `set_browse_host(host)` | registers the app's `BrowseHost` returning storage roots and receiving path-change callbacks when a computer browses files |
 
 | `PhoneEvent` | What an app does |
 | --- | --- |
@@ -4208,6 +4238,7 @@ that could not be done as `failed …`. `--help` lists all of both ([usage.txt](
 - **Boundaries of exported surfaces.** A `vde-phone:` link opened from outside is scrubbed from the `Intent` at once and shown in an explicit confirmation screen (`ExternalPairScreen`, `FLAG_SECURE`, `filterTouchesWhenObscured` and obscured-touch rejection, a 500 ms tap guard, and standing questions never replaced by a second link) showing the computer's name and address decoded locally; nothing goes over the network until "Pair" is pressed. Notification actions that act on the computer or open internal views (`InternalActionActivity`, `NotificationActionReceiver`) are unexported, and `MainActivity` ignores extras from outside. `ShareActivity` accepts only `content://` URIs from authorities outside our package, verifies sender read rights and that the opened file descriptor does not resolve inside our data directory, and bounds file count, total bytes and text length. Release builds are unsigned by default; `-PvdeSignReleaseWithDebug=true` opts into debug signing for tests and CI.
 - **Line and discovery.** `PhoneService` runs as a `connectedDevice` foreground service, binds the process to a Wi-Fi network without Internet when needed, calls `look_up` on network changes and feeds `NsdManager` results to `found` and `lost`. `BootReceiver` starts it again after boot when paired state exists, catching Android's background-start restrictions.
 - **Waiting queue and files.** `OutboxStorage` keeps unsent links, clipboard texts and staged files for seven days along with each transfer's id, so an interrupted or paused transfer resumes under the same id even after the app is killed. Incoming files stream straight into `MediaStore.Downloads` through `MediaStoreFileTaker` with `IS_PENDING`, sanitized by `IncomingNames` so names never leave Downloads or overwrite an existing file, without loading large files into memory.
+- **Browsing files from a computer.** Off by default after pairing. Switching on "Browse files from your computer" for a computer checks "All files access" (`MANAGE_EXTERNAL_STORAGE` on Android 11+, `WRITE_EXTERNAL_STORAGE` on Android 10), explains why in `PermissionRationaleScreen`, and opens the system page when needed; granting it enables `BrowseFiles` for that computer, and losing the permission immediately revokes `BrowseFiles` across all computers. `AndroidBrowseHost` exposes Internal storage and mounted removable SD cards via `StorageManager`, hides `Android/data` and `Android/obb`, and calls `MediaScannerConnection.scanFile` whenever a file is written, renamed or deleted so the gallery stays current.
 - **Clipboard, media, calls, ringing and notices.** `ClipboardTileService` opens a brief focused trampoline activity to read the clipboard within Android's background rules. `MediaBridge` publishes the computer's player as a local `MediaSession` and forwards active phone sessions and `PlayerOrdered` commands back once notification access is allowed. `CallBridge` watches `AudioManager.addOnModeChangedListener` on Android 12+ (API 31) without requesting any telephone permission and sends `Word.Call` when ringing or in a call, controlled by "Pause media during calls" (default on; older Android versions leave the switch out and say so in settings). `PhoneRinger` plays a bundled alarm-stream sound and vibrates even while silent, with a stop action in the app and notification. `NoticeBridge` and `VdeNotificationListenerService` mirror, answer (via `RemoteInput`) and dismiss notices in both directions only after notification access is granted.
 - **Touchpad, keyboard and talk remote.** `TouchpadEngine` (pure Kotlin, without Android imports) works in millimetres from `xdpi`/`ydpi` using all historical points of each `MotionEvent`, applies a libinput-style speed curve with a persisted speed setting, ignores palms and touches starting at the left/right edges, and handles one-, two- and three-finger taps, tap-and-hold drags, two-finger scrolling with kinetic run-out across staggered Android finger liftoffs, and three-finger desktop swipes (`Ctrl+Super+Right`, `Ctrl+Super+Left`, `Super+Tab`). `NoLearningInputView` and `SyncedKeyboardHost` drive the phone's own keyboard with `IME_FLAG_NO_PERSONALIZED_LEARNING`, keep the editor buffer and session state synchronized in one place across >128-code-point trimming, shortcuts, and caret-moving clicks/arrows (`restartInput`), diff composed text and autocorrections by Unicode code point (sending Backspaces and the replacement text in bounded bursts), provide a modifier and navigation key bar above the keyboard with keepalive while modifiers or drags are held, hide the soft keyboard on leave, log and persist nothing typed, and release all held buttons and modifiers when leaving or going behind (`onStop`). `PresentationScreen` provides large haptic Next, Previous, Black screen (`B`), Begin from here (`Shift+F5`) and End (`Esc`) buttons, a running talk clock, optional volume-key stepping, and holds `FLAG_KEEP_SCREEN_ON` only while that page is shown. Under TalkBack touch exploration, the touchpad page explains plainly that raw gestures cannot run and offers explicit click, scroll, keyboard and talk-remote buttons, with accessible names on all controls.
 

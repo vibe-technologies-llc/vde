@@ -1207,3 +1207,99 @@ fn clipboard_goes_both_ways_only_when_allowed_and_skips_passwords_locked_too_lar
 
     phone.phone.stop();
 }
+
+#[test]
+fn open_files_over_the_door_hands_a_working_sftp_stream_and_enforces_power() {
+    use std::io::{Read as _, Write as _};
+
+    use vde_tether::{BrowseProvider, BrowseRoot};
+
+    struct StaticRoots(Vec<BrowseRoot>);
+
+    impl BrowseProvider for StaticRoots {
+        fn roots(&self) -> Vec<BrowseRoot> {
+            self.0.clone()
+        }
+    }
+
+    let scratch = Scratch::new("open-files");
+    let harness = Harness::start_default(&scratch);
+    let phone_root = scratch.0.join("phone-storage");
+
+    fs::create_dir_all(&phone_root).unwrap();
+    fs::write(phone_root.join("hello.txt"), b"from phone over door").unwrap();
+
+    let phone = TestPhone::start(
+        "Pixel",
+        Kind::Phone,
+        TetherPowers::all(),
+        TetherPowers::all(),
+    );
+
+    phone
+        .phone
+        .set_browse_provider(Some(Arc::new(StaticRoots(vec![BrowseRoot::new(
+            "Internal storage",
+            &phone_root,
+        )]))));
+
+    let computer_key = pair_device(&harness, &phone);
+
+    phone
+        .phone
+        .allow(
+            &computer_key,
+            TetherPowers::all().without(TetherPower::BrowseFiles),
+        )
+        .unwrap();
+    wait_until("browse power off", || {
+        harness
+            .client()
+            .state()
+            .unwrap()
+            .devices
+            .iter()
+            .any(|device| device.key == phone.key() && !device.allows.browse_files)
+    });
+
+    assert!(matches!(
+        harness.client().open_files(phone.key()),
+        Err(vde_phones_client::Error::Refused(Refusal::NotAllowed))
+    ));
+    assert!(matches!(
+        harness.client().open_files(DeviceKey([0x99; 32])),
+        Err(vde_phones_client::Error::Refused(Refusal::UnknownDevice))
+    ));
+
+    phone
+        .phone
+        .allow(&computer_key, TetherPowers::all())
+        .unwrap();
+    wait_until("browse power on", || {
+        harness
+            .client()
+            .state()
+            .unwrap()
+            .devices
+            .iter()
+            .any(|device| device.key == phone.key() && device.allows.browse_files)
+    });
+
+    let mut stream = harness.client().open_files(phone.key()).unwrap();
+
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+
+    let init = [0_u8, 0, 0, 5, 1, 0, 0, 0, 3];
+
+    stream.write_all(&init).unwrap();
+
+    let mut head = [0_u8; 5];
+
+    stream.read_exact(&mut head).unwrap();
+
+    assert_eq!(head[4], 2);
+
+    phone.phone.stop();
+}

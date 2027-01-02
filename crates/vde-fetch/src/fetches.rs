@@ -34,6 +34,7 @@ pub enum Stand {
     Sharing,
     Paused,
     NeedsSignIn { host: String },
+    NeedsPlainText { host: String },
     NameTaken,
     Finished { at: SystemTime },
     Failed(Why),
@@ -202,6 +203,7 @@ pub enum Wish {
     },
     Move(Number, usize),
     SignIn(Number, SignIn),
+    AllowWithoutEncryption(Number),
     Choose(Number, Vec<bool>),
     Limit(Limits),
     LimitEach(Vec<(Number, Speeds)>),
@@ -290,7 +292,10 @@ impl Stand {
     pub const fn has_failed(&self) -> bool {
         matches!(
             self,
-            Self::Failed(_) | Self::NeedsSignIn { .. } | Self::NameTaken
+            Self::Failed(_)
+                | Self::NeedsSignIn { .. }
+                | Self::NeedsPlainText { .. }
+                | Self::NameTaken
         )
     }
 
@@ -410,7 +415,7 @@ fn begins_with(link: &str, scheme: &str) -> bool {
 }
 
 pub fn is_a_link(text: &str) -> bool {
-    const SCHEMES: [&str; 2] = ["http://", "https://"];
+    const SCHEMES: [&str; 5] = ["http://", "https://", "ftp://", "ftps://", "sftp://"];
 
     is_a_magnet(text)
         || SCHEMES.iter().any(|scheme| begins_with(text, scheme)) && !host_of(text).is_empty()
@@ -499,12 +504,21 @@ mod tests {
             links_typed("http://one.example/a"),
             ["http://one.example/a"]
         );
+        assert_eq!(links_typed("ftp://one.example/a"), ["ftp://one.example/a"]);
+        assert_eq!(
+            links_typed("ftps://one.example/a"),
+            ["ftps://one.example/a"]
+        );
+        assert_eq!(
+            links_typed("sftp://ada@one.example/a"),
+            ["sftp://ada@one.example/a"]
+        );
 
         for other in [
             "one.example",
             "a/b",
             "one. example/a",
-            "ftp://one.example/a",
+            "gopher://one.example/a",
             "..//a",
         ] {
             assert!(links_typed(other).is_empty(), "{other}");

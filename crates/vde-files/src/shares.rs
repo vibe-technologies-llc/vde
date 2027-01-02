@@ -6,16 +6,18 @@ use std::{
 };
 
 use vde_core::Secret;
+use vde_phones_client::DeviceKey;
 use vde_shares::{
     Address, Arrived, CallOff, Computer, Error, Joined, KeyringLine, Knocked, Login, Meant,
-    Neighbour, Neighbours, Place, Share, ShareKind, Unreached, knocked, look_for_windows_computers,
-    nfs_shares_of, shares_of, try_the_door,
+    Neighbour, Neighbours, PhoneAddress, Place, Share, ShareKind, Unreached, knocked,
+    look_for_windows_computers, nfs_shares_of, shares_of, try_the_door,
 };
 use vde_toolkit::{Desk, Post};
 use vde_work::{Folder, NfsVersion, ToJoin, ToJoinNfs, Trouble, Why, WriteAccess};
 
 use crate::{
     files::{Files, Message, told},
+    menus::clean_device_name,
     view, words,
 };
 
@@ -28,6 +30,8 @@ pub enum Net {
     Visit(Address),
     Reach(Computer),
     IsReached(u64, Result<Arrived, Unreached>),
+    ReachPhone(DeviceKey),
+    PhoneReached(u64, String, Result<Arrived, Unreached>),
     Typed(Field, String),
     Password(Secret),
     Remember(bool),
@@ -85,6 +89,9 @@ pub struct Visit {
 pub struct ReachBy(pub fn(&Computer, &CallOff) -> Result<Arrived, Unreached>);
 
 #[derive(Clone, Copy, Debug)]
+pub struct ReachPhoneBy(pub fn(&PhoneAddress, &str, &CallOff) -> Result<Arrived, Unreached>);
+
+#[derive(Clone, Copy, Debug)]
 pub struct LookBy(pub fn(CallOff, Post<Message>));
 
 #[derive(Debug, Default)]
@@ -97,6 +104,7 @@ pub struct Shares {
     pub visit: Option<Visit>,
     pub keyring: KeyringLine,
     pub reach: ReachBy,
+    pub reach_phone: ReachPhoneBy,
     number: u64,
 }
 
@@ -113,6 +121,12 @@ impl Default for LookBy {
 impl Default for ReachBy {
     fn default() -> Self {
         Self(vde_shares::reach)
+    }
+}
+
+impl Default for ReachPhoneBy {
+    fn default() -> Self {
+        Self(vde_shares::reach_phone)
     }
 }
 
@@ -281,7 +295,25 @@ impl Shares {
                 .unwrap_or_else(|| self.called(host)),
             Joined::Share { share, .. } => share,
             Joined::Computer { computer, .. } => self.called(computer.host()),
+            Joined::Phone { .. } => words::phone_default_name(),
         }
+    }
+
+    pub fn phone_at(&self, key: DeviceKey) -> Option<&Path> {
+        self.joined.iter().find_map(|joined| match joined {
+            Joined::Phone { phone, at } if phone.0 == key.0 => Some(at.as_path()),
+            _ => None,
+        })
+    }
+
+    pub fn phone_holding(&self, path: &Path) -> Option<(DeviceKey, PathBuf)> {
+        self.joined.iter().find_map(|joined| match joined {
+            Joined::Phone { phone, at } if path.starts_with(at) => {
+                Some((DeviceKey(phone.0), at.clone()))
+            }
+
+            _ => None,
+        })
     }
 
     pub fn hold(&self, path: &Path) -> bool {
@@ -413,7 +445,15 @@ impl Files {
         match net {
             Net::Around(around) => self.shares.around = around,
             Net::FoundWindows(found, is_all) => self.shares.has_found(found, is_all),
-            Net::Joined(joined) => self.shares.joined = joined,
+
+            Net::Joined(joined) => {
+                self.shares.joined = joined;
+                self.measure_spaces(desk);
+
+                for side in self.sides() {
+                    self.name_the_tab_of(side);
+                }
+            }
 
             Net::Connect => {
                 self.shares.drop_the_visit();
@@ -424,6 +464,24 @@ impl Files {
 
             Net::Visit(address) => self.visit(address, desk),
             Net::Reach(computer) => self.reach_a_computer(computer, desk),
+            Net::ReachPhone(device) => self.reach_a_phone(device, desk),
+
+            Net::PhoneReached(number, name, reached) if number == self.shares.number => {
+                match reached {
+                    Ok(arrived) => self.go(arrived.shown, desk),
+                    Err(Unreached::CalledOff { .. }) => {}
+
+                    Err(Unreached::PhoneNotAllowed { .. }) => {
+                        desk.say(words::phone_not_allowed(&name));
+                    }
+
+                    Err(Unreached::PhoneAway { .. }) => {
+                        desk.say(words::phone_away(&name));
+                    }
+
+                    Err(why) => desk.say(why.to_string()),
+                }
+            }
 
             Net::IsReached(number, reached) if number == self.shares.number => {
                 let Some(visit) = &mut self.shares.visit else {
@@ -568,19 +626,24 @@ impl Files {
             | Net::ListedNfs(..)
             | Net::IsLetIn(..)
             | Net::IsJoined(..)
-            | Net::IsReached(..) => {}
+            | Net::IsReached(..)
+            | Net::PhoneReached(..) => {}
 
             Net::LetGo(at) => {
                 let post = desk.post();
 
-                let is_a_computer = self
+                let is_a_fuse = self
                     .shares
                     .computer_holding(&at)
-                    .is_some_and(|(_, mounted)| mounted == at);
+                    .is_some_and(|(_, mounted)| mounted == at)
+                    || self
+                        .shares
+                        .phone_holding(&at)
+                        .is_some_and(|(_, mounted)| mounted == at);
 
                 self.leave_what_is_below(&at, desk);
                 thread::spawn(move || {
-                    let parted = if is_a_computer {
+                    let parted = if is_a_fuse {
                         let_go_of_a_computer(at)
                     } else {
                         vde_work::part_with(at)
@@ -590,7 +653,18 @@ impl Files {
                 });
             }
 
-            Net::IsLetGo(Ok(at)) => desk.say(words::share_let_go(vde_work::name_of(&at))),
+            Net::IsLetGo(Ok(at)) => {
+                let name = self
+                    .shares
+                    .joined
+                    .iter()
+                    .find(|joined| joined.at() == at)
+                    .map(|joined| crate::sidebar::name_of_a_joined(self, joined))
+                    .unwrap_or_else(|| vde_work::name_of(&at).to_owned());
+
+                desk.say(words::share_let_go(name));
+            }
+
             Net::IsLetGo(Err(trouble)) => desk.say(trouble.told),
         }
     }
@@ -766,6 +840,61 @@ impl Files {
             let reached = (reach.0)(&computer, &call_off);
 
             post.send(Message::Net(Net::IsReached(number, reached)))
+        });
+    }
+
+    fn reach_a_phone(&mut self, key: DeviceKey, desk: &mut Desk<Message>) {
+        let Some(device) = self.devices.iter().find(|known| known.key == key).cloned() else {
+            if let Some(at) = self.shares.phone_at(key).map(Path::to_path_buf) {
+                self.go(at, desk);
+            }
+
+            return;
+        };
+        let cleaned = clean_device_name(&device.name);
+        let name = if cleaned.is_empty() {
+            words::phone_default_name().to_owned()
+        } else {
+            cleaned
+        };
+
+        if let Some(at) = self.shares.phone_at(key).map(Path::to_path_buf) {
+            if !device.allows.browse_files {
+                desk.say(words::phone_not_allowed(&name));
+                return;
+            }
+
+            if !device.is_near {
+                desk.say(words::phone_away(&name));
+                return;
+            }
+
+            self.go(at, desk);
+            return;
+        }
+
+        if !device.allows.browse_files {
+            desk.say(words::phone_not_allowed(&name));
+            return;
+        }
+
+        if !device.is_near {
+            desk.say(words::phone_away(&name));
+            return;
+        }
+
+        self.shares.number += 1;
+
+        let number = self.shares.number;
+        let reach_phone = self.shares.reach_phone;
+        let post = desk.post();
+        let phone = PhoneAddress(key.0);
+
+        desk.say(words::phone_connecting(&name));
+        thread::spawn(move || {
+            let reached = (reach_phone.0)(&phone, &name, &CallOff::default());
+
+            post.send(Message::Net(Net::PhoneReached(number, name, reached)))
         });
     }
 
@@ -989,7 +1118,7 @@ pub fn meant(typed: &str) -> Option<Meant> {
 pub fn is_let_go_here(joined: &Joined) -> bool {
     match joined {
         Joined::Share { at, .. } => vde_work::is_a_joined_share(at),
-        Joined::Computer { .. } => true,
+        Joined::Computer { .. } | Joined::Phone { .. } => true,
     }
 }
 
@@ -1656,5 +1785,210 @@ mod tests {
             vde_shares::reach(&Computer::read("sftp://box").unwrap(), &call_off),
             Err(Unreached::CalledOff { .. })
         ));
+    }
+
+    #[test]
+    fn paired_phones_appear_in_the_sidebar_and_handle_near_away_not_allowed_mounted_and_unmounted()
+    {
+        use std::{path::Path, sync::Arc};
+
+        use vde_phones_client::{Device, DeviceKey, DeviceKind, Powers};
+        use vde_shares::{Arrived, Joined, PhoneAddress};
+        use vde_toolkit::{App, Element, Tone, widgets::Icon};
+
+        use super::{Net, ReachPhoneBy};
+        use crate::sidebar;
+
+        fn collect_spots<'a>(
+            element: &'a Element<Message>,
+            out: &mut Vec<&'a vde_toolkit::Spot<Message>>,
+        ) {
+            match element {
+                Element::Spot(spot) => out.push(spot),
+
+                Element::Several(_, items) => {
+                    for item in items {
+                        collect_spots(item, out);
+                    }
+                }
+
+                Element::Scrolled(_, content)
+                | Element::AsTallAs(_, content)
+                | Element::Told(_, content)
+                | Element::Takes(_, content)
+                | Element::Keeps(_, content)
+                | Element::OpensWhenHeld(_, content)
+                | Element::Shuffled(_, _, content) => collect_spots(content, out),
+                _ => {}
+            }
+        }
+
+        let make_phone = |byte: u8, name: &str, is_near: bool, browse: bool| Device {
+            last_used_secs: 0,
+            key: DeviceKey([byte; 32]),
+            name: name.to_owned(),
+            remote_name: name.to_owned(),
+            kind: DeviceKind::Phone,
+            system: "Android 15".to_owned(),
+            version: "0.1.0".to_owned(),
+            is_near,
+            has_introduced: true,
+            battery: None,
+            may: Powers::DEFAULT_MAY,
+            can: Powers::ALL,
+            allows: Powers::NONE.with(vde_phones_client::Power::BrowseFiles, browse),
+            sends_clipboard: false,
+        };
+
+        let mut files = Files::new(PathBuf::from("/usr"));
+        let mut desk = Desk::default();
+
+        let mounted_key = DeviceKey([1; 32]);
+        let near_key = DeviceKey([2; 32]);
+        let away_key = DeviceKey([3; 32]);
+        let disallowed_key = DeviceKey([4; 32]);
+
+        files.devices = Arc::new(vec![
+            make_phone(1, "Fairphone 5", true, true),
+            make_phone(2, "Pixel 9", true, true),
+            make_phone(3, "Work Phone", false, true),
+            make_phone(4, "Locked Phone", true, false),
+        ]);
+        files.shares.joined = vec![Joined::Phone {
+            phone: PhoneAddress(mounted_key.0),
+            at: PathBuf::from("/usr/share"),
+        }];
+        files.shares.reach_phone = ReachPhoneBy(|_, _, _| {
+            Ok(Arrived {
+                at: PathBuf::from("/usr/bin"),
+                shown: PathBuf::from("/usr/bin"),
+            })
+        });
+
+        let tree = sidebar::of(&files);
+        let mut spots = Vec::new();
+
+        collect_spots(&tree, &mut spots);
+
+        let spot_of = |label: &str| {
+            spots
+                .iter()
+                .find(|spot| spot.text == label)
+                .unwrap_or_else(|| panic!("missing sidebar spot {label:?}"))
+        };
+
+        let mounted_spot = spot_of("Fairphone 5");
+        let near_spot = spot_of("Pixel 9");
+        let away_spot = spot_of("Work Phone");
+        let disallowed_spot = spot_of("Locked Phone");
+
+        assert_eq!(mounted_spot.icon, Icon::Phone);
+        assert_eq!(mounted_spot.tone, Tone::Plain);
+        assert!(mounted_spot.end.is_some());
+
+        assert_eq!(near_spot.icon, Icon::Phone);
+        assert_eq!(near_spot.tone, Tone::Plain);
+        assert!(near_spot.end.is_none());
+
+        assert_eq!(away_spot.icon, Icon::Phone);
+        assert_eq!(away_spot.tone, Tone::Faint);
+        assert!(away_spot.end.is_none());
+
+        assert_eq!(disallowed_spot.icon, Icon::Phone);
+        assert_eq!(disallowed_spot.tone, Tone::Faint);
+        assert!(disallowed_spot.end.is_none());
+
+        let mounted_menu = (mounted_spot.menu.as_ref().unwrap())();
+
+        assert!(
+            mounted_menu
+                .iter()
+                .flatten()
+                .any(|entry| entry.icon == Icon::Eject)
+        );
+
+        files.update(Message::Net(Net::ReachPhone(disallowed_key)), &mut desk);
+
+        assert!(files.shares.visit.is_none());
+        assert_eq!(
+            desk.said(),
+            Some(
+                "Turn on “Browse files from your computer” for this computer in the VDE app on Locked Phone."
+            )
+        );
+
+        files.update(Message::Net(Net::ReachPhone(away_key)), &mut desk);
+
+        assert!(files.shares.visit.is_none());
+        assert_eq!(desk.said(), Some("Work Phone is away"));
+
+        files.update(Message::Net(Net::ReachPhone(near_key)), &mut desk);
+
+        assert!(files.shares.visit.is_none());
+
+        let posted = desk
+            .next_posted(std::time::Duration::from_secs(2))
+            .expect("mount finishes");
+
+        files.update(posted, &mut desk);
+
+        assert_eq!(
+            files
+                .shown()
+                .asked
+                .as_ref()
+                .map(|asked| asked.path.as_path()),
+            Some(Path::new("/usr/bin"))
+        );
+
+        files.update(Message::Net(Net::ReachPhone(mounted_key)), &mut desk);
+
+        assert_eq!(
+            files
+                .shown()
+                .asked
+                .as_ref()
+                .map(|asked| asked.path.as_path()),
+            Some(Path::new("/usr/share"))
+        );
+
+        let phone_joined = Joined::Phone {
+            phone: PhoneAddress(mounted_key.0),
+            at: PathBuf::from("/usr/share"),
+        };
+
+        assert_eq!(
+            sidebar::name_of_a_joined(&files, &phone_joined),
+            "Fairphone 5"
+        );
+
+        files.update(
+            Message::Net(Net::IsLetGo(Ok(PathBuf::from("/usr/share")))),
+            &mut desk,
+        );
+        files.shares.joined.clear();
+
+        let tree_after_unmount = sidebar::of(&files);
+        let mut spots_after_unmount = Vec::new();
+
+        collect_spots(&tree_after_unmount, &mut spots_after_unmount);
+
+        let unmounted_spot = spots_after_unmount
+            .iter()
+            .find(|spot| spot.text == "Fairphone 5")
+            .unwrap();
+
+        assert_eq!(unmounted_spot.icon, Icon::Phone);
+        assert_eq!(unmounted_spot.tone, Tone::Plain);
+        assert!(unmounted_spot.end.is_none());
+
+        let unmounted_menu = (unmounted_spot.menu.as_ref().unwrap())();
+
+        assert!(
+            !unmounted_menu
+                .iter()
+                .flatten()
+                .any(|entry| entry.icon == Icon::Eject)
+        );
     }
 }

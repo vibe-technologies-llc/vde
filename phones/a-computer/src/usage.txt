@@ -23,7 +23,9 @@ Orders:
   name <name>                be called otherwise
   allow <power>...           let phones do this and nothing else; `allow all`, `allow none`.
                              send-files open-links set-clipboard show-notices act-on-notices
-                             show-playing control-playing show-battery ring steer
+                             show-playing control-playing show-battery ring steer browse-files
+  browse [path]              list a folder on the phone over SFTP (defaults to `/`)
+  read-file <path>           read a small file on the phone over SFTP
   battery <percent> [charging]
   clipboard <text>           something was copied here
   link <address>             open this on the phone

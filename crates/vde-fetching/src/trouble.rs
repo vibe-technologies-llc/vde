@@ -75,6 +75,22 @@ pub enum Reason {
     TorrentTooNew { version: u64 },
     #[error("the torrent cannot be read")]
     TorrentUnreadable,
+    #[error("the proxy cannot carry {scheme}")]
+    ProxyNotSupported { scheme: String },
+    #[error("{host} has no encryption, so the sign-in was not sent")]
+    PlainTextSignIn { host: String },
+    #[error("{host} offered encryption and then failed to start it")]
+    TlsFailed { host: String },
+    #[error("that address names a folder, not a file")]
+    IsAFolder,
+    #[error("ssh is not installed on this computer")]
+    SshNotInstalled,
+    #[error("the host key of {host} has changed")]
+    HostKeyChanged { host: String },
+    #[error("the host key of {host} was not accepted")]
+    HostKeyNotTrusted { host: String },
+    #[error("{host} does not offer SFTP")]
+    NoSftp { host: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Error, Serialize)]
@@ -117,4 +133,8 @@ pub enum Garbled {
     TooMuch,
     #[error("the description of a torrent")]
     Torrent,
+    #[error("a reply")]
+    Reply,
+    #[error("a data port")]
+    DataPort,
 }

@@ -3,7 +3,7 @@ use std::{
     io::{Read, Write},
     net::Shutdown,
     os::{
-        fd::OwnedFd,
+        fd::{AsFd, OwnedFd},
         unix::net::{UnixListener, UnixStream},
     },
     path::PathBuf,
@@ -172,6 +172,23 @@ fn serve_client(stream: UnixStream, service: &ServiceHandle) {
                 serve_watcher(&mut line, service);
                 return;
             }
+
+            Ok(Request::OpenFiles { device }) => match service.open_files(device) {
+                Ok(stream) => {
+                    if line
+                        .says_with_fd(&Reply::FilesOpened, stream.as_fd())
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+
+                Err(refusal) => {
+                    if line.says(&Reply::Refused { refusal }).is_err() {
+                        return;
+                    }
+                }
+            },
 
             Ok(request) => {
                 let reply = service.ask(request);

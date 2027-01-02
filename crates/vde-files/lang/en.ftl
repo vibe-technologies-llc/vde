@@ -65,6 +65,10 @@ nfs-cannot-write-owner = Cannot change this folder: on the server it belongs to 
 nfs-cannot-write = The server does not allow user ID { $yours } to change this NFS folder.
 computer-lost = Connection to { $host } lost
 computer-over-ssh = Open over SSH
+phone-away = { $device } is away
+phone-not-allowed = Turn on “Browse files from your computer” for this computer in the VDE app on { $device }.
+phone-connecting = Connecting to { $device }…
+phone-default-name = Phone
 
 menu-open-in-new-tab = Open in new tab
 menu-open-a-terminal = Open terminal here

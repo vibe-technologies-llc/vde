@@ -4,8 +4,9 @@ use std::{
 };
 
 use rustix::io::Errno;
+use vde_sftp::Answer;
 
-use crate::{served::TOP, sftp::Answer};
+use crate::served::TOP;
 
 #[derive(Debug)]
 struct Node {

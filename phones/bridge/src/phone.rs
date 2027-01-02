@@ -5,6 +5,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     basket::{Basket, SendAs},
+    browse::{BrowseHost, HostedBrowse},
     errors::{CodeError, PhoneError, StartError},
     events::{Attention, PhoneEvent, PhoneListener, PhoneStore, Refusal},
     ids::{ComputerId, PictureId, TransferId},
@@ -211,5 +212,10 @@ impl Phone {
         self.engine
             .picture(picture.into())
             .map(|bytes| bytes.to_vec())
+    }
+
+    pub fn set_browse_host(&self, host: Option<Arc<dyn BrowseHost>>) {
+        self.engine
+            .set_browse_provider(host.map(|host| Arc::new(HostedBrowse(host)) as _));
     }
 }

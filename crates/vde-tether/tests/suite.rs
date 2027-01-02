@@ -1,5 +1,8 @@
 #[path = "suite/between.rs"]
 mod between;
+#[cfg(unix)]
+#[path = "suite/browse.rs"]
+mod browse;
 #[path = "suite/files.rs"]
 mod files;
 #[path = "suite/lines.rs"]

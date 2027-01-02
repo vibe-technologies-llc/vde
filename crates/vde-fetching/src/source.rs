@@ -110,7 +110,12 @@ impl Source {
                 .ok_or(NotASource::Magnet);
         }
 
-        if starts("http://") || starts("https://") {
+        if starts("http://")
+            || starts("https://")
+            || starts("ftp://")
+            || starts("ftps://")
+            || starts("sftp://")
+        {
             let (address, sign_in) = Address::read_with_sign_in(text)?;
 
             return Ok((Self::Link(Link::to(address)), sign_in));
@@ -268,7 +273,7 @@ impl Magnet {
                 "x" if magnet.people.len() < MOST_MIRRORS => magnet.people.push(value),
 
                 "ws" if magnet.web_seeds.len() < MOST_WEB_SEEDS
-                    && Address::read(&value).is_ok()
+                    && Address::read(&value).is_ok_and(|address| address.scheme().is_http())
                     && !magnet.web_seeds.contains(&value) =>
                 {
                     magnet.web_seeds.push(value);
@@ -792,7 +797,7 @@ mod tests {
             <hash type="md5">{}</hash><hash type="sha-256">{}</hash>
             <pieces length="4" type="sha-256"><hash>{}</hash></pieces>
             <url priority="2">http://b.example/x</url><url priority="1">http://a.example/x</url>
-            <url>ftp://c.example/x</url></file></metalink>"#,
+            <url>ftp://c.example/x</url><url>gopher://d.example/x</url></file></metalink>"#,
             "a".repeat(32),
             "b".repeat(64),
             "c".repeat(64)
@@ -805,7 +810,7 @@ mod tests {
         assert_eq!(link.name.as_deref(), Some("x.iso"));
         assert_eq!(link.size, Some(12));
         assert_eq!(link.address.host(), "a.example");
-        assert_eq!(link.mirrors.len(), 1);
+        assert_eq!(link.mirrors.len(), 2);
         assert_eq!(
             link.checksum.as_ref().map(Checksum::digits),
             Some("b".repeat(64))

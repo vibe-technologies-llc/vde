@@ -657,3 +657,117 @@ fn the_send_to_menu_is_drawn_in_dark_light_and_large() {
 
     let _ = fs::remove_dir_all(&scratch);
 }
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_phones_in_the_sidebar_are_drawn_in_dark_light_and_large() {
+    use std::collections::HashMap;
+
+    use vde_phones_client::{Device, DeviceKey, DeviceKind, Power, Powers};
+    use vde_shares::{Computer, PhoneAddress};
+    use vde_work::Space;
+
+    use crate::plugged::Plug;
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let scratch = env::temp_dir().join(format!("vde-files-phones-sidebar-{}", process::id()));
+    let mounted_phone_dir = scratch.join("phone");
+
+    fs::create_dir_all(INTO).unwrap();
+    fs::create_dir_all(mounted_phone_dir.join("Internal storage/DCIM")).unwrap();
+    fs::create_dir_all(mounted_phone_dir.join("SD card")).unwrap();
+    fs::write(
+        mounted_phone_dir.join("Internal storage/DCIM/IMG_0001.jpg"),
+        vec![0; 48_000],
+    )
+    .unwrap();
+
+    let make = |byte: u8, name: &str, kind: DeviceKind, is_near: bool, browse: bool| Device {
+        last_used_secs: 0,
+        key: DeviceKey([byte; 32]),
+        name: name.to_owned(),
+        remote_name: name.to_owned(),
+        kind,
+        system: "Android 15".to_owned(),
+        version: "0.1.0".to_owned(),
+        is_near,
+        has_introduced: true,
+        battery: None,
+        may: Powers::DEFAULT_MAY,
+        can: Powers::ALL,
+        allows: Powers::NONE.with(Power::BrowseFiles, browse),
+        sends_clipboard: false,
+    };
+    let devices = Arc::new(vec![
+        make(1, "Fairphone 5", DeviceKind::Phone, true, true),
+        make(2, "Pixel 9", DeviceKind::Phone, true, true),
+        make(3, "Work Phone", DeviceKind::Phone, false, true),
+        make(4, "Galaxy Tab", DeviceKind::Tablet, true, false),
+    ]);
+    let joined = vec![
+        Joined::Computer {
+            computer: Computer::read("sftp://ada@studio").unwrap(),
+            at: scratch.join("studio"),
+        },
+        Joined::Phone {
+            phone: PhoneAddress([1; 32]),
+            at: mounted_phone_dir.clone(),
+        },
+    ];
+
+    for (look, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.files.arranged = Arranged::List;
+        settings.text.size = text;
+
+        let measure = Offscreen::<Files>::measure_of(&renderer, &settings);
+        let mut files = Files::new(mounted_phone_dir.clone());
+
+        files.devices = Arc::clone(&devices);
+
+        let mut window = Offscreen::of(files, &settings, measure);
+
+        window.is_sized(960, if text > 1.0 { 760 } else { 620 });
+        window.says(Message::Begun(Orders::default()));
+        window.says(Message::Placed(Arc::new(places())));
+
+        for _ in 0..4 {
+            thread::sleep(A_MOMENT);
+            window.hears_what_is_posted();
+            window.pictured(&renderer).unwrap();
+        }
+
+        let spaces = HashMap::from([(
+            mounted_phone_dir.clone(),
+            Space {
+                free: 48_000_000_000,
+                whole: 128_000_000_000,
+            },
+        )]);
+
+        window.says(Message::Net(Net::Joined(joined.clone())));
+        window.says(Message::Plug(Plug::Filled(spaces)));
+        window.says(Message::Net(Net::ReachPhone(DeviceKey([4; 32]))));
+
+        for _ in 0..ROUNDS {
+            thread::sleep(A_MOMENT);
+            window.hears_what_is_posted();
+            window.pictured(&renderer).unwrap();
+        }
+
+        let path = Path::new(INTO).join(format!("{look}-files-phones-sidebar.png"));
+        let pixels = window.pictured(&renderer).unwrap();
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+
+    let _ = fs::remove_dir_all(&scratch);
+}

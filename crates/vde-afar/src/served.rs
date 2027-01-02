@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::sftp::{Answer, Opens, Room};
+use vde_sftp::{Answer, Opens, Room};
 
 pub const TOP: u64 = 1;
 
@@ -97,7 +97,7 @@ pub trait Served: Send + Sync + 'static {
 
     fn closes_a_folder(&self, open: u64);
 
-    fn measures(&self) -> Answer<Room>;
+    fn measures(&self, number: u64) -> Answer<Room>;
 
     fn settles(&self);
 }

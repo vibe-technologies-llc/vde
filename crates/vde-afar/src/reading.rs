@@ -2,8 +2,7 @@ use std::{collections::VecDeque, mem, sync::Arc};
 
 use parking_lot::Mutex;
 use rustix::io::Errno;
-
-use crate::sftp::Answer;
+use vde_sftp::Answer;
 
 const FIRST_AHEAD: u64 = 256 << 10;
 const MOST_AHEAD: u64 = 4 << 20;

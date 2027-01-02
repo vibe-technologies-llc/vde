@@ -57,6 +57,8 @@ pub(crate) enum Asked {
     Refuse(TransferId),
     CallOff(TransferId),
     Echo(bool),
+    Browse(String),
+    ReadFile(String),
     GoAway,
     ComeBack,
     BeginAnew,
@@ -239,6 +241,12 @@ impl Asked {
             "take" => Self::Take(rest.transfer()?),
             "refuse" => Self::Refuse(rest.transfer()?),
             "call-off" => Self::CallOff(rest.transfer()?),
+            "browse" => Self::Browse(if rest.rest.is_empty() {
+                "/".to_owned()
+            } else {
+                rest.all()?
+            }),
+            "read-file" => Self::ReadFile(rest.all()?),
             "echo" => Self::Echo(rest.yes_or_no()?),
             "go-away" => Self::GoAway,
             "come-back" => Self::ComeBack,

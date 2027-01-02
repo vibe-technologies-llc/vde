@@ -15,7 +15,7 @@ use rustix::{
 use crate::{
     address::ShareKind,
     afar::{SUBTYPE, folder_of_the_computers},
-    computer::Computer,
+    computer::{Computer, PhoneAddress},
 };
 
 pub(crate) const MOUNTED: &str = "/proc/self/mountinfo";
@@ -32,12 +32,16 @@ pub enum Joined {
         computer: Computer,
         at: PathBuf,
     },
+    Phone {
+        phone: PhoneAddress,
+        at: PathBuf,
+    },
 }
 
 impl Joined {
     pub fn at(&self) -> &Path {
         match self {
-            Self::Share { at, .. } | Self::Computer { at, .. } => at,
+            Self::Share { at, .. } | Self::Computer { at, .. } | Self::Phone { at, .. } => at,
         }
     }
 
@@ -95,10 +99,15 @@ fn in_the_table(text: &str, computers: Option<&Path>) -> Vec<Joined> {
             if format.strip_prefix("fuse.") == Some(SUBTYPE) {
                 let is_ours = computers.is_some_and(|folder| at.starts_with(folder));
 
-                return is_ours
-                    .then(|| Computer::read(&source))
-                    .flatten()
-                    .map(|computer| Joined::Computer { computer, at });
+                if !is_ours {
+                    return None;
+                }
+
+                if let Some(phone) = PhoneAddress::read(&source) {
+                    return Some(Joined::Phone { phone, at });
+                }
+
+                return Computer::read(&source).map(|computer| Joined::Computer { computer, at });
             }
 
             let share_kind = match format {
@@ -160,7 +169,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{Joined, in_the_table};
-    use crate::{Computer, ShareKind};
+    use crate::{Computer, PhoneAddress, ShareKind};
 
     #[test]
     fn shares_are_found_among_what_is_mounted() {
@@ -190,14 +199,23 @@ mod tests {
         let text = "92 36 0:52 / /run/user/7/vde/afar/ada@box:2222 rw,nosuid,nodev - fuse.vde-afar sftp://ada@box:2222 rw\n\
                     93 36 0:53 / /tmp/elsewhere rw - fuse.vde-afar sftp://box rw\n\
                     94 36 0:54 / /run/user/7/vde/afar/sshfs rw - fuse.sshfs box: rw\n\
-                    95 36 0:55 / /run/user/7/vde/afar/odd rw - fuse.vde-afar -oProxyCommand=sh rw\n";
+                    95 36 0:55 / /run/user/7/vde/afar/odd rw - fuse.vde-afar -oProxyCommand=sh rw\n\
+                    96 36 0:56 / /run/user/7/vde/afar/phone-abababababababababababababababababababababababababababababababab rw - fuse.vde-afar phone://abababababababababababababababababababababababababababababababab rw\n";
 
         assert_eq!(
             in_the_table(text, Some(Path::new("/run/user/7/vde/afar"))),
-            [Joined::Computer {
-                computer: Computer::read("sftp://ada@box:2222").unwrap(),
-                at: PathBuf::from("/run/user/7/vde/afar/ada@box:2222"),
-            }]
+            [
+                Joined::Computer {
+                    computer: Computer::read("sftp://ada@box:2222").unwrap(),
+                    at: PathBuf::from("/run/user/7/vde/afar/ada@box:2222"),
+                },
+                Joined::Phone {
+                    phone: PhoneAddress([0xab; 32]),
+                    at: PathBuf::from(
+                        "/run/user/7/vde/afar/phone-abababababababababababababababababababababababababababababababab"
+                    ),
+                },
+            ]
         );
     }
 }

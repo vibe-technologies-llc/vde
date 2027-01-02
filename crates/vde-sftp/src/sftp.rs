@@ -55,6 +55,7 @@ pub struct Opens {
 pub struct Sftp {
     line: Line,
     pub can: Can,
+    patience: Duration,
 }
 
 impl Default for Can {
@@ -127,14 +128,24 @@ impl Opens {
 
 impl Sftp {
     pub fn over(
+        from: impl Read + Send + 'static,
+        into: impl Write + Send + 'static,
+        hang_up: impl FnOnce() + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::over_with_patience(from, into, hang_up, PATIENCE)
+    }
+
+    pub fn over_with_patience(
         mut from: impl Read + Send + 'static,
         mut into: impl Write + Send + 'static,
         hang_up: impl FnOnce() + Send + 'static,
+        patience: Duration,
     ) -> std::io::Result<Self> {
         let names = line::greeted(&mut from, &mut into)?;
         let mut sftp = Self {
             line: Line::over(from, into, hang_up),
             can: Can::told(&names),
+            patience,
         };
 
         if sftp.can.limits
@@ -155,7 +166,7 @@ impl Sftp {
     }
 
     pub fn get(&self, asked: Pending) -> Answer<Reply> {
-        asked.within(PATIENCE).map_err(|_| Errno::NOTCONN)
+        asked.within(self.patience).map_err(|_| Errno::NOTCONN)
     }
 
     pub fn wait_for_work(&self, asked: Pending) -> Answer<Reply> {

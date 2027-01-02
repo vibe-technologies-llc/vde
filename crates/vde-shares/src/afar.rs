@@ -15,7 +15,7 @@ use std::{
 use parking_lot::Mutex;
 
 use crate::{
-    computer::Computer,
+    computer::{Computer, PhoneAddress},
     error::{NotLetGo, Unreached},
 };
 
@@ -62,7 +62,19 @@ impl CallOff {
 }
 
 pub fn reach(computer: &Computer, call_off: &CallOff) -> Result<Arrived, Unreached> {
-    let beside = env::current_exe().map_err(|_| no_helper(computer))?;
+    reach_target(&computer.to_string(), computer.host(), call_off)
+}
+
+pub fn reach_phone(
+    phone: &PhoneAddress,
+    name: &str,
+    call_off: &CallOff,
+) -> Result<Arrived, Unreached> {
+    reach_target(&phone.to_string(), name, call_off)
+}
+
+fn reach_target(target: &str, host: &str, call_off: &CallOff) -> Result<Arrived, Unreached> {
+    let beside = env::current_exe().map_err(|_| no_helper(host))?;
     let beginner = beside.with_file_name("vde-begin");
 
     let mut command = if beginner.is_file() {
@@ -74,17 +86,13 @@ pub fn reach(computer: &Computer, call_off: &CallOff) -> Result<Arrived, Unreach
         Command::new(beside.with_file_name(PROGRAM))
     };
 
-    command.arg(computer.to_string());
-    reached_by(command, computer, call_off)
+    command.arg(target);
+    reached_by(command, host, call_off)
 }
 
-fn reached_by(
-    mut command: Command,
-    computer: &Computer,
-    call_off: &CallOff,
-) -> Result<Arrived, Unreached> {
+fn reached_by(mut command: Command, host: &str, call_off: &CallOff) -> Result<Arrived, Unreached> {
     let called_off = || Unreached::CalledOff {
-        host: computer.host().to_owned(),
+        host: host.to_owned(),
     };
 
     if call_off.is_off() {
@@ -96,27 +104,27 @@ fn reached_by(
         .stdout(Stdio::piped())
         .process_group(0)
         .spawn()
-        .map_err(|_| no_helper(computer))?;
+        .map_err(|_| no_helper(host))?;
 
     call_off.holds(child.stdin.take());
 
     let answer = child
         .stdout
         .take()
-        .and_then(|out| heard(BufReader::new(out), computer.host()));
+        .and_then(|out| heard(BufReader::new(out), host));
 
     thread::spawn(move || child.wait());
 
     match answer {
         _ if call_off.is_off() => Err(called_off()),
         Some(answer) => answer,
-        None => Err(no_helper(computer)),
+        None => Err(no_helper(host)),
     }
 }
 
-fn no_helper(computer: &Computer) -> Unreached {
+fn no_helper(host: &str) -> Unreached {
     Unreached::NoHelper {
-        host: computer.host().to_owned(),
+        host: host.to_owned(),
     }
 }
 
@@ -233,7 +241,7 @@ mod tests {
 
     #[test]
     fn a_program_that_ends_without_a_word_did_not_start() {
-        let outcome = reached_by(a_shell("exit 1"), &a_computer(), &CallOff::default());
+        let outcome = reached_by(a_shell("exit 1"), a_computer().host(), &CallOff::default());
 
         assert!(
             matches!(outcome, Err(Unreached::NoHelper { .. })),
@@ -251,14 +259,14 @@ mod tests {
             calls.call_off();
         });
 
-        let outcome = reached_by(a_shell("read line; exit 0"), &a_computer(), &call_off);
+        let outcome = reached_by(a_shell("read line; exit 0"), a_computer().host(), &call_off);
 
         assert!(
             matches!(outcome, Err(Unreached::CalledOff { .. })),
             "{outcome:?}"
         );
 
-        let outcome = reached_by(a_shell("exit 0"), &a_computer(), &call_off);
+        let outcome = reached_by(a_shell("exit 0"), a_computer().host(), &call_off);
 
         assert!(matches!(outcome, Err(Unreached::CalledOff { .. })));
     }

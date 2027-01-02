@@ -34,6 +34,8 @@ import org.vde.phone.model.ActivityEntry
 import org.vde.phone.model.ActivityKind
 import org.vde.phone.model.AppUiState
 import org.vde.phone.model.CallDecisions
+import org.vde.phone.model.BrowseFilesPolicy
+import org.vde.phone.model.BrowseToggleDecision
 import org.vde.phone.model.ComputerPower
 import org.vde.phone.model.ComputerUi
 import org.vde.phone.model.ExternalPairGate
@@ -99,6 +101,11 @@ class PhoneController(private val context: Context) {
 
     @Volatile
     private var started = false
+
+    @Volatile
+    private var pendingBrowseEnableComputerId: String? = null
+
+    private val browseHost = AndroidBrowseHost(context)
 
     @Volatile
     var onFreshComputerConnection: ((String) -> Unit)? = null
@@ -214,12 +221,14 @@ class PhoneController(private val context: Context) {
 
         synchronized(phoneLock) {
             phone = created
+            created.setBrowseHost(browseHost)
             if (!engineReady.isCompleted) {
                 engineReady.complete(created)
             }
         }
 
         syncComputersFromEngine()
+        refreshPermissions()
 
         if (created.computers().isNotEmpty()) {
             PhoneService.startIfAllowed(context)
@@ -317,6 +326,7 @@ class PhoneController(private val context: Context) {
             }
         val postNotif = notifications.canPostNotifications()
         val notifAccess = isNotificationListenerEnabled(context)
+        val allFiles = AndroidBrowseHost.hasAllFilesAccess(context)
         val tileAdded = preferences.isTileAdded()
 
         _state.update {
@@ -324,8 +334,63 @@ class PhoneController(private val context: Context) {
                 localNetworkGranted = localNet,
                 postNotificationsGranted = postNotif,
                 notificationAccessGranted = notifAccess,
+                allFilesAccessGranted = allFiles,
                 tileAdded = tileAdded,
             )
+        }
+
+        val pending = pendingBrowseEnableComputerId
+        val updates = BrowseFilesPolicy.reconcile(_state.value.computers, allFiles, pending)
+
+        if (allFiles && pending != null) {
+            pendingBrowseEnableComputerId = null
+        }
+
+        for ((computerId, powers) in updates) {
+            applyPowers(computerId, powers)
+        }
+    }
+
+    fun toggleBrowseFiles(computerId: String, enabled: Boolean): Boolean {
+        val current = _state.value.computers.firstOrNull { it.id == computerId } ?: return true
+        val hasAccess = AndroidBrowseHost.hasAllFilesAccess(context)
+
+        _state.update { it.copy(allFilesAccessGranted = hasAccess) }
+
+        return when (val decision = BrowseFilesPolicy.onToggle(current.may, enabled, hasAccess)) {
+            is BrowseToggleDecision.NeedsAllFilesAccess -> {
+                pendingBrowseEnableComputerId = computerId
+                false
+            }
+            is BrowseToggleDecision.UpdatePowers -> {
+                if (pendingBrowseEnableComputerId == computerId) {
+                    pendingBrowseEnableComputerId = null
+                }
+
+                applyPowers(computerId, decision.powers)
+                true
+            }
+        }
+    }
+
+    fun clearPendingBrowseEnable() {
+        pendingBrowseEnableComputerId = null
+    }
+
+    private fun applyPowers(computerId: String, effectivePowers: Set<ComputerPower>) {
+        _state.update { state ->
+            state.copy(
+                computers =
+                    state.computers.map { c ->
+                        if (c.id == computerId) c.copy(may = effectivePowers) else c
+                    },
+            )
+        }
+
+        scope.launch {
+            runCatching {
+                phone?.allow(computerId, effectivePowers.map { it.toBridgePower() })
+            }
         }
     }
 
@@ -1750,21 +1815,14 @@ class PhoneController(private val context: Context) {
             add(Power.SHOW_BATTERY)
             add(Power.RING)
             add(Power.STEER)
+            add(Power.BROWSE_FILES)
             if (CallDecisions.supportsCallDetection(Build.VERSION.SDK_INT)) {
                 add(Power.PAUSE_FOR_CALLS)
             }
         }
 
     private fun defaultMayPowers(): List<Power> =
-        listOf(
-            Power.SEND_FILES,
-            Power.OPEN_LINKS,
-            Power.SET_CLIPBOARD,
-            Power.SHOW_PLAYING,
-            Power.CONTROL_PLAYING,
-            Power.SHOW_BATTERY,
-            Power.RING,
-        )
+        BrowseFilesPolicy.DEFAULT_MAY_POWERS.map { it.toBridgePower() }
 
     companion object {
         private const val TYPED_PAIR_SERVICE = "vde-typed-pair"
@@ -1798,6 +1856,7 @@ class PhoneController(private val context: Context) {
                 Power.RING -> ComputerPower.RING
                 Power.STEER -> ComputerPower.STEER
                 Power.PAUSE_FOR_CALLS -> ComputerPower.PAUSE_FOR_CALLS
+                Power.BROWSE_FILES -> ComputerPower.BROWSE_FILES
             }
 
         private fun ComputerPower.toBridgePower(): Power =
@@ -1813,6 +1872,7 @@ class PhoneController(private val context: Context) {
                 ComputerPower.RING -> Power.RING
                 ComputerPower.STEER -> Power.STEER
                 ComputerPower.PAUSE_FOR_CALLS -> Power.PAUSE_FOR_CALLS
+                ComputerPower.BROWSE_FILES -> Power.BROWSE_FILES
             }
 
         private fun Player.toUi(computerId: String, artBytes: ByteArray?): RemotePlayerState =

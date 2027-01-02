@@ -1,20 +1,19 @@
 mod error;
 mod fuse;
-mod line;
 mod link;
 #[cfg(test)]
 mod many_at_once;
 mod mount;
 mod names;
 mod nodes;
+mod phone;
+#[cfg(test)]
+mod phone_tests;
 mod reading;
 mod served;
-mod sftp;
-mod ssh;
 #[cfg(test)]
 mod stand_in;
 mod tree;
-mod wire;
 mod writing;
 
 use std::{
@@ -35,17 +34,25 @@ use std::{
 
 use fuser::Session;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-use vde_shares::{Arrived, Computer, Unreached, folder_of_the_computers, let_go, said};
+use vde_phones_client::{Client as PhonesClient, DeviceKey};
+use vde_sftp::{Destination, Sftp, Ssh, Unreached as SftpUnreached, sftp};
+use vde_shares::{
+    Arrived, Computer, PhoneAddress, Unreached, folder_of_the_computers, let_go, said,
+};
 
 use crate::{
     error::{Error, Result},
     fuse::Fuse,
-    link::{Dials, Link},
+    link::{DialFailure, Dials, Link},
+    phone::PhoneDialer,
     served::Served,
-    sftp::Sftp,
-    ssh::Ssh,
     tree::Tree,
 };
+
+enum Target {
+    Computer(Computer),
+    Phone(PhoneAddress),
+}
 
 struct Again {
     ssh: Ssh,
@@ -65,9 +72,35 @@ struct Ending {
 }
 
 impl Dials for Again {
-    fn dials(&self) -> std::result::Result<Sftp, Unreached> {
-        self.ssh.dials(&self.computer, true, &|| false)
+    fn dials(&self) -> std::result::Result<Sftp, DialFailure> {
+        dial(&self.ssh, &self.computer, true, &|| false).map_err(DialFailure::GiveUp)
     }
+}
+
+fn dial(
+    ssh: &Ssh,
+    computer: &Computer,
+    is_quiet: bool,
+    is_called_off: &dyn Fn() -> bool,
+) -> std::result::Result<Sftp, Unreached> {
+    let target =
+        Destination::new(computer.host(), computer.person(), computer.port()).ok_or_else(|| {
+            Unreached::NotReached {
+                host: computer.host().to_owned(),
+            }
+        })?;
+
+    ssh.dials(&target, is_quiet, is_called_off)
+        .map_err(|why| match why {
+            SftpUnreached::NotReached { host } => Unreached::NotReached { host },
+            SftpUnreached::NotKnown { host } => Unreached::NotKnown { host },
+            SftpUnreached::KeyChanged { host } => Unreached::KeyChanged { host },
+            SftpUnreached::NotTrusted { host } => Unreached::NotTrusted { host },
+            SftpUnreached::Refused { host } => Unreached::Refused { host },
+            SftpUnreached::NoSftp { host } => Unreached::NoSftp { host },
+            SftpUnreached::NoSsh { host } => Unreached::NoSsh { host },
+            SftpUnreached::CalledOff { host } => Unreached::CalledOff { host },
+        })
 }
 
 impl Ending {
@@ -110,16 +143,21 @@ fn main() -> ExitCode {
 }
 
 fn done() -> Result<()> {
-    let computer = env::args()
-        .nth(1)
-        .and_then(|address| Computer::read(&address))
+    let raw = env::args().nth(1).ok_or(Error::NoComputer)?;
+    let target = PhoneAddress::read(&raw)
+        .map(Target::Phone)
+        .or_else(|| Computer::read(&raw).map(Target::Computer))
         .ok_or(Error::NoComputer)?;
     let ending = Arc::new(Ending::default());
 
     heeds_signals(&ending).map_err(|source| Error::NotHeard { source })?;
     heeds_the_caller(&ending);
 
-    let serving = match arrives(&computer, &ending) {
+    let outcome = match &target {
+        Target::Computer(computer) => arrives(computer, &ending),
+        Target::Phone(phone) => arrives_phone(phone, &ending),
+    };
+    let serving = match outcome {
         Ok((arrived, serving)) => {
             tells(&said(&Ok(arrived)));
             serving
@@ -171,7 +209,7 @@ fn arrives(
     }
 
     let ssh = Ssh::of_the_system();
-    let sftp = ssh.dials(computer, false, &|| ending.is_called_off())?;
+    let sftp = dial(&ssh, computer, false, &|| ending.is_called_off())?;
     let below = match &computer.below {
         Some(below) => below.clone(),
         None => home_of(&sftp).unwrap_or_else(|| PathBuf::from("/")),
@@ -195,7 +233,9 @@ fn arrives(
         PathBuf::from("/"),
         at.clone(),
     ));
-    let session = mount::mounted(&tree, computer, &at).map_err(|error| {
+    let source = computer.without_a_path().to_string();
+
+    let session = mount::mounted(&tree, &source, &at).map_err(|error| {
         eprintln!("vde-afar: {} is not mounted: {error}", at.display());
         mount::removes(&at);
         Unreached::NoFuse { host: host() }
@@ -207,6 +247,83 @@ fn arrives(
         Arrived {
             at: at.clone(),
             shown: mount::shown_in(&at, &below),
+        },
+        Some(Serving { tree, session, at }),
+    ))
+}
+
+fn arrives_phone(
+    phone: &PhoneAddress,
+    ending: &Arc<Ending>,
+) -> std::result::Result<(Arrived, Option<Serving>), Unreached> {
+    let source = phone.to_string();
+    let host = || source.clone();
+
+    if !mount::is_fuse_here() {
+        return Err(Unreached::NoFuse { host: host() });
+    }
+
+    let at = folder_of_the_computers()
+        .ok_or_else(|| Unreached::NoFolder { host: host() })?
+        .join(phone.folder_name());
+
+    mount::clears_what_is_dead();
+
+    if mount::is_mounted(&at) {
+        return Ok((
+            Arrived {
+                at: at.clone(),
+                shown: at,
+            },
+            None,
+        ));
+    }
+
+    let on_forgotten_ending = Arc::clone(ending);
+    let dialer = PhoneDialer::new(
+        PhonesClient::here(),
+        DeviceKey(phone.0),
+        host(),
+        Some(Arc::new(move || {
+            let ending = Arc::clone(&on_forgotten_ending);
+
+            thread::spawn(move || ending.ends());
+        })),
+    );
+    let sftp = dialer.open()?;
+
+    if mount::is_mounted(&at) {
+        return Ok((
+            Arrived {
+                at: at.clone(),
+                shown: at,
+            },
+            None,
+        ));
+    }
+
+    mount::made(&at).map_err(|error| {
+        eprintln!("vde-afar: {}: {error}", at.display());
+        Unreached::NoFolder { host: host() }
+    })?;
+
+    let tree = Arc::new(Tree::new(
+        Link::new(sftp, dialer),
+        PathBuf::from("/"),
+        at.clone(),
+    ));
+    let session = mount::mounted(&tree, &source, &at).map_err(|error| {
+        eprintln!("vde-afar: {} is not mounted: {error}", at.display());
+        mount::removes(&at);
+        Unreached::NoFuse { host: host() }
+    })?;
+
+    *ending.serves.lock() = Some((Arc::clone(&tree), at.clone()));
+
+    Ok((
+        Arrived {
+            at: at.clone(),
+            shown: at.clone(),
         },
         Some(Serving { tree, session, at }),
     ))

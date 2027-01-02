@@ -217,7 +217,17 @@ const ALLOWED: Allowed<'static> = &[
             "vde-words-build",
         ],
     ),
-    ("vde-afar", &["vde-core", "vde-shares"]),
+    (
+        "vde-afar",
+        &[
+            "vde-core",
+            "vde-phones-client",
+            "vde-sftp",
+            "vde-shares",
+            "vde-tether",
+        ],
+    ),
+    ("vde-sftp", &[]),
     ("vde-secrets-client", &["vde-core", "vde-vault"]),
     (
         "vde-askpass",
@@ -795,7 +805,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-work",
         ],
     ),
-    ("vde-fetching", &[]),
+    ("vde-fetching", &["vde-sftp"]),
     ("vde-sky", &["vde-fetching", "vde-words", "vde-words-build"]),
     ("vde-sqlite", &[]),
     ("vde-seeing", &[]),

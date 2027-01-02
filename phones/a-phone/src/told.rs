@@ -5,7 +5,7 @@ use vde_tether::{
     words::{Kind, PlayerCommand, PlayingState, Refusal, StopReason, Word},
 };
 
-pub(crate) const POWERS: [(Power, &str); 11] = [
+pub(crate) const POWERS: [(Power, &str); 12] = [
     (Power::SendFiles, "send-files"),
     (Power::OpenLinks, "open-links"),
     (Power::SetClipboard, "set-clipboard"),
@@ -17,6 +17,7 @@ pub(crate) const POWERS: [(Power, &str); 11] = [
     (Power::Ring, "ring"),
     (Power::Steer, "steer"),
     (Power::PauseForCalls, "pause-for-calls"),
+    (Power::BrowseFiles, "browse-files"),
 ];
 
 pub(crate) enum Told<'a> {

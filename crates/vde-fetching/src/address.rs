@@ -8,29 +8,83 @@ use crate::{Secret, SignIn};
 
 const LONGEST: usize = 64 * 1024;
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Scheme {
+    Http,
+    Https,
+    Ftp,
+    Ftps,
+    Sftp,
+}
+
 #[derive(Clone, Hash, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Address {
-    secure: bool,
-    host: String,
+    scheme: Scheme,
+    user: Option<Box<str>>,
+    host: Box<str>,
     port: u16,
-    path: String,
+    path: Box<str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum NotAnAddress {
-    #[error("no http:// or https:// at the start")]
+    #[error("no http://, https://, ftp://, ftps:// or sftp:// at the start")]
     Scheme,
     #[error("no server is named")]
     NoHost,
     #[error("no server can be called {host:?}")]
     Host { host: String },
+    #[error("no user can be called {user:?}")]
+    User { user: String },
     #[error("{port:?} is not a port")]
     Port { port: String },
+    #[error("the path contains a forbidden character")]
+    Path,
     #[error("it is longer than {LONGEST} bytes")]
     TooLong,
 }
 
+impl Scheme {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Http => "http",
+            Self::Https => "https",
+            Self::Ftp => "ftp",
+            Self::Ftps => "ftps",
+            Self::Sftp => "sftp",
+        }
+    }
+
+    pub const fn default_port(self) -> u16 {
+        match self {
+            Self::Http => 80,
+            Self::Https => 443,
+            Self::Ftp => 21,
+            Self::Ftps => 990,
+            Self::Sftp => 22,
+        }
+    }
+
+    pub const fn is_http(self) -> bool {
+        matches!(self, Self::Http | Self::Https)
+    }
+
+    pub const fn is_secure(self) -> bool {
+        matches!(self, Self::Https | Self::Ftps | Self::Sftp)
+    }
+}
+
 impl Address {
+    pub(crate) fn from_http_parts(secure: bool, host: String, port: u16, path: String) -> Self {
+        Self {
+            scheme: if secure { Scheme::Https } else { Scheme::Http },
+            user: None,
+            host: host.into_boxed_str(),
+            port,
+            path: path.into_boxed_str(),
+        }
+    }
+
     pub fn read(text: &str) -> Result<Self, NotAnAddress> {
         Self::read_with_sign_in(text).map(|(address, _)| address)
     }
@@ -43,35 +97,99 @@ impl Address {
         }
 
         let (scheme, rest) = text.split_once("://").ok_or(NotAnAddress::Scheme)?;
-        let secure = match scheme.to_ascii_lowercase().as_str() {
-            "https" => true,
-            "http" => false,
+        let scheme = match scheme.to_ascii_lowercase().as_str() {
+            "https" => Scheme::Https,
+            "http" => Scheme::Http,
+            "ftp" => Scheme::Ftp,
+            "ftps" => Scheme::Ftps,
+            "sftp" => Scheme::Sftp,
             _ => return Err(NotAnAddress::Scheme),
         };
 
         let (authority, path) = rest
             .find(['/', '?', '#', '\\'])
             .map_or((rest, ""), |at| rest.split_at(at));
-        let (sign_in, server) = authority
+        let (who, server) = authority
             .rsplit_once('@')
-            .map_or((None, authority), |(who, server)| {
-                (Some(sign_in_of(who)), server)
-            });
+            .map_or((None, authority), |(who, server)| (Some(who), server));
         let (host, port) = host_and_port(server)?;
+
+        let (user, sign_in) = match who {
+            None => (None, None),
+
+            Some(who) if scheme.is_http() => (None, Some(sign_in_of(who))),
+
+            Some(who) => {
+                let (raw_user, raw_password) = who
+                    .split_once(':')
+                    .map_or((who, None), |(user, password)| (user, Some(password)));
+                let plain =
+                    |part: &str| String::from_utf8_lossy(&percent_decoded(part)).into_owned();
+
+                let user = plain(raw_user);
+
+                if user.bytes().any(|byte| matches!(byte, b'\r' | b'\n' | 0)) {
+                    return Err(NotAnAddress::User { user });
+                }
+
+                let sign_in = raw_password.map(|password| SignIn::Password {
+                    user: user.clone(),
+                    password: Secret::new(plain(password)),
+                });
+
+                ((!user.is_empty()).then_some(user), sign_in)
+            }
+        };
+
+        if scheme == Scheme::Sftp {
+            let bare = host.trim_matches(['[', ']']);
+
+            if vde_sftp::Destination::new(bare, None, port).is_none() {
+                return Err(NotAnAddress::Host { host });
+            }
+
+            if let Some(user) = &user
+                && vde_sftp::Destination::new(bare, Some(user), port).is_none()
+            {
+                return Err(NotAnAddress::User { user: user.clone() });
+            }
+        }
+
+        let cleaned = clean_path(path);
+
+        if !scheme.is_http() {
+            let decoded = percent_decoded(&cleaned);
+
+            if decoded
+                .iter()
+                .any(|byte| matches!(*byte, b'\r' | b'\n' | 0))
+            {
+                return Err(NotAnAddress::Path);
+            }
+        }
 
         Ok((
             Self {
-                secure,
-                host,
-                port: port.unwrap_or(if secure { 443 } else { 80 }),
-                path: clean_path(path),
+                scheme,
+                user: user.map(String::into_boxed_str),
+                host: host.into_boxed_str(),
+                port: port.unwrap_or_else(|| scheme.default_port()),
+                path: cleaned.into_boxed_str(),
             },
             sign_in,
         ))
     }
 
+    pub const fn scheme(&self) -> Scheme {
+        self.scheme
+    }
+
     pub const fn is_secure(&self) -> bool {
-        self.secure
+        self.scheme.is_secure()
+    }
+
+    pub fn user(&self) -> Option<&str> {
+        self.user.as_deref()
     }
 
     pub fn host(&self) -> &str {
@@ -89,7 +207,11 @@ impl Address {
     pub fn path(&self) -> &str {
         self.path
             .split_once('?')
-            .map_or(self.path.as_str(), |(path, _)| path)
+            .map_or(&self.path, |(path, _)| path)
+    }
+
+    pub(crate) fn decoded_path(&self) -> Vec<u8> {
+        percent_decoded(self.path())
     }
 
     pub(crate) fn bare_host(&self) -> &str {
@@ -97,15 +219,18 @@ impl Address {
     }
 
     pub(crate) fn authority(&self) -> String {
-        if self.port == (if self.secure { 443 } else { 80 }) {
-            self.host.clone()
+        if self.port == self.scheme.default_port() {
+            self.host.to_string()
         } else {
             format!("{}:{}", self.host, self.port)
         }
     }
 
     pub(crate) fn same_server(&self, other: &Self) -> bool {
-        self.secure == other.secure && self.port == other.port && self.host == other.host
+        self.scheme == other.scheme
+            && self.user == other.user
+            && self.port == other.port
+            && self.host == other.host
     }
 
     pub(crate) fn led_to(&self, location: &str) -> Result<Self, NotAnAddress> {
@@ -116,19 +241,29 @@ impl Address {
         }
 
         if let Some(rest) = location.strip_prefix("//") {
-            let scheme = if self.secure { "https" } else { "http" };
+            let next = Self::read(&format!("{}://{rest}", self.scheme.name()))?;
 
-            return Self::read(&format!("{scheme}://{rest}"));
+            return if next.scheme.is_http() {
+                Ok(next)
+            } else {
+                Err(NotAnAddress::Scheme)
+            };
         }
 
         if has_scheme(location) {
-            return Self::read(location);
+            let next = Self::read(location)?;
+
+            return if next.scheme.is_http() {
+                Ok(next)
+            } else {
+                Err(NotAnAddress::Scheme)
+            };
         }
 
         let path = if location.starts_with(['/', '\\']) {
-            clean_path(location)
+            clean_path(location).into_boxed_str()
         } else if location.starts_with('?') {
-            clean_path(&format!("{}{location}", self.path()))
+            clean_path(&format!("{}{location}", self.path())).into_boxed_str()
         } else if location.is_empty() || location.starts_with('#') {
             self.path.clone()
         } else {
@@ -137,7 +272,7 @@ impl Address {
                 .rsplit_once('/')
                 .map_or("", |(folder, _)| folder);
 
-            clean_path(&format!("{folder}/{location}"))
+            clean_path(&format!("{folder}/{location}")).into_boxed_str()
         };
 
         Ok(Self {
@@ -149,13 +284,23 @@ impl Address {
 
 impl fmt::Display for Address {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "{}://{}{}",
-            if self.secure { "https" } else { "http" },
-            self.authority(),
-            self.path
-        )
+        write!(formatter, "{}://", self.scheme.name())?;
+
+        if let Some(user) = &self.user {
+            let mut encoded = String::with_capacity(user.len());
+
+            for byte in user.bytes() {
+                if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                    encoded.push(char::from(byte));
+                } else {
+                    encoded.push_str(&format!("%{byte:02X}"));
+                }
+            }
+
+            write!(formatter, "{encoded}@")?;
+        }
+
+        write!(formatter, "{}{}", self.authority(), self.path)
     }
 }
 
@@ -497,10 +642,63 @@ mod tests {
 
     #[test]
     fn what_is_no_address_is_refused() {
-        assert_eq!(Address::read("ftp://a"), Err(NotAnAddress::Scheme));
+        assert_eq!(Address::read("gopher://a"), Err(NotAnAddress::Scheme));
         assert_eq!(Address::read("http:///x"), Err(NotAnAddress::NoHost));
         assert!(Address::read("http://a:0/").is_err());
         assert!(Address::read("http://a:99999/").is_err());
         assert!(Address::read("http://a b/").is_err());
+        assert!(Address::read("sftp://-oProxyCommand=sh/a").is_err());
+        assert!(Address::read("sftp://-l@box/a").is_err());
+        assert!(Address::read("ftp://box/a%0Db").is_err());
+        assert!(Address::read("ftp://box/a%0Ab").is_err());
+        assert!(Address::read("ftp://box/a%00b").is_err());
+        assert!(Address::read("ftp://u%0D@box/a").is_err());
+    }
+
+    #[test]
+    fn ftp_ftps_and_sftp_addresses_strip_passwords_and_keep_users() {
+        let (ftp, sign_in) =
+            Address::read_with_sign_in("ftp://ada:se%40cret@files.example:2121/pub/a%20b.iso")
+                .expect("ftp");
+
+        assert_eq!(ftp.scheme(), Scheme::Ftp);
+        assert_eq!(ftp.user(), Some("ada"));
+        assert_eq!(ftp.port(), 2121);
+        assert_eq!(
+            ftp.to_string(),
+            "ftp://ada@files.example:2121/pub/a%20b.iso"
+        );
+        assert!(!ftp.to_string().contains("secret"));
+        assert_eq!(
+            sign_in,
+            Some(SignIn::Password {
+                user: "ada".to_owned(),
+                password: Secret::new("se@cret"),
+            })
+        );
+
+        let (ftps, _) = Address::read_with_sign_in("ftps://files.example:990/a.bin").expect("ftps");
+
+        assert_eq!(ftps.scheme(), Scheme::Ftps);
+        assert!(ftps.is_secure());
+        assert_eq!(ftps.to_string(), "ftps://files.example/a.bin");
+
+        let (sftp, sftp_sign_in) =
+            Address::read_with_sign_in("sftp://ada@box.example:22/srv/a.bin").expect("sftp");
+
+        assert_eq!(sftp.scheme(), Scheme::Sftp);
+        assert!(sftp.is_secure());
+        assert_eq!(sftp.user(), Some("ada"));
+        assert_eq!(sftp.to_string(), "sftp://ada@box.example/srv/a.bin");
+        assert_eq!(sftp_sign_in, None);
+    }
+
+    #[test]
+    fn http_redirects_never_switch_to_ftp_or_sftp() {
+        let from = Address::read("https://a.example/x").expect("http");
+
+        assert_eq!(from.led_to("ftp://b.example/x"), Err(NotAnAddress::Scheme));
+        assert_eq!(from.led_to("ftps://b.example/x"), Err(NotAnAddress::Scheme));
+        assert_eq!(from.led_to("sftp://b.example/x"), Err(NotAnAddress::Scheme));
     }
 }

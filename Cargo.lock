@@ -3959,13 +3959,18 @@ dependencies = [
 name = "vde-afar"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "fuser",
  "parking_lot 0.13.0",
  "rustix",
  "signal-hook",
  "thiserror 2.0.30",
  "vde-core",
+ "vde-phones-client",
+ "vde-sftp",
  "vde-shares",
+ "vde-tether",
+ "zeroize",
 ]
 
 [[package]]
@@ -4458,6 +4463,7 @@ dependencies = [
  "tokio",
  "tracing",
  "unicode-normalization",
+ "vde-sftp",
  "zeroize",
 ]
 
@@ -5251,6 +5257,15 @@ dependencies = [
  "vde-words-build",
  "vde-work",
  "yescrypt",
+]
+
+[[package]]
+name = "vde-sftp"
+version = "0.1.0"
+dependencies = [
+ "parking_lot 0.13.0",
+ "rustix",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
