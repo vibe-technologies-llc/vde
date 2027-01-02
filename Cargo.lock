@@ -1670,6 +1670,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "lz4_flex"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c3c60ef283d6bf3869b85affecc9245a1ea7ca0c428df9a4e201c2a8bf06d8c"
+
+[[package]]
 name = "lz4rip"
 version = "0.12.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3693,10 +3699,14 @@ dependencies = [
 name = "vde-files"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "jiff",
+ "lz4_flex",
+ "lzma-rust2",
  "parking_lot 0.13.0",
  "postcard",
  "rustix",
+ "ruzstd",
  "serde",
  "thiserror 2.0.30",
  "vde-apart",

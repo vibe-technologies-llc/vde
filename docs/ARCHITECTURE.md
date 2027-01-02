@@ -638,7 +638,10 @@ of `vde-files`), so that no package manager is started. That of RPM is SQLite an
 `vde-sqlite` reads only the pages that are asked for: the index of file names, and of each package that has one of that name its
 header, in which the whole path is compared (`rpm.rs`). The older forms of it, ndb and Berkeley DB, are not read. A program of a
 Snap is known by its entry or by the folder it lies in, before any package is asked, since `/snap/bin` only leads to `snap`
-itself; its version is what the snap says of itself.
+itself; its version is what the snap says of itself. A type 2 AppImage is never started or mounted to ask what it carries;
+instead, `squashfs.rs` works out where its ELF ends from its own headers and reads the `.desktop` entry inside the SquashFS
+behind it within fixed bounds on bytes read, links followed, and what each decompressor may yield, while a type 1 AppImage is
+told as AppImage without a version.
 
 **An archive is taken to be hostile** (`vde-packing`). Its names are cut into parts and any that would leave the folder refuse
 the whole archive. Everything is written below a descriptor of a new folder, with `openat2` that follows no link and goes no

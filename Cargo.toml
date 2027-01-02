@@ -162,6 +162,7 @@ lewton = { version = "0.10.2", default-features = false, features = ["ogg"] }
 libc = { version = "0.2.192", default-features = false }
 opus-pure = "0.2.7"
 p256 = { version = "0.14.0", default-features = false, features = ["ecdh", "ecdsa"] }
+lz4_flex = { version = "1.0.1", default-features = false, features = ["alloc"] }
 lzma-rust2 = {
     version = "0.27.0",
     default-features = false,

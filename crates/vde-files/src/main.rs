@@ -38,6 +38,7 @@ mod seen;
 mod shares;
 mod side;
 mod sizes;
+mod squashfs;
 mod telling;
 mod view;
 mod words;

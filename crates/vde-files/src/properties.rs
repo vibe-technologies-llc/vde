@@ -1493,6 +1493,49 @@ mod tests {
     }
 
     #[test]
+    fn a_type_2_app_image_shows_its_source_and_version_in_properties() {
+        let scratch = Scratch::new("appimage");
+        let with_version = scratch.file(
+            "Draw.AppImage",
+            crate::squashfs::tests::Builder::new(crate::squashfs::tests::Kind::Gzip)
+                .file_in_fragment(
+                    "draw.desktop",
+                    "[Desktop Entry]\nType=Application\nName=Draw\nX-AppImage-Version=4.2.1\n",
+                )
+                .build(),
+            0o755,
+        );
+        let without_version = scratch.file(
+            "Plain.AppImage",
+            crate::squashfs::tests::Builder::new(crate::squashfs::tests::Kind::Zstd)
+                .file_in_fragment(
+                    "draw.desktop",
+                    "[Desktop Entry]\nType=Application\nVersion=1.5\nName=Draw\n",
+                )
+                .build(),
+            0o755,
+        );
+
+        let mut files = told_about(&scratch.0, &[with_version], &["application/x-executable"]);
+
+        let details = tab(&mut files, Tab::Details);
+
+        assert_eq!(row(&details, "Source"), Some("Source: AppImage"));
+        assert_eq!(row(&details, "Version"), Some("Version: 4.2.1"));
+
+        let mut files = told_about(
+            &scratch.0,
+            &[without_version],
+            &["application/x-executable"],
+        );
+
+        let details = tab(&mut files, Tab::Details);
+
+        assert_eq!(row(&details, "Source"), Some("Source: AppImage"));
+        assert_eq!(row(&details, "Version"), None);
+    }
+
+    #[test]
     fn a_link_says_where_it_points() {
         let scratch = Scratch::new("link");
         let file = scratch.file("real", "", 0o644);

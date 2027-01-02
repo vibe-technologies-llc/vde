@@ -27,7 +27,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Begun elsewhere: Settings → VPN with all its item says, far along; the line between phone and computer (`vde-tether`) and then both phone apps; a toolkit that draws much faster, which touches `vde-toolkit`, `vde-text`, `vde-render` and
   `vde-vk` broadly; windows, Alt+Tab, snapping, desktops and the panel tried in a virtual machine and mended; the data of `vde-weather`.
 - Begun on a third computer: for `vde-terminal` a tab that says which computer it is on and a new one that goes there too, far along, so please leave that half to it (sent files and screen readers are not touched);
-  the kernel's lockdown from System security; the speed of writing in Disks; what an AppImage says inside itself; for `vde-fetch` a limit for one download, a folder for each kind of file and the computer
+  the kernel's lockdown from System security; the speed of writing in Disks; for `vde-fetch` a limit for one download, a folder for each kind of file and the computer
   kept awake; web seeds and peers of the same house in `vde-fetching`.
 
 ## 1. What goes wrong today
@@ -285,7 +285,6 @@ the settings say so. For one in a sandbox it is a wall.
   glides into the corner.
 - [S] `vde-calculator`: amounts of money turned into other currencies, once rates can be had without asking the network.
 - [S] `vde-calculator` kept on top of other windows by Ctrl+T, which needs a way for a program to ask that for a window of its own.
-- [S] `vde-files`: Properties told of what an AppImage says inside itself.
 - [M] `vde-toolkit`: a dialog that is a window of its own and stays while the window behind it is used, which needs a second surface drawn from
   one program's state.
 
