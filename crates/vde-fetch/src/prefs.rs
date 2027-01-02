@@ -23,6 +23,7 @@ pub struct Prefs {
     pub limits: Limits,
     pub folders: BTreeMap<Sort, PathBuf>,
     pub stays_awake: bool,
+    pub usual_provider: Option<String>,
     pub other_programs: OtherPrograms,
 }
 
@@ -51,6 +52,7 @@ impl Default for Prefs {
             limits: Limits::default(),
             folders: BTreeMap::new(),
             stays_awake: true,
+            usual_provider: None,
             other_programs: OtherPrograms::default(),
         }
     }
@@ -131,6 +133,7 @@ mod tests {
             .folders
             .insert(Sort::Music, PathBuf::from("/home/ines/Music"));
         prefs.stays_awake = false;
+        prefs.usual_provider = Some("atoll".to_owned());
         prefs.other_programs = OtherPrograms {
             may_add: true,
             port: 7000,

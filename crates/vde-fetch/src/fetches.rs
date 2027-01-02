@@ -33,10 +33,21 @@ pub enum Stand {
     Checking,
     Sharing,
     Paused,
-    NeedsSignIn { host: String },
-    NeedsPlainText { host: String },
+    NeedsSignIn {
+        host: String,
+    },
+    NeedsPlainText {
+        host: String,
+    },
     NameTaken,
-    Finished { at: SystemTime },
+    WithProvider {
+        name: String,
+        word: String,
+        percent: Option<u8>,
+    },
+    Finished {
+        at: SystemTime,
+    },
     Failed(Why),
 }
 
@@ -164,6 +175,14 @@ pub struct Order {
     pub wanted: Option<Vec<bool>>,
     pub sign_in: Option<SignIn>,
     pub is_paused: bool,
+    pub through: Option<Through>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Through {
+    pub provider: String,
+    pub name: String,
+    pub unwanted: Vec<(String, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -285,7 +304,11 @@ impl Stand {
     pub const fn is_waiting(&self) -> bool {
         matches!(
             self,
-            Self::Waiting | Self::WaitsForTheHour | Self::TriesAgain | Self::Paused
+            Self::Waiting
+                | Self::WaitsForTheHour
+                | Self::TriesAgain
+                | Self::Paused
+                | Self::WithProvider { .. }
         )
     }
 
@@ -303,15 +326,14 @@ impl Stand {
         matches!(self, Self::Finished { .. } | Self::Sharing)
     }
 
-    pub const fn can_be_limited(&self) -> bool {
-        !matches!(self, Self::Finished { .. })
-    }
-
     pub const fn can_be_paused(&self) -> bool {
         self.is_running()
             || matches!(
                 self,
-                Self::Waiting | Self::TriesAgain | Self::WaitsForTheHour
+                Self::Waiting
+                    | Self::TriesAgain
+                    | Self::WaitsForTheHour
+                    | Self::WithProvider { .. }
             )
     }
 
@@ -327,6 +349,26 @@ impl Speeds {
 }
 
 impl Download {
+    pub const FIRST_WITH_A_PROVIDER: Number = 1 << 48;
+
+    pub fn named_for_its_kind(&self) -> &str {
+        let has_no_ending = Path::new(&self.name).extension().is_none();
+
+        if self.is_with_a_provider() && has_no_ending {
+            "of a provider.torrent"
+        } else {
+            &self.name
+        }
+    }
+
+    pub const fn is_with_a_provider(&self) -> bool {
+        self.number >= Self::FIRST_WITH_A_PROVIDER
+    }
+
+    pub const fn can_be_limited(&self) -> bool {
+        !self.is_with_a_provider() && !matches!(self.stand, Stand::Finished { .. })
+    }
+
     pub fn path(&self) -> PathBuf {
         self.folder.join(&self.name)
     }
@@ -369,9 +411,11 @@ impl Told {
     }
 
     pub fn goes_on(&self) -> bool {
-        self.downloads
-            .iter()
-            .any(|download| download.stand.is_running() || download.stand == Stand::Waiting)
+        self.downloads.iter().any(|download| {
+            download.stand.is_running()
+                || download.stand == Stand::Waiting
+                || download.is_with_a_provider() && download.stand.can_be_paused()
+        })
     }
 }
 
@@ -432,6 +476,15 @@ pub fn is_a_list_of_files(path: &Path) -> bool {
                 .iter()
                 .any(|known| known.eq_ignore_ascii_case(ending))
         })
+}
+
+pub fn is_a_torrent_file(link: &str) -> bool {
+    let path = Path::new(link);
+
+    path.is_absolute()
+        && path
+            .extension()
+            .is_some_and(|ending| ending.eq_ignore_ascii_case("torrent"))
 }
 
 pub fn links_in(text: &str) -> Vec<String> {

@@ -2164,6 +2164,8 @@ vde-sqlite            SQLite databases of other programs read, never written: a 
 vde-seeing            how far a coded film looks from its original, by XPSNR and VMAF; no window, no decoding
 vde-asking            requests to a service that a TOML file describes, and what is found in the answers; no window
   └── vde-fetching        (below)
+vde-services          the folder, the keys and the settings page of services that a file describes, for every app that has them
+  └── vde-asking          (above)
 vde-fetching          downloads over HTTP, FTP, FTPS, SFTP and BitTorrent: queued, split over connections and mirrors, gone on with after a crash; no window
   └── vde-sftp                (above)
 vde-sky               places found, Open-Meteo forecasts, air quality and pollen fetched and cached, moon reckoned, and a day told in a sentence; no window
@@ -2352,6 +2354,25 @@ the list, and a few more load. `vde-fetch` is its window.
   comes out is compared with it once more. So the servers that may get a key are known from the file alone.
 - **A redirect takes nothing along to another server**: neither headers nor body. It is refused if its address holds a key, leads from outside into the local network or gives up encryption, and after five of them.
 - **An answer has at most 4 MB** and its time, a pattern at most 1 MB once it is built, and what the service says is one line of 300 letters, from which the keys are taken out. `Debug` of a value never tells it.
+
+`vde-services` is what apps share that keep such files: `Shelf` (a folder of `<id>.toml`, written for the person alone, `.toml.off` while one is turned off), `Keys` and the list and page in the settings.
+
+- **A key lies only in the keyring, under the servers the file names.** A file that is changed to name others finds no key and has to be given one anew, even while the old one is shown. Without a
+  keyring a key is known until the app closes, and the page says so.
+- **What is imported is shown first** and kept once Save is pressed.
+
+### Downloads that a provider fetches
+
+A provider file of `vde-fetch` (`~/.config/vde/downloads/providers`) has **ways**, each with what it takes (magnet links, torrent files, links of certain servers), the requests `send`, `choose`, `look`, `link` and `remove`, where the files
+are listed, and the conditions for ready and failed. A way without `look` gets its link at once. No provider is known to the program by name.
+
+- **`Errands` keeps what is still there** in `with-providers.json` beside the engine's list, and its one thread sleeps until something is due: it asks as often as the file says, more rarely the
+  longer it takes, and not at all while paused, failed or done. After a restart it asks on, and what was sent is never sent twice by itself.
+- **What is ready becomes downloads of the engine**, several files in a folder of their name. The name of a file never leads out of that folder.
+- **A real link is a secret**: it may hold a token, so the row, "Copy link", the history and programs that ask over RPC get what the person gave, and the query is cut off once a download is finished. A link
+  that holds the API key itself is refused, and so is one into the local network unless the provider lies there.
+- **A link that is over is asked for again** (`Fetcher::lead_to`) as soon as the server refuses it, and after half an hour before a paused download goes on. What is there stays, if the file is still the same.
+- Rows with a provider have numbers from `Download::FIRST_WITH_A_PROVIDER` on and come last. Programs that use the RPC of aria2 see them once they are downloads.
 
 ## Containers
 

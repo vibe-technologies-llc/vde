@@ -228,7 +228,11 @@ impl Listed {
     fn row(&self, place: usize, download: &Arc<Download>) -> View {
         let number = download.number;
         let is_chosen = self.chosen.holds(place);
-        let kind = kind_of(&self.kinds, &download.name, download.has_files);
+        let kind = kind_of(
+            &self.kinds,
+            download.named_for_its_kind(),
+            download.has_files,
+        );
         let picture = self.icons.of(WantedIcon::at(kind, PICTURE));
 
         let (word, tone) = word_of(download);
@@ -291,7 +295,7 @@ impl Listed {
                     ..cells.name
                 };
 
-                if drawn.limits.is_limited() && drawn.stand.can_be_limited() {
+                if drawn.limits.is_limited() && drawn.can_be_limited() {
                     draw_the_name_and_its_limit(&drawn.name, &mut name, ink(Tone::Plain, on), on);
                 } else {
                     let name_ink = ink(Tone::Plain, on);
@@ -348,7 +352,7 @@ impl Listed {
         let row = fill(format!("row of {number}"), inner);
         let row = Element::Branch(Box::new(self.branch(place, &download.name)), Box::new(row));
 
-        if download.stand.is_finished() || !self.can_be_carried {
+        if download.stand.is_finished() || download.is_with_a_provider() || !self.can_be_carried {
             row
         } else {
             row.shuffled(format!("download {number}"), move |shuffle| {
@@ -578,6 +582,10 @@ pub fn rows(app: &FetchApp) -> View {
 }
 
 fn share_shown(download: &Download) -> Option<f32> {
+    if let Stand::WithProvider { percent, .. } = &download.stand {
+        return percent.map(|percent| f32::from(percent) / 100.0);
+    }
+
     let has_any = match download.stand {
         Stand::Downloading | Stand::Checking => true,
 
@@ -603,7 +611,9 @@ fn draw_the_progress(download: &Download, share: f32, cell: Rect, ink: Ink, on: 
         width: (cell.width - taken - on.of(BEFORE_THE_SHARE)).max(0.0),
         ..cell
     };
-    let tone = if download.stand.is_running() {
+    let goes_on =
+        download.stand.is_running() || matches!(download.stand, Stand::WithProvider { .. });
+    let tone = if goes_on {
         on.wear.accent
     } else {
         on.wear.faint
@@ -649,12 +659,13 @@ fn word_of(download: &Download) -> (String, Tone) {
         Stand::NameTaken => (words::name_taken().to_owned(), Tone::Danger),
         Stand::Failed(why) => (why.short.clone(), Tone::Danger),
         Stand::Finished { .. } => quiet(""),
+        Stand::WithProvider { name, word, .. } => quiet(&words::with_provider(name, word)),
         Stand::Downloading => (sized(download.done), Tone::Faint),
         other => quiet(name_of_a_stand(other)),
     }
 }
 
-fn name_of_a_stand(stand: &Stand) -> &'static str {
+pub(super) fn name_of_a_stand(stand: &Stand) -> &'static str {
     match stand {
         Stand::Waiting => words::waiting(),
         Stand::WaitsForTheHour => words::scheduled(),
@@ -685,6 +696,12 @@ fn last_of(download: &Download, now: &ZonedDateTime, dates: &Dates) -> (String, 
 
             (at, Tone::Faint)
         }
+
+        Stand::WithProvider {
+            name,
+            percent: Some(_),
+            ..
+        } => (name.clone(), Tone::Faint),
 
         stand if share_shown(download).is_some() => {
             (name_of_a_stand(stand).to_owned(), Tone::Faint)

@@ -427,6 +427,21 @@ const ALLOWED: Allowed<'static> = &[
         &["vde-core", "vde-fetching", "vde-words", "vde-words-build"],
     ),
     (
+        "vde-services",
+        &[
+            "vde-asking",
+            "vde-core",
+            "vde-document",
+            "vde-programs",
+            "vde-secrets-client",
+            "vde-syntax",
+            "vde-toolkit",
+            "vde-words",
+            "vde-words-build",
+            "vde-work",
+        ],
+    ),
+    (
         "vde-fetch",
         &[
             "vde-asking",
@@ -437,6 +452,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-picture",
             "vde-programs",
             "vde-secrets-client",
+            "vde-services",
             "vde-sqlite",
             "vde-status",
             "vde-toolkit",

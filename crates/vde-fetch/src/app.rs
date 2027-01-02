@@ -5,6 +5,7 @@ mod limiting;
 mod listing;
 mod opened;
 mod ordering;
+mod providing;
 mod signing;
 
 use std::{
@@ -20,6 +21,7 @@ use vde_core::{Picture, Secret, Size};
 use vde_dates::Dates;
 use vde_document::Action;
 use vde_programs::{DrawnIcons, Dress, FOLDER, Kinds, Mimes, WantedIcon, own_icons};
+use vde_services::{Asked as AskedOfServices, Services};
 use vde_toolkit::{
     About, App, Chosen, Command, Desk, Dialog, Element, Heeded, Input, Leaf, OwnAsked, OwnSettings,
     Pick, SettingsTab, Shuffle, Steer, Stroke, TabAsked, Towards, TypedAhead,
@@ -39,6 +41,7 @@ pub use self::{
     listing::{Counts, Place},
     opened::{Room, Stretch},
     ordering::{Column, Detail, DetailsSorted, Group, Row, Sorted, Totals},
+    providing::{KnownProvider, With},
     signing::{Of, Signing},
 };
 use crate::{
@@ -50,6 +53,7 @@ use crate::{
     kinds::Sort,
     opening,
     prefs::Prefs,
+    providers::trade,
     tree::Tree,
     view, words,
 };
@@ -149,6 +153,9 @@ pub enum Message {
     CloseTheTab,
     Own(OwnAsked),
     Sheet(SheetChange),
+    Providers(AskedOfServices),
+    DownloadsWith(With),
+    UsualProvider(Option<String>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,6 +210,8 @@ pub struct FetchApp {
     pub prefs: Prefs,
     pub brushing: Brushing,
     pub own: OwnSettings,
+    pub services: Option<Services>,
+    pub providers: Vec<KnownProvider>,
     pub port_typed: Option<String>,
     pub icons: Rc<DrawnIcons>,
     pub kinds: Arc<Kinds>,
@@ -225,6 +234,12 @@ impl From<OwnAsked> for Message {
     }
 }
 
+impl From<AskedOfServices> for Message {
+    fn from(asked: AskedOfServices) -> Self {
+        Self::Providers(asked)
+    }
+}
+
 impl From<SheetChange> for Message {
     fn from(change: SheetChange) -> Self {
         Self::Sheet(change)
@@ -233,8 +248,12 @@ impl From<SheetChange> for Message {
 
 impl FetchApp {
     pub fn new(behind: Arc<Behind>, prefs: Prefs, links: Vec<String>) -> Self {
+        let services = behind.places().map(|places| Services::of(trade(places)));
+
         Self {
             behind,
+            services,
+            providers: Vec::new(),
             told: Told::default(),
             place: Place::All,
             shown: Rc::default(),
@@ -660,6 +679,10 @@ impl App for FetchApp {
         self.takes_the_list(told);
         self.looks_at_the_room(desk);
 
+        if let Some(services) = &self.services {
+            services.reads(&desk.post());
+        }
+
         let links = std::mem::take(&mut self.links);
 
         self.brings(links);
@@ -1052,6 +1075,12 @@ impl App for FetchApp {
             Message::CloseTheTab => self.asked_to_close(desk),
             Message::Own(asked) => self.own.update(asked, desk),
             Message::Sheet(change) => self.own.update(OwnAsked::Change(change), desk),
+            Message::Providers(asked) => self.takes_of_the_services(asked, desk),
+            Message::DownloadsWith(with) => self.downloads_with(with),
+
+            Message::UsualProvider(usual) => {
+                self.prefers(|prefs| prefs.usual_provider = usual);
+            }
         }
     }
 }

@@ -1,3 +1,5 @@
+mod providers;
+
 use std::{path::PathBuf, sync::Arc};
 
 use vde_core::Secret;

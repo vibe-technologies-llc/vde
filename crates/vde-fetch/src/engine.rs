@@ -4,7 +4,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, OnceLock,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
@@ -13,6 +13,7 @@ use std::{
 
 use parking_lot::Mutex;
 use sha1::{Digest, Sha1};
+use vde_asking::{Address, Asker, Proxies, Trust};
 use vde_core::without_percents;
 use vde_fetching::{
     ChecksumState, ConnectionState, DownloadLimits, Fetcher, Id, Inquiry, Leftover, NotASource,
@@ -29,6 +30,9 @@ use crate::{
         Why, Wish, is_a_list_of_files,
     },
     prefs::Prefs,
+    providers::{
+        AGENT, Errand, Errands, Hands, Pace as AskingPace, Places, RealFile, Stage, Takes, Workings,
+    },
     remembered,
     rpc::{Inside, Link, Part, Row, Served, Wanted},
     words,
@@ -56,13 +60,27 @@ struct Book {
     asked: HashMap<Inquiry, Asked>,
     sources: HashMap<String, Source>,
     asked_the_keyring: HashSet<Id>,
-    watched: Option<Id>,
+    watched: Option<Watched>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Watched {
+    Download(Id),
+    WithAProvider(Number),
 }
 
 struct Engine {
     fetcher: Fetcher,
     book: Mutex<Book>,
     tells: Tells,
+    errands: OnceLock<Arc<Errands>>,
+    wakes: Sender<vde_fetching::Event>,
+}
+
+pub struct Provided {
+    pub places: Places,
+    pub asker: Asker,
+    pub pace: AskingPace,
 }
 
 struct Running {
@@ -161,10 +179,17 @@ impl Engine {
         let snapshot = self.fetcher.snapshot();
         let mut looked_into = 0;
 
-        let downloads = snapshot
+        let mut downloads = snapshot
             .downloads
             .iter()
             .map(|seen| {
+                if self.has_a_new_link_on_its_way(seen.id) {
+                    return Arc::new(Download {
+                        stand: Stand::Starting,
+                        ..self.row_of(seen)
+                    });
+                }
+
                 let known = self.book.lock().rows.get(&seen.id).cloned();
 
                 if let Some((before, row)) = &known
@@ -200,12 +225,29 @@ impl Engine {
             book.forgets_all_but(&left);
         }
 
+        drop(book);
+        downloads.extend(
+            self.errands()
+                .map(|errands| errands.all())
+                .unwrap_or_default()
+                .iter()
+                .map(|errand| Arc::new(row_with_a_provider(errand))),
+        );
+
         Told {
             downloads: Arc::new(downloads),
             speed: snapshot.down,
             up: snapshot.up,
             lately: paces_of(&self.fetcher.paces(LATELY, LATELY_IN)).into(),
         }
+    }
+
+    fn errands(&self) -> Option<&Arc<Errands>> {
+        self.errands.get()
+    }
+
+    fn has_a_new_link_on_its_way(&self, id: Id) -> bool {
+        self.errands().is_some_and(|errands| errands.is_renewed(id))
     }
 
     fn learns_of_its_files(&self, id: Id) {
@@ -245,14 +287,59 @@ impl Engine {
     }
 
     fn tells_details(&self) {
-        let Some(id) = self.book.lock().watched else {
+        let Some(watched) = self.book.lock().watched else {
             return;
+        };
+
+        let id = match watched {
+            Watched::Download(id) => id,
+
+            Watched::WithAProvider(number) => {
+                if let Some(errand) = self.errand(number) {
+                    (self.tells)(Event::Details(details_with_a_provider(number, &errand)));
+                }
+
+                return;
+            }
         };
 
         if let Some(details) = self.fetcher.details(id) {
             let number = self.book.lock().number_of(id);
+            let details = details_of(number, &details);
 
-            (self.tells)(Event::Details(details_of(number, &details)));
+            let details = match self.errands().and_then(|errands| errands.given(id)) {
+                Some(given) => Details {
+                    host: given.provider_name,
+                    ..details
+                },
+                None => details,
+            };
+
+            (self.tells)(Event::Details(details));
+        }
+    }
+
+    fn errand(&self, number: Number) -> Option<Errand> {
+        let id = number.checked_sub(Download::FIRST_WITH_A_PROVIDER)?;
+
+        self.errands()?
+            .all()
+            .into_iter()
+            .find(|errand| errand.id == id)
+    }
+
+    fn forgets_what_the_link_told(&self, id: Id) {
+        let is_given = self
+            .errands()
+            .is_some_and(|errands| errands.given(id).is_some());
+
+        if is_given
+            && let Some(details) = self.fetcher.details(id)
+            && let Source::Link(link) = details.source
+            && let Some((plain, _)) = link.address.to_string().split_once('?')
+            && let Ok(address) = Address::read(plain)
+        {
+            self.fetcher.lead_to(id, address);
         }
     }
 
@@ -263,10 +350,18 @@ impl Engine {
             Heard::Changed | Heard::NameTaken { .. } => {}
 
             Heard::Finished { id, .. } => {
+                self.forgets_what_the_link_told(id);
+
                 if let Some(row) = self.row(id) {
                     (self.tells)(Event::Finished(row));
                 }
             }
+
+            Heard::Failed { id, reason }
+                if may_be_an_old_link(&reason)
+                    && self
+                        .errands()
+                        .is_some_and(|errands| errands.renews(id, false)) => {}
 
             Heard::Failed { id, .. } => {
                 if let Some(row) = self.row(id) {
@@ -455,6 +550,19 @@ impl Engine {
     }
 
     fn adds(&self, order: Order) {
+        if let (Some(through), Some(errands)) = (&order.through, self.errands()) {
+            self.book.lock().sources.remove(&order.link);
+            errands.adds(Takes {
+                link: order.link,
+                name: through.name.clone(),
+                provider: through.provider.clone(),
+                folder: self.made_or_instead(order.folder, order.instead),
+                begins_paused: order.is_paused,
+                unwanted: through.unwanted.clone(),
+            });
+            return;
+        }
+
         let known = self.book.lock().sources.remove(&order.link);
         let (source, embedded) = match known {
             Some(source) => (source, None),
@@ -578,7 +686,13 @@ impl Engine {
                 let watched = {
                     let mut book = self.book.lock();
 
-                    book.watched = number.and_then(|number| book.ids.get(&number).copied());
+                    book.watched = number.and_then(|number| {
+                        if number >= Download::FIRST_WITH_A_PROVIDER {
+                            return Some(Watched::WithAProvider(number));
+                        }
+
+                        book.ids.get(&number).copied().map(Watched::Download)
+                    });
                     book.watched
                 };
 
@@ -587,8 +701,15 @@ impl Engine {
                 }
             }
 
-            Wish::Pause(numbers) => self.fetcher.pause(&self.ids_of(&numbers)),
-            Wish::GoOn(numbers) => self.goes_on(&self.ids_of(&numbers)),
+            Wish::Pause(numbers) => {
+                self.fetcher.pause(&self.ids_of(&numbers));
+                self.with_providers(&numbers, |errands, ids| errands.pauses(ids));
+            }
+
+            Wish::GoOn(numbers) => {
+                self.goes_on(&self.ids_of(&numbers));
+                self.with_providers(&numbers, |errands, ids| errands.goes_on(ids));
+            }
 
             Wish::Remove {
                 numbers,
@@ -600,7 +721,15 @@ impl Engine {
                     Leftover::Keep
                 };
 
-                self.fetcher.remove(&self.ids_of(&numbers), leftover);
+                let ids = self.ids_of(&numbers);
+
+                self.fetcher.remove(&ids, leftover);
+
+                if let Some(errands) = self.errands() {
+                    errands.forgets(&ids);
+                }
+
+                self.with_providers(&numbers, |errands, ids| errands.removes(ids));
             }
 
             Wish::Move(number, to) => self.moves(number, to),
@@ -637,11 +766,77 @@ impl Engine {
             }
         }
 
-        self.fetcher.resume(ids);
+        let (renewed, ready): (Vec<Id>, Vec<Id>) = ids.iter().partition(|id| {
+            let has_failed = matches!(
+                snapshot.get(**id).map(|seen| &seen.state),
+                Some(State::Failed(_))
+            );
+
+            self.errands().is_some_and(|errands| {
+                (has_failed || errands.is_old(**id)) && errands.renews(**id, true)
+            })
+        });
+
+        if !renewed.is_empty() {
+            let _ = self.wakes.send(vde_fetching::Event::Changed);
+        }
+
+        self.fetcher.resume(&ready);
+    }
+
+    fn with_providers(&self, numbers: &[Number], does: impl FnOnce(&Arc<Errands>, &[u64])) {
+        let ids: Vec<u64> = numbers
+            .iter()
+            .filter_map(|number| number.checked_sub(Download::FIRST_WITH_A_PROVIDER))
+            .collect();
+
+        if let Some(errands) = self.errands().filter(|_| !ids.is_empty()) {
+            does(errands, &ids);
+        }
     }
 
     fn ids_of(&self, numbers: &[Number]) -> Vec<Id> {
         self.book.lock().ids_of(numbers)
+    }
+}
+
+impl Hands for Engine {
+    fn adds(&self, file: RealFile) -> Option<Id> {
+        let Ok(Source::Link(mut link)) = Source::read(&file.address.to_string()) else {
+            return None;
+        };
+
+        link.size = file.size;
+
+        let mut order = vde_fetching::Order::new(Source::Link(link), file.folder);
+
+        order.name = file.name;
+
+        if file.is_paused {
+            order.start = vde_fetching::Start::Paused;
+        }
+
+        self.fetcher
+            .add(order)
+            .inspect_err(|error| {
+                eprintln!("vde-fetch: a file of a provider was not added: {error}")
+            })
+            .ok()
+    }
+
+    fn leads_to(&self, id: Id, address: Address) {
+        self.fetcher.lead_to(id, address);
+        self.fetcher.resume(&[id]);
+    }
+
+    fn stays_failed(&self, id: Id) {
+        if let Some(row) = self.row(id) {
+            (self.tells)(Event::Failed(row));
+        }
+    }
+
+    fn has_changed(&self) {
+        let _ = self.wakes.send(vde_fetching::Event::Changed);
     }
 }
 
@@ -660,7 +855,13 @@ impl Served for Running {
     fn inside(&self, number: Number) -> Option<Inside> {
         let id = self.engine.book.lock().ids.get(&number).copied()?;
 
-        Some(inside_of(&self.engine.fetcher.details(id)?))
+        let mut inside = inside_of(&self.engine.fetcher.details(id)?);
+
+        if let Some(given) = self.engine.errands().and_then(|errands| errands.given(id)) {
+            inside.uris = vec![given.link];
+        }
+
+        Some(inside)
     }
 
     fn adds(&self, wanted: Wanted) -> Option<Number> {
@@ -715,7 +916,12 @@ impl Fetches for Running {
                 thread::spawn(move || engine.does(wish));
             }
 
-            Wish::Add(_) | Wish::LookInto(..) | Wish::ForgetTheLinks => {
+            Wish::Add(_)
+            | Wish::LookInto(..)
+            | Wish::ForgetTheLinks
+            | Wish::Pause(_)
+            | Wish::GoOn(_)
+            | Wish::Remove { .. } => {
                 let _ = self.hands.send(wish);
             }
 
@@ -724,9 +930,16 @@ impl Fetches for Running {
     }
 
     fn link_of(&self, number: Number) -> Option<String> {
+        if let Some(errand) = self.engine.errand(number) {
+            return Some(errand.link);
+        }
+
         let id = self.engine.book.lock().ids.get(&number).copied()?;
 
-        Some(self.engine.fetcher.details(id)?.source.to_string())
+        match self.engine.errands().and_then(|errands| errands.given(id)) {
+            Some(given) => Some(given.link),
+            None => Some(self.engine.fetcher.details(id)?.source.to_string()),
+        }
     }
 
     fn paces(&self, long: Duration, count: usize) -> Vec<Pace> {
@@ -738,21 +951,38 @@ impl Fetches for Running {
     }
 
     fn ends(&self) {
+        if let Some(errands) = self.engine.errands() {
+            errands.ends();
+        }
+
         self.engine.fetcher.clone().stop();
     }
 }
 
-pub fn begun(prefs: &Prefs, tells: Tells) -> Result<Arc<dyn Fetches>> {
+pub fn begun(prefs: &Prefs, places: Option<Places>, tells: Tells) -> Result<Arc<dyn Fetches>> {
     const STATE: &str = "vde/downloads";
 
     let folder = state_file(STATE).ok_or(Error::NoStateFolder)?;
+    let provided = places.map(|places| Provided {
+        places,
+        asker: Asker::new(AGENT, Proxies::FromEnvironment, Trust::System),
+        pace: AskingPace::default(),
+    });
 
-    begun_with(Setup::new(folder, |_| {}), prefs, tells)
+    begun_with(Setup::new(folder, |_| {}), provided, prefs, tells)
 }
 
-pub fn begun_with(mut setup: Setup, prefs: &Prefs, tells: Tells) -> Result<Arc<dyn Fetches>> {
+pub fn begun_with(
+    mut setup: Setup,
+    provided: Option<Provided>,
+    prefs: &Prefs,
+    tells: Tells,
+) -> Result<Arc<dyn Fetches>> {
+    const WITH_PROVIDERS: &str = "with-providers.json";
+
     let (says, heard): (Sender<vde_fetching::Event>, _) = channel();
     let (hands, wished) = channel();
+    let (wakes, file) = (says.clone(), setup.state_folder.join(WITH_PROVIDERS));
 
     setup.limits = limits_of(&prefs.limits);
     setup.tell = Arc::new(move |event| {
@@ -763,7 +993,33 @@ pub fn begun_with(mut setup: Setup, prefs: &Prefs, tells: Tells) -> Result<Arc<d
         fetcher: Fetcher::start(setup)?,
         book: Mutex::default(),
         tells,
+        errands: OnceLock::new(),
+        wakes,
     });
+
+    if let Some(Provided {
+        places,
+        asker,
+        pace,
+    }) = provided
+    {
+        let errands = Errands::begun(
+            Workings {
+                file,
+                shelf: places.shelf,
+                keys: places.keys,
+                asker,
+                pace,
+            },
+            Arc::clone(&engine) as Arc<dyn Hands>,
+        );
+        let there = engine.fetcher.snapshot();
+
+        errands.forgets_all_but(&there.downloads.iter().map(|seen| seen.id).collect());
+
+        let _ = engine.errands.set(errands);
+    }
+
     let (works, takes) = (Arc::clone(&engine), Arc::clone(&engine));
 
     thread::spawn(move || works.works(&heard));
@@ -773,6 +1029,75 @@ pub fn begun_with(mut setup: Setup, prefs: &Prefs, tells: Tells) -> Result<Arc<d
         }
     });
     Ok(Arc::new(Running { engine, hands }))
+}
+
+const fn may_be_an_old_link(reason: &vde_fetching::Reason) -> bool {
+    use vde_fetching::Reason;
+
+    matches!(
+        reason,
+        Reason::NotThere { .. }
+            | Reason::NotAllowed { .. }
+            | Reason::UnexpectedStatus { .. }
+            | Reason::HostNotFound { .. }
+            | Reason::KeepsChanging
+            | Reason::LengthDiffers { .. }
+    )
+}
+
+fn row_with_a_provider(errand: &Errand) -> Download {
+    let word = if errand.stage == Stage::GetsItsLinks {
+        words::provider_getting_links().to_owned()
+    } else if errand.stage == Stage::Sends {
+        words::provider_sending().to_owned()
+    } else if errand.word.is_empty() {
+        words::provider_waiting().to_owned()
+    } else {
+        errand.word.clone()
+    };
+
+    let stand = match errand.why() {
+        Some(why) => Stand::Failed(why),
+        None if errand.is_paused => Stand::Paused,
+        None if errand.troubles > 0 => Stand::TriesAgain,
+
+        None => Stand::WithProvider {
+            name: errand.provider_name.clone(),
+            word,
+            percent: errand.percent,
+        },
+    };
+
+    Download {
+        number: Download::FIRST_WITH_A_PROVIDER + errand.id,
+        name: errand.name.clone(),
+        folder: Arc::from(errand.folder.as_path()),
+        stand,
+        size: errand.size,
+        done: 0,
+        speed: 0,
+        up: 0,
+        time_left: None,
+        is_torrent: false,
+        has_files: errand.are_several,
+        limits: Speeds::default(),
+    }
+}
+
+fn details_with_a_provider(number: Number, errand: &Errand) -> Details {
+    Details {
+        number,
+        host: errand.provider_name.clone(),
+        last_minute: Arc::from([]),
+        there: Arc::from([]),
+        filling: Arc::from([]),
+        servers: Arc::from([]),
+        peers: Arc::from([]),
+        known_people: 0,
+        sent: 0,
+        files: Arc::from([]),
+        checksum: Checksum::NotGiven,
+    }
 }
 
 fn sources_of(link: &str) -> std::result::Result<(Vec<Source>, Option<vde_fetching::SignIn>), Why> {

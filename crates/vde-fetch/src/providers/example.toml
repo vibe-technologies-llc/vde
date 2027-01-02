@@ -1,0 +1,50 @@
+name = "My provider"
+error = "message"
+
+[secrets]
+key = "API key"
+
+[headers]
+Authorization = "Bearer {key}"
+
+[test]
+url = "https://api.example.com/account"
+
+[ways.torrent]
+takes = ["magnets", "torrents"]
+
+[ways.torrent.send]
+url = "https://api.example.com/torrents"
+form.magnet = "{magnet}"
+finds.id = "data.id"
+
+[ways.torrent.look]
+url = "https://api.example.com/torrents/{id}"
+
+[ways.torrent.state]
+ready = 'data.status == "ready"'
+failed = 'data.status in ["error", "dead"]'
+word = "data.status"
+share = "data.progress"
+share-whole = 100
+name = "data.name"
+every-seconds = 10
+
+[ways.torrent.files]
+list = "data.files"
+id = "id"
+name = "path"
+size = "size"
+
+[ways.torrent.link]
+url = "https://api.example.com/torrents/{id}/files/{file_id}"
+finds.link = "data.url"
+
+[ways.web]
+takes = ["links"]
+hosts = ["files.example.com"]
+
+[ways.web.link]
+url = "https://api.example.com/unlock"
+form.link = "{link}"
+finds = { link = "data.url", name = "data.name" }

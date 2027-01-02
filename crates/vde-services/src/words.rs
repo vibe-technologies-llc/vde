@@ -1,0 +1,1 @@
+vde_words::catalogue!();

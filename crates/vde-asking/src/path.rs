@@ -19,16 +19,16 @@ enum Step {
 
 impl Path {
     pub fn read(said: &str) -> Result<Self, FlawKind> {
+        if said == "$" {
+            return Ok(Self(Vec::new()));
+        }
+
         steps_in(said)
             .filter(|steps| steps.len() <= MOST_STEPS)
             .map(Self)
             .ok_or_else(|| FlawKind::Path {
                 said: said.to_owned(),
             })
-    }
-
-    pub const fn whole() -> Self {
-        Self(Vec::new())
     }
 
     pub fn one<'a>(&self, within: &'a Value) -> Option<&'a Value> {

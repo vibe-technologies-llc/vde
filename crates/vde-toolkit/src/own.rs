@@ -266,10 +266,6 @@ impl OwnSettings {
     where
         M: From<OwnAsked> + From<Change> + Clone + 'static,
     {
-        const WIDE: f32 = 640.0;
-        const ACROSS: f32 = 40.0;
-        const DOWN: f32 = 34.0;
-
         let mut rows = self.rows();
 
         fill(&mut rows);
@@ -280,12 +276,31 @@ impl OwnSettings {
             is_bold: true,
             tone: Tone::Plain,
         });
-        let groups = rows.sheet.groups.into_iter().map(Group::view);
+
+        Self::laid("own settings", head, rows.sheet.groups)
+    }
+
+    pub fn laid<M: Clone + 'static>(
+        key: &str,
+        head: Element<M>,
+        groups: Vec<Group<M>>,
+    ) -> Element<M> {
+        const WIDE: f32 = 640.0;
+        const ACROSS: f32 = 40.0;
+        const DOWN: f32 = 34.0;
+        const BELOW_THE_HEAD: f32 = 8.0;
+
+        let head = if groups.first().is_some_and(|group| group.name.is_empty()) {
+            Element::stacked(vec![head, Element::gap(BELOW_THE_HEAD)])
+        } else {
+            head
+        };
+        let groups = groups.into_iter().map(Group::view);
 
         let page = Element::column([head].into_iter().chain(groups).collect());
 
         Element::stacked(vec![Element::scrolled(
-            "own settings",
+            key,
             Element::around(
                 ACROSS,
                 DOWN,

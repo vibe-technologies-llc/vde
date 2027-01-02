@@ -4458,6 +4458,7 @@ dependencies = [
  "vde-picture",
  "vde-programs",
  "vde-secrets-client",
+ "vde-services",
  "vde-sqlite",
  "vde-status",
  "vde-toolkit",
@@ -5238,6 +5239,25 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.32",
+]
+
+[[package]]
+name = "vde-services"
+version = "0.1.0"
+dependencies = [
+ "parking_lot 0.13.0",
+ "thiserror 2.0.30",
+ "toml",
+ "vde-asking",
+ "vde-core",
+ "vde-document",
+ "vde-programs",
+ "vde-secrets-client",
+ "vde-syntax",
+ "vde-toolkit",
+ "vde-words",
+ "vde-words-build",
+ "vde-work",
 ]
 
 [[package]]

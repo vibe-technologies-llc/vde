@@ -22,6 +22,7 @@ vde-fetching.workspace = true
 vde-picture.workspace = true
 vde-programs.workspace = true
 vde-secrets-client.workspace = true
+vde-services.workspace = true
 vde-sqlite.workspace = true
 vde-status.workspace = true
 vde-toolkit.workspace = true
@@ -30,6 +31,7 @@ vde-work.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
+vde-services = { workspace = true, features = ["stand-in"] }
 zbus = { workspace = true, features = ["service"] }
 
 [build-dependencies]

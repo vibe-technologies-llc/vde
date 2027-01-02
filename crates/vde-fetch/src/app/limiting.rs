@@ -30,14 +30,14 @@ impl FetchApp {
     pub fn can_be_limited(&self) -> bool {
         self.chosen_downloads()
             .iter()
-            .any(|download| download.stand.can_be_limited())
+            .any(|download| download.can_be_limited())
     }
 
     pub fn shared_limit(&self) -> Option<u32> {
         let chosen = self.chosen_downloads();
         let mut limits = chosen
             .iter()
-            .filter(|download| download.stand.can_be_limited())
+            .filter(|download| download.can_be_limited())
             .map(|download| download.limits.down);
 
         let first = limits.next()?;
@@ -49,7 +49,7 @@ impl FetchApp {
         let all: Vec<(Number, Speeds)> = self
             .chosen_downloads()
             .iter()
-            .filter(|download| download.stand.can_be_limited())
+            .filter(|download| download.can_be_limited())
             .map(|download| {
                 let limits = Speeds {
                     down,
@@ -69,7 +69,7 @@ impl FetchApp {
         let chosen: Vec<_> = self
             .chosen_downloads()
             .into_iter()
-            .filter(|download| download.stand.can_be_limited())
+            .filter(|download| download.can_be_limited())
             .collect();
 
         let Some(first) = chosen.first() else {
@@ -108,7 +108,7 @@ impl FetchApp {
         let all: Vec<(Number, Speeds)> = self
             .chosen_downloads()
             .iter()
-            .filter(|download| download.stand.can_be_limited())
+            .filter(|download| download.can_be_limited())
             .map(|download| (download.number, Speeds::default()))
             .collect();
 

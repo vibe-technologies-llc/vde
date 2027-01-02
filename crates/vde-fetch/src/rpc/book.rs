@@ -46,7 +46,10 @@ pub struct Book {
 impl Status {
     pub const fn of(stand: &Stand) -> Self {
         match stand {
-            Stand::Waiting | Stand::WaitsForTheHour | Stand::TriesAgain => Self::Waiting,
+            Stand::Waiting
+            | Stand::WaitsForTheHour
+            | Stand::TriesAgain
+            | Stand::WithProvider { .. } => Self::Waiting,
             Stand::Starting | Stand::Downloading | Stand::Checking | Stand::Sharing => Self::Active,
             Stand::Paused => Self::Paused,
             Stand::NeedsSignIn { .. }

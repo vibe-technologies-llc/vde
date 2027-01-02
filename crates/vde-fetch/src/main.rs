@@ -13,6 +13,7 @@ mod opening;
 #[cfg(test)]
 mod pictures;
 mod prefs;
+mod providers;
 #[cfg(test)]
 mod real;
 mod remembered;
@@ -34,6 +35,7 @@ use crate::{
     error::{Error, Result},
     fetches::{is_a_link, links_in},
     prefs::Prefs,
+    providers::Places,
     rpc::SecretFile,
 };
 
@@ -75,11 +77,17 @@ fn done() -> Result<()> {
     };
 
     let prefs = Prefs::load();
-    let behind = Behind::begun(|tells| engine::begun(&prefs, tells))?;
+    let places = Places::of_the_person();
+
+    let behind = Behind::begun(|tells| engine::begun(&prefs, places.clone(), tells))?;
 
     behind.stays_awake(prefs.stays_awake);
     behind.keeps_awake_by(Awake::on_the_session_bus());
     behind.knows(&prefs);
+
+    if let Some(places) = places {
+        behind.finds_providers_in(places);
+    }
 
     if let (Some(secret), Some(home)) = (state_file(SECRET), env::home_dir()) {
         behind.lives_in(SecretFile::at(secret), home);

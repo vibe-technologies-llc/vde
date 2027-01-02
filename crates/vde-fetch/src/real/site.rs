@@ -14,7 +14,9 @@ use std::{
 pub type Bytes = Arc<Vec<u8>>;
 
 pub struct Request {
+    pub method: String,
     pub path: String,
+    pub body: Vec<u8>,
     fields: HashMap<String, String>,
 }
 
@@ -24,6 +26,7 @@ pub enum Answer {
     AsksForASignIn,
     Announces(u64),
     Whole(Vec<u8>),
+    Says(u16, String),
     File {
         bytes: Bytes,
         by_second: Option<u64>,
@@ -57,12 +60,27 @@ impl Request {
         let text = String::from_utf8(head).ok()?;
         let mut lines = text.lines();
 
+        let mut first = lines.next()?.split(' ');
+
+        let (method, path) = (first.next()?.to_owned(), first.next()?.to_owned());
+
+        let fields: HashMap<String, String> = lines
+            .filter_map(|line| line.split_once(": "))
+            .map(|(name, value)| (name.to_ascii_lowercase(), value.to_owned()))
+            .collect();
+        let length = fields
+            .get("content-length")
+            .and_then(|length| length.parse().ok())
+            .unwrap_or(0);
+        let mut body = vec![0; length];
+
+        stream.read_exact(&mut body).ok()?;
+
         Some(Self {
-            path: lines.next()?.split(' ').nth(1)?.to_owned(),
-            fields: lines
-                .filter_map(|line| line.split_once(": "))
-                .map(|(name, value)| (name.to_ascii_lowercase(), value.to_owned()))
-                .collect(),
+            method,
+            path,
+            body,
+            fields,
         })
     }
 
@@ -160,6 +178,15 @@ fn says(stream: &mut TcpStream, request: &Request, answer: Answer, counted: &Cou
     let (bytes, by_second, cut_after) = match answer {
         Answer::Status(status) => {
             let head = format!("HTTP/1.1 {status} Answer\r\ncontent-length: 0\r\n\r\n");
+
+            return stream.write_all(head.as_bytes()).is_ok();
+        }
+
+        Answer::Says(status, said) => {
+            let head = format!(
+                "HTTP/1.1 {status} Answer\r\ncontent-length: {}\r\n\r\n{said}",
+                said.len()
+            );
 
             return stream.write_all(head.as_bytes()).is_ok();
         }

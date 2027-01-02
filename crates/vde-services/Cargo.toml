@@ -1,0 +1,31 @@
+[package]
+name = "vde-services"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+stand-in = []
+
+[dependencies]
+parking_lot.workspace = true
+thiserror.workspace = true
+toml = { workspace = true, features = ["display"] }
+vde-asking.workspace = true
+vde-core.workspace = true
+vde-document.workspace = true
+vde-programs.workspace = true
+vde-secrets-client.workspace = true
+vde-syntax.workspace = true
+vde-toolkit.workspace = true
+vde-words.workspace = true
+vde-work.workspace = true
+
+[build-dependencies]
+vde-words-build.workspace = true
+
+[lints]
+workspace = true
