@@ -368,6 +368,64 @@ fn a_program_that_keeps_the_clipboard_needs_no_window() {
     assert!(!desk.is_heard_by(&mut keeps));
 }
 
+#[test]
+fn what_is_given_back_never_takes_the_place_of_what_was_copied_since() {
+    const GIVEN_BACK: &str = "application/x-vde-given-back";
+
+    let mut desk = Desk::new();
+
+    let mut copies = desk.enter();
+    let mut keeps = desk.enter();
+    let (manager, device) = copies.clipboard();
+    let keeper: ExtDataControlManagerV1 = keeps.global();
+
+    let kept = keeper.get_data_device(&keeps.global(), &keeps.handle, ());
+    let _copies = copies.opened(&mut desk, 100, 100);
+
+    let gives_back = |keeps: &Program| {
+        let ours = keeper.create_data_source(&keeps.handle, ());
+
+        ours.offer(GIVEN_BACK.to_owned());
+        kept.set_selection(Some(&ours));
+    };
+    let copied = |copies: &Program| {
+        let source = manager.create_data_source(&copies.handle, ());
+
+        source.offer(TEXT.to_owned());
+        source
+    };
+
+    let first = copied(&copies);
+
+    device.set_selection(Some(&first), 0);
+    desk.talk(&mut copies);
+
+    let second = copied(&copies);
+
+    first.destroy();
+    device.set_selection(Some(&second), 0);
+    desk.talk(&mut copies);
+    gives_back(&keeps);
+    desk.talk(&mut keeps);
+    desk.talk(&mut copies);
+
+    assert!(keeps.heard.is_cancelled);
+    assert!(!copies.heard.is_cancelled);
+
+    keeps.heard.is_cancelled = false;
+    second.destroy();
+    desk.talk(&mut copies);
+
+    assert!(copies.heard.copied.is_none());
+
+    gives_back(&keeps);
+    desk.talk(&mut keeps);
+    desk.talk(&mut copies);
+
+    assert!(!keeps.heard.is_cancelled);
+    assert!(copies.heard.copied.is_some());
+}
+
 pub struct Dragging {
     pub desk: Desk,
     pub gives: Program,

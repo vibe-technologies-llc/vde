@@ -6,6 +6,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
+    time::Duration,
 };
 
 use vde_protocol::client::{
@@ -35,6 +36,7 @@ use crate::{
 };
 
 const OURS: &str = "application/x-vde-kept";
+const GIVEN_BACK: &str = "application/x-vde-given-back";
 const IS_FROM_X11: &str = "application/x-vde-from-x11";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,6 +176,14 @@ impl Copies {
 
 impl Giver {
     pub fn give(&self, copied: &Arc<Copied>) {
+        self.gives(copied, &[OURS]);
+    }
+
+    pub fn give_back_unless_another_is_there(&self, copied: &Arc<Copied>) {
+        self.gives(copied, &[OURS, GIVEN_BACK]);
+    }
+
+    fn gives(&self, copied: &Arc<Copied>, marks: &[&str]) {
         let source = self
             .manager
             .create_data_source(&self.handle, Arc::clone(copied));
@@ -182,7 +192,10 @@ impl Giver {
             source.offer(kind.clone());
         }
 
-        source.offer(OURS.to_owned());
+        for mark in marks {
+            source.offer((*mark).to_owned());
+        }
+
         self.device.set_selection(Some(&source));
 
         let _ = self.connection.flush();
@@ -223,6 +236,21 @@ impl transfer::Bytes for Entry {
 }
 
 impl Heard {
+    fn tells_that_it_is_gone_unless_another_comes(&self) {
+        const UNTIL_ANOTHER_COMES: Duration = Duration::from_millis(150);
+
+        let number = self.number.fetch_add(1, Ordering::Relaxed) + 1;
+        let (told, last) = (Arc::clone(&self.told), Arc::clone(&self.number));
+
+        thread::spawn(move || {
+            thread::sleep(UNTIL_ANOTHER_COMES);
+
+            if last.load(Ordering::Relaxed) == number {
+                told(News::Gone, None);
+            }
+        });
+    }
+
     fn read(&mut self, offer: &ExtDataControlOfferV1, offered: &[String], connection: &Connection) {
         let made_in = self.made_in.take();
         let number = self.number.fetch_add(1, Ordering::Relaxed) + 1;
@@ -298,7 +326,7 @@ fn is_of_x11(kind: &str) -> bool {
 }
 
 pub(crate) fn is_for_the_desktop_alone(kind: &str) -> bool {
-    kind == OURS || is_of_x11(kind)
+    kind == OURS || kind == GIVEN_BACK || is_of_x11(kind)
 }
 
 fn worth_keeping(offered: &[String]) -> Vec<String> {
@@ -354,8 +382,7 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for Heard {
             }
 
             ext_data_control_device_v1::Event::Selection { id: None } => {
-                heard.number.fetch_add(1, Ordering::Relaxed);
-                (heard.told)(News::Gone, None);
+                heard.tells_that_it_is_gone_unless_another_comes();
             }
 
             ext_data_control_device_v1::Event::PrimarySelection { id: Some(id) } => {

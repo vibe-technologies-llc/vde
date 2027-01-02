@@ -63,7 +63,8 @@ States are mixed from these too:
 - **Pointed at:** the ground under it with a little of `raised`, at least 5.5 and as a rule 7 % of the text. Never an outline.
 - **Held down:** what is pointed at with another 14 % of the text.
 - **Its menu is open:** the row, tile or file stays as it is when pointed at, with a line of 1.5 in `accent_ink` at its edge, until the menu is gone. In a list that
-  can be chosen from it is chosen instead. A button whose own list hangs below it only stays lit.
+  can be chosen from it is chosen instead. A button whose own list hangs below it only stays lit, and so does
+  everything on the taskbar.
 - **Chosen or on:** the ground with 18 to 20 % of the accent, icon and text in `accent_ink`. A tile that is on has its icon on a filled dot.
 - **Has the keys:** a ring of 2 in `accent_ink`, 3 away from the thing. Only once the keyboard is used.
 - **Cannot be used now:** half way to the ground, the main button as well: its ground and its words. Not shown at all if it can never be used on this computer.

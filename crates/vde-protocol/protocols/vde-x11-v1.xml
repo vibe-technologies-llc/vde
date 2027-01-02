@@ -119,6 +119,7 @@
       <entry name="modal" value="2" summary="what it belongs to waits for it"/>
       <entry name="carried" value="4" summary="it hangs from the pointer"/>
       <entry name="game" value="8" summary="what starts games began it"/>
+      <entry name="menu" value="16" summary="it is a menu"/>
     </enum>
     <enum name="state" bitfield="true">
       <entry name="focused" value="1"/>

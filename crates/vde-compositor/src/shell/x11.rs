@@ -2,6 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     os::unix::net::UnixStream,
     sync::Arc,
+    time::Duration,
 };
 
 use vde_core::{Point, Rect, Scale, Size};
@@ -81,6 +82,7 @@ pub struct X11 {
     drawn: HashMap<u64, SurfaceId>,
     windows: Vec<(WindowId, Known)>,
     pub placed_by_their_programs: HashSet<WindowId>,
+    pub pressed_on_a_panel: Option<(Duration, Point)>,
 }
 
 impl Margins {
@@ -446,6 +448,7 @@ impl Shell {
 
         if is_loose {
             drawn.role = Some(Role::Loose);
+            self.opens_where_its_sign_was_pressed(window);
             self.is_stale = true;
             self.heed_the_covers();
             return;
@@ -466,6 +469,57 @@ impl Shell {
         self.frame_the_window(window);
         self.settle(window);
         self.is_stale = true;
+    }
+
+    fn opens_where_its_sign_was_pressed(&mut self, window: WindowId) {
+        const ANSWERED_WITHIN: Duration = Duration::from_millis(1500);
+
+        let density = self.x11.density;
+        let is_a_menu = |known: &Known| known.next.manners.contains(Manner::Menu);
+
+        let Some((_, pressed_at)) = self
+            .x11
+            .pressed_on_a_panel
+            .filter(|(at, _)| self.now.saturating_sub(*at) <= ANSWERED_WITHIN)
+        else {
+            return;
+        };
+        let Some(screen) = self
+            .screens
+            .iter()
+            .find(|screen| screen.area.holds(pressed_at))
+        else {
+            return;
+        };
+        let free = self.free_on(screen);
+
+        let has_another = self.x11.windows.iter().any(|(other, known)| {
+            *other != window && known.is_loose && known.surface.is_some() && is_a_menu(known)
+        });
+        let Some(known) = self.x11.window_mut(window) else {
+            return;
+        };
+
+        if has_another || !is_a_menu(known) {
+            return;
+        }
+
+        let size = density.covering_size(known.next.lies.size);
+        let within = |place: i32, length: i32, from: i32, to: i32| place.min(to - length).max(from);
+
+        let origin = Point {
+            x: within(pressed_at.x, size.width, free.origin.x, free.right()),
+            y: within(pressed_at.y, size.height, free.origin.y, free.bottom()),
+        };
+
+        known.next.lies.origin = density.point_in_pixels(origin);
+
+        let Rect { origin, size } = known.next.lies;
+
+        known
+            .raw
+            .configure(origin.x, origin.y, size.width, size.height);
+        self.describe(window, false);
     }
 
     fn describe(&mut self, window: WindowId, is_new: bool) {

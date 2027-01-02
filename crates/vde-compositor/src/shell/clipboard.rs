@@ -50,6 +50,7 @@ use super::{
 const PRIMARY_SINCE: u32 = 2;
 const NOT_TO_BE_KEPT: &str = "x-kde-passwordManagerHint";
 const KEPT_ALREADY: &str = "application/x-vde-kept";
+const GIVEN_BACK: &str = "application/x-vde-given-back";
 const KINDS_LENT: [&str; 6] = [
     "text/plain;charset=utf-8",
     "text/plain",
@@ -688,7 +689,7 @@ impl Shell {
             return false;
         }
 
-        if self.is_locked() {
+        if self.is_locked() || self.comes_back_too_late(shelf, source.as_ref()) {
             if let Some(source) = source {
                 source.cancelled();
             }
@@ -698,6 +699,14 @@ impl Shell {
 
         self.put_on(shelf, source);
         true
+    }
+
+    fn comes_back_too_late(&mut self, shelf: Shelf, source: Option<&Source>) -> bool {
+        let is_given_back = source
+            .and_then(|source| self.clipboard.given(source))
+            .is_some_and(|given| given.kinds.iter().any(|kind| kind == GIVEN_BACK));
+
+        is_given_back && self.clipboard.on(shelf).is_some()
     }
 
     fn receive_from_control(&mut self, source: &Source, mime_type: String, fd: OwnedFd) {
