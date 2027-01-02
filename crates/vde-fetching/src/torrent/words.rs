@@ -3,6 +3,7 @@ use std::io;
 use super::{
     bencode::{Value, Writer},
     board::Block,
+    merkle::Sum,
     pipe::Reader,
 };
 
@@ -11,6 +12,10 @@ pub(crate) const OUR_INFO: u8 = 1;
 pub(crate) const OUR_PEOPLE: u8 = 2;
 pub(crate) const PIECE_HEAD: usize = 9;
 const LONGEST: usize = 2 * 1024 * 1024;
+const HASH_ASK: usize = size_of::<Sum>() + 4 * 4;
+const HASH_REQUEST: u8 = 21;
+const HASHES: u8 = 22;
+const HASH_REJECT: u8 = 23;
 
 pub(crate) enum Word {
     Silence,
@@ -23,8 +28,21 @@ pub(crate) enum Word {
     Request(Block, u32),
     Piece(Block, usize),
     Cancel(Block),
+    Reject(Block),
     Extended(u8, Vec<u8>),
+    HashRequest(HashAsk),
+    Hashes(HashAsk, Vec<Sum>),
+    HashReject(HashAsk),
     Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HashAsk {
+    pub(crate) root: Sum,
+    pub(crate) base: u32,
+    pub(crate) index: u32,
+    pub(crate) count: u32,
+    pub(crate) proofs: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -64,14 +82,70 @@ impl Word {
             (6, 12) => Self::Request(block(), number(rest, 8)),
             (7, 9..) => return Ok(Self::Piece(block(), length - PIECE_HEAD)),
             (8, 12) => Self::Cancel(block()),
+            (16, 12) => Self::Reject(block()),
             (20, 1..) => Self::Extended(rest[0], rest[1..].to_vec()),
-            (0..=8 | 20, _) => return Err(io::ErrorKind::InvalidData.into()),
+            (HASH_REQUEST, HASH_ASK) => Self::HashRequest(HashAsk::read(rest)),
+            (HASH_REJECT, HASH_ASK) => Self::HashReject(HashAsk::read(rest)),
+
+            (HASHES, HASH_ASK..) if rest[HASH_ASK..].as_chunks::<32>().1.is_empty() => {
+                Self::Hashes(HashAsk::read(rest), rest[HASH_ASK..].as_chunks().0.to_vec())
+            }
+
+            (0..=8 | 20..=23, _) => return Err(io::ErrorKind::InvalidData.into()),
             _ => Self::Unknown,
         };
 
         reader.used(length);
 
         Ok(word)
+    }
+}
+
+impl HashAsk {
+    fn read(bytes: &[u8]) -> Self {
+        let numbers = size_of::<Sum>();
+
+        Self {
+            root: std::array::from_fn(|place| bytes[place]),
+            base: number(bytes, numbers),
+            index: number(bytes, numbers + 4),
+            count: number(bytes, numbers + 8),
+            proofs: number(bytes, numbers + 12),
+        }
+    }
+
+    pub(crate) fn uncles(&self) -> u32 {
+        self.proofs
+            .saturating_add(1)
+            .saturating_sub(self.count.trailing_zeros())
+    }
+
+    pub(crate) fn asked(&self) -> Vec<u8> {
+        self.written(HASH_REQUEST, &[])
+    }
+
+    pub(crate) fn rejected(&self) -> Vec<u8> {
+        self.written(HASH_REJECT, &[])
+    }
+
+    pub(crate) fn answered(&self, sums: &[Sum]) -> Vec<u8> {
+        self.written(HASHES, sums)
+    }
+
+    fn written(&self, kind: u8, sums: &[Sum]) -> Vec<u8> {
+        let length = 1 + HASH_ASK + size_of_val(sums);
+        let mut message = Vec::with_capacity(4 + length);
+
+        message.extend_from_slice(&(length as u32).to_be_bytes());
+        message.push(kind);
+        message.extend_from_slice(&self.root);
+
+        for number in [self.base, self.index, self.count, self.proofs] {
+            message.extend_from_slice(&number.to_be_bytes());
+        }
+
+        message.extend_from_slice(sums.as_flattened());
+        message
     }
 }
 

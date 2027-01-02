@@ -13,7 +13,7 @@ use crate::world::{Reply, Site, World, assert_same, noise};
 const MIB: usize = 1024 * 1024;
 const PIECE: usize = 256 * 1024;
 
-fn push_bytes(onto: &mut Vec<u8>, bytes: &[u8]) {
+pub fn push_bytes(onto: &mut Vec<u8>, bytes: &[u8]) {
     onto.extend_from_slice(format!("{}:", bytes.len()).as_bytes());
     onto.extend_from_slice(bytes);
 }
@@ -83,21 +83,21 @@ fn tracker() -> Site {
     })
 }
 
-fn person(limits: Limits) -> World {
+pub fn person(limits: Limits) -> World {
     World::with(limits, |setup| {
         setup.share_with_strangers = true;
         setup.meeting_points.clear();
     })
 }
 
-fn sharing() -> World {
+pub fn sharing() -> World {
     person(Limits {
         share_until_ratio: Some(100.0),
         ..Limits::default()
     })
 }
 
-fn port_free_for_both() -> u16 {
+pub fn port_free_for_both() -> u16 {
     std::iter::repeat_with(|| {
         let port = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))
             .ok()?
@@ -116,14 +116,14 @@ fn port_free_for_both() -> u16 {
     .expect("a port")
 }
 
-fn limited(down: u64) -> World {
+pub fn limited(down: u64) -> World {
     person(Limits {
         down: Some(down),
         ..Limits::default()
     })
 }
 
-fn give(world: &World, torrent: &[u8], files: &[(&str, &[u8])]) {
+pub fn give(world: &World, torrent: &[u8], files: &[(&str, &[u8])]) {
     let folder = world.folder.join("give");
     let mut order = Order::new(Source::torrent(torrent).expect("a torrent"), &folder);
 
@@ -157,7 +157,7 @@ fn give(world: &World, torrent: &[u8], files: &[(&str, &[u8])]) {
     world.until(id, |download| download.state == State::Sharing);
 }
 
-fn assert_whole(world: &World, files: &[(&str, &[u8])]) {
+pub fn assert_whole(world: &World, files: &[(&str, &[u8])]) {
     for (path, content) in files {
         assert_same(&world.got().join("Atlas").join(path), content);
     }

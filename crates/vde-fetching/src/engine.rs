@@ -372,7 +372,7 @@ impl Entry {
         let facts = self.shown.facts.lock();
         let kept = &mut self.kept;
 
-        let is_news = kept.path != facts.path || kept.size != progress.size();
+        let mut is_news = kept.path != facts.path || kept.size != progress.size();
 
         if kept.path != facts.path {
             kept.path.clone_from(&facts.path);
@@ -386,9 +386,12 @@ impl Entry {
             kept.checksum.clone_from(&facts.checksum);
         }
 
-        if let (Some(torrent), Source::Magnet(_)) = (&facts.torrent, &kept.source) {
+        if let Some(torrent) = &facts.torrent
+            && !matches!(&kept.source, Source::Torrent(known) if Arc::ptr_eq(&known.0, &torrent.0))
+        {
             kept.source = Source::Torrent(torrent.clone());
             self.shown.about.lock().source = kept.source.clone();
+            is_news = true;
         }
 
         kept.matches = facts.matches;

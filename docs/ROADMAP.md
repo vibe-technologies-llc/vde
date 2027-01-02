@@ -25,7 +25,6 @@ Look here before an item is begun, and push a line of its own here first, so tha
   window.
 - Begun elsewhere: the window of `vde-weather`; how good a film looks measured by VMAF (`vde-seeing`); what `vde-fonts` has to know of fonts, without its window.
 - Begun on a third computer: printers: a crate that speaks with CUPS, and then their page in Settings;
-  torrents of version 2 in `vde-fetching`;
   small faults around windows (a picture taken of a window counted as seen before it is drawn, a title bar left above the edge, the icon a window brought in the list of Alt+Tab, F11 in `vde-terminal`);
   long fields of one line, and the clock that is drawn twice as the panel changes its width;
   more room between letters and lines, and a heavier line around what has the focus; shares over NFS in `vde-files`, with its look left as it is. Programs of Wine told apart in the keyring is already finished
@@ -268,7 +267,8 @@ the settings say so. For one in a sandbox it is a wall.
   - Where links come from: an extension for Firefox and Chromium that hands a download over with its cookies.
   - The part that downloads apart from the window and allowed nothing but the network and its folder.
 - [M] `vde-fetching`: HTTP/3, FTP and SFTP.
-- [M] `vde-fetching`: torrents of version 2, and peers over uTP.
+- [M] `vde-fetching`: peers over uTP.
+- [S] `vde-fetching`: a wrong piece of a torrent of version 2 is loaded again whole, though its tree could tell which block was wrong, and `so=` in magnets, which names the files that are wanted (BEP 53), is not read.
 - [S] `vde-fetching`: HTTPS on processors without AVX2 or ADX.
 - [S] `vde-fetching`: measured in the VM over a line that loses packets, and over HTTPS at 10 Gbit/s.
 - [M] `vde-camera` tried with real cameras, built in and on USB: what its node tells of sizes, rates and controls, pictures in YUY2, NV12 and MJPEG, a camera

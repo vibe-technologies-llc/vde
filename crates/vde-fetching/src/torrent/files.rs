@@ -9,9 +9,13 @@ use std::{
 
 use parking_lot::Mutex;
 use rustix::fs::OFlags;
-use sha1::{Digest, Sha1};
 
-use super::{bits::Bits, metainfo::Metainfo};
+use super::{
+    bits::Bits,
+    merkle::{Sum, sum_of},
+    metainfo::{BLOCK, Metainfo},
+    sums::{Sums, Verdict},
+};
 use crate::{
     Priority, Reason, SharedFile,
     disk::{disk_reason, write_whole},
@@ -21,7 +25,6 @@ const MOST_OPEN: usize = 64;
 
 pub(crate) struct Files {
     metainfo: Arc<Metainfo>,
-    starts: Vec<u64>,
     root: Mutex<PathBuf>,
     open: Mutex<HashMap<usize, Arc<File>>>,
     touched: Mutex<Vec<usize>>,
@@ -29,21 +32,8 @@ pub(crate) struct Files {
 
 impl Files {
     pub(crate) fn new(metainfo: Arc<Metainfo>, root: PathBuf) -> Self {
-        let starts = metainfo
-            .files
-            .iter()
-            .scan(0, |at, file| {
-                let start = *at;
-
-                *at += file.size;
-
-                Some(start)
-            })
-            .collect();
-
         Self {
             metainfo,
-            starts,
             root: Mutex::new(root),
             open: Mutex::default(),
             touched: Mutex::default(),
@@ -86,12 +76,31 @@ impl Files {
         })
     }
 
-    pub(crate) fn is_right(&self, piece: u32) -> bool {
+    pub(crate) fn judged(&self, piece: u32, sums: &Sums) -> Verdict {
         let mut room = vec![0; self.metainfo.piece_size(piece) as usize];
-        let at = u64::from(piece) * u64::from(self.metainfo.piece_length);
 
-        self.read(at, &mut room).is_ok()
-            && Sha1::digest(&room).as_slice() == self.metainfo.piece_hash(piece)
+        if self.read(self.metainfo.start_of(piece), &mut room).is_ok() {
+            sums.judge(piece, &room)
+        } else {
+            Verdict::Wrong
+        }
+    }
+
+    pub(crate) fn sums_of_blocks(&self, piece: u32) -> Option<Vec<Sum>> {
+        let start = self.metainfo.start_of(piece);
+        let size = self.metainfo.piece_size(piece);
+        let mut room = vec![0; BLOCK as usize];
+
+        (0..size)
+            .step_by(BLOCK as usize)
+            .map(|begin| {
+                let block = &mut room[..(size - begin).min(BLOCK) as usize];
+
+                self.read(start + u64::from(begin), block).ok()?;
+
+                Some(sum_of(block))
+            })
+            .collect()
     }
 
     pub(crate) fn settle(&self) -> Result<(), Reason> {
@@ -146,7 +155,7 @@ impl Files {
     }
 
     pub(crate) fn amounts(&self, have: &Bits, priorities: &[Priority]) -> (u64, u64) {
-        (0..self.starts.len())
+        (0..self.metainfo.starts.len())
             .filter(|place| self.is_wanted(*place, priorities))
             .fold((0, 0), |(done, size), place| {
                 (
@@ -178,7 +187,7 @@ impl Files {
 
     fn done_of(&self, place: usize, have: &Bits) -> u64 {
         let length = u64::from(self.metainfo.piece_length);
-        let start = self.starts[place];
+        let start = self.metainfo.starts[place];
         let end = start + self.metainfo.files[place].size;
 
         if start == end {
@@ -208,9 +217,9 @@ impl Files {
         mut act: impl FnMut(usize, u64, Range<usize>) -> Result<(), Reason>,
     ) -> Result<(), Reason> {
         let end = at + length as u64;
-        let first = self.starts.partition_point(|start| *start <= at) - 1;
+        let first = self.metainfo.starts.partition_point(|start| *start <= at) - 1;
 
-        for (place, start) in self.starts.iter().copied().enumerate().skip(first) {
+        for (place, start) in self.metainfo.starts.iter().copied().enumerate().skip(first) {
             if start >= end {
                 break;
             }
@@ -273,7 +282,7 @@ impl Files {
 }
 
 pub(crate) fn keep_bits(path: &Path, metainfo: &Metainfo, have: &Bits) -> std::io::Result<()> {
-    let mut bytes = metainfo.info_hash.to_vec();
+    let mut bytes = metainfo.identity.main().to_vec();
 
     bytes.extend_from_slice(have.bytes());
     bytes.extend_from_slice(&crc32fast::hash(&bytes).to_le_bytes());
@@ -289,7 +298,37 @@ pub(crate) fn kept_bits(path: &Path, metainfo: &Metainfo) -> Option<Bits> {
     }
 
     Bits::read(
-        body.strip_prefix(&metainfo.info_hash)?,
+        body.strip_prefix(&metainfo.identity.main())?,
         metainfo.piece_count(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_journal_written_before_trees_were_known_still_counts() {
+        let metainfo = Metainfo::read(include_bytes!(
+            "../../tests/torrents/v2_multipiece_file.torrent"
+        ))
+        .expect("a torrent");
+        let older = include_bytes!("../../tests/lists/journal-before-trees");
+        let path = std::env::temp_dir().join(format!("fetching-journal-{}", std::process::id()));
+
+        std::fs::write(&path, older).expect("written");
+
+        let have = kept_bits(&path, &metainfo).expect("the bits");
+
+        assert_eq!(
+            (0..16).filter(|piece| have.has(*piece)).collect::<Vec<_>>(),
+            [0, 3]
+        );
+
+        keep_bits(&path, &metainfo, &have).expect("kept");
+
+        assert_eq!(std::fs::read(&path).expect("read"), older);
+
+        std::fs::remove_file(path).expect("removed");
+    }
 }

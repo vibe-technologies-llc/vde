@@ -69,6 +69,12 @@ pub enum Reason {
     NobodyHasTheList,
     #[error("piece {piece} has the wrong {algorithm} checksum")]
     PieceChecksumDiffers { piece: u64, algorithm: Algorithm },
+    #[error("the two halves of the torrent do not describe the same files")]
+    TorrentHalvesDiffer,
+    #[error("the torrent is of version {version}, which is not known")]
+    TorrentTooNew { version: u64 },
+    #[error("the torrent cannot be read")]
+    TorrentUnreadable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Error, Serialize)]

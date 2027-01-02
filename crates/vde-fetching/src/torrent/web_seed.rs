@@ -10,12 +10,12 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use sha1::{Digest, Sha1};
 use smol::Task;
 
 use super::{
     board::Giver,
     metainfo::{MOST_WEB_SEEDS, Metainfo},
+    sums::Verdict,
     swarm::Swarm,
 };
 use crate::{
@@ -33,7 +33,6 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(300);
 pub(crate) struct WebSeeds {
     seeds: Mutex<Vec<Seed>>,
     active: Mutex<Vec<Arc<ActiveSeed>>>,
-    starts: Vec<u64>,
     max_by_seed: usize,
 }
 
@@ -155,22 +154,9 @@ impl WebSeeds {
             }
         }
 
-        let starts = metainfo
-            .files
-            .iter()
-            .scan(0, |at, file| {
-                let start = *at;
-
-                *at += file.size;
-
-                Some(start)
-            })
-            .collect();
-
         Self {
             seeds: Mutex::new(seeds),
             active: Mutex::default(),
-            starts,
             max_by_seed: (by_server as usize).clamp(1, CONNECTIONS_BY_SEED),
         }
     }
@@ -322,7 +308,7 @@ async fn load_piece(mut flight: Flight, base: Address, client: Arc<Client>) {
 
     match outcome {
         Ok(Some(bytes)) => {
-            let start = u64::from(flight.piece) * u64::from(flight.swarm.metainfo.piece_length);
+            let start = flight.swarm.metainfo.start_of(flight.piece);
 
             if flight.swarm.board.lock().have.has(flight.piece) {
                 flight.finished = true;
@@ -335,8 +321,7 @@ async fn load_piece(mut flight: Flight, base: Address, client: Arc<Client>) {
             flight.swarm.cancel_piece_elsewhere(flight.piece);
 
             if let Err(reason) = flight.swarm.files.write(start, &bytes) {
-                flight.swarm.broken.lock().get_or_insert(reason);
-                flight.swarm.tell_of_a_change();
+                flight.swarm.breaks_off(reason);
 
                 return;
             }
@@ -381,7 +366,7 @@ async fn fetch_piece(
     piece: u32,
 ) -> Result<Option<Vec<u8>>, SeedError> {
     let metainfo = &swarm.metainfo;
-    let slices = piece_slices(metainfo, &swarm.web_seeds.starts, piece);
+    let slices = piece_slices(metainfo, piece);
     let piece_size = metainfo.piece_size(piece) as usize;
     let mut bytes = Vec::with_capacity(piece_size);
 
@@ -504,18 +489,24 @@ async fn fetch_piece(
         return Err(SeedError::Temporary(None));
     }
 
-    let (bytes, sum) = smol::unblock(move || {
-        let sum = Sha1::digest(&bytes);
+    let sums = swarm.sums.clone();
+    let (bytes, verdict) = smol::unblock(move || {
+        let verdict = sums.judge(piece, &bytes);
 
-        (bytes, sum)
+        (bytes, verdict)
     })
     .await;
 
-    if sum.as_slice() != metainfo.piece_hash(piece) {
-        return Err(SeedError::Permanent);
-    }
+    match verdict {
+        Verdict::Right => Ok(Some(bytes)),
+        Verdict::Wrong | Verdict::Unproven => Err(SeedError::Permanent),
 
-    Ok(Some(bytes))
+        Verdict::HalvesDiffer => {
+            swarm.breaks_off(Reason::TorrentHalvesDiffer);
+
+            Err(SeedError::Cancelled)
+        }
+    }
 }
 
 fn halt_error(halt: Halt) -> SeedError {
@@ -584,15 +575,13 @@ fn encode_segment(text: &str) -> String {
     out
 }
 
-fn piece_slices(metainfo: &Metainfo, starts: &[u64], piece: u32) -> Vec<Slice> {
-    let at = u64::from(piece) * u64::from(metainfo.piece_length);
+fn piece_slices(metainfo: &Metainfo, piece: u32) -> Vec<Slice> {
+    let at = metainfo.start_of(piece);
     let end = at + u64::from(metainfo.piece_size(piece));
-    let first = starts
-        .partition_point(|start| *start <= at)
-        .saturating_sub(1);
+    let first = metainfo.file_at(at);
     let mut slices = Vec::new();
 
-    for (file, start) in starts.iter().copied().enumerate().skip(first) {
+    for (file, start) in metainfo.starts.iter().copied().enumerate().skip(first) {
         if start >= end {
             break;
         }
@@ -673,10 +662,9 @@ mod tests {
     fn a_piece_spanning_files_splits_at_each_border() {
         let (bytes, _) = example(&[(&["a"], b"123"), (&["empty"], b""), (&["b"], b"4567")], 5);
         let metainfo = Metainfo::read(&bytes).expect("a torrent");
-        let starts = vec![0, 3, 3];
 
         assert_eq!(
-            piece_slices(&metainfo, &starts, 0),
+            piece_slices(&metainfo, 0),
             [
                 Slice {
                     file: 0,
@@ -691,7 +679,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            piece_slices(&metainfo, &starts, 1),
+            piece_slices(&metainfo, 1),
             [Slice {
                 file: 2,
                 start: 2,

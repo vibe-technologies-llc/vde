@@ -6,4 +6,5 @@ mod secure;
 mod seeds;
 mod sharing;
 mod steering;
+mod versions;
 mod world;

@@ -1850,7 +1850,27 @@ the list, and a few more load. `vde-fetch` is its window.
   is one; the same piece wrong three times ends the download.
 - **A torrent's pieces are checked before they count**, and a peer that gave a wrong one alone is not asked again. Peers are met encrypted first and openly if
   they know no encryption. Trackers of a private torrent are the only ones asked about it.
-- **Web seeds (`url-list` and `ws=`)** load whole pieces over the crate's own HTTP in byte ranges across file borders, through the same board and SHA-1 check as
+- **Torrents of version 2 and of both versions (BEP 52)** go through the same board, files and swarm as the older ones. `file_tree.rs` reads the files, and
+  where a file does not fill its last piece, `Metainfo` lays padding behind it, so that a place in the torrent means the same in every version. Padding is never
+  asked for, written or counted in what a person sees. `merkle.rs` holds the trees of SHA-256 over blocks of 16 KiB, and `Sums` alone says whether a piece is
+  right: by SHA-1, by its tree, or by both where the torrent has both.
+  - *Two names.* `Identity` holds the SHA-1 name, the SHA-256 name or both. The second is cut to 20 bytes for handshakes, trackers and the DHT. A torrent of
+    both versions is looked for and met under either, and whoever is greeted by the older one and sets the bit for version 2 is answered by the newer one. The
+    journal and the list go by the older one where there is one, so that what was begun before version 2 was known goes on.
+  - *Layers.* The sums of the pieces lie outside the part that is hashed, so a magnet does not bring them. They are asked from peers in runs of 512, each with its
+    proof, and nothing is taken that does not lead to the root in the torrent. Who lies there is left. A piece that cannot be proven yet is not asked for, unless
+    the torrent has SHA-1 sums as well: then it loads by those, and the whole file must lead to its root in the end, or the download fails with
+    `TorrentHalvesDiffer`. What was learned is kept in the list with the torrent.
+  - *Asks of others* are answered up to 8192 sums at a time and 64 asks waiting, from the layers or, for blocks, from pieces that are had. What needs the disk
+    is told only to those who may load.
+  - *What is refused.* Halves that describe different files, sums that do not lead to their root, one root for two sizes, trees deeper than 32 folders, more than
+    a million files, and a tree that is not written in the one way bencode allows. Names follow `safe_name`, and those that fall together are kept apart. In
+    the list of downloads a torrent whose halves differ is read by its first half alone, as it was before.
+  - *The list of downloads* is marked `fetched4`. `tests/lists` holds a `fetched3` and a journal written by the code before it, `tests/torrents` the torrents
+    libtorrent tests itself with.
+  - *What is left.* A wrong piece is loaded again whole, although the sums of its blocks could tell which block was wrong. Others get the layer of a file only once
+    all of it is known. Links in a tree become empty files. `so=` in a magnet (BEP 53) is not read.
+- **Web seeds (`url-list` and `ws=`)** load whole pieces over the crate's own HTTP in byte ranges across file borders, through the same board and the same check as
   peers, taking unbegun pieces until the end. A piece is summed in memory before
   it is written, so that a lying seed never writes over what a peer gave. Only `http` and `https` addresses are kept, up to `MOST_WEB_SEEDS`, following the crate's redirect rules (no
   downgrade from HTTPS, no other scheme, at most twenty hops, and local addresses handled the same way as any other HTTP download in the crate). A seed that

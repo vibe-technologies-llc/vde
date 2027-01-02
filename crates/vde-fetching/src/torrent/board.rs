@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, net::SocketAddr};
+use std::{collections::BTreeMap, net::SocketAddr, sync::Arc};
 
 use super::{
     bits::Bits,
@@ -21,13 +21,8 @@ pub(crate) struct Board {
     wanted: Vec<Priority>,
     seen: Vec<u32>,
     works: BTreeMap<u32, Work>,
-    sizes: Sizes,
-}
-
-#[derive(Clone, Copy)]
-struct Sizes {
-    size: u64,
-    piece_length: u32,
+    provable: Option<Bits>,
+    metainfo: Arc<Metainfo>,
 }
 
 struct Work {
@@ -66,25 +61,15 @@ pub(crate) enum Put {
     PieceIsFull,
 }
 
-impl Sizes {
-    fn piece_size(self, piece: u32) -> u32 {
-        let start = u64::from(piece) * u64::from(self.piece_length);
-
-        (self.size - start).min(u64::from(self.piece_length)) as u32
-    }
-}
-
 impl Board {
-    pub(crate) fn new(metainfo: &Metainfo, have: Bits, files: &[Priority]) -> Self {
+    pub(crate) fn new(metainfo: &Arc<Metainfo>, have: Bits, files: &[Priority]) -> Self {
         let mut board = Self {
             have,
             wanted: Vec::new(),
             seen: vec![0; metainfo.piece_count() as usize],
             works: BTreeMap::new(),
-            sizes: Sizes {
-                size: metainfo.size,
-                piece_length: metainfo.piece_length,
-            },
+            provable: None,
+            metainfo: metainfo.clone(),
         };
 
         board.choose(metainfo, files);
@@ -93,9 +78,9 @@ impl Board {
 
     pub(crate) fn choose(&mut self, metainfo: &Metainfo, files: &[Priority]) {
         let mut wanted = vec![Priority::Skip; metainfo.piece_count() as usize];
-        let mut at = 0;
 
         for (place, file) in metainfo.files.iter().enumerate() {
+            let at = metainfo.starts[place];
             let end = at + file.size;
             let priority = if file.is_padding {
                 Priority::Skip
@@ -111,15 +96,13 @@ impl Board {
                     *piece = (*piece).max(priority);
                 }
             }
-
-            at = end;
         }
 
         self.wanted = wanted;
     }
 
     pub(crate) fn block_length(&self, (piece, begin): Block) -> u32 {
-        (self.sizes.piece_size(piece) - begin).min(BLOCK)
+        (self.metainfo.piece_size(piece) - begin).min(BLOCK)
     }
 
     pub(crate) fn sees(&mut self, bits: &Bits) {
@@ -152,6 +135,27 @@ impl Board {
                 .is_some_and(|priority| *priority != Priority::Skip)
     }
 
+    pub(crate) fn asks_only_for(&mut self, provable: Option<Bits>) {
+        self.provable = provable;
+    }
+
+    pub(crate) fn can_prove(&mut self, pieces: impl Iterator<Item = u32>) {
+        if let Some(provable) = &mut self.provable {
+            for piece in pieces {
+                provable.set(piece);
+            }
+        }
+    }
+
+    fn can_begin(&self, piece: u32) -> bool {
+        self.wants(piece)
+            && !self.works.contains_key(&piece)
+            && self
+                .provable
+                .as_ref()
+                .is_none_or(|provable| provable.has(piece))
+    }
+
     pub(crate) fn has_all_it_wants(&self) -> bool {
         (0..self.wanted.len() as u32).all(|piece| !self.wants(piece))
     }
@@ -165,7 +169,7 @@ impl Board {
                 .count() as u64
                 * u64::from(BLOCK);
 
-            (*piece, got.min(self.sizes.piece_size(*piece).into()))
+            (*piece, got.min(self.metainfo.piece_size(*piece).into()))
         })
     }
 
@@ -215,7 +219,7 @@ impl Board {
 
         let unbegun = (0..count)
             .map(|place| (place + chance % count) % count)
-            .filter(|piece| self.wants(*piece) && !self.works.contains_key(piece))
+            .filter(|piece| self.can_begin(*piece))
             .min_by_key(|piece| {
                 (
                     std::cmp::Reverse(self.wanted[*piece as usize]),
@@ -224,7 +228,7 @@ impl Board {
             });
 
         if let Some(piece) = unbegun {
-            let blocks = self.sizes.piece_size(piece).div_ceil(BLOCK);
+            let blocks = self.metainfo.piece_size(piece).div_ceil(BLOCK);
 
             self.works.insert(
                 piece,
@@ -277,7 +281,7 @@ impl Board {
             return false;
         }
 
-        let blocks = self.sizes.piece_size(piece).div_ceil(BLOCK) as usize;
+        let blocks = self.metainfo.piece_size(piece).div_ceil(BLOCK) as usize;
         let work = self.works.entry(piece).or_insert_with(|| Work {
             blocks: vec![BlockState::Got; blocks],
             from: Vec::new(),
@@ -377,9 +381,7 @@ impl Board {
         let count = self.wanted.len() as u32;
         let next = (0..count)
             .map(|place| (place + chance % count) % count)
-            .filter(|piece| {
-                self.wants(*piece) && has.has(*piece) && !self.works.contains_key(piece)
-            })
+            .filter(|piece| has.has(*piece) && self.can_begin(*piece))
             .min_by_key(|piece| {
                 (
                     std::cmp::Reverse(self.wanted[*piece as usize]),
@@ -389,7 +391,7 @@ impl Board {
         let Some(piece) = next else {
             return false;
         };
-        let blocks = self.sizes.piece_size(piece).div_ceil(BLOCK);
+        let blocks = self.metainfo.piece_size(piece).div_ceil(BLOCK);
 
         self.works.insert(
             piece,
@@ -409,10 +411,10 @@ mod tests {
     use super::*;
     use crate::torrent::metainfo::example;
 
-    fn board(files: &[Priority]) -> (Board, Metainfo) {
+    fn board(files: &[Priority]) -> (Board, Arc<Metainfo>) {
         let content = vec![7; 100_000];
         let (bytes, _) = example(&[(&["a"], &content), (&["b"], &content)], 32 * 1024);
-        let metainfo = Metainfo::read(&bytes).expect("a torrent");
+        let metainfo = Arc::new(Metainfo::read(&bytes).expect("a torrent"));
 
         (
             Board::new(&metainfo, Bits::new(metainfo.piece_count()), files),
@@ -516,6 +518,23 @@ mod tests {
 
         assert_eq!(board.state((shared, 0)), Some(&mut BlockState::Asked(1)));
         assert_eq!(board.state((shared, BLOCK)), Some(&mut BlockState::Free));
+    }
+
+    #[test]
+    fn a_piece_nobody_can_prove_yet_is_lacking_but_not_asked_for() {
+        let (mut board, metainfo) = board(&[]);
+        let has = all_but(&metainfo, None);
+
+        board.asks_only_for(Some(Bits::new(metainfo.piece_count())));
+
+        assert!(board.is_interesting(&has));
+        assert!(!board.has_all_it_wants());
+        assert_eq!(board.pick(&has, &[], 5, 0), []);
+        assert_eq!(board.pick_piece(0), None);
+
+        board.can_prove(2..3);
+
+        assert_eq!(board.pick(&has, &[], 5, 0), [(2, 0), (2, BLOCK)]);
     }
 
     #[test]

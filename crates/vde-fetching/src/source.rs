@@ -9,10 +9,11 @@ use crate::{
     address::percent_decoded,
     checksum::{from_hex, to_hex},
     names::{name_from_address, safe_name},
-    torrent::metainfo::{InfoHash, MOST_WEB_SEEDS, Metainfo},
+    torrent::metainfo::{Identity, InfoHash, MOST_WEB_SEEDS, Metainfo, NotATorrent},
 };
 
 const MOST_MIRRORS: usize = 64;
+const SHA256_OF_32_BYTES: &str = "1220";
 pub(crate) const MOST_PIECES: usize = 65_536;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -42,7 +43,7 @@ pub struct Pieces {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Magnet {
     pub name: Option<String>,
-    pub(crate) info_hash: InfoHash,
+    pub(crate) identity: Identity,
     pub(crate) trackers: Vec<String>,
     pub(crate) people: Vec<String>,
     pub(crate) web_seeds: Vec<String>,
@@ -68,8 +69,25 @@ pub enum NotASource {
     Magnet,
     #[error("the torrent cannot be read")]
     Torrent,
+    #[error("the torrent is of version {version}, which is not known")]
+    TorrentTooNew { version: u64 },
+    #[error("the two halves of the torrent do not describe the same files")]
+    TorrentHalvesDiffer,
+    #[error("the sums in the torrent contradict each other")]
+    TorrentSumsDiffer,
     #[error("the Metalink file cannot be read")]
     Metalink,
+}
+
+impl From<NotATorrent> for NotASource {
+    fn from(why: NotATorrent) -> Self {
+        match why {
+            NotATorrent::Unreadable => Self::Torrent,
+            NotATorrent::TooNew { version } => Self::TorrentTooNew { version },
+            NotATorrent::HalvesDiffer => Self::TorrentHalvesDiffer,
+            NotATorrent::OneRootForTwoSizes | NotATorrent::LayersDiffer => Self::TorrentSumsDiffer,
+        }
+    }
 }
 
 impl Source {
@@ -114,9 +132,9 @@ impl Source {
     }
 
     pub fn torrent(bytes: &[u8]) -> Result<Self, NotASource> {
-        Metainfo::read(bytes)
-            .map(|metainfo| Self::Torrent(Torrent(Arc::new(metainfo))))
-            .ok_or(NotASource::Torrent)
+        let metainfo = Metainfo::read(bytes)?;
+
+        Ok(Self::Torrent(Torrent(Arc::new(metainfo))))
     }
 
     pub fn metalink(bytes: &[u8]) -> Result<Vec<Self>, NotASource> {
@@ -142,10 +160,7 @@ impl Source {
                 .name
                 .clone()
                 .unwrap_or_else(|| name_from_address(&link.address)),
-            Self::Magnet(magnet) => magnet
-                .name
-                .clone()
-                .unwrap_or_else(|| to_hex(&magnet.info_hash)),
+            Self::Magnet(magnet) => magnet.name.clone().unwrap_or_else(|| magnet.digits()),
             Self::Torrent(torrent) => torrent.0.name.clone(),
         }
     }
@@ -218,10 +233,10 @@ impl Link {
 impl Magnet {
     fn read(text: &str) -> Option<Self> {
         let (_, query) = text.split_once('?')?;
-        let mut info_hash = None;
+        let (mut first, mut second) = (None, None);
         let mut magnet = Self {
             name: None,
-            info_hash: [0; 20],
+            identity: Identity::First([0; 20]),
             trackers: Vec::new(),
             people: Vec::new(),
             web_seeds: Vec::new(),
@@ -234,8 +249,14 @@ impl Magnet {
 
             match key {
                 "xt" => {
-                    info_hash = info_hash
-                        .or_else(|| value.strip_prefix("urn:btih:").and_then(info_hash_from));
+                    first =
+                        first.or_else(|| value.strip_prefix("urn:btih:").and_then(info_hash_from));
+                    second = second.or_else(|| {
+                        value
+                            .strip_prefix("urn:btmh:")?
+                            .strip_prefix(SHA256_OF_32_BYTES)
+                            .and_then(|digits| from_hex(digits).ok()?.try_into().ok())
+                    });
                 }
 
                 "dn" => magnet.name = safe_name(&value),
@@ -253,19 +274,35 @@ impl Magnet {
             }
         }
 
-        magnet.info_hash = info_hash?;
+        magnet.identity = match (first, second) {
+            (Some(first), Some(second)) => Identity::Both(first, second),
+            (Some(first), None) => Identity::First(first),
+            (None, Some(second)) => Identity::Second(second),
+            (None, None) => return None,
+        };
 
         Some(magnet)
     }
 
     pub fn digits(&self) -> String {
-        to_hex(&self.info_hash)
+        self.identity.digits()
     }
 }
 
 impl fmt::Display for Magnet {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "magnet:?xt=urn:btih:{}", self.digits())?;
+        let first = self
+            .identity
+            .first()
+            .map(|hash| format!("xt=urn:btih:{}", to_hex(&hash)));
+        let second = self
+            .identity
+            .second()
+            .map(|hash| format!("xt=urn:btmh:{SHA256_OF_32_BYTES}{}", to_hex(&hash)));
+
+        let names: Vec<String> = first.into_iter().chain(second).collect();
+
+        write!(formatter, "magnet:?{}", names.join("&"))?;
 
         if let Some(name) = &self.name {
             write!(formatter, "&dn={}", encoded(name))?;
@@ -299,7 +336,7 @@ impl Torrent {
     pub fn magnet(&self) -> Magnet {
         Magnet {
             name: Some(self.0.name.clone()),
-            info_hash: self.0.info_hash,
+            identity: self.0.identity,
             trackers: self.0.trackers.iter().flatten().cloned().collect(),
             people: Vec::new(),
             web_seeds: self.0.web_seeds.clone(),
@@ -309,7 +346,7 @@ impl Torrent {
 
 impl fmt::Debug for Torrent {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "Torrent({})", to_hex(&self.0.info_hash))
+        write!(formatter, "Torrent({})", self.0.identity.digits())
     }
 }
 
@@ -323,9 +360,9 @@ impl<'de> Deserialize<'de> for Torrent {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let bytes = Vec::<u8>::deserialize(deserializer)?;
 
-        Metainfo::read(&bytes)
+        Metainfo::read_as_kept(&bytes)
             .map(|metainfo| Self(Arc::new(metainfo)))
-            .ok_or_else(|| D::Error::custom(NotASource::Torrent))
+            .map_err(D::Error::custom)
     }
 }
 
@@ -549,9 +586,62 @@ mod tests {
             panic!("no magnet");
         };
 
-        assert_eq!(first.info_hash, second.info_hash);
+        assert_eq!(first.identity, second.identity);
         assert_eq!(first.trackers, ["udp://t.example:80"]);
         assert_eq!(first.to_string(), digits);
+    }
+
+    #[test]
+    fn a_magnet_names_a_torrent_by_either_sum_or_by_both() {
+        let (first, second) = ("0123456789".repeat(4), "0123456789abcdef".repeat(4));
+        let (one, other) = (
+            format!("xt=urn:btih:{first}"),
+            format!("xt=urn:btmh:1220{second}"),
+        );
+
+        for (link, written, digits) in [
+            (
+                format!("magnet:?{other}"),
+                format!("magnet:?{other}"),
+                &second,
+            ),
+            (
+                format!("magnet:?{other}&dn=Atlas&{one}"),
+                format!("magnet:?{one}&{other}&dn=Atlas"),
+                &first,
+            ),
+            (
+                format!(
+                    "magnet:?xt.1={one}&xt.2={other}",
+                    one = &one[3..],
+                    other = &other[3..]
+                ),
+                format!("magnet:?{one}&{other}"),
+                &first,
+            ),
+            (
+                format!("magnet:?{other}0&{one}"),
+                format!("magnet:?{one}"),
+                &first,
+            ),
+        ] {
+            let Ok(Source::Magnet(magnet)) = Source::read(&link) else {
+                panic!("no magnet: {link}");
+            };
+
+            assert_eq!(magnet.to_string(), written);
+            assert_eq!(&magnet.digits(), digits);
+        }
+
+        for broken in [
+            format!("magnet:?xt=urn:btmh:{second}"),
+            format!("magnet:?xt=urn:btmh:1114{first}"),
+            format!("magnet:?{}", &other[..other.len() - 2]),
+            format!("magnet:?{other}00"),
+            format!("magnet:?{}zz", &other[..other.len() - 2]),
+        ] {
+            assert_eq!(Source::read(&broken), Err(NotASource::Magnet), "{broken}");
+        }
     }
 
     #[test]
