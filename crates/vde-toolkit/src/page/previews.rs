@@ -3,7 +3,7 @@ use vde_widgets::{Icon, Ink, Measure, Rect, mixed, named};
 
 use super::{Deed, Pen};
 use crate::previews::{
-    AROUND, AROUND_ROWS, HEAD, INSIDE, LIST, Preview, Previews, ROW, Spread, card_around,
+    AROUND_ROWS, Arranged, FOOT, HEAD, INSIDE, LIST, Preview, Previews, ROW, Spread,
 };
 
 const CORNER: f32 = 9.0;
@@ -17,23 +17,46 @@ const IN_FRONT: f32 = 0.2;
 const BEFORE_THE_NAME: f32 = 8.0;
 
 impl<M: Clone + 'static> Pen<'_, '_, M> {
-    pub(super) fn draw_the_previews(&mut self, previews: &Previews<M>, rect: Rect) {
-        match (previews.spread(), previews.windows.first()) {
-            (Spread::Card, Some(window)) => {
-                let (wide, tall) = card_around(window.on_a_card(previews.is_upright));
-                let around = self.on.of(AROUND);
+    pub(super) fn draw_the_previews(&mut self, arranged: &Arranged<M>, rect: Rect) {
+        match &arranged.shown.spread {
+            Spread::Cards(cards) => self.draw_the_cards_of_windows(arranged, cards, rect),
+            Spread::List => self.draw_the_list_of_windows(&arranged.previews, rect),
+        }
+    }
 
-                let card = Rect::new(
-                    (rect.x + around).round(),
-                    (rect.y + around).round(),
-                    self.on.of(wide).round(),
-                    self.on.of(tall).round(),
-                );
+    fn draw_the_cards_of_windows(&mut self, arranged: &Arranged<M>, cards: &[Rect], rect: Rect) {
+        let Previews {
+            windows, another, ..
+        } = &arranged.previews;
+        let outer = arranged
+            .is_on_its_way()
+            .then(|| self.on.clip_within(self.view));
 
-                self.draw_the_card_of_a_window(window, card);
-            }
+        for (window, card) in windows.iter().zip(cards) {
+            let card = Rect::new(
+                (rect.x + self.on.of(card.x)).round(),
+                (rect.y + self.on.of(card.y)).round(),
+                self.on.of(card.width).round(),
+                self.on.of(card.height).round(),
+            );
 
-            _ => self.draw_the_list_of_windows(previews, rect),
+            self.draw_the_card_of_a_window(window, card);
+        }
+
+        if let Some((name, means)) = another
+            && let Some(foot) = arranged.shown.foot
+        {
+            let at = Rect {
+                y: (rect.y + self.on.of(foot)).round(),
+                height: self.on.of(FOOT),
+                ..self.view
+            };
+
+            self.draw_what_opens_another(name, means, at, self.behind);
+        }
+
+        if let Some(outer) = outer {
+            self.on.clip_to(outer);
         }
     }
 
@@ -208,13 +231,24 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         self.draw_the_head_of_a_window(window, head, behind);
 
-        if self.look.shows_live_windows {
+        if self.look.shows_live_windows && self.is_wholly_seen(slot) {
             self.miniatures.push((window.window.clone(), slot));
         } else {
             self.draw_in_place_of_a_window(window, slot, behind);
         }
 
         self.ring_in(who_of_a_preview(&window.window), card, radius);
+    }
+
+    fn is_wholly_seen(&self, slot: Rect) -> bool {
+        const NEARLY: f32 = 0.5;
+
+        let view = self.view.inset(-NEARLY);
+
+        view.x <= slot.x
+            && view.y <= slot.y
+            && slot.right() <= view.right()
+            && slot.bottom() <= view.bottom()
     }
 
     fn draw_the_rows_of_windows(
@@ -425,10 +459,10 @@ pub fn who_of_a_preview(window: &str) -> u64 {
     named(("preview", window))
 }
 
-pub(super) fn wide_of<M>(previews: &Previews<M>, measure: &Measure) -> f32 {
-    measure.of(previews.size().0)
+pub(super) fn wide_of<M>(arranged: &Arranged<M>, measure: &Measure) -> f32 {
+    measure.of(arranged.shown.size.0)
 }
 
-pub(super) fn tall_of<M>(previews: &Previews<M>, measure: &Measure) -> f32 {
-    measure.of(previews.size().1)
+pub(super) fn tall_of<M>(arranged: &Arranged<M>, measure: &Measure) -> f32 {
+    measure.of(arranged.height_unscrolled())
 }
