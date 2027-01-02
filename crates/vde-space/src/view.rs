@@ -474,10 +474,7 @@ fn page(app: &SpaceApp) -> View {
 }
 
 fn in_what_is_left(inner: View) -> View {
-    Element::scrolled(
-        "nothing",
-        stacked(vec![Element::Spread, inner, Element::Spread]),
-    )
+    Element::scrolled("nothing", Element::in_the_middle_of_the_page([inner]))
 }
 
 fn found_on_the_page(app: &SpaceApp) -> View {

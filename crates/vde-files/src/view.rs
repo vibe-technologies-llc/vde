@@ -767,7 +767,6 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
     const AROUND_A_ROW: f32 = 14.0;
     const AROUND: f32 = 22.0;
     const TWO_LINES: f32 = 36.0;
-    const ABOVE_THE_WORDS: f32 = 50.0;
     const TALLER_THAN_AN_ICON: f32 = 1.8;
     const BESIDE_AN_ALBUM: f32 = 16.0;
 
@@ -787,8 +786,8 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
     if seen.listing.order.is_empty() {
         let nothing = Element::turning(
             turned,
-            Element::close(vec![
-                Element::Many(Many {
+            Element::in_the_middle_below(
+                [Element::Many(Many {
                     is_a_table: false,
                     count: 0,
                     wide: None,
@@ -805,9 +804,9 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
                     named: None,
                 })
                 .takes(drops)
-                .keeps(keeps),
-                Element::around(beside, ABOVE_THE_WORDS, instead_of_files(files, side)),
-            ]),
+                .keeps(keeps)],
+                [Element::around(beside, 0.0, instead_of_files(files, side))],
+            ),
         );
 
         return Element::scrolled(key, nothing);

@@ -6175,6 +6175,42 @@ mod tests {
         assert!(undo.rect.right() <= waited.unwrap().x);
     }
 
+    #[test]
+    fn a_head_rises_only_above_a_number_that_is_told() {
+        let head = |text: &str, total: Option<&str>| crate::Head {
+            text: text.to_owned(),
+            wide: total.map(|_| 90.0),
+            is_at_the_end: total.is_some(),
+            is_falling: None,
+            total: total.map(str::to_owned),
+            total_tone: Tone::Plain,
+            inset: 0.0,
+            means: 1,
+            resized: None,
+            menu: None,
+        };
+        let tops = |total| {
+            let heads = Element::Heads(vec![head("Name", None), head("Size", Some(total))]);
+            let shapes = shapes_of(&heads);
+
+            ["Name", "Size"].map(|name| {
+                shapes.iter().find_map(|shape| match shape {
+                    Shape::Text { y, text, .. } if text.as_str() == name => Some(*y),
+                    _ => None,
+                })
+            })
+        };
+
+        let [name, size] = tops("834 B");
+
+        assert!(size < name);
+
+        let [name_alone, size_alone] = tops("");
+
+        assert_eq!(name_alone, name);
+        assert_eq!(size_alone, name);
+    }
+
     fn shapes_of(root: &Element<u8>) -> Vec<Shape> {
         drawn_within(root, VIEW, 0.0).1
     }

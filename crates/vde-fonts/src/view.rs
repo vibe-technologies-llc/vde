@@ -210,15 +210,7 @@ pub fn frame_head(room: Room, head: PageHead<Message>) -> View {
 }
 
 pub fn in_the_middle(parts: Vec<View>) -> View {
-    const ABOVE_THE_MIDDLE: f32 = 40.0;
-
-    let parts = [Element::Spread]
-        .into_iter()
-        .chain(parts)
-        .chain([Element::gap(ABOVE_THE_MIDDLE), Element::Spread])
-        .collect();
-
-    Element::scrolled("empty-room", Element::stacked(parts))
+    Element::scrolled("empty-room", Element::in_the_middle_of_the_page(parts))
 }
 
 pub fn page_title(page: SidePage) -> &'static str {

@@ -523,7 +523,7 @@ fn the_thorough_self_test_is_offered_beside_the_short_one_until_one_runs() {
     window.says(Message::Seen(Arc::new(tested)));
 
     assert!(!drawn(&window).contains("Run extended test"));
-    assert!(drawn(&window).contains("Self-test running, 70% complete"));
+    assert!(drawn(&window).contains("Self-test running, 70 % complete"));
 }
 
 #[test]

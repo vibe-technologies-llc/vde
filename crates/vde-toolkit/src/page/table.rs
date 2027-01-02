@@ -447,8 +447,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 y: part.y + if has_totals { line + above } else { 0.0 },
                 height: if has_totals { line } else { part.height },
             };
+            let stands_above = head.total.as_ref().is_some_and(|total| !total.is_empty());
+
             let room = Rect {
-                y: lowest.y - if head.total.is_some() { line } else { 0.0 },
+                y: lowest.y - if stands_above { line } else { 0.0 },
                 ..lowest
             };
 

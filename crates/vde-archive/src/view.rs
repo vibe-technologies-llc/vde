@@ -67,6 +67,12 @@ fn page_of_the_tab(app: &ArchiveApp) -> Element<Message> {
         return Element::stacked(parts.collect());
     }
 
+    let has_nothing_to_tell = app.has_nothing_recent && archive.ended.is_none();
+
+    if has_nothing_to_tell && app.shows_what_was_opened_last() {
+        return page;
+    }
+
     Element::joined(vec![
         Element::from(Area {
             is_from_the_top: true,
@@ -160,15 +166,10 @@ fn stretched(key: &str, inner: Element<Message>) -> Element<Message> {
 }
 
 fn in_the_middle(parts: Vec<Element<Message>>) -> Element<Message> {
-    const ABOVE_THE_MIDDLE: f32 = 40.0;
-
-    let parts = [Element::Spread]
-        .into_iter()
-        .chain(parts)
-        .chain([Element::gap(ABOVE_THE_MIDDLE), Element::Spread])
-        .collect();
-
-    Element::scrolled("in the middle of the page", Element::stacked(parts))
+    Element::scrolled(
+        "in the middle of the page",
+        Element::in_the_middle_of_the_page(parts),
+    )
 }
 
 fn room(wide: f32) -> Element<Message> {

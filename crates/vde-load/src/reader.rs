@@ -72,6 +72,8 @@ pub struct Reader {
     wanted: Wants,
     has_read_the_processes: bool,
     chip: Option<Chip>,
+    warmth: Option<f32>,
+    clock: Option<u64>,
     cards: Vec<Card>,
     engines: HashMap<(String, Engine), f32>,
     network: Option<Network>,
@@ -157,7 +159,6 @@ impl Wants {
             || self.memory && !other.memory
             || self.disk && !other.disk
             || self.graphics && !other.graphics
-            || self.chip && !other.chip
             || self.room && !other.room
     }
 }
@@ -187,6 +188,8 @@ impl Reader {
             wanted: Wants::default(),
             has_read_the_processes: false,
             chip: None,
+            warmth: None,
+            clock: None,
             cards: Vec::new(),
             engines: HashMap::new(),
             network: None,
@@ -267,15 +270,20 @@ impl Reader {
             ..Machine::default()
         };
 
-        if self.wanted.chip {
+        if self.wanted.chip || self.chip.is_none() {
             let (sys, text) = (&self.sys, &mut self.text);
 
             let chip = self
                 .chip
                 .get_or_insert_with(|| Chip::of(&self.proc, sys, text));
 
-            machine.warmth = chip.warmth(text);
-            machine.clock = clock_of(sys, cores.len(), text);
+            self.warmth = chip.warmth(text);
+            self.clock = clock_of(sys, cores.len(), text);
+        }
+
+        if let Some(chip) = &self.chip {
+            machine.warmth = self.warmth;
+            machine.clock = self.clock;
             machine.processor_name = Arc::clone(&chip.name);
         }
 

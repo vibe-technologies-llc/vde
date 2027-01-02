@@ -450,31 +450,32 @@ fn speed(app: &Disks, disk: &Disk, rows: usize) -> View {
         told
     };
 
+    let tall = rows as f32 * ROW - BELOW;
     let graph = measured
         .filter(|speed| !speed.reads.is_empty())
-        .map(|speed| {
-            let curve = curve_of(speed, POINTS);
-            let graph = SoftGraph {
-                most: rounded_up(f64::from(curve.highest())) as f32,
-                curve,
-                ..SoftGraph::default()
-            };
-            let kept = app.kept("speed-below");
+        .map_or_else(
+            || Element::gap(tall),
+            |speed| {
+                let curve = curve_of(speed, POINTS);
+                let graph = SoftGraph {
+                    most: rounded_up(f64::from(curve.highest())) as f32,
+                    curve,
+                    ..SoftGraph::default()
+                };
+                let kept = app.kept("speed-below");
 
-            Element::Drawn(Drawn {
-                wide: None,
-                tall: rows as f32 * ROW - BELOW,
-                draw: Rc::new(move |rect, on| draw_in_a_grid(&graph, rect, &kept, on)),
-            })
-        });
+                Element::Drawn(Drawn {
+                    wide: None,
+                    tall,
+                    draw: Rc::new(move |rect, on| draw_in_a_grid(&graph, rect, &kept, on)),
+                })
+            },
+        );
 
     section(
         ("speed", words::speed()),
         Page::Speed,
         end,
-        graph
-            .into_iter()
-            .flat_map(|graph| [graph, Element::gap(BELOW)])
-            .collect(),
+        vec![graph, Element::gap(BELOW)],
     )
 }

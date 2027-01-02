@@ -265,8 +265,8 @@ fn draw_pad_labels(look: &PadLook, rect: Rect, on: &mut Sketch<'_>) {
     let (lt_name, rt_name) = trigger_labels(look.kind);
     let (lb_name, rb_name) = bumper_labels(look.kind);
 
-    let lt_pct = format!("{}%", (look.left_trigger * 100.0).round() as u32);
-    let rt_pct = format!("{}%", (look.right_trigger * 100.0).round() as u32);
+    let lt_pct = format!("{} %", (look.left_trigger * 100.0).round() as u32);
+    let rt_pct = format!("{} %", (look.right_trigger * 100.0).round() as u32);
     let label_h = on.of(16.0);
     let gap = on.of(6.0);
     let bar_mid_y =

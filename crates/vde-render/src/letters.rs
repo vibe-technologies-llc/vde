@@ -15,9 +15,9 @@ use vde_core::{Columns, LetterSpan, Point, Rect, Seen, Size, Turned};
 use vde_text::{Family, Fonts, GlyphId, Shape, Voice, Writing};
 use vde_vk::{Pipelines, Texture};
 use vde_widgets::{
-    CLOCK_BY_LARGE, DISPLAY_BY_LARGE, EMOJI_BY_LARGE, HUGE_BY_LARGE, Icon, Lettered,
-    Letters as Metrics, Measure, OF_A_PICTURE, OF_A_SMALL_PICTURE, POINTS_OF_A_CELL, RowFont,
-    Ruler, Size as Written, TITLE_BY_PLAIN, Wrapping,
+    CLOCK_BY_LARGE, DISPLAY_BY_LARGE, EMOJI_BY_LARGE, HEADING_BY_PLAIN, HUGE_BY_LARGE, Icon,
+    Lettered, Letters as Metrics, Measure, OF_A_PICTURE, OF_A_SMALL_PICTURE, POINTS_OF_A_CELL,
+    RowFont, Ruler, Size as Written, TITLE_BY_PLAIN, WELCOME_BY_LARGE, Wrapping,
 };
 
 use crate::{
@@ -486,14 +486,17 @@ pub(crate) fn pixels_of(points: f32, scale: f32) -> f32 {
 pub(crate) fn voice_of(size: Written, is_bold: bool, scale: f32) -> Voice {
     const LARGE: f32 = 20.0;
     const PLAIN: f32 = 13.0;
+    const OF_HUGE_DIGITS: u16 = 500;
 
     let pixels = match size {
         Written::OfASmallPicture => PLAIN * OF_A_SMALL_PICTURE,
         Written::OfAPicture => PLAIN * OF_A_PICTURE,
         Written::Small | Written::Code => 12.0,
         Written::Plain | Written::Fixed => PLAIN,
+        Written::Heading => PLAIN * HEADING_BY_PLAIN,
         Written::Title => PLAIN * TITLE_BY_PLAIN,
         Written::Large => LARGE,
+        Written::Welcome => LARGE * WELCOME_BY_LARGE,
         Written::Emoji => LARGE * EMOJI_BY_LARGE,
         Written::Huge => LARGE * HUGE_BY_LARGE,
         Written::Display => LARGE * DISPLAY_BY_LARGE,
@@ -505,7 +508,16 @@ pub(crate) fn voice_of(size: Written, is_bold: bool, scale: f32) -> Voice {
         Family::Interface
     };
 
-    Voice::of(family, pixels * scale).bold_if(is_bold)
+    let voice = Voice::of(family, pixels * scale).bold_if(is_bold);
+
+    if size == Written::Huge && !is_bold {
+        Voice {
+            weight: OF_HUGE_DIGITS,
+            ..voice
+        }
+    } else {
+        voice
+    }
 }
 
 pub(crate) fn voice_of_a_row(font: RowFont, scale: f32) -> Voice {

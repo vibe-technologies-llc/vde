@@ -85,7 +85,11 @@ fn below(app: &Tasks, log: &Log) -> Vec<View> {
 
         column.push(Element::scrolled(
             "nothing-logged",
-            Element::Hollow(Icon::Page, name.to_owned(), about.to_owned()),
+            Element::in_the_middle_of_the_page([Element::Hollow(
+                Icon::Page,
+                name.to_owned(),
+                about.to_owned(),
+            )]),
         ));
     } else {
         column.push(lines(app, log, shown));

@@ -437,12 +437,16 @@ mod tests {
         files.keys_came(&mut desk);
         fs::remove_dir_all(&scratch.0).unwrap();
 
-        let until = Instant::now() + Duration::from_millis(300);
+        let mut until = Instant::now() + Duration::from_secs(10);
         let mut told = 0;
 
         while Instant::now() < until {
             if let Some(message) = desk.next_posted(Duration::from_millis(5)) {
-                told += usize::from(matches!(message, Message::Changed(_)));
+                if matches!(message, Message::Changed(_)) {
+                    told += 1;
+                    until = Instant::now() + Duration::from_millis(300);
+                }
+
                 files.update(message, &mut desk);
             }
         }
