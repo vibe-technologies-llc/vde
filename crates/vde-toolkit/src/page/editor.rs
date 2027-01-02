@@ -5,14 +5,18 @@ use vde_core::Rgb;
 use vde_document::{Rope, Row, TabStop, advanced};
 use vde_syntax::{Kind, Language, Span, is_in_prose, matching_bracket};
 use vde_theme::CodeColours;
-use vde_widgets::{Lettered, POINTS_OF_A_CELL, Rect, SetLine, Shape, Word, mixed, named};
+use vde_widgets::{Lettered, Measure, POINTS_OF_A_CELL, Rect, SetLine, Shape, Word, mixed, named};
 
 use super::{Deed, Pen, RADIUS};
 use crate::{
-    editor::{Board, SetRow, Viewport},
+    editor::{Becoming, Board, SetRow, Viewport},
     element::Editor,
     heard::{Label, told_of_a_row},
 };
+
+mod margin;
+
+pub(super) use margin::tall_with_a_few_rows;
 
 #[derive(Default)]
 struct Line {
@@ -30,13 +34,20 @@ struct Coloured {
 
 #[derive(Default)]
 struct Written {
-    fills: Vec<(Rect, Rgb)>,
+    fills: Vec<(Rect, Rgb, f32)>,
     lines: Vec<Shape>,
     underlines: Vec<Rect>,
+    strikes: Vec<(Rect, Rgb)>,
     caret: Option<(Rect, Rect)>,
 }
 
 type Marks = Vec<(Range<usize>, Rgb)>;
+
+struct Marked {
+    within: Range<usize>,
+    colour: Rgb,
+    is_found: bool,
+}
 
 impl Coloured {
     fn of_the_line(&self, line: usize) -> &[Span] {
@@ -181,27 +192,42 @@ impl Line {
     }
 }
 
+impl Written {
+    fn lay(&mut self, rect: Rect, colour: Rgb, as_found: Option<(&Board, f32)>) {
+        let Some((board, radius)) = as_found else {
+            self.fills.push((rect, colour, 0.0));
+            return;
+        };
+        let above = (board.spacing / 2.0).floor();
+
+        let rect = Rect {
+            y: rect.y + above,
+            height: rect.height - board.spacing,
+            ..rect
+        };
+
+        self.fills.push((rect, colour, radius));
+    }
+}
+
 impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_editor(&mut self, editor: &Editor<M>, rect: Rect) {
         let who = named(("editor", &editor.key));
-        let is_code = editor.colouring.as_ref().is_some_and(|colouring| {
-            !matches!(colouring.language(), Language::Plain | Language::Markdown)
-        });
-        let board = Board::laid_out(
-            rect,
-            self.on.measure,
-            editor.share,
-            editor.wraps,
-            editor.is_numbered,
-            editor.shown.text.lines(),
-        )
-        .of_code(is_code)
-        .with_headings_of(editor.colouring.as_ref());
-        let board = if editor.is_written_as_the_interface {
-            board.in_the_letters_of_the_interface(self.on.measure)
-        } else {
-            board
-        };
+        let is_focused = self.look.focused == Some(who);
+        let becoming = editor
+            .margin
+            .becomes
+            .as_ref()
+            .zip(editor.marked.as_ref())
+            .filter(|_| !is_focused && self.hearing.is_none())
+            .map(|(with, needle)| {
+                Arc::new(Becoming::of(
+                    needle.clone(),
+                    with.clone(),
+                    editor.shown.text.tab_stop(),
+                ))
+            });
+        let board = board_of(editor, rect, self.on.measure).showing_what_it_becomes(becoming);
         let view = self
             .look
             .editors
@@ -211,7 +237,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         let board = board.pushed_down(view.pushed).keeping_in(self.look.rows);
 
-        let is_focused = self.look.focused == Some(who);
         let behind = self.behind;
 
         if editor.tall.is_some() {
@@ -249,10 +274,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             rect,
             Deed::Edit {
                 key: editor.key.clone(),
-                board,
+                board: board.clone(),
             },
             editor.menu.clone(),
         );
+
+        if let Some(hung) = &editor.margin.hung {
+            self.draw_what_hangs_by_a_line(hung, editor, (&board, &view), who);
+        }
     }
 
     fn draw_a_box(&mut self, rect: Rect, is_focused: bool) {
@@ -298,40 +327,59 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let origin = board.text.x - across + first_column as f32 * board.cell;
         let stop = text.tab_stop();
         let coloured = self.coloured(editor, (board, view), &shown);
-        let (mut written, mut numbers) = (
-            Line {
-                stop,
-                ..Line::default()
-            },
-            Line::default(),
-        );
+        let line = || Line {
+            stop,
+            ..Line::default()
+        };
+        let (mut written, mut changing, mut numbers) = (line(), line(), Line::default());
         let mut marks = Written::default();
         let mut lit_words = Vec::new();
 
-        for (place, row) in shown.iter().copied().enumerate() {
+        let places = board.places_of(&rows, &shown);
+        let is_a_page = editor.tall.is_none() && editor.margin.shows_at_most.is_none();
+        let mut named_rows = Vec::new();
+        let becomes_another = board.becoming.is_some();
+        let found_radius = self.on.of(margin::ROUND_A_FOUND);
+
+        for (place, row) in places.iter().copied().zip(shown.iter().copied()) {
             let y = top + place as f32 * board.row;
             let is_of_the_head = row.line == head_line;
+            let is_lit = is_of_the_head && is_a_page;
+            let tint = editor.margin.tint_of(row.line);
 
-            if is_of_the_head && editor.tall.is_none() {
-                let lit = mixed(self.behind, wear.raised, 0.55);
+            if is_lit || tint.is_some() {
+                let mut ground = tint.map_or(self.behind, |(tint, _)| self.tinted(tint));
 
-                self.on.fill(
-                    Rect::new(board.area.x, y, board.area.width, board.row),
-                    lit,
-                    0.0,
-                );
+                if is_lit {
+                    ground = mixed(ground, wear.text, 0.04);
+                }
+
+                let whole = Rect::new(board.area.x, y, board.area.width, board.row);
+
+                self.on.fill(whole, ground, 0.0);
+
+                if tint.is_some_and(|(_, is_first)| is_first) && rows.is_the_first_of_its_line(row)
+                {
+                    named_rows.push((whole, ground));
+                }
             }
 
             if editor.is_numbered && rows.is_the_first_of_its_line(row) {
                 let number = (row.line + 1).to_string();
-                let ink = if is_of_the_head { wear.text } else { wear.off };
+                let ends = board.digits + margin::SIGN;
 
-                numbers.write(
-                    &number,
-                    place,
-                    board.digits.saturating_sub(number.len()) + 2,
-                    ink,
-                );
+                let aside = number.len() + if tint.is_some() { margin::SIGN } else { 0 };
+                let ink = if is_lit && tint.is_none() {
+                    wear.text
+                } else {
+                    margin::quiet(wear.text, self.behind)
+                };
+
+                numbers.write(&number, place, ends.saturating_sub(aside), ink);
+
+                if let Some((tint, _)) = tint {
+                    numbers.write(margin::sign_of(tint), place, ends - 1, ink);
+                }
             }
 
             let has_the_caret = row.start == head_row.start && row.line == head_row.line;
@@ -378,6 +426,19 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 continue;
             }
 
+            if let Some(becomes) = board.what_it_becomes_in(&rows, row) {
+                let at = (place, y);
+
+                self.write_a_row_that_changes(
+                    editor,
+                    (board, &rows, row),
+                    becomes,
+                    (&coloured, across, at),
+                    (&mut changing, &mut marks),
+                );
+                continue;
+            }
+
             let shown = board.shown_of(view, &rows, row);
             let base = rows.column_of(row, shown.start);
             let held = text.slice(shown.clone());
@@ -414,7 +475,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     .chars()
                     .fold(base, |column, letter| advanced(column, letter, stop))
             };
-            let mut lay = |from: usize, to: usize, colour: Rgb| {
+            let mut struck = Vec::new();
+            let mut lay = |from: usize, to: usize, colour: Rgb, is_found: bool| {
                 if to > from {
                     let fill = Rect::new(
                         board.text.x - across + from as f32 * board.cell,
@@ -423,18 +485,44 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                         board.row,
                     );
 
-                    marks.fills.push((fill, colour));
+                    marks.lay(fill, colour, is_found.then_some((board, found_radius)));
                 }
             };
 
-            for (range, colour) in self.marked_in(editor, row, &shown) {
-                lay(column_of(range.start), column_of(range.end), colour);
+            for marked in self.marked_in(editor, row, &shown) {
+                let Marked {
+                    within,
+                    colour,
+                    is_found,
+                } = marked;
+                let (from, to) = (column_of(within.start), column_of(within.end));
+
+                let (colour, ink) = self.as_it_changes(colour, is_found && becomes_another);
+
+                lay(from, to, colour, is_found);
+
+                if let Some(ink) = ink {
+                    struck.push((from..to, ink));
+                }
             }
 
             if let Some(colour) = self.marked_break(editor, row, &shown) {
                 let end = column_of(row.end);
 
-                lay(end, end + 1, colour);
+                lay(end, end + 1, colour, false);
+            }
+
+            for (columns, ink) in struck {
+                let over = Rect::new(
+                    board.text.x - across + columns.start as f32 * board.cell,
+                    y,
+                    columns.len() as f32 * board.cell,
+                    board.row,
+                );
+
+                marks
+                    .strikes
+                    .push((struck_through(over, self.on.thin()), ink));
             }
 
             let lit = chosen.start.max(shown.start)..chosen.end.min(shown.end);
@@ -513,16 +601,28 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         );
         let outer = self.on.clip_within(text_area);
 
-        for (rect, colour) in marks.fills {
-            self.on.fill(rect, colour, 0.0);
+        let laid = (board.area.width, board.spacing);
+
+        for (rect, colour, radius) in marks.fills {
+            self.on.fill(rect, colour, radius);
         }
 
         if is_focused && chosen.is_empty() {
-            self.mark_the_brackets(editor, (board, view, &coloured), (top, &shown));
+            self.mark_the_brackets(editor, (board, view, &coloured), (top, &shown, &places));
         }
 
-        self.write_in_cells(written.words, board, editor.share, (origin, top));
+        self.write_in_cells(written.words, laid, editor.share, (origin, top));
+        self.write_in_cells(
+            changing.words,
+            laid,
+            editor.share,
+            (board.text.x - across, top),
+        );
         self.on.shapes.append(&mut marks.lines);
+
+        for (strike, colour) in marks.strikes {
+            self.on.fill(strike, colour, 0.0);
+        }
 
         for underline in marks.underlines {
             self.on.fill(underline, wear.accent_ink, 0.0);
@@ -545,8 +645,18 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         self.on.clip_to(outer);
 
+        if let Some(between) = &board.between {
+            self.write_the_lines_between(between, board, (top, across), (&shown, &places), editor);
+        }
+
+        self.mark_what_is_noted(editor, board, &rows, (top, &shown, &places));
+
+        for (row, ground) in named_rows {
+            self.name_a_row(&editor.margin.tints_named, row, ground);
+        }
+
         if editor.is_numbered {
-            self.write_in_cells(numbers.words, board, editor.share, (board.area.x, top));
+            self.write_the_numbers(numbers.words, board, editor.share, top);
         }
     }
 
@@ -586,7 +696,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         &mut self,
         editor: &Editor<M>,
         (board, view, coloured): (&Board, &Viewport, &Coloured),
-        (top, shown): (f32, &[Row]),
+        (top, shown, places): (f32, &[Row], &[usize]),
     ) {
         let text = &editor.shown.text;
         let rows = board.rows(text);
@@ -636,7 +746,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             let rect = Rect::new(
                 x.round(),
-                top + place as f32 * board.row,
+                top + places[place] as f32 * board.row,
                 width.round(),
                 board.row,
             );
@@ -653,7 +763,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         (caret(at), caret(typed_at))
     }
 
-    fn marked_in(&self, editor: &Editor<M>, row: Row, shown: &Range<usize>) -> Marks {
+    fn marked_in(&self, editor: &Editor<M>, row: Row, shown: &Range<usize>) -> Vec<Marked> {
         let wear = self.on.wear;
         let text = &editor.shown.text;
         let chosen = editor.shown.selection.range();
@@ -669,7 +779,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             let end = text.floor_to_a_letter((shown.end + reach).min(line.end));
 
             let around = text.slice(start..end);
-            let marked = mixed(self.behind, wear.accent, 0.24);
+            let colour = mixed(self.behind, wear.accent, 0.26);
 
             for found in needle.matches_in(&around) {
                 let is_chosen =
@@ -678,7 +788,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 let to = (start + found.end).min(shown.end);
 
                 if from < to && !is_chosen {
-                    marks.push((from..to, marked));
+                    marks.push(Marked {
+                        within: from..to,
+                        colour,
+                        is_found: true,
+                    });
                 }
             }
         }
@@ -687,7 +801,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let to = chosen.end.clamp(shown.start, shown.end);
 
         if from < to {
-            marks.push((from..to, self.selected_colour(editor)));
+            marks.push(Marked {
+                within: from..to,
+                colour: self.selected_colour(editor),
+                is_found: is_found(editor),
+            });
         }
 
         marks
@@ -710,7 +828,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         if is_found(editor) {
             wear.accent
         } else {
-            mixed(self.behind, wear.accent, 0.35)
+            mixed(self.behind, wear.accent, 0.3)
         }
     }
 
@@ -727,14 +845,29 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let text = &editor.shown.text;
         let shown = row.start..row.end;
 
-        let mut fill = |left: f32, right: f32, colour: Rgb| {
-            marks
-                .fills
-                .push((Rect::new(x + left, y, right - left, board.row), colour));
-        };
+        let radius = self.on.of(margin::ROUND_A_FOUND);
+        let is_changing = board.becoming.is_some();
+        let thin = self.on.thin();
+        let over = |left: f32, right: f32| Rect::new(x + left, y, right - left, board.row);
 
-        for (range, colour) in self.marked_in(editor, row, &shown) {
-            set.runs(range, |left, right| fill(left, right, colour));
+        for marked in self.marked_in(editor, row, &shown) {
+            let Marked {
+                within,
+                colour,
+                is_found,
+            } = marked;
+
+            let (colour, ink) = self.as_it_changes(colour, is_found && is_changing);
+
+            set.runs(within, |left, right| {
+                let rect = over(left, right);
+
+                marks.lay(rect, colour, is_found.then_some((board, radius)));
+
+                if let Some(ink) = ink {
+                    marks.strikes.push((struck_through(rect, thin), ink));
+                }
+            });
         }
 
         if let Some(colour) = self.marked_break(editor, row, &shown) {
@@ -744,7 +877,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 set.right()
             };
 
-            fill(end, end + board.cell, colour);
+            marks.lay(over(end, end + board.cell), colour, None);
         }
 
         let line_start = text.line_start(row.line);
@@ -775,8 +908,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             inks = overlaid(inks, lit, wear.on_accent);
         }
-
-        let thin = self.on.thin();
 
         set.runs_shown(set.composed.clone(), |left, right| {
             let below = Rect::new(x + left, y + board.row - thin - 1.0, right - left, thin);
@@ -823,7 +954,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         marks.caret = Some(self.caret_at((at, typed_at), y, board));
     }
 
-    fn write_in_cells(&mut self, words: Vec<Word>, board: &Board, share: f32, (x, y): (f32, f32)) {
+    fn write_in_cells(
+        &mut self,
+        words: Vec<Word>,
+        (width, spacing): (f32, f32),
+        share: f32,
+        (x, y): (f32, f32),
+    ) {
         const PLAIN: u16 = 400;
         const BOLD: u16 = 700;
 
@@ -832,7 +969,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         }
 
         self.on.shapes.push(Shape::Specimen {
-            rect: Rect::new(x, y + (board.spacing / 2.0).floor(), board.area.width, 0.0),
+            rect: Rect::new(x, y + (spacing / 2.0).floor(), width, 0.0),
             words,
             lettered: Lettered {
                 family: Arc::from(""),
@@ -842,30 +979,44 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 bold: None,
                 features: Arc::default(),
                 letter_spacing: 0.0,
-                line_spacing: board.spacing,
+                line_spacing: spacing,
                 joins: false,
             },
             behind: self.behind,
             opacity: 1.0,
         });
     }
+}
 
-    fn draw_the_bars(&mut self, board: &Board, view: &Viewport, editor: &Editor<M>) {
-        let wear = *self.on.wear;
-        let measure = self.on.measure;
-        let text = &editor.shown.text;
+fn board_of<M>(editor: &Editor<M>, rect: Rect, measure: &Measure) -> Board {
+    let is_code = editor.colouring.as_ref().is_some_and(|colouring| {
+        !matches!(colouring.language(), Language::Plain | Language::Markdown)
+    });
+    let board = Board::laid_out(
+        rect,
+        measure,
+        editor.share,
+        editor.wraps,
+        editor.is_numbered,
+        editor.shown.text.lines(),
+    )
+    .of_code(is_code)
+    .with_headings_of(editor.colouring.as_ref())
+    .with_room_for_notes(editor.margin.has_room_for_notes, measure)
+    .with_lines_between(editor.margin.between.clone());
 
-        let bars = [
-            board.bar_down(view, text, measure),
-            board.bar_across(view, text, measure),
-        ];
-        let colour = mixed(wear.ground, wear.text, 0.3);
+    if editor.is_written_as_the_interface {
+        board.in_the_letters_of_the_interface(measure)
+    } else {
+        board
+    }
+}
 
-        for bar in bars.into_iter().flatten() {
-            let radius = bar.thumb.width.min(bar.thumb.height) / 2.0;
-
-            self.on.fill(bar.thumb, colour, radius);
-        }
+fn struck_through(rect: Rect, thin: f32) -> Rect {
+    Rect {
+        y: (rect.y + rect.height * 0.5).round(),
+        height: thin,
+        ..rect
     }
 }
 

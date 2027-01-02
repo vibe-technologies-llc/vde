@@ -13,6 +13,8 @@ use vde_toolkit::{
     widgets::TabId,
 };
 
+use crate::marks::{Edges, Spread};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sought {
     Next { from: usize },
@@ -35,6 +37,7 @@ pub enum Answer {
     Found {
         range: Option<Range<usize>>,
         tally: Tally,
+        edges: Edges,
     },
     Replaced {
         before: Rope,
@@ -69,9 +72,15 @@ impl Request {
             }
         };
         let at = at.unwrap_or_else(|| range.as_ref().map_or(0, |range| range.start));
-        let tally = needle.tally(text, at, stops)?;
+        let mut spread = Spread::over(text);
 
-        Some(Answer::Found { range, tally })
+        let tally = needle.tally_of_each(text, at, stops, |found| spread.holds(found))?;
+
+        Some(Answer::Found {
+            range,
+            tally,
+            edges: spread.edges(text, None).collect(),
+        })
     }
 }
 
@@ -133,7 +142,7 @@ mod tests {
         assert_eq!(number, 7);
         assert!(matches!(
             answer,
-            Answer::Found { range: Some(range), tally }
+            Answer::Found { range: Some(range), tally, .. }
                 if range == (8..11) && tally.count == 2 && tally.place == Some(2)
         ));
     }

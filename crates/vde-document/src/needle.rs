@@ -295,10 +295,21 @@ impl Needle {
     }
 
     pub fn tally(&self, text: &Rope, at: usize, stops: &dyn Fn() -> bool) -> Option<Tally> {
+        self.tally_of_each(text, at, stops, |_| {})
+    }
+
+    pub fn tally_of_each(
+        &self,
+        text: &Rope,
+        at: usize,
+        stops: &dyn Fn() -> bool,
+        mut each: impl FnMut(usize),
+    ) -> Option<Tally> {
         let mut tally = Tally::default();
 
         self.scan(text, 0..text.len(), stops, |found| {
             tally.count += 1;
+            each(found.start);
 
             if found.start == at {
                 tally.place = Some(tally.count);

@@ -13,14 +13,14 @@ use std::{
 
 use vde_core::{Key, KeyEvent, Modifiers};
 use vde_toolkit::{
-    App, Desk, Element, Heeded, Input, OwnAsked, SettingsTab, TabAsked, Tone, Wish,
+    App, Desk, Element, Heeded, Input, Noting, OwnAsked, SettingsTab, TabAsked, Tone, Wish,
     config::{self, Settings},
     document::{Action, Encoding, Ending, Indentation, OneByte, Selection, TabStop},
     syntax::Language,
-    widgets::{Measure, Rect, TabId},
+    widgets::{Icon, Measure, Rect, TabId},
 };
 
-use super::{Bar, Editor, Job, Message, State, Warning};
+use super::{Bar, Editor, Job, Message, State, Submenu, Warning};
 use crate::{
     keeper::{Keep, Keeper},
     kept::{Heard, KeptWriter, Pace},
@@ -495,7 +495,14 @@ fn what_is_typed_while_a_file_is_written_is_saved_after_it() {
     );
     trial.editor.handle(Message::Save, &mut trial.desk);
 
-    assert_eq!(trial.editor.jobs.len(), 1);
+    let saves = trial
+        .editor
+        .jobs
+        .iter()
+        .filter(|job| matches!(job, Job::Save { .. }))
+        .count();
+
+    assert_eq!(saves, 1);
 
     trial.run();
 
@@ -613,6 +620,44 @@ fn a_size_does_not_spring_back_to_what_was_written_on_the_way_to_it() {
 }
 
 #[test]
+fn a_size_is_written_into_the_settings_and_is_there_again_after_closing() {
+    const LONGEST: Duration = Duration::from_secs(20);
+
+    let folder = Folder::new("size");
+    let path = folder.0.join("config.toml");
+    let mut trial = Trial::new();
+
+    trial.editor.keeper = Some(Keeper::started(None, None, Some(path.clone()), |why| {
+        panic!("{why}")
+    }));
+
+    for _ in 0..4 {
+        trial.say(Message::Zoom(1));
+    }
+
+    let chosen = trial.editor.choice.zoom;
+
+    drop(trial);
+
+    let begun = Instant::now();
+    let kept = loop {
+        let kept = Settings::read(&path).unwrap();
+
+        if kept.editor.zoom == chosen || begun.elapsed() > LONGEST {
+            break kept;
+        }
+
+        thread::sleep(Duration::from_millis(5));
+    };
+    let mut again = Trial::new();
+
+    again.editor.settled(&kept, &mut again.desk);
+
+    assert_eq!(chosen, config::Editor::USUAL + 40);
+    assert_eq!(again.editor.choice.zoom, chosen);
+}
+
+#[test]
 fn how_texts_are_shown_is_chosen_and_stays_within_bounds() {
     let mut trial = Trial::new();
 
@@ -636,8 +681,11 @@ fn how_texts_are_shown_is_chosen_and_stays_within_bounds() {
     };
     let shown = match tab.inner {
         Element::Several(_, parts) => parts.into_iter().find_map(|part| match part {
-            Element::Takes(_, inner) => match *inner {
-                Element::Editor(editor) => Some(editor),
+            Element::Gliding(_, inner) => match *inner {
+                Element::Takes(_, inner) => match *inner {
+                    Element::Editor(editor) => Some(editor),
+                    _ => None,
+                },
                 _ => None,
             },
             _ => None,
@@ -765,27 +813,38 @@ fn a_text_that_is_saved_under_a_name_takes_its_language_from_it() {
 }
 
 #[test]
-fn what_is_sought_among_the_languages_stands_with_what_begins_so_first() {
-    let names = |sought| {
-        view::languages_found(sought)
+fn every_language_is_offered_below_the_one_that_was_guessed_and_the_chosen_one_is_ticked() {
+    let mut trial = Trial::new();
+    let offered = |trial: &Trial| {
+        view::menus::submenu(&trial.editor, Submenu::Languages)
             .into_iter()
-            .map(|(name, _)| name)
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+    let ticked = |trial: &Trial| {
+        offered(trial)
+            .into_iter()
+            .filter(|entry| entry.icon == Icon::Check)
+            .map(|entry| entry.text)
             .collect::<Vec<_>>()
     };
 
+    let names: Vec<String> = offered(&trial)
+        .into_iter()
+        .map(|entry| entry.text)
+        .collect();
+
     assert_eq!(
-        names("")[..4],
-        ["Auto-detect", "Plain text", "Assembly", "C"]
+        names[..4],
+        ["Auto-detect (Plain text)", "Plain text", "Assembly", "C"]
     );
-    assert_eq!(names("").len(), Language::ALL.len() + 2);
-    assert_eq!(names("sh"), ["Shell", "Fish", "PowerShell"]);
+    assert_eq!(names.len(), Language::ALL.len() + 2);
+    assert_eq!(ticked(&trial), ["Auto-detect (Plain text)"]);
 
-    let mut trial = Trial::new();
-
-    trial.say(Message::SeekLanguage("rus".to_owned()));
-    trial.say(Message::ChooseTheFirstFound);
+    trial.say(Message::Choose(Some(Language::Rust)));
 
     assert_eq!(trial.editor.sheet().language(), Language::Rust);
+    assert_eq!(ticked(&trial), ["Rust"]);
 }
 
 #[test]
@@ -912,18 +971,25 @@ fn titles_of_the_buttons(editor: &Editor) -> Vec<(&'static str, Tone, bool)> {
 }
 
 #[test]
-fn a_narrow_window_leaves_its_room_to_the_tabs_and_keeps_the_buttons_in_the_menu() {
+fn a_narrow_window_leaves_its_room_to_the_tabs_and_shows_only_the_sign_of_saving() {
     let mut trial = Trial::new();
+    let said = |trial: &Trial| trial.editor.title_buttons()[0].said;
 
     trial.say(Message::New);
+    trial.typed("words");
 
     assert!(!trial.editor.is_fitted(900.0, 660.0));
-    assert_eq!(titles_of_the_buttons(&trial.editor).len(), 4);
+    assert_eq!(said(&trial), Some("Save"));
     assert!(trial.editor.is_fitted(640.0, 660.0));
     assert!(!trial.editor.is_fitted(620.0, 660.0));
+    assert_eq!(said(&trial), None);
     assert_eq!(
         titles_of_the_buttons(&trial.editor),
-        [("More", Tone::Plain, true)]
+        [
+            ("Save", Tone::Plain, true),
+            ("Find", Tone::Plain, true),
+            ("More", Tone::Plain, true)
+        ]
     );
     assert!(trial.editor.is_fitted(900.0, 660.0));
 }
@@ -939,7 +1005,7 @@ fn a_start_without_a_file_shows_no_tab_until_a_text_is_begun_or_opened() {
     assert_eq!(trial.editor.title(), "Text Editor");
     assert_eq!(
         titles_of_the_buttons(&trial.editor),
-        [("Open", Tone::Plain, true), ("More", Tone::Plain, true)]
+        [("More", Tone::Plain, true)]
     );
 
     trial.say(Message::New);
@@ -967,23 +1033,131 @@ fn a_start_without_a_file_shows_no_tab_until_a_text_is_begun_or_opened() {
 }
 
 #[test]
-fn saving_is_marked_in_the_title_bar_only_while_something_is_unsaved() {
+fn saving_is_offered_in_the_title_bar_only_while_something_is_unsaved() {
     let folder = Folder::new("marked");
     let path = folder.holds("a.txt", "a");
     let mut trial = Trial::opening(&path);
-    let save = |trial: &Trial| titles_of_the_buttons(&trial.editor)[2];
+    let names = |trial: &Trial| {
+        titles_of_the_buttons(&trial.editor)
+            .into_iter()
+            .map(|(name, ..)| name)
+            .collect::<Vec<_>>()
+    };
 
-    assert_eq!(save(&trial), ("Save", Tone::Faint, true));
+    assert_eq!(names(&trial), ["Find", "More"]);
 
     trial.typed("b");
 
-    assert_eq!(save(&trial), ("Save", Tone::Accent, true));
+    assert_eq!(names(&trial), ["Save", "Find", "More"]);
     assert_eq!(trial.editor.title(), "• a.txt");
 
     trial.say(Message::Save);
 
-    assert_eq!(save(&trial), ("Save", Tone::Faint, true));
+    assert_eq!(names(&trial), ["Find", "More"]);
     assert_eq!(trial.editor.title(), "a.txt");
+}
+
+#[test]
+fn a_changed_line_is_shown_beside_what_was_saved_and_taken_back() {
+    let folder = Folder::new("since");
+    let path = folder.holds("a.txt", "one\ntwo\nthree\n");
+    let mut trial = Trial::opening(&path);
+
+    let tab = trial.editor.focused();
+    let noting = |trial: &Trial, line| trial.editor.sheet().watched.notes().at(line);
+
+    trial.edit(Action::Select {
+        selection: Selection::at(7),
+        follows: true,
+    });
+    trial.typed("s");
+
+    assert_eq!(noting(&trial, 1), Some(Noting::Changed));
+    assert_eq!(noting(&trial, 0), None);
+
+    trial.say(Message::ShowChange(tab, 1));
+
+    assert_eq!(trial.editor.change_at, Some((tab, 1)));
+    assert!(trial.editor.can_dismiss());
+
+    trial.say(Message::UndoTheChange);
+
+    assert_eq!(trial.text(), "one\ntwo\nthree\n");
+    assert_eq!(trial.editor.change_at, None);
+    assert!(trial.editor.sheet().watched.notes().is_empty());
+
+    trial.say(Message::Undo);
+
+    assert_eq!(trial.text(), "one\ntwos\nthree\n");
+}
+
+#[test]
+fn a_line_stays_marked_until_the_file_is_saved() {
+    let folder = Folder::new("marks");
+    let path = folder.holds("a.txt", "one\n");
+    let mut trial = Trial::opening(&path);
+
+    trial.typed("new\n");
+
+    assert_eq!(
+        trial.editor.sheet().watched.notes().at(0),
+        Some(Noting::New)
+    );
+
+    trial.say(Message::Save);
+
+    assert!(trial.editor.sheet().watched.notes().is_empty());
+}
+
+#[test]
+fn what_another_program_wrote_is_shown_below_the_lines_it_changed() {
+    let folder = Folder::new("beside");
+    let path = folder.holds("a.txt", "one\ntwo\nthree\n");
+    let mut trial = Trial::opening(&path);
+
+    trial.typed("my ");
+    fs::write(&path, "one\ntwo or more\nthree\n").unwrap();
+    trial.say(Message::Changed(folder.0.clone()));
+
+    let beside = trial.editor.sheet().watched.beside().unwrap();
+
+    assert_eq!(beside.between.after, [(1, 0..2)]);
+    assert_eq!(beside.tints.len(), 1);
+
+    trial.say(Message::KeepWhatIsHere);
+
+    assert!(trial.editor.sheet().watched.beside().is_none());
+    assert_eq!(trial.text(), "my one\ntwo\nthree\n");
+    assert_eq!(
+        trial.editor.sheet().watched.notes().at(0),
+        Some(Noting::Changed)
+    );
+
+    trial.say(Message::Save);
+
+    assert_eq!(fs::read_to_string(&path).unwrap(), "my one\ntwo\nthree\n");
+}
+
+#[test]
+fn another_encoding_is_chosen_for_a_file_and_written_by_saving() {
+    let folder = Folder::new("encoded");
+    let path = folder.holds("a.txt", "Zażółć");
+    let mut trial = Trial::opening(&path);
+
+    trial.say(Message::EncodeAs(Encoding::Utf8 { has_a_mark: false }));
+
+    assert_eq!(trial.titles(), ["a.txt"]);
+
+    trial.say(Message::EncodeAs(Encoding::OneByte(OneByte::Windows1250)));
+
+    assert_eq!(trial.titles(), ["• a.txt"]);
+
+    trial.say(Message::Save);
+
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        [b'Z', b'a', 0xbf, 0xf3, 0xb3, 0xe6]
+    );
 }
 
 #[test]

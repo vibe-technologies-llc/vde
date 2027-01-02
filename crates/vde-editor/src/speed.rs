@@ -9,6 +9,7 @@ use vde_toolkit::{
     config::Settings,
     document::{Action, Selection},
     render::Renderer,
+    wayland::Pointed,
 };
 
 use crate::{
@@ -175,4 +176,85 @@ fn how_long_a_key_takes() {
             took[took.len() * 9 / 10],
         );
     }
+}
+
+#[test]
+#[ignore = "needs a GPU and measures: run with --release and --nocapture"]
+fn how_long_a_large_text_takes() {
+    const LARGE: usize = 190 * 1024 * 1024;
+    const PRESSES: usize = 120;
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let folder = std::env::temp_dir().join("vde-editor-speed-large");
+    let settings = Settings::default();
+
+    fs::create_dir_all(&folder).unwrap();
+
+    for (name, size) in [("small.rs", 64 * 1024), ("large.rs", LARGE)] {
+        let path = folder.join(name);
+
+        fs::write(&path, PROGRAM.repeat(size / PROGRAM.len())).unwrap();
+
+        let begun = Instant::now();
+        let app = opened(&path);
+        let read_in = begun.elapsed();
+        let measure = Offscreen::<Editor>::measure_of(&renderer, &settings);
+        let begun = Instant::now();
+
+        let mut window = Offscreen::of(app, &settings, measure);
+
+        window.is_sized(1280, 1000);
+        window.pictured(&renderer).unwrap();
+
+        let first_picture = begun.elapsed();
+        let middle = size / PROGRAM.len() / 2 * PROGRAM.len() + 30;
+
+        window.says(Message::Edit(
+            window.app().focused(),
+            Action::Select {
+                selection: Selection::at(middle),
+                follows: true,
+            },
+        ));
+
+        let mut keys: Vec<Duration> = (0..PRESSES)
+            .map(|_| {
+                let event = KeyEvent {
+                    text: "a".to_owned(),
+                    ..KeyEvent::pressed(Key::Letter('a'), Modifiers::NONE)
+                };
+                let begun = Instant::now();
+
+                window.types(&event);
+                begun.elapsed()
+            })
+            .collect();
+
+        window.points(Pointed::Moved { x: 640.0, y: 500.0 });
+
+        let mut scrolls: Vec<Duration> = (0..PRESSES)
+            .map(|_| {
+                let begun = Instant::now();
+
+                window.points(Pointed::Scrolled {
+                    across: 0.0,
+                    down: 45.0,
+                    is_smooth: true,
+                });
+                begun.elapsed()
+            })
+            .collect();
+
+        keys.sort_unstable();
+        scrolls.sort_unstable();
+        println!(
+            "{name:10} read {read_in:>9.1?}  first picture {first_picture:>9.1?}  key {:>9.1?} slow {:>9.1?}  scroll {:>9.1?} slow {:>9.1?}",
+            keys[PRESSES / 2],
+            keys[PRESSES * 9 / 10],
+            scrolls[PRESSES / 2],
+            scrolls[PRESSES * 9 / 10],
+        );
+    }
+
+    fs::remove_dir_all(&folder).unwrap();
 }

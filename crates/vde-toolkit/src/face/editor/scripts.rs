@@ -265,7 +265,13 @@ fn lit(face: &mut Face<Reader>, row: usize) -> Vec<(f32, f32)> {
             Shape::Fill { rect, .. } => Some(*rect),
             _ => None,
         })
-        .filter(|rect| rect.y == top && rect.height == board.row && rect.width < board.area.width)
+        .filter(|rect| {
+            rect.y >= top
+                && rect.bottom() <= top + board.row
+                && rect.height > board.row / 2.0
+                && rect.width >= CELL
+                && rect.width < board.area.width
+        })
         .map(|rect: Rect| (rect.x - board.text.x, rect.x + rect.width - board.text.x))
         .collect()
 }

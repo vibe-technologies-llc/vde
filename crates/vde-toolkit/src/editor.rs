@@ -5,13 +5,20 @@ use vde_syntax::{Colouring, Language};
 use vde_widgets::{Measure, Rect, Ruler};
 
 use self::kept::{Kept, Setting};
-pub use self::{kept::KeptRows, set::SetRow};
+pub use self::{
+    kept::KeptRows,
+    margin::{Becoming, Between, EdgeMark, Hung, Margin, Moved, Noted, Notes, Noting, Tint},
+    set::SetRow,
+};
 
 mod kept;
 mod long;
+mod margin;
 mod set;
 
 const ASIDE: f32 = 14.0;
+const ASIDE_WITH_NOTES: f32 = 22.0;
+const BEFORE_THE_NUMBERS: f32 = 20.0;
 const ABOVE: f32 = 6.0;
 const BAR: f32 = 12.0;
 const LEAST_THUMB: f32 = 24.0;
@@ -46,6 +53,8 @@ pub struct Board {
     pub is_code: bool,
     pub is_of_the_interface: bool,
     pub ruler: Option<Arc<dyn Ruler>>,
+    pub between: Option<Arc<Between>>,
+    pub becoming: Option<Arc<Becoming>>,
     headings: Option<Colouring>,
     kept: Arc<Kept>,
 }
@@ -101,9 +110,127 @@ impl Board {
             is_code: false,
             is_of_the_interface: false,
             ruler: measure.ruler.clone(),
+            between: None,
+            becoming: None,
             headings: None,
             kept: Arc::default(),
         }
+    }
+
+    #[must_use]
+    pub fn with_room_for_notes(self, has_room: bool, measure: &Measure) -> Self {
+        if !has_room {
+            return self;
+        }
+
+        let gutter = if self.gutter > 0.0 {
+            (self.digits as f32 * self.cell).round() + measure.of(BEFORE_THE_NUMBERS)
+        } else {
+            0.0
+        };
+        let x = self.area.x + gutter + measure.of(ASIDE_WITH_NOTES);
+        let wide = (self.area.right() - measure.of(BAR) - x).max(self.cell);
+
+        Self {
+            gutter,
+            text: Rect {
+                x,
+                width: wide,
+                ..self.text
+            },
+            columns: self
+                .columns
+                .map(|_| (wide / self.cell).floor().max(1.0) as usize),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn with_lines_between(self, between: Option<Arc<Between>>) -> Self {
+        Self {
+            between: between.filter(|between| !between.after.is_empty()),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn in_whole_lines(self) -> Self {
+        Self {
+            columns: None,
+            between: None,
+            becoming: None,
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn showing_what_it_becomes(self, becoming: Option<Arc<Becoming>>) -> Self {
+        Self { becoming, ..self }
+    }
+
+    pub fn what_it_becomes_in(
+        &self,
+        rows: &Rows<'_>,
+        row: Row,
+    ) -> Option<(&Becoming, Vec<Range<usize>>)> {
+        let becoming = self.becoming.as_deref()?;
+        let found = becoming.in_the_row(rows.text, row);
+
+        let wide = rows.column_of(row, row.end) + found.len() * becoming.wide;
+        let has_room = self.columns.is_none_or(|columns| wide <= columns);
+
+        (has_room && !found.is_empty()).then_some((becoming, found))
+    }
+
+    pub fn noted_at(
+        &self,
+        view: &Viewport,
+        text: &Rope,
+        notes: &Notes,
+        (x, y): (f32, f32),
+    ) -> Option<usize> {
+        let from = self.area.x + self.gutter;
+        let is_beside_the_text = x >= from && x < self.text.x;
+
+        if notes.is_empty() || !is_beside_the_text {
+            return None;
+        }
+
+        let (row, top) = self.row_at(view, text, y);
+
+        if notes.at(row.line).is_some() {
+            return Some(row.line);
+        }
+
+        let is_in_the_lower_half = y - top > self.row / 2.0;
+        let nearest = row.line + usize::from(is_in_the_lower_half);
+
+        [nearest, row.line, row.line + 1]
+            .into_iter()
+            .find(|line| notes.is_gone_before(*line))
+    }
+
+    pub fn rows_taken_by(&self, rows: &Rows<'_>, row: Row) -> usize {
+        1 + self
+            .between
+            .as_ref()
+            .map_or(0, |between| between.rows_after(rows, row))
+    }
+
+    fn tall_of(&self, rows: &Rows<'_>, row: Row) -> f32 {
+        self.rows_taken_by(rows, row) as f32 * self.row
+    }
+
+    pub fn places_of(&self, rows: &Rows<'_>, shown: &[Row]) -> Vec<usize> {
+        shown
+            .iter()
+            .scan(0, |place, row| {
+                let here = *place;
+
+                *place += self.rows_taken_by(rows, *row);
+                Some(here)
+            })
+            .collect()
     }
 
     #[must_use]
@@ -193,7 +320,14 @@ impl Board {
     pub fn x_of(&self, rows: &Rows<'_>, row: Row, at: usize, leans_ahead: bool) -> f32 {
         match self.set(rows.text, row, (at, "")) {
             Some(set) => set.x_of(at, leans_ahead),
-            None => rows.column_of(row, at) as f32 * self.cell,
+
+            None => {
+                let inserted = self
+                    .what_it_becomes_in(rows, row)
+                    .map_or(0, |(becoming, found)| becoming.inserted_before(&found, at));
+
+                (rows.column_of(row, at) + inserted) as f32 * self.cell
+            }
         }
     }
 
@@ -202,9 +336,14 @@ impl Board {
             .piece_under(rows.text, row, x)
             .or_else(|| self.set(rows.text, row, (row.start, "")));
         let Some(set) = set else {
-            let column = (x / self.cell).round().max(0.0);
+            let column = (x / self.cell).round().max(0.0) as usize;
+            let column = self
+                .what_it_becomes_in(rows, row)
+                .map_or(column, |(becoming, found)| {
+                    becoming.without_what_is_inserted(&found, column, |at| rows.column_of(row, at))
+                });
 
-            return (rows.at_column(row, column as usize), false);
+            return (rows.at_column(row, column), false);
         };
         let (place, leans_ahead) = set.place_at(x);
 
@@ -221,17 +360,20 @@ impl Board {
 
     fn furthest(&self, text: &Rope) -> (Row, f32) {
         let rows = self.rows(text);
-        let whole = (self.text.height / self.row).ceil().max(1.0) as usize;
         let mut row = rows.of(text.len());
 
-        for _ in 1..whole {
+        let mut taken = self.rows_taken_by(&rows, row);
+
+        while (taken as f32) * self.row < self.text.height {
             match rows.before(row) {
                 Some(before) => row = before,
                 None => return (row, 0.0),
             }
+
+            taken += self.rows_taken_by(&rows, row);
         }
 
-        (row, whole as f32 * self.row - self.text.height)
+        (row, taken as f32 * self.row - self.text.height)
     }
 
     pub fn can_scroll(&self, view: &Viewport, text: &Rope) -> (bool, bool) {
@@ -287,16 +429,22 @@ impl Board {
             };
 
             row = before;
-            top -= self.row;
+            top -= self.tall_of(&rows, before);
         }
 
-        while y >= top + self.row {
+        loop {
+            let tall = self.tall_of(&rows, row);
+
+            if y < top + tall {
+                break;
+            }
+
             let Some(after) = rows.after(row) else {
                 break;
             };
 
             row = after;
-            top += self.row;
+            top += tall;
         }
 
         (row, top)
@@ -323,12 +471,19 @@ impl Board {
             };
 
             first = before;
-            top -= self.row;
+            top -= self.tall_of(&rows, before);
         }
 
         let most = ((self.area.bottom() - top) / self.row).ceil().max(0.0) as usize;
+        let mut taken = 0;
+
         let shown = std::iter::successors(Some(first), |row| rows.after(*row))
-            .take(most)
+            .take_while(|row| {
+                let is_in_sight = taken < most;
+
+                taken += self.rows_taken_by(&rows, *row);
+                is_in_sight
+            })
             .collect();
 
         (top, shown)
@@ -360,6 +515,7 @@ impl Board {
         let (top, shown) = self.rows_shown(view, text);
 
         let place = shown.iter().position(|row| row.start == wanted.start)?;
+        let place = self.places_of(&rows, &shown)[place];
 
         let x = self.x_of(&rows, wanted, at, view.leans_ahead == Some(at));
 
@@ -377,7 +533,13 @@ impl Board {
             None => text.lines(),
         };
 
-        rows as f32 * self.row
+        let between = self.between.as_ref().map_or(0, |between| between.whole());
+
+        (rows + between) as f32 * self.row
+    }
+
+    const fn is_measured_in_lines(&self) -> bool {
+        self.columns.is_none() && self.between.is_none()
     }
 
     fn share_down(&self, view: &Viewport, text: &Rope) -> Option<f32> {
@@ -387,7 +549,7 @@ impl Board {
             return None;
         }
 
-        let share = if self.columns.is_none() {
+        let share = if self.is_measured_in_lines() {
             let place =
                 |line: usize, below: f32| line as f64 * f64::from(self.row) + f64::from(below);
             let line = text.line_of(view.top);
@@ -425,7 +587,7 @@ impl Board {
         let thumb = Rect::new(
             track.x + measure.of(4.0),
             (track.y + (track.height - tall) * share).round(),
-            wide - measure.of(6.0),
+            wide - measure.of(8.0),
             tall.round(),
         );
 
@@ -477,7 +639,11 @@ impl Viewport {
             self.below = below;
         } else {
             self.top = start;
-            self.below = self.below.clamp(0.0, board.row);
+
+            let rows = board.rows(text);
+            let tall = board.tall_of(&rows, rows.of(start));
+
+            self.below = self.below.clamp(0.0, tall);
         }
 
         if self.across != 0.0 {
@@ -497,13 +663,19 @@ impl Viewport {
         let mut row = rows.of(self.top.min(text.len()));
         let mut below = self.below + by;
 
-        while below >= board.row {
+        loop {
+            let tall = board.tall_of(&rows, row);
+
+            if below < tall {
+                break;
+            }
+
             let Some(after) = rows.after(row) else {
                 break;
             };
 
             row = after;
-            below -= board.row;
+            below -= tall;
         }
 
         while below < 0.0 {
@@ -513,7 +685,7 @@ impl Viewport {
             };
 
             row = before;
-            below += board.row;
+            below += board.tall_of(&rows, before);
         }
 
         self.top = row.start;
@@ -529,7 +701,7 @@ impl Viewport {
         let share = share.clamp(0.0, 1.0);
         let (furthest, below) = board.furthest(text);
 
-        if board.columns.is_none() {
+        if board.is_measured_in_lines() {
             let row = f64::from(board.row);
             let place = f64::from(share) * (furthest.line as f64 * row + f64::from(below));
 
@@ -601,7 +773,7 @@ impl Viewport {
             };
 
             row = before;
-            above += board.row;
+            above += board.tall_of(&rows, before);
         }
 
         above.min(most)
@@ -637,8 +809,8 @@ impl Viewport {
                     break;
                 };
 
+                place += board.rows_taken_by(&rows, row);
                 row = after;
-                place += 1;
             }
 
             let bottom = (place + 1) as f32 * board.row - self.below;

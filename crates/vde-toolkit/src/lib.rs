@@ -79,6 +79,10 @@ pub use crate::{
         Block, CarriedSign, DeskTile, Desktops, Dock, Docked, Half, Knob, LeafOfAModel, Lines,
         Model, Music, OnAMap, Ordered, Running, Small, THE_PARTS, THE_PROGRAMS, Tile, Told,
     },
+    editor::{
+        Between, EdgeMark, Hung as HungByALine, Margin, Moved, Noted, Notes, Noting,
+        Tint as LineTint,
+    },
     element::{
         Afloat, Area, Aside, BarButton, Before, Branch, Brought, Button, Calendar, Canvas, Cell,
         Choice, Closer, Column, Crumb, Dialog, Drawn, DropDown, Drops, Editor, Element, End,

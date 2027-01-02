@@ -1,0 +1,46 @@
+use std::collections::BTreeMap;
+
+use crate::{harbour::Pier, tide::Tide, Error};
+
+/// Departures of one day, sorted by time.
+#[derive(Debug, Clone, Default)]
+pub struct Timetable {
+    departures: BTreeMap<u32, Departure>,
+    is_winter: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Departure {
+    pub ferry: String,
+    pub pier: Pier,
+    pub seats: u16,
+}
+
+impl Timetable {
+    pub fn next(&self, now: u32) -> Option<&Departure> {
+        self.departures.range(now..).next().map(|(_, found)| found)
+    }
+
+    pub fn add(&mut self, minute: u32, departure: Departure) -> Result<(), Error> {
+        if minute >= 24 * 60 {
+            return Err(Error::NoSuchMinute(minute));
+        }
+
+        self.departures.insert(minute, departure);
+        Ok(())
+    }
+
+    // The low pier is closed while the water is below 40 cm.
+    pub fn without_low_water(&self, tide: &Tide) -> Self {
+        let departures = self
+            .departures
+            .iter()
+            .filter(|(minute, departure)| {
+                departure.pier != Pier::Low || tide.height(**minute) >= 40
+            })
+            .map(|(minute, departure)| (*minute, departure.clone()))
+            .collect();
+
+        Self { departures, ..*self }
+    }
+}

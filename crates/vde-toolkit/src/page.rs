@@ -482,6 +482,8 @@ enum LiesOn {
     Anything,
     Card,
     WhatIsOpened,
+    Band,
+    WarningBand,
 }
 
 #[derive(Default)]
@@ -3201,7 +3203,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let is_an_icon = button.text.is_empty();
         let is_opened = self.lies_on_what_is_opened();
         let is_on_what_is_raised = self.behind == wear.raised || is_opened;
-        let stands_out = is_on_what_is_raised || self.behind == ground_of_a_card(&wear);
+        let stands_out = is_on_what_is_raised
+            || self.behind == ground_of_a_card(&wear)
+            || matches!(self.lies_on, LiesOn::Band);
 
         let (rest, over, ink) = match (button.is_main, is_an_icon) {
             (true, _) if !can_be_pressed => {
@@ -3222,6 +3226,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 let lifted = areas::ground_of_a_button_on_what_is_opened(&wear);
 
                 (lifted, mixed(lifted, wear.text, 0.07), wear.text)
+            }
+
+            (false, false) if matches!(self.lies_on, LiesOn::WarningBand) => {
+                let tinted = mixed(self.behind, wear.warning, 0.2);
+
+                (tinted, mixed(tinted, wear.text, 0.07), wear.text)
             }
 
             (false, false) if stands_out => {
@@ -4196,7 +4206,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     }
 
     const fn lies_in_a_card(&self) -> bool {
-        !matches!(self.lies_on, LiesOn::Anything)
+        matches!(self.lies_on, LiesOn::Card | LiesOn::WhatIsOpened)
     }
 
     fn ground_of_a_field(&self) -> Rgb {
@@ -5216,7 +5226,10 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Answer(_) => row(prompts::ANSWER),
         Element::Plane(_) => 0.0,
         Element::Grid(grid) => grid.tall.map_or(0.0, |tall| measure.of(tall)),
-        Element::Editor(editor) => editor.tall.map_or(0.0, |tall| measure.of(tall)),
+        Element::Editor(editor) => match editor.margin.shows_at_most {
+            Some(most) => editor::tall_with_a_few_rows(editor, most, width, measure),
+            None => editor.tall.map_or(0.0, |tall| measure.of(tall)),
+        },
         Element::Low(most, _, inner) => tall(inner, width, measure).min(measure.of(*most)),
 
         Element::Sideways(_, inner) => {
@@ -5630,7 +5643,7 @@ pub fn stretches<M>(element: &Element<M>) -> bool {
         Element::Answered(answered) => stretches(&answered.body),
 
         Element::Grid(grid) => grid.tall.is_none(),
-        Element::Editor(editor) => editor.tall.is_none(),
+        Element::Editor(editor) => editor.tall.is_none() && editor.margin.shows_at_most.is_none(),
         Element::Several(_, all) => all.iter().any(stretches),
 
         Element::AtMost(_, inner)

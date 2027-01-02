@@ -35,6 +35,7 @@ impl Keeper {
     pub fn started(
         remembered_at: Option<PathBuf>,
         recent_at: Option<PathBuf>,
+        settings_at: Option<PathBuf>,
         failed: impl Fn(String) + Send + 'static,
     ) -> Self {
         let (chosen, to_keep) = channel::<Keep>();
@@ -78,9 +79,14 @@ impl Keeper {
                 }
 
                 let kept = editor.map(|(before, now)| {
-                    Settings::change(|settings| {
+                    let change = |settings: &mut Settings| {
                         settings.editor = with_what_changed(settings.editor, before, now);
-                    })
+                    };
+
+                    match &settings_at {
+                        Some(place) => Settings::change_at(place, change),
+                        None => Settings::change(change),
+                    }
                 });
 
                 if let Some(Err(error)) = kept {
