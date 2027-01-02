@@ -69,7 +69,7 @@ fn scene(looks: Looks) -> Scene {
     let texts = TEXTS.iter().enumerate().map(|(nth, text)| Shape::Text {
         x,
         y: y + 20.0 * nth as f32,
-        text: (*text).to_owned(),
+        text: (*text).into(),
         size,
         tint,
         behind,
@@ -256,7 +256,7 @@ fn a_text_that_only_moves_down_or_is_coloured_anew_is_not_set_again() {
             shapes: vec![Shape::Text {
                 x: 4.0,
                 y: looks,
-                text: TEXTS[0].to_owned(),
+                text: TEXTS[0].into(),
                 size: Written::Plain,
                 tint: Tint::solid(Rgb::new(looks as u8, 9, 9)),
                 behind: Rgb::new(looks as u8, 0, 0),

@@ -1,4 +1,4 @@
-use std::{fmt, sync::Arc};
+use std::{borrow::Cow, fmt, sync::Arc};
 
 use unicode_segmentation::UnicodeSegmentation;
 use vde_core::{Columns, LetterSpan, columns};
@@ -295,22 +295,24 @@ impl Measure {
     }
 
     pub fn fitted_as(&self, size: Size, is_bold: bool, text: &str, width: f32) -> String {
-        self.fitted_with_its_width(size, is_bold, text, width).0
+        self.fitted_with_its_width(size, is_bold, text, width)
+            .0
+            .into_owned()
     }
 
-    pub fn fitted_with_its_width(
+    pub fn fitted_with_its_width<'a>(
         &self,
         size: Size,
         is_bold: bool,
-        text: &str,
+        text: &'a str,
         width: f32,
-    ) -> (String, f32) {
+    ) -> (Cow<'a, str>, f32) {
         const CUT: char = '…';
 
         let whole = self.width_as(size, is_bold, text);
 
         if whole <= width {
-            return (text.to_owned(), whole);
+            return (Cow::Borrowed(text), whole);
         }
 
         let cut_at = |end: usize| format!("{}{CUT}", &text[..end]);
@@ -321,7 +323,7 @@ impl Measure {
         let fitted = end.map(cut_at).unwrap_or_default();
         let taken = self.width_as(size, is_bold, &fitted);
 
-        (fitted, taken)
+        (Cow::Owned(fitted), taken)
     }
 
     pub fn wrapped(&self, size: Size, text: &str, width: f32, most: usize) -> Arc<[String]> {

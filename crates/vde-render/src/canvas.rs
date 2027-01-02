@@ -818,7 +818,7 @@ mod tests {
             vec![Shape::Text {
                 x: 0.0,
                 y: 0.0,
-                text: "H".to_owned(),
+                text: "H".into(),
                 size: Written::Plain,
                 tint: Tint::solid(Rgb::new(255, 255, 255)),
                 behind: Rgb::new(0, 0, 0),
@@ -1240,7 +1240,7 @@ mod tests {
             let letter = Shape::Text {
                 x: 4.0,
                 y: 4.0,
-                text: "H".to_owned(),
+                text: "H".into(),
                 size: Written::Large,
                 tint: Tint::solid(ink),
                 behind,
@@ -1293,7 +1293,7 @@ mod tests {
                     shapes: vec![Shape::Text {
                         x: 0.0,
                         y: 0.0,
-                        text: (start..).take(32).collect(),
+                        text: (start..).take(32).collect::<String>().into(),
                         size: Written::Large,
                         tint: Tint::solid(Rgb::new(255, 255, 255)),
                         behind: Rgb::new(0, 0, 0),

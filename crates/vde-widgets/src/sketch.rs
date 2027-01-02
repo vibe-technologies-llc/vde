@@ -380,7 +380,7 @@ impl<'a> Sketch<'a> {
         self.shapes.push(Shape::Text {
             x: x.round(),
             y: y.round(),
-            text: text.to_owned(),
+            text: text.into(),
             size: ink.size,
             tint: Tint::solid(ink.colour),
             behind: ink.behind,

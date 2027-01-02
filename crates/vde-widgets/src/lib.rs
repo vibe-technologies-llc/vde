@@ -52,7 +52,7 @@ pub use crate::{
     scrollbar::{Position, Scrollbar, ScrollbarShown, Stirred},
     shape::{
         Along, Coming, Entrance, Gaps, Glider, Hop, Icon, Joint, Lettered, Moving, SetLine, Shape,
-        Tint, Word,
+        SharedText, Tint, Word,
     },
     sketch::{Ink, Sketch, named},
     split::{Divider, Landing, Parted, Side, Split, SplitShape},
