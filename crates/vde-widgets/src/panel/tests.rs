@@ -459,13 +459,50 @@ fn a_click_does_what_it_is_on_and_what_is_changed_can_be_put_back() {
     assert!(!stand.settings.is_loud);
 }
 
+fn slid_up_to(most: f64, unit: &'static str) -> Number {
+    Number {
+        value: 0.5,
+        least: 0.0,
+        most,
+        step: 0.5,
+        unit,
+        is_whole: false,
+        is_slid: true,
+        is_said_at_the_end: false,
+    }
+}
+
+#[test]
+fn a_slider_leaves_room_for_the_longest_number_it_can_say() {
+    let measure = Measure::like(1.0, 8.0, 17.0);
+    let rect = Rect::new(10.0, 0.0, 240.0, 30.0);
+
+    let short = slid_up_to(1.0, "%");
+    let long = slid_up_to(12_000.0, "px");
+
+    let room_beside = |number: &Number| rect.right() - track_of(rect, number, &measure).right();
+
+    assert!(room_beside(&long) > measure.width_of(&long.at(12_000.0).shown()));
+    assert!(room_beside(&long) > room_beside(&short));
+
+    assert_eq!(room_beside(&long), room_beside(&long.at(12_000.0)));
+    assert_eq!(
+        room_beside(&short),
+        room_beside(&slid_up_to(100.0, "%").at(1.0))
+    );
+}
+
 #[test]
 fn a_slider_follows_the_pointer_until_it_lets_go() {
     let mut stand = Stand::new();
 
     let mut panel = stand.panel_on("opacity");
 
-    let track = track_of(stand.control(&panel, "opacity"), &stand.measure);
+    let track = track_of(
+        stand.control(&panel, "opacity"),
+        &slid_up_to(1.0, "%"),
+        &stand.measure,
+    );
     let y = track.y + 1.0;
 
     assert!(panel.is_a_slider_at(track.x + 5.0, y, &stand.around()));

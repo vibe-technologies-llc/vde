@@ -159,8 +159,12 @@ pub fn steps(rect: Rect) -> (Rect, Rect) {
     )
 }
 
-pub fn track_of(rect: Rect, measure: &Measure) -> Rect {
-    let told = measure.width_of(&sample_points()) + measure.of(18.0);
+pub fn track_of(rect: Rect, number: &Number, measure: &Measure) -> Rect {
+    let widest = [number.value, number.least, number.most]
+        .map(|value| measure.width_of(&number.at(value).shown()))
+        .into_iter()
+        .fold(measure.width_of(&sample_points()), f32::max);
+    let told = widest + measure.of(18.0);
     let tall = measure.of(4.0);
 
     Rect::new(
@@ -339,7 +343,7 @@ pub fn draw_control(
         }
 
         Control::Number(number) if number.is_slid => {
-            let track = track_of(rect, on.measure);
+            let track = track_of(rect, number, on.measure);
             let left = track.right() + on.of(12.0);
             let value = Rect {
                 x: left,
@@ -767,7 +771,7 @@ pub fn draw_a_touched_slider(
     on: &mut Sketch<'_>,
 ) {
     let wear = *on.wear;
-    let track = track_of(rect, on.measure);
+    let track = track_of(rect, number, on.measure);
     let share = number.share();
 
     let done = (track.width * share).round();

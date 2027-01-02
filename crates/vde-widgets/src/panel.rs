@@ -1350,9 +1350,11 @@ impl Panel {
         x: f32,
         around: &Around<'_>,
     ) -> Option<Asked> {
-        let track = track_of(control, around.measure);
+        let number = field.control.number()?;
+        let track = track_of(control, &number, around.measure);
         let share = f64::from((x - track.x) / track.width);
-        let wanted = field.control.number()?.at_a_share(share)?;
+
+        let wanted = number.at_a_share(share)?;
 
         if !wanted.is_said_at_the_end {
             return Some(changed(&field.key, wanted.said()));
@@ -1703,8 +1705,8 @@ fn hit_in(
     }
 
     match &field.control {
-        Control::Number(Number { is_slid: true, .. }) => {
-            let track = track_of(control, measure);
+        Control::Number(number) if number.is_slid => {
+            let track = track_of(control, number, measure);
 
             if x > track.right() + measure.of(10.0) {
                 Hit::Value(place)

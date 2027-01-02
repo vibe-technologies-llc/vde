@@ -180,7 +180,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         let typed = self.number_typed(&key, number, is_focused);
         let wide = typed.wide(self.on.measure);
-        let most = control.right() - track_of(control, self.on.measure).right();
+        let most = control.right() - track_of(control, number, self.on.measure).right();
 
         let box_wide = (wide + 2.0 * self.on.of(AROUND)).min(most);
         let tall = self.on.of(TALL).min(control.height);

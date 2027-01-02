@@ -3701,7 +3701,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
                 let deed = Deed::Slide {
                     number: *number,
-                    track: track_of(at, self.on.measure),
+                    track: track_of(at, number, self.on.measure),
                     slid: slid.clone(),
                 };
 
@@ -3948,7 +3948,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         colour: Rgb,
         who: u64,
     ) {
-        let beside = rect.width - track_of(rect, self.on.measure).width;
+        let beside = rect.width - track_of(rect, number, self.on.measure).width;
         let along = Rect {
             width: rect.width + if has_its_value { 0.0 } else { beside },
             ..rect
@@ -3962,7 +3962,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         };
         let deed = Deed::Slide {
             number: *number,
-            track: track_of(along, self.on.measure),
+            track: track_of(along, number, self.on.measure),
             slid: slid.clone(),
         };
         let shown = self
