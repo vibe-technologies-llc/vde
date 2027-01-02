@@ -18,7 +18,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 
 - Begun: the PDF reader, the color picker, the
   keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
-- Begun on a third computer: the phone as a touchpad, a keyboard and a remote for a talk, FTP and SFTP in `vde-fetching`, programs left out of a tunnel of WireGuard or only they within, a check that no window goes without, and official warnings in `vde-weather`.
+- Begun on a third computer: the phone as a touchpad, a keyboard and a remote for a talk, FTP and SFTP in `vde-fetching`, programs left out of a tunnel of WireGuard or only they within, and a check that no window goes without.
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
   backup and the PDF reader (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
@@ -332,14 +332,8 @@ The small ones come first, as they are of use soonest.
 - [S] A tunnel of WireGuard by QR code held before the camera. From a picture it is read already.
 - [S] The block of a tunnel tried for weeks on a real computer: as it sleeps and wakes, from a dock to Wi-Fi, with providers whose servers change their address, with a hotel's sign-in page, and with `systemd-resolved` and without.
   The tests in namespaces know a cable, one peer and a NetworkManager without a resolver of its own.
-- [M] `vde-weather`: the panel tile, the weather in the taskbar and on the lock screen, and official warnings. The window is there and keeps its places and units
-  in `[weather]` of the settings. Settled: the tile and the lock screen say it in a sentence, "Dry until 15:45, then rain", for who wants it there; in the window a
-  warning takes the place of the sentence in the list of places and stands above the day, as in the chosen drawing. Official
-  warnings are not in Open-Meteo; free keyless CAP/GeoJSON sources cover large regions: US NWS (`api.weather.gov/alerts/active`, US only, sends rounded coordinates
-  or zone and `User-Agent`, asks for a `User-Agent` header), MeteoAlarm (`api.meteoalarm.org` OGC EDR / GeoJSON and country Atom-CAP feeds, 30+ European countries,
-  sends country or rounded coordinates, asks for attribution to EUMETNET/national services), and the WMO SWIC CAP directory / national CAP feeds (such as MET Norway
-  `alert.met.no/feed`, sends country/feed request and `User-Agent`, asks for attribution and adherence to each service's terms). None covers the whole world alone,
-  so regional routing by country code with clear attribution is needed.
+- [M] `vde-weather`: the panel tile, the weather in the taskbar and on the lock screen. The window is there, with the official warnings, and keeps its places and units
+  in `[weather]` of the settings. Settled: the tile and the lock screen say it in a sentence, "Dry until 15:45, then rain", for who wants it there; a warning takes the place of the sentence.
 - [M] `vde-scan`: paper made into pictures and PDF. Scanners on the network and on USB without drivers, by eSCL (AirScan) and IPP over USB, which nearly all of the last ten years speak; older ones need SANE,
   which is C, and are told of as not supported. The preview with the frame found by itself, several pages by the feeder or one after another, straightened, cleaned of shadows, empty backs left out, turned and put in order. Letters read from it
   (`ocrs`, pure Rust) so that the PDF can be searched. A phone of section 9 is a scanner too.

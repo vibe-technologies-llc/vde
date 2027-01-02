@@ -1450,6 +1450,7 @@ fn meteoalarm_prefilters_by_geocode_sorts_by_severity_and_rejects_foreign_cap_or
     let fetched = client.fetch_warnings(&target, &stop).unwrap();
 
     assert_eq!(fetched.warnings.len(), 2);
+    assert!(!fetched.complete);
 
     let paths: Vec<String> = server.requests().into_iter().map(|req| req.path).collect();
 

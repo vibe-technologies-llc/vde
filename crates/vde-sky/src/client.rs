@@ -325,7 +325,12 @@ impl SkyClient {
                 let mut records = Vec::new();
 
                 for cap_url in cap_urls {
-                    if !self.is_allowed_cap_url(&cap_url) || !seen_urls.insert(cap_url.clone()) {
+                    if !seen_urls.insert(cap_url.clone()) {
+                        continue;
+                    }
+
+                    if !self.is_allowed_cap_url(&cap_url) {
+                        complete = false;
                         continue;
                     }
 
@@ -362,7 +367,7 @@ impl SkyClient {
         let ttl = REFRESH_INTERVAL.as_secs() as i64;
 
         if let Some(cached) = self.country_feeds.lock().get(url)
-            && now.as_second() - cached.fetched_at.as_second() < ttl
+            && (0..ttl).contains(&(now.as_second() - cached.fetched_at.as_second()))
         {
             return Ok(cached.entries.clone());
         }
