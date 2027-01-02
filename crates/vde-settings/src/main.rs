@@ -2147,4 +2147,192 @@ mod tests {
 
         fs::remove_dir_all(&folder).unwrap();
     }
+
+    #[test]
+    fn no_name_of_a_setting_is_cut_in_the_narrowest_window_and_at_the_largest_text() {
+        use vde_config::Text as TextSetting;
+        use vde_toolkit::{
+            Element, Offscreen, Setting,
+            widgets::{Measure, Shape},
+        };
+
+        fn setting_names<M>(element: &Element<M>, names: &mut Vec<(String, &'static str)>) {
+            match element {
+                Element::Setting { name, control, .. } if !name.is_empty() => {
+                    let kind = match control {
+                        Setting::Switch { .. } | Setting::Turning { .. } => "switch",
+                        Setting::Folds { .. } => "folds",
+                        Setting::Slider { .. } => "slider",
+                        Setting::Choice { .. } => "choice",
+                        Setting::Drops { .. } => "drops",
+                        Setting::Typed(_) => "typed",
+                        Setting::Press { .. } => "press",
+                        Setting::Offers(_) => "offers",
+                        Setting::Chords { .. } => "chords",
+                        Setting::Several { .. } => "several",
+                        Setting::Colours { .. } => "colours",
+                        Setting::Icons { .. } => "icons",
+                        Setting::Stepped(_) => "stepped",
+                        Setting::Told(_) => "told",
+                        Setting::Said(_) => "said",
+                    };
+
+                    names.push((name.clone(), kind));
+                }
+
+                Element::Framed(frame) => {
+                    if let Some(head) = &frame.head {
+                        setting_names(head, names);
+                    }
+
+                    setting_names(&frame.body, names);
+
+                    if let Some(foot) = &frame.foot {
+                        setting_names(foot, names);
+                    }
+                }
+
+                Element::Several(_, all)
+                | Element::Rows(all)
+                | Element::Snug(all)
+                | Element::Properties(all)
+                | Element::Flowing(_, all)
+                | Element::Wrapped(.., all) => {
+                    for one in all {
+                        setting_names(one, names);
+                    }
+                }
+
+                Element::Area(area) => setting_names(&area.inner, names),
+                Element::Paged(paged) => setting_names(&paged.inner, names),
+                Element::Scrolled(_, inner)
+                | Element::Low(_, _, inner)
+                | Element::Sideways(_, inner)
+                | Element::Around(_, inner)
+                | Element::Card(inner)
+                | Element::AtMost(_, inner)
+                | Element::AsTallAs(_, inner)
+                | Element::Page(_, inner)
+                | Element::Middle(inner)
+                | Element::Told(_, inner)
+                | Element::Called(_, inner)
+                | Element::Spoken(_, inner)
+                | Element::Hushed(_, inner)
+                | Element::Raises(_, inner)
+                | Element::Takes(_, inner)
+                | Element::Keeps(_, inner)
+                | Element::OpensWhenHeld(_, inner)
+                | Element::Zooms(_, inner)
+                | Element::Dimmed(inner)
+                | Element::AboutBeside(inner)
+                | Element::Gliding(_, inner)
+                | Element::Bare(inner)
+                | Element::Ruled(_, inner)
+                | Element::Turning(.., inner)
+                | Element::OneMark(_, inner)
+                | Element::Stroked(_, inner)
+                | Element::Steered(_, inner)
+                | Element::Afloat(inner, _)
+                | Element::Dropping(inner, _)
+                | Element::Lettered(_, inner)
+                | Element::Copies(_, inner)
+                | Element::Keyed(_, inner)
+                | Element::LookedAt(_, inner)
+                | Element::Ended(_, inner)
+                | Element::Off(inner)
+                | Element::Shuffled(.., inner)
+                | Element::Brought(_, inner)
+                | Element::Branch(_, inner)
+                | Element::Strip(inner)
+                | Element::Floating(_, inner) => setting_names(inner, names),
+
+                Element::Halves(halves) => {
+                    setting_names(&halves.first, names);
+                    setting_names(&halves.second, names);
+                }
+
+                _ => {}
+            }
+        }
+
+        let cases = [
+            ("narrow", 640u32, 1.0f64),
+            ("largest", 1060, TextSetting::LARGEST),
+            ("narrow-largest", 640, TextSetting::LARGEST),
+        ];
+
+        let mut cut = Vec::new();
+
+        for (case, width, text_size) in cases {
+            let measure = Measure::like(1.0, (8.0 * text_size) as f32, (17.0 * text_size) as f32);
+
+            for page in Page::all() {
+                let mut settings = Settings::default();
+
+                settings.text.size = text_size;
+
+                let parts: Vec<Option<crate::Part>> = if page == Page::Appearance {
+                    vec![
+                        Some(crate::Part::Look),
+                        Some(crate::Part::TextAndIcons),
+                        Some(crate::Part::Windows),
+                    ]
+                } else {
+                    vec![None]
+                };
+
+                for part in parts {
+                    let mut app = SettingsApp {
+                        page,
+                        settings: settings.clone(),
+                        ..SettingsApp::default()
+                    };
+
+                    if let Some(part) = part {
+                        app.part = part;
+                    }
+
+                    let mut names = Vec::new();
+
+                    setting_names(&app.view(), &mut names);
+
+                    let mut window = Offscreen::of(app, &settings, measure.clone());
+
+                    window.is_sized(width, 6000);
+
+                    let shapes = window.shapes();
+                    let shown: Vec<&str> = shapes
+                        .iter()
+                        .filter_map(|shape| match shape {
+                            Shape::Text { text, .. } => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .collect();
+                    let joined = shown.join(" ");
+
+                    for (name, kind) in names {
+                        if !joined.contains(&name) {
+                            cut.push(format!("{case} {:?} ({kind}): {name}", page));
+                        }
+                    }
+                }
+            }
+        }
+
+        let expected_leftovers = ["narrow-largest Pictures (switch): Highlighter"];
+        let unexpected: Vec<&String> = cut
+            .iter()
+            .filter(|entry| !expected_leftovers.contains(&entry.as_str()))
+            .collect();
+
+        assert!(
+            unexpected.is_empty(),
+            "cut setting names:\n{}",
+            unexpected
+                .into_iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
 }

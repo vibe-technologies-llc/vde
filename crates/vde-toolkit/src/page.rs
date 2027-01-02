@@ -3130,7 +3130,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         rect: Rect,
         who: u64,
     ) {
-        let is_below = is_below_its_name((name, about), control, rect.width, self.on.measure);
+        let is_below = is_below_its_name(
+            (name, about),
+            control,
+            before.is_some(),
+            rect.width,
+            self.on.measure,
+        );
         let (told, at, ends) = if is_below {
             let (wide, tall) = size_below(control, rect.width, self.on.measure);
             let top = rect.bottom() - tall - self.on.of(BEFORE_THE_TEXT);
@@ -3166,8 +3172,15 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             (sign, pressed)
         });
 
+        let name_lines = lines_of_a_name(
+            (name, about),
+            control,
+            before.is_some(),
+            rect.width,
+            self.on.measure,
+        );
         let lines = lines_of_an_about(
-            about,
+            (name, about),
             control,
             before.is_some(),
             rect.width,
@@ -3175,11 +3188,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         );
 
         self.draw_told(
-            (name, about, &lines),
+            (name, &name_lines, about, &lines),
             told,
             before_at.map_or(ends, |(_, pressed)| pressed.x),
         );
-        self.draw_the_control((name, control), at, rect, who);
+        self.draw_the_control((name, control, is_below), at, rect, who);
         self.call_the_control((name, about), control, rect, who);
 
         if let Some((sign, pressed)) = before_at {
@@ -3253,7 +3266,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
     fn draw_the_control(
         &mut self,
-        (name, control): (&str, &Setting<M>),
+        (name, control, is_below): (&str, &Setting<M>, bool),
         at: Rect,
         rect: Rect,
         who: u64,
@@ -3291,7 +3304,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Setting::Choice { options, chosen } => {
                 let menu = menu_of_a_choice(options, *chosen);
 
-                self.draw_what_drops((Lead::Nothing, chosen_of(options, *chosen)), true, at, who);
+                self.draw_what_drops(
+                    (Lead::Nothing, chosen_of(options, *chosen)),
+                    !is_below,
+                    at,
+                    who,
+                );
                 self.target(who, at, Deed::OpenTheMenu, Some(menu));
                 (Rect::default(), Deed::Nothing)
             }
@@ -3343,7 +3361,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     Drops::Menu(_) | Drops::Leaf(_) => (Lead::Nothing, drops),
                 };
 
-                self.draw_what_drops((lead, text), !name.is_empty(), at, who);
+                self.draw_what_drops((lead, text), !name.is_empty() && !is_below, at, who);
 
                 if let Drops::Menu(menu) | Drops::Dotted(_, menu) = drops {
                     self.target(who, at, Deed::OpenTheMenu, Some(menu.clone()));
@@ -3405,8 +3423,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             }
 
             Setting::Told(text) => {
-                self.on
-                    .right(at, text, Ink::of(wear.faint, self.behind).small());
+                let ink = Ink::of(wear.faint, self.behind).small();
+
+                if is_below {
+                    self.on.left(at, text, ink);
+                } else {
+                    self.on.right(at, text, ink);
+                }
+
                 (Rect::default(), Deed::Nothing)
             }
 
@@ -3564,44 +3588,84 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.target(who, rect, deed, None);
     }
 
-    fn draw_told(&mut self, (name, about, lines): (&str, &str, &[String]), rect: Rect, until: f32) {
+    fn draw_told(
+        &mut self,
+        (name, name_lines, about, lines): (&str, &[String], &str, &[String]),
+        rect: Rect,
+        until: f32,
+    ) {
         let wear = *self.on.wear;
         let width = (until - rect.x - self.on.of(ASIDE)).max(0.0);
         let row = Rect { width, ..rect };
+        let name_step = line_height(Size::Plain, self.on.measure).round();
+        let more_name = name_lines.len().saturating_sub(1) as f32 * name_step;
 
         if about.is_empty() {
-            let ink = if self.tells_facts {
-                wear.faint
-            } else {
-                wear.text
-            };
+            let ink = Ink::of(
+                if self.tells_facts {
+                    wear.faint
+                } else {
+                    wear.text
+                },
+                self.behind,
+            );
 
-            self.on.left(row, name, Ink::of(ink, self.behind));
+            if name_lines.is_empty() {
+                self.on.left(row, name, ink);
+                return;
+            }
+
+            let total = name_lines.len() as f32 * name_step;
+            let top = (row.y + (row.height - total) / 2.0).round();
+
+            for (place, line) in name_lines.iter().enumerate() {
+                let at = Rect {
+                    y: top + place as f32 * name_step,
+                    height: name_step,
+                    ..row
+                };
+
+                self.on.left(at, line, ink);
+            }
+
             return;
         }
 
         let further = tall_of_a_further_line(self.on.measure);
         let more = lines.len().saturating_sub(1) as f32 * further;
-        let half = ((rect.height - more) / 2.0).round();
+        let half = ((rect.height - more_name - more) / 2.0).round();
         let letters = (self.on.measure.plain.height + self.on.measure.small.height) / 2.0;
 
         let nearer = self
             .on
             .of(if self.lies_in_a_card() { 4.0 } else { 3.0 })
             .min(((half - letters) / 2.0).max(0.0).round());
+        let name_ink = Ink::of(wear.text, self.behind);
 
-        self.on.left(
-            Rect {
-                y: row.y + nearer,
-                height: half,
-                ..row
-            },
-            name,
-            Ink::of(wear.text, self.behind),
-        );
+        if name_lines.is_empty() {
+            self.on.left(
+                Rect {
+                    y: row.y + nearer,
+                    height: half,
+                    ..row
+                },
+                name,
+                name_ink,
+            );
+        } else {
+            for (place, line) in name_lines.iter().enumerate() {
+                let at = Rect {
+                    y: row.y + nearer + place as f32 * name_step,
+                    height: half,
+                    ..row
+                };
+
+                self.on.left(at, line, name_ink);
+            }
+        }
 
         let first = Rect {
-            y: row.y + half - nearer,
+            y: row.y + half - nearer + more_name,
             height: half,
             ..row
         };
@@ -4066,7 +4130,7 @@ fn lines_of_prose(text: &Text, width: f32, measure: &Measure) -> Arc<[String]> {
 
 fn tall_of_a_many_row(tall: f32, measure: &Measure) -> f32 {
     if tall > 0.0 {
-        measure.of(tall).max(measure.plain.height)
+        measure.of(tall).max(line_height(Size::Plain, measure))
     } else {
         0.0
     }
@@ -4142,58 +4206,140 @@ fn lines_of_several<M>(
     (per_line, per_line as f32 * widest)
 }
 
-fn is_below_its_name<M>(
-    (name, about): (&str, &str),
-    control: &Setting<M>,
-    width: f32,
-    measure: &Measure,
-) -> bool {
-    let least = match control {
-        Setting::Several { .. } | Setting::Colours { .. } => size_of(control, measure).0,
-
-        _ => return false,
-    };
-
-    if name.is_empty() {
-        return false;
-    }
-
-    let told = measure
-        .width_of(name)
-        .max(measure.width_in(Size::Small, about));
-    let beside = told.ceil() + measure.of(ASIDE + UNDO + BEFORE_THE_TEXT);
-
-    least + beside > width
-}
-
-fn lines_of_an_about<M>(
-    about: &str,
+fn words_room_beside<M>(
     control: &Setting<M>,
     has_a_sign_before: bool,
     width: f32,
     measure: &Measure,
-) -> Arc<[String]> {
-    const MOST_LINES: usize = 3;
-
-    let keeps_its_size = matches!(
-        control,
-        Setting::Switch { .. }
-            | Setting::Turning { .. }
-            | Setting::Told(_)
-            | Setting::Slider { .. }
-            | Setting::Drops { .. }
-    );
-
-    if about.is_empty() || !keeps_its_size {
-        return Arc::default();
-    }
-
+) -> f32 {
+    let wanted = size_of(control, measure).0;
+    let beyond = if matches!(control, Setting::Drops { .. } | Setting::Choice { .. }) {
+        measure.of(ASIDE)
+    } else {
+        0.0
+    };
     let before = if has_a_sign_before {
         measure.of(UNDO + BEFORE_THE_TEXT)
     } else {
         0.0
     };
-    let room = width - size_of(control, measure).0 - before - measure.of(ASIDE);
+
+    width - wanted + beyond - before - measure.of(ASIDE)
+}
+
+fn is_below_its_name<M>(
+    (name, about): (&str, &str),
+    control: &Setting<M>,
+    has_a_sign_before: bool,
+    width: f32,
+    measure: &Measure,
+) -> bool {
+    if name.is_empty()
+        || matches!(
+            control,
+            Setting::Switch { .. } | Setting::Turning { .. } | Setting::Folds { .. }
+        )
+    {
+        return false;
+    }
+
+    if matches!(control, Setting::Several { .. } | Setting::Colours { .. }) {
+        let least = size_of(control, measure).0;
+        let told = measure
+            .width_of(name)
+            .max(measure.width_in(Size::Small, about));
+        let beside = told.ceil() + measure.of(ASIDE + UNDO + BEFORE_THE_TEXT);
+
+        return least + beside > width;
+    }
+
+    let room = words_room_beside(control, has_a_sign_before, width, measure);
+
+    if measure.width_of(name).ceil() > room {
+        return true;
+    }
+
+    !about.is_empty() && measure.wrapped(Size::Small, about, room.max(1.0), 3).len() > 2
+}
+
+fn room_for_words<M>(
+    (name, about): (&str, &str),
+    control: &Setting<M>,
+    has_a_sign_before: bool,
+    width: f32,
+    measure: &Measure,
+) -> (bool, f32) {
+    let is_below = is_below_its_name((name, about), control, has_a_sign_before, width, measure);
+    let before = if has_a_sign_before {
+        if is_below {
+            measure.of(UNDO)
+        } else {
+            measure.of(UNDO + BEFORE_THE_TEXT)
+        }
+    } else {
+        0.0
+    };
+
+    let room = if is_below {
+        width - before - measure.of(ASIDE)
+    } else {
+        words_room_beside(control, has_a_sign_before, width, measure)
+    };
+
+    (is_below, room)
+}
+
+fn lines_of_a_name<M>(
+    (name, about): (&str, &str),
+    control: &Setting<M>,
+    has_a_sign_before: bool,
+    width: f32,
+    measure: &Measure,
+) -> Arc<[String]> {
+    if name.is_empty() {
+        return Arc::default();
+    }
+
+    let (_, room) = room_for_words((name, about), control, has_a_sign_before, width, measure);
+
+    if measure.width_of(name) <= room {
+        return Arc::default();
+    }
+
+    measure.wrapped(Size::Plain, name, room.max(1.0), MOST_LINES)
+}
+
+fn lines_of_an_about<M>(
+    (name, about): (&str, &str),
+    control: &Setting<M>,
+    has_a_sign_before: bool,
+    width: f32,
+    measure: &Measure,
+) -> Arc<[String]> {
+    if about.is_empty() {
+        return Arc::default();
+    }
+
+    let (is_below, room) =
+        room_for_words((name, about), control, has_a_sign_before, width, measure);
+
+    let keeps_its_size = is_below
+        || matches!(
+            control,
+            Setting::Switch { .. }
+                | Setting::Turning { .. }
+                | Setting::Told(_)
+                | Setting::Slider { .. }
+                | Setting::Drops { .. }
+                | Setting::Choice { .. }
+                | Setting::Offers(_)
+                | Setting::Press { .. }
+                | Setting::Typed(_)
+        );
+
+    if !keeps_its_size {
+        return Arc::default();
+    }
 
     if measure.width_in(Size::Small, about) <= room {
         return Arc::default();
@@ -4206,18 +4352,42 @@ fn tall_of_a_further_line(measure: &Measure) -> f32 {
     line_height(Size::Small, measure).round()
 }
 
-fn taller_for_an_about<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
+fn is_a_row_with_its_control_below<M>(element: &Element<M>, width: f32, measure: &Measure) -> bool {
+    matches!(
+        element.bare(),
+        Element::Setting { name, about, control, before }
+            if is_below_its_name((name, about), control, before.is_some(), width, measure)
+    )
+}
+
+fn taller_for_a_name<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
     let Element::Setting {
+        name,
         about,
         control,
         before,
-        ..
     } = element.bare()
     else {
         return 0.0;
     };
 
-    let lines = lines_of_an_about(about, control, before.is_some(), width, measure).len();
+    let lines = lines_of_a_name((name, about), control, before.is_some(), width, measure).len();
+
+    lines.saturating_sub(1) as f32 * line_height(Size::Plain, measure).round()
+}
+
+fn taller_for_an_about<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
+    let Element::Setting {
+        name,
+        about,
+        control,
+        before,
+    } = element.bare()
+    else {
+        return 0.0;
+    };
+
+    let lines = lines_of_an_about((name, about), control, before.is_some(), width, measure).len();
 
     lines.saturating_sub(1) as f32 * tall_of_a_further_line(measure)
 }
@@ -4235,7 +4405,7 @@ fn size_below<M>(control: &Setting<M>, width: f32, measure: &Measure) -> (f32, f
             (wide, lines as f32 * size_of(control, measure).1)
         }
 
-        _ => size_of(control, measure),
+        _ => (width, size_of(control, measure).1),
     }
 }
 
@@ -4246,7 +4416,7 @@ fn chosen_of<M>(options: &[(String, M)], chosen: Option<usize>) -> &str {
 }
 
 fn size_of<M>(control: &Setting<M>, measure: &Measure) -> (f32, f32) {
-    let tall = measure.of(CONTROL).max(measure.plain.height);
+    let tall = measure.of(CONTROL).max(line_height(Size::Plain, measure));
 
     match control {
         Setting::Switch { .. } => (measure.of(SWITCH.0), measure.of(SWITCH.1)),
@@ -4301,7 +4471,9 @@ fn size_of<M>(control: &Setting<M>, measure: &Measure) -> (f32, f32) {
         Setting::Said(said) => (offers::wide_of_said(said, measure), tall),
         Setting::Offers(_) => (
             measure.of(offers::DROP_DOWN),
-            measure.of(offers::TALL_DROP_DOWN).max(measure.plain.height),
+            measure
+                .of(offers::TALL_DROP_DOWN)
+                .max(line_height(Size::Plain, measure)),
         ),
         Setting::Folds { .. } => (measure.of(ICON), tall),
     }
@@ -4549,7 +4721,7 @@ fn natural_width<M>(element: &Element<M>, room: f32, measure: &Measure) -> f32 {
 }
 
 fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
-    let row = |least: f32| measure.of(least).max(measure.plain.height);
+    let row = |least: f32| measure.of(least).max(line_height(Size::Plain, measure));
 
     match element {
         Element::Told(_, inner)
@@ -4670,11 +4842,24 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Text(text) => line_height(text.size, measure),
 
         Element::AsTallAs(as_tall, inner) => {
-            let usual = measure
-                .of(*as_tall)
-                .max(tall_of_its_letters(inner, measure));
+            let usual = measure.of(*as_tall);
+            let letters = tall_of_its_letters(inner, measure);
 
-            usual + taller_for_an_about(inner, width, measure)
+            let base = if letters > usual {
+                letters + measure.of(4.0)
+            } else {
+                usual
+            };
+
+            let beside = base
+                + taller_for_a_name(inner, width, measure)
+                + taller_for_an_about(inner, width, measure);
+
+            if is_a_row_with_its_control_below(inner, width, measure) {
+                beside.max(tall(inner, width, measure))
+            } else {
+                beside
+            }
         }
 
         Element::Words(words) => {
@@ -4710,21 +4895,30 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
             name,
             about,
             control,
-            ..
-        } if is_below_its_name((name, about), control, width, measure) => {
-            tall_of_a_told_row(row(TOLD_ROW), measure)
-                + size_below(control, width, measure).1
-                + measure.of(BEFORE_THE_TEXT)
+            before,
+        } if is_below_its_name((name, about), control, before.is_some(), width, measure) => {
+            let words = if about.is_empty()
+                && !matches!(control, Setting::Several { .. } | Setting::Colours { .. })
+            {
+                row(ROW) + taller_for_a_name(element, width, measure)
+            } else {
+                tall_of_a_told_row(row(TOLD_ROW), measure)
+                    + taller_for_a_name(element, width, measure)
+                    + taller_for_an_about(element, width, measure)
+            };
+
+            words + size_below(control, width, measure).1 + measure.of(BEFORE_THE_TEXT)
         }
 
         Element::Setting { about, control, .. }
             if about.is_empty() && !matches!(control, Setting::Offers(_)) =>
         {
-            row(ROW)
+            row(ROW) + taller_for_a_name(element, width, measure)
         }
 
         Element::Setting { .. } => {
             tall_of_a_told_row(row(TOLD_ROW), measure)
+                + taller_for_a_name(element, width, measure)
                 + taller_for_an_about(element, width, measure)
         }
 
@@ -5483,10 +5677,19 @@ mod tests {
         (root, view, scrolled): (&Element<u8>, Rect, f32),
         striking: Option<u64>,
     ) -> (Page<u8>, Vec<Shape>) {
-        let wear = Wear::of(Theme::of(Appearance::Dark));
         let measure = Measure::like(1.0, 8.0, 17.0);
 
-        let mut sketch = Sketch::new(&wear, &measure);
+        drawn_at_measure((root, view, scrolled), striking, &measure)
+    }
+
+    fn drawn_at_measure(
+        (root, view, scrolled): (&Element<u8>, Rect, f32),
+        striking: Option<u64>,
+        measure: &Measure,
+    ) -> (Page<u8>, Vec<Shape>) {
+        let wear = Wear::of(Theme::of(Appearance::Dark));
+
+        let mut sketch = Sketch::new(&wear, measure);
 
         let page = Page::drawn(
             root,
@@ -6101,5 +6304,323 @@ mod tests {
 
         assert!(page(&Element::prose(long, Tone::Plain), 0.0).most > 0.0);
         assert_eq!(page(&Element::prose("word", Tone::Plain), 0.0).most, 0.0);
+    }
+
+    #[test]
+    fn a_row_of_a_set_height_grows_when_its_control_goes_below_its_words() {
+        let measure = Measure::like(1.0, 8.0, 17.0);
+
+        let row = || Element::<u8>::Setting {
+            name: "Pointer speed of the mouse".to_owned(),
+            about: String::new(),
+            control: Setting::Press {
+                text: "Choose another one".to_owned(),
+                means: Some(1),
+            },
+            before: None,
+        };
+        let held = Element::as_tall_as(36.0, row());
+
+        assert_eq!(super::tall(&held, 760.0, &measure), 36.0);
+        assert_eq!(
+            super::tall(&held, 260.0, &measure),
+            super::tall(&row(), 260.0, &measure)
+        );
+        assert!(super::tall(&held, 260.0, &measure) > 60.0);
+    }
+
+    #[test]
+    fn every_part_that_holds_words_keeps_every_letter_clear_of_its_edges_at_every_text_size() {
+        use vde_config::Text as TextSetting;
+
+        use crate::{
+            element::{BarButton, Head, Leads, Line, Spot},
+            page_head::{PageHead, Quiet},
+            sheet,
+        };
+
+        let sizes = [1.0, 1.25, 1.5, TextSetting::LARGEST];
+
+        for text_size in sizes {
+            let measure = Measure::like(1.0, (8.0 * text_size) as f32, (17.0 * text_size) as f32);
+            let parts: Vec<(&str, Element<u8>)> = vec![
+                (
+                    "back_head",
+                    in_a_card::back_head(
+                        1,
+                        "Back",
+                        "Study",
+                        Some(in_a_card::button(
+                            "rm",
+                            "Remove",
+                            (Tone::Danger, None),
+                            Some(2),
+                        )),
+                    ),
+                ),
+                (
+                    "page_head",
+                    PageHead::of(
+                        "Printers",
+                        vec![Quiet::of("add", Icon::Plus, "Add", Some(1)).element()],
+                    )
+                    .element(),
+                ),
+                (
+                    "search_field",
+                    sheet::search("search", "Search settings", "Search", |_| 1),
+                ),
+                (
+                    "bar_button",
+                    Element::BarButton(BarButton {
+                        icon: Some(Icon::Plus),
+                        swatch: None,
+                        text: "Add".to_owned(),
+                        is_chosen: false,
+                        is_main: false,
+                        is_small: false,
+                        leads: Leads::Nowhere,
+                        means: Some(1),
+                        menu: None,
+                    }),
+                ),
+                ("button", Element::button("Apply", 1)),
+                (
+                    "one_line_setting",
+                    Element::switch("Natural scrolling", true, 1),
+                ),
+                (
+                    "spot",
+                    Element::Spot(Spot {
+                        icon: Icon::Settings,
+                        text: "Printers".to_owned(),
+                        tone: Tone::Plain,
+                        told: String::new(),
+                        is_chosen: true,
+                        full: None,
+                        soon: None,
+                        end: None,
+                        means: Some(1),
+                        menu: None,
+                    }),
+                ),
+                (
+                    "item",
+                    Element::Item(Item {
+                        icon: Some(Icon::File),
+                        picture: None,
+                        text: "Holiday plans".to_owned(),
+                        about: String::new(),
+                        tone: Tone::Plain,
+                        is_chosen: false,
+                        means: Some(1),
+                        menu: None,
+                    }),
+                ),
+                ("entry", sheet::ticked("Normal".to_owned(), true, 1)),
+                (
+                    "line",
+                    Element::Line(Line {
+                        icon: Icon::File,
+                        picture: None,
+                        side: 20.0,
+                        text: "Holiday plans".to_owned(),
+                        tone: Tone::Plain,
+                        columns: Vec::new(),
+                        is_chosen: false,
+                        after: None,
+                        means: Some(1),
+                        menu: None,
+                        ends_with: None,
+                    }),
+                ),
+                (
+                    "heads",
+                    Element::Heads(vec![Head {
+                        text: "Name".to_owned(),
+                        wide: None,
+                        is_at_the_end: false,
+                        is_falling: None,
+                        total: None,
+                        total_tone: Tone::Plain,
+                        inset: 0.0,
+                        means: 1,
+                        resized: None,
+                        menu: None,
+                    }]),
+                ),
+                ("link", Element::Link("Open folder".to_owned(), 1)),
+            ];
+
+            for (name, element) in parts {
+                let height = super::tall(&element, 500.0, &measure);
+                let (_, shapes) = drawn_at_measure(
+                    (&element, Rect::new(0.0, 0.0, 500.0, height), 0.0),
+                    None,
+                    &measure,
+                );
+
+                let mut seen = false;
+
+                for shape in shapes {
+                    if let Shape::Text { y, size, text, .. } = shape {
+                        seen = true;
+
+                        let bottom = y + measure.letters(size).height;
+                        let margin = if name == "back_head" && text_size == 1.0 {
+                            0.0
+                        } else {
+                            1.0
+                        };
+
+                        assert!(
+                            y >= margin && bottom <= height - margin,
+                            "{name} at text size {text_size}: {text:?} occupies {y}..{bottom} inside 0..{height}"
+                        );
+                    }
+                }
+
+                assert!(seen, "{name} at text size {text_size} drew no text");
+            }
+        }
+    }
+
+    #[test]
+    fn a_setting_row_puts_its_control_below_as_soon_as_its_words_do_not_fit() {
+        use vde_widgets::Number;
+
+        let measure = Measure::like(1.0, 8.0, 17.0);
+
+        let slider_row: Element<u8> = Element::setting(
+            "Outer range",
+            "Scales stick movement so full deflection reaches the edge cleanly.",
+            Setting::Slider {
+                of: String::new(),
+                number: Number {
+                    value: 0.95,
+                    least: 0.5,
+                    most: 1.0,
+                    step: 0.01,
+                    unit: "%",
+                    is_whole: false,
+                    is_slid: true,
+                    is_said_at_the_end: false,
+                },
+                slid: Rc::new(|_| 1),
+            },
+            None,
+        );
+        let drops_row: Element<u8> = Element::setting(
+            "Magnifier view",
+            "A lens follows the pointer. A part of the screen stays at the top or bottom.",
+            Setting::Choice {
+                chosen: Some(0),
+                options: vec![("Part of the screen".to_owned(), 1)],
+            },
+            None,
+        );
+        let field_row: Element<u8> = Element::setting(
+            "Custom server address",
+            "Used whenever the default server cannot be reached.",
+            Setting::Typed(crate::sheet::field("addr", "example.org", "Host", |_| 1)),
+            None,
+        );
+        let button_row: Element<u8> = Element::setting(
+            "Reset calibration",
+            "Clears every saved stick and trigger range for this controller.",
+            Setting::Press {
+                text: "Reset now".to_owned(),
+                means: Some(1),
+            },
+            None,
+        );
+        let switch_row: Element<u8> = Element::setting(
+            "Scroll with the middle button",
+            "Hold the middle button and move the mouse to scroll. Always on for laptop trackpoints.",
+            Setting::Switch {
+                is_on: false,
+                turned: 1,
+            },
+            None,
+        );
+
+        let render = |element: &Element<u8>, width: f32| {
+            let height = super::tall(element, width, &measure);
+            let (laid, shapes) = drawn_at_measure(
+                (element, Rect::new(0.0, 0.0, width, height), 0.0),
+                None,
+                &measure,
+            );
+
+            (laid, shapes, height)
+        };
+
+        for (label, row, expected_name) in [
+            ("slider", &slider_row, "Outer range"),
+            ("choice", &drops_row, "Magnifier view"),
+            ("field", &field_row, "Custom server address"),
+            ("button", &button_row, "Reset calibration"),
+        ] {
+            for width in [260.0, 360.0, 420.0, 500.0, 620.0, 760.0] {
+                let (laid, shapes, _) = render(row, width);
+                let texts: Vec<&str> = shapes
+                    .iter()
+                    .filter_map(|shape| match shape {
+                        Shape::Text { text, .. } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+
+                assert!(
+                    texts.contains(&expected_name),
+                    "{label} at width {width}: name cut in {texts:?}"
+                );
+                assert!(
+                    !texts.iter().any(|text| text.contains('…')),
+                    "{label} at width {width}: text cut in {texts:?}"
+                );
+
+                if width <= 260.0 {
+                    let control = laid.targets[0].rect;
+
+                    assert!(
+                        control.y > measure.plain.height,
+                        "{label} at narrow width {width}: expected control below words, got {control:?}"
+                    );
+                    assert!(
+                        (control.width - width).abs() <= 1.0,
+                        "{label} at narrow width {width}: expected full width {width}, got {}",
+                        control.width
+                    );
+                }
+
+                if width >= 760.0 {
+                    let control = laid.targets[0].rect;
+
+                    assert!(
+                        control.x > 100.0,
+                        "{label} at usual width {width}: expected control beside words, got {control:?}"
+                    );
+                }
+            }
+        }
+
+        let (laid, shapes, _) = render(&switch_row, 360.0);
+        let texts: Vec<&str> = shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                Shape::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+
+        assert!(
+            !texts.iter().any(|text| text.contains('…')),
+            "switch at 360: description cut in {texts:?}"
+        );
+        assert!(
+            laid.targets[0].rect.y < 1.0,
+            "switch row stays beside its words"
+        );
     }
 }

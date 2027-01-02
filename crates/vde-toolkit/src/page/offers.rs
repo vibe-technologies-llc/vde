@@ -299,7 +299,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         };
 
         self.draw_the_word(about, below, named((who, "offering")));
-        self.draw_the_control((name, control), at, rect, who);
+        self.draw_the_control((name, control, false), at, rect, who);
     }
 }
 

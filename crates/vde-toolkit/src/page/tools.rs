@@ -281,7 +281,10 @@ const fn sign_beside_words<M>(button: &BarButton<M>) -> f32 {
 pub(super) fn side_of_a_button<M>(button: &BarButton<M>, measure: &Measure) -> f32 {
     let side = if button.is_small { SMALL_SIDE } else { SIDE };
 
-    measure.of(side).max(measure.plain.height).round()
+    measure
+        .of(side)
+        .max(super::line_height(vde_widgets::Size::Plain, measure))
+        .round()
 }
 
 pub(super) fn wide_of_a_button<M>(button: &BarButton<M>, measure: &Measure) -> f32 {

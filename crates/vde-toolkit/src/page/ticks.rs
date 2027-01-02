@@ -164,6 +164,8 @@ pub fn tall_of_a_tick<M>(tick: &Tick<M>, measure: &Measure) -> f32 {
     if tick.text.is_empty() {
         measure.of(CELL)
     } else {
-        measure.of(CONTROL).max(measure.plain.height)
+        measure
+            .of(CONTROL)
+            .max(super::line_height(vde_widgets::Size::Plain, measure))
     }
 }

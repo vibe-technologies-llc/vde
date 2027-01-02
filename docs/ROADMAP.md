@@ -18,7 +18,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 
 - Begun: the taskbar with its editor (`vde-panel` and its page in Settings), Settings, Downloads, Archives, menus and questions, the color picker, the
   keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
-- Begun on a third computer: the page of macros in Settings, the DPI of mice of other makers, and the rest of what `vde-aloud` tells (tables, links, headings, lists), and titles and rows of `vde-toolkit` at the largest text and in narrow windows.
+- Begun on a third computer: the page of macros in Settings, the DPI of mice of other makers, and the rest of what `vde-aloud` tells (tables, links, headings, lists).
 - Chosen by the user and built one after another, so please leave how these look: Disks, Disk Usage, Archives, Downloads, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
   editor for it, the start menu, Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording,
   first start, weather, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
@@ -29,7 +29,7 @@ Found by reading the code, not by running it: each begins with a test that shows
 
 ### Settings
 
-- [S] The title of a deeper page is cut at the bottom at the largest text, as `back_head` of `vde-toolkit` has a fixed height: seen on the page of one printer.
+- [S] The title of a page in a narrow window at the largest text ends in "…", and beside a button nothing of it is left ("Sticks and triggers"): let it wrap, and let the button go below it, in `back_head` and `page_head` of `vde-toolkit`. The same for the names in the sidebar.
 
 ### Editor, calculator and toolkit
 

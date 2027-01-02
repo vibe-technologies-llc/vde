@@ -291,7 +291,7 @@ thin rails, and lie flat.
 - **The end of a field** (`Element::ended`) is for what belongs to its text and is not typed: an ending, an eye that shows a password, a tick once it is repeated.
 - **Words that are collected** are keywords of 24, 6 apart (`Element::Keyword`), each pressed to be taken away. The hollow one at their end adds another.
 - **Facts** (`Element::Facts`) are names and what they are, on a raised ground without lines: the names faint, 16 beside them what they are.
-- **The line below the name of a setting** is told in full, on as many as three lines, and its row grows with it. It is never cut.
+- **The line below the name of a setting** is told in full, on as many lines as it needs, and its row grows with it. It is never cut. Where a row's words and what is set do not both fit — as soon as the name would be cut or the line below it would need more than two lines — what is set goes below the words over the whole width, while a switch stays beside the words.
 - **Settings** of a program are a page of its own (`OwnSettings`), which follows the system until something in it is changed. A changed row has an arrow back.
 - **Panes** (`Element::halves`) part what is left by a thin line that is dragged, side by side or one above the other. With the keys the line shows a
   grip: the arrows move it, Home and End take it as far as it goes, and Enter gives it back its usual place, as a double click does.
