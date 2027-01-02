@@ -262,7 +262,7 @@ use self::{
     parts::{Depth, Layer, ShellPart},
     passes::Passes,
     pointers::Pointers,
-    popup::Popup,
+    popup::{Popup, Popups},
     press::Press,
     profiles::ProfileReader,
     reader::Reader,
@@ -427,7 +427,7 @@ pub struct Shell {
     regions: HashMap<WlRegion, Region>,
     toplevels: HashMap<WindowId, Toplevel>,
     positions: HashMap<XdgPositioner, Rules>,
-    popups: Vec<Popup>,
+    popups: Popups,
     clicked: Option<SurfaceId>,
     captures: Captures,
     cards: Cards,
@@ -664,7 +664,7 @@ impl Shell {
             regions: HashMap::new(),
             toplevels: HashMap::new(),
             positions: HashMap::new(),
-            popups: Vec::new(),
+            popups: Popups::default(),
             clicked: None,
             captures: Captures::default(),
             cards: Cards::default(),
@@ -1425,6 +1425,7 @@ impl Shell {
 
         let places = surface.take_on(change);
 
+        surface.answers_the_oldest_callbacks(self.now);
         surface.refuses_what_cannot_be_read();
 
         if let (Some(viewport), Some((fault, why))) = (&surface.viewport, surface.fault()) {

@@ -161,10 +161,7 @@ impl Shell {
     }
 
     fn is_on_show(&self, id: SurfaceId) -> bool {
-        let is_a_popup = self
-            .popups
-            .iter()
-            .any(|popup| popup.surface == id && popup.is_shown);
+        let is_a_popup = self.popups.get(id).is_some_and(|popup| popup.is_shown);
         let is_a_part = self
             .parts
             .iter()

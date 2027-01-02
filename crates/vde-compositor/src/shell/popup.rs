@@ -1,4 +1,7 @@
-use std::{iter, mem};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    iter, mem,
+};
 
 use vde_core::{Point, Rect, Size};
 use vde_wm::{Placement, Rules, Toward, WindowId};
@@ -20,10 +23,51 @@ use super::{
     window::Toplevel,
 };
 
+const DEEPEST: usize = 32;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Told {
     serial: u32,
     area: Rect,
+}
+
+#[derive(Debug, Default)]
+pub struct Popups {
+    ordered: BTreeMap<u64, Popup>,
+    places: HashMap<SurfaceId, u64>,
+    next: u64,
+}
+
+impl Popups {
+    fn push(&mut self, popup: Popup) {
+        let place = self.next;
+
+        self.next += 1;
+        self.places.insert(popup.surface, place);
+        self.ordered.insert(place, popup);
+    }
+
+    fn remove(&mut self, id: SurfaceId) -> Option<Popup> {
+        let place = self.places.remove(&id)?;
+
+        self.ordered.remove(&place)
+    }
+
+    pub fn get(&self, id: SurfaceId) -> Option<&Popup> {
+        let place = self.places.get(&id)?;
+
+        self.ordered.get(place)
+    }
+
+    pub fn get_mut(&mut self, id: SurfaceId) -> Option<&mut Popup> {
+        let place = self.places.get(&id)?;
+
+        self.ordered.get_mut(place)
+    }
+
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Popup> {
+        self.ordered.values()
+    }
 }
 
 #[derive(Debug)]
@@ -74,6 +118,11 @@ impl Shell {
             Some((
                 xdg_wm_base::Error::InvalidPopupParent,
                 "a popup belongs to a window or another popup",
+            ))
+        } else if parent.is_some_and(|parent| self.popup_depth(parent) >= DEEPEST) {
+            Some((
+                xdg_wm_base::Error::InvalidPopupParent,
+                "a popup is not nested past thirty-two",
             ))
         } else if rules.are_whole() {
             None
@@ -182,6 +231,7 @@ impl Shell {
             .overlay()
             .filter(|overlay| !self.asking.waits(*overlay));
         let keeps_the_keys = self.prompt_that_has_the_keys().is_some();
+        let open: HashSet<WindowId> = self.desktop.lowest_first().map(|open| open.id).collect();
 
         let strays: Vec<SurfaceId> = self
             .popups
@@ -191,33 +241,31 @@ impl Shell {
                 let window = self.window_of(popup.surface);
                 let is_of_a_part = self.is_of_a_part(popup.surface);
 
-                let is_open = || {
-                    is_of_a_part
-                        || self
-                            .desktop
-                            .lowest_first()
-                            .any(|open| Some(open.id) == window)
-                };
+                let is_open = is_of_a_part || window.is_some_and(|window| open.contains(&window));
                 let is_in_front = match overlay {
                     Some(overlay) => self.root_of(popup.surface) == overlay,
                     None => is_of_a_part || window == focused && !keeps_the_keys,
                 };
 
                 popup.wants_the_keys && (self.is_asleep() || !is_in_front)
-                    || popup.is_shown && !is_open()
+                    || popup.is_shown && !is_open
             })
             .map(|popup| popup.surface)
             .collect();
 
-        for popup in strays {
-            self.dismiss(popup);
-        }
+        self.dismiss_all(strays);
     }
 
     pub(super) fn dismiss_menus(&mut self) {
-        while let Some(menu) = self.menu().map(|menu| menu.surface) {
-            self.dismiss(menu);
-        }
+        let menus: Vec<SurfaceId> = self
+            .popups
+            .iter()
+            .rev()
+            .filter(|popup| popup.wants_the_keys && popup.is_shown)
+            .map(|popup| popup.surface)
+            .collect();
+
+        self.dismiss_all(menus);
     }
 
     pub(super) fn close_the_menus_of_parts(&mut self) -> bool {
@@ -234,12 +282,12 @@ impl Shell {
     }
 
     pub(super) fn close_popup(&mut self, id: SurfaceId) {
-        let Some(at) = self.popups.iter().position(|popup| popup.surface == id) else {
+        if self.popups.get(id).is_none() {
             return;
-        };
+        }
 
         self.dismiss_those_of(id);
-        self.popups.remove(at);
+        self.popups.remove(id);
         self.is_stale = true;
         self.focus();
         self.look_at_the_miniatures();
@@ -254,9 +302,9 @@ impl Shell {
             .map(|popup| popup.surface)
             .collect();
 
-        for popup in direct {
-            self.dismiss(popup);
+        self.dismiss_all(direct.iter().copied());
 
+        for popup in direct {
             if let Some(popup) = self.popup_mut(popup) {
                 popup.of = None;
             }
@@ -271,7 +319,7 @@ impl Shell {
     }
 
     pub(super) fn popup_mut(&mut self, id: SurfaceId) -> Option<&mut Popup> {
-        self.popups.iter_mut().find(|popup| popup.surface == id)
+        self.popups.get_mut(id)
     }
 
     pub(super) fn origin_of(&self, id: SurfaceId) -> Option<Point> {
@@ -366,17 +414,39 @@ impl Shell {
         let Some(id) = popup.data::<SurfaceId>().copied() else {
             return;
         };
-        let Some(popup) = self.popup_mut(id) else {
-            return;
-        };
 
-        if popup.of.is_none() && popup.told.is_empty() {
+        let is_free = self
+            .popup(id)
+            .is_some_and(|popup| popup.of.is_none() && popup.told.is_empty());
+
+        if !is_free {
+            if let Some(base) = self.popup(id).and_then(|popup| popup.base.as_ref()) {
+                base.post_error(
+                    xdg_wm_base::Error::InvalidPopupParent,
+                    "the popup has a parent already",
+                );
+            }
+
+            return;
+        }
+
+        let above = self.popup_depth(part);
+        let is_too_deep = above > 0 && above + self.depth_below(id) > DEEPEST;
+        let is_cycle = self.lineage(part).any(|ancestor| ancestor == id);
+
+        if is_cycle || is_too_deep {
+            if let Some(base) = self.popup(id).and_then(|popup| popup.base.as_ref()) {
+                base.post_error(
+                    xdg_wm_base::Error::InvalidPopupParent,
+                    "a popup is not nested past thirty-two",
+                );
+            }
+
+            return;
+        }
+
+        if let Some(popup) = self.popup_mut(id) {
             popup.of = Some(part);
-        } else if let Some(base) = &popup.base {
-            base.post_error(
-                xdg_wm_base::Error::InvalidPopupParent,
-                "the popup has a parent already",
-            );
         }
     }
 
@@ -416,17 +486,56 @@ impl Shell {
         iter::successors(Some(id), |id| self.popup(*id)?.of)
     }
 
+    fn popup_depth(&self, id: SurfaceId) -> usize {
+        self.lineage(id)
+            .take_while(|id| self.popup(*id).is_some())
+            .count()
+    }
+
+    fn depth_below(&self, root: SurfaceId) -> usize {
+        let mut children: HashMap<SurfaceId, Vec<SurfaceId>> = HashMap::new();
+
+        for popup in self.popups.iter() {
+            if let Some(of) = popup.of {
+                children.entry(of).or_default().push(popup.surface);
+            }
+        }
+
+        let mut stack = vec![(root, 1)];
+        let mut deepest = 1;
+
+        while let Some((node, depth)) = stack.pop() {
+            deepest = deepest.max(depth);
+
+            if let Some(below) = children.get(&node) {
+                stack.extend(below.iter().map(|child| (*child, depth + 1)));
+            }
+        }
+
+        deepest
+    }
+
     fn popup(&self, id: SurfaceId) -> Option<&Popup> {
-        self.popups.iter().find(|popup| popup.surface == id)
+        self.popups.get(id)
     }
 
     pub(super) fn dismiss(&mut self, id: SurfaceId) {
+        self.dismiss_all(iter::once(id));
+    }
+
+    pub(super) fn dismiss_all(&mut self, ids: impl IntoIterator<Item = SurfaceId>) {
+        let targets: HashSet<SurfaceId> = ids.into_iter().collect();
+
+        if targets.is_empty() {
+            return;
+        }
+
         let over: Vec<SurfaceId> = self
             .popups
             .iter()
             .rev()
             .map(|popup| popup.surface)
-            .filter(|popup| self.lineage(*popup).any(|above| above == id))
+            .filter(|popup| self.lineage(*popup).any(|above| targets.contains(&above)))
             .collect();
 
         for popup in over {

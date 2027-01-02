@@ -27,6 +27,7 @@ use crate::{
 
 /// Maximum number of FD that can be sent in a single socket message
 pub const MAX_FDS_OUT: usize = 28;
+pub const MAX_FDS_IN: usize = 1024;
 /// Maximum number of bytes that can be sent in a single socket message
 pub const MAX_BYTES_OUT: usize = 4096;
 
@@ -112,6 +113,12 @@ impl Socket {
                 let _ = rustix::io::fcntl_setfd(fd, flags | rustix::io::FdFlags::CLOEXEC);
             }
         }
+
+        if fds.len() > MAX_FDS_IN {
+            fds.clear();
+            return Err(rustix::io::Errno::OVERFLOW.into());
+        }
+
         Ok(msg.bytes)
     }
 }

@@ -15,12 +15,13 @@ use super::{
     offering::Audience,
     pacing::Haste,
     surface::{Surface, SurfaceId},
+    tally::{Counts, Held},
 };
 
 #[derive(Debug, Default)]
 pub struct Due {
-    callbacks: Vec<WlCallback>,
-    feedbacks: Vec<(SurfaceId, WpPresentationFeedback, Vec<WlOutput>)>,
+    callbacks: Vec<Held<WlCallback>>,
+    feedbacks: Vec<(SurfaceId, Held<WpPresentationFeedback>, Vec<WlOutput>)>,
     locks: Vec<Rc<Told>>,
     as_they_are: Vec<SurfaceId>,
 }
@@ -51,7 +52,7 @@ impl Due {
         self.locks.clear();
 
         for callback in self.callbacks.drain(..) {
-            callback.done(at.as_millis() as u32);
+            callback.raw.done(at.as_millis() as u32);
         }
 
         for (surface, feedback, outputs) in self.feedbacks.drain(..) {
@@ -62,10 +63,10 @@ impl Due {
             };
 
             for output in &outputs {
-                feedback.sync_output(output);
+                feedback.raw.sync_output(output);
             }
 
-            feedback.presented(
+            feedback.raw.presented(
                 (seconds >> 32) as u32,
                 seconds as u32,
                 at.subsec_nanos(),
@@ -79,7 +80,7 @@ impl Due {
 
     pub fn may_draw_again(&mut self, at: Duration) {
         for callback in self.callbacks.drain(..) {
-            callback.done(at.as_millis() as u32);
+            callback.raw.done(at.as_millis() as u32);
         }
     }
 
@@ -122,7 +123,7 @@ impl Shell {
             for feedback in std::mem::take(&mut surface.feedbacks) {
                 let theirs = outputs
                     .iter()
-                    .filter(|output| output.id().same_client_as(&feedback.id()))
+                    .filter(|output| output.id().same_client_as(&feedback.raw.id()))
                     .cloned()
                     .collect();
 
@@ -134,9 +135,9 @@ impl Shell {
     }
 }
 
-pub fn discard(feedbacks: impl IntoIterator<Item = WpPresentationFeedback>) {
+pub fn discard(feedbacks: impl IntoIterator<Item = Held<WpPresentationFeedback>>) {
     for feedback in feedbacks {
-        feedback.discarded();
+        feedback.raw.discarded();
     }
 }
 
@@ -171,13 +172,17 @@ impl Dispatch<WpPresentation, ()> for Shell {
     ) {
         if let wp_presentation::Request::Feedback { surface, callback } = request {
             let feedback = data.init(callback, ());
-            let surface = surface
+            let Some(&id) = surface
                 .data::<SurfaceId>()
-                .and_then(|id| shell.surfaces.get_mut(id));
+                .filter(|id| shell.surfaces.contains_key(id))
+            else {
+                feedback.discarded();
+                return;
+            };
+            let counted = shell.count(&feedback, Counts::Feedbacks);
 
-            match surface {
-                Some(surface) => surface.pending.feedbacks.push(feedback),
-                None => feedback.discarded(),
+            if let Some(surface) = shell.surfaces.get_mut(&id) {
+                surface.pending.feedbacks.push(Held::new(feedback, counted));
             }
         }
     }
