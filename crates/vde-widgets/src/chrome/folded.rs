@@ -353,7 +353,7 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     };
 
     on.fill(chrome.whole, bar, 0.0);
-    chrome.lay_the_strip(on);
+    chrome.lay_the_strip("tabs", on);
     on.clip_to(Some(room));
     draw_what_parts(chrome, seen, on);
 
