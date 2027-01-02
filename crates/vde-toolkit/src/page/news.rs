@@ -1,7 +1,9 @@
+use std::{borrow::Cow, sync::Arc};
+
 use vde_core::{Picture, Rgb, is_read_leftward};
 use vde_widgets::{
     Along, Coming, Entrance, Glider, GrowsFrom, Icon, Ink, Measure, Moving, Rect, Size, TextField,
-    Tint, Touch, Wear, contrast, draw_field, mixed, named, wrapped,
+    Tint, Touch, Wear, Wrapping, contrast, draw_field, mixed, named,
 };
 use vde_words::{common, numbers};
 
@@ -56,13 +58,16 @@ struct Paper {
     dark: bool,
 }
 
+struct Written {
+    lines: Arc<[String]>,
+    most: usize,
+}
+
 struct Laid {
-    edges: f32,
     lead: Option<Rect>,
-    is_cut: bool,
     words: Rect,
-    title: Vec<String>,
-    body: Vec<String>,
+    title: Written,
+    body: Written,
     view: Option<Rect>,
     track: Option<Rect>,
     link: Option<Rect>,
@@ -110,6 +115,54 @@ impl Paper {
                 dark,
             }
         }
+    }
+}
+
+impl Written {
+    fn of(
+        measure: &Measure,
+        (size, is_bold): (Size, bool),
+        text: &str,
+        across: f32,
+        most: usize,
+    ) -> Self {
+        let lines = if text.is_empty() || most == 0 {
+            Arc::default()
+        } else {
+            measure.wrapped_as(Wrapping {
+                text,
+                size,
+                is_bold,
+                across,
+                most: most.saturating_add(1),
+            })
+        };
+
+        Self { lines, most }
+    }
+
+    fn count(&self) -> usize {
+        self.lines.len().min(self.most)
+    }
+
+    fn is_cut(&self) -> bool {
+        self.lines.len() > self.most
+    }
+
+    fn shown(&self) -> impl Iterator<Item = Cow<'_, str>> {
+        let ends_at = self.is_cut().then(|| self.most - 1);
+
+        self.lines
+            .iter()
+            .take(self.most)
+            .enumerate()
+            .map(move |(place, line)| {
+                if ends_at == Some(place) {
+                    Cow::Owned(format!("{}…", line.trim_end()))
+                } else {
+                    Cow::Borrowed(line.as_str())
+                }
+            })
     }
 }
 
@@ -179,13 +232,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_news(&mut self, news: &News<M>, rect: Rect) {
         let who = named(("news", news.key));
         let paper = Paper::of(self.on.wear);
-        let laid = laid(news, rect.width, self.on.measure);
+        let edges = edges_of(news, self.on.measure);
         let (aside, presence) = self.swiped(who, rect.width);
         let rect = rect.moved(aside, 0.0);
 
         let card = Rect {
-            y: rect.y + laid.edges,
-            height: rect.height - laid.edges,
+            y: rect.y + edges,
+            height: rect.height - edges,
             ..rect
         };
         let facing = Facing {
@@ -206,7 +259,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             self.draw_what_lies_under(news, card, &paper);
         }
 
-        let behind = self.draw_the_ground(news, card, is_hovered, &paper);
+        let is_out_of_sight = news.cut == Cut::Kept && !self.is_seen(card);
+        let behind = if is_out_of_sight {
+            self.behind
+        } else {
+            self.draw_the_ground(news, card, is_hovered, &paper)
+        };
         let outer = std::mem::replace(&mut self.behind, behind);
 
         self.target(
@@ -225,6 +283,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.outline_if_marked(who, card, self.on.of(CORNER));
 
         if self.is_seen(card) {
+            let laid = laid(news, rect.width, self.on.measure);
+
             self.draw_the_lead(news, &laid, facing);
             self.draw_the_words(news, &laid, facing, is_hovered, &paper);
             self.draw_the_share(news, &laid, facing, &paper);
@@ -521,7 +581,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let title_tall = tall_of_a_line(Size::Plain, TITLE_LINE, self.on.measure);
         let mut top = words.y;
 
-        for (place, line) in laid.title.iter().enumerate() {
+        for (place, line) in laid.title.shown().enumerate() {
             let mut row = Rect {
                 y: top,
                 height: title_tall,
@@ -534,7 +594,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 if is_hovered {
                     self.draw_a_close(news, row, facing, paper);
 
-                    if news.cut == Cut::Kept && (news.holds_more || laid.is_cut || news.is_whole) {
+                    if news.cut == Cut::Kept
+                        && (news.holds_more || laid.body.is_cut() || news.is_whole)
+                    {
                         self.draw_what_unfolds_the_news(news, row, facing, paper);
                     }
                 } else {
@@ -553,13 +615,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             let ink = Ink::of(wear.text, self.behind).bold();
 
-            self.written(facing, row, line, ink, false);
+            self.written(facing, row, &line, ink, false);
             top += title_tall;
         }
 
         let body_tall = tall_of_a_line(Size::Plain, BODY_LINE, self.on.measure);
 
-        for line in &laid.body {
+        for line in laid.body.shown() {
             let row = Rect {
                 y: top,
                 height: body_tall,
@@ -568,7 +630,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             let ink = Ink::of(paper.soft, self.behind);
 
             if self.is_seen(row) {
-                self.written(facing, row, line, ink, false);
+                self.written(facing, row, &line, ink, false);
             }
 
             top += body_tall;
@@ -1231,16 +1293,15 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         const LINES: usize = 3;
 
-        let (lines, _) = clamped(
+        let lines = Written::of(
             self.on.measure,
-            Size::Small,
-            false,
+            (Size::Small, false),
             about,
             about_line.width,
             LINES,
         );
 
-        for (place, line) in lines.iter().enumerate() {
+        for (place, line) in lines.shown().enumerate() {
             let below = about_line.height * place as f32;
             let at = Rect {
                 y: about_line.y + below,
@@ -1248,7 +1309,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             };
 
             self.on
-                .middle(at, line, Ink::of(wear.faint, self.behind).small());
+                .middle(at, &line, Ink::of(wear.faint, self.behind).small());
         }
     }
 }
@@ -1341,36 +1402,6 @@ fn wide_of_the_age<M>(news: &News<M>, measure: &Measure) -> f32 {
     age.max(measure.of(CLOSE * buttons - PAST_THE_WORDS)) + measure.of(BEFORE_THE_AGE)
 }
 
-fn clamped(
-    measure: &Measure,
-    size: Size,
-    is_bold: bool,
-    text: &str,
-    width: f32,
-    most: usize,
-) -> (Vec<String>, bool) {
-    if text.is_empty() || most == 0 {
-        return (Vec::new(), false);
-    }
-
-    let width_of = |line: &str| measure.width_as(size, is_bold, line);
-    let mut lines = wrapped(text, width, most.saturating_add(1), width_of);
-
-    let is_cut = lines.len() > most;
-
-    if is_cut {
-        lines.truncate(most);
-
-        if let Some(last) = lines.last_mut() {
-            let ended = format!("{}…", last.trim_end());
-
-            *last = measure.fitted_as(size, is_bold, &ended, width);
-        }
-    }
-
-    (lines, is_cut)
-}
-
 fn width_of_an_act<M>(act: &Act<M>, measure: &Measure) -> f32 {
     if act.is_the_icon_alone {
         return measure.of(BUTTON);
@@ -1417,13 +1448,16 @@ fn laid_acts<M>(acts: &[Act<M>], left: f32, top: f32, width: f32, measure: &Meas
     laid
 }
 
-fn laid<M>(news: &News<M>, width: f32, measure: &Measure) -> Laid {
-    let of = |length: f32| measure.of(length);
-    let edges = if news.cut == Cut::Kept {
+fn edges_of<M>(news: &News<M>, measure: &Measure) -> f32 {
+    if news.cut == Cut::Kept {
         0.0
     } else {
-        of(EDGE) * news.under.min(2) as f32
-    };
+        measure.of(EDGE) * news.under.min(2) as f32
+    }
+}
+
+fn laid<M>(news: &News<M>, width: f32, measure: &Measure) -> Laid {
+    let of = |length: f32| measure.of(length);
     let (aside, above, end, after) = match news.cut {
         Cut::Loose | Cut::Row => (of(12.0), of(12.0), of(14.0), of(13.0)),
         Cut::Kept => (of(10.0), of(3.0), of(10.0), of(6.0)),
@@ -1469,17 +1503,16 @@ fn laid<M>(news: &News<M>, width: f32, measure: &Measure) -> Laid {
     };
     let for_the_title = (column - wide_of_the_age(news, measure)).max(1.0);
 
-    let (title, _) = clamped(
+    let title = Written::of(
         measure,
-        Size::Plain,
-        true,
+        (Size::Plain, true),
         &news.title,
         for_the_title,
         titles,
     );
-    let (body, is_cut) = clamped(measure, Size::Plain, false, &news.body, column, bodies);
+    let body = Written::of(measure, (Size::Plain, false), &news.body, column, bodies);
 
-    let words_tall = title.len() as f32 * title_line + body.len() as f32 * body_line;
+    let words_tall = title.count() as f32 * title_line + body.count() as f32 * body_line;
     let row_tall = words_tall
         .max(lead.map_or(0.0, |lead| lead.height))
         .max(if is_beside { of(BUTTON) } else { 0.0 });
@@ -1535,7 +1568,7 @@ fn laid<M>(news: &News<M>, width: f32, measure: &Measure) -> Laid {
     });
 
     let has_a_link = news.more.is_some()
-        || news.cut == Cut::Loose && news.unfolds.is_some() && (is_cut || news.is_whole);
+        || news.cut == Cut::Loose && news.unfolds.is_some() && (body.is_cut() || news.is_whole);
     let link = has_a_link.then(|| {
         y += of(if news.more.is_some() { 8.0 } else { 6.0 });
 
@@ -1564,9 +1597,7 @@ fn laid<M>(news: &News<M>, width: f32, measure: &Measure) -> Laid {
     y += after;
 
     Laid {
-        edges,
         lead,
-        is_cut,
         words,
         title,
         body,
@@ -1575,7 +1606,7 @@ fn laid<M>(news: &News<M>, width: f32, measure: &Measure) -> Laid {
         link,
         reply,
         acts,
-        tall: edges + y,
+        tall: edges_of(news, measure) + y,
     }
 }
 
@@ -1621,7 +1652,7 @@ mod tests {
 
             for cut in [Cut::Loose, Cut::Row, Cut::Kept] {
                 let laid = laid(&news(cut, None), 380.0, &measure);
-                let lines = (laid.title.len() + laid.body.len()) as f32;
+                let lines = (laid.title.count() + laid.body.count()) as f32;
 
                 assert_eq!(lines, 2.0);
                 assert!(laid.words.height >= lines * measure.letters(Size::Plain).height);
