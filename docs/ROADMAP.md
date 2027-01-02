@@ -18,9 +18,10 @@ Look here before an item is begun, and push a line of its own here first, so tha
 
 - Finished, on its way to `master`: the keyring (an older file put back is noticed, its memory is kept out of swap, whether it asks lies in the sealed file, programs of Wine told apart), security keys
   and fingers at the login screen and for polkit, keys looked after in Settings.
-- Begun: the Task Manager laid out anew (`vde-tasks` whole); Files, Archives, Disks, Disk Usage, Downloads, Keyring and the frame of Settings are being designed anew, so please leave how they look; start menu and
-  panels in screenshots, recording and sharing stopped apart, `vde-pdf` (reading), the color picker, the keyboard on the screen and the pointer without a mouse, progress while files are deleted, windows that
-  no longer answer, a desktop that stands when memory for its pictures runs out, and for `vde-terminal` sent files and screen readers.
+- Begun: the Task Manager laid out anew (`vde-tasks` whole), progress while files are deleted, recording and sharing stopped apart, start menu and panels in screenshots, `vde-pdf` (reading), the color picker, the
+  keyboard on the screen and the pointer without a mouse, windows that no longer answer, a desktop that stands when memory for its pictures runs out, and for `vde-terminal` sent files and screen readers.
+- Chosen by the user and built one after another, so please leave how these look: Files, Disks, Disk Usage, Archives, Downloads, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
+  editor for it, the start menu, Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording (to come).
 - Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
   window.
 - Begun on a third computer: the window of `vde-fonts`; the app for Android in `phones/android`; the page of printers in Settings, with its errand in `vde-helper`;
