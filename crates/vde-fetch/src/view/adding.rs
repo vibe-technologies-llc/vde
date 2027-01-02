@@ -2,8 +2,8 @@ use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 use vde_programs::{DrawnIcons, Kinds, WantedIcon};
 use vde_toolkit::{
-    Answer, Answered, Area, BarButton, Button, Dialog, Element, Leads, Many, OnTheFoot, Room, Tick,
-    Ticked, Tone, Typing, Way,
+    Answer, Answered, Area, BarButton, Button, Dialog, Element, Leads, Many, Menus, OnTheFoot,
+    Room, Tick, Ticked, Tone, Typing, Way,
     widgets::{Entry, Icon, named},
 };
 use vde_words::{common, sized};
@@ -14,7 +14,7 @@ use super::{
     parts::{View, entry, fill, fixed, pictured, pictured_as, small},
 };
 use crate::{
-    app::{Adding, FetchApp, Looked, LookedUp, Message, kind_of},
+    app::{Adding, FetchApp, Looked, LookedUp, Message, With, kind_of},
     fetches::{NotFound, name_in},
     tree::wanted_in,
     words,
@@ -46,7 +46,10 @@ pub fn dialog(app: &FetchApp, adding: &Adding) -> Dialog<Message> {
         (
             words::add_torrent(),
             560.0,
-            Element::column(vec![of_a_torrent(app, adding, torrent), saved_to(app)]),
+            Element::column(vec![
+                of_a_torrent(app, adding, torrent),
+                saved_to(app, adding),
+            ]),
         )
     } else if adding.written.is_some() {
         (words::add_downloads(), 540.0, of_several(app, adding))
@@ -54,7 +57,7 @@ pub fn dialog(app: &FetchApp, adding: &Adding) -> Dialog<Message> {
         (
             words::add_download(),
             480.0,
-            Element::column(vec![of_one(app, adding), saved_to(app)]),
+            Element::column(vec![of_one(app, adding), saved_to(app, adding)]),
         )
     };
 
@@ -166,7 +169,12 @@ fn of_several(app: &FetchApp, adding: &Adding) -> View {
         })),
     });
 
-    Element::column(vec![editor, Element::no_taller_than(TALLEST, "found", all)])
+    Element::column(
+        [editor, Element::no_taller_than(TALLEST, "found", all)]
+            .into_iter()
+            .chain(downloaded_with(app, adding))
+            .collect(),
+    )
 }
 
 fn folders_offered(app: &FetchApp) -> Vec<PathBuf> {
@@ -282,6 +290,8 @@ fn found(pictures: &Pictures, looked: &Looked, listed: Option<Listed>) -> View {
             found.files.len() > 1,
         ),
 
+        LookedUp::Not(_) if looked.is_taken => (ending.as_str(), String::new(), Tone::Faint, false),
+
         LookedUp::Not(NotFound::NeedsSignIn { .. }) => (
             ending.as_str(),
             words::sign_in_needed().to_owned(),
@@ -358,7 +368,7 @@ fn found(pictures: &Pictures, looked: &Looked, listed: Option<Listed>) -> View {
     .into()
 }
 
-fn saved_to(app: &FetchApp) -> View {
+fn saved_to(app: &FetchApp, adding: &Adding) -> View {
     let folder = app.shown_folder();
     let (name, told) = (name_of(&folder), folder.display().to_string());
 
@@ -368,11 +378,70 @@ fn saved_to(app: &FetchApp) -> View {
         is_main: false,
         means: Some(Message::ChoosesWhereTo),
     });
+    let mut row = vec![small(words::save_to(), Tone::Faint), folder.told(told)];
 
-    Element::row(vec![
-        small(words::save_to(), Tone::Faint),
-        folder.told(told),
-    ])
+    if let Some(with) = downloaded_with(app, adding) {
+        row.extend([Element::Spread, with]);
+    }
+
+    Element::row(row)
+}
+
+fn downloaded_with(app: &FetchApp, adding: &Adding) -> Option<View> {
+    let offered = app.providers_for(adding);
+
+    if offered.is_empty() {
+        return None;
+    }
+
+    let chosen = app.provider_chosen(adding).map(|known| known.id.clone());
+    let all: Vec<(String, Option<String>)> = [(words::direct().to_owned(), None)]
+        .into_iter()
+        .chain(
+            offered
+                .iter()
+                .map(|known| (known.provider.name.clone(), Some(known.id.clone()))),
+        )
+        .collect();
+
+    let text = all
+        .iter()
+        .find(|(_, id)| *id == chosen)
+        .map(|(name, _)| name.clone())
+        .unwrap_or_default();
+
+    let menu: Menus<Message> = Rc::new(move || {
+        vec![
+            all.iter()
+                .map(|(name, id)| {
+                    let sign = if *id == chosen {
+                        Icon::Check
+                    } else {
+                        Icon::Blank
+                    };
+                    let with = id.clone().map_or(With::Direct, With::Provider);
+
+                    entry(sign, name.clone(), Message::DownloadsWith(with))
+                })
+                .collect(),
+        ]
+    });
+
+    Some(Element::row(vec![
+        small(words::download_with(), Tone::Faint),
+        Element::BarButton(BarButton {
+            icon: None,
+            swatch: None,
+            text,
+            is_chosen: false,
+            is_main: false,
+            is_small: false,
+            leads: Leads::ToAList,
+            means: None,
+            menu: Some(menu),
+        })
+        .called(words::download_with()),
+    ]))
 }
 
 fn answers(adding: &Adding) -> Vec<Answer<Message>> {

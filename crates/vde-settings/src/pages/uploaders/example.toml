@@ -1,0 +1,21 @@
+name = "My uploader"
+error = "message"
+
+[secrets]
+key = "API key"
+
+[test]
+url = "https://api.example.com/account"
+headers.Authorization = "Bearer {key}"
+
+[upload]
+method = "POST"
+url = "https://api.example.com/upload"
+headers.Authorization = "Bearer {key}"
+multipart.title = "{filename}"
+file = { field = "file", content = "{picture}" }
+
+[upload.finds]
+link = "data.url"
+thumbnail = "data.thumbnail"
+deletion = { build = "https://api.example.com/delete/{id}", from = { id = "data.id" } }

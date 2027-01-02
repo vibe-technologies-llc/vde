@@ -6,6 +6,7 @@ members = [
     "crates/vde-aloud",
     "crates/vde-apart",
     "crates/vde-archive",
+    "crates/vde-asking",
     "crates/vde-askpass",
     "crates/vde-begin",
     "crates/vde-bpf",
@@ -82,6 +83,7 @@ members = [
     "crates/vde-secrets",
     "crates/vde-secrets-client",
     "crates/vde-seeing",
+    "crates/vde-services",
     "crates/vde-session",
     "crates/vde-sftp",
     "crates/vde-shares",
@@ -292,6 +294,7 @@ unicode-width = { version = "0.2.3", default-features = false }
 unicode_names2 = { version = "4.0.0", default-features = false }
 vde-apart = { version = "0.1.0", path = "crates/vde-apart" }
 vde-aloud = { version = "0.1.0", path = "crates/vde-aloud" }
+vde-asking = { version = "0.1.0", path = "crates/vde-asking" }
 vde-buds = { version = "0.1.0", path = "crates/vde-buds" }
 vde-coding = { version = "0.1.0", path = "crates/vde-coding" }
 vde-color = { version = "0.1.0", path = "crates/vde-color" }
@@ -336,6 +339,7 @@ vde-search = { version = "0.1.0", path = "crates/vde-search" }
 vde-seat = { version = "0.1.0", path = "crates/vde-seat" }
 vde-secrets-client = { version = "0.1.0", path = "crates/vde-secrets-client" }
 vde-sftp = { version = "0.1.0", path = "crates/vde-sftp" }
+vde-services = { version = "0.1.0", path = "crates/vde-services" }
 vde-shares = { version = "0.1.0", path = "crates/vde-shares" }
 vde-sky = { version = "0.1.0", path = "crates/vde-sky" }
 vde-sqlite = { version = "0.1.0", path = "crates/vde-sqlite" }

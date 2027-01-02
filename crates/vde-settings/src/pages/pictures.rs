@@ -10,7 +10,7 @@ use vde_toolkit::{
 };
 use vde_words::common;
 
-use super::{parts::Part, shortcuts};
+use super::{parts::Part, shortcuts, uploaders};
 use crate::{
     Message, SettingsApp,
     sheet::{Change, Row, Sheet, field},
@@ -121,6 +121,7 @@ fn of_screenshots(sheet: &mut Sheet, app: &SettingsApp) {
         sheet.found(words::pictures_group_afterwards(), only_found);
     }
 
+    uploaders::fill(sheet, app);
     sheet.headed(words::pictures_group_tools(), None, tools_to_pick(&shown));
     sheet.found(words::pictures_group_tools(), tools_of(&shown));
 }

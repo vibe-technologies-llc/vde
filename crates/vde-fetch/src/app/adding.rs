@@ -7,7 +7,7 @@ use std::{
 
 use vde_document::{Action, Document};
 
-use super::{FetchApp, Of, Signing};
+use super::{FetchApp, Of, Signing, With};
 use crate::{
     fetches::{Found, Held, NotFound, Order, SignIn, Wish, links_in, links_typed},
     tree::Tree,
@@ -28,6 +28,7 @@ pub struct Looked {
     pub folder: Option<PathBuf>,
     pub files: Vec<Held>,
     pub sign_in: Option<SignIn>,
+    pub is_taken: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +52,7 @@ pub struct Adding {
     pub looked: Rc<Vec<Looked>>,
     pub chosen: Option<PathBuf>,
     pub tree: Arc<Tree>,
+    pub with: With,
 }
 
 impl Looked {
@@ -62,11 +64,12 @@ impl Looked {
             folder: None,
             files: Vec::new(),
             sign_in: None,
+            is_taken: false,
         }
     }
 
     pub fn can_be_added(&self) -> bool {
-        !matches!(self.stand, LookedUp::Not(NotFound::Failed(_)))
+        (self.is_taken || !matches!(self.stand, LookedUp::Not(NotFound::Failed(_))))
             && (self.files.is_empty() || self.files.iter().any(|file| file.is_wanted))
     }
 }
@@ -79,6 +82,7 @@ impl Adding {
             looked: Rc::default(),
             chosen: None,
             tree: Arc::default(),
+            with: With::default(),
         }
     }
 
@@ -223,7 +227,7 @@ impl FetchApp {
 
                 looked.stand = LookedUp::Not(NotFound::NeedsSignIn { host: host.clone() });
 
-                if is_alone {
+                if is_alone && !looked.is_taken {
                     self.signing = Some(Signing {
                         is_wrong: was_refused,
                         ..Signing::in_at(Of::Link(link.to_owned()), host)
@@ -308,9 +312,16 @@ impl FetchApp {
         let usual = self.prefs.folder();
 
         let orders: Vec<Order> = adding
-            .to_add()
-            .map(|looked| (looked, self.goes_to_folder(&adding, looked, &usual)))
-            .map(|(looked, to)| Order {
+            .looked
+            .iter()
+            .enumerate()
+            .filter(|(_, looked)| looked.is_ticked && looked.can_be_added())
+            .map(|(at, looked)| {
+                let to = self.goes_to_folder(&adding, looked, &usual);
+
+                (looked, to, self.through(&adding, at))
+            })
+            .map(|(looked, to, through)| Order {
                 link: looked.link.clone(),
                 folder: to.folder,
                 instead: to.instead,
@@ -318,6 +329,7 @@ impl FetchApp {
                     .then(|| looked.files.iter().map(|file| file.is_wanted).collect()),
                 sign_in: looked.sign_in.clone(),
                 is_paused,
+                through,
             })
             .collect();
 
@@ -373,5 +385,7 @@ impl FetchApp {
         for link in adding.is_about(links) {
             self.behind.wishes(Wish::LookInto(link, None));
         }
+
+        self.looks_who_takes_them();
     }
 }

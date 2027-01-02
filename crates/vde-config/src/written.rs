@@ -1113,6 +1113,21 @@ impl Settings {
                 unless_usual(&self.pictures.colour_sample, &usual.pictures.colour_sample),
             ),
             (
+                ["pictures", "upload"],
+                unless_usual(&self.pictures.uploads, &usual.pictures.uploads),
+            ),
+            (
+                ["pictures", "uploader"],
+                self.pictures.uploader.as_deref().and_then(said),
+            ),
+            (
+                ["pictures", "copy-link"],
+                unless_usual(
+                    &self.pictures.copies_the_link,
+                    &usual.pictures.copies_the_link,
+                ),
+            ),
+            (
                 ["pictures", "folder"],
                 self.pictures
                     .folder
@@ -3418,6 +3433,9 @@ mod tests {
                 }),
                 colour_format: ColourFormat::Oklch,
                 colour_sample: ColourSample::Five,
+                uploads: true,
+                uploader: Some("beach".to_owned()),
+                copies_the_link: false,
             },
             films: Films {
                 shows_the_pointer: false,

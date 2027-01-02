@@ -1,7 +1,7 @@
-use std::{io, ops::ControlFlow};
+use std::{io, ops::ControlFlow, sync::atomic::Ordering};
 
 use super::{
-    client::Home,
+    client::{Home, Load},
     head::{Head, LONGEST, end_of_head},
     line::Line,
 };
@@ -41,7 +41,7 @@ pub(super) struct Lost {
 
 pub(super) async fn exchange(
     mut line: Line,
-    request: &[u8],
+    (request, load): (&[u8], &Load),
     host: &str,
     home: Home,
 ) -> Result<(Head, FirstBody), Lost> {
@@ -60,6 +60,8 @@ pub(super) async fn exchange(
     line.write_all(request)
         .await
         .map_err(|trouble| lost(&trouble, true))?;
+
+    let _ = pours(&mut line, load).await;
 
     let mut carry = Vec::new();
 
@@ -107,6 +109,17 @@ pub(super) async fn exchange(
 
         return Ok((head, body));
     }
+}
+
+async fn pours(line: &mut Line, load: &Load) -> io::Result<()> {
+    const AT_ONCE: usize = 64 * 1024;
+
+    for piece in load.body.iter().flat_map(|body| body.chunks(AT_ONCE)) {
+        line.write_all(piece).await?;
+        load.sent.fetch_add(piece.len() as u64, Ordering::Relaxed);
+    }
+
+    Ok(())
 }
 
 pub(super) enum HeadTrouble {

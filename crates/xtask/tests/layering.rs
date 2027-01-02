@@ -423,8 +423,28 @@ const ALLOWED: Allowed<'static> = &[
         ],
     ),
     (
+        "vde-asking",
+        &["vde-core", "vde-fetching", "vde-words", "vde-words-build"],
+    ),
+    (
+        "vde-services",
+        &[
+            "vde-asking",
+            "vde-core",
+            "vde-document",
+            "vde-programs",
+            "vde-secrets-client",
+            "vde-syntax",
+            "vde-toolkit",
+            "vde-words",
+            "vde-words-build",
+            "vde-work",
+        ],
+    ),
+    (
         "vde-fetch",
         &[
+            "vde-asking",
             "vde-core",
             "vde-dates",
             "vde-document",
@@ -432,6 +452,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-picture",
             "vde-programs",
             "vde-secrets-client",
+            "vde-services",
             "vde-sqlite",
             "vde-status",
             "vde-toolkit",
@@ -546,9 +567,11 @@ const ALLOWED: Allowed<'static> = &[
     (
         "vde-shot",
         &[
+            "vde-asking",
             "vde-core",
             "vde-picture",
             "vde-programs",
+            "vde-services",
             "vde-status",
             "vde-toolkit",
             "vde-words",
@@ -655,6 +678,7 @@ const ALLOWED: Allowed<'static> = &[
     (
         "vde-settings",
         &[
+            "vde-asking",
             "vde-color",
             "vde-config",
             "vde-connections",
@@ -671,6 +695,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-printing",
             "vde-programs",
             "vde-scenery",
+            "vde-services",
             "vde-start",
             "vde-status",
             "vde-stream",

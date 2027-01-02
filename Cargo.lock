@@ -4023,6 +4023,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-asking"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "getrandom 0.4.4",
+ "parking_lot 0.13.0",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.32",
+ "toml",
+ "vde-core",
+ "vde-fetching",
+ "vde-words",
+ "vde-words-build",
+]
+
+[[package]]
 name = "vde-askpass"
 version = "0.1.0"
 dependencies = [
@@ -4433,6 +4451,7 @@ dependencies = [
  "sha1",
  "thiserror 2.0.32",
  "toml",
+ "vde-asking",
  "vde-core",
  "vde-dates",
  "vde-document",
@@ -4440,6 +4459,7 @@ dependencies = [
  "vde-picture",
  "vde-programs",
  "vde-secrets-client",
+ "vde-services",
  "vde-sqlite",
  "vde-status",
  "vde-toolkit",
@@ -5223,6 +5243,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-services"
+version = "0.1.0"
+dependencies = [
+ "parking_lot 0.13.0",
+ "thiserror 2.0.32",
+ "toml",
+ "vde-asking",
+ "vde-core",
+ "vde-document",
+ "vde-programs",
+ "vde-secrets-client",
+ "vde-syntax",
+ "vde-toolkit",
+ "vde-words",
+ "vde-words-build",
+ "vde-work",
+]
+
+[[package]]
 name = "vde-session"
 version = "0.1.0"
 dependencies = [
@@ -5249,6 +5288,7 @@ dependencies = [
  "rustix",
  "serde_json",
  "thiserror 2.0.32",
+ "vde-asking",
  "vde-color",
  "vde-config",
  "vde-connections",
@@ -5264,6 +5304,7 @@ dependencies = [
  "vde-printing",
  "vde-programs",
  "vde-scenery",
+ "vde-services",
  "vde-start",
  "vde-status",
  "vde-stream",
@@ -5313,9 +5354,11 @@ dependencies = [
  "parking_lot 0.13.0",
  "rustix",
  "thiserror 2.0.32",
+ "vde-asking",
  "vde-core",
  "vde-picture",
  "vde-programs",
+ "vde-services",
  "vde-status",
  "vde-toolkit",
  "vde-words",

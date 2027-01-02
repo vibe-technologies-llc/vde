@@ -1,4 +1,5 @@
 mod others;
+mod providers;
 mod site;
 mod torrents;
 
@@ -15,8 +16,10 @@ use std::{
 };
 
 use sha1::{Digest, Sha1};
+use vde_asking::{Asker, Trust};
 use vde_core::{Key, KeyEvent, Modifiers, Secret};
 use vde_fetching::{Proxies, Setup};
+use vde_services::{InMemory, Keyring, Keys, Shelf};
 use vde_toolkit::{
     App, Desk, Offscreen, Pick, config::Settings, render::Renderer, wayland::Pointed,
 };
@@ -28,7 +31,7 @@ use self::{
 use crate::{
     app::{FetchApp, Limited, LookedUp, Message},
     behind::Behind,
-    engine::begun_with,
+    engine::{Provided, begun_with},
     fetches::{
         Checksum, DAYS, Download, Event, HOURS, Hour, NotFound, Number, Order, Speeds, Stand, Told,
         Wish,
@@ -36,6 +39,7 @@ use crate::{
     kinds::Sort,
     made_up::{app_with, download, told, usual},
     prefs::Prefs,
+    providers::{AGENT, Pace, Places},
 };
 
 const MB: usize = 1_000_000;
@@ -51,6 +55,7 @@ struct Person {
     behind: Arc<Behind>,
     heard: Receiver<Event>,
     ended: Vec<Event>,
+    keyring: Arc<InMemory>,
 }
 
 impl Person {
@@ -71,7 +76,8 @@ impl Person {
 
         prefers(&mut prefs);
 
-        let (behind, heard) = begun(&folder, &prefs);
+        let keyring = Arc::<InMemory>::default();
+        let (behind, heard) = begun(&folder, &prefs, &keyring);
 
         Self {
             app: FetchApp::new(Arc::clone(&behind), prefs.clone(), Vec::new()),
@@ -79,6 +85,7 @@ impl Person {
             behind,
             heard,
             ended: Vec::new(),
+            keyring,
             folder,
             prefs,
         }
@@ -86,7 +93,7 @@ impl Person {
 
     fn ends_and_starts_again(&mut self) {
         self.behind.ends();
-        (self.behind, self.heard) = begun(&self.folder, &self.prefs);
+        (self.behind, self.heard) = begun(&self.folder, &self.prefs, &self.keyring);
         self.app = FetchApp::new(Arc::clone(&self.behind), self.prefs.clone(), Vec::new());
     }
 
@@ -210,13 +217,28 @@ impl Drop for Person {
     }
 }
 
-fn begun(folder: &Path, prefs: &Prefs) -> (Arc<Behind>, Receiver<Event>) {
+fn begun(folder: &Path, prefs: &Prefs, keyring: &Arc<InMemory>) -> (Arc<Behind>, Receiver<Event>) {
     let (says, heard) = channel();
     let mut setup = Setup::new(folder.join("state"), |_| {});
 
     setup.proxies = Proxies::None;
     setup.attempts = 3;
     setup.meeting_points.clear();
+
+    let places = Places {
+        shelf: Shelf::at(folder.join("providers")),
+        keys: Keys::in_a("vde-test", Arc::clone(keyring) as Arc<dyn Keyring>),
+    };
+    let provided = Provided {
+        places: places.clone(),
+        asker: Asker::new(AGENT, vde_asking::Proxies::None, Trust::System)
+            .with_patience(Duration::from_secs(3)),
+        pace: Pace {
+            second: Duration::from_millis(1),
+            old_after: Duration::from_secs(1800),
+            new_again_after: Duration::ZERO,
+        },
+    };
 
     let behind = Behind::begun(|tells| {
         let tells = Arc::new(move |event: Event| {
@@ -225,10 +247,11 @@ fn begun(folder: &Path, prefs: &Prefs) -> (Arc<Behind>, Receiver<Event>) {
             tells(event);
         });
 
-        begun_with(setup, prefs, tells)
+        begun_with(setup, Some(provided), prefs, tells)
     })
     .unwrap();
 
+    behind.finds_providers_in(places);
     (behind, heard)
 }
 
@@ -907,6 +930,7 @@ fn a_list_of_a_thousand_answers_keys_and_the_wheel_within_a_frame_while_it_loads
             wanted: None,
             sign_in: None,
             is_paused: false,
+            through: None,
         })
         .collect();
 

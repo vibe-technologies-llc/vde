@@ -1,13 +1,16 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use vde_toolkit::{
-    Before, Element, Setting, Typing,
+    Before, Drops, Element, Menus, OwnSettings, Setting, Typing,
     sheet::{Body, Group, Lies, Row},
     widgets::{Icon, Number},
 };
 use vde_work::name_of;
 
-use super::parts::View;
+use super::parts::{View, entry};
 use crate::{
     app::{FetchApp, Limited, Message, Place},
     behind::Listening,
@@ -16,6 +19,24 @@ use crate::{
 };
 
 pub fn settings(app: &FetchApp) -> View {
+    let opened = app.services.as_ref().and_then(|services| {
+        let id = services.opened.as_ref()?.id.clone().unwrap_or_default();
+
+        Some((id, services.head()?, services.page()))
+    });
+
+    let (depth, page) = match opened {
+        Some((id, head, groups)) => (
+            (1, format!("provider {id}")),
+            OwnSettings::laid("settings of a provider", head, groups),
+        ),
+        None => ((0, String::new()), all_settings(app)),
+    };
+
+    Element::tab_of("depth of the settings", depth, page)
+}
+
+fn all_settings(app: &FetchApp) -> View {
     let prefs = &app.prefs;
     let usual = prefs.folder();
 
@@ -81,9 +102,7 @@ pub fn settings(app: &FetchApp) -> View {
                             is_slid: true,
                             is_said_at_the_end: false,
                         },
-                        slid: std::rc::Rc::new(|value| {
-                            Message::Limits(Limited::ByServer(value as u32))
-                        }),
+                        slid: Rc::new(|value| Message::Limits(Limited::ByServer(value as u32))),
                     },
                 ),
                 a_row(
@@ -115,13 +134,72 @@ pub fn settings(app: &FetchApp) -> View {
             lies: Lies::Ruled,
         };
 
-        rows.sheet.groups.extend([saves, folders, network, others]);
+        rows.sheet.groups.extend([saves, folders]);
+        rows.sheet.groups.extend(providers(app));
+        rows.sheet.groups.extend([network, others]);
         rows.sheet.groups.push(Group {
             name: words::text().to_owned(),
             body: Body::Rows(vec![rows.font(), rows.text_size()]),
             lies: Lies::Ruled,
         });
     })
+}
+
+fn providers(app: &FetchApp) -> Vec<Group<Message>> {
+    let Some(services) = &app.services else {
+        return Vec::new();
+    };
+
+    if app.providers.is_empty() {
+        return vec![services.list(), services.adding()];
+    }
+
+    let usual = app.prefs.usual_provider.clone();
+    let all: Vec<(String, Option<String>)> = [(words::direct().to_owned(), None)]
+        .into_iter()
+        .chain(
+            app.providers
+                .iter()
+                .map(|known| (known.provider.name.clone(), Some(known.id.clone()))),
+        )
+        .collect();
+
+    let text = all
+        .iter()
+        .find(|(_, id)| *id == usual)
+        .map_or(words::direct(), |(name, _)| name)
+        .to_owned();
+
+    let menu: Menus<Message> = Rc::new(move || {
+        vec![
+            all.iter()
+                .map(|(name, id)| {
+                    let sign = if *id == usual {
+                        Icon::Check
+                    } else {
+                        Icon::Blank
+                    };
+
+                    entry(sign, name.clone(), Message::UsualProvider(id.clone()))
+                })
+                .collect(),
+        ]
+    });
+
+    let usually = Group {
+        name: String::new(),
+        body: Body::Rows(vec![a_row(
+            words::usual_provider(),
+            words::usual_provider_about(),
+            Setting::Drops {
+                text,
+                drops: Drops::Menu(menu),
+            },
+        )]),
+        lies: Lies::Ruled,
+    };
+
+    vec![services.list(), usually, services.adding()]
 }
 
 fn other_programs(app: &FetchApp) -> Vec<Row<Message>> {
@@ -167,7 +245,7 @@ fn other_programs(app: &FetchApp) -> Vec<Row<Message>> {
             takes_the_keys: false,
             is_wide: false,
             selects: None,
-            typed: std::rc::Rc::new(Message::PortTyped),
+            typed: Rc::new(Message::PortTyped),
             entered: Some(Message::UsesThePort),
         }),
     ));

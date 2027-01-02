@@ -577,7 +577,7 @@ pub fn settings_of(appearance: Appearance, text: f64) -> Settings {
     settings
 }
 
-fn as_it_is_drawn(appearance: Appearance) -> Settings {
+pub fn as_it_is_drawn(appearance: Appearance) -> Settings {
     let wall = match appearance {
         Appearance::Light => "wall-bright.jpg",
         _ => "wall-dark.jpg",

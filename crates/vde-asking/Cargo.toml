@@ -1,0 +1,34 @@
+[package]
+name = "vde-asking"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+autotests = false
+
+[lib]
+doctest = false
+
+[dependencies]
+base64.workspace = true
+getrandom.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml = { workspace = true, features = ["display"] }
+vde-core.workspace = true
+vde-fetching.workspace = true
+vde-words.workspace = true
+
+[build-dependencies]
+vde-words-build.workspace = true
+
+[dev-dependencies]
+parking_lot.workspace = true
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
+
+[lints]
+workspace = true

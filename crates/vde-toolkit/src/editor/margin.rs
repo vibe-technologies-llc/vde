@@ -42,6 +42,7 @@ pub struct EdgeMark {
 pub enum Tint {
     Removed,
     Added,
+    Wrong,
 }
 
 #[derive(Clone, Debug)]

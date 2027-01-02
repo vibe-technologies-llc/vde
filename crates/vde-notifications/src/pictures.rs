@@ -600,6 +600,118 @@ fn the_cards_are_drawn_as_they_were_designed() {
     }
 }
 
+fn uploads_of_the_drawing() -> [(&'static str, Notice); 4] {
+    let of = |summary: &str, body: &str, actions: &[&str]| Notice {
+        badge: drawn_icon("vde-shot"),
+        has_action_icons: true,
+        picture: Some(vde_toolkit::Art {
+            picture: a_bay(),
+            is_wide: true,
+        }),
+        ..Notice::new(
+            "Screenshots",
+            summary,
+            body,
+            &actions
+                .iter()
+                .map(|said| (*said).to_owned())
+                .collect::<Vec<String>>(),
+        )
+    };
+
+    [
+        (
+            "saved",
+            of(
+                "Screenshot saved and copied",
+                "Ready to paste.",
+                &[
+                    "default",
+                    "Open",
+                    "document-edit",
+                    "Edit",
+                    "folder-open",
+                    "Show in folder",
+                    "document-send",
+                    "Upload",
+                ],
+            ),
+        ),
+        (
+            "asked",
+            of(
+                "Upload to up.beach.example?",
+                "Screen 2026-12-30 14.45.10.png",
+                &["document-send", "Upload", "cancel", "Cancel"],
+            ),
+        ),
+        (
+            "uploading",
+            Notice {
+                share: Some(Share::of(43)),
+                ..of("Uploading\u{2026}", "Beach", &["cancel", "Cancel"])
+            },
+        ),
+        (
+            "link",
+            of(
+                "Link copied",
+                "https://beach.example/a7Qx.png",
+                &[
+                    "default",
+                    "Open",
+                    "open",
+                    "Open",
+                    "deletion",
+                    "Copy deletion link",
+                ],
+            ),
+        ),
+    ]
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn an_upload_is_drawn_from_the_question_to_its_link() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (look, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        for (name, notice) in uploads_of_the_drawing() {
+            let mut settings = Settings {
+                appearance,
+                ..Settings::default()
+            };
+
+            settings.text.size = text;
+
+            let board = Arc::new(Board::new(channel().0));
+
+            board.pin(notice, 0, Some(Instant::now() + Duration::from_secs(600)));
+
+            let measure =
+                Offscreen::<Notifications>::measure_at(&renderer, &settings, 2.0 * text as f32);
+            let app = Notifications::new(Arc::clone(&board), &settings);
+
+            let mut window = Offscreen::of(app, &settings, measure);
+
+            window.is_sized(484, if text > 1.0 { 560 } else { 420 });
+            window.waits(Duration::from_secs(2));
+            taken(
+                &mut window,
+                &renderer,
+                appearance == Appearance::Light,
+                &format!("{look}-upload-{name}"),
+            );
+        }
+    }
+}
+
 #[test]
 fn notifications_window_passes_the_window_check() {
     let settings = Settings::default();

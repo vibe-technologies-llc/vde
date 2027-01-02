@@ -29,7 +29,7 @@ struct Run {
 impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn tinted(&self, tint: Tint) -> Rgb {
         let colour = match tint {
-            Tint::Removed => self.on.wear.danger,
+            Tint::Removed | Tint::Wrong => self.on.wear.danger,
             Tint::Added => self.on.wear.success,
         };
 
@@ -555,6 +555,7 @@ pub(super) const fn sign_of(tint: Tint) -> &'static str {
     match tint {
         Tint::Removed => "−",
         Tint::Added => "+",
+        Tint::Wrong => "",
     }
 }
 

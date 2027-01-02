@@ -7,7 +7,7 @@ use crate::{Address, address::percent_decoded};
 pub(crate) const WITHOUT_A_NAME: &str = "download";
 const LONGEST: usize = 200;
 
-pub(crate) fn safe_name(offered: &str) -> Option<String> {
+pub fn safe_name(offered: &str) -> Option<String> {
     let last = offered
         .rsplit(['/', '\\'])
         .find(|step| !step.trim().is_empty())?;

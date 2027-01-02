@@ -26,6 +26,7 @@ pub enum Act {
     Save,
     SaveAs,
     Edit,
+    Upload,
     Usual,
     Leave,
 }
@@ -35,6 +36,7 @@ pub struct Offered {
     pub usual: (Icon, &'static str),
     pub copies: bool,
     pub saves: bool,
+    pub uploads: bool,
     pub opens_the_editor: bool,
     pub has_words: bool,
 }
@@ -195,11 +197,15 @@ pub fn answers<M: From<Act> + Clone + 'static>(
     let saves = offered
         .saves
         .then(|| worded(Icon::Save, common::save(), "Ctrl+S", Act::Save));
+    let uploads = offered
+        .uploads
+        .then(|| worded(Icon::Upload, words::upload(), "Ctrl+U", Act::Upload));
     let (icon, usual) = offered.usual;
 
     copies
         .into_iter()
         .chain(saves)
+        .chain(uploads)
         .chain(besides)
         .chain([
             Word {
@@ -627,6 +633,7 @@ mod tests {
             usual: (Icon::Check, "Save and copy"),
             copies: true,
             saves: true,
+            uploads: false,
             opens_the_editor: true,
             has_words: true,
         };
@@ -635,6 +642,21 @@ mod tests {
         assert_eq!(of(&all, "More").listed, ["Save as…", "Open in editor"]);
         assert_eq!(all.last().unwrap().means, Some(Done(Act::Usual)));
         assert_eq!(all.first().unwrap().means, Some(Done(Act::Copy)));
+        assert!(
+            all.iter()
+                .all(|button| button.means != Some(Done(Act::Upload)))
+        );
+
+        let uploads = buttons(&answers(
+            Offered {
+                uploads: true,
+                ..offered
+            },
+            None,
+        ));
+
+        assert_eq!(of(&uploads, "Upload").means, Some(Done(Act::Upload)));
+        assert_eq!(uploads.len(), all.len() + 1);
     }
 
     #[test]

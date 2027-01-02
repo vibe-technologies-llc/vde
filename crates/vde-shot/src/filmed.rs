@@ -223,7 +223,7 @@ pub fn begins(
     }
 
     tell(&Note {
-        title: words::nothing_filmed(),
+        title: words::nothing_filmed().to_owned(),
         about: words::nothing_filmed_about().to_owned(),
         picture: None,
         actions: Vec::new(),
@@ -263,7 +263,7 @@ fn note_for_offered<'a>(path: &Path, seen: Option<&'a Path>, fell_back: bool) ->
     };
 
     Note {
-        title: words::film_saved(),
+        title: words::film_saved().to_owned(),
         about,
         picture: seen,
         actions: vec![

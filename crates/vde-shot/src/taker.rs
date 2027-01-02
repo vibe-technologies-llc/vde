@@ -57,6 +57,7 @@ pub enum How {
     Save,
     SaveAs,
     Edit,
+    Upload,
     Film(Films),
 }
 
@@ -197,6 +198,7 @@ pub struct Taker {
     is_adjusted: bool,
     afterwards: Afterwards,
     delay: u32,
+    uploads: bool,
     keeps: Keeps,
     says: Sender<Option<Answer>>,
     others: Others,
@@ -219,6 +221,7 @@ impl From<Act> for Message {
             Act::Save => Self::Take(How::Save),
             Act::SaveAs => Self::Take(How::SaveAs),
             Act::Edit => Self::Take(How::Edit),
+            Act::Upload => Self::Take(How::Upload),
             Act::Usual => Self::Take(How::AsUsual),
             Act::Leave => Self::Leave,
         }
@@ -466,6 +469,7 @@ impl Taker {
             is_adjusted: pictures.is_adjusted,
             afterwards: pictures.afterwards,
             delay: pictures.delay.min(Pictures::LONGEST_DELAY),
+            uploads: pictures.uploads,
             keeps: tools::keeps_nothing,
             says,
             others,
@@ -1499,6 +1503,7 @@ impl Taker {
             },
             copies: self.afterwards != Afterwards::Copy,
             saves: self.afterwards != Afterwards::Save,
+            uploads: self.uploads,
             opens_the_editor: self.afterwards != Afterwards::Edit,
             has_words: true,
         }
@@ -2014,6 +2019,14 @@ impl App for Taker {
             return vec![vec![records, later], leaves];
         }
 
+        let uploads = self.uploads.then(|| {
+            entry(
+                Icon::Upload,
+                words::upload(),
+                "ctrl+u",
+                Message::Take(How::Upload),
+            )
+        });
         let chosen = selection.drawing.has_chosen().then(|| {
             vec![entry(
                 Icon::Trash,
@@ -2042,7 +2055,10 @@ impl App for Taker {
                 "ctrl+e",
                 Message::Take(How::Edit),
             ),
-        ]]
+        ]
+        .into_iter()
+        .chain(uploads)
+        .collect()]
         .into_iter()
         .chain([vec![
             entry(
@@ -2187,6 +2203,16 @@ impl App for Taker {
                 Message::Take(How::Edit),
             )
             .on(control(Key::Letter('e'))),
+        ]);
+
+        if self.uploads {
+            commands.push(
+                new(Icon::Upload, words::upload(), Message::Take(How::Upload))
+                    .on(control(Key::Letter('u'))),
+            );
+        }
+
+        commands.extend([
             new(
                 Icon::Maximize,
                 words::the_whole_screen(),

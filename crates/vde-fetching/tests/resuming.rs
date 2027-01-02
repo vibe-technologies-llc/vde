@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use vde_fetching::{Reason, Source, State};
+use vde_fetching::{Address, Reason, Source, State};
 
 use crate::world::{Reply, Site, World, assert_same, noise};
 
@@ -387,4 +387,48 @@ fn a_download_cut_off_after_a_wrong_piece_loads_that_piece_again() {
             .all(|request| request.range() == Some((piece, Some(2 * piece)))),
         "after restart: {after_restart:?}"
     );
+}
+
+#[test]
+fn a_download_goes_on_at_another_address_once_the_old_one_is_no_longer_given_out() {
+    let body = noise(16 * MIB, 77);
+    let is_over = Arc::new(AtomicBool::new(false));
+    let site = Site::start({
+        let (body, is_over) = (body.clone(), is_over.clone());
+
+        move |request| {
+            if request.path.starts_with("/old") && is_over.load(Ordering::Relaxed) {
+                return Reply::status(403);
+            }
+
+            Reply {
+                by_second: Some(6 * MIB as u64),
+                ..Reply::of(request, &body, "\"a\"")
+            }
+        }
+    });
+    let mut world = World::new();
+
+    let id = world.add(site.link("/old.iso?token=1"));
+
+    world.until(id, |download| download.done > 4 * MIB as u64);
+    world.fetcher().pause(&[id]);
+    world.until(id, |download| download.state == State::Paused);
+    is_over.store(true, Ordering::Relaxed);
+    world.fetcher().resume(&[id]);
+
+    assert!(matches!(world.failed(id), Reason::NotAllowed { .. }));
+
+    let before = site.sent.load(Ordering::Relaxed);
+    let new = Address::read(&format!("http://{}/new.iso?token=2", site.address)).expect("one");
+
+    world.fetcher().lead_to(id, new);
+    world.fetcher().resume(&[id]);
+
+    let path = world.finished(id);
+
+    assert_same(&path, &body);
+
+    assert!(path.ends_with("old.iso"));
+    assert!(site.sent.load(Ordering::Relaxed) - before < 14 * MIB as u64);
 }

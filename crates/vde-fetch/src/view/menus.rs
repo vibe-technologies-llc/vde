@@ -27,6 +27,7 @@ fn acts(app: &FetchApp, is_opened: bool) -> Vec<Vec<Entry<Message>>> {
 
     let needs_a_sign_in = is_one && matches!(chosen[0].stand, Stand::NeedsSignIn { .. });
     let needs_plain_text = is_one && matches!(chosen[0].stand, Stand::NeedsPlainText { .. });
+    let is_with_a_provider = chosen.iter().any(|one| one.is_with_a_provider());
     let mut first = Vec::new();
 
     if needs_a_sign_in {
@@ -65,7 +66,7 @@ fn acts(app: &FetchApp, is_opened: bool) -> Vec<Vec<Entry<Message>>> {
         ));
     }
 
-    if !are_finished {
+    if !are_finished && !is_with_a_provider {
         first.push(entry(Icon::Above, words::move_to_top(), Message::ToTheTop));
     }
 
@@ -81,7 +82,7 @@ fn acts(app: &FetchApp, is_opened: bool) -> Vec<Vec<Entry<Message>>> {
         &commands::COPY_LINK,
     )];
 
-    if is_one {
+    if is_one && !is_with_a_provider {
         second.push(entry(
             Icon::FolderOpen,
             words::show_in_folder(),

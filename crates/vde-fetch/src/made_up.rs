@@ -1,3 +1,5 @@
+mod shelved;
+
 use std::{
     collections::HashMap,
     ops::Range,
@@ -9,6 +11,7 @@ use std::{
 use parking_lot::Mutex;
 use vde_fetching::DownloadLimits;
 
+pub use self::shelved::Shelved;
 use crate::{
     app::{FetchApp, Message},
     behind::Behind,

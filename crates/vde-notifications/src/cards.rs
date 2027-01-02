@@ -335,6 +335,7 @@ fn sign_of(key: &str) -> Option<Icon> {
         "document-edit" => Icon::Pencil,
         "document-open" | "folder-open" => Icon::FolderOpen,
         "document-save" => Icon::Save,
+        "document-send" => Icon::Upload,
         "edit-copy" => Icon::Copy,
         "edit-delete" | "user-trash" => Icon::Trash,
         _ => return None,

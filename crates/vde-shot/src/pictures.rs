@@ -671,6 +671,93 @@ fn the_editor_and_the_countdown_are_drawn_to_look_at() {
 
 #[test]
 #[ignore = "needs a GPU"]
+fn uploading_in_the_tool_and_the_editor_is_drawn_to_look_at() {
+    const SMALL: Size = Size {
+        width: 1100,
+        height: 700,
+    };
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let picture = std::env::temp_dir().join("vde-shot-upload-drawn.png");
+    let settings_of = |appearance, text, uploads| {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size = text;
+        settings.pictures.uploads = uploads;
+        settings
+    };
+
+    fs::create_dir_all(INTO).unwrap();
+    write_a_png(
+        &window(
+            Size {
+                width: 760,
+                height: 520,
+            },
+            [90, 60, 40],
+        ),
+        File::create(&picture).unwrap(),
+    )
+    .unwrap();
+
+    for (look, appearance, text, uploads) in [
+        ("dark", Appearance::Dark, 1.0, true),
+        ("light", Appearance::Light, 1.0, true),
+        ("large", Appearance::Dark, 1.5, true),
+        ("off", Appearance::Dark, 1.0, false),
+    ] {
+        let settings = settings_of(appearance, text, uploads);
+
+        for (name, size) in [("upload", SCREEN), ("upload-small", SMALL)] {
+            let mut stage = Stage::of((look, &settings, size), false, &renderer);
+
+            stage.strokes((200.0, 120.0), (900.0, 520.0), true);
+            stage.takes(name);
+
+            if size == SCREEN {
+                stage.clicks(PointerButton::Right, (500.0, 300.0));
+                stage.takes("upload-menu");
+            }
+        }
+
+        for (name, width, height) in [
+            ("upload-editor", 1100, 700),
+            ("upload-editor-narrow", 560, 640),
+        ] {
+            let measure = Offscreen::<Editor>::measure_of(&renderer, &settings);
+            let mut editor = Editor::of(picture.clone(), &settings.pictures);
+
+            editor.settled(&settings, &mut Desk::default());
+
+            let mut window = Offscreen::of(editor, &settings, measure);
+
+            window.is_sized(width, height);
+
+            for _ in 0..40 {
+                std::thread::sleep(Duration::from_millis(20));
+                window.hears_what_is_posted();
+            }
+
+            window.says(EditorMessage::Pick(Tool::Arrow));
+
+            let path = Path::new(INTO).join(format!("{look}-{name}.png"));
+
+            write_a_png(
+                &window.pictured(&renderer).unwrap(),
+                File::create(path).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+
+    fs::remove_file(picture).unwrap();
+}
+
+#[test]
+#[ignore = "needs a GPU"]
 fn a_color_that_is_picked_and_shown_is_drawn_to_look_at() {
     let renderer = Renderer::open_to_draw().unwrap();
     let captured = captured();

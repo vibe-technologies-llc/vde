@@ -2162,6 +2162,10 @@ vde-sums              a sum as a person types it, with units, reckoned exactly w
 vde-sqlite            SQLite databases of other programs read, never written: a table whole, or a row and what an index has of a text;
                       for the cookies of Firefox in vde-fetch and the packages of RPM in vde-files
 vde-seeing            how far a coded film looks from its original, by XPSNR and VMAF; no window, no decoding
+vde-asking            requests to a service that a TOML file describes, and what is found in the answers; no window
+  └── vde-fetching        (below)
+vde-services          the folder, the keys and the settings page of services that a file describes, for every app that has them
+  └── vde-asking          (above)
 vde-fetching          downloads over HTTP, FTP, FTPS, SFTP and BitTorrent: queued, split over connections and mirrors, gone on with after a crash; no window
   └── vde-sftp                (above)
 vde-sky               places found, Open-Meteo forecasts, air quality and pollen fetched and cached, moon reckoned, and a day told in a sentence; no window
@@ -2338,6 +2342,48 @@ the list, and a few more load. `vde-fetch` is its window.
   query rate limits are capped per IPv4 host and per IPv6 `/64`. When IPv6 is unavailable or unreachable, IPv4 carries on silently without failing or logging;
   because `[::]` binds on Linux even before a global address is configured, IPv6 that arrives later is used on the next lookup without a restart. Private
   torrents never touch the DHT.
+
+### Asking a service that a file describes
+
+`vde-asking` sends requests that are written down in TOML and looks for values in the answers. It knows no window and no service by name, and uses the HTTP and TLS of `vde-fetching`
+(`Requests::call`: one request with a body, one answer, no redirect followed).
+
+- **A file is checked whole before anything is sent.** A name that nobody gives, a path or condition that cannot be read and a body that does not fit its method are a `Flaw` with its place
+  in the text, so the line can be shown. Each value is encoded for where it stands: path, query, form, JSON, header or part of a form.
+- **The server is written out.** Nothing may be filled in before the end of its name, it needs HTTPS unless it lies on this computer or in the network around it, and the address that
+  comes out is compared with it once more. So the servers that may get a key are known from the file alone.
+- **A redirect takes nothing along to another server**: neither headers nor body. It is refused if its address holds a key, leads from outside into the local network or gives up encryption, and after five of them.
+- **An answer has at most 4 MB** and its time, a pattern at most 1 MB once it is built, and what the service says is one line of 300 letters, from which the keys are taken out. `Debug` of a value never tells it.
+
+`vde-services` is what apps share that keep such files: `Shelf` (a folder of `<id>.toml`, written for the person alone, `.toml.off` while one is turned off), `Keys` and the list and page in the settings.
+
+- **A key lies only in the keyring, under the servers the file names.** A file that is changed to name others finds no key and has to be given one anew, even while the old one is shown. Without a
+  keyring a key is known until the app closes, and the page says so.
+- **What is imported is shown first** and kept once Save is pressed.
+
+### Downloads that a provider fetches
+
+A provider file of `vde-fetch` (`~/.config/vde/downloads/providers`) has **ways**, each with what it takes (magnet links, torrent files, links of certain servers), the requests `send`, `choose`, `look`, `link` and `remove`, where the files
+are listed, and the conditions for ready and failed. A way without `look` gets its link at once. No provider is known to the program by name.
+
+- **`Errands` keeps what is still there** in `with-providers.json` beside the engine's list, and its one thread sleeps until something is due: it asks as often as the file says, more rarely the
+  longer it takes, and not at all while paused, failed or done. After a restart it asks on, and what was sent is never sent twice by itself.
+- **What is ready becomes downloads of the engine**, several files in a folder of their name. The name of a file never leads out of that folder.
+- **A real link is a secret**: it may hold a token, so the row, "Copy link", the history and programs that ask over RPC get what the person gave, and the query is cut off once a download is finished. A link
+  that holds the API key itself is refused, and so is one into the local network unless the provider lies there.
+- **A link that is over is asked for again** (`Fetcher::lead_to`) as soon as the server refuses it, and after half an hour before a paused download goes on. What is there stays, if the file is still the same.
+- Rows with a provider have numbers from `Download::FIRST_WITH_A_PROVIDER` on and come last. Programs that use the RPC of aria2 see them once they are downloads.
+
+### Uploading screenshots
+
+An uploader (`~/.config/vde/uploaders`, `Uploader` in `vde-asking`) is one request that sends `{picture}` as part of a form or alone, or `{picture_base64}` inside a form or JSON, and says where the link, the thumbnail and the deletion link are in the answer.
+A link may be built from several values (`build`, `from`). It is off until turned on in the settings, and nothing of it is shown before.
+
+- **`vde-shot upload <picture>` is a process of its own**, begun by the tool, the editor and the notification once the picture is a file, so nothing is lost if the upload fails and no window waits for the network. It speaks
+  through one notification: the question, the share, then the link or the reason with Retry.
+- **The first upload to a server asks**, and is asked again if the file names another one (`agreed-uploads` in the state folder).
+- **A file of ShareX is brought over whole or not at all** (`sharex::brought`), with `{…}` or, up to version 13.7.1, `$…$`. A function we do not have is named. Keys in headers, arguments, the query, the data or a long random step
+  of the address become secrets before the text is shown.
 
 ## Containers
 

@@ -105,6 +105,15 @@ impl Client {
         })
     }
 
+    pub fn knows(&self, wanted: &Attributes) -> Result<bool> {
+        block_on(async {
+            let root = OwnedObjectPath::try_from(ROOT).map_err(|_| Error::Garbled)?;
+            let (open, locked) = self.sought(&root, wanted).await?;
+
+            Ok(!open.is_empty() || !locked.is_empty())
+        })
+    }
+
     async fn sought(
         &self,
         root: &OwnedObjectPath,

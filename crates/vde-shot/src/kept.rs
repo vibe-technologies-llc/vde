@@ -31,6 +31,7 @@ use zbus::{Connection, MatchRule, Message, MessageStream, Variant, block_on, mes
 
 use crate::{
     error::{Error, Result},
+    upload::{self, UPLOADS},
     words,
 };
 
@@ -46,13 +47,25 @@ pub struct Offer {
     pub is_copied: bool,
     pub is_saved: bool,
     pub is_told: bool,
+    pub can_be_uploaded: bool,
 }
 
 pub struct Note<'a> {
-    pub title: &'static str,
+    pub title: String,
     pub about: String,
     pub picture: Option<&'a Path>,
     pub actions: Vec<(&'static str, &'static str)>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Showing {
+    pub stays: bool,
+    pub share: Option<u8>,
+}
+
+pub struct Signals {
+    said: MessageStream,
+    owned: MessageStream,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -67,8 +80,8 @@ pub enum Copied {
     ByTheWindow(Arc<[u8]>),
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Heard {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Heard {
     Chosen(String),
     Over,
 }
@@ -86,16 +99,49 @@ impl Noted {
     }
 }
 
+impl Signals {
+    pub async fn of(bus: &Connection) -> zbus::Result<Self> {
+        let said = MatchRule::builder()
+            .msg_type(Type::Signal)
+            .interface(NOTIFICATIONS)
+            .build()?;
+        let owned = MatchRule::builder()
+            .msg_type(Type::Signal)
+            .sender(DBUS)
+            .interface(DBUS)
+            .member("NameOwnerChanged")
+            .arg(0, NOTIFICATIONS)
+            .build()?;
+
+        Ok(Self {
+            said: MessageStream::for_match_rule(said, bus, None).await?,
+            owned: MessageStream::for_match_rule(owned, bus, None).await?,
+        })
+    }
+
+    pub async fn next(&mut self) -> Option<zbus::Result<Message>> {
+        poll_fn(
+            |context| match Pin::new(&mut self.said).poll_next(context) {
+                Poll::Ready(answer) => Poll::Ready(answer),
+                Poll::Pending => Pin::new(&mut self.owned).poll_next(context),
+            },
+        )
+        .await
+    }
+}
+
 impl Offer {
     const COPIED: &str = "--copied";
     const SAVED: &str = "--saved";
     const TOLD: &str = "--told";
+    const UPLOADABLE: &str = "--uploadable";
 
     pub fn arguments(self) -> impl Iterator<Item = &'static str> {
         [
             (self.is_copied, Self::COPIED),
             (self.is_saved, Self::SAVED),
             (self.is_told, Self::TOLD),
+            (self.can_be_uploaded, Self::UPLOADABLE),
         ]
         .into_iter()
         .filter_map(|(is_wanted, said)| is_wanted.then_some(said))
@@ -108,6 +154,8 @@ impl Offer {
             &mut self.is_saved
         } else if said == Self::TOLD {
             &mut self.is_told
+        } else if said == Self::UPLOADABLE {
+            &mut self.can_be_uploaded
         } else {
             return false;
         };
@@ -493,8 +541,12 @@ async fn notice(path: &Path, offer: Offer) -> zbus::Result<()> {
         actions.push((SHOWS, words::show_in_its_folder()));
     }
 
+    if offer.can_be_uploaded {
+        actions.push((UPLOADS, words::upload()));
+    }
+
     let note = Note {
-        title: offer.title(),
+        title: offer.title().to_owned(),
         about,
         picture: Some(path),
         actions,
@@ -518,33 +570,17 @@ fn stays_with(begun: Vec<Child>) {
 }
 
 pub async fn told(note: &Note<'_>) -> zbus::Result<()> {
-    noted(&Connection::session().await?, note).await.map(drop)
+    noted(&Connection::session().await?, note, (0, Showing::default()))
+        .await
+        .map(drop)
 }
 
 pub async fn told_and_heard(note: &Note<'_>, follow: impl Fn(&str)) -> zbus::Result<()> {
     let bus = Connection::session().await?;
-    let signals = MatchRule::builder()
-        .msg_type(Type::Signal)
-        .interface(NOTIFICATIONS)
-        .build()?;
-    let owned = MatchRule::builder()
-        .msg_type(Type::Signal)
-        .sender(DBUS)
-        .interface(DBUS)
-        .member("NameOwnerChanged")
-        .arg(0, NOTIFICATIONS)
-        .build()?;
+    let mut signals = Signals::of(&bus).await?;
+    let noted = noted(&bus, note, (0, Showing::default())).await?;
 
-    let mut signals = MessageStream::for_match_rule(signals, &bus, None).await?;
-    let mut owned = MessageStream::for_match_rule(owned, &bus, None).await?;
-    let noted = noted(&bus, note).await?;
-
-    while let Some(answer) = poll_fn(|context| match Pin::new(&mut signals).poll_next(context) {
-        Poll::Ready(answer) => Poll::Ready(answer),
-        Poll::Pending => Pin::new(&mut owned).poll_next(context),
-    })
-    .await
-    {
+    while let Some(answer) = signals.next().await {
         match heard(&answer?, &noted) {
             Some(Heard::Chosen(action)) => follow(&action),
             Some(Heard::Over) => break,
@@ -555,11 +591,34 @@ pub async fn told_and_heard(note: &Note<'_>, follow: impl Fn(&str)) -> zbus::Res
     Ok(())
 }
 
-async fn noted(bus: &Connection, note: &Note<'_>) -> zbus::Result<Noted> {
+pub async fn closes(bus: &Connection, number: u32) -> zbus::Result<()> {
+    bus.call_method(
+        Some(NOTIFICATIONS),
+        NOTIFICATIONS_AT,
+        Some(NOTIFICATIONS),
+        "CloseNotification",
+        &number,
+    )
+    .await
+    .map(drop)
+}
+
+pub async fn noted(
+    bus: &Connection,
+    note: &Note<'_>,
+    (replaces, showing): (u32, Showing),
+) -> zbus::Result<Noted> {
+    const AS_USUAL: i32 = -1;
+    const NEVER: i32 = 0;
+
     let mut hints = HashMap::from([("action-icons", Variant::from(true))]);
 
     if let Some(picture) = note.picture {
         hints.insert("image-path", Variant::from(picture.display().to_string()));
+    }
+
+    if let Some(share) = showing.share {
+        hints.insert("value", Variant::from(i32::from(share)));
     }
 
     let actions: Vec<&str> = note
@@ -576,13 +635,13 @@ async fn noted(bus: &Connection, note: &Note<'_>) -> zbus::Result<Noted> {
             "Notify",
             &(
                 words::screenshots(),
-                0_u32,
+                replaces,
                 "",
-                note.title,
+                note.title.as_str(),
                 note.about.as_str(),
                 actions,
                 hints,
-                -1_i32,
+                if showing.stays { NEVER } else { AS_USUAL },
             ),
         )
         .await?;
@@ -590,7 +649,7 @@ async fn noted(bus: &Connection, note: &Note<'_>) -> zbus::Result<Noted> {
     Noted::of(&answer)
 }
 
-fn heard(message: &Message, noted: &Noted) -> Option<Heard> {
+pub fn heard(message: &Message, noted: &Noted) -> Option<Heard> {
     let header = message.header();
     let interface = header.interface()?.as_str();
 
@@ -627,6 +686,10 @@ fn heard(message: &Message, noted: &Noted) -> Option<Heard> {
 }
 
 fn follow(action: &str, path: &Path) -> Option<Child> {
+    if action == UPLOADS {
+        return upload::begins(path);
+    }
+
     if action == EDITS {
         let edited = env::current_exe().and_then(|program| {
             Command::new(program)
@@ -703,6 +766,7 @@ mod tests {
             is_copied: true,
             is_saved: false,
             is_told: true,
+            can_be_uploaded: true,
         };
         let mut heard = Offer::default();
 

@@ -21,6 +21,7 @@ use crate::{
     fetches::{Download, Event, Fetches, Limits, Number, Pace, Tells, Told, Wish},
     opening,
     prefs::Prefs,
+    providers::Places,
     rpc::{CannotListen, Patience, SecretFile, Server},
     words,
 };
@@ -72,6 +73,7 @@ pub struct Behind {
     stays_awake: AtomicBool,
     prefs: Mutex<Prefs>,
     surroundings: OnceLock<(SecretFile, PathBuf)>,
+    places: OnceLock<Places>,
     patience: Mutex<Patience>,
     others: Mutex<Others>,
 }
@@ -89,6 +91,7 @@ impl Behind {
             stays_awake: AtomicBool::new(true),
             prefs: Mutex::default(),
             surroundings: OnceLock::new(),
+            places: OnceLock::new(),
             patience: Mutex::default(),
             others: Mutex::default(),
         });
@@ -158,6 +161,14 @@ impl Behind {
 
     pub fn lives_in(&self, secret: SecretFile, home: PathBuf) {
         let _ = self.surroundings.set((secret, home));
+    }
+
+    pub fn finds_providers_in(&self, places: Places) {
+        let _ = self.places.set(places);
+    }
+
+    pub fn places(&self) -> Option<Places> {
+        self.places.get().cloned()
     }
 
     #[cfg(test)]

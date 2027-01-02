@@ -214,11 +214,11 @@ impl Address {
         percent_decoded(self.path())
     }
 
-    pub(crate) fn bare_host(&self) -> &str {
+    pub fn bare_host(&self) -> &str {
         self.host.trim_matches(['[', ']'])
     }
 
-    pub(crate) fn authority(&self) -> String {
+    pub fn authority(&self) -> String {
         if self.port == self.scheme.default_port() {
             self.host.to_string()
         } else {
@@ -226,14 +226,14 @@ impl Address {
         }
     }
 
-    pub(crate) fn same_server(&self, other: &Self) -> bool {
+    pub fn same_server(&self, other: &Self) -> bool {
         self.scheme == other.scheme
             && self.user == other.user
             && self.port == other.port
             && self.host == other.host
     }
 
-    pub(crate) fn led_to(&self, location: &str) -> Result<Self, NotAnAddress> {
+    pub fn led_to(&self, location: &str) -> Result<Self, NotAnAddress> {
         let location = location.trim();
 
         if location.len() > LONGEST {

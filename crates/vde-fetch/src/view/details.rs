@@ -44,6 +44,7 @@ pub fn view(app: &FetchApp, download: &Arc<Download>) -> View {
     let mut all = vec![head(app, download), above];
 
     match details {
+        _ if download.is_with_a_provider() => all.push(Element::Spread),
         Some(details) if download.is_torrent => all.extend(of_a_torrent(app, download, details)),
         Some(details) => all.push(scrolled(
             download,
@@ -74,7 +75,7 @@ fn head(app: &FetchApp, download: &Arc<Download>) -> View {
     const ROOM_FOR_THE_WORDS: f32 = 680.0;
 
     let has_words = has_room(app, ROOM_FOR_THE_WORDS);
-    let kind = app.kind_of(&download.name, download.has_files);
+    let kind = app.kind_of(download.named_for_its_kind(), download.has_files);
     let from = match app.details.as_ref().map(|details| details.host.as_str()) {
         Some(host) if !host.is_empty() => host.to_owned(),
         _ if download.is_torrent => words::torrent().to_owned(),
@@ -127,7 +128,7 @@ fn head(app: &FetchApp, download: &Arc<Download>) -> View {
         _ => pauses_or_goes_on(app, has_words),
     }];
 
-    if download.stand.can_be_limited() {
+    if download.can_be_limited() {
         let menu = menus::limits_of_what_is_chosen(app);
         let menu: Menus<Message> = Rc::new(move || menu.clone());
 
@@ -141,7 +142,7 @@ fn head(app: &FetchApp, download: &Arc<Download>) -> View {
         );
     }
 
-    if has_words {
+    if has_words && !download.is_with_a_provider() {
         commands.push(
             Quiet::of(
                 "folder",
@@ -216,6 +217,7 @@ fn told(app: &FetchApp, download: &Arc<Download>, details: Option<&Details>) -> 
         None => (download.done, download.size),
     };
     let so_far = match size {
+        _ if download.is_with_a_provider() => (words::progress(), share_with_a_provider(download)),
         Some(size) if download.stand.is_finished() => (words::size(), sized(size)),
         Some(size) => (words::downloaded_so_far(), part_of(done, size)),
         None => (words::downloaded_so_far(), sized(done)),
@@ -223,6 +225,10 @@ fn told(app: &FetchApp, download: &Arc<Download>, details: Option<&Details>) -> 
     let by_second = |speed| words::by_second(sized(speed));
     let is_wide = has_room(app, ROOM_FOR_ONE_ROW);
     let mut all = vec![so_far];
+
+    if let Some(size) = download.size.filter(|_| download.is_with_a_provider()) {
+        all.push((words::size(), sized(size)));
+    }
 
     if is_running && !download.stand.is_finished() {
         all.push((
@@ -269,6 +275,19 @@ fn told(app: &FetchApp, download: &Arc<Download>, details: Option<&Details>) -> 
         (Lie::InRowsOf(in_a_row), app.grown()),
         all,
     )
+}
+
+fn share_with_a_provider(download: &Download) -> String {
+    match &download.stand {
+        Stand::WithProvider {
+            word,
+            percent: Some(percent),
+            ..
+        } => format!("{word} \u{b7} {}", words::percent(u64::from(*percent))),
+        Stand::WithProvider { word, .. } => word.clone(),
+        Stand::Failed(why) => why.short.clone(),
+        stand => super::table::name_of_a_stand(stand).to_owned(),
+    }
 }
 
 fn loaded_and_wanted(files: &[Held]) -> (u64, u64) {

@@ -1,4 +1,5 @@
 use vde_core::{Chord, Key, Modifiers};
+use vde_services::Services;
 use vde_toolkit::{Command, widgets::Icon};
 use vde_words::common;
 
@@ -41,7 +42,20 @@ impl FetchApp {
             }
         }
 
-        all.extend(self.own.commands());
+        let back = self
+            .services
+            .as_ref()
+            .filter(|_| self.own.is_in_front())
+            .and_then(Services::goes_back);
+
+        match back {
+            Some(back) => all.push(
+                Command::new(Icon::Back, words::back(), back)
+                    .on(Chord::new(Modifiers::NONE, Key::Escape)),
+            ),
+            None => all.extend(self.own.commands()),
+        }
+
         all
     }
 

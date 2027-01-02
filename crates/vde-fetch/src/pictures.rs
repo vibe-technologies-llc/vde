@@ -1,3 +1,5 @@
+mod providers;
+
 use std::{
     fs::{self, File},
     net::TcpListener,
@@ -147,31 +149,6 @@ fn opened(number: u64, has_files: bool) -> Vec<Message> {
 }
 
 fn draws_all(stage: &Stage<'_>) {
-    let few = || {
-        let mut downloads = usual();
-
-        downloads[1] = Download {
-            name: "Lighthouse documentary.mp4".to_owned(),
-            size: Some(12_000_000_000),
-            speed: 50_000_000,
-            limits: Speeds { down: 50, up: 0 },
-            ..downloads[1].clone()
-        };
-        downloads.insert(6, failed_one());
-        downloads[7] = Download {
-            folder: std::sync::Arc::from(Path::new("/home/ines/Music")),
-            ..downloads[7].clone()
-        };
-        downloads[8] = Download {
-            folder: std::sync::Arc::from(Path::new("/home/ines/Documents")),
-            ..downloads[8].clone()
-        };
-
-        let as_long_ago = downloads[10].stand.clone();
-
-        downloads.push(download(12, "Reef sketches.zip", 310_000_000, as_long_ago));
-        told(downloads)
-    };
     let links = links();
     let magnet = "magnet:?xt=urn:btih:00".to_owned();
     let club = "https://members.rowingclub.example/Rowing%20photos%202026.zip".to_owned();
@@ -335,6 +312,32 @@ fn draws_all(stage: &Stage<'_>) {
     );
     draws_a_drag(stage, few());
     draws_other_programs(stage);
+}
+
+fn few() -> Told {
+    let mut downloads = usual();
+
+    downloads[1] = Download {
+        name: "Lighthouse documentary.mp4".to_owned(),
+        size: Some(12_000_000_000),
+        speed: 50_000_000,
+        limits: Speeds { down: 50, up: 0 },
+        ..downloads[1].clone()
+    };
+    downloads.insert(6, failed_one());
+    downloads[7] = Download {
+        folder: std::sync::Arc::from(Path::new("/home/ines/Music")),
+        ..downloads[7].clone()
+    };
+    downloads[8] = Download {
+        folder: std::sync::Arc::from(Path::new("/home/ines/Documents")),
+        ..downloads[8].clone()
+    };
+
+    let as_long_ago = downloads[10].stand.clone();
+
+    downloads.push(download(12, "Reef sketches.zip", 310_000_000, as_long_ago));
+    told(downloads)
 }
 
 fn failed_one() -> Download {

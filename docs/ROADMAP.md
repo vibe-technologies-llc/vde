@@ -19,7 +19,6 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
   backup (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
-- Begun 2 January: providers of one's own in Downloads and uploaders of one's own for screenshots, over one engine for described requests.
 
 ## 1. What goes wrong today
 
@@ -244,6 +243,8 @@ Asked for by the user. None of it needs a program of a maker, a driver of its ow
   remembers it for a while (`shell.rs`, `may_be_from_elsewhere`).
 - [L] `vde-fetch`: a download manager that is measurably faster and safer than aria2, with a window that is pleasant to use.
   - Use: what the window still lacks: the list of what runs over the button in the taskbar.
+  - A provider file tried for weeks with a real account: how links run out, how often it may be asked, and torrents of many files.
+  - A key of an uploader without a keyring: today it ends with the settings window, so an upload then only says that it is missing.
   - Where links come from: an extension for Firefox and Chromium that hands a download over with its cookies.
   - The part that downloads apart from the window and allowed nothing but the network and its folder.
 - [M] `vde-fetching`: HTTP/3.

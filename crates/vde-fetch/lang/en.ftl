@@ -285,3 +285,45 @@ why-host-key-not-trusted-about = The host key of { $host } was not accepted.
 why-no-sftp = No SFTP
 why-no-sftp-about = { $host } does not offer SFTP.
 kept-password = { $host } ({ $user })
+
+providers = Providers
+add-provider = Add provider
+no-providers = No providers
+no-providers-about = Add a service with an API that downloads torrents and links for you.
+provider-files = Provider files
+provider-not-read = { $name } is not a provider file.
+usual-provider = Usual provider
+usual-provider-about = Chosen when it takes the link you add
+direct = Direct
+download-with = Download with
+takes-magnets = Magnet links
+takes-torrents = torrents
+takes-links = links
+takes-links-of = links of { $host }
+takes-links-of-several =
+    { $count ->
+        [one] links of { $count } site
+       *[other] links of { $count } sites
+    }
+with-provider = { $name }: { $word }
+provider-waiting = waiting
+provider-sending = sending
+provider-getting-links = getting links
+why-provider = Provider error
+why-key-refused = API key refused
+why-key-missing = API key missing
+why-key-missing-about = Enter “{ $label }” in the settings under Providers.
+why-keyring-closed = Keyring locked
+why-keyring-closed-about = The API key is in the keyring, which stayed locked.
+why-provider-gone = Provider removed
+why-provider-gone-about = The provider is no longer in the settings.
+why-provider-broken = Provider file has an error
+why-provider-broken-about = Open it in the settings under Providers to see the line.
+why-not-taken = Not supported
+why-not-taken-about = { $provider } does not take this link.
+why-link-not-safe-about = { $provider } gave a link that is not safe to open.
+why-provider-failed-about = { $provider } could not download it.
+why-provider-failed-with-word-about = { $provider } could not download it: { $word }
+why-too-long = Took too long
+why-too-long-about = { $provider } did not finish it in time.
+why-nothing-in-it-about = { $provider } has no files for it.
