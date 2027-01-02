@@ -51,6 +51,18 @@ pub struct Moment {
 }
 
 #[derive(Clone, Copy, Debug)]
+struct OpenTab {
+    rect: Rect,
+    ground: Tint,
+    behind: Tint,
+    line: Tint,
+    corner: f32,
+    foot: f32,
+    thin: f32,
+    corner_of_the_page: Rect,
+}
+
+#[derive(Clone, Copy, Debug)]
 struct Gliding {
     x: Spring,
     y: Spring,
@@ -1133,6 +1145,32 @@ impl Mover {
                 });
             }
 
+            Moving::OpenTab {
+                who,
+                rect,
+                ground,
+                behind,
+                line,
+                corner,
+                foot,
+                thin,
+                corner_of_the_page,
+                is_held,
+            } => {
+                let shown = self.stretched(*who, *rect, *is_held, level, now);
+
+                self.lay_the_open_tab(&OpenTab {
+                    rect: shown,
+                    ground: by.tint(*ground),
+                    behind: by.tint(*behind),
+                    line: by.tint(*line),
+                    corner: *corner,
+                    foot: *foot,
+                    thin: *thin,
+                    corner_of_the_page: by.rect(*corner_of_the_page),
+                });
+            }
+
             Moving::Swelling {
                 who,
                 rests,
@@ -1346,6 +1384,159 @@ impl Mover {
                 radius,
             });
         }
+    }
+
+    fn lay_the_open_tab(&mut self, open: &OpenTab) {
+        let OpenTab {
+            rect,
+            ground,
+            line,
+            corner,
+            foot,
+            thin,
+            corner_of_the_page: page,
+            ..
+        } = *open;
+
+        let is_near = |gap: f32| (-thin..foot).contains(&gap);
+        let runs_on_at_the_left = is_near(rect.x - page.x);
+        let runs_on_at_the_right = is_near(page.right() - rect.right());
+
+        let left = if runs_on_at_the_left { page.x } else { rect.x };
+        let right = if runs_on_at_the_right {
+            page.right()
+        } else {
+            rect.right()
+        };
+
+        let rect = Rect {
+            x: left,
+            width: right - left,
+            ..rect
+        };
+
+        let bottom = rect.bottom();
+        let below_the_corners = rect.y + corner;
+        let inner = Rect {
+            x: rect.x + thin,
+            width: rect.width - 2.0 * thin,
+            ..rect
+        };
+
+        for (rect, tint, radius) in [
+            (
+                Rect {
+                    height: 2.0 * corner,
+                    ..rect
+                },
+                line,
+                corner,
+            ),
+            (
+                Rect {
+                    y: below_the_corners,
+                    height: bottom - foot - below_the_corners,
+                    ..rect
+                },
+                line,
+                0.0,
+            ),
+            (
+                Rect {
+                    y: rect.y + thin,
+                    height: 2.0 * corner - thin,
+                    ..inner
+                },
+                ground,
+                (corner - thin).max(0.0),
+            ),
+            (
+                Rect {
+                    y: below_the_corners,
+                    height: bottom + thin - below_the_corners,
+                    ..inner
+                },
+                ground,
+                0.0,
+            ),
+            (
+                Rect {
+                    y: bottom - foot,
+                    height: foot + thin,
+                    ..rect
+                },
+                ground,
+                0.0,
+            ),
+        ] {
+            self.placed.push(Shape::Fill { rect, tint, radius });
+        }
+
+        if runs_on_at_the_left {
+            self.run_on_into_the_page(rect.x, open);
+        } else {
+            self.stand_on_a_foot(rect.x - foot, rect.x - foot, bottom, open);
+        }
+
+        if runs_on_at_the_right {
+            self.run_on_into_the_page(rect.right() - thin, open);
+        } else {
+            self.stand_on_a_foot(rect.right() - thin, rect.right() + foot, bottom, open);
+        }
+    }
+
+    fn run_on_into_the_page(&mut self, line_at: f32, open: &OpenTab) {
+        let page = open.corner_of_the_page;
+
+        self.placed.push(Shape::Fill {
+            rect: page,
+            tint: open.ground,
+            radius: 0.0,
+        });
+        self.placed.push(Shape::Fill {
+            rect: Rect {
+                x: line_at,
+                y: page.y - open.foot,
+                width: open.thin,
+                height: open.foot + page.height,
+            },
+            tint: open.line,
+            radius: 0.0,
+        });
+    }
+
+    fn stand_on_a_foot(&mut self, from: f32, middle: f32, bottom: f32, open: &OpenTab) {
+        let OpenTab {
+            ground,
+            behind,
+            line,
+            foot,
+            thin,
+            ..
+        } = *open;
+
+        let quarter = Rect::new(from, bottom - foot, foot + thin, foot + thin);
+        let round = |radius: f32| {
+            Rect::new(
+                middle - radius,
+                bottom - foot - radius,
+                2.0 * radius,
+                2.0 * radius,
+            )
+        };
+
+        self.placed
+            .push(Shape::ClipTo(narrowed(Some(quarter), self.clip)));
+
+        for (rect, tint, radius) in [
+            (quarter, ground, 0.0),
+            (round(foot + thin), line, foot + thin),
+            (round(foot), behind, foot),
+        ] {
+            self.placed.push(Shape::Fill { rect, tint, radius });
+        }
+
+        self.placed.push(Shape::ClipTo(self.clip));
     }
 
     fn step_of(&mut self, began: Instant, now: Instant, each: Duration, is_still: bool) -> usize {

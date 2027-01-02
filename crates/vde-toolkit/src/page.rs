@@ -460,6 +460,7 @@ pub struct Page<M> {
     pub heard: Option<Hearing>,
     pub main: Option<u64>,
     pub prompt: Option<Rect>,
+    pub side_ends: Option<f32>,
 }
 
 #[derive(Clone, Copy)]
@@ -504,6 +505,7 @@ struct Pen<'a, 'b, M> {
     lies_on: LiesOn,
     is_in_the_side_bar: bool,
     side: Option<SidePane>,
+    side_ends: Option<f32>,
     holds: Vec<u64>,
     ticks: Vec<u64>,
     chosen_spots: Vec<u64>,
@@ -650,6 +652,7 @@ impl<M> Default for Page<M> {
             heard: None,
             main: None,
             prompt: None,
+            side_ends: None,
         }
     }
 }
@@ -767,6 +770,7 @@ impl<M: Clone + 'static> Page<M> {
             lies_on: LiesOn::Anything,
             is_in_the_side_bar: false,
             side: None,
+            side_ends: None,
             holds: Vec::new(),
             ticks: Vec::new(),
             chosen_spots: Vec::new(),
@@ -787,6 +791,8 @@ impl<M: Clone + 'static> Page<M> {
         if let Some(side) = pen.side.take() {
             pen.draw_the_edge_of_a_side(side, view);
         }
+
+        let side_ends = pen.side_ends;
 
         pen.draw_what_is_dropped();
 
@@ -836,6 +842,7 @@ impl<M: Clone + 'static> Page<M> {
             heard,
             main,
             prompt,
+            side_ends,
         }
     }
 

@@ -30,8 +30,8 @@ use vde_render::PlacedCells;
 use vde_theme::{Appearance, Theme, Wear};
 use vde_wayland::{Can, Gift, PointerButton, SCALE_ONE, Sides, States};
 use vde_widgets::{
-    Around, Asked, Beside, Chrome, ChromeLook, Entry, Folds, GrowsFrom, Icon, Measure, Menu,
-    Message, Palette, Panel, Part, Question, Rect, Room, SecretField, Seen, Shape, Sketch,
+    Around, Asked, Beside, Chrome, ChromeLook, Entry, Folds, GrowsFrom, Icon, Ink, Measure, Menu,
+    Message, Palette, Panel, Part, Question, Rect, Room, SecretField, Seen, Shape, Size, Sketch,
     Standing, TabId, TextField, Thickness, Tiles, mixed,
 };
 
@@ -343,6 +343,7 @@ pub struct Face<A: App> {
     pub(crate) carries_windows: bool,
     loose: Option<Loose>,
     folds: Folds,
+    side_ends: Option<f32>,
     gap: Option<Gap>,
     lands: Option<(TabId, f32)>,
     departing: Vec<Departure>,
@@ -526,6 +527,7 @@ impl<A: App> Face<A> {
             carries_windows: false,
             loose: None,
             folds: Folds::default(),
+            side_ends: None,
             gap: None,
             lands: None,
             departing: Vec::new(),
@@ -1456,6 +1458,20 @@ impl<A: App> Face<A> {
         self.app.icon().filter(|_| self.windows.shows_icons)
     }
 
+    fn before_the_icon(&self, look: ChromeLook) -> f32 {
+        if self.windows.buttons == TitleButtons::Left {
+            let Rect { width, height, .. } = self.extent.window();
+
+            Chrome::room_of_the_window_buttons(
+                Rect::new(0.0, 0.0, width, height),
+                &self.measure,
+                look,
+            )
+        } else {
+            0.0
+        }
+    }
+
     fn lay_out(&mut self) {
         let Rect { width, height, .. } = self.extent.window();
 
@@ -1465,6 +1481,7 @@ impl<A: App> Face<A> {
         let mut folds = std::mem::take(&mut self.folds);
 
         folds.awaits(self.gap.as_ref().map(Gap::tab));
+        folds.begin_with_the_page(self.side_ends.map(|ends| ends - self.before_the_icon(look)));
 
         let mut chrome = match self.strip_tabs() {
             Some(tabs) if !self.extent.states.is_full_screen || tabs.open().len() > 1 => {
@@ -1786,6 +1803,14 @@ impl<A: App> Face<A> {
 
         let cells = shown.as_ref().map_or_else(Vec::new, Page::cells);
 
+        if let Some(page) = &shown
+            && std::mem::replace(&mut self.side_ends, page.side_ends) != page.side_ends
+            && self.app.tabs().is_some()
+        {
+            self.sketch(now);
+            return;
+        }
+
         if let Some(dialog) = &self.dialog {
             on.mainland(window);
 
@@ -1988,7 +2013,18 @@ impl<A: App> Face<A> {
         let look = self.look();
 
         match self.strip_tabs() {
-            Some(tabs) => chrome.draw(&tabs, part, look, on),
+            Some(tabs) => {
+                chrome.draw(&tabs, part, look, on);
+
+                if let Some((room, about)) = chrome.room_of_the_name().zip(self.app.about()) {
+                    let ink = Ink::of(on.wear.faint, on.wear.bar).bold();
+                    let wide = on.measure.width_as(Size::Plain, true, about.name);
+
+                    if wide <= room.width {
+                        on.left(room, about.name, ink);
+                    }
+                }
+            }
 
             None => {
                 let title = self.app.title();

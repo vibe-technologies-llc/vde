@@ -104,6 +104,8 @@ pub struct Chrome {
     is_cut: (bool, bool),
     signs: Vec<(TabId, TabSign)>,
     pressed: Option<Part>,
+    corner_of_the_page: Rect,
+    has_a_side: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -205,6 +207,32 @@ impl Chrome {
         folds: &mut Folds,
     ) -> Self {
         folded::laid_out(tabs, window, measure, look, folds)
+    }
+
+    pub fn room_of_the_window_buttons(window: Rect, measure: &Measure, look: ChromeLook) -> f32 {
+        let farthest = beside::before_its_tabs(window, measure, look)
+            .parts
+            .iter()
+            .filter(|(part, _)| matches!(part, Part::Close | Part::Maximize | Part::Minimize))
+            .map(|(_, rect)| rect.x)
+            .min_by(f32::total_cmp);
+
+        farthest.map_or(0.0, |farthest| window.right() - farthest)
+    }
+
+    pub fn room_of_the_name(&self) -> Option<Rect> {
+        const BESIDE: f32 = 9.0;
+
+        let icon = self.part_rect(Part::Icon).filter(|_| self.has_a_side)?;
+        let left = icon.right() + BESIDE;
+        let room = Rect::new(
+            left,
+            self.whole.y,
+            self.corner_of_the_page.x.min(self.strip.x) - left - BESIDE,
+            self.whole.height,
+        );
+
+        (room.width > 0.0).then_some(room)
     }
 
     pub fn wears(&mut self, signs: Vec<(TabId, TabSign)>) {
@@ -318,6 +346,7 @@ impl Chrome {
             .chain(settings)
             .chain(self.divider.as_mut())
             .chain([&mut self.strip])
+            .chain(self.has_a_side.then_some(&mut self.corner_of_the_page))
         {
             rect.x += taken;
         }
@@ -867,7 +896,8 @@ mod tests {
 
     use super::{Chrome, ChromeLook, Folds, Part, TabStyle, Thickness};
     use crate::{
-        Host, Measure, Moving, Name, Pane, Rect, Shape, Sketch, Tab, TabId, Tabs, Wear, Working,
+        Host, Measure, Moving, Name, Pane, Rect, Shape, Sketch, Tab, TabId, Tabs, Tint, Wear,
+        Working,
     };
 
     const WINDOW: Rect = Rect::new(0.0, 0.0, 1140.0, 680.0);
@@ -1562,7 +1592,7 @@ mod tests {
             widths
                 .iter()
                 .enumerate()
-                .all(|(place, width)| place == shown || *width == 112.0)
+                .all(|(place, width)| place == shown || *width == 168.0)
         );
 
         tabs.focus(tabs.open()[0].id);
@@ -1671,6 +1701,71 @@ mod tests {
     }
 
     #[test]
+    fn the_first_tab_begins_where_the_page_beside_a_side_bar_does() {
+        const SIDE: f32 = 236.0;
+
+        let tabs = many(3);
+        let mut folds = Folds::default();
+
+        let alone = folded(&tabs, WINDOW, &mut folds);
+
+        assert!(folds.begin_with_the_page(Some(SIDE)));
+        assert!(!folds.begin_with_the_page(Some(SIDE)));
+
+        let beside = folded(&tabs, WINDOW, &mut folds);
+        let first = beside.tab_rect(tabs.open()[0].id).unwrap();
+
+        assert!(alone.tab_rect(tabs.open()[0].id).unwrap().x < SIDE / 2.0);
+        assert_eq!(first.x, SIDE - 1.0);
+        assert_eq!(first.bottom(), beside.whole.bottom());
+        assert_eq!(beside.corner_of_the_page.x, first.x);
+    }
+
+    #[test]
+    fn a_side_bar_that_leaves_no_room_for_tabs_lets_them_begin_beside_the_icon() {
+        let tabs = many(3);
+        let mut folds = Folds::default();
+
+        folds.begin_with_the_page(Some(WINDOW.width - 180.0));
+
+        let chrome = folded(&tabs, WINDOW, &mut folds);
+
+        assert!(chrome.tab_rect(tabs.open()[0].id).unwrap().x < 60.0);
+        assert!(
+            chrome
+                .room_of_the_name()
+                .is_none_or(|room| room.right() < 60.0)
+        );
+    }
+
+    #[test]
+    fn the_line_around_the_page_runs_on_around_the_tab_that_is_open_and_stays_below_the_others() {
+        let tabs = many(3);
+        let wear = Wear::of(Theme::of(Appearance::Dark));
+        let measure = measure();
+
+        let chrome = folded(&tabs, WINDOW, &mut Folds::default());
+        let mut on = Sketch::new(&wear, &measure);
+
+        chrome.draw(&tabs, None, OF_A_PROGRAM, &mut on);
+
+        let open: Vec<Rect> = on
+            .shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                Shape::Moving(Moving::OpenTab { rect, line, .. }) => {
+                    assert_eq!(*line, Tint::solid(wear.line));
+                    Some(*rect)
+                }
+
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(open, [chrome.tab_rect(tabs.focused().id).unwrap()]);
+    }
+
+    #[test]
     fn a_neighbour_makes_way_once_the_edge_of_the_held_tab_is_past_its_middle() {
         let mut tabs = many(4);
 
@@ -1683,11 +1778,11 @@ mod tests {
         let place = |by: f32| chrome.place_when_held(held, left + by);
 
         assert_eq!(place(0.0), 1);
-        assert_eq!(place(57.0), 1);
-        assert_eq!(place(60.0), 2);
-        assert_eq!(place(175.0), 3);
-        assert_eq!(place(-57.0), 1);
-        assert_eq!(place(-60.0), 0);
+        assert_eq!(place(83.0), 1);
+        assert_eq!(place(86.0), 2);
+        assert_eq!(place(254.0), 3);
+        assert_eq!(place(-83.0), 1);
+        assert_eq!(place(-86.0), 0);
     }
 
     #[test]

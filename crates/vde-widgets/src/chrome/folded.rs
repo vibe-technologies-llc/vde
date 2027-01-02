@@ -6,25 +6,30 @@ use super::{
     draw_state,
 };
 use crate::{
-    Coming, Entrance, Icon, Ink, Measure, Moving, Name, Rect, Sketch, State, Tab, TabId, Tabs,
-    Tint, mixed, named,
+    Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Name, Rect, Sketch, State, Tab, TabId,
+    Tabs, Tint, mixed, named,
 };
 
-const GAP: f32 = 2.0;
-const NARROWEST: f32 = 28.0;
-const WIDEST: f32 = 112.0;
-const CORNER: f32 = 7.0;
+const ABOVE: f32 = 5.0;
+const NARROWEST: f32 = 30.0;
+const WIDEST: f32 = 168.0;
+const CORNER: f32 = 8.0;
+const CORNER_WITHIN: f32 = 7.0;
+const FOOT: f32 = 8.0;
+const CORNER_OF_THE_PAGE: f32 = 10.0;
 const SIGN: f32 = 16.0;
-const BEFORE_A_SIGN: f32 = 8.0;
-const AFTER_A_SIGN: f32 = 7.0;
+const BEFORE_A_SIGN: f32 = 12.0;
+const AFTER_A_SIGN: f32 = 9.0;
 const CLOSING: f32 = 18.0;
-const AROUND_THE_CLOSING: f32 = 4.0;
-const ROOM_TO_CLOSE: f32 = 60.0;
-const ROOM_FOR_A_NAME: f32 = 46.0;
+const AROUND_THE_CLOSING: f32 = 8.0;
+const ROOM_TO_CLOSE: f32 = 74.0;
+const ROOM_FOR_A_NAME: f32 = 62.0;
 const UNSAVED: f32 = 8.0;
 const FADES_OVER: f32 = 16.0;
 const HOVER: f32 = 0.07;
 const LANDING: f32 = 0.2;
+const WITHIN_ITS_TAB: f32 = 3.0;
+const ABOVE_THE_PAGE: f32 = 5.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Kept {
@@ -40,6 +45,7 @@ pub struct Folds {
     seen: Option<(Option<TabId>, usize)>,
     kept: Option<Kept>,
     awaited: Option<TabId>,
+    page_begins: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -63,6 +69,13 @@ struct Face<'a> {
 impl Folds {
     pub fn awaits(&mut self, tab: Option<TabId>) {
         self.awaited = tab;
+    }
+
+    pub fn begin_with_the_page(&mut self, at: Option<f32>) -> bool {
+        let has_changed = self.page_begins != at;
+
+        self.page_begins = at;
+        has_changed
     }
 
     pub fn keeps(&mut self, chrome: &Chrome, closed: TabId) {
@@ -107,7 +120,7 @@ impl Folds {
     fn are_too_many(&self, count: usize, room: f32, measure: &Measure) -> bool {
         let Widths { open, each } = self.widths(count, room, measure);
 
-        open + (each + measure.of(GAP)) * count.saturating_sub(1) as f32 > room
+        open + each * count.saturating_sub(1) as f32 > room
     }
 
     fn widths(&self, count: usize, room: f32, measure: &Measure) -> Widths {
@@ -116,18 +129,17 @@ impl Folds {
         const MOST_OPEN: f32 = 220.0;
 
         let folded = count.saturating_sub(1) as f32;
-        let gaps = measure.of(GAP) * folded;
         let narrowest = measure.of(NARROWEST);
         let least = measure.of(LEAST_OPEN);
 
         let asked = (room * OF_THE_ROOM)
             .clamp(least, measure.of(MOST_OPEN))
             .min(room);
-        let open = (room - gaps - folded * narrowest)
+        let open = (room - folded * narrowest)
             .min(asked)
             .max(least.min(asked))
             .round();
-        let each = ((room - gaps - open) / folded.max(1.0))
+        let each = ((room - open) / folded.max(1.0))
             .floor()
             .clamp(narrowest, measure.of(WIDEST));
 
@@ -164,7 +176,8 @@ pub fn laid_out(
     folds: &mut Folds,
 ) -> Chrome {
     const LEAST_TO_MOVE_BY: f32 = 30.0;
-    const LOW: f32 = 32.0;
+    const BETWEEN_BUTTONS: f32 = 2.0;
+    const BEFORE_THE_PLUS: f32 = 4.0;
 
     let mut chrome = beside::before_its_tabs(window, measure, look);
 
@@ -172,12 +185,12 @@ pub fn laid_out(
         return chrome;
     }
 
-    let height = chrome.whole.height;
-    let around = if height <= measure.of(LOW) { 6.0 } else { 8.0 };
+    begin_where_the_page_does(&mut chrome, folds.page_begins, measure);
 
-    let tall = (height - measure.of(around)).round();
-    let top = ((height - tall) / 2.0).round();
-    let gap = measure.of(GAP);
+    let height = chrome.whole.height;
+    let top = measure.of(ABOVE).round();
+
+    let tall = height - top;
     let Rect {
         x: left,
         width: free,
@@ -186,7 +199,9 @@ pub fn laid_out(
 
     let button = chrome.part_rect(Part::OpenTab).unwrap_or_default();
     let count = tabs.open().len() + usize::from(look.has_the_settings);
-    let beside = button.width + gap;
+    let between_buttons = measure.of(BETWEEN_BUTTONS);
+
+    let beside = button.width + between_buttons;
 
     let room =
         |buttons: f32| (free - buttons * beside - measure.of(LEAST_TO_MOVE_BY)).max(button.width);
@@ -198,7 +213,7 @@ pub fn laid_out(
     let place = awaited.unwrap_or_else(|| beside::place_of_what_is_open(tabs, look));
     let mut widths = folds.widths(count, room, measure);
 
-    let start = (widths.each + gap) * place as f32;
+    let start = widths.each * place as f32;
 
     if let Some(end) = folds.kept.and_then(|kept| kept.end)
         && place + 1 == count
@@ -207,7 +222,7 @@ pub fn laid_out(
             (end + folds.scrolled - left - start).clamp(widths.open, room.max(widths.open));
     }
 
-    let whole = widths.open + (widths.each + gap) * (count - 1) as f32;
+    let whole = widths.open + widths.each * (count - 1) as f32;
     let shown = whole.min(room);
     let open = (tabs.open().get(place).map(|tab| tab.id), count);
 
@@ -224,7 +239,7 @@ pub fn laid_out(
         let rect = Rect::new(at, top, width, tall);
         let can_close = width >= measure.of(ROOM_TO_CLOSE);
 
-        at += width + gap;
+        at += width;
         (rect, can_close.then(|| closing_in(rect, measure)))
     });
 
@@ -248,7 +263,8 @@ pub fn laid_out(
     chrome.is_cut = (scrolled > 0.0, scrolled < folds.most);
 
     let plus = Rect {
-        x: left + shown + gap,
+        x: left + shown + measure.of(BEFORE_THE_PLUS),
+        y: top + ((tall - button.height) / 2.0).round(),
         ..button
     };
 
@@ -259,6 +275,33 @@ pub fn laid_out(
     }
 
     chrome
+}
+
+fn begin_where_the_page_does(chrome: &mut Chrome, page: Option<f32>, measure: &Measure) {
+    const LEAST_ROOM: f32 = 120.0;
+
+    let thin = measure.of(1.0).round().max(1.0);
+    let corner = measure.of(CORNER_OF_THE_PAGE).round();
+    let strip = chrome.strip;
+    let least = measure.of(LEAST_ROOM).min(strip.width);
+
+    let begins = page
+        .map(|page| page - thin)
+        .filter(|begins| *begins >= strip.x && strip.right() - begins >= least);
+    let left = begins.unwrap_or_else(|| strip.x.max(corner + measure.of(FOOT)));
+
+    chrome.strip = Rect {
+        x: left,
+        width: strip.right() - left,
+        ..strip
+    };
+    chrome.has_a_side = page.is_some();
+    chrome.corner_of_the_page = Rect::new(
+        page.map_or(-thin, |page| page - thin),
+        chrome.whole.bottom(),
+        corner,
+        corner,
+    );
 }
 
 fn closing_in(tab: Rect, measure: &Measure) -> Rect {
@@ -310,21 +353,154 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         chrome.strip
     }));
 
-    for is_held in [false, true] {
-        for (tab, placed) in chrome.placed(seen.tabs) {
-            if chrome.is_held(placed) == is_held {
-                draw_a_tab(chrome, tab, placed, seen, on);
-            }
+    let open = chrome
+        .placed(seen.tabs)
+        .find(|(tab, _)| seen.is_focused(tab));
+
+    draw_what_parts(chrome, seen, on);
+
+    for (tab, placed) in chrome.placed(seen.tabs) {
+        if !seen.is_focused(tab) {
+            draw_a_tab(chrome, tab, placed, seen, on);
         }
     }
 
-    if let Some(settings) = chrome.settings {
+    let settings = chrome.settings;
+    let are_settings_open = seen.look.is_in_the_settings;
+
+    if let Some(settings) = settings.filter(|_| !are_settings_open) {
         draw_the_settings(settings, seen, on);
     }
 
     fade_the_ends(chrome, on);
     on.clip_to(None);
-    chrome.draw_buttons(on.of(CORNER), bar, seen, on);
+
+    if !chrome.has_a_side {
+        draw_the_edge_of_the_page(chrome, on);
+    }
+
+    let held = open.is_some_and(|(_, placed)| chrome.is_held(placed));
+    let lies = open
+        .map(|(_, placed)| placed.rect)
+        .or(settings.filter(|_| are_settings_open).map(|at| at.rect));
+
+    if let Some(lies) = lies.filter(|_| open.is_none_or(|(tab, _)| chrome.awaited != Some(tab.id)))
+    {
+        let foot = on.of(FOOT);
+
+        on.clip_to(Some(Rect {
+            x: chrome.strip.x - foot,
+            y: chrome.whole.y,
+            width: chrome.strip.width + 2.0 * foot,
+            height: chrome.whole.height + chrome.corner_of_the_page.height,
+        }));
+        lay_the_open_tab(chrome, lies, held, seen, on);
+    } else {
+        on.clip_to(Some(chrome.strip));
+    }
+
+    if let Some((tab, placed)) = open {
+        draw_a_tab(chrome, tab, placed, seen, on);
+    }
+
+    if let Some(settings) = settings.filter(|_| are_settings_open) {
+        draw_the_settings(settings, seen, on);
+    }
+
+    on.clip_to(None);
+    chrome.draw_buttons(on.of(CORNER_WITHIN), bar, seen, on);
+}
+
+fn lay_the_open_tab(
+    chrome: &Chrome,
+    rect: Rect,
+    is_held: bool,
+    seen: &Seen<'_>,
+    on: &mut Sketch<'_>,
+) {
+    let wear = *on.wear;
+
+    on.moving(Moving::OpenTab {
+        who: Glider::Lens,
+        rect,
+        ground: Tint::solid(seen.ground(&wear)),
+        behind: Tint::solid(wear.bar),
+        line: Tint::solid(wear.line),
+        corner: on.of(CORNER),
+        foot: on.of(FOOT).round(),
+        thin: on.thin(),
+        corner_of_the_page: chrome.corner_of_the_page,
+        is_held,
+    });
+}
+
+fn draw_the_edge_of_the_page(chrome: &Chrome, on: &mut Sketch<'_>) {
+    let (bar, line) = (on.wear.bar, on.wear.line);
+    let thin = on.thin();
+    let corner = chrome.corner_of_the_page;
+    let round = corner.width;
+
+    let page = Rect {
+        width: 3.0 * round,
+        height: 3.0 * round,
+        ..corner
+    };
+
+    let outer = on.clip_within(corner);
+
+    on.border(page.inset(-round), bar, 2.0 * round, round);
+    on.border(page, line, round, thin);
+    on.clip_to(outer);
+
+    on.fill(
+        Rect {
+            x: corner.right(),
+            width: chrome.whole.right() - corner.right(),
+            height: thin,
+            ..corner
+        },
+        line,
+        0.0,
+    );
+}
+
+fn draw_what_parts(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
+    const TALL: f32 = 14.0;
+
+    let is_quiet = |tab: &Tab, placed: &Placed| {
+        !seen.is_focused(tab)
+            && !seen.is_pointed(tab)
+            && !chrome.is_held(placed)
+            && chrome.awaited != Some(tab.id)
+    };
+    let quiet: Vec<(bool, Rect)> = chrome
+        .placed(seen.tabs)
+        .map(|(tab, placed)| (is_quiet(tab, placed), placed.rect))
+        .chain(chrome.settings.map(|settings| {
+            (
+                !seen.look.is_in_the_settings && !seen.is_at_the_settings(),
+                settings.rect,
+            )
+        }))
+        .collect();
+
+    for pair in quiet.windows(2) {
+        if let [(true, before), (true, _)] = pair
+            && chrome.held.is_none()
+        {
+            let thin = on.thin();
+            let middle = before.centered(thin, on.of(TALL));
+
+            on.fill(
+                Rect {
+                    x: before.right() - thin,
+                    ..middle
+                },
+                on.wear.line,
+                0.0,
+            );
+        }
+    }
 }
 
 fn draw_a_tab(chrome: &Chrome, tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: &mut Sketch<'_>) {
@@ -340,7 +516,7 @@ fn draw_a_tab(chrome: &Chrome, tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: 
         return;
     }
 
-    if chrome.is_held(placed) {
+    if chrome.is_held(placed) && !is_open {
         const REACH: f32 = 14.0;
         const DEEP: f32 = 0.45;
 
@@ -437,24 +613,19 @@ fn draw_a_face(
     } = *face;
 
     let over = mixed(wear.bar, wear.text, HOVER);
-    let card = if seen.look.is_active {
-        wear.raised
-    } else {
-        over
+    let ground = seen.ground(&wear);
+    let lit = Rect {
+        height: rect.height - on.of(WITHIN_ITS_TAB + ABOVE_THE_PAGE),
+        ..rect.inset(on.of(WITHIN_ITS_TAB))
     };
 
     let (behind, colour) = match (is_open, is_pointed) {
-        (true, _) => (card, wear.text),
+        (true, _) => (ground, wear.text),
         (false, true) => (over, wear.text),
         (false, false) => (wear.bar, wear.faint),
     };
 
-    glow_as_it_unfolds((face.part, "over"), rect, over, is_pointed && !is_open, on);
-    glow_as_it_unfolds((face.part, "card"), rect, card, is_open, on);
-
-    if is_open {
-        fill_as_it_unfolds(rect, card, on);
-    }
+    glow_as_it_unfolds((face.part, "over"), lit, over, is_pointed && !is_open, on);
 
     let sign = Rect {
         x: rect.x + before_a_sign(rect.width, on.measure),
@@ -549,12 +720,14 @@ fn draw_the_name(name: &Name, within: Rect, is_open: bool, ink: Ink, on: &mut Sk
 
 fn fade_the_end(within: Rect, behind: Rgb, on: &mut Sketch<'_>) {
     let over = on.of(FADES_OVER).min(within.width);
+    let within_its_line = on.of(WITHIN_ITS_TAB);
 
     fade(
         Rect {
             x: within.right() - over,
+            y: within.y + within_its_line,
             width: over,
-            ..within
+            height: within.height - 2.0 * within_its_line,
         },
         behind,
         false,
@@ -626,7 +799,7 @@ fn fill_as_it_unfolds(rect: Rect, colour: Rgb, on: &mut Sketch<'_>) {
         who: None,
         rect,
         tint: Tint::solid(colour),
-        radius: on.of(CORNER),
+        radius: on.of(CORNER_WITHIN),
         is_on: true,
     });
 }
@@ -642,7 +815,7 @@ fn glow_as_it_unfolds(
         who: Some(named(who)),
         rect,
         tint: Tint::solid(colour),
-        radius: on.of(CORNER),
+        radius: on.of(CORNER_WITHIN),
         is_on,
     });
 }

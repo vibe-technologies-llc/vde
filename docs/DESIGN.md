@@ -377,7 +377,10 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - A menu grows out of the button that opened it, and returns there wherever the pointer is by then. A window put away goes into its button.
 - What comes among others waits for the room it needs, and what goes is gone before the others close over it: words never lie on words.
 - The tab that is shown lies over all others while it moves.
-- The shown tab is open, 150 to 220 wide, and every other is folded towards its icon, 28 to 112 wide and all alike. No name decides a width, and the sum
+- **The tab that is shown is part of the page.** It has the ground of the page and no line between them: the line of 1 along the page runs up around the tab, over corners of 8 and two feet of
+  8, and glides with it (`Moving::OpenTab`). Tabs begin 5 below the edge of the window, and beside a sidebar where the page begins, so that the line of the sidebar runs straight up into the first;
+  above the sidebar stands the name of the app. The others have no ground, only a line of 14 between two that rest. Pointed at, one has 7 % of the text, 3 within its edges.
+- The shown tab is open, 150 to 220 wide, and every other is folded towards its icon, 30 to 168 wide and all alike. No name decides a width, and the sum
   of the widths stays when another tab is shown, so the pressed tab stays under the pointer.
 - A name that does not fit fades out over 16 and is told in full below the bar. It never ends in "…", so nothing changes while a tab opens.
 - Where the tabs no longer fit folded, the bar scrolls and an arrow beside the plus lists them all. A tab whose file or folder takes longer than 0.15 s says so in

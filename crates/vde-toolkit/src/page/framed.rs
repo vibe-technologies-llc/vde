@@ -168,6 +168,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let thin = self.on.thin();
         let round = self.on.of(CORNER_OF_THE_PAGE).round();
         let lies = side.lies;
+
+        if side.stands == Stands::Left && (lies.y - self.view.y).abs() < 1.0 {
+            self.side_ends = Some(lies.right());
+        }
+
         let shape = 3.0 * round;
 
         let (left, line_at, shape_at, top_from, top_to) = match side.stands {

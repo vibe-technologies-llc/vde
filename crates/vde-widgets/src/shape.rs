@@ -399,6 +399,18 @@ pub enum Moving {
         radius: f32,
         is_held: bool,
     },
+    OpenTab {
+        who: Glider,
+        rect: Rect,
+        ground: Tint,
+        behind: Tint,
+        line: Tint,
+        corner: f32,
+        foot: f32,
+        thin: f32,
+        corner_of_the_page: Rect,
+        is_held: bool,
+    },
     Swelling {
         who: Glider,
         rests: Rect,

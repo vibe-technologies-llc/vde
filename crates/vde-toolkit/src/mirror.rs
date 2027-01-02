@@ -547,6 +547,30 @@ fn turn_moving(moving: &Moving, axis: f32, shift: Option<f32>) -> Moving {
             is_held: *is_held,
         },
 
+        Moving::OpenTab {
+            who,
+            rect: r,
+            ground,
+            behind,
+            line,
+            corner,
+            foot,
+            thin,
+            corner_of_the_page,
+            is_held,
+        } => Moving::OpenTab {
+            who: *who,
+            rect: rect(*r),
+            ground: *ground,
+            behind: *behind,
+            line: *line,
+            corner: *corner,
+            foot: *foot,
+            thin: *thin,
+            corner_of_the_page: rect(*corner_of_the_page),
+            is_held: *is_held,
+        },
+
         Moving::Swelling {
             who,
             rests,

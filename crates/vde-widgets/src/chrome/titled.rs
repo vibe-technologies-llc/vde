@@ -42,6 +42,8 @@ impl Chrome {
             is_cut: (false, false),
             signs: Vec::new(),
             pressed: None,
+            corner_of_the_page: Rect::default(),
+            has_a_side: false,
         }
     }
 
@@ -82,6 +84,8 @@ impl Chrome {
             is_cut: (false, false),
             signs: Vec::new(),
             pressed: None,
+            corner_of_the_page: Rect::default(),
+            has_a_side: false,
         }
     }
 
