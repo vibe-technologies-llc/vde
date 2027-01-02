@@ -33,9 +33,7 @@ pub(super) struct Growth {
 
 impl Behind {
     pub fn moves_at(&self, now: Instant) -> Option<Instant> {
-        self.stage
-            .moves_at
-            .filter(|until| *until > now || self.stage.can_draw())
+        self.stage.goes_on_at(now)
     }
 }
 

@@ -3,6 +3,7 @@ use std::{fs::File, os::unix::fs::FileExt, time::Duration};
 use vde_core::{Modifiers, Pixels, Rect, Size};
 use vde_input::{Input, Keys, Stuck};
 use vde_protocol::client::{
+    vde_graphics_memory_v1::{self, VdeGraphicsMemoryV1},
     vde_lookout_v1::VdeLookoutV1,
     vde_shell_v1::VdeShellV1,
     vde_stuck_keys_v1::{self, VdeStuckKeysV1},
@@ -88,6 +89,21 @@ impl Dispatch<VdeStuckKeysV1, ()> for Heard {
         } = event
         {
             heard.told_stuck.push((once, until_struck_again));
+        }
+    }
+}
+
+impl Dispatch<VdeGraphicsMemoryV1, ()> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &VdeGraphicsMemoryV1,
+        event: vde_graphics_memory_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let vde_graphics_memory_v1::Event::State { is_full } = event {
+            heard.told_full.push(is_full != 0);
         }
     }
 }
@@ -934,6 +950,36 @@ fn a_panel_hears_which_keys_stick_only_when_that_changes() {
 
     assert_eq!(panel.heard.told_stuck[2..], [(0, 0), (0, 0)]);
     assert_eq!(panel.heard.news, windows_told);
+}
+
+#[test]
+fn a_part_hears_that_graphics_memory_ran_out_as_it_does_and_as_it_asks_later() {
+    let mut desk = Desk::new();
+
+    let mut portal = watching(&mut desk);
+    let asks = |program: &Program| {
+        program
+            .global::<VdeShellV1>()
+            .get_graphics_memory(&program.handle, ());
+    };
+
+    asks(&portal);
+    desk.talk(&mut portal);
+
+    assert!(portal.heard.told_full.is_empty());
+
+    desk.shell.tells_whether_graphics_memory_is_full(true);
+    desk.shell.tells_whether_graphics_memory_is_full(true);
+    desk.talk(&mut portal);
+
+    assert_eq!(portal.heard.told_full, [true]);
+
+    asks(&portal);
+    desk.talk(&mut portal);
+    desk.shell.tells_whether_graphics_memory_is_full(false);
+    desk.talk(&mut portal);
+
+    assert_eq!(portal.heard.told_full, [true, true, false, false]);
 }
 
 #[test]

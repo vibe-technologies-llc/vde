@@ -69,6 +69,12 @@ impl Pictures {
         }
     }
 
+    pub fn keeps_only_what_is_drawn(&self) {
+        self.sent
+            .borrow_mut()
+            .retain(|_, (_, picture)| picture.is_used_elsewhere());
+    }
+
     pub fn of(&self, scene: &Scene) -> Result<HashMap<Sent, Picture>> {
         const MOST_KEPT: usize = 1024;
 

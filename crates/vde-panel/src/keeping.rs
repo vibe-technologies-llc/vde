@@ -70,10 +70,7 @@ fn written(list: &Path, here: &Here) -> io::Result<()> {
 
     for (seen, picture) in here {
         if let Some(picture) = picture {
-            write_a_png(
-                picture,
-                File::create(SeenIcon::picture_beside(list, &seen.id))?,
-            )?;
+            picture_written(&SeenIcon::picture_beside(list, &seen.id), picture)?;
         }
     }
 
@@ -82,12 +79,49 @@ fn written(list: &Path, here: &Here) -> io::Result<()> {
     SeenIcon::remember_at(list, &seen)
 }
 
+fn picture_written(path: &Path, picture: &Picture) -> io::Result<()> {
+    let beside = path.with_added_extension("new");
+
+    File::create(&beside)
+        .and_then(|file| write_a_png(picture, file))
+        .and_then(|()| fs::rename(&beside, path))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&beside);
+        })
+}
+
 #[cfg(test)]
 mod tests {
+    use std::{env, fs, process};
+
     use vde_core::{Picture, Pixels, Size};
     use vde_toolkit::config::SeenIcon;
 
-    use super::Keeping;
+    use super::{Keeping, picture_written};
+
+    #[test]
+    fn the_picture_of_an_icon_stays_whole_where_the_new_one_cannot_be_written() {
+        let folder = env::temp_dir().join(format!("vde-panel-icons-{}", process::id()));
+        let path = folder.join("chat.png");
+        let picture = |side| {
+            Picture::from(Pixels::clear(Size {
+                width: side,
+                height: side,
+            }))
+        };
+
+        fs::create_dir_all(&folder).unwrap();
+        picture_written(&path, &picture(4)).unwrap();
+
+        let before = fs::read(&path).unwrap();
+
+        fs::create_dir(path.with_added_extension("new")).unwrap();
+
+        assert!(picture_written(&path, &picture(8)).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+
+        fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn a_program_is_written_down_once_and_again_once_its_picture_came() {

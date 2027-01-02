@@ -65,6 +65,14 @@ impl Error {
         matches!(self, Self::Render(error) if error.is_of_a_lost_device())
     }
 
+    pub fn is_for_want_of_memory(&self) -> bool {
+        match self {
+            Self::Kms(error) => error.is_for_want_of_memory(),
+            Self::Render(error) => error.is_for_want_of_memory(),
+            _ => false,
+        }
+    }
+
     pub fn may_be_of_the_mode(&self) -> bool {
         match self {
             Self::NoRefresh => true,

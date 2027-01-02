@@ -5209,6 +5209,24 @@ fn cards(face: &Face<Told>) -> Vec<Rect> {
         .collect()
 }
 
+#[test]
+fn cards_stand_in_the_very_states_they_were_fitted_with_so_they_are_not_fitted_anew_for_ever() {
+    let mut face = face(Told::default());
+
+    let extent = Extent {
+        width: 624,
+        height: 400,
+        ..face.extent
+    };
+
+    face.fits(extent, None);
+
+    let stands_in = face.stands_in(extent.states);
+
+    assert_eq!(stands_in, face.extent.states);
+    assert_ne!(stands_in, extent.states);
+}
+
 fn dragged<A: App>(face: &mut Face<A>, (x, y): (f32, f32), aside: f32) {
     let button = PointerButton::Left;
 

@@ -265,7 +265,7 @@ impl Plane {
 }
 
 pub struct Texture {
-    pub(crate) number: u64,
+    number: Cell<u64>,
     filled: Cell<u64>,
     pub(crate) set: vk::DescriptorSet,
     sets: vk::DescriptorPool,
@@ -491,6 +491,14 @@ impl Texture {
         self.of_colour.is_some()
     }
 
+    pub fn is_for_something_else(&self) {
+        self.number.set(next_number());
+    }
+
+    pub(crate) const fn number(&self) -> u64 {
+        self.number.get()
+    }
+
     pub(crate) const fn version(&self) -> u64 {
         self.filled.get()
     }
@@ -517,10 +525,8 @@ impl Texture {
         of_colour: Option<Plane>,
         bits: Option<u32>,
     ) -> Result<Self> {
-        static LAST_NUMBER: AtomicU64 = AtomicU64::new(1 << 63);
-
         let mut texture = Self {
-            number: LAST_NUMBER.fetch_add(1, Ordering::Relaxed),
+            number: Cell::new(next_number()),
             filled: Cell::default(),
             set: vk::DescriptorSet::null(),
             sets: vk::DescriptorPool::null(),
@@ -583,4 +589,10 @@ impl Drop for Texture {
                 .destroy_descriptor_pool(self.sets, None);
         }
     }
+}
+
+fn next_number() -> u64 {
+    static LAST_NUMBER: AtomicU64 = AtomicU64::new(1 << 63);
+
+    LAST_NUMBER.fetch_add(1, Ordering::Relaxed)
 }

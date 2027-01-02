@@ -79,7 +79,25 @@ neither the GPU, nor Wayland, nor the toolkit.
   way but a lost device, the screen is kept, with what waits for its frame, and is tried again after 100 ms, then twice as long each
   time up to two seconds; the other screens go on. The tries after the first are drawn without blur, which takes the most memory, and
   so are the frames until five seconds have gone well. A screen that was built anew after a reset and could not get its own buffers
-  asks for them again the same way. The compositor ends only when every lit screen has failed for half a minute without one frame.
+  asks for them again the same way. The compositor ends only when every lit screen has failed for half a minute without one frame,
+  and never where memory is all that is missing: a compositor begun anew would need more of it.
+
+**What runs out takes no window with it.** Where graphics memory is full, a file cannot be opened or a disk takes no more, each part
+keeps what it showed last, lets go of what it can spare, tries again after 100 ms and then twice as long each time up to two seconds, and logs it once.
+- **A program's picture that cannot be taken in leaves the last one in its window** (`Missed` and `room` in `graphics.rs`), and is taken as soon as there is
+  room, also where the program draws nothing more. Memory for a picture of another size is had before the former is let go of. An import that failed
+  for want of memory is not remembered as one the card cannot do. Spared are idle canvases of captures, the former pictures of windows that change their
+  size, third images and pictures nobody draws now.
+- **A program of the toolkit does not end over a frame** (`want.rs`): its sheets stay until larger ones are there, letters go on in the sheet
+  there is, and `Stage` waits like the compositor does.
+- **A card that has no memory for a commit keeps its screen lit**, as only another refusal is blamed on the mode or the screen.
+- **A full table of files does not make the compositor spin**: its doors are left alone for as long as nobody can be let in.
+- **What is written down is written beside and put in place whole**, so settings, sessions and the keyring stay what they were where the disk is full.
+- **The person is told once** (`room.rs` of `vde-portal`), with who holds most of it and the way to make room: Task Manager where it is an app, Disk Usage where
+  it is files. The notice is taken back once there is room. A quota is not seen in how much is free (systemd gives each person a share of `/dev/shm`), so the
+  kernel's own messages are heard (`quotas.rs` of `vde-status`, which needs no rights), the compositor says when graphics memory is full (`vde_graphics_memory_v1`), and the file systems are looked at
+  as the clock of the panel goes on, more often only while little is left.
+- Our own pictures in shared memory lie in `memfd`, which is in no quota and no file system that fills up.
 
 **A program finds its windows where they were**, after it was started again and after logging in again, where it asks by
 `xdg-session-management-v1`. Place, size, desktop and how a window lay are kept under a name of 128 bits drawn by chance, which only

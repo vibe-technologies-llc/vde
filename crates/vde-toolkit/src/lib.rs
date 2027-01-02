@@ -51,6 +51,7 @@ mod stage;
 mod starting;
 mod stepping;
 mod touch;
+mod want;
 mod window;
 mod words;
 

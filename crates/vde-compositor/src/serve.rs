@@ -365,6 +365,7 @@ impl Server {
             .chain(self.inputs.values().filter_map(Device::due))
             .chain(self.looks_at.filter(|_| self.may_look()))
             .chain(self.dusk.due())
+            .chain(self.wayland.lets_in_again_at(now))
             .chain(self.steady.due())
             .chain(self.lens.is_gliding(now).then(|| now + BETWEEN_GLIDES))
             .min();
@@ -636,7 +637,7 @@ impl Server {
             }
 
             if is_understood {
-                self.settle_on(settings)?;
+                self.settle_on(settings);
             }
 
             wished.was_done(is_understood);
@@ -766,14 +767,12 @@ impl Server {
             for graphics in &mut self.graphics {
                 let given = (&attached, copy.as_ref());
 
-                if let Err(error) = graphics.keep_a_new_one(surface, given, &rows, at) {
-                    graphics.forget(surface);
-                    tracing::warn!(
-                        error = &error as &dyn std::error::Error,
-                        "a program's picture is not shown"
-                    );
-                }
+                graphics.keep_a_new_one(surface, given, &rows, at);
             }
+        }
+
+        for graphics in &mut self.graphics {
+            graphics.tries_what_it_had_no_room_for(at);
         }
 
         for drawn in shell.discarded() {
@@ -890,6 +889,12 @@ impl Server {
         if was_lost {
             was_lost = self.draw_the_lost_anew(now)?;
         }
+
+        let is_out_of_room = self.graphics.iter().any(Graphics::is_out_of_room);
+
+        self.wayland
+            .shell
+            .tells_whether_graphics_memory_is_full(is_out_of_room);
 
         let screens = self.graphics.iter().flat_map(Graphics::troubles);
 
@@ -1049,13 +1054,16 @@ impl Server {
     }
 
     fn wait(&self, patience: Option<Duration>) -> Result<Vec<Source>> {
-        let mut sources = vec![
-            (Source::Seat, self.control.as_fd()),
-            (Source::Door, self.wayland.door()),
-        ];
+        const UNTIL_THERE_IS_MEMORY: Duration = Duration::from_millis(50);
 
-        for gate in self.wayland.shell.gates() {
-            sources.push((Source::Door, gate.listener().as_fd()));
+        let mut sources = vec![(Source::Seat, self.control.as_fd())];
+
+        if self.wayland.lets_in_again_at(now()).is_none() {
+            sources.push((Source::Door, self.wayland.door()));
+
+            for gate in self.wayland.shell.gates() {
+                sources.push((Source::Door, gate.listener().as_fd()));
+            }
         }
 
         for leaves in self.wayland.shell.gates_shut_by() {
@@ -1126,6 +1134,11 @@ impl Server {
             Ok(_) => {}
             Err(Errno::INTR) => return Ok(Vec::new()),
 
+            Err(Errno::NOMEM) => {
+                thread::sleep(UNTIL_THERE_IS_MEMORY);
+                return Ok(Vec::new());
+            }
+
             Err(errno) => {
                 return Err(Error::Waiting {
                     source: errno.into(),
@@ -1149,10 +1162,10 @@ impl Server {
                 }
             }
 
-            Source::Door => self.wayland.let_in(),
+            Source::Door => self.wayland.let_in(now()),
             Source::Leaving => self.wayland.shell.shut_the_gates(),
             Source::Clients => self.wayland.hear()?,
-            Source::Settings => self.heed_the_settings()?,
+            Source::Settings => self.heed_the_settings(),
             Source::Zone => self.heed_the_time_zone(),
             Source::Rules => self.heed_the_rules(),
             Source::Alarm => self.strike_the_hour(),
@@ -1215,7 +1228,7 @@ impl Server {
         }
     }
 
-    fn heed_the_settings(&mut self) -> Result<()> {
+    fn heed_the_settings(&mut self) {
         let changed = match self.watch.as_ref().map(Watch::look) {
             Some(Ok(changed)) => changed,
             None => true,
@@ -1225,12 +1238,12 @@ impl Server {
                     error = &error as &dyn std::error::Error,
                     "the settings stay as they were"
                 );
-                return Ok(());
+                return;
             }
         };
 
         if !changed {
-            return Ok(());
+            return;
         }
 
         let settings = match understood_settings() {
@@ -1241,11 +1254,11 @@ impl Server {
                     error = &error as &dyn std::error::Error,
                     "the settings stay as they were"
                 );
-                return Ok(());
+                return;
             }
         };
 
-        self.settle_on(settings)
+        self.settle_on(settings);
     }
 
     fn heed_the_time_zone(&mut self) {
@@ -1277,9 +1290,9 @@ impl Server {
         self.wayland.shell.offers(permitted);
     }
 
-    fn settle_on(&mut self, settings: Settings) -> Result<()> {
+    fn settle_on(&mut self, settings: Settings) {
         if settings == self.settings {
-            return Ok(());
+            return;
         }
 
         let wishes = wishes_of(&settings, self.profiles.measured(&settings.screens));
@@ -1288,11 +1301,13 @@ impl Server {
             graphics.heed(&wishes);
         }
 
-        if types_otherwise(&settings.keyboard, &self.settings.keyboard) {
-            self.wayland
-                .shell
-                .type_with(keys_of(&settings))
-                .map_err(|source| Error::Clients { source })?;
+        if types_otherwise(&settings.keyboard, &self.settings.keyboard)
+            && let Err(error) = self.wayland.shell.type_with(keys_of(&settings))
+        {
+            tracing::warn!(
+                error = &error as &dyn std::error::Error,
+                "the keys stay as they were"
+            );
         }
 
         let are_others = settings.screens != self.settings.screens;
@@ -1338,7 +1353,6 @@ impl Server {
         }
 
         self.steady_the_keys();
-        Ok(())
     }
 
     fn let_go_of_the_shortcuts(&mut self) {

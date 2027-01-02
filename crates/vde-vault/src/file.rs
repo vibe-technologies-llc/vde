@@ -287,18 +287,20 @@ pub(crate) fn written(
         .create(folder)?;
     is_gone(&beside)?;
 
-    let mut file = OpenOptions::new()
+    OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(ONLY_THE_OWNER)
-        .open(&beside)?;
-
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-
-    before_it_is_there(path)?;
-    fs::rename(&beside, path)?;
+        .open(&beside)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            file.sync_all()
+        })
+        .and_then(|()| before_it_is_there(path))
+        .and_then(|()| fs::rename(&beside, path))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&beside);
+        })?;
     File::open(folder)?.sync_all()
 }
 
@@ -314,8 +316,15 @@ fn keep_the_former(path: &Path) -> io::Result<()> {
         return Ok(());
     }
 
-    is_gone(&former)?;
-    fs::hard_link(path, &former).or_else(|_| fs::copy(path, &former).map(drop))
+    let next = former.with_added_extension("new");
+
+    is_gone(&next)?;
+    fs::hard_link(path, &next)
+        .or_else(|_| fs::copy(path, &next).map(drop))
+        .and_then(|()| fs::rename(&next, &former))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&next);
+        })
 }
 
 fn is_gone(path: &Path) -> io::Result<()> {
@@ -331,7 +340,7 @@ mod tests {
 
     use vde_core::Secret;
 
-    use super::{By, Closed, Vault};
+    use super::{By, Closed, FORMER, Vault, keep_the_former, written};
     use crate::{
         bytes::Bytes,
         content::USUAL,
@@ -580,5 +589,26 @@ mod tests {
         assert_eq!(many(Closed::former(&path).unwrap()), 1);
 
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_keyring_that_cannot_be_written_leaves_the_one_there_was_and_its_former_alone() {
+        let folder = env::temp_dir().join(format!("vde-vault-full-{}", process::id()));
+        let path = folder.join("keyring");
+        let former = path.with_added_extension(FORMER);
+
+        written(&path, b"first", keep_the_former).unwrap();
+        written(&path, b"second", keep_the_former).unwrap();
+
+        assert_eq!(fs::read(&former).unwrap(), b"first");
+
+        fs::remove_file(&former).unwrap();
+        fs::create_dir(former.with_added_extension("new")).unwrap();
+
+        assert!(written(&path, b"third", keep_the_former).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        assert!(!path.with_added_extension("new").exists());
+
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

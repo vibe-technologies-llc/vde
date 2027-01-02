@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="vde_shell_v1">
-  <interface name="vde_shell_v1" version="9">
+  <interface name="vde_shell_v1" version="10">
     <description summary="places the parts of the desktop shell">
       Offered only to the processes the session started as parts of the shell. Each part is a client of its
       own, and one that goes away takes nothing with it but its own surfaces.
@@ -254,6 +254,10 @@
       </description>
       <arg name="id" type="new_id" interface="vde_macro_pads_v1"/>
     </request>
+    <request name="get_graphics_memory" since="10">
+      <description summary="hears when no graphics memory is left for what the desktop shows"/>
+      <arg name="id" type="new_id" interface="vde_graphics_memory_v1"/>
+    </request>
   </interface>
   <interface name="vde_focus_v1" version="1">
     <description summary="tells the magnifier where the keyboard focus lies">
@@ -332,6 +336,18 @@
     </event>
     <event name="done">
       <description summary="says that what came before belongs together"/>
+    </event>
+  </interface>
+  <interface name="vde_graphics_memory_v1" version="1">
+    <description summary="says whether graphics memory ran out">
+      Nothing is said while there is room. What was shown last stays meanwhile, and the rest is tried again.
+    </description>
+    <request name="destroy" type="destructor">
+      <description summary="hears no more of it"/>
+    </request>
+    <event name="state">
+      <description summary="says whether it is full from now on, when that changes"/>
+      <arg name="is_full" type="uint" summary="1 while it is"/>
     </event>
   </interface>
   <interface name="vde_stuck_keys_v1" version="1">

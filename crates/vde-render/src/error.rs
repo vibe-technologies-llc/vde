@@ -17,8 +17,12 @@ impl Error {
         matches!(self, Self::Vulkan(error) if error.is_of_a_lost_device())
     }
 
-    pub const fn is_for_want_of_memory(&self) -> bool {
+    pub fn is_for_want_of_memory(&self) -> bool {
         matches!(self, Self::Vulkan(error) if error.is_for_want_of_memory())
+    }
+
+    pub fn may_pass(&self) -> bool {
+        matches!(self, Self::Vulkan(error) if error.may_pass())
     }
 }
 

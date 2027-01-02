@@ -102,6 +102,11 @@ impl Captures {
         }
     }
 
+    pub fn lets_go_of_what_it_can_spare(&mut self) {
+        self.idle.clear();
+        self.papers.clear();
+    }
+
     pub fn fail(self) {
         for taking in self.taking {
             taking.capture.has_failed();

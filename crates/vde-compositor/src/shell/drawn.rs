@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     fs::File,
-    io::{self, Seek, SeekFrom},
+    io,
     os::{
         fd::{AsFd, OwnedFd},
         unix::fs::FileExt,
@@ -9,7 +9,9 @@ use std::{
     sync::Arc,
 };
 
-use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, fstat, makedev, memfd_create};
+use rustix::fs::{
+    MemfdFlags, SealFlags, SeekFrom, fcntl_add_seals, fstat, makedev, memfd_create, seek,
+};
 use vde_core::{DeviceNumber, DmaBuf, Layout, PlaneLayout, Size};
 use wayland_protocols::wp::linux_dmabuf::zv1::server::{
     zwp_linux_buffer_params_v1::{self, Error as Fault, ZwpLinuxBufferParamsV1},
@@ -309,7 +311,7 @@ impl Parts {
 
 fn measured(memory: &OwnedFd) -> io::Result<(u64, (u64, u64))> {
     let told = fstat(memory)?;
-    let length = File::from(memory.try_clone()?).seek(SeekFrom::End(0))?;
+    let length = seek(memory, SeekFrom::End(0))?;
 
     Ok((length, (told.st_dev, told.st_ino)))
 }

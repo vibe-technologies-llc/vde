@@ -19,6 +19,7 @@ mod power;
 mod reading;
 mod refusals;
 mod remote;
+mod room;
 mod seeing;
 mod sending;
 mod sent;
@@ -78,6 +79,8 @@ fn done() -> Result<()> {
 
     let _drives = plugged::told_on(&bus)?;
     let mice = Mice::watch(settings.mice.clone());
+
+    room::watches(&bus)?;
 
     let sight = Arc::<Sight>::default();
     let refusals = Refusals::told_on(&bus)?;

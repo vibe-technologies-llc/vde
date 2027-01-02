@@ -130,6 +130,8 @@ pub(crate) struct Opened {
     semaphore_fd: Option<khr::external_semaphore_fd::Device>,
     pub physical: vk::PhysicalDevice,
     memory: vk::PhysicalDeviceMemoryProperties,
+    #[cfg(any(test, feature = "stand-ins"))]
+    has_no_memory_left: std::cell::Cell<bool>,
     loaded: Rc<Loaded>,
 }
 
@@ -173,6 +175,13 @@ impl Opened {
             })
             .ok_or(Error::NoMemoryType)?;
         let asked = asked.allocation_size(needs.size).memory_type_index(index);
+
+        #[cfg(any(test, feature = "stand-ins"))]
+        if self.has_no_memory_left.get() {
+            return Err(Op::Allocating.failed()(
+                vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,
+            ));
+        }
 
         unsafe { self.raw.allocate_memory(&asked, None) }.map_err(Op::Allocating.failed())
     }
@@ -409,6 +418,11 @@ impl Device {
     }
 
     #[cfg(any(test, feature = "stand-ins"))]
+    pub fn has_no_memory_left(&self, is_full: bool) {
+        self.opened.has_no_memory_left.set(is_full);
+    }
+
+    #[cfg(any(test, feature = "stand-ins"))]
     pub(crate) fn open_without_a_node(
         loaded: &Rc<Loaded>,
         physical: vk::PhysicalDevice,
@@ -590,6 +604,8 @@ impl Device {
                     .then(|| khr::external_semaphore_fd::Device::new(&loaded.raw, &raw)),
                 physical,
                 memory: unsafe { loaded.raw.get_physical_device_memory_properties(physical) },
+                #[cfg(any(test, feature = "stand-ins"))]
+                has_no_memory_left: std::cell::Cell::new(false),
                 loaded: Rc::clone(loaded),
                 raw,
             }),

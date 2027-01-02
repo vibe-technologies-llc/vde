@@ -1,6 +1,7 @@
 use std::fmt;
 
 use ash::vk;
+use rustix::io::Errno;
 
 use crate::Version;
 
@@ -110,15 +111,33 @@ impl Error {
         )
     }
 
-    pub const fn is_for_want_of_memory(&self) -> bool {
-        matches!(
-            self,
-            Self::Vulkan {
-                source: vk::Result::ERROR_OUT_OF_HOST_MEMORY
-                    | vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,
-                ..
-            }
-        )
+    pub fn is_for_want_of_memory(&self) -> bool {
+        match self {
+            Self::Vulkan { source, .. } => matches!(
+                *source,
+                vk::Result::ERROR_OUT_OF_HOST_MEMORY
+                    | vk::Result::ERROR_OUT_OF_DEVICE_MEMORY
+                    | vk::Result::ERROR_TOO_MANY_OBJECTS
+            ),
+
+            Self::Unmeasured { source } => matches!(
+                Errno::from_io_error(source),
+                Some(Errno::MFILE | Errno::NFILE | Errno::NOMEM)
+            ),
+
+            _ => false,
+        }
+    }
+
+    pub fn may_pass(&self) -> bool {
+        self.is_for_want_of_memory()
+            || matches!(
+                self,
+                Self::Vulkan {
+                    source: vk::Result::ERROR_UNKNOWN,
+                    ..
+                }
+            )
     }
 }
 
@@ -184,6 +203,7 @@ impl fmt::Display for Op {
 #[cfg(test)]
 mod tests {
     use ash::vk;
+    use rustix::io::Errno;
 
     use super::{Error, Op};
 
@@ -204,6 +224,22 @@ mod tests {
         assert!(failed(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY).is_for_want_of_memory());
         assert!(!failed(vk::Result::ERROR_DEVICE_LOST).is_for_want_of_memory());
         assert!(!Error::NoCommonLayout.is_for_want_of_memory());
+        assert!(
+            Error::Unmeasured {
+                source: Errno::MFILE.into()
+            }
+            .is_for_want_of_memory()
+        );
+    }
+
+    #[test]
+    fn a_driver_that_cannot_say_what_failed_may_draw_the_next_frame() {
+        let failed = |source| Op::Drawing.failed()(source);
+
+        assert!(failed(vk::Result::ERROR_UNKNOWN).may_pass());
+        assert!(failed(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY).may_pass());
+        assert!(!failed(vk::Result::ERROR_DEVICE_LOST).may_pass());
+        assert!(!Error::NoCommonLayout.may_pass());
     }
 
     #[test]

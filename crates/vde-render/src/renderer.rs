@@ -113,6 +113,10 @@ impl Renderer {
         Ok(self.device.modifiers(size, depth)?)
     }
 
+    pub fn lets_go_of_what_it_can_spare(&self) {
+        self.pictures.keeps_only_what_is_drawn();
+    }
+
     pub fn letters(&self) -> &Letters {
         &self.letters
     }
@@ -123,6 +127,11 @@ impl Renderer {
 
     pub fn picture_in(&self, size: Size, depth: Depth, has_alpha: bool) -> Result<Picture> {
         Picture::in_depth(&self.pipelines, size, depth, has_alpha)
+    }
+
+    #[cfg(any(test, feature = "stand-ins"))]
+    pub fn has_no_memory_left(&self, is_full: bool) {
+        self.device.has_no_memory_left(is_full);
     }
 
     #[cfg(any(test, feature = "stand-ins"))]

@@ -859,6 +859,116 @@ mod tests {
         assert_eq!(drawn_by(&renderer, SIZE, words(), 1.0), drawn);
     }
 
+    fn shown_picture(shade: u8) -> Shape {
+        const SIDE: i32 = 16;
+
+        let pixels = vde_core::Pixels {
+            size: Size {
+                width: SIDE,
+                height: SIDE,
+            },
+            bytes: vde_core::Bytes::from([shade, shade, shade, 255].repeat((SIDE * SIDE) as usize)),
+        };
+
+        Shape::Picture {
+            rect: vde_widgets::Rect::new(0.0, 0.0, 16.0, 16.0),
+            picture: vde_core::Picture::of_bytes(pixels),
+            opacity: 1.0,
+        }
+    }
+
+    fn in_one_scene(shapes: Vec<Shape>) -> Scene {
+        let mut scene = Scene::default();
+
+        scene.sketched(Sketched {
+            shapes,
+            from: (0.0, 0.0),
+            scale: 1.0,
+            stretched: (1.0, 1.0),
+        });
+        scene
+    }
+
+    #[test]
+    #[ignore = "needs a Vulkan driver"]
+    fn a_frame_that_got_no_memory_leaves_the_last_one_and_is_drawn_whole_once_there_is_some() {
+        let renderer = Renderer::open_to_draw().unwrap();
+        let mut canvas = renderer
+            .canvas_to_read(Onto::plain(SIZE), &Display::SRGB)
+            .unwrap();
+
+        let mut drawn = |shade| {
+            let done = canvas.draw_to_read(&in_one_scene(vec![shown_picture(shade)]));
+
+            done.map(|_| canvas.read().unwrap().unwrap().to_vec())
+        };
+
+        let before = drawn(40).unwrap();
+
+        renderer.has_no_memory_left(true);
+
+        assert!(drawn(200).is_err_and(|error| error.is_for_want_of_memory()));
+        assert!(
+            renderer
+                .canvas_to_read(Onto::plain(SIZE), &Display::SRGB)
+                .is_err_and(|error| error.is_for_want_of_memory())
+        );
+
+        renderer.lets_go_of_what_it_can_spare();
+        renderer.has_no_memory_left(false);
+
+        let after = drawn(200).unwrap();
+
+        assert_ne!(before[..3], after[..3]);
+        assert_eq!(after[..3], [200, 200, 200]);
+    }
+
+    #[test]
+    #[ignore = "needs a Vulkan driver"]
+    fn letters_that_fill_their_sheet_are_written_anew_on_it_where_no_memory_is_left_for_a_larger() {
+        const KINDS: u32 = 900;
+
+        let renderer = Renderer::open_to_draw().unwrap();
+        let (width, height) = (400, 60);
+
+        let onto = Onto::plain(Size { width, height });
+        let words = |from: u32| {
+            let text: String = (from..from + 30)
+                .map(|at| char::from_u32(0x4e00 + at).unwrap())
+                .collect();
+
+            in_one_scene(vec![Shape::Text {
+                x: 0.0,
+                y: 0.0,
+                text: text.into(),
+                size: Written::Large,
+                tint: Tint::solid(Rgb::new(255, 255, 255)),
+                behind: Rgb::new(0, 0, 0),
+                is_bold: false,
+            }])
+        };
+        let mut canvas = renderer.canvas_to_read(onto, &Display::SRGB).unwrap();
+
+        canvas.draw_to_read(&words(0)).unwrap();
+        canvas.read().unwrap();
+        renderer.has_no_memory_left(true);
+
+        for from in (30..KINDS).step_by(30) {
+            canvas.draw_to_read(&words(from)).unwrap();
+        }
+
+        let crowded = canvas.read().unwrap().unwrap().to_vec();
+
+        renderer.has_no_memory_left(false);
+
+        let fresh = Renderer::open_to_draw().unwrap();
+        let mut wanted = fresh.canvas_to_read(onto, &Display::SRGB).unwrap();
+
+        wanted.draw_to_read(&words(KINDS - 30)).unwrap();
+
+        assert_eq!(crowded, wanted.read().unwrap().unwrap());
+    }
+
     fn drawn_by_a_program(renderer: &Renderer, modifier: u64) -> DmaBuf {
         let mut canvas = renderer.canvas(SIZE, &[modifier], &Display::SRGB).unwrap();
         let mut scene = Scene::default();

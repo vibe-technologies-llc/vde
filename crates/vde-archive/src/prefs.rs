@@ -1,8 +1,17 @@
-use std::{fs, path::PathBuf, sync::mpsc::sync_channel, thread, time::Duration};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::mpsc::sync_channel,
+    thread,
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
 use vde_programs::own_folder;
-use vde_toolkit::{Post, config::state_file};
+use vde_toolkit::{
+    Post,
+    config::{replaced, state_file},
+};
 
 use crate::app::Message;
 
@@ -111,15 +120,41 @@ fn state_path() -> Option<PathBuf> {
     state_file(STATE_NAME)
 }
 
-fn write_to(path: &PathBuf, prefs: Prefs) -> Result<(), std::io::Error> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
+fn write_to(path: &Path, prefs: Prefs) -> Result<(), std::io::Error> {
     let text = format!(
         "move-to-bin = {}\nnew-folder = {}\n",
         prefs.move_to_bin, prefs.new_folder
     );
 
-    fs::write(path, text)
+    replaced(path, &text)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, fs, process};
+
+    use super::{Prefs, write_to};
+
+    #[test]
+    fn what_was_chosen_before_stays_whole_where_the_new_cannot_be_written() {
+        let folder = env::temp_dir().join(format!("vde-archive-prefs-{}", process::id()));
+        let path = folder.join("archive.toml");
+        let beside = folder.join(format!("archive.toml.{}.new", process::id()));
+
+        let prefs = |move_to_bin| Prefs {
+            move_to_bin,
+            new_folder: true,
+        };
+
+        write_to(&path, prefs(true)).unwrap();
+
+        let before = fs::read_to_string(&path).unwrap();
+
+        fs::create_dir(&beside).unwrap();
+
+        assert!(write_to(&path, prefs(false)).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+
+        fs::remove_dir_all(&folder).unwrap();
+    }
 }
