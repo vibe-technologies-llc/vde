@@ -10,12 +10,16 @@ use std::{
 use parking_lot::Mutex;
 use vde_config::{Page, Settings};
 use vde_core::{Key, KeyEvent, Modifiers};
-use vde_toolkit::{Offscreen, widgets::Measure};
+use vde_toolkit::{
+    Offscreen,
+    widgets::{Measure, Shape},
+};
 use vde_work::{
     DpiApplied, DpiChoices, DpiRange, DpiState, DpiStorage, ListedMouse, Mouse, MouseAddress,
-    MouseBattery, MouseBatteryLevel, MouseBatterySource, MouseBatteryState, MouseDone, MouseErrand,
-    MouseIdentity, MouseSlot, MouseTransport, MouseTrouble, MouseWriteTarget, ProfileControl,
-    ReceiverKind, ReportRateApplied, ReportRateState, StepsApplied, UnsupportedMouse,
+    MouseBattery, MouseBatteryLevel, MouseBatterySource, MouseBatteryState, MouseConfirmation,
+    MouseDone, MouseErrand, MouseIdentity, MouseSlot, MouseTransport, MouseTrouble,
+    MouseWriteTarget, ProfileControl, ReceiverKind, ReportRateApplied, ReportRateState,
+    StepsApplied, UnsupportedMouse,
 };
 
 use super::{Asked, Door, Mice, Watching};
@@ -90,6 +94,7 @@ pub fn superlight(node: &str) -> Mouse {
         storage: DpiStorage::Host,
         dpi: Some(DpiState {
             current: 1600,
+            current_known: true,
             current_y: None,
             default: Some(800),
             supported: DpiChoices::Range(DpiRange {
@@ -97,10 +102,12 @@ pub fn superlight(node: &str) -> Mouse {
                 max: 25600,
                 step: 50,
             }),
+            max_steps: 8,
             writes_to: MouseWriteTarget::Volatile,
         }),
         report_rate: Some(ReportRateState {
             current_hz: 1000,
+            current_known: true,
             supported_hz: vec![125, 250, 500, 1000],
             writes_to: MouseWriteTarget::Volatile,
         }),
@@ -131,9 +138,11 @@ pub fn mx_master(node: &str) -> Mouse {
         storage: DpiStorage::Host,
         dpi: Some(DpiState {
             current: 1000,
+            current_known: true,
             current_y: None,
             default: Some(1000),
             supported: DpiChoices::List(vec![400, 800, 1000, 1600, 2400, 4000]),
+            max_steps: 8,
             writes_to: MouseWriteTarget::Volatile,
         }),
         report_rate: None,
@@ -154,6 +163,126 @@ pub fn onboard_mouse(node: &str) -> Mouse {
             profile_count: 5,
         },
         ..superlight(node)
+    }
+}
+
+pub fn razer_deathadder(node: &str) -> Mouse {
+    Mouse {
+        address: MouseAddress {
+            node: node.to_owned(),
+            slot: MouseSlot::Direct,
+        },
+        identity: MouseIdentity {
+            vendor: 0x1532,
+            product: 0x00b6,
+            unit_id: None,
+            serial: Some("PM231234567890".to_owned()),
+        },
+        name: "Razer DeathAdder V3 Pro (Wired)".to_owned(),
+        transport: MouseTransport::Usb,
+        storage: DpiStorage::DeviceMemoryOnly,
+        dpi: Some(DpiState {
+            current: 1600,
+            current_known: true,
+            current_y: Some(1600),
+            default: Some(800),
+            supported: DpiChoices::Range(DpiRange {
+                min: 100,
+                max: 30_000,
+                step: 50,
+            }),
+            max_steps: 5,
+            writes_to: MouseWriteTarget::DeviceMemory,
+        }),
+        report_rate: Some(ReportRateState {
+            current_hz: 1000,
+            current_known: true,
+            supported_hz: vec![125, 500, 1000],
+            writes_to: MouseWriteTarget::DeviceMemory,
+        }),
+        battery: Some(MouseBattery {
+            percent: Some(80),
+            level: Some(MouseBatteryLevel::Good),
+            state: MouseBatteryState::Charging,
+            millivolts: None,
+            source: MouseBatterySource::Direct,
+        }),
+    }
+}
+
+pub fn steelseries_rival600(node: &str) -> Mouse {
+    Mouse {
+        address: MouseAddress {
+            node: node.to_owned(),
+            slot: MouseSlot::Direct,
+        },
+        identity: MouseIdentity {
+            vendor: 0x1038,
+            product: 0x1724,
+            unit_id: None,
+            serial: None,
+        },
+        name: "SteelSeries Rival 600".to_owned(),
+        transport: MouseTransport::Usb,
+        storage: DpiStorage::Host,
+        dpi: Some(DpiState {
+            current: 0,
+            current_known: false,
+            current_y: None,
+            default: None,
+            supported: DpiChoices::Range(DpiRange {
+                min: 100,
+                max: 12_000,
+                step: 100,
+            }),
+            max_steps: 2,
+            writes_to: MouseWriteTarget::Volatile,
+        }),
+        report_rate: Some(ReportRateState {
+            current_hz: 0,
+            current_known: false,
+            supported_hz: vec![125, 250, 500, 1000],
+            writes_to: MouseWriteTarget::Volatile,
+        }),
+        battery: None,
+    }
+}
+
+pub fn single_step_mouse(node: &str) -> Mouse {
+    Mouse {
+        address: MouseAddress {
+            node: node.to_owned(),
+            slot: MouseSlot::Direct,
+        },
+        identity: MouseIdentity {
+            vendor: 0x1532,
+            product: 0x0084,
+            unit_id: None,
+            serial: Some("PM200000000001".to_owned()),
+        },
+        name: "Razer DeathAdder Essential".to_owned(),
+        transport: MouseTransport::Usb,
+        storage: DpiStorage::DeviceMemoryOnly,
+        dpi: Some(DpiState {
+            current: 800,
+            current_known: true,
+            current_y: None,
+            default: Some(800),
+            supported: DpiChoices::Range(DpiRange {
+                min: 200,
+                max: 6400,
+                step: 100,
+            }),
+            max_steps: 1,
+            writes_to: MouseWriteTarget::DeviceMemory,
+        }),
+        report_rate: Some(ReportRateState {
+            current_hz: 1000,
+            current_known: true,
+            supported_hz: vec![125, 500, 1000],
+            writes_to: MouseWriteTarget::DeviceMemory,
+        }),
+        battery: None,
     }
 }
 
@@ -199,7 +328,7 @@ impl World {
 
                 let mouse = self.find_mouse_mut(target).ok_or(MouseTrouble::NotFound)?;
 
-                if mouse.storage != DpiStorage::Host {
+                if !mouse.storage.takes_changes() {
                     return Err(MouseTrouble::HeldByMouse);
                 }
 
@@ -212,10 +341,17 @@ impl World {
                     return Err(MouseTrouble::OutOfRange { dpi: *dpi });
                 }
 
-                state.current = *dpi;
+                let confirmation = if state.current_known {
+                    state.current = *dpi;
+                    MouseConfirmation::Confirmed
+                } else {
+                    MouseConfirmation::Unconfirmed
+                };
+
                 Ok(MouseDone::DpiSet(DpiApplied {
                     current: *dpi,
                     writes_to: state.writes_to,
+                    confirmation,
                 }))
             }
 
@@ -230,7 +366,7 @@ impl World {
 
                 let mouse = self.find_mouse_mut(target).ok_or(MouseTrouble::NotFound)?;
 
-                if mouse.storage != DpiStorage::Host {
+                if !mouse.storage.takes_changes() {
                     return Err(MouseTrouble::HeldByMouse);
                 }
 
@@ -244,12 +380,19 @@ impl World {
                     return Err(MouseTrouble::OutOfRange { dpi: wanted });
                 }
 
-                state.current = wanted;
+                let confirmation = if state.current_known {
+                    state.current = wanted;
+                    MouseConfirmation::Confirmed
+                } else {
+                    MouseConfirmation::Unconfirmed
+                };
+
                 Ok(MouseDone::StepsSet(StepsApplied {
                     current: wanted,
                     steps: steps.clone(),
                     active: *active,
                     writes_to: state.writes_to,
+                    confirmation,
                 }))
             }
 
@@ -260,7 +403,7 @@ impl World {
 
                 let mouse = self.find_mouse_mut(target).ok_or(MouseTrouble::NotFound)?;
 
-                if mouse.storage != DpiStorage::Host {
+                if !mouse.storage.takes_changes() {
                     return Err(MouseTrouble::HeldByMouse);
                 }
 
@@ -273,10 +416,17 @@ impl World {
                     return Err(MouseTrouble::NotARate { hz: *hz });
                 }
 
-                state.current_hz = *hz;
+                let confirmation = if state.current_known {
+                    state.current_hz = *hz;
+                    MouseConfirmation::Confirmed
+                } else {
+                    MouseConfirmation::Unconfirmed
+                };
+
                 Ok(MouseDone::ReportRateSet(ReportRateApplied {
                     current_hz: *hz,
                     writes_to: state.writes_to,
+                    confirmation,
                 }))
             }
 
@@ -399,6 +549,18 @@ impl Window {
 
     pub fn reads(&mut self) -> String {
         self.shown.reads_aloud().join("\n")
+    }
+
+    pub fn drawn_text(&self) -> String {
+        self.shown
+            .shapes()
+            .into_iter()
+            .filter_map(|shape| match shape {
+                Shape::Text { text, .. } => Some(text.to_string()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     pub fn says(&mut self, asked: Asked) {

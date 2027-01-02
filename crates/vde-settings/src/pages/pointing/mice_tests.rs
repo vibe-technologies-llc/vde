@@ -5,16 +5,24 @@ use std::{
     time::Duration,
 };
 
-use vde_config::{MOST_MOUSE_STEPS, Page, Settings};
+use vde_config::{MOST_MOUSE_STEPS, MouseSettings, Page, Settings};
 use vde_core::Key;
 use vde_picture::write_a_png;
 use vde_theme::Appearance;
-use vde_toolkit::{Offscreen, render::Renderer};
+use vde_toolkit::{
+    Offscreen,
+    render::Renderer,
+    wayland::{Pointed, PointerButton},
+    widgets::Measure,
+};
 use vde_work::{ListedMouse, MouseErrand, MouseTrouble, ProfileControl};
 
 use super::{
     Asked,
-    stage::{Gate, Stage, Window, World, mx_master, onboard_mouse, superlight, unsupported_dell},
+    stage::{
+        Gate, Stage, Window, World, mx_master, onboard_mouse, razer_deathadder, single_step_mouse,
+        steelseries_rival600, superlight, unsupported_dell,
+    },
 };
 use crate::{SettingsApp, pictures::Drawing};
 
@@ -166,6 +174,11 @@ fn each_trouble_is_told_where_it_happened_with_the_real_value_and_writes_no_sett
         (
             MouseTrouble::Asleep,
             "This mouse is asleep. Move or click it, then try again.",
+            "Try again",
+        ),
+        (
+            MouseTrouble::Busy,
+            "This mouse is busy. Try again.",
             "Try again",
         ),
         (
@@ -475,6 +488,273 @@ fn keyboard_operates_the_step_tiles_and_add_step_button() {
 }
 
 #[test]
+fn a_razer_mouse_with_lasting_memory_writes_once_when_a_drag_is_let_go() {
+    let mouse = razer_deathadder("hidraw0");
+    let stable_id = mouse.stable_id().unwrap();
+    let address = mouse.address.clone();
+    let stage = Stage::with(World::with(vec![ListedMouse::Supported(mouse)]));
+    let mut window = Window::open(stage.door());
+
+    window.loaded();
+
+    let text = window.reads();
+
+    assert!(text.contains("Razer DeathAdder V3 Pro (Wired)"), "{text}");
+    assert!(text.contains("80 % (charging)"), "{text}");
+    assert!(text.contains("USB"), "{text}");
+    assert!(!text.contains("Let VDE set it"), "{text}");
+
+    let slider_rect = window
+        .shown
+        .lies_where("dpi slider hidraw0")
+        .expect("razer dpi slider rect");
+    let y = slider_rect.y + slider_rect.height / 2.0;
+
+    let at_share = |window: &Window, share: f32| {
+        let x = slider_rect.x + slider_rect.width * share;
+        let (sx, sy) = window.shown.on_the_surface((x, y));
+
+        Pointed::Moved { x: sx, y: sy }
+    };
+
+    let start = at_share(&window, 0.10);
+    let mid_a = at_share(&window, 0.25);
+    let mid_b = at_share(&window, 0.40);
+    let end = at_share(&window, 0.55);
+
+    window.shown.points(start);
+    window.shown.points(Pointed::Pressed {
+        button: PointerButton::Left,
+        at: 1,
+    });
+    window.shown.points(mid_a);
+    window.shown.points(mid_b);
+    window.shown.points(end);
+    window.rests();
+
+    let during_drag: Vec<u16> = stage
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            MouseErrand::SetDpi { dpi, .. } => Some(dpi),
+            _ => None,
+        })
+        .collect();
+
+    assert!(
+        during_drag.is_empty(),
+        "lasting memory must not be written while dragging: {during_drag:?}"
+    );
+
+    window.shown.points(Pointed::Released {
+        button: PointerButton::Left,
+    });
+    window.rests();
+
+    let after_release: Vec<u16> = stage
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            MouseErrand::SetDpi { dpi, .. } => Some(dpi),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(after_release.len(), 1, "{after_release:?}");
+
+    let chosen_dpi = after_release[0];
+
+    assert_ne!(chosen_dpi, 1600);
+    assert_eq!(window.settings().mice[&stable_id].dpi, Some(chosen_dpi));
+
+    window.says(Asked::SlideDpi(address.clone(), f64::from(chosen_dpi)));
+    window.rests();
+
+    let after_same: Vec<u16> = stage
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            MouseErrand::SetDpi { dpi, .. } => Some(dpi),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(after_same, vec![chosen_dpi]);
+
+    let calls_before_extra_step = stage.calls().len();
+
+    window.says(Asked::AddStep(address));
+    window.rests();
+
+    assert_eq!(stage.calls().len(), calls_before_extra_step);
+}
+
+#[test]
+fn a_steelseries_mouse_shows_unknown_until_picked_or_kept_and_marks_unconfirmed_as_set() {
+    let mouse = steelseries_rival600("hidraw0");
+    let stable_id = mouse.stable_id().unwrap();
+    let address = mouse.address.clone();
+    let stage = Stage::with(World::with(vec![ListedMouse::Supported(mouse.clone())]));
+    let mut window = Window::open(stage.door());
+
+    window.loaded();
+
+    let text = window.reads();
+    let drawn = window.drawn_text();
+
+    assert!(text.contains("SteelSeries Rival 600"), "{text}");
+    assert!(text.contains("—"), "{text}");
+    assert!(
+        text.contains("Speed comparison for SteelSeries Rival 600: unknown DPI"),
+        "{text}"
+    );
+    assert!(drawn.contains("Pick a DPI to compare speed"), "{drawn}");
+    assert!(!drawn.contains("0 DPI"), "{drawn}");
+    assert!(!drawn.contains("0 Hz"), "{drawn}");
+
+    let calls_before_remove = stage.calls().len();
+
+    window.says(Asked::RemoveStep(address.clone()));
+    window.rests();
+
+    assert_eq!(stage.calls().len(), calls_before_remove);
+
+    let calls_before_add = stage.calls().len();
+
+    window.says(Asked::AddStep(address.clone()));
+    window.rests();
+
+    assert_eq!(stage.calls().len(), calls_before_add);
+
+    window.says(Asked::SelectStep(address.clone(), 1));
+    window.rests();
+
+    let drawn = window.drawn_text();
+
+    assert!(drawn.contains("1,600 DPI (set)"), "{drawn}");
+    assert_eq!(window.settings().mice[&stable_id].dpi, Some(1600));
+
+    window.says(Asked::SetReportRate(address, 500));
+    window.rests();
+
+    let drawn = window.drawn_text();
+
+    assert!(drawn.contains("500 Hz (set)"), "{drawn}");
+    assert_eq!(window.settings().mice[&stable_id].report_rate, Some(500));
+
+    let mut kept_settings = Settings::default();
+
+    kept_settings.mice.insert(
+        stable_id,
+        MouseSettings {
+            dpi: Some(2400),
+            steps: vec![800, 2400],
+            active_step: Some(1),
+            report_rate: Some(500),
+        },
+    );
+
+    let kept_stage = Stage::with(World::with(vec![ListedMouse::Supported(mouse)]));
+    let mut kept_window = Window::sized(
+        kept_stage.door(),
+        &kept_settings,
+        Measure::like(1.0, 8.0, 17.0),
+        (1060, 1200),
+    );
+
+    kept_window.loaded();
+
+    let kept_text = kept_window.reads();
+    let kept_drawn = kept_window.drawn_text();
+
+    assert!(kept_drawn.contains("2,400 DPI"), "{kept_drawn}");
+    assert!(kept_drawn.contains("500 Hz"), "{kept_drawn}");
+    assert!(!kept_text.contains("unknown DPI"), "{kept_text}");
+    assert!(!kept_drawn.contains("—"), "{kept_drawn}");
+}
+
+#[test]
+fn a_mouse_with_one_dpi_step_hides_steps_and_never_sends_set_steps() {
+    let mouse = single_step_mouse("hidraw0");
+    let stable_id = mouse.stable_id().unwrap();
+    let address = mouse.address.clone();
+    let stage = Stage::with(World::with(vec![ListedMouse::Supported(mouse)]));
+    let mut window = Window::open(stage.door());
+
+    window.loaded();
+
+    let text = window.reads();
+
+    assert!(text.contains("Razer DeathAdder Essential"), "{text}");
+    assert!(!text.contains("Add DPI step"), "{text}");
+    assert!(!text.contains("Remove DPI step"), "{text}");
+    assert!(!text.contains("Active step"), "{text}");
+
+    let calls_before = stage.calls().len();
+
+    window.says(Asked::AddStep(address.clone()));
+    window.says(Asked::RemoveStep(address.clone()));
+    window.says(Asked::SelectStep(address.clone(), 0));
+    window.rests();
+
+    assert_eq!(stage.calls().len(), calls_before);
+
+    window.says(Asked::SlideDpi(address, 1600.0));
+    window.rests();
+
+    assert!(
+        !stage
+            .calls()
+            .iter()
+            .any(|call| matches!(call, MouseErrand::SetSteps { .. }))
+    );
+    assert!(
+        stage
+            .calls()
+            .iter()
+            .any(|call| matches!(call, MouseErrand::SetDpi { dpi: 1600, .. }))
+    );
+
+    let kept = &window.settings().mice[&stable_id];
+
+    assert_eq!(kept.dpi, Some(1600));
+    assert!(kept.steps.is_empty());
+    assert_eq!(kept.active_step, None);
+}
+
+#[test]
+fn busy_trouble_shows_try_again_and_retries_cleanly() {
+    let mouse = razer_deathadder("hidraw0");
+    let stable_id = mouse.stable_id().unwrap();
+    let address = mouse.address.clone();
+    let mut world = World::with(vec![ListedMouse::Supported(mouse)]);
+
+    world.write_error = Some(MouseTrouble::Busy);
+
+    let stage = Stage::with(world);
+    let mut window = Window::open(stage.door());
+
+    window.loaded();
+    window.says(Asked::SlideDpi(address.clone(), 2400.0));
+    window.rests();
+
+    let text = window.reads();
+
+    assert!(text.contains("This mouse is busy. Try again."), "{text}");
+    assert!(text.contains("Try again"), "{text}");
+    assert!(!window.settings().mice.contains_key(&stable_id));
+
+    stage.world.lock().write_error = None;
+    window.says(Asked::Retry(address));
+    window.rests();
+
+    let text = window.reads();
+
+    assert!(!text.contains("This mouse is busy."), "{text}");
+    assert_eq!(window.settings().mice[&stable_id].dpi, Some(2400));
+}
+
+#[test]
 #[ignore = "draws with a graphics card and is looked at by a person"]
 fn the_mouse_dpi_states_are_drawn_off_screen() {
     let into = env::var_os("VDE_DPI_PICTURES_DIR")
@@ -589,6 +869,53 @@ fn the_mouse_dpi_states_are_drawn_off_screen() {
         1.0,
         (1060, 920),
         World::with(vec![ListedMouse::Supported(onboard_mouse("hidraw0"))]),
+        None,
+    );
+    draw(
+        "dark-wide-steelseries-unknown",
+        Appearance::Dark,
+        1.0,
+        (1060, 860),
+        World::with(vec![ListedMouse::Supported(steelseries_rival600(
+            "hidraw0",
+        ))]),
+        None,
+    );
+    draw(
+        "light-wide-steelseries-unknown",
+        Appearance::Light,
+        1.0,
+        (1060, 860),
+        World::with(vec![ListedMouse::Supported(steelseries_rival600(
+            "hidraw0",
+        ))]),
+        None,
+    );
+
+    {
+        let mouse = steelseries_rival600("hidraw0");
+        let address = mouse.address.clone();
+
+        draw(
+            "dark-wide-steelseries-set",
+            Appearance::Dark,
+            1.0,
+            (1060, 860),
+            World::with(vec![ListedMouse::Supported(mouse)]),
+            Some(Box::new(move |window| {
+                window.says(Asked::SelectStep(address.clone(), 1));
+                window.rests();
+                window.says(Asked::SetReportRate(address, 500));
+            })),
+        );
+    }
+
+    draw(
+        "dark-wide-razer-single-step",
+        Appearance::Dark,
+        1.0,
+        (1060, 860),
+        World::with(vec![ListedMouse::Supported(single_step_mouse("hidraw0"))]),
         None,
     );
 

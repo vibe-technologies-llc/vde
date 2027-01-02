@@ -405,6 +405,7 @@ impl<A: App> Face<A> {
                 focused: self.focused.filter(|_| !is_covered),
                 is_led_by_keys: self.is_led_by_keys,
                 held: self.held().filter(|_| !is_covered),
+                slid: self.slid().filter(|_| !is_covered),
                 copied: self.copied.map(|(who, _)| who),
                 hovered: None,
                 swiped: None,

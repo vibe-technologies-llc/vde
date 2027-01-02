@@ -1,6 +1,12 @@
 use serde::{Deserialize, Serialize};
 
 pub const LOGITECH_VENDOR_ID: u16 = 0x046d;
+pub const RAZER_VENDOR_ID: u16 = 0x1532;
+pub const STEELSERIES_VENDOR_ID: u16 = 0x1038;
+pub const SINOWEALTH_VENDOR_ID: u16 = 0x258a;
+pub const GLORIOUS_VENDOR_ID: u16 = 0x3794;
+pub const ROCCAT_VENDOR_ID: u16 = 0x1e7d;
+pub const CORSAIR_VENDOR_ID: u16 = 0x1b1c;
 pub const MOST_STEPS: usize = 8;
 pub const RECEIVER_SLOTS: u8 = 6;
 pub const DEVICE_DIRECT: u8 = 0xff;
@@ -88,12 +94,17 @@ impl MouseIdentity {
             .serial
             .as_deref()
             .map(sanitize_key_part)
-            .filter(|serial| !serial.is_empty())?;
+            .filter(|serial| !serial.is_empty());
 
-        Some(format!(
-            "{:04x}:{:04x}:serial-{serial}",
-            self.vendor, self.product
-        ))
+        if let Some(serial) = serial {
+            return Some(format!(
+                "{:04x}:{:04x}:serial-{serial}",
+                self.vendor, self.product
+            ));
+        }
+
+        (self.vendor != 0 && self.product != 0)
+            .then(|| format!("{:04x}:{:04x}", self.vendor, self.product))
     }
 }
 
@@ -181,6 +192,23 @@ pub enum DpiStorage {
         active_profile: u16,
         profile_count: u8,
     },
+    DeviceMemoryOnly,
+}
+
+impl DpiStorage {
+    pub const fn takes_changes(self) -> bool {
+        matches!(self, Self::Host | Self::DeviceMemoryOnly)
+    }
+
+    pub const fn writes_lasting_memory(self) -> bool {
+        matches!(self, Self::DeviceMemoryOnly)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Confirmation {
+    Confirmed,
+    Unconfirmed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -198,15 +226,18 @@ pub enum WriteTarget {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct DpiState {
     pub current: u16,
+    pub current_known: bool,
     pub current_y: Option<u16>,
     pub default: Option<u16>,
     pub supported: DpiChoices,
+    pub max_steps: u8,
     pub writes_to: WriteTarget,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ReportRateState {
     pub current_hz: u16,
+    pub current_known: bool,
     pub supported_hz: Vec<u16>,
     pub writes_to: WriteTarget,
 }
@@ -233,6 +264,7 @@ pub enum BatterySource {
     Status,
     Voltage,
     Unified,
+    Direct,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -280,6 +312,7 @@ pub enum ListedMouse {
 pub struct DpiApplied {
     pub current: u16,
     pub writes_to: WriteTarget,
+    pub confirmation: Confirmation,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -288,10 +321,12 @@ pub struct StepsApplied {
     pub steps: Vec<u16>,
     pub active: usize,
     pub writes_to: WriteTarget,
+    pub confirmation: Confirmation,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ReportRateApplied {
     pub current_hz: u16,
     pub writes_to: WriteTarget,
+    pub confirmation: Confirmation,
 }

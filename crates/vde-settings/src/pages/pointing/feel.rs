@@ -24,9 +24,16 @@ const MIN_BAR: f32 = 24.0;
 const LIVE_RING: f32 = 14.0;
 const LIVE_DOT: f32 = 6.0;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FeelDpi {
+    Unknown,
+    Known(u16),
+    Set(u16),
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Feel {
-    pub current_dpi: u16,
+    pub dpi: FeelDpi,
     pub previous_dpi: Option<u16>,
     pub pointer: Option<(f32, f32)>,
 }
@@ -37,15 +44,30 @@ pub fn view(
     is_large: bool,
     on_stroke: impl Fn(Stroke) -> Message + 'static,
 ) -> Element<Message> {
-    let spoken = match feel.previous_dpi.filter(|&prev| prev != feel.current_dpi) {
-        Some(previous) => words::pointing_dpi_feel_spoken_compared(
-            said::dpi_number(feel.current_dpi),
-            mouse_name,
-            said::dpi_number(previous),
-            said::ratio_text(feel.current_dpi, previous),
-        ),
+    let spoken = match feel.dpi {
+        FeelDpi::Unknown => words::pointing_dpi_feel_spoken_unknown(mouse_name),
 
-        None => words::pointing_dpi_feel_spoken(said::dpi_number(feel.current_dpi), mouse_name),
+        FeelDpi::Known(current) => match feel.previous_dpi.filter(|&prev| prev != current) {
+            Some(previous) => words::pointing_dpi_feel_spoken_compared(
+                said::dpi_number(current),
+                mouse_name,
+                said::dpi_number(previous),
+                said::ratio_text(current, previous),
+            ),
+
+            None => words::pointing_dpi_feel_spoken(said::dpi_number(current), mouse_name),
+        },
+
+        FeelDpi::Set(current) => match feel.previous_dpi.filter(|&prev| prev != current) {
+            Some(previous) => words::pointing_dpi_feel_spoken_compared_set(
+                said::dpi_number(current),
+                mouse_name,
+                said::dpi_number(previous),
+                said::ratio_text(current, previous),
+            ),
+
+            None => words::pointing_dpi_feel_spoken_set(said::dpi_number(current), mouse_name),
+        },
     };
 
     Element::Drawn(Drawn {
@@ -74,7 +96,10 @@ fn draw_pad(feel: Feel, rect: Rect, on: &mut Sketch<'_>) {
     draw_reference_ticks(rect, on);
 
     let margin = on.of(MARGIN_X);
-    let hint = words::pointing_dpi_feel_hint();
+    let hint = match feel.dpi {
+        FeelDpi::Unknown => words::pointing_dpi_feel_unknown(),
+        FeelDpi::Known(_) | FeelDpi::Set(_) => words::pointing_dpi_feel_hint(),
+    };
     let hint_height = on.measure.small.height.max(on.of(16.0));
 
     let hint_rect = Rect::new(
@@ -87,14 +112,48 @@ fn draw_pad(feel: Feel, rect: Rect, on: &mut Sketch<'_>) {
 
     on.right(hint_rect, hint, hint_ink);
 
-    let previous = feel.previous_dpi.filter(|&prev| prev != feel.current_dpi);
-    let current_text = match previous {
-        Some(prev) => words::pointing_dpi_feel_compared(
-            said::dpi_number(feel.current_dpi),
-            said::ratio_text(feel.current_dpi, prev),
+    let usable_top = hint_rect.bottom() + on.of(4.0);
+    let usable_height = (rect.bottom() - on.of(8.0) - usable_top).max(on.of(24.0));
+
+    let (current_dpi, is_set) = match feel.dpi {
+        FeelDpi::Unknown => {
+            let inset = on.of(12.0);
+            let dash_rect = Rect::new(
+                rect.x + margin + inset,
+                usable_top,
+                (rect.width - margin * 2.0 - inset).max(0.0),
+                usable_height,
+            );
+            let dash_ink = Ink::of(wear.faint, wear.ground).sized(Size::Large).bold();
+
+            on.left(dash_rect, words::pointing_dpi_unknown(), dash_ink);
+
+            if let Some((across, down)) = feel.pointer {
+                draw_pointer((across, down), rect, on);
+            }
+
+            on.clip_to(saved_clip);
+            return;
+        }
+
+        FeelDpi::Known(dpi) => (dpi, false),
+        FeelDpi::Set(dpi) => (dpi, true),
+    };
+
+    let previous = feel.previous_dpi.filter(|&prev| prev != current_dpi);
+    let current_text = match (previous, is_set) {
+        (Some(prev), false) => words::pointing_dpi_feel_compared(
+            said::dpi_number(current_dpi),
+            said::ratio_text(current_dpi, prev),
         ),
 
-        None => said::dpi_label(feel.current_dpi),
+        (Some(prev), true) => words::pointing_dpi_feel_compared_set(
+            said::dpi_number(current_dpi),
+            said::ratio_text(current_dpi, prev),
+        ),
+
+        (None, false) => said::dpi_label(current_dpi),
+        (None, true) => said::dpi_label_set(current_dpi),
     };
     let previous_text =
         previous.map(|prev| words::pointing_dpi_feel_previous(said::dpi_number(prev)));
@@ -110,12 +169,10 @@ fn draw_pad(feel: Feel, rect: Rect, on: &mut Sketch<'_>) {
 
     let max_dpi = f32::from(
         previous
-            .map_or(feel.current_dpi, |prev| feel.current_dpi.max(prev))
+            .map_or(current_dpi, |prev| current_dpi.max(prev))
             .max(1),
     );
-    let current_bar = (max_bar * (f32::from(feel.current_dpi) / max_dpi)).max(on.of(MIN_BAR));
-    let usable_top = hint_rect.bottom() + on.of(4.0);
-    let usable_height = (rect.bottom() - on.of(8.0) - usable_top).max(on.of(24.0));
+    let current_bar = (max_bar * (f32::from(current_dpi) / max_dpi)).max(on.of(MIN_BAR));
 
     let active_y = if previous.is_some() {
         usable_top + usable_height * 0.30

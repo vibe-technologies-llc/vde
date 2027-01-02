@@ -1,10 +1,11 @@
 use std::{collections::BTreeMap, io};
 
 use vde_mice::{
-    DpiStorage, LOGITECH_VENDOR_ID, ListedMouse, Mice, MouseAddress, ProfileControl, Slot,
-    SysfsNode,
+    CORSAIR_VENDOR_ID, Confirmation, DpiStorage, LOGITECH_VENDOR_ID, ListedMouse, Mice,
+    MouseAddress, ProfileControl, RAZER_VENDOR_ID, Slot, SysfsNode, WriteTarget,
     stand_in::{
-        FakeDevice, FakeDevices, FakeOnboard, KEYBOARD_ONLY_DESCRIPTOR, MOUSE_ONLY_DESCRIPTOR,
+        FakeDevice, FakeDevices, FakeOnboard, FakeRazerLine, FakeRazerState,
+        KEYBOARD_ONLY_DESCRIPTOR, MOUSE_ONLY_DESCRIPTOR,
     },
 };
 
@@ -54,8 +55,8 @@ fn setup() -> FakeDevices {
     devices.add_raw_node(SysfsNode {
         name: "hidraw3".to_owned(),
         bus: 0x0003,
-        vendor: 0x1532,
-        product: 0x00b6,
+        vendor: CORSAIR_VENDOR_ID,
+        product: 0x1b94,
         hid_name: "Other Mouse".to_owned(),
         phys: "usb-2/input0".to_owned(),
         uniq: String::new(),
@@ -165,6 +166,7 @@ fn every_mouse_trouble_is_read_as_it_was_written() {
         MouseTrouble::NotAMouse,
         MouseTrouble::NotFound,
         MouseTrouble::Asleep,
+        MouseTrouble::Busy,
         MouseTrouble::Gone,
         MouseTrouble::NoAnswerInTime,
         MouseTrouble::Flooded,
@@ -407,4 +409,69 @@ fn malformed_or_oversized_frames_end_the_errand_before_touching_any_device() {
     }
 
     assert!(devices.opened_nodes().is_empty());
+}
+
+#[test]
+fn other_maker_errands_cross_the_pipe_and_report_device_memory_and_confirmation() {
+    let devices = FakeDevices::default();
+
+    devices.add_custom_node(
+        SysfsNode {
+            name: "hidraw0".to_owned(),
+            bus: 0x0003,
+            vendor: RAZER_VENDOR_ID,
+            product: 0x00b6,
+            hid_name: "Razer DeathAdder V3 Pro".to_owned(),
+            phys: "usb-0000:00:14.0-1/input0".to_owned(),
+            uniq: String::new(),
+            major: 240,
+            minor: 0,
+            descriptor: MOUSE_ONLY_DESCRIPTOR,
+        },
+        FakeRazerLine::new(FakeRazerState::wired_v1("PM231234567890")),
+    );
+
+    let mice = Mice::new(devices);
+    let target = MouseAddress {
+        node: "hidraw0".to_owned(),
+        slot: Slot::Direct,
+    };
+
+    let MouseDone::Read(mouse) = served(
+        &mice,
+        &MouseErrand::Read {
+            target: target.clone(),
+        },
+    )
+    .unwrap() else {
+        panic!("expected read mouse");
+    };
+
+    assert_eq!(mouse.storage, DpiStorage::DeviceMemoryOnly);
+
+    let MouseDone::DpiSet(applied) = served(
+        &mice,
+        &MouseErrand::SetDpi {
+            target: target.clone(),
+            dpi: 2400,
+        },
+    )
+    .unwrap() else {
+        panic!("expected dpi set");
+    };
+
+    assert_eq!(applied.current, 2400);
+    assert_eq!(applied.writes_to, WriteTarget::DeviceMemory);
+    assert_eq!(applied.confirmation, Confirmation::Confirmed);
+
+    assert_eq!(
+        served(
+            &mice,
+            &MouseErrand::SetProfileControl {
+                target,
+                control: ProfileControl::Host,
+            }
+        ),
+        Err(MouseTrouble::FeatureNotSupported)
+    );
 }

@@ -864,7 +864,7 @@ impl<A: App> Face<A> {
         };
 
         match holding {
-            Holding::Slider(who) => self.slide(who, x, now),
+            Holding::Slider { who, .. } => self.slide(who, x, now),
 
             Holding::Stroke(who) => {
                 self.stroke(who, |across, down| Stroke::Goes { across, down }, now);
@@ -1251,10 +1251,17 @@ impl<A: App> Face<A> {
         };
         let share = f64::from(((x - track.x) / track.width).clamp(0.0, 1.0));
 
-        if let Some(wanted) = number.at_a_share(share)
-            && wanted.value != number.value
-        {
-            self.say(slid(wanted.value), now);
+        if let Some(wanted) = number.at_a_share(share) {
+            if number.is_said_at_the_end {
+                if let Some(Holding::Slider { tried, .. }) = &mut self.holding
+                    && *tried != Some(wanted.value)
+                {
+                    *tried = Some(wanted.value);
+                    self.is_stale = true;
+                }
+            } else if wanted.value != number.value {
+                self.say(slid(wanted.value), now);
+            }
         }
     }
 
@@ -1903,7 +1910,7 @@ impl<A: App> Face<A> {
             }
 
             (PointerButton::Left, Deed::Slide { .. }) => {
-                self.holding = Some(Holding::Slider(who));
+                self.holding = Some(Holding::Slider { who, tried: None });
                 self.slide(who, x, now);
             }
 
@@ -2289,6 +2296,19 @@ impl<A: App> Face<A> {
             Some(Holding::Stroke(who)) => {
                 if let Some(Deed::Stroke { said, .. }) = self.deed(who) {
                     self.say(said(Stroke::Ends), now);
+                }
+            }
+
+            Some(Holding::Slider {
+                who,
+                tried: Some(value),
+            }) => {
+                self.is_stale = true;
+
+                if let Some(Deed::Slide { number, slid, .. }) = self.deed(who)
+                    && value != number.value
+                {
+                    self.say(slid(value), now);
                 }
             }
 

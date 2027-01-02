@@ -47,10 +47,11 @@ mod work;
 
 pub use vde_mice::{
     Battery as MouseBattery, BatteryLevel as MouseBatteryLevel,
-    BatterySource as MouseBatterySource, BatteryState as MouseBatteryState, DpiApplied, DpiChoices,
-    DpiRange, DpiState, DpiStorage, ListedMouse, Mouse, MouseAddress, MouseIdentity,
-    ProfileControl, ReceiverKind, ReportRateApplied, ReportRateState, Slot as MouseSlot,
-    StepsApplied, Transport as MouseTransport, UnsupportedMouse, WriteTarget as MouseWriteTarget,
+    BatterySource as MouseBatterySource, BatteryState as MouseBatteryState,
+    Confirmation as MouseConfirmation, DpiApplied, DpiChoices, DpiRange, DpiState, DpiStorage,
+    ListedMouse, Mouse, MouseAddress, MouseIdentity, ProfileControl, ReceiverKind,
+    ReportRateApplied, ReportRateState, Slot as MouseSlot, StepsApplied,
+    Transport as MouseTransport, UnsupportedMouse, WriteTarget as MouseWriteTarget,
 };
 pub use vde_packing::{
     Format, Level, Skips, Unwatched, Watching, Weighed, is_a_first_part, reads_apart, weighed,

@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use parking_lot::Mutex;
@@ -16,6 +16,7 @@ use crate::{
         FEATURE_UNIFIED_BATTERY, LONG_LEN, REPORT_LONG, REPORT_SHORT, SHORT_LEN,
     },
     line::Line,
+    razer, roccat, sinowealth, steelseries,
     sysfs::{Devices, SysfsNode},
     types::{DEVICE_DIRECT, DpiChoices, LOGITECH_VENDOR_ID},
 };
@@ -26,6 +27,11 @@ pub const HIDPP_DESCRIPTOR: DescriptorSummary = DescriptorSummary {
     hidpp_very_long: false,
     has_mouse: false,
     has_keyboard: false,
+    has_vendor_page: true,
+    usage_pages: [0xff00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    usage_page_count: 1,
+    report_ids: [0; 16],
+    report_id_count: 0,
 };
 
 pub const MOUSE_ONLY_DESCRIPTOR: DescriptorSummary = DescriptorSummary {
@@ -34,6 +40,11 @@ pub const MOUSE_ONLY_DESCRIPTOR: DescriptorSummary = DescriptorSummary {
     hidpp_very_long: false,
     has_mouse: true,
     has_keyboard: false,
+    has_vendor_page: false,
+    usage_pages: [0x0001, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    usage_page_count: 1,
+    report_ids: [0; 16],
+    report_id_count: 0,
 };
 
 pub const KEYBOARD_ONLY_DESCRIPTOR: DescriptorSummary = DescriptorSummary {
@@ -42,6 +53,11 @@ pub const KEYBOARD_ONLY_DESCRIPTOR: DescriptorSummary = DescriptorSummary {
     hidpp_very_long: false,
     has_mouse: false,
     has_keyboard: true,
+    has_vendor_page: false,
+    usage_pages: [0x0001, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    usage_page_count: 1,
+    report_ids: [0; 16],
+    report_id_count: 0,
 };
 
 #[derive(Clone, Debug)]
@@ -765,12 +781,828 @@ impl Line for FakeLine {
             .pop_front()
             .ok_or(Error::NoAnswerInTime)
     }
+
+    fn send_feature(&mut self, _report: &[u8]) -> Result<()> {
+        Err(Error::NotSupported)
+    }
+
+    fn get_feature(&mut self, _report_id: u8, _length: usize) -> Result<Vec<u8>> {
+        Err(Error::NotSupported)
+    }
+
+    fn pause(&mut self, _duration: Duration) {}
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RazerFault {
+    None,
+    Asleep,
+    Refused,
+    Busy,
+    BusyOnce,
+    BadCrc,
+    Truncated,
+    FloodMismatch,
+    GoneOnSendAfter(usize),
+    GoneOnGetAfter(usize),
+}
+
+#[derive(Clone, Debug)]
+pub struct FakeRazerState {
+    pub serial: String,
+    pub dpi_x: u16,
+    pub dpi_y: u16,
+    pub stages: Vec<u16>,
+    pub active_stage: u8,
+    pub poll_v1_code: u8,
+    pub poll_v2_code: u8,
+    pub battery_raw: u8,
+    pub charging: u8,
+    pub ignore_dpi_writes: bool,
+    pub ignore_rate_writes: bool,
+    pub fault: RazerFault,
+    pub send_count: usize,
+    pub get_count: usize,
+    pub sent_reports: Vec<[u8; razer::REPORT_LEN]>,
+    pub pending_reply: Option<Vec<u8>>,
+    pub busy_returned: bool,
+}
+
+impl FakeRazerState {
+    pub fn wired_v1(serial: &str) -> Self {
+        Self {
+            serial: serial.to_owned(),
+            dpi_x: 1600,
+            dpi_y: 1600,
+            stages: vec![400, 800, 1600, 3200],
+            active_stage: 3,
+            poll_v1_code: 0x01,
+            poll_v2_code: 0x08,
+            battery_raw: 204,
+            charging: 1,
+            ignore_dpi_writes: false,
+            ignore_rate_writes: false,
+            fault: RazerFault::None,
+            send_count: 0,
+            get_count: 0,
+            sent_reports: Vec::new(),
+            pending_reply: None,
+            busy_returned: false,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct FakeRazerLine {
+    pub state: Arc<Mutex<FakeRazerState>>,
+}
+
+impl FakeRazerLine {
+    pub fn new(state: FakeRazerState) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(state)),
+        }
+    }
+}
+
+impl Line for FakeRazerLine {
+    fn send(&mut self, _report: &[u8]) -> Result<()> {
+        Err(Error::NotSupported)
+    }
+
+    fn recv(&mut self, _until: Instant) -> Result<Vec<u8>> {
+        Err(Error::NotSupported)
+    }
+
+    fn send_feature(&mut self, report: &[u8]) -> Result<()> {
+        let mut state = self.state.lock();
+
+        if let RazerFault::GoneOnSendAfter(limit) = state.fault
+            && state.send_count >= limit
+        {
+            return Err(Error::Gone);
+        }
+
+        state.send_count += 1;
+
+        if report.len() != razer::FRAME_LEN || report[0] != 0x00 {
+            return Err(Error::BadAnswer);
+        }
+
+        let mut req = [0_u8; razer::REPORT_LEN];
+
+        req.copy_from_slice(&report[1..]);
+
+        if razer::calculate_crc(&req) != req[88] {
+            return Err(Error::BadAnswer);
+        }
+
+        state.sent_reports.push(req);
+
+        let mut resp = req;
+
+        match state.fault {
+            RazerFault::Asleep => {
+                resp[0] = 0x04;
+            }
+
+            RazerFault::Refused => {
+                resp[0] = 0x03;
+            }
+
+            RazerFault::Busy => {
+                resp[0] = 0x01;
+            }
+
+            RazerFault::BusyOnce if !state.busy_returned => {
+                state.busy_returned = true;
+                resp[0] = 0x01;
+            }
+
+            RazerFault::FloodMismatch => {
+                resp[0] = 0x02;
+                resp[6] = req[6].wrapping_add(1);
+            }
+
+            RazerFault::Truncated => {
+                state.pending_reply = Some(vec![0x00, 0x02, 0x00]);
+                return Ok(());
+            }
+
+            _ => {
+                resp[0] = 0x02;
+                apply_razer_command(&mut state, &req, &mut resp);
+            }
+        }
+
+        resp[88] = razer::calculate_crc(&resp);
+
+        if state.fault == RazerFault::BadCrc {
+            resp[88] ^= 0xff;
+        }
+
+        let mut frame = vec![0_u8; razer::FRAME_LEN];
+
+        frame[0] = 0x00;
+        frame[1..].copy_from_slice(&resp);
+        state.pending_reply = Some(frame);
+        Ok(())
+    }
+
+    fn get_feature(&mut self, report_id: u8, length: usize) -> Result<Vec<u8>> {
+        let mut state = self.state.lock();
+
+        if let RazerFault::GoneOnGetAfter(limit) = state.fault
+            && state.get_count >= limit
+        {
+            return Err(Error::Gone);
+        }
+
+        state.get_count += 1;
+
+        if report_id != 0x00 || length != razer::FRAME_LEN {
+            return Err(Error::BadAnswer);
+        }
+
+        state.pending_reply.take().ok_or(Error::NoAnswerInTime)
+    }
+
+    fn pause(&mut self, _duration: Duration) {}
+}
+
+fn apply_razer_command(
+    state: &mut FakeRazerState,
+    req: &[u8; razer::REPORT_LEN],
+    resp: &mut [u8; razer::REPORT_LEN],
+) {
+    match (req[6], req[7]) {
+        (0x00, 0x82) => {
+            let bytes = state.serial.as_bytes();
+            let len = bytes.len().min(22);
+
+            resp[8..8 + len].copy_from_slice(&bytes[..len]);
+        }
+
+        (0x00, 0x85) => {
+            resp[8] = state.poll_v1_code;
+        }
+
+        (0x00, 0x05) => {
+            if !state.ignore_rate_writes {
+                state.poll_v1_code = req[8];
+            }
+        }
+
+        (0x00, 0xc0) => {
+            resp[9] = state.poll_v2_code;
+        }
+
+        (0x00, 0x40) => {
+            if !state.ignore_rate_writes {
+                state.poll_v2_code = req[9];
+            }
+        }
+
+        (0x04, 0x85) => {
+            let [x_hi, x_lo] = state.dpi_x.to_be_bytes();
+            let [y_hi, y_lo] = state.dpi_y.to_be_bytes();
+
+            resp[9] = x_hi;
+            resp[10] = x_lo;
+            resp[11] = y_hi;
+            resp[12] = y_lo;
+        }
+
+        (0x04, 0x05) => {
+            if !state.ignore_dpi_writes {
+                state.dpi_x = u16::from_be_bytes([req[9], req[10]]);
+                state.dpi_y = u16::from_be_bytes([req[11], req[12]]);
+            }
+        }
+
+        (0x04, 0x86) => {
+            resp[8] = 0x01;
+            resp[9] = state.active_stage;
+            resp[10] = state.stages.len() as u8;
+
+            for (index, &dpi) in state.stages.iter().enumerate() {
+                let offset = 11 + index * 7;
+                let [hi, lo] = dpi.to_be_bytes();
+
+                resp[offset] = (index + 1) as u8;
+                resp[offset + 1] = hi;
+                resp[offset + 2] = lo;
+                resp[offset + 3] = hi;
+                resp[offset + 4] = lo;
+            }
+        }
+
+        (0x04, 0x06) => {
+            if !state.ignore_dpi_writes {
+                let active = req[9];
+                let count = usize::from(req[10]).min(usize::from(razer::MAX_DPI_STAGES));
+                let mut stages = Vec::with_capacity(count);
+
+                for index in 0..count {
+                    let offset = 12 + index * 7;
+
+                    stages.push(u16::from_be_bytes([req[offset], req[offset + 1]]));
+                }
+
+                state.active_stage = active;
+                state.stages = stages;
+
+                if let Some(&dpi) = state.stages.get(usize::from(active.saturating_sub(1))) {
+                    state.dpi_x = dpi;
+                    state.dpi_y = dpi;
+                }
+            }
+        }
+
+        (0x07, 0x80) => {
+            resp[9] = state.battery_raw;
+        }
+
+        (0x07, 0x84) => {
+            resp[9] = state.charging;
+        }
+
+        _ => {
+            resp[0] = 0x05;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SteelSeriesFault {
+    None,
+    Silent,
+    BadActive,
+    FloodShort,
+    GoneAfter(usize),
+}
+
+#[derive(Clone, Debug)]
+pub struct FakeSteelSeriesState {
+    pub protocol: steelseries::Protocol,
+    pub active_slot: u8,
+    pub slot_raw: [u8; 2],
+    pub rate_raw: u8,
+    pub ignore_dpi_writes: bool,
+    pub fault: SteelSeriesFault,
+    pub sent: Vec<Vec<u8>>,
+    pub replies: VecDeque<Vec<u8>>,
+}
+
+impl FakeSteelSeriesState {
+    pub fn new(protocol: steelseries::Protocol) -> Self {
+        Self {
+            protocol,
+            active_slot: 1,
+            slot_raw: [7, 15],
+            rate_raw: 1,
+            ignore_dpi_writes: false,
+            fault: SteelSeriesFault::None,
+            sent: Vec::new(),
+            replies: VecDeque::new(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct FakeSteelSeriesLine {
+    pub state: Arc<Mutex<FakeSteelSeriesState>>,
+}
+
+impl FakeSteelSeriesLine {
+    pub fn new(state: FakeSteelSeriesState) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(state)),
+        }
+    }
+}
+
+impl Line for FakeSteelSeriesLine {
+    fn send(&mut self, report: &[u8]) -> Result<()> {
+        let mut state = self.state.lock();
+
+        if let SteelSeriesFault::GoneAfter(limit) = state.fault
+            && state.sent.len() >= limit
+        {
+            return Err(Error::Gone);
+        }
+
+        state.sent.push(report.to_vec());
+
+        if report.len() < 4 || report[0] != 0x00 {
+            return Err(Error::BadAnswer);
+        }
+
+        match (state.protocol, report[1]) {
+            (steelseries::Protocol::V1, 0x03) if report.len() == steelseries::REPORT_SIZE_SHORT => {
+                if !state.ignore_dpi_writes && (1..=2).contains(&report[2]) {
+                    state.slot_raw[usize::from(report[2] - 1)] = report[3];
+                }
+            }
+
+            (steelseries::Protocol::V1, 0x04) if report.len() == steelseries::REPORT_SIZE_SHORT => {
+                state.rate_raw = report[3];
+            }
+
+            (steelseries::Protocol::V2, 0x53) if report.len() == steelseries::REPORT_SIZE_LONG => {
+                if !state.ignore_dpi_writes && (1..=2).contains(&report[3]) {
+                    state.slot_raw[usize::from(report[3] - 1)] = report[4];
+                }
+            }
+
+            (steelseries::Protocol::V2, 0x54) if report.len() == steelseries::REPORT_SIZE_LONG => {
+                state.rate_raw = report[3];
+            }
+
+            (steelseries::Protocol::V2, 0x92) if report.len() == steelseries::REPORT_SIZE_LONG => {
+                match state.fault {
+                    SteelSeriesFault::Silent => {}
+
+                    SteelSeriesFault::FloodShort => {
+                        for _ in 0..80 {
+                            state.replies.push_back(vec![0x01, 0x02]);
+                        }
+                    }
+
+                    SteelSeriesFault::BadActive => {
+                        let mut reply = vec![0_u8; steelseries::REPORT_SIZE_LONG];
+
+                        reply[1] = 9;
+                        state.replies.push_back(reply);
+                    }
+
+                    _ => {
+                        let mut reply = vec![0_u8; steelseries::REPORT_SIZE_LONG];
+
+                        reply[1] = state.active_slot;
+                        reply[2] = state.slot_raw[0];
+                        reply[4] = state.slot_raw[1];
+                        state.replies.push_back(reply);
+                    }
+                }
+            }
+
+            (steelseries::Protocol::V3, 0x03) if report.len() == steelseries::REPORT_SIZE_LONG => {
+                if !state.ignore_dpi_writes && (1..=2).contains(&report[3]) {
+                    state.slot_raw[usize::from(report[3] - 1)] = report[4];
+                }
+            }
+
+            (steelseries::Protocol::V3, 0x04) if report.len() == steelseries::REPORT_SIZE_LONG => {
+                state.rate_raw = report[3];
+            }
+
+            (steelseries::Protocol::V3, 0x16) if report.len() == steelseries::REPORT_SIZE_LONG => {
+                match state.fault {
+                    SteelSeriesFault::Silent => {}
+                    SteelSeriesFault::BadActive => state.replies.push_back(vec![9]),
+
+                    _ => {
+                        let active = state.active_slot;
+
+                        state.replies.push_back(vec![active]);
+                    }
+                }
+            }
+
+            (steelseries::Protocol::V4, 0x15) if report.len() == steelseries::REPORT_SIZE_LONG => {
+                if !state.ignore_dpi_writes && (1..=2).contains(&report[2]) {
+                    state.slot_raw[usize::from(report[2] - 1)] = report[3];
+                }
+            }
+
+            (steelseries::Protocol::V4, 0x17) if report.len() == steelseries::REPORT_SIZE_SHORT => {
+                state.rate_raw = report[3];
+            }
+
+            _ => return Err(Error::BadAnswer),
+        }
+
+        Ok(())
+    }
+
+    fn recv(&mut self, _until: Instant) -> Result<Vec<u8>> {
+        let mut state = self.state.lock();
+
+        state.replies.pop_front().ok_or(Error::NoAnswerInTime)
+    }
+
+    fn send_feature(&mut self, _report: &[u8]) -> Result<()> {
+        Err(Error::NotSupported)
+    }
+
+    fn get_feature(&mut self, _report_id: u8, _length: usize) -> Result<Vec<u8>> {
+        Err(Error::NotSupported)
+    }
+
+    fn pause(&mut self, _duration: Duration) {}
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SinowealthFault {
+    None,
+    NoAnswerInTime,
+    BadCommandEcho,
+    UnknownSensor,
+    TruncatedConfig,
+    GoneAfter(usize),
+}
+
+#[derive(Clone, Debug)]
+pub struct FakeSinowealthState {
+    pub firmware: [u8; 4],
+    pub config_report_id: u8,
+    pub active_profile: u8,
+    pub config: Vec<u8>,
+    pub ignore_config_writes: bool,
+    pub fault: SinowealthFault,
+    pub pending_cmd: u8,
+    pub feature_sends: usize,
+    pub config_writes: usize,
+}
+
+impl FakeSinowealthState {
+    pub fn glorious_model_o() -> Self {
+        let mut config = vec![0_u8; 131];
+
+        config[0] = sinowealth::REPORT_ID_CONFIG;
+        config[1] = 0x11;
+        config[9] = 0x06;
+        config[10] = 0x04;
+        config[11] = (2 << 4) | 4;
+        config[12] = !0x0f;
+        config[13] = 3;
+        config[14] = 7;
+        config[15] = 15;
+        config[16] = 31;
+        config[53] = 0x02;
+        config[57] = 0xaa;
+        config[58] = 0xbb;
+        config[59] = 0xcc;
+        config[129] = 0x01;
+
+        Self {
+            firmware: *b"V103",
+            config_report_id: sinowealth::REPORT_ID_CONFIG,
+            active_profile: 1,
+            config,
+            ignore_config_writes: false,
+            fault: SinowealthFault::None,
+            pending_cmd: 0,
+            feature_sends: 0,
+            config_writes: 0,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct FakeSinowealthLine {
+    pub state: Arc<Mutex<FakeSinowealthState>>,
+}
+
+impl FakeSinowealthLine {
+    pub fn new(state: FakeSinowealthState) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(state)),
+        }
+    }
+}
+
+impl Line for FakeSinowealthLine {
+    fn send(&mut self, _report: &[u8]) -> Result<()> {
+        Err(Error::NotSupported)
+    }
+
+    fn recv(&mut self, _until: Instant) -> Result<Vec<u8>> {
+        Err(Error::NotSupported)
+    }
+
+    fn send_feature(&mut self, report: &[u8]) -> Result<()> {
+        let mut state = self.state.lock();
+
+        if let SinowealthFault::GoneAfter(limit) = state.fault
+            && state.feature_sends >= limit
+        {
+            return Err(Error::Gone);
+        }
+
+        state.feature_sends += 1;
+
+        if report.len() == sinowealth::CMD_REPORT_LEN && report[0] == sinowealth::REPORT_ID_CMD {
+            state.pending_cmd = report[1];
+            return Ok(());
+        }
+
+        if report.len() == sinowealth::CONFIG_REPORT_LEN && report[0] == state.config_report_id {
+            state.config_writes += 1;
+
+            if !state.ignore_config_writes {
+                let len = state.config.len();
+
+                state.config.copy_from_slice(&report[..len]);
+            }
+
+            return Ok(());
+        }
+
+        Err(Error::BadAnswer)
+    }
+
+    fn get_feature(&mut self, report_id: u8, length: usize) -> Result<Vec<u8>> {
+        let state = self.state.lock();
+
+        if state.fault == SinowealthFault::NoAnswerInTime {
+            return Err(Error::NoAnswerInTime);
+        }
+
+        if report_id == sinowealth::REPORT_ID_CMD && length == sinowealth::CMD_REPORT_LEN {
+            let mut reply = vec![0_u8; sinowealth::CMD_REPORT_LEN];
+
+            reply[0] = sinowealth::REPORT_ID_CMD;
+            reply[1] = if state.fault == SinowealthFault::BadCommandEcho {
+                state.pending_cmd.wrapping_add(1)
+            } else {
+                state.pending_cmd
+            };
+
+            match state.pending_cmd {
+                0x01 => reply[2..6].copy_from_slice(&state.firmware),
+                0x02 => reply[2] = state.active_profile,
+                _ => {}
+            }
+
+            return Ok(reply);
+        }
+
+        if report_id == state.config_report_id && length == sinowealth::CONFIG_REPORT_LEN {
+            if state.fault == SinowealthFault::TruncatedConfig {
+                return Ok(vec![report_id, state.pending_cmd, 0, 0]);
+            }
+
+            let mut reply = state.config.clone();
+
+            reply[0] = report_id;
+            reply[1] = state.pending_cmd;
+            reply[3] = 0;
+
+            if state.fault == SinowealthFault::UnknownSensor {
+                reply[9] = 0xfe;
+            }
+
+            return Ok(reply);
+        }
+
+        Err(Error::BadAnswer)
+    }
+
+    fn pause(&mut self, _duration: Duration) {}
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoccatFault {
+    None,
+    Refused,
+    Busy,
+    BusyOnce,
+    NeverReady,
+    BadStatus,
+    BadChecksum,
+    Truncated,
+    GoneAfter(usize),
+}
+
+#[derive(Clone, Debug)]
+pub struct FakeRoccatState {
+    pub variant: roccat::Variant,
+    pub active_profile: u8,
+    pub settings: Vec<u8>,
+    pub ignore_writes: bool,
+    pub fault: RoccatFault,
+    pub feature_sends: usize,
+    pub busy_returned: bool,
+}
+
+impl FakeRoccatState {
+    pub fn new(variant: roccat::Variant) -> Self {
+        let len = variant.settings_len();
+        let mut settings = vec![0_u8; len];
+
+        settings[0] = roccat::REPORT_ID_SETTINGS;
+        settings[2] = 0;
+        settings[6] = 0x1f;
+
+        match variant {
+            roccat::Variant::KoneXtd => {
+                settings[1] = len as u8;
+                settings[7..12].copy_from_slice(&[8, 16, 32, 64, 128]);
+                settings[12] = 1;
+                settings[13..18].copy_from_slice(&[8, 16, 32, 64, 128]);
+                settings[19] = 3;
+                settings[24] = 0x77;
+            }
+
+            roccat::Variant::KonePure => {
+                settings[1] = 0x1f;
+                settings[7..12].copy_from_slice(&[8, 16, 32, 64, 100]);
+                settings[12] = 1;
+                settings[13..18].copy_from_slice(&[8, 16, 32, 64, 100]);
+                settings[19] = 3;
+                settings[22] = 0x55;
+            }
+
+            roccat::Variant::KoneEmp => {
+                settings[1] = 0x29;
+                settings[7..12].copy_from_slice(&[3, 7, 15, 31, 63]);
+                settings[12..17].copy_from_slice(&[3, 7, 15, 31, 63]);
+                settings[17] = 1;
+                settings[18] = 3;
+                settings[19] = 0xff;
+                settings[23] = 0x1e;
+                settings[24] = 0x11;
+                settings[25] = 0x22;
+                settings[26] = 0x33;
+            }
+        }
+
+        if variant.has_checksum() {
+            let sum = roccat::compute_checksum(&settings);
+            let [lo, hi] = sum.to_le_bytes();
+
+            settings[len - 2] = lo;
+            settings[len - 1] = hi;
+        }
+
+        Self {
+            variant,
+            active_profile: 0,
+            settings,
+            ignore_writes: false,
+            fault: RoccatFault::None,
+            feature_sends: 0,
+            busy_returned: false,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct FakeRoccatLine {
+    pub state: Arc<Mutex<FakeRoccatState>>,
+}
+
+impl FakeRoccatLine {
+    pub fn new(state: FakeRoccatState) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(state)),
+        }
+    }
+}
+
+impl Line for FakeRoccatLine {
+    fn send(&mut self, _report: &[u8]) -> Result<()> {
+        Err(Error::NotSupported)
+    }
+
+    fn recv(&mut self, _until: Instant) -> Result<Vec<u8>> {
+        Err(Error::NotSupported)
+    }
+
+    fn send_feature(&mut self, report: &[u8]) -> Result<()> {
+        let mut state = self.state.lock();
+
+        if let RoccatFault::GoneAfter(limit) = state.fault
+            && state.feature_sends >= limit
+        {
+            return Err(Error::Gone);
+        }
+
+        state.feature_sends += 1;
+
+        if report.len() == roccat::CONTROL_REPORT_LEN && report[0] == roccat::REPORT_ID_CONTROL {
+            return Ok(());
+        }
+
+        if report.len() == state.variant.settings_len() && report[0] == roccat::REPORT_ID_SETTINGS {
+            if state.variant.has_checksum() {
+                let expected = roccat::compute_checksum(report);
+                let len = report.len();
+                let given = u16::from_le_bytes([report[len - 2], report[len - 1]]);
+
+                if expected != given {
+                    return Err(Error::BadAnswer);
+                }
+            }
+
+            if !state.ignore_writes {
+                state.settings = report.to_vec();
+            }
+
+            return Ok(());
+        }
+
+        Err(Error::BadAnswer)
+    }
+
+    fn get_feature(&mut self, report_id: u8, length: usize) -> Result<Vec<u8>> {
+        let mut state = self.state.lock();
+
+        match report_id {
+            roccat::REPORT_ID_PROFILE if length == roccat::PROFILE_REPORT_LEN => {
+                Ok(vec![roccat::REPORT_ID_PROFILE, 0x03, state.active_profile])
+            }
+
+            roccat::REPORT_ID_CONTROL if length == roccat::CONTROL_REPORT_LEN => {
+                let status = match state.fault {
+                    RoccatFault::Refused => 0x02,
+                    RoccatFault::Busy => 0x03,
+
+                    RoccatFault::BusyOnce if !state.busy_returned => {
+                        state.busy_returned = true;
+                        0x03
+                    }
+
+                    RoccatFault::NeverReady => 0x00,
+                    RoccatFault::BadStatus => 0x99,
+                    _ => 0x01,
+                };
+
+                Ok(vec![roccat::REPORT_ID_CONTROL, status, 0x00])
+            }
+
+            roccat::REPORT_ID_SETTINGS if length == state.variant.settings_len() => {
+                if state.fault == RoccatFault::Truncated {
+                    return Ok(vec![roccat::REPORT_ID_SETTINGS, 0x00]);
+                }
+
+                let mut reply = state.settings.clone();
+
+                if state.fault == RoccatFault::BadChecksum && state.variant.has_checksum() {
+                    let last = reply.len() - 1;
+
+                    reply[last] ^= 0xff;
+                }
+
+                Ok(reply)
+            }
+
+            _ => Err(Error::BadAnswer),
+        }
+    }
+
+    fn pause(&mut self, _duration: Duration) {}
+}
+
+type LineOpener = Arc<dyn Fn() -> Box<dyn Line> + Send + Sync>;
 
 #[derive(Clone, Default)]
 pub struct FakeDevices {
     nodes: Arc<Mutex<Vec<SysfsNode>>>,
     lines: Arc<Mutex<BTreeMap<String, FakeLine>>>,
+    custom_lines: Arc<Mutex<BTreeMap<String, LineOpener>>>,
     opened: Arc<Mutex<Vec<String>>>,
 }
 
@@ -831,6 +1663,18 @@ impl FakeDevices {
         self.nodes.lock().push(node);
     }
 
+    pub fn add_custom_node<L>(&self, node: SysfsNode, line: L)
+    where
+        L: Line + Clone + Send + Sync + 'static,
+    {
+        let name = node.name.clone();
+
+        self.nodes.lock().push(node);
+        self.custom_lines
+            .lock()
+            .insert(name, Arc::new(move || Box::new(line.clone())));
+    }
+
     pub fn opened_nodes(&self) -> Vec<String> {
         self.opened.lock().clone()
     }
@@ -852,6 +1696,10 @@ impl Devices for FakeDevices {
 
     fn open(&self, node: &SysfsNode) -> Result<Box<dyn Line>> {
         self.opened.lock().push(node.name.clone());
+
+        if let Some(opener) = self.custom_lines.lock().get(&node.name).cloned() {
+            return Ok(opener());
+        }
 
         self.lines
             .lock()

@@ -97,7 +97,10 @@ enum Over<M> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Holding {
     Target(u64),
-    Slider(u64),
+    Slider {
+        who: u64,
+        tried: Option<f64>,
+    },
     Repeat(u64),
     Stroke(u64),
     Letters(u64),
@@ -664,10 +667,21 @@ impl<A: App> Face<A> {
         match self.holding {
             Some(
                 Holding::Target(who)
-                | Holding::Slider(who)
+                | Holding::Slider { who, .. }
                 | Holding::Repeat(who)
                 | Holding::Shuffled { who, .. },
             ) => Some(who),
+
+            _ => None,
+        }
+    }
+
+    const fn slid(&self) -> Option<(u64, f64)> {
+        match self.holding {
+            Some(Holding::Slider {
+                who,
+                tried: Some(value),
+            }) => Some((who, value)),
 
             _ => None,
         }
@@ -1913,6 +1927,7 @@ impl<A: App> Face<A> {
                 focused: self.focused.filter(|_| !is_behind),
                 is_led_by_keys: self.is_led_by_keys,
                 held: self.held().filter(|_| !is_behind),
+                slid: self.slid().filter(|_| !is_behind),
                 copied: self.copied.map(|(who, _)| who),
                 fields: &self.fields,
                 editors: &self.editors,

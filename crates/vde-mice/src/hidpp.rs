@@ -4,9 +4,9 @@ use crate::{
     error::{Error, Result},
     line::Line,
     types::{
-        Battery, BatteryLevel, BatterySource, BatteryState, DpiApplied, DpiChoices, DpiRange,
-        DpiState, DpiStorage, MOST_STEPS, Mouse, MouseAddress, MouseIdentity, ProfileControl,
-        ReportRateApplied, ReportRateState, StepsApplied, Transport, WriteTarget,
+        Battery, BatteryLevel, BatterySource, BatteryState, Confirmation, DpiApplied, DpiChoices,
+        DpiRange, DpiState, DpiStorage, MOST_STEPS, Mouse, MouseAddress, MouseIdentity,
+        ProfileControl, ReportRateApplied, ReportRateState, StepsApplied, Transport, WriteTarget,
     },
 };
 
@@ -315,6 +315,7 @@ impl<'a, L: Line + ?Sized> Session<'a, L> {
         Ok(DpiApplied {
             current: read_back,
             writes_to: WriteTarget::Volatile,
+            confirmation: Confirmation::Confirmed,
         })
     }
 
@@ -355,6 +356,7 @@ impl<'a, L: Line + ?Sized> Session<'a, L> {
             steps: steps.to_vec(),
             active,
             writes_to: WriteTarget::Volatile,
+            confirmation: Confirmation::Confirmed,
         })
     }
 
@@ -415,6 +417,7 @@ impl<'a, L: Line + ?Sized> Session<'a, L> {
         Ok(ReportRateApplied {
             current_hz: read_back,
             writes_to: WriteTarget::Volatile,
+            confirmation: Confirmation::Confirmed,
         })
     }
 
@@ -623,9 +626,11 @@ impl<'a, L: Line + ?Sized> Session<'a, L> {
 
         Ok(DpiState {
             current,
+            current_known: true,
             current_y: None,
             default,
             supported,
+            max_steps: MOST_STEPS as u8,
             writes_to: WriteTarget::Volatile,
         })
     }
@@ -708,10 +713,12 @@ impl<'a, L: Line + ?Sized> Session<'a, L> {
 
         Ok(DpiState {
             current: snapshot.current_x,
+            current_known: true,
             current_y: (snapshot.current_y > 0 && snapshot.current_y != snapshot.current_x)
                 .then_some(snapshot.current_y),
             default: snapshot.default_x,
             supported,
+            max_steps: MOST_STEPS as u8,
             writes_to: WriteTarget::Volatile,
         })
     }
@@ -771,6 +778,7 @@ impl<'a, L: Line + ?Sized> Session<'a, L> {
 
             return Ok(Some(ReportRateState {
                 current_hz,
+                current_known: true,
                 supported_hz,
                 writes_to: WriteTarget::Volatile,
             }));
@@ -791,6 +799,7 @@ impl<'a, L: Line + ?Sized> Session<'a, L> {
 
             return Ok(Some(ReportRateState {
                 current_hz,
+                current_known: true,
                 supported_hz,
                 writes_to: WriteTarget::Volatile,
             }));
@@ -949,7 +958,7 @@ fn ensure_mouse_device(device_type: Option<u8>, has_dpi: bool) -> Result<()> {
 
 const fn ensure_host_storage(storage: DpiStorage) -> Result<()> {
     match storage {
-        DpiStorage::Host => Ok(()),
+        DpiStorage::Host | DpiStorage::DeviceMemoryOnly => Ok(()),
         DpiStorage::OnboardMemory { .. } => Err(Error::HeldByMouse),
     }
 }
