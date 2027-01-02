@@ -157,8 +157,8 @@ impl App for Notifications {
     }
 
     fn size(&self) -> Size {
-        const CARD: i32 = 360;
-        const AROUND: i32 = 12;
+        const CARD: i32 = 344;
+        const AROUND: i32 = 8;
         const TO_DRAG_IN: i32 = 132;
 
         let beside = match self.corner {

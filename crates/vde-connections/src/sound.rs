@@ -3,13 +3,13 @@ use std::rc::Rc;
 use vde_core::Picture;
 use vde_status::{Device, Listener, Mixer, Of, Player, Sound};
 use vde_toolkit::{
-    Beside, Element, Lead, Quick, Room, Row, RowEnd, Slider, Title, Tone,
+    Beside, Element, Lead, Quick, Row, RowEnd, Slider, Title, Tone,
     widgets::{Icon, Number},
 };
 use vde_words::common;
 
 use crate::{
-    shared::{blank, framed, icon_of_a_device},
+    shared::{BEGINS_WITH_A_HEADING, blank, framed, icon_of_a_device, icon_of_an_input, scrolled},
     words,
 };
 
@@ -17,7 +17,6 @@ const FULL: f32 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fold {
-    Inputs,
     Through(Of),
 }
 
@@ -68,19 +67,11 @@ where
             working: None,
         };
         let parts = match self.sound {
-            Some(sound) => vec![Element::no_taller_than(
-                TALLEST,
-                "sound",
-                Element::close(self.rows(sound)),
-            )],
+            Some(sound) => vec![scrolled(TALLEST, BEGINS_WITH_A_HEADING, self.rows(sound))],
             None => vec![blank(Icon::Silent, words::no_sound_server(), "")],
         };
 
-        let parts = std::iter::once(Quick::Title(title).into())
-            .chain(parts)
-            .collect();
-
-        framed(parts, words::sound_settings(), self.settings)
+        framed(title, parts, words::sound_settings(), self.settings)
     }
 
     fn rows(&self, sound: &Sound) -> Vec<Element<M>> {
@@ -88,26 +79,29 @@ where
 
         if let Some(chosen) = sound.output() {
             rows.push(Quick::Heading(words::play_on().to_owned(), Beside::Nothing).into());
-            rows.extend(sound.outputs.iter().map(|device| {
+
+            for device in &sound.outputs {
                 let about = if device.is_chosen && device.is_muted {
                     words::muted()
                 } else {
                     ""
                 };
+                let of = Of::Output(device.index);
 
-                row_of_a_device(
+                rows.push(row_of_a_device(
                     icon_of_a_device(&device.name),
                     device,
                     about,
-                    Of::Output(device.index),
-                )
-            }));
+                    of,
+                ));
 
-            let of = Of::Output(chosen.index);
-            let icon = icon_of(chosen.share, chosen.is_muted);
+                if device.index == chosen.index {
+                    let icon = icon_of(chosen.share, chosen.is_muted);
 
-            rows.push(level_of_a_device("output", chosen, of, icon));
-            rows.extend(self.through(of, chosen));
+                    rows.push(level_of_a_device("output", chosen, of, icon));
+                    rows.extend(self.through(of, chosen));
+                }
+            }
         }
 
         if let Some(chosen) = sound.input() {
@@ -148,50 +142,41 @@ where
             Icon::Microphone
         };
 
-        let mut rows = vec![
-            Quick::Heading(words::microphone().to_owned(), beside).into(),
-            level_of_a_device("input", chosen, of, icon),
-        ];
-
         let (about, about_tone) = match (chosen.is_muted, listening.first()) {
             (true, Some(listener)) => (words::muted_cannot_hear(&listener.program), Tone::Warning),
             (true, None) => (words::muted().to_owned(), Tone::Warning),
             (false, _) => (String::new(), Tone::Faint),
         };
-        let is_unfolded = self.unfolded == Some(Fold::Inputs);
-        let has_others = sound.inputs.len() > 1;
+        let mut rows = vec![Quick::Heading(words::microphone().to_owned(), beside).into()];
 
-        let end = match (has_others, is_unfolded) {
-            (false, _) => RowEnd::Nothing,
-            (true, false) => RowEnd::Icon(Icon::Down),
-            (true, true) => RowEnd::Icon(Icon::Up),
-        };
-        let unfold = (self.unfold)((!is_unfolded).then_some(Fold::Inputs));
+        for device in &sound.inputs {
+            let of_this = Of::Input(device.index);
 
-        rows.push(
-            Quick::Row(Row {
-                about,
-                about_tone,
-                end,
-                means: has_others.then_some(unfold),
-                ..Row::of(Icon::Microphone, &chosen.name)
-            })
-            .into(),
-        );
+            if device.index != chosen.index {
+                rows.push(row_of_a_device(
+                    icon_of_an_input(&device.name),
+                    device,
+                    "",
+                    of_this,
+                ));
+                continue;
+            }
 
-        if is_unfolded && has_others {
-            rows.extend(
-                sound
-                    .inputs
-                    .iter()
-                    .filter(|device| !device.is_chosen)
-                    .map(|device| {
-                        row_of_a_device(Icon::Microphone, device, "", Of::Input(device.index))
-                    }),
+            rows.push(
+                Quick::Row(Row {
+                    about: about.clone(),
+                    about_tone,
+                    end: RowEnd::Icon(Icon::Check),
+                    is_chosen: true,
+                    means: Some(M::from(Asked::Choose(of_this))),
+                    ..Row::of(icon_of_an_input(&chosen.name), &chosen.name)
+                })
+                .into(),
             );
+            rows.push(level_of_a_device("input", chosen, of, icon));
+            rows.extend(self.through(of, chosen));
         }
 
-        rows.extend(self.through(of, chosen));
         rows
     }
 
@@ -285,15 +270,13 @@ fn level_of_a_device<M: Clone + From<Asked> + 'static>(
     of: Of,
     icon: Icon,
 ) -> Element<M> {
-    const BEFORE_A_SIGN: f32 = 2.0;
-
     let told = if device.is_muted {
         words::make_it_heard()
     } else {
         words::mute()
     };
 
-    let level = Quick::Slider(Slider {
+    Quick::Slider(Slider {
         key: key.to_owned(),
         lead: Lead::Press {
             icon,
@@ -306,9 +289,8 @@ fn level_of_a_device<M: Clone + From<Asked> + 'static>(
         slid: Rc::new(move |share| M::from(Asked::Put(of, share as f32))),
         end: None,
         keeps_room: false,
-    });
-
-    in_line_with_the_rows(BEFORE_A_SIGN, level)
+    })
+    .into()
 }
 
 fn level_of_a_program<M: Clone + From<Asked> + 'static>(
@@ -328,7 +310,7 @@ fn level_of_a_program<M: Clone + From<Asked> + 'static>(
         percent(player.share)
     };
 
-    let level = Quick::Slider(Slider {
+    Quick::Slider(Slider {
         key: format!("program {}", player.index),
         lead: Lead::Named {
             icon: Icon::Music,
@@ -342,21 +324,8 @@ fn level_of_a_program<M: Clone + From<Asked> + 'static>(
         slid: Rc::new(move |share| M::from(Asked::Put(of, share as f32))),
         end: None,
         keeps_room: false,
-    });
-
-    in_line_with_the_rows(0.0, level)
-}
-
-fn in_line_with_the_rows<M>(before: f32, level: Quick<M>) -> Element<M> {
-    const AFTER_THE_NUMBER: f32 = 8.0;
-
-    let room = Room {
-        before,
-        after: AFTER_THE_NUMBER,
-        ..Room::default()
-    };
-
-    Element::with_room(room, level.into())
+    })
+    .into()
 }
 
 pub fn icon_of(share: f32, is_muted: bool) -> Icon {

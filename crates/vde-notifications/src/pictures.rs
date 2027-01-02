@@ -5,8 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vde_core::{Pixels, Size};
+use vde_core::{Picture, Pixels, Size};
 use vde_picture::write_a_png;
+use vde_programs::{Dress, Shelf as Icons};
 use vde_toolkit::{
     App, Offscreen,
     config::Settings,
@@ -402,6 +403,198 @@ fn the_notices_from_phones_are_drawn_in_dark_light_and_large() {
                 &renderer,
                 appearance == Appearance::Light,
                 &format!("{look}-phones-notice-{kind}"),
+            );
+        }
+    }
+}
+
+fn drawn_icon(name: &str) -> Option<Picture> {
+    let dress = Dress {
+        theme: Some("Papirus-Dark".to_owned()),
+        ..Dress::default()
+    };
+
+    Icons::default()
+        .icons(&dress)
+        .drawn_for(None, name, &[32, 64])
+}
+
+fn a_bay() -> Picture {
+    const SIZE: Size = Size {
+        width: 548,
+        height: 240,
+    };
+
+    let row = |y: i32| -> [u8; 4] {
+        match y * 100 / SIZE.height {
+            0..40 => [0xcc, 0x9a, 0x6a, 0xff],
+            40..50 => [0x8a, 0x7a, 0x5a, 0xff],
+            50..92 => [0xa4, 0x86, 0x2a, 0xff],
+            _ => [0x3a, 0x70, 0x4a, 0xff],
+        }
+    };
+
+    Pixels {
+        size: SIZE,
+        bytes: (0..SIZE.height)
+            .flat_map(|y| row(y).repeat(SIZE.width as usize))
+            .collect(),
+    }
+    .into()
+}
+
+fn messages_of_the_drawing() -> Vec<Notice> {
+    let of = |icon: &str, program: &str, summary: &str, body: &str, actions: &[&str]| Notice {
+        badge: drawn_icon(icon),
+        ..Notice::new(
+            program,
+            summary,
+            body,
+            &actions
+                .iter()
+                .map(|said| (*said).to_owned())
+                .collect::<Vec<String>>(),
+        )
+    };
+    let asking = of(
+        "element",
+        "Parley",
+        "Ines",
+        "Are you still coming to the harbour tonight?",
+        &["inline-reply", ""],
+    );
+
+    vec![
+        Notice {
+            urgency: Urgency::Critical,
+            icon: "battery-low".to_owned(),
+            ..of(
+                "",
+                "Power",
+                "Battery low",
+                "10 % left. Plug in the computer.",
+                &[],
+            )
+        },
+        of(
+            "internet-mail",
+            "Mailbox",
+            "Ferry tickets",
+            "Your crossing leaves at 18:04 from pier 3.",
+            &["show", "Show", "archive", "Archive"],
+        ),
+        Notice {
+            reply: asking.answered_by(None),
+            ..asking
+        },
+        of("lollypop", "One that waits", "Later", "", &[]),
+        of("lollypop", "Another that waits", "Later", "", &[]),
+    ]
+}
+
+fn kinds_of_the_drawing() -> Vec<Notice> {
+    let of = |icon: &str, program: &str, summary: &str, body: &str, actions: &[&str]| Notice {
+        badge: drawn_icon(icon),
+        ..Notice::new(
+            program,
+            summary,
+            body,
+            &actions
+                .iter()
+                .map(|said| (*said).to_owned())
+                .collect::<Vec<String>>(),
+        )
+    };
+
+    vec![
+        Notice {
+            share: Some(Share::of(62)),
+            ..of(
+                "vde-fetch",
+                "Downloads",
+                "Harbour film, final cut.mov",
+                "1.2 GB of 1.9 GB, 20 s left",
+                &[],
+            )
+        },
+        Notice {
+            picture: Some(vde_toolkit::Art {
+                picture: a_bay(),
+                is_wide: true,
+            }),
+            ..of(
+                "vde-shot",
+                "Screenshots",
+                "Screenshot saved",
+                "Copied to the clipboard",
+                &["edit", "Edit", "show", "Show in folder"],
+            )
+        },
+        of(
+            "lollypop",
+            "Tidepool",
+            "Evening on the Harbour",
+            "The Lantern Keepers",
+            &[],
+        ),
+    ]
+}
+
+#[test]
+#[ignore = "draws the cards of the design, to be held beside it"]
+fn the_cards_are_drawn_as_they_were_designed() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (look, appearance, scale, text) in [
+        ("dark", Appearance::Dark, 2.0, 1.0),
+        ("light", Appearance::Light, 2.0, 1.0),
+        ("at-125", Appearance::Dark, 1.25, 1.0),
+        ("large", Appearance::Dark, 2.0, 1.5),
+    ] {
+        for (name, notices) in [
+            ("messages", messages_of_the_drawing()),
+            ("kinds", kinds_of_the_drawing()),
+        ] {
+            let mut settings = Settings {
+                appearance,
+                ..Settings::default()
+            };
+
+            settings.notifications.at_most = 3;
+            settings.text.size = text;
+
+            let board = Arc::new(Board::new(channel().0));
+            let ends = Some(Instant::now() + Duration::from_secs(600));
+
+            for notice in notices {
+                board.pin(notice, 0, ends);
+            }
+
+            let asking = board
+                .notices()
+                .into_iter()
+                .find(|notice| notice.reply.is_some())
+                .map(|notice| notice.id);
+            let scale = scale * text as f32;
+            let measure = Offscreen::<Notifications>::measure_at(&renderer, &settings, scale);
+            let app = Notifications::new(Arc::clone(&board), &settings);
+
+            let mut window = Offscreen::of(app, &settings, measure);
+
+            window.is_sized(484, if text > 1.0 { 560 } else { 420 });
+
+            if let Some(asking) = asking {
+                window.says(Message::Write(asking, "On my way".to_owned()));
+            }
+
+            window.waits(Duration::from_secs(2));
+            taken(
+                &mut window,
+                &renderer,
+                appearance == Appearance::Light,
+                &format!("{look}-{name}-as-designed"),
             );
         }
     }

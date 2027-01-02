@@ -1,9 +1,15 @@
 use std::rc::Rc;
 
 use vde_toolkit::{
-    Blank, Chip, Drawn, Element, Quick, Room, Row, Text, Tone,
+    Blank, Drawn, Element, Quick, Room, Row, Text, Title, Tone,
     widgets::{Icon, Size},
 };
+
+pub const BEGINS_WITH_A_HEADING: &str = "sound";
+
+const AROUND_THE_ROWS: f32 = 10.0;
+const ABOVE_THE_ROWS: f32 = 4.0;
+const BETWEEN_THE_FOOT_AND_THE_ROWS: f32 = 8.0;
 
 pub fn heading<M>(name: &str) -> Element<M> {
     const ABOVE: f32 = 2.0;
@@ -11,52 +17,92 @@ pub fn heading<M>(name: &str) -> Element<M> {
     Element::around(0.0, ABOVE, Element::label(name))
 }
 
-pub fn head<M>(name: &str, end: Option<Element<M>>) -> Element<M> {
-    let title = Element::Text(Text {
-        text: name.to_owned(),
-        is_bold: true,
-        ..Text::default()
-    });
-
-    Element::row([title, Element::Spread].into_iter().chain(end).collect())
-}
-
 pub fn framed<M: Clone>(
+    title: Title<M>,
     parts: Vec<Element<M>>,
     link: impl Into<String>,
     settings: M,
 ) -> Element<M> {
-    const AROUND: f32 = 8.0;
-
-    let settings = Chip {
-        icon: Some(Icon::Settings),
-        is_flat: true,
-        ..Chip::of(link, settings)
+    const AROUND_THE_TITLE: Room = Room {
+        before: 8.0,
+        after: 8.0,
+        above: 4.0,
+        below: 0.0,
     };
-    let foot = Element::row(vec![Quick::Chip(settings).into(), Element::Spread]);
+
+    let above = match parts.first() {
+        Some(Element::Low(_, key, _)) if key == BEGINS_WITH_A_HEADING => 0.0,
+        _ => ABOVE_THE_ROWS,
+    };
+    let below = match parts.last() {
+        Some(Element::Low(..)) => 0.0,
+        _ => BETWEEN_THE_FOOT_AND_THE_ROWS,
+    };
+
+    let room = Room {
+        above,
+        below,
+        ..Room::default()
+    };
+    let parts = parts
+        .into_iter()
+        .map(|part| match part {
+            Element::Low(..) => part,
+            other => Element::around(AROUND_THE_ROWS, 0.0, other),
+        })
+        .collect();
+    let settings = Row {
+        means: Some(settings),
+        ..Row::of(Icon::Settings, link)
+    };
 
     Element::stacked(vec![
-        Element::around(AROUND, AROUND, Element::close(parts)),
-        Quick::Footed(foot).into(),
+        Element::with_room(AROUND_THE_TITLE, Quick::Title(title).into()),
+        Element::with_room(room, Element::stacked(parts)),
+        in_the_foot(Quick::Row(settings).into()),
     ])
 }
 
+pub fn scrolled<M>(tallest: f32, key: &str, rows: Vec<Element<M>>) -> Element<M> {
+    Element::no_taller_than(
+        tallest,
+        key,
+        Element::with_room(
+            Room {
+                before: AROUND_THE_ROWS,
+                after: AROUND_THE_ROWS,
+                above: 0.0,
+                below: BETWEEN_THE_FOOT_AND_THE_ROWS,
+            },
+            Element::stacked(rows),
+        ),
+    )
+}
+
+fn in_the_foot<M>(row: Element<M>) -> Element<M> {
+    const IN_LINE_WITH_THE_ROWS: f32 = 2.0;
+
+    Quick::Footed(Element::around(IN_LINE_WITH_THE_ROWS, 0.0, row)).into()
+}
+
 pub fn opened<M>(row: Row<M>, inside: Element<M>) -> Element<M> {
-    const ASIDE: f32 = 8.0;
+    const ASIDE: f32 = 10.0;
+    const AROUND_IT: f32 = 2.0;
     const BELOW: f32 = 10.0;
 
     let room = Room {
         before: ASIDE,
         after: ASIDE,
-        above: 2.0,
+        above: 0.0,
         below: BELOW,
     };
 
-    Quick::Opened(Element::stacked(vec![
+    let opened = Quick::Opened(Element::stacked(vec![
         Quick::Row(row).into(),
         Element::Around(room, Box::new(inside)),
-    ]))
-    .into()
+    ]));
+
+    Element::around(0.0, AROUND_IT, opened.into())
 }
 
 pub fn under_the_name<M>(trouble: Option<&str>, parts: Vec<Element<M>>) -> Element<M> {
@@ -72,7 +118,7 @@ pub fn under_the_name<M>(trouble: Option<&str>, parts: Vec<Element<M>>) -> Eleme
 }
 
 fn where_the_sign_is<M>(sign: Option<Icon>) -> Element<M> {
-    const WIDE: f32 = 17.0;
+    const WIDE: f32 = 20.0;
     const TALL: f32 = 19.0;
     const SIDE: f32 = 15.0;
 
@@ -106,7 +152,7 @@ pub fn said<M>(text: impl Into<String>, tone: Tone) -> Element<M> {
         prose
     };
 
-    Element::around(8.0, 4.0, said)
+    Element::around(10.0, 6.0, said)
 }
 
 fn trouble<M>() -> Element<M> {
@@ -165,11 +211,33 @@ fn known_by_its_name(name: &str, known: &[(&[&str], Icon)]) -> Option<Icon> {
         .map(|(_, icon)| *icon)
 }
 
+pub fn stays_in_order<T, K: PartialEq>(now: &mut [T], before: &[T], key: impl Fn(&T) -> K) {
+    let known: Vec<K> = before.iter().map(&key).collect();
+
+    now.sort_by_cached_key(|one| {
+        let sought = key(one);
+
+        known
+            .iter()
+            .position(|known| *known == sought)
+            .unwrap_or(known.len())
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use vde_toolkit::widgets::Icon;
 
-    use super::{icon_of_a_device, icon_of_an_input};
+    use super::{icon_of_a_device, icon_of_an_input, stays_in_order};
+
+    #[test]
+    fn what_was_listed_keeps_its_place_and_what_is_new_comes_last() {
+        let mut now = vec![("c", 1), ("a", 2), ("d", 3), ("b", 4)];
+
+        stays_in_order(&mut now, &[("a", 0), ("b", 0), ("c", 0)], |(name, _)| *name);
+
+        assert_eq!(now, [("a", 2), ("b", 4), ("c", 1), ("d", 3)]);
+    }
 
     #[test]
     fn a_device_has_the_sign_of_what_it_is_called() {

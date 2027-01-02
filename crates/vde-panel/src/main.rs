@@ -22,6 +22,8 @@ mod power;
 mod previews;
 mod quick;
 #[cfg(test)]
+mod quick_scenes;
+#[cfg(test)]
 mod scenes;
 #[cfg(test)]
 mod speed;
@@ -51,7 +53,7 @@ use jiff::ZonedDateTime;
 use vde_connections::{
     bluetooth::{self, Teeth},
     network::{self, Air},
-    sound,
+    sound, stays_in_order,
 };
 use vde_core::{Edge, Key, KeyEvent, Picture, Rect};
 use vde_dates::{Dates, Place as OnEarth, is_light_at};
@@ -244,6 +246,7 @@ enum Message {
     Silence(String, bool),
     TurnTheCalendar(i32),
     OpenTheSettings(&'static str),
+    ArrangeTheQuickSettings(Option<config::QuickTile>),
     OpenATerminal,
     ShowTheDesktop,
     ShowAllWindows,
@@ -505,10 +508,13 @@ impl App for Panel {
                 let now = ZonedDateTime::now();
                 let calendar = self.calendar.view(now.date(), self.dates);
 
-                Some(
-                    self.basket
-                        .leaf(&self.settings.notifications, &now, &self.dates, calendar),
-                )
+                Some(self.basket.leaf(
+                    &self.settings.notifications,
+                    &now,
+                    &self.dates,
+                    calendar,
+                    &self.settings.text,
+                ))
             }
 
             quick::NAME => Some(self.quick.leaf(&self.seen())),
@@ -1449,7 +1455,13 @@ impl Panel {
                 self.remember_the_icons();
             }
 
-            Message::Playing(playing) => {
+            Message::Playing(mut playing) => {
+                if self.open_leaf == Some(quick::NAME) {
+                    stays_in_order(&mut playing, &self.playing, |playing| {
+                        playing.player.clone()
+                    });
+                }
+
                 self.playing = playing;
                 self.look_for_faces();
             }
@@ -1648,6 +1660,12 @@ impl Panel {
             }
 
             Message::OpenTheSettings(page) => Self::open_the_settings(page, None, desk),
+
+            Message::ArrangeTheQuickSettings(tile) => {
+                let place = tile.map(vde_taskbar::place_of_a_tile);
+
+                Self::open_the_settings(config::Page::Quick.id(), place.as_deref(), desk);
+            }
 
             Message::ShowTheSetting(setting) => {
                 Self::open_the_settings(&setting.page, Some(&setting.id()), desk);
@@ -1953,7 +1971,6 @@ impl Panel {
         match asked {
             quick::Asked::Go(page) => self.turn_to_the_page(page, desk),
             quick::Asked::Unfold(fold) => self.quick.unfold(fold),
-            quick::Asked::ShowPlayers(shows) => self.quick.show_players(shows),
             quick::Asked::ChoosePlayer(player) => self.quick.choose(player),
 
             quick::Asked::Seek(player, to) => {

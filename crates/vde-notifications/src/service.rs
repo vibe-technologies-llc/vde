@@ -2053,7 +2053,7 @@ mod tests {
 
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].notice.id, id);
-        assert!(shown[0].left.is_none());
+        assert_eq!(board.ends_and_rests(id), Some((None, None)));
 
         block_on(client.call_method(Some(NAME), PLACE, Some(NAME), "CloseNotification", &(id,)))
             .unwrap();

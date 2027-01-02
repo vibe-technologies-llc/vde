@@ -1,3 +1,4 @@
+use vde_config::TileSize;
 use vde_core::Picture;
 use vde_widgets::{Icon, Number};
 
@@ -8,6 +9,7 @@ use crate::{
 
 #[derive(Clone)]
 pub struct Switch<M> {
+    pub size: TileSize,
     pub icon: Icon,
     pub name: String,
     pub about: String,
@@ -16,6 +18,7 @@ pub struct Switch<M> {
     pub failed: Option<String>,
     pub means: Option<M>,
     pub deeper: Option<M>,
+    pub menu: Option<Menus<M>>,
 }
 
 #[derive(Clone)]
@@ -88,6 +91,13 @@ pub struct Row<M> {
     pub menu: Option<Menus<M>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    pub name: String,
+    pub about: String,
+    pub is_bold: bool,
+}
+
 #[derive(Clone)]
 pub struct Title<M> {
     pub name: String,
@@ -107,6 +117,7 @@ pub enum Beside {
 pub struct Chip<M> {
     pub icon: Option<Icon>,
     pub text: String,
+    pub aside: String,
     pub after: Option<Icon>,
     pub is_flat: bool,
     pub tone: Tone,
@@ -153,6 +164,8 @@ pub enum Quick<M> {
     Pairs(Vec<Element<M>>),
     Rounded(f32, Element<M>),
     Squares(f32, Vec<Square<M>>),
+    Signs(Vec<Square<M>>),
+    Named(Named),
     Boxed(Element<M>),
     Opened(Element<M>),
     Footed(Element<M>),
@@ -192,6 +205,7 @@ impl<M> Chip<M> {
         Self {
             icon: None,
             text: text.into(),
+            aside: String::new(),
             after: None,
             is_flat: false,
             tone: Tone::Plain,
@@ -206,6 +220,8 @@ impl<M> Quick<M> {
             Self::Pairs(_) => "Pairs",
             Self::Rounded(..) => "Rounded",
             Self::Squares(..) => "Squares",
+            Self::Signs(_) => "Signs",
+            Self::Named(_) => "Named",
             Self::Boxed(_) => "Boxed",
             Self::Opened(_) => "Opened",
             Self::Footed(_) => "Footed",

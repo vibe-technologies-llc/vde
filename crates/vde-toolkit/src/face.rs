@@ -2334,7 +2334,8 @@ const fn around(place: Place) -> (f32, f32) {
     match place {
         Place::Window | Place::Overlay | Place::Lock | Place::NoneYet => (AROUND, AROUND),
         Place::Wallpaper | Place::Cover => (0.0, 0.0),
-        Place::Notices | Place::Level | Place::List => (12.0, 12.0),
+        Place::Notices => (8.0, 8.0),
+        Place::Level | Place::List => (12.0, 12.0),
 
         Place::Panel { .. } => (AROUND_A_DOCK, AROUND_A_DOCK),
     }

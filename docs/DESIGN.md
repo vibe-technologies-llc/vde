@@ -92,7 +92,7 @@ The font is the person's (`[text] font`, usually Inter), and every length goes t
 - A heading over a group is small, bold and faint, with only its first letter large.
 - Numbers that change stand at a fixed width, so that nothing beside them jumps.
 - Text begins on the same line down a card. Icons have a column of their own in front. In a leaf of the panel that holds for its title, its
-  rows and its foot: signs from 8, text from 35, and what stands at the end 8 before the edge.
+  rows and its foot: signs of 18 from 20, text from 50, and what stands at the end 20 before the edge. Only a tile and the grounds of rows begin at 10.
 
 ## Space and shape
 
@@ -102,10 +102,14 @@ Lengths are in logical pixels at a scale of 1.
 | --- | --- |
 | Between parts of a page | 10, between cards 8 |
 | Around a page | 16 |
+| A row in a leaf, with a second line, a slider in it | 38, 50, 36 to 40 |
+| The name of a page in a leaf, its foot, a heading between its rows | 44, 44, 32 |
+| A tile of quick settings, between tiles | 50, 8 |
+| A notification: wide, its icon, from its edge to its text | 344, 32, 56 |
 | Around the inside of a leaf | 14, with cards in it 10, of a list or menu 5 |
 | Between a leaf and the panel, and the edge of the screen | 6 |
 | Around the tiles of the panel, on every side | 4 |
-| A floating panel and the edge of the screen | 8 |
+| A floating panel or a notification and the edge of the screen, between notifications | 8 |
 | Corner of the panel at 36, 48 and 60; its tiles have 4 less | 10, 12, 14 |
 | A row with one line, with two | 34, 46 to 50 |
 | A row that folds open, a part below it | 52, 42 |
@@ -246,7 +250,16 @@ thin rails, and lie flat.
   turns into a tick for 1.4 s.
 - **What lies beside a row goes with it.** One card for all of them: it glides to the next row, and grows into a larger one instead of being put in its place. What turns to the other side at
   the edge of the screen glides there as well.
-- **A tile** turns one thing on and off, two beside one another. Its chevron leads deeper, to a page that slides in at the same place.
+- **A tile** turns one thing on and off. It is small (its sign alone), medium (two beside one another) or large (the whole width). Its chevron leads deeper, to a page that slides in at the same place. Under its
+  name stands only what is worth knowing, such as the network or the time it ends, and never "Off". On, it is the ground with a fifth of the accent and its sign and words are in `accent_ink`.
+- **Quick settings are set up in one place**, the page Quick settings in Settings: which tiles and parts are shown, their order and their size, below a picture of them. The panel itself has no edit mode. Its pencil and a right
+  click ("Customize in Settings") lead there, and from a tile to that tile.
+- **A list that is open keeps its order.** What is turned on, connected or played stays where it is under the pointer, and what is new comes last. It is put in order the next time it is opened (`stays_in_order`).
+- **A slider shows its number only while it is moved**, on a small card above its knob. Only what can be dragged has a knob, 14 wide and 3 away from its rail of 4.
+- **A notification** is its icon at 32, its title in bold with its age at the end, and below it what it says, its progress, its picture, its buttons and its field, all from one line on. Its name is not written, as
+  its icon says it. What is urgent has a red sign, never a red frame, and no line runs down while it waits.
+- **What was missed** lies under the small faint name of its app, without boxes. Pointed at, a row has a cross, and a chevron where it holds more: its whole text, its buttons and the field for an answer. An app shows its
+  last three.
 - **Everything that can be worked is lit** as it is pointed at, and once more as it is held: rows, buttons and signs in rows, chips, tiles, the parts of a choice, steppers,
   drop-downs, boxes, colours and pictures to choose from, chosen or not. What is chosen and would do nothing when pressed again stays as it is. An element gets this from `Pen::light`
   (or `light_a_part`, where several parts are one target) and never mixes a tone of its own. The light comes and goes as a `Glow` does, and the pointer stays an arrow.

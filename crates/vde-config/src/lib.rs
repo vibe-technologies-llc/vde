@@ -64,7 +64,7 @@ pub use crate::{
         MAX_WHEEL_NOTCHES, MIN_REPEAT_ROUND_MS, Macro, MacroKey, MacroRepeat, MacroStep,
         MacroTrigger, MouseButton, NotAMacroKey, push_recorded_step,
     },
-    menus::{QuickMenu, QuickPart, QuickTile},
+    menus::{QuickMenu, QuickPart, QuickTile, TileSize},
     mice::{MOST_MOUSE_STEPS, MouseSettings},
     motion::{Comes, Crosses, Motion, Movement},
     night_light::{NightLight, When},

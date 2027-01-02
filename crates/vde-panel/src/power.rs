@@ -1,7 +1,7 @@
 use vde_connections::framed;
 use vde_status::{Battery, Power, PowerProfiles};
 use vde_toolkit::{
-    Beside, Element, Quick, Row, RowEnd, Text, Title, Tone,
+    Beside, Element, Quick, Room, Row, RowEnd, Text, Title, Tone, in_a_card,
     widgets::{Icon, Size},
 };
 
@@ -14,15 +14,26 @@ pub fn page(
     settings: Message,
 ) -> Element<Message> {
     let title = Title {
-        name: words::power().to_owned(),
+        name: if battery.is_some() {
+            words::battery_page().to_owned()
+        } else {
+            words::power().to_owned()
+        },
         back: Some(back),
         turned: None,
         working: None,
     };
-    let mut parts = vec![Quick::Title(title).into()];
+    let mut parts = Vec::new();
 
     if let Some(battery) = battery {
-        parts.push(Element::around(8.0, 0.0, charge(battery)));
+        const AROUND_THE_CHARGE: Room = Room {
+            before: 10.0,
+            after: 10.0,
+            above: 6.0,
+            below: 12.0,
+        };
+
+        parts.push(Element::with_room(AROUND_THE_CHARGE, charge(battery)));
     }
 
     if let Some(profiles) = profiles.filter(|profiles| !profiles.offered.is_empty()) {
@@ -46,10 +57,13 @@ pub fn page(
         }));
     }
 
-    framed(parts, words::power_settings(), settings)
+    framed(title, parts, words::power_settings(), settings)
 }
 
 fn charge(battery: Battery) -> Element<Message> {
+    const ABOVE_THE_BAR: f32 = 10.0;
+    const TALL: f32 = 4.0;
+
     let share = Element::Text(Text {
         text: percent(battery.share),
         size: Size::Large,
@@ -62,14 +76,15 @@ fn charge(battery: Battery) -> Element<Message> {
     });
     let beside = Element::Text(Text {
         text: lasts.unwrap_or_default(),
-        size: Size::Small,
+        size: Size::Plain,
         tone: Tone::Faint,
         is_bold: false,
     });
 
-    Element::close(vec![
-        Element::row(vec![share, Element::Spread, beside]),
-        Element::Progress(battery.share),
+    Element::stacked(vec![
+        Element::row(vec![share, beside, Element::Spread]),
+        Element::gap(ABOVE_THE_BAR),
+        in_a_card::bar_of(TALL, battery.share),
     ])
 }
 
@@ -104,14 +119,21 @@ fn lasting(battery: Battery) -> Option<String> {
     })
 }
 
-pub fn told_in_the_foot(battery: Battery) -> String {
+pub fn told_in_the_foot(battery: Battery) -> (String, String) {
     let share = percent(battery.share);
 
-    match (battery.power, lasting(battery)) {
-        (Power::Rests, _) | (Power::Drains, None) => share,
-        (Power::Fills, None) => words::share_charging(share),
-        (_, Some(lasting)) => format!("{share} · {lasting}"),
-    }
+    let aside = match (battery.power, lasting(battery)) {
+        (Power::Rests, _) | (Power::Drains, None) => String::new(),
+        (Power::Fills, None) => words::is_charging().to_owned(),
+        (Power::Fills, Some(lasting)) => lasting,
+        (Power::Drains, Some(lasting)) => words::time_left(lasting),
+    };
+
+    (share, aside)
+}
+
+pub fn icon_of_a_profile(profile: &str) -> Icon {
+    looks_of(profile).0
 }
 
 pub fn sign_in_the_foot(battery: Battery) -> (Icon, Tone) {
@@ -143,17 +165,20 @@ mod tests {
 
         assert_eq!(
             told_in_the_foot(battery(0.68, Power::Drains, Some(220))),
-            "68 % · 3 h 40 min"
+            ("68 %".to_owned(), "3 h 40 min left".to_owned())
         );
         assert_eq!(
             told_in_the_foot(battery(0.08, Power::Drains, Some(14))),
-            "8 % · 14 min"
+            ("8 %".to_owned(), "14 min left".to_owned())
         );
         assert_eq!(
             told_in_the_foot(battery(0.5, Power::Fills, Some(40))),
-            "50 % · full in 40 min"
+            ("50 %".to_owned(), "full in 40 min".to_owned())
         );
-        assert_eq!(told_in_the_foot(battery(1.0, Power::Rests, None)), "100 %");
+        assert_eq!(
+            told_in_the_foot(battery(1.0, Power::Rests, None)),
+            ("100 %".to_owned(), String::new())
+        );
         assert_eq!(
             sign_in_the_foot(battery(0.08, Power::Drains, None)),
             (Icon::BatteryWarning, Tone::Danger)

@@ -4,14 +4,14 @@ use std::{
 };
 
 use jiff::{Timestamp, ZonedDateTime};
-use vde_connections::head;
 use vde_core::{Picture, Pixels, Size};
 use vde_dates::Dates;
 use vde_status::{Image, Missed, Notice, Notices};
 use vde_toolkit::{
-    Act, Art, Caption, Cut, Element, Leaf, Menus, News, Post, Reply, Setting, Sign, Told, Tone,
-    Typing, Weight,
-    config::Notifications,
+    Act, Area, Art, BarButton, Caption, Cut, Element, Leads, Leaf, Menus, News, Post, Quick, Reply,
+    Room, Row, RowEnd, Sign, Text, Told, Tone, Typing, Weight,
+    config::{self, Notifications},
+    in_a_card,
     widgets::{Icon, named},
 };
 use vde_words::common;
@@ -26,6 +26,7 @@ pub enum Asked {
     Clear(Vec<u32>),
     Choose(u32, String),
     Turn(String),
+    Unfold(u32),
     Begin(u32),
     Write(u32, String),
     Send(u32),
@@ -37,6 +38,7 @@ pub struct Basket {
     count: Option<usize>,
     kept: Vec<Kept>,
     opened: HashSet<String>,
+    unfolded: HashSet<u32>,
     drafts: HashMap<u32, String>,
     is_open: bool,
 }
@@ -96,6 +98,7 @@ impl Basket {
         if !is_open {
             self.kept.clear();
             self.opened.clear();
+            self.unfolded.clear();
         }
     }
 
@@ -106,6 +109,12 @@ impl Basket {
             Asked::Turn(program) => {
                 if !self.opened.remove(&program) {
                     self.opened.insert(program);
+                }
+            }
+
+            Asked::Unfold(id) => {
+                if !self.unfolded.remove(&id) {
+                    self.unfolded.insert(id);
                 }
             }
 
@@ -213,25 +222,35 @@ impl Basket {
         now: &ZonedDateTime,
         dates: &Dates,
         calendar: Element<Message>,
+        text: &config::Text,
     ) -> Leaf<Message> {
-        const WIDE: f32 = 384.0;
+        const GROWS_TO: f32 = 1.3;
+        const WIDE: f32 = 372.0;
         const TALLEST: f32 = 900.0;
-        const TALLEST_LIST: f32 = 440.0;
+        const TALLEST_LIST: f32 = 356.0;
+        const AROUND: f32 = 10.0;
+        const ABOVE_NOTHING: f32 = 20.0;
+        const AROUND_THE_SWITCH: f32 = 4.0;
+        const AROUND_THE_CALENDAR: Room = Room {
+            before: AROUND,
+            after: AROUND,
+            above: 2.0,
+            below: AROUND,
+        };
 
         let is_quiet = wanted.is_quiet;
         let is_kept = self.count.is_some();
-        let clear = (!self.kept.is_empty()).then(|| {
-            let all = self.kept.iter().map(|kept| kept.notice.id).collect();
-
-            Element::link(words::clear_all(), Message::Missed(Asked::Clear(all)))
-        });
         let listed = if self.kept.is_empty() {
             Element::gliding(
                 "nothing missed",
-                Element::Hollow(
-                    Icon::Bell,
-                    words::nothing_new().to_owned(),
-                    words::what_you_miss().to_owned(),
+                Element::around(
+                    AROUND,
+                    ABOVE_NOTHING,
+                    Element::Hollow(
+                        Icon::Bell,
+                        words::nothing_new().to_owned(),
+                        words::what_you_miss().to_owned(),
+                    ),
                 ),
             )
         } else {
@@ -243,54 +262,90 @@ impl Basket {
 
             Element::gliding(
                 "what was missed",
-                Element::no_taller_than(TALLEST_LIST, "missed", Element::column(groups)),
+                Element::no_taller_than(
+                    TALLEST_LIST,
+                    "missed",
+                    Element::around(AROUND, 0.0, Element::stacked(groups)),
+                ),
             )
         };
 
-        let quiet = Element::setting(
-            common::do_not_disturb(),
-            words::only_urgent(),
-            Setting::Switch {
-                is_on: is_quiet,
-                turned: Message::Quiet(!is_quiet),
-            },
-            None,
-        );
         let never_shown = self
             .kept
             .iter()
             .filter(|kept| kept.notice.was_never_shown)
             .count();
-        let waits = (is_quiet && never_shown > 0).then(|| {
-            let told = words::waiting(never_shown);
-            let sign = Element::Sign(Sign {
-                tone: Tone::Accent,
-                ..Sign::of(Icon::Hushed)
-            });
-
-            Element::row(vec![sign, Element::text(told)])
+        let about = if is_quiet && never_shown > 0 {
+            words::waiting(never_shown)
+        } else {
+            String::new()
+        };
+        let quiet = Quick::Row(Row {
+            about,
+            end: RowEnd::Switch(is_quiet, Message::Quiet(!is_quiet)),
+            ..Row::of(Icon::Hushed, common::do_not_disturb())
         });
 
         let of_notices = is_kept
             .then(|| {
                 [
-                    head(common::notifications(), clear),
+                    self.head(),
                     listed,
-                    Element::Rule,
-                    quiet,
+                    in_a_card::hairline(),
+                    Element::around(AROUND, AROUND_THE_SWITCH, quiet.into()),
+                    in_a_card::hairline(),
                 ]
-                .into_iter()
-                .chain(waits)
-                .chain([Element::Rule])
             })
             .into_iter()
             .flatten();
+        let calendar = Element::with_room(AROUND_THE_CALENDAR, calendar);
 
         Leaf {
-            view: Element::column(of_notices.chain([calendar]).collect()),
-            wide: WIDE,
+            view: Element::stacked(of_notices.chain([calendar]).collect()),
+            wide: WIDE * (text.share() as f32).clamp(1.0, GROWS_TO),
             tallest: TALLEST,
         }
+    }
+
+    fn head(&self) -> Element<Message> {
+        const AROUND: Room = Room {
+            before: 20.0,
+            after: 10.0,
+            above: 10.0,
+            below: 5.0,
+        };
+
+        let title = Element::Text(Text {
+            text: common::notifications().to_owned(),
+            is_bold: true,
+            ..Text::default()
+        });
+        let clear = (!self.kept.is_empty()).then(|| {
+            let all = self.kept.iter().map(|kept| kept.notice.id).collect();
+
+            Element::BarButton(BarButton {
+                icon: None,
+                swatch: None,
+                text: words::clear_all().to_owned(),
+                is_chosen: false,
+                is_main: false,
+                is_small: true,
+                leads: Leads::Nowhere,
+                means: Some(Message::Missed(Asked::Clear(all))),
+                menu: None,
+            })
+        });
+
+        let row = [title, Element::Spread].into_iter().chain(clear).collect();
+
+        Element::with_room(
+            AROUND,
+            Area {
+                least: 28.0,
+                ..Area::of("head of what was missed", Element::row(row))
+            }
+            .into(),
+        )
     }
 
     fn group_of(
@@ -301,11 +356,12 @@ impl Basket {
         now: &ZonedDateTime,
         dates: &Dates,
     ) -> Element<Message> {
-        const BETWEEN: f32 = 6.0;
+        const BELOW: f32 = 6.0;
+        const AT_MOST: usize = 3;
 
         let name = name_of(program);
         let is_open = self.opened.contains(program);
-        let hidden = kept.len().saturating_sub(1);
+        let hidden = kept.len().saturating_sub(AT_MOST);
 
         let turn = (hidden > 0).then(|| {
             let (text, icon) = if is_open {
@@ -334,30 +390,28 @@ impl Basket {
             told: words::clear_all_of(name),
             hovered: None,
         }));
-        let shown = if is_open { kept.len() } else { 1 };
-        let cards = kept
-            .iter()
-            .take(shown)
-            .enumerate()
-            .flat_map(|(place, kept)| {
-                let under = usize::from(!is_open && hidden > 0);
-                let draft = self.drafts.get(&kept.notice.id);
+        let shown = if is_open { kept.len() } else { AT_MOST };
+        let rows = kept.iter().take(shown).map(|kept| {
+            let id = kept.notice.id;
+            let draft = self.drafts.get(&id).map(String::as_str);
+            let is_unfolded =
+                self.unfolded.contains(&id) || draft.is_some_and(|draft| !draft.is_empty());
 
-                let card = card_of(
-                    kept,
-                    (under, wanted.is_silenced(program)),
-                    draft.map(String::as_str),
-                    now,
-                    dates,
-                );
+            row_of(
+                kept,
+                (is_unfolded, wanted.is_silenced(program)),
+                draft,
+                now,
+                dates,
+            )
+        });
 
-                (place > 0)
-                    .then(|| Element::gap(BETWEEN))
-                    .into_iter()
-                    .chain([card])
-            });
-
-        Element::stacked(std::iter::once(caption).chain(cards).collect())
+        Element::stacked(
+            std::iter::once(caption)
+                .chain(rows)
+                .chain([Element::gap(BELOW)])
+                .collect(),
+        )
     }
 
     fn by_program(&self) -> Vec<(&str, Vec<&Kept>)> {
@@ -401,9 +455,9 @@ fn name_of(program: &str) -> &str {
     }
 }
 
-fn card_of(
+fn row_of(
     kept: &Kept,
-    (under, is_silenced): (usize, bool),
+    (is_unfolded, is_silenced): (bool, bool),
     draft: Option<&str>,
     now: &ZonedDateTime,
     dates: &Dates,
@@ -422,48 +476,45 @@ fn card_of(
         &notice.summary
     };
     let chosen = |key: &str| Message::Missed(Asked::Choose(id, key.to_owned()));
-    let buttons: Vec<&(String, String)> = notice
+    let acts: Vec<Act<Message>> = notice
         .actions
         .iter()
         .filter(|(key, _)| key != DEFAULT && key != REPLY)
         .take(MOST_BUTTONS)
-        .collect();
-    let is_a_question = buttons.len() > 1 && !notice.is_urgent;
-
-    let acts = buttons
-        .into_iter()
-        .enumerate()
-        .map(|(place, (key, name))| Act {
+        .map(|(key, name)| Act {
             text: name.clone(),
             icon: None,
             is_the_icon_alone: false,
-            weight: if place == 0 && is_a_question {
-                Weight::Filled
-            } else {
-                Weight::Plain
-            },
+            weight: Weight::Plain,
             means: chosen(key),
         })
         .collect();
+    let reply = reply_of(notice, draft);
     let pressed = notice
         .actions
         .iter()
         .any(|(key, _)| key == DEFAULT)
         .then(|| chosen(DEFAULT));
+    let unfold = Message::Missed(Asked::Unfold(id));
+
+    let holds_more = !acts.is_empty() || reply.is_some();
 
     Element::News(Box::new(News {
         cut: Cut::Kept,
+        symbol: notice.is_urgent.then(|| sign_of_what_is_urgent(title)),
         is_urgent: notice.is_urgent,
         age: told_when(notice.came, now, dates),
         body: notice.body.clone(),
+        is_whole: is_unfolded,
+        holds_more,
         art: kept.picture.clone().map(|picture| Art {
             picture,
             is_wide: false,
         }),
-        acts,
-        under,
-        pressed,
-        reply: reply_of(notice, draft),
+        acts: if is_unfolded { acts } else { Vec::new() },
+        pressed: Some(pressed.unwrap_or_else(|| unfold.clone())),
+        unfolds: Some(unfold),
+        reply: reply.filter(|_| is_unfolded),
         menu: Some(menu_of(notice, is_silenced)),
         ..News::of(
             named(("kept", id)),
@@ -471,6 +522,14 @@ fn card_of(
             Message::Missed(Asked::Clear(vec![id])),
         )
     }))
+}
+
+fn sign_of_what_is_urgent(title: &str) -> Icon {
+    if title.to_lowercase().contains("battery") {
+        Icon::BatteryWarning
+    } else {
+        Icon::Warning
+    }
 }
 
 fn menu_of(notice: &Notice, is_silenced: bool) -> Menus<Message> {
@@ -575,7 +634,11 @@ mod tests {
     use jiff::civil::date;
     use vde_dates::Dates;
     use vde_status::{Missed, Notice};
-    use vde_toolkit::{Element, Told, config::Notifications, widgets::Icon};
+    use vde_toolkit::{
+        Element, Told,
+        config::{Notifications, Text},
+        widgets::Icon,
+    };
 
     use super::{Asked, Basket, menu_of, told_when};
     use crate::Message;
@@ -641,30 +704,20 @@ mod tests {
     }
 
     #[test]
-    fn a_group_is_closed_until_it_is_opened_and_then_shows_every_one_of_its_program() {
+    fn an_app_shows_its_last_three_until_it_is_opened_and_then_every_one() {
         let mut basket = Basket::default();
-        let now = date(2026, 3, 5).at(12, 0, 0, 0).in_tz("UTC").unwrap();
-        let shown = |basket: &Basket| {
-            let leaf = basket.leaf(
-                &Notifications::default(),
-                &now,
-                &Dates::default(),
-                Element::Spread,
-            );
-
-            cards_in(&leaf.view)
-        };
+        let of_the_chat = (1..=5).map(|id| notice(id, "Chat"));
 
         basket.take(Asked::Heard(Some(Missed {
-            count: 3,
-            notices: vec![notice(1, "Chat"), notice(2, "Chat"), notice(3, "Mail")],
+            count: 6,
+            notices: of_the_chat.chain([notice(6, "Mail")]).collect(),
         })));
 
-        assert_eq!(shown(&basket), 2);
+        assert_eq!(cards_in(&view_of(&basket)), 4);
 
         basket.take(Asked::Turn("Chat".to_owned()));
 
-        assert_eq!(shown(&basket), 3);
+        assert_eq!(cards_in(&view_of(&basket)), 6);
     }
 
     #[test]
@@ -709,7 +762,11 @@ mod tests {
     fn answers(element: &Element<Message>) -> Vec<Option<(String, String, bool)>> {
         match element {
             Element::Several(_, all) => all.iter().flat_map(answers).collect(),
-            Element::Low(_, _, inner) | Element::Gliding(_, inner) => answers(inner),
+
+            Element::Low(_, _, inner) | Element::Gliding(_, inner) | Element::Around(_, inner) => {
+                answers(inner)
+            }
+
             Element::News(news) => vec![news.reply.as_ref().map(|reply| {
                 (
                     reply.typing.unless_typed.clone(),
@@ -730,6 +787,7 @@ mod tests {
                 &now,
                 &Dates::default(),
                 Element::Spread,
+                &Text::default(),
             )
             .view
     }
@@ -743,6 +801,10 @@ mod tests {
         let mut basket = holding(vec![asking.clone(), notice(2, "Mail")]);
         let written =
             |text: &str, is_sent| Some(("Reply to Mira".to_owned(), text.to_owned(), is_sent));
+
+        assert_eq!(answers(&view_of(&basket)), [None, None]);
+
+        basket.take(Asked::Unfold(1));
 
         assert_eq!(answers(&view_of(&basket)), [None, written("", false)]);
 
@@ -764,6 +826,7 @@ mod tests {
         );
 
         basket.take(Asked::Send(1));
+        basket.take(Asked::Unfold(1));
 
         assert_eq!(answers(&view_of(&basket)), [None, written("", false)]);
 
@@ -815,7 +878,11 @@ mod tests {
     fn cards_in(element: &Element<Message>) -> usize {
         match element {
             Element::Several(_, all) => all.iter().map(cards_in).sum(),
-            Element::Low(_, _, inner) | Element::Gliding(_, inner) => cards_in(inner),
+
+            Element::Low(_, _, inner) | Element::Gliding(_, inner) | Element::Around(_, inner) => {
+                cards_in(inner)
+            }
+
             Element::News(_) => 1,
             _ => 0,
         }

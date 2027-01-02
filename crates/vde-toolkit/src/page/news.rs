@@ -1,7 +1,7 @@
-use vde_core::{Rgb, is_read_leftward};
+use vde_core::{Picture, Rgb, is_read_leftward};
 use vde_widgets::{
     Along, Coming, Entrance, Glider, GrowsFrom, Icon, Ink, Measure, Moving, Rect, Size, TextField,
-    Tint, Wear, contrast, draw_field, mixed, named, wrapped,
+    Tint, Touch, Wear, contrast, draw_field, mixed, named, wrapped,
 };
 use vde_words::{common, numbers};
 
@@ -9,36 +9,38 @@ use super::{Deed, Field, MOST_LINES, OVER_THE_MAIN_ONE, Pen, Typed};
 use crate::{
     element::{Element, Way},
     heard::Label,
-    news::{Act, Caption, Cut, Left, Level, Lies, News, Pile, Weight},
+    news::{Act, Caption, Cut, Level, Lies, News, Pile, Weight},
     words,
 };
 
-pub const CARD_WIDE: f32 = 360.0;
+pub const CARD_WIDE: f32 = 344.0;
 pub const LEVEL_WIDE: f32 = 248.0;
 
 const LEVEL_TALL: f32 = 60.0;
 const LEVEL_TALL_ALONE: f32 = 44.0;
 const WAITING_TALL: f32 = 30.0;
 const CAPTION_CARD: f32 = 36.0;
-const CAPTION_BARE: f32 = 26.0;
-const BETWEEN_CARDS: f32 = 10.0;
+const CAPTION_BARE: f32 = 30.0;
+const BETWEEN_CARDS: f32 = 8.0;
 const CORNER: f32 = 12.0;
-const INNER_CORNER: f32 = 8.0;
-const BUTTON_CORNER: f32 = 8.0;
+const INNER_CORNER: f32 = 7.0;
+const BUTTON_CORNER: f32 = 7.0;
 const SMALL_CORNER: f32 = 6.0;
-const HEAD: f32 = 22.0;
-const TITLE_LINE: f32 = 19.0;
+const TITLE_LINE: f32 = 18.0;
 const BODY_LINE: f32 = 18.0;
 const SMALL_LINE: f32 = 17.0;
 const BUTTON: f32 = 28.0;
-const BETWEEN_BUTTONS: f32 = 6.0;
-const CLOSE: f32 = 22.0;
-const FIELD: f32 = 32.0;
+const BETWEEN_BUTTONS: f32 = 8.0;
+const CLOSE: f32 = 24.0;
+const FIELD: f32 = 34.0;
+const LEAD: f32 = 32.0;
+const AFTER_THE_LEAD: f32 = 12.0;
+const TEXT_OF_WHAT_WAS_MISSED: f32 = 40.0;
+const SHARE: f32 = 3.0;
 const TRACK: f32 = 4.0;
 const SHOWN_WHOLE: usize = 3;
 const EDGE: f32 = 7.0;
-const EDGE_BELOW: f32 = 5.0;
-const EMPTY: f32 = 107.0;
+const EMPTY: f32 = 113.0;
 const LIFTED_AWAY: f32 = 0.3;
 
 #[derive(Clone, Copy)]
@@ -56,14 +58,13 @@ struct Paper {
 
 struct Laid {
     edges: f32,
-    head: Rect,
-    art: Option<Rect>,
+    lead: Option<Rect>,
+    is_cut: bool,
     words: Rect,
     title: Vec<String>,
     body: Vec<String>,
     view: Option<Rect>,
     track: Option<Rect>,
-    told: Option<Rect>,
     link: Option<Rect>,
     reply: Option<Rect>,
     acts: Vec<Rect>,
@@ -92,7 +93,7 @@ impl Paper {
                 line: tone(0.13),
                 hover: tone(0.095),
                 lifted: tone(0.14),
-                field: tone(0.01),
+                field: tone(0.08),
                 soft: tone(0.85),
                 dark,
             }
@@ -103,8 +104,8 @@ impl Paper {
                 edge: tone(0.17),
                 line: tone(0.1),
                 hover: tone(0.04),
-                lifted: tone(0.09),
-                field: WHITE,
+                lifted: tone(0.14),
+                field: tone(0.08),
                 soft: tone(0.85),
                 dark,
             }
@@ -184,7 +185,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         let card = Rect {
             y: rect.y + laid.edges,
-            height: rect.height - laid.edges - self.on.of(below(news)),
+            height: rect.height - laid.edges,
             ..rect
         };
         let facing = Facing {
@@ -224,13 +225,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.outline_if_marked(who, card, self.on.of(CORNER));
 
         if self.is_seen(card) {
-            self.draw_the_head(news, &laid, facing, is_hovered, &paper);
+            self.draw_the_lead(news, &laid, facing);
             self.draw_the_words(news, &laid, facing, is_hovered, &paper);
             self.draw_the_share(news, &laid, facing, &paper);
             self.draw_the_link(news, &laid, facing, who);
             self.draw_the_reply(news, &laid, facing, &paper);
             self.draw_the_acts(news, &laid, facing, who, &paper);
-            self.draw_the_time_left(news.left, card);
         }
 
         self.behind = outer;
@@ -291,28 +291,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let tall = self.on.of(EDGE);
 
         if news.cut == Cut::Kept {
-            if news.under > 0 {
-                let aside = self.on.of(CORNER);
-                let peek = self.on.of(EDGE_BELOW);
-
-                let edge = Rect::new(
-                    card.x + aside,
-                    card.bottom() - radius,
-                    card.width - 2.0 * aside,
-                    radius + peek,
-                );
-
-                let clip = self.on.clip_within(Rect {
-                    y: card.bottom(),
-                    height: peek,
-                    ..edge
-                });
-
-                self.on.fill(edge, paper.raised, radius);
-                self.on.border(edge, paper.line, radius, thin);
-                self.on.clip_to(clip);
-            }
-
             return;
         }
 
@@ -340,29 +318,23 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         is_hovered: bool,
         paper: &Paper,
     ) -> Rgb {
-        let thin = self.on.thin();
-        let danger = self.on.wear.danger;
-
         if news.cut == Cut::Kept {
+            let who = named(("news", news.key));
+            let over = mixed(self.behind, self.on.wear.text, 0.07);
             let radius = self.on.of(INNER_CORNER);
-            let edge = if news.is_urgent {
-                mixed(paper.line, danger, 0.6)
+            let touch = if is_hovered {
+                self.touch_of(who, card)
             } else {
-                paper.line
+                Touch::Rest
             };
 
-            self.on.fill(card, paper.raised, radius);
-            self.on.border(card, edge, radius, thin);
-            return paper.raised;
+            return self.light_a_part((who, 0), card, (self.behind, over), radius, touch);
         }
 
+        let thin = self.on.thin();
         let radius = self.on.of(CORNER);
         let ground = if is_hovered { paper.hover } else { paper.card };
-        let edge = match (news.is_urgent, is_hovered) {
-            (true, _) => mixed(paper.edge, danger, 0.6),
-            (false, true) => self.on.wear.off,
-            (false, false) => paper.edge,
-        };
+        let edge = paper.edge;
 
         self.shadow_of_a_card(card, paper);
         self.on.fill(card, ground, radius);
@@ -388,79 +360,82 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         }
     }
 
-    fn draw_the_head(
-        &mut self,
-        news: &News<M>,
-        laid: &Laid,
-        facing: Facing,
-        is_hovered: bool,
-        paper: &Paper,
-    ) {
-        let wear = *self.on.wear;
+    fn draw_the_lead(&mut self, news: &News<M>, laid: &Laid, facing: Facing) {
+        const SIGN: f32 = 26.0;
+        const SIGN_OF_WHAT_WAS_MISSED: f32 = 18.0;
+        const BADGE: f32 = 16.0;
+        const PAST_THE_FACE: f32 = 3.0;
 
-        if news.cut != Cut::Loose {
+        let Some(lead) = laid.lead else {
             return;
-        }
-
-        let head = laid.head.moved(facing.card.x, facing.card.y);
-        let side = self.on.of(16.0);
-
-        let sign = Rect {
-            width: side,
-            ..head
         };
-        let around = facing.at(sign);
-        let sign = around.centered(side, side);
-        let colour = if news.is_urgent {
-            wear.danger
-        } else {
-            wear.faint
-        };
+        let wear = *self.on.wear;
+        let at = facing.at(lead.moved(facing.card.x, facing.card.y));
+        let face = news.art.as_ref().filter(|art| !art.is_wide);
 
-        match (news.symbol, &news.icon) {
-            (Some(symbol), _) => self.on.icon(sign, symbol, wear.danger, self.behind),
-            (None, Some(picture)) => self.on.picture_amid(around, side, picture),
-            (None, None) => self.on.icon(sign, Icon::Bell, wear.faint, self.behind),
-        }
+        match (news.symbol, face, &news.icon) {
+            (Some(symbol), ..) => {
+                let side = if news.cut == Cut::Kept {
+                    SIGN_OF_WHAT_WAS_MISSED
+                } else {
+                    SIGN
+                };
 
-        let age = self
-            .on
-            .measure
-            .width_in(Size::Small, &news.age)
-            .max(self.on.of(CLOSE));
-        let name = Rect {
-            x: head.x + side + self.on.of(7.0),
-            width: (head.width - side - age - self.on.of(14.0)).max(0.0),
-            ..head
-        };
-        let ink = Ink::of(colour, self.behind).small().bold();
+                self.on
+                    .icon_within(at, side, symbol, wear.danger, self.behind);
+            }
 
-        self.written(facing, name, &news.from, ink, false);
+            (None, Some(face), badge) => {
+                self.draw_a_rounded_picture(at, &face.picture);
 
-        if is_hovered {
-            self.draw_a_close(news, head, facing, paper);
-        } else {
-            let at = Rect {
-                x: head.right() - age,
-                width: age,
-                ..head
-            };
-            let ink = Ink::of(wear.faint, self.behind).small();
+                if let Some(badge) = badge {
+                    let (side, past) = (self.on.of(BADGE), self.on.of(PAST_THE_FACE));
 
-            self.written(facing, at, &news.age, ink, true);
+                    let corner = Rect::new(
+                        at.right() - side + past,
+                        at.bottom() - side + past,
+                        side,
+                        side,
+                    );
+
+                    self.on.picture_amid(corner, side, badge);
+                }
+            }
+
+            (None, None, Some(picture)) => self.on.picture_amid(at, at.width, picture),
+
+            (None, None, None) => {
+                self.on
+                    .icon_within(at, SIGN - 4.0, Icon::Bell, wear.faint, self.behind);
+            }
         }
     }
 
+    fn draw_a_rounded_picture(&mut self, at: Rect, picture: &Picture) {
+        const PAST_THE_CORNERS: f32 = 4.0;
+
+        let (radius, past) = (self.on.of(INNER_CORNER), self.on.of(PAST_THE_CORNERS));
+        let behind = self.behind;
+        let clip = self.on.clip_within(at);
+
+        self.on.picture(at, picture);
+        self.on.border(at.inset(-past), behind, radius + past, past);
+        self.on.clip_to(clip);
+    }
+
     fn draw_a_close(&mut self, news: &News<M>, line: Rect, facing: Facing, paper: &Paper) {
+        const PAST_THE_WORDS: f32 = 5.0;
+
+        let wear = *self.on.wear;
         let side = self.on.of(CLOSE);
-        let at = Rect {
-            x: line.right() - side,
-            width: side,
-            ..line
-        };
+        let past = self.on.of(PAST_THE_WORDS);
 
-        let at = facing.at(at).centered(side, side);
+        let at = Rect::new(line.right() - side + past, line.y - past, side, side);
+        let at = facing.at(at);
+        let ground = mixed(self.behind, wear.text, 0.07);
+        let outer = std::mem::replace(&mut self.behind, ground);
 
+        self.on.fill(at, ground, self.on.of(SMALL_CORNER));
         self.close_button(
             named(("close", news.key)),
             at,
@@ -468,6 +443,48 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             words::clear_it(),
             paper,
         );
+        self.behind = outer;
+    }
+
+    fn draw_what_unfolds_the_news(
+        &mut self,
+        news: &News<M>,
+        line: Rect,
+        facing: Facing,
+        paper: &Paper,
+    ) {
+        const PAST_THE_WORDS: f32 = 5.0;
+
+        let Some(unfolds) = &news.unfolds else {
+            return;
+        };
+        let side = self.on.of(CLOSE);
+        let past = self.on.of(PAST_THE_WORDS);
+
+        let at = facing.at(Rect::new(
+            line.right() - 2.0 * side + past,
+            line.y - past,
+            side,
+            side,
+        ));
+        let (icon, told) = if news.is_whole {
+            (Icon::Up, words::show_less())
+        } else {
+            (Icon::Down, words::show_all())
+        };
+        let who = named(("unfolds", news.key));
+        let round = self.on.of(SMALL_CORNER);
+        let ink = self.on.wear.faint;
+
+        let behind = self.light(who, at, (self.behind, paper.lifted), round, true);
+
+        self.on.icon_within(at, 14.0, icon, ink, behind);
+        self.target(who, at, Deed::Say(unfolds.clone()), None);
+        self.ring(who, at);
+
+        if let Some(target) = self.targets.last_mut() {
+            target.told = Some(told.to_owned());
+        }
     }
 
     fn close_button(&mut self, who: u64, at: Rect, means: M, told: &str, paper: &Paper) {
@@ -477,7 +494,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let radius = self.on.of(SMALL_CORNER);
 
         let ink = if is_pointed { wear.text } else { wear.faint };
-        let side = if is_held { 11.0 } else { 13.0 };
+        let side = if is_held { 12.0 } else { 14.0 };
         let behind = self.light(who, at, (self.behind, paper.lifted), radius, true);
 
         self.on.icon_within(at, side, Icon::Close, ink, behind);
@@ -500,17 +517,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let wear = *self.on.wear;
         let (x, y) = (facing.card.x, facing.card.y);
 
-        if let (Some(at), Some(art)) = (laid.art, &news.art) {
-            self.on.picture(facing.at(at.moved(x, y)), &art.picture);
-        }
-
         let words = laid.words.moved(x, y);
-        let least = if news.cut == Cut::Loose {
-            TITLE_LINE
-        } else {
-            BODY_LINE
-        };
-        let title_tall = tall_of_a_line(Size::Plain, least, self.on.measure);
+        let title_tall = tall_of_a_line(Size::Plain, TITLE_LINE, self.on.measure);
         let mut top = words.y;
 
         for (place, line) in laid.title.iter().enumerate() {
@@ -520,15 +528,15 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 ..words
             };
 
-            if place == 0 && news.cut != Cut::Loose {
-                let age = self
-                    .on
-                    .measure
-                    .width_in(Size::Small, &news.age)
-                    .max(self.on.of(CLOSE));
+            if place == 0 {
+                let age = wide_of_the_age(news, self.on.measure);
 
                 if is_hovered {
                     self.draw_a_close(news, row, facing, paper);
+
+                    if news.cut == Cut::Kept && (news.holds_more || laid.is_cut || news.is_whole) {
+                        self.draw_what_unfolds_the_news(news, row, facing, paper);
+                    }
                 } else {
                     let at = Rect {
                         x: row.right() - age,
@@ -540,7 +548,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     self.written(facing, at, &news.age, ink, true);
                 }
 
-                row.width = (row.width - age - self.on.of(8.0)).max(0.0);
+                row.width = (row.width - age).max(0.0);
             }
 
             let ink = Ink::of(wear.text, self.behind).bold();
@@ -567,7 +575,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         }
 
         if let (Some(view), Some(art)) = (laid.view, &news.art) {
-            self.on.picture(view.moved(x, y), &art.picture);
+            self.draw_a_rounded_picture(facing.at(view.moved(x, y)), &art.picture);
         }
     }
 
@@ -587,32 +595,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             if share > 0.0 {
                 self.on
                     .fill(facing_fill(facing, track, full), wear.accent, radius);
-            }
-        }
-
-        if let Some(told) = laid.told {
-            let told = told.moved(facing.card.x, facing.card.y);
-            let ink = Ink::of(wear.faint, self.behind).small();
-            let (first, second) = news.body.split_once('\n').unwrap_or((&news.body, ""));
-
-            let half = Rect {
-                width: if second.is_empty() {
-                    told.width
-                } else {
-                    told.width / 2.0
-                },
-                ..told
-            };
-
-            self.written(facing, half, first, ink, false);
-
-            if !second.is_empty() {
-                let other = Rect {
-                    x: told.right() - half.width,
-                    ..half
-                };
-
-                self.written(facing, other, second, ink, true);
             }
         }
     }
@@ -686,12 +668,18 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let is_focused = self.look.focused == Some(who);
         let radius = self.on.of(BUTTON_CORNER);
         let thin = self.on.thin();
-        let edge = if is_focused { wear.accent } else { paper.line };
+        let edge = if is_focused {
+            wear.accent_ink
+        } else {
+            paper.line
+        };
+
+        let thick = if is_focused { self.on.of(1.5) } else { thin };
 
         self.on.fill(at, paper.field, radius);
-        self.on.border(at, edge, radius, thin);
+        self.on.border(at, edge, radius, thick);
 
-        let send = self.on.of(24.0);
+        let send = self.on.of(26.0);
         let end = Rect {
             x: at.right() - self.on.of(4.0) - send,
             width: send,
@@ -828,7 +816,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             Some(icon) => {
                 let apart = self.on.of(6.0);
-                let words = self.on.measure.width_as(Size::Small, true, &act.text);
+                let words = self.on.measure.width_of(&act.text);
 
                 let whole = (side + apart + words).min(at.width);
                 let left = (at.x + (at.width - whole) / 2.0).round();
@@ -844,13 +832,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 };
 
                 self.on.icon_within(sign, 14.0, icon, ink, behind);
-                self.on
-                    .left(words, &act.text, Ink::of(ink, behind).small().bold());
+                self.on.left(words, &act.text, Ink::of(ink, behind));
             }
 
-            None => self
-                .on
-                .middle(at, &act.text, Ink::of(ink, behind).small().bold()),
+            None => self.on.middle(at, &act.text, Ink::of(ink, behind)),
         }
 
         self.call(who, || Label::named(act.text.as_str()));
@@ -861,38 +846,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             && let Some(target) = self.targets.last_mut()
         {
             target.told = Some(act.text.clone());
-        }
-    }
-
-    fn draw_the_time_left(&mut self, left: Option<Left>, card: Rect) {
-        let Some(left) = left else {
-            return;
-        };
-
-        let aside = self.on.of(13.0);
-        let tall = self.on.of(2.0).max(1.0);
-
-        let line = Rect::new(
-            card.x + aside,
-            card.bottom() - tall,
-            card.width - 2.0 * aside,
-            tall,
-        );
-        let colour = self.on.wear.faint;
-
-        match left {
-            Left::Runs { from, until } => self.on.moving(Moving::Drain {
-                rect: line,
-                tint: Tint::solid(colour),
-                from,
-                until,
-            }),
-
-            Left::Rests(share) => {
-                let width = (line.width * share.clamp(0.0, 1.0)).floor();
-
-                self.on.fill(Rect { width, ..line }, colour, tall / 2.0);
-            }
         }
     }
 
@@ -1026,10 +979,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let (start, end) = if caption.is_a_card {
             (self.on.of(13.0), self.on.of(7.0))
         } else {
-            (0.0, 0.0)
+            (self.on.of(10.0), self.on.of(5.0))
         };
-        let apart = self.on.of(7.0);
-        let side = self.on.of(if caption.is_a_card { 16.0 } else { 14.0 });
+        let apart = self.on.of(if caption.is_a_card { 7.0 } else { 8.0 });
+        let side = self.on.of(if caption.is_a_card { 16.0 } else { 18.0 });
+        let after = self.on.of(if caption.is_a_card { 7.0 } else { 12.0 });
         let mut left = rect.x + start;
 
         if let Some(picture) = &caption.icon {
@@ -1040,7 +994,19 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             };
 
             self.on.picture_amid(facing.at(sign), side, picture);
-            left += side + apart;
+        } else if !caption.is_a_card {
+            let sign = Rect {
+                x: left,
+                width: side,
+                ..rect
+            };
+
+            self.on
+                .icon_within(facing.at(sign), 18.0, Icon::Bell, wear.faint, behind);
+        }
+
+        if caption.icon.is_some() || !caption.is_a_card {
+            left += side + after;
         }
 
         let close = self.on.of(CLOSE);
@@ -1052,13 +1018,28 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             ..rect
         };
 
-        self.close_button(
-            named(("close", caption.key, "all")),
-            facing.at(at).centered(close, close),
-            caption.cleared.clone(),
-            &caption.told,
-            &paper,
-        );
+        let clears = named(("close", caption.key, "all"));
+        let is_near =
+            caption.is_a_card || self.is_pointed(rect) || self.look.focused == Some(clears);
+
+        if is_near {
+            self.close_button(
+                clears,
+                facing.at(at).centered(close, close),
+                caption.cleared.clone(),
+                &caption.told,
+                &paper,
+            );
+        } else {
+            self.target(
+                clears,
+                facing.at(at).centered(close, close),
+                Deed::Say(caption.cleared.clone()),
+                None,
+            );
+            self.call(clears, || Label::named(caption.told.as_str()));
+        }
+
         right -= apart;
 
         if let Some((text, icon, means)) = &caption.turn {
@@ -1151,7 +1132,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             self.on.measure.width_in(Size::Small, count).ceil() + apart
         });
         let ink = Ink::of(wear.text, behind).bold();
-        let ink = if caption.is_a_card { ink } else { ink.small() };
+        let ink = if caption.is_a_card {
+            ink
+        } else {
+            Ink::of(wear.faint, behind).small().bold()
+        };
 
         let name_wide = self
             .on
@@ -1203,8 +1188,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.on.border(rect, paper.edge, radius, thin);
 
         let sign = Rect {
-            x: rect.x + self.on.of(13.0),
-            width: self.on.of(14.0),
+            x: rect.x + self.on.of(12.0),
+            width: self.on.of(15.0),
             ..rect
         };
         let words = Rect {
@@ -1214,23 +1199,22 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         };
 
         self.on
-            .icon_within(sign, 14.0, Icon::Bell, wear.text, paper.card);
-        self.on
-            .left(words, text, Ink::of(wear.text, paper.card).small());
+            .icon_within(sign, 15.0, Icon::Bell, wear.faint, paper.card);
+        self.on.left(words, text, Ink::of(wear.text, paper.card));
         self.on.entered();
         self.cards.push((who, rect, None));
     }
 
     pub(super) fn draw_nothing(&mut self, icon: Icon, title: &str, about: &str, rect: Rect) {
         let wear = *self.on.wear;
-        let side = self.on.of(28.0);
+        let side = self.on.of(30.0);
         let sign = Rect {
             y: rect.y + self.on.of(14.0),
             height: side,
             ..rect
         };
         let title_line = Rect {
-            y: sign.bottom() + self.on.of(4.0),
+            y: sign.bottom() + self.on.of(8.0),
             height: tall_of_a_line(Size::Plain, TITLE_LINE, self.on.measure),
             ..rect
         };
@@ -1240,7 +1224,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             ..rect
         };
 
-        self.on.icon_within(sign, 28.0, icon, wear.off, self.behind);
+        self.on
+            .icon_within(sign, 30.0, icon, wear.faint, self.behind);
         self.on
             .middle(title_line, title, Ink::of(wear.text, self.behind).bold());
 
@@ -1284,7 +1269,7 @@ pub(super) fn width_of_a_card<M>(element: &Element<M>, measure: &Measure) -> Opt
             .reduce(f32::max),
 
         Element::Waiting(_, text) => {
-            Some(measure.of(13.0 + 14.0 + 8.0 + 13.0) + measure.width_in(Size::Small, text).ceil())
+            Some(measure.of(12.0 + 15.0 + 8.0 + 12.0) + measure.width_of(text).ceil())
         }
 
         _ => None,
@@ -1346,12 +1331,14 @@ fn facing_fill(facing: Facing, track: Rect, full: Rect) -> Rect {
     }
 }
 
-fn below<M>(news: &News<M>) -> f32 {
-    if news.cut == Cut::Kept && news.under > 0 {
-        EDGE_BELOW
-    } else {
-        0.0
-    }
+fn wide_of_the_age<M>(news: &News<M>, measure: &Measure) -> f32 {
+    const BEFORE_THE_AGE: f32 = 8.0;
+    const PAST_THE_WORDS: f32 = 5.0;
+
+    let age = measure.width_in(Size::Small, &news.age).ceil();
+    let buttons = if news.cut == Cut::Kept { 2.0 } else { 1.0 };
+
+    age.max(measure.of(CLOSE * buttons - PAST_THE_WORDS)) + measure.of(BEFORE_THE_AGE)
 }
 
 fn clamped(
@@ -1391,7 +1378,7 @@ fn width_of_an_act<M>(act: &Act<M>, measure: &Measure) -> f32 {
 
     let icon = act.icon.map_or(0.0, |_| measure.of(14.0 + 6.0));
 
-    measure.width_as(Size::Small, true, &act.text).ceil() + icon + measure.of(24.0)
+    measure.width_of(&act.text).ceil() + icon + measure.of(26.0)
 }
 
 fn laid_acts<M>(acts: &[Act<M>], left: f32, top: f32, width: f32, measure: &Measure) -> Vec<Rect> {
@@ -1437,28 +1424,30 @@ fn laid<M>(news: &News<M>, width: f32, measure: &Measure) -> Laid {
     } else {
         of(EDGE) * news.under.min(2) as f32
     };
-    let (aside, above, after) = match news.cut {
-        Cut::Loose => (of(13.0), of(9.0), of(13.0)),
-        Cut::Row if news.reply.is_some() => (of(13.0), of(13.0), of(13.0)),
-        Cut::Row => (of(13.0), of(10.0), of(10.0)),
-        Cut::Kept => (of(11.0), of(9.0), of(9.0)),
+    let (aside, above, end, after) = match news.cut {
+        Cut::Loose | Cut::Row => (of(12.0), of(12.0), of(14.0), of(13.0)),
+        Cut::Kept => (of(10.0), of(3.0), of(10.0), of(6.0)),
     };
-    let inner = (width - 2.0 * aside).max(1.0);
+    let side = of(LEAD);
+    let has_a_lead = match news.cut {
+        Cut::Loose => true,
+        Cut::Row => news.icon.is_some() || news.art.is_some() || news.symbol.is_some(),
+        Cut::Kept => news.symbol.is_some(),
+    };
 
-    let head = Rect::new(aside, above, inner, of(HEAD));
+    let side = match news.cut {
+        Cut::Kept => of(TITLE_LINE),
+        Cut::Loose | Cut::Row => side,
+    };
+    let lead = has_a_lead.then(|| Rect::new(aside, above, side, side));
+
+    let left = match news.cut {
+        Cut::Kept => of(TEXT_OF_WHAT_WAS_MISSED),
+        Cut::Loose | Cut::Row => aside + lead.map_or(0.0, |_| side + of(AFTER_THE_LEAD)),
+    };
+    let inner = (width - left - end).max(1.0);
     let mut y = above;
-
-    if news.cut == Cut::Loose {
-        y += head.height + of(4.0);
-    }
-
-    let face = news.art.as_ref().filter(|art| !art.is_wide);
-    let side = of(if news.cut == Cut::Loose { 40.0 } else { 32.0 });
-
-    let art = face.map(|_| Rect::new(aside, y, side, side));
-    let taken = art.map_or(0.0, |art| art.width + of(10.0));
     let is_beside = news.cut == Cut::Loose
-        && face.is_some()
         && news.share.is_none()
         && !news.acts.is_empty()
         && news.acts.iter().all(|act| act.is_the_icon_alone);
@@ -1468,45 +1457,44 @@ fn laid<M>(news: &News<M>, width: f32, measure: &Measure) -> Laid {
         0.0
     };
 
-    let column = (inner - taken - beside).max(1.0);
-
+    let column = (inner - beside).max(1.0);
     let title_line = tall_of_a_line(Size::Plain, TITLE_LINE, measure);
     let body_line = tall_of_a_line(Size::Plain, BODY_LINE, measure);
     let small_line = tall_of_a_line(Size::Small, SMALL_LINE, measure);
 
-    let (titles, bodies, title_tall) = match news.cut {
-        Cut::Loose if news.is_whole => (MOST_LINES, MOST_LINES, title_line),
-        Cut::Loose => (2, SHOWN_WHOLE, title_line),
-        Cut::Row => (1, 1, body_line),
-        Cut::Kept => (1, 2, body_line),
+    let (titles, bodies) = match news.cut {
+        _ if news.is_whole => (MOST_LINES, MOST_LINES),
+        Cut::Loose => (2, SHOWN_WHOLE),
+        Cut::Row | Cut::Kept => (1, 1),
     };
-    let kept_for_the_age = match news.cut {
-        Cut::Loose => 0.0,
-        Cut::Row | Cut::Kept => measure.width_in(Size::Small, &news.age).max(of(CLOSE)) + of(8.0),
-    };
-    let body = if news.share.is_some() { "" } else { &news.body };
+    let for_the_title = (column - wide_of_the_age(news, measure)).max(1.0);
 
     let (title, _) = clamped(
         measure,
         Size::Plain,
         true,
         &news.title,
-        (column - kept_for_the_age).max(1.0),
+        for_the_title,
         titles,
     );
-    let (body, is_cut) = clamped(measure, Size::Plain, false, body, column, bodies);
+    let (body, is_cut) = clamped(measure, Size::Plain, false, &news.body, column, bodies);
 
-    let words_tall = title.len() as f32 * title_tall + body.len() as f32 * body_line;
-    let words = Rect::new(aside + taken, y, column, words_tall);
-
+    let words_tall = title.len() as f32 * title_line + body.len() as f32 * body_line;
     let row_tall = words_tall
-        .max(art.map_or(0.0, |art| art.height))
+        .max(lead.map_or(0.0, |lead| lead.height))
         .max(if is_beside { of(BUTTON) } else { 0.0 });
+
+    let words = Rect::new(
+        left,
+        y + ((row_tall - words_tall) / 2.0).floor(),
+        column,
+        words_tall,
+    );
 
     let mut acts = Vec::new();
 
     if is_beside {
-        let mut x = aside + inner - beside + of(8.0);
+        let mut x = left + inner - beside + of(8.0);
 
         for _ in &news.acts {
             acts.push(Rect::new(
@@ -1524,34 +1512,26 @@ fn laid<M>(news: &News<M>, width: f32, measure: &Measure) -> Laid {
     let view = news
         .art
         .as_ref()
-        .filter(|art| art.is_wide && news.cut == Cut::Loose)
+        .filter(|art| art.is_wide && (news.cut == Cut::Loose || news.is_whole))
         .map(|art| {
             let size = art.picture.size;
             let tall = (inner * size.height.max(1) as f32 / size.width.max(1) as f32).round();
 
-            y += of(8.0);
+            y += of(10.0);
 
-            let view = Rect::new(aside, y, inner, tall);
+            let view = Rect::new(left, y, inner, tall);
 
             y += tall;
             view
         });
 
     let track = news.share.map(|_| {
-        y += of(9.0);
+        y += of(10.0);
 
-        let track = Rect::new(aside, y, inner, of(TRACK));
+        let track = Rect::new(left, y, inner, of(SHARE));
 
         y += track.height;
         track
-    });
-    let told = (news.share.is_some() && !news.body.is_empty()).then(|| {
-        y += of(6.0);
-
-        let told = Rect::new(aside, y, inner, small_line);
-
-        y += told.height;
-        told
     });
 
     let has_a_link = news.more.is_some()
@@ -1559,49 +1539,43 @@ fn laid<M>(news: &News<M>, width: f32, measure: &Measure) -> Laid {
     let link = has_a_link.then(|| {
         y += of(if news.more.is_some() { 8.0 } else { 6.0 });
 
-        let link = Rect::new(aside, y, inner, small_line);
+        let link = Rect::new(left, y, inner, small_line);
 
         y += link.height;
         link
     });
 
+    if !is_beside && !news.acts.is_empty() {
+        y += of(10.0);
+
+        acts = laid_acts(&news.acts, left, y, inner, measure);
+        y = acts.last().map_or(y, Rect::bottom);
+    }
+
     let reply = news.reply.as_ref().map(|_| {
         y += of(10.0);
 
-        let reply = Rect::new(aside, y, inner, of(FIELD));
+        let reply = Rect::new(left, y, inner, of(FIELD));
 
         y += reply.height;
         reply
     });
 
-    if !is_beside && !news.acts.is_empty() {
-        y += of(if news.cut == Cut::Kept { 8.0 } else { 10.0 });
-
-        let (left, wide) = match news.cut {
-            Cut::Kept => (aside + taken, inner - taken),
-            Cut::Loose | Cut::Row => (aside, inner),
-        };
-
-        acts = laid_acts(&news.acts, left, y, wide, measure);
-        y = acts.last().map_or(y, Rect::bottom);
-    }
-
     y += after;
 
     Laid {
         edges,
-        head,
-        art,
+        lead,
+        is_cut,
         words,
         title,
         body,
         view,
         track,
-        told,
         link,
         reply,
         acts,
-        tall: edges + y + of(below(news)),
+        tall: edges + y,
     }
 }
 
@@ -1624,11 +1598,11 @@ mod tests {
             title: "Ada".to_owned(),
             body: "Lunch at one".to_owned(),
             is_whole: false,
+            holds_more: false,
             art: None,
             share,
             acts: Vec::new(),
             reply: None,
-            left: None,
             under: 0,
             more: None,
             pressed: None,
@@ -1655,10 +1629,10 @@ mod tests {
             }
 
             let copying = laid(&news(Cut::Loose, Some(0.4)), 380.0, &measure);
-            let told = copying.told.expect("how far it is, is not told");
+            let track = copying.track.expect("how far it is, is not shown");
 
-            assert!(told.height >= measure.letters(Size::Small).height);
-            assert!(copying.tall >= told.bottom());
+            assert!(track.y >= copying.words.bottom());
+            assert!(copying.tall >= track.bottom());
         }
     }
 }

@@ -10,7 +10,7 @@ use std::{
 
 use vde_core::Edge;
 use vde_toolkit::{
-    App, Desk, Element, Left, Lifting, Pile,
+    App, Desk, Element, Lifting, Pile,
     config::{Corner, Part, Settings},
 };
 
@@ -90,7 +90,7 @@ fn past_the_most_shown_the_rest_wait_at_the_far_end_from_the_corner() {
     pinned(&app, "", "First", &[]);
     pinned(&app, "", "Second", &[]);
 
-    assert_eq!(titles(&app.view()), ["1 more waiting", "First"]);
+    assert_eq!(titles(&app.view()), ["1 more", "First"]);
 }
 
 #[test]
@@ -118,11 +118,8 @@ fn time_rests_for_what_the_pointer_is_over_and_for_no_other() {
     let mut desk = Desk::default();
     let first = pinned(&app, "", "First", &[]);
     let second = pinned(&app, "", "Second", &[]);
-    let rests = |app: &Notifications, id| {
-        app.board.shown(Sort::Notices).into_iter().any(|seen| {
-            seen.notice.id == id && matches!(seen.left, Some(vde_toolkit::Left::Rests(_)))
-        })
-    };
+    let rests =
+        |app: &Notifications, id| matches!(app.board.ends_and_rests(id), Some((None, Some(_))));
 
     app.update(Message::Rests(Rested::One(first), true), &mut desk);
 
@@ -145,8 +142,8 @@ fn what_is_typed_into_a_notice_is_sent_to_who_asked_and_the_keys_are_given_back(
     app.update(Message::Write(id, "  Yes, I did  ".to_owned()), &mut desk);
 
     assert!(matches!(
-        app.board.shown(Sort::Notices)[0].left,
-        Some(vde_toolkit::Left::Rests(_))
+        app.board.ends_and_rests(id),
+        Some((None, Some(_)))
     ));
 
     app.update(Message::Send(id), &mut desk);
@@ -197,7 +194,12 @@ fn resting(app: &Notifications) -> Vec<bool> {
     app.board
         .shown(Sort::Notices)
         .iter()
-        .map(|seen| matches!(seen.left, Some(Left::Rests(_))))
+        .map(|seen| {
+            matches!(
+                app.board.ends_and_rests(seen.notice.id),
+                Some((None, Some(_)))
+            )
+        })
         .collect()
 }
 

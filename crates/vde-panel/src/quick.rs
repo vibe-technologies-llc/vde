@@ -16,13 +16,15 @@ use vde_connections::{
 };
 use vde_dates::{Dates, Place, is_warm_at, warmth_changes_after};
 use vde_status::{Battery, Light, LightsShown, Link, Network, Of, Playing, PowerProfiles, Sound};
+use vde_taskbar::{icon_of_a_tile, name_of_a_tile};
 use vde_toolkit::{
-    Awaited, Chip, Element, Heed, Lead, Leaf, Post, Quick as Part, Slider, Switch, Title,
-    config::{Aeroplane, NightLight, QuickMenu, QuickPart, QuickTile, Settings},
-    sheet::{Change, Group, Sheet},
+    Area, Awaited, Chip, Element, Ground, Heed, Lead, Leaf, Menus, Post, Quick as Part, Room,
+    Slider, Square, Switch,
+    config::{self, Aeroplane, NightLight, QuickPart, QuickTile, Settings},
+    sheet::Change,
     theme::Appearance,
     wayland::Knob,
-    widgets::Icon,
+    widgets::{Entry, Icon},
 };
 use vde_words::common;
 
@@ -30,6 +32,7 @@ use crate::{
     Message,
     faces::Faces,
     flight::{Antennas, Flight},
+    menus::entry,
     playing::{Block, Sought},
     power, words,
 };
@@ -57,14 +60,12 @@ pub enum Page {
     Bluetooth,
     Sound,
     Power,
-    Edit,
 }
 
 #[derive(Clone, Debug)]
 pub enum Asked {
     Go(Page),
     Unfold(Option<Fold>),
-    ShowPlayers(bool),
     ChoosePlayer(String),
     Seek(String, Duration),
     Brighten(String, f32),
@@ -99,7 +100,6 @@ pub struct Seen<'a> {
 pub struct Quick {
     pub page: Page,
     pub flight: Flight,
-    shows_players: bool,
     unfolded: Option<Fold>,
     chosen: Option<String>,
     paused_here: Option<String>,
@@ -129,10 +129,10 @@ impl Night {
 
     fn about(&self) -> String {
         match self {
-            Self::Off => said_of(false).to_owned(),
+            Self::Off => String::new(),
             Self::Warm { until: Some(until) } => words::until(until),
             Self::Later { from: Some(from) } => words::from_then(from),
-            Self::Warm { until: None } | Self::Later { from: None } => said_of(true).to_owned(),
+            Self::Warm { until: None } | Self::Later { from: None } => common::on().to_owned(),
         }
     }
 }
@@ -146,7 +146,6 @@ impl Page {
             Self::Bluetooth => "bluetooth",
             Self::Sound => "sound",
             Self::Power => "power",
-            Self::Edit => "edit",
         }
     }
 }
@@ -155,7 +154,6 @@ impl Quick {
     pub fn go(&mut self, page: Page) {
         self.page = page;
         self.unfolded = None;
-        self.shows_players = false;
     }
 
     pub fn close(&mut self) {
@@ -168,13 +166,8 @@ impl Quick {
         self.unfolded = fold;
     }
 
-    pub fn show_players(&mut self, shows: bool) {
-        self.shows_players = shows;
-    }
-
     pub fn choose(&mut self, player: String) {
         self.chosen = Some(player);
-        self.shows_players = false;
     }
 
     pub fn paused_here(&mut self, player: String) {
@@ -304,8 +297,6 @@ impl Quick {
                     Message::OpenTheSettings("Power and lock"),
                 ),
             )]),
-
-            Page::Edit => Element::stacked(vec![arriving("edit", editing(seen.settings, back()))]),
         };
 
         Leaf {
@@ -316,14 +307,18 @@ impl Quick {
     }
 
     fn home(&self, seen: &Seen<'_>) -> Element<Message> {
-        const AROUND: f32 = 10.0;
-        const BETWEEN: f32 = 8.0;
+        const BETWEEN: f32 = 10.0;
+        const AROUND: Room = Room {
+            before: 10.0,
+            after: 10.0,
+            above: 12.0,
+            below: 8.0,
+        };
 
         let block = self.current(seen.playing).map(|current| {
             Block {
                 current,
                 all: seen.playing,
-                shows_all: self.shows_players,
                 sought: self.sought.as_ref(),
                 faces: seen.faces,
                 now: seen.now,
@@ -334,7 +329,6 @@ impl Quick {
 
         let is_wanted = |part| seen.settings.quick_menu.parts.contains(&part);
         let volume = volume(seen.sound).filter(|_| is_wanted(QuickPart::Volume));
-        let keeps_room = volume.is_some();
 
         let mut made = [
             (QuickPart::Player, block),
@@ -343,7 +337,7 @@ impl Quick {
                 (!tiles.is_empty()).then(|| Part::Pairs(tiles).into()),
             ),
             (QuickPart::Volume, volume),
-            (QuickPart::Brightness, self.brightness(keeps_room)),
+            (QuickPart::Brightness, self.brightness()),
         ];
 
         let parts = in_runs(&seen.settings.quick_menu.parts)
@@ -367,9 +361,14 @@ impl Quick {
             .flat_map(|part| [Element::gap(BETWEEN), part])
             .skip(1)
             .collect();
+        let body = Area {
+            menu: Some(menu_of_the_page()),
+            ground: Ground::Backdrop,
+            ..Area::of("quick settings", Element::stacked(body))
+        };
 
         Element::stacked(vec![
-            Element::around(AROUND, AROUND, Element::stacked(body)),
+            Element::with_room(AROUND, body.into()),
             Part::Footed(foot(seen)).into(),
         ])
     }
@@ -385,102 +384,103 @@ impl Quick {
 
     fn tiles_of(&self, tile: QuickTile, seen: &Seen<'_>) -> Vec<Element<Message>> {
         let antennas = antennas(seen);
-        let switched = |icon, name: &str, is_on: bool, means| {
-            toggle(icon, name, said_of(is_on), is_on, Some(means), None)
+        let size = seen.settings.quick_menu.size_of(tile);
+        let plain = |name: &str| Switch {
+            size,
+            icon: icon_of_a_tile(tile),
+            name: name.to_owned(),
+            about: String::new(),
+            is_on: false,
+            is_working: false,
+            failed: None,
+            means: None,
+            deeper: None,
+            menu: Some(menu_of_a_tile(tile)),
         };
-        let pressed = |icon, name: &str, knob| {
-            let means = Message::Quick(Asked::Takes(knob));
-
-            toggle(
-                icon,
-                name,
-                words::quick_take_one(),
-                false,
-                Some(means),
-                None,
-            )
+        let named = || plain(name_of_a_tile(tile));
+        let switched = |is_on: bool, means| Switch {
+            is_on,
+            means: Some(means),
+            ..named()
+        };
+        let pressed = |knob| Switch {
+            about: words::quick_take_one().to_owned(),
+            means: Some(Message::Quick(Asked::Takes(knob))),
+            ..named()
         };
 
         let tile = match tile {
             QuickTile::Network => {
+                let cable = || Switch {
+                    icon: Icon::Cable,
+                    ..plain(common::network())
+                };
                 let network = match antennas.wifi {
-                    Some(is_on) => Some(wifi_tile(is_on, seen)),
-                    None => seen.network.map(cable_tile),
+                    Some(is_on) => Some(wifi_tile(is_on, seen, named())),
+                    None => seen.network.map(|network| cable_tile(network, cable())),
                 };
                 let waiting_cable = seen
                     .network
                     .filter(|_| antennas.wifi.is_some() && seen.air.has_a_cable_waiting())
-                    .map(cable_tile);
+                    .map(|network| cable_tile(network, cable()));
 
-                return network.into_iter().chain(waiting_cable).collect();
+                return network
+                    .into_iter()
+                    .chain(waiting_cable)
+                    .map(Element::from)
+                    .collect();
             }
 
-            QuickTile::Bluetooth => seen.teeth.state().map(|_| bluetooth_tile(seen.teeth)),
-            QuickTile::Tunnels => antennas.wifi.and_then(|_| tunnels_tile(seen.air)),
+            QuickTile::Bluetooth => seen
+                .teeth
+                .state()
+                .map(|_| bluetooth_tile(seen.teeth, named())),
+            QuickTile::Tunnels => antennas.wifi.and_then(|_| tunnels_tile(seen.air, named())),
 
             QuickTile::Airplane => antennas.are_any().then(|| {
                 let is_on = self.flight.is_on(antennas);
 
-                awaited_tile(
-                    (Icon::Airplane, Icon::Airplane),
-                    (words::aeroplane(), said_of(is_on).to_owned()),
-                    (is_on, self.flight.awaited()),
-                    |is_on| Message::Quick(Asked::Fly(is_on)),
-                    None,
-                )
+                awaited_tile(named(), (is_on, self.flight.awaited()), |is_on| {
+                    Message::Quick(Asked::Fly(is_on))
+                })
             }),
 
             QuickTile::NightLight => {
                 let is_warmed = seen.night != Night::Off;
 
-                Some(toggle(
-                    Icon::Moon,
-                    words::night_light(),
-                    seen.night.about(),
-                    is_warmed,
-                    Some(Message::Quick(Asked::Warm(!is_warmed))),
-                    None,
-                ))
+                Some(Part::Switch(Switch {
+                    about: seen.night.about(),
+                    ..switched(is_warmed, Message::Quick(Asked::Warm(!is_warmed)))
+                }))
             }
 
-            QuickTile::Quiet => Some(switched(
-                Icon::Hushed,
-                common::do_not_disturb(),
+            QuickTile::Quiet => Some(Part::Switch(switched(
                 seen.is_quiet,
                 Message::Quiet(!seen.is_quiet),
-            )),
+            ))),
 
-            QuickTile::StaysLit => Some(switched(
-                Icon::Sun,
-                words::part_stays_lit(),
+            QuickTile::StaysLit => Some(Part::Switch(switched(
                 seen.stays_lit,
                 Message::StayLit(!seen.stays_lit),
-            )),
+            ))),
 
             QuickTile::Dark => {
                 let is_dark = seen.settings.appearance == Appearance::Dark;
 
-                Some(switched(
-                    Icon::Look,
-                    words::quick_dark(),
+                Some(Part::Switch(switched(
                     is_dark,
                     turned_dark(!is_dark).into(),
-                ))
+                )))
             }
 
-            QuickTile::Screenshot => Some(pressed(
-                Icon::Camera,
-                words::quick_screenshot(),
-                Knob::Picture,
-            )),
-
-            QuickTile::Recording => Some(pressed(Icon::Film, words::quick_recording(), Knob::Film)),
+            QuickTile::Screenshot => Some(Part::Switch(pressed(Knob::Picture))),
+            QuickTile::Recording => Some(Part::Switch(pressed(Knob::Film))),
         };
 
-        tile.into_iter().collect()
+        tile.map(Element::from).into_iter().collect()
     }
 
-    fn brightness(&self, keeps_room: bool) -> Option<Element<Message>> {
+    fn brightness(&self) -> Option<Element<Message>> {
         let are_several = self.lights.all().len() > 1;
 
         let brightness: Vec<Element<Message>> = self
@@ -516,7 +516,7 @@ impl Quick {
                         Message::Quick(Asked::Brighten(screen.clone(), share as f32))
                     }),
                     end: None,
-                    keeps_room,
+                    keeps_room: true,
                 });
 
                 Element::gliding(key, slider.into())
@@ -575,74 +575,47 @@ fn turned_dark(is_dark: bool) -> Change {
     })
 }
 
-fn editing(settings: &Settings, back: Message) -> Element<Message> {
-    const AROUND: f32 = 10.0;
-    const AROUND_THE_TITLE: f32 = 8.0;
-    const TALLEST: f32 = 560.0;
-
-    let mut sheet = Sheet::of(settings);
-
-    let parts = sheet.in_order(
-        &QuickPart::ALL.map(|part| (part, name_of_a_part(part))),
-        |settings| &mut settings.quick_menu.parts,
-    );
-    let tiles = sheet.in_order(
-        &QuickTile::ALL.map(|tile| (tile, name_of_a_tile(tile))),
-        |settings| &mut settings.quick_menu.tiles,
-    );
-    let usual = Change::by(|settings| settings.quick_menu = QuickMenu::default());
-
-    sheet.group(words::quick_what_is_in_it(), parts);
-    sheet.group(words::quick_buttons(), tiles);
-
-    let title = Part::Title(Title {
-        name: words::edit_this_menu().to_owned(),
-        back: Some(back),
-        turned: None,
-        working: None,
-    });
-    let groups = sheet.groups.into_iter().map(Group::view).collect();
-
-    Element::stacked(vec![
-        Element::around(AROUND_THE_TITLE, AROUND_THE_TITLE, title.into()),
-        Element::no_taller_than(
-            TALLEST,
-            "edited quick menu",
-            Element::around(AROUND, 0.0, Element::column(groups)),
-        ),
-        Element::around(
-            AROUND,
-            AROUND,
-            Element::row(vec![
-                Element::Spread,
-                Element::button(words::as_at_first(), usual.into()),
-            ]),
-        ),
-    ])
+fn customize(tile: Option<QuickTile>) -> Entry<Message> {
+    entry(
+        Icon::Sliders,
+        words::customize_in_settings().to_owned(),
+        Message::ArrangeTheQuickSettings(tile),
+    )
 }
 
-fn name_of_a_part(part: QuickPart) -> &'static str {
-    match part {
-        QuickPart::Player => words::quick_player(),
-        QuickPart::Tiles => words::quick_buttons(),
-        QuickPart::Volume => words::quick_volume(),
-        QuickPart::Brightness => common::brightness(),
-    }
+fn menu_of_the_page() -> Menus<Message> {
+    Rc::new(|| vec![vec![customize(None)]])
 }
 
-fn name_of_a_tile(tile: QuickTile) -> &'static str {
-    match tile {
-        QuickTile::Network => common::network(),
-        QuickTile::Bluetooth => common::bluetooth(),
-        QuickTile::Tunnels => "VPN",
-        QuickTile::Airplane => words::aeroplane(),
-        QuickTile::NightLight => words::night_light(),
-        QuickTile::Quiet => common::do_not_disturb(),
-        QuickTile::StaysLit => words::part_stays_lit(),
-        QuickTile::Dark => words::quick_dark(),
-        QuickTile::Screenshot => words::quick_screenshot(),
-        QuickTile::Recording => words::quick_recording(),
+fn menu_of_a_tile(tile: QuickTile) -> Menus<Message> {
+    const fn page_of(tile: QuickTile) -> Option<config::Page> {
+        match tile {
+            QuickTile::Network => Some(config::Page::Network),
+            QuickTile::Bluetooth => Some(config::Page::Bluetooth),
+            QuickTile::Tunnels => Some(config::Page::Vpn),
+            QuickTile::NightLight => Some(config::Page::Screens),
+            QuickTile::Quiet => Some(config::Page::Notifications),
+            QuickTile::StaysLit => Some(config::Page::Rest),
+            QuickTile::Dark => Some(config::Page::Appearance),
+            QuickTile::Screenshot | QuickTile::Recording => Some(config::Page::Pictures),
+            QuickTile::Airplane => None,
+        }
     }
+
+    Rc::new(move || {
+        let settings = page_of(tile).map(|page| {
+            entry(
+                Icon::Settings,
+                words::item_settings(name_of_a_tile(tile)),
+                Message::OpenTheSettings(page.id()),
+            )
+        });
+
+        vec![settings.into_iter().collect(), vec![customize(Some(tile))]]
+            .into_iter()
+            .filter(|group: &Vec<Entry<Message>>| !group.is_empty())
+            .collect()
+    })
 }
 
 pub fn antennas(seen: &Seen<'_>) -> Antennas {
@@ -662,67 +635,44 @@ fn arriving(name: &'static str, page: Element<Message>) -> Element<Message> {
     Part::Arriving(name, 1, page).into()
 }
 
-fn wifi_tile(is_on: bool, seen: &Seen<'_>) -> Element<Message> {
+fn wifi_tile(is_on: bool, seen: &Seen<'_>, tile: Switch<Message>) -> Part<Message> {
     let about = match (is_on, seen.network) {
-        (false, _) => common::off().to_owned(),
+        (false, _) => String::new(),
         (true, Some(network)) => about_the_wifi(network),
         (true, None) => common::on().to_owned(),
     };
+    let is_to_be_on = seen.air.wifi().is_on(is_on);
 
-    awaited_tile(
-        (Icon::Strong, Icon::Cut),
-        ("Wi-Fi", about),
-        (is_on, seen.air.wifi()),
-        |is_on| Message::Network(network::Asked::Turn(is_on)),
-        Some(Message::Quick(Asked::Go(Page::Wifi))),
-    )
+    let tile = Switch {
+        icon: if is_to_be_on { Icon::Strong } else { Icon::Cut },
+        about,
+        deeper: Some(Message::Quick(Asked::Go(Page::Wifi))),
+        ..tile
+    };
+
+    awaited_tile(tile, (is_on, seen.air.wifi()), |is_on| {
+        Message::Network(network::Asked::Turn(is_on))
+    })
 }
 
 fn awaited_tile(
-    (on, off): (Icon, Icon),
-    (name, about): (&str, String),
+    tile: Switch<Message>,
     (is_on, awaited): (bool, &Awaited),
     turned: impl FnOnce(bool) -> Message,
-    deeper: Option<Message>,
-) -> Element<Message> {
+) -> Part<Message> {
     let is_on = awaited.is_on(is_on);
+    let about = awaited
+        .word_or_what_failed()
+        .map_or_else(|| tile.about.clone(), str::to_owned);
 
     Part::Switch(Switch {
-        icon: if is_on { on } else { off },
-        name: name.to_owned(),
-        about: awaited.word_or_what_failed().map_or(about, str::to_owned),
+        about,
         is_on,
         is_working: awaited.is_working(),
         failed: awaited.failed().map(str::to_owned),
         means: Some(turned(!is_on)),
-        deeper,
+        ..tile
     })
-    .into()
-}
-
-fn toggle(
-    icon: Icon,
-    name: &str,
-    about: impl Into<String>,
-    is_on: bool,
-    means: Option<Message>,
-    deeper: Option<Message>,
-) -> Element<Message> {
-    Part::Switch(Switch {
-        icon,
-        name: name.to_owned(),
-        about: about.into(),
-        is_on,
-        is_working: false,
-        failed: None,
-        means,
-        deeper,
-    })
-    .into()
-}
-
-fn said_of(is_on: bool) -> &'static str {
-    if is_on { common::on() } else { common::off() }
 }
 
 fn about_the_wifi(network: &Network) -> String {
@@ -733,7 +683,7 @@ fn about_the_wifi(network: &Network) -> String {
     }
 }
 
-fn cable_tile(network: &Network) -> Element<Message> {
+fn cable_tile(network: &Network, tile: Switch<Message>) -> Part<Message> {
     let is_wired = network.link == Link::Wired;
     let about = match network.link {
         Link::Wired => words::by_cable().to_owned(),
@@ -742,38 +692,40 @@ fn cable_tile(network: &Network) -> Element<Message> {
     };
     let go = Message::Quick(Asked::Go(Page::Tunnels));
 
-    toggle(
-        Icon::Cable,
-        common::network(),
+    Part::Switch(Switch {
         about,
-        is_wired,
-        Some(go.clone()),
-        Some(go),
-    )
+        is_on: is_wired,
+        means: Some(go.clone()),
+        deeper: Some(go),
+        ..tile
+    })
 }
 
-fn bluetooth_tile(teeth: &Teeth) -> Element<Message> {
+fn bluetooth_tile(teeth: &Teeth, tile: Switch<Message>) -> Part<Message> {
     let is_on = teeth.state().is_some_and(|state| state.is_on);
     let joined = teeth
         .state()
-        .and_then(|state| state.peers.iter().find(|peer| peer.is_joined));
+        .and_then(|state| state.peers.iter().find(|peer| peer.is_joined))
+        .filter(|_| is_on);
+    let is_to_be_on = teeth.turning().is_on(is_on);
 
-    let about = if is_on {
-        joined.map_or_else(|| common::on().to_owned(), |peer| peer.name.clone())
-    } else {
-        common::off().to_owned()
+    let tile = Switch {
+        icon: if is_to_be_on {
+            Icon::Bluetooth
+        } else {
+            Icon::NoBluetooth
+        },
+        about: joined.map_or_else(String::new, |peer| peer.name.clone()),
+        deeper: Some(Message::Quick(Asked::Go(Page::Bluetooth))),
+        ..tile
     };
 
-    awaited_tile(
-        (Icon::Bluetooth, Icon::NoBluetooth),
-        (common::bluetooth(), about),
-        (is_on, teeth.turning()),
-        |is_on| Message::Bluetooth(bluetooth::Asked::Turn(is_on)),
-        Some(Message::Quick(Asked::Go(Page::Bluetooth))),
-    )
+    awaited_tile(tile, (is_on, teeth.turning()), |is_on| {
+        Message::Bluetooth(bluetooth::Asked::Turn(is_on))
+    })
 }
 
-fn tunnels_tile(air: &Air) -> Option<Element<Message>> {
+fn tunnels_tile(air: &Air, tile: Switch<Message>) -> Option<Part<Message>> {
     let go = Message::Quick(Asked::Go(Page::Tunnels));
 
     if air.around()?.tunnels.is_empty() {
@@ -781,30 +733,37 @@ fn tunnels_tile(air: &Air) -> Option<Element<Message>> {
     }
 
     let Some(tunnel) = air.tunnel_of_the_tile() else {
-        return Some(toggle(
-            Icon::Shield,
-            "VPN",
-            common::off(),
-            false,
-            Some(go.clone()),
-            Some(go),
-        ));
+        return Some(Part::Switch(Switch {
+            means: Some(go.clone()),
+            deeper: Some(go),
+            ..tile
+        }));
     };
     let about = match air.standing(tunnel) {
         Some(standing) if !matches!(standing.tone, vde_toolkit::Tone::Accent) => {
             standing.first.to_owned()
         }
 
-        _ => tunnel.name.clone(),
+        _ if tunnel.is_on() => tunnel.name.clone(),
+        _ => String::new(),
     };
     let turned = Message::Network(network::Asked::Turned(Box::new(tunnel.clone())));
 
+    let tile = Switch {
+        icon: if tunnel.is_on() {
+            Icon::Shield
+        } else {
+            Icon::Unshielded
+        },
+        about,
+        deeper: Some(go),
+        ..tile
+    };
+
     Some(awaited_tile(
-        (Icon::Shield, Icon::Shield),
-        ("VPN", about),
+        tile,
         (tunnel.is_on(), &air.tunnel(&tunnel.name)),
         |_| turned,
-        Some(go),
     ))
 }
 
@@ -851,39 +810,50 @@ fn listening(sound: Option<&Sound>) -> Option<Element<Message>> {
 
 fn foot(seen: &Seen<'_>) -> Element<Message> {
     let power = || Message::Quick(Asked::Go(Page::Power));
-    let battery = seen.battery.map(|battery| {
+    let charge = seen.battery.map(|battery| {
         let (icon, tone) = power::sign_in_the_foot(battery);
+        let (share, aside) = power::told_in_the_foot(battery);
 
-        Part::Chip(Chip {
+        Chip {
             icon: Some(icon),
             is_flat: true,
             tone,
-            ..Chip::of(power::told_in_the_foot(battery), power())
-        })
-        .into()
+            aside,
+            ..Chip::of(share, power())
+        }
     });
-    let profile = seen
-        .profiles
-        .filter(|profiles| !profiles.offered.is_empty())
-        .map(|profiles| {
-            Part::Chip(Chip {
-                after: Some(Icon::Right),
-                ..Chip::of(PowerProfiles::label_of(&profiles.active), power())
-            })
-            .into()
-        });
-    let settings = Element::icon(Icon::Settings, Some(Message::OpenTheSettings("")));
+    let profile = || {
+        let profiles = seen
+            .profiles
+            .filter(|profiles| !profiles.offered.is_empty())?;
+
+        Some(Chip {
+            icon: Some(power::icon_of_a_profile(&profiles.active)),
+            is_flat: true,
+            ..Chip::of(PowerProfiles::label_of(&profiles.active), power())
+        })
+    };
+
+    let first = charge
+        .or_else(profile)
+        .map(|chip| Element::from(Part::Chip(chip)));
+    let signs = Part::Signs(vec![
+        Square {
+            icon: Icon::Pencil,
+            means: Some(Message::ArrangeTheQuickSettings(None)),
+            told: words::customize_in_settings().to_owned(),
+        },
+        Square {
+            icon: Icon::Settings,
+            means: Some(Message::OpenTheSettings("")),
+            told: common::settings().to_owned(),
+        },
+    ]);
 
     Element::row(
-        battery
+        first
             .into_iter()
-            .chain([Element::Spread])
-            .chain(profile)
-            .chain([
-                Element::icon(Icon::Pencil, Some(Message::Quick(Asked::Go(Page::Edit))))
-                    .told(words::edit_this_menu()),
-                settings.told(common::settings()),
-            ])
+            .chain([Element::Spread, signs.into()])
             .collect(),
     )
 }
@@ -928,12 +898,14 @@ mod tests {
         Sound, Timeline, Told, Tunnel,
     };
     use vde_toolkit::{
-        Desk, Element, Quick as Part,
-        config::{Hours, NightLight, Settings, When},
+        Desk, Element, Menus, Quick as Part,
+        config::{Hours, NightLight, QuickTile, Settings, When},
         widgets::Icon,
     };
 
-    use super::{Asked, Night, Page, Quick, Seen, listening, volume};
+    use super::{
+        Asked, Night, Page, Quick, Seen, listening, menu_of_a_tile, menu_of_the_page, volume,
+    };
     use crate::Message;
 
     struct Computer {
@@ -1048,6 +1020,8 @@ mod tests {
                 }
             }
 
+            Element::Area(area) => parts(&area.inner, into),
+
             Element::Around(_, inner)
             | Element::Middle(inner)
             | Element::AtMost(_, inner)
@@ -1101,9 +1075,9 @@ mod tests {
         assert_eq!(
             tiles(&quick, &computer),
             [
-                ("Night light".to_owned(), "Off".to_owned(), false),
-                ("Do not disturb".to_owned(), "Off".to_owned(), false),
-                ("Keep screen on".to_owned(), "Off".to_owned(), false)
+                ("Night light".to_owned(), String::new(), false),
+                ("Do not disturb".to_owned(), String::new(), false),
+                ("Keep screen on".to_owned(), String::new(), false)
             ]
         );
 
@@ -1125,13 +1099,7 @@ mod tests {
 
         assert_eq!(
             names(&computer),
-            [
-                "Wi-Fi",
-                "Airplane mode",
-                "Night light",
-                "Do not disturb",
-                "Keep screen on"
-            ]
+            ["Wi-Fi", "Night light", "Do not disturb", "Keep screen on"]
         );
 
         let mut bluetooth = Bluetooth::default();
@@ -1146,12 +1114,58 @@ mod tests {
             [
                 "Wi-Fi",
                 "Bluetooth",
-                "Airplane mode",
                 "Night light",
                 "Do not disturb",
                 "Keep screen on"
             ]
         );
+    }
+
+    #[test]
+    fn a_right_click_leads_to_the_page_in_settings_and_from_a_tile_to_that_tile() {
+        let means = |menu: Menus<Message>| -> Vec<Message> {
+            menu()
+                .into_iter()
+                .flatten()
+                .map(|entry| entry.means)
+                .collect()
+        };
+
+        assert!(matches!(
+            means(menu_of_the_page()).as_slice(),
+            [Message::ArrangeTheQuickSettings(None)]
+        ));
+        assert!(matches!(
+            means(menu_of_a_tile(QuickTile::Bluetooth)).as_slice(),
+            [
+                Message::OpenTheSettings("Bluetooth"),
+                Message::ArrangeTheQuickSettings(Some(QuickTile::Bluetooth))
+            ]
+        ));
+    }
+
+    #[test]
+    fn a_tile_that_is_switched_keeps_its_place() {
+        let quick = Quick::default();
+        let mut computer = Computer::bare();
+        let names = |computer: &Computer| -> Vec<String> {
+            tiles(&quick, computer)
+                .into_iter()
+                .map(|(name, ..)| name)
+                .collect()
+        };
+
+        computer.network = Some(network(Link::Cut, "", Some(false)));
+
+        let before = names(&computer);
+
+        computer.network = Some(network(
+            Link::Wireless { strength: 80 },
+            "Cabin",
+            Some(true),
+        ));
+
+        assert_eq!(names(&computer), before);
     }
 
     #[test]
@@ -1246,7 +1260,7 @@ mod tests {
         assert_eq!(about_at(&night_light, 12), "From 20:00");
         assert_eq!(about_at(&night_light, 23), "Until 07:00");
         assert_eq!(about_at(&always, 12), "On");
-        assert_eq!(about_at(&NightLight::default(), 23), "Off");
+        assert_eq!(about_at(&NightLight::default(), 23), "");
     }
 
     #[test]
@@ -1254,11 +1268,11 @@ mod tests {
         let mut quick = Quick::default();
         let computer = Computer::bare();
 
-        assert!(volume(computer.seen().sound).is_none() && quick.brightness(false).is_none());
+        assert!(volume(computer.seen().sound).is_none() && quick.brightness().is_none());
 
         quick.lit(vec![Light::of("DP-1", 0.4)]);
 
-        assert!(quick.brightness(false).is_some());
+        assert!(quick.brightness().is_some());
     }
 
     #[test]
@@ -1342,7 +1356,7 @@ mod tests {
         let mut quick = Quick::default();
 
         quick.go(Page::Sound);
-        quick.unfold(Some(sound::Fold::Inputs));
+        quick.unfold(Some(sound::Fold::Through(Of::Output(1))));
         quick.close();
 
         assert_eq!(quick.page, Page::Home);

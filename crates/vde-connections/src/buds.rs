@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use vde_status::{BudPart, BudPlace, Charge, ListeningMode, Peer};
 use vde_toolkit::{
-    Beside, Drops, Element, Quick, Room, Row, RowEnd, Setting,
+    Drops, Element, Room, Setting,
     widgets::{Entry, Icon},
 };
 use vde_words::common;
@@ -15,58 +15,38 @@ pub fn tells_its_charges(peer: &Peer) -> bool {
         .is_some_and(|buds| !buds.charges.is_empty())
 }
 
-pub fn rows_of<M: Clone + From<Asked> + 'static>(peer: &Peer) -> Vec<Element<M>> {
-    let Some(buds) = &peer.buds else {
-        return Vec::new();
-    };
-    let row = |name: &str| Row {
-        lead: None,
-        ..Row::of(Icon::Headphones, name)
-    };
+pub fn charges_in_short(peer: &Peer) -> Option<String> {
+    let charges: Vec<String> = peer
+        .buds
+        .as_ref()?
+        .charges
+        .iter()
+        .enumerate()
+        .map(|(place, charge)| {
+            let name = match place {
+                0 => name_of(charge.part).to_owned(),
+                _ => name_of(charge.part).to_lowercase(),
+            };
 
-    let charges = buds.charges.iter().map(|charge| {
-        Quick::Row(Row {
-            about: about(charge),
-            end: RowEnd::Charge(charge.share),
-            ..row(name_of(charge.part))
+            words::charge_of_a_part(name, u32::from(charge.share))
         })
-    });
-    let heading = (!buds.modes.is_empty())
-        .then(|| Quick::Heading(words::listening_mode().to_owned(), Beside::Nothing));
-    let modes = buds.modes.iter().map(|mode| {
-        let is_chosen = buds.mode == Some(*mode);
-        let end = if is_chosen {
-            RowEnd::Icon(Icon::Check)
-        } else {
-            RowEnd::Nothing
-        };
+        .collect();
 
-        Quick::Row(Row {
-            end,
-            is_chosen,
-            means: Some(choosing(peer, *mode)),
-            ..row(called(*mode))
-        })
-    });
-
-    charges
-        .chain(heading)
-        .chain(modes)
-        .map(under_the_name)
-        .collect()
+    (!charges.is_empty()).then(|| charges.join(words::between_names()))
 }
 
-fn under_the_name<M>(part: Quick<M>) -> Element<M> {
-    const BEFORE: f32 = 27.0;
-
-    let room = Room {
-        before: BEFORE,
-        after: 0.0,
-        above: 0.0,
-        below: 0.0,
+pub fn rows_of<M: Clone + From<Asked> + 'static>(peer: &Peer) -> Vec<Element<M>> {
+    const BELOW_THE_NAME: Room = Room {
+        before: 40.0,
+        after: 10.0,
+        above: 2.0,
+        below: 2.0,
     };
 
-    Element::with_room(room, part.into())
+    noise_control(peer)
+        .into_iter()
+        .map(|mode| Element::with_room(BELOW_THE_NAME, mode))
+        .collect()
 }
 
 pub fn noise_control<M: Clone + From<Asked> + 'static>(peer: &Peer) -> Option<Element<M>> {
@@ -138,9 +118,9 @@ fn called(mode: ListeningMode) -> &'static str {
 #[cfg(test)]
 mod tests {
     use vde_status::{BudPart, BudPlace, Buds, Charge, ListeningMode, Peer, Sort::Headphones};
-    use vde_toolkit::{Drops, Element, Quick, RowEnd, Setting, widgets::Icon};
+    use vde_toolkit::{Drops, Element, Setting, widgets::Icon};
 
-    use super::{noise_control, rows_of};
+    use super::{about, charges_in_short, name_of, noise_control, rows_of};
     use crate::bluetooth::Asked;
 
     fn worn() -> Peer {
@@ -171,56 +151,36 @@ mod tests {
     fn inside<'a>(element: &'a Element<Asked>, found: &mut Vec<&'a Element<Asked>>) {
         match element {
             Element::Around(_, inner) => inside(inner, found),
+            Element::Rows(all) => all.iter().for_each(|one| inside(one, found)),
             other => found.push(other),
         }
     }
 
     #[test]
-    fn each_bud_and_the_case_say_how_full_they_are_and_where() {
+    fn each_bud_and_the_case_say_how_full_they_are() {
         let told = [
             ("Left", "In ear", 90),
             ("Right", "In case · Charging", 85),
             ("Case", "", 60),
         ];
-        let rows = rows_of(&worn());
-        let mut quick = Vec::new();
+        let worn = worn();
+        let charges = &worn.buds.as_ref().unwrap().charges;
 
-        rows.iter().for_each(|row| inside(row, &mut quick));
-
-        for (at, (name, about, share)) in told.into_iter().enumerate() {
-            let Element::Quick(row) = quick[at] else {
-                panic!("no row for {name}");
-            };
-            let Quick::Row(row) = &**row else {
-                panic!("no row for {name}");
-            };
-
-            assert_eq!((&*row.name, &*row.about), (name, about));
-            assert!(matches!(row.end, RowEnd::Charge(of) if of == share));
+        for (charge, (name, place, share)) in charges.iter().zip(told) {
+            assert_eq!(
+                (name_of(charge.part), &*about(charge), charge.share),
+                (name, place, share)
+            );
         }
+
+        assert_eq!(
+            charges_in_short(&worn).as_deref(),
+            Some("Left 90 %, right 85 %, case 60 %")
+        );
     }
 
     #[test]
     fn only_the_modes_that_are_offered_can_be_chosen_and_the_one_in_use_is_marked() {
-        let (rows, noise) = (rows_of(&worn()), noise_control::<Asked>(&worn()));
-        let mut quick = Vec::new();
-
-        rows.iter().for_each(|row| inside(row, &mut quick));
-
-        let offered: Vec<_> = quick
-            .iter()
-            .filter_map(|element| match element {
-                Element::Quick(row) => match &**row {
-                    Quick::Row(row) => match &row.means {
-                        Some(Asked::Hear(_, mode)) => Some((&*row.name, *mode, row.is_chosen)),
-                        _ => None,
-                    },
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect();
-
         let expected = [
             (
                 "Noise cancellation",
@@ -230,28 +190,32 @@ mod tests {
             ("Transparency", ListeningMode::Transparency, true),
         ];
 
-        assert_eq!(offered, expected);
+        for parts in [rows_of(&worn()), vec![noise_control(&worn()).unwrap()]] {
+            let mut settings = Vec::new();
 
-        let Some(Element::Setting {
-            control:
-                Setting::Drops {
-                    text,
-                    drops: Drops::Menu(menu),
-                },
-            ..
-        }) = noise
-        else {
-            panic!("no mode can be chosen");
-        };
-        let entries = menu().remove(0);
+            parts.iter().for_each(|part| inside(part, &mut settings));
 
-        assert_eq!(text, "Transparency");
-        assert_eq!(entries.len(), expected.len());
+            let Some(Element::Setting {
+                control:
+                    Setting::Drops {
+                        text,
+                        drops: Drops::Menu(menu),
+                    },
+                ..
+            }) = settings.last()
+            else {
+                panic!("no mode can be chosen");
+            };
+            let entries = menu().remove(0);
 
-        for (entry, (name, mode, is_chosen)) in entries.iter().zip(expected) {
-            assert_eq!(entry.text, name);
-            assert_eq!(entry.icon == Icon::Check, is_chosen);
-            assert!(matches!(entry.means, Asked::Hear(_, of) if of == mode));
+            assert_eq!(text, "Transparency");
+            assert_eq!(entries.len(), expected.len());
+
+            for (entry, (name, mode, is_chosen)) in entries.iter().zip(expected) {
+                assert_eq!(entry.text, name);
+                assert_eq!(entry.icon == Icon::Check, is_chosen);
+                assert!(matches!(entry.means, Asked::Hear(_, of) if of == mode));
+            }
         }
     }
 
@@ -269,6 +233,6 @@ mod tests {
 
         assert!(rows_of::<Asked>(&silent).is_empty());
         assert!(noise_control::<Asked>(&silent).is_none());
-        assert_eq!(rows_of::<Asked>(&plain).len(), 3);
+        assert!(rows_of::<Asked>(&plain).is_empty());
     }
 }

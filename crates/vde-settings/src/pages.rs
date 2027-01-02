@@ -27,6 +27,7 @@ pub mod picker;
 pub mod pictures;
 pub mod pointing;
 pub mod printers;
+pub mod quick;
 pub mod region;
 mod rest;
 pub mod screens;
@@ -60,6 +61,7 @@ pub const fn icon_of(page: Page) -> Icon {
     match page {
         Page::Appearance => Icon::Palette,
         Page::Panel => Icon::Window,
+        Page::Quick => Icon::Sliders,
         Page::Start => Icon::Start,
         Page::Windows => Icon::Windows,
         Page::WindowRules => Icon::Rows,
@@ -120,6 +122,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp, page: Page, part: Option<Part>
     match page {
         Page::Appearance => appearance::fill(sheet, app, part),
         Page::Panel => panel::fill(sheet, app),
+        Page::Quick => quick::fill(sheet, app),
         Page::Start => start::fill(sheet, app),
         Page::Windows => windows::fill(sheet, app, part),
         Page::WindowRules => {}

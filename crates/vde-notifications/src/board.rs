@@ -5,7 +5,7 @@ use std::{
 
 use parking_lot::{Condvar, Mutex};
 use vde_core::Picture;
-use vde_toolkit::{Art, Left, config::Notifications};
+use vde_toolkit::{Art, config::Notifications};
 
 use crate::{
     error::{Error, Result},
@@ -61,14 +61,12 @@ pub enum Sort {
 #[derive(Clone, Debug)]
 pub struct Seen {
     pub notice: Notice,
-    pub left: Option<Left>,
     pub age: Duration,
 }
 
 struct Shown {
     notice: Notice,
     ends: Option<Instant>,
-    lasts: Option<Duration>,
     rests: Option<Duration>,
     came: Instant,
 }
@@ -140,21 +138,6 @@ impl Shown {
     fn go_on(&mut self, now: Instant) {
         if let Some(rests) = self.rests.take() {
             self.ends = ends_at(now, Some(rests));
-        }
-    }
-
-    fn left(&self) -> Option<Left> {
-        let lasts = self.lasts.filter(|lasts| !lasts.is_zero())?;
-
-        match (self.ends, self.rests) {
-            (Some(until), _) => Some(Left::Runs {
-                from: until.checked_sub(lasts)?,
-                until,
-            }),
-            (None, Some(rests)) => Some(Left::Rests(
-                (rests.as_secs_f32() / lasts.as_secs_f32()).min(1.0),
-            )),
-            (None, None) => None,
         }
     }
 
@@ -297,7 +280,6 @@ impl Board {
         let shown = Shown {
             notice,
             ends,
-            lasts: ends.map(|ends| ends.saturating_duration_since(now)),
             rests: None,
             came: now,
         };
@@ -545,6 +527,16 @@ impl Board {
     }
 
     #[cfg(test)]
+    pub fn ends_and_rests(&self, id: u32) -> Option<(Option<Instant>, Option<Duration>)> {
+        self.pinned
+            .lock()
+            .notices
+            .iter()
+            .find(|shown| shown.notice.id == id)
+            .map(|shown| (shown.ends, shown.rests))
+    }
+
+    #[cfg(test)]
     fn expire_at(&self, at: Instant) -> Option<Instant> {
         let mut pinned = self.pinned.lock();
 
@@ -663,7 +655,6 @@ impl Board {
             .filter(|shown| sort.holds(&shown.notice))
             .map(|shown| Seen {
                 notice: shown.notice.clone(),
-                left: shown.left(),
                 age: now.saturating_duration_since(shown.came),
             })
             .collect()
@@ -813,7 +804,6 @@ mod tests {
     };
 
     use vde_core::{Pixels, Size};
-    use vde_toolkit::Left;
 
     use super::{Board, MOST, Said, Sort, Why, due, ends_at};
     use crate::{
@@ -894,19 +884,17 @@ mod tests {
 
         let first = board.pin(notice("First"), 0, Some(now + lasts));
         let second = board.pin(notice("Second"), 0, Some(now + lasts));
-        let left = |id| {
-            board
-                .shown(Sort::Notices)
-                .into_iter()
-                .find(|seen| seen.notice.id == id)
-                .and_then(|seen| seen.left)
-                .unwrap()
-        };
 
         board.rests(&[first]);
 
-        assert!(matches!(left(first), Left::Rests(share) if share > 0.9));
-        assert!(matches!(left(second), Left::Runs { .. }));
+        assert!(matches!(
+            board.ends_and_rests(first),
+            Some((None, Some(rests))) if rests > lasts.mul_f32(0.9)
+        ));
+        assert!(matches!(
+            board.ends_and_rests(second),
+            Some((Some(_), None))
+        ));
 
         board.expire_at(now + lasts * 2);
 
@@ -916,9 +904,9 @@ mod tests {
         board.rests(&[]);
 
         assert!(matches!(
-            left(first),
-            Left::Runs { from, until }
-                if until - from >= lasts - Duration::from_secs(10) && until <= Instant::now() + lasts
+            board.ends_and_rests(first),
+            Some((Some(until), None))
+                if until >= now + lasts.mul_f32(0.9) && until <= Instant::now() + lasts
         ));
     }
 
@@ -937,7 +925,7 @@ mod tests {
             [Sort::Notices, Sort::Levels]
                 .into_iter()
                 .flat_map(|sort| board.shown(sort))
-                .map(|seen| matches!(seen.left, Some(Left::Rests(_))))
+                .map(|seen| matches!(board.ends_and_rests(seen.notice.id), Some((None, Some(_)))))
                 .collect()
         };
 

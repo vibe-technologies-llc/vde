@@ -208,6 +208,43 @@ pub fn working<M>(side: f32) -> Element<M> {
     })
 }
 
+pub fn bar_of<M>(tall: f32, share: f32) -> Element<M> {
+    Element::Drawn(Drawn {
+        wide: None,
+        tall,
+        draw: Rc::new(move |rect, on| {
+            let track = rect.centered(rect.width, on.of(tall).min(rect.height));
+            let full = Rect {
+                width: (track.width * share.clamp(0.0, 1.0)).round(),
+                ..track
+            };
+            let (off, light) = (on.wear.lifted, on.wear.accent);
+
+            on.fill(track, off, track.height / 2.0);
+            on.fill(full, light, track.height / 2.0);
+        }),
+    })
+}
+
+pub fn hairline<M>() -> Element<M> {
+    Element::Drawn(Drawn {
+        wide: None,
+        tall: 1.0,
+        draw: Rc::new(|rect, on| {
+            let (line, thin) = (on.wear.line, on.thin());
+
+            on.fill(
+                Rect {
+                    height: thin,
+                    ..rect
+                },
+                line,
+                0.0,
+            );
+        }),
+    })
+}
+
 pub fn running_bar<M>(tall: f32) -> Element<M> {
     const AS_LONG_AS: f32 = 0.3;
     const SPEED: f32 = 0.25;

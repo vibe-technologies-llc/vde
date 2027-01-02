@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use vde_config::TileSize;
 use vde_core::Rgb;
 use vde_wayland::{Pointed, PointerButton};
 use vde_widgets::{Entry, Icon, Number};
@@ -155,6 +156,8 @@ fn tile(icon: Icon, name: &str, about: &str, is_on: bool) -> Switch<()> {
         failed: None,
         means: Some(()),
         deeper: Some(()),
+        size: TileSize::Medium,
+        menu: None,
     }
 }
 

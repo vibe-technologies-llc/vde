@@ -4,9 +4,8 @@ use vde_core::Picture;
 use vde_status::{Play, Playing, Timeline};
 use vde_taskbar::{Press, Song};
 use vde_toolkit::{
-    Area, Chip, Element, Mark, Music, Quick, Row, RowEnd, Seek, Square, Text, Tone,
-    config::taskbar::Player as PlayerLook,
-    widgets::{Icon, Size},
+    Area, Element, Music, Named, Quick, Room, Seek, Square, Tone, Wide,
+    config::taskbar::Player as PlayerLook, in_a_card, widgets::Icon,
 };
 
 use crate::{
@@ -15,10 +14,13 @@ use crate::{
     quick, words,
 };
 
+const APART: u16 = 12;
+const BUTTON: f32 = 30.0;
+const BETWEEN_BUTTONS: f32 = 2.0;
+
 pub struct Block<'a> {
     pub current: &'a Playing,
     pub all: &'a [Playing],
-    pub shows_all: bool,
     pub sought: Option<&'a Sought>,
     pub faces: Option<&'a Faces>,
     pub now: Instant,
@@ -33,54 +35,68 @@ pub struct Sought {
 
 impl Block<'_> {
     pub fn view(&self) -> Element<Message> {
-        const AROUND: f32 = 8.0;
+        const ABOVE_THE_POSITION: f32 = 6.0;
+        const ABOVE_THE_OTHERS: f32 = 14.0;
+        const BETWEEN_THE_OTHERS: f32 = 6.0;
+        const AROUND: Room = Room {
+            before: 4.0,
+            after: 4.0,
+            above: 2.0,
+            below: 4.0,
+        };
+        const TALLEST: f32 = 126.0;
 
-        let parts = [Some(self.head()), self.position(), self.others()];
+        let position = self
+            .position()
+            .map(|position| [Element::gap(ABOVE_THE_POSITION), position]);
+        let current = std::iter::once(self.head()).chain(position.into_iter().flatten());
+        let others: Vec<Element<Message>> = self
+            .all
+            .iter()
+            .filter(|playing| playing.player != self.current.player)
+            .flat_map(|playing| [Element::gap(BETWEEN_THE_OTHERS), self.row_of(playing)])
+            .skip(1)
+            .collect();
+        let room = if others.is_empty() {
+            AROUND
+        } else {
+            Room {
+                below: 0.0,
+                ..AROUND
+            }
+        };
+        let others = (!others.is_empty()).then(|| {
+            [
+                Element::gap(ABOVE_THE_OTHERS),
+                Element::no_taller_than(TALLEST, "players", Element::stacked(others)),
+            ]
+        });
 
-        Quick::Boxed(Element::stacked(
-            parts
-                .into_iter()
-                .flatten()
-                .flat_map(|part| [Element::gap(AROUND), part])
-                .skip(1)
-                .collect(),
-        ))
-        .into()
+        Element::with_room(
+            room,
+            Element::stacked(current.chain(others.into_iter().flatten()).collect()),
+        )
     }
 
     fn head(&self) -> Element<Message> {
-        const COVER: f32 = 48.0;
+        const COVER: f32 = 46.0;
+        const CORNER: f32 = 7.0;
+        const SIGN: f32 = 22.0;
 
         let playing = self.current;
-        let by = if playing.by.is_empty() && playing.title != playing.program {
-            &playing.program
-        } else {
-            &playing.by
-        };
-
-        let named = Element::close(vec![
-            Element::Text(Text {
-                text: playing.title.clone(),
-                is_bold: true,
-                ..Text::default()
-            }),
-            Element::Text(Text {
-                text: by.clone(),
-                size: Size::Small,
-                tone: Tone::Faint,
-                is_bold: false,
-            }),
-        ]);
         let cover = picture_of(playing, self.faces).map_or_else(
-            || Element::icon(Icon::Music, None),
-            |cover| Quick::Rounded(7.0, Element::Picture(cover, COVER)).into(),
+            || in_the_middle_of(COVER, in_a_card::sign_of(SIGN, Icon::Music, Tone::Faint)),
+            |cover| Quick::Rounded(CORNER, Element::Picture(cover, COVER)).into(),
         );
 
-        Element::row(vec![
-            cover,
-            Area::of("what plays", named).into(),
-            transport(playing),
-        ])
+        Element::apart(
+            APART,
+            vec![
+                cover,
+                named(&playing.title, who_plays(playing), true),
+                transport(playing),
+            ],
+        )
     }
 
     fn position(&self) -> Option<Element<Message>> {
@@ -125,77 +141,78 @@ impl Block<'_> {
         })
     }
 
-    fn others(&self) -> Option<Element<Message>> {
-        let others = self.all.len().checked_sub(1).filter(|others| *others > 0)?;
-
-        if self.shows_all {
-            let rows = self.all.iter().map(|playing| self.row_of(playing));
-
-            return Some(Element::close(rows.collect()));
-        }
-
-        const SIDE: f32 = 13.0;
-
-        let program = Element::toned(&self.current.program, Tone::Faint);
-        let icon =
-            program_picture(self.current, self.faces).map(|icon| Element::Picture(icon, SIDE));
-        let more = words::more_players(others);
-        let unfold = Chip {
-            after: Some(Icon::Down),
-            is_flat: true,
-            tone: Tone::Faint,
-            ..Chip::of(more, Message::Quick(quick::Asked::ShowPlayers(true)))
-        };
-
-        Some(Element::row(
-            icon.into_iter()
-                .chain([program, Element::Spread, Quick::Chip(unfold).into()])
-                .collect(),
-        ))
-    }
-
     fn row_of(&self, playing: &Playing) -> Element<Message> {
-        const COVER: f32 = 30.0;
-        const PROGRAM: f32 = 18.0;
+        const COLUMN: f32 = 46.0;
+        const COVER: f32 = 34.0;
+        const CORNER: f32 = 6.0;
+        const SIGN: f32 = 18.0;
+        const TALL: f32 = 38.0;
 
-        let is_current = playing.player == self.current.player;
-        let lead = if is_current {
-            program_picture(playing, self.faces).map(|picture| Mark::Picture(picture, PROGRAM))
-        } else {
-            picture_of(playing, self.faces).map(|picture| Mark::Picture(picture, COVER))
+        let choose = Message::Quick(quick::Asked::ChoosePlayer(playing.player.clone()));
+        let cover = picture_of(playing, self.faces).map_or_else(
+            || in_a_card::sign_of(SIGN, Icon::Music, Tone::Faint),
+            |cover| Quick::Rounded(CORNER, Element::Picture(cover, COVER)).into(),
+        );
+        let (icon, told) = play_or_pause(playing);
+
+        let turned = Square {
+            icon,
+            means: Some(Message::Play(playing.player.clone(), Play::PlayOrPause)),
+            told: told.to_owned(),
         };
-        let (name, about, end, means) = if is_current {
-            (
-                playing.program.clone(),
-                String::new(),
-                RowEnd::Icon(Icon::Check),
-                quick::Asked::ShowPlayers(false),
-            )
-        } else {
-            let play = Message::Play(playing.player.clone(), Play::PlayOrPause);
-            let about = if playing.is_playing {
-                words::now_playing(&playing.program)
-            } else {
-                words::now_paused(&playing.program)
-            };
-
-            (
-                playing.title.clone(),
-                about,
-                RowEnd::Play(play),
-                quick::Asked::ChoosePlayer(playing.player.clone()),
-            )
+        let below_the_pause = Room {
+            after: BUTTON + BETWEEN_BUTTONS,
+            ..Room::default()
         };
 
-        Quick::Row(Row {
-            lead: lead.or(Some(Mark::Icon(Icon::Music))),
-            about,
-            end,
-            is_chosen: is_current,
-            means: Some(Message::Quick(means)),
-            ..Row::of(Icon::Music, name)
-        })
+        let row = Element::apart(
+            APART,
+            vec![
+                in_the_middle_of(COLUMN, cover),
+                named(&playing.title, &playing.program, false),
+                Element::with_room(below_the_pause, Quick::Squares(BUTTON, vec![turned]).into()),
+            ],
+        );
+
+        Area {
+            least: TALL,
+            means: Some(choose),
+            ..Area::of(format!("player {}", playing.player), row)
+        }
         .into()
+    }
+}
+
+fn who_plays(playing: &Playing) -> &str {
+    if playing.by.is_empty() && playing.title != playing.program {
+        &playing.program
+    } else {
+        &playing.by
+    }
+}
+
+fn named(title: &str, by: &str, is_bold: bool) -> Element<Message> {
+    Quick::Named(Named {
+        name: title.to_owned(),
+        about: by.to_owned(),
+        is_bold,
+    })
+    .into()
+}
+
+fn in_the_middle_of(wide: f32, inner: Element<Message>) -> Element<Message> {
+    Area {
+        wide: Wide::Fixed(wide),
+        ..Area::of("cover", Element::middle(inner))
+    }
+    .into()
+}
+
+fn play_or_pause(playing: &Playing) -> (Icon, &'static str) {
+    if playing.is_playing {
+        (Icon::Paused, words::pause())
+    } else {
+        (Icon::Playing, words::play())
     }
 }
 
@@ -227,18 +244,12 @@ pub fn music(playing: &Playing, look: &PlayerLook, faces: Option<&Faces>) -> Mus
 }
 
 fn transport(playing: &Playing) -> Element<Message> {
-    const BUTTON: f32 = 32.0;
-
     let button = |icon, play, can: bool, told: &str| Square {
         icon,
         means: can.then(|| Message::Play(playing.player.clone(), play)),
         told: told.to_owned(),
     };
-    let (icon, says) = if playing.is_playing {
-        (Icon::Paused, words::pause())
-    } else {
-        (Icon::Playing, words::play())
-    };
+    let (icon, says) = play_or_pause(playing);
 
     Quick::Squares(
         BUTTON,

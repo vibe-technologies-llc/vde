@@ -1440,10 +1440,6 @@ fn the_quick_settings_are_drawn_with_a_network_and_music() {
         for (scene, asked) in [
             ("quick", Vec::new()),
             (
-                "quick-players",
-                vec![Message::Quick(quick::Asked::ShowPlayers(true))],
-            ),
-            (
                 "quick-wifi",
                 vec![Message::Quick(quick::Asked::Go(quick::Page::Wifi))],
             ),
@@ -1459,10 +1455,6 @@ fn the_quick_settings_are_drawn_with_a_network_and_music() {
             (
                 "quick-tunnels",
                 vec![Message::Quick(quick::Asked::Go(quick::Page::Tunnels))],
-            ),
-            (
-                "quick-edit",
-                vec![Message::Quick(quick::Asked::Go(quick::Page::Edit))],
             ),
         ] {
             let mut bar = stage.bar(stage.settings());

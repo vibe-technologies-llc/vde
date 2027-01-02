@@ -26,7 +26,7 @@ pub fn ground_of_a_button_on_what_is_opened(wear: &Wear) -> Rgb {
 
 fn ground_of(ground: Ground, wear: &Wear, behind: Rgb) -> Rgb {
     match ground {
-        Ground::Clear => behind,
+        Ground::Clear | Ground::Backdrop => behind,
 
         Ground::Button => {
             if behind == ground_of_what_is_opened(wear) {
@@ -94,9 +94,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     fn draw_an_area_where_it_lies(&mut self, area: &Area<M>, rect: Rect) {
         let wear = *self.on.wear;
         let who = who_of_an_area(&area.key);
-        let can_be_pressed = area.means.is_some() || area.menu.is_some();
+        let can_be_pressed =
+            (area.means.is_some() || area.menu.is_some()) && area.ground != Ground::Backdrop;
         let radius = self.on.of(match area.ground {
-            Ground::Clear => RADIUS + 1.0,
+            Ground::Clear | Ground::Backdrop => RADIUS + 1.0,
             Ground::Bar | Ground::Foot | Ground::Ruled(_) => 0.0,
             Ground::Card | Ground::Stage | Ground::Strip => CARD,
             Ground::Opened | Ground::Well | Ground::Warning => WELL,
@@ -257,7 +258,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let lay_on = self.lies_on;
         let ground_ends_at = if is_on_a_ground {
             Some(rect.right())
-        } else if area.ground == Ground::Clear {
+        } else if matches!(area.ground, Ground::Clear | Ground::Backdrop) {
             self.ground_ends_at
         } else {
             None
@@ -265,7 +266,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let outer_end = std::mem::replace(&mut self.ground_ends_at, ground_ends_at);
 
         self.lies_on = match area.ground {
-            Ground::Clear => lay_on,
+            Ground::Clear | Ground::Backdrop => lay_on,
             Ground::Card => LiesOn::Card,
             Ground::Opened => LiesOn::WhatIsOpened,
             _ => LiesOn::Anything,

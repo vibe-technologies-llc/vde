@@ -10,7 +10,9 @@ use crate::{
     heard::Label,
 };
 
-pub const TALL: f32 = 232.0;
+pub const TALL: f32 = 208.0;
+
+const NAMES_OF_DAYS: f32 = 28.0;
 
 impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_month(&mut self, calendar: &Calendar<M>, rect: Rect, who: u64) {
@@ -18,12 +20,16 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         let wear = *self.on.wear;
         let month = calendar.month.first_of_month();
-        let (wide, tall) = (rect.width / A_WEEK as f32, rect.height / (WEEKS + 1) as f32);
+        let names = self.on.of(NAMES_OF_DAYS);
+        let (wide, tall) = (
+            rect.width / A_WEEK as f32,
+            (rect.height - names) / WEEKS as f32,
+        );
 
         let cell = |column: usize, row: usize| {
             Rect::new(
                 rect.x + column as f32 * wide,
-                rect.y + row as f32 * tall,
+                rect.y + names + row as f32 * tall,
                 wide,
                 tall,
             )
@@ -31,13 +37,19 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let behind = self.behind;
 
         for (column, name) in calendar.dates.week().iter().enumerate() {
+            let above = Rect {
+                y: rect.y,
+                height: names,
+                ..cell(column, 0)
+            };
+
             self.on
-                .middle(cell(column, 0), name, Ink::of(wear.dim, behind).small());
+                .middle(above, name, Ink::of(wear.faint, behind).small());
         }
 
         let days: Vec<Date> = days_of(month, &calendar.dates).collect();
         let cells: Vec<Rect> = (0..days.len())
-            .map(|at| cell(at % A_WEEK, at / A_WEEK + 1))
+            .map(|at| cell(at % A_WEEK, at / A_WEEK))
             .collect();
 
         let turned_to = i32::from(month.year()) * 12 + i32::from(month.month());
@@ -58,8 +70,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.on.entered();
 
         let grid = Rect {
-            y: rect.y + tall,
-            height: rect.height - tall,
+            y: rect.y + names,
+            height: rect.height - names,
             ..rect
         };
 
@@ -152,7 +164,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         } else if is_of_the_month {
             Ink::of(wear.text, ground)
         } else {
-            Ink::of(wear.dim, ground)
+            Ink::of(wear.faint, ground)
         };
 
         self.on.middle(cell, &day.day().to_string(), ink);
@@ -224,7 +236,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 }
 
 fn round_within(cell: Rect) -> Rect {
-    let side = cell.width.min(cell.height);
+    let side = cell.width.min(cell.height * 14.0 / 15.0).round();
 
     Rect::new(
         cell.x + (cell.width - side) / 2.0,

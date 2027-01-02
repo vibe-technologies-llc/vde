@@ -21,7 +21,7 @@ use crate::{
     plane::Plane,
     previews::Previews,
     prompt::{Answer, Answered, OnTheFoot, Prompt},
-    quick::Quick,
+    quick::{Quick, Square},
     words,
 };
 
@@ -649,6 +649,7 @@ pub enum Ruled {
 pub enum Ground {
     #[default]
     Clear,
+    Backdrop,
     Bar,
     Card,
     Stage,
@@ -1696,24 +1697,41 @@ impl<M> Element<M> {
     where
         M: Clone,
     {
+        const IN_LINE_WITH_THE_ROWS: f32 = 10.0;
+        const AROUND_THE_NAME: f32 = 3.0;
+
         let month = calendar.month.first_of_month();
         let from_today = months_between(calendar.today.first_of_month(), month);
         let turns = |months| (calendar.turned)(months);
-        let turn = |icon, months, told: &str| Self::icon(icon, Some(turns(months))).told(told);
+        let turn = |icon, months, told: &str| Square {
+            icon,
+            means: Some(turns(months)),
+            told: told.to_owned(),
+        };
 
         let back = (from_today != 0).then(|| Self::link(common::today(), turns(-from_today)));
-        let arrows = [
+        let arrows = Quick::Signs(vec![
             turn(Icon::Left, -1, words::month_before()),
             turn(Icon::Right, 1, words::month_after()),
-        ];
+        ]);
 
         let head = [Self::heading(calendar.dates.month(month)), Self::Spread]
             .into_iter()
             .chain(back)
-            .chain(arrows)
+            .chain([arrows.into()])
             .collect();
 
-        Self::column(vec![Self::row(head), Self::Month(Box::new(calendar))])
+        let before_the_name = Room {
+            before: IN_LINE_WITH_THE_ROWS,
+            above: AROUND_THE_NAME,
+            below: AROUND_THE_NAME,
+            ..Room::default()
+        };
+
+        Self::stacked(vec![
+            Self::with_room(before_the_name, Self::row(head)),
+            Self::Month(Box::new(calendar)),
+        ])
     }
 
     pub fn switch(name: impl Into<String>, is_on: bool, turned: M) -> Self {

@@ -1,4 +1,4 @@
-more-waiting = { $count } more waiting
+more-waiting = { $count } more
 more-from = { $count } more from { $name }
 show-less = Show less
 clear-all-from = Clear all from { $name }

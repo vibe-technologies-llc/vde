@@ -911,6 +911,16 @@ impl<M: From<Change> + Clone + 'static> Sheet<M> {
         sign_of: impl Fn(&T) -> Option<Icon>,
         lens: impl Lens<Vec<T>>,
     ) -> Vec<Row<M>> {
+        self.in_order_with_controls(all, sign_of, |_| None, lens)
+    }
+
+    pub fn in_order_with_controls<T: Kept>(
+        &mut self,
+        all: &[(T, &str)],
+        sign_of: impl Fn(&T) -> Option<Icon>,
+        control_of: impl Fn(&T) -> Option<Element<M>>,
+        lens: impl Lens<Vec<T>>,
+    ) -> Vec<Row<M>> {
         let shown = self.now(lens.clone());
         let every: Vec<T> = all.iter().map(|(part, _)| part.clone()).collect();
 
@@ -926,7 +936,8 @@ impl<M: From<Change> + Clone + 'static> Sheet<M> {
                 let is_on = shown.contains(part);
                 let turned = M::from(turned(&lens, part, !is_on, &order));
                 let (lens, order, part) = (lens.clone(), order.clone(), part.clone());
-                let sign = sign_of(&part);
+
+                let (sign, control) = (sign_of(&part), control_of(&part).filter(|_| is_on));
 
                 let to = Rc::new(move |to: usize| {
                     M::from(carried(&lens, order.clone(), part.clone(), to))
@@ -940,7 +951,10 @@ impl<M: From<Change> + Clone + 'static> Sheet<M> {
                     key: format!("{} {name}", std::any::type_name::<T>()),
                     name: (*name).to_owned(),
                     lead: sign.map(|sign| in_a_card::sign(sign, Tone::Faint)),
-                    end: vec![Element::setting("", "", switch, None).called(*name)],
+                    end: control
+                        .into_iter()
+                        .chain([Element::setting("", "", switch, None).called(*name)])
+                        .collect(),
                     means: Some(turned),
                     place,
                     last,

@@ -119,7 +119,7 @@ impl AtWork {
         const WIDE: f32 = 372.0;
         const TALLEST: f32 = 560.0;
         const TALLEST_LIST: f32 = 460.0;
-        const AROUND: f32 = 8.0;
+        const AROUND: f32 = 10.0;
 
         let title = Quick::Title(Title {
             name: words::still_going_on().to_owned(),

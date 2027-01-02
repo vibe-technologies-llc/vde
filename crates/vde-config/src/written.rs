@@ -359,6 +359,14 @@ impl Settings {
                 unless_usual(&self.quick_menu.tiles, &usual.quick_menu.tiles),
             ),
             (
+                ["quick-menu", "small"],
+                unless_usual(&self.quick_menu.small, &usual.quick_menu.small),
+            ),
+            (
+                ["quick-menu", "large"],
+                unless_usual(&self.quick_menu.large, &usual.quick_menu.large),
+            ),
+            (
                 ["start", "most-used-count"],
                 unless_usual(&self.start.most_used, &usual.start.most_used),
             ),
@@ -3016,6 +3024,8 @@ mod tests {
             quick_menu: QuickMenu {
                 parts: vec![QuickPart::Tiles, QuickPart::Player],
                 tiles: vec![QuickTile::Dark, QuickTile::Network],
+                small: vec![QuickTile::Dark],
+                large: vec![QuickTile::Network],
             },
             notifications: Notifications {
                 corner: Corner::BottomLeft,

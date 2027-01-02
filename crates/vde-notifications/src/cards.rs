@@ -14,7 +14,7 @@ use crate::{
     words,
 };
 
-const BETWEEN_ROWS: f32 = 6.0;
+const BETWEEN_ROWS: f32 = 8.0;
 
 pub enum Card<'a> {
     Alone(&'a Seen),
@@ -196,7 +196,6 @@ fn opened(all: &[&Seen], seen: &[Seen], looked: &Looked<'_>) -> Element<Message>
                     Vec::new()
                 },
                 art: news.art.clone().filter(|art| !art.is_wide),
-                left: None,
                 unfolds: None,
                 hovered: Some(Rc::new(move |is_there| {
                     Message::Rests(rested.clone(), is_there)
@@ -235,14 +234,21 @@ fn news_of(one: &Seen, seen: &[Seen], looked: &Looked<'_>) -> News<Message> {
         icon: notice.badge.clone(),
         symbol: (notice.urgency == Urgency::Critical).then(|| symbol_of(&notice.icon)),
         is_urgent: notice.urgency == Urgency::Critical,
-        age: told_age(one.age),
-        body: notice.body.clone(),
+        age: if notice.share.is_some() {
+            String::new()
+        } else {
+            told_age(one.age)
+        },
+        body: if notice.share.is_some() {
+            notice.body.replace('\n', " · ")
+        } else {
+            notice.body.clone()
+        },
         is_whole: looked.unfolded.contains(&id),
         art: notice.picture.clone(),
         share: notice.share.map(|share| share.part()),
         acts: acts_of(notice),
         reply: reply_of(notice, looked.draft),
-        left: one.left,
         pressed: opens_something.then(|| Message::Choose(id, DEFAULT.to_owned())),
         unfolds: Some(Message::Unfold(id)),
         hovered: Some(Rc::new(move |is_there| {
@@ -282,11 +288,6 @@ fn acts_of(notice: &Notice) -> Vec<Act<Message>> {
             (action, sign)
         })
         .collect();
-    let is_a_question = buttons.len() > 1
-        && notice.share.is_none()
-        && notice.urgency != Urgency::Critical
-        && buttons.iter().all(|(_, sign)| sign.is_none());
-
     buttons
         .into_iter()
         .enumerate()
@@ -295,7 +296,6 @@ fn acts_of(notice: &Notice) -> Vec<Act<Message>> {
             let weight = match sign {
                 Some(Icon::Play | Icon::Pause) => Weight::Plain,
                 _ if is_the_icon_alone => Weight::Bare,
-                _ if place == 0 && is_a_question => Weight::Filled,
                 _ if place > 0 && notice.share.is_some() => Weight::Bare,
                 _ => Weight::Plain,
             };
@@ -496,7 +496,6 @@ mod tests {
                 id,
                 ..Notice::new(program, "Title", "", &[])
             },
-            left: None,
             age: Duration::from_secs(age),
         }
     }
@@ -548,20 +547,14 @@ mod tests {
     }
 
     #[test]
-    fn a_question_has_its_first_answer_filled_and_an_urgent_one_does_not() {
+    fn the_answers_of_a_notification_weigh_the_same() {
         use vde_toolkit::Weight;
 
         let asked = ["now", "Update now", "later", "Tonight"].map(str::to_owned);
-        let mut notice = Notice::new("Updates", "Ready", "", &asked);
-        let weights = |notice: &Notice| -> Vec<Weight> {
-            acts_of(notice).iter().map(|act| act.weight).collect()
-        };
+        let notice = Notice::new("Updates", "Ready", "", &asked);
+        let weights: Vec<Weight> = acts_of(&notice).iter().map(|act| act.weight).collect();
 
-        assert_eq!(weights(&notice), [Weight::Filled, Weight::Plain]);
-
-        notice.urgency = Urgency::Critical;
-
-        assert_eq!(weights(&notice), [Weight::Plain, Weight::Plain]);
+        assert_eq!(weights, [Weight::Plain, Weight::Plain]);
     }
 
     #[test]

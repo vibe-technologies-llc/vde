@@ -1,5 +1,6 @@
 use std::{collections::HashSet, rc::Rc, time::Instant};
 
+use vde_config::TileSize;
 use vde_core::Rgb;
 use vde_wayland::{Pointed, PointerButton};
 use vde_widgets::{Entry, Icon, Moving, Number, Shape};
@@ -561,6 +562,8 @@ fn controls() -> Vec<(&'static str, Made)> {
                     failed: None,
                     means: Some(1),
                     deeper: None,
+                    size: TileSize::Medium,
+                    menu: None,
                 })
             }),
         ),

@@ -3,6 +3,7 @@ mod clock;
 mod items;
 mod pace;
 mod playing;
+mod quick;
 mod words;
 
 use vde_config::Panel;
@@ -17,6 +18,7 @@ pub use self::{
     },
     pace::Pace,
     playing::{Press, Song, music},
+    quick::{icon_of_a_part, icon_of_a_tile, name_of_a_part, name_of_a_tile, place_of_a_tile},
 };
 
 pub const fn is_upright(taskbar: &Panel) -> bool {

@@ -23,7 +23,7 @@ use vde_words::common;
 
 use crate::{
     joining::{Field, Form, Told, can_be_a_password},
-    shared::{blank, framed, opened, said, small, under_the_name},
+    shared::{blank, framed, opened, said, scrolled, small, stays_in_order, under_the_name},
     vpn::Standing,
     words,
 };
@@ -101,6 +101,7 @@ pub struct Air {
     feeling: Arc<Mutex<Feeling>>,
     felt: HashMap<String, Pulse>,
     is_open: Arc<AtomicBool>,
+    was_listed: bool,
     asks: Option<Nearby>,
     password: Secret,
     tried: Secret,
@@ -153,6 +154,7 @@ impl Air {
 
         self.is_open.store(false, Ordering::Relaxed);
         self.is_open = Arc::clone(&is_open);
+        self.was_listed = false;
         self.feel(&is_open, &post);
 
         let feeling = Arc::clone(&self.feeling);
@@ -161,6 +163,21 @@ impl Air {
             feeling.lock().tunnels = around.as_ref().map(|around| around.tunnels.clone());
             is_open.load(Ordering::Relaxed) && post.send(M::from(Asked::Heard(around)))
         });
+    }
+
+    fn keep_the_order_of(&mut self, around: &mut Around) {
+        let before = self.around.as_ref().filter(|_| self.was_listed);
+
+        if let Some(before) = before {
+            stays_in_order(&mut around.networks, &before.networks, |nearby| {
+                nearby.name.clone()
+            });
+            stays_in_order(&mut around.tunnels, &before.tunnels, |tunnel| {
+                tunnel.name.clone()
+            });
+        }
+
+        self.was_listed = self.is_open.load(Ordering::Relaxed);
     }
 
     fn feel<M: From<Asked> + Send + 'static>(&self, is_open: &Arc<AtomicBool>, post: &Post<M>) {
@@ -232,7 +249,14 @@ impl Air {
 
     pub fn take<M: From<Asked> + Send + 'static>(&mut self, asked: Asked, post: &Post<M>) {
         match asked {
-            Asked::Heard(around) => self.heard(around),
+            Asked::Heard(mut around) => {
+                if let Some(around) = &mut around {
+                    self.keep_the_order_of(around);
+                }
+
+                self.heard(around);
+            }
+
             Asked::Felt(felt) => self.felt = felt,
             Asked::Turn(is_on) => self.turn_the_wifi(is_on, post),
 
@@ -708,7 +732,8 @@ impl Air {
         back: M,
         settings: M,
     ) -> Element<M> {
-        const TALLEST_LIST: f32 = 400.0;
+        const TALLEST_LIST: f32 = 376.0;
+        const BELOW_WHAT_IS_IN_USE: f32 = 4.0;
 
         let around = self.around.as_ref().filter(|around| around.has_an_antenna);
         let wifi = network.and_then(|network| network.radios.wifi);
@@ -723,11 +748,11 @@ impl Air {
             turned: is_on.map(|is_on| (is_on, M::from(Asked::Turn(!is_on)))),
             working: self.wifi.word().map(str::to_owned),
         };
-        let mut parts = vec![Quick::Title(title).into()];
+        let mut parts = Vec::new();
 
         if network.is_none() {
             parts.push(said(words::networkmanager_off(), Tone::Faint));
-            return framed(parts, words::network_settings(), settings);
+            return framed(title, parts, words::network_settings(), settings);
         }
 
         if let Some(why) = self.wifi.failed() {
@@ -748,32 +773,43 @@ impl Air {
             _ if let Some(form) = &self.form => parts.push(card_of(form)),
 
             (_, Some(around)) if !around.networks.is_empty() => {
+                let add = is_listing.then(|| {
+                    let row = Row {
+                        means: Some(M::from(Asked::JoinHidden)),
+                        ..Row::of(Icon::Plus, words::join_hidden())
+                    };
+
+                    Quick::Row(row).into()
+                });
                 let rows = around
                     .networks
                     .iter()
-                    .map(|nearby| self.row_of(nearby, network))
+                    .flat_map(|nearby| {
+                        let after = nearby.is_joined.then(|| Element::gap(BELOW_WHAT_IS_IN_USE));
+
+                        std::iter::once(self.row_of(nearby, network)).chain(after)
+                    })
+                    .chain(add)
                     .collect();
 
-                parts.push(Element::no_taller_than(
-                    TALLEST_LIST,
-                    "networks",
-                    Element::close(rows),
-                ));
+                parts.push(scrolled(TALLEST_LIST, "networks", rows));
             }
 
-            _ => parts.push(said(words::looking_for_networks(), Tone::Faint)),
+            _ => {
+                parts.push(said(words::looking_for_networks(), Tone::Faint));
+
+                if is_listing {
+                    let row = Row {
+                        means: Some(M::from(Asked::JoinHidden)),
+                        ..Row::of(Icon::Plus, words::join_hidden())
+                    };
+
+                    parts.push(Quick::Row(row).into());
+                }
+            }
         }
 
-        if is_listing && self.form.is_none() {
-            let row = Row {
-                means: Some(M::from(Asked::JoinHidden)),
-                ..Row::of(Icon::Plus, words::join_hidden())
-            };
-
-            parts.push(Quick::Row(row).into());
-        }
-
-        framed(parts, words::network_settings(), settings)
+        framed(title, parts, words::network_settings(), settings)
     }
 
     pub fn tunnel_of_the_tile(&self) -> Option<&Tunnel> {
@@ -811,7 +847,7 @@ impl Air {
             turned: None,
             working: None,
         };
-        let mut parts = vec![Quick::Title(title).into()];
+        let mut parts = Vec::new();
         let tunnels = self.around.iter().flat_map(|around| &around.tunnels);
 
         if let Some(why) = &self.tunnel_failed {
@@ -873,7 +909,7 @@ impl Air {
             parts.push(said(words::not_connected(), Tone::Faint));
         }
 
-        framed(parts, leads_to, settings)
+        framed(title, parts, leads_to, settings)
     }
 
     pub fn has_a_cable_waiting(&self) -> bool {
@@ -1014,7 +1050,7 @@ impl Air {
             key: "password".to_owned(),
             text: self.password.clone(),
             unless_typed: words::password().to_owned(),
-            icon: Some(Icon::Lock),
+            icon: None,
             takes_the_keys: true,
             is_wide: true,
             is_hidden: !self.shows_the_password,
@@ -1029,18 +1065,14 @@ impl Air {
             show: Some(M::from(Asked::ShowThePassword)),
         })
         .into();
-        let hint = (self.failed.is_none() && self.account.is_none())
-            .then(|| small(words::password_hint(), Tone::Faint));
         let buttons = Element::answers(vec![
             Element::button(common::not_now(), M::from(Asked::NotNow)),
             Element::Button(button),
         ]);
 
-        let typed = Element::close([password].into_iter().chain(hint).collect());
-
         opened(
             name,
-            under_the_name(self.failed.as_deref(), vec![typed, buttons]),
+            under_the_name(self.failed.as_deref(), vec![password, buttons]),
         )
     }
 

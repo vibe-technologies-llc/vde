@@ -1133,8 +1133,8 @@ outside of one, and what cannot be looked at, answers for itself alone. A number
 
 **A notification is a card that the toolkit draws**, from the same `News`, `Level` and `Caption` on the screen and in the
 notification centre. The surface of the cards takes the pointer only where one lies. A card's time rests while the pointer
-is on it or its stack, and the line of that time is drawn again no more than twenty times a second. Pictures are scaled down
-as they come in, and only the few newest keep a wide one. An answer is asked for by the action `inline-reply` and sent back
+is on it or its stack, and nothing is drawn again while it runs. Pictures are scaled down as they come in, and only the few
+newest keep a wide one. An answer is asked for by the action `inline-reply` and sent back
 by `NotificationReplied`, as KDE does it. From the notification centre too, which offers the field only while the program that
 asked is still on the bus.
 

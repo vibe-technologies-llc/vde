@@ -82,6 +82,7 @@ use crate::{
         picker,
         pointing::{self, Grip},
         printers::{self, Printers},
+        quick,
         region::{self, Regions, Written},
         screens::{self, Known, Screens},
         security, security_keys, sheets_of,
@@ -895,6 +896,12 @@ impl SettingsApp {
             let marked = self.marked.as_deref().and_then(|id| id.split_once('\t'));
 
             return start::page(self, marked);
+        }
+
+        if self.page == Page::Quick {
+            let marked = self.marked.as_deref().and_then(|id| id.split_once('\t'));
+
+            return quick::page(self, marked);
         }
 
         let is_deeper = depth_of(self.page, self).is_some_and(|depth| !depth.is_empty());

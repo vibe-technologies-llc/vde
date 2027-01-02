@@ -165,7 +165,7 @@ impl Plugged {
         const WIDE: f32 = 372.0;
         const TALLEST: f32 = 560.0;
         const TALLEST_LIST: f32 = 440.0;
-        const AROUND: f32 = 8.0;
+        const AROUND: f32 = 10.0;
 
         let title = Quick::Title(Title {
             name: words::plugged_in().to_owned(),
@@ -203,7 +203,7 @@ impl Plugged {
                 self.row_of(drive, is_first_of_its_whole)
             });
 
-        let rows = Element::close(gone.chain(here).collect());
+        let rows = Element::stacked(gone.chain(here).collect());
         let parts = std::iter::once(title.into())
             .chain(trouble)
             .chain([Element::no_taller_than(TALLEST_LIST, NAME, rows)])

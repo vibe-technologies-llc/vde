@@ -2338,3 +2338,5 @@ vpn-add-one = Add VPN
 screens-advanced-about = Color profile, white point, RGB range, tearing
 advanced = Advanced
 care-add-a-finger = Add
+quick-parts = Parts
+quick-medium = Medium

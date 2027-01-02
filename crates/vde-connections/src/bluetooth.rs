@@ -11,7 +11,7 @@ use vde_words::common;
 
 use crate::{
     buds,
-    shared::{blank, framed, opened, said},
+    shared::{blank, framed, opened, said, scrolled, stays_in_order},
     words,
 };
 
@@ -59,6 +59,7 @@ pub struct Teeth {
     turning: Awaited,
     tells: Option<Tells>,
     is_open: bool,
+    was_listed: bool,
 }
 
 impl Teeth {
@@ -102,6 +103,7 @@ impl Teeth {
 
     pub fn turned(&mut self, is_open: bool) {
         self.is_open = is_open;
+        self.was_listed = false;
         self.failed = None;
         self.turning.forget_what_failed();
         self.unfolded = None;
@@ -219,7 +221,15 @@ impl Teeth {
         self.failed.as_deref().or_else(|| self.turning.failed())
     }
 
-    fn heard(&mut self, state: Option<Bluetooth>) {
+    fn heard(&mut self, mut state: Option<Bluetooth>) {
+        if let (Some(now), Some(before)) =
+            (&mut state, self.state.as_ref().filter(|_| self.was_listed))
+        {
+            stays_in_order(&mut now.peers, &before.peers, |peer| peer.name.clone());
+        }
+
+        self.was_listed = self.is_open;
+
         let was_on = self.state.as_ref().is_some_and(|state| state.is_on);
         let is_on = state.as_ref().is_some_and(|state| state.is_on);
 
@@ -350,7 +360,7 @@ impl Teeth {
             turned,
             working: self.turning.word().map(str::to_owned),
         };
-        let mut parts = vec![Quick::Title(title).into()];
+        let mut parts = Vec::new();
 
         if let Some(why) = self.what_failed() {
             parts.push(said(why, Tone::Danger));
@@ -363,11 +373,7 @@ impl Teeth {
                 if let Some(question) = &self.question {
                     parts.push(self.box_for(question));
                 } else if self.turning.is_on(state.is_on) {
-                    parts.push(Element::no_taller_than(
-                        TALLEST_LIST,
-                        "devices",
-                        Element::close(self.rows(state)),
-                    ));
+                    parts.push(scrolled(TALLEST_LIST, "devices", self.rows(state)));
                 } else {
                     parts.push(blank(
                         Icon::NoBluetooth,
@@ -378,7 +384,7 @@ impl Teeth {
             }
         }
 
-        framed(parts, words::bluetooth_settings(), settings)
+        framed(title, parts, words::bluetooth_settings(), settings)
     }
 
     fn rows<M: Clone + From<Asked> + 'static>(&self, state: &Bluetooth) -> Vec<Element<M>> {
@@ -417,22 +423,20 @@ impl Teeth {
         let leave = || M::from(Asked::Leave(Box::new(peer.clone())));
         let can_join = self.joining.is_none() && !peer.is_joined;
         let about = match (is_joining, peer.is_joined) {
-            (true, _) => words::connecting(),
-            (false, true) => words::connected(),
-            (false, false) => "",
+            (true, _) => words::connecting().to_owned(),
+            (false, true) => buds::charges_in_short(peer)
+                .or_else(|| peer.battery.map(words::share))
+                .unwrap_or_else(|| words::connected().to_owned()),
+            (false, false) => String::new(),
         };
 
         let end = match (is_joining, peer.is_joined, peer.is_known) {
             (true, ..) => RowEnd::Working,
-            (false, true, _) => peer
-                .battery
-                .filter(|_| !buds::tells_its_charges(peer))
-                .map_or(RowEnd::Nothing, RowEnd::Charge),
+            (false, true, _) => RowEnd::Icon(Icon::Check),
             (false, false, true) => RowEnd::More {
-                at_rest: words::not_connected().to_owned(),
+                at_rest: String::new(),
                 means: M::from(Asked::Unfold(Box::new(peer.clone()))),
             },
-            (false, false, false) if can_join => RowEnd::Press(words::pair().to_owned(), join()),
             (false, false, false) => RowEnd::Nothing,
         };
         let means = if peer.is_joined {
@@ -442,7 +446,7 @@ impl Teeth {
         };
 
         let row: Element<M> = Quick::Row(Row {
-            about: about.to_owned(),
+            about,
             end,
             is_chosen: peer.is_joined,
             means,

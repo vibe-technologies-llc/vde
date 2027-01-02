@@ -7,6 +7,7 @@ pub enum Page {
     #[default]
     Appearance,
     Panel,
+    Quick,
     Start,
     Windows,
     WindowRules,
@@ -60,6 +61,7 @@ impl Page {
             &[
                 Self::Appearance,
                 Self::Panel,
+                Self::Quick,
                 Self::Start,
                 Self::Windows,
                 Self::WindowRules,
@@ -103,6 +105,7 @@ impl Page {
         match self {
             Self::Appearance => "Appearance",
             Self::Panel => "Panel",
+            Self::Quick => "Quick settings",
             Self::Start => "Start menu",
             Self::Windows => "Windows",
             Self::WindowRules => "Window rules",
@@ -146,6 +149,7 @@ impl Page {
         match self {
             Self::Appearance => (words::page_appearance, words::page_appearance_about),
             Self::Panel => (words::page_panel, words::page_panel_about),
+            Self::Quick => (words::page_quick, words::page_quick_about),
             Self::Start => (words::page_start, words::page_start_about),
             Self::Windows => (words::page_windows, words::page_windows_about),
             Self::WindowRules => (words::page_window_rules, words::page_window_rules_about),
@@ -217,6 +221,7 @@ mod tests {
                 "Printers",
                 "Appearance",
                 "Panel",
+                "Quick settings",
                 "Start menu",
                 "Windows",
                 "Window rules",

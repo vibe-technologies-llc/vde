@@ -26,7 +26,7 @@ use crate::{
     status::News,
 };
 
-const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/scenes");
+pub const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/scenes");
 const SIDES: [u32; 10] = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64];
 const A_LONG_TITLE: &str = "Norðurljós: Landkort og veðurathuganir";
 const USUAL: [(&str, usize); 7] = [
@@ -86,15 +86,15 @@ const PROGRAMS: [(&str, &str, &str); 23] = [
     ("kart", "Keeper of the Skerry", "supertuxkart"),
 ];
 
-struct Scene<'a> {
-    renderer: &'a Renderer,
-    settings: Settings,
-    scale: f32,
-    length: u32,
+pub struct Scene<'a> {
+    pub renderer: &'a Renderer,
+    pub settings: Settings,
+    pub scale: f32,
+    pub length: u32,
 }
 
 impl Scene<'_> {
-    fn bar(&self, windows: Vec<OpenWindow>, has_desks: bool) -> Offscreen<Panel> {
+    pub fn bar(&self, windows: Vec<OpenWindow>, has_desks: bool) -> Offscreen<Panel> {
         let settings = &self.settings;
         let measure = Offscreen::<Panel>::measure_at(self.renderer, settings, self.scale);
         let panel = Panel::new(settings.clone(), Crew::default(), None, None, None);
@@ -162,7 +162,7 @@ impl Scene<'_> {
         }]));
     }
 
-    fn takes(&self, name: &str, bar: &mut Offscreen<Panel>) {
+    pub fn takes(&self, name: &str, bar: &mut Offscreen<Panel>) {
         bar.waits(Duration::from_secs(2));
 
         let look = if self.settings.appearance == Appearance::Light {
@@ -342,7 +342,7 @@ pub fn opened(windows: Vec<OpenWindow>, has_desks: bool) -> Open {
     }
 }
 
-fn settings_of(appearance: Appearance) -> Settings {
+pub fn settings_of(appearance: Appearance) -> Settings {
     let mut settings = Settings {
         appearance,
         ..Settings::default()
@@ -363,14 +363,14 @@ fn middle_of(at: Place) -> (f64, f64) {
     )
 }
 
-fn points_at(bar: &mut Offscreen<Panel>, told: &str) {
+pub fn points_at(bar: &mut Offscreen<Panel>, told: &str) {
     let (x, y) = middle_of(bar.lies_at(told).unwrap_or_else(|| panic!("no {told}")));
 
     bar.points(Pointed::Moved { x, y });
     bar.points(Pointed::Moved { x, y });
 }
 
-fn presses(bar: &mut Offscreen<Panel>, button: PointerButton) {
+pub fn presses(bar: &mut Offscreen<Panel>, button: PointerButton) {
     bar.points(Pointed::Pressed { button, at: 0 });
     bar.points(Pointed::Released { button });
 }

@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use vde_core::{Edge, Picture};
 use vde_widgets::{GrowsFrom, Icon};
 
@@ -51,12 +49,6 @@ pub struct Act<M> {
     pub means: M,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Left {
-    Runs { from: Instant, until: Instant },
-    Rests(f32),
-}
-
 #[derive(Clone)]
 pub struct Reply<M> {
     pub typing: Typing<M>,
@@ -90,11 +82,11 @@ pub struct News<M> {
     pub title: String,
     pub body: String,
     pub is_whole: bool,
+    pub holds_more: bool,
     pub art: Option<Art>,
     pub share: Option<f32>,
     pub acts: Vec<Act<M>>,
     pub reply: Option<Reply<M>>,
-    pub left: Option<Left>,
     pub under: usize,
     pub more: Option<String>,
     pub pressed: Option<M>,
@@ -143,11 +135,11 @@ impl<M> News<M> {
             title: title.into(),
             body: String::new(),
             is_whole: false,
+            holds_more: false,
             art: None,
             share: None,
             acts: Vec::new(),
             reply: None,
-            left: None,
             under: 0,
             more: None,
             pressed: None,
