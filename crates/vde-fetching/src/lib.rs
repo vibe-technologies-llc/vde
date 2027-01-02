@@ -7,6 +7,7 @@ mod engine;
 mod fetcher;
 mod haul;
 mod http;
+mod lately;
 mod limits;
 mod list;
 mod names;
@@ -25,8 +26,8 @@ pub use crate::{
     ask::{Answer, AskError, Request, Requests, Stop},
     checksum::{Algorithm, Checksum, NotAChecksum},
     details::{
-        ChecksumState, Connection, ConnectionState, Details, SharedFile, SpeedOverTime, Swarm, Via,
-        WorkedPart,
+        ChecksumState, Connection, ConnectionState, Details, Pace, Peer, SharedFile, SpeedOverTime,
+        Swarm, Via, WorkedPart,
     },
     fetcher::{Fetcher, Refused},
     limits::{DownloadLimits, Hour, Limits, Week},

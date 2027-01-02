@@ -52,6 +52,7 @@ pub(crate) struct Ways {
     pub(crate) info_size: Option<usize>,
     pub(crate) most_requests: Option<usize>,
     pub(crate) port: Option<u16>,
+    pub(crate) program: Option<String>,
 }
 
 impl Word {
@@ -168,6 +169,7 @@ impl Ways {
             info_size: amount("metadata_size").and_then(|size| usize::try_from(size).ok()),
             most_requests: amount("reqq").and_then(|most| usize::try_from(most).ok()),
             port: amount("p").and_then(|port| u16::try_from(port).ok()),
+            program: value.get("v").and_then(Value::text).map(str::to_owned),
         })
     }
 

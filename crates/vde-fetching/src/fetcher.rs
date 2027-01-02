@@ -4,13 +4,14 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
     thread::JoinHandle,
+    time::Duration,
 };
 
 use parking_lot::Mutex;
 use thiserror::Error;
 
 use crate::{
-    CannotStart, ClashAnswer, Details, DownloadLimits, Id, Inquiry, Leftover, Limits, Order,
+    CannotStart, ClashAnswer, Details, DownloadLimits, Id, Inquiry, Leftover, Limits, Order, Pace,
     Priority, Setup, SignIn, Snapshot, Source,
     engine::{self, Command, Shared},
 };
@@ -159,6 +160,10 @@ impl Fetcher {
 
     pub fn details(&self, id: Id) -> Option<Details> {
         self.inner.shared.details(id)
+    }
+
+    pub fn paces(&self, long: Duration, count: usize) -> Vec<Pace> {
+        self.inner.shared.paces(long, count)
     }
 
     pub fn stop(self) {

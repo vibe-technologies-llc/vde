@@ -494,7 +494,14 @@ fn details_of_a_torrent_show_people_and_its_link_is_a_magnet() {
             .to_string()
             .starts_with("magnet:?xt=urn:btih:")
     );
+
+    let [peer] = &swarm.peers[..] else {
+        panic!("{:?}", swarm.peers);
+    };
+
     assert!(swarm.known_people >= 1);
+    assert_eq!(peer.program, "Downloads");
+    assert!((peer.part_held - 1.0).abs() < f32::EPSILON && peer.down > 0);
     assert_eq!(details.connections[0].via, Via::Torrent);
     assert!(details.connections[0].encrypted);
     assert!(!details.finished_parts.is_empty());

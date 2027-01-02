@@ -522,6 +522,45 @@ fn details_show_the_parts_and_the_servers_while_it_loads() {
     );
     assert_eq!(details.finished_parts.len(), 3);
     assert_eq!(details.worked_parts.len(), 3);
+
+    let mut fillers: Vec<Option<usize>> = details.worked_parts.iter().map(|part| part.by).collect();
+
+    fillers.sort();
+
+    assert_eq!(fillers, [Some(0), Some(1), Some(2)]);
+}
+
+#[test]
+fn the_speed_of_one_download_and_of_all_is_known_by_the_second() {
+    let body = noise(8 * MIB, 77);
+    let site = Site::start({
+        let body = body.clone();
+
+        move |request| Reply {
+            by_second: Some(2 * MIB as u64),
+            ..Reply::of(request, &body, "\"a\"")
+        }
+    });
+    let world = World::with(
+        Limits {
+            connections_by_server: 1,
+            ..Limits::default()
+        },
+        |_| {},
+    );
+    let runs = |paces: &[vde_fetching::Pace]| paces.iter().filter(|pace| pace.down > 0).count();
+
+    let id = world.add(site.link("/x"));
+
+    world.until(id, |download| download.done > 6 * MIB as u64);
+
+    let details = world.fetcher().details(id).expect("details");
+    let of_all = world.fetcher().paces(Duration::from_secs(60), 60);
+
+    assert_eq!((details.last_minute.len(), of_all.len()), (60, 60));
+    assert!(runs(&details.last_minute) >= 2, "{:?}", details.last_minute);
+    assert!(runs(&of_all) >= 2, "{of_all:?}");
+    assert!(of_all.iter().all(|pace| pace.down < 4 * MIB as u64));
 }
 
 #[test]
