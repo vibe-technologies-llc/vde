@@ -70,6 +70,7 @@ use crate::{
         people::{self, People},
         permitting::{self, Permitting},
         picker, pointing,
+        printers::{self, Printers},
         region::{self, Regions, Written},
         screens::{self, Known, Screens},
         security_keys, sheet_of,
@@ -115,6 +116,7 @@ pub struct SettingsApp {
     security_keys: security_keys::Keys,
     key_care: key_care::Care,
     system_security: SystemSecurity,
+    printers: Printers,
     about: About,
     notifiers: Notifiers,
     remembered: Vec<Remembered>,
@@ -205,6 +207,7 @@ pub enum Message {
     SecurityKeys(security_keys::Asked),
     KeyCare(key_care::Asked),
     SystemSecurity(system_security::Asked),
+    Printers(printers::Asked),
     About(Box<About>),
     CopyAbout,
     Notifiers(Notifiers),
@@ -465,6 +468,7 @@ impl SettingsApp {
         self.security_keys.leave();
         self.key_care.leave();
         self.networks.leave();
+        self.printers.leave();
 
         if page != Page::Screens {
             self.screens.leave();
@@ -502,6 +506,13 @@ impl SettingsApp {
             .turn_to(page == Page::DateAndTime, &desk.post());
         self.connections.turn_to(connection_of(page), &desk.post());
         self.measure_the_levels(&desk.post());
+        self.look_at_the_printers(&desk.post());
+    }
+
+    fn look_at_the_printers(&mut self, post: &Post<Message>) {
+        let is_in_sight = self.page == Page::Printers && !self.is_out_of_sight;
+
+        self.printers.turn_to(is_in_sight, post);
     }
 
     fn measure_the_levels(&mut self, post: &Post<Message>) {
@@ -539,6 +550,7 @@ impl SettingsApp {
             Page::Network | Page::Vpn => self.networks.goes_back(self.connections.air()),
             Page::Sound => self.quality.goes_back(),
             Page::Security => self.key_care.goes_back(),
+            Page::Printers => self.printers.goes_back(),
             _ => None,
         }
     }
@@ -999,6 +1011,7 @@ impl App for SettingsApp {
     fn comes_into_sight(&mut self, is_in_sight: bool, desk: &mut Desk<Message>) {
         self.is_out_of_sight = !is_in_sight;
         self.measure_the_levels(&desk.post());
+        self.look_at_the_printers(&desk.post());
     }
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
@@ -1371,6 +1384,7 @@ impl App for SettingsApp {
                 self.system_security.take(asked, self.can_hibernate, desk)
             }
 
+            Message::Printers(asked) => self.printers.take(asked, desk),
             Message::About(about) => self.about = *about,
 
             Message::FirstStart(_) => {}
@@ -1617,6 +1631,7 @@ fn done() -> Result<()> {
         security_keys: security_keys::Keys::of_the_machine(),
         key_care: key_care::Care::of_the_machine(),
         system_security: SystemSecurity::of_the_machine(),
+        printers: Printers::of_this_computer(),
         ..SettingsApp::default()
     })?)
 }

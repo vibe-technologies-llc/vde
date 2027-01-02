@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use vde_printing::{Error, For, News, Printing, Service, Told};
+use vde_printing::{Error, For, News, Place, Printing, Service, Told};
 
 use crate::world::{Cups, FINE, Folder, Step, heard, next};
 
@@ -100,4 +100,44 @@ fn a_service_that_goes_and_comes_back_is_told_and_the_news_go_on() {
     ));
 
     drop(listening);
+}
+
+#[test]
+fn what_surrounds_who_asks_changes_nothing_of_the_place_of_the_system() {
+    const HERE: &str = "VDE_PRINTING_ASKS_THE_SYSTEM";
+
+    if std::env::var_os(HERE).is_some() {
+        let (own, system) = (Place::of_this_computer(), Place::of_the_system());
+
+        assert_eq!(own.socket.to_str(), Some("/nowhere/decoy"));
+        assert_eq!(
+            own.own_options.unwrap().to_str(),
+            Some("/nowhere/.cups/lpoptions")
+        );
+
+        assert_eq!(system.socket.to_str(), Some("/run/cups/cups.sock"));
+        assert_eq!(system.person.as_deref(), Some("root"));
+        assert_eq!(system.own_options, None);
+
+        return;
+    }
+
+    let again = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "service::what_surrounds_who_asks_changes_nothing_of_the_place_of_the_system",
+        ])
+        .envs([
+            (HERE, "1"),
+            ("CUPS_SERVER", "/nowhere/decoy"),
+            ("HOME", "/nowhere"),
+            ("USER", "somebody"),
+            ("LOGNAME", "somebody"),
+        ])
+        .output()
+        .unwrap();
+    let told = String::from_utf8_lossy(&again.stdout);
+
+    assert!(again.status.success(), "{told}");
+    assert!(told.contains("1 passed"), "{told}");
 }

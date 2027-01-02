@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 autotests = false
 
+[features]
+stand-in = ["zbus/service"]
+
 [lib]
 doctest = false
 

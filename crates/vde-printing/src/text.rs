@@ -28,6 +28,10 @@ pub(crate) fn clean(raw: &str) -> String {
     out
 }
 
+pub fn is_plain_text(text: &str) -> bool {
+    text.chars().all(is_shown)
+}
+
 fn is_shown(letter: char) -> bool {
     !letter.is_control()
         && !matches!(

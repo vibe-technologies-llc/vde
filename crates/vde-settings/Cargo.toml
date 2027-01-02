@@ -21,6 +21,7 @@ vde-edid.workspace = true
 vde-input.workspace = true
 vde-password.workspace = true
 vde-picture.workspace = true
+vde-printing.workspace = true
 vde-programs.workspace = true
 vde-scenery.workspace = true
 vde-status.workspace = true
@@ -32,6 +33,7 @@ yescrypt.workspace = true
 
 [dev-dependencies]
 rustix.workspace = true
+vde-printing = { workspace = true, features = ["stand-in"] }
 vde-status = { workspace = true, features = ["stand-in"] }
 
 [build-dependencies]

@@ -23,7 +23,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
   first start, weather, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
 - Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
   window.
-- Begun on a third computer: the window of `vde-fonts`; the app for Android in `phones/android`; the page of printers in Settings, with its errand in `vde-helper`;
+- Begun on a third computer: the window of `vde-fonts`; the app for Android in `phones/android`;
   long fields of one line, and the clock that is drawn twice as the panel changes its width;
   the icon of a window in the list of Alt+Tab, and a torn-off tab put back in reach; for who hears little: one sound for both ears, balance, a flash, notices that stay.
 
@@ -169,10 +169,7 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] A tunnel read from an OpenVPN file (`.ovpn`) tried with the plugin and real servers, with the files of the common providers. A file that
   lists its servers in `<connection>` blocks is refused.
 - [S] One's own password changed without AccountsService, which would mean driving `passwd` by the words of whatever PAM asks.
-- [M] Settings: printers: the page over `vde-printing`, which finds, adds, renames, pauses and removes printers, tells ink, troubles and jobs, and keeps what is usual for the person or everybody.
-  What only an administrator may (`SignInNeeded`) goes through a new errand of `vde-helper`, asked by polkit, which speaks over the same socket as root from a small list that is checked strictly:
-  neither `cups-pk-helper`, which is hardly looked after, nor a name and password typed into a field of ours.
-- [S] Printers tried with real ones: levels of ink, one on a USB cable behind `ipp-usb`, groups of printers, and a CUPS that its socket wakes. Only a pretended printer and written answers were there.
+- [S] Printers tried with real ones: the page in Settings against a live CUPS and the question for the password it leads to, levels of ink, one on a USB cable behind `ipp-usb`, groups of printers, and a CUPS that its socket wakes. Only a pretended printer and written answers were there.
 - [S] System security: lockdown tried on real machines: with SELinux or AppArmor enforcing, asked through polkit, with an initramfs, and with a driver of NVIDIA from DKMS. Only a virtual machine without these has started with it.
 - [S] System security: shadow stacks for programs, by `glibc.cpu.x86_shstk` in `/etc/tunables.conf` where glibc reads one (to be found out: since which version, and what `ldconfig` has to do after), shown for
   the programs that run by `x86_Thread_features` in `/proc`. Whether one that is not built for it goes on without it or fails to load a library is tried first. Programs built without it are named.

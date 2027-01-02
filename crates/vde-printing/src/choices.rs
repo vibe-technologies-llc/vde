@@ -370,7 +370,35 @@ impl Choices {
     }
 }
 
+fn is_plain_word(word: &str) -> bool {
+    const LONGEST: usize = 255;
+
+    !word.is_empty()
+        && word.len() <= LONGEST
+        && word
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+}
+
 impl Chosen {
+    pub fn read(about: Subject, word: &str) -> Option<Self> {
+        if !is_plain_word(word) {
+            return None;
+        }
+
+        match about {
+            Subject::Paper => Paper::read(word).map(Self::Paper),
+            Subject::Sides => Sides::read(word).map(Self::Sides),
+            Subject::Colour => Colour::read(word).map(Self::Colour),
+            Subject::Quality => Quality::read(word).map(Self::Quality),
+            Subject::Tray => Tray::read(word).map(Self::Tray),
+        }
+    }
+
+    pub(crate) fn can_be_written(&self) -> bool {
+        is_plain_word(&self.word())
+    }
+
     pub(crate) fn is_called(&self, word: &str) -> bool {
         match self {
             Self::Paper(paper) => paper.is_called(word),
@@ -391,7 +419,7 @@ impl Chosen {
         }
     }
 
-    pub(crate) fn word(&self) -> String {
+    pub fn word(&self) -> String {
         match self {
             Self::Paper(paper) => paper.word.clone(),
             Self::Sides(sides) => sides.word().to_owned(),
@@ -404,7 +432,7 @@ impl Chosen {
 
 #[cfg(test)]
 mod tests {
-    use super::{Colour, Paper, Quality, Sides, Tray, Worded};
+    use super::{Chosen, Colour, Paper, Quality, Sides, Subject, Tray, Worded};
 
     fn paper(word: &str) -> Option<(String, u32, u32)> {
         Paper::read(word).map(|paper| (paper.name, paper.width, paper.height))
@@ -462,6 +490,28 @@ mod tests {
 
         for quality in [Quality::Draft, Quality::Normal, Quality::Best] {
             assert_eq!(Quality::read(&quality.number().to_string()), Some(quality));
+        }
+
+        for (about, word) in [
+            (Subject::Paper, "iso_a4_210x297mm"),
+            (Subject::Sides, "two-sided-long-edge"),
+            (Subject::Colour, "monochrome"),
+            (Subject::Quality, "5"),
+            (Subject::Tray, "roll-1"),
+        ] {
+            let chosen = Chosen::read(about, word).unwrap();
+
+            assert_eq!((chosen.subject(), chosen.word().as_str()), (about, word));
+        }
+
+        for (about, word) in [
+            (Subject::Paper, "a4"),
+            (Subject::Quality, "6"),
+            (Subject::Tray, ""),
+            (Subject::Tray, "roll}1"),
+            (Subject::Tray, &"roll".repeat(64)),
+        ] {
+            assert_eq!(Chosen::read(about, word), None, "{word}");
         }
 
         for tray in [

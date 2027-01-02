@@ -24,6 +24,8 @@ fn main() -> ExitCode {
         "system" => vde_work::serve_system(io::stdin(), io::stdout()),
         "system-security" => vde_work::serve_hardening(io::stdin(), io::stdout()),
 
+        "printing" => vde_work::serve_printing(io::stdin(), io::stdout()),
+
         "network" => network::told(),
         "network-access" => vde_work::serve_traffic_access(io::stdin(), io::stdout()),
 
@@ -66,8 +68,8 @@ fn main() -> ExitCode {
 
         _ => {
             eprintln!(
-                "vde-helper: it helps with files, shares, the system, system security, the \
-                 network of apps, who logs in and how, a finger or a security key"
+                "vde-helper: it helps with files, shares, the system, system security, \
+                 printers, the network of apps, who logs in and how, a finger or a security key"
             );
             return ExitCode::FAILURE;
         }

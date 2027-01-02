@@ -19,6 +19,7 @@ pub(crate) const SMALL_FILE: u64 = 4 * 1024 * 1024;
 pub(crate) const ANSWER: Duration = Duration::from_secs(30);
 pub(crate) const PRINTER_ASKED: Duration = Duration::from_secs(120);
 pub(crate) const LOOKING: Duration = Duration::from_secs(15);
+pub(crate) const LOOKING_AT_CABLES: Duration = Duration::from_secs(5);
 pub(crate) const DOOR_IS_CROWDED: Duration = Duration::from_millis(20);
 pub(crate) const PAUSE_AT_REST: Duration = Duration::from_secs(5);
 pub(crate) const LEASE: Duration = Duration::from_secs(3600);

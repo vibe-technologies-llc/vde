@@ -14,6 +14,7 @@ use crate::{
 
 const SOCKET: &str = "/run/cups/cups.sock";
 const SERVICE: &str = "cupsd";
+const ADMINISTRATOR: &str = "root";
 const UNITS: [&str; 2] = ["cups.socket", "cups.service"];
 const THIS_SERVICE: &str = "ipp://localhost/";
 
@@ -63,9 +64,18 @@ impl Place {
 
         Self {
             socket,
-            certificate: "/run/cups/certs/0".into(),
             person: person::name_of_this_person(),
             own_options: home.map(|home| home.join(".cups/lpoptions")),
+            ..Self::of_the_system()
+        }
+    }
+
+    pub fn of_the_system() -> Self {
+        Self {
+            socket: SOCKET.into(),
+            certificate: "/run/cups/certs/0".into(),
+            person: Some(ADMINISTRATOR.to_owned()),
+            own_options: None,
             options_of_everyone: "/etc/cups/lpoptions".into(),
             programs: ["/usr/sbin", "/usr/bin", "/usr/local/sbin", "/sbin"]
                 .map(PathBuf::from)

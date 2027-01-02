@@ -1,184 +1,10 @@
-use std::{
-    io::{BufRead, BufReader},
-    process::{Child, Command, Stdio},
-    sync::mpsc::Receiver,
-    time::Duration,
-};
+use std::{sync::mpsc::Receiver, time::Duration};
 
 use vde_printing::{Around, Error, Found, Printing, Reached, Told};
-use zbus::{Connection, OwnedObjectPath, block_on, connection::Builder, fdo, interface};
 
-use crate::world::{Cups, Folder, GET_DEVICES, Step, heard, next, recorded};
-
-const BROWSER: &str = "org.freedesktop.Avahi.ServiceBrowser";
-const LOCAL: u32 = 8;
-const CABLE: i32 = 1;
-const WIRE: i32 = 2;
-
-type Resolved = (
-    i32,
-    i32,
-    String,
-    String,
-    String,
-    String,
-    i32,
-    String,
-    u16,
-    Vec<Vec<u8>>,
-    u32,
-);
-
-struct Bus {
-    daemon: Child,
-    avahi: Connection,
-    folder: Folder,
-}
-
-struct Avahi;
-
-fn words(name: &str) -> (u16, u32, &'static [&'static str]) {
-    match name {
-        "Study Printer" => (
-            631,
-            0,
-            &[
-                "txtvers=1",
-                "rp=ipp/print",
-                "ty=Example Jet 4000",
-                "note=By the window",
-                "pdl=application/postscript,image/urf",
-                "UUID=e8d4a350-fafc-355d-747c-e485e7ff9477",
-                "Color=T",
-                "Duplex=F",
-                "no value",
-            ],
-        ),
-        "Example USB" => (60_000, LOCAL, &["ty=Example USB 1", "pdl=image/pwg-raster"]),
-        "App" => (8_631, LOCAL, &["ty=App", "pdl=application/pdf"]),
-        "Study @ here" => (631, LOCAL, &["rp=printers/Study", "pdl=application/pdf"]),
-        "Old one" => (631, 0, &["rp=ipp/print", "pdl=application/postscript"]),
-        "Not over IPP" => (0, 0, &[]),
-        _ => panic!("{name}"),
-    }
-}
-
-#[interface(name = "org.freedesktop.Avahi.Server")]
-impl Avahi {
-    fn service_browser_new(
-        &self,
-        _wire: i32,
-        _protocol: i32,
-        kind: &str,
-        _domain: &str,
-        _flags: u32,
-    ) -> OwnedObjectPath {
-        OwnedObjectPath::try_from(format!("/browser/{}", kind.replace(['.', '_'], ""))).unwrap()
-    }
-
-    #[expect(clippy::too_many_arguments, reason = "this is how Avahi is asked")]
-    async fn resolve_service(
-        &self,
-        wire: i32,
-        protocol: i32,
-        name: String,
-        kind: String,
-        domain: String,
-        _wanted: i32,
-        _flags: u32,
-    ) -> fdo::Result<Resolved> {
-        if name == "Silent" {
-            std::future::pending::<()>().await;
-        }
-
-        if name == "Lost" {
-            return Err(fdo::Error::Failed("Timeout reached".to_owned()));
-        }
-
-        let (port, flags, words) = words(&name);
-
-        Ok((
-            wire,
-            protocol,
-            name,
-            kind,
-            domain,
-            "printer.local".to_owned(),
-            0,
-            "192.0.2.7".to_owned(),
-            port,
-            words.iter().map(|word| word.as_bytes().to_vec()).collect(),
-            flags,
-        ))
-    }
-}
-
-impl Bus {
-    fn new() -> Self {
-        let folder = Folder::new();
-        let mut daemon = Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address"])
-            .arg(format!(
-                "--address=unix:path={}/bus",
-                folder.path().display()
-            ))
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut address = String::new();
-
-        BufReader::new(daemon.stdout.take().unwrap())
-            .read_line(&mut address)
-            .unwrap();
-
-        let avahi = block_on(
-            Builder::address(address.trim())
-                .name("org.freedesktop.Avahi")
-                .serve_at("/", Avahi)
-                .build(),
-        )
-        .unwrap();
-
-        Self {
-            daemon,
-            avahi,
-            folder,
-        }
-    }
-
-    fn printing(&self) -> Printing {
-        Printing::at(self.folder.place())
-    }
-
-    fn says(&self, member: &str, name: &str, kind: &str, wire: i32) {
-        block_on(self.avahi.emit_signal(
-            None::<&str>,
-            format!("/browser/{}", kind.replace(['.', '_'], "")).as_str(),
-            BROWSER,
-            member,
-            &(wire, 0, name, kind, "local", 0_u32),
-        ))
-        .unwrap();
-    }
-
-    fn has_told_all(&self, kind: &str) {
-        block_on(self.avahi.emit_signal(
-            None::<&str>,
-            format!("/browser/{}", kind.replace(['.', '_'], "")).as_str(),
-            BROWSER,
-            "AllForNow",
-            &(),
-        ))
-        .unwrap();
-    }
-}
-
-impl Drop for Bus {
-    fn drop(&mut self) {
-        let _ = self.daemon.kill();
-        let _ = self.daemon.wait();
-    }
-}
+use crate::world::{
+    CABLE, Cups, Folder, GET_DEVICES, Network, Step, WIRE, heard, next, recorded, until,
+};
 
 fn until_told(told: &Receiver<Told<Around>>, is_it: impl Fn(&Around) -> bool) -> Around {
     loop {
@@ -200,8 +26,8 @@ fn named<'a>(around: &'a Around, name: &str) -> &'a Found {
 
 #[test]
 fn printers_around_are_found_told_apart_and_go_again() {
-    let bus = Bus::new();
-    let (_listening, told) = heard(|told| bus.printing().look_around(told));
+    let network = Network::new();
+    let (_listening, told) = heard(|told| network.printing().look_around(told));
 
     assert!(until_told(&told, |_| true).still_looking);
 
@@ -217,11 +43,11 @@ fn printers_around_are_found_told_apart_and_go_again() {
         ("Not over IPP", "_ipp._tcp", WIRE),
         ("Lost", "_ipp._tcp", WIRE),
     ] {
-        bus.says("ItemNew", name, kind, wire);
+        network.says("ItemNew", name, kind, wire);
     }
 
-    bus.has_told_all("_ipp._tcp");
-    bus.has_told_all("_ipps._tcp");
+    network.has_told_all("_ipp._tcp");
+    network.has_told_all("_ipps._tcp");
 
     let around = until_told(&told, |around| !around.still_looking);
     let names: Vec<&str> = around
@@ -251,10 +77,10 @@ fn printers_around_are_found_told_apart_and_go_again() {
     assert_eq!(named(&around, "App").reached, Reached::OnThisComputer);
     assert!(!named(&around, "Old one").works_without_a_driver);
 
-    bus.says("ItemRemove", "Old one", "_ipp._tcp", WIRE);
+    network.says("ItemRemove", "Old one", "_ipp._tcp", WIRE);
     until_told(&told, |around| around.printers.len() == 3);
 
-    bus.says("ItemRemove", "Study Printer", "_ipps._tcp", WIRE);
+    network.says("ItemRemove", "Study Printer", "_ipps._tcp", WIRE);
 
     let around = until_told(&told, |around| {
         named(around, "Study Printer")
@@ -268,12 +94,12 @@ fn printers_around_are_found_told_apart_and_go_again() {
 
 #[test]
 fn a_printer_that_was_added_already_is_known_again() {
-    let bus = Bus::new();
-    let (_listening, told) = heard(|told| bus.printing().look_around(told));
+    let network = Network::new();
+    let (_listening, told) = heard(|told| network.printing().look_around(told));
 
     until_told(&told, |_| true);
-    bus.says("ItemNew", "Study Printer", "_ipp._tcp", WIRE);
-    bus.says("ItemNew", "App", "_ipp._tcp", WIRE);
+    network.says("ItemNew", "Study Printer", "_ipp._tcp", WIRE);
+    network.says("ItemNew", "App", "_ipp._tcp", WIRE);
 
     let around = until_told(&told, |around| around.printers.len() == 2);
 
@@ -298,18 +124,18 @@ fn a_printer_that_was_added_already_is_known_again() {
 
 #[test]
 fn one_that_does_not_answer_keeps_nobody_waiting() {
-    let bus = Bus::new();
-    let (listening, told) = heard(|told| bus.printing().look_around(told));
+    let network = Network::new();
+    let (listening, told) = heard(|told| network.printing().look_around(told));
 
     until_told(&told, |_| true);
-    bus.says("ItemNew", "Silent", "_ipp._tcp", WIRE);
-    bus.says("ItemNew", "App", "_ipp._tcp", WIRE);
-    bus.has_told_all("_ipp._tcp");
-    bus.has_told_all("_ipps._tcp");
+    network.says("ItemNew", "Silent", "_ipp._tcp", WIRE);
+    network.says("ItemNew", "App", "_ipp._tcp", WIRE);
+    network.has_told_all("_ipp._tcp");
+    network.has_told_all("_ipps._tcp");
 
     assert!(until_told(&told, |around| around.printers.len() == 1).still_looking);
 
-    bus.says("ItemRemove", "Silent", "_ipp._tcp", WIRE);
+    network.says("ItemRemove", "Silent", "_ipp._tcp", WIRE);
     until_told(&told, |around| !around.still_looking);
     drop(listening);
 
@@ -351,6 +177,10 @@ fn what_cups_finds_itself_is_read_and_its_empty_ways_are_passed_over() {
     assert_eq!(found[1].place.as_deref(), Some("Hall"));
     assert!(found[1].works_without_a_driver);
 
+    assert_eq!(cups.last(GET_DEVICES).one("include-schemes"), "");
+    assert_eq!(cups.printing().look_at_the_cables().unwrap().len(), 2);
+    assert_eq!(cups.last(GET_DEVICES).one("include-schemes"), "usb");
+
     let refused = cups.printing().add(&vde_printing::NewPrinter {
         name: "Laser".to_owned(),
         called: "Laser".to_owned(),
@@ -378,4 +208,32 @@ impl Cups {
             _ => (0, String::new()),
         })
     }
+}
+
+#[test]
+fn nobody_looks_around_any_more_once_it_is_put_down() {
+    let network = Network::new();
+
+    assert!(!network.is_listened_to());
+
+    let (listening, told) = heard(|told| network.printing().look_around(told));
+
+    until_told(&told, |_| true);
+
+    assert!(network.is_listened_to());
+
+    drop(listening);
+    until(|| !network.is_listened_to());
+}
+
+#[test]
+fn a_network_that_is_looked_over_no_more_is_told() {
+    let mut network = Network::new();
+
+    let (_listening, told) = heard(|told| network.printing().look_around(told));
+
+    until_told(&told, |_| true);
+    network.goes_away();
+
+    while !matches!(next(&told), Told::Ended(_)) {}
 }

@@ -14,6 +14,8 @@ mod news;
 mod own;
 mod person;
 mod printers;
+#[cfg(feature = "stand-in")]
+pub mod stand_in;
 mod test_page;
 mod text;
 
@@ -27,5 +29,6 @@ pub use crate::{
     jobs::{Hold, Job, JobState, Whose},
     listening::{Listening, Told},
     news::News,
-    printers::{Activity, Cause, Level, Printer, Rgb, Severity, Stuff, Supply, Trouble},
+    printers::{Activity, Cause, Level, Printer, Rgb, Severity, Stuff, Supply, Trouble, is_a_name},
+    text::is_plain_text,
 };

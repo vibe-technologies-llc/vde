@@ -30,11 +30,13 @@ vde-config.workspace = true
 vde-core.workspace = true
 vde-load.workspace = true
 vde-packing.workspace = true
+vde-printing.workspace = true
 vde-programs.workspace = true
 vde-words.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+vde-printing = { workspace = true, features = ["stand-in"] }
 zip.workspace = true
 
 [build-dependencies]

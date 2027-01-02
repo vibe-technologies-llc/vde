@@ -138,7 +138,7 @@ pub(crate) struct Kept {
     pub(crate) of_everyone: Own,
 }
 
-pub(crate) fn is_a_name(name: &str) -> bool {
+pub fn is_a_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= limits::PRINTER_NAME
         && !name.chars().any(|letter| {

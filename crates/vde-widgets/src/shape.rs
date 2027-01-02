@@ -220,6 +220,7 @@ pub enum Icon {
     Place,
     Horizon,
     Flower,
+    Printer,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

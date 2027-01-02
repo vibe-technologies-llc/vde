@@ -20,6 +20,7 @@ mod mounts;
 mod orders;
 mod packed;
 mod pdf;
+mod printing;
 mod question;
 mod said;
 mod saving;
@@ -69,6 +70,10 @@ pub use crate::{
     mounts::{Filesystem, MOUNTED, Mounts, unescaped},
     orders::{Orders, Sorting},
     packed::{Made, packed},
+    printing::{
+        LONGEST_PRINTER_TEXT, PrintingErrand, PrintingTrouble, UsualChoice, printing_does,
+        serve_printing,
+    },
     question::{Answered, Asker, Missed, Question, WantsAnAnswer},
     saving::{Stamp, Unsaved, saved},
     seeing::WantsToSee,

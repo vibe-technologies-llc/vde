@@ -356,3 +356,41 @@ fn a_test_page_leaves_to_the_service_what_the_person_did_not_choose() {
     assert!(cups.last(PRINT_JOB).in_group(2).is_empty());
     assert!(!cups.was_asked(CANCEL_JOB));
 }
+
+#[test]
+fn an_address_is_read_again_only_as_a_printer_is_reached() {
+    let long = format!("dnssd://{}._ipp._tcp.local/", "a".repeat(600));
+
+    for address in [
+        "ipp://192.0.2.7/ipp/print",
+        "ipps://[2001:db8::1]/ipp/one",
+        "dnssd://Study%20Printer._ipps._tcp.local/?uuid=e8d4a350-fafc-355d-747c-e485e7ff9477",
+        "dnssd://App._ipp._tcp.local/",
+    ] {
+        assert_eq!(Address::read(address).unwrap().to_string(), address);
+    }
+
+    for address in [
+        "",
+        "192.0.2.7",
+        "file:///etc/shadow",
+        "usb://Example/LaserJet?serial=1",
+        "socket://192.0.2.7:9100/",
+        "beh:/1/3/5/ipp://192.0.2.7/",
+        "ipp://somebody:word@192.0.2.7/ipp/print",
+        "ipp://192.0.2.7/ipp/print more",
+        "ipp://192.0.2.\u{202e}7/ipp/print",
+        "dnssd://",
+        "dnssd://App/",
+        "dnssd://App._ipp._tcp.local",
+        "dnssd://._ipp._tcp.local/",
+        "dnssd://App._http._tcp.local/",
+        "dnssd://App._ipp._tcp.local/cups",
+        "dnssd://App._ipp._tcp.local/?uuid=",
+        "dnssd://App._ipp._tcp.local/?uuid=1&more=2",
+        "dnssd://A pp._ipp._tcp.local/",
+        long.as_str(),
+    ] {
+        assert!(Address::read(address).is_none(), "{address}");
+    }
+}

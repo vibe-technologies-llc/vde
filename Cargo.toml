@@ -290,6 +290,7 @@ vde-pace = { version = "0.1.0", path = "crates/vde-pace" }
 vde-packing = { version = "0.1.0", path = "crates/vde-packing" }
 vde-password = { version = "0.1.0", path = "crates/vde-password" }
 vde-picture = { version = "0.1.0", path = "crates/vde-picture" }
+vde-printing = { version = "0.1.0", path = "crates/vde-printing" }
 vde-programs = { version = "0.1.0", path = "crates/vde-programs" }
 vde-proof = { version = "0.1.0", path = "crates/vde-proof" }
 vde-pty = { version = "0.1.0", path = "crates/vde-pty" }

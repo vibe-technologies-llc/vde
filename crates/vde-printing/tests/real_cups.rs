@@ -1,5 +1,5 @@
 use std::{
-    fs,
+    env, fs,
     path::Path,
     process::{Command, Output},
     sync::mpsc::Receiver,
@@ -19,6 +19,7 @@ const IMAGE: &str = "localhost/cups-of-a-test";
 const NAME: &str = "cups-of-a-test";
 const A_WHILE: Duration = Duration::from_secs(60);
 const MINE: &str = "door/home/.cups/lpoptions";
+const JOB_FOR_ROOT: &str = "JOB_FOR_ROOT";
 
 struct Real {
     folder: Folder,
@@ -151,6 +152,28 @@ impl Real {
         ])
     }
 
+    fn does_as_root(&self, test: &str, number: u32) {
+        let here = env::current_exe().expect("the program of this test");
+        let door = self.folder.path().join("door/suite");
+
+        fs::copy(here, door).expect("a copy of the program of this test");
+
+        let told = self.podman(&[
+            "exec",
+            "--user=root",
+            "--env=HOME=/door/home",
+            "--env=CUPS_SERVER=/door/nowhere",
+            &format!("--env={JOB_FOR_ROOT}={number}"),
+            NAME,
+            "/door/suite",
+            "--exact",
+            "--include-ignored",
+            test,
+        ]);
+
+        assert!(told.contains("1 passed"), "{told}");
+    }
+
     fn may_manage(&self, may: bool) {
         self.inside(if may {
             "usermod --append --groups operators person"
@@ -263,6 +286,7 @@ fn a_cups_of_its_own_is_seen_and_steered() {
     a_printer_is_called_otherwise_and_made_the_default(&printing, &told);
     choices_are_honoured_by_cups(&real, &printing);
     jobs_are_dealt_with(&real, &printing);
+    root_may_what_a_person_may_not(&real, &printing);
     a_printer_is_found_and_added_by_its_name_on_the_network(&printing);
     news_go_on_after_cups_begins_again(&real, &printing, &told);
 
@@ -473,6 +497,76 @@ fn jobs_are_dealt_with(real: &Real, printing: &Printing) {
     ));
 
     printing.take_jobs("Study", true).unwrap();
+}
+
+fn root_may_what_a_person_may_not(real: &Real, printing: &Printing) {
+    printing.pause("Study").unwrap();
+
+    let hers = number_of(&real.inside_as("anna", "echo Hers > /tmp/hers; lp -h /door/s /tmp/hers"));
+
+    real.may_manage(false);
+
+    needs_signing_in(printing.cancel(hers));
+    needs_signing_in(printing.rename("Study", "Of root"));
+    needs_signing_in(printing.add(&NewPrinter {
+        name: "Root".to_owned(),
+        ..study(Address::typed("localhost:8631").unwrap())
+    }));
+
+    real.does_as_root("real_cups::root_does_it_on_the_socket_of_the_system", hers);
+
+    assert_eq!(
+        job(printing, hers).map(|job| job.state),
+        Some(JobState::Cancelled)
+    );
+
+    let known = printing.printers().unwrap();
+    let now = printing.printer("Study").unwrap();
+
+    assert_eq!(known.len(), 1);
+    assert_eq!(now.called, "Of root");
+    assert_eq!(now.activity, Activity::Ready);
+    assert_eq!(now.choices.quality.of_everyone, Some(Quality::Draft));
+
+    real.may_manage(true);
+}
+
+#[test]
+#[ignore = "runs as root in the container of the test of a CUPS of its own"]
+fn root_does_it_on_the_socket_of_the_system() {
+    let Ok(number) = env::var(JOB_FOR_ROOT) else {
+        println!("nobody asks for it");
+        return;
+    };
+    let number: u32 = number.parse().unwrap();
+
+    let printing = Printing::at(Place {
+        certificate: "/door/no-certificate".into(),
+        ..Place::of_the_system()
+    });
+
+    printing
+        .add(&NewPrinter {
+            name: "Root".to_owned(),
+            ..study(Address::typed("localhost:8631").unwrap())
+        })
+        .unwrap();
+    printing.make_default("Root", For::Everyone).unwrap();
+
+    assert!(printing.printer("Root").unwrap().is_default_of_everyone);
+
+    printing.take_jobs("Root", false).unwrap();
+    printing.remove("Root").unwrap();
+    printing.make_default("Study", For::Everyone).unwrap();
+    printing.rename("Study", "Of root").unwrap();
+    printing
+        .choose("Study", &Chosen::Quality(Quality::Draft), For::Everyone)
+        .unwrap();
+    printing.hold(number).unwrap();
+    printing.release(number).unwrap();
+    printing.cancel(number).unwrap();
+    printing.pause("Study").unwrap();
+    printing.resume("Study").unwrap();
 }
 
 fn a_printer_is_found_and_added_by_its_name_on_the_network(printing: &Printing) {

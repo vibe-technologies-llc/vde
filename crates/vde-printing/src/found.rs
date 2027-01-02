@@ -27,7 +27,7 @@ pub struct Found {
     pub works_without_a_driver: bool,
     pub prints_colour: Option<bool>,
     pub prints_both_sides: Option<bool>,
-    pub(crate) id: Option<String>,
+    pub id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,9 +68,9 @@ impl Address {
         let is_a_host = !host.is_empty()
             && host.len() <= 255
             && !host.starts_with('-')
-            && host.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || b".-_:[]".contains(&byte) || byte >= 0x80
-            });
+            && host
+                .chars()
+                .all(|letter| letter.is_alphanumeric() || ".-_:[]".contains(letter));
         let is_a_path = path.len() <= 512 && path.bytes().all(|byte| byte.is_ascii_graphic());
 
         (is_known && is_a_host && is_a_path).then(|| {
@@ -79,6 +79,15 @@ impl Address {
                 if path.is_empty() { "ipp/print" } else { path }
             ))
         })
+    }
+
+    pub fn read(address: &str) -> Option<Self> {
+        let is_whole = match address.strip_prefix("dnssd://") {
+            Some(rest) => is_an_announced_name(rest),
+            None => Self::typed(address).is_some_and(|typed| typed.0 == address),
+        };
+
+        is_whole.then(|| Self(address.to_owned()))
     }
 
     pub(crate) fn told(address: String) -> Option<Self> {
@@ -110,6 +119,36 @@ impl Address {
             .iter()
             .any(|kind| self.0.starts_with(kind))
     }
+}
+
+fn is_an_announced_name(rest: &str) -> bool {
+    const LONGEST: usize = 512;
+
+    let Some((service, asked)) = rest.split_once('/') else {
+        return false;
+    };
+    let named = [SECURE, PLAIN].iter().find_map(|kind| {
+        let (name, domain) = service.split_once(&format!(".{kind}."))?;
+
+        Some((name, domain.trim_end_matches('.')))
+    });
+
+    let is_a_name = |name: &str| {
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.~%".contains(&byte))
+    };
+    let is_an_id = |id: &str| {
+        !id.is_empty()
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+    };
+
+    rest.len() <= LONGEST
+        && named.is_some_and(|(name, domain)| is_a_name(name) && is_a_name(domain))
+        && (asked.is_empty() || asked.strip_prefix("?uuid=").is_some_and(is_an_id))
 }
 
 impl fmt::Display for Address {

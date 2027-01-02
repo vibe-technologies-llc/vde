@@ -78,13 +78,6 @@ pub fn fitting_name(called: &str, taken: &[String]) -> String {
     }
 }
 
-fn is_plain_word(word: &str) -> bool {
-    !word.is_empty()
-        && word
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
-}
-
 fn collected(all: &[(String, String)]) -> String {
     let words: Vec<String> = all
         .iter()
@@ -313,7 +306,10 @@ impl Printing {
         let request = self.request(operation, Some(("printer-uri", &known.address())));
 
         self.ask(request, About::Printer(name))?;
+        self.forget_what_is_gone(name)
+    }
 
+    pub fn forget_what_is_gone(&self, name: &str) -> Result<(), Error> {
         let was_my_own = self
             .kept()
             .mine
@@ -372,7 +368,7 @@ impl Printing {
         let printer = self.printer(name)?;
         let word = chosen.word();
 
-        if !printer.choices.offer(chosen) || !is_plain_word(&word) {
+        if !printer.choices.offer(chosen) || !chosen.can_be_written() {
             return Err(Error::NotAChoice { word });
         }
 

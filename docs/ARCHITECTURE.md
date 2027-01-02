@@ -349,6 +349,18 @@ through a pidfd as one's own are, with end, pause or go on; or the name of a ser
 `/usr/bin/systemctl`. No path and no text goes through it. It reaches neither the first process nor itself, and it does not stop what the desktop or the next
 errand needs (D-Bus, polkit, logind, the login screen, the sessions of people).
 
+**Printers of everybody and the jobs of others are steered by an errand of its own** (`vde-helper printing`, `vde-work`'s `printing.rs`), with its own action of
+polkit, which asks every time. Settings tries without it first, and only what CUPS answers with `SignInNeeded` goes through it, as the very same `PrintingErrand`.
+
+- **What it may**: add, remove and rename a printer, pause it and go on, let it take jobs or not, make it or one of its choices the usual one for everybody, and cancel, hold
+  or release a job. One of these, and it ends.
+- **What it may not**: it has no errand that writes a file, prints, looks around, starts a program or changes what one person chose for themselves. That stays with the page.
+- **Every part is checked again there**, by the same `done_by` the page tries with: names of queues as CUPS takes them, texts of 255 bytes at most without control characters,
+  a job by its number, an address only of `ipp`, `ipps` or `dnssd` in the one way `vde-printing` writes it (`Address::read`). What is malformed is refused before CUPS is spoken to. Whether a printer offers a
+  choice only CUPS knows, so that is read first and refused before anything is changed.
+- **It speaks to `/run/cups/cups.sock` alone, as root** (`Place::of_the_system`), whatever `CUPS_SERVER`, `HOME` or `USER` say. CUPS knows root by the socket, which the test in a
+  container shows with its certificate out of reach.
+
 **How the machine itself is guarded is read by anybody and changed by an errand of its own** (Settings → System security, `vde-helper system-security`, `vde-work`'s
 `guarding`), with its own action of polkit, which asks every time. Reading takes no right: Secure Boot, lockdown, modules, weaknesses of the processor, IOMMU and
 whether memory is emptied come from `/sys`, `/proc` and how the kernel was built. The errand takes a setting out of a fixed list and one of its known values, and the helper
@@ -2027,9 +2039,21 @@ listened to on a thread of its own and ends when its `Listening` is dropped. The
 - **Nothing of the person leaves the computer** but what CUPS sends to the printer. CUPS is told the name of their account and, for a test page, a title that the
   caller words; the page itself has no words on it.
 
-The made-up CUPS of its tests answers over a real socket, from attributes written out in the tests and from `tests/bytes`, which CUPS 2.4.21 of Fedora 44 sent in
+**The page "Printers" of Settings** (`pages/printers.rs`) draws what a thread has read last and asks for deeds; no call of `vde-printing` is made while it draws.
+
+- **One `Door` leads out**: `vde-printing` without rights, the errand of `vde-helper` and the start of the print service, which is the errand `system` with `cups.service`. Tests and pictures put a
+  made-up one in its place. Nothing here installs CUPS or a driver.
+- **It listens only while it is seen.** News end as another page is opened or the window is out of sight, and looking around ends already on the page of one printer. Where CUPS keeps news from a person they are not asked for again
+  until the page is seen anew. CUPS is asked about cables once each time the page is opened, and refuses that to most people; then a printer that needs a driver is not told of.
+- **Each reading has a number, and an older one never takes the place of a newer.** A deed on its way shows what was wished, and a second press on the same thing waits for it. What one chooses for oneself is done in the order it was
+  pressed, as it goes into one file.
+- **A password not given says nothing and changes nothing.** What was refused or failed says why, for an address where it is typed.
+- **Removing through the errand leaves the own default to the page** (`forget_what_is_gone`), as root knows no home.
+- **What the network told is text**: cut where it is too long, and never read as markup.
+
+The made-up CUPS of its tests (`stand_in`, for the tests of other crates behind the feature `stand-in`) answers over a real socket, from attributes written out in the tests and from `tests/bytes`, which CUPS 2.4.21 of Fedora 44 sent in
 a container; only the names of the account and of the computer were replaced. The ignored test in `tests/real_cups.rs` builds such a container from packages of
-the net, without a network of its own, and prints to the pretended printer that CUPS ships. It touches neither the print service nor the Podman of the person.
+the net, without a network of its own, and prints to the pretended printer that CUPS ships. It then runs itself inside as root, on the place the errand uses. It touches neither the print service nor the Podman of the person.
 Levels of ink and a printer on a USB cable were only tried against made-up answers.
 
 ## Sums

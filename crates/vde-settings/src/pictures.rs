@@ -30,7 +30,7 @@ use vde_status::{
 };
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
-    App, Desk, Dialog, Element, Film, Offscreen,
+    App, Desk, Dialog, Element, Film, Heeded, Input, Offscreen,
     render::Renderer,
     wayland::{ModeHere, Pointed, PointerButton, ScreenHere},
     widgets::{Measure, Rect, Shape as Laid},
@@ -52,6 +52,10 @@ use crate::{
         panel::Remembered,
         people::{Local as LocalPeople, Origin as PersonOrigin, People as PeoplePage},
         permitting::{Nameable, Permitting},
+        printers::{
+            Asked as AskedOfPrinters, Printers,
+            stage::{ATTIC, HALL, JOBS, STUDY, Stage, Window, World},
+        },
         screens::{Known, Screens},
         security_keys,
         sound::Levels,
@@ -753,7 +757,7 @@ fn a_vpn_line(line: VpnLine, text: &str) -> Message {
     Message::Networks(networks::Asked::TypedVpn(line, text.to_owned()))
 }
 
-struct Drawing(SettingsApp);
+pub struct Drawing(pub SettingsApp);
 
 impl App for Drawing {
     type Message = Message;
@@ -784,6 +788,16 @@ impl App for Drawing {
 
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
         self.0.update(message, desk);
+    }
+
+    fn hears(
+        &mut self,
+        input: Input<'_>,
+        whole: Rect,
+        measure: &Measure,
+        desk: &mut Desk<Message>,
+    ) -> Heeded {
+        self.0.hears(input, whole, measure, desk)
     }
 }
 
@@ -2732,4 +2746,145 @@ fn room_to_read_pages_in_dark_and_light() {
             write_a_png(&pixels, File::create(path).unwrap()).unwrap();
         }
     }
+}
+
+type Prepared = fn(&mut Window, &mut Stage);
+
+fn opened(window: &mut Window, name: &str) {
+    window.until("the printers", Printers::has_read);
+    window.says(AskedOfPrinters::Open(name.to_owned()));
+}
+
+fn scenes_of_the_printers() -> Vec<(&'static str, World, Prepared)> {
+    const USB: &str = "[printer]\ndevice-class keyword direct\n\
+                       device-info text Example LaserJet 1100\n\
+                       device-make-and-model text Example LaserJet 1100\n\
+                       device-uri uri usb://Example/LaserJet?serial=1\n";
+
+    let long = format!(
+        "[printer]\nprinter-name name Long\nprinter-info text {}\nprinter-location text {}\n\
+         printer-state enum 3\nprinter-is-accepting-jobs boolean true\n\
+         [printer]\nprinter-name name Arabic\nprinter-info text طابعة المكتب\n\
+         printer-location text الطابق الأول\nprinter-state enum 3\n\
+         printer-is-accepting-jobs boolean true\n",
+        "Printer of a long name ".repeat(9).trim_end(),
+        "at the far end of the corridor ".repeat(5).trim_end(),
+    );
+    let many = || World {
+        jobs: JOBS.to_owned(),
+        ..World::having(&[STUDY, HALL, ATTIC])
+    };
+    vec![
+        (
+            "many",
+            World {
+                devices: USB.to_owned(),
+                ..many()
+            },
+            |window, stage| {
+                window.until("the looking", Printers::is_looking);
+                stage.finds(&["Study Printer", "Example USB", "App"]);
+                window.until("what is found", |page| page.offers() == 4);
+            },
+        ),
+        ("long", World::having(&[&long]), |window, stage| {
+            window.until("the looking", Printers::is_looking);
+            stage.has_found_all();
+            window.until("the end", |page| !page.is_looking());
+        }),
+        ("one", many(), |window, stage| {
+            stage.cups.folder.write(
+                "home/.cups/lpoptions",
+                "Dest Study sides=two-sided-long-edge\n",
+            );
+            window.says(AskedOfPrinters::ReadAgain);
+            window.until("the own choice", Printers::has_an_own_choice);
+            opened(window, "Study");
+        }),
+        ("one-in-trouble", many(), |window, _| opened(window, "Hall")),
+        ("for-everyone", many(), |window, _| {
+            opened(window, "Study");
+            window.says(AskedOfPrinters::UnfoldForEveryone);
+        }),
+        ("removing", many(), |window, _| {
+            opened(window, "Study");
+            window.says(AskedOfPrinters::AskToRemove);
+        }),
+        ("none", World::default(), |window, stage| {
+            window.until("the looking", Printers::is_looking);
+            stage.has_found_all();
+            window.until("the end", |page| !page.is_looking());
+        }),
+        ("none-yet", World::default(), |window, _| {
+            window.until("the looking", Printers::is_looking);
+        }),
+        ("by-address", World::default(), |window, _| {
+            window.until("the looking", Printers::is_looking);
+            window.says(AskedOfPrinters::UnfoldTheAddress);
+            window.says(AskedOfPrinters::TypeAddress("not an address".to_owned()));
+            window.says(AskedOfPrinters::AddByAddress);
+        }),
+        ("not-looked", World::default(), |window, stage| {
+            window.until("the looking", Printers::is_looking);
+            stage.network.goes_away();
+            window.until("the end", |page| !page.is_looking());
+        }),
+        ("not-running", World::default(), |_, _| {}),
+        ("not-installed", World::default(), |_, _| {}),
+    ]
+}
+
+fn the_printers_are_drawn(look: &str, appearance: Appearance, text: f64) {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let mut settings = Settings {
+        appearance,
+        ..Settings::default()
+    };
+
+    settings.text.size = text;
+
+    for (scene, world, prepares) in scenes_of_the_printers() {
+        let mut stage = Stage::with(world);
+        let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+
+        if scene.starts_with("not-running") {
+            stage.cups.folder.write("bin/cupsd", "");
+        }
+
+        if scene.starts_with("not-running") || scene.starts_with("not-installed") {
+            stage.cups.go_away();
+        }
+
+        let tall = if scene == "for-everyone" { 1500 } else { 1000 };
+        let mut window = Window::sized(stage.door(), &settings, measure, (1060, tall));
+
+        window.until("the first look", Printers::has_read);
+        prepares(&mut window, &mut stage);
+        window.shown.waits(Duration::from_secs(2));
+
+        let pixels = window.shown.pictured(&renderer).unwrap();
+        let path = Path::new(INTO).join(format!("{look}-printers-{scene}.png"));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_printers_is_drawn_in_the_dark() {
+    the_printers_are_drawn("dark", Appearance::Dark, 1.0);
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_printers_is_drawn_in_the_light() {
+    the_printers_are_drawn("light", Appearance::Light, 1.0);
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_printers_is_drawn_with_large_text() {
+    the_printers_are_drawn("large", Appearance::Dark, 1.5);
 }

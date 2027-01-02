@@ -4140,11 +4140,13 @@ dependencies = [
 name = "vde-helper"
 version = "0.1.0"
 dependencies = [
+ "postcard",
  "rustix",
  "thiserror 2.0.30",
  "vde-core",
  "vde-fido",
  "vde-password",
+ "vde-printing",
  "vde-proof",
  "vde-traffic",
  "vde-work",
@@ -4623,6 +4625,7 @@ dependencies = [
  "vde-input",
  "vde-password",
  "vde-picture",
+ "vde-printing",
  "vde-programs",
  "vde-scenery",
  "vde-status",
@@ -5095,6 +5098,7 @@ dependencies = [
  "vde-core",
  "vde-load",
  "vde-packing",
+ "vde-printing",
  "vde-programs",
  "vde-words",
  "vde-words-build",

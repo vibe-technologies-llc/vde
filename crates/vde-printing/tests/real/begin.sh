@@ -13,7 +13,7 @@ PageLog /var/log/cups/page_log
 FILES
 
 sed -i -e '/^Listen/d' -e '/^LogLevel/d' /etc/cups/cupsd.conf
-sed -i -e '1i Listen /door/s\nListen 127.0.0.1:6310\nLogLevel debug' /etc/cups/cupsd.conf
+sed -i -e '1i Listen /door/s\nListen /run/cups/cups.sock\nListen 127.0.0.1:6310\nLogLevel debug' /etc/cups/cupsd.conf
 
 sed -i -e 's/^hosts:.*/hosts: files mdns4_minimal [NOTFOUND=return] dns/' /etc/nsswitch.conf
 

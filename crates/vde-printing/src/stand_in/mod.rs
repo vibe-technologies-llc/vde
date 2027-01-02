@@ -1,3 +1,5 @@
+mod network;
+
 use std::{
     fs,
     io::{Read, Write},
@@ -13,7 +15,9 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use vde_printing::{Listening, Place, Printing, Told};
+
+pub use self::network::{CABLE, Network, WIRE};
+use crate::{Listening, Place, Printing, Told};
 
 pub const PERSON: &str = "person";
 pub const FINE: u16 = 0x0000;
@@ -44,6 +48,12 @@ pub struct Cups {
     handler: Handler,
     open: Option<(Arc<AtomicBool>, JoinHandle<()>)>,
     pub folder: Folder,
+}
+
+impl Default for Folder {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Folder {

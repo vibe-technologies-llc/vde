@@ -1,4 +1,4 @@
-use std::{num::NonZero, pin::Pin, task::Poll};
+use std::{num::NonZero, pin::Pin, task::Poll, time::Duration};
 
 use futures_core::Stream;
 use zbus::{
@@ -18,6 +18,7 @@ use crate::{
 const AVAHI: &str = "org.freedesktop.Avahi";
 const SERVER: &str = "org.freedesktop.Avahi.Server";
 const BROWSER: &str = "org.freedesktop.Avahi.ServiceBrowser";
+const CABLES: &str = "usb";
 const ANY: i32 = -1;
 const IS_LOCAL: u32 = 8;
 const KINDS: [&str; 2] = [SECURE, PLAIN];
@@ -203,17 +204,24 @@ impl Printing {
     }
 
     pub fn look_as_cups_does(&self) -> Result<Vec<Found>, Error> {
-        let seconds = i32::try_from(limits::LOOKING.as_secs()).unwrap_or(i32::MAX);
+        self.looked_by_cups(None, limits::LOOKING)
+    }
+
+    pub fn look_at_the_cables(&self) -> Result<Vec<Found>, Error> {
+        self.looked_by_cups(Some(CABLES), limits::LOOKING_AT_CABLES)
+    }
+
+    fn looked_by_cups(&self, by: Option<&str>, time: Duration) -> Result<Vec<Found>, Error> {
+        let seconds = i32::try_from(time.as_secs()).unwrap_or(i32::MAX);
         let request = self
             .request(Operation::GetDevices, None)
             .with("timeout", ipp::Said::Integer(seconds));
+        let request = match by {
+            Some(by) => request.with("include-schemes", ipp::Said::Name(by)),
+            None => request,
+        };
 
-        let answer = self.ask_with(
-            request,
-            &[],
-            About::Nothing,
-            limits::LOOKING + self.place.patience,
-        );
+        let answer = self.ask_with(request, &[], About::Nothing, time + self.place.patience);
         let answer = match answer {
             Err(Error::Refused {
                 status: ipp::Status::NOT_FOUND,
