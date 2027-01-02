@@ -22,6 +22,7 @@ pub struct SoftGraph {
     pub under: Option<Curve>,
     pub most: f32,
     pub tone: Tone,
+    pub is_dashed_below: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -51,6 +52,7 @@ impl Default for SoftGraph {
             under: None,
             most: 1.0,
             tone: Tone::Accent,
+            is_dashed_below: false,
         }
     }
 }
@@ -123,10 +125,11 @@ impl Curve {
 }
 
 impl Line {
-    fn of(curve: &Curve, look: &Look) -> Self {
+    fn of(curve: &Curve, look: &Look, is_dashed: bool) -> Self {
         const INSIDE: f32 = 3.0;
         const FADES_OVER: f32 = 5.0;
         const STEPS_IN_A_PIXEL: usize = 2;
+        const DASH: (f32, f32) = (4.0, 3.5);
 
         let (wide, tall) = (look.size.width as usize, look.size.height as usize);
         let inside = INSIDE * look.scale;
@@ -168,7 +171,17 @@ impl Line {
 
         let mut covered = vec![0.0_f32; wide * tall];
 
+        let mut along = 0.0;
+
         for pair in points.windows(2) {
+            let is_a_gap = is_dashed && along % (DASH.0 + DASH.1) >= DASH.0;
+
+            along += (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1) / look.scale;
+
+            if is_a_gap {
+                continue;
+            }
+
             covers(&mut covered, (wide, tall), (pair[0], pair[1]), half);
         }
 
@@ -233,17 +246,18 @@ pub fn small<M>(graph: SoftGraph, (wide, tall): (Option<f32>, f32), kept: Kept) 
 pub fn draw_in_a_grid(graph: &SoftGraph, rect: Rect, kept: &Kept, on: &mut Sketch<'_>) {
     const ROWS: u8 = 4;
     const COLUMNS: u8 = 6;
-    const QUIET: f32 = 0.5;
+    const SEEN: f32 = 0.05;
 
     let (line, thin) = (on.wear.line, on.thin());
+    let (text, seen) = (on.wear.text, looks_like(SEEN, on.wear.text, on.wear.ground));
 
     for at in 1..ROWS {
         let y = rect.y + rect.height * f32::from(at) / f32::from(ROWS);
 
         on.faded(
             Rect::new(rect.x, y.round(), rect.width, thin),
-            line,
-            QUIET,
+            text,
+            seen,
             0.0,
         );
     }
@@ -253,8 +267,8 @@ pub fn draw_in_a_grid(graph: &SoftGraph, rect: Rect, kept: &Kept, on: &mut Sketc
 
         on.faded(
             Rect::new(x.round(), rect.y, thin, rect.height),
-            line,
-            QUIET,
+            text,
+            seen,
             0.0,
         );
     }
@@ -305,8 +319,12 @@ fn painted(look: &Look) -> Pixels {
     const BELOW: f32 = 0.22;
 
     let (wide, tall) = (look.size.width as usize, look.size.height as usize);
-    let line = Line::of(&look.graph.curve, look);
-    let under = look.graph.under.as_ref().map(|under| Line::of(under, look));
+    let line = Line::of(&look.graph.curve, look, false);
+    let under = look
+        .graph
+        .under
+        .as_ref()
+        .map(|under| Line::of(under, look, look.graph.is_dashed_below));
     let highest = line.highest();
     let foot = tall as f32;
 
@@ -357,7 +375,7 @@ fn between_two_steps(x: usize, y: usize) -> f32 {
     (52.982_918 * along.fract()).fract()
 }
 
-fn looks_like(share: f32, ink: Rgb, ground: Rgb) -> f32 {
+pub fn looks_like(share: f32, ink: Rgb, ground: Rgb) -> f32 {
     const ALIKE: f32 = 0.02;
     const SEEN_AS: f32 = 2.2;
 
@@ -513,6 +531,29 @@ mod tests {
         let steps: Vec<f32> = (20..180).map(|y| mean(y) - mean(y + 1)).collect();
 
         assert!(steps.iter().all(|step| step.abs() < 0.5), "{steps:?}");
+    }
+
+    #[test]
+    fn what_lies_under_a_curve_is_dashed_where_that_is_asked_for() {
+        let level = || Curve::through([(0.0, 0.5), (1.0, 0.5)]);
+        let inked = |is_dashed_below| {
+            let under = look(Curve::through([(0.0, 0.0), (1.0, 0.0)]));
+            let pixels = painted(&Look {
+                graph: SoftGraph {
+                    under: Some(level()),
+                    is_dashed_below,
+                    ..under.graph.clone()
+                },
+                ..under
+            });
+
+            (4..42)
+                .filter(|x| (8..18).any(|y| pixels.bytes[(y * 46 + x) * 4 + 3] > 100))
+                .count()
+        };
+
+        assert_eq!(inked(false), 38);
+        assert!((15..32).contains(&inked(true)));
     }
 
     #[test]

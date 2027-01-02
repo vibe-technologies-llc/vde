@@ -329,9 +329,24 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             );
         }
 
+        let (led, heads) = match heads {
+            [led, rest @ ..] if led.wide.is_some() && !rest.is_empty() => (Some(led), rest),
+            _ => (None, heads),
+        };
         let Some((first, others)) = heads.split_first() else {
             return;
         };
+        let wide_before = led
+            .and_then(|led| led.wide)
+            .map_or(0.0, |wide| self.on.of(wide));
+        let whole = rect;
+
+        let rect = Rect {
+            x: whole.x + wide_before,
+            width: whole.width - wide_before,
+            ..whole
+        };
+
         let usual: Vec<f32> = others.iter().filter_map(|head| head.wide).collect();
         let wides = self.wides(&usual);
         let cells = columns_in(&wides, rect, self.on.of(NAME_LEAST));
@@ -340,7 +355,18 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             ..rect
         };
 
-        let shown = std::iter::once((first, name)).chain(others.iter().zip(cells.iter().copied()));
+        let before = led.map(|led| {
+            let cell = Rect {
+                width: wide_before,
+                ..whole
+            };
+
+            (led, cell)
+        });
+        let shown = before
+            .into_iter()
+            .chain([(first, name)])
+            .chain(others.iter().zip(cells.iter().copied()));
 
         for (place, (head, part)) in shown.enumerate() {
             let who = named((who, place));
@@ -356,10 +382,15 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 .bold_if(head.is_falling.is_some());
 
             let inset = self.on.of(head.inset);
+            let after = if place == 0 && led.is_some() {
+                0.0
+            } else {
+                aside
+            };
 
             let lowest = Rect {
                 x: part.x + aside + inset,
-                width: (part.width - 2.0 * aside - inset).max(0.0),
+                width: (part.width - aside - after - inset).max(0.0),
                 y: part.y + if has_totals { line + above } else { 0.0 },
                 height: if has_totals { line } else { part.height },
             };
@@ -485,7 +516,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             self.on
                 .glow(("divider", who, place), line, lit, 0.0, is_lit);
 
-            let head_of_it = named((who, place + 1));
+            let head_of_it = named((who, place + 1 + usize::from(led.is_some())));
 
             if let Some(target) = self
                 .targets
