@@ -468,17 +468,10 @@ fn several_cameras_offer_a_choice_and_switch_when_chosen() {
     let daemon = Arc::new(Daemon::started());
     let _matchmaker = Matchmaker::running(&daemon);
     let first = Arc::new(Mutex::new(blank_yuy2(mode().size)));
-    let second = Arc::new(Mutex::new(camera_yuy2_of(
-        TUNNEL,
-        mode().size,
-        0.6,
-        0.0,
-        false,
-        false,
-    )));
+    let second = Arc::new(Mutex::new(blank_yuy2(mode().size)));
 
-    let _lens_one = Lens::running(&daemon, lens_of("camera-one", first));
-    let _lens_two = Lens::running(&daemon, lens_of("camera-two", second));
+    let _lens_one = Lens::running(&daemon, lens_of("camera-one", Arc::clone(&first)));
+    let _lens_two = Lens::running(&daemon, lens_of("camera-two", Arc::clone(&second)));
     let live = Arc::new(AtomicUsize::new(0));
     let folder = env::temp_dir().join(format!("vde-settings-scan-two-{}", process::id()));
 
@@ -499,29 +492,21 @@ fn several_cameras_offer_a_choice_and_switch_when_chosen() {
     });
 
     let chosen = window.app().networks.scanner().unwrap().chosen.clone();
-    let other = if chosen.as_deref() == Some("camera-one") {
-        "camera-two"
+    let (other, shown) = if chosen.as_deref() == Some("camera-one") {
+        ("camera-two", second)
     } else {
-        "camera-one"
+        ("camera-one", first)
     };
 
-    if chosen.as_deref() == Some("camera-one") {
-        window.says(Message::Networks(Asked::ChooseCamera(other.to_owned())));
-        pump_until(&mut window, |app| app.networks.dialog().is_some());
-    } else {
-        window.says(Message::Networks(Asked::ChooseCamera(
-            "camera-one".to_owned(),
-        )));
-        pump_until(&mut window, |app| {
-            app.networks
-                .scanner()
-                .is_some_and(|scanner| scanner.chosen.as_deref() == Some("camera-one"))
-        });
-        window.says(Message::Networks(Asked::ChooseCamera(
-            "camera-two".to_owned(),
-        )));
-        pump_until(&mut window, |app| app.networks.dialog().is_some());
-    }
+    *shown.lock() = camera_yuy2_of(TUNNEL, mode().size, 0.6, 0.0, false, false);
+    window.says(Message::Networks(Asked::ChooseCamera(other.to_owned())));
+
+    assert_eq!(
+        window.app().networks.scanner().unwrap().chosen.as_deref(),
+        Some(other)
+    );
+
+    pump_until(&mut window, |app| app.networks.dialog().is_some());
 
     assert!(window.app().networks.scanner().is_none());
     assert_eq!(live.load(Ordering::SeqCst), 0);

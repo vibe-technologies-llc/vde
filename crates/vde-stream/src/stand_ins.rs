@@ -638,12 +638,7 @@ impl Consumer {
     }
 
     fn take_of_the_watched(&mut self, said: &mut Reader) {
-        let (_, _, _) = (said.number(), said.number(), said.number());
-        let _ = said.pod();
-        let (_, _, _) = (said.number(), said.number(), said.number());
-        let _ = said.pod();
-
-        self.props.extend(said.dictionary().unwrap_or_default());
+        self.props.extend(props_told_of_a_node(said));
     }
 
     fn take_of_the_link(&mut self, said: &mut Reader) {
@@ -926,4 +921,13 @@ impl Consumer {
             time: header.long(TIME).unwrap(),
         }
     }
+}
+
+fn props_told_of_a_node(said: &mut Reader) -> Vec<(String, String)> {
+    let (_, _, _) = (said.number(), said.number(), said.number());
+    let _ = said.pod();
+    let (_, _, _) = (said.number(), said.number(), said.number());
+    let _ = said.pod();
+
+    said.dictionary().unwrap_or_default()
 }

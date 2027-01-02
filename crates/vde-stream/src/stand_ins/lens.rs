@@ -20,7 +20,7 @@ use rustix::{
     fs::{MemfdFlags, memfd_create},
 };
 
-use super::Daemon;
+use super::{Daemon, props_told_of_a_node};
 use crate::{
     camera::{Mode, Packing, form_of, format_of, offered, values_of},
     graph::{Graph, Peer, Target, Transport},
@@ -78,8 +78,9 @@ struct Seen {
 
 struct Looked {
     connection: Connection,
-    sources: HashSet<u32>,
-    sinks: HashSet<u32>,
+    sources: HashMap<u32, Option<String>>,
+    sinks: HashMap<u32, Option<String>>,
+    asked: HashMap<u32, u32>,
     ports: Vec<(u32, u32, bool)>,
     linked: HashSet<(u32, u32)>,
     next: u32,
@@ -671,8 +672,9 @@ impl Looked {
     fn greeted(socket: UnixStream) -> Self {
         let mut looked = Self {
             connection: Connection::over(socket),
-            sources: HashSet::new(),
-            sinks: HashSet::new(),
+            sources: HashMap::new(),
+            sinks: HashMap::new(),
+            asked: HashMap::new(),
             ports: Vec::new(),
             linked: HashSet::new(),
             next: REGISTRY + 1,
@@ -739,9 +741,9 @@ impl Looked {
 
                 if interface == "PipeWire:Interface:Node" {
                     if is("media.class", "Video/Source") {
-                        self.sources.insert(id);
+                        self.sources.insert(id, props.get("object.serial").cloned());
                     } else if is("media.class", "Stream/Input/Video") {
-                        self.sinks.insert(id);
+                        self.ask_what_it_wishes(id);
                     }
                 } else if interface == "PipeWire:Interface:Port"
                     && let Some(node) = props.get("node.id").and_then(|node| node.parse().ok())
@@ -754,6 +756,7 @@ impl Looked {
                 if let Some(gone) = said.number() {
                     self.sources.remove(&gone);
                     self.sinks.remove(&gone);
+                    self.asked.retain(|_, node| *node != gone);
                     self.ports
                         .retain(|(node, port, _)| *node != gone && *port != gone);
                     self.linked
@@ -761,8 +764,38 @@ impl Looked {
                 }
             }
 
+            (by, 0) => {
+                let Some(&node) = self.asked.get(&by) else {
+                    return;
+                };
+                let props = props_told_of_a_node(&mut said);
+
+                if !props.is_empty() {
+                    let wished = props.into_iter().find(|(name, _)| name == "target.object");
+
+                    self.sinks.insert(node, wished.map(|(_, serial)| serial));
+                }
+            }
+
             _ => {}
         }
+    }
+
+    fn ask_what_it_wishes(&mut self, node: u32) {
+        let asked = self.next;
+
+        self.next += 1;
+        self.asked.insert(asked, node);
+        self.say(
+            REGISTRY,
+            calls::BIND,
+            vec![
+                Pod::Int(node.cast_signed()),
+                Pod::text("PipeWire:Interface:Node"),
+                Pod::Int(3),
+                Pod::Int(asked.cast_signed()),
+            ],
+        );
     }
 
     fn link(&mut self) {
@@ -774,12 +807,20 @@ impl Looked {
         };
         let mut wanted = Vec::new();
 
-        for &sink in &self.sinks {
+        for (&sink, target) in &self.sinks {
             if self.linked.iter().any(|(_, to)| *to == sink) {
                 continue;
             }
 
-            let source = self.sources.iter().min().copied();
+            let source = match target {
+                Some(target) => self
+                    .sources
+                    .iter()
+                    .find(|(_, serial)| serial.as_ref() == Some(target))
+                    .map(|(id, _)| *id),
+
+                None => self.sources.keys().min().copied(),
+            };
 
             if let Some(source) = source
                 && let (Some(from), Some(to)) = (port_of(source, true), port_of(sink, false))
