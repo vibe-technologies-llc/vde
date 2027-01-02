@@ -17,6 +17,7 @@ vde-config.workspace = true
 vde-core.workspace = true
 vde-kin.workspace = true
 vde-phones-client.workspace = true
+vde-picture.workspace = true
 vde-programs.workspace = true
 vde-tether.workspace = true
 vde-wayland.workspace = true
@@ -26,6 +27,9 @@ zeroize.workspace = true
 
 [build-dependencies]
 vde-words-build.workspace = true
+
+[dev-dependencies]
+zbus = { workspace = true, features = ["p2p"] }
 
 [lints]
 workspace = true

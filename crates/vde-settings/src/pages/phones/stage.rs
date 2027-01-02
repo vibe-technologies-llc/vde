@@ -56,6 +56,8 @@ pub fn pc_device(key: u8, name: &str, is_near: bool) -> Device {
         send_files: true,
         open_links: true,
         set_clipboard: true,
+        show_notices: false,
+        act_on_notices: false,
         show_battery: false,
         ring: false,
     };
@@ -71,6 +73,8 @@ pub fn pc_device(key: u8, name: &str, is_near: bool) -> Device {
         has_introduced: true,
         battery: None,
         may: Powers {
+            show_notices: false,
+            act_on_notices: false,
             show_battery: false,
             ring: false,
             ..Powers::DEFAULT_MAY
@@ -86,6 +90,8 @@ pub fn laptop_device(key: u8, name: &str, is_near: bool) -> Device {
         send_files: true,
         open_links: true,
         set_clipboard: true,
+        show_notices: false,
+        act_on_notices: false,
         show_battery: true,
         ring: false,
     };
@@ -104,6 +110,8 @@ pub fn laptop_device(key: u8, name: &str, is_near: bool) -> Device {
             is_charging: true,
         }),
         may: Powers {
+            show_notices: false,
+            act_on_notices: false,
             ring: false,
             ..Powers::DEFAULT_MAY
         },

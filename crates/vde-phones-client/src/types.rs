@@ -27,6 +27,8 @@ pub enum Power {
     SendFiles,
     OpenLinks,
     SetClipboard,
+    ShowNotices,
+    ActOnNotices,
     ShowBattery,
     Ring,
 }
@@ -39,6 +41,10 @@ pub struct Powers {
     pub open_links: bool,
     #[serde(default)]
     pub set_clipboard: bool,
+    #[serde(default)]
+    pub show_notices: bool,
+    #[serde(default)]
+    pub act_on_notices: bool,
     #[serde(default)]
     pub show_battery: bool,
     #[serde(default)]
@@ -214,6 +220,8 @@ impl Powers {
         send_files: false,
         open_links: false,
         set_clipboard: false,
+        show_notices: false,
+        act_on_notices: false,
         show_battery: false,
         ring: false,
     };
@@ -222,6 +230,8 @@ impl Powers {
         send_files: true,
         open_links: true,
         set_clipboard: true,
+        show_notices: true,
+        act_on_notices: true,
         show_battery: true,
         ring: true,
     };
@@ -230,6 +240,8 @@ impl Powers {
         send_files: true,
         open_links: true,
         set_clipboard: false,
+        show_notices: true,
+        act_on_notices: true,
         show_battery: true,
         ring: true,
     };
@@ -239,6 +251,8 @@ impl Powers {
             Power::SendFiles => self.send_files,
             Power::OpenLinks => self.open_links,
             Power::SetClipboard => self.set_clipboard,
+            Power::ShowNotices => self.show_notices,
+            Power::ActOnNotices => self.act_on_notices,
             Power::ShowBattery => self.show_battery,
             Power::Ring => self.ring,
         }
@@ -250,6 +264,8 @@ impl Powers {
             Power::SendFiles => self.send_files = enabled,
             Power::OpenLinks => self.open_links = enabled,
             Power::SetClipboard => self.set_clipboard = enabled,
+            Power::ShowNotices => self.show_notices = enabled,
+            Power::ActOnNotices => self.act_on_notices = enabled,
             Power::ShowBattery => self.show_battery = enabled,
             Power::Ring => self.ring = enabled,
         }
@@ -259,6 +275,22 @@ impl Powers {
 }
 
 impl Device {
+    pub const fn has_notices(&self) -> bool {
+        if self.has_introduced {
+            return self.can.show_notices;
+        }
+
+        matches!(self.kind, DeviceKind::Phone | DeviceKind::Tablet)
+    }
+
+    pub const fn has_notice_actions(&self) -> bool {
+        if self.has_introduced {
+            return self.can.act_on_notices;
+        }
+
+        matches!(self.kind, DeviceKind::Phone | DeviceKind::Tablet)
+    }
+
     pub const fn has_battery(&self) -> bool {
         if self.battery.is_some() {
             return true;

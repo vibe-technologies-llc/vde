@@ -133,6 +133,11 @@ fn list_handles_phone_pc_laptop_long_and_rtl_names_and_hides_missing_ring_and_ba
     assert!(pc_read.contains("Send file"), "{pc_read}");
     assert!(!pc_read.contains("Ring"), "{pc_read}");
     assert!(!pc_read.contains("Show battery"), "{pc_read}");
+    assert!(!pc_read.contains("Show notifications"), "{pc_read}");
+    assert!(
+        !pc_read.contains("Reply and dismiss notifications"),
+        "{pc_read}"
+    );
 
     window.is_walked_through();
 
@@ -147,6 +152,11 @@ fn list_handles_phone_pc_laptop_long_and_rtl_names_and_hides_missing_ring_and_ba
     assert!(phone_read.contains("Receive links"), "{phone_read}");
     assert!(phone_read.contains("Copy to this computer"), "{phone_read}");
     assert!(phone_read.contains("Send your clipboard"), "{phone_read}");
+    assert!(phone_read.contains("Show notifications"), "{phone_read}");
+    assert!(
+        phone_read.contains("Reply and dismiss notifications"),
+        "{phone_read}"
+    );
     assert!(!phone_read.contains("Steer"), "{phone_read}");
     assert!(!phone_read.contains("Media"), "{phone_read}");
 
@@ -199,6 +209,33 @@ fn every_press_on_a_device_page_sends_its_request_and_remove_asks_first() {
         may: Powers::DEFAULT_MAY.with(Power::SetClipboard, true),
         sends_clipboard: true,
     }));
+
+    window.presses("Show notifications");
+    window.rests();
+
+    assert!(
+        stage.requests().contains(&Request::SetPowers {
+            device: phone.key,
+            may: Powers::DEFAULT_MAY
+                .with(Power::SetClipboard, true)
+                .with(Power::ShowNotices, false),
+            sends_clipboard: true,
+        })
+    );
+
+    window.presses("Reply and dismiss notifications");
+    window.rests();
+
+    assert!(
+        stage.requests().contains(&Request::SetPowers {
+            device: phone.key,
+            may: Powers::DEFAULT_MAY
+                .with(Power::SetClipboard, true)
+                .with(Power::ShowNotices, false)
+                .with(Power::ActOnNotices, false),
+            sends_clipboard: true,
+        })
+    );
 
     window.says(Asked::TypeName("Daily Phone".to_owned()));
     window.presses("Save");

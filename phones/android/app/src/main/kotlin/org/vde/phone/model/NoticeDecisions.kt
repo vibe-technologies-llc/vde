@@ -11,6 +11,8 @@ object NoticeDecisions {
         isGroupSummary: Boolean,
         isForegroundService: Boolean,
         isLocalOnly: Boolean,
+        isPhoneLookedAt: Boolean,
+        isAlreadyMirrored: Boolean,
         title: String,
         text: String,
     ): Boolean {
@@ -19,6 +21,10 @@ object NoticeDecisions {
         }
 
         if (isOngoing || isGroupSummary || isForegroundService || isLocalOnly) {
+            return false
+        }
+
+        if (isPhoneLookedAt && !isAlreadyMirrored) {
             return false
         }
 
