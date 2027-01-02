@@ -13,7 +13,7 @@ use crate::{
     parts::{
         View, action_button, bold, bold_toned, button, dangerous, faint, fill, fixed, icon, orbit,
         plain, rule, running_bar, scan_rail, sign_button, small, small_bold, snug, spacer, stacked,
-        swatch, vertical_rule,
+        swatch,
     },
     rings::{DisplayRow, DrawContext, RingGeometry},
     words,
@@ -40,7 +40,7 @@ pub fn window(app: &SpaceApp) -> View {
     let current = app.current_node();
     let rows = app.rows();
 
-    let mut top = vec![nav_strip(app, current), rule()];
+    let mut top = vec![nav_strip(app, current)];
 
     if app.is_counting() {
         top.push(scan_rail(true));
@@ -283,7 +283,6 @@ fn split_body(app: &SpaceApp, current: &Node, rows: &[DisplayRow]) -> View {
         Way::Joined,
         vec![
             left_pane(app, current, rows),
-            vertical_rule(),
             right_pane(app, rows, right_width),
         ],
     )

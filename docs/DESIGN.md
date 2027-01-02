@@ -209,7 +209,8 @@ thin rails, and lie flat.
   and tables of many columns take the whole width.
 - **A row says its whole sentence.** Options that lie side by side are as wide as their words, on a bar of 26 that is hardly seen, and the chosen one has the tint of what is chosen.
 - **Title bar and sidebar are one surface, and the page lies in it.** Both have the ground `bar`. The page is `ground` with a corner of 10 where the two meet, and its `line` runs along the top, round that
-  corner and down, never broken off. `Element::framed` draws it, and so does an `Area` of `Ground::Bar` that stands at the left from the title bar to the foot.
+  corner and down, never broken off. `Element::framed` draws it, and so does an `Area` of `Ground::Bar` that stands at
+  the left from the title bar to the foot, or at the right from a toolbar to the foot: then the corner is at the right. An app draws no line of its own there.
 - **A sidebar begins right below the title bar.** The name of each part of it (`Element::heading_of_a_side`) stands in the middle of a band that is as high as the toolbar beside it, the first as
   well as those further down, and its rows begin at the end of that band. So the first name is in line with the toolbar and the first row with the heads of the list, and nothing is empty above
   them. Where a field or a row is the first thing, it stands as far from the top as from the side.

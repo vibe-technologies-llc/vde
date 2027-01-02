@@ -1,7 +1,11 @@
 use vde_core::Rgb;
 use vde_widgets::{Coming, Entrance, Measure, Rect, Wear, mixed};
 
-use super::{LiesOn, Pen, RADIUS, named, tall, wide};
+use super::{
+    LiesOn, Pen, RADIUS,
+    framed::{SidePane, Stands},
+    named, tall, wide,
+};
 use crate::element::{Area, Element, Ground, Ruled, Way, Wide};
 
 const CARD: f32 = 10.0;
@@ -68,14 +72,25 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on.entered();
     }
 
-    fn is_a_side(&self, rect: Rect) -> bool {
+    fn stands_as_a_side(&self, rect: Rect) -> Option<Stands> {
         const WIDEST_SHARE: f32 = 0.6;
+        const LOWEST_SHARE: f32 = 0.5;
 
-        let begins_at_the_corner =
-            (rect.x - self.view.x).abs() < 1.0 && (rect.y - self.view.y).abs() < 1.0;
-        let reaches_the_foot = (rect.bottom() - self.view.bottom()).abs() < 1.0;
+        let view = self.view;
+        let meets = |one: f32, other: f32| (one - other).abs() < 1.0;
+        let is_narrow = rect.width < view.width * WIDEST_SHARE;
 
-        begins_at_the_corner && reaches_the_foot && rect.width < self.view.width * WIDEST_SHARE
+        let reaches_the_foot = meets(rect.bottom(), view.bottom());
+
+        if !is_narrow || !reaches_the_foot {
+            None
+        } else if meets(rect.x, view.x) && meets(rect.y, view.y) {
+            Some(Stands::Left)
+        } else if meets(rect.right(), view.right()) && rect.height > view.height * LOWEST_SHARE {
+            Some(Stands::Right)
+        } else {
+            None
+        }
     }
 
     fn draw_an_area_where_it_lies(&mut self, area: &Area<M>, rect: Rect) {
@@ -153,10 +168,13 @@ impl<M: Clone> Pen<'_, '_, M> {
             );
         }
 
-        let is_a_side = area.ground == Ground::Bar && self.is_a_side(rect);
+        let side = self
+            .stands_as_a_side(rect)
+            .filter(|_| area.ground == Ground::Bar)
+            .map(|stands| SidePane { lies: rect, stands });
 
-        if is_a_side {
-            self.side = Some(rect);
+        if side.is_some() {
+            self.side = side;
         } else if area.ground == Ground::Bar {
             let (thin, line) = (self.on.thin(), wear.line);
             let edge = Rect {

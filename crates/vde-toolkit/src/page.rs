@@ -55,7 +55,7 @@ use vde_widgets::{
 use self::{
     afloat::Dropped,
     bars::{LANE, room_left_for_a_bar},
-    framed::{FACTS, Lead, ROOMY, SNUG},
+    framed::{FACTS, Lead, ROOMY, SNUG, SidePane},
     prompts::keeps_within_its_view,
 };
 pub use self::{
@@ -496,7 +496,7 @@ struct Pen<'a, 'b, M> {
     is_in_a_block: bool,
     lies_on: LiesOn,
     is_in_the_side_bar: bool,
-    side: Option<Rect>,
+    side: Option<SidePane>,
     holds: Vec<u64>,
     ticks: Vec<u64>,
     chosen_spots: Vec<u64>,
@@ -776,7 +776,7 @@ impl<M: Clone> Page<M> {
         pen.draw(root, whole, 0);
 
         if let Some(side) = pen.side.take() {
-            pen.draw_the_edge_of_a_side(side, view.right());
+            pen.draw_the_edge_of_a_side(side, view);
         }
 
         pen.draw_what_is_dropped();

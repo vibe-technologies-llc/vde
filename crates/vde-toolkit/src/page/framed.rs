@@ -41,6 +41,18 @@ pub struct Spacing {
     is_ruled: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stands {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SidePane {
+    pub lies: Rect,
+    pub stands: Stands,
+}
+
 pub enum Lead<'a> {
     Nothing,
     Dot(Rgb),
@@ -139,24 +151,50 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.view = view;
 
         if let Some((side, widening)) = grip {
-            self.draw_the_edge_of_a_side(side, rect.right());
+            self.draw_the_edge_of_a_side(
+                SidePane {
+                    lies: side,
+                    stands: Stands::Left,
+                },
+                rect,
+            );
             self.draw_the_grip(side, widening, named((who, "grip")));
         }
     }
 
-    pub(super) fn draw_the_edge_of_a_side(&mut self, side: Rect, right: f32) {
+    pub(super) fn draw_the_edge_of_a_side(&mut self, side: SidePane, across: Rect) {
         let (bar, line) = (self.on.wear.bar, self.on.wear.line);
         let thin = self.on.thin();
         let round = self.on.of(CORNER_OF_THE_PAGE).round();
+        let lies = side.lies;
+        let shape = 3.0 * round;
 
-        let left = side.right() - thin;
-        let corner = Rect::new(left, side.y, round, round);
-        let page = Rect::new(left, side.y, 3.0 * round, 3.0 * round);
+        let (left, line_at, shape_at, top_from, top_to) = match side.stands {
+            Stands::Left => {
+                let left = lies.right() - thin;
+
+                (left, left, left, left + round, across.right())
+            }
+
+            Stands::Right => {
+                let right = lies.x + thin;
+
+                (
+                    right - round,
+                    lies.x,
+                    right - shape,
+                    across.x,
+                    right - round,
+                )
+            }
+        };
+        let corner = Rect::new(left, lies.y, round, round);
+        let page = Rect::new(shape_at, lies.y, shape, shape);
         let outside = Rect::new(
             page.x - round,
             page.y - round,
-            page.width + 2.0 * round,
-            page.height + 2.0 * round,
+            shape + 2.0 * round,
+            shape + 2.0 * round,
         );
 
         let outer = self.on.clip_within(corner);
@@ -166,21 +204,16 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on.clip_to(outer);
 
         self.on.fill(
-            Rect::new(
-                corner.right(),
-                side.y,
-                (right - corner.right()).max(0.0),
-                thin,
-            ),
+            Rect::new(top_from, lies.y, (top_to - top_from).max(0.0), thin),
             line,
             0.0,
         );
         self.on.fill(
             Rect::new(
-                left,
+                line_at,
                 corner.bottom(),
                 thin,
-                (side.bottom() - corner.bottom()).max(0.0),
+                (lies.bottom() - corner.bottom()).max(0.0),
             ),
             line,
             0.0,
