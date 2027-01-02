@@ -2,18 +2,17 @@ use vde_core::Picture;
 use vde_toolkit::widgets::{Measure, Rect, Size};
 use vde_words::common;
 
-use super::{BETWEEN, Row};
+use super::{BETWEEN, BUTTON, Row, button_before};
 use crate::{
     history::{Deed, History},
     kind::{Sort, What},
     words,
 };
 
-pub const WIDE: f32 = 372.0;
-pub const HEAD: f32 = 34.0;
-pub const FOOT: f32 = 46.0;
-pub const LINE: f32 = 21.0;
-pub const AROUND: f32 = 12.0;
+pub const LINE: f32 = 20.0;
+pub const AROUND: f32 = 14.0;
+const WIDE: f32 = 372.0;
+const FOOT: f32 = 46.0;
 const MOST_LINES: usize = 200;
 const LONGEST_LINE: usize = 200;
 const EDGE: f32 = 16.0;
@@ -31,7 +30,6 @@ pub enum Body {
 pub struct Preview {
     pub row: usize,
     pub card: Rect,
-    pub head: Rect,
     pub body: Rect,
     pub foot: Rect,
     pub content: Body,
@@ -39,7 +37,6 @@ pub struct Preview {
     pub most: f32,
     pub paste: Rect,
     pub plain: Option<Rect>,
-    pub close: Rect,
 }
 
 impl History {
@@ -50,17 +47,17 @@ impl History {
         whole: Rect,
         measure: &Measure,
     ) -> Option<Preview> {
-        const TALLEST_BODY: f32 = 248.0;
+        const TALLEST_BODY: f32 = 300.0;
         const SHORTEST_BODY: f32 = 60.0;
         const COLOUR: f32 = 110.0;
 
-        let of = |length: f32| measure.of(length).round();
+        let of = |length: f32| measure.of(length);
 
         let look = self.look.as_ref()?;
         let row = self.row_of(&look.copied)?;
         let kept = self.at(row)?;
-        let across = of(WIDE * self.grows - 2.0 * AROUND);
-        let lines_tall = |count: usize| count as f32 * LINE * self.grows + 2.0 * AROUND;
+        let across = of(WIDE - 2.0 * AROUND);
+        let lines_tall = |count: usize| count as f32 * LINE + 2.0 * AROUND;
         let pictured = |picture: &Picture| {
             let (width, height) = (
                 picture.size.width.max(1) as f32,
@@ -120,41 +117,27 @@ impl History {
                 row.rect.y + row.rect.height / 2.0
             });
 
-        let panel = beside_the_card(
-            card,
-            middle,
-            (WIDE * self.grows, preview_tall(shown)),
-            whole,
-            measure,
-        );
-        let head = Rect::new(panel.x, panel.y, panel.width, of(HEAD));
+        let panel = beside_the_card(card, middle, (WIDE, shown + FOOT), whole, measure);
+        let body = Rect::new(panel.x, panel.y, panel.width, panel.height - of(FOOT));
 
-        let body = Rect::new(panel.x, head.bottom() + of(1.0), panel.width, of(shown));
-        let foot = Rect::new(panel.x, body.bottom() + of(1.0), panel.width, of(FOOT));
+        let foot = Rect::new(panel.x, body.bottom(), panel.width, of(FOOT));
+        let aside = ((foot.height - of(BUTTON)) / 2.0).round();
 
-        let button = |name: &str, x: f32| {
-            let wide = measure.width_as(Size::Plain, true, name).ceil() + of(26.0);
-
-            Rect::new(x, foot.y + of(8.0), wide, of(30.0))
-        };
-
-        let paste = button(common::paste(), foot.x + of(8.0));
-        let plain = Deed::PastePlain
-            .can_be_done_with(kept)
-            .then(|| button(words::plain_text(), paste.right() + of(8.0)));
-        let wide = measure.width_in(Size::Small, words::left_closes()).ceil() + of(8.0);
-        let close = Rect::new(
-            foot.right() - of(4.0) - wide,
-            foot.y + of(8.0),
-            wide,
-            of(30.0),
-        );
+        let end = foot.right() - aside;
+        let paste = button_before(end, foot.y + aside, (common::paste(), true), measure);
+        let plain = Deed::PastePlain.can_be_done_with(kept).then(|| {
+            button_before(
+                paste.x - of(BETWEEN),
+                foot.y + aside,
+                (words::plain_text(), false),
+                measure,
+            )
+        });
         let most = (wanted - shown).max(0.0);
 
         Some(Preview {
             row,
             card: panel,
-            head,
             body,
             foot,
             content,
@@ -162,13 +145,8 @@ impl History {
             most,
             paste,
             plain,
-            close,
         })
     }
-}
-
-fn preview_tall(body: f32) -> f32 {
-    HEAD + body + FOOT + 2.0
 }
 
 fn beside_the_card(
@@ -178,7 +156,7 @@ fn beside_the_card(
     whole: Rect,
     measure: &Measure,
 ) -> Rect {
-    let of = |length: f32| measure.of(length).round();
+    let of = |length: f32| measure.of(length);
 
     let edge = of(EDGE);
     let wide = of(wide).min(whole.width - 2.0 * edge);

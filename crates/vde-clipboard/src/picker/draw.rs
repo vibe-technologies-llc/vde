@@ -15,7 +15,7 @@ use super::{
     shown::{Cell, Line, Tab},
 };
 use crate::{
-    draw::{Colours, draw_a_key, key_wide},
+    draw::Colours,
     words,
 };
 
@@ -100,15 +100,15 @@ impl Picker {
             ..field
         };
 
-        on.fill(field, colours.field, radius);
+        on.fill(field, colours.raised, radius);
         on.border(field, accent, radius, thin);
-        on.icon_within(sign, 15.0, Icon::Search, colours.mute, colours.field);
+        on.icon_within(sign, 15.0, Icon::Search, colours.mute, colours.raised);
         draw_field(
             &self.field,
             typed,
             words::type_to_search(),
             true,
-            colours.field,
+            colours.raised,
             on,
         );
     }
@@ -145,7 +145,7 @@ impl Picker {
             } else if is_pointed {
                 colours.ink
             } else {
-                colours.soft
+                colours.mute
             };
 
             if is_pointed && !is_now {
@@ -467,4 +467,34 @@ fn draw_nothing_found(view: Rect, colours: Colours, on: &mut Sketch<'_>) {
             Ink::of(colours.mute, colours.card).small(),
         );
     }
+}
+
+fn key_wide(key: &str, on: &Sketch<'_>) -> f32 {
+    (on.measure.width_in(Size::Code, key).ceil() + on.of(8.0)).max(on.of(18.0))
+}
+
+fn draw_a_key(
+    key: &str,
+    (x, within): (f32, Rect),
+    colours: Colours,
+    on: &mut Sketch<'_>,
+) -> f32 {
+    let wide = key_wide(key, on);
+    let tall = on.of(18.0);
+
+    let cap = Rect::new(
+        x.round(),
+        (within.y + (within.height - tall) / 2.0).round(),
+        wide,
+        tall,
+    );
+    let radius = on.of(5.0);
+
+    on.fill(cap, colours.lifted, radius);
+    on.middle(
+        cap,
+        key,
+        Ink::of(colours.mute, colours.lifted).sized(Size::Code),
+    );
+    cap.right()
 }

@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 use vde_core::{Picture, Pixels, Rgb, Size, path_of};
 use vde_toolkit::{syntax::Language, wayland::Copied};
-use vde_words::common;
 
 use crate::words;
 
@@ -18,8 +17,8 @@ pub const MOST_LETTERS: usize = 20_000;
 pub const LARGE_SIDE: u32 = 384;
 const LARGE_ENOUGH: u32 = 1024;
 pub const SMALL: Size = Size {
-    width: 168,
-    height: 84,
+    width: 300,
+    height: 128,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,20 +136,6 @@ impl What {
 
             Self::Picture { size, .. } => words::picture_of_size(size.height, size.width),
             Self::Other { kind } => kind.clone(),
-        }
-    }
-
-    pub fn kind_in_words(&self) -> &'static str {
-        match self {
-            Self::Text(written) => match written.sort {
-                Sort::Short | Sort::Long => words::kind_text(),
-                Sort::Link => words::kind_link(),
-                Sort::Colour(_) => words::kind_colour(),
-                Sort::Code(_) => words::kind_code(),
-            },
-            Self::Files { .. } => common::files(),
-            Self::Picture { .. } => words::kind_picture(),
-            Self::Other { .. } => words::kind_other(),
         }
     }
 
@@ -334,31 +319,9 @@ pub fn fitted(whole: &Pixels, side: i32) -> Pixels {
 }
 
 pub fn thumbnail_of(whole: &Pixels) -> Pixels {
-    const CORNER: f32 = 10.0;
+    const CORNER: f32 = 12.0;
 
-    let filling = vde_core::covering(whole, SMALL);
-    let mut small = Pixels::clear(SMALL);
-
-    for y in 0..SMALL.height {
-        for x in 0..SMALL.width {
-            let at = (y * SMALL.width + x) as usize * Pixels::BYTES_OF_ONE;
-
-            let aside = |at: i32, length: i32| {
-                (CORNER - (at as f32 + 0.5))
-                    .max(at as f32 + 0.5 - (length as f32 - CORNER))
-                    .max(0.0)
-            };
-            let away = aside(x, SMALL.width).hypot(aside(y, SMALL.height));
-            let covered = (CORNER + 0.5 - away).clamp(0.0, 1.0);
-
-            for part in 0..Pixels::BYTES_OF_ONE {
-                small.bytes[at + part] =
-                    (f32::from(filling.bytes[at + part]) * covered).round() as u8;
-            }
-        }
-    }
-
-    small
+    vde_core::with_round_corners(vde_core::covering(whole, SMALL), CORNER)
 }
 
 fn shown_of(line: &str) -> String {
@@ -697,7 +660,7 @@ mod tests {
             "file:///a/b%20c.pdf\r\nfile:///d\r\nfile:///e\r\n",
         )]));
 
-        assert_eq!(files.name(), "b c.pdf and 2 more files");
+        assert_eq!(files.name(), "b c.pdf and 2 more");
         assert!(files.is_called("file"));
         assert!(!files.is_called("picture"));
     }

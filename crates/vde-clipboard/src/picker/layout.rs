@@ -67,7 +67,9 @@ impl OpensAt {
         let (wide, tall) = (WIDE * grows, TALL * grows);
 
         match self {
-            Self::Pointer(at) => hung(at, tall, (wide, tall), whole, measure),
+            Self::Pointer((x, y)) => {
+                hung((x as f32, y as f32), (wide, tall), whole, measure)
+            }
 
             Self::Window(Lies { origin, size }) => {
                 let edge = of(EDGE);

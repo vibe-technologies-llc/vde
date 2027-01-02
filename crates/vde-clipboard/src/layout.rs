@@ -8,33 +8,37 @@ use vde_toolkit::{
 use vde_words::{common, spoken};
 
 pub use self::{
-    look::{AROUND, Body, LINE as LINE_OF_A_LOOK, Preview},
-    open::{BESIDE_THE_TEXT, EDITOR, Open},
+    look::{AROUND as AROUND_A_LOOK, Body, LINE as LINE_OF_A_LOOK, Preview},
+    open::{EDITOR, Open},
 };
 use crate::{
+    days::Group,
     history::{History, Part, Quick},
     words,
 };
 
-pub const WIDE: f32 = 344.0;
-pub const TALLEST: f32 = 504.0;
-pub const HEAD: f32 = 44.0;
-pub const ROW: f32 = 38.0;
-pub const EMPTY_WIDE: f32 = 300.0;
-pub const EMPTY_TALL: f32 = 190.0;
-pub const NOTHING: f32 = 104.0;
-const BETWEEN_ROWS: f32 = 2.0;
-const AFTER_THE_PINNED: f32 = 6.0;
-pub const AROUND_THE_ROWS: f32 = 6.0;
-const BESIDE_THE_BAR: f32 = 6.0;
-const ASKED: f32 = 52.0;
-const UNDO: f32 = 40.0;
-const NOTE: f32 = 18.0;
-const BESIDE: f32 = 6.0;
-const BELOW: f32 = 6.0;
+pub const WIDE: f32 = 372.0;
+pub const TALL: f32 = 520.0;
+pub const AROUND: f32 = 10.0;
+pub const INSIDE_A_ROW: f32 = 10.0;
+pub const SIGN: f32 = 18.0;
+pub const BESIDE_THE_TEXT: f32 = INSIDE_A_ROW + SIGN + 12.0;
+pub const PICTURE: (f32, f32) = (150.0, 64.0);
+const FIELD: f32 = 34.0;
+const HEAD: f32 = AROUND + FIELD + 6.0;
+const ABOVE_THE_LIST: f32 = 4.0;
+const ROW: f32 = 38.0;
+const PICTURED: f32 = 76.0;
+const FIRST_HEADING: f32 = 26.0;
+const HEADING: f32 = 32.0;
+const ASKED: f32 = 100.0;
+const BELOW_THE_QUESTION: f32 = 4.0;
+const TOLD: f32 = 44.0;
+const BUTTON: f32 = 30.0;
+const IN_A_BUTTON: f32 = 13.0;
+const BESIDE_THE_BAR: f32 = 10.0;
 const EDGE: f32 = 8.0;
-const BETWEEN: f32 = 6.0;
-const BETWEEN_CARDS: f32 = 8.0;
+const BETWEEN: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Row {
@@ -60,46 +64,54 @@ pub struct List {
 #[derive(Debug)]
 pub struct Layout {
     pub card: Rect,
-    pub field: Option<Rect>,
-    pub sweep: Option<Rect>,
+    pub field: Rect,
+    pub end_of_the_field: Rect,
     pub asked: Option<Asked>,
-    pub question: Option<Asked>,
+    pub question: Asked,
     pub nothing: Option<Rect>,
     pub list: Option<List>,
+    pub headings: Vec<(Group, Rect)>,
     pub rows: Vec<Row>,
     pub open: Option<Open>,
-    pub undo: Option<(Rect, Rect)>,
-    pub note: Option<Rect>,
+    pub told: Option<Rect>,
+    pub undo: Option<Rect>,
     pub preview: Option<Preview>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Line {
+    Heading(Group),
+    Row(usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Stands {
+    line: Line,
+    top: f32,
+    tall: f32,
 }
 
 #[derive(Clone, Debug)]
 pub struct Frame {
-    hangs_at: (i32, i32),
-    opening: f32,
-    rows: Vec<f32>,
-    pinned: usize,
+    hangs_at: (f32, f32),
+    lines: Vec<Stands>,
     is_asked: bool,
-    is_undoable: bool,
-    is_noted: bool,
+    is_told: bool,
     scrolled: f32,
     edited: Option<usize>,
-    grows: f32,
 }
 
 struct Placed {
     card: Rect,
-    asked: Rect,
-    nothing: Option<Rect>,
+    middle: Rect,
     list: Option<List>,
-    undo: Option<Rect>,
-    note: Option<Rect>,
 }
 
 #[derive(Clone, Debug)]
 pub struct EditorPlace {
     frame: Frame,
     chosen: usize,
+    grows: f32,
 }
 
 impl List {
@@ -114,7 +126,7 @@ impl List {
     }
 
     fn beside(&self, measure: &Measure) -> Rect {
-        let wide = measure.of(BESIDE_THE_BAR).round();
+        let wide = measure.of(BESIDE_THE_BAR);
 
         Rect {
             x: self.view.right() - wide,
@@ -124,11 +136,10 @@ impl List {
     }
 
     pub fn track(&self, measure: &Measure) -> Rect {
-        const ABOVE: f32 = 4.0;
         const CLEAR_OF_THE_CORNER: f32 = 8.0;
 
-        let above = measure.of(ABOVE).round();
-        let below = measure.of(CLEAR_OF_THE_CORNER).round();
+        let above = measure.of(ABOVE_THE_LIST);
+        let below = measure.of(CLEAR_OF_THE_CORNER);
         let beside = self.beside(measure);
 
         Rect {
@@ -158,82 +169,34 @@ impl List {
 }
 
 impl Frame {
-    fn after(&self, row: usize) -> f32 {
-        if row + 1 == self.rows.len() {
-            0.0
-        } else if row + 1 == self.pinned {
-            BETWEEN_ROWS + AFTER_THE_PINNED
-        } else {
-            BETWEEN_ROWS
-        }
-    }
-
-    fn above(&self, row: usize, measure: &Measure) -> f32 {
-        let of = |length: f32| measure.of(length).round();
-
-        let rows: f32 = self.rows[..row]
-            .iter()
-            .enumerate()
-            .map(|(row, tall)| of(*tall) + of(self.after(row)))
-            .sum();
-
-        of(AROUND_THE_ROWS) + rows
-    }
-
     fn placed(&self, whole: Rect, measure: &Measure) -> Placed {
-        let of = |length: f32| measure.of(length).round();
-        let when = |is_there: bool, tall: f32| if is_there { of(tall) } else { 0.0 };
+        let of = |length: f32| measure.of(length);
+        let card = hung(self.hangs_at, (WIDE, TALL), whole, measure);
 
-        let rows = self.above(self.rows.len(), measure) + of(AROUND_THE_ROWS);
-        let has_rows = !self.rows.is_empty();
-
-        let above = of(HEAD) + when(self.is_asked, BETWEEN + ASKED + BETWEEN);
-        let below =
-            when(self.is_undoable, UNDO + BELOW) + when(self.is_noted, NOTE + BETWEEN_CARDS);
-
-        let wanted = above + below + if has_rows { rows } else { of(NOTHING) };
-
-        let tall = fitting(wanted / measure.scale, whole, measure);
-        let size = (WIDE * self.grows, tall);
-        let card = hung(self.hangs_at, self.opening, size, whole, measure);
-        let room = (card.height - above - below).max(0.0);
-
-        let within = Rect::new(
-            card.x + of(BESIDE),
-            card.y,
-            card.width - 2.0 * of(BESIDE),
-            0.0,
-        );
-        let asked = Rect {
-            y: card.y + above - of(BETWEEN + ASKED),
-            height: of(ASKED),
-            ..within
+        let above = of(HEAD)
+            + if self.is_asked {
+                of(ABOVE_THE_LIST + ASKED + BELOW_THE_QUESTION)
+            } else {
+                0.0
+            };
+        let below = if self.is_told {
+            of(ABOVE_THE_LIST + TOLD + AROUND)
+        } else {
+            0.0
         };
+
         let middle = Rect {
             y: card.y + above,
-            height: room,
+            height: (card.height - above - below).max(0.0),
             ..card
         };
 
-        let undo = self.is_undoable.then(|| Rect {
-            y: middle.bottom(),
-            height: of(UNDO),
-            ..within
-        });
-        let note = self.is_noted.then(|| Rect {
-            y: card.bottom() - of(BETWEEN_CARDS + NOTE),
-            height: of(NOTE),
-            ..within
-        });
+        let list = self.lines.last().map(|last| {
+            let tall = of(last.top + last.tall + AROUND);
 
-        let mut placed = Placed {
-            card,
-            asked,
-            nothing: (!has_rows).then_some(middle),
-            list: has_rows.then(|| List::of(middle, rows, self.scrolled, measure)),
-            undo,
-            note,
-        };
+            List::of(middle, tall, self.scrolled, measure)
+        });
+        let mut placed = Placed { card, middle, list };
 
         if let Some(row) = self.edited {
             self.brings_into_sight(row, &mut placed, measure);
@@ -245,34 +208,44 @@ impl Frame {
     fn brings_into_sight(&self, row: usize, placed: &mut Placed, measure: &Measure) {
         const FADED: f32 = 22.0;
 
-        let Some(rect) = self.row_in(row, placed, measure) else {
+        let Some(list) = &mut placed.list else {
+            return;
+        };
+        let Some(at) = self.lines.iter().position(|stands| stands.is_of(row)) else {
             return;
         };
 
-        if let Some(list) = &mut placed.list {
-            let above = (rect.y - list.view.y) / measure.scale + list.scrolled;
-            let below = above + rect.height / measure.scale;
-            let seen = list.view.height / measure.scale;
+        let stands = self.lines[at];
+        let heading = at
+            .checked_sub(1)
+            .map(|before| self.lines[before])
+            .filter(|before| matches!(before.line, Line::Heading(_)));
+        let above = heading.map_or(stands.top, |heading| heading.top) - ABOVE_THE_LIST;
+        let below = stands.top + stands.tall + FADED;
+        let seen = list.view.height / measure.scale;
 
-            list.scrolled = list
-                .scrolled
-                .clamp((below + FADED - seen).min(above).max(0.0), above)
-                .min(list.most);
-        }
+        list.scrolled = list
+            .scrolled
+            .clamp((below - seen).min(above).max(0.0), above.max(0.0))
+            .min(list.most);
     }
 
-    fn row_in(&self, row: usize, placed: &Placed, measure: &Measure) -> Option<Rect> {
-        let of = |length: f32| measure.of(length).round();
+    fn rect_of(stands: &Stands, list: &List, measure: &Measure) -> Rect {
+        let aside = measure.of(AROUND);
+        let top = measure.of(stands.top);
 
-        let list = placed.list?;
-        let view = list.view;
+        Rect {
+            x: list.view.x + aside,
+            y: list.view.y + top - measure.of(list.scrolled),
+            width: list.view.width - 2.0 * aside,
+            height: measure.of(stands.top + stands.tall) - top,
+        }
+    }
+}
 
-        Some(Rect {
-            x: view.x + of(AROUND_THE_ROWS),
-            y: view.y + self.above(row, measure) - of(list.scrolled),
-            width: view.width - 2.0 * of(AROUND_THE_ROWS),
-            height: of(*self.rows.get(row)?),
-        })
+impl Stands {
+    fn is_of(&self, wanted: usize) -> bool {
+        matches!(self.line, Line::Row(row) if row == wanted)
     }
 }
 
@@ -281,128 +254,169 @@ impl EditorPlace {
         Self {
             frame: history.frame(),
             chosen: history.chosen,
+            grows: history.grows,
         }
     }
 
     pub fn corner(&self, page: Rect, measure: &Measure) -> (f32, f32) {
         const AROUND_A_PAGE: f32 = 16.0;
 
-        let of = |length: f32| measure.of(length).round();
         let whole = page.inset(-measure.of(AROUND_A_PAGE));
+        let measure = larger(measure, self.grows);
 
-        let placed = self.frame.placed(whole, measure);
-        let row = self
-            .frame
-            .row_in(self.chosen, &placed, measure)
-            .unwrap_or(placed.card);
+        let placed = self.frame.placed(whole, &measure);
 
-        (row.x + of(BESIDE_THE_TEXT), row.y + of(open::TOP))
+        let row = placed
+            .list
+            .zip(self.frame.lines.iter().find(|line| line.is_of(self.chosen)))
+            .map_or(placed.card, |(list, stands)| {
+                Frame::rect_of(stands, &list, &measure)
+            });
+        let open = Open::laid(self.chosen, row, &measure);
+
+        (open.body.x, open.body.y)
     }
 }
 
 impl History {
-    pub fn is_empty_handed(&self) -> bool {
-        self.kept.is_empty() && self.cleared.is_none()
-    }
-
     pub const fn is_open(&self, row: usize) -> bool {
         row == self.chosen && self.edit.is_some()
     }
 
     fn row_tall(&self, row: usize) -> f32 {
+        let is_pictured = || self.at(row).is_some_and(|kept| kept.what.seen().is_some());
+
         if self.is_open(row) {
             open::WHOLE_TALL
+        } else if is_pictured() {
+            PICTURED
         } else {
             ROW
         }
     }
 
     fn frame(&self) -> Frame {
+        let mut lines: Vec<Stands> = Vec::new();
+        let mut group = None;
+        let mut top = ABOVE_THE_LIST;
+
+        let mut stand = |line: Line, tall: f32| {
+            lines.push(Stands { line, top, tall });
+            top += tall;
+        };
+
+        for row in 0..self.count() {
+            let of_it = self.group_of(row);
+
+            if let Some(new) = of_it.filter(|_| of_it != group) {
+                let tall = if group.is_none() {
+                    FIRST_HEADING
+                } else {
+                    HEADING
+                };
+
+                stand(Line::Heading(new), tall);
+                group = of_it;
+            }
+
+            stand(Line::Row(row), self.row_tall(row));
+        }
+
+        let (x, y) = self.hangs_at;
+
         Frame {
-            hangs_at: self.hangs_at,
-            opening: self.opening,
-            rows: (0..self.count()).map(|row| self.row_tall(row)).collect(),
-            pinned: self.pinned.len(),
+            hangs_at: (x as f32 / self.grows, y as f32 / self.grows),
+            lines,
             is_asked: self.asking.is_some(),
-            is_undoable: self.cleared.is_some() && !self.is_searching(),
-            is_noted: self.note.is_some(),
+            is_told: self.offers_to_undo() || self.note.is_some(),
             scrolled: self.scrolled,
             edited: self.edit.is_some().then_some(self.chosen),
-            grows: self.grows,
         }
     }
 
-    pub fn guessed_tall(&self) -> f32 {
-        HEAD + 2.0 * AROUND_THE_ROWS + (ROW + BETWEEN_ROWS) * self.count() as f32
+    pub fn offers_to_undo(&self) -> bool {
+        self.cleared.is_some() && !self.is_searching()
     }
 
     pub fn laid(&self, whole: Rect, measure: &Measure) -> Layout {
-        let of = |length: f32| measure.of(length).round();
-
-        let mut laid = Layout {
-            card: Rect::default(),
-            field: None,
-            sweep: None,
-            asked: None,
-            question: None,
-            nothing: None,
-            list: None,
-            rows: Vec::new(),
-            open: None,
-            undo: None,
-            note: None,
-            preview: None,
-        };
-
-        if self.is_empty_handed() {
-            let size = (EMPTY_WIDE * self.grows, EMPTY_TALL);
-
-            laid.card = hung(self.hangs_at, EMPTY_TALL, size, whole, measure);
-            return laid;
-        }
+        let of = |length: f32| measure.of(length);
 
         let frame = self.frame();
         let placed = frame.placed(whole, measure);
+        let card = placed.card;
 
-        laid.card = placed.card;
-        laid.nothing = placed.nothing;
-        laid.list = placed.list;
-        laid.note = placed.note;
-        self.lay_the_head(&mut laid, measure);
+        let within = Rect {
+            x: card.x + of(AROUND),
+            width: card.width - 2.0 * of(AROUND),
+            ..card
+        };
+        let field = Rect {
+            y: card.y + of(AROUND),
+            height: of(FIELD),
+            ..within
+        };
+        let question = asked_in(
+            Rect {
+                y: card.y + of(HEAD + ABOVE_THE_LIST),
+                height: of(ASKED),
+                ..within
+            },
+            measure,
+        );
 
-        let question = asked_in(placed.asked, measure);
+        let told = frame.is_told.then(|| Rect {
+            y: card.bottom() - of(AROUND + TOLD),
+            height: of(TOLD),
+            ..within
+        });
+        let undo = told.filter(|_| self.offers_to_undo()).map(|told| {
+            let aside = ((told.height - of(BUTTON)) / 2.0).round();
 
-        laid.asked = self.asking.is_some().then_some(question);
-        laid.question = Some(question);
-        laid.undo = placed.undo.map(|strip| {
-            let wide = of(9.0 + 13.0 + 6.0 + 6.0 + 9.0 + 8.0)
-                + measure.width_in(Size::Small, common::undo()).ceil()
-                + measure.width_in(Size::Code, "Ctrl+Z").ceil();
-
-            let button = Rect::new(
-                strip.right() - of(6.0) - wide,
-                strip.y + of(6.0),
-                wide,
-                of(28.0),
-            );
-
-            (strip, button)
+            button_before(
+                told.right() - aside,
+                told.y + aside,
+                (common::undo(), false),
+                measure,
+            )
         });
 
-        for row in 0..self.count() {
-            let Some((rect, list)) = frame.row_in(row, &placed, measure).zip(placed.list) else {
-                continue;
-            };
+        let mut laid = Layout {
+            card,
+            field,
+            end_of_the_field: end_of(field, measure),
+            asked: self.asking.is_some().then_some(question),
+            question,
+            nothing: placed.list.is_none().then_some(placed.middle),
+            list: placed.list,
+            headings: Vec::new(),
+            rows: Vec::new(),
+            open: None,
+            told,
+            undo,
+            preview: None,
+        };
 
-            if rect.bottom() <= list.view.y || rect.y >= list.view.bottom() {
-                continue;
+        if let Some(list) = placed.list {
+            for stands in &frame.lines {
+                let rect = Frame::rect_of(stands, &list, measure);
+
+                if rect.bottom() <= list.view.y {
+                    continue;
+                }
+
+                if rect.y >= list.view.bottom() {
+                    break;
+                }
+
+                match stands.line {
+                    Line::Heading(group) => laid.headings.push((group, rect)),
+                    Line::Row(row) => laid.rows.push(Row {
+                        row,
+                        rect,
+                        quick: quick_in(rect, measure),
+                    }),
+                }
             }
-
-            laid.rows.push(Row {
-                row,
-                rect,
-                quick: quick_in(rect, measure),
-            });
         }
 
         laid.open = laid
@@ -410,37 +424,8 @@ impl History {
             .iter()
             .find(|row| self.is_open(row.row))
             .map(|row| Open::laid(row.row, row.rect, measure));
-        laid.preview = self.looked_at_beside(laid.card, &laid.rows, whole, measure);
+        laid.preview = self.looked_at_beside(card, &laid.rows, whole, measure);
         laid
-    }
-
-    fn lay_the_head(&self, laid: &mut Layout, measure: &Measure) {
-        const AROUND_THE_HEAD: f32 = 10.0;
-        const SWEEP: f32 = 26.0;
-
-        let of = |length: f32| measure.of(length).round();
-
-        let head = Rect {
-            x: laid.card.x + of(AROUND_THE_HEAD),
-            width: laid.card.width - 2.0 * of(AROUND_THE_HEAD),
-            height: of(HEAD),
-            ..laid.card
-        };
-
-        laid.sweep = (self.field.text.is_empty() && self.can_be_swept()).then(|| {
-            let side = of(SWEEP);
-
-            Rect {
-                x: head.right() - side,
-                width: side,
-                ..head
-            }
-            .centered(side, side)
-        });
-        laid.field = Some(Rect {
-            width: head.width - laid.sweep.map_or(0.0, |sweep| sweep.width + of(BETWEEN)),
-            ..head
-        });
     }
 
     pub fn keep_in_sight(&mut self, whole: Rect, measure: &Measure) {
@@ -457,19 +442,13 @@ impl History {
 
 impl Layout {
     pub fn part_at(&self, (x, y): (f32, f32), measure: &Measure) -> Part {
-        let is_on = |rect: Option<Rect>| rect.is_some_and(|rect| rect.holds(x, y));
-
         if let Some(preview) = &self.preview {
             if preview.paste.holds(x, y) {
                 return Part::PreviewPaste;
             }
 
-            if is_on(preview.plain) {
+            if preview.plain.is_some_and(|plain| plain.holds(x, y)) {
                 return Part::PreviewPlain;
-            }
-
-            if preview.close.holds(x, y) {
-                return Part::PreviewClose;
             }
 
             if preview.card.holds(x, y) {
@@ -487,12 +466,12 @@ impl Layout {
             }
         }
 
-        if self.undo.is_some_and(|(_, button)| button.holds(x, y)) {
+        if self.undo.is_some_and(|button| button.holds(x, y)) {
             return Part::Undo;
         }
 
-        if is_on(self.sweep) {
-            return Part::Sweep;
+        if self.end_of_the_field.holds(x, y) {
+            return Part::EndOfTheField;
         }
 
         if let Some(list) = self.list
@@ -552,13 +531,38 @@ impl Layout {
     }
 }
 
-fn quick_in(row: Rect, measure: &Measure) -> [(Quick, Rect); 2] {
-    const SIDE: f32 = 26.0;
-    const FROM_THE_END: f32 = 4.0;
-    const BETWEEN: f32 = 2.0;
+pub fn larger(measure: &Measure, by: f32) -> Measure {
+    Measure {
+        scale: measure.scale * by,
+        ..measure.clone()
+    }
+}
 
-    let side = measure.of(SIDE).round();
-    let end = row.right() - measure.of(FROM_THE_END).round();
+pub fn end_of(field: Rect, measure: &Measure) -> Rect {
+    const SIDE: f32 = 26.0;
+
+    let aside = (field.height - measure.of(SIDE)) / 2.0;
+
+    Rect {
+        x: field.right() - field.height,
+        width: field.height,
+        ..field
+    }
+    .inset(aside)
+}
+
+fn button_before(right: f32, top: f32, (name, is_bold): (&str, bool), measure: &Measure) -> Rect {
+    let wide = measure.width_as(Size::Plain, is_bold, name).ceil() + 2.0 * measure.of(IN_A_BUTTON);
+
+    Rect::new(right - wide, top, wide, measure.of(BUTTON))
+}
+
+fn quick_in(row: Rect, measure: &Measure) -> [(Quick, Rect); 2] {
+    const SIDE: f32 = 28.0;
+    const FROM_THE_END: f32 = 4.0;
+
+    let side = measure.of(SIDE);
+    let end = row.right() - measure.of(FROM_THE_END);
 
     let removes = Rect {
         x: end - side,
@@ -566,33 +570,33 @@ fn quick_in(row: Rect, measure: &Measure) -> [(Quick, Rect); 2] {
         ..row
     }
     .centered(side, side);
-    let pins = removes.moved(-side - measure.of(BETWEEN).round(), 0.0);
 
-    [(Quick::Pin, pins), (Quick::Remove, removes)]
+    [
+        (Quick::Pin, removes.moved(-side, 0.0)),
+        (Quick::Remove, removes),
+    ]
 }
 
 fn asked_in(rect: Rect, measure: &Measure) -> Asked {
-    let of = |length: f32| measure.of(length).round();
+    const INSIDE: f32 = 12.0;
 
-    let tall = of(28.0);
-    let top = (rect.y + (rect.height - tall) / 2.0).round();
-    let end = top - rect.y;
+    let inside = measure.of(INSIDE);
+    let top = rect.bottom() - inside - measure.of(BUTTON);
 
-    let clear =
-        of(10.0 + 13.0 + 6.0 + 10.0) + measure.width_in(Size::Small, words::clear_all()).ceil();
-    let keep = 2.0 * of(12.0) + measure.width_in(Size::Small, words::keep_them()).ceil();
-    let clear = Rect::new(rect.right() - end - clear, top, clear, tall);
+    let clear = button_before(
+        rect.right() - inside,
+        top,
+        (words::clear_all(), false),
+        measure,
+    );
+    let keep = button_before(
+        clear.x - measure.of(BETWEEN),
+        top,
+        (common::cancel(), false),
+        measure,
+    );
 
-    Asked {
-        rect,
-        keep: Rect::new(clear.x - of(4.0) - keep, top, keep, tall),
-        clear,
-    }
-}
-
-fn fitting(tall: f32, whole: Rect, measure: &Measure) -> f32 {
-    tall.min(TALLEST)
-        .min(whole.height / measure.scale - 2.0 * EDGE)
+    Asked { rect, keep, clear }
 }
 
 pub fn from_the_start(x: f32, whole: Rect, is_leftward: bool) -> f32 {
@@ -609,24 +613,18 @@ pub fn growth_of(settings: &Settings) -> f32 {
     (settings.text.share() as f32).clamp(1.0, MOST)
 }
 
-pub fn hung(
-    (x, y): (i32, i32),
-    opening: f32,
-    (wide, tall): (f32, f32),
-    whole: Rect,
-    measure: &Measure,
-) -> Rect {
-    let of = |length: f32| measure.of(length).round();
+pub fn hung((x, y): (f32, f32), (wide, tall): (f32, f32), whole: Rect, measure: &Measure) -> Rect {
+    let of = |length: f32| measure.of(length);
 
     let edge = of(EDGE);
     let (right, bottom) = (whole.right() - edge, whole.bottom() - edge);
-    let (wide, tall) = (of(wide).min(whole.width - 2.0 * edge), of(tall));
-    let x = from_the_start(whole.x + of(x as f32), whole, spoken().is_leftward());
-    let y = whole.y + of(y as f32);
+    let wide = of(wide).min(whole.width - 2.0 * edge);
+    let tall = of(tall).min(whole.height - 2.0 * edge);
+    let x = from_the_start(whole.x + of(x), whole, spoken().is_leftward());
+    let y = whole.y + of(y);
 
     let left = if x + wide <= right { x } else { x - wide };
-    let grows_up = y + of(fitting(opening, whole, measure)) > bottom;
-    let top = if grows_up { y.min(bottom) - tall } else { y };
+    let top = if y + tall <= bottom { y } else { y - tall };
 
     Rect::new(
         left.min(right - wide).max(whole.x + edge),
@@ -643,7 +641,9 @@ mod tests {
         widgets::{Measure, Rect},
     };
 
-    use super::{asked_in, growth_of};
+    use super::{asked_in, end_of, growth_of, hung, larger};
+
+    const WHOLE: Rect = Rect::new(0.0, 0.0, 1920.0, 1080.0);
 
     #[test]
     fn the_card_grows_with_the_text_up_to_half_again_and_never_shrinks() {
@@ -664,13 +664,58 @@ mod tests {
     }
 
     #[test]
-    fn the_answers_in_the_question_have_the_same_gap_at_their_side_above_and_below() {
+    fn the_answers_in_the_question_have_the_same_gap_at_their_side_and_below() {
+        for scale in [1.0, 1.25, 1.5] {
+            let measure = Measure::like(scale, 8.0 * scale, 17.0 * scale);
+            let rect = Rect::new(5.0, 40.0, 352.0 * scale, 100.0 * scale);
+
+            let asked = asked_in(rect, &measure);
+
+            assert_eq!(
+                rect.bottom() - asked.clear.bottom(),
+                rect.right() - asked.clear.right()
+            );
+            assert_eq!(asked.keep.bottom(), asked.clear.bottom());
+        }
+    }
+
+    #[test]
+    fn what_ends_the_field_is_as_far_from_its_side_as_from_above_and_below() {
+        for scale in [1.0, 1.25, 1.5] {
+            let measure = Measure::like(scale, 8.0, 17.0);
+            let field = Rect::new(0.0, 0.0, 352.0, measure.of(34.0));
+
+            let end = end_of(field, &measure);
+
+            assert_eq!(field.right() - end.right(), end.y);
+            assert_eq!(field.bottom() - end.bottom(), end.y);
+        }
+    }
+
+    #[test]
+    fn it_turns_to_the_other_side_of_the_pointer_where_there_is_no_room() {
         let measure = Measure::like(1.0, 8.0, 17.0);
-        let rect = Rect::new(5.0, 40.0, 332.0, 52.0);
+        let at = |at| {
+            let card = hung(at, (372.0, 520.0), WHOLE, &measure);
 
-        let clear = asked_in(rect, &measure).clear;
+            (card.x, card.y)
+        };
 
-        assert_eq!(clear.y - rect.y, rect.right() - clear.right());
-        assert_eq!(rect.bottom() - clear.bottom(), rect.right() - clear.right());
+        assert_eq!(at((300.0, 200.0)), (300.0, 200.0));
+        assert_eq!(at((1800.0, 200.0)), (1428.0, 200.0));
+        assert_eq!(at((300.0, 900.0)), (300.0, 380.0));
+        assert_eq!(at((1800.0, 1000.0)), (1428.0, 480.0));
+        assert_eq!(at((300.0, 560.0)), (300.0, 40.0));
+    }
+
+    #[test]
+    fn larger_text_moves_nothing_away_from_the_pointer() {
+        let measure = Measure::like(1.0, 8.0, 17.0);
+        let grown = larger(&measure, 1.5);
+
+        let card = hung((200.0, 100.0), (372.0, 520.0), WHOLE, &grown);
+
+        assert_eq!((card.x, card.y), (300.0, 150.0));
+        assert_eq!((card.width, card.height), (558.0, 780.0));
     }
 }
