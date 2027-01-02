@@ -9,6 +9,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 use vde_core::{Secret, without_percents};
 
+use crate::rpc::Served;
+
 pub const DAYS: usize = 7;
 pub const HOURS: usize = 24;
 
@@ -188,7 +190,7 @@ pub enum Event {
 
 pub type Tells = Arc<dyn Fn(Event) + Send + Sync>;
 
-pub trait Fetches: Send + Sync {
+pub trait Fetches: Served + Send + Sync {
     fn wishes(&self, wish: Wish);
 
     fn link_of(&self, _number: Number) -> Option<String> {

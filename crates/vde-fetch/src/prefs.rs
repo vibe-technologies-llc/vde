@@ -25,6 +25,23 @@ pub struct Prefs {
     pub limits: Limits,
     pub folders: BTreeMap<Sort, PathBuf>,
     pub stays_awake: bool,
+    pub other_programs: OtherPrograms,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct OtherPrograms {
+    pub may_add: bool,
+    pub port: u16,
+}
+
+impl Default for OtherPrograms {
+    fn default() -> Self {
+        Self {
+            may_add: false,
+            port: 6800,
+        }
+    }
 }
 
 impl Default for Prefs {
@@ -38,6 +55,7 @@ impl Default for Prefs {
             limits: Limits::default(),
             folders: BTreeMap::new(),
             stays_awake: true,
+            other_programs: OtherPrograms::default(),
         }
     }
 }
@@ -103,7 +121,7 @@ fn written(path: &Path, prefs: &Prefs) -> io::Result<()> {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::Prefs;
+    use super::{OtherPrograms, Prefs};
     use crate::{fetches::Hour, kinds::Sort};
 
     #[test]
@@ -118,6 +136,10 @@ mod tests {
             .folders
             .insert(Sort::Music, PathBuf::from("/home/ines/Music"));
         prefs.stays_awake = false;
+        prefs.other_programs = OtherPrograms {
+            may_add: true,
+            port: 7000,
+        };
         prefs.limits.down = 50;
         prefs.limits.week.paints(((0, 8), (4, 17)), Hour::Limited);
 
@@ -140,6 +162,13 @@ mod tests {
         assert_eq!(prefs.limits.down, 5);
         assert!(!prefs.notifies && prefs.stays_awake && prefs.folders.is_empty());
         assert_eq!(prefs.folder_for("a.mp3"), None);
+        assert_eq!(
+            prefs.other_programs,
+            OtherPrograms {
+                may_add: false,
+                port: 6800,
+            }
+        );
     }
 
     #[test]

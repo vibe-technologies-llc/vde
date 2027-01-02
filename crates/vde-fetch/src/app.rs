@@ -119,6 +119,12 @@ pub enum Message {
     FolderOf(Sort, PathBuf),
     UsualFolderFor(Sort),
     TogglesStayingAwake,
+    TogglesOtherPrograms,
+    PortTyped(String),
+    UsesThePort,
+    CopiesTheSecret,
+    MakesANewSecret,
+    LimitsAre(Limits),
     KeepsGoing,
     StopsAndCloses,
     CloseTheTab,
@@ -160,6 +166,7 @@ pub struct FetchApp {
     pub prefs: Prefs,
     pub brushing: Brushing,
     pub own: OwnSettings,
+    pub port_typed: Option<String>,
     pub icons: Rc<DrawnIcons>,
     pub kinds: Arc<Kinds>,
     pub dates: Dates,
@@ -208,6 +215,7 @@ impl FetchApp {
                 ..Brushing::default()
             },
             own: OwnSettings::new(),
+            port_typed: None,
             icons: Rc::default(),
             kinds: Arc::new(LazyLock::new(Mimes::load)),
             dates: Dates::default(),
@@ -301,6 +309,7 @@ impl FetchApp {
 
     fn limits(&mut self, change: impl FnOnce(&mut Limits)) {
         change(&mut self.prefs.limits);
+        self.behind.knows(&self.prefs);
         self.behind.wishes(Wish::Limit(self.prefs.limits.clone()));
         self.prefs.save_in_background();
     }
@@ -309,7 +318,22 @@ impl FetchApp {
         change(&mut self.prefs);
         self.behind.notifies(self.prefs.notifies);
         self.behind.stays_awake(self.prefs.stays_awake);
+        self.behind.knows(&self.prefs);
         self.prefs.save_in_background();
+    }
+
+    fn uses_the_port(&mut self) {
+        let Some(port) = self
+            .port_typed
+            .take()
+            .and_then(|typed| typed.trim().parse::<u16>().ok())
+            .filter(|port| *port > 0)
+        else {
+            return;
+        };
+
+        self.prefers(|prefs| prefs.other_programs.port = port);
+        self.behind.serves();
     }
 
     fn paints(&mut self, stroke: Stroke) {
@@ -575,6 +599,7 @@ impl App for FetchApp {
         self.window = window;
         self.behind.notifies(self.prefs.notifies);
         self.behind.stays_awake(self.prefs.stays_awake);
+        self.behind.knows(&self.prefs);
         self.takes_the_list(told);
 
         let links = std::mem::take(&mut self.links);
@@ -873,6 +898,30 @@ impl App for FetchApp {
                 self.prefers(|prefs| prefs.stays_awake = !prefs.stays_awake);
             }
 
+            Message::TogglesOtherPrograms => {
+                self.port_typed = None;
+                self.prefers(|prefs| {
+                    prefs.other_programs.may_add = !prefs.other_programs.may_add;
+                });
+                self.behind.serves();
+            }
+
+            Message::PortTyped(typed) => self.port_typed = Some(typed),
+            Message::UsesThePort => self.uses_the_port(),
+
+            Message::CopiesTheSecret => {
+                if let Some(secret) = self.behind.secret() {
+                    desk.copy(secret.reveal());
+                    desk.say(words::secret_copied());
+                }
+            }
+
+            Message::MakesANewSecret => {
+                self.behind.makes_a_new_secret();
+                desk.say(words::new_secret_made());
+            }
+
+            Message::LimitsAre(limits) => self.prefs.limits = limits,
             Message::AsksForALimit => self.asks_for_a_limit(),
 
             Message::LimitsDownload(down) => {

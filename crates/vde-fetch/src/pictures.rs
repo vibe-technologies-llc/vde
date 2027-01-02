@@ -1,5 +1,6 @@
 use std::{
     fs::{self, File},
+    net::TcpListener,
     path::{Path, PathBuf},
     sync::LazyLock,
     time::Duration,
@@ -20,6 +21,8 @@ use crate::{
     fetches::{Event, Found, Hour, NotFound, Speeds, Told},
     kinds::Sort,
     made_up::{app_with, atlas, details, found, full, many, says, told, usual},
+    prefs::OtherPrograms,
+    rpc::SecretFile,
 };
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/fetch");
@@ -293,6 +296,38 @@ fn draws_all(stage: &Stage<'_>) {
         vec![Message::Own(vde_toolkit::OwnAsked::Open)],
     );
     draws_use(stage);
+    draws_other_programs(stage);
+}
+
+fn draws_other_programs(stage: &Stage<'_>) {
+    const TALL: (u32, u32) = (1020, 1500);
+
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let folder = std::env::temp_dir().join(format!("vde-fetch-pictures-{}", std::process::id()));
+
+    for (name, may_add, port) in [
+        ("28-programs-off", false, 6800),
+        ("29-programs-on", true, 6800),
+        (
+            "30-programs-port-taken",
+            true,
+            taken.local_addr().unwrap().port(),
+        ),
+    ] {
+        let mut window = stage.window(told(usual()), TALL);
+
+        let app = window.app_mut();
+
+        app.prefs.other_programs = OtherPrograms { may_add, port };
+        app.behind
+            .lives_in(SecretFile::at(folder.join("secret")), folder.clone());
+        app.behind.knows(&app.prefs);
+        app.behind.serves();
+        window.says(Message::Own(vde_toolkit::OwnAsked::Open));
+        stage.takes(name, &mut window);
+    }
+
+    let _ = fs::remove_dir_all(folder);
 }
 
 fn limited() -> Told {

@@ -26,7 +26,6 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Begun elsewhere: the line between phone and computer (`vde-tether`) and then both phone apps; the window
   of `vde-weather`; how good a film looks measured by VMAF (`vde-seeing`); what `vde-fonts` has to know of fonts, without its window.
 - Begun on a third computer: printers: a crate that speaks with CUPS, and then their page in Settings;
-  aria2's JSON-RPC in `vde-fetch`;
   torrents of version 2 in `vde-fetching`;
   more room between letters and lines, and a heavier line around what has the focus; shares over NFS in `vde-files`, with its look left as it is. Programs of Wine told apart in the keyring is already finished
   (`Runtime::Wine` in `vde-kin`, on its way with the keyring above): please leave it.
@@ -265,8 +264,7 @@ the settings say so. For one in a sandbox it is a wall.
   `vde-vt` has `ScreenAloud` and `LineAloud`. From vibeterm `aloud.rs`, `app/speaking.rs` and `vibeterm-ui/src/aloud.rs`.
 - [L] `vde-fetch`: a download manager that is measurably faster and safer than aria2, with a window that is pleasant to use.
   - Use: what the window still lacks: the list of what runs over the button in the taskbar.
-  - Where links come from: an extension for Firefox and Chromium that hands a download over with its cookies, and aria2's JSON-RPC, so that what speaks to
-    aria2 works with it.
+  - Where links come from: an extension for Firefox and Chromium that hands a download over with its cookies.
   - The part that downloads apart from the window and allowed nothing but the network and its folder.
 - [M] `vde-fetching`: HTTP/3, FTP and SFTP.
 - [M] `vde-fetching`: torrents of version 2, and peers over uTP.

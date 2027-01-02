@@ -8,13 +8,15 @@ use std::{
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use parking_lot::Mutex;
+use sha1::{Digest, Sha1};
+use vde_core::without_percents;
 use vde_fetching::{
-    ChecksumState, ConnectionState, Fetcher, Id, Inquiry, Leftover, Priority, Setup, Source, State,
-    Waiting,
+    ChecksumState, ConnectionState, DownloadLimits, Fetcher, Id, Inquiry, Leftover, Priority,
+    Setup, Source, State, Via, Waiting,
 };
 use vde_toolkit::config::state_file;
 
@@ -27,7 +29,9 @@ use crate::{
         is_a_list_of_files,
     },
     prefs::Prefs,
-    remembered, words,
+    remembered,
+    rpc::{Inside, Link, Part, Row, Served, Wanted},
+    words,
 };
 
 const MEGABYTE: u64 = 1_000_000;
@@ -609,6 +613,67 @@ impl Engine {
     }
 }
 
+impl Served for Running {
+    fn rows(&self) -> Vec<Row> {
+        let snapshot = self.engine.fetcher.snapshot();
+        let mut book = self.engine.book.lock();
+
+        snapshot
+            .downloads
+            .iter()
+            .map(|seen| served_row(book.number_of(seen.id), seen))
+            .collect()
+    }
+
+    fn inside(&self, number: Number) -> Option<Inside> {
+        let id = self.engine.book.lock().ids.get(&number).copied()?;
+
+        Some(inside_of(&self.engine.fetcher.details(id)?))
+    }
+
+    fn adds(&self, wanted: Wanted) -> Option<Number> {
+        const APPEARS_WITHIN: Duration = Duration::from_secs(2);
+        const BETWEEN: Duration = Duration::from_millis(5);
+
+        let folder = self.engine.made_or_instead(wanted.folder, wanted.instead);
+        let mut order = vde_fetching::Order::new(wanted.source, folder);
+
+        order.name = wanted.name;
+        order.checksum = wanted.checksum;
+        order.sign_in = wanted.sign_in;
+        order.referrer = wanted.referrer;
+        order.limits = wanted.limits;
+        order.files = wanted.files;
+
+        if wanted.is_paused {
+            order.start = vde_fetching::Start::Paused;
+        }
+
+        let id = match self.engine.fetcher.add(order) {
+            Ok(id) => id,
+
+            Err(error) => {
+                eprintln!("vde-fetch: what another program asked for was not added: {error}");
+                return None;
+            }
+        };
+        let number = self.engine.book.lock().number_of(id);
+        let until = Instant::now() + APPEARS_WITHIN;
+
+        while self.engine.fetcher.snapshot().get(id).is_none() && Instant::now() < until {
+            thread::sleep(BETWEEN);
+        }
+
+        Some(number)
+    }
+
+    fn limits(&self, number: Number, limits: DownloadLimits) {
+        if let Some(id) = self.engine.book.lock().ids.get(&number).copied() {
+            self.engine.fetcher.limit(id, limits);
+        }
+    }
+}
+
 impl Fetches for Running {
     fn wishes(&self, wish: Wish) {
         match wish {
@@ -783,6 +848,134 @@ fn limits_of(limits: &Limits) -> vde_fetching::Limits {
         connections_by_server: limits.by_server.max(1),
         schedule,
         ..vde_fetching::Limits::default()
+    }
+}
+
+fn served_row(number: Number, seen: &Seen) -> Row {
+    Row {
+        number,
+        key: key_of(seen),
+        name: seen.name.clone(),
+        folder: Arc::clone(&seen.folder),
+        stand: stand_of(&seen.state),
+        size: seen.size,
+        done: seen.done,
+        down: seen.down,
+        up: seen.up,
+        is_torrent: seen.is_torrent,
+        limits: seen.limits,
+        error_code: match &seen.state {
+            State::Failed(reason) => code_of(reason),
+            State::NeedsSignIn { .. } => 24,
+            State::NameTaken { .. } => 13,
+            _ => 0,
+        },
+    }
+}
+
+fn key_of(seen: &Seen) -> u64 {
+    let added = seen
+        .added
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let mut hasher = Sha1::new();
+
+    hasher.update(serde_json::to_vec(&seen.id).unwrap_or_default());
+    hasher.update(added.to_le_bytes());
+
+    let mut key = [0; 8];
+
+    key.copy_from_slice(&hasher.finalize()[..8]);
+    u64::from_be_bytes(key)
+}
+
+fn code_of(reason: &vde_fetching::Reason) -> u8 {
+    use vde_fetching::Reason;
+
+    match reason {
+        Reason::Silent { .. } => 2,
+        Reason::NotThere { .. } => 3,
+        Reason::HostUnreachable { .. }
+        | Reason::ConnectionRefused { .. }
+        | Reason::ConnectionLost { .. }
+        | Reason::NotTrusted { .. }
+        | Reason::ProxyRefused { .. }
+        | Reason::ProxyUnreadable { .. } => 6,
+        Reason::DiskFull { .. } => 9,
+        Reason::NotWritable { .. } | Reason::DiskTrouble { .. } => 17,
+        Reason::FolderMissing { .. } => 18,
+        Reason::HostNotFound { .. } => 19,
+
+        Reason::UnexpectedStatus { .. } | Reason::ServerTrouble { .. } | Reason::Garbled { .. } => {
+            22
+        }
+
+        Reason::TooManyRedirects { .. } | Reason::RedirectUnreadable => 23,
+        Reason::NotAllowed { .. } => 24,
+        Reason::ChecksumDiffers { .. } | Reason::PieceChecksumDiffers { .. } => 32,
+        Reason::ServerBusy { .. } => 29,
+        _ => 1,
+    }
+}
+
+fn inside_of(details: &vde_fetching::Details) -> Inside {
+    let (uris, info_hash, trackers) = match &details.source {
+        Source::Link(link) => (
+            std::iter::once(&link.address)
+                .chain(&link.mirrors)
+                .map(ToString::to_string)
+                .collect(),
+            None,
+            Vec::new(),
+        ),
+
+        source @ (Source::Magnet(_) | Source::Torrent(_)) => {
+            let magnet = source.to_string();
+            let said = |key: &str| {
+                magnet
+                    .split(['?', '&'])
+                    .filter_map(|pair| pair.strip_prefix(key))
+                    .map(|value| String::from_utf8_lossy(&without_percents(value)).into_owned())
+                    .collect::<Vec<_>>()
+            };
+
+            (Vec::new(), said("xt=urn:btih:").pop(), said("tr="))
+        }
+    };
+
+    Inside {
+        uris,
+        info_hash,
+        trackers,
+        files: details
+            .files
+            .iter()
+            .map(|file| Part {
+                path: file.path.clone(),
+                size: file.size,
+                done: file.done,
+                is_wanted: file.priority != Priority::Skip,
+            })
+            .collect(),
+        links: details
+            .connections
+            .iter()
+            .filter(|connection| connection.state != ConnectionState::Connecting)
+            .map(|connection| Link {
+                host: connection.host.clone(),
+                address: connection.address,
+                is_peer: connection.via == Via::Torrent,
+                down: connection.down,
+                up: connection.up,
+            })
+            .collect(),
+        finished: details.finished_parts.clone(),
+        sent: details.swarm.as_ref().map_or(0, |swarm| swarm.sent),
+        seeders: details
+            .swarm
+            .as_ref()
+            .map_or(0, |swarm| swarm.people_with_everything),
     }
 }
 

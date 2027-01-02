@@ -9,9 +9,11 @@ use vde_toolkit::{
 
 use crate::{
     app::{FetchApp, LookedUp, Message, Part, Place},
-    fetches::{Event, Found, Hour, NotFound, Order, SignIn, Speeds, Stand, Told, Wish},
+    behind::Listening,
+    fetches::{Event, Found, Hour, Limits, NotFound, Order, SignIn, Speeds, Stand, Told, Wish},
     kinds::Sort,
     made_up::{MadeUp, app_with, atlas, details, download, found, many, says, told, usual},
+    rpc::SecretFile,
 };
 
 fn begun(told: Told) -> (FetchApp, Arc<MadeUp>, Desk<Message>) {
@@ -641,4 +643,72 @@ fn with_no_folder_for_any_kind_everything_goes_to_the_usual_one_as_ever() {
     let order = added(&engine).remove(0);
 
     assert_eq!((order.folder, order.instead), (usual_folder(), None));
+}
+
+#[test]
+fn other_programs_are_let_in_from_the_settings_and_kept_out_again() {
+    let folder = std::env::temp_dir().join(format!("vde-fetch-settings-{}", std::process::id()));
+    let (mut app, _, mut desk) = begun(Told::default());
+
+    app.behind
+        .lives_in(SecretFile::at(folder.join("secret")), folder.clone());
+    app.prefs.other_programs.port = 0;
+
+    app.update(Message::TogglesOtherPrograms, &mut desk);
+
+    assert!(app.prefs.other_programs.may_add);
+    assert!(matches!(app.behind.listening(), Listening::On(_)));
+
+    let first = app.behind.secret().unwrap();
+
+    desk.take_wishes();
+    app.update(Message::CopiesTheSecret, &mut desk);
+
+    assert!(
+        desk.take_wishes()
+            .contains(&Asked::Copy(first.reveal().to_owned()))
+    );
+
+    app.update(Message::MakesANewSecret, &mut desk);
+
+    assert_ne!(app.behind.secret().unwrap(), first);
+
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+
+    app.update(Message::PortTyped(port.to_string()), &mut desk);
+
+    assert_eq!(app.prefs.other_programs.port, 0);
+
+    app.update(Message::UsesThePort, &mut desk);
+
+    assert_eq!(app.prefs.other_programs.port, port);
+    assert_eq!(app.behind.listening(), Listening::PortTaken(port));
+
+    for rubbish in ["0", "65536", "a port", ""] {
+        app.update(Message::PortTyped(rubbish.to_owned()), &mut desk);
+        app.update(Message::UsesThePort, &mut desk);
+
+        assert_eq!(app.prefs.other_programs.port, port, "{rubbish:?}");
+    }
+
+    app.update(Message::TogglesOtherPrograms, &mut desk);
+
+    assert_eq!(app.behind.listening(), Listening::Off);
+    assert!(app.behind.secret().is_none());
+
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn a_limit_set_by_another_program_is_shown_by_the_window() {
+    let (mut app, _, mut desk) = begun(Told::default());
+    let limits = Limits {
+        down: 7,
+        ..Limits::default()
+    };
+
+    app.update(Message::LimitsAre(limits.clone()), &mut desk);
+
+    assert_eq!(app.prefs.limits, limits);
 }

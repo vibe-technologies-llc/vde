@@ -743,6 +743,41 @@ server and a second engine on this computer.
   that loads ends, so that a queue does not flicker, and the portal lets go by itself once the program has left the bus. Sharing, paused and failed downloads,
   and those waiting for their turn or an hour, do not count.
 
+**Programs that speak aria2's JSON-RPC can hand their downloads to `vde-fetch`** (`rpc/`): browser extensions, scripts and front ends, by
+HTTP POST and by WebSocket with aria2's notifications, both at `/jsonrpc`. It is off until it is turned on in the settings, on port 6800
+unless another is chosen, and listens only while `vde-fetch` runs, with or without a window. It listens on 127.0.0.1 and ::1 and on nothing
+else, and there is no setting for that. The HTTP and the WebSocket are read by two small modules of its own, as little of either is needed.
+What is asked goes to the engine through `Served`, which `Fetches` requires, so the made-up engine answers the same calls. What is added
+stands in the list like any other download, with no dialog before it, and is answered with the shapes of aria2's manual.
+
+**Any web page can send a request to a port on this computer**, and that decides how it is guarded:
+
+- **The secret.** 128 random bits, made when it is first turned on, kept apart from the preferences in `vde/downloads.secret` in the state
+  folder, for its owner's eyes alone (0600), never logged, copied and made anew from the settings. Every `aria2.*` call needs it, each one
+  inside a `system.multicall` too, and it is compared in constant time. A wrong one is answered after a pause, only so many wait at once,
+  and the rest of that request is refused without being compared.
+- **Who asks.** `Host` must name the loopback with our port, so that a name rebound to 127.0.0.1 gets nowhere. A request with an `Origin`
+  is answered only if the origin is an extension of a browser. A web page and `null` are refused, WebSocket included, and so a front end
+  that is served as a web page does not work while the same one as an extension does. There is no GET with JSONP.
+- **How much.** The head, the body, a message in pieces, the depth and the length of a batch, the connections at once and the time of a
+  slow sender all have limits. What cannot be read is answered with an error and ends nothing.
+- **What a caller may choose** is not trusted further than its secret. `dir` is a folder the person has chosen in the settings, or lies in
+  the home folder, reached neither by `..` nor by a link that leads out of it, with no hidden part. `out` is a plain name that is not hidden
+  and that nothing has yet, and no file is ever written over. Only the links the window takes are taken, so no `file:` and no path. Cookies
+  of a `Cookie` header go to the host of the link alone. Options that run a program or change where logs, cookies or certificates are read
+  are not obeyed, as nothing is that is not named here. `changeGlobalOption` changes the limits of all and how many load at once.
+
+A gid is made from the number the engine knows a download by and the time it was added, so it stays across a restart. What a program
+removes is still told as `removed` until the program ends, and `purgeDownloadResult` takes what is finished or has failed off the person's
+list, with the files left where they are.
+
+**What is left out**, for the most part because the engine has no door for it: `user-agent` and every header but `Cookie` and `Referer`,
+`split` and `max-connection-per-server` for one download, web seeds given with `addTorrent`, `changeUri`, `dir` and `out` in
+`changeOption`, and the peer id, bitfield and choking of peers. `shutdown`, `forceShutdown` and `saveSession` are answered with an error.
+A limit for all is rounded up to whole megabytes a second, as the settings have no finer one. The options of a download that are honoured
+are `header`, `referer`, `dir`, `out`, `checksum`, `pause`, `select-file`, `http-user`, `http-passwd`, `max-download-limit` and
+`max-upload-limit`, beside the `position` of the call.
+
 **A picture is read the way it is meant** (`vde-picture`). It stands as the camera was held, and what a matrix profile,
 `cICP`, `gAMA` or `cHRM` says of its colours is brought into sRGB, clipped where sRGB ends; a profile of another kind is left
 aside. sRGB here is the signal of its reference display, a gamma of 2.2, so a picture that says nothing, sRGB or that gamma costs

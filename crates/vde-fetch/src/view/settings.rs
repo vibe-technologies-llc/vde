@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use vde_toolkit::{
-    Before, Element, Setting,
+    Before, Element, Setting, Typing,
     sheet::{Body, Group, Lies, Row},
     widgets::{Icon, Number},
 };
@@ -10,6 +10,7 @@ use vde_work::name_of;
 use super::parts::View;
 use crate::{
     app::{FetchApp, Limited, Message, Place},
+    behind::Listening,
     kinds::Sort,
     words,
 };
@@ -108,13 +109,89 @@ pub fn settings(app: &FetchApp) -> View {
             lies: Lies::Ruled,
         };
 
-        rows.sheet.groups.extend([saves, folders, network]);
+        let others = Group {
+            name: words::other_programs().to_owned(),
+            body: Body::Rows(other_programs(app)),
+            lies: Lies::Ruled,
+        };
+
+        rows.sheet.groups.extend([saves, folders, network, others]);
         rows.sheet.groups.push(Group {
             name: words::text().to_owned(),
             body: Body::Rows(vec![rows.font(), rows.text_size()]),
             lies: Lies::Ruled,
         });
     })
+}
+
+fn other_programs(app: &FetchApp) -> Vec<Row<Message>> {
+    let wanted = app.prefs.other_programs;
+    let listening = app.behind.listening();
+    let about = match listening {
+        Listening::Off => words::let_programs_add_about().to_owned(),
+        Listening::On(port) => words::listening_on(port.to_string()),
+        Listening::PortTaken(port) => words::port_taken(port.to_string()),
+        Listening::Failed => words::cannot_listen().to_owned(),
+    };
+
+    let mut rows = vec![a_row(
+        words::let_programs_add(),
+        &about,
+        Setting::Switch {
+            is_on: wanted.may_add,
+            turned: Message::TogglesOtherPrograms,
+        },
+    )];
+
+    if !wanted.may_add {
+        return rows;
+    }
+
+    let port = wanted.port.to_string();
+    let typed = app.port_typed.clone().unwrap_or_else(|| port.clone());
+
+    let about_the_port = if typed == port {
+        words::port_about()
+    } else {
+        words::port_enter()
+    };
+
+    rows.push(a_row(
+        words::port(),
+        about_the_port,
+        Setting::Typed(Typing {
+            key: "port".to_owned(),
+            text: typed,
+            unless_typed: String::new(),
+            icon: None,
+            takes_the_keys: false,
+            is_wide: false,
+            selects: None,
+            typed: std::rc::Rc::new(Message::PortTyped),
+            entered: Some(Message::UsesThePort),
+        }),
+    ));
+
+    if app.behind.secret().is_some() {
+        rows.push(a_row(
+            words::secret(),
+            words::secret_about(),
+            Setting::Press {
+                text: vde_words::common::copy().to_owned(),
+                means: Some(Message::CopiesTheSecret),
+            },
+        ));
+        rows.push(a_row(
+            words::new_secret(),
+            words::new_secret_about(),
+            Setting::Press {
+                text: words::make_new().to_owned(),
+                means: Some(Message::MakesANewSecret),
+            },
+        ));
+    }
+
+    rows
 }
 
 fn of_kind(app: &FetchApp, sort: Sort, usual: &Path) -> Row<Message> {

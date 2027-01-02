@@ -20,6 +20,7 @@ pub struct Request {
 
 pub enum Answer {
     Status(u16),
+    MovedTo(String),
     AsksForASignIn,
     Announces(u64),
     Whole(Vec<u8>),
@@ -63,6 +64,10 @@ impl Request {
                 .map(|(name, value)| (name.to_ascii_lowercase(), value.to_owned()))
                 .collect(),
         })
+    }
+
+    pub fn field(&self, name: &str) -> Option<&str> {
+        self.fields.get(name).map(String::as_str)
     }
 
     pub fn is_signed_in(&self) -> bool {
@@ -155,6 +160,13 @@ fn says(stream: &mut TcpStream, request: &Request, answer: Answer, counted: &Cou
     let (bytes, by_second, cut_after) = match answer {
         Answer::Status(status) => {
             let head = format!("HTTP/1.1 {status} Answer\r\ncontent-length: 0\r\n\r\n");
+
+            return stream.write_all(head.as_bytes()).is_ok();
+        }
+
+        Answer::MovedTo(place) => {
+            let head =
+                format!("HTTP/1.1 302 Answer\r\nlocation: {place}\r\ncontent-length: 0\r\n\r\n");
 
             return stream.write_all(head.as_bytes()).is_ok();
         }
