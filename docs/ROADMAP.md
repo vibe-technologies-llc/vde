@@ -23,7 +23,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
   first start, weather, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
 - Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
   window.
-- Begun on a third computer: the engine `vde-pads` for gamepads; the app for Android in `phones/android`;
+- Begun on a third computer: the engine `vde-pads` for gamepads; what asks a mouse for its DPI, with its errand in `vde-helper`; installing fonts for everybody; the app for Android in `phones/android`;
   the line of `vde-tether` on Windows; `vde-phones`, the first of its two items: the part of the session, Settings → Phones, files and links both ways and the clipboard.
 
 ## 1. What goes wrong today
