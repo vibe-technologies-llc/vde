@@ -513,6 +513,13 @@ impl Shell {
             .map(|(window, _)| *window)
     }
 
+    pub fn content_framed_by(&self, frame: SurfaceId) -> Option<SurfaceId> {
+        self.toplevels
+            .values()
+            .find(|toplevel| toplevel.frame == frame)
+            .map(|toplevel| toplevel.surface)
+    }
+
     pub fn frame_of(&self, frame: SurfaceId) -> Option<Frame> {
         self.frame_around(self.window_framed_by(frame)?)
     }

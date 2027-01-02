@@ -584,7 +584,12 @@ impl Graphics {
         }
     }
 
-    fn has_nothing_of(&self, surface: SurfaceId) -> bool {
+    fn has_nothing_of(&self, surface: SurfaceId, shell: &Shell) -> bool {
+        if self.missed.is_empty() && self.warned_of.is_empty() {
+            return false;
+        }
+
+        let surface = shell.content_framed_by(surface).unwrap_or(surface);
         let is_not_taken = self.missed.contains_key(&surface) || self.warned_of.contains(&surface);
 
         is_not_taken && !self.kept.contains_key(&surface)
@@ -2003,7 +2008,7 @@ impl Graphics {
                     fill: Fill::Title(frame),
                     ..
                 }) if view.is_for_others && shell.is_kept_from_captures(*frame)
-                    || self.has_nothing_of(*frame) =>
+                    || self.has_nothing_of(*frame, shell) =>
                 {
                     continue;
                 }
@@ -2052,7 +2057,7 @@ impl Graphics {
             let is_a_shadow_from_another_screen =
                 piece == Piece::Shadow && round.is_some_and(|round| !round.area.meets(&screen));
 
-            if is_a_shadow_from_another_screen || self.has_nothing_of(surface) {
+            if is_a_shadow_from_another_screen || self.has_nothing_of(surface, shell) {
                 continue;
             }
 
