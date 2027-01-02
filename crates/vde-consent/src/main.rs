@@ -157,29 +157,19 @@ impl Asking {
                 self.people = people;
                 self.waiting_for = None;
 
-                if let Some(current) = current {
-                    if !has_interacted
-                        && let Some(first) = self.people.first()
-                        && first.number() != current
-                    {
-                        self.person = 0;
-                        self.reply.answers_as(first.clone());
-                        self.wants = None;
-                        self.finger = None;
-                        self.said.clear();
-                        self.is_wrong = false;
-                        self.is_ready = false;
-                    } else if let Some(place) = self
-                        .people
-                        .iter()
-                        .position(|person| person.number() == current)
-                    {
-                        self.person = place;
-                    } else {
-                        self.person = 0;
-                    }
-                } else {
+                let Some(current) = current else {
                     self.person = 0;
+                    return;
+                };
+                let place = self
+                    .people
+                    .iter()
+                    .position(|person| person.number() == current)
+                    .filter(|&place| has_interacted || place == 0);
+
+                match place {
+                    Some(place) => self.person = place,
+                    None => self.asks_instead(0),
                 }
             }
 
@@ -216,35 +206,11 @@ impl Asking {
                 self.is_ready = false;
             }
 
-            Heard::Unreachable(why) => {
-                self.typed.clear();
-                self.by_key.stops();
-                self.finger = None;
-                self.wants = None;
-                self.is_wrong = false;
-                self.is_checking = false;
-                self.is_ready = false;
-                self.said = words::nobody_to_ask(why);
-            }
-
-            Heard::AccountNotFound => {
-                self.typed.clear();
-                self.finger = None;
-                self.wants = None;
-                self.is_wrong = false;
-                self.is_checking = false;
-                self.is_ready = false;
-                self.said = words::account_not_found().to_owned();
-            }
+            Heard::Unreachable(why) => self.asks_nobody(words::nobody_to_ask(why)),
+            Heard::AccountNotFound => self.asks_nobody(words::account_not_found().to_owned()),
 
             Heard::DirectorySilent => {
-                self.typed.clear();
-                self.finger = None;
-                self.wants = None;
-                self.is_wrong = false;
-                self.is_checking = false;
-                self.is_ready = false;
-                self.said = words::directory_not_responding().to_owned();
+                self.asks_nobody(words::directory_not_responding().to_owned());
             }
 
             Heard::Over => {
@@ -254,6 +220,31 @@ impl Asking {
                 desk.close();
             }
         }
+    }
+
+    fn lets_go_of_who_was_asked(&mut self) {
+        self.by_key.stops();
+        self.finger = None;
+        self.wants = None;
+        self.was_the_key_refused = false;
+        self.typed.clear();
+        self.said.clear();
+        self.is_wrong = false;
+        self.is_checking = false;
+        self.is_ready = false;
+    }
+
+    fn asks_instead(&mut self, place: usize) {
+        if let Some(person) = self.people.get(place).cloned() {
+            self.lets_go_of_who_was_asked();
+            self.person = place;
+            self.reply.answers_as(person);
+        }
+    }
+
+    fn asks_nobody(&mut self, why: String) {
+        self.lets_go_of_who_was_asked();
+        self.said = why;
     }
 
     fn asks_the_keys(&mut self, asked: AskedOfAKey, post: Post<Message>) {
@@ -393,19 +384,9 @@ impl Asking {
     }
 
     fn answers_as(&mut self, person: usize) {
-        if let Some(other) = self.people.get(person).filter(|_| person != self.person) {
-            self.reply.answers_as(other.clone());
-            self.person = person;
+        if person != self.person && person < self.people.len() {
+            self.asks_instead(person);
             self.has_chosen = true;
-            self.wants = None;
-            self.finger = None;
-            self.by_key.stops();
-            self.was_the_key_refused = false;
-            self.typed.clear();
-            self.said.clear();
-            self.is_wrong = false;
-            self.is_checking = false;
-            self.is_ready = false;
         }
     }
 
@@ -1414,6 +1395,59 @@ mod tests {
         asking.update(Message::UseThePassword, &mut desk);
 
         assert!(!asking.by_key.asks_the_pin() && asking.typed.is_empty());
+    }
+
+    #[test]
+    fn a_key_asked_for_the_person_before_counts_no_longer_once_another_comes_first() {
+        let (mut asking, mut desk) = asking();
+
+        let of_the_key = by_a_key(&mut asking, &mut desk);
+        let nora = Person::of("nora".to_owned(), 60_123);
+        let ada = asking.people[0].clone();
+
+        says(&mut asking, &mut desk, asks_for_the_password());
+        asking.update(
+            of_the_key(KeyWink::Stands(KeyStands::Awaits(Proves::Touch))),
+            &mut desk,
+        );
+        says(&mut asking, &mut desk, Heard::People(vec![nora, ada]));
+
+        assert!(asking.touched_key().is_none());
+
+        asking.update(of_the_key(opens()), &mut desk);
+
+        assert!(!asking.is_checking && !asking.is_ready && !asking.by_key.has_answered());
+    }
+
+    #[test]
+    fn a_key_stops_blinking_once_nobody_can_be_asked() {
+        for heard in [
+            Heard::AccountNotFound,
+            Heard::DirectorySilent,
+            Heard::Unreachable("gone".to_owned()),
+        ] {
+            let (mut asking, mut desk) = asking();
+
+            let of_the_key = by_a_key(&mut asking, &mut desk);
+
+            asking.update(
+                of_the_key(KeyWink::Stands(KeyStands::Awaits(Proves::Touch))),
+                &mut desk,
+            );
+
+            assert!(asking.touched_key().is_some());
+
+            says(&mut asking, &mut desk, heard.clone());
+
+            assert!(asking.touched_key().is_none(), "{heard:?}");
+
+            asking.update(of_the_key(opens()), &mut desk);
+
+            assert!(
+                !asking.is_checking && !asking.by_key.has_answered(),
+                "{heard:?}"
+            );
+        }
     }
 
     #[test]

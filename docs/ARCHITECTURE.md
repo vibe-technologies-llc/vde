@@ -4117,7 +4117,8 @@ what the system ships in `/etc/pam.d/polkit-1`. Both are `pam_exec` of `vde-help
   of polkit's helper, when it began, the boot and the name. Another question is another process, so an answer is good for one question and no later one.
 - Somebody else's agent or a program that runs `polkit-agent-helper-1` itself hears a challenge too. It can do nothing with it but have a key sign, which takes the PIN or a finger.
 - Who did not turn it on, and who has only a key that is content with a touch, is asked for the password as ever, and no challenge is said.
-- **The key is asked only while the question is on the screen**, the session is open, and that person is the one chosen. "Use security key" turns the field into that of the PIN.
+- **The key is asked only while the question is on the screen**, the session is open, and that person is the one chosen. Once another is asked, or nobody
+  can be, the key is let go of with everything else that was the former person's. "Use security key" turns the field into that of the PIN.
 - Where a finger is taken too, PAM waits for it before it asks for anything. A key that answered meanwhile counts as soon as the reader has given up *(open)*.
 
 **Settings looks after a key**: which passkeys lie on it, each taken away by itself, its PIN set and changed, fingers of a key that reads them added and taken away, and all of it emptied.
