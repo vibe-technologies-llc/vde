@@ -36,7 +36,8 @@ fn ground_of(ground: Ground, wear: &Wear, behind: Rgb) -> Rgb {
             }
         }
 
-        Ground::Bar | Ground::Stage | Ground::Foot => wear.bar,
+        Ground::Bar | Ground::Stage | Ground::Foot | Ground::Band => wear.bar,
+        Ground::WarningBand => mixed(wear.bar, wear.warning, 0.11),
         Ground::Card | Ground::Strip => wear.raised,
         Ground::Opened => ground_of_what_is_opened(wear),
         Ground::Well => wear.ground,
@@ -98,7 +99,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             (area.means.is_some() || area.menu.is_some()) && area.ground != Ground::Backdrop;
         let radius = self.on.of(match area.ground {
             Ground::Clear | Ground::Backdrop => RADIUS + 1.0,
-            Ground::Bar | Ground::Foot | Ground::Ruled(_) => 0.0,
+
+            Ground::Bar | Ground::Foot | Ground::Band | Ground::WarningBand | Ground::Ruled(_) => {
+                0.0
+            }
+
             Ground::Card | Ground::Stage | Ground::Strip => CARD,
             Ground::Opened | Ground::Well | Ground::Warning => WELL,
             Ground::Button => BUTTON,
@@ -197,6 +202,17 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             self.on.fill(edge, wear.line, 0.0);
         }
 
+        if matches!(area.ground, Ground::Band | Ground::WarningBand) {
+            let thin = self.on.thin();
+            let edge = Rect {
+                y: rect.bottom() - thin,
+                height: thin,
+                ..rect
+            };
+
+            self.on.fill(edge, wear.line, 0.0);
+        }
+
         self.note_the_area(who, &area.key, rect);
 
         if can_be_pressed || area.is_chosen {
@@ -269,6 +285,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Ground::Clear | Ground::Backdrop => lay_on,
             Ground::Card => LiesOn::Card,
             Ground::Opened => LiesOn::WhatIsOpened,
+            Ground::Band => LiesOn::Band,
+            Ground::WarningBand => LiesOn::WarningBand,
             _ => LiesOn::Anything,
         };
 

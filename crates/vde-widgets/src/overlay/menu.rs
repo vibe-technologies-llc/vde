@@ -105,6 +105,19 @@ impl Sought {
             })
             .collect();
     }
+
+    fn first_of<T>(&self, lines: &[Line<T>]) -> Option<usize> {
+        let sought = self.field.text.trim().to_lowercase();
+        let begins_so = |line: &Line<T>| {
+            line.item()
+                .is_some_and(|item| item.text.to_lowercase().starts_with(&sought))
+        };
+
+        lines
+            .iter()
+            .position(begins_so)
+            .or_else(|| self.found.iter().position(|is_found| *is_found))
+    }
 }
 
 impl<T> Line<T> {
@@ -251,7 +264,7 @@ impl<T: Clone> Menu<T> {
         sought.looks_through(&self.lines);
 
         let is_untouched = sought.field.text.trim().is_empty();
-        let first = sought.found.iter().position(|is_found| *is_found);
+        let first = sought.first_of(&self.lines);
 
         self.chosen = if is_untouched {
             ticked.or(first)
@@ -1414,9 +1427,10 @@ mod tests {
         let mut menu = zones();
 
         assert!(menu.is_sought("RO", WINDOW, &measure()));
-        assert_eq!(typed(&mut menu, Key::Down), Picked::Moved);
         assert_eq!(named_rows(&menu), ["Cairo", "Rome"]);
         assert_eq!(menu.picked().unwrap().text, "Rome");
+        assert_eq!(typed(&mut menu, Key::Down), Picked::Moved);
+        assert_eq!(menu.picked().unwrap().text, "Cairo");
         assert!(!self::menu((0.0, 0.0)).is_sought("a", WINDOW, &measure()));
     }
 

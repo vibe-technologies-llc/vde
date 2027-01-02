@@ -496,6 +496,14 @@ impl<A: App> Face<A> {
             return;
         }
 
+        if button == PointerButton::Left
+            && let Some(noted) = &editor.margin.noted
+            && let Some(line) = board.noted_at(&view, &text, &editor.margin.notes, (x, y))
+        {
+            self.say(noted(line), now);
+            return;
+        }
+
         let (place, leans_ahead) = board.caret_at(&view, &text, (x, y));
 
         let kept = self.viewport(&editor);
@@ -917,7 +925,12 @@ impl<A: App> Face<A> {
         .flatten()
         .any(|bar| bar.track.holds(x, y));
 
-        !is_on_a_bar && x >= board.area.x + board.gutter
+        let is_on_a_note = editor.margin.noted.is_some()
+            && board
+                .noted_at(&view, text, &editor.margin.notes, (x, y))
+                .is_some();
+
+        !is_on_a_bar && !is_on_a_note && x >= board.area.x + board.gutter
     }
 
     pub(super) fn is_on_a_bar_of_an_editor(&self, at: (f32, f32)) -> bool {
@@ -1048,6 +1061,8 @@ pub(super) fn is_for_an_editor(event: &KeyEvent) -> bool {
     }
 }
 
+#[cfg(test)]
+mod margins;
 #[cfg(test)]
 mod scripts;
 

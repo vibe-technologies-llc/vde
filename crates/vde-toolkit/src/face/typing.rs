@@ -1102,7 +1102,7 @@ impl<A: App> Face<A> {
         self.composing.clear();
         self.is_stale = true;
 
-        if self.is_sought_in_a_list(text) {
+        if self.is_sought_in_a_menu(text) {
             return;
         }
 
@@ -1171,14 +1171,6 @@ impl<A: App> Face<A> {
         }
 
         self.type_into_the_editor(who, Action::Type(text.to_owned()), now);
-    }
-
-    fn is_sought_in_a_list(&mut self, text: &str) -> bool {
-        let room = self.room_for_menus();
-        let measure = self.measure_for_what_is_raised().clone();
-
-        self.menu_in_use()
-            .is_some_and(|menu| menu.is_sought(text, room, &measure))
     }
 
     pub fn compose(&mut self, text: String, now: Instant) {

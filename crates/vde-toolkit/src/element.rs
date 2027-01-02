@@ -13,6 +13,7 @@ use crate::{
     album::Album,
     calendar::months_between,
     dock::{Dock, Model},
+    editor::Margin,
     greeting::Greeting,
     grid::{Celled, Grid},
     launched::Launched,
@@ -657,6 +658,8 @@ pub enum Ground {
     Well,
     Strip,
     Foot,
+    Band,
+    WarningBand,
     Warning,
     Button,
     Ruled(Ruled),
@@ -930,6 +933,7 @@ pub struct Editor<M> {
     pub done: Turned<M, Action>,
     pub zoomed: Option<Turned<M, i32>>,
     pub menu: Option<Menus<M>>,
+    pub margin: Rc<Margin<M>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1919,6 +1923,7 @@ impl<M> Element<M> {
             done: Rc::new(done),
             zoomed: None,
             menu: None,
+            margin: Rc::default(),
         })
     }
 
@@ -2378,6 +2383,13 @@ impl<M> Element<M> {
 
             Self::Launched(launched) => {
                 launched.each_inner(&mut |element| element.each_part(done));
+            }
+
+            Self::Editor(editor) => {
+                if let Some(hung) = &editor.margin.hung {
+                    hung.head.each_part(done);
+                    hung.body.each_part(done);
+                }
             }
 
             Self::Prompt(prompt) => prompt.view.each_part(done),

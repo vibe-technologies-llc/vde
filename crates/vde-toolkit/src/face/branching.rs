@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use vde_core::{Edge, Key, KeyEvent, Modifiers, Stroke};
 use vde_theme::Wear;
 use vde_wayland::Along;
-use vde_widgets::{Entry, Measure, Menu, Picked, Rect, Shape, Sketch};
+use vde_widgets::{Entry, Icon, Measure, Menu, Picked, Rect, Shape, Sketch};
 
 use super::{Face, Meant, Over, rising::Rise};
 use crate::app::App;
@@ -99,6 +99,30 @@ impl<M> Branching<M> {
     }
 }
 
+fn is_a_long_choice<M>(groups: &[Vec<Entry<M>>]) -> bool {
+    const LONG: usize = 12;
+
+    let all = || groups.iter().flatten();
+
+    all().count() > LONG
+        && all()
+            .all(|entry| matches!(entry.icon, Icon::Check | Icon::Blank) && !entry.text.is_empty())
+}
+
+fn place_of_the_ticked<M>(groups: &[Vec<Entry<M>>]) -> Option<usize> {
+    let mut before = 0;
+
+    for group in groups.iter().filter(|group| !group.is_empty()) {
+        if let Some(place) = group.iter().position(|entry| entry.icon == Icon::Check) {
+            return Some(before + place);
+        }
+
+        before += group.len() + 1;
+    }
+
+    None
+}
+
 impl<A: App> Face<A> {
     fn menu_at(&self, level: usize) -> Option<&Menu<Meant<A::Message>>> {
         match (level.checked_sub(1), &self.over) {
@@ -107,6 +131,17 @@ impl<A: App> Face<A> {
             (None, _) => None,
             (Some(beneath), _) => self.branching.open.get(beneath).map(|branch| &branch.menu),
         }
+    }
+
+    pub(super) fn is_sought_in_a_menu(&mut self, text: &str) -> bool {
+        let level = self.branching.open.len();
+        let measure = self.measure_for_what_is_raised().clone();
+        let Some(room) = self.room_at(level) else {
+            return false;
+        };
+
+        self.menu_at_mut(level)
+            .is_some_and(|menu| menu.is_sought(text, room, &measure))
     }
 
     fn menu_at_mut(&mut self, level: usize) -> Option<&mut Menu<Meant<A::Message>>> {
@@ -357,8 +392,17 @@ impl<A: App> Face<A> {
             return false;
         }
 
+        let is_to_be_searched = is_a_long_choice(&groups);
+        let ticked = place_of_the_ticked(&groups);
         let Some(menu) = Menu::of(groups, (0.0, 0.0)) else {
             return true;
+        };
+
+        let menu = if is_to_be_searched {
+            menu.as_a_list(ticked, Vec::new(), 0.0)
+                .searched_where_it_is_long(self.measure_for_what_is_raised())
+        } else {
+            menu
         };
 
         self.branching.numbered += 1;

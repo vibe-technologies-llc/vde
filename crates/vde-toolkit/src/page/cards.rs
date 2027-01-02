@@ -210,14 +210,16 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let wear = *self.on.wear;
         let radius = self.on.of(ROUND_A_TOGGLE);
         let is_pointed = self.is_pointed(at);
-        let chosen = mixed(ground, wear.accent, 0.28);
+        let chosen = mixed(ground, wear.accent, 0.19);
 
         let (rest, over) = if toggle.is_on {
             (chosen, chosen)
         } else {
             (ground, wear.lifted)
         };
-        let ink = if toggle.is_on || is_pointed {
+        let ink = if toggle.is_on {
+            wear.accent_ink
+        } else if is_pointed {
             wear.text
         } else {
             wear.faint
