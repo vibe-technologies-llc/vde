@@ -241,8 +241,7 @@ pub fn style_count_label(family: &Family) -> String {
 
 pub fn family_file_for_drawing(family: &Family) -> Option<FontFile> {
     family
-        .styles
-        .first()
+        .plainest_style()
         .filter(|style| style.path.is_file())
         .map(|style| FontFile {
             path: Arc::from(style.path.as_path()),

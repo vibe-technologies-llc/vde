@@ -69,6 +69,19 @@ pub struct Family {
 }
 
 impl Family {
+    pub fn plainest_style(&self) -> Option<&StyleEntry> {
+        const USUAL_WEIGHT: u16 = 400;
+        const USUAL_WIDTH: u16 = 5;
+
+        self.styles.iter().min_by_key(|style| {
+            (
+                style.slant != Slant::Normal,
+                style.width.abs_diff(USUAL_WIDTH),
+                style.weight.abs_diff(USUAL_WEIGHT),
+            )
+        })
+    }
+
     pub fn covers_text(&self, text: &str) -> bool {
         self.codepoints.covers_text(text)
     }

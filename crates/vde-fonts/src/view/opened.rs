@@ -649,7 +649,7 @@ fn feature_demo_text(tag: [u8; 4]) -> &'static str {
         b"case" => "(A) → B",
         b"sups" => "x2 + y3",
         b"subs" | b"sinf" => "H2O CO2",
-        b"smcp" | b"c2sc" | b"pcap" => "Harbour 1894",
+        b"smcp" | b"c2sc" | b"pcap" => "Harbor 1894",
         b"onum" | b"lnum" | b"tnum" | b"pnum" => "0123456789",
         b"liga" | b"dlig" | b"hlig" | b"clig" => "fi fl ff ->",
         b"calt" => "-> != == <=",

@@ -1386,3 +1386,38 @@ fn fonts_of_one_name_in_an_archive_all_go_to_everyone_and_a_replaced_one_keeps_i
         ]
     );
 }
+
+#[test]
+fn a_family_shows_itself_in_its_plainest_style_and_not_in_the_first_by_name() {
+    let mut family = make_family("Quay", Kind::SansSerif, Origin::System, PathBuf::new());
+
+    let usual = family.styles[0].clone();
+
+    let styled = |name: &str, weight, width, slant| StyleEntry {
+        subfamily: name.to_owned(),
+        weight,
+        width,
+        slant,
+        ..usual.clone()
+    };
+
+    family.styles = vec![
+        styled("Extra Light", 200, 5, Slant::Normal),
+        styled("Condensed", 400, 3, Slant::Normal),
+        styled("Oblique", 400, 5, Slant::Oblique),
+        styled("Book", 400, 5, Slant::Normal),
+        styled("Bold", 700, 5, Slant::Normal),
+    ];
+
+    let plainest = |family: &Family| family.plainest_style().map(|style| style.subfamily.clone());
+
+    assert_eq!(plainest(&family).as_deref(), Some("Book"));
+
+    family.styles.retain(|style| style.weight > 400);
+
+    assert_eq!(plainest(&family).as_deref(), Some("Bold"));
+
+    family.styles.clear();
+
+    assert_eq!(plainest(&family), None);
+}
