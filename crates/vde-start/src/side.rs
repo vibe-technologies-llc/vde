@@ -7,7 +7,7 @@ use crate::{
 };
 
 const ROW: f32 = 32.0;
-const FIELD: f32 = 30.0;
+const FIELD: f32 = 34.0;
 const AROUND: f32 = 8.0;
 const MARK: &str = "mark of the start menu";
 

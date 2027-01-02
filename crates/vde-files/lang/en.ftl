@@ -149,6 +149,7 @@ kind-link-to = Link to { $kind }
 status-chosen = { $chosen-count } of { $whole-count } selected
 status-chosen-brief = { $chosen-count } of { $whole-count }
 status-chosen-size = { $chosen-count } of { $whole-count } selected · { $size }
+status-all-size = { $items } · { $size }
 status-free = { $size } free
 status-used-of = { $used } of { $whole }
 properties-used = Used

@@ -111,6 +111,7 @@ const PROGRESS: f32 = 6.0;
 const KEYS: f32 = 2.0;
 const BETWEEN_ITEMS: f32 = 2.0;
 const ROW: f32 = 34.0;
+const SEARCH: f32 = 34.0;
 const LINE: f32 = 30.0;
 const ENTRY: f32 = 30.0;
 const TOLD_ROW: f32 = 50.0;
@@ -5382,6 +5383,8 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
 
             close_line_height(text.size, measure) * lines.len() as f32
         }
+
+        Element::Typing(typing) if typing.icon == Some(Icon::Search) => row(SEARCH),
 
         Element::Button(_)
         | Element::Sign(_)

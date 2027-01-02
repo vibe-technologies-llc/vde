@@ -60,7 +60,7 @@ fn places(files: &Files) -> Element<Message> {
         };
 
         Element::Spot(Spot {
-            is_chosen: files.shown().path() == place.path,
+            is_chosen: folder_in_front(files) == place.path,
             menu: Some(Rc::new(move || {
                 let menu = if is_the_bin {
                     menus::of_the_bin(path.clone(), is_full)
@@ -203,8 +203,16 @@ fn of_the_network(files: &Files) -> Vec<Element<Message>> {
         .collect()
 }
 
+fn folder_in_front(files: &Files) -> &Path {
+    if files.own.is_in_front() {
+        Path::new("")
+    } else {
+        files.shown().path()
+    }
+}
+
 fn is_a_part_of_the_computer(files: &Files) -> bool {
-    let path = files.shown().path();
+    let path = folder_in_front(files);
     let is_below = |at: &Path| path.starts_with(at);
     let is_a_place = files
         .places
@@ -290,7 +298,7 @@ fn drive_of(files: &Files, drive: &Drive) -> Element<Message> {
         } else {
             Tone::Faint
         },
-        is_chosen: at.is_some_and(|at| files.shown().path().starts_with(at)),
+        is_chosen: at.is_some_and(|at| folder_in_front(files).starts_with(at)),
         end: can_be_let_go.then(|| (Icon::Eject, Message::Plug(Plug::LetGo(drive.clone())))),
         menu: Some(Rc::new(move || {
             menus::of_what_is_beside(
@@ -358,7 +366,7 @@ fn phone_of(files: &Files, device: &Device) -> Element<Message> {
         tone: if is_ready { Tone::Plain } else { Tone::Faint },
         is_chosen: mounted_at
             .as_deref()
-            .is_some_and(|at| files.shown().path().starts_with(at)),
+            .is_some_and(|at| folder_in_front(files).starts_with(at)),
         end: mounted_at
             .as_ref()
             .map(|at| (Icon::Eject, Message::Net(Net::LetGo(at.clone())))),
@@ -387,7 +395,7 @@ fn joined_of(files: &Files, joined: &Joined) -> Element<Message> {
     let (into, of_the_menu) = (at.clone(), joined.clone());
     let held = Message::OpenWhileCarrying(at.clone());
     Element::Spot(Spot {
-        is_chosen: files.shown().path().starts_with(&at),
+        is_chosen: folder_in_front(files).starts_with(&at),
         end: is_let_go_here(joined).then(|| (Icon::Eject, Message::Net(Net::LetGo(at.clone())))),
         menu: Some(Rc::new(move || menus::of_a_share(&of_the_menu))),
         ..Spot::of(

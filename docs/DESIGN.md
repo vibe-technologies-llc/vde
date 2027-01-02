@@ -120,11 +120,12 @@ Lengths are in logical pixels at a scale of 1.
 | A row that folds open, a part below it | 52, 42 |
 | A toolbar under the title bar | 40 |
 | The heading of a part of a sidebar: above, its line, below | 12, 16, 5 |
-| The heads of a list, with a total below the names where there is one | 28, 46 |
+| The heads of a list, with totals below the names (Task Manager) | 28, 46 |
 | The name of a page with its commands (`PageHead`) | 54 |
 | From the edge of a page to its name, and from the words of the last command or the last number to the other edge | 16, 16 to 20 |
 | Around what stands at the top of a sidebar, where it is no heading | 10 |
-| A field or drop-down | 30 to 34 |
+| A field or drop-down, a field to search in | 30, 34 |
+| The middle of a search field at the top of a sidebar: on the line of the name of the page beside it, from the title bar | 27 |
 | A button | 28 |
 | A title bar: small, medium, large | 36, 38, 44 |
 | The icon in it, which lies 10 from the side, the top and the page | 16, 18, 24 |
@@ -200,7 +201,8 @@ thin rails, and lie flat.
 - **The bar of what scrolls in a sidebar lies in its edge**, so that its rows are as far from the left as from the right, whether they scroll or not.
 - **A list across apps is grouped** under the name of each, small, bold and faint, in a row of 32 with a caret that folds it. Rows of two lines are 48, their picture 24.
 - **A table** has its headings over the edges of their columns, also where a scrollbar takes room beside the rows. Tiles and choices end where the page does.
-- **A total** (`Head::total`) stands bold below the name of its column, in one line with the names that have none, and the head a list is sorted by is in `accent_ink` with its arrow.
+- **A total** (`Head::total`) stands bold below the name of its column, in one line with the names that have none, and the head a list is sorted by is in `accent_ink` with its arrow. A list of files
+  tells its size beside the number of its items instead, so that its heads are low and stand still from folder to folder.
 - **How heavy something is** is said by the colour of its number alone (`heat.rs` of `vde-tasks`): `faint` at rest, `text`, `warning`, and bold in `danger` for what slows the computer down. A row has no ground
   but that of being chosen or pointed at.
 - **The name of a page** (`PageHead`) is `Large` and bold at the left, with what it is about small and faint after it. Its commands (`Quiet`) stand at the right as a sign and a word without a ground,

@@ -166,11 +166,10 @@ fn told_about(files: &Files, side: Side, room: f32) -> (String, Tone) {
     if !chosen.is_empty() && (side.is_in_use || !side.is_one_of_two) {
         let of_files = || chosen.iter().filter(|entry| !entry.is_folder);
         let count = chosen.len() as u64;
-        let is_told_by_the_column = files.by.arranged == Arranged::List && !side.is_one_of_two;
 
         let told = if is_brief {
             words::status_chosen_brief(count, whole as u64)
-        } else if is_told_by_the_column || of_files().next().is_none() {
+        } else if of_files().next().is_none() {
             words::status_chosen(count, whole as u64)
         } else {
             let size = of_files().map(|entry| entry.size).sum();
@@ -193,7 +192,8 @@ fn told_about(files: &Files, side: Side, room: f32) -> (String, Tone) {
         }
 
         None if is_brief => numbers().whole(whole as u64),
-        None => counted(whole),
+        None if seen.listing.size == 0 => counted(whole),
+        None => words::status_all_size(counted(whole), sized(seen.listing.size)),
     };
 
     (told, Tone::Faint)

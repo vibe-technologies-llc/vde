@@ -355,6 +355,7 @@ impl Files {
     }
 
     pub fn go(&mut self, path: PathBuf, desk: &Desk<Message>) {
+        self.own.step_back();
         self.typed = None;
         self.shown_work = None;
         self.asked += 1;
@@ -1920,7 +1921,12 @@ impl App for Files {
             Message::CompleteThePath => self.complete_what_is_typed(desk),
             Message::KnownBelow(below) => self.learn_what_lies_below(below),
             Message::GoToWhatIsTyped => self.go_to_what_is_typed(desk),
-            Message::Seek(sought) => self.seek(Some(sought), desk),
+
+            Message::Seek(sought) => {
+                self.own.step_back();
+                self.seek(Some(sought), desk);
+            }
+
             Message::Found(tab, number, found) => self.take_what_was_found(tab, number, &found),
             Message::SearchIn(scope) => self.search_in(scope, desk),
 
@@ -2353,12 +2359,12 @@ mod tests {
         process,
         sync::{Arc, mpsc::channel},
         thread,
-        time::Duration,
+        time::{Duration, Instant},
     };
 
     use rustix::fs::{CWD, FileType, Mode, mknodat};
     use vde_toolkit::{
-        App, Desk, Offscreen, OwnAsked, Pick, TabAsked, Zoom,
+        App, Desk, Offscreen, OwnAsked, Pick, SettingsTab, TabAsked, Zoom,
         config::{Arranged, Detail, Settings, Sorted},
         wayland,
         widgets::{Icon, Measure, Moving, Shape, Size},
@@ -2827,6 +2833,37 @@ mod tests {
 
         assert_eq!(files.title(), "etc");
         assert_eq!(files.title(), files.tabs.focused().title());
+    }
+
+    #[test]
+    fn a_place_or_a_search_beside_the_settings_shows_the_folder_and_keeps_their_tab() {
+        let scratch = Scratch::new("settings-beside");
+        let mut window = Offscreen::of(
+            Files::new(scratch.0.clone()),
+            &Settings::default(),
+            Measure::like(1.0, 8.0, 17.0),
+        );
+
+        for asks in [
+            Message::Go(PathBuf::from("/usr")),
+            Message::Seek("notes".to_owned()),
+        ] {
+            window.says(Message::Own(OwnAsked::Open));
+
+            assert!(window.app().own.is_in_front());
+
+            window.says(asks);
+
+            assert_eq!(window.app().own.tab(), SettingsTab::Behind);
+        }
+
+        let began = Instant::now();
+
+        while window.app().shown().path() != Path::new("/usr") {
+            assert!(began.elapsed() < PATIENCE);
+            thread::sleep(Duration::from_millis(5));
+            window.hears_what_is_posted();
+        }
     }
 
     #[test]

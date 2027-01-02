@@ -101,7 +101,7 @@ fn search(app: &Disks) -> View {
 fn seeks() -> View {
     Area {
         around: (BESIDE_A_SIGN, 0.0),
-        least: 30.0,
+        least: 34.0,
         means: Some(Message::LooksForSomething),
         told: Some(words::drive_or_partition().to_owned()),
         ..Area::of(

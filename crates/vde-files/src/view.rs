@@ -36,7 +36,7 @@ use crate::{
     places::Places,
     plugged::Plug,
     previews::Source,
-    seen::{Listing, Seen},
+    seen::Listing,
     shares::{Field, Net, Stage},
     side::Beside,
     sidebar::{self, kept_in, name_of_a_part},
@@ -654,7 +654,6 @@ fn heads(files: &Files, side: Side) -> Element<Message> {
 
     let search = seen.search.as_ref();
     let by_folder = search.and_then(|search| search.by_folder);
-    let (total, total_tone) = total_of(seen);
     let (name, by_name) = SORTED[0];
 
     let plain = |text: &str| Head {
@@ -688,10 +687,6 @@ fn heads(files: &Files, side: Side) -> Element<Message> {
                 wide: Some(wide),
                 is_at_the_end: is_at_the_end(detail),
                 is_falling: falls(*sorted),
-                total: (detail == Detail::Size && !side.is_one_of_two)
-                    .then(|| total.clone())
-                    .flatten(),
-                total_tone,
                 means: sorts(*sorted),
                 resized: Some(Rc::new(move |wide| {
                     Message::Arrange(Arranging::ColumnWide(detail, wide))
@@ -714,23 +709,6 @@ fn heads(files: &Files, side: Side) -> Element<Message> {
         .chain(details)
         .collect(),
     )
-}
-
-fn total_of(seen: &Seen) -> (Option<String>, Tone) {
-    let of_files: Vec<u64> = seen
-        .listing
-        .chosen_entries()
-        .filter(|entry| !entry.is_folder)
-        .map(|entry| entry.size)
-        .collect();
-
-    if of_files.is_empty() {
-        let whole = seen.listing.size;
-
-        ((whole > 0).then(|| sized(whole)), Tone::Plain)
-    } else {
-        (Some(sized(of_files.iter().sum())), Tone::Accent)
-    }
 }
 
 fn instead_of_files(files: &Files, side: Side) -> Element<Message> {
