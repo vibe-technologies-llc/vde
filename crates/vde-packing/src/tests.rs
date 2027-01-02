@@ -7,6 +7,7 @@ mod more;
 mod outside;
 
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     ffi::OsStr,
     fs,
@@ -29,6 +30,7 @@ pub struct Heard {
     pub done: AtomicU64,
     pub stops_after: Option<u64>,
     pub is_stopped: AtomicBool,
+    pub written: RefCell<BTreeMap<PathBuf, u64>>,
 }
 
 #[derive(Clone)]
@@ -68,6 +70,14 @@ impl Watching for Heard {
 
     fn is_stopped(&self) -> bool {
         self.is_stopped.load(Ordering::Relaxed)
+    }
+
+    fn wrote(&self, place: &Path, bytes: u64) {
+        *self
+            .written
+            .borrow_mut()
+            .entry(place.to_path_buf())
+            .or_default() += bytes;
     }
 }
 

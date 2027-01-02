@@ -1,6 +1,7 @@
 use std::{
     ffi::OsStr,
     io::{self, Read, Seek, SeekFrom},
+    path::Path,
 };
 
 pub trait Watching {
@@ -8,6 +9,7 @@ pub trait Watching {
     fn advance(&self, bytes: u64);
     fn at(&self, name: &OsStr);
     fn is_stopped(&self) -> bool;
+    fn wrote(&self, _place: &Path, _bytes: u64) {}
 }
 
 pub struct Unwatched;

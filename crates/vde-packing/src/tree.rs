@@ -304,6 +304,7 @@ impl<'a> Tree<'a> {
         let (folder, name) = self.make_room_for(place)?;
 
         self.watching.at(&name);
+        self.watching.wrote(place, 0);
 
         let opened = openat2(
             &folder,
@@ -330,7 +331,9 @@ impl<'a> Tree<'a> {
         content.moves(into, ready).map_err(|moving| match moving {
             Moving::NotRead(error) => error,
             Moving::NotWritten(source) => self.not_written(place, source),
-        })
+        })?;
+        self.watching.wrote(place, ready as u64);
+        Ok(())
     }
 
     fn finished(&self, place: &Path, into: &File, changed: Option<i64>) -> Result<()> {

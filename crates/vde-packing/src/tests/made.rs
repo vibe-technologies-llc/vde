@@ -107,6 +107,20 @@ fn what_is_packed_in_every_format_comes_back_with_its_times_links_and_bits() {
         assert_eq!(of("tree/sub/link").sort, Sort::Link);
         assert!(!of("tree/a.txt").is_locked);
 
+        let written = unpacks.written.borrow().clone();
+
+        for (name, size) in [
+            ("tree/a.txt", 5),
+            ("tree/nothing", 0),
+            ("tree/sub/big", 700_000),
+        ] {
+            assert_eq!(
+                written.get(Path::new(name)),
+                Some(&size),
+                "{format:?} {name}"
+            );
+        }
+
         for heard in [packs, unpacks] {
             let expected = heard.expected.into_inner();
 
