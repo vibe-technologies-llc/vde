@@ -1,25 +1,30 @@
 mod dialogs;
-mod foot;
+mod going;
+mod head;
 mod listing;
 mod locked;
+mod making;
 mod menus;
+mod narrow;
 mod nothing;
+mod over;
+mod pane;
+mod parts;
+mod photos;
 mod preview;
-mod tools;
-
-use std::path::PathBuf;
+mod recent;
 
 use jiff::{Timestamp, ZonedDateTime};
 use vde_dates::Dates;
 use vde_toolkit::{
-    Area, Crumb, Element, Ground, Sign, Text, Tone, Typing, Wide,
+    Area, Element, Ground, Text, Tone, Wide,
     widgets::{Icon, Size},
 };
-use vde_work::name_of;
+use vde_words::common;
 
-pub use self::dialogs::dialog;
+pub use self::{dialogs::dialog, menus::of_a_new_tab as menu_of_a_new_tab};
 use crate::{
-    app::{Archive, ArchiveApp, FaultKind, Message},
+    app::{ArchiveApp, FaultKind, Message},
     words,
 };
 
@@ -41,16 +46,34 @@ fn page_of_the_tab(app: &ArchiveApp) -> Element<Message> {
     let archive = app.shown();
 
     if app.is_still_to_open() {
-        Element::Spread
+        return Element::Spread;
+    }
+
+    let page = if archive.making.is_some() {
+        making::page(app, archive)
     } else if archive.is_empty() {
-        nothing::view(app, archive)
+        nothing::page(app)
     } else if archive.hides_its_names() {
-        locked::whole_page(app, archive)
+        locked::page(app, archive)
     } else if archive.fault.is_some() && archive.tree.nodes.is_empty() {
-        nothing::could_be_read(app, archive)
+        nothing::could_be_read(archive)
     } else {
         listing::view(app, archive)
+    };
+
+    if app.is_narrow() {
+        let parts = [page].into_iter().chain(narrow::foot(app, archive));
+
+        return Element::stacked(parts.collect());
     }
+
+    Element::joined(vec![
+        Element::from(Area {
+            is_from_the_top: true,
+            ..Area::of("archive page", page)
+        }),
+        pane::view(app, archive),
+    ])
 }
 
 pub fn when(second: i64, now: &ZonedDateTime, dates: &Dates) -> String {
@@ -94,79 +117,28 @@ pub fn told_of(fault: &FaultKind) -> (String, String) {
     (title.to_owned(), about.to_owned())
 }
 
-fn nav(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
-    const SIDE: u32 = 16;
-    const AROUND: (f32, f32) = (10.0, 8.0);
-    const BETWEEN: f32 = 4.0;
-    const AROUND_THE_PATH: f32 = 12.0;
-    const SEARCH: f32 = 210.0;
+fn day_of(second: i64, dates: &Dates) -> String {
+    Timestamp::from_second(second)
+        .map(|then| day_at(then, &ZonedDateTime::now(), dates))
+        .unwrap_or_default()
+}
 
-    let step = |icon, means: Message, can_go: bool, told: &str| {
-        Element::icon(icon, can_go.then_some(means)).told(told)
-    };
-    let root = Crumb {
-        picture: app.icon_of_the(archive, SIDE),
-        text: archive.title(),
-        means: Message::Go(PathBuf::new()),
-        menu: None,
-    };
-    let folders = archive
-        .folder
-        .ancestors()
-        .filter(|folder| !folder.as_os_str().is_empty());
+fn day_at(then: Timestamp, now: &ZonedDateTime, dates: &Dates) -> String {
+    let day = then.to_zoned_datetime(now.time_zone().clone()).date();
 
-    let mut crumbs: Vec<Crumb<Message>> = folders
-        .map(|folder| Crumb {
-            picture: None,
-            text: name_of(folder),
-            means: Message::Go(folder.to_path_buf()),
-            menu: None,
-        })
-        .chain([root])
-        .collect();
+    if day == now.date() {
+        common::today().to_owned()
+    } else if Some(day) == now.date().yesterday().ok() {
+        common::yesterday().to_owned()
+    } else {
+        dates.date_in_short(day)
+    }
+}
 
-    crumbs.reverse();
+fn joined_with_dots<const MANY: usize>(all: [Option<String>; MANY]) -> String {
+    let told: Vec<String> = all.into_iter().flatten().collect();
 
-    let search = Element::Typing(Typing {
-        key: SEARCH_KEY.to_owned(),
-        text: archive.search.clone(),
-        unless_typed: words::search_placeholder().to_owned(),
-        icon: Some(Icon::Search),
-        takes_the_keys: false,
-        is_wide: true,
-        selects: None,
-        typed: std::rc::Rc::new(Message::SearchTyped),
-        entered: (!archive.tree.shown.is_empty())
-            .then_some(Message::Picked(vde_toolkit::Pick::Open(0))),
-    });
-    let row = vec![
-        step(
-            Icon::Back,
-            Message::GoBack,
-            !archive.before.is_empty(),
-            words::go_back(),
-        ),
-        room(BETWEEN),
-        step(
-            Icon::Arrow,
-            Message::GoForward,
-            !archive.after.is_empty(),
-            words::go_forward(),
-        ),
-        room(BETWEEN),
-        step(
-            Icon::Above,
-            Message::GoUp,
-            !archive.folder.as_os_str().is_empty(),
-            words::go_up(),
-        ),
-        room(AROUND_THE_PATH),
-        Element::Crumbs(crumbs, None),
-        room(AROUND_THE_PATH),
-        fixed("search", SEARCH, search),
-    ];
-
-    Element::around(AROUND.0, AROUND.1, Element::joined(row))
+    told.join(" · ")
 }
 
 fn held(key: &str, wide: Wide, inner: Element<Message>) -> Element<Message> {
@@ -187,8 +159,16 @@ fn stretched(key: &str, inner: Element<Message>) -> Element<Message> {
     held(key, Wide::Stretched, inner)
 }
 
-fn snug(key: &str, inner: Element<Message>) -> Element<Message> {
-    held(key, Wide::Snug, inner)
+fn in_the_middle(parts: Vec<Element<Message>>) -> Element<Message> {
+    const ABOVE_THE_MIDDLE: f32 = 40.0;
+
+    let parts = [Element::Spread]
+        .into_iter()
+        .chain(parts)
+        .chain([Element::gap(ABOVE_THE_MIDDLE), Element::Spread])
+        .collect();
+
+    Element::scrolled("in the middle of the page", Element::stacked(parts))
 }
 
 fn room(wide: f32) -> Element<Message> {
@@ -213,16 +193,22 @@ fn bold(text: impl Into<String>, tone: Tone) -> Element<Message> {
     })
 }
 
-fn sign(icon: Icon, tone: Tone) -> Element<Message> {
-    Element::Sign(Sign {
-        tone,
-        ..Sign::of(icon)
-    })
-}
-
 fn picture_of(app: &ArchiveApp, name: &str, side: u32) -> Element<Message> {
     match app.icon_at(name, side) {
         Some(picture) => Element::Picture(picture, side as f32),
-        None => sign(Icon::File, Tone::Faint),
+        None => Element::Alone(Icon::File, side as f32),
     }
+}
+
+fn toned(text: impl Into<String>, tone: Tone) -> Element<Message> {
+    Element::toned(text, tone)
+}
+
+fn wrapped(text: impl Into<String>, tone: Tone) -> Element<Message> {
+    Element::Prose(Text {
+        text: text.into(),
+        size: Size::Small,
+        tone,
+        is_bold: false,
+    })
 }

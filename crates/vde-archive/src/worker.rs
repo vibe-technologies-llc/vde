@@ -1,4 +1,5 @@
 mod apart;
+mod looking;
 mod ongoing;
 mod placing;
 mod reading;
@@ -22,10 +23,11 @@ use vde_work::Done;
 
 pub use self::{
     apart::ARCHIVES,
+    looking::{Lying, There, list_sources, look_there},
     placing::{bin_archive, undo_bin},
     reading::{
-        arrange, check_password, find_recent, load_preview, look_at_sources, name_the_kind,
-        remember, scan_archive,
+        arrange, check_password, find_recent, load_preview, look_at_sources, look_at_the_photos,
+        name_the_kind, remember, scan_archive,
     },
     taking::{cleanup_session_dir, clear_what_was_left, copy_out, open_entry, unpacked_for_now},
     working::{start_edit, start_pack, start_test, start_unpack},
@@ -67,16 +69,8 @@ pub struct WorkProgress {
     pub done: u64,
     pub whole: u64,
     pub current: String,
-    pub started: Instant,
-}
-
-impl WorkProgress {
-    pub fn percent(&self) -> Option<u8> {
-        let whole = self.whole.max(1);
-        let percent = self.done.min(whole).saturating_mul(100) / whole;
-
-        u8::try_from(percent).ok().filter(|_| self.whole > 0)
-    }
+    pub heard: Instant,
+    pub written: Vec<(PathBuf, u64)>,
 }
 
 #[derive(Clone, Debug)]

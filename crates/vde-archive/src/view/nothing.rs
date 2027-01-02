@@ -1,31 +1,18 @@
-use jiff::{Timestamp, ZonedDateTime};
-use vde_dates::Dates;
-use vde_toolkit::{Button, Element, Mark, Quick, Row, Tone, widgets::Icon};
-use vde_words::common;
-use vde_work::name_of;
+use vde_toolkit::{Button, Element, widgets::Icon};
 
-use super::{fixed, foot, nav, room, told_of};
+use super::{in_the_middle, recent, room, told_of};
 use crate::{
-    app::{Archive, ArchiveApp, FaultKind, Message, folder_of},
+    app::{Archive, ArchiveApp, FaultKind, Message},
     words,
-    worker::Recent,
 };
 
-pub(super) fn view(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
-    const LIST: f32 = 380.0;
-
+pub(super) fn page(app: &ArchiveApp) -> Element<Message> {
     let buttons = Element::joined(vec![
-        Element::button(words::new_archive(), Message::StartNewArchiveChooser),
+        Element::button(words::new_archive(), Message::StartNewArchive),
         room(8.0),
-        Element::Button(Button {
-            text: words::open_archive().to_owned(),
-            icon: Some(Icon::FolderOpen),
-            is_main: true,
-            means: Some(Message::OpenArchiveChooser),
-        }),
+        Element::main_button(words::open_archive(), Message::OpenArchiveChooser),
     ]);
     let mut parts = vec![
-        Element::Spread,
         Element::Hollow(
             Icon::FolderOpen,
             words::nothing_open_title().to_owned(),
@@ -34,40 +21,21 @@ pub(super) fn view(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
         Element::middle(buttons),
     ];
 
-    if !app.recent.is_empty() {
-        let now = ZonedDateTime::now();
-        let heading = Element::around(8.0, 2.0, Element::label(words::recent()));
-        let rows = app
-            .recent
-            .iter()
-            .map(|recent| row_of(app, recent, &now))
-            .collect();
-
-        parts.extend([
-            Element::gap(30.0),
-            Element::middle(fixed(
-                "recent",
-                LIST,
-                Element::stacked(vec![heading, Element::close(rows)]),
-            )),
-        ]);
+    if app.is_narrow() {
+        parts.push(Element::gap(24.0));
+        parts.push(Element::around(
+            12.0,
+            0.0,
+            Element::stacked(recent::rows(app)),
+        ));
     }
 
-    parts.push(Element::Spread);
-
-    let page = Element::scrolled("archive-nothing", Element::stacked(parts))
+    in_the_middle(parts)
         .takes(Message::DropOnNothing)
-        .called(words::nothing_open_title());
-
-    Element::stacked(
-        [page]
-            .into_iter()
-            .chain(foot::of_work(app, archive))
-            .collect(),
-    )
+        .called(words::nothing_open_title())
 }
 
-pub(super) fn could_be_read(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
+pub(super) fn could_be_read(archive: &Archive) -> Element<Message> {
     let Some(fault) = &archive.fault else {
         return Element::Spread;
     };
@@ -83,50 +51,8 @@ pub(super) fn could_be_read(app: &ArchiveApp, archive: &Archive) -> Element<Mess
         })
     });
 
-    Element::stacked(vec![
-        nav(app, archive),
-        Element::Edge,
-        Element::Spread,
-        Element::Hollow(Icon::Trouble, title, about),
+    in_the_middle(vec![
+        Element::Hollow(Icon::Warning, title, about),
         Element::middle(Element::row(bin.into_iter().collect())),
-        Element::gap(40.0),
-        Element::Spread,
-        foot::view(app, archive),
     ])
-}
-
-fn row_of(app: &ArchiveApp, recent: &Recent, now: &ZonedDateTime) -> Element<Message> {
-    const SIDE: u32 = 24;
-
-    let picture = recent
-        .kind
-        .as_ref()
-        .and_then(|kind| app.icon_at(kind, SIDE));
-    let folder = name_of(&folder_of(&recent.path));
-    let about = match recent.opened {
-        Some(opened) => words::recent_about(day_of(opened, now, &app.dates), folder),
-        None => folder,
-    };
-
-    Element::from(Quick::Row(Row {
-        lead: Some(picture.map_or(Mark::Icon(Icon::File), |picture| {
-            Mark::Picture(picture, SIDE as f32)
-        })),
-        about,
-        about_tone: Tone::Faint,
-        means: Some(Message::Open(recent.path.clone())),
-        ..Row::of(Icon::File, name_of(&recent.path))
-    }))
-}
-
-fn day_of(then: Timestamp, now: &ZonedDateTime, dates: &Dates) -> String {
-    let day = then.to_zoned_datetime(now.time_zone().clone()).date();
-
-    if day == now.date() {
-        common::today().to_owned()
-    } else if Some(day) == now.date().yesterday().ok() {
-        common::yesterday().to_owned()
-    } else {
-        dates.date_in_short(day)
-    }
 }

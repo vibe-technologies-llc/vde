@@ -8,16 +8,40 @@ use crate::app::Message;
 
 const STATE_NAME: &str = "vde/archive.toml";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+const PLACES: [(&str, &str, &str); 4] = [
+    ("XDG_DOWNLOAD_DIR", "Downloads", "folder-download"),
+    ("XDG_DOCUMENTS_DIR", "Documents", "folder-documents"),
+    ("XDG_PICTURES_DIR", "Pictures", "folder-pictures"),
+    ("XDG_DESKTOP_DIR", "Desktop", "user-desktop"),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Prefs {
     pub move_to_bin: bool,
+    pub new_folder: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub path: PathBuf,
+    pub icon: &'static str,
 }
 
 #[derive(Clone, Debug)]
 pub struct AtTheStart {
     pub prefs: Prefs,
     pub folder: PathBuf,
+    pub places: Vec<Place>,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            move_to_bin: false,
+            new_folder: true,
+        }
+    }
 }
 
 impl AtTheStart {
@@ -30,6 +54,7 @@ impl AtTheStart {
             let read = Self {
                 prefs: Prefs::load(),
                 folder: default_folder(),
+                places: places(),
             };
 
             if let Err(unheard) = tells.send(read) {
@@ -71,6 +96,17 @@ fn default_folder() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/"))
 }
 
+fn places() -> Vec<Place> {
+    PLACES
+        .into_iter()
+        .filter_map(|(key, usual, icon)| {
+            let path = own_folder(key, usual).filter(|path| path.is_dir())?;
+
+            Some(Place { path, icon })
+        })
+        .collect()
+}
+
 fn state_path() -> Option<PathBuf> {
     state_file(STATE_NAME)
 }
@@ -80,5 +116,10 @@ fn write_to(path: &PathBuf, prefs: Prefs) -> Result<(), std::io::Error> {
         fs::create_dir_all(parent)?;
     }
 
-    fs::write(path, format!("move-to-bin = {}\n", prefs.move_to_bin))
+    let text = format!(
+        "move-to-bin = {}\nnew-folder = {}\n",
+        prefs.move_to_bin, prefs.new_folder
+    );
+
+    fs::write(path, text)
 }

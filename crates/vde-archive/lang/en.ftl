@@ -8,7 +8,29 @@ unpack-chosen =
        *[other] Extract { $count } items
     }
 extract-to-folder = Extract to { $folder }
-extract-and-bin = Extract and move archive to trash
+extract-to = Extract to
+only-new = New
+others =
+    { $count ->
+        [one] { $count } more item
+       *[other] { $count } more items
+    }
+this-computer = This computer
+free = { $size } free
+other-folder = Other folder…
+share-done = { $percent } %
+fact-extracted = Extracted
+fact-done = Done
+fact-speed = Speed
+fact-time-left = Time left
+each-second = { $size }/s
+time-seconds = { $count } s
+time-minutes = { $count } min
+time-hours = { $count } h
+time-left = { $time } left
+to = To
+to-folder = To { $folder }
+do-move = Move
 show-in-files = Show in Files
 open-archive = Open archive
 recent = Recent
@@ -19,6 +41,8 @@ facts-reading =
         [one] Reading · { $count } file so far
        *[other] Reading · { $count } files so far
     }
+no-date = No date
+folders = Folders
 empty-archive = This archive is empty
 empty-folder = { $name } is empty
 failed-title = This archive could not be opened
@@ -27,8 +51,9 @@ move-archive-to-bin = Move archive to trash
 move-to-bin = Move to trash
 
 locked-title = Password required
-locked-names-hidden = File names are encrypted too
-locked-strip = Password required to open or extract files
+locked-about = To open or extract files
+locked-names-hidden = File names are encrypted
+locked-names-hidden-about = Enter the password to see what is inside.
 unlock = Unlock
 password-placeholder = Password
 password-wrong = Wrong password
@@ -40,18 +65,6 @@ unpacked-to = Extracted to { $folder }
 testing-title = Testing { $name }
 editing-title = Updating { $name }
 progress-of = { $done } of { $whole }
-progress-of-left = { $done } of { $whole } · { $left }
-left-seconds =
-    { $count ->
-        [one] about { $count } second left
-       *[other] about { $count } seconds left
-    }
-left-minutes =
-    { $count ->
-        [one] about { $count } minute left
-       *[other] about { $count } minutes left
-    }
-left-moment = almost done
 unpacked-summary =
     { $count ->
         [one] { $name } · { $count } file
@@ -83,6 +96,11 @@ nothing-open-title = No archive open
 nothing-open-about = Drop an archive here to open it, or files to compress them.
 
 new-archive = New archive
+compress = Compress
+new-archive-empty = No files added
+new-archive-empty-about = Drag files here, or add them with the button above.
+new-archive-more = Drag more files here to add them
+remove = Remove
 kind-label = Format
 
 search-placeholder = Search archive
@@ -94,29 +112,21 @@ column-folder = Folder
 today-at = Today, { $time }
 yesterday-at = Yesterday, { $time }
 date-at = { $date }, { $time }
-foot-items = { $items } · { $size }
-foot-packed = { $kind } · { $size } compressed
-foot-kind = { $kind } · { $size }
-foot-encrypted = { $kind } · encrypted
-chosen-summary =
-    { $count ->
-        [one] { $count } selected · { $size }
-       *[other] { $count } selected · { $size }
-    }
+files-selected = { $count } selected
+selected-of = { $count } of { $whole } selected
 chosen-items =
     { $count ->
         [one] { $count } selected item
        *[other] { $count } selected items
     }
-drag-hint = Drag out to extract
 search-empty-title = No results
 search-empty-about = Try a different name.
 
 menu-add-files = Add files…
-tool-add-files = Add files
 menu-open-archive = Open archive…
 menu-properties = Properties
 more = More
+tool-add-files = Add files
 go-back = Back
 go-forward = Forward
 go-up = Up
@@ -126,15 +136,11 @@ next-tab = Next tab
 previous-tab = Previous tab
 menu-new-folder = New folder…
 menu-test = Check for errors
-menu-new-archive = New archive…
 menu-show-in-folder = Show in folder
 menu-preview = Preview
 menu-unpack-here = Extract here
 menu-unpack-to = Extract to…
 menu-delete = Delete from archive
-needs-one-item = Select one item
-needs-one-file = Select one file
-needs-an-item = Select an item first
 off-locked = Enter the password first
 off-working = Wait until the current task is done
 off-parts = Archives in parts cannot be changed
@@ -147,9 +153,7 @@ dialog-stop-and-close = Stop and close
 dialog-close-title = Still working
 dialog-close-about = The work can continue in the background after you close this window.
 
-preview-loading = Loading preview…
 preview-unavailable = No preview available.
-preview-open = Open
 fact-kind = Type
 fact-items = Selected
 fact-contents = Contents
@@ -164,6 +168,8 @@ yes = Yes
 no = No
 
 settings-group = Archive
+settings-new-folder = Extract into a new folder
+settings-new-folder-about = Named after the archive
 settings-bin-about = Move the archive to the trash after extracting
 
 choose-archive-title = Open archive

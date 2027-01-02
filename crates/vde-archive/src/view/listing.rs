@@ -1,37 +1,46 @@
-use std::{path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::HashSet,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
 
-use jiff::ZonedDateTime;
+use jiff::{Timestamp, ZonedDateTime};
 use vde_core::Picture;
 use vde_dates::Dates;
 use vde_programs::{DrawnIcons, WantedIcon};
 use vde_toolkit::{
-    Carried, Column, Element, Head, Heed, Line, Many, Menus, Picks, Quick, Tone, Typing,
+    Branch, Carried, Column, Element, Head, Heed, Line, LineEnd, Many, Menus, Picks, Quick, Room,
+    Tone, Typing,
     widgets::{Icon, named},
 };
-use vde_words::sized;
+use vde_words::{common, sized};
 use vde_work::name_of;
 
-use super::{
-    SIDE_OF_AN_ICON, foot, locked, menus, nav, preview::preview_overlay, told_of, tools, when,
-};
+use super::{SIDE_OF_AN_ICON, day_at, head, menus, photos, told_of};
 use crate::{
-    app::{Archive, ArchiveApp, Message},
+    app::{Archive, ArchiveApp, Message, Reach, Reached},
     tree::{Node, SortBy},
     words,
 };
 
 const ROW: f32 = 34.0;
 const FOLDER_WIDE: f32 = 220.0;
-const SIZE_WIDE: f32 = 94.0;
-const PACKED_WIDE: f32 = 104.0;
-const CHANGED_WIDE: f32 = 156.0;
+const SIZE_WIDE: f32 = 88.0;
+const PACKED_WIDE: f32 = 100.0;
+const CHANGED_WIDE: f32 = 116.0;
+const CHANGED_IN_SHORT: f32 = 88.0;
 const BESIDE: f32 = 8.0;
+const ABOVE_THE_ROWS: f32 = 4.0;
+const INSET_OF_A_FOLDER: f32 = 19.0;
 
 #[derive(Clone, Copy)]
 struct Columns {
     of_the_usual: f32,
     is_found: bool,
     has_packed_sizes: bool,
+    is_narrow: bool,
 }
 
 struct Shown {
@@ -42,6 +51,12 @@ struct Shown {
     menu: Menus<Message>,
     columns: Columns,
     is_locked: bool,
+    is_new: bool,
+    reach: Option<Rc<RefCell<Reach>>>,
+    places: Rc<Vec<Option<usize>>>,
+    unfolded: HashSet<usize>,
+    just_unfolded: Option<PathBuf>,
+    folder: PathBuf,
     named: Option<usize>,
     now: ZonedDateTime,
     dates: Dates,
@@ -52,7 +67,8 @@ impl Columns {
         Self {
             of_the_usual: (app.own.share_of_the_text() as f32).max(1.0),
             is_found: !archive.search.trim().is_empty(),
-            has_packed_sizes: archive.tree.summary.has_packed_sizes,
+            has_packed_sizes: archive.tree.summary.has_packed_sizes && !app.is_narrow(),
+            is_narrow: app.is_narrow(),
         }
     }
 
@@ -61,11 +77,18 @@ impl Columns {
             (SortBy::Folder, FOLDER_WIDE),
             (SortBy::Size, SIZE_WIDE),
             (SortBy::Packed, PACKED_WIDE),
-            (SortBy::Changed, CHANGED_WIDE),
+            (
+                SortBy::Changed,
+                if self.is_narrow {
+                    CHANGED_IN_SHORT
+                } else {
+                    CHANGED_WIDE
+                },
+            ),
         ]
         .into_iter()
         .filter(move |(by, _)| match by {
-            SortBy::Folder => self.is_found,
+            SortBy::Folder => self.is_found && !self.is_narrow,
             SortBy::Packed => self.has_packed_sizes,
             _ => true,
         })
@@ -92,8 +115,34 @@ impl Shown {
 
             SortBy::Changed => node
                 .last_changed()
-                .map(|changed| when(changed, &self.now, &self.dates))
+                .and_then(|changed| Timestamp::from_second(changed).ok())
+                .map(|then| self.day_of(then))
                 .unwrap_or_default(),
+        }
+    }
+
+    fn day_of(&self, then: Timestamp) -> String {
+        if !self.columns.is_narrow {
+            return day_at(then, &self.now, &self.dates);
+        }
+
+        let day = then.to_zoned_datetime(self.now.time_zone().clone()).date();
+
+        if day == self.now.date() {
+            common::today().to_owned()
+        } else {
+            self.dates.day_and_month_in_short(day)
+        }
+    }
+
+    fn end_of(&self, node: &Node, reached: Option<Reached>) -> Option<LineEnd> {
+        match reached {
+            Some(Reached::Done) => Some(LineEnd::Sign(Icon::Check, Tone::Success)),
+            Some(Reached::At(share)) => Some(LineEnd::Share(share)),
+            Some(Reached::Waits) => None,
+
+            None => (self.is_locked && node.is_locked && !node.is_folder)
+                .then_some(LineEnd::Sign(Icon::Lock, Tone::Faint)),
         }
     }
 
@@ -101,6 +150,11 @@ impl Shown {
         let Some(node) = self.node(place) else {
             return Element::Spread;
         };
+
+        let reached = self
+            .reach
+            .as_ref()
+            .and_then(|reach| reach.borrow().of(&self.nodes, node));
 
         let line = Element::Line(Line {
             icon: if node.is_folder {
@@ -116,8 +170,8 @@ impl Shown {
                 node.name.clone()
             },
             tone: Tone::Plain,
-            after: (self.is_locked && node.is_locked && !node.is_folder).then_some(Icon::Lock),
-            ends_with: None,
+            after: None,
+            ends_with: self.end_of(node, reached),
             columns: self
                 .columns
                 .all()
@@ -137,11 +191,70 @@ impl Shown {
             menu: Some(Rc::clone(&self.menu)),
         });
 
+        let line = if reached == Some(Reached::Waits) {
+            line.dimmed()
+        } else {
+            line
+        };
+
+        if self.columns.is_found {
+            return self.taking_files(node, line);
+        }
+
+        let branch = self.branch_of(node);
+        let is_inside = branch.depth > 0;
+        let row = Element::branching(branch, line);
+
+        let row = if is_inside {
+            let key = format!("unfolded {}", node.path.display());
+
+            if self.has_just_come(node) {
+                Element::uncovered(key, row)
+            } else {
+                Element::turning(key, row)
+            }
+        } else {
+            row
+        };
+
+        self.taking_files(node, row)
+    }
+
+    fn has_just_come(&self, node: &Node) -> bool {
+        self.just_unfolded
+            .as_ref()
+            .is_some_and(|folder| node.path != *folder && node.path.starts_with(folder))
+    }
+
+    fn branch_of(&self, node: &Node) -> Branch<Message> {
+        let parts = |path: &Path| path.components().count();
+        let below = parts(&node.path) - parts(&self.folder);
+
+        Branch {
+            name: node.name.clone(),
+            depth: below.saturating_sub(1),
+            parent: node.parent.and_then(|above| *self.places.get(above)?),
+            unfolds: (node.is_folder && !node.children.is_empty()).then(|| {
+                (
+                    self.unfolded.contains(&node.id),
+                    Message::Unfold(node.path.clone()),
+                )
+            }),
+            tick: None,
+        }
+    }
+
+    fn taking_files(&self, node: &Node, line: Element<Message>) -> Element<Message> {
         if node.is_folder {
             let (into, held) = (node.path.clone(), node.path.clone());
 
-            line.takes(move |paths| Message::Drop(paths, into.clone()))
-                .opens_when_held(Message::Go(held))
+            let line = line.opens_when_held(Message::Go(held));
+
+            if self.is_new {
+                line
+            } else {
+                line.takes(move |paths| Message::Drop(paths, into.clone()))
+            }
         } else {
             line
         }
@@ -149,16 +262,18 @@ impl Shown {
 }
 
 pub(super) fn view(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
-    let mut parts = vec![nav(app, archive), tools::view(app, archive), Element::Edge];
+    let mut parts = vec![head::of_the_archive(app, archive)];
 
-    if let Some(state) = &archive.locked {
-        parts.push(locked::strip(state));
-    } else if let Some(fault) = &archive.fault {
+    if let Some(fault) = archive.fault.as_ref().filter(|_| archive.locked.is_none()) {
         let (title, about) = told_of(fault);
 
-        parts.push(Element::around(
-            10.0,
-            8.0,
+        parts.push(Element::with_room(
+            Room {
+                before: 10.0,
+                after: 10.0,
+                below: 8.0,
+                ..Room::default()
+            },
             Element::from(Quick::Heed(Heed {
                 icon: Icon::Warning,
                 text: format!("{title}. {about}"),
@@ -167,25 +282,26 @@ pub(super) fn view(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
         ));
     }
 
-    parts.push(heads(app, archive));
+    if let Some(shown) = &archive.photos {
+        parts.push(photos::view(app, archive, shown));
+
+        return Element::stacked(parts);
+    }
+
+    parts.extend([heads(app, archive), Element::Edge]);
     parts.push(if archive.tree.shown.is_empty() {
         instead_of_rows(archive)
     } else {
         rows(app, archive)
     });
-
-    parts.push(foot::view(app, archive));
-
-    let page = Element::stacked(parts);
-
-    match &archive.preview {
-        Some(preview) => Element::stacked(vec![page.under(vec![preview_overlay(preview)])]),
-        None => page,
-    }
+    Element::stacked(parts)
 }
 
-fn heads(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
+pub(super) fn heads(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
     let (sorted, is_falling) = (archive.tree.sort_by, archive.tree.is_falling);
+    let (bytes, packed) = totals(archive);
+    let unfolds = archive.search.trim().is_empty();
+    let has_a_total = unfolds || !archive.chosen.is_empty();
 
     let head = |by: SortBy, wide: Option<f32>| Head {
         text: match by {
@@ -199,9 +315,21 @@ fn heads(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
         wide,
         is_at_the_end: !matches!(by, SortBy::Name | SortBy::Folder),
         is_falling: (by == sorted).then_some(is_falling),
-        inset: 0.0,
-        total: None,
-        total_tone: Tone::Plain,
+        inset: if by == SortBy::Name && unfolds {
+            INSET_OF_A_FOLDER
+        } else {
+            0.0
+        },
+        total: match by {
+            SortBy::Size if has_a_total => Some(sized(bytes)),
+            SortBy::Packed if has_a_total => Some(sized(packed)),
+            _ => None,
+        },
+        total_tone: if archive.chosen.is_empty() {
+            Tone::Plain
+        } else {
+            Tone::Accent
+        },
         means: Message::Sort(by),
         resized: None,
         menu: None,
@@ -215,10 +343,22 @@ fn heads(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
         )
         .collect();
 
-    Element::around(BESIDE, 1.0, Element::Heads(all).framed_by_what_holds_it())
+    Element::around(BESIDE, 0.0, Element::Heads(all).framed_by_what_holds_it())
 }
 
-fn rows(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
+fn totals(archive: &Archive) -> (u64, u64) {
+    if archive.chosen.is_empty() {
+        archive.tree.sizes_within(&archive.folder)
+    } else {
+        (archive.chosen_bytes, archive.chosen_packed)
+    }
+}
+
+pub(super) fn rows(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
+    Element::scrolled(archive.key_of_the_page(), laid_out(app, archive))
+}
+
+pub(super) fn laid_out(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
     let chosen = Rc::new(archive.chosen.clone());
     let of_the_chosen = menus::of_what_is_chosen(archive);
     let named = archive
@@ -234,6 +374,15 @@ fn rows(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
         menu: Rc::new(move || of_the_chosen.clone()),
         columns: Columns::of(app, archive),
         is_locked: archive.locked.is_some(),
+        is_new: archive.making.is_some(),
+        reach: archive
+            .working
+            .as_ref()
+            .and_then(|working| working.reach.clone()),
+        places: Rc::clone(&archive.tree.places),
+        unfolded: archive.tree.unfolded(),
+        just_unfolded: archive.tree.just_unfolded(),
+        folder: archive.folder.clone(),
         named,
         now: ZonedDateTime::now(),
         dates: app.dates,
@@ -263,14 +412,19 @@ fn rows(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
             kept.node(place).map_or(0, |node| named_item(&node.path))
         })),
     });
-    let key = archive.key_of_the_page();
 
-    let shown = Element::turning(key.clone(), taking(archive, many));
-
-    Element::scrolled(key, Element::around(BESIDE, 0.0, shown))
+    Element::with_room(
+        Room {
+            before: BESIDE,
+            after: BESIDE,
+            above: ABOVE_THE_ROWS,
+            below: BESIDE,
+        },
+        Element::turning(archive.key_of_the_page(), taking(archive, many)),
+    )
 }
 
-fn picks(archive: &Archive, chosen: Rc<vde_toolkit::Chosen>) -> Picks<Message> {
+pub(super) fn picks(archive: &Archive, chosen: Rc<vde_toolkit::Chosen>) -> Picks<Message> {
     let of_the_folder = menus::of_the_folder(archive);
 
     Picks {
@@ -326,8 +480,12 @@ fn instead_of_rows(archive: &Archive) -> Element<Message> {
     )
 }
 
-fn taking(archive: &Archive, many: Element<Message>) -> Element<Message> {
+pub(super) fn taking(archive: &Archive, many: Element<Message>) -> Element<Message> {
     let into: PathBuf = archive.folder.clone();
+
+    if archive.making.is_some() {
+        return many.takes(Message::DropOnTheNew);
+    }
 
     many.takes(move |paths| Message::Drop(paths, into.clone()))
 }

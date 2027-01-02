@@ -1,6 +1,6 @@
 use std::{
     ffi::OsStr,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, LazyLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -37,7 +37,7 @@ pub(super) struct ProgressWatcher {
     expected: AtomicU64,
     done: AtomicU64,
     current: Mutex<String>,
-    started: Instant,
+    written: Mutex<Vec<(PathBuf, u64)>>,
     last_sent: Mutex<Instant>,
     post: Post<Message>,
     behind: Arc<AtomicBool>,
@@ -130,7 +130,7 @@ impl ProgressWatcher {
             expected: AtomicU64::new(0),
             done: AtomicU64::new(0),
             current: Mutex::new(String::new()),
-            started: now,
+            written: Mutex::default(),
             last_sent: Mutex::new(now - Duration::from_secs(1)),
             post,
             behind,
@@ -160,14 +160,17 @@ impl ProgressWatcher {
 
         ONGOING_BUS.update(self.number, share, about);
 
-        if !self.behind.load(Ordering::Relaxed) {
+        if self.behind.load(Ordering::Relaxed) {
+            self.written.lock().clear();
+        } else {
             self.post.send(Message::WorkProgress(
                 self.number,
                 WorkProgress {
                     done,
                     whole,
                     current,
-                    started: self.started,
+                    heard: Instant::now(),
+                    written: std::mem::take(&mut *self.written.lock()),
                 },
             ));
         }
@@ -188,6 +191,15 @@ impl Watching for ProgressWatcher {
     fn at(&self, name: &OsStr) {
         *self.current.lock() = name.to_string_lossy().into_owned();
         self.notify(false);
+    }
+
+    fn wrote(&self, place: &Path, bytes: u64) {
+        let mut written = self.written.lock();
+
+        match written.last_mut() {
+            Some((last, sum)) if last == place => *sum += bytes,
+            _ => written.push((place.to_path_buf(), bytes)),
+        }
     }
 
     fn is_stopped(&self) -> bool {

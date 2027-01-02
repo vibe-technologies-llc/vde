@@ -1,11 +1,14 @@
+pub(crate) mod album;
 mod archive;
 mod arranging;
 mod browsing;
 mod changing;
 mod choosing;
 pub(crate) mod commands;
-mod making;
+mod destination;
+pub(crate) mod making;
 mod opening;
+mod reach;
 mod working;
 
 use std::{
@@ -17,35 +20,44 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use vde_compress::{Compress, Said};
-use vde_core::{Picture, Secret, Size};
+use vde_compress::Said;
+use vde_core::{Modifiers, Picture, Secret, Size};
 use vde_dates::Dates;
 use vde_packing::Kind;
 use vde_programs::{DrawnIcons, Dress, Kinds, Mimes, WantedIcon, own_icons};
 use vde_toolkit::{
-    About, App, Command, Desk, Dialog, Element, Heading, Heeded, Input, Leaf, Neighbour, OwnAsked,
+    About, App, Command, Desk, Dialog, Element, Heeded, Input, Leaf, Neighbour, OwnAsked,
     OwnSettings, Pick, Setting, SettingsTab, Stepping, TabAsked,
     config::Settings,
     sheet::{Body, Change as SheetChange, Group, Lies, Row as SheetRow},
+    soft_graph,
     theme::Appearance,
     wayland::Files,
-    widgets::{Icon, Measure, Pane, Rect, Tab, TabId, TabSign, Tabs},
+    widgets::{Entry, Icon, Measure, Pane, Rect, Tab, TabId, TabSign, Tabs},
 };
 use vde_work::{Bin, name_of};
 
+#[cfg(test)]
+pub use self::reach::Pace;
 pub use self::{
+    album::{Photos, TALL as TALL_OF_A_PHOTO, is_a_photo, name_of_the_page},
     archive::{
         Archive, Binned, Ended, Extraction, FaultKind, Hindrance, LockedState, Naming,
         PreviewState, WorkingState,
     },
     changing::can_be_a_name,
+    reach::{Reach, Reached},
 };
 use crate::{
-    prefs::{AtTheStart, Prefs},
+    prefs::{AtTheStart, Place, Prefs},
     tree::{Kinded, SortBy},
     view, words,
-    worker::{self, ArchiveMeta, PreviewContent, Recent, ScanOutcome, WorkOutcome, WorkProgress},
+    worker::{
+        self, ArchiveMeta, PreviewContent, Recent, ScanOutcome, There, WorkOutcome, WorkProgress,
+    },
 };
+
+const USUAL: (f32, f32) = (980.0, 620.0);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Launch {
@@ -73,7 +85,7 @@ pub enum ActiveDialog {
 
 #[derive(Clone, Debug)]
 pub enum Where {
-    Downloads,
+    There,
     Here,
     Choose,
 }
@@ -92,6 +104,12 @@ pub enum Message {
     Unlock,
     PasswordChecked(PathBuf, Secret, bool),
     ToggleMoveToBin,
+    ToggleNewFolder,
+    GoesInto(PathBuf),
+    ChooseTheDestination,
+    SeenThere(PathBuf, Arc<There>),
+    Unfold(PathBuf),
+    PhotosSeen(u64, Vec<(PathBuf, Picture)>),
     Extract(Where, bool),
     ExtractInto(Extraction),
     Picked(Pick),
@@ -107,7 +125,6 @@ pub enum Message {
     ShowPreview,
     PreviewLoaded(u64, PreviewContent),
     OpenThePreviewed,
-    ClosePreview,
     Copy,
     CopiedOut(Vec<PathBuf>),
     StartNewFolder,
@@ -122,18 +139,22 @@ pub enum Message {
     Add(TabId, Vec<PathBuf>, PathBuf),
     Drop(Vec<PathBuf>, PathBuf),
     DropOnNothing(Vec<PathBuf>),
+    DropIntoThePane(Vec<PathBuf>),
     OpenArchiveChooser,
     Open(PathBuf),
-    StartNewArchiveChooser,
+    StartNewArchive,
+    AddToTheNew,
+    DropOnTheNew(Vec<PathBuf>),
+    AddsToTheNew(TabId, Vec<PathBuf>, bool),
+    RemoveFromTheNew,
     Compresses(Vec<PathBuf>, bool),
-    Compress(Said),
+    Compress(TabId, Said),
     TestArchive,
     TellAbout,
     TellAboutTheArchive,
     WorkProgress(u64, WorkProgress),
     WorkFinished(u64, WorkOutcome),
     StopWork,
-    PutEndedAway,
     KeepGoingBehind,
     StopAndClose,
     CancelDialog,
@@ -155,7 +176,6 @@ pub enum Message {
 pub struct ArchiveApp {
     pub tabs: Tabs,
     pub open: HashMap<TabId, Archive>,
-    pub compress: Option<Compress>,
     pub recent: Vec<Recent>,
     pub dialog: Option<ActiveDialog>,
     pub prefs: Prefs,
@@ -164,6 +184,12 @@ pub struct ArchiveApp {
     pub kinds: Arc<Kinds>,
     pub dates: Dates,
     pub downloads: PathBuf,
+    pub places: Vec<Place>,
+    pub others: Vec<PathBuf>,
+    pub there: Option<(PathBuf, Arc<There>)>,
+    pub width: f32,
+    pub has_caps_lock: bool,
+    pub graph: soft_graph::Kept,
     pub bin: Bin,
     pub app_icon: Option<Picture>,
     dragged_out: Arc<Mutex<Vec<PathBuf>>>,
@@ -190,7 +216,6 @@ impl ArchiveApp {
         Self {
             open: HashMap::from([(tabs.focused().id, Archive::default())]),
             tabs,
-            compress: None,
             recent: Vec::new(),
             dialog: None,
             prefs: Prefs::default(),
@@ -199,6 +224,12 @@ impl ArchiveApp {
             kinds: Arc::new(LazyLock::new(Mimes::load)),
             dates: Dates::default(),
             downloads: PathBuf::from("/"),
+            places: Vec::new(),
+            others: Vec::new(),
+            there: None,
+            width: USUAL.0,
+            has_caps_lock: false,
+            graph: soft_graph::Kept::default(),
             bin: Bin::of_the_person(),
             app_icon: own_icons::drawn(own_icons::ARCHIVE, 32, None),
             dragged_out: Arc::default(),
@@ -248,22 +279,40 @@ impl ArchiveApp {
     fn step_back(&mut self, desk: &Desk<Message>) {
         let archive = self.shown_mut();
 
-        if archive.naming.take().is_some() || archive.close_preview() {
+        if archive.naming.take().is_some() {
             return;
         }
 
-        if !archive.search.is_empty() {
+        if std::mem::take(&mut archive.is_seeking) || !archive.search.is_empty() {
             archive.search.clear();
             archive.arrange(desk);
-        } else {
-            archive.ended = None;
+        } else if archive.ended.take().is_none() && !archive.chosen.is_empty() {
+            archive.close_preview();
+            archive.is_chosen_anew(vde_toolkit::Chosen::default());
         }
     }
 
+    pub fn is_narrow(&self) -> bool {
+        const NARROW: f32 = 720.0;
+
+        self.width < NARROW
+    }
+
+    pub fn has_room_for_words(&self) -> bool {
+        const ROOM: f32 = 780.0;
+
+        self.width >= ROOM * (self.own.share_of_the_text() as f32).max(1.0)
+    }
+
     fn focused_is_another(&mut self, desk: &Desk<Message>) {
-        if self.shown().is_empty() {
-            worker::find_recent(Arc::clone(&self.kinds), desk.post());
-        }
+        worker::find_recent(Arc::clone(&self.kinds), desk.post());
+        self.looks_there(desk);
+    }
+
+    pub fn shows_what_was_opened_last(&self) -> bool {
+        let archive = self.shown();
+
+        archive.is_empty() || archive.fault.is_some() && archive.tree.nodes.is_empty()
     }
 
     fn open_a_tab(&mut self, archive: Archive) -> TabId {
@@ -325,7 +374,10 @@ impl ArchiveApp {
     }
 
     fn own_settings_view(&self) -> Element<Message> {
-        let move_to_bin = self.prefs.move_to_bin;
+        let Prefs {
+            move_to_bin,
+            new_folder,
+        } = self.prefs;
 
         self.own.view(words::app_name(), |rows| {
             let bin_row = SheetRow::of(
@@ -342,9 +394,23 @@ impl ArchiveApp {
                 ),
             );
 
+            let folder_row = SheetRow::of(
+                words::settings_new_folder(),
+                words::settings_new_folder_about(),
+                Element::setting(
+                    words::settings_new_folder(),
+                    words::settings_new_folder_about(),
+                    Setting::Switch {
+                        is_on: new_folder,
+                        turned: Message::ToggleNewFolder,
+                    },
+                    None,
+                ),
+            );
+
             rows.sheet.groups.push(Group {
                 name: words::settings_group().to_owned(),
-                body: Body::Rows(vec![bin_row]),
+                body: Body::Rows(vec![folder_row, bin_row]),
                 lies: Lies::Ruled,
             });
             rows.sheet.groups.push(Group {
@@ -368,6 +434,21 @@ impl App for ArchiveApp {
 
     fn icon(&self) -> Option<Picture> {
         self.app_icon.clone()
+    }
+
+    fn is_fitted(&mut self, width: f32, _: f32) -> bool {
+        let before = (self.is_narrow(), self.has_room_for_words());
+
+        self.width = width;
+        before != (self.is_narrow(), self.has_room_for_words())
+    }
+
+    fn keys_came(&mut self, desk: &mut Desk<Self::Message>) {
+        self.looks_there(desk);
+    }
+
+    fn menu_of_new_tab(&self) -> Vec<Vec<Entry<Self::Message>>> {
+        view::menu_of_a_new_tab(self)
     }
 
     fn page(&self) -> String {
@@ -424,6 +505,7 @@ impl App for ArchiveApp {
             TabAsked::Focus(tab) => {
                 self.tabs.focus(tab);
                 self.focused_is_another(desk);
+                self.lays_out_what_was_arranged(desk);
             }
 
             TabAsked::OpenTheSettings | TabAsked::LeaveTheSettings => {}
@@ -479,15 +561,15 @@ impl App for ArchiveApp {
 
     fn size(&self) -> Size {
         Size {
-            width: 920,
-            height: 560,
+            width: USUAL.0 as i32,
+            height: USUAL.1 as i32,
         }
     }
 
     fn least_size(&self) -> Size {
         Size {
-            width: 480,
-            height: 300,
+            width: 440,
+            height: 320,
         }
     }
 
@@ -513,6 +595,8 @@ impl App for ArchiveApp {
 
         if self.shown().is_empty() {
             self.update(Message::DropOnNothing(files.paths), desk);
+        } else if self.shown().making.is_some() {
+            self.update(Message::DropOnTheNew(files.paths), desk);
         } else {
             self.update(Message::Add(tab, files.paths, folder), desk);
         }
@@ -526,15 +610,9 @@ impl App for ArchiveApp {
     }
 
     fn dialog(&self) -> Option<Dialog<Self::Message>> {
-        self.dialog_to_compress().or_else(|| {
-            self.dialog
-                .as_ref()
-                .map(|dialog| view::dialog(self, dialog))
-        })
-    }
-
-    fn heading_of_the_dialog(&self) -> Option<Heading> {
-        self.heading_to_compress()
+        self.dialog
+            .as_ref()
+            .map(|dialog| view::dialog(self, dialog))
     }
 
     fn hears(
@@ -544,8 +622,28 @@ impl App for ArchiveApp {
         _: &Measure,
         desk: &mut Desk<Message>,
     ) -> Heeded {
-        let said = match (input, &self.compress) {
-            (Input::Key(event), Some(compress)) => compress.typed(event),
+        if let Input::Held(held) = input {
+            let is_on = held.has(Modifiers::CAPS_LOCK);
+
+            if is_on != std::mem::replace(&mut self.has_caps_lock, is_on)
+                && self.shown().locked.is_some()
+            {
+                return Heeded::Anew;
+            }
+
+            return Heeded::Not;
+        }
+
+        let archive = self.shown();
+        let said = match (input, &archive.making) {
+            (Input::Key(event), Some(compress))
+                if archive.working.is_none()
+                    && self.dialog.is_none()
+                    && !self.own.is_in_front() =>
+            {
+                compress.typed_in_the_pane(event)
+            }
+
             _ => None,
         };
 
@@ -553,7 +651,7 @@ impl App for ArchiveApp {
             return Heeded::Not;
         };
 
-        self.compresses(said, desk);
+        self.compresses(self.tabs.focused().id, said, desk);
         Heeded::Anew
     }
 
@@ -566,6 +664,22 @@ impl App for ArchiveApp {
     }
 
     fn update(&mut self, message: Self::Message, desk: &mut Desk<Self::Message>) {
+        self.does(message, desk);
+        self.lays_out_what_was_arranged(desk);
+    }
+}
+
+impl ArchiveApp {
+    fn lays_out_what_was_arranged(&mut self, desk: &Desk<Message>) {
+        let dates = self.dates;
+        let archive = self.shown_mut();
+
+        if std::mem::take(&mut archive.was_arranged) {
+            archive.lays_out_its_photos(&dates, desk);
+        }
+    }
+
+    fn does(&mut self, message: Message, desk: &mut Desk<Message>) {
         match message {
             Message::ReadAtTheStart(read) => self.starts(read, desk),
             Message::IconDrawn(wanted, picture) => self.icons.learn(wanted, picture),
@@ -600,6 +714,27 @@ impl App for ArchiveApp {
                 self.prefs.save_in_background();
             }
 
+            Message::ToggleNewFolder => {
+                self.prefs.new_folder = !self.prefs.new_folder;
+                self.prefs.save_in_background();
+            }
+
+            Message::GoesInto(folder) => self.goes_into(folder, desk),
+            Message::SeenThere(folder, there) => self.seen(folder, there),
+
+            Message::ChooseTheDestination => {
+                self.choose_a_folder(self.destination(), Message::GoesInto, desk);
+            }
+
+            Message::PhotosSeen(id, pictures) => self.photos_were_seen(id, pictures),
+
+            Message::Unfold(folder) => {
+                let tab = self.tabs.focused().id;
+
+                self.shown_mut().tree.turns(folder);
+                self.arrange_the(tab, desk);
+            }
+
             Message::Extract(to, is_binned_after) => self.extract(&to, is_binned_after, desk),
             Message::ExtractInto(extraction) => self.extract_into(extraction, desk),
 
@@ -626,7 +761,13 @@ impl App for ArchiveApp {
                 archive.arrange(desk);
             }
 
-            Message::Search => desk.give_the_keys_to_a_field(view::SEARCH_KEY),
+            Message::Search => {
+                let is_narrow = self.is_narrow();
+
+                self.shown_mut().is_seeking = is_narrow;
+                desk.give_the_keys_to_a_field(view::SEARCH_KEY);
+            }
+
             Message::StepBack => self.step_back(desk),
 
             Message::ShowPreview => self.toggle_preview(desk),
@@ -645,10 +786,6 @@ impl App for ArchiveApp {
             }
 
             Message::OpenThePreviewed => self.open_the_previewed(desk),
-
-            Message::ClosePreview => {
-                self.shown_mut().close_preview();
-            }
 
             Message::Copy => self.copy(desk),
 
@@ -712,35 +849,54 @@ impl App for ArchiveApp {
                 Err(paths) => self.begins_to_compress(paths, false, desk),
             },
 
+            Message::DropIntoThePane(paths) => {
+                if self.shown().making.is_some() {
+                    self.does(Message::DropOnTheNew(paths), desk);
+                } else if self.shown().is_empty() {
+                    self.does(Message::DropOnNothing(paths), desk);
+                } else if self.was_dragged_out(&paths) {
+                    self.extract(&Where::There, false, desk);
+                } else {
+                    self.dropped(paths, self.shown().folder.clone(), desk);
+                }
+            }
+
             Message::OpenArchiveChooser => self.open_archive_file_chooser(desk),
             Message::Open(path) => self.open_archive(path, desk),
 
-            Message::StartNewArchiveChooser => {
-                self.open_files_chooser(words::new_archive().to_owned(), true, desk);
+            Message::StartNewArchive => self.begins_to_compress(Vec::new(), false, desk),
+
+            Message::AddToTheNew => {
+                self.open_files_chooser(words::choose_files_title().to_owned(), true, desk);
             }
+
+            Message::DropOnTheNew(paths) => {
+                let tab = self.tabs.focused().id;
+                let post = desk.post();
+
+                thread::spawn(move || {
+                    let is_one_file = matches!(paths.as_slice(), [only] if only.is_file());
+
+                    post.send(Message::AddsToTheNew(tab, paths, is_one_file));
+                });
+            }
+
+            Message::AddsToTheNew(tab, paths, is_one_file) => {
+                self.adds_to_the_new(tab, paths, is_one_file, desk);
+            }
+
+            Message::RemoveFromTheNew => self.removes_from_the_new(desk),
 
             Message::Compresses(sources, is_one_file) => {
                 self.begins_to_compress(sources, is_one_file, desk);
             }
 
-            Message::Compress(said) => self.compresses(said, desk),
+            Message::Compress(tab, said) => self.compresses(tab, said, desk),
             Message::TestArchive => self.test_archive(desk),
             Message::TellAbout => self.tell_about_what_is_chosen(desk),
             Message::TellAboutTheArchive => self.tell_about_the_archive(),
 
-            Message::WorkProgress(number, progress) => {
-                let percent = progress.percent();
-                let tab = self.tab_of_the_work(number);
-
-                if let Some(working) = self.work_of(number) {
-                    working.progress = Some(progress);
-                }
-
-                if let Some(tab) = tab.and_then(|tab| self.tabs.tab_mut(tab)) {
-                    tab.reached(percent);
-                }
-            }
-
+            Message::WorkProgress(number, progress) => self.goes_on(number, progress),
             Message::WorkFinished(number, outcome) => self.work_finished(number, outcome, desk),
 
             Message::StopWork => {
@@ -749,7 +905,6 @@ impl App for ArchiveApp {
                 }
             }
 
-            Message::PutEndedAway => self.shown_mut().ended = None,
             Message::KeepGoingBehind => self.leaves_what_works(true, desk),
             Message::StopAndClose => self.leaves_what_works(false, desk),
             Message::CancelDialog => self.dialog = None,

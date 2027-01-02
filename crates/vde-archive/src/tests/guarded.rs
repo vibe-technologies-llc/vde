@@ -82,6 +82,7 @@ fn an_archive_whose_settings_are_read_late_is_not_taken_for_none() {
     let read = AtTheStart {
         prefs: Prefs::default(),
         folder: scratch.at("Downloads"),
+        places: Vec::new(),
     };
 
     app.update(Message::ReadAtTheStart(read), &mut desk);
@@ -306,7 +307,6 @@ fn a_preview_that_is_no_longer_wanted_is_stopped() {
     let stop_of = |app: &ArchiveApp| app.shown().preview_stop.as_ref().map(|stop| stop.shared());
 
     app.update(Message::Picked(Pick::Only(0)), &mut desk);
-    app.update(Message::ShowPreview, &mut desk);
 
     let first = stop_of(&app).unwrap();
 
@@ -317,7 +317,7 @@ fn a_preview_that_is_no_longer_wanted_is_stopped() {
     assert!(first.load(Ordering::Relaxed));
     assert!(!second.load(Ordering::Relaxed));
 
-    app.update(Message::ClosePreview, &mut desk);
+    app.update(Message::ShowPreview, &mut desk);
 
     assert!(second.load(Ordering::Relaxed));
 }

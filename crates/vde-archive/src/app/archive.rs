@@ -1,16 +1,23 @@
 use std::{
+    cell::RefCell,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
 };
 
+use vde_compress::Compress;
 use vde_core::Secret;
 use vde_packing::{Kind, name_without_a_number};
 use vde_toolkit::{Chosen, TypedAhead, widgets::TabId};
 use vde_work::{Done, name_of};
 
+use super::{
+    album::Photos,
+    reach::{Pace, Reach},
+};
 use crate::{
     error::Failure,
     tree::{ArchiveTree, Node},
@@ -44,6 +51,9 @@ pub struct WorkingState {
     pub title: String,
     pub into: Option<PathBuf>,
     pub progress: Option<WorkProgress>,
+    pub reach: Option<Rc<RefCell<Reach>>>,
+    pub needed: u64,
+    pub pace: Pace,
     pub stop: Arc<AtomicBool>,
     pub behind: Arc<AtomicBool>,
 }
@@ -80,6 +90,8 @@ pub struct PreviewState {
     pub id: u64,
     pub path: PathBuf,
     pub name: String,
+    pub size: u64,
+    pub changed: Option<i64>,
     pub loading: bool,
     pub content: PreviewContent,
 }
@@ -105,6 +117,7 @@ pub struct Extraction {
     pub tab: TabId,
     pub entries: Option<Vec<PathBuf>>,
     pub into: PathBuf,
+    pub in_a_new_folder: bool,
     pub is_binned_after: bool,
 }
 
@@ -114,6 +127,9 @@ pub struct Stop(Arc<AtomicBool>);
 #[derive(Default)]
 pub struct Archive {
     pub path: Option<PathBuf>,
+    pub making: Option<Compress>,
+    pub into: Option<PathBuf>,
+    pub is_seeking: bool,
     pub kind: Option<Kind>,
     pub archive_bytes: u64,
     pub tree: ArchiveTree,
@@ -122,6 +138,7 @@ pub struct Archive {
     pub after: Vec<PathBuf>,
     pub chosen: Chosen,
     pub chosen_bytes: u64,
+    pub chosen_packed: u64,
     pub search: String,
     pub scanning: bool,
     pub password: Option<Secret>,
@@ -131,10 +148,12 @@ pub struct Archive {
     pub fault: Option<FaultKind>,
     pub preview: Option<PreviewState>,
     pub naming: Option<Naming>,
+    pub photos: Option<Photos>,
     pub last_undo: Option<Binned>,
     pub listed_as: Option<String>,
     pub(super) typed_ahead: TypedAhead,
     pub(super) is_read_anew: bool,
+    pub(super) was_arranged: bool,
     pub(super) to_choose: Vec<PathBuf>,
     pub(super) scan_id: u64,
     pub(super) scan_stop: Option<Stop>,
@@ -162,9 +181,37 @@ impl WorkingState {
             title,
             into,
             progress: None,
+            reach: None,
+            needed: 0,
+            pace: Pace::default(),
             stop: Arc::default(),
             behind: Arc::default(),
         }
+    }
+}
+
+impl WorkingState {
+    pub fn done_and_whole(&self) -> (u64, u64) {
+        match (&self.reach, &self.progress) {
+            (Some(reach), _) if self.needed > 0 => {
+                (reach.borrow().written.min(self.needed), self.needed)
+            }
+
+            (_, Some(progress)) => (progress.done.min(progress.whole), progress.whole),
+            _ => (0, 0),
+        }
+    }
+
+    pub fn percent(&self) -> Option<u8> {
+        let (done, whole) = self.done_and_whole();
+
+        u8::try_from(done.saturating_mul(100).checked_div(whole)?).ok()
+    }
+
+    pub fn share(&self) -> f32 {
+        let (done, whole) = self.done_and_whole();
+
+        (done as f64 / whole.max(1) as f64).clamp(0.0, 1.0) as f32
     }
 }
 
@@ -189,14 +236,23 @@ impl Archive {
         }
     }
 
+    pub fn making(compress: Compress) -> Self {
+        Self {
+            making: Some(compress),
+            ..Self::default()
+        }
+    }
+
     pub fn title(&self) -> String {
-        self.path
-            .as_deref()
-            .map_or_else(|| words::new_tab().to_owned(), name_of)
+        match &self.path {
+            Some(path) => name_of(path),
+            None if self.making.is_some() => words::new_archive().to_owned(),
+            None => words::new_tab().to_owned(),
+        }
     }
 
     pub const fn is_empty(&self) -> bool {
-        self.path.is_none()
+        self.path.is_none() && self.making.is_none()
     }
 
     pub const fn is_arranging(&self) -> bool {
@@ -240,8 +296,18 @@ impl Archive {
         self.chosen.items().filter_map(|place| self.tree.at(place))
     }
 
+    pub fn chosen_tops(&self) -> impl Iterator<Item = &Arc<Node>> {
+        self.chosen_nodes().filter(|node| {
+            !self.tree.above(node).any(|above| {
+                self.tree
+                    .place_of_the(above.id)
+                    .is_some_and(|place| self.chosen.holds(place))
+            })
+        })
+    }
+
     pub fn chosen_paths(&self) -> Vec<PathBuf> {
-        self.chosen_nodes().map(|node| node.path.clone()).collect()
+        self.chosen_tops().map(|node| node.path.clone()).collect()
     }
 
     pub fn only_chosen(&self) -> Option<&Arc<Node>> {
@@ -256,9 +322,18 @@ impl Archive {
 
     pub fn is_chosen_anew(&mut self, chosen: Chosen) {
         self.chosen = chosen;
-        self.chosen_bytes = self
-            .chosen_nodes()
-            .fold(0, |sum, node| sum.saturating_add(node.size));
+
+        let (bytes, packed) = self
+            .chosen_tops()
+            .fold((0_u64, 0_u64), |(bytes, packed), node| {
+                (
+                    bytes.saturating_add(node.size),
+                    packed.saturating_add(node.packed),
+                )
+            });
+
+        self.chosen_bytes = bytes;
+        self.chosen_packed = packed;
     }
 
     pub fn key_of_the_page(&self) -> String {
@@ -273,6 +348,13 @@ impl Archive {
         let is_searched = !self.search.trim().is_empty();
 
         format!("{} {} {is_searched}", path.display(), self.folder.display())
+    }
+
+    pub const fn looks_into_one_at_once(&self) -> bool {
+        const MOST_READ_ON_THE_WAY: u64 = 32 << 20;
+
+        matches!(self.kind, Some(Kind::Zip | Kind::Tar))
+            || self.archive_bytes <= MOST_READ_ON_THE_WAY
     }
 
     pub fn close_preview(&mut self) -> bool {

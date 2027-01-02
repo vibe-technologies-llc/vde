@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
 use vde_packing::Change;
 use vde_toolkit::{Desk, Stay, widgets::TabId};
@@ -6,11 +6,11 @@ use vde_work::name_of;
 
 use super::{
     Archive, ArchiveApp, Binned, Ended, Extraction, FaultKind, LockedState, Message, Where,
-    WorkingState, folder_of,
+    WorkingState, folder_of, reach::Reach,
 };
 use crate::{
     words,
-    worker::{self, WorkOutcome},
+    worker::{self, WorkOutcome, WorkProgress},
 };
 
 impl Archive {
@@ -37,11 +37,12 @@ impl ArchiveApp {
             tab: self.tabs.focused().id,
             is_binned_after: is_binned_after || self.prefs.move_to_bin && chosen.is_empty(),
             entries: (!chosen.is_empty()).then_some(chosen),
-            into: self.downloads.clone(),
+            into: self.destination().to_path_buf(),
+            in_a_new_folder: self.prefs.new_folder,
         };
 
         match to {
-            Where::Downloads => self.extract_into(extraction, desk),
+            Where::There => self.extract_into(extraction, desk),
 
             Where::Here => self.extract_into(
                 Extraction {
@@ -64,6 +65,7 @@ impl ArchiveApp {
             tab,
             entries,
             into,
+            in_a_new_folder,
             is_binned_after,
         } = extraction;
         let bin = is_binned_after.then(|| self.bin.clone());
@@ -78,6 +80,8 @@ impl ArchiveApp {
             return;
         }
 
+        archive.into = Some(into.clone());
+
         let needed = entries
             .as_ref()
             .map_or(archive.tree.summary.unpacked_bytes, |entries| {
@@ -86,12 +90,16 @@ impl ArchiveApp {
                     .filter_map(|entry| archive.tree.id_of(entry))
                     .fold(0, |sum, id| sum.saturating_add(archive.tree.nodes[id].size))
             });
-        let working = WorkingState::begun(words::unpacking_to(name_of(&into)), Some(into.clone()));
+        let working = WorkingState {
+            reach: Some(Rc::new(RefCell::new(Reach::of_the(entries.clone())))),
+            needed,
+            ..WorkingState::begun(words::unpacking_to(name_of(&into)), Some(into.clone()))
+        };
 
         worker::start_unpack(
             working.number,
             path,
-            into,
+            (into, in_a_new_folder),
             (entries, needed),
             archive.password.clone(),
             bin,
@@ -101,6 +109,7 @@ impl ArchiveApp {
             desk.post(),
         );
         archive.begins_to_work(working);
+        self.looks_there(desk);
     }
 
     pub(super) fn change(
@@ -164,11 +173,33 @@ impl ArchiveApp {
         archive.begins_to_work(working);
     }
 
-    pub(super) fn work_of(&mut self, number: u64) -> Option<&mut WorkingState> {
-        self.open
-            .values_mut()
-            .filter_map(|archive| archive.working.as_mut())
-            .find(|working| working.number == number)
+    pub(super) fn goes_on(&mut self, number: u64, progress: WorkProgress) {
+        let Some(tab) = self.tab_of_the_work(number) else {
+            return;
+        };
+        let Some(archive) = self.open.get_mut(&tab) else {
+            return;
+        };
+        let Some(working) = &mut archive.working else {
+            return;
+        };
+        let heard = progress.heard;
+
+        if let Some(reach) = &working.reach {
+            reach.borrow_mut().hears(&archive.tree, &progress.written);
+        }
+
+        working.progress = Some(progress);
+
+        let (done, whole) = working.done_and_whole();
+
+        working.pace.hears(heard, done, whole);
+
+        let percent = working.percent();
+
+        if let Some(tab) = self.tabs.tab_mut(tab) {
+            tab.reached(percent);
+        }
     }
 
     pub(super) fn tab_of_the_work(&self, number: u64) -> Option<TabId> {
@@ -271,12 +302,12 @@ impl ArchiveApp {
             }
 
             WorkOutcome::NoRoom { needed, free } => {
-                self.fails(tab, FaultKind::NoRoom { needed, free });
+                self.fails(tab, FaultKind::NoRoom { needed, free }, desk);
             }
 
-            WorkOutcome::Damaged => self.fails(tab, FaultKind::Damaged),
-            WorkOutcome::UnsafeNames => self.fails(tab, FaultKind::UnsafeNames),
-            WorkOutcome::Failed(why) => self.fails(tab, FaultKind::Other(why)),
+            WorkOutcome::Damaged => self.fails(tab, FaultKind::Damaged, desk),
+            WorkOutcome::UnsafeNames => self.fails(tab, FaultKind::UnsafeNames, desk),
+            WorkOutcome::Failed(why) => self.fails(tab, FaultKind::Other(why), desk),
             WorkOutcome::NameTaken(name) => desk.say(words::status_name_taken(name)),
             WorkOutcome::Stopped => {}
         }
@@ -309,6 +340,8 @@ impl ArchiveApp {
         } else {
             self.ends(tab, Some(ended));
         }
+
+        self.looks_there(desk);
     }
 
     fn ends(&mut self, tab: TabId, ended: Option<Ended>) {
@@ -317,8 +350,9 @@ impl ArchiveApp {
         }
     }
 
-    fn fails(&mut self, tab: TabId, fault: FaultKind) {
+    fn fails(&mut self, tab: TabId, fault: FaultKind, desk: &Desk<Message>) {
         self.ends(tab, Some(Ended::Failed(fault)));
+        self.looks_there(desk);
     }
 }
 

@@ -4,6 +4,8 @@ mod error;
 mod pictures;
 mod prefs;
 #[cfg(test)]
+mod speed;
+#[cfg(test)]
 mod tests;
 mod tree;
 mod view;

@@ -4,45 +4,57 @@ use vde_toolkit::{
     widgets::{Entry, Icon},
 };
 use vde_words::common;
+use vde_work::name_of;
 
 use crate::{
     app::{Archive, ArchiveApp, Message, Where, commands},
     words,
 };
 
-pub(super) type Menu = Vec<Vec<Entry<Message>>>;
+pub type Menu = Vec<Vec<Entry<Message>>>;
 
-pub(super) fn of_the_extract(app: &ArchiveApp) -> Menu {
-    vec![
+pub fn of_a_new_tab(app: &ArchiveApp) -> Menu {
+    const SIGN: Icon = Icon::File;
+
+    let recent: Vec<Entry<Message>> = app
+        .recent
+        .iter()
+        .map(|recent| {
+            entry(
+                SIGN,
+                &name_of(&recent.path),
+                Message::Open(recent.path.clone()),
+            )
+        })
+        .collect();
+
+    with_something_in_each([
         vec![
             on(
-                commands::EXTRACT,
+                commands::OPEN_ARCHIVE,
                 entry(
-                    Icon::Fetch,
-                    &app.extract_to_downloads(),
-                    Message::Extract(Where::Downloads, false),
+                    Icon::FolderOpen,
+                    words::menu_open_archive(),
+                    Message::OpenArchiveChooser,
                 ),
             ),
-            entry(
-                Icon::Folder,
-                words::menu_unpack_here(),
-                Message::Extract(Where::Here, false),
-            ),
-            entry(
-                Icon::FolderOpen,
-                words::menu_unpack_to(),
-                Message::Extract(Where::Choose, false),
+            on(
+                commands::NEW_ARCHIVE,
+                entry(Icon::Plus, words::new_archive(), Message::StartNewArchive),
             ),
         ],
-        vec![entry(
-            Icon::Trash,
-            words::extract_and_bin(),
-            Message::Extract(Where::Downloads, true),
-        )],
-    ]
+        recent,
+    ])
 }
 
 pub(super) fn of_what_is_chosen(archive: &Archive) -> Menu {
+    if archive.making.is_some() {
+        return vec![vec![on(
+            commands::DELETE,
+            entry(Icon::Minus, words::remove(), Message::RemoveFromTheNew),
+        )]];
+    }
+
     let first = archive.chosen.items().next().unwrap_or_default();
     let can_be_changed = archive.why_it_cannot_be_changed().is_none();
     let is_one = archive.only_chosen().is_some();
@@ -118,6 +130,16 @@ pub(super) fn of_what_is_chosen(archive: &Archive) -> Menu {
 }
 
 pub(super) fn of_the_folder(archive: &Archive) -> Menu {
+    if archive.making.is_some() {
+        return vec![vec![
+            entry(Icon::Plus, words::menu_add_files(), Message::AddToTheNew),
+            on(
+                commands::PASTE,
+                entry(Icon::Paste, common::paste(), Message::Paste),
+            ),
+        ]];
+    }
+
     let can_be_changed = archive.why_it_cannot_be_changed().is_none();
     let added = [
         entry(Icon::Plus, words::menu_add_files(), Message::AddFiles),
@@ -143,6 +165,7 @@ pub(super) fn of_the_folder(archive: &Archive) -> Menu {
 }
 
 pub(super) fn of_more(archive: &Archive) -> Menu {
+    let can_be_changed = archive.why_it_cannot_be_changed().is_none();
     let shows = archive.path.clone().map(|path| {
         entry(
             Icon::FolderOpen,
@@ -150,34 +173,50 @@ pub(super) fn of_more(archive: &Archive) -> Menu {
             Message::ShowInFiles(path),
         )
     });
+    let changes = [
+        entry(
+            Icon::Folder,
+            words::menu_new_folder(),
+            Message::StartNewFolder,
+        ),
+        on(
+            commands::PASTE,
+            entry(Icon::Paste, common::paste(), Message::Paste),
+        ),
+    ];
+    let opens = vec![
+        on(
+            commands::OPEN_ARCHIVE,
+            entry(
+                Icon::FolderOpen,
+                words::menu_open_archive(),
+                Message::OpenArchiveChooser,
+            ),
+        ),
+        on(
+            commands::NEW_ARCHIVE,
+            entry(Icon::Plus, words::new_archive(), Message::StartNewArchive),
+        ),
+    ];
+    let of_it = [entry(
+        Icon::Shield,
+        words::menu_test(),
+        Message::TestArchive,
+    )]
+    .into_iter()
+    .filter(|_| archive.why_nothing_comes_out().is_none())
+    .chain(shows)
+    .chain([entry(
+        Icon::Info,
+        words::menu_properties(),
+        Message::TellAboutTheArchive,
+    )])
+    .collect();
 
-    vec![
-        vec![
-            on(
-                commands::OPEN_ARCHIVE,
-                entry(
-                    Icon::FolderOpen,
-                    words::menu_open_archive(),
-                    Message::OpenArchiveChooser,
-                ),
-            ),
-            on(
-                commands::NEW_ARCHIVE,
-                entry(
-                    Icon::File,
-                    words::menu_new_archive(),
-                    Message::StartNewArchiveChooser,
-                ),
-            ),
-        ],
-        [entry(
-            Icon::Shield,
-            words::menu_test(),
-            Message::TestArchive,
-        )]
-        .into_iter()
-        .chain(shows)
-        .collect(),
+    with_something_in_each([
+        changes.into_iter().filter(|_| can_be_changed).collect(),
+        opens,
+        of_it,
         vec![entry(
             Icon::Settings,
             common::settings(),
@@ -188,7 +227,7 @@ pub(super) fn of_more(archive: &Archive) -> Menu {
             words::move_archive_to_bin(),
             Message::MoveArchiveToBin,
         )],
-    ]
+    ])
 }
 
 fn with_something_in_each<const MANY: usize>(groups: [Vec<Entry<Message>>; MANY]) -> Menu {

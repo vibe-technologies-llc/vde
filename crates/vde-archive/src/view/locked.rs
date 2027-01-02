@@ -1,94 +1,71 @@
 use std::rc::Rc;
 
-use vde_toolkit::{
-    Area, Button, Element, Ground, Password, Quick, Room, SecretTyping, Tone, widgets::Icon,
-};
+use vde_toolkit::{Button, Element, Password, Quick, SecretTyping, Tone, widgets::Icon};
+use vde_words::common;
 
-use super::{PASSWORD_KEY, bold, fixed, foot, nav, room, sign, small, snug, stretched};
+use super::{
+    PASSWORD_KEY, head, in_the_middle,
+    pane::{Pane, main_foot},
+    parts::{glyph, inset, title},
+    stretched, toned,
+};
 use crate::{
     app::{Archive, ArchiveApp, LockedState, Message},
     words,
 };
 
-pub(super) fn strip(locked: &LockedState) -> Element<Message> {
-    const FIELD: f32 = 210.0;
-    const AROUND: (f32, f32) = (10.0, 10.0);
+pub(super) fn pane(app: &ArchiveApp, locked: &LockedState) -> Pane {
+    let mut body = vec![
+        title(words::locked_title()),
+        inset(toned(words::locked_about(), Tone::Faint)),
+        Element::gap(12.0),
+        inset(password(locked)),
+    ];
 
-    let (told, tone) = if locked.is_wrong {
-        (words::password_wrong(), Tone::Danger)
-    } else {
-        (words::locked_strip(), Tone::Warning)
-    };
-
-    let row = Element::joined(vec![
-        snug("lock", sign(Icon::Lock, Tone::Warning)),
-        room(6.0),
-        stretched("why", bold(told, tone)),
-        room(12.0),
-        fixed("password", FIELD, password(locked)),
-        room(12.0),
-        snug("unlock", unlock(locked)),
-    ]);
-    let strip = Element::from(Area {
-        ground: Ground::Warning,
-        around: (8.0, 5.0),
-        ..Area::of("archive locked", row)
-    });
-
-    Element::stacked(vec![
-        Element::around(
-            AROUND.0,
-            0.0,
-            Element::stacked(vec![Element::gap(AROUND.1), strip]),
-        ),
-        Element::gap(2.0),
-    ])
-}
-
-pub(super) fn whole_page(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
-    const FIELD: f32 = 240.0;
-    const ABOVE_THE_MIDDLE: f32 = 40.0;
-
-    let Some(locked) = &archive.locked else {
-        return Element::Spread;
-    };
-    let told = if locked.is_wrong {
-        words::password_wrong()
-    } else {
-        ""
-    };
-
-    let asks = Element::stacked(vec![
-        Element::joined(vec![
-            fixed("password", FIELD, password(locked)),
-            room(8.0),
-            unlock(locked),
-        ]),
-        Element::with_room(
-            Room {
-                above: 5.0,
-                ..Room::default()
+    body.extend(what_is_said(app, locked).map(|(told, tone)| {
+        inset(Element::with_room(
+            vde_toolkit::Room {
+                above: 10.0,
+                ..vde_toolkit::Room::default()
             },
-            small(told, Tone::Danger),
-        ),
-    ]);
+            Element::apart(
+                7,
+                vec![
+                    glyph(Icon::Warning, tone),
+                    stretched("what is wrong", super::small(told, tone)),
+                ],
+            ),
+        ))
+    }));
 
+    Pane {
+        key: "locked",
+        body,
+        foot: main_foot(unlock(locked)),
+    }
+}
+
+pub(super) fn what_is_said(app: &ArchiveApp, locked: &LockedState) -> Option<(&'static str, Tone)> {
+    if locked.is_wrong {
+        Some((words::password_wrong(), Tone::Danger))
+    } else {
+        app.has_caps_lock
+            .then(|| (common::caps_lock_is_on(), Tone::Warning))
+    }
+}
+
+pub(super) fn page(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
     Element::stacked(vec![
-        nav(app, archive),
-        Element::Spread,
-        Element::Hollow(
+        head::of_the_archive(app, archive),
+        in_the_middle(vec![Element::Hollow(
             Icon::Lock,
-            words::locked_title().to_owned(),
             words::locked_names_hidden().to_owned(),
-        ),
-        Element::middle(asks),
-        Element::gap(ABOVE_THE_MIDDLE),
-        Element::Spread,
-        foot::view(app, archive),
+            words::locked_names_hidden_about().to_owned(),
+        )]),
     ])
 }
 
-fn password(locked: &LockedState) -> Element<Message> {
+pub(super) fn password(locked: &LockedState) -> Element<Message> {
     Element::from(Quick::Password(Password {
         typing: SecretTyping {
             key: PASSWORD_KEY.to_owned(),
@@ -102,12 +79,12 @@ fn password(locked: &LockedState) -> Element<Message> {
             entered: can_unlock(locked).then_some(Message::Unlock),
         },
         is_wrong: locked.is_wrong,
-        is_busy: false,
+        is_busy: locked.is_checked,
         show: Some(Message::TogglePasswordVisible),
     }))
 }
 
-fn unlock(locked: &LockedState) -> Element<Message> {
+pub(super) fn unlock(locked: &LockedState) -> Element<Message> {
     Element::Button(Button {
         text: words::unlock().to_owned(),
         icon: None,

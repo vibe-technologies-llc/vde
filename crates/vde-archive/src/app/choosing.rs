@@ -113,7 +113,7 @@ impl ArchiveApp {
                 if for_new_archive {
                     let is_one_file = matches!(chosen.paths.as_slice(), [only] if only.is_file());
 
-                    post.send(Message::Compresses(chosen.paths, is_one_file));
+                    post.send(Message::AddsToTheNew(tab, chosen.paths, is_one_file));
                 } else {
                     post.send(Message::Add(tab, chosen.paths, folder));
                 }

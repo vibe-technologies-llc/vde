@@ -33,12 +33,8 @@ impl ArchiveApp {
                 Message::OpenArchiveChooser,
             )
             .on(OPEN_ARCHIVE),
-            Command::new(
-                Icon::File,
-                words::menu_new_archive(),
-                Message::StartNewArchiveChooser,
-            )
-            .on(NEW_ARCHIVE),
+            Command::new(Icon::File, words::new_archive(), Message::StartNewArchive)
+                .on(NEW_ARCHIVE),
             Command::new(Icon::Plus, words::new_tab(), Message::NewTab)
                 .on(control(Key::Letter('t'))),
             Command::new(Icon::Close, words::close_tab(), Message::CloseTheTab)
@@ -63,18 +59,39 @@ impl ArchiveApp {
         let undo = Command::new(Icon::Undo, common::undo(), Message::UndoLast)
             .on(Chord::new(Modifiers::CONTROL, Key::Letter('z')));
 
-        if archive.is_empty() {
+        if archive.path.is_none() {
             let paste = Command::new(Icon::Paste, common::paste(), Message::Paste).on(PASTE);
 
-            return vec![undo, paste];
+            let mut all = vec![undo, paste];
+
+            if archive.making.is_some() {
+                all.push(Command::new(
+                    Icon::Plus,
+                    words::menu_add_files(),
+                    Message::AddToTheNew,
+                ));
+
+                if !archive.chosen.is_empty() {
+                    all.push(
+                        Command::new(Icon::Minus, words::remove(), Message::RemoveFromTheNew)
+                            .on(DELETE),
+                    );
+                }
+
+                if !archive.folder.as_os_str().is_empty() {
+                    all.push(Command::new(Icon::Above, words::go_up(), Message::GoUp).on(GO_UP));
+                }
+            }
+
+            return all;
         }
 
         let mut all = vec![
             undo,
             Command::new(
                 Icon::Fetch,
-                self.extract_to_downloads(),
-                Message::Extract(Where::Downloads, false),
+                self.extract_there(),
+                Message::Extract(Where::There, false),
             )
             .on(EXTRACT),
             Command::new(
@@ -119,8 +136,8 @@ impl ArchiveApp {
         all
     }
 
-    pub fn extract_to_downloads(&self) -> String {
-        words::extract_to_folder(vde_work::name_of(&self.downloads))
+    pub fn extract_there(&self) -> String {
+        words::extract_to_folder(vde_work::name_of(self.destination()))
     }
 }
 

@@ -19,11 +19,15 @@ impl ArchiveApp {
 
         self.prefs = read.prefs;
         self.downloads = read.folder;
+        self.places = read.places;
 
         match launch {
             Launch::Empty => {}
             Launch::Open(path) => self.open_archive(path, desk),
-            Launch::Pack(sources) => worker::look_at_sources(sources, desk.post()),
+
+            Launch::Pack(sources) => {
+                worker::look_at_sources(sources, Message::Compresses, desk.post());
+            }
 
             #[cfg(test)]
             Launch::MadeUp => {}
@@ -41,6 +45,7 @@ impl ArchiveApp {
 
         if let Some(tab) = known {
             self.tabs.focus(tab);
+            self.looks_there(desk);
             return;
         }
 
@@ -74,6 +79,7 @@ impl ArchiveApp {
 
         self.open.insert(tab, archive);
         self.read_anew(tab, desk);
+        self.looks_there(desk);
     }
 
     pub(super) fn read_anew(&mut self, tab: TabId, desk: &Desk<Message>) {
@@ -231,6 +237,7 @@ impl Archive {
         if std::mem::take(&mut self.is_read_anew) {
             self.to_choose.extend(self.chosen_paths());
             self.tree.clear();
+            self.photos = None;
         }
     }
 }

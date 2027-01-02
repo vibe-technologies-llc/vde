@@ -1,4 +1,9 @@
-use std::{path::PathBuf, sync::Arc, thread, time::Instant};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use jiff::ZonedDateTime;
 use vde_programs::{Openers, open};
@@ -7,11 +12,11 @@ use vde_words::{common, sized};
 use vde_work::name_of;
 
 use super::{
-    ActiveDialog, Archive, ArchiveApp, Hindrance, Message, PreviewState, Properties, archive::Stop,
-    folder_of,
+    ActiveDialog, Archive, ArchiveApp, Ended, Hindrance, Message, PreviewState, Properties,
+    archive::Stop, folder_of,
 };
 use crate::{
-    tree::Node,
+    tree::{Node, is_photo_previewable, is_text_previewable},
     view, words,
     worker::{self, PreviewContent},
 };
@@ -106,8 +111,40 @@ impl ArchiveApp {
             pick => archive.is_picked(&pick, count),
         }
 
-        if self.shown().preview.is_some() {
-            self.show_a_preview(desk);
+        let archive = self.shown_mut();
+
+        if !matches!(archive.ended, Some(Ended::Failed(_))) {
+            archive.ended = None;
+        }
+
+        self.previews_what_is_chosen(desk);
+    }
+
+    fn previews_what_is_chosen(&mut self, desk: &Desk<Message>) {
+        const LET_GO_ON: Duration = Duration::from_millis(70);
+
+        let has_room = !self.is_narrow();
+        let archive = self.shown_mut();
+
+        let chosen = archive.only_chosen_file().filter(|node| {
+            has_room
+                && archive.looks_into_one_at_once()
+                && (is_photo_previewable(&node.name) || is_text_previewable(&node.name))
+        });
+
+        let is_shown = archive
+            .preview
+            .as_ref()
+            .is_some_and(|preview| chosen.is_some_and(|node| node.path == preview.path));
+
+        if is_shown {
+            return;
+        }
+
+        if chosen.is_some() && archive.locked.is_none() {
+            self.show_a_preview(LET_GO_ON, desk);
+        } else {
+            archive.close_preview();
         }
     }
 
@@ -156,13 +193,16 @@ impl ArchiveApp {
         if self.shown().locked.is_some() {
             Self::says_why_not(Some(Hindrance::Locked), desk);
         } else if !self.shown_mut().close_preview() {
-            self.show_a_preview(desk);
+            self.show_a_preview(Duration::ZERO, desk);
         }
     }
 
-    fn show_a_preview(&mut self, desk: &Desk<Message>) {
+    fn show_a_preview(&mut self, waits: Duration, desk: &Desk<Message>) {
         let archive = self.shown_mut();
-        let Some(entry) = archive.only_chosen_file().map(|node| node.path.clone()) else {
+        let Some((entry, size, changed)) = archive
+            .only_chosen_file()
+            .map(|node| (node.path.clone(), node.size, node.last_changed()))
+        else {
             return;
         };
         let Some(path) = archive.path.clone() else {
@@ -177,6 +217,8 @@ impl ArchiveApp {
         archive.preview = Some(PreviewState {
             id,
             name: name_of(&entry),
+            size,
+            changed,
             path: entry.clone(),
             loading: true,
             content: PreviewContent::Unavailable,
@@ -187,7 +229,7 @@ impl ArchiveApp {
             path,
             entry,
             archive.password.clone(),
-            heeded,
+            (heeded, waits),
             desk.post(),
         );
     }

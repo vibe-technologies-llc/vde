@@ -1,6 +1,5 @@
 use std::{
     path::{Path, PathBuf},
-    rc::Rc,
     sync::atomic::AtomicBool,
 };
 
@@ -16,7 +15,11 @@ impl Archive {
         self.arranging_stop = None;
         self.arranging_id = worker::next_work_number();
 
-        let arranging = self.tree.arranging(&self.folder, &self.search);
+        let arranging = if self.is_an_album() {
+            self.tree.arranging(&self.folder, "").by_day()
+        } else {
+            self.tree.arranging(&self.folder, &self.search)
+        };
 
         if arranging.count() > MOST_AT_ONCE {
             let stop = Stop::default();
@@ -29,23 +32,18 @@ impl Archive {
     }
 
     pub(super) fn are_arranged(&mut self, rows: Vec<usize>) {
-        let mut places = vec![None; self.tree.nodes.len()];
-
-        for (place, id) in rows.iter().enumerate() {
-            places[*id] = Some(place);
-        }
-
-        let before = std::mem::replace(&mut self.tree.shown, Rc::new(rows));
+        let before = self.tree.is_shown_as(rows);
         let to_choose: Vec<usize> = std::mem::take(&mut self.to_choose)
             .iter()
-            .filter_map(|path| places[self.tree.id_of(path)?])
+            .filter_map(|path| self.tree.place_of(path))
             .collect();
 
         self.arranging_stop = None;
+        self.was_arranged = true;
         self.listed_as = Some(self.key_of_what_is_asked_for());
         self.is_chosen_anew(if to_choose.is_empty() {
             self.chosen
-                .moved(|place| places.get(*before.get(place)?).copied().flatten())
+                .moved(|place| self.tree.place_of_the(*before.get(place)?))
         } else {
             Chosen::these(to_choose)
         });

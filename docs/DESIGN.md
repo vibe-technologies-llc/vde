@@ -343,6 +343,10 @@ thin rails, and lie flat.
   the one that is gone to a stronger one with an edge, and what is chosen that of the accent; on white paper both are as bright as the paper, and the letters stay black.
 - **Nothing here yet**: an icon, a bold line, and a quiet one that says what will come here or what to do.
 - **A message** of a program stands at the foot of its window, in the middle, over nothing that is pressed. A click on it puts it away.
+- **Where something goes** lies at the right of what it comes from, in Archives 280 wide on an `Area` of `Ground::Bar`: the folder as a drop-down, what is in it already at half strength, and
+  between that, in `accent` and where its name puts it, what will come. Then how much room there is, as a line of 3 with what is needed in `accent`, or in `danger` where it is too much, and the
+  main button in the foot. The same place asks for the password, shows how far it is and tells how it ended. In a narrow window it is the foot.
+- **Each row tells how far it is** while many things are worked on: a tick in `success`, or a line of 3 with its share, and what still waits is at half strength (`Line::ends_with`).
 - **What a window works on** shows in its foot (`Ground::Foot`, a line above it): what is done, how far it is and how long it takes, with Cancel at the end. What is
   above it can be used meanwhile. When it is done the foot says so, with what to do next.
 - **What takes long** goes on without its window. Closing it offers "Keep going" first, then "Stop and close", then "Not now". The taskbar shows how far it is and how fast it goes,

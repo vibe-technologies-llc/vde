@@ -1,6 +1,6 @@
 use std::{
     cmp::Ordering as Order,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::OsString,
     path::{Component, Path, PathBuf},
     rc::Rc,
@@ -8,6 +8,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use vde_packing::{Listed, Sort};
@@ -47,6 +48,7 @@ pub struct Node {
 pub struct Summary {
     pub file_count: u64,
     pub unpacked_bytes: u64,
+    pub packed_bytes: u64,
     pub has_locked_entries: bool,
     pub has_packed_sizes: bool,
 }
@@ -59,6 +61,9 @@ pub struct ArchiveTree {
     pub sort_by: SortBy,
     pub is_falling: bool,
     pub summary: Summary,
+    pub places: Rc<Vec<Option<usize>>>,
+    unfolded: HashSet<PathBuf>,
+    unfolded_last: Option<(PathBuf, Instant)>,
     lookup: HashMap<(Option<usize>, OsString), usize>,
     shown_nodes: usize,
 }
@@ -66,6 +71,7 @@ pub struct ArchiveTree {
 pub struct Arranging {
     nodes: Arc<Vec<Arc<Node>>>,
     among: Option<Vec<usize>>,
+    unfolded: HashSet<usize>,
     sort_by: SortBy,
     is_falling: bool,
     query: String,
@@ -86,8 +92,51 @@ impl ArchiveTree {
         *self = Self {
             sort_by: self.sort_by,
             is_falling: self.is_falling,
+            unfolded: std::mem::take(&mut self.unfolded),
             ..Self::default()
         };
+    }
+
+    pub fn is_shown_as(&mut self, rows: Vec<usize>) -> Rc<Vec<usize>> {
+        let mut places = vec![None; self.nodes.len()];
+
+        for (place, id) in rows.iter().enumerate() {
+            places[*id] = Some(place);
+        }
+
+        self.places = Rc::new(places);
+        std::mem::replace(&mut self.shown, Rc::new(rows))
+    }
+
+    pub fn place_of_the(&self, id: usize) -> Option<usize> {
+        self.places.get(id).copied().flatten()
+    }
+
+    pub fn unfolded(&self) -> HashSet<usize> {
+        self.unfolded
+            .iter()
+            .filter_map(|folder| self.id_of(folder))
+            .collect()
+    }
+
+    pub fn turns(&mut self, folder: PathBuf) {
+        if !self.unfolded.remove(&folder) {
+            self.unfolded.insert(folder.clone());
+            self.unfolded_last = Some((folder, Instant::now()));
+        }
+    }
+
+    pub fn just_unfolded(&self) -> Option<PathBuf> {
+        const COMES_WITHIN: Duration = Duration::from_millis(400);
+
+        self.unfolded_last
+            .as_ref()
+            .filter(|(_, when)| when.elapsed() < COMES_WITHIN)
+            .map(|(folder, _)| folder.clone())
+    }
+
+    pub fn above(&self, node: &Node) -> impl Iterator<Item = &Arc<Node>> {
+        std::iter::successors(node.parent, |id| self.nodes[*id].parent).map(|id| &self.nodes[id])
     }
 
     pub fn insert_batch(&mut self, batch: Vec<Kinded>) {
@@ -130,12 +179,16 @@ impl ArchiveTree {
             .map_or(&[], |id| self.nodes[id].children.as_slice())
     }
 
-    pub fn size_within(&self, folder: &Path) -> u64 {
+    pub fn sizes_within(&self, folder: &Path) -> (u64, u64) {
         if folder.as_os_str().is_empty() {
-            return self.summary.unpacked_bytes;
+            return (self.summary.unpacked_bytes, self.summary.packed_bytes);
         }
 
-        self.id_of(folder).map_or(0, |id| self.nodes[id].size)
+        self.id_of(folder).map_or((0, 0), |id| {
+            let node = &self.nodes[id];
+
+            (node.size, node.packed)
+        })
     }
 
     pub fn at(&self, place: usize) -> Option<&Arc<Node>> {
@@ -143,9 +196,7 @@ impl ArchiveTree {
     }
 
     pub fn place_of(&self, path: &Path) -> Option<usize> {
-        let id = self.id_of(path)?;
-
-        self.shown.iter().position(|shown| *shown == id)
+        self.place_of_the(self.id_of(path)?)
     }
 
     pub fn smallest_locked(&self) -> Option<&Arc<Node>> {
@@ -160,8 +211,15 @@ impl ArchiveTree {
 
         self.shown_nodes = self.nodes.len();
 
+        let unfolded = if query.is_empty() {
+            self.unfolded()
+        } else {
+            HashSet::new()
+        };
+
         Arranging {
             nodes: Arc::clone(&self.nodes),
+            unfolded,
             among: query.is_empty().then(|| self.within(folder).to_vec()),
             sort_by: self.sort_by,
             is_falling: self.is_falling,
@@ -304,6 +362,7 @@ impl ArchiveTree {
 
         self.summary.file_count += 1;
         self.summary.unpacked_bytes = self.summary.unpacked_bytes.saturating_add(size);
+        self.summary.packed_bytes = self.summary.packed_bytes.saturating_add(packed);
         self.summary.has_locked_entries |= node.is_locked;
 
         self.tell_those_above(parent, |above| {
@@ -320,6 +379,7 @@ impl ArchiveTree {
 
         self.summary.file_count -= 1;
         self.summary.unpacked_bytes = self.summary.unpacked_bytes.saturating_sub(size);
+        self.summary.packed_bytes = self.summary.packed_bytes.saturating_sub(packed);
 
         self.tell_those_above(parent, |above| {
             above.size = above.size.saturating_sub(size);
@@ -343,27 +403,68 @@ impl ArchiveTree {
 }
 
 impl Arranging {
+    pub fn by_day(self) -> Self {
+        Self {
+            unfolded: HashSet::new(),
+            sort_by: SortBy::Changed,
+            is_falling: false,
+            ..self
+        }
+    }
+
     pub fn count(&self) -> usize {
-        self.among.as_ref().map_or(self.nodes.len(), Vec::len)
+        let Some(among) = &self.among else {
+            return self.nodes.len();
+        };
+        let below = self
+            .unfolded
+            .iter()
+            .map(|id| self.nodes[*id].children.len());
+
+        among.len() + below.sum::<usize>()
     }
 
     pub fn rows(self, stop: &AtomicBool) -> Option<Vec<usize>> {
-        let mut rows = match self.among {
-            Some(ref among) => among.clone(),
+        let mut rows = Vec::new();
 
-            None => self
-                .nodes
-                .iter()
-                .take_while(|_| goes_on(stop).is_some())
-                .filter(|node| node.folded.contains(&self.query))
-                .map(|node| node.id)
-                .collect(),
-        };
+        if let Some(among) = &self.among {
+            self.lays_out(among, stop, &mut rows)?;
+            return Some(rows);
+        }
 
+        rows = self
+            .nodes
+            .iter()
+            .take_while(|_| goes_on(stop).is_some())
+            .filter(|node| node.folded.contains(&self.query))
+            .map(|node| node.id)
+            .collect();
         goes_on(stop)?;
-        rows.sort_by(|left, right| self.order(&self.nodes[*left], &self.nodes[*right]));
+        self.sorts(&mut rows);
         goes_on(stop)?;
         Some(rows)
+    }
+
+    fn lays_out(&self, among: &[usize], stop: &AtomicBool, rows: &mut Vec<usize>) -> Option<()> {
+        goes_on(stop)?;
+
+        let mut level = among.to_vec();
+
+        self.sorts(&mut level);
+
+        for id in level {
+            rows.push(id);
+
+            if self.unfolded.contains(&id) {
+                self.lays_out(&self.nodes[id].children, stop, rows)?;
+            }
+        }
+
+        Some(())
+    }
+
+    fn sorts(&self, rows: &mut [usize]) {
+        rows.sort_by(|left, right| self.order(&self.nodes[*left], &self.nodes[*right]));
     }
 
     fn order(&self, left: &Node, right: &Node) -> Order {
@@ -382,14 +483,13 @@ impl Arranging {
 
         let order = order.then_with(by_name);
 
-        right
-            .is_folder
-            .cmp(&left.is_folder)
-            .then(if self.is_falling {
-                order.reverse()
-            } else {
-                order
-            })
+        let folders_first = right.is_folder.cmp(&left.is_folder);
+
+        folders_first.then(if self.is_falling {
+            order.reverse()
+        } else {
+            order
+        })
     }
 }
 

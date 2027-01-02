@@ -839,16 +839,19 @@ something was left out, or that holds the archive, stays. `tar.zst` is written b
 what is left is written in Huffman codes and states (`huffman.rs`, `states.rs`) with a sum of the whole. A frame is worked out on a thread of its own, and frames follow one another, as the
 format allows. The three levels are smaller than `zstd -1`, `-3` and `-9` on a tree of sources and on programs, and slower.
 
-**To compress is one dialog for all** (`vde-compress`). It holds what is chosen, the dialog itself and the card that tells how far it is, and hands back an order for `vde-work`. Only
-the format and the level are remembered, in `compress.toml` of the state folder, never a password.
+**To compress has one set of options for all** (`vde-compress`). It holds what is chosen, draws it as the dialog of Files (`view.rs`) or as the side of a new archive in Archives (`pane.rs`) out of
+the same parts, and hands back an order for `vde-work`. Only the format and the level are remembered, in `compress.toml` of the state folder, never a password.
 
 **`vde-archive` opens an archive as a folder is opened, unpacks it and makes new ones.** Each tab holds one archive with its own
 listing, place, choice and work, and whatever a thread sends back carries a number that is given once in the running program, so
 that it finds its tab, or is dropped where that one has gone on. The listing streams in from a worker thread and is kept whole
-(`tree.rs`), while the rows (`Element::Many`) are those of one folder, or of all below it while something is searched for. A file is
+(`tree.rs`), while the rows (`Element::Many`) are those of one folder and of those unfolded in it, or of all below it while something is searched for. A file is
 previewed without unpacking the rest, or opened from a private session folder. Archives that can be written are edited with
-an undo through the bin, and entries are dragged out lazily over Wayland so nothing is unpacked until dropped. Work goes on in the foot of
-its tab. The icons of kinds are drawn by `DrawnIcons` of `vde-programs`, which `vde-files` uses too. Such a drag says that its files are only made when
+an undo through the bin, and entries are dragged out lazily over Wayland so nothing is unpacked until dropped. Beside the archive lies where it goes
+(`app/destination.rs`): what is in that folder already and how much room is there, read once by a thread when the folder is chosen and when something has come
+into it. While it is unpacked, `Watching::wrote` tells each file that is begun and its bytes once they are in place, gathered every 80 ms at most, and
+`app/reach.rs` sums them up for every folder above, so that each row knows how far it is by a look into a map. A new archive is a tab of its own, listed from the
+drive by the same tree. A folder that holds mostly photos is an album by day (`app/album.rs`), where a single entry can be read without the rest or the archive is small. The icons of kinds are drawn by `DrawnIcons` of `vde-programs`, which `vde-files` uses too. Such a drag says that its files are only made when
 asked for, so that who takes the drop waits for them longer than for files that are there. What is opened from inside loses the right
 to run, and what is started by its ending or is a binary program is not opened at all. Undo moves the changed archive to the bin
 before the former one comes back. A listing of more than two thousand entries is searched and sorted on a thread of its own, and the
@@ -2020,7 +2023,7 @@ vde-document          a text being edited: rope, selection, undo, search and wra
 vde-syntax            what in a program or a file of data is what, line by line, in 40 languages; no drawing
 vde-packing           ZIP, 7z and tar with their ways of squeezing, listed, unpacked and made; no drawing
   └── vde-apart           (below)
-vde-compress          the dialog that asks how to compress, for vde-files and vde-archive, and the card of how far it is
+vde-compress          how to compress, asked in the dialog of vde-files and in a tab of vde-archive
   ├── vde-toolkit         (above)
   └── vde-work            what is done with files, and how far it is; no drawing
 vde-load              what runs and what it uses, from /proc and /sys, as programs

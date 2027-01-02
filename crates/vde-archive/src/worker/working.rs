@@ -1,5 +1,4 @@
 use std::{
-    ffi::OsString,
     fs::{self},
     io,
     path::{Path, PathBuf},
@@ -31,7 +30,7 @@ use crate::{app::Message, error::Failure, words};
 pub fn start_unpack(
     number: u64,
     archive: PathBuf,
-    into: PathBuf,
+    (into, in_a_new_folder): (PathBuf, bool),
     (chosen, needed): (Option<Vec<PathBuf>>, u64),
     password: Option<Secret>,
     move_to_bin: Option<Bin>,
@@ -49,7 +48,7 @@ pub fn start_unpack(
             ProgressWatcher::new(number, Arc::clone(&stop), post.clone(), Arc::clone(&behind));
         let outcome = run_unpack(
             &archive,
-            &into,
+            (&into, in_a_new_folder),
             (chosen.as_deref(), needed),
             password.as_ref(),
             move_to_bin.as_ref(),
@@ -182,7 +181,7 @@ pub fn start_edit(
 
 pub(super) fn run_unpack(
     archive: &Path,
-    into: &Path,
+    (into, in_a_new_folder): (&Path, bool),
     (chosen, needed): (Option<&[PathBuf]>, u64),
     password: Option<&Secret>,
     move_to_bin: Option<&Bin>,
@@ -217,20 +216,38 @@ pub(super) fn run_unpack(
         Err(error) => return map_work_error(error),
     };
 
-    let goods: Vec<(PathBuf, OsString)> = match (chosen, &unpacked.top) {
+    let wanted = name_without_ending(name);
+    let moved = match (chosen, &unpacked.top) {
+        (Some(chosen), _) if in_a_new_folder => gathered(&staging, chosen, into)
+            .and_then(|folder| {
+                move_to_free(&folder, into, &wanted).inspect_err(|_| {
+                    let _ = fs::remove_dir_all(&folder);
+                })
+            })
+            .map(|folder| vec![folder]),
+
         (Some(chosen), _) => chosen
             .iter()
-            .map(|entry| (staging.join(entry), entry))
-            .filter(|(source, _)| fs::symlink_metadata(source).is_ok())
-            .filter_map(|(source, entry)| Some((source, entry.file_name()?.to_owned())))
+            .filter(|entry| fs::symlink_metadata(staging.join(entry)).is_ok())
+            .filter_map(|entry| Some((staging.join(entry), entry.file_name()?)))
+            .map(|(source, name)| move_to_free(&source, into, name))
             .collect(),
-        (None, Top::One(top)) => vec![(staging.join(top), top.clone())],
-        (None, Top::Several) => vec![(staging.clone(), name_without_ending(name))],
+
+        (None, Top::One(top)) => move_to_free(&staging.join(top), into, top).map(|top| vec![top]),
+
+        (None, Top::Several) if in_a_new_folder => {
+            move_to_free(&staging, into, &wanted).map(|folder| vec![folder])
+        }
+
+        (None, Top::Several) => fs::read_dir(&staging).and_then(|all| {
+            all.map(|entry| {
+                let entry = entry?;
+
+                move_to_free(&entry.path(), into, &entry.file_name())
+            })
+            .collect()
+        }),
     };
-    let moved: io::Result<Vec<PathBuf>> = goods
-        .iter()
-        .map(|(source, wanted)| move_to_free(source, into, wanted))
-        .collect();
     let _ = fs::remove_dir_all(&staging);
 
     let results = match moved {
@@ -348,6 +365,33 @@ pub(super) fn run_edit(
         archive: asked.to_path_buf(),
         undo,
         summary,
+    }
+}
+
+fn gathered(staging: &Path, chosen: &[PathBuf], into: &Path) -> io::Result<PathBuf> {
+    let folder = into.join(format!(
+        ".vde-archive-part-{}-{}",
+        process::id(),
+        next_work_number()
+    ));
+
+    fs::create_dir(&folder)?;
+
+    let moved: io::Result<Vec<PathBuf>> = chosen
+        .iter()
+        .filter(|entry| fs::symlink_metadata(staging.join(entry)).is_ok())
+        .filter_map(|entry| Some((staging.join(entry), entry.file_name()?)))
+        .map(|(source, name)| move_to_free(&source, &folder, name))
+        .collect();
+
+    match moved {
+        Ok(_) => Ok(folder),
+
+        Err(error) => {
+            let _ = fs::remove_dir_all(&folder);
+
+            Err(error)
+        }
     }
 }
 

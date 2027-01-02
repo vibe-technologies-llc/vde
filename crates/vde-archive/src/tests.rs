@@ -2,9 +2,11 @@ mod guarded;
 mod shown;
 
 use std::{
+    cell::RefCell,
     env, fs,
     path::{Path, PathBuf},
     process,
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -21,12 +23,13 @@ use vde_toolkit::{Chosen, Desk};
 
 use crate::{
     app::{
-        Archive, ArchiveApp, Ended, FaultKind, Launch, LockedState, Message, PreviewState,
-        WorkingState,
+        Archive, ArchiveApp, Ended, FaultKind, Launch, LockedState, Message, Pace, PreviewState,
+        Reach, WorkingState,
     },
+    prefs::Place,
     tree::Kinded,
     words,
-    worker::{PreviewContent, Recent, WorkProgress},
+    worker::{Lying, PreviewContent, Recent, There, WorkProgress},
 };
 
 pub struct Scratch(PathBuf);
@@ -110,12 +113,51 @@ pub fn is_read(app: &ArchiveApp) -> bool {
         && !app.shown().is_arranging()
 }
 
+fn in_the_downloads(kinds: &Mimes) -> There {
+    const GB: u64 = 1_000_000_000;
+
+    let mut lying: Vec<Lying> = [
+        ("Boat papers", true),
+        ("Fonts", true),
+        ("Music from Nora", true),
+        ("Rental contract.pdf", false),
+        ("Trailer test.mp4", false),
+    ]
+    .into_iter()
+    .map(|(name, is_folder)| Lying::named(name.to_owned(), is_folder, kinds))
+    .collect();
+
+    lying.sort_by(|one, other| one.folded.cmp(&other.folded));
+
+    There {
+        lying,
+        free: 187 * GB,
+        whole: 470 * GB,
+        drive: None,
+    }
+}
+
 pub fn with(archive: Archive) -> ArchiveApp {
     let mut app = ArchiveApp::new(Launch::MadeUp);
 
     let tab = app.tabs.focused().id;
 
     app.downloads = PathBuf::from("/home/ines/Downloads");
+    app.places = [
+        ("Downloads", "folder-download"),
+        ("Documents", "folder-documents"),
+        ("Pictures", "folder-pictures"),
+        ("Desktop", "user-desktop"),
+    ]
+    .map(|(name, icon)| Place {
+        path: Path::new("/home/ines").join(name),
+        icon,
+    })
+    .into();
+    app.there = Some((
+        app.downloads.clone(),
+        Arc::new(in_the_downloads(&app.kinds)),
+    ));
 
     if let Some(named) = app.tabs.tab_mut(tab) {
         named.rename(&archive.title());
@@ -151,7 +193,7 @@ fn arranged(mut archive: Archive) -> Archive {
         .rows(&Default::default())
         .unwrap();
 
-    archive.tree.shown = rows.into();
+    archive.tree.is_shown_as(rows);
     archive
 }
 
@@ -269,6 +311,23 @@ pub fn lisbon() -> Archive {
     arranged(archive)
 }
 
+pub fn full_of(files: usize) -> Archive {
+    let mut archive = Archive::of(PathBuf::from("/home/ines/Backups/Harbour.zip"));
+    let all = (0..files)
+        .map(|nth| {
+            kinded(entry(
+                &format!("Plan {nth:05} of the harbour.txt"),
+                nth as u64 * 731,
+            ))
+        })
+        .collect();
+
+    archive.kind = Some(Kind::Zip);
+    archive.archive_bytes = 90_000_000;
+    archive.tree.insert_batch(all);
+    arranged(archive)
+}
+
 pub fn photos() -> Archive {
     let mut archive = lisbon();
 
@@ -289,15 +348,59 @@ pub fn found() -> Archive {
 }
 
 pub fn extracting() -> Archive {
+    const MB: u64 = 1_000_000;
+
     let mut archive = lisbon();
+
+    let needed = archive.tree.summary.unpacked_bytes;
+
+    let mut reach = Reach::default();
+    let mut pace = Pace::default();
+    let began = Instant::now() - Duration::from_secs(10);
+
+    let done: Vec<(PathBuf, u64)> = archive
+        .tree
+        .nodes
+        .iter()
+        .filter(|node| !node.is_folder && node.parent.is_some())
+        .map(|node| {
+            let is_halfway = node.path.starts_with("Videos");
+
+            (
+                node.path.clone(),
+                if is_halfway { 63 * MB } else { node.size },
+            )
+        })
+        .collect();
+
+    reach.hears(&archive.tree, &done);
+
+    let speeds = [9, 21, 26, 25, 19, 20, 22, 31, 37, 36, 38, 34, 33, 24, 30];
+    let whole: u64 = speeds.iter().sum();
+    let mut sum = 0;
+
+    for (at, speed) in speeds.iter().enumerate() {
+        for step in 0..4_u64 {
+            let after = Duration::from_millis(at as u64 * 727 + step * 182);
+            let heard = sum + speed * step / 4;
+
+            pace.hears(began + after, heard * reach.written / whole, needed);
+        }
+
+        sum += speed;
+    }
 
     archive.working = Some(WorkingState {
         progress: Some(WorkProgress {
-            done: 186_000_000,
-            whole: 437_000_000,
-            current: "Videos/Sunset from the ferry.mp4".to_owned(),
-            started: Instant::now() - Duration::from_millis(9_200),
+            done: reach.written,
+            whole: needed,
+            current: "Sunset from the ferry.mp4".to_owned(),
+            heard: Instant::now(),
+            written: Vec::new(),
         }),
+        reach: Some(Rc::new(RefCell::new(reach))),
+        needed,
+        pace,
         ..WorkingState::begun(
             words::unpacking_to("Downloads"),
             Some(PathBuf::from("/home/ines/Downloads")),
@@ -312,7 +415,7 @@ pub fn extracted() -> Archive {
     archive.ended = Some(Ended::Extracted {
         results: vec![PathBuf::from("/home/ines/Downloads/Lisbon spring")],
         into: PathBuf::from("/home/ines/Downloads"),
-        files: 148,
+        files: 75,
         left_out: 0,
         binned: None,
     });
@@ -405,6 +508,85 @@ pub fn damaged() -> Archive {
     archive
 }
 
+pub fn unfolded() -> Archive {
+    let mut archive = lisbon();
+
+    archive.tree.turns(PathBuf::from("Photos"));
+
+    let mut archive = arranged(archive);
+
+    let places: Vec<usize> = [
+        "Photos/Breakfast on the terrace.jpg",
+        "Photos/Ferry to Cacilhas.jpg",
+    ]
+    .iter()
+    .map(|path| archive.tree.place_of(Path::new(path)).unwrap())
+    .collect();
+
+    archive.is_chosen_anew(Chosen::these(places));
+    archive
+}
+
+pub fn website() -> Archive {
+    const KB: u64 = 1_000;
+    const MB: u64 = 1_000_000;
+
+    let mimes = Mimes::load();
+    let mut archive = Archive::of(PathBuf::from("/home/ines/Backups/website-backup.tar.zst"));
+    let all = [
+        (
+            "assets with every picture in all sizes, also those that are not used anymore/a.png",
+            1_800 * MB,
+            1_700 * MB,
+        ),
+        (
+            "Ljósmyndir frá hátíðinni í Norðurfirði/a.jpg",
+            412 * MB,
+            409 * MB,
+        ),
+        ("Переводы и старые версии страниц/a.txt", 61 * MB, 12 * MB),
+        ("posts/a.md", 22 * MB, 4_100 * KB),
+        (
+            "about-the-festival-and-everyone-who-helped-in-2024-2025-and-2026.html",
+            84 * KB,
+            17 * KB,
+        ),
+        ("archive.html", 31 * KB, 6 * KB),
+        ("contact.html", 12 * KB, 3 * KB),
+        (
+            "export of all subscribers before the move to the new server.csv",
+            9_400 * KB,
+            1_200 * KB,
+        ),
+        ("index.html", 48 * KB, 9 * KB),
+        ("港祭りのポスター案_最終版_横長.png", 96 * MB, 95 * MB),
+        ("readme.txt", 4 * KB, 2 * KB),
+        (
+            "Skagen Sans Variable with all weights.ttf",
+            1_100 * KB,
+            640 * KB,
+        ),
+        ("sitemap.xml", 212 * KB, 11 * KB),
+        ("theme.zip", 2_200 * KB, 2_200 * KB),
+        ("translations.json", 310 * KB, 44 * KB),
+        ("video.html", 9 * KB, 2 * KB),
+        ("welcome.html", 11 * KB, 3 * KB),
+    ];
+
+    archive.kind = Some(Kind::TarZstd);
+    archive.archive_bytes = 2_300 * MB;
+    archive.tree.insert_batch(
+        all.into_iter()
+            .map(|(name, size, packed)| of(name, (size, packed), (2026, 12, 28), (18, 20), &mimes))
+            .collect(),
+    );
+
+    let mut archive = arranged(archive);
+
+    archive.is_chosen_anew(Chosen::only(4));
+    archive
+}
+
 pub fn previewed() -> Archive {
     let mut archive = lisbon();
     let path = PathBuf::from("Packing list.txt");
@@ -415,6 +597,8 @@ pub fn previewed() -> Archive {
     archive.preview = Some(PreviewState {
         id: 1,
         name: "Packing list.txt".to_owned(),
+        size: 2_000,
+        changed: archive.tree.at(place).and_then(|node| node.changed),
         path,
         loading: false,
         content: PreviewContent::Text(
@@ -426,13 +610,19 @@ pub fn previewed() -> Archive {
 
 pub fn nothing_open() -> ArchiveApp {
     let mut app = with(Archive::default());
+
+    app.recent = opened_before();
+    app
+}
+
+pub fn opened_before() -> Vec<Recent> {
     let recent = |path: &str, kind: &str, hours_ago: i64| Recent {
         path: Path::new("/home/ines").join(path),
         kind: Some(Arc::from(kind)),
         opened: Some(jiff::Timestamp::now() - jiff::SignedDuration::from_hours(hours_ago)),
     };
 
-    app.recent = vec![
+    vec![
         recent("Downloads/Lisbon spring.zip", "application/zip", 0),
         recent("Documents/Diary.7z", "application/x-7z-compressed", 24),
         recent(
@@ -440,21 +630,43 @@ pub fn nothing_open() -> ArchiveApp {
             "application/x-zstd-compressed-tar",
             24 * 4,
         ),
-    ];
-    app
+    ]
 }
 
 pub fn new_archive() -> ArchiveApp {
-    let mut app = with(Archive::default());
+    const MB: u64 = 1_000_000;
 
-    app.compress = Some(Compress::of(
-        ["Garden plans", "Beds", "Notes.txt"]
-            .map(|name| Path::new("/home/ines/Documents").join(name))
+    let mimes = Mimes::load();
+    let documents = PathBuf::from("/home/ines/Documents");
+    let mut archive = Archive::making(Compress::of(
+        ["Drawings", "Photos of the beds", "Seeds and dates.ods"]
+            .map(|name| documents.join(name))
             .to_vec(),
-        PathBuf::from("/home/ines/Documents"),
+        documents,
         "Garden plans".to_owned(),
     ));
-    app
+    let all = [
+        ("Drawings/Beds.svg", 61 * MB, (2026, 12, 30)),
+        ("Photos of the beds/South.jpg", 24 * MB, (2026, 12, 28)),
+        ("Seeds and dates.ods", 42_000, (2026, 12, 29)),
+    ];
+
+    archive.tree.insert_batch(
+        all.into_iter()
+            .map(|(name, size, day)| {
+                let (listed, kind) = of(name, (size, 0), day, (9, 0), &mimes);
+
+                (
+                    Listed {
+                        packed_size: None,
+                        ..listed
+                    },
+                    kind,
+                )
+            })
+            .collect(),
+    );
+    with(arranged(archive))
 }
 
 #[test]

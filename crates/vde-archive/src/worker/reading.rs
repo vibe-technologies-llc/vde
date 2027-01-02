@@ -9,6 +9,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
+    time::Duration,
 };
 
 use jiff::Timestamp;
@@ -35,10 +36,10 @@ const PREVIEW_TEXT_MAX: u64 = 128 << 10;
 const PREVIEW_SIDE: u32 = 520;
 
 #[derive(Default)]
-struct KnownKinds(HashSet<Arc<str>>);
+pub(super) struct KnownKinds(HashSet<Arc<str>>);
 
 impl KnownKinds {
-    fn of(&mut self, listed: Listed, mimes: &Mimes) -> Kinded {
+    pub(super) fn of(&mut self, listed: Listed, mimes: &Mimes) -> Kinded {
         const ANYTHING: &str = "application/octet-stream";
 
         let name = listed.name.file_name().unwrap_or_default();
@@ -144,10 +145,16 @@ pub fn load_preview(
     archive: PathBuf,
     entry: PathBuf,
     password: Option<Secret>,
-    stop: Arc<AtomicBool>,
+    (stop, waits): (Arc<AtomicBool>, Duration),
     post: Post<Message>,
 ) {
     thread::spawn(move || {
+        thread::sleep(waits);
+
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+
         let name = entry.to_string_lossy().into_owned();
         let bytes_of = |most| {
             apart::entries(
@@ -182,6 +189,45 @@ pub fn load_preview(
     });
 }
 
+pub fn look_at_the_photos(
+    id: u64,
+    archive: PathBuf,
+    photos: Vec<PathBuf>,
+    password: Option<Secret>,
+    stop: Arc<AtomicBool>,
+    post: Post<Message>,
+) {
+    const AT_ONCE: usize = 8;
+    const MOST_AT_ONCE: u64 = 256 << 20;
+    const SIDE: u32 = 360;
+
+    thread::spawn(move || {
+        for some in photos.chunks(AT_ONCE) {
+            let held = apart::entries(
+                &archive,
+                some,
+                password.as_ref(),
+                &stop,
+                PREVIEW_IMAGE_MAX,
+                MOST_AT_ONCE,
+            );
+            let seen: Vec<(PathBuf, Picture)> = held
+                .into_iter()
+                .take_while(|_| !stop.load(Ordering::Relaxed))
+                .filter_map(|(path, bytes)| {
+                    let small = vde_picture::made_small(&bytes, SIDE).ok()?;
+
+                    Some((path, Picture::from(small.pixels)))
+                })
+                .collect();
+
+            if stop.load(Ordering::Relaxed) || !post.send(Message::PhotosSeen(id, seen)) {
+                return;
+            }
+        }
+    });
+}
+
 pub fn arrange(id: u64, arranging: Arranging, stop: Arc<AtomicBool>, post: Post<Message>) {
     thread::spawn(move || {
         if let Some(rows) = arranging.rows(&stop) {
@@ -190,11 +236,15 @@ pub fn arrange(id: u64, arranging: Arranging, stop: Arc<AtomicBool>, post: Post<
     });
 }
 
-pub fn look_at_sources(sources: Vec<PathBuf>, post: Post<Message>) {
+pub fn look_at_sources(
+    sources: Vec<PathBuf>,
+    says: fn(Vec<PathBuf>, bool) -> Message,
+    post: Post<Message>,
+) {
     thread::spawn(move || {
         let is_one_file = matches!(sources.as_slice(), [only] if only.is_file());
 
-        post.send(Message::Compresses(sources, is_one_file));
+        post.send(says(sources, is_one_file));
     });
 }
 
