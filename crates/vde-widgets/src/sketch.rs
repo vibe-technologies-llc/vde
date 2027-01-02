@@ -132,6 +132,17 @@ impl<'a> Sketch<'a> {
         self.wedge_styled(center, radii, angles, (0.0, 0.0), Tint::solid(colour));
     }
 
+    pub fn part_of_a_ring(
+        &mut self,
+        center: (f32, f32),
+        radii: (f32, f32),
+        angles: (f32, f32),
+        (corner, aside): (f32, f32),
+        colour: Rgb,
+    ) {
+        self.wedge_styled(center, radii, angles, (-aside, corner), Tint::solid(colour));
+    }
+
     pub fn wedge_styled(
         &mut self,
         (cx, cy): (f32, f32),

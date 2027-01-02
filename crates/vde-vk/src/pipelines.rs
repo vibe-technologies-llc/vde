@@ -656,15 +656,10 @@ impl Pipelines {
         let replaced = vk::PipelineColorBlendAttachmentState::default()
             .color_write_mask(vk::ColorComponentFlags::RGBA);
 
-        let of_quads = |pixel, blended| {
-            built(
-                (raw, self.layout),
-                module,
-                [c"quad_corner", pixel],
-                LIGHT,
-                blended,
-            )
+        let placed_by = |corner, pixel, blended| {
+            built((raw, self.layout), module, [corner, pixel], LIGHT, blended)
         };
+        let of_quads = |pixel, blended| placed_by(c"quad_corner", pixel, blended);
         let of_a_screen = |depth: Depth, pixel| {
             built(
                 (raw, self.layout),
@@ -691,7 +686,7 @@ impl Pipelines {
                 .map(|pixel| scope.spawn(move || of_quads(pixel, laid_over)));
 
             let others = [
-                of_quads(c"quad_pixel", laid_over),
+                placed_by(c"shape_corner", c"quad_pixel", laid_over),
                 of_quads(c"letter_pixel", laid_over),
                 of_quads(c"blurred_pixel", replaced),
                 of_quads(c"pane_pixel", laid_over),

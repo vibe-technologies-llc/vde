@@ -105,6 +105,68 @@ float wedge_distance(float2 from_center, float inner, float outer, float start, 
     return side <= 0.0 ? max(radial, -edge) : edge;
 }
 
+float rounded_wedge_distance(float2 from_center, float4 made, float corner, float aside)
+{
+    static const float TAU = 6.28318530718;
+    float radius = length(from_center);
+    float radial = max(made.x - radius, radius - made.y);
+
+    if (made.w >= TAU - 0.0005)
+        return radial;
+
+    float half_sweep = made.w * 0.5;
+    float middle = made.z + half_sweep;
+    float2 axis = float2(sin(middle), -cos(middle));
+    float2 across = float2(cos(middle), sin(middle));
+    float2 folded = float2(abs(dot(from_center, across)), dot(from_center, axis));
+    float2 ray = float2(sin(half_sweep), cos(half_sweep));
+    float side = folded.x * ray.y - folded.y * ray.x;
+
+    if (dot(folded, ray) < 0.0)
+        side = side <= 0.0 ? -radius : radius;
+
+    float2 outside = float2(radial, side + aside) + corner;
+
+    return length(max(outside, 0.0)) + min(max(outside.x, outside.y), 0.0) - corner;
+}
+
+float4 around_a_wedge(Quad quad)
+{
+    static const float TAU = 6.28318530718;
+    static const float SOFT_EDGE = 1.5;
+    float4 made = quad.across_and_down;
+    float2 center = quad.area.xy + quad.area.zw / 2.0;
+    float2 lowest = float2(1e9);
+    float2 highest = float2(-1e9);
+
+    for (uint end = 0; end < 2; ++end)
+    {
+        float angle = made.z + made.w * float(end);
+        float2 along = float2(sin(angle), -cos(angle));
+
+        lowest = min(lowest, min(along * made.x, along * made.y));
+        highest = max(highest, max(along * made.x, along * made.y));
+    }
+
+    for (uint side = 0; side < 4; ++side)
+    {
+        float angle = TAU / 4.0 * float(side);
+
+        if (fmod(angle - made.z + TAU * 2.0, TAU) <= made.w)
+        {
+            float2 farthest = float2(sin(angle), -cos(angle)) * made.y;
+
+            lowest = min(lowest, farthest);
+            highest = max(highest, farthest);
+        }
+    }
+
+    float2 from = max(center + lowest - SOFT_EDGE, quad.area.xy);
+    float2 to = min(center + highest + SOFT_EDGE, quad.area.xy + quad.area.zw);
+
+    return float4(from, max(to - from, 0.0));
+}
+
 float3 hlg_decoded(float3 signal, float covered)
 {
     static const float A = 0.17883277;
@@ -393,21 +455,34 @@ float encoded(float linear_light, uint channel)
     return shown <= 0.0031308 ? shown * 12.92 : 1.055 * pow(shown, 1.0 / 2.4) - 0.055;
 }
 
-[shader("vertex")]
-Corner quad_corner(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
+Corner corner_of(float4 area, uint vertex, uint instance)
 {
     static const float2 CORNERS[6] = {
         float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1)
     };
 
-    Quad quad = quads[instance];
     Corner corner;
 
-    corner.pixel = quad.area.xy + quad.area.zw * CORNERS[vertex];
+    corner.pixel = area.xy + area.zw * CORNERS[vertex];
     corner.position = float4(corner.pixel / look.size * 2.0 - 1.0, 0.0, 1.0);
     corner.quad = instance;
 
     return corner;
+}
+
+[shader("vertex")]
+Corner quad_corner(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
+{
+    return corner_of(quads[instance].area, vertex, instance);
+}
+
+[shader("vertex")]
+Corner shape_corner(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
+{
+    Quad quad = quads[instance];
+    bool is_a_wedge = uint(quad.origin.x) == WEDGE;
+
+    return corner_of(is_a_wedge ? around_a_wedge(quad) : quad.area, vertex, instance);
 }
 
 [shader("fragment")]
@@ -466,6 +541,10 @@ float4 quad_pixel(Corner corner) : SV_Target
 
                 shown *= saturate(on_dash + 0.5);
             }
+        }
+        else if (dash > 0.0 || stroke < 0.0)
+        {
+            shown *= saturate(0.5 - rounded_wedge_distance(from_center, made, dash, -stroke));
         }
         else
         {
