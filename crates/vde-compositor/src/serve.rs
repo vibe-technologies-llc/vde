@@ -2082,7 +2082,11 @@ fn order_of(settings: &Settings) -> Order {
 
 fn writing_of(settings: &Settings) -> Writing {
     let Text {
-        font, fixed_font, ..
+        font,
+        fixed_font,
+        letter_spacing,
+        line_spacing,
+        ..
     } = &settings.text;
 
     Writing {
@@ -2090,6 +2094,8 @@ fn writing_of(settings: &Settings) -> Writing {
         fixed_font: fixed_font.clone(),
         share: settings.text.share() as f32,
         fixed_share: settings.text.fixed_share() as f32,
+        letter_spacing: letter_spacing.em(),
+        line_spacing: line_spacing.times(),
     }
 }
 

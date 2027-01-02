@@ -13,6 +13,7 @@ use cosmic_text::{
     Attrs, Buffer, CacheKey, CacheKeyFlags, FeatureTag, FontFeatures, FontSystem, LayoutGlyph,
     Metrics as Lines, Shaping, SwashCache, SwashContent, Weight, Wrap, fontdb::Database,
 };
+use unicode_script::{Script, UnicodeScript};
 use unicode_segmentation::UnicodeSegmentation;
 use vde_core::{Columns, LetterSpan, Point, Rect, Size};
 
@@ -82,6 +83,8 @@ pub struct Writing {
     pub fixed_font: Option<String>,
     pub share: f32,
     pub fixed_share: f32,
+    pub letter_spacing: f32,
+    pub line_spacing: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -111,6 +114,8 @@ impl Default for Writing {
             fixed_font: None,
             share: 1.0,
             fixed_share: 1.0,
+            letter_spacing: 0.0,
+            line_spacing: 0.0,
         }
     }
 }
@@ -120,6 +125,22 @@ impl Writing {
         match family {
             Family::Interface | Family::Named(_) => self.share,
             Family::Fixed => self.fixed_share,
+        }
+    }
+
+    fn letter_spacing_of(&self, family: &Family, pixels: f32) -> f32 {
+        if matches!(family, Family::Fixed) || self.letter_spacing <= 0.0 {
+            0.0
+        } else {
+            pixels * self.letter_spacing
+        }
+    }
+
+    fn line_spacing_of(&self, family: &Family) -> f32 {
+        if matches!(family, Family::Fixed) {
+            0.0
+        } else {
+            self.line_spacing.max(0.0)
         }
     }
 }
@@ -377,7 +398,15 @@ impl Fonts {
             .map_or(whole.ascent * scale / 12.0, |line| line.thickness * scale)
             .round()
             .max(1.0);
-        let height = (baseline + (-whole.descent * scale).ceil() + leading).max(1.0);
+        let natural = (baseline + (-whole.descent * scale).ceil() + leading).max(1.0);
+        let times = self.writing.line_spacing_of(&voice.family);
+
+        let height = if times > 0.0 {
+            (pixels * times).ceil().max(natural)
+        } else {
+            natural
+        };
+        let baseline = baseline + ((height - natural) / 2.0).floor();
         let below = whole
             .underline
             .map_or(2.0 * thin, |line| -line.offset * scale);
@@ -443,10 +472,19 @@ impl Fonts {
     }
 
     fn set(&mut self, text: &str, voice: &Voice) -> Line {
+        let pixels = voice.pixels * self.writing.share_of(&voice.family);
+        let extra = self.writing.letter_spacing_of(&voice.family, pixels);
         let mut features = FontFeatures::new();
 
         if voice.features.is_empty() {
             features.disable(FeatureTag::CONTEXTUAL_ALTERNATES);
+        }
+
+        if extra > 0.0 {
+            features.disable(FeatureTag::STANDARD_LIGATURES);
+            features.disable(FeatureTag::CONTEXTUAL_LIGATURES);
+            features.disable(FeatureTag::DISCRETIONARY_LIGATURES);
+            features.disable(FeatureTag::new(b"hlig"));
         }
 
         for (tag, value) in voice.features.iter() {
@@ -479,9 +517,9 @@ impl Fonts {
             return Line::default();
         };
         let on_one_line = on_one_line(text);
-        let pixels = voice.pixels * self.writing.share_of(&voice.family);
 
-        let line = self.laid_out([(&*on_one_line, look.dresses(leaned(&look)))], pixels);
+        let mut line = self.laid_out([(&*on_one_line, look.dresses(leaned(&look)))], pixels);
+
         let lighter = if weight > REGULAR {
             self.lighter_in(&line, &family, weight)
         } else {
@@ -491,49 +529,50 @@ impl Fonts {
         let coloured = self.coloured_though_text(&line, &on_one_line);
         let missing = missing_in(&line, &on_one_line, [lighter, coloured].concat());
 
-        if missing.is_empty() {
-            return line;
-        }
+        if !missing.is_empty() {
+            let mut parts: Vec<(Range<usize>, Look)> = Vec::new();
+            let mut end = 0;
 
-        let mut parts: Vec<(Range<usize>, Look)> = Vec::new();
-        let mut end = 0;
+            for letter in missing {
+                let Some(other) =
+                    self.faces
+                        .stand_in(&on_one_line[letter.clone()])
+                        .and_then(|family| {
+                            self.faces
+                                .look(&family, (weight, voice.is_slanted), &mut self.system)
+                        })
+                else {
+                    continue;
+                };
 
-        for letter in missing {
-            let Some(other) =
-                self.faces
-                    .stand_in(&on_one_line[letter.clone()])
-                    .and_then(|family| {
-                        self.faces
-                            .look(&family, (weight, voice.is_slanted), &mut self.system)
-                    })
-            else {
-                continue;
-            };
+                if end < letter.start {
+                    parts.push((end..letter.start, look.clone()));
+                }
 
-            if end < letter.start {
-                parts.push((end..letter.start, look.clone()));
+                end = letter.end;
+
+                match parts.last_mut() {
+                    Some((before, same)) if *same == other => before.end = letter.end,
+                    _ => parts.push((letter, other)),
+                }
             }
 
-            end = letter.end;
-
-            match parts.last_mut() {
-                Some((before, same)) if *same == other => before.end = letter.end,
-                _ => parts.push((letter, other)),
+            if !parts.is_empty() {
+                parts.push((end..on_one_line.len(), look));
+                line = self.laid_out(
+                    parts.iter().map(|(part, look)| {
+                        (&on_one_line[part.clone()], look.dresses(leaned(look)))
+                    }),
+                    pixels,
+                );
             }
         }
 
-        if parts.is_empty() {
-            return line;
+        if extra > 0.0 {
+            space_letters(&on_one_line, &mut line, extra);
         }
 
-        parts.push((end..on_one_line.len(), look));
-
-        self.laid_out(
-            parts
-                .iter()
-                .map(|(part, look)| (&on_one_line[part.clone()], look.dresses(leaned(look)))),
-            pixels,
-        )
+        line
     }
 
     fn lighter_in(&self, line: &Line, family: &str, weight: u16) -> Vec<Range<usize>> {
@@ -597,6 +636,95 @@ impl Fonts {
                 letters: OnceLock::new(),
             })
     }
+}
+
+fn space_letters(text: &str, line: &mut Line, extra: f32) {
+    if line.glyphs.len() <= 1 || extra <= 0.0 {
+        return;
+    }
+
+    let clusters: Vec<(usize, bool)> = text
+        .grapheme_indices(true)
+        .map(|(start, letter)| (start, is_joined_letter(letter)))
+        .collect();
+
+    if clusters.len() <= 1 {
+        return;
+    }
+
+    let cluster_of = |start: usize| {
+        clusters
+            .partition_point(|(at, _)| *at <= start)
+            .saturating_sub(1)
+    };
+
+    let mut order: Vec<usize> = (0..line.glyphs.len()).collect();
+
+    order.sort_by(|&a, &b| {
+        line.glyphs[a]
+            .x
+            .total_cmp(&line.glyphs[b].x)
+            .then_with(|| line.glyphs[a].start.cmp(&line.glyphs[b].start))
+    });
+
+    let mut shift = 0.0_f32;
+    let mut prev_cluster: Option<usize> = None;
+    let mut prev_rightmost: Option<(usize, f32)> = None;
+
+    for index in order {
+        let cluster = cluster_of(line.glyphs[index].start);
+
+        if let Some(prev) = prev_cluster
+            && cluster != prev
+            && !clusters[prev].1
+            && !clusters[cluster].1
+        {
+            if let Some((rightmost, _)) = prev_rightmost {
+                line.glyphs[rightmost].w += extra;
+            }
+
+            shift += extra;
+        }
+
+        line.glyphs[index].x += shift;
+
+        let edge = line.glyphs[index].x + line.glyphs[index].w;
+
+        if prev_cluster == Some(cluster) {
+            if prev_rightmost.is_none_or(|(_, best)| edge > best) {
+                prev_rightmost = Some((index, edge));
+            }
+        } else {
+            prev_cluster = Some(cluster);
+            prev_rightmost = Some((index, edge));
+        }
+    }
+
+    line.width += shift;
+}
+
+fn is_joined_letter(letter: &str) -> bool {
+    const TATWEEL: char = '\u{640}';
+
+    letter.chars().any(|ch| {
+        ch == TATWEEL
+            || matches!(
+                ch.script(),
+                Script::Arabic
+                    | Script::Syriac
+                    | Script::Mandaic
+                    | Script::Nko
+                    | Script::Adlam
+                    | Script::Hanifi_Rohingya
+                    | Script::Mongolian
+                    | Script::Phags_Pa
+                    | Script::Manichaean
+                    | Script::Psalter_Pahlavi
+                    | Script::Sogdian
+                    | Script::Old_Uyghur
+                    | Script::Chorasmian
+            )
+    })
 }
 
 fn spans_of(written: &str, glyphs: &[LayoutGlyph]) -> Arc<[LetterSpan]> {
@@ -1125,5 +1253,98 @@ mod tests {
         }
 
         assert!(moved > 500, "{moved}");
+    }
+
+    #[test]
+    fn room_between_letters_widens_latin_keeps_marks_whole_and_leaves_arabic_emoji_and_fixed_as_is()
+    {
+        const EM: f32 = 0.12;
+
+        let mut fonts = Fonts::default();
+        let voice = Voice::of(Family::Interface, 20.0);
+        let fixed = Voice::of(Family::Fixed, 20.0);
+        let extra = voice.pixels * EM;
+
+        let latin_before = fonts.line("VDE", &voice).width;
+        let marked_before = fonts.line("ae\u{301}b", &voice).width;
+        let arabic_before = fonts.line("\u{633}\u{644}\u{627}\u{645}", &voice).width;
+        let arabic_two_before = fonts
+            .line(
+                "\u{633}\u{644}\u{627}\u{645} \u{639}\u{644}\u{64a}\u{643}\u{645}",
+                &voice,
+            )
+            .width;
+        let syriac_before = fonts.line("\u{72b}\u{720}\u{721}\u{710}", &voice).width;
+        let emoji = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+        let emoji_before = fonts.line(emoji, &voice).width;
+        let hebrew = "\u{5e9}\u{5dc}\u{5d5}\u{5dd}";
+        let hebrew_before = fonts.line(hebrew, &voice).width;
+        let fixed_before = fonts.line("VDE", &fixed).width;
+
+        assert!(fonts.write_with(&Writing {
+            letter_spacing: EM,
+            ..Writing::default()
+        }));
+
+        let latin_after = fonts.line("VDE", &voice).width;
+        let marked_after = fonts.line("ae\u{301}b", &voice).width;
+        let arabic_after = fonts.line("\u{633}\u{644}\u{627}\u{645}", &voice).width;
+        let arabic_two_after = fonts
+            .line(
+                "\u{633}\u{644}\u{627}\u{645} \u{639}\u{644}\u{64a}\u{643}\u{645}",
+                &voice,
+            )
+            .width;
+        let syriac_after = fonts.line("\u{72b}\u{720}\u{721}\u{710}", &voice).width;
+        let emoji_after = fonts.line(emoji, &voice).width;
+        let hebrew_line = fonts.line(hebrew, &voice);
+        let hebrew_spans = hebrew_line.letter_spans(hebrew);
+        let fixed_after = fonts.line("VDE", &fixed).width;
+
+        assert!((latin_after - (latin_before + 2.0 * extra)).abs() < 0.05);
+        assert!((marked_after - (marked_before + 2.0 * extra)).abs() < 0.05);
+        assert_eq!(arabic_after, arabic_before);
+        assert_eq!(arabic_two_after, arabic_two_before);
+        assert_eq!(syriac_after, syriac_before);
+        assert_eq!(emoji_after, emoji_before);
+        assert!((hebrew_line.width - (hebrew_before + 3.0 * extra)).abs() < 0.05);
+        assert!(hebrew_spans.iter().all(|span| span.is_leftward));
+        assert!(
+            hebrew_spans
+                .windows(2)
+                .all(|pair| (pair[0].left - pair[1].right).abs() < 0.05),
+            "{hebrew_spans:?}"
+        );
+        assert_eq!(fixed_after, fixed_before);
+
+        let ligature = fonts.line("fi", &voice);
+
+        assert_eq!(ligature.glyphs.len(), 2);
+    }
+
+    #[test]
+    fn room_between_lines_grows_interface_metrics_and_leaves_fixed_and_usual_as_is() {
+        let mut fonts = Fonts::default();
+        let voice = Voice::of(Family::Interface, 20.0);
+        let fixed = Voice::of(Family::Fixed, 20.0);
+
+        let usual = fonts.metrics(&voice);
+        let fixed_usual = fonts.metrics(&fixed);
+
+        assert!(fonts.write_with(&Writing {
+            line_spacing: 1.5,
+            ..Writing::default()
+        }));
+
+        let roomy = fonts.metrics(&voice);
+        let fixed_roomy = fonts.metrics(&fixed);
+
+        assert!(roomy.height >= (voice.pixels * 1.5).ceil());
+        assert!(roomy.height > usual.height);
+        assert!(roomy.baseline >= usual.baseline);
+        assert_eq!(fixed_roomy, fixed_usual);
+
+        assert!(fonts.write_with(&Writing::default()));
+        assert_eq!(fonts.metrics(&voice), usual);
     }
 }

@@ -310,6 +310,44 @@ pub struct Start {
     pub height: u32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LetterSpacing {
+    #[default]
+    Usual,
+    Wider,
+    Widest,
+}
+
+impl LetterSpacing {
+    pub const fn em(self) -> f32 {
+        match self {
+            Self::Usual => 0.0,
+            Self::Wider => 0.06,
+            Self::Widest => 0.12,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LineSpacing {
+    #[default]
+    Usual,
+    Wider,
+    Widest,
+}
+
+impl LineSpacing {
+    pub const fn times(self) -> f32 {
+        match self {
+            Self::Usual => 0.0,
+            Self::Wider => 1.35,
+            Self::Widest => 1.5,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Text {
@@ -317,6 +355,8 @@ pub struct Text {
     pub fixed_font: Option<String>,
     pub size: f64,
     pub fixed_size: Option<f64>,
+    pub letter_spacing: LetterSpacing,
+    pub line_spacing: LineSpacing,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -824,6 +864,8 @@ impl Settings {
                 .or_else(|| self.text.fixed_font.clone()),
             size: own.text_size.unwrap_or(self.text.size),
             fixed_size: own.fixed_text_size.or(self.text.fixed_size),
+            letter_spacing: self.text.letter_spacing,
+            line_spacing: self.text.line_spacing,
         }
     }
 
@@ -1331,6 +1373,8 @@ impl Default for Text {
             fixed_font: None,
             size: 1.0,
             fixed_size: None,
+            letter_spacing: LetterSpacing::Usual,
+            line_spacing: LineSpacing::Usual,
         }
     }
 }
@@ -1613,10 +1657,10 @@ mod tests {
     use vde_words::Language;
 
     use super::{
-        Buttons, Detail, Fitting, Lid, Painted, Panel, Part, Rest, Settings, Shows, SideBySide,
-        SidePart, StartButton, Text, Tiles, VERSION, Wall, WhenEmpty,
+        Buttons, Detail, Fitting, LetterSpacing, Lid, LineSpacing, Painted, Panel, Part, Rest,
+        Settings, Shows, SideBySide, SidePart, StartButton, Text, Tiles, VERSION, Wall, WhenEmpty,
     };
-    use crate::{Error, QuickPart, QuickTile};
+    use crate::{Error, FocusRing, QuickPart, QuickTile, understood::understood};
 
     fn parsed(text: &str) -> crate::Result<Settings> {
         Settings::parsed(Path::new("settings.toml"), text).map(|(settings, _)| settings)
@@ -1795,6 +1839,44 @@ mod tests {
         assert_eq!(share("0"), Text::SMALLEST);
         assert_eq!(share("90"), Text::LARGEST);
         assert_eq!(share("nan"), 1.0);
+    }
+
+    #[test]
+    fn room_to_read_settings_round_trip_default_when_missing_and_skip_unknown_values() {
+        let old = parsed("[text]\nsize = 1.25\n[ease]\nhigh-contrast = true\n").unwrap();
+
+        assert_eq!(old.text.letter_spacing, LetterSpacing::Usual);
+        assert_eq!(old.text.line_spacing, LineSpacing::Usual);
+        assert_eq!(old.ease.focus_ring, FocusRing::Usual);
+
+        let chosen = parsed(
+            "[text]\nletter-spacing = \"widest\"\nline-spacing = \"wider\"\n[ease]\nfocus-ring = \"heavier\"\n",
+        )
+        .unwrap();
+
+        assert_eq!(chosen.text.letter_spacing, LetterSpacing::Widest);
+        assert_eq!(chosen.text.line_spacing, LineSpacing::Wider);
+        assert_eq!(chosen.ease.focus_ring, FocusRing::Heavier);
+        assert_eq!(LetterSpacing::Widest.em(), 0.12);
+        assert_eq!(LineSpacing::Widest.times(), 1.5);
+
+        let (fallen_back, skipped) = understood::<Settings>(
+            "[text]\nletter-spacing = \"huge\"\nline-spacing = \"giant\"\n[ease]\nfocus-ring = \"thickest\"\n",
+        )
+        .unwrap();
+        let names: Vec<String> = skipped.iter().map(ToString::to_string).collect();
+
+        assert_eq!(fallen_back.text.letter_spacing, LetterSpacing::Usual);
+        assert_eq!(fallen_back.text.line_spacing, LineSpacing::Usual);
+        assert_eq!(fallen_back.ease.focus_ring, FocusRing::Usual);
+        assert_eq!(
+            names,
+            [
+                "ease.focus-ring",
+                "text.letter-spacing",
+                "text.line-spacing"
+            ]
+        );
     }
 
     #[test]

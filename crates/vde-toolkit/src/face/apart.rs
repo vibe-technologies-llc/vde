@@ -3,7 +3,7 @@ use std::time::Instant;
 use vde_core::{Key, KeyEvent, Modifiers, Stroke};
 use vde_render::PlacedCells;
 use vde_wayland::{Can, Sides, States};
-use vde_widgets::{Answer, Measure, Question, Rect, Room, Shape, Sketch};
+use vde_widgets::{Answer, Measure, Question, Rect, Room, Shape};
 
 use super::{Face, dialog::Of};
 use crate::{
@@ -165,7 +165,7 @@ impl<A: App> Face<A> {
         let wear = self.worn(now);
         let measure = self.measure.clone();
 
-        let mut on = Sketch::new(&wear, &measure);
+        let mut on = self.new_sketch(&wear, &measure);
 
         let cells = self
             .draw_what_the_window_holds((self.scrolled_behind, None, true), &mut on)
@@ -199,7 +199,7 @@ impl<A: App> Face<A> {
         let wear = self.worn(now);
         let (measure, composing) = (self.measure.clone(), self.composing.clone());
 
-        let mut on = Sketch::new(&wear, &measure);
+        let mut on = self.new_sketch(&wear, &measure);
 
         on.composing = composing.reveal();
 

@@ -2270,7 +2270,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         let between = self.on.of(BETWEEN_ITEMS);
         let below = if many.is_a_table { 0.0 } else { between };
         let (columns, wide) = columns_of(many, rect.width, self.on.measure);
-        let tall = self.on.of(many.tall);
+        let tall = tall_of_a_many_row(many.tall, self.on.measure);
 
         let step = tall + below;
         let first = ((self.view.y - rect.y) / step).floor().max(1.0) as usize - 1;
@@ -3816,7 +3816,9 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
 
         if let Some(edge) = edge {
-            let thin = if is_focused && is_on_what_is_raised {
+            let thin = if is_focused && self.on.has_heavy_ring {
+                self.on.ring_width()
+            } else if is_focused && is_on_what_is_raised {
                 self.on.of(KEYS).round().max(self.on.thin())
             } else {
                 self.on.thin()
@@ -4103,6 +4105,18 @@ fn lines_of_prose(text: &Text, width: f32, measure: &Measure) -> Arc<[String]> {
         across: width,
         most: MOST_LINES,
     })
+}
+
+fn tall_of_a_many_row(tall: f32, measure: &Measure) -> f32 {
+    if tall > 0.0 {
+        measure.of(tall).max(measure.plain.height)
+    } else {
+        0.0
+    }
+}
+
+fn tall_of_a_told_row(usual: f32, measure: &Measure) -> f32 {
+    usual.max((measure.plain.height + measure.small.height + measure.of(4.0)).ceil())
 }
 
 fn line_height(size: Size, measure: &Measure) -> f32 {
@@ -4691,7 +4705,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Rows(all) => framed::tall_of_rows(all, ROOMY, width, measure),
         Element::Snug(all) => framed::tall_of_rows(all, SNUG, width, measure),
         Element::Properties(all) => framed::tall_of_rows(all, FACTS, width, measure),
-        Element::Offering { .. } => row(TOLD_ROW),
+        Element::Offering { .. } => tall_of_a_told_row(row(TOLD_ROW), measure),
         Element::Switcher(..) => offers::tall_of_the_switcher(measure),
         Element::Spot(spot) => framed::tall_of_a_spot(spot, measure),
         Element::Shown(shown) => framed::tall_of_what_is_shown(shown, measure),
@@ -4713,7 +4727,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
                 measure.of(BETWEEN_ITEMS)
             };
 
-            (rows * (measure.of(many.tall) + between) - between).max(0.0)
+            (rows * (tall_of_a_many_row(many.tall, measure) + between) - between).max(0.0)
         }
 
         Element::Text(text) => line_height(text.size, measure),
@@ -4759,7 +4773,9 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
             control,
             ..
         } if is_below_its_name((name, about), control, width, measure) => {
-            row(TOLD_ROW) + size_below(control, width, measure).1 + measure.of(BEFORE_THE_TEXT)
+            tall_of_a_told_row(row(TOLD_ROW), measure)
+                + size_below(control, width, measure).1
+                + measure.of(BEFORE_THE_TEXT)
         }
 
         Element::Setting { about, control, .. }
@@ -4768,7 +4784,11 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
             row(ROW)
         }
 
-        Element::Setting { .. } => row(TOLD_ROW) + taller_for_an_about(element, width, measure),
+        Element::Setting { .. } => {
+            tall_of_a_told_row(row(TOLD_ROW), measure)
+                + taller_for_an_about(element, width, measure)
+        }
+
         Element::Filling(_) => 0.0,
         Element::Drawn(Drawn { tall, .. }) => measure.of(*tall),
         Element::Picture(_, side) => measure.of(*side),

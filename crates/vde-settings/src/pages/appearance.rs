@@ -1,7 +1,10 @@
 use std::{collections::HashMap, rc::Rc, thread};
 
 use jiff::ZonedDateTime;
-use vde_config::{Day, Fitting, Icons, OfDay, Painted, Settings, Text, Turns, Wall, Wallpaper};
+use vde_config::{
+    Day, Fitting, FocusRing, Icons, LetterSpacing, LineSpacing, OfDay, Painted, Settings, Text,
+    Turns, Wall, Wallpaper,
+};
 use vde_core::{Edge, Picture, Rgb};
 use vde_dates::{Dates, Place, is_light_at, light_changes_after};
 use vde_programs::{Dress, Shelf};
@@ -1196,6 +1199,21 @@ fn of_text(sheet: &mut Sheet, choices: &Choices) -> Vec<Row> {
         .now(|settings| &mut settings.text.fixed_size)
         .map(|_| Change::by(|settings| settings.text.fixed_size = None));
 
+    let letter_spacing = [
+        (words::speed_normal(), LetterSpacing::Usual),
+        (words::spacing_wider(), LetterSpacing::Wider),
+        (words::spacing_widest(), LetterSpacing::Widest),
+    ];
+    let line_spacing = [
+        (words::speed_normal(), LineSpacing::Usual),
+        (words::spacing_wider(), LineSpacing::Wider),
+        (words::spacing_widest(), LineSpacing::Widest),
+    ];
+    let focus_ring = [
+        (words::speed_normal(), FocusRing::Usual),
+        (words::focus_ring_heavier(), FocusRing::Heavier),
+    ];
+
     vec![
         sheet.leaf(words::appearance_font(), "", (font, FONT), |settings| {
             &mut settings.text.font
@@ -1205,6 +1223,24 @@ fn of_text(sheet: &mut Sheet, choices: &Choices) -> Vec<Row> {
             (share * POINTS, Reach::OF_LETTERS),
             undo,
             move |points| Change::by(move |settings| size(settings, points / POINTS)),
+        ),
+        sheet.choice(
+            words::appearance_letter_spacing(),
+            words::appearance_letter_spacing_about(),
+            &letter_spacing,
+            |settings| &mut settings.text.letter_spacing,
+        ),
+        sheet.choice(
+            words::appearance_line_spacing(),
+            words::appearance_line_spacing_about(),
+            &line_spacing,
+            |settings| &mut settings.text.line_spacing,
+        ),
+        sheet.choice(
+            words::ease_focus_ring(),
+            words::ease_focus_ring_about(),
+            &focus_ring,
+            |settings| &mut settings.ease.focus_ring,
         ),
         sheet.leaf(
             words::appearance_font_for_code(),
@@ -1502,6 +1538,9 @@ mod tests {
                 "All icons",
                 "Font",
                 "Font size",
+                "Letter spacing",
+                "Line spacing",
+                "Focus outline",
                 "Monospace font",
                 "Monospace font size",
                 "Title bar height",

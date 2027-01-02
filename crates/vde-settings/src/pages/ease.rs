@@ -1,4 +1,4 @@
-use vde_config::{Colours, Does, Ease};
+use vde_config::{Colours, Does, Ease, FocusRing, LetterSpacing, LineSpacing};
 use vde_toolkit::{Element, Tone};
 
 use super::shortcuts;
@@ -9,6 +9,21 @@ use crate::{
 
 pub fn fill(sheet: &mut Sheet) {
     let keys = sheet.now(|settings| &mut settings.keys);
+    let letter_spacing = [
+        (words::speed_normal(), LetterSpacing::Usual),
+        (words::spacing_wider(), LetterSpacing::Wider),
+        (words::spacing_widest(), LetterSpacing::Widest),
+    ];
+    let line_spacing = [
+        (words::speed_normal(), LineSpacing::Usual),
+        (words::spacing_wider(), LineSpacing::Wider),
+        (words::spacing_widest(), LineSpacing::Widest),
+    ];
+    let focus_ring = [
+        (words::speed_normal(), FocusRing::Usual),
+        (words::focus_ring_heavier(), FocusRing::Heavier),
+    ];
+
     let seeing = vec![
         sheet.switch(
             words::ease_screen_reader(),
@@ -20,6 +35,24 @@ pub fn fill(sheet: &mut Sheet) {
             words::ease_high_contrast(),
             words::ease_high_contrast_about(),
             |settings| &mut settings.ease.is_in_high_contrast,
+        ),
+        sheet.choice(
+            words::ease_focus_ring(),
+            words::ease_focus_ring_about(),
+            &focus_ring,
+            |settings| &mut settings.ease.focus_ring,
+        ),
+        sheet.choice(
+            words::appearance_letter_spacing(),
+            words::appearance_letter_spacing_about(),
+            &letter_spacing,
+            |settings| &mut settings.text.letter_spacing,
+        ),
+        sheet.choice(
+            words::appearance_line_spacing(),
+            words::appearance_line_spacing_about(),
+            &line_spacing,
+            |settings| &mut settings.text.line_spacing,
         ),
         sheet.drops(
             words::ease_colours(),

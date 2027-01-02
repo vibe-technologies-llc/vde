@@ -27,8 +27,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Begun on a third computer: the window of `vde-fonts`; the app for Android in `phones/android`; the page of printers in Settings, with its errand in `vde-helper`;
   small faults around windows (a picture taken of a window counted as seen before it is drawn, a title bar left above the edge, the icon a window brought in the list of Alt+Tab, F11 in `vde-terminal`);
   long fields of one line, and the clock that is drawn twice as the panel changes its width;
-  the magnifier as a lens, as a part of the screen and with light turned to dark;
-  more room between letters and lines, and a heavier line around what has the focus. Programs of Wine told apart in the keyring is already finished
+  the magnifier as a lens, as a part of the screen and with light turned to dark. Programs of Wine told apart in the keyring is already finished
   (`Runtime::Wine` in `vde-kin`, on its way with the keyring above): please leave it.
 
 ## 1. What goes wrong today
@@ -405,8 +404,6 @@ sends what is seen, heard or said to anybody: speech is made and understood on t
   by itself said politely or at once, progress, and lists of which only a part is drawn with their true length. Held against what Orca asks for, by tests that speak as Orca does.
 - [S] A looking glass for who builds programs: what is under the pointer, with its name, role, state, place in the order of Tab and its contrast, and all that is wrong with it by the check above, for any program on the desktop that
   speaks AT-SPI2.
-- [S] More room between letters and lines for who reads with difficulty, and a heavier line around what has the focus: each a setting beside the size of text and the blur there are, which every program of VDE heeds at once, and told to
-  others over the settings portal where it has a word for it. What of these matters is on the page for accessibility as well.
 
 ### Tools
 

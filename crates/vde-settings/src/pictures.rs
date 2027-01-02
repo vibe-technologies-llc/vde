@@ -2555,3 +2555,53 @@ fn every_page_is_drawn_to_look_at() {
         }
     }
 }
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn room_to_read_pages_in_dark_and_light() {
+    let out = Path::new(INTO);
+
+    fs::create_dir_all(out).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (look, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size = vde_config::Text::LARGEST;
+        settings.text.letter_spacing = vde_config::LetterSpacing::Widest;
+        settings.text.line_spacing = vde_config::LineSpacing::Widest;
+        settings.ease.focus_ring = vde_config::FocusRing::Heavier;
+
+        for (name, page, part) in [
+            ("appearance", Page::Appearance, Some(Part::TextAndIcons)),
+            ("ease", Page::Ease, None),
+        ] {
+            let mut app = SettingsApp {
+                page,
+                place: a_city(),
+                settings: settings.clone(),
+                remembered: remembered(),
+                ..SettingsApp::default()
+            };
+
+            if let Some(part) = part {
+                app.part = part;
+            }
+
+            let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+            let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+            window.is_sized(1100, 1200);
+            window.waits(Duration::from_secs(1));
+
+            let pixels = window.pictured(&renderer).unwrap();
+            let path = out.join(format!("settings-{name}-{look}.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
+    }
+}

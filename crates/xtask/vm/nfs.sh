@@ -41,6 +41,7 @@ if ! command -v rpc.nfsd > /dev/null || ! command -v exportfs > /dev/null; then
 fi
 
 mount -t nfsd nfsd /proc/fs/nfsd
+mount -t tmpfs tmpfs /var/lib/nfs
 mkdir -p /var/lib/nfs/v4recovery
 echo "/run/export 127.0.0.1(rw,sync,no_subtree_check,no_root_squash,fsid=0)" > /etc/exports
 

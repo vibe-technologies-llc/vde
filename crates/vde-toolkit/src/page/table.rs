@@ -48,10 +48,15 @@ impl<M: Clone> Pen<'_, '_, M> {
 
     pub(super) fn draw_standing_ring(&mut self, rect: Rect) {
         let inside = self.on.thin();
+        let width = if self.on.has_heavy_ring {
+            self.on.ring_width()
+        } else {
+            inside
+        };
         let radius = self.on.of(RADIUS);
         let ink = self.on.wear.accent_ink;
 
-        self.on.border(rect.inset(inside), ink, radius, inside);
+        self.on.border(rect.inset(inside), ink, radius, width);
     }
 
     fn columns_of_a_line(&self, line: &Line<M>, rect: Rect) -> Vec<Rect> {

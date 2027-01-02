@@ -470,10 +470,10 @@ pub fn draw_ring(rect: Rect, radius: f32, on: &mut Sketch<'_>) {
     let away = on.of(3.0);
 
     on.border(
-        rect.inset(-away),
+        on.ring_rect(rect),
         on.wear.accent_ink,
         radius + away,
-        on.of(2.0).max(1.0),
+        on.ring_width(),
     );
 }
 

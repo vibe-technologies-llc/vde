@@ -24,7 +24,7 @@ use std::{
 
 use parking_lot::Once;
 use rustix::process::{DumpableBehavior, set_dumpable_behavior};
-use vde_config::{Motion, Pane, Settings, TitleBars, TitleButtons, Windows};
+use vde_config::{FocusRing, Motion, Pane, Settings, TitleBars, TitleButtons, Windows};
 use vde_core::{Chord, Edge, Key, KeyEvent, Modifiers, Picture, Secret};
 use vde_render::PlacedCells;
 use vde_theme::{Appearance, Theme, Wear};
@@ -205,6 +205,7 @@ struct Settled {
     changes_in: Duration,
     glides_in: Duration,
     drifts_in: Duration,
+    has_heavy_ring: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -377,6 +378,7 @@ impl Settled {
             changes_in: settings.motion.lasts(CHANGES_LAST),
             glides_in: settings.motion.lasts(GLIDES_FOR),
             drifts_in: settings.motion.lasts(DRIFTS_FOR),
+            has_heavy_ring: settings.ease.focus_ring == FocusRing::Heavier,
         }
     }
 
@@ -732,10 +734,26 @@ impl<A: App> Face<A> {
     }
 
     pub fn is_settled(&mut self, settings: &Settings, now: Instant) {
+        let was_heavy = self.settled.has_heavy_ring;
+
         self.settled = Settled::by(settings);
         self.windows = settings.windows;
+
+        if self.settled.has_heavy_ring != was_heavy {
+            self.is_stale = true;
+            self.needs_a_frame();
+            self.what_is_raised_needs_a_frame();
+        }
+
         self.app.settled(settings, &mut self.desk);
         self.take_back(now);
+    }
+
+    pub(super) fn new_sketch<'a>(&self, wear: &'a Wear, measure: &'a Measure) -> Sketch<'a> {
+        let mut on = Sketch::new(wear, measure);
+
+        on.has_heavy_ring = self.settled.has_heavy_ring;
+        on
     }
 
     pub fn looks(&mut self, said: Option<Appearance>, now: Instant) {
@@ -1749,7 +1767,7 @@ impl<A: App> Face<A> {
             .or_else(|| self.part_shown().filter(|_| !is_covered));
 
         let (measure, composing) = (self.measure.clone(), self.composing.clone());
-        let mut on = Sketch::new(&wear, &measure);
+        let mut on = self.new_sketch(&wear, &measure);
 
         on.composing = composing.reveal();
 
@@ -2032,7 +2050,7 @@ impl<A: App> Face<A> {
         if self.to_raise().is_some() {
             let measure = self.measure_for_what_is_raised().clone();
             let composing = std::mem::take(&mut self.composing);
-            let mut on = Sketch::new(wear, &measure);
+            let mut on = self.new_sketch(wear, &measure);
 
             on.composing = composing.reveal();
             self.draw_what_is_raised(&mut on);

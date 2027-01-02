@@ -230,3 +230,156 @@ fn write(name: &str, pixels: &Pixels) {
         .write_image_data(&bytes)
         .unwrap();
 }
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn room_to_read_dialog_and_heavy_rings() {
+    use vde_config::{FocusRing, LetterSpacing, LineSpacing, Text as TextSettings};
+    use vde_core::{Key, KeyEvent, Modifiers};
+    use vde_widgets::{Icon, Pane, Tab, Tabs};
+
+    use crate::{
+        element::{Item, Tone},
+        offscreen::Offscreen,
+    };
+
+    let out = Path::new(INTO);
+
+    fs::create_dir_all(out).unwrap();
+
+    let save = |name: &str, pixels: &Pixels| {
+        let path = out.join(format!("{name}.png"));
+        let file = BufWriter::new(File::create(path).unwrap());
+        let mut encoder = png::Encoder::new(
+            file,
+            pixels.size.width.unsigned_abs(),
+            pixels.size.height.unsigned_abs(),
+        );
+
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+
+        let bytes: Vec<u8> = pixels
+            .bytes
+            .as_chunks::<{ Pixels::BYTES_OF_ONE }>()
+            .0
+            .iter()
+            .flat_map(|[blue, green, red, alpha]| [*red, *green, *blue, *alpha])
+            .collect();
+
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&bytes)
+            .unwrap();
+    };
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    struct Tabbed {
+        tabs: Tabs,
+    }
+
+    impl App for Tabbed {
+        type Message = ();
+
+        fn title(&self) -> String {
+            "Focus rings".to_owned()
+        }
+
+        fn tabs(&self) -> Option<&Tabs> {
+            Some(&self.tabs)
+        }
+
+        fn view(&self) -> Element<()> {
+            Element::page(Element::column(vec![
+                Element::button("Primary action", ()),
+                Element::typing("field", "Sample text", |_| ()),
+                Element::Item(Item {
+                    icon: Some(Icon::Folder),
+                    picture: None,
+                    text: "Documents".to_owned(),
+                    about: "42 items".to_owned(),
+                    tone: Tone::Plain,
+                    is_chosen: false,
+                    means: Some(()),
+                    menu: None,
+                }),
+            ]))
+        }
+
+        fn update(&mut self, (): (), _: &mut Desk<()>) {}
+    }
+
+    for (look, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size = TextSettings::LARGEST;
+        settings.text.letter_spacing = LetterSpacing::Widest;
+        settings.text.line_spacing = LineSpacing::Widest;
+        settings.ease.focus_ring = FocusRing::Heavier;
+
+        let shown = Shown {
+            view: Rc::new(|| Element::page(Element::prose("Background window.", Tone::Plain))),
+            asks: Some(Rc::new(|| Dialog {
+                title: "Rename file".to_owned(),
+                icon: Icon::File,
+                view: Element::column(vec![
+                    Element::prose(
+                        "Enter a new name for this document. Spaces between letters and lines stay clear at the largest text size.",
+                        Tone::Faint,
+                    ),
+                    Element::typing("name", "Quarterly report.pdf", |_| ()),
+                    Element::answers(vec![
+                        Element::button("Cancel", ()),
+                        Element::main_button("Rename", ()),
+                    ]),
+                ]),
+                wide: 540.0,
+                tall: 0.0,
+                closed: (),
+            })),
+        };
+        let measure = Offscreen::<Shown>::measure_of(&renderer, &settings);
+
+        let mut dialog_win = Offscreen::of(shown, &settings, measure);
+
+        dialog_win.is_sized(760, 560);
+        dialog_win.waits(Duration::from_secs(1));
+        dialog_win.types(&KeyEvent::pressed(Key::Tab, Modifiers::NONE));
+        dialog_win.waits(Duration::from_secs(1));
+
+        let pixels = dialog_win.pictured(&renderer).unwrap();
+
+        save(&format!("dialog-{look}"), &pixels);
+
+        let mut ring_settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        ring_settings.ease.focus_ring = FocusRing::Heavier;
+
+        let mut tabs = Tabs::with_one("First tab".to_owned());
+
+        tabs.insert(Tab::of(Pane::new("Second tab".to_owned())), 1);
+
+        let measure = Offscreen::<Tabbed>::measure_of(&renderer, &ring_settings);
+        let mut win = Offscreen::of(Tabbed { tabs }, &ring_settings, measure);
+
+        win.is_sized(600, 320);
+        win.waits(Duration::from_secs(1));
+
+        for name in ["button", "field", "row", "tab"] {
+            win.types(&KeyEvent::pressed(Key::Tab, Modifiers::NONE));
+            win.waits(Duration::from_secs(1));
+
+            let pixels = win.pictured(&renderer).unwrap();
+
+            save(&format!("ring-{name}-{look}"), &pixels);
+        }
+    }
+}

@@ -352,6 +352,14 @@ impl Settings {
                 self.text.fixed_size.map(Value::from),
             ),
             (
+                ["text", "letter-spacing"],
+                unless_usual(&self.text.letter_spacing, &usual.text.letter_spacing),
+            ),
+            (
+                ["text", "line-spacing"],
+                unless_usual(&self.text.line_spacing, &usual.text.line_spacing),
+            ),
+            (
                 ["icons", "theme"],
                 self.icons.theme.as_deref().and_then(said),
             ),
@@ -958,6 +966,10 @@ impl Settings {
             (
                 ["ease", "colours"],
                 unless_usual(&self.ease.colours, &usual.ease.colours),
+            ),
+            (
+                ["ease", "focus-ring"],
+                unless_usual(&self.ease.focus_ring, &usual.ease.focus_ring),
             ),
             (
                 ["ease", "keys-stick"],
@@ -1837,16 +1849,16 @@ mod tests {
         Afterwards, Arranged, AskedFor, Backing, Bindings, Buttons, Captures, Clicks, Clipboard,
         Codec, ColourRange, Colours, Comes, Corner, Corners, Crosses, Day, Depth, Desks, Detail,
         DeviceSound, Does, DrawingTablet, Ease, Editor, Error, Files, Filling, Films, Fitting,
-        Glass, GlobalShortcuts, Hiding, Hours, Icons, InACorner, InTheMenu, InputCapture, Keyboard,
-        Keyring, LastPart, Lid, Marking, Motion, Movement, NightLight, Notifications, Numbered,
-        OfDay, Offered, OnDesktop, Opens, OpensAt, OwnText, Pace, Painted, Panel, Part, PenButton,
-        PictureFile, Pictures, Pointer, Power, Powers, Preferences, ProgramSound, QuickMenu,
-        QuickPart, QuickTile, RemoteControl, Resampling, Rest, Rule, Ruled, Screen,
-        ScreenWallpaper, Session, SessionPart, Settings, SideBySide, SidePart, Sorted, Sound,
-        Start, StartButton, StartLists, StartPlace, Strangers, Stroked, SuperAlone, SuperScroll,
-        Switcher, Tasks, Terminal, TerminalCursor, TerminalRightClick, Text, Tiles, Time, TipFeel,
-        TitleBars, TitleButtons, Touchpad, Touchscreen, Turns, Typing, Varies, Vpn, Wallpaper,
-        When, WhenEmpty, Windows, X11Scale,
+        FocusRing, Glass, GlobalShortcuts, Hiding, Hours, Icons, InACorner, InTheMenu,
+        InputCapture, Keyboard, Keyring, LastPart, LetterSpacing, Lid, LineSpacing, Marking,
+        Motion, Movement, NightLight, Notifications, Numbered, OfDay, Offered, OnDesktop, Opens,
+        OpensAt, OwnText, Pace, Painted, Panel, Part, PenButton, PictureFile, Pictures, Pointer,
+        Power, Powers, Preferences, ProgramSound, QuickMenu, QuickPart, QuickTile, RemoteControl,
+        Resampling, Rest, Rule, Ruled, Screen, ScreenWallpaper, Session, SessionPart, Settings,
+        SideBySide, SidePart, Sorted, Sound, Start, StartButton, StartLists, StartPlace, Strangers,
+        Stroked, SuperAlone, SuperScroll, Switcher, Tasks, Terminal, TerminalCursor,
+        TerminalRightClick, Text, Tiles, Time, TipFeel, TitleBars, TitleButtons, Touchpad,
+        Touchscreen, Turns, Typing, Varies, Vpn, Wallpaper, When, WhenEmpty, Windows, X11Scale,
     };
 
     struct Folder(PathBuf);
@@ -1990,6 +2002,8 @@ mod tests {
                 fixed_font: Some("Hack".to_owned()),
                 size: 1.25,
                 fixed_size: Some(1.5),
+                letter_spacing: LetterSpacing::Widest,
+                line_spacing: LineSpacing::Wider,
             },
             icons: Icons {
                 theme: Some("breeze".to_owned()),
@@ -2338,6 +2352,7 @@ mod tests {
             ease: Ease {
                 is_in_high_contrast: true,
                 colours: Colours::ForWeakGreen,
+                focus_ring: FocusRing::Heavier,
                 do_keys_stick: true,
                 are_keys_held_for: 250,
                 do_keys_rest_for: 300,

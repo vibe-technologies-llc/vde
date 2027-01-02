@@ -1684,5 +1684,7 @@ pub(crate) fn writing_of(settings: &Settings) -> Writing {
         fixed_share: text.fixed_share() as f32,
         font: text.font,
         fixed_font: text.fixed_font,
+        letter_spacing: text.letter_spacing.em(),
+        line_spacing: text.line_spacing.times(),
     }
 }

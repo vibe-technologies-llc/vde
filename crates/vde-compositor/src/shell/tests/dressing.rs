@@ -421,6 +421,7 @@ fn every_look_is_drawn() {
                 fixed_font: None,
                 share: 1.0,
                 fixed_share: 1.0,
+                ..Writing::default()
             },
             order: Order::default(),
         };

@@ -43,6 +43,7 @@ mod months;
 mod pads;
 mod panes;
 mod prompts;
+mod room_to_read;
 mod scales;
 mod spins;
 mod steady;

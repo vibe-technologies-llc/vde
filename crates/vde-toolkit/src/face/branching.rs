@@ -610,7 +610,7 @@ impl<A: App> Face<A> {
         let measure = self.measure_for_what_is_raised().clone();
 
         for above in 0..self.branching.open.len() {
-            let mut on = Sketch::new(wear, &measure);
+            let mut on = self.new_sketch(wear, &measure);
 
             self.draws_the_submenu(above + 1, &mut on);
 

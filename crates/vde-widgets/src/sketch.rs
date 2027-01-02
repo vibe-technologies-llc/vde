@@ -23,6 +23,7 @@ pub struct Sketch<'a> {
     pub island: Option<Rect>,
     pub composing: &'a str,
     pub typed_at: Option<Rect>,
+    pub has_heavy_ring: bool,
 }
 
 impl Ink {
@@ -62,6 +63,7 @@ impl<'a> Sketch<'a> {
             island: None,
             composing: "",
             typed_at: None,
+            has_heavy_ring: false,
         }
     }
 
@@ -126,18 +128,32 @@ impl<'a> Sketch<'a> {
         });
     }
 
+    pub fn ring_width(&self) -> f32 {
+        let usual = self.of(2.0).max(1.0);
+
+        if self.has_heavy_ring {
+            2.0 * usual
+        } else {
+            usual
+        }
+    }
+
+    pub fn ring_rect(&self, rect: Rect) -> Rect {
+        let around = rect.inset(-self.of(3.0));
+
+        self.clip
+            .map_or(around, |clip| seen_whole(around, rect, clip))
+    }
+
     pub fn ring(&mut self, who: Glider, rect: Rect, radius: f32) {
         let away = self.of(3.0);
-        let around = rect.inset(-away);
 
         self.moving(Moving::Ring {
             who,
-            rect: self
-                .clip
-                .map_or(around, |clip| seen_whole(around, rect, clip)),
+            rect: self.ring_rect(rect),
             tint: Tint::solid(self.wear.accent_ink),
             radius: if radius > 0.0 { radius + away } else { 0.0 },
-            width: self.of(2.0).max(1.0),
+            width: self.ring_width(),
         });
     }
 
@@ -438,10 +454,55 @@ fn seen_whole(around: Rect, rect: Rect, clip: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use vde_core::{Drawing, Picture, Pixels, Size};
-    use vde_theme::{Appearance, Theme};
+    use vde_theme::{Appearance, Theme, contrast};
 
     use super::Sketch;
-    use crate::{Icon, Measure, Rect, Shape, Wear};
+    use crate::{Glider, Icon, Measure, Moving, Rect, Shape, Wear};
+
+    #[test]
+    fn a_heavier_ring_is_twice_as_thick_stays_within_the_clip_and_keeps_contrast() {
+        let clip = Rect::new(10.0, 10.0, 100.0, 100.0);
+        let rect = Rect::new(10.0, 40.0, 100.0, 20.0);
+        let measure = Measure::like(1.0, 8.0, 16.0);
+        let wear = Wear::of(Theme::of(Appearance::Dark));
+
+        let ring_of = |heavy: bool| {
+            let mut on = Sketch::new(&wear, &measure);
+
+            on.clip = Some(clip);
+            on.has_heavy_ring = heavy;
+            on.ring(Glider::Ring, rect, 7.0);
+
+            match on.shapes.pop().unwrap() {
+                Shape::Moving(Moving::Ring { rect, width, .. }) => (rect, width),
+                other => panic!("expected ring, got {other:?}"),
+            }
+        };
+
+        let (usual_rect, usual_width) = ring_of(false);
+        let (heavy_rect, heavy_width) = ring_of(true);
+
+        assert_eq!(heavy_width, 2.0 * usual_width);
+        assert_eq!(heavy_rect, usual_rect);
+        assert!(heavy_rect.x >= clip.x && heavy_rect.right() <= clip.right());
+        assert!(heavy_rect.y >= clip.y && heavy_rect.bottom() <= clip.bottom());
+
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            for theme in [
+                Theme::of(appearance),
+                Theme::of(appearance).in_high_contrast(),
+            ] {
+                let wear = Wear::of(theme);
+
+                for surface in [wear.ground, wear.bar, wear.raised, wear.lifted] {
+                    assert!(
+                        contrast(wear.accent_ink, surface) >= 3.0,
+                        "{appearance:?} {surface:?}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_ring_stays_whole_where_there_is_no_room_around_what_it_marks() {

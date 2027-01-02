@@ -2506,7 +2506,14 @@ Its look is vibeterm's, and its parts can be taken one by one.
   the mark `vde/first-start` in the state folder (`FirstStart`), and the About page begins it again. Skipping a page puts
   back what that page alone can change.
 - **Light or dark is said by the application, else by the desktop over its settings portal, else by VDE's settings
-  file.** In VDE the file alone counts. Less motion is asked of the portal too.
+  file.** In VDE the file alone counts. Less motion is asked of the portal too. `org.freedesktop.appearance` defines
+  `color-scheme`, `accent-color`, `contrast`, `reduced-motion` and `button-placement`, and has no words for room between
+  letters or lines or for a heavier focus ring, so `vde-portal` adds none of its own.
+- **Room between letters and lines holds for interface text alone, never for a fixed grid** (`Writing` in `vde-text`).
+  Terminal grids and editor columns align by fixed cell widths and row heights, so `Family::Fixed` keeps its natural
+  spacing and metrics; interface text turns off optional ligatures where room is added, keeps combining marks and emoji
+  sequences whole, and never pulls joined scripts (Arabic, Syriac and the like) apart. Changing either setting increments
+  `Fonts::written_anew`, which clears `Widths`, `KeptLines` and `Fonts`'s own caches at once.
 - **A screen reader is told what was drawn.** While `org.a11y.Status` says that somebody listens, the walk that draws a page also notes
   what it draws, and `face/heard.rs` makes a tree of that and of the title bar, menus, dialogs, questions and the palette. A program writes
   nothing for it: words come from what it shows and from its hints, `Element::called` names a drawing, `spoken` says words when they change,
