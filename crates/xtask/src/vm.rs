@@ -13,6 +13,7 @@ use xtask::{Error, Result, Tool};
 
 use crate::{
     headset::{self, Extent},
+    icon_theme::lay_the_icons,
     run::lay_the_pointers,
     trying,
 };
@@ -185,6 +186,7 @@ impl Machine {
         let programs = programs()?;
 
         lay_the_pointers(&programs, &programs.join("share/icons"))?;
+        lay_the_icons(&programs.join("share/icons"))?;
 
         let guest = Path::new(env!("CARGO_MANIFEST_DIR")).join("vm/guest.sh");
 

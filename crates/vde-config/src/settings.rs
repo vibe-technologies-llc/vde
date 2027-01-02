@@ -927,10 +927,28 @@ impl Settings {
             colour => Some(colour.to_owned()),
         }
     }
+
+    pub fn worn_icons(&self) -> &str {
+        self.icons
+            .theme
+            .as_deref()
+            .filter(|theme| *theme != Icons::OWN)
+            .unwrap_or_else(|| Icons::own(self.appearance == Appearance::Dark))
+    }
 }
 
 impl Icons {
     pub const AS_THE_ACCENT: &str = "accent";
+    pub const OWN: &str = "VDE";
+    pub const OWN_ON_LIGHT: &str = "VDE-Light";
+
+    pub const fn own(is_on_dark: bool) -> &'static str {
+        if is_on_dark {
+            Self::OWN
+        } else {
+            Self::OWN_ON_LIGHT
+        }
+    }
 }
 
 impl Default for Icons {

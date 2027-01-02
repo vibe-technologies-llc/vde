@@ -1,6 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
-  <rect x="1.5" y="1.5" width="29" height="29" rx="7" fill="#111111" stroke="#666666" stroke-width="1"/>
-  <path d="M8.5 11.5H23.5M8.5 20.5H23.5" fill="none" stroke="#f5f5f5" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
-  <circle cx="12.5" cy="20.5" r="4.25" fill="#f5f5f5"/>
-  <circle cx="19.5" cy="11.5" r="4.25" fill="#c4a7e7"/>
+  <defs>
+    <linearGradient id="t" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#403e49"/><stop offset="1" stop-color="#191821"/></linearGradient>
+    <linearGradient id="e" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.34"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.12"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.08"/></linearGradient>
+    <linearGradient id="s" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="7.5" y2="32.5"><stop offset="0" stop-color="#f9f7ff"/><stop offset="1" stop-color="#c4a7e7"/></linearGradient>
+  </defs>
+  <rect width="32" height="32" rx="8" fill="url(#t)"/>
+  <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="none" stroke="url(#e)" stroke-width="1"/>
+  <path d="M16.5 12.5A3 3 0 1 1 22.5 12.5A3 3 0 1 1 16.5 12.5ZM10.5 20.5A3 3 0 1 1 16.5 20.5A3 3 0 1 1 10.5 20.5Z" fill="#c4a7e7" fill-opacity="0.42"/>
+  <path d="M7.5 12.5H16.5M21.5 12.5H24.5M7.5 20.5H10.5M15.5 20.5H24.5M16.5 12.5A3 3 0 1 1 22.5 12.5A3 3 0 1 1 16.5 12.5ZM10.5 20.5A3 3 0 1 1 16.5 20.5A3 3 0 1 1 10.5 20.5Z" fill="none" stroke="url(#s)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

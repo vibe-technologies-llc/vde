@@ -1,6 +1,7 @@
 mod drives;
 mod emoji;
 mod headset;
+mod icon_theme;
 mod keys;
 mod nested;
 mod nfs;

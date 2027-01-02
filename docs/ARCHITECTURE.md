@@ -1165,8 +1165,10 @@ change what might not be seen, and start a program of its own that asks whether 
 answer: after fifteen seconds without one it puts everything back, and so does the compositor as it starts, should the machine have
 been turned off meanwhile.
 
-**Icons of programs, folders and files are Papirus's** where nobody chose others, with Breeze and Adwaita behind it, and folders are
-violet in it. A program the pack knows only by another name than its own, as those of JetBrains and AppImages are, is looked for by
+**Folders, kinds of files and devices have icons of our own**, a theme called `VDE` (and `VDE-Light`, which has its own papers and shares the rest). `cargo xtask pack` and
+`vm` lay it out from `crates/vde-programs/assets/theme`, where `names` says which icon names each drawing answers to; every program can read it, and GTK, Qt and X11
+programs are told its name. Our own programs replace the colors of its folders by shades of the accent, or of the color that was chosen for folders (`own_theme.rs`), and draw each size from what was fitted to it.
+**Icons of programs are Papirus's** where nobody chose others, with Breeze and Adwaita behind it. A program the pack knows only by another name than its own, as those of JetBrains and AppImages are, is looked for by
 what is left of its name without what makes it unlike others. Only the folders of a pack that hold the wanted size are read. The signs
 VDE draws itself are Phosphor's, drawn anew for every size, and in bold where they are so small that thin lines would go grey.
 

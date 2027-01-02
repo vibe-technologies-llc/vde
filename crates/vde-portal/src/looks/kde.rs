@@ -2,7 +2,7 @@ use std::fmt::Write;
 
 use vde_config::Settings;
 use vde_core::Rgb;
-use vde_theme::{Appearance, Wear, mixed};
+use vde_theme::{Wear, mixed};
 
 pub const NAME: &str = "VDE";
 
@@ -109,15 +109,7 @@ pub fn letters(settings: &Settings) -> String {
 }
 
 pub fn icons(settings: &Settings) -> String {
-    let usual = match settings.appearance {
-        Appearance::Dark => "Papirus-Dark",
-        Appearance::Light => "Papirus-Light",
-    };
-
-    format!(
-        "[Icons]\nTheme[$i]={}\n",
-        settings.icons.theme.as_deref().unwrap_or(usual)
-    )
+    format!("[Icons]\nTheme[$i]={}\n", settings.worn_icons())
 }
 
 #[cfg(test)]

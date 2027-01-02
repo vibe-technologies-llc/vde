@@ -1,6 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <rect x="5" y="5" width="118" height="118" rx="27" fill="#111111" stroke="#666666" stroke-width="2"/>
-  <path d="M35 48H59M89 48H93M35 80H39M69 80H93" fill="none" stroke="#f5f5f5" stroke-linecap="round" stroke-linejoin="round" stroke-width="10"/>
-  <circle cx="54" cy="80" r="10" fill="none" stroke="#f5f5f5" stroke-width="10"/>
-  <circle cx="74" cy="48" r="10" fill="none" stroke="#c4a7e7" stroke-width="10"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="t" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#403e49"/><stop offset="1" stop-color="#191821"/></linearGradient>
+    <linearGradient id="e" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.34"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.12"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.08"/></linearGradient>
+    <linearGradient id="s" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="13.1" y2="65.6"><stop offset="0" stop-color="#f9f7ff"/><stop offset="1" stop-color="#c4a7e7"/></linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15.6" fill="url(#t)"/>
+  <rect x="0.6" y="0.6" width="62.8" height="62.8" rx="15" fill="none" stroke="url(#e)" stroke-width="1.2"/>
+  <path d="M32.52 23.6A5.78 5.78 0 1 1 44.07 23.6A5.78 5.78 0 1 1 32.52 23.6ZM19.93 40.4A5.78 5.78 0 1 1 31.48 40.4A5.78 5.78 0 1 1 19.93 40.4Z" fill="#c4a7e7" fill-opacity="0.42"/>
+  <path d="M14.15 23.6H32.52M44.07 23.6H49.85M14.15 40.4H19.93M31.48 40.4H49.85M32.52 23.6A5.78 5.78 0 1 1 44.07 23.6A5.78 5.78 0 1 1 32.52 23.6ZM19.93 40.4A5.78 5.78 0 1 1 31.48 40.4A5.78 5.78 0 1 1 19.93 40.4Z" fill="none" stroke="url(#s)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

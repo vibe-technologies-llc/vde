@@ -72,9 +72,7 @@ impl Looks {
             ("Xft/RGBA", text(NO_ORDER_OF_COLOURS)),
         ];
 
-        if let Some(icons) = &settings.icons.theme {
-            said.push(("Net/IconThemeName", text(icons)));
-        }
+        said.push(("Net/IconThemeName", text(settings.worn_icons())));
 
         Self {
             settings: said,

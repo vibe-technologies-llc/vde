@@ -153,9 +153,11 @@ thin rails, and lie flat.
 - Signs are [Phosphor](https://phosphoricons.com): `regular`, and `bold` where they are small. `Icon` in `vde-widgets` names them. Look there for
   one that fits before adding one, and use one sign for one meaning. A filled sign is only for play, pause and skipping.
 - A sign that is off is the crossed out one of the same family, not the same one paler.
-- Programs, folders and kinds of files have the icons of the person's theme (Papirus first). Wherever a program is named, its icon stands in front.
-- Our own programs (`crates/vde-programs/assets/own`) are a dark tile (`#111111`, outline `#666666`) with one thick, round, near white drawing
-  (`#f5f5f5`) and one part of it in the accent. `#c4a7e7` is what is replaced. Each is drawn again for 16, 20, 24 and 32 on whole pixels, not made smaller.
+- Folders, kinds of files and devices have our icons (`crates/vde-programs/assets/theme`), other programs those of the person's theme (Papirus first). Wherever a program is named, its icon stands in front.
+- Our own programs (`crates/vde-programs/assets/own`) and devices are Graphite: a dark tile (from `#403e49` down to `#191821`) with a fine light edge, one thin, round sign that goes from near white
+  (`#f9f7ff`) to the accent, and one part of it filled with the accent at 42 %. `#c4a7e7` is what is replaced. Calm, never playful: nothing bright, no thick lines, no second color.
+- A folder is two shades of the accent with a light edge on its front and a white sign. A kind of file is a dark paper, or a white one on a light desktop, tinted by its color, with its corner folded and one sign.
+- All of them are drawn again for 16, 20, 24 and 32 on whole pixels, not made smaller, and with simpler signs where a full one would run together.
 - The pointers (`crates/vde-pointers`) are a dark violet with a near white edge and one soft shadow, fitted to each size as well.
 - An icon that stands alone has a hint (`told`) that says what it does.
 

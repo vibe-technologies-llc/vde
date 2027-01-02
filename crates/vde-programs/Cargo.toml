@@ -17,6 +17,7 @@ vde-core.workspace = true
 vde-kin.workspace = true
 vde-pads.workspace = true
 vde-picture.workspace = true
+vde-theme.workspace = true
 vde-words.workspace = true
 
 [build-dependencies]

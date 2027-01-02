@@ -315,7 +315,7 @@ impl Packs {
     }
 
     pub fn look(&self, app: &SettingsApp, desk: &Desk<Message>) {
-        const NAMES: [&str; 4] = ["folder", "firefox", "steam", "blender"];
+        const NAMES: [&str; 4] = ["folder", "image-x-generic", "application-pdf", "firefox"];
         const SIDE: u32 = 64;
 
         let wanted: Vec<String> = packs_of(&app.choices.icon_themes)
@@ -324,6 +324,7 @@ impl Packs {
             .collect();
         let folders = app.settings.folders();
         let is_on_dark = app.settings.appearance == Appearance::Dark;
+        let accent = app.settings.theme().accent;
         let post = desk.post();
 
         if wanted.is_empty() {
@@ -338,7 +339,7 @@ impl Packs {
                     theme: Some(theme.clone()),
                     folders: folders.clone(),
                     is_on_dark,
-                    accent: None,
+                    accent: Some(accent),
                 });
                 let pictures = NAMES
                     .iter()
@@ -361,6 +362,7 @@ fn packs_of(themes: &[String]) -> Vec<String> {
         .iter()
         .filter(|theme| {
             !theme.starts_with(PAPIRUS)
+                && *theme != Icons::OWN
                 && KINDS
                     .iter()
                     .filter_map(|kind| theme.strip_suffix(kind))
@@ -368,8 +370,11 @@ fn packs_of(themes: &[String]) -> Vec<String> {
         })
         .cloned();
 
-    [PAPIRUS.to_owned()]
+    let papirus = themes.iter().any(|theme| theme.starts_with(PAPIRUS));
+
+    [Icons::OWN.to_owned()]
         .into_iter()
+        .chain(papirus.then(|| PAPIRUS.to_owned()))
         .chain(of_their_own)
         .take(MOST)
         .collect()
@@ -1073,7 +1078,7 @@ fn packs(app: &SettingsApp) -> Element<Message> {
 
     let chosen = app.settings.icons.theme.clone();
     let shown = |theme: String| {
-        let is_usual = theme == PAPIRUS;
+        let is_usual = theme == Icons::OWN;
         let is_chosen = match &chosen {
             Some(chosen) => *chosen == theme,
             None => is_usual,
@@ -1149,7 +1154,7 @@ fn of_icons(sheet: &mut Sheet, app: &SettingsApp) -> Vec<Row> {
         .icons
         .theme
         .clone()
-        .unwrap_or_else(|| PAPIRUS.to_owned());
+        .unwrap_or_else(|| Icons::OWN.to_owned());
 
     vec![
         sheet.dotted_drops(
@@ -1293,7 +1298,7 @@ pub fn chosen_of(leaf: &str, app: &SettingsApp) -> Option<String> {
         FONT => (&settings.text.font, choices.usual_font.as_str()),
         FIXED_FONT => (&settings.text.fixed_font, choices.usual_fixed_font.as_str()),
         POINTER => (&settings.pointer.theme, choices.usual_pointer.as_str()),
-        ICONS => (&settings.icons.theme, PAPIRUS),
+        ICONS => (&settings.icons.theme, Icons::OWN),
         _ => return None,
     };
 
@@ -1331,9 +1336,20 @@ pub fn options_of(leaf: &str, app: &SettingsApp) -> Vec<(String, Change)> {
         POINTER => named(&choices.usual_pointer, &choices.pointer_themes, |theme| {
             Change::to(|settings: &mut Settings| &mut settings.pointer.theme, theme)
         }),
-        ICONS => named(PAPIRUS, &choices.icon_themes, |theme| {
-            Change::to(|settings: &mut Settings| &mut settings.icons.theme, theme)
-        }),
+
+        ICONS => {
+            let others: Vec<String> = choices
+                .icon_themes
+                .iter()
+                .filter(|theme| *theme != Icons::OWN)
+                .cloned()
+                .collect();
+
+            named(Icons::OWN, &others, |theme| {
+                Change::to(|settings: &mut Settings| &mut settings.icons.theme, theme)
+            })
+        }
+
         _ => Vec::new(),
     }
 }
@@ -1621,7 +1637,7 @@ mod tests {
 
         assert_eq!(
             packs_of(&themes),
-            ["Papirus", "breeze", "Qogir", "Lone-dark"]
+            ["VDE", "Papirus", "breeze", "Qogir", "Lone-dark"]
         );
     }
 

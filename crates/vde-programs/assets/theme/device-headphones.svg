@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="t" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#403e49"/><stop offset="1" stop-color="#191821"/></linearGradient>
+    <linearGradient id="e" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.34"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.12"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.08"/></linearGradient>
+    <linearGradient id="s" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="13.1" y2="65.6"><stop offset="0" stop-color="#f9f7ff"/><stop offset="1" stop-color="#c4a7e7"/></linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15.6" fill="url(#t)"/>
+  <rect x="0.6" y="0.6" width="62.8" height="62.8" rx="15" fill="none" stroke="url(#e)" stroke-width="1.2"/>
+  <path d="M14.15 35.15H22.55V47.75H17.3A3.15 3.15 0 0 1 14.15 44.6ZM41.45 35.15H49.85V44.6A3.15 3.15 0 0 1 46.7 47.75H41.45Z" fill="#c4a7e7" fill-opacity="0.42"/>
+  <path d="M14.15 35.15V33.05A17.85 16.8 0 0 1 49.85 33.05V35.15M14.15 35.15H22.55V47.75H17.3A3.15 3.15 0 0 1 14.15 44.6ZM41.45 35.15H49.85V44.6A3.15 3.15 0 0 1 46.7 47.75H41.45Z" fill="none" stroke="url(#s)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

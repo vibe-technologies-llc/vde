@@ -720,6 +720,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-kin",
             "vde-pads",
             "vde-picture",
+            "vde-theme",
             "vde-words",
             "vde-words-build",
         ],

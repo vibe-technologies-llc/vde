@@ -21,6 +21,41 @@ pub const FOLDERS: [(&str, Rgb); 16] = [
     ("Black", Rgb::new(0x4f, 0x4f, 0x4f)),
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FolderShades {
+    pub front: [Rgb; 2],
+    pub back: [Rgb; 2],
+}
+
+pub fn shades_of_folders(colour: Rgb) -> FolderShades {
+    const MOST_COLOUR: f32 = 0.11;
+    const YELLOW: f32 = 95.0;
+    const NEAR_YELLOW: f32 = 55.0;
+    const YELLOW_IS_LIGHTER_BY: f32 = 0.12;
+
+    let Oklch { chroma, hue, .. } = Oklch::from(colour);
+
+    let chroma = chroma.min(MOST_COLOUR);
+    let yellow = if chroma < Oklch::GREY {
+        0.0
+    } else {
+        (1.0 - Oklch::from(colour).away_from(YELLOW) / NEAR_YELLOW).max(0.0)
+    };
+
+    let shade = |light: f32, share: f32| {
+        Rgb::from(Oklch {
+            light: light + yellow * YELLOW_IS_LIGHTER_BY,
+            chroma: chroma * share,
+            hue,
+        })
+    };
+
+    FolderShades {
+        front: [shade(0.68, 1.25), shade(0.55, 1.4)],
+        back: [shade(0.5, 1.3), shade(0.4, 1.2)],
+    }
+}
+
 pub fn folders_like(colour: Rgb) -> &'static str {
     const PALE: f32 = 0.075;
     const NO_COLOUR: &str = "Grey";
@@ -45,8 +80,24 @@ pub fn folders_like(colour: Rgb) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::folders_like;
-    use crate::{Accent, Appearance};
+    use super::{FOLDERS, folders_like, shades_of_folders};
+    use crate::{Accent, Appearance, luminance};
+
+    #[test]
+    fn the_front_of_a_folder_is_lighter_than_its_back_in_every_colour() {
+        for (name, colour) in FOLDERS {
+            let shades = shades_of_folders(colour);
+            let lights = [
+                shades.front[0],
+                shades.front[1],
+                shades.back[0],
+                shades.back[1],
+            ]
+            .map(luminance);
+
+            assert!(lights.is_sorted_by(|one, other| one > other), "{name}");
+        }
+    }
 
     #[test]
     fn folders_have_the_colour_that_comes_closest_to_the_accent() {

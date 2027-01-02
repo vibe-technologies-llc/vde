@@ -4909,6 +4909,7 @@ dependencies = [
  "vde-kin",
  "vde-pads",
  "vde-picture",
+ "vde-theme",
  "vde-words",
  "vde-words-build",
 ]

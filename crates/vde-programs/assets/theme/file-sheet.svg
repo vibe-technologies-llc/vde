@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="p" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#344537"/><stop offset="1" stop-color="#1c2b1f"/></linearGradient>
+  </defs>
+  <path d="M14.93 5.33H38.67L53.33 20V54.4A4.27 4.27 0 0 1 49.07 58.67H14.93A4.27 4.27 0 0 1 10.67 54.4V9.6A4.27 4.27 0 0 1 14.93 5.33Z" fill="url(#p)"/>
+  <path d="M14.93 6.2H38.32L52.47 20.35V54.4A3.4 3.4 0 0 1 49.07 57.8H14.93A3.4 3.4 0 0 1 11.53 54.4V9.6A3.4 3.4 0 0 1 14.93 6.2Z" fill="none" stroke="#ffffff" stroke-opacity="0.24" stroke-width="1.73"/>
+  <path d="M38.67 5.33V17.01A2.99 2.99 0 0 0 41.65 20H53.33Z" fill="#587c5f"/>
+  <g fill="none" stroke="#95d7a2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.33 30.67H42.67V46.67H21.33ZM21.33 38.67H42.67M32 30.67V46.67" stroke-width="3.47"/></g>
+</svg>

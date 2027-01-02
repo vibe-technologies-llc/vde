@@ -7,7 +7,7 @@ use std::{
 
 use vde_core::{Drawing, Picture, Pixels, Rgb, Size, scaled};
 
-use crate::{folders::of_data, own_icons};
+use crate::{folders::of_data, own_icons, own_theme};
 
 const KINDS: [&str; 3] = ["svg", "png", "webp"];
 const FALLBACK: &str = "hicolor";
@@ -101,9 +101,14 @@ impl Icons {
     ) -> Self {
         let [first, second] = if is_on_dark { ON_DARK } else { ON_LIGHT };
         let [papirus, breeze, others] = USUAL;
+        let own = vde_config::Icons::own(is_on_dark);
 
-        let usual = [first, papirus, second, breeze, others, FALLBACK];
-        let mut names: Vec<String> = chosen.into_iter().map(str::to_owned).collect();
+        let usual = [own, first, papirus, second, breeze, others, FALLBACK];
+        let mut names: Vec<String> = chosen
+            .filter(|chosen| *chosen != vde_config::Icons::OWN)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
         let mut at = 0;
 
         while let Some(name) = names.get(at) {
@@ -253,8 +258,13 @@ impl Icons {
         }
 
         let drawn = own_icons::drawn(name, size, self.accent).or_else(|| {
-            self.find(name, size)
-                .and_then(|path| picture_of(&path, size))
+            let path = self.find(name, size)?;
+
+            if own_theme::has(&path) {
+                own_theme::drawn(&path, size, self.folders.as_deref(), self.accent)
+            } else {
+                picture_of(&path, size)
+            }
         });
 
         if self.drawn.len() >= MOST_DRAWN
@@ -813,6 +823,61 @@ Type=Scalable
         icons.colour(None, None);
 
         assert_eq!(found(&icons, "folder").as_deref(), Some("folder"));
+    }
+
+    #[test]
+    fn the_own_theme_comes_first_where_nobody_chose_another_and_wears_the_accent() {
+        let places = ["16", "20", "24", "32", "scalable"].map(|size| {
+            [
+                format!("VDE/places/{size}/folder.svg"),
+                format!("VDE-Light/places/{size}/folder.svg"),
+            ]
+        });
+        let mut files = vec![
+            "hicolor/scalable/apps/folder.svg",
+            "Papirus/scalable/apps/folder.svg",
+        ];
+
+        files.extend(places.iter().flatten().map(String::as_str));
+
+        let folder = Folder::new("own", &files);
+
+        fs::write(folder.0.join("Papirus/index.theme"), INDEX).unwrap();
+
+        for own in ["VDE", "VDE-Light"] {
+            let sizes: String = [16, 20, 24, 32]
+                .map(|size| format!("\n[places/{size}]\nSize={size}\nType=Fixed\n"))
+                .concat();
+
+            fs::write(
+                folder.0.join(own).join("index.theme"),
+                format!("[Icon Theme]\nName={own}\n{sizes}"),
+            )
+            .unwrap();
+            fs::write(
+                folder.0.join(own).join("places/16/folder.svg"),
+                SQUARE.replace("#00ff00", "#a485da"),
+            )
+            .unwrap();
+        }
+
+        let from = |chosen, is_on_dark| {
+            Icons::within(std::slice::from_ref(&folder.0), &[], chosen, is_on_dark)
+        };
+        let found = |chosen, is_on_dark| from(chosen, is_on_dark).find("folder", 16).unwrap();
+
+        assert!(found(None, true).starts_with(folder.0.join("VDE")));
+        assert!(found(None, false).starts_with(folder.0.join("VDE-Light")));
+        assert!(found(Some("VDE"), false).starts_with(folder.0.join("VDE-Light")));
+        assert!(found(Some("Papirus"), true).starts_with(folder.0.join("Papirus")));
+
+        let mut icons = from(None, true);
+
+        let plain = icons.drawn("folder", 16).unwrap();
+
+        icons.colour(Some("green"), None);
+
+        assert_ne!(icons.drawn("folder", 16).unwrap().bytes, plain.bytes);
     }
 
     #[test]

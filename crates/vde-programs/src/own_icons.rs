@@ -1,5 +1,6 @@
-use vde_core::{Drawing, Picture, Pixels, Rgb};
-use vde_picture::decoded;
+use vde_core::{Picture, Rgb};
+
+use crate::fitted::{ACCENT, FITTED, drawing};
 
 pub const ARCHIVE: &str = "vde-archive";
 pub const CALCULATOR: &str = "vde-calculator";
@@ -21,8 +22,7 @@ pub const WEATHER: &str = "vde-weather";
 
 struct OwnIcon {
     name: &'static str,
-    fitted: [(u32, &'static str); 4],
-    whole: &'static str,
+    fitted: [&'static str; FITTED.len()],
 }
 
 macro_rules! own {
@@ -30,24 +30,12 @@ macro_rules! own {
         OwnIcon {
             name: $name,
             fitted: [
-                (
-                    16,
-                    include_str!(concat!("../assets/own/", $file, "-16.svg")),
-                ),
-                (
-                    20,
-                    include_str!(concat!("../assets/own/", $file, "-20.svg")),
-                ),
-                (
-                    24,
-                    include_str!(concat!("../assets/own/", $file, "-24.svg")),
-                ),
-                (
-                    32,
-                    include_str!(concat!("../assets/own/", $file, "-32.svg")),
-                ),
+                include_str!(concat!("../assets/own/", $file, "-16.svg")),
+                include_str!(concat!("../assets/own/", $file, "-20.svg")),
+                include_str!(concat!("../assets/own/", $file, "-24.svg")),
+                include_str!(concat!("../assets/own/", $file, "-32.svg")),
+                include_str!(concat!("../assets/own/", $file, ".svg")),
             ],
-            whole: include_str!(concat!("../assets/own/", $file, ".svg")),
         }
     };
 }
@@ -72,34 +60,6 @@ static ALL: [OwnIcon; 17] = [
     own!(WEATHER, "vde-weather"),
 ];
 
-impl OwnIcon {
-    fn drawing_for(&self, size: u32) -> &'static str {
-        const WHOLE_FROM: u32 = 44;
-
-        if size >= WHOLE_FROM {
-            return self.whole;
-        }
-
-        self.fitted
-            .iter()
-            .rfind(|(side, _)| *side <= size)
-            .map_or(self.fitted[0].1, |(_, drawing)| *drawing)
-    }
-
-    fn pixels(&self, size: u32, accent: Option<Rgb>) -> Option<Pixels> {
-        const ACCENT: &str = "#c4a7e7";
-
-        let drawing = self.drawing_for(size);
-
-        let coloured = match accent {
-            Some(accent) => drawing.replace(ACCENT, &accent.to_string()),
-            None => drawing.to_owned(),
-        };
-
-        decoded(coloured.as_bytes(), size).ok()
-    }
-}
-
 pub fn is_own(name: &str) -> bool {
     ALL.iter().any(|icon| icon.name == name)
 }
@@ -107,12 +67,12 @@ pub fn is_own(name: &str) -> bool {
 pub fn drawn(name: &str, size: u32, accent: Option<Rgb>) -> Option<Picture> {
     let icon = ALL.iter().find(|icon| icon.name == name)?;
 
-    Picture::of_a_drawing(
-        size as i32,
-        Drawing {
-            fitted: &[16, 20, 24, 32, 64],
-            draw: Box::new(move |side| icon.pixels(side.unsigned_abs(), accent)),
-        },
+    drawing(
+        size,
+        icon.fitted.map(|drawing| match accent {
+            Some(accent) => drawing.replace(ACCENT, &accent.to_string()),
+            None => drawing.to_owned(),
+        }),
     )
 }
 
@@ -137,16 +97,5 @@ mod tests {
         }
 
         assert!(drawn("firefox", 32, None).is_none());
-    }
-
-    #[test]
-    fn small_ones_are_drawn_from_what_was_fitted_to_their_size() {
-        let icon = &ALL[0];
-
-        assert_eq!(icon.drawing_for(12), icon.fitted[0].1);
-        assert_eq!(icon.drawing_for(18), icon.fitted[0].1);
-        assert_eq!(icon.drawing_for(24), icon.fitted[2].1);
-        assert_eq!(icon.drawing_for(40), icon.fitted[3].1);
-        assert_eq!(icon.drawing_for(48), icon.whole);
     }
 }

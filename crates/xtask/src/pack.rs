@@ -6,7 +6,7 @@ use std::{
 
 use xtask::{Error, Result};
 
-use crate::run::lay_the_pointers;
+use crate::{icon_theme::lay_the_icons, run::lay_the_pointers};
 
 pub const PROGRAMS: [&str; 39] = [
     "vde-afar",
@@ -177,6 +177,7 @@ fn all_put(workspace: &Path, into: &Path) -> Result<()> {
     }
 
     lay_the_pointers(&built, &into.join("usr/share/icons"))?;
+    lay_the_icons(&into.join("usr/share/icons"))?;
 
     let session = into.join(SESSION);
     let failed = |source| Error::Write {
