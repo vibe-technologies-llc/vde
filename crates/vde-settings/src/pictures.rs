@@ -13,6 +13,7 @@ use vde_config::{
     SideBySide, Sound as SoundSettings, Strangers, Tiles, TitleBars, Turns, Typing,
 };
 use vde_connections::{
+    bluetooth,
     joining::{Field, Kind as Secured, Told},
     network::{Asked, Ending},
 };
@@ -26,9 +27,9 @@ use vde_status::{
     Address, Around, Band, Block, Bluetooth, BudPart, BudPlace, Buds, Card, Charge, Counts,
     Decided, Device, Enrolled, Family, Finger, InUse, Jack, KeptOpenVpn, KeptPeer, KeptTunnel,
     KeyRack, LeftOver, Link, ListeningMode, Lock, Medium, Method, Nearby, Network, NotJoined,
-    OpenVpn, Peer, Permission, Player, Profile, Proxy, Pulse, Radios, Saved, Scan, Security, Shape,
-    SoftKey, SoftKeyMake, Sort::Headphones, Sound, Sounding, Taken, Through, Tuned, Tunnel,
-    TunnelAnswer, Values, Way, Ways, WireGuard, Wireless,
+    OpenVpn, Peer, PeerFault, Permission, Player, Profile, Proxy, Pulse, Radios, Saved, Scan,
+    Security, Shape, SoftKey, SoftKeyMake, Sort::Headphones, Sound, Sounding, Taken, Through,
+    Told as BluetoothTold, Tuned, Tunnel, TunnelAnswer, Values, Way, Ways, WireGuard, Wireless,
 };
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
@@ -1299,6 +1300,11 @@ fn the_page_of_bluetooth_is_drawn_with_headphones_that_tell_of_themselves() {
     bluetooth.is_on = true;
     bluetooth.peers = vec![worn, the_headset(None)];
 
+    let away = the_headset(None);
+    let fault = PeerFault::OutOfReach {
+        name: away.name.clone(),
+    };
+
     for (look, appearance, width, text) in [
         ("dark", Appearance::Dark, 1060, 1.0),
         ("light", Appearance::Light, 1060, 1.0),
@@ -1321,6 +1327,11 @@ fn the_page_of_bluetooth_is_drawn_with_headphones_that_tell_of_themselves() {
         };
 
         app.connections.see_the_headphones(bluetooth.clone(), None);
+        app.connections
+            .of_bluetooth(bluetooth::Asked::Heard(BluetoothTold::Ended(
+                away.clone(),
+                Some(fault.clone()),
+            )));
 
         let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
         let mut window = Offscreen::of(Drawing(app), &settings, measure);
