@@ -42,13 +42,6 @@ const MIN_QUERY: usize = vde_sky::MIN_SEARCH_CHARS;
 pub type Writer = Arc<dyn Fn(Vec<WeatherPlace>) -> bool + Send + Sync>;
 pub type Spot = (i16, i16);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Unit {
-    Temperature(Option<Degrees>),
-    Wind(Option<Fast>),
-    Precipitation(Option<Deep>),
-}
-
 #[derive(Clone, Debug)]
 pub enum Message {
     AskedAgain(AskedAgain),
@@ -73,7 +66,6 @@ pub enum Message {
     Kept(usize, bool),
     Seeks,
     Unfolds(bool),
-    Chooses(Unit),
     Own(OwnAsked),
 }
 
@@ -750,17 +742,6 @@ impl Weather {
             }
 
             Message::Unfolds(is_unfolded) => self.is_unfolded = is_unfolded,
-
-            Message::Chooses(unit) => {
-                let change = Change::by(move |settings| match unit {
-                    Unit::Temperature(unit) => settings.weather.temperature = unit,
-                    Unit::Wind(unit) => settings.weather.wind = unit,
-                    Unit::Precipitation(unit) => settings.weather.precipitation = unit,
-                });
-
-                self.own.update::<Message>(OwnAsked::Change(change), desk);
-                self.telling.units = units_of(self.own.now());
-            }
 
             Message::Own(asked) => {
                 self.own.update(asked, desk);

@@ -131,7 +131,7 @@ fn centred(text: &str, size: Size, tone: Tone, is_bold: bool) -> View {
 
 fn settings(app: &Weather) -> View {
     app.own.view(words::weather(), |rows| {
-        let units = week::units(app);
+        let units = week::units(rows);
         let text = vec![rows.font(), rows.text_size()];
 
         rows.sheet.group(words::weather_units(), units);

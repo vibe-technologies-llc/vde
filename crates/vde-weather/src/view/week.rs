@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
-use vde_sky::{DayForecast, Forecast};
+use vde_sky::{DayForecast, Forecast, PrecipitationUnit, WindUnit};
 use vde_toolkit::{
-    Area, Choice, Drawn, Element, Ground, Tone, Way, Wide,
+    Area, Drawn, Element, Ground, Rows, Tone, Way, Wide,
     config::{Deep, Degrees, Fast},
     sheet::Row,
     widgets::{Icon, Ink, Rect, Size, Sketch},
@@ -10,7 +10,7 @@ use vde_toolkit::{
 
 use super::{Room, View, sign_of};
 use crate::{
-    app::{Message, Unit, Weather},
+    app::{Message, Weather},
     told::{self, Fallen, Telling},
     words,
 };
@@ -444,82 +444,50 @@ fn draw_the_moon(fraction: f64, place: Rect, on: &mut Sketch<'_>) {
     on.border(disc, faint, radius, on.thin());
 }
 
-pub fn units(app: &Weather) -> Vec<Row<Message>> {
-    let chosen = &app.own.now().weather;
-    let automatic = || words::as_the_language().to_owned();
+pub fn units(rows: &mut Rows<'_, Message>) -> Vec<Row<Message>> {
+    let automatic = words::as_the_language();
 
     vec![
-        unit_row(
+        rows.sheet.choice(
             words::unit_temperature(),
-            chosen.temperature,
-            &[None, Some(Degrees::Celsius), Some(Degrees::Fahrenheit)],
-            |unit| {
-                unit.map_or_else(automatic, |unit| match unit {
-                    Degrees::Celsius => "°C".to_owned(),
-                    Degrees::Fahrenheit => "°F".to_owned(),
-                })
-            },
-            Unit::Temperature,
-        ),
-        unit_row(
-            words::unit_wind(),
-            chosen.wind,
+            "",
             &[
-                None,
-                Some(Fast::KilometresAnHour),
-                Some(Fast::MilesAnHour),
-                Some(Fast::MetresASecond),
-                Some(Fast::Knots),
+                (automatic, None),
+                ("°C", Some(Degrees::Celsius)),
+                ("°F", Some(Degrees::Fahrenheit)),
             ],
-            |unit| {
-                unit.map_or_else(automatic, |unit| {
-                    match unit {
-                        Fast::KilometresAnHour => vde_sky::WindUnit::KilometresPerHour,
-                        Fast::MilesAnHour => vde_sky::WindUnit::MilesPerHour,
-                        Fast::MetresASecond => vde_sky::WindUnit::MetresPerSecond,
-                        Fast::Knots => vde_sky::WindUnit::Knots,
-                    }
-                    .symbol()
-                    .to_owned()
-                })
-            },
-            Unit::Wind,
+            |settings| &mut settings.weather.temperature,
         ),
-        unit_row(
+        rows.sheet.choice(
+            words::unit_wind(),
+            "",
+            &[
+                (automatic, None),
+                (
+                    WindUnit::KilometresPerHour.symbol(),
+                    Some(Fast::KilometresAnHour),
+                ),
+                (WindUnit::MilesPerHour.symbol(), Some(Fast::MilesAnHour)),
+                (
+                    WindUnit::MetresPerSecond.symbol(),
+                    Some(Fast::MetresASecond),
+                ),
+                (WindUnit::Knots.symbol(), Some(Fast::Knots)),
+            ],
+            |settings| &mut settings.weather.wind,
+        ),
+        rows.sheet.choice(
             words::unit_rain(),
-            chosen.precipitation,
-            &[None, Some(Deep::Millimetres), Some(Deep::Inches)],
-            |unit| {
-                unit.map_or_else(automatic, |unit| {
-                    match unit {
-                        Deep::Millimetres => vde_sky::PrecipitationUnit::Millimetres,
-                        Deep::Inches => vde_sky::PrecipitationUnit::Inches,
-                    }
-                    .rain_symbol()
-                    .to_owned()
-                })
-            },
-            Unit::Precipitation,
+            "",
+            &[
+                (automatic, None),
+                (
+                    PrecipitationUnit::Millimetres.rain_symbol(),
+                    Some(Deep::Millimetres),
+                ),
+                (PrecipitationUnit::Inches.rain_symbol(), Some(Deep::Inches)),
+            ],
+            |settings| &mut settings.weather.precipitation,
         ),
     ]
-}
-
-fn unit_row<U: Copy + PartialEq>(
-    name: &str,
-    now: U,
-    all: &[U],
-    told: impl Fn(U) -> String,
-    means: fn(U) -> Unit,
-) -> Row<Message> {
-    let choices = all
-        .iter()
-        .map(|unit| Choice {
-            text: told(*unit),
-            tone: Tone::Plain,
-            means: Message::Chooses(means(*unit)),
-        })
-        .collect();
-    let chosen = all.iter().position(|unit| *unit == now);
-
-    Row::of(name, "", Element::Segmented(choices, chosen))
 }

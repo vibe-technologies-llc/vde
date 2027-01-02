@@ -9,7 +9,7 @@ use vde_dates::Dates;
 use vde_picture::write_a_png;
 use vde_sky::{Coords, Units, parse_air_quality, parse_forecast, parse_geocoding};
 use vde_toolkit::{
-    Offscreen, Steer, Towards,
+    Offscreen, OwnAsked, Steer, Towards,
     config::{Settings, WeatherPlace},
     render::Renderer,
     theme::Appearance,
@@ -170,6 +170,11 @@ fn the_window_in_all_its_states() {
         let mut first = window(&renderer, look, USUAL, &[], now);
 
         takes(&renderer, look, "5-first", &mut first);
+
+        let mut settings = window(&renderer, look, USUAL, &three(), now);
+
+        settings.says(Message::Own(OwnAsked::Open));
+        takes(&renderer, look, "8-settings", &mut settings);
     }
 
     let dark = Look {

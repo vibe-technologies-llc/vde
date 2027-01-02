@@ -14,8 +14,8 @@ use vde_core::{Key, KeyEvent, Modifiers, Stroke};
 use vde_fetching::{Proxies, Trust};
 use vde_sky::{Coords, Endpoints, SkyClient, parse_forecast};
 use vde_toolkit::{
-    Offscreen, Shuffle, Steer, Towards,
-    config::{Settings, WeatherPlace},
+    Offscreen, OwnAsked, Shuffle, Steer, Towards,
+    config::{Degrees, Fast, Settings, WeatherPlace},
     widgets::{Measure, Shape},
 };
 
@@ -606,4 +606,63 @@ fn the_search_goes_by_keys_alone() {
     window.presses(Key::Enter, Modifiers::NONE);
 
     assert_eq!(window.names(), ["Elmshaven"]);
+}
+
+#[test]
+fn the_units_somebody_chose_are_the_ones_shown() {
+    let mut settings = Settings::default();
+
+    settings.weather.places = vec![place("Port Callow", 56.4, -5.5)];
+    settings.weather.temperature = Some(Degrees::Fahrenheit);
+    settings.weather.wind = Some(Fast::Knots);
+
+    let mut app = Weather::default();
+
+    app.frozen = Some(fixtures::now());
+    app.here = fixtures::here();
+
+    let mut face = Offscreen::of(app, &settings, Measure::like(1.0, 8.0, 17.0));
+    let coords = Coords::new(56.4, -5.5).unwrap();
+    let forecast = fixtures::Weather::default().forecast();
+    let forecast = parse_forecast(forecast.as_bytes(), fixtures::now()).unwrap();
+
+    face.is_sized(980, 668);
+    face.says(Message::Answered(coords, Ok(Box::new(forecast))));
+
+    let shown = face
+        .shapes()
+        .into_iter()
+        .filter_map(|shape| match shape {
+            Shape::Text { text, .. } => Some(text.as_str().to_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    assert!(shown.iter().any(|text| text == "48°"), "{shown:?}");
+    assert!(shown.iter().any(|text| text.contains(" kn")), "{shown:?}");
+}
+
+#[test]
+fn each_unit_on_the_settings_page_is_named() {
+    let mut face = Offscreen::of(
+        Weather::default(),
+        &Settings::default(),
+        Measure::like(1.0, 8.0, 17.0),
+    );
+
+    face.is_sized(980, 668);
+    face.says(Message::Own(OwnAsked::Open));
+
+    let shown = face
+        .shapes()
+        .into_iter()
+        .filter_map(|shape| match shape {
+            Shape::Text { text, .. } => Some(text.as_str().to_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    for name in ["Temperature", "Wind speed", "Rain and snow"] {
+        assert!(shown.iter().any(|text| text == name), "{shown:?}");
+    }
 }
