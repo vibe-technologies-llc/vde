@@ -471,12 +471,7 @@ fn instead_of_rows(archive: &Archive) -> Element<Message> {
 
     Element::scrolled(
         format!("{} nothing", archive.key_of_the_page()),
-        Element::stacked(vec![
-            taking(archive, many),
-            Element::Spread,
-            told,
-            Element::Spread,
-        ]),
+        Element::in_the_middle_below([taking(archive, many)], [told]),
     )
 }
 

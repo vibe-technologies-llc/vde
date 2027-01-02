@@ -226,13 +226,5 @@ fn nothing(app: &FetchApp) -> View {
         hollow(Icon::Search, words::no_results(), "")
     };
 
-    Element::scrolled(
-        "nothing",
-        Element::stacked(vec![
-            Element::Spread,
-            told,
-            Element::Spread,
-            Element::gap(60.0),
-        ]),
-    )
+    Element::scrolled("nothing", Element::in_the_middle_of_the_page([told]))
 }

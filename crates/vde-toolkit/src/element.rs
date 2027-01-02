@@ -2065,6 +2065,26 @@ impl<M> Element<M> {
         Self::Page(most, Box::new(inner))
     }
 
+    pub fn in_the_middle_of_the_page(parts: impl IntoIterator<Item = Self>) -> Self {
+        Self::in_the_middle_below([], parts)
+    }
+
+    pub fn in_the_middle_below(
+        above: impl IntoIterator<Item = Self>,
+        parts: impl IntoIterator<Item = Self>,
+    ) -> Self {
+        const ABOVE_THE_MIDDLE: f32 = 40.0;
+
+        let parts = above
+            .into_iter()
+            .chain([Self::Spread])
+            .chain(parts)
+            .chain([Self::gap(ABOVE_THE_MIDDLE), Self::Spread])
+            .collect();
+
+        Self::stacked(parts)
+    }
+
     pub fn middle(inner: Self) -> Self {
         Self::Middle(Box::new(inner))
     }

@@ -32,7 +32,14 @@ pub fn view(app: &Tasks) -> View {
             words::no_startup_apps_about().to_owned(),
         );
 
-        return paged(app, head, vec![Element::scrolled("no-startup", nothing)]);
+        return paged(
+            app,
+            head,
+            vec![Element::scrolled(
+                "no-startup",
+                Element::in_the_middle_of_the_page([nothing]),
+            )],
+        );
     }
 
     let sought = app.sought.trim().to_lowercase();

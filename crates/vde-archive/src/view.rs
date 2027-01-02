@@ -166,15 +166,10 @@ fn stretched(key: &str, inner: Element<Message>) -> Element<Message> {
 }
 
 fn in_the_middle(parts: Vec<Element<Message>>) -> Element<Message> {
-    const ABOVE_THE_MIDDLE: f32 = 40.0;
-
-    let parts = [Element::Spread]
-        .into_iter()
-        .chain(parts)
-        .chain([Element::gap(ABOVE_THE_MIDDLE), Element::Spread])
-        .collect();
-
-    Element::scrolled("in the middle of the page", Element::stacked(parts))
+    Element::scrolled(
+        "in the middle of the page",
+        Element::in_the_middle_of_the_page(parts),
+    )
 }
 
 fn room(wide: f32) -> Element<Message> {

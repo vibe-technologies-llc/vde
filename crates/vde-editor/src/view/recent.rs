@@ -34,8 +34,7 @@ pub(super) fn page(editor: &Editor) -> Element<Message> {
     };
 
     if editor.lately.is_empty() {
-        Element::stacked(vec![
-            Element::Spread,
+        Element::in_the_middle_of_the_page([
             Element::Hollow(
                 Icon::Edit,
                 words::nothing_open().to_owned(),
@@ -45,7 +44,6 @@ pub(super) fn page(editor: &Editor) -> Element<Message> {
                 Element::button(words::new_text(), Message::New),
                 Element::main_button(words::open_a_file(), Message::Open),
             ])),
-            Element::Spread,
         ])
         .takes(Message::Dropped)
     } else {
