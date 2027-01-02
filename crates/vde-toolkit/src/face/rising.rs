@@ -1008,7 +1008,8 @@ impl<A: App> Face<A> {
         on.come(Coming {
             is_there: true,
             is_held: !glides,
-            ..Coming::from(Entrance::Menu, (0.0, 0.0)).at((card.x - left, card.y - line))
+            ..Coming::from(Entrance::Of(named("page of the leaf")), (0.0, 0.0))
+                .at((card.x - left, card.y - line))
         });
 
         if glides {
