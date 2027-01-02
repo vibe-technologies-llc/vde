@@ -80,7 +80,7 @@ pub use crate::{
     chime::{Clip, play},
     clock::Clock,
     consent::{Consent, Heard, Person, Reply},
-    drives::{Drive, Drives, Make, OfADrive, Use},
+    drives::{Drive, DriveFault, Drives, Make, OfADrive, Use},
     emblems::{Emblem, Emblems, MenuLine, OfEmblems},
     fingers::{
         Enrolled, Enrolment, Finger, FingerError, Fprint, Scan, Slip, Taken, Touched, Watching,

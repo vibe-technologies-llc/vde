@@ -90,13 +90,13 @@ impl Plugged {
                 }
             }
 
-            Asked::Told(OfADrive::Stays(drive, why)) => {
+            Asked::Told(OfADrive::Stays(drive, fault)) => {
                 self.leaving.retain(|leaving| !leaving.is_one_with(&drive));
 
                 if is_open {
-                    self.trouble = Some(why);
-                } else {
-                    tell_it_stays(&drive, why);
+                    self.trouble = fault.map(|fault| fault.to_string());
+                } else if let Some(fault) = fault {
+                    tell_it_stays(&drive, fault.to_string());
                 }
             }
 
@@ -359,7 +359,7 @@ fn tell(title: String, body: String) {
 
 #[cfg(test)]
 mod tests {
-    use vde_status::{Drive, OfADrive};
+    use vde_status::{Drive, DriveFault, OfADrive};
     use vde_toolkit::Desk;
 
     use super::{Asked, Plugged};
@@ -418,11 +418,14 @@ mod tests {
         plugged.leaving.push(stick.clone());
         told(
             &mut plugged,
-            OfADrive::Stays(stick, "in use".to_owned()),
+            OfADrive::Stays(stick, Some(DriveFault::Busy)),
             true,
         );
 
         assert!(!plugged.is_letting_go());
-        assert_eq!(plugged.trouble.as_deref(), Some("in use"));
+        assert_eq!(
+            plugged.trouble.as_deref(),
+            Some("The drive is still in use")
+        );
     }
 }
