@@ -1,14 +1,20 @@
 use std::sync::Arc;
 
 use vde_core::Edge;
-use vde_widgets::{Letters, Measure, Rect, Ruler, Sample, Shape, Size, Tint, mixed};
+use vde_widgets::{Letters, Measure, Rect, Ruler, Sample, Shape, Size, Tint, mixed, named};
 
 use super::{length_of_all, round_of_a_bar, tall_of};
-use crate::{dock::Model, page::Pen};
+use crate::{
+    dock::{LeafOfAModel, Model},
+    launched::{Joined, Reaches, StandsAt},
+    page::{Pen, who_of_an_area},
+};
 
 const SHARE: f32 = 0.8;
 const ACROSS: f32 = 148.0;
 const UPRIGHT: f32 = 420.0;
+const WITH_A_LEAF: f32 = 320.0;
+const FLOATS_BY: f32 = 8.0;
 
 #[derive(Debug)]
 struct Smaller {
@@ -26,7 +32,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(in crate::page) fn draw_a_model(&mut self, model: &Model<M>, rect: Rect) {
         const ROUND: f32 = 10.0;
         const PAST_THE_CORNERS: f32 = 5.0;
-        const FLOATS_BY: f32 = 8.0;
         const OF_THE_LINE: f32 = 0.09;
 
         let wear = *self.on.wear;
@@ -35,6 +40,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             behind,
             floats,
             shown_through,
+            leaf,
         } = model;
 
         let shown = self.on.clip_within(rect);
@@ -91,6 +97,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let behind = std::mem::replace(&mut self.behind, wear.ground);
 
         self.draw_a_dock(dock, bar);
+
+        if let Some(leaf) = leaf {
+            self.draw_the_leaf_of_a_model(leaf, model, rect, bar);
+        }
+
         self.behind = behind;
         self.on.measure = whole;
 
@@ -102,14 +113,170 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     }
 }
 
+impl<M: Clone + 'static> Pen<'_, '_, M> {
+    fn draw_the_leaf_of_a_model(
+        &mut self,
+        leaf: &LeafOfAModel<M>,
+        model: &Model<M>,
+        rect: Rect,
+        bar: Rect,
+    ) {
+        const AWAY: f32 = 6.0;
+        const RADIUS: f32 = 12.0;
+
+        let wear = *self.on.wear;
+        let edge = model.dock.edge;
+        let is_upright = matches!(edge, Edge::Left | Edge::Right);
+
+        let (away, gap) = if model.floats {
+            (self.on.of(FLOATS_BY), self.on.of(AWAY))
+        } else {
+            (0.0, 0.0)
+        };
+        let free = free_beside(rect, bar, edge, gap);
+
+        let free = if model.floats && !is_upright {
+            Rect {
+                x: free.x + away,
+                width: free.width - 2.0 * away,
+                ..free
+            }
+        } else if model.floats {
+            Rect {
+                y: free.y + away,
+                height: free.height - 2.0 * away,
+                ..free
+            }
+        } else {
+            free
+        };
+
+        let (wide, tall) = (
+            self.on.of(leaf.wide).min(free.width).round(),
+            self.on.of(leaf.tall).min(free.height).round(),
+        );
+        let button = leaf.button.as_deref().and_then(|key| {
+            let who = who_of_an_area(key);
+
+            self.targets.iter().find(|target| target.who == who)
+        });
+        let middle = button.map_or((bar.x, bar.y), |target| {
+            (
+                target.rect.x + target.rect.width / 2.0,
+                target.rect.y + target.rect.height / 2.0,
+            )
+        });
+        let along = |from: f32, room: f32, length: f32, middle: f32| {
+            let last = from + room - length;
+            let wished = match leaf.stands {
+                StandsAt::ItsButton => middle - length / 2.0,
+                StandsAt::TheStart => from,
+                StandsAt::TheMiddle => from + (room - length) / 2.0,
+                StandsAt::TheEnd => last,
+            };
+
+            wished.clamp(from, last.max(from)).round()
+        };
+
+        let at = match edge {
+            Edge::Bottom => (
+                along(free.x, free.width, wide, middle.0),
+                free.bottom() - tall,
+            ),
+            Edge::Top => (along(free.x, free.width, wide, middle.0), free.y),
+            Edge::Left => (free.x, along(free.y, free.height, tall, middle.1)),
+            Edge::Right => (
+                free.right() - wide,
+                along(free.y, free.height, tall, middle.1),
+            ),
+        };
+        let card = Rect::new(at.0, at.1.round(), wide, tall);
+        let radius = self.on.of(RADIUS);
+        let joined = (!model.floats).then(|| joined_in(card, rect, edge));
+
+        let clip = self.on.clip_within(rect);
+
+        match joined {
+            Some(joined) => {
+                crate::face::lay_a_joined_card(card, joined, (wear.bar, radius), self.on)
+            }
+
+            None => self.on.card(card, wear.bar, radius),
+        }
+
+        if joined.is_some() {
+            self.on.entered();
+            self.on.entered();
+        }
+
+        let view = std::mem::replace(&mut self.view, card);
+        let outer = std::mem::replace(&mut self.joined, joined);
+        let behind = std::mem::replace(&mut self.behind, wear.bar);
+
+        self.model = Some(rect);
+        self.draw(&leaf.view, card, named("leaf of a model"));
+        self.model = None;
+        self.joined = outer;
+        self.behind = behind;
+        self.view = view;
+        self.on.clip_to(clip);
+    }
+}
+
+fn joined_in(card: Rect, screen: Rect, edge: Edge) -> Joined {
+    const NEAR: f32 = 1.0;
+
+    let only = Joined::to(edge);
+    let is_upright = matches!(edge, Edge::Left | Edge::Right);
+
+    Joined {
+        reaches: Reaches {
+            left: only.reaches.left || !is_upright && card.x <= screen.x + NEAR,
+            right: only.reaches.right || !is_upright && card.right() >= screen.right() - NEAR,
+            top: only.reaches.top || is_upright && card.y <= screen.y + NEAR,
+            bottom: only.reaches.bottom || is_upright && card.bottom() >= screen.bottom() - NEAR,
+        },
+        ..only
+    }
+}
+
+fn free_beside(rect: Rect, bar: Rect, edge: Edge, gap: f32) -> Rect {
+    match edge {
+        Edge::Bottom => Rect {
+            height: bar.y - gap - rect.y,
+            ..rect
+        },
+        Edge::Top => Rect {
+            y: bar.bottom() + gap,
+            height: rect.bottom() - bar.bottom() - gap,
+            ..rect
+        },
+        Edge::Left => Rect {
+            x: bar.right() + gap,
+            width: rect.right() - bar.right() - gap,
+            ..rect
+        },
+        Edge::Right => Rect {
+            width: bar.x - gap - rect.x,
+            ..rect
+        },
+    }
+}
+
 pub fn tall_of_a_model<M>(model: &Model<M>, measure: &Measure) -> f32 {
+    let least = if model.leaf.is_some() {
+        WITH_A_LEAF
+    } else {
+        ACROSS
+    };
+
     if matches!(model.dock.edge, Edge::Top | Edge::Bottom) {
-        return measure.of(ACROSS);
+        return measure.of(least);
     }
 
     let small = smaller(measure, SHARE);
 
-    tall_of(&model.dock, &small).clamp(measure.of(ACROSS), measure.of(UPRIGHT))
+    tall_of(&model.dock, &small).clamp(measure.of(least), measure.of(UPRIGHT))
 }
 
 fn share_that_fits<M>(model: &Model<M>, rect: Rect, measure: &Measure) -> f32 {
@@ -127,7 +294,37 @@ fn share_that_fits<M>(model: &Model<M>, rect: Rect, measure: &Measure) -> f32 {
     let room = if is_upright { rect.height } else { rect.width } - around;
     let wanted = length_of_all(&model.dock, &small).max(1.0);
 
-    (SHARE * room / wanted).clamp(SMALLEST, SHARE)
+    let of_the_bar = (SHARE * room / wanted).clamp(SMALLEST, SHARE);
+
+    model.leaf.as_ref().map_or(of_the_bar, |leaf| {
+        share_of_a_leaf(leaf, model, rect, measure).clamp(SMALLEST, of_the_bar)
+    })
+}
+
+fn share_of_a_leaf<M>(
+    leaf: &LeafOfAModel<M>,
+    model: &Model<M>,
+    rect: Rect,
+    measure: &Measure,
+) -> f32 {
+    const ABOVE_IT: f32 = 20.0;
+    const OF_THE_WIDTH: f32 = 0.92;
+
+    let is_upright = matches!(model.dock.edge, Edge::Left | Edge::Right);
+    let off = if model.floats { 2.0 * FLOATS_BY } else { 0.0 };
+    let beside = model.dock.thick + off;
+
+    let (across, down) = if is_upright {
+        (beside, off)
+    } else {
+        (off, beside)
+    };
+
+    let of_the_height =
+        (rect.height - measure.of(ABOVE_IT)) / measure.of(leaf.tall + down).max(1.0);
+    let of_the_width = rect.width * OF_THE_WIDTH / measure.of(leaf.wide + across).max(1.0);
+
+    of_the_height.min(of_the_width)
 }
 
 fn smaller(measure: &Measure, share: f32) -> Measure {

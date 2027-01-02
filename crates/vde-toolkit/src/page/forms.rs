@@ -1,5 +1,6 @@
 use vde_aloud::{Node, Role, State};
 use vde_widgets::{Icon, Ink, Measure, Rect, Size, mixed, named, options_in};
+use vde_words::common;
 
 use super::{ASIDE, CHOSEN_SHARE, Deed, Pen, RADIUS, Touch};
 use crate::{
@@ -76,7 +77,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         let taken = match end {
             FieldEnd::Told(text) => self.on.measure.width_of(text).ceil(),
-            FieldEnd::Shows(_) | FieldEnd::Right | FieldEnd::Wrong => self.on.of(SIGN_OF_A_FIELD),
+
+            FieldEnd::Shows(_) | FieldEnd::Clears(_) | FieldEnd::Right | FieldEnd::Wrong => {
+                self.on.of(SIGN_OF_A_FIELD)
+            }
         };
         let at = Rect {
             x: field.right() - taken,
@@ -110,7 +114,19 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             FieldEnd::Shows(means) => {
                 let is_hidden = matches!(&written, Written::Secret(typing) if typing.is_hidden);
 
-                self.draw_the_eye(at, is_hidden, means, named((who, "eye")));
+                let sign = if is_hidden {
+                    (Icon::Eye, words::show_the_password())
+                } else {
+                    (Icon::EyeShut, words::hide_the_password())
+                };
+
+                self.draw_a_sign_at_the_end(at, sign, means, named((who, "eye")));
+            }
+
+            FieldEnd::Clears(means) => {
+                let sign = (Icon::Close, common::clear());
+
+                self.draw_a_sign_at_the_end(at, sign, means, named((who, "clears")));
             }
 
             FieldEnd::Right => {
@@ -129,19 +145,19 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         }
     }
 
-    fn draw_the_eye(&mut self, at: Rect, is_hidden: bool, means: &M, who: u64) {
+    fn draw_a_sign_at_the_end(
+        &mut self,
+        at: Rect,
+        (icon, told): (Icon, &'static str),
+        means: &M,
+        who: u64,
+    ) {
         let wear = *self.on.wear;
         let side = self.on.of(EYE);
         let pressed = at.centered(side, side);
 
         let ground = self.ground_of_a_field();
         let over = mixed(ground, wear.text, 0.1);
-
-        let (icon, told) = if is_hidden {
-            (Icon::Eye, words::show_the_password())
-        } else {
-            (Icon::EyeShut, words::hide_the_password())
-        };
 
         let radius = self.on.of(ROUND_A_KEYWORD);
 

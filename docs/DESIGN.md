@@ -154,6 +154,15 @@ An item that was not removed is always there, also one that a later version brin
 Nothing is pushed off the taskbar. Titles make room first, then the tiles, then their icons go from 40 down to 16. On an upright one a clock that is too wide
 goes on in the next line.
 
+**The start menu** grows out of the taskbar: with a taskbar at the edge both are one surface, without a gap or a line between, and only the free corners are round (12). Above a floating one it is a
+card of its own, 6 away from it. It is 660 × 412: a sidebar (196) with the search, the pages, the folders and the buttons, and beside it the page, which has a round corner (10) where the sidebar and the
+taskbar meet. Pinned apps are tiles with icons of 32, all apps lie by letter, recent files by day. While something is typed the sidebar tells how many of each kind were found, the best result
+stands first as a card with what it can do, and the letters that were typed are bold in what was found. Without the sidebar it is 464 wide and as high as what it holds. It is always at the top and never
+outlined when it opens.
+
+Everything of it is set up in one place: the page Start menu in Settings, on a small picture of it that is always up to date. In the menu itself apps are pinned, unpinned and sorted, its edges are dragged,
+and a right click hides what it is made on or leads to its settings.
+
 Scrollbars are thin (4, and 7 when pointed at), keep clear of what they scroll and are gone once left alone. Sliders and progress are
 thin rails, and lie flat.
 
@@ -359,7 +368,7 @@ thin rails, and lie flat.
   list as it goes.
 - **What went wrong** is said where it happened, in one sentence and with what to do, and leaves what was typed as it was.
 - **An app that cannot start** is one notification with its name and icon: "FileZilla could not start", and below it what is missing. Nothing is said where the reason is not known.
-- **Power is always at the foot of the start menu.** The other buttons there are chosen in the settings.
+- **Power is always in the start menu**, at the foot of its sidebar or beside the search. The other buttons are chosen in the settings.
 
 A right click opens a menu wherever something can be done. What a right click offers can be reached in another way as well.
 

@@ -2368,7 +2368,7 @@ impl<A: App> Face<A> {
 
             Some(Deed::Raise(leaf) | Deed::Spin { leaf, .. }) => {
                 if let Some(rect) = self.page.of(who).map(|target| target.rect) {
-                    self.raise_a_leaf(leaf, who, Some(self.beside(rect)));
+                    self.raise_a_leaf(leaf, who, Some(self.beside_a_leaf(leaf, rect)));
                 }
             }
 

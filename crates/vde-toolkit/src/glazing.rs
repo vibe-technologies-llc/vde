@@ -137,10 +137,7 @@ pub fn glazed(shapes: &[Shape], seen_through: f32) -> Glazed {
                     None => {
                         let (pane, appears) = pane_of(tint.colour, seen_through);
 
-                        glazed.panes.push(Pane {
-                            rect: seen,
-                            radius: *radius,
-                        });
+                        glazed.panes.extend(panes_of(*rect, seen, *radius));
                         grounds.push(Ground {
                             rect: seen,
                             colour: Some(tint.colour),
@@ -205,6 +202,50 @@ fn seen_of(rect: Rect, within: Option<Rect>) -> Option<Rect> {
     let seen = within.map_or(rect, |within| rect.shared_with(&within));
 
     (seen.width > 0.0 && seen.height > 0.0).then_some(seen)
+}
+
+fn panes_of(whole: Rect, seen: Rect, radius: f32) -> impl Iterator<Item = Pane> {
+    const HARDLY: f32 = 0.5;
+
+    let around = radius.min(seen.width).min(seen.height);
+    let cut = [
+        (
+            whole.x < seen.x - HARDLY,
+            Rect {
+                width: around,
+                ..seen
+            },
+        ),
+        (
+            whole.right() > seen.right() + HARDLY,
+            Rect {
+                x: seen.right() - around,
+                width: around,
+                ..seen
+            },
+        ),
+        (
+            whole.y < seen.y - HARDLY,
+            Rect {
+                height: around,
+                ..seen
+            },
+        ),
+        (
+            whole.bottom() > seen.bottom() + HARDLY,
+            Rect {
+                y: seen.bottom() - around,
+                height: around,
+                ..seen
+            },
+        ),
+    ];
+    let square = cut
+        .into_iter()
+        .filter(move |(is_cut, _)| *is_cut && radius > 0.0)
+        .map(|(_, rect)| Pane { rect, radius: 0.0 });
+
+    std::iter::once(Pane { rect: seen, radius }).chain(square)
 }
 
 fn under(grounds: &[Ground], rect: Rect) -> Option<&Ground> {

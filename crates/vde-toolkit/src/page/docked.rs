@@ -331,6 +331,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             target.among = Some(Among {
                 group: named(block.group),
                 is_upright: run.is_upright,
+                is_in_a_grid: false,
                 is_brought: false,
                 stands_among: block.stands_among.map(named),
                 leaves: Some(run.room),
@@ -825,6 +826,7 @@ fn among_the_icons(run: Run, is_apart: bool) -> Among {
     Among {
         group: named(THE_ICONS),
         is_upright: run.is_upright,
+        is_in_a_grid: false,
         is_brought: is_apart,
         stands_among: None,
         leaves: None,

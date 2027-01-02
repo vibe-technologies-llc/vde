@@ -1,0 +1,20 @@
+[package]
+name = "vde-start"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+vde-config.workspace = true
+vde-core.workspace = true
+vde-toolkit.workspace = true
+vde-words.workspace = true
+
+[build-dependencies]
+vde-words-build.workspace = true
+
+[lints]
+workspace = true

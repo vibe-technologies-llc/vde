@@ -10,9 +10,20 @@ use vde_programs::RecentFiles;
 use crate::files::{OwnFile, own_roots};
 
 pub fn used_lately(most: usize) -> Vec<OwnFile> {
-    let opened = RecentFiles::opened();
+    used_lately_and_when(most)
+        .into_iter()
+        .map(|(_, file)| file)
+        .collect()
+}
 
-    newest(opened.into_iter().chain(changed_in(&own_roots())), most)
+pub fn used_lately_and_when(most: usize) -> Vec<(SystemTime, OwnFile)> {
+    let opened = RecentFiles::opened();
+    let forgotten = RecentFiles::were_forgotten_at();
+    let changed = changed_in(&own_roots())
+        .into_iter()
+        .filter(|(when, _)| forgotten.is_none_or(|forgotten| *when > forgotten));
+
+    newest(opened.into_iter().chain(changed), most)
 }
 
 fn changed_in(folders: &[PathBuf]) -> Vec<(SystemTime, PathBuf)> {
@@ -27,7 +38,10 @@ fn changed_in(folders: &[PathBuf]) -> Vec<(SystemTime, PathBuf)> {
         .collect()
 }
 
-fn newest(files: impl Iterator<Item = (SystemTime, PathBuf)>, most: usize) -> Vec<OwnFile> {
+fn newest(
+    files: impl Iterator<Item = (SystemTime, PathBuf)>,
+    most: usize,
+) -> Vec<(SystemTime, OwnFile)> {
     let mut latest: HashMap<PathBuf, SystemTime> = HashMap::new();
 
     for (when, path) in files {
@@ -40,7 +54,7 @@ fn newest(files: impl Iterator<Item = (SystemTime, PathBuf)>, most: usize) -> Ve
 
     all.sort_by(|one, other| other.1.cmp(&one.1).then_with(|| one.0.cmp(&other.0)));
     all.into_iter()
-        .filter_map(|(path, _)| shown(path))
+        .filter_map(|(path, when)| Some((when, shown(path)?)))
         .take(most)
         .collect()
 }
@@ -102,7 +116,7 @@ mod tests {
 
         let names: Vec<String> = newest(opened.into_iter().chain(changed), 5)
             .into_iter()
-            .map(|file| file.name)
+            .map(|(_, file)| file.name)
             .collect();
 
         assert_eq!(names, ["old.txt", "new one.txt"]);

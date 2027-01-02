@@ -186,7 +186,7 @@ fn keep(name: &str, pixels: &Pixels) {
     write_a_png(pixels, File::create(path).unwrap()).unwrap();
 }
 
-fn faces() -> Faces {
+pub fn faces() -> Faces {
     let dress = Dress {
         theme: Some("Papirus-Dark".to_owned()),
         ..Dress::default()
@@ -231,7 +231,7 @@ fn emblem(id: &str, called: &str, says: &str) -> Emblem {
     }
 }
 
-fn news() -> [News; 3] {
+pub fn news() -> [News; 3] {
     [
         News::Sound(Some(Sound {
             outputs: vec![Device {
@@ -270,7 +270,7 @@ fn window(number: usize, program: &str, title: &str, desk: u32, lies: [i32; 4]) 
     window
 }
 
-fn usual_windows(has_many: bool) -> Vec<OpenWindow> {
+pub fn usual_windows(has_many: bool) -> Vec<OpenWindow> {
     let mut all = vec![
         window(1, "files", "Harbour festival", 1, [90, 140, 470, 560]),
         window(
@@ -329,7 +329,7 @@ fn very_many_windows() -> Vec<OpenWindow> {
     all
 }
 
-fn opened(windows: Vec<OpenWindow>, has_desks: bool) -> Open {
+pub fn opened(windows: Vec<OpenWindow>, has_desks: bool) -> Open {
     let mut desks = Desks::default();
 
     desks.count = if has_desks { 3 } else { 1 };

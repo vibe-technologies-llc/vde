@@ -434,6 +434,8 @@ impl<A: App> Face<A> {
                 raised: None,
                 widened: None,
                 lower_edge: self.is_apart().then(|| self.extent.window().height),
+                joined: None,
+                is_of_the_bar: false,
             },
             on,
         );

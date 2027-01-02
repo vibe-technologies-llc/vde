@@ -90,6 +90,7 @@ members = [
     "crates/vde-sums",
     "crates/vde-supervisor",
     "crates/vde-syntax",
+    "crates/vde-start",
     "crates/vde-taskbar",
     "crates/vde-tasks",
     "crates/vde-terminal",
@@ -334,6 +335,7 @@ vde-stream = { version = "0.1.0", path = "crates/vde-stream" }
 vde-sums = { version = "0.1.0", path = "crates/vde-sums" }
 vde-supervisor = { version = "0.1.0", path = "crates/vde-supervisor" }
 vde-syntax = { version = "0.1.0", path = "crates/vde-syntax" }
+vde-start = { version = "0.1.0", path = "crates/vde-start" }
 vde-taskbar = { version = "0.1.0", path = "crates/vde-taskbar" }
 vde-tether = { version = "0.1.0", path = "crates/vde-tether" }
 vde-text = { version = "0.1.0", path = "crates/vde-text" }

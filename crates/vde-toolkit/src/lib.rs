@@ -23,6 +23,7 @@ mod grid;
 mod heard;
 mod house;
 pub mod in_a_card;
+pub mod launched;
 mod listening;
 pub mod machine;
 mod mirror;
@@ -75,8 +76,8 @@ pub use crate::{
     crew::{Crew, Seat},
     desk::{Desk, Fitted, Keys, Post, Wish},
     dock::{
-        Block, CarriedSign, DeskTile, Desktops, Dock, Docked, Half, Knob, Lines, Model, Music,
-        OnAMap, Ordered, Running, Small, THE_PARTS, THE_PROGRAMS, Tile, Told,
+        Block, CarriedSign, DeskTile, Desktops, Dock, Docked, Half, Knob, LeafOfAModel, Lines,
+        Model, Music, OnAMap, Ordered, Running, Small, THE_PARTS, THE_PROGRAMS, Tile, Told,
     },
     element::{
         Afloat, Area, Aside, BarButton, Before, Branch, Brought, Button, Calendar, Canvas, Cell,

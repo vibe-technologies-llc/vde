@@ -3,7 +3,7 @@ use std::rc::Rc;
 use vde_programs::Entry as Program;
 use vde_taskbar::{Chosen, name_of};
 use vde_toolkit::{
-    BarButton, Element, Leads, Menus,
+    Menus,
     config::{Bindings, Does, Part, Settings},
     wayland::{OpenWindow, screens_here},
     widgets::{Entry, Icon},
@@ -154,20 +154,6 @@ pub fn settings_of_the_taskbar() -> Entry<Message> {
         words::taskbar_settings().to_owned(),
         Message::OpenTheSettings("Panel"),
     )
-}
-
-pub fn turns_to(name: &str, is_chosen: bool, means: Message) -> Element<Message> {
-    Element::BarButton(BarButton {
-        icon: None,
-        swatch: None,
-        text: name.to_owned(),
-        is_chosen,
-        is_main: false,
-        is_small: true,
-        leads: Leads::Nowhere,
-        means: Some(means),
-        menu: None,
-    })
 }
 
 pub fn menu_of_a_window(window: &OpenWindow, desks: u32, keys: &Bindings) -> Menu {

@@ -17,6 +17,7 @@ vde-picture.workspace = true
 vde-programs.workspace = true
 vde-search.workspace = true
 vde-status.workspace = true
+vde-start.workspace = true
 vde-taskbar.workspace = true
 vde-toolkit.workspace = true
 vde-words.workspace = true

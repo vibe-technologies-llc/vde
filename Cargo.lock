@@ -4843,6 +4843,7 @@ dependencies = [
  "vde-picture",
  "vde-programs",
  "vde-search",
+ "vde-start",
  "vde-status",
  "vde-taskbar",
  "vde-toolkit",
@@ -5199,6 +5200,7 @@ dependencies = [
  "vde-printing",
  "vde-programs",
  "vde-scenery",
+ "vde-start",
  "vde-status",
  "vde-taskbar",
  "vde-theme",
@@ -5285,6 +5287,17 @@ name = "vde-sqlite"
 version = "0.1.0"
 dependencies = [
  "thiserror 2.0.30",
+]
+
+[[package]]
+name = "vde-start"
+version = "0.1.0"
+dependencies = [
+ "vde-config",
+ "vde-core",
+ "vde-toolkit",
+ "vde-words",
+ "vde-words-build",
 ]
 
 [[package]]

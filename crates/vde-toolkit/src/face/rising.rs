@@ -14,10 +14,12 @@ use super::{Face, Meant, Over, typing::MARGIN};
 use crate::{
     app::{App, Place},
     element::{Element, Leaf},
+    launched::{Joined, Reaches, StandsAt},
     page::{Deed, Look, Marked, Page, around_of, ground_of_cards},
 };
 
 const AROUND_A_LEAF: f32 = 14.0;
+const AWAY: f32 = 6.0;
 const TELLS_AFTER: Duration = Duration::from_millis(450);
 const AGAIN_WITHIN: Duration = Duration::from_millis(200);
 const BEFORE_THE_CHORD: f32 = 12.0;
@@ -163,7 +165,7 @@ impl<A: App> Face<A> {
                 });
 
                 if let Some((who, rect)) = found {
-                    let beside = self.beside(rect);
+                    let beside = self.beside_a_leaf(name, rect);
 
                     if let Some(Over::Leaf(open)) = &mut self.over {
                         open.who = who;
@@ -375,7 +377,7 @@ impl<A: App> Face<A> {
             Some((who, rect)) => {
                 let rect = self.scrolled_into_sight(who, rect);
 
-                self.raise_a_leaf(leaf, who, Some(self.beside(rect)));
+                self.raise_a_leaf(leaf, who, Some(self.beside_a_leaf(leaf, rect)));
             }
 
             None if self.stands_dialogs_apart && !self.app.is_a_list(leaf) => {
@@ -623,9 +625,150 @@ impl<A: App> Face<A> {
         }
     }
 
-    pub(super) fn beside(&self, target: Rect) -> Rect {
+    pub(super) fn beside_a_leaf(&self, name: &str, target: Rect) -> Rect {
         let room = self.room.window;
-        let gap = self.measure.of(6.0);
+        let is_upright = matches!(
+            self.app.place(),
+            Place::Panel {
+                edge: Edge::Left | Edge::Right,
+                ..
+            }
+        );
+
+        let along = match (self.app.stands_at(name), is_upright) {
+            (StandsAt::ItsButton, _) => target,
+            (StandsAt::TheMiddle, _) => room,
+            (StandsAt::TheStart, false) => Rect { width: 2.0, ..room },
+            (StandsAt::TheStart, true) => Rect {
+                height: 2.0,
+                ..room
+            },
+            (StandsAt::TheEnd, false) => Rect {
+                x: room.right() - 2.0,
+                width: 2.0,
+                ..room
+            },
+            (StandsAt::TheEnd, true) => Rect {
+                y: room.bottom() - 2.0,
+                height: 2.0,
+                ..room
+            },
+        };
+        let gap = if self.is_joined(name) { 0.0 } else { AWAY };
+
+        self.beside_by(along, self.measure.of(gap))
+    }
+
+    fn is_joined(&self, name: &str) -> bool {
+        self.app.grows_out_of_the_bar(name)
+            && matches!(self.app.place(), Place::Panel { .. })
+            && !self.is_afloat()
+    }
+
+    fn joined(&self, name: &str, card: Rect) -> Option<Joined> {
+        const NEAR: f32 = 1.0;
+
+        let Place::Panel { edge, .. } = self.app.place() else {
+            return None;
+        };
+
+        if !self.is_joined(name) {
+            return None;
+        }
+
+        let ratio = self.risen_factor() / self.extent.factor();
+        let room = self.room.window;
+        let only = Joined::to(edge);
+        let is_upright = matches!(edge, Edge::Left | Edge::Right);
+
+        let (starts, ends) = if is_upright {
+            (
+                card.y <= room.y * ratio + NEAR,
+                card.bottom() >= room.bottom() * ratio - NEAR,
+            )
+        } else {
+            (
+                card.x <= room.x * ratio + NEAR,
+                card.right() >= room.right() * ratio - NEAR,
+            )
+        };
+
+        let reaches = if is_upright {
+            Reaches {
+                top: starts,
+                bottom: ends,
+                ..only.reaches
+            }
+        } else {
+            Reaches {
+                left: starts,
+                right: ends,
+                ..only.reaches
+            }
+        };
+
+        Some(Joined { reaches, ..only })
+    }
+
+    pub(super) fn raises_out_of_the_bar(&self) -> bool {
+        matches!(&self.over, Some(Over::Leaf(open)) if self.app.grows_out_of_the_bar(open.name))
+    }
+
+    pub(super) fn left_of_the_line(&self, line: Rect) -> Vec<Rect> {
+        let covered = match (&self.over, self.put) {
+            (Some(Over::Leaf(open)), Some(put)) if self.is_joined(open.name) => {
+                let ratio = self.extent.factor() / self.risen_factor();
+                let card = self.card_within(open, put, self.card_of(open));
+
+                Rect::new(
+                    (card.x * ratio).round(),
+                    (card.y * ratio).round(),
+                    (card.width * ratio).round(),
+                    (card.height * ratio).round(),
+                )
+            }
+
+            _ => return vec![line],
+        };
+
+        let parts = if line.width >= line.height {
+            [
+                Rect {
+                    width: covered.x - line.x,
+                    ..line
+                },
+                Rect {
+                    x: covered.right(),
+                    width: line.right() - covered.right(),
+                    ..line
+                },
+            ]
+        } else {
+            [
+                Rect {
+                    height: covered.y - line.y,
+                    ..line
+                },
+                Rect {
+                    y: covered.bottom(),
+                    height: line.bottom() - covered.bottom(),
+                    ..line
+                },
+            ]
+        };
+
+        parts
+            .into_iter()
+            .filter(|part| part.width > 0.0 && part.height > 0.0)
+            .collect()
+    }
+
+    pub(super) fn beside(&self, target: Rect) -> Rect {
+        self.beside_by(target, self.measure.of(AWAY))
+    }
+
+    fn beside_by(&self, target: Rect, gap: f32) -> Rect {
+        let room = self.room.window;
 
         match self.app.place() {
             Place::Panel {
@@ -815,7 +958,12 @@ impl<A: App> Face<A> {
             Some(Over::Leaf(open)) => {
                 let card = self.shown_card_of(open);
 
-                let (ground, radius) = if self.app.is_of_cards(open.name) {
+                let is_of_the_bar = self.app.grows_out_of_the_bar(open.name);
+                let joined = self.joined(open.name, card);
+
+                let (ground, radius) = if is_of_the_bar {
+                    (wear.bar, 12.0)
+                } else if self.app.is_of_cards(open.name) {
                     (ground_of_cards(&wear), 12.0)
                 } else if self.app.is_a_list(open.name) {
                     (wear.raised, 9.0)
@@ -823,7 +971,10 @@ impl<A: App> Face<A> {
                     (wear.ground, 12.0)
                 };
 
-                self.lay_the_card_of(open, card, (ground, on.of(radius)), on);
+                match joined {
+                    Some(joined) => lay_a_joined_card(card, joined, (ground, on.of(radius)), on),
+                    None => self.lay_the_card_of(open, card, (ground, on.of(radius)), on),
+                }
 
                 let page = Page::drawn(
                     &open.leaf.view,
@@ -848,6 +999,8 @@ impl<A: App> Face<A> {
                         band: None,
                         widened: None,
                         lower_edge: None,
+                        joined,
+                        is_of_the_bar,
                         hung: self.hung_in_light(),
                         landing: self.lands_in_a_field,
                         striking: self.striking,
@@ -860,7 +1013,7 @@ impl<A: App> Face<A> {
                         takes_a_card: None,
                         slides: 0.0,
                         pages_come_from: self.pages_come_from,
-                        is_adrift: false,
+                        is_adrift: self.stretched().is_some(),
                         shows_live_windows: self.shows_live_windows,
                         peeked: None,
                         previewed: self.peeking.shown(),
@@ -923,6 +1076,39 @@ fn lines_of_a_hint(text: &str, measure: &Measure) -> Arc<[String]> {
         measure.of(WIDEST_HINT),
         MOST_LINES_OF_A_HINT,
     )
+}
+
+pub(crate) fn lay_a_joined_card(
+    card: Rect,
+    joined: Joined,
+    (ground, radius): (Rgb, f32),
+    on: &mut Sketch<'_>,
+) {
+    let past = (2.0 * radius).ceil();
+    let shaded = on.of(30.0);
+    let grown = |by: f32, beyond: f32| {
+        let out = |edge| if joined.touches(edge) { beyond } else { by };
+
+        Rect::new(
+            card.x - out(Edge::Left),
+            card.y - out(Edge::Top),
+            card.width + out(Edge::Left) + out(Edge::Right),
+            card.height + out(Edge::Top) + out(Edge::Bottom),
+        )
+    };
+
+    let clip = on.clip_within(grown(shaded, 0.0));
+
+    on.card(grown(0.0, past), ground, radius);
+    on.clip_to(clip);
+
+    for _ in 0..2 {
+        on.come(Coming {
+            is_there: true,
+            is_held: true,
+            ..Coming::from(Entrance::Of(named("joined")), (0.0, 0.0))
+        });
+    }
 }
 
 fn draw_a_hint(hint: &str, card: Rect, on: &mut Sketch<'_>) {

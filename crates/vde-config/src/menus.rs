@@ -2,38 +2,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::known;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum StartLists {
-    #[default]
-    PinnedFirst,
-    AllFirst,
-    OnlyPinned,
-    OnlyAll,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum StartPlace {
-    Home,
-    Desktop,
-    Documents,
-    Downloads,
-    Pictures,
-    Music,
-    Videos,
-    Settings,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum StartButton {
-    Power,
-    Settings,
-    Lock,
-    LogOut,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum QuickPart {
@@ -65,34 +33,6 @@ pub struct QuickMenu {
     pub parts: Vec<QuickPart>,
     #[serde(deserialize_with = "known::each_once")]
     pub tiles: Vec<QuickTile>,
-}
-
-impl StartLists {
-    pub const fn has_pinned(self) -> bool {
-        !matches!(self, Self::OnlyAll)
-    }
-
-    pub const fn has_all(self) -> bool {
-        !matches!(self, Self::OnlyPinned)
-    }
-}
-
-impl StartPlace {
-    pub const ALL: [Self; 8] = [
-        Self::Home,
-        Self::Desktop,
-        Self::Documents,
-        Self::Downloads,
-        Self::Pictures,
-        Self::Music,
-        Self::Videos,
-        Self::Settings,
-    ];
-    pub const USUALLY: [Self; 4] = [Self::Home, Self::Documents, Self::Downloads, Self::Settings];
-}
-
-impl StartButton {
-    pub const USUALLY: [Self; 3] = [Self::Power, Self::Lock, Self::LogOut];
 }
 
 impl QuickPart {

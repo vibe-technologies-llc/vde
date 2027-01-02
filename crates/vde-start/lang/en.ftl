@@ -1,0 +1,16 @@
+pinned = Pinned
+all-apps = All apps
+recent-files = Recent files
+most-used = Most used
+folders = Folders
+home = Home
+desktop = Desktop
+documents = Documents
+downloads = Downloads
+pictures = Pictures
+music = Music
+videos = Videos
+power = Power
+pin-by-right-click = Right-click an app to pin it here
+no-recent-files = No recent files
+no-recent-files-about = Files you open will show up here

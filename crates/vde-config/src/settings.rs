@@ -21,7 +21,7 @@ use crate::{
     glass::Glass,
     known,
     macros::{Macro, deserialize_macros},
-    menus::{QuickMenu, StartButton, StartLists, StartPlace},
+    menus::QuickMenu,
     mice::MouseSettings,
     motion::Motion,
     night_light::NightLight,
@@ -33,6 +33,7 @@ use crate::{
     screens::Screen,
     session::Session,
     sound::Sound,
+    start::Start,
     tablets::{DrawingTablet, Touchscreen},
     taskbar::{
         Apps, Clock, DesksLook, OwnApp, OwnItem, Part, Player, ProgressLook, Tray,
@@ -292,22 +293,6 @@ pub enum Arranged {
     #[default]
     Grid,
     List,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(default, rename_all = "kebab-case")]
-pub struct Start {
-    pub opens: Opens,
-    pub lists: StartLists,
-    #[serde(deserialize_with = "known::each_once")]
-    pub places: Vec<StartPlace>,
-    #[serde(deserialize_with = "known::each_once")]
-    pub buttons: Vec<StartButton>,
-    pub most_used: u32,
-    pub recent_files: bool,
-    pub pinned: Vec<String>,
-    pub width: u32,
-    pub height: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -1378,33 +1363,6 @@ impl Panel {
     }
 }
 
-impl Default for Start {
-    fn default() -> Self {
-        Self {
-            opens: Opens::default(),
-            lists: StartLists::default(),
-            places: StartPlace::USUALLY.to_vec(),
-            buttons: StartButton::USUALLY.to_vec(),
-            most_used: 4,
-            recent_files: true,
-            pinned: Vec::new(),
-            width: 524,
-            height: 478,
-        }
-    }
-}
-
-impl Start {
-    pub const SMALLEST: u32 = 400;
-    pub const LARGEST: u32 = 1200;
-
-    pub fn size(&self) -> (u32, u32) {
-        let fitting = |length: u32| length.clamp(Self::SMALLEST, Self::LARGEST);
-
-        (fitting(self.width), fitting(self.height))
-    }
-}
-
 impl OwnText {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
@@ -1708,9 +1666,9 @@ mod tests {
 
     use super::{
         Buttons, Detail, Fitting, LetterSpacing, Lid, LineSpacing, Painted, Panel, Part, Rest,
-        Settings, Shows, SideBySide, SidePart, StartButton, Text, Tiles, VERSION, Wall, WhenEmpty,
+        Settings, Shows, SideBySide, SidePart, Text, Tiles, VERSION, Wall, WhenEmpty,
     };
-    use crate::{Error, FocusRing, QuickPart, QuickTile, understood::understood};
+    use crate::{Error, FocusRing, QuickPart, QuickTile, StartButton, understood::understood};
 
     fn parsed(text: &str) -> crate::Result<Settings> {
         Settings::parsed(Path::new("settings.toml"), text).map(|(settings, _)| settings)

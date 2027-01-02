@@ -422,6 +422,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             target.among = Some(Among {
                 group,
                 is_upright: true,
+                is_in_a_grid: false,
                 is_brought: false,
                 stands_among: None,
                 leaves: None,

@@ -33,7 +33,7 @@ pub mod security_keys;
 pub mod shortcuts;
 pub mod sound;
 pub mod sound_quality;
-mod start;
+pub mod start;
 pub mod system_security;
 pub mod times;
 pub mod window_rules;
@@ -95,7 +95,7 @@ pub fn sheet_of(page: Page, app: &SettingsApp) -> Sheet {
     match page {
         Page::Appearance => appearance::fill(&mut sheet, app),
         Page::Panel => panel::fill(&mut sheet, app),
-        Page::Start => start::fill(&mut sheet),
+        Page::Start => start::fill(&mut sheet, app),
         Page::Windows => windows::fill(&mut sheet, app),
         Page::WindowRules => {}
         Page::Animations => animations::fill(&mut sheet),

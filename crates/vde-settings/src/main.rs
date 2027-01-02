@@ -82,6 +82,7 @@ use crate::{
         shortcuts::{self, Shortcuts, Struck, Wanted},
         sound::{Level, Levels, Side, to_measure},
         sound_quality::{self, Quality},
+        start,
         system_security::{self, SystemSecurity},
         times::Moment,
         window_rules::{self, WindowRules},
@@ -130,6 +131,7 @@ pub struct SettingsApp {
     notifiers: Notifiers,
     remembered: Vec<Remembered>,
     taskbar: panel::Arranging,
+    start_menu: start::Arranging,
     plugged_in: Vec<PluggedIn>,
     connections: Connections,
     networks: Networks,
@@ -170,6 +172,7 @@ pub enum Message {
     Turn(Page),
     Step(Stepping),
     Taskbar(panel::Asked),
+    StartMenu(start::Asked),
     Part(Part),
     Widen(Option<f32>),
     Seek(String),
@@ -265,6 +268,7 @@ impl Choices {
 impl SettingsApp {
     fn change(&mut self, change: &Change, desk: &mut Desk<Message>) {
         let of_the_taskbar = (self.page == Page::Panel).then(|| panel::Before::of(&self.settings));
+        let of_the_start_menu = (self.page == Page::Start).then(|| self.settings.start.clone());
         let before = self.settings.screens.clone();
         let folders = self.settings.folders();
 
@@ -275,6 +279,10 @@ impl SettingsApp {
             of_the_taskbar.filter(|before| *before != panel::Before::of(&self.settings))
         {
             self.taskbar.remembers(before, Instant::now());
+        }
+
+        if let Some(before) = of_the_start_menu.filter(|before| *before != self.settings.start) {
+            self.start_menu.remembers(before, Instant::now());
         }
 
         self.screens.mind(&self.settings);
@@ -348,6 +356,10 @@ impl SettingsApp {
 
         if self.settings.panel != settings.panel {
             self.taskbar.forgets_what_was_before();
+        }
+
+        if self.settings.start != settings.start {
+            self.start_menu.forgets_what_was_before();
         }
 
         self.settings = settings.clone();
@@ -538,7 +550,7 @@ impl SettingsApp {
             Page::Security => self.look_at_what_is_guarded(desk),
             Page::SystemSecurity => self.system_security.look(&desk.post()),
             Page::Appearance => self.look_at_what_is_shown(desk),
-            Page::Panel => self.look_at_the_wallpaper(desk),
+            Page::Panel | Page::Start => self.look_at_the_wallpaper(desk),
             Page::WindowRules => self.look_at_the_windows(desk),
             Page::Screens if self.is_kept => self.screens.look_at_the_lights(&desk.post()),
             _ => {}
@@ -666,6 +678,13 @@ impl SettingsApp {
             .and_then(Chosen::called)
         {
             self.asked_of_the_taskbar(panel::Asked::Choose(chosen), desk);
+        }
+
+        if let Some(chosen) = window
+            .filter(|_| self.page == Page::Start)
+            .and_then(vde_start::Chosen::called)
+        {
+            self.asked_of_the_start_menu(start::Asked::Choose(chosen), desk);
         }
     }
 
@@ -800,6 +819,12 @@ impl SettingsApp {
             let marked = self.marked.as_deref().and_then(|id| id.split_once('\t'));
 
             return panel::page(self, marked);
+        }
+
+        if self.page == Page::Start {
+            let marked = self.marked.as_deref().and_then(|id| id.split_once('\t'));
+
+            return start::page(self, marked);
         }
 
         let is_in_parts = self.page == Page::Appearance;
@@ -968,6 +993,24 @@ impl SettingsApp {
             .collect()
     }
 
+    fn choose_a_folder_for_the_menu(desk: &Desk<Message>) {
+        Self::choose(
+            desk,
+            words::no_folder_chosen,
+            |folder| Message::StartMenu(start::Asked::FolderToAdd(folder)),
+            |asker| {
+                chosen_by(&Choosing {
+                    title: words::start_add_a_folder().to_owned(),
+                    accept: Some(words::use_it().to_owned()),
+                    wanted: vde_work::Wanted::Folders { several: false },
+                    folder: env::home_dir(),
+                    parent: asker,
+                    ..Choosing::default()
+                })
+            },
+        );
+    }
+
     fn choose(
         desk: &Desk<Message>,
         failed: fn(std::io::Error) -> String,
@@ -1079,6 +1122,10 @@ impl App for SettingsApp {
         }
 
         if self.page == Page::Panel && self.key_of_the_taskbar(event, desk) == Heeded::Anew {
+            return Heeded::Anew;
+        }
+
+        if self.page == Page::Start && self.key_of_the_start_menu(event, desk) == Heeded::Anew {
             return Heeded::Anew;
         }
 
@@ -1347,6 +1394,7 @@ impl App for SettingsApp {
             }
 
             Message::Taskbar(asked) => self.asked_of_the_taskbar(asked, desk),
+            Message::StartMenu(asked) => self.asked_of_the_start_menu(asked, desk),
             Message::Step(stepping) => self.step(stepping, desk),
             Message::WindowRules(asked) => self.window_rules_asked(asked, desk),
             Message::Part(part) => self.turn_the_part(part),

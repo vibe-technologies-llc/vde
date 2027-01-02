@@ -32,6 +32,7 @@ mod seen;
 mod session;
 mod settings;
 mod sound;
+mod start;
 mod tablets;
 pub mod taskbar;
 mod trial;
@@ -63,7 +64,7 @@ pub use crate::{
         MAX_WHEEL_NOTCHES, MIN_REPEAT_ROUND_MS, Macro, MacroKey, MacroRepeat, MacroStep,
         MacroTrigger, MouseButton, NotAMacroKey, push_recorded_step,
     },
-    menus::{QuickMenu, QuickPart, QuickTile, StartButton, StartLists, StartPlace},
+    menus::{QuickMenu, QuickPart, QuickTile},
     mice::{MOST_MOUSE_STEPS, MouseSettings},
     motion::{Comes, Crosses, Motion, Movement},
     night_light::{NightLight, When},
@@ -85,12 +86,12 @@ pub use crate::{
         Fitting, GlobalShortcuts, Hiding, Hours, Icons, InTheMenu, InputCapture, Keyboard, Keyring,
         LetterSpacing, Lid, LineSpacing, Notifications, Opens, OwnSign, OwnText, Pace, PageColours,
         PageFit, PageLayout, Painted, Panel, Pdf, Pointer, Preferences, RemoteControl, Rest,
-        ScreenWallpaper, Settings, Shows, SideBySide, SidePart, Sorted, Start, Switcher, Tasks,
-        Terminal, TerminalCursor, TerminalRightClick, Text, Tiles, Time, TitleBars, TitleButtons,
-        Touchpad, Turns, Typing, VERSION, Vpn, Wall, Wallpaper, WhenEmpty, Windows, X11Scale,
-        speak,
+        ScreenWallpaper, Settings, Shows, SideBySide, SidePart, Sorted, Switcher, Tasks, Terminal,
+        TerminalCursor, TerminalRightClick, Text, Tiles, Time, TitleBars, TitleButtons, Touchpad,
+        Turns, Typing, VERSION, Vpn, Wall, Wallpaper, WhenEmpty, Windows, X11Scale, speak,
     },
     sound::{Codec, Depth, DeviceSound, ProgramSound, Resampling, Sound},
+    start::{Start, StartButton, StartPage, StartPart, StartPlace, StartStands},
     tablets::{DrawingTablet, PartUsed, PenButton, TipFeel, Touchscreen},
     taskbar::Part,
     trial::Trial,

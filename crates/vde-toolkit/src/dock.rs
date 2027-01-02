@@ -3,6 +3,7 @@ use vde_widgets::{Icon, Size};
 
 use crate::{
     element::{Element, Menus, Pen, Shuffle, Sign, Tone, Turned},
+    launched::StandsAt,
     previews::Peek,
     quick::Square,
     soft_graph::{Kept, SoftGraph},
@@ -25,6 +26,16 @@ pub struct Model<M> {
     pub behind: Pen,
     pub floats: bool,
     pub shown_through: f32,
+    pub leaf: Option<LeafOfAModel<M>>,
+}
+
+#[derive(Clone)]
+pub struct LeafOfAModel<M> {
+    pub view: Element<M>,
+    pub wide: f32,
+    pub tall: f32,
+    pub stands: StandsAt,
+    pub button: Option<String>,
 }
 
 #[derive(Clone)]

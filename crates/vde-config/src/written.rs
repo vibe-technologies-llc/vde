@@ -316,9 +316,27 @@ impl Settings {
                 ["start", "opens"],
                 unless_usual(&self.start.opens, &usual.start.opens),
             ),
+            (["start", "lists"], None),
+            (["start", "most-used"], None),
             (
-                ["start", "lists"],
-                unless_usual(&self.start.lists, &usual.start.lists),
+                ["start", "opens-with"],
+                unless_usual(&self.start.opens_with, &usual.start.opens_with),
+            ),
+            (
+                ["start", "pages"],
+                unless_usual(&self.start.pages, &usual.start.pages),
+            ),
+            (
+                ["start", "parts"],
+                unless_usual(&self.start.parts, &usual.start.parts),
+            ),
+            (
+                ["start", "sidebar"],
+                unless_usual(&self.start.has_a_sidebar, &usual.start.has_a_sidebar),
+            ),
+            (
+                ["start", "position"],
+                unless_usual(&self.start.stands, &usual.start.stands),
             ),
             (
                 ["start", "places"],
@@ -337,7 +355,7 @@ impl Settings {
                 unless_usual(&self.quick_menu.tiles, &usual.quick_menu.tiles),
             ),
             (
-                ["start", "most-used"],
+                ["start", "most-used-count"],
                 unless_usual(&self.start.most_used, &usual.start.most_used),
             ),
             (
@@ -2487,11 +2505,12 @@ mod tests {
         PageColours, PageFit, PageLayout, Painted, Panel, Part, Pdf, PenButton, PictureFile,
         Pictures, Pointer, Power, Powers, Preferences, ProgramSound, QuickMenu, QuickPart,
         QuickTile, RemoteControl, Resampling, Rest, Rule, Ruled, Screen, ScreenWallpaper, Session,
-        SessionPart, Settings, SideBySide, SidePart, Sorted, Sound, Start, StartButton, StartLists,
-        StartPlace, StickSettings, Strangers, Stroked, SuperAlone, SuperScroll, Switcher, Tasks,
-        Tenths, Terminal, TerminalCursor, TerminalRightClick, Text, Tiles, Time, TipFeel,
-        TitleBars, TitleButtons, Touchpad, Touchscreen, TriggerRange, TriggerSettings, Turns,
-        Typing, Varies, Vpn, Wallpaper, Weather, WeatherPlace, When, WhenEmpty, Windows, X11Scale,
+        SessionPart, Settings, SideBySide, SidePart, Sorted, Sound, Start, StartButton, StartPage,
+        StartPart, StartPlace, StartStands, StickSettings, Strangers, Stroked, SuperAlone,
+        SuperScroll, Switcher, Tasks, Tenths, Terminal, TerminalCursor, TerminalRightClick, Text,
+        Tiles, Time, TipFeel, TitleBars, TitleButtons, Touchpad, Touchscreen, TriggerRange,
+        TriggerSettings, Turns, Typing, Varies, Vpn, Wallpaper, Weather, WeatherPlace, When,
+        WhenEmpty, Windows, X11Scale,
         taskbar::{
             self, ClockShows, DateLook, DesksLook, LetterSize, MiddleClick, OwnApp, OwnItem,
             PlayerButtons, ProgressLook,
@@ -2972,10 +2991,18 @@ mod tests {
             },
             start: Start {
                 opens: Opens::Search,
-                lists: StartLists::AllFirst,
-                places: vec![StartPlace::Videos, StartPlace::Home],
+                opens_with: StartPage::All,
+                pages: vec![StartPage::All, StartPage::Pinned],
+                parts: vec![StartPart::MostUsed, StartPart::Pinned],
+                places: vec![
+                    StartPlace::Videos,
+                    StartPlace::Own("/srv/harbour".into()),
+                    StartPlace::Home,
+                ],
                 buttons: vec![StartButton::Lock],
-                most_used: 0,
+                most_used: 9,
+                has_a_sidebar: false,
+                stands: StartStands::Middle,
                 recent_files: false,
                 pinned: vec!["org.example.Editor".to_owned()],
                 width: 500,

@@ -624,7 +624,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_spot(&mut self, spot: &Spot<M>, rect: Rect, who: u64) {
         let deed = self.deed_of(spot.means.as_ref(), spot.menu.as_ref());
         let whole = Rect {
-            height: tall_of_a_spot(spot, self.on.measure),
+            height: tall_of_a_spot(spot, self.on.measure).min(rect.height),
             ..rect
         };
         let has_a_track_below =
@@ -639,7 +639,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             height: self
                 .on
                 .of(ROW)
-                .max(line_height(Size::Plain, self.on.measure)),
+                .max(line_height(Size::Plain, self.on.measure))
+                .min(rect.height),
             ..rect
         };
 

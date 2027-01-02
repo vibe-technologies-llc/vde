@@ -42,6 +42,10 @@ impl<'a> Preview<'a> {
     }
 
     pub fn view(&self) -> Element<Message> {
+        self.model().into()
+    }
+
+    pub fn model(&self) -> Model<Message> {
         const ROUND: f32 = 10.0;
 
         let wall = wall_that_hangs(self.app);
@@ -70,13 +74,13 @@ impl<'a> Preview<'a> {
                 }
             }),
             floats: self.taskbar.floats,
+            leaf: None,
             shown_through: if glass.is_on && glass.taskbar {
                 glass.see_through as f32
             } else {
                 0.0
             },
         }
-        .into()
     }
 
     fn is_seen(&self, part: Part) -> bool {

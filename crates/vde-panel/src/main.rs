@@ -27,6 +27,8 @@ mod scenes;
 mod speed;
 mod stacks;
 mod start;
+#[cfg(test)]
+mod start_scenes;
 mod status;
 mod staying_lit;
 mod words;
@@ -64,8 +66,9 @@ use vde_toolkit::{
     App, Crew, Desk, Element, Heeded, Input, Keys, Leaf, Place, Ready, Seat, Shuffle, Stretches,
     config::{
         self, Aeroplane, Hiding, OwnSign, Panel as Taskbar, Part, Rule, SeenIcon, Settings, Shows,
-        THE_SECOND_SCREEN, THE_TASK_MANAGER, taskbar::ClockShows,
+        StartStands, THE_SECOND_SCREEN, THE_TASK_MANAGER, taskbar::ClockShows,
     },
+    launched::StandsAt,
     sheet::Change,
     theme::Appearance,
     wayland::{
@@ -91,7 +94,7 @@ use crate::{
     plugged::Plugged,
     quick::{Night, Page, Quick, Seen},
     stacks::{Belongs, Stack, put_in_order, shuffled, stacks},
-    start::{Asked, Lately, Place as Own, Start},
+    start::{Asked, FilePictures, Lately, Place as Own, Start},
     status::{News, Status},
 };
 
@@ -245,6 +248,10 @@ enum Message {
     ShowAllWindows,
     Set(Change),
     SetUp(Chosen),
+    SetUpStart(vde_start::Chosen),
+    HideInStart(vde_start::Chosen),
+    PinAtTheTop(String),
+    ForgetRecentFiles,
     ShowTheSetting(OneSetting),
     RunTyped(Typed),
     Copy(String),
@@ -484,7 +491,10 @@ impl App for Panel {
 
     fn leaf(&self, name: &str) -> Option<Leaf<Message>> {
         match name {
-            start::NAME => Some(self.start.leaf(&self.settings, self.at_work.all())),
+            start::NAME => Some(
+                self.start
+                    .leaf(&self.settings, self.at_work.all(), &self.dates),
+            ),
 
             missed::NAME => {
                 let now = ZonedDateTime::now();
@@ -525,6 +535,20 @@ impl App for Panel {
             most: config::Start::LARGEST as f32,
             told: Rc::new(Message::StretchTheStart),
         })
+    }
+
+    fn grows_out_of_the_bar(&self, leaf: &str) -> bool {
+        leaf == start::NAME
+    }
+
+    fn stands_at(&self, leaf: &str) -> StandsAt {
+        match self.settings.start.stands {
+            _ if leaf != start::NAME => StandsAt::ItsButton,
+            StartStands::Button => StandsAt::ItsButton,
+            StartStands::Start => StandsAt::TheStart,
+            StartStands::Middle => StandsAt::TheMiddle,
+            StartStands::End => StandsAt::TheEnd,
+        }
     }
 
     fn is_of_cards(&self, leaf: &str) -> bool {
@@ -600,7 +624,11 @@ impl App for Panel {
             read_what_was_used(desk.post());
 
             if is_open {
-                read_what_was_opened_lately(self.settings.clone(), desk.post());
+                read_what_was_opened_lately(
+                    self.settings.clone(),
+                    self.start.pictures.clone(),
+                    desk.post(),
+                );
             }
 
             if let Some(faces) = self.faces.as_ref().filter(|_| is_open) {
@@ -1582,7 +1610,37 @@ impl Panel {
                 vde_programs::open_a_terminal(None, environment)
             }),
 
-            Message::SetUp(chosen) => set_up(&chosen, desk),
+            Message::SetUp(chosen) => set_up(config::Page::Panel, &chosen.to_string(), desk),
+
+            Message::SetUpStart(chosen) => {
+                set_up(config::Page::Start, &chosen.to_string(), desk);
+            }
+
+            Message::HideInStart(chosen) => self.change(
+                |settings| vde_start::carry(&mut settings.start, &chosen, Shuffle::Away),
+                desk,
+            ),
+
+            Message::PinAtTheTop(program) => self.change(
+                |settings| {
+                    vde_start::put(&mut settings.start.pinned, &program, Shuffle::To(0));
+                },
+                desk,
+            ),
+
+            Message::ForgetRecentFiles => {
+                let (settings, pictures) = (self.settings.clone(), self.start.pictures.clone());
+                let post = desk.post();
+
+                thread::spawn(move || {
+                    if let Err(error) = vde_programs::RecentFiles::forget() {
+                        post.send(Message::Failed(error.to_string()));
+                    } else {
+                        tell_what_was_opened_lately(&settings, &pictures, &post);
+                    }
+                });
+            }
+
             Message::OpenTheSettings(page) => Self::open_the_settings(page, None, desk),
 
             Message::ShowTheSetting(setting) => {
@@ -1698,14 +1756,29 @@ impl Panel {
 
             Message::Start(Asked::Typed(typed)) => {
                 let post = desk.post();
+                let (settings, pictures) = (self.settings.clone(), self.start.pictures.clone());
 
                 self.start.search.seek(typed.clone(), move |learned| {
+                    if let vde_search::Learned::Files(files) = &learned {
+                        pictures.look_for(files, &settings);
+                    }
+
                     post.send(Message::Start(Asked::Learned(learned)));
                 });
                 self.start.take(Asked::Typed(typed));
             }
 
             Message::OpenTheFile(path) => open_the_file(path, desk),
+
+            Message::Start(Asked::Carried(app, Shuffle::To(place))) => {
+                self.start.carries(&self.settings, &app, place);
+            }
+
+            Message::Start(Asked::Carried(_, Shuffle::LetGo)) => {
+                if let Some(pinned) = self.start.lets_go() {
+                    self.change(|settings| settings.start.pinned = pinned, desk);
+                }
+            }
 
             Message::Start(asked) => self.start.take(asked),
 
@@ -2048,12 +2121,25 @@ fn read_what_was_used(post: vde_toolkit::Post<Message>) {
     thread::spawn(move || post.send(Message::Start(Asked::Used(Used::load()))));
 }
 
-fn read_what_was_opened_lately(settings: Settings, post: vde_toolkit::Post<Message>) {
-    thread::spawn(move || {
-        let lately = Lately::all(&settings);
+fn read_what_was_opened_lately(
+    settings: Settings,
+    pictures: FilePictures,
+    post: vde_toolkit::Post<Message>,
+) {
+    thread::spawn(move || tell_what_was_opened_lately(&settings, &pictures, &post));
+}
 
-        post.send(Message::Start(Asked::Lately(lately, Own::all())));
-    });
+fn tell_what_was_opened_lately(
+    settings: &Settings,
+    pictures: &FilePictures,
+    post: &vde_toolkit::Post<Message>,
+) {
+    let places = Own::all(&settings.start.places);
+
+    post.send(Message::Start(Asked::Lately(
+        Lately::all(settings, pictures),
+        places,
+    )));
 }
 
 fn open_the_rules_for(identifier: &str, desk: &mut Desk<Message>) {
@@ -2064,10 +2150,8 @@ fn open_the_rules_for(identifier: &str, desk: &mut Desk<Message>) {
     }
 }
 
-fn set_up(chosen: &Chosen, desk: &mut Desk<Message>) {
-    let page = config::Page::Panel.id();
-
-    if let Some(settings) = vde_search::settings_of_a_window(page, &chosen.to_string()) {
+fn set_up(page: config::Page, chosen: &str, desk: &mut Desk<Message>) {
+    if let Some(settings) = vde_search::settings_of_a_window(page.id(), chosen) {
         begin_the(settings, desk);
     }
 }

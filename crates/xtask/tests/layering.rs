@@ -112,6 +112,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-picture",
             "vde-programs",
             "vde-search",
+            "vde-start",
             "vde-status",
             "vde-taskbar",
             "vde-toolkit",
@@ -256,6 +257,16 @@ const ALLOWED: Allowed<'static> = &[
     ),
     ("vde-coding", &["vde-core"]),
     ("vde-dates", &["vde-config", "vde-words"]),
+    (
+        "vde-start",
+        &[
+            "vde-config",
+            "vde-core",
+            "vde-toolkit",
+            "vde-words",
+            "vde-words-build",
+        ],
+    ),
     (
         "vde-taskbar",
         &[
@@ -620,6 +631,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-printing",
             "vde-programs",
             "vde-scenery",
+            "vde-start",
             "vde-status",
             "vde-taskbar",
             "vde-theme",

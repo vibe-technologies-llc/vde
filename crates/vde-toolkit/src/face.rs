@@ -25,7 +25,7 @@ use std::{
 use parking_lot::Once;
 use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 use vde_config::{FocusRing, Motion, Pane, Settings, TitleBars, TitleButtons, Windows};
-use vde_core::{Chord, Edge, Key, KeyEvent, Modifiers, Picture, Secret};
+use vde_core::{Chord, Edge, Key, KeyEvent, Modifiers, Picture, Rgb, Secret};
 use vde_render::PlacedCells;
 use vde_theme::{Appearance, Theme, Wear};
 use vde_wayland::{Can, Gift, PointerButton, SCALE_ONE, Sides, States};
@@ -35,7 +35,6 @@ use vde_widgets::{
     Standing, TabId, TextField, Thickness, Tiles, mixed,
 };
 
-pub(crate) use self::tearing::Departure;
 use self::{
     afloat::Afloat,
     apart::Behind,
@@ -56,6 +55,7 @@ pub use self::{
     rising::Rise,
     tearing::{Lifted, Views},
 };
+pub(crate) use self::{rising::lay_a_joined_card, tearing::Departure};
 use crate::{
     about::About,
     app::{App, Asking, Command, Heeded, Input, Place, SettingsTab, TabAsked, TitleButton},
@@ -322,6 +322,7 @@ pub struct Face<A: App> {
     settled: Settled,
     windows: Windows,
     wear: Wear,
+    ground_of_a_page: Rgb,
     changing: Option<Changing>,
     surface: Option<(f64, f64)>,
     pointed: Option<(f32, f32)>,
@@ -426,6 +427,7 @@ impl<A: App> Face<A> {
             dialog_moved: (0.0, 0.0),
             scrolled_behind: 0.0,
             wear: worn_at(app.place(), app.theme(settled.theme_in(app.appearance()))),
+            ground_of_a_page: Wear::of(app.theme(settled.theme_in(app.appearance()))).ground,
             app,
             measure,
             is_still: false,
@@ -787,7 +789,10 @@ impl<A: App> Face<A> {
 
     fn dress(&mut self, now: Instant) {
         let desktop = self.settled.theme_in(self.app.appearance().or(self.said));
-        let wear = worn_at(self.app.place(), self.app.theme(desktop));
+        let theme = self.app.theme(desktop);
+        let wear = worn_at(self.app.place(), theme);
+
+        self.ground_of_a_page = Wear::of(theme).ground;
 
         if wear == self.wear {
             return;
@@ -1849,7 +1854,11 @@ impl<A: App> Face<A> {
             let thin = on.thin();
             let quiet = mixed(wear.bar, wear.line, OF_THE_LINE);
 
-            on.fill(inner_side(edge, window, thin), quiet, 0.0);
+            let line = inner_side(edge, window, thin);
+
+            for part in self.left_of_the_line(line) {
+                on.fill(part, quiet, 0.0);
+            }
         }
 
         self.presses_the_title_bar();
@@ -1955,6 +1964,8 @@ impl<A: App> Face<A> {
                 is_heard: self.is_heard,
                 widened: self.widened(),
                 lower_edge: None,
+                joined: None,
+                is_of_the_bar: false,
                 raised: match &self.over {
                     Some(Over::Leaf(open)) => Some(open.name),
                     _ => None,
@@ -2110,6 +2121,16 @@ impl<A: App> Face<A> {
     }
 
     fn sketch_what_is_raised(&mut self, wear: &Wear) {
+        let of_the_page = Wear {
+            ground: self.ground_of_a_page,
+            ..*wear
+        };
+        let wear = if self.raises_out_of_the_bar() {
+            &of_the_page
+        } else {
+            wear
+        };
+
         if self.to_raise().is_some() {
             let measure = self.measure_for_what_is_raised().clone();
             let composing = std::mem::take(&mut self.composing);

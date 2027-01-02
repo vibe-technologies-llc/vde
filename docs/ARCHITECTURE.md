@@ -1295,6 +1295,14 @@ carried is moved in a copy of the settings, and what is left of the bar by more 
 for as long as nobody else changed the panel. On the bar itself only the buttons of apps and the icons of the tray are dragged. A right click on an item leads to the page with that item chosen
 (`--window` with its key, `Chosen`).
 
+**The start menu is arranged the same way** (`pages/start` of `vde-settings`). `vde-start` lays out the whole menu for both, from the settings and what it is given: the panel gives it what every item does
+(`Hands`), the page gives it hands that only choose and carry. The page shows it in the same `Element::Model`, whose `leaf` stands on the bar as the real one does. What is carried is a `Placed`, in
+a row or a grid, and `carry` of `vde-start` changes the settings for both. Older files with `lists` and `most-used` are read once more and written anew (`start.rs` of `vde-config`).
+
+**A leaf that grows out of the panel** (`App::grows_out_of_the_bar`) is anchored to the whole thickness of the panel, and by that the compositor knows that it may reach into the corner of the screen; every other
+popup of a panel keeps 6 away. Its card is cut at the sides that touch (`Joined`), the line of the panel is left out below it, the blur behind it has square corners there, and no style of movement draws it
+over the panel.
+
 **No item of the panel is lost by what somebody did not say** (`taskbar.rs` of `vde-config`). The settings keep an order, `panel.parts`, and apart from it what the person took off,
 `panel.removed`. `Panel::items` puts back whatever is in neither, at its usual place: an order that was cut short, one an older version wrote and a name nobody knows take nothing away. A change is
 made to the settings as they are at that moment, never to an order that was held since before. In a file without `removed`, what its order leaves out was taken off by hand, except for the items
@@ -2054,6 +2062,7 @@ vde-keeping           deduplicated, compressed and encrypted backups, checked, t
 vde-words             the language that is spoken, its numbers and plurals, and the words crates share
   └── vde-words-build     Fluent catalogues turned into functions while a crate is built
 vde-dates             days and times in the words of the person's language, and when a night is warm
+vde-start             how the start menu is laid out and what its items are called, for the panel and for its page in the settings; draws nothing
 vde-taskbar           what the items of the taskbar are called and show, for the panel and for its page in the settings; draws nothing
   ├── vde-dates           (above)
   └── vde-toolkit         (above)

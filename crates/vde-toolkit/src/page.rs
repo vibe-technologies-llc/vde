@@ -16,6 +16,7 @@ mod greeting;
 mod grid;
 mod halves;
 mod heard;
+mod launched;
 mod months;
 mod news;
 mod offers;
@@ -91,6 +92,7 @@ use crate::{
     face::Band,
     grid::LaidGrid,
     heard::{Hearing, Label, TableSnapshot, said_and_chord},
+    launched::{Joined, Launched},
     news::{Lift, Pile},
     picking::{Gives, Listed},
     plane::LaidPlane,
@@ -223,6 +225,8 @@ pub struct Look<'a> {
     pub marked: Option<Marked>,
     pub is_heard: bool,
     pub lower_edge: Option<f32>,
+    pub joined: Option<Joined>,
+    pub is_of_the_bar: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -380,6 +384,7 @@ impl<M> Deed<M> {
 pub struct Among {
     pub group: u64,
     pub is_upright: bool,
+    pub is_in_a_grid: bool,
     pub is_brought: bool,
     pub stands_among: Option<u64>,
     pub leaves: Option<Rect>,
@@ -466,6 +471,7 @@ pub struct Page<M> {
     pub main: Option<u64>,
     pub prompt: Option<Rect>,
     pub side_ends: Option<f32>,
+    pub beside_the_side: Option<Rect>,
 }
 
 #[derive(Clone, Copy)]
@@ -518,6 +524,7 @@ struct Pen<'a, 'b, M> {
     side_ends: Option<f32>,
     is_chosen_by_its_menu: bool,
     sides: Sides,
+    beside_the_side: Option<Rect>,
     holds: Vec<u64>,
     ticks: Vec<u64>,
     chosen_spots: Vec<u64>,
@@ -531,6 +538,8 @@ struct Pen<'a, 'b, M> {
     prompt: Option<Rect>,
     mark: Option<strips::Mark>,
     card: Option<Rect>,
+    joined: Option<Joined>,
+    model: Option<Rect>,
 }
 
 pub fn pressed(over: Rgb, wear: &Wear) -> Rgb {
@@ -665,6 +674,7 @@ impl<M> Default for Page<M> {
             main: None,
             prompt: None,
             side_ends: None,
+            beside_the_side: None,
         }
     }
 }
@@ -743,6 +753,8 @@ impl<M: Clone + 'static> Page<M> {
         });
         let behind = if look.is_a_list {
             on.wear.raised
+        } else if look.is_of_the_bar {
+            on.wear.bar
         } else {
             on.wear.ground
         };
@@ -796,6 +808,7 @@ impl<M: Clone + 'static> Page<M> {
             side_ends: None,
             is_chosen_by_its_menu: false,
             sides: Sides::default(),
+            beside_the_side: None,
             holds: Vec::new(),
             ticks: Vec::new(),
             chosen_spots: Vec::new(),
@@ -809,13 +822,15 @@ impl<M: Clone + 'static> Page<M> {
             prompt: None,
             mark: None,
             card: None,
+            joined: look.joined,
+            model: None,
         };
 
         pen.draw(root, whole, 0);
 
         pen.draw_the_edges_of_the_sides(view);
 
-        let side_ends = pen.side_ends;
+        let (side_ends, beside_the_side) = (pen.side_ends, pen.beside_the_side);
 
         pen.draw_what_is_dropped();
 
@@ -869,6 +884,7 @@ impl<M: Clone + 'static> Page<M> {
             main,
             prompt,
             side_ends,
+            beside_the_side,
         }
     }
 
@@ -1143,6 +1159,14 @@ impl<M: Clone + 'static> Page<M> {
             })
             .collect();
         let among = beside.first().and_then(|target| target.among);
+
+        if among.is_some_and(|among| among.is_in_a_grid) {
+            return beside
+                .iter()
+                .filter(|target| comes_before(target.rect, (x, y)))
+                .count();
+        }
+
         let others: Vec<(f32, f32)> = beside
             .into_iter()
             .map(|Target { rect, shuffled, .. }| {
@@ -1211,7 +1235,45 @@ impl<M: Clone + 'static> Page<M> {
             .map(|(target, _)| target.who)
     }
 
+    fn first_beside_the_side(&self, who: u64) -> Option<u64> {
+        let within = self.beside_the_side?;
+        let is_typed_into = matches!(self.of(who)?.deed, Deed::Type { .. });
+
+        self.reached_by_keys()
+            .filter(|target| is_typed_into && lies_within(target.rect, within))
+            .min_by(|one, other| {
+                let (one, other) = (one.rect, other.rect);
+
+                one.y.total_cmp(&other.y).then(one.x.total_cmp(&other.x))
+            })
+            .map(|target| target.who)
+    }
+
+    fn back_to_the_search(&self) -> Option<u64> {
+        self.reached_by_keys()
+            .find(|target| matches!(target.deed, Deed::Type { .. }))
+            .map(|target| target.who)
+    }
+
     pub fn up_or_down(&self, who: Option<u64>, by: isize) -> Option<u64> {
+        if let Some(into) = who
+            .filter(|_| by > 0)
+            .and_then(|who| self.first_beside_the_side(who))
+        {
+            return Some(into);
+        }
+
+        let from = who.and_then(|who| self.of(who)).map(|target| target.rect);
+
+        if let (Some(within), Some(from)) = (self.beside_the_side, from) {
+            let is_beside = lies_within(from, within);
+            let next =
+                self.next_up_or_down(from, by, |rect| lies_within(rect, within) == is_beside);
+            let back = || self.back_to_the_search().filter(|_| is_beside && by < 0);
+
+            return next.or_else(back).or(who);
+        }
+
         let from = who.and_then(|who| self.of(who)).map(|target| target.rect);
         let from = from.filter(|_| {
             who.is_some_and(|who| self.across(who, 1).or(self.across(who, -1)).is_some())
@@ -1219,6 +1281,10 @@ impl<M: Clone + 'static> Page<M> {
         let Some(from) = from else {
             return self.beside(who, by);
         };
+        self.next_up_or_down(from, by, |_| true).or(who)
+    }
+
+    fn next_up_or_down(&self, from: Rect, by: isize, may_be: impl Fn(Rect) -> bool) -> Option<u64> {
         let away = |rect: Rect| {
             let below = if by > 0 {
                 rect.y - from.bottom()
@@ -1233,13 +1299,12 @@ impl<M: Clone + 'static> Page<M> {
             |rect: Rect| (rect.y - from.y) * by as f32 > 0.0 && !is_in_one_row(rect, from);
 
         self.reached_by_keys()
-            .filter(|target| is_beyond(target.rect))
+            .filter(|target| is_beyond(target.rect) && may_be(target.rect))
             .map(|target| (target.who, away(target.rect)))
             .min_by(|(_, one), (_, other)| {
                 one.0.total_cmp(&other.0).then(one.1.total_cmp(&other.1))
             })
             .map(|(who, _)| who)
-            .or(who)
     }
 
     pub fn beside(&self, who: Option<u64>, by: isize) -> Option<u64> {
@@ -1371,6 +1436,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             Element::Framed(frame) => self.draw_the_frame(frame, rect, who),
             Element::Parted(parted) => self.draw_the_parted(parted, rect, who),
+            Element::Launched(launched) => self.draw_what_is_launched(launched, rect, who),
             Element::Prompt(prompt) => self.draw_the_prompt(prompt, rect, who),
             Element::Answered(answered) => self.draw_the_answered(answered, rect, who),
             Element::Answer(answer) => self.draw_an_answer(answer, rect, who),
@@ -1958,6 +2024,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         target.among = Some(Among {
             group: named(THE_PARTS),
             is_upright: false,
+            is_in_a_grid: false,
             is_brought: true,
             stands_among: None,
             leaves: Some(rect),
@@ -2021,6 +2088,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 .look
                 .shuffled
                 .is_some_and(|(held, _)| held == who_is_shuffled(key, inner)),
+            Element::Launched(launched) => match &**launched {
+                Launched::Placed(placed) => self
+                    .look
+                    .shuffled
+                    .is_some_and(|(held, _)| held == launched::who_is_placed(&placed.key)),
+                _ => false,
+            },
+
             _ => false,
         }
     }
@@ -4251,6 +4326,7 @@ pub fn around_of<M>(root: &Element<M>, around: (f32, f32)) -> (f32, f32) {
         Element::Framed(_)
             | Element::Previews(_)
             | Element::Parted(_)
+            | Element::Launched(_)
             | Element::Prompt(_)
             | Element::Answered(_)
             | Element::Halves(_)
@@ -5008,6 +5084,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         Element::Greeting(greeting) => greeting::wide_of(greeting, measure),
         Element::Area(area) => areas::wide_of_an_area(area, measure),
         Element::Brought(_, inner) => wide(inner, measure),
+        Element::Launched(launched) => launched::wide_of(launched, measure),
     }
 }
 
@@ -5302,6 +5379,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Greeting(greeting) => greeting::tall_of(greeting, width, measure),
         Element::Area(area) => areas::tall_of_an_area(area, width, measure),
         Element::Brought(_, inner) => tall(inner, width, measure),
+        Element::Launched(launched) => launched::tall_of(launched, width, measure),
         Element::Segmented(..) | Element::Switcher(..) => row(switches::TALL),
         Element::Footed(all) => footed::tall_of_the_footed(all, width, measure),
 
@@ -5453,6 +5531,8 @@ fn tall_unscrolled<M>(element: &Element<M>, width: f32, measure: &Measure) -> Op
         | Element::Prompt(_)
         | Element::Canvas(_) => None,
 
+        Element::Launched(launched) if launched::is_laid_by_its_leaf(launched) => None,
+
         Element::Answered(answered) => {
             let within = (width - 2.0 * measure.of(prompts::AROUND_THE_BODY)).max(1.0);
             let body = tall_unscrolled(&answered.body, within, measure)?;
@@ -5461,6 +5541,14 @@ fn tall_unscrolled<M>(element: &Element<M>, width: f32, measure: &Measure) -> Op
         }
 
         Element::Scrolled(_, inner) => tall_unscrolled(inner, width, measure),
+
+        Element::Launched(launched) if let Launched::Single(inner) = &**launched => {
+            tall_unscrolled(inner, width, measure)
+        }
+
+        Element::Launched(launched) if matches!(**launched, Launched::Nothing(..)) => {
+            Some(tall(element, width, measure))
+        }
 
         Element::Quick(quick) => match quick.page() {
             Some(page) => tall_unscrolled(page, width, measure),
@@ -5513,6 +5601,7 @@ pub fn stretches<M>(element: &Element<M>) -> bool {
         | Element::Around(_, inner) => stretches(inner),
 
         Element::Area(area) => stretches(&area.inner),
+        Element::Launched(launched) => launched::reaches_to_the_foot(launched),
         Element::Quick(quick) => quick.page().is_some_and(stretches),
 
         _ => false,
@@ -5538,6 +5627,16 @@ fn is_an_item<M>(element: &Element<M>) -> bool {
 
 fn ground_of_a_card(wear: &Wear) -> Rgb {
     mixed(wear.ground, wear.raised, 0.6)
+}
+
+fn comes_before(tile: Rect, (x, y): (f32, f32)) -> bool {
+    tile.bottom() <= y || tile.y <= y && tile.x + tile.width / 2.0 < x
+}
+
+fn lies_within(rect: Rect, within: Rect) -> bool {
+    let middle = rect.x + rect.width / 2.0;
+
+    middle >= within.x && middle <= within.right()
 }
 
 fn is_in_one_row(one: Rect, other: Rect) -> bool {
@@ -5779,9 +5878,10 @@ mod tests {
     use crate::{
         element::{
             Afloat, Area, Choice, Drawn, Element, Fold, Folded, Gathered, Ground, Item, Parted,
-            Setting, Text, Tone, Way,
+            Setting, Text, Tone, Typing, Way,
         },
         in_a_card::{self, CardRow},
+        launched::{AppTile, Evenly, Launched, Leafed},
     };
 
     const VIEW: Rect = Rect::new(0.0, 40.0, 400.0, 200.0);
@@ -6028,6 +6128,8 @@ mod tests {
                 band: None,
                 widened: None,
                 lower_edge: None,
+                joined: None,
+                is_of_the_bar: false,
                 hung: None,
                 landing: None,
                 shuffled: None,
@@ -6570,6 +6672,66 @@ mod tests {
         assert_eq!(page.up_or_down(cell(7), 1), cell(7));
         assert_eq!(page.up_or_down(cell(7), -1), cell(4));
         assert_eq!(page.up_or_down(None, 1), cell(0));
+    }
+
+    #[test]
+    fn down_goes_from_the_search_to_what_is_found_and_not_through_the_side_beside_it() {
+        let field = Element::Typing(Typing {
+            entered: None,
+            ..crate::sheet::field("sought", "fi", "", |_| 0)
+        });
+        let tiles = (10..16)
+            .map(|at| {
+                Launched::Tile(AppTile {
+                    name: at.to_string(),
+                    icon: Icon::Window,
+                    picture: None,
+                    means: Some(at),
+                    menu: None,
+                })
+                .into()
+            })
+            .collect();
+        let evenly = Launched::Evenly(Evenly {
+            most: 3,
+            least: 40.0,
+            gap: 2.0,
+            all: tiles,
+        });
+        let side = Element::stacked(vec![
+            field,
+            Element::button("All", 1),
+            Element::button("Apps", 2),
+        ]);
+
+        let leaf = Launched::Leafed(Leafed {
+            side,
+            page: evenly.into(),
+            menu: None,
+        })
+        .into();
+
+        let page = page(&leaf, 0.0);
+        let who_says = |said: u8| {
+            page.targets
+                .iter()
+                .find(|target| matches!(target.deed, Deed::Say(means) if means == said))
+                .map(|target| target.who)
+        };
+        let search = page
+            .targets
+            .iter()
+            .find(|target| matches!(target.deed, Deed::Type { .. }))
+            .map(|target| target.who);
+
+        assert_eq!(page.up_or_down(search, 1), who_says(10));
+        assert_eq!(page.up_or_down(who_says(10), 1), who_says(13));
+        assert_eq!(page.up_or_down(who_says(13), 1), who_says(13));
+        assert_eq!(page.up_or_down(who_says(13), -1), who_says(10));
+        assert_eq!(page.up_or_down(who_says(10), -1), search);
+        assert_eq!(page.across(who_says(10).unwrap(), 1), who_says(11));
+        assert_eq!(page.up_or_down(who_says(1), 1), who_says(2));
+        assert_eq!(page.up_or_down(who_says(2), 1), who_says(2));
     }
 
     #[test]

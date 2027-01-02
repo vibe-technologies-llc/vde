@@ -19,6 +19,7 @@ use crate::{
     error::{Error, Result},
     face::Views,
     house::{House, Parcel},
+    launched::StandsAt,
     stepping::Stepping,
     window::{Ended, Window},
 };
@@ -215,6 +216,14 @@ pub trait App {
 
     fn leaf_opens_above(&self, _leaf: &str) -> bool {
         false
+    }
+
+    fn grows_out_of_the_bar(&self, _leaf: &str) -> bool {
+        false
+    }
+
+    fn stands_at(&self, _leaf: &str) -> StandsAt {
+        StandsAt::ItsButton
     }
 
     fn keys_came(&mut self, _desk: &mut Desk<Self::Message>) {}

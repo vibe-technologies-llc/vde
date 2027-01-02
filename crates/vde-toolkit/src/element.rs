@@ -15,6 +15,7 @@ use crate::{
     dock::{Dock, Model},
     greeting::Greeting,
     grid::{Celled, Grid},
+    launched::Launched,
     news::{Caption, Level, News, Pile},
     picking::{Gives, Picks},
     plane::Plane,
@@ -364,6 +365,7 @@ pub struct DropDown<M> {
 pub enum FieldEnd<M> {
     Told(String),
     Shows(M),
+    Clears(M),
     Right,
     Wrong,
 }
@@ -1141,6 +1143,7 @@ pub enum Element<M> {
     Parting,
     Edge,
     HeadingOfASide(String),
+    Launched(Box<Launched<M>>),
 }
 
 impl<M> Area<M> {
@@ -1492,6 +1495,16 @@ impl<M> fmt::Debug for Element<M> {
 
             Self::HeadingOfASide(text) => {
                 formatter.debug_tuple("HeadingOfASide").field(text).finish()
+            }
+
+            Self::Launched(launched) => {
+                let mut told = formatter.debug_tuple("Launched");
+
+                told.field(&launched.name());
+                launched.each_inner(&mut |inner| {
+                    told.field(inner);
+                });
+                told.finish()
             }
         }
     }
@@ -2120,6 +2133,12 @@ impl<M> Element<M> {
             | Self::LookedAt(_, inner)
             | Self::Shuffled(.., inner) => inner.bare(),
             Self::Paged(paged) => paged.inner.bare(),
+
+            Self::Launched(launched) => match &**launched {
+                Launched::Placed(placed) => placed.inner.bare(),
+                _ => self,
+            },
+
             _ => self,
         }
     }
@@ -2255,6 +2274,11 @@ impl<M> Element<M> {
             Self::Quick(quick) => quick.each_inner(&mut |element| element.each_part(done)),
             Self::Area(area) => area.inner.each_part(done),
             Self::Paged(paged) => paged.inner.each_part(done),
+
+            Self::Launched(launched) => {
+                launched.each_inner(&mut |element| element.each_part(done));
+            }
+
             Self::Prompt(prompt) => prompt.view.each_part(done),
             Self::Answered(answered) => answered.body.each_part(done),
 

@@ -19,9 +19,12 @@ use vde_toolkit::{
 };
 use vde_words::common;
 
-pub use self::arranging::{Arranging, Asked, Before, Tab};
+pub use self::{
+    arranging::{Arranging, Asked, Before, Tab},
+    preview::Preview,
+};
 use self::{
-    preview::{Preview, name_of_an_app},
+    preview::name_of_an_app,
     rows::{Section, of_the_place, of_what_is_chosen},
 };
 use crate::{
@@ -299,7 +302,7 @@ fn listed(section: Section, marked: Option<(&str, &str)>) -> Element<Message> {
     .view()
 }
 
-fn plain_button(icon: Option<Icon>, text: &str, means: Option<Message>) -> Element<Message> {
+pub fn plain_button(icon: Option<Icon>, text: &str, means: Option<Message>) -> Element<Message> {
     Element::BarButton(BarButton {
         icon,
         swatch: None,
@@ -313,7 +316,7 @@ fn plain_button(icon: Option<Icon>, text: &str, means: Option<Message>) -> Eleme
     })
 }
 
-fn tile_to_add(
+pub fn tile_to_add(
     (icon, name): (Icon, &str),
     means: Message,
     is_being_brought: bool,

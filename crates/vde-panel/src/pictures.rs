@@ -21,7 +21,7 @@ use vde_status::{
 use vde_toolkit::{
     App, BESIDE_WHAT_IS_RAISED, Crew, Desk, DeskTile, Desktops, Dock, Docked, Element, Half, Knob,
     Leaf, Lines, Offscreen, OnAMap, Peek, Place, Preview, Previews, Sign, Small, Tile, Told, Tone,
-    config::{Settings, Shows, StartButton, StartPlace},
+    config::{Settings, Shows, StartButton, StartPage, StartPlace},
     render::Renderer,
     theme::Appearance,
     wayland::{Bearing, FilmHere, FilmTime, Pointed, PointerButton, StuckKeys},
@@ -1238,7 +1238,7 @@ fn the_start_is_drawn_in_every_state() {
 
         for (scene, asked) in [
             ("start-usual", None),
-            ("start-all", Some(start::Asked::Shown(start::Pane::All))),
+            ("start-all", Some(start::Asked::Shown(StartPage::All))),
             ("start-sought", Some(start::Asked::Typed("fi".to_owned()))),
         ] {
             let mut settings = stage.settings();
@@ -1277,6 +1277,7 @@ fn the_start_is_drawn_in_every_state() {
                         place: "Documents".to_owned(),
                         path: name.into(),
                     },
+                    when: std::time::SystemTime::now(),
                     picture: None,
                 })
                 .collect(),

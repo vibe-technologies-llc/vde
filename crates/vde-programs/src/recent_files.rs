@@ -8,11 +8,12 @@ use std::{
 };
 
 use jiff::Timestamp;
-use vde_config::Settings;
+use vde_config::{Settings, state_file};
 use vde_core::{address_of, path_of};
 
 use crate::{entry::Entry, folders::said, mimes::Mimes, used::written_whole};
 
+const FORGOTTEN: &str = "recent-files-were-cleared";
 const BEGINS: &str = "<bookmark ";
 const ENDS: &str = "</bookmark>";
 const ENDS_ALL: &str = "</xbel>";
@@ -41,7 +42,19 @@ impl RecentFiles {
             .unwrap_or_default()
     }
 
+    pub fn were_forgotten_at() -> Option<SystemTime> {
+        fs::metadata(state_file(FORGOTTEN)?).ok()?.modified().ok()
+    }
+
     pub fn forget() -> io::Result<()> {
+        if let Some(marker) = state_file(FORGOTTEN) {
+            if let Some(folder) = marker.parent() {
+                fs::create_dir_all(folder)?;
+            }
+
+            fs::write(marker, "")?;
+        }
+
         match place() {
             Some(path) if path.exists() => written_to_oneself(&path, NOTHING),
             _ => Ok(()),
