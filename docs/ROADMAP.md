@@ -25,7 +25,8 @@ Look here before an item is begun, and push a line of its own here first, so tha
   window.
 - Begun on a third computer: the window of `vde-fonts`; the app for Android in `phones/android`;
   long fields of one line, and the clock that is drawn twice as the panel changes its width;
-  the icon of a window in the list of Alt+Tab, and a torn-off tab put back in reach; for who hears little: one sound for both ears, balance, a flash, notices that stay.
+  the icon of a window in the list of Alt+Tab, and a torn-off tab put back in reach; for who hears little: one sound for both ears, balance, a flash, notices that stay;
+  `vde-phones`, the first of its two items: the part of the session, Settings → Phones, files and links both ways and the clipboard.
 
 ## 1. What goes wrong today
 
@@ -33,6 +34,7 @@ Found by reading the code, not by running it: each begins with a test that shows
 
 ### Settings
 
+- [S] The title of a deeper page is cut at the bottom at the largest text, as `back_head` of `vde-toolkit` has a fixed height: seen on the page of one printer.
 
 ### Editor, calculator and toolkit
 
