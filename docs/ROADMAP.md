@@ -19,8 +19,9 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Finished, on its way to `master`: the keyring (an older file put back is noticed, its memory is kept out of swap, whether it asks lies in the sealed file), security keys and fingers at the
   login screen and for polkit, keys looked after in Settings, other desktops asking for the login screen over the bus, a region of the screen shared, the clipboard for control from afar, the
   network of each program, partitions moved, drives that erase themselves, parts of apps that glide, and one pass over how all apps and the shell look.
-- Begun: displays arranged and then applied, start menu and panels in screenshots, recording and sharing stopped apart, a word where a program cannot start, `vde-pdf` (reading), Settings → VPN, the
-  color picker, the keyboard on the screen and the pointer without a mouse, `vde-backup`, and for `vde-terminal` tabs on other computers, sent files and screen readers.
+- Begun: displays arranged and then applied, start menu and panels in screenshots, recording and sharing stopped apart, a word where a program cannot start, `vde-pdf` (reading), the color picker,
+  the keyboard on the screen and the pointer without a mouse, progress while files are deleted, and for `vde-terminal` sent files and screen readers. Settings → VPN and the engine of `vde-backup` were left to who was
+  further along. How fast a drive writes is measured in what is finished above, for Disks too.
 - Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
   window; Podman and Docker over their sockets (`vde-holds`), without the window; XPSNR (`vde-seeing`).
 - Begun elsewhere: Settings → VPN with all its item says, far along; the line between phone and computer (`vde-tether`) and then both phone apps; a toolkit that draws much faster, which touches `vde-toolkit`, `vde-text`, `vde-render` and
