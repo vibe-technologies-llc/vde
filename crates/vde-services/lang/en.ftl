@@ -22,7 +22,7 @@ key-not-kept = The key could not be saved in the keyring.
 label-of-a-key = { $name } API key
 
 connection = Connection
-try-about = Asks the service for something harmless
+try-about = Checks the address and the key
 try-now = Test
 trying = Testing…
 tried-well = It works.

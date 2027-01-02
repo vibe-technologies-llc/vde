@@ -2,7 +2,7 @@ use std::{collections::HashSet, path::PathBuf, rc::Rc, sync::Arc};
 
 use vde_programs::{DrawnIcons, Kinds, WantedIcon};
 use vde_toolkit::{
-    Area, Branch, Drawn, Element, Many, Ticked, Tone,
+    Area, Branch, Drawn, Element, Many, Picks, Ticked, Tone,
     widgets::{Ink, Rect, Size, named},
 };
 use vde_words::{common, sized};
@@ -213,7 +213,13 @@ fn listed(
         tall: ROW,
         is_a_table: true,
         made: Rc::new(move |place| listed.element(place)),
-        picks: None,
+        picks: Some(Picks {
+            chosen: Rc::new(app.picked_files().clone()),
+            has_the_keys: true,
+            said: Rc::new(Message::PicksAFile),
+            menu: None,
+            gives: None,
+        }),
         naming: None,
         named: Some(Rc::new(move |place| {
             kept.rows

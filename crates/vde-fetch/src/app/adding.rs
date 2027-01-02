@@ -6,6 +6,7 @@ use std::{
 };
 
 use vde_document::{Action, Document};
+use vde_toolkit::{Chosen, Pick, Ticked};
 
 use super::{FetchApp, Of, Signing, With};
 use crate::{
@@ -53,6 +54,7 @@ pub struct Adding {
     pub chosen: Option<PathBuf>,
     pub tree: Arc<Tree>,
     pub with: With,
+    pub picked: Chosen,
 }
 
 impl Looked {
@@ -83,6 +85,7 @@ impl Adding {
             chosen: None,
             tree: Arc::default(),
             with: With::default(),
+            picked: Chosen::default(),
         }
     }
 
@@ -104,6 +107,33 @@ impl Adding {
                 _ => None,
             })
             .sum()
+    }
+
+    pub fn all_ticked(&self) -> Ticked {
+        let can_be_added = || self.looked.iter().filter(|looked| looked.can_be_added());
+
+        ticked_of(
+            can_be_added().filter(|looked| looked.is_ticked).count(),
+            can_be_added().count(),
+        )
+    }
+
+    pub fn all_files_ticked(&self) -> Ticked {
+        let files = || {
+            self.looked
+                .iter()
+                .flat_map(|looked| &looked.files)
+                .filter(|file| !file.is_padding)
+        };
+
+        ticked_of(
+            files().filter(|file| file.is_wanted).count(),
+            files().count(),
+        )
+    }
+
+    fn together_with(&self, at: usize) -> Vec<usize> {
+        picked_with(&self.picked, at)
     }
 
     fn to_add(&self) -> impl Iterator<Item = &Looked> {
@@ -131,6 +161,7 @@ impl Adding {
             .collect();
 
         self.looked = Rc::new(looked);
+        self.picked = Chosen::default();
         new
     }
 
@@ -262,31 +293,144 @@ impl FetchApp {
     }
 
     pub(super) fn ticks(&mut self, at: usize) {
-        if let Some(looked) = self
-            .adding
-            .as_mut()
-            .and_then(|adding| Rc::make_mut(&mut adding.looked).get_mut(at))
-        {
-            looked.is_ticked = !looked.is_ticked;
+        let Some(adding) = &mut self.adding else {
+            return;
+        };
+        let Some(is_ticked) = adding.looked.get(at).map(|looked| !looked.is_ticked) else {
+            return;
+        };
+        let together = adding.together_with(at);
+
+        for at in together {
+            if let Some(looked) = Rc::make_mut(&mut adding.looked).get_mut(at) {
+                looked.is_ticked = is_ticked;
+            }
         }
     }
 
-    pub(super) fn saves_one_to(&mut self, at: usize, folder: PathBuf) {
-        if let Some(looked) = self
-            .adding
+    pub(super) fn ticks_all(&mut self) {
+        let Some(adding) = &mut self.adding else {
+            return;
+        };
+
+        if adding.only_torrent().is_some() {
+            let is_wanted = adding.all_files_ticked() != Ticked::Yes;
+
+            if let [only] = Rc::make_mut(&mut adding.looked).as_mut_slice() {
+                for file in only.files.iter_mut().filter(|file| !file.is_padding) {
+                    file.is_wanted = is_wanted;
+                }
+            }
+        } else {
+            let is_ticked = adding.all_ticked() != Ticked::Yes;
+
+            for looked in Rc::make_mut(&mut adding.looked) {
+                looked.is_ticked = is_ticked;
+            }
+        }
+    }
+
+    pub(super) fn picks_to_add(&mut self, pick: &Pick) {
+        let Some(adding) = &mut self.adding else {
+            return;
+        };
+
+        match (pick, adding.picked.stands_at()) {
+            (Pick::Letter(' '), Some(at)) => self.ticks(at),
+            (Pick::Letter(_) | Pick::Out, _) => {}
+            _ => adding.picked.take(pick, adding.looked.len()),
+        }
+    }
+
+    pub(super) fn picks_a_file(&mut self, pick: &Pick) {
+        if let Pick::Open(place) = pick {
+            let folder = self
+                .files_shown()
+                .get(*place)
+                .and_then(|at| self.tree_shown().nodes.get(*at))
+                .filter(|node| node.is_folder)
+                .map(|node| node.path.clone());
+
+            if let Some(folder) = folder {
+                self.unfolds(folder);
+            }
+
+            return;
+        }
+
+        let count = self.files_shown().len();
+
+        self.picked_files_mut().take(pick, count);
+    }
+
+    pub(super) fn unfolds(&mut self, folder: PathBuf) {
+        let before = self.files_shown();
+
+        if !self.unfolded.remove(&folder) {
+            self.unfolded.insert(folder);
+        }
+
+        let after = self.files_shown();
+        let picked = self.picked_files_mut();
+
+        *picked = picked.moved(|place| after.binary_search(before.get(place)?).ok());
+    }
+
+    pub fn picked_files(&self) -> &Chosen {
+        self.adding
+            .as_ref()
+            .map_or(&self.files_picked, |adding| &adding.picked)
+    }
+
+    fn picked_files_mut(&mut self) -> &mut Chosen {
+        self.adding
             .as_mut()
-            .and_then(|adding| Rc::make_mut(&mut adding.looked).get_mut(at))
-        {
-            looked.folder = Some(folder);
+            .map_or(&mut self.files_picked, |adding| &mut adding.picked)
+    }
+
+    fn tree_shown(&self) -> &Tree {
+        self.adding
+            .as_ref()
+            .map_or(&*self.tree, |adding| &*adding.tree)
+    }
+
+    fn files_shown(&self) -> Vec<usize> {
+        self.tree_shown().shown(&self.unfolded)
+    }
+
+    fn files_together_with(&self, at: usize) -> Vec<usize> {
+        let shown = self.files_shown();
+
+        let Ok(place) = shown.binary_search(&at) else {
+            return vec![at];
+        };
+
+        picked_with(self.picked_files(), place)
+            .into_iter()
+            .filter_map(|place| shown.get(place).copied())
+            .collect()
+    }
+
+    pub(super) fn saves_one_to(&mut self, at: usize, folder: PathBuf) {
+        let Some(adding) = &mut self.adding else {
+            return;
+        };
+
+        for at in adding.together_with(at) {
+            if let Some(looked) = Rc::make_mut(&mut adding.looked).get_mut(at) {
+                looked.folder = Some(folder.clone());
+            }
         }
     }
 
     pub(super) fn ticks_a_file(&mut self, at: usize) {
+        let together = self.files_together_with(at);
+
         if let Some(adding) = &mut self.adding {
             let tree = Arc::clone(&adding.tree);
 
             if let [only] = Rc::make_mut(&mut adding.looked).as_mut_slice() {
-                tree.turns(at, &mut only.files);
+                tree.turns((at, &together), &mut only.files);
             }
 
             return;
@@ -295,7 +439,7 @@ impl FetchApp {
         if let Some(details) = &mut self.details {
             let mut files = details.files.to_vec();
 
-            self.tree.turns(at, &mut files);
+            self.tree.turns((at, &together), &mut files);
 
             let wanted = files.iter().map(|file| file.is_wanted).collect();
 
@@ -387,5 +531,23 @@ impl FetchApp {
         }
 
         self.looks_who_takes_them();
+    }
+}
+
+fn ticked_of(ticked: usize, count: usize) -> Ticked {
+    if ticked == 0 {
+        Ticked::No
+    } else if ticked == count {
+        Ticked::Yes
+    } else {
+        Ticked::Partly
+    }
+}
+
+fn picked_with(picked: &Chosen, at: usize) -> Vec<usize> {
+    if picked.holds(at) {
+        picked.items().collect()
+    } else {
+        vec![at]
     }
 }

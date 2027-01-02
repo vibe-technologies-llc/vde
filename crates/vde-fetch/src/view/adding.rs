@@ -3,7 +3,7 @@ use std::{path::PathBuf, rc::Rc, sync::Arc};
 use vde_programs::{DrawnIcons, Kinds, WantedIcon};
 use vde_toolkit::{
     Answer, Answered, Area, BarButton, Button, Dialog, Element, Leads, Many, Menus, OnTheFoot,
-    Room, Tick, Ticked, Tone, Typing, Way,
+    Picks, Room, Tick, Ticked, Tone, Typing, Way,
     widgets::{Entry, Icon, named},
 };
 use vde_words::{common, sized};
@@ -26,6 +26,7 @@ const LINKS: &str = "links";
 const PICTURE: u32 = 20;
 const TALLEST: f32 = 260.0;
 const TALL: f32 = 32.0;
+const BESIDE_A_ROW: f32 = 8.0;
 
 struct Pictures {
     icons: Rc<DrawnIcons>,
@@ -149,7 +150,7 @@ fn of_several(app: &FetchApp, adding: &Adding) -> View {
         count: adding.looked.len(),
         wide: None,
         tall: TALL,
-        is_a_table: false,
+        is_a_table: true,
         made: Rc::new(move |at| {
             made.get(at).map_or(Element::Spread, |looked| {
                 let folder = folders
@@ -160,7 +161,13 @@ fn of_several(app: &FetchApp, adding: &Adding) -> View {
                 found(&pictures, looked, Some((at, folder)))
             })
         }),
-        picks: None,
+        picks: Some(Picks {
+            chosen: Rc::new(adding.picked.clone()),
+            has_the_keys: !adding.picked.is_empty(),
+            said: Rc::new(Message::PicksToAdd),
+            menu: None,
+            gives: None,
+        }),
         naming: None,
         named: Some(Rc::new(move |at| {
             known
@@ -170,11 +177,36 @@ fn of_several(app: &FetchApp, adding: &Adding) -> View {
     });
 
     Element::column(
-        [editor, Element::no_taller_than(TALLEST, "found", all)]
-            .into_iter()
-            .chain(downloaded_with(app, adding))
-            .collect(),
+        [
+            editor,
+            Element::stacked(vec![
+                select_all(adding.all_ticked()),
+                Element::no_taller_than(TALLEST, "found", all),
+            ]),
+        ]
+        .into_iter()
+        .chain(downloaded_with(app, adding))
+        .collect(),
     )
+}
+
+fn select_all(ticked: Ticked) -> View {
+    Area {
+        least: TALL,
+        around: (BESIDE_A_ROW, 0.0),
+        ..Area::of(
+            "select all",
+            Element::row(vec![
+                Element::Tick(Tick {
+                    ticked,
+                    text: common::select_all().to_owned(),
+                    means: Some(Message::TicksAll),
+                }),
+                Element::Spread,
+            ]),
+        )
+    }
+    .into()
 }
 
 fn folders_offered(app: &FetchApp) -> Vec<PathBuf> {
@@ -261,7 +293,10 @@ fn of_a_torrent(app: &FetchApp, adding: &Adding, torrent: &Looked) -> View {
                         after: -WITHIN_A_ROW,
                         ..Room::default()
                     },
-                    Element::no_taller_than(TALLEST, "files", rows),
+                    Element::stacked(vec![
+                        select_all(adding.all_files_ticked()),
+                        Element::no_taller_than(TALLEST, "files", rows),
+                    ]),
                 ),
             ),
         ],
@@ -363,6 +398,7 @@ fn found(pictures: &Pictures, looked: &Looked, listed: Option<Listed>) -> View {
     Area {
         least: TALL,
         told: Some(looked.link.clone()),
+        around: (BESIDE_A_ROW, 0.0),
         ..Area::of(format!("link {}", looked.link), Element::row(row))
     }
     .into()

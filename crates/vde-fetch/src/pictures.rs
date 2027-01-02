@@ -272,6 +272,10 @@ fn draws_all(stage: &Stage<'_>) {
         found("Open Harbour Atlas 2027", 38_000, atlas()),
     ));
     several.says(Message::Ticks(3));
+    several.says(Message::PicksToAdd(Pick::Within {
+        items: vec![1, 2],
+        keeps: false,
+    }));
     stage.takes("23-add-several", &mut several);
 
     stage.says(

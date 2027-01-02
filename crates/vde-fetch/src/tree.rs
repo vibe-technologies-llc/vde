@@ -143,14 +143,16 @@ impl Tree {
             .sum()
     }
 
-    pub fn turns(&self, at: usize, files: &mut [Held]) {
+    pub fn turns(&self, (at, together): (usize, &[usize]), files: &mut [Held]) {
         let Some(node) = self.nodes.get(at) else {
             return;
         };
         let is_wanted = self.ticked(node, files) != Ticked::Yes;
 
-        for at in self.files_of(node) {
-            files[at].is_wanted = is_wanted;
+        for node in together.iter().filter_map(|at| self.nodes.get(*at)) {
+            for at in self.files_of(node) {
+                files[at].is_wanted = is_wanted;
+            }
         }
     }
 
@@ -246,17 +248,17 @@ mod tests {
         assert_eq!(films.size, 160);
         assert_eq!(tree.ticked(films, &files), Ticked::Yes);
 
-        tree.turns(at("Harbours.mp4"), &mut files);
+        tree.turns((at("Harbours.mp4"), &[at("Harbours.mp4")]), &mut files);
 
         assert_eq!(tree.ticked(films, &files), Ticked::Partly);
         assert_eq!(tree.wanted_of(films, &files), 90);
         assert_eq!(wanted_in(&files), 144);
 
-        tree.turns(at("Films"), &mut files);
+        tree.turns((at("Films"), &[at("Films")]), &mut files);
 
         assert_eq!(tree.ticked(films, &files), Ticked::Yes);
 
-        tree.turns(at("Films"), &mut files);
+        tree.turns((at("Films"), &[at("Films")]), &mut files);
 
         assert_eq!(tree.ticked(films, &files), Ticked::No);
     }

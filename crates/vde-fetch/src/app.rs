@@ -90,6 +90,9 @@ pub enum Message {
     LinkTyped(String),
     LinksWritten(Action),
     Ticks(usize),
+    TicksAll,
+    PicksToAdd(Pick),
+    PicksAFile(Pick),
     AddsNow,
     ChoosesWhereTo,
     SavesTo(PathBuf),
@@ -199,6 +202,7 @@ pub struct FetchApp {
     pub details: Option<Details>,
     pub tree: Rc<Tree>,
     pub unfolded: HashSet<PathBuf>,
+    pub files_picked: Chosen,
     pub part: Part,
     pub stretch: Stretch,
     pub past: Rc<[Pace]>,
@@ -270,6 +274,7 @@ impl FetchApp {
             details: None,
             tree: Rc::default(),
             unfolded: HashSet::new(),
+            files_picked: Chosen::default(),
             part: Part::default(),
             stretch: Stretch::default(),
             past: Rc::from([]),
@@ -352,6 +357,7 @@ impl FetchApp {
         if !is_of_the_same_files {
             self.tree = Rc::new(Tree::of(&details.files));
             self.unfolded = self.tree.folders_at_the_top();
+            self.files_picked = Chosen::default();
         }
 
         if self
@@ -886,6 +892,9 @@ impl App for FetchApp {
             Message::LinkTyped(text) => self.link_typed(text),
             Message::LinksWritten(action) => self.links_written(action),
             Message::Ticks(at) => self.ticks(at),
+            Message::TicksAll => self.ticks_all(),
+            Message::PicksToAdd(pick) => self.picks_to_add(&pick),
+            Message::PicksAFile(pick) => self.picks_a_file(&pick),
             Message::AddsNow => self.adds_now(),
 
             Message::ChoosesWhereTo => {
@@ -909,11 +918,7 @@ impl App for FetchApp {
             Message::SavesOneTo(at, folder) => self.saves_one_to(at, folder),
             Message::PutsAway => self.puts_away(),
 
-            Message::Unfolds(path) => {
-                if !self.unfolded.remove(&path) {
-                    self.unfolded.insert(path);
-                }
-            }
+            Message::Unfolds(path) => self.unfolds(path),
 
             Message::TicksAFile(at) => self.ticks_a_file(at),
 

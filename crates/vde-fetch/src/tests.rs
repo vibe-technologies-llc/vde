@@ -292,6 +292,112 @@ fn files_of_a_torrent_that_are_not_ticked_are_not_wanted() {
 }
 
 #[test]
+fn one_tick_and_one_folder_are_for_all_the_links_that_are_picked() {
+    let (mut app, engine, mut desk) = begun(Told::default());
+    let links: Vec<String> = (0..4)
+        .map(|at| format!("https://one.example/{at}.iso"))
+        .collect();
+    let ticked = |app: &FetchApp| -> Vec<bool> {
+        let looked = &app.adding.as_ref().unwrap().looked;
+
+        looked.iter().map(|looked| looked.is_ticked).collect()
+    };
+
+    app.update(Message::Brings(links.clone()), &mut desk);
+
+    for link in &links {
+        app.update(says(link, found("a.iso", 10, Arc::from([]))), &mut desk);
+    }
+
+    app.update(
+        Message::PicksToAdd(Pick::Within {
+            items: vec![1, 2],
+            keeps: false,
+        }),
+        &mut desk,
+    );
+    app.update(Message::Ticks(2), &mut desk);
+
+    assert_eq!(ticked(&app), [true, false, false, true]);
+
+    app.update(Message::Ticks(0), &mut desk);
+
+    assert_eq!(ticked(&app), [false, false, false, true]);
+
+    app.update(Message::PicksToAdd(Pick::Letter(' ')), &mut desk);
+
+    assert_eq!(ticked(&app), [false, true, true, true]);
+    assert_eq!(
+        app.adding.as_ref().unwrap().all_ticked(),
+        vde_toolkit::Ticked::Partly
+    );
+
+    app.update(Message::TicksAll, &mut desk);
+
+    assert_eq!(ticked(&app), [true; 4]);
+
+    app.update(Message::TicksAll, &mut desk);
+
+    assert_eq!(ticked(&app), [false; 4]);
+
+    app.update(Message::TicksAll, &mut desk);
+    app.update(Message::SavesOneTo(1, "/media/films".into()), &mut desk);
+    engine.takes();
+    app.update(Message::AddsNow, &mut desk);
+
+    let folders: Vec<bool> = added(&engine)
+        .iter()
+        .map(|order| order.folder == *"/media/films")
+        .collect();
+
+    assert_eq!(folders, [false, true, true, false]);
+}
+
+#[test]
+fn picked_files_of_a_torrent_are_ticked_together_and_stay_picked_while_a_folder_unfolds() {
+    let (mut app, _, mut desk) = begun(Told::default());
+    let magnet = "magnet:?xt=urn:btih:00";
+
+    app.update(Message::Brings(vec![magnet.to_owned()]), &mut desk);
+    app.update(
+        says(magnet, found("Open Harbour Atlas 2027", 38_000, atlas())),
+        &mut desk,
+    );
+
+    let wanted = |app: &FetchApp| {
+        let files = &app.adding.as_ref().unwrap().looked[0].files;
+
+        files.iter().filter(|file| file.is_wanted).count()
+    };
+    let last = app.adding.as_ref().unwrap().tree.shown(&app.unfolded).len() - 1;
+
+    app.update(Message::PicksAFile(Pick::Only(0)), &mut desk);
+    app.update(Message::PicksAFile(Pick::Also(last)), &mut desk);
+    app.update(Message::PicksAFile(Pick::Open(0)), &mut desk);
+
+    let picked: Vec<usize> = app.picked_files().items().collect();
+
+    assert_eq!(picked[0], 0);
+    assert!(picked[1] > last);
+
+    app.update(Message::TicksAll, &mut desk);
+
+    assert_eq!(wanted(&app), atlas().len());
+
+    app.update(Message::TicksAFile(0), &mut desk);
+
+    assert_eq!(wanted(&app), atlas().len() - 3);
+
+    app.update(Message::TicksAll, &mut desk);
+
+    assert_eq!(wanted(&app), atlas().len());
+
+    app.update(Message::TicksAll, &mut desk);
+
+    assert_eq!(wanted(&app), 0);
+}
+
+#[test]
 fn a_link_that_asks_for_a_sign_in_is_looked_up_again_with_it() {
     let (mut app, engine, mut desk) = begun(Told::default());
     let link = "https://members.example/photos.zip";
