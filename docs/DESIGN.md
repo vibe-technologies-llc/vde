@@ -235,8 +235,15 @@ thin rails, and lie flat.
 - **A table whose rows unfold** (`Element::branching` around a `Line`) keeps its columns where they are: only the picture and the name go 22 further in for each step, the sign that unfolds stands before the
   picture, and the head of the names is `inset` by 19 so that it stands over them. A press on the sign unfolds and chooses nothing.
 - **Photos lie by day** (`Element::Album`): under the name of each day, small and bold with a faint count, the photos fill rows of one height from edge to edge, 6 apart, each in its own shape with corners of 6.
-  A row that cannot be filled is not stretched beyond 1.3 of its height. A chosen photo has a ring of 2 in the accent, 2 away from it, and the name and time of the one under the pointer stand on it over a dark
+  A row that cannot be filled is not stretched beyond 1.3 of its height. Where photos are only looked at (`Album::keeping_its_height`), the last row of a day keeps the height of a row instead of sharing out what is left. A chosen photo has a ring of 2 in the accent, 2 away from it, and the name and time of the one under the pointer stand on it over a dark
   fading. What has no picture shows its sign and name. The place of every row is known before any picture is, so nothing moves while pictures come.
+- **A photo grows out of its folder** (`Canvas::lies_in`, `Photo::flies`): opened, it goes from its tile to its place in the window while the folder fades behind it, and left it goes back into its tile, in a quarter of a second. Turned back
+  on its way it goes on from where it is. Where nothing is to move it is there at once. What flies is never cut off or squeezed: it keeps its shape and covers the place it has just then.
+- **One line zooms from the folder to the pixels** (`Element::Closeness`): the sign of the folder, a track of 112 with marks at 30 % for the whole picture and at 64 % for its pixels, the sign of an image, and how close it is as a word
+  that opens a menu. A drag to a mark holds there. In a narrow window only the sign of the folder and the word are left. Turning the wheel on beyond the whole picture leaves it for its folder, but only once the wheel has
+  rested, so nobody falls out of a picture by turning too far.
+- **The title says where a picture lies** (`App::title_before`): the folder stands faint before the bold name and goes back to it when pressed. Where there is no room the folder gives way down to 90, then the name, and the
+  place among the others always stays. A narrow window shows the name alone.
 - **The path of a folder is its name** (`Element::Trail`): the name of the folder is `Large`, the folders above it stand small and faint before it and go to them when pressed, and what it holds or what is
   chosen of it stands small after it, in `accent_ink` once something is chosen. Where there is no room the folders above give way first, as "…", then the name.
 - **A drive in a sidebar** says how much is free at the end of its row in small, and how full it is as a bar of 3 below its name in the ink of text, in `warning` from nine tenths on. What a running copy will still

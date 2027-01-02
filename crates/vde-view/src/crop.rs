@@ -6,12 +6,12 @@ use vde_core::{
 };
 use vde_picture::{Coding, Grid};
 use vde_toolkit::{
-    Area, BarButton, Element, Ground, Leads, Pen, Room, Stroke, Tone, draw_a_frame_over,
-    widgets::{Entry, Icon},
+    Area, Drawn, Element, Ground, Menus, Pen, Room, Stroke, Text, Tone, Wide, draw_a_frame_over,
+    widgets::{self, Entry, Icon},
 };
 use vde_words::common;
 
-use crate::words;
+use crate::{seen_as::plain_button, words};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
@@ -21,6 +21,7 @@ pub enum Shape {
     FourToThree,
     ThreeToTwo,
     SixteenToNine,
+    FiveToFour,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,13 +65,14 @@ pub struct Crop {
 }
 
 impl Shape {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Free,
         Self::OfThePicture,
         Self::Square,
         Self::FourToThree,
         Self::ThreeToTwo,
         Self::SixteenToNine,
+        Self::FiveToFour,
     ];
 
     fn told(self) -> String {
@@ -81,6 +83,7 @@ impl Shape {
             Self::FourToThree => words::shape_of("4", "3"),
             Self::ThreeToTwo => words::shape_of("3", "2"),
             Self::SixteenToNine => words::shape_of("16", "9"),
+            Self::FiveToFour => words::shape_of("5", "4"),
         }
     }
 
@@ -92,6 +95,7 @@ impl Shape {
             Self::FourToThree => Some((4, 3)),
             Self::ThreeToTwo => Some((3, 2)),
             Self::SixteenToNine => Some((16, 9)),
+            Self::FiveToFour => Some((5, 4)),
         }
     }
 }
@@ -287,7 +291,8 @@ impl Crop {
     ) -> Element<M> {
         const WIDE_ENOUGH_FOR_THE_SIZE: f32 = 620.0;
         const WIDE_ENOUGH_FOR_CANCEL: f32 = 520.0;
-        const BESIDE: Room = Room {
+        const BETWEEN: u16 = 6;
+        const INSIDE: Room = Room {
             before: 8.0,
             after: 14.0,
             above: 0.0,
@@ -300,30 +305,33 @@ impl Crop {
             Shape::Free | Shape::OfThePicture | Shape::Square
         );
         let shapes = self.shapes(means);
-        let mut row = vec![Element::BarButton(BarButton {
-            icon: Some(Icon::Crop),
-            swatch: None,
-            text: self.shape.told(),
-            is_chosen: false,
-            is_main: false,
-            is_small: false,
-            leads: Leads::ToAList,
-            means: None,
-            menu: Some(Rc::new(move || shapes.clone())),
-        })];
+        let mut row = vec![told_over(
+            words::shape_label(),
+            self.shape.told(),
+            Some(Rc::new(move || shapes.clone())),
+        )];
+
+        if wide >= WIDE_ENOUGH_FOR_THE_SIZE {
+            row.push(told_over(
+                words::fact_size(),
+                words::size_of(height.to_string(), width.to_string()),
+                None,
+            ));
+        }
 
         if can_be_turned {
             row.push(
-                Element::bar_button(Icon::Restart, Some(means(Told::TurnsTheShape)))
-                    .told(words::turn_the_shape()),
+                plain_button(
+                    Some(Icon::Exchange),
+                    if wide >= WIDE_ENOUGH_FOR_THE_SIZE {
+                        words::swap().to_owned()
+                    } else {
+                        String::new()
+                    },
+                    means(Told::TurnsTheShape),
+                )
+                .told(words::turn_the_shape()),
             );
-        }
-
-        if wide >= WIDE_ENOUGH_FOR_THE_SIZE {
-            row.push(Element::toned(
-                words::size_of(height.to_string(), width.to_string()),
-                Tone::Faint,
-            ));
         }
 
         row.push(Element::Spread);
@@ -333,7 +341,7 @@ impl Crop {
         } else {
             row.extend([
                 if wide >= WIDE_ENOUGH_FOR_CANCEL {
-                    Element::button(common::cancel(), means(Told::GivesUp))
+                    plain_button(None, common::cancel().to_owned(), means(Told::GivesUp))
                 } else {
                     Element::icon(Icon::Close, Some(means(Told::GivesUp))).told(common::cancel())
                 },
@@ -343,9 +351,12 @@ impl Crop {
         }
 
         Element::Area(Box::new(Area {
-            ground: Ground::Bar,
+            ground: Ground::Foot,
             least: tall,
-            ..Area::of("crop", Element::with_room(BESIDE, Element::row(row)))
+            ..Area::of(
+                "crop",
+                Element::with_room(INSIDE, Element::apart(BETWEEN, row)),
+            )
         }))
     }
 
@@ -362,11 +373,7 @@ impl Crop {
             chords: Vec::new(),
             marked: None,
         };
-        let (usual, others) = Shape::ALL.split_at(2);
-
-        let mut shapes: Vec<Vec<Entry<M>>> = [usual, others]
-            .map(|shapes| shapes.iter().copied().map(entry).collect())
-            .into();
+        let mut shapes: Vec<Vec<Entry<M>>> = vec![Shape::ALL.map(entry).into()];
 
         if self.grid.is_some() {
             shapes.push(vec![Entry {
@@ -385,6 +392,42 @@ impl Crop {
 
         shapes
     }
+}
+
+fn told_over<M: Clone + 'static>(name: &str, value: String, menu: Option<Menus<M>>) -> Element<M> {
+    const AROUND: f32 = 10.0;
+    const TALL: f32 = 40.0;
+    const CARET: f32 = 9.0;
+
+    let caret = Element::Drawn(Drawn {
+        wide: Some(CARET),
+        tall: CARET,
+        draw: Rc::new(|rect, on| {
+            let (faint, bar) = (on.wear.faint, on.wear.bar);
+
+            on.icon_within(rect, CARET, Icon::Down, faint, bar);
+        }),
+    });
+    let value: Vec<Element<M>> = std::iter::once(Element::text(value))
+        .chain(menu.is_some().then_some(caret))
+        .collect();
+    let name_above = Element::Text(Text {
+        text: name.to_owned(),
+        size: widgets::Size::Small,
+        tone: Tone::Faint,
+        is_bold: false,
+    });
+
+    Element::Area(Box::new(Area {
+        wide: Wide::Snug,
+        least: TALL,
+        around: (AROUND, 0.0),
+        menu,
+        ..Area::of(
+            format!("crop {name}"),
+            Element::stacked(vec![name_above, Element::apart(6, value)]),
+        )
+    }))
 }
 
 fn no_less_than((across, down): (i32, i32), (least_across, least_down): (i32, i32)) -> (i32, i32) {

@@ -11,6 +11,7 @@ mod look;
 #[cfg(test)]
 mod made;
 mod moving;
+mod named;
 mod outside;
 mod parts;
 mod preview;
@@ -32,6 +33,7 @@ pub use crate::{
     levels::halvings,
     look::{Looked, look},
     moving::{Frame, Moving},
+    named::name_of_the_colours,
     outside::{
         Call, Cut, Playing, Seen, Wanted, first_preview, icon, made_small, made_small_outside,
         made_until_left_by, makes_pictures, makes_pictures_by, preview, preview_of, read_outside,

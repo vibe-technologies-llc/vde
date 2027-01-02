@@ -1,6 +1,6 @@
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     ops::Deref,
     path::{Path, PathBuf},
     sync::Arc,
@@ -8,13 +8,20 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
-use vde_core::{Picture, Pixels, Rect, Size};
+use vde_core::{Picture, Pixels, Size, covering, scaled, with_round_corners};
 use vde_picture::Side;
 
 const HANDS: usize = 2;
-const FINER: u32 = 2;
+pub const TALL: f32 = 40.0;
+pub const NARROWEST: f32 = 0.72;
+pub const WIDEST: f32 = 1.5;
+pub const ROUND: f32 = 5.0;
 
-pub const SIDE: f32 = 52.0;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cut {
+    Strip,
+    Album,
+}
 
 #[derive(Clone, Debug)]
 pub struct Read {
@@ -31,18 +38,85 @@ struct Asked {
     is_over: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Thumbs {
+    cut: Cut,
     asked: Arc<(Mutex<Asked>, Condvar)>,
     known: RefCell<HashMap<PathBuf, Option<Picture>>>,
+    learned: RefCell<VecDeque<PathBuf>>,
+}
+
+impl Cut {
+    const fn most_kept(self) -> usize {
+        match self {
+            Self::Strip => 2000,
+            Self::Album => 240,
+        }
+    }
+
+    const fn tall(self) -> i32 {
+        match self {
+            Self::Strip => 2 * TALL as i32,
+            Self::Album => 300,
+        }
+    }
+
+    fn read(self, path: &Path) -> Option<Pixels> {
+        const ENOUGH_FOR_THE_STRIP: u32 = 160;
+        const ENOUGH_FOR_THE_ALBUM: u32 = 460;
+
+        let whole = match self {
+            Self::Strip => vde_picture::preview(path, ENOUGH_FOR_THE_STRIP, true)
+                .or_else(|_| vde_picture::preview(path, ENOUGH_FOR_THE_STRIP, false)),
+            Self::Album => vde_picture::preview(path, ENOUGH_FOR_THE_ALBUM, false),
+        };
+
+        whole.ok().map(|whole| self.made(&whole))
+    }
+
+    fn made<Held: Deref<Target = [u8]>>(self, whole: &Pixels<Held>) -> Pixels {
+        let Size { width, height } = whole.size;
+
+        let shape = width as f32 / height.max(1) as f32;
+        let tall = self.tall().min(height).max(1);
+
+        let sized = |shape: f32| Size {
+            width: ((tall as f32 * shape).round() as i32).max(1),
+            height: tall,
+        };
+
+        match self {
+            Self::Strip => {
+                let corner = ROUND * tall as f32 / TALL;
+
+                with_round_corners(
+                    covering(whole, sized(shape.clamp(NARROWEST, WIDEST))),
+                    corner,
+                )
+            }
+
+            Self::Album => scaled(whole, sized(shape)),
+        }
+    }
 }
 
 impl Thumbs {
+    pub fn cut(cut: Cut) -> Self {
+        Self {
+            cut,
+            asked: Arc::default(),
+            known: RefCell::default(),
+            learned: RefCell::default(),
+        }
+    }
+
     pub fn begin(&self, told: impl Fn(Read) -> bool + Clone + Send + 'static) {
         for _ in 0..HANDS {
             let (asked, told) = (Arc::clone(&self.asked), told.clone());
 
-            thread::spawn(move || work(&asked, &told));
+            let cut = self.cut;
+
+            thread::spawn(move || work(cut, &asked, &told));
         }
     }
 
@@ -61,9 +135,61 @@ impl Thumbs {
         self.asked.1.notify_all();
     }
 
-    pub fn learn(&self, read: Read) {
-        const MOST: usize = 2000;
+    pub fn wish(&self, path: &Path) {
+        const MOST_AWAITED: usize = 80;
 
+        if self.knows(path) {
+            return;
+        }
+
+        let mut asked = self.asked.0.lock();
+
+        if asked.in_hand.contains(path) || asked.wanted.iter().any(|wanted| wanted == path) {
+            return;
+        }
+
+        asked.wanted.push(path.to_path_buf());
+
+        let too_many = asked.wanted.len().saturating_sub(MOST_AWAITED);
+
+        asked.wanted.drain(..too_many);
+        drop(asked);
+        self.asked.1.notify_one();
+    }
+
+    pub fn keeps_only(&self, most: usize) {
+        let (mut known, mut learned) = (self.known.borrow_mut(), self.learned.borrow_mut());
+
+        while known.len() > most {
+            let Some(oldest) = learned.pop_front() else {
+                break;
+            };
+
+            known.remove(&oldest);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn awaits_nothing(&self) -> bool {
+        let asked = self.asked.0.lock();
+
+        asked.wanted.is_empty() && asked.in_hand.is_empty()
+    }
+
+    fn keep(&self, path: PathBuf, picture: Option<Picture>) {
+        self.known.borrow_mut().insert(path.clone(), picture);
+
+        {
+            let mut learned = self.learned.borrow_mut();
+
+            learned.retain(|learned| *learned != path);
+            learned.push_back(path);
+        }
+
+        self.keeps_only(self.cut.most_kept());
+    }
+
+    pub fn learn(&self, read: Read) {
         let Read {
             path,
             picture,
@@ -81,14 +207,7 @@ impl Thumbs {
         }
 
         drop(asked);
-
-        let mut known = self.known.borrow_mut();
-
-        if known.len() >= MOST {
-            known.clear();
-        }
-
-        known.insert(path, picture);
+        self.keep(path, picture);
     }
 
     pub fn see(&self, path: &Path, halvings: &[Picture]) {
@@ -97,18 +216,13 @@ impl Thumbs {
             return;
         }
 
-        let enough = SIDE as i32 * FINER as i32;
         let small = halvings
             .iter()
-            .rfind(|level| level.size.width.min(level.size.height) >= enough)
+            .rfind(|level| level.size.height >= self.cut.tall())
             .or_else(|| halvings.first());
 
         if let Some(small) = small {
-            let picture = small_square(small).into();
-
-            self.known
-                .borrow_mut()
-                .insert(path.to_path_buf(), Some(picture));
+            self.keep(path.to_path_buf(), Some(self.cut.made(small).into()));
         }
     }
 
@@ -150,7 +264,7 @@ impl Drop for Thumbs {
     }
 }
 
-fn work((asked, changed): &(Mutex<Asked>, Condvar), told: &impl Fn(Read) -> bool) {
+fn work(cut: Cut, (asked, changed): &(Mutex<Asked>, Condvar), told: &impl Fn(Read) -> bool) {
     loop {
         let (path, before) = {
             let mut asked = asked.lock();
@@ -176,7 +290,7 @@ fn work((asked, changed): &(Mutex<Asked>, Condvar), told: &impl Fn(Read) -> bool
             }
         };
 
-        let picture = drawn(&path).map(Picture::from);
+        let picture = cut.read(&path).map(Picture::from);
 
         if !told(Read {
             path,
@@ -188,105 +302,22 @@ fn work((asked, changed): &(Mutex<Asked>, Condvar), told: &impl Fn(Read) -> bool
     }
 }
 
-fn drawn(path: &Path) -> Option<Pixels> {
-    const LARGE_ENOUGH: u32 = 160;
-
-    let whole = vde_picture::preview(path, LARGE_ENOUGH, true)
-        .or_else(|_| vde_picture::preview(path, LARGE_ENOUGH, false))
-        .ok()?;
-
-    Some(small_square(&whole))
-}
-
-fn small_square<Held: Deref<Target = [u8]>>(whole: &Pixels<Held>) -> Pixels {
-    rounded(squared(whole, (SIDE as u32 * FINER) as i32))
-}
-
-fn squared<Held: Deref<Target = [u8]>>(whole: &Pixels<Held>, side: i32) -> Pixels {
-    let Size { width, height } = whole.size;
-
-    let shorter = width.min(height);
-    let middle = whole.cut(Rect::new(
-        (width - shorter) / 2,
-        (height - shorter) / 2,
-        shorter,
-        shorter,
-    ));
-
-    if shorter <= side {
-        return middle;
-    }
-
-    let mut square = Pixels::clear(Size {
-        width: side,
-        height: side,
-    });
-    let from = middle.bytes.as_chunks::<4>().0;
-    let step = shorter as f32 / side as f32;
-
-    for (place, to) in square.bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let across = |place: i32| {
-            let at = ((place as f32 + 0.5) * step - 0.5).max(0.0);
-            let first = at as i32;
-
-            (first, (first + 1).min(shorter - 1), at - first as f32)
-        };
-        let (left, right, aside) = across(place as i32 % side);
-        let (upper, lower, below) = across(place as i32 / side);
-        let at = |x: i32, y: i32, part: usize| f32::from(from[(y * shorter + x) as usize][part]);
-
-        *to = std::array::from_fn(|part| {
-            let mixed = |one: f32, other: f32, share: f32| one + (other - one) * share;
-            let above = mixed(at(left, upper, part), at(right, upper, part), aside);
-            let under = mixed(at(left, lower, part), at(right, lower, part), aside);
-
-            mixed(above, under, below).round() as u8
-        });
-    }
-
-    square
-}
-
-fn rounded(mut square: Pixels) -> Pixels {
-    const ROUND: f32 = 6.0 / SIDE;
-
-    let side = square.size.width;
-    let radius = side as f32 * ROUND;
-
-    for (place, pixel) in square.bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let beyond = |at: i32| {
-            let at = at as f32 + 0.5;
-
-            (radius - at).max(at - (side as f32 - radius)).max(0.0)
-        };
-        let (across, down) = (beyond(place as i32 % side), beyond(place as i32 / side));
-
-        let share = (radius - across.hypot(down) + 0.5).clamp(0.0, 1.0);
-
-        if share < 1.0 {
-            *pixel = pixel.map(|part| (f32::from(part) * share).round() as u8);
-        }
-    }
-
-    square
-}
-
 #[cfg(test)]
 mod tests {
     use std::{sync::mpsc::channel, time::Duration};
 
     use vde_picture::{Call, Headroom, Wanted};
 
-    use super::{Side, Thumbs};
+    use super::{Cut, Side, Thumbs};
     use crate::scratch::Scratch;
 
     #[test]
-    fn a_small_picture_is_a_square_with_round_corners() {
+    fn a_small_picture_has_round_corners_and_is_no_wider_than_it_may_be() {
         let scratch = Scratch::new("thumbs");
         let path = scratch.picture("wide.png", (400, 200));
 
         let (says, heard) = channel();
-        let thumbs = Thumbs::default();
+        let thumbs = Thumbs::cut(Cut::Strip);
 
         thumbs.begin(move |read| says.send(read).is_ok());
         thumbs.want([path.clone()].into_iter());
@@ -297,9 +328,9 @@ mod tests {
         let alpha = |x: i32, y: i32| picture.bytes[((y * picture.size.width + x) * 4 + 3) as usize];
 
         assert_eq!(read.path, path);
-        assert_eq!(picture.size.width, picture.size.height);
+        assert_eq!((picture.size.width, picture.size.height), (120, 80));
         assert_eq!(alpha(0, 0), 0);
-        assert_eq!(alpha(picture.size.width / 2, picture.size.width / 2), 255);
+        assert_eq!(alpha(picture.size.width / 2, picture.size.height / 2), 255);
 
         thumbs.turn(&path, Side::Right);
         thumbs.learn(read);
@@ -329,7 +360,7 @@ mod tests {
         .unwrap();
 
         let (says, heard) = channel();
-        let thumbs = Thumbs::default();
+        let thumbs = Thumbs::cut(Cut::Strip);
 
         thumbs.begin(move |read| says.send(read).is_ok());
         thumbs.see(&path, &shown.kept);
@@ -340,5 +371,30 @@ mod tests {
         thumbs.learn(heard.recv_timeout(Duration::from_secs(20)).unwrap());
 
         assert_eq!(thumbs.of(&path).unwrap().colours(), None);
+    }
+
+    #[test]
+    fn a_preview_for_the_album_keeps_its_shape_and_only_the_latest_are_kept() {
+        let scratch = Scratch::new("album-thumbs");
+        let path = scratch.picture("wide.png", (900, 300));
+        let (says, heard) = channel();
+        let thumbs = Thumbs::cut(Cut::Album);
+
+        thumbs.begin(move |read| says.send(read).is_ok());
+        thumbs.wish(&path);
+        thumbs.learn(heard.recv_timeout(Duration::from_secs(20)).unwrap());
+
+        let size = thumbs.of(&path).unwrap().size;
+
+        assert!((size.width as f32 / size.height as f32 - 3.0).abs() < 0.05);
+
+        for at in 0..5 {
+            thumbs.keep(scratch.at(&at.to_string()), None);
+        }
+
+        thumbs.keeps_only(2);
+
+        assert!(!thumbs.knows(&path));
+        assert!(thumbs.knows(&scratch.at("4")));
     }
 }

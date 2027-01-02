@@ -1000,6 +1000,10 @@ made from those as well, and only what lies further off is read for the strip al
 is held, while one thread turns the files in the order that was asked; what was read before is dropped, since every turn and
 every change of a file is counted, and a reader compares the count it began with. A moving picture has a thread that decodes one
 frame ahead and leaves frames out rather than fall behind.
+The folder it lies in is one more step of the zoom (`viewer/album.rs`): an album by day, as in `vde-files`. When each photo was taken and how large it is (`days.rs`) is read once its folder is listed, for at most 150 ms before the
+strip is shown; what is left is read after that and the order is made anew. Previews of 300 pixels for the album are asked for by what is in sight, 240 are kept at most and 60 once a picture is open. A photo that was not read ahead
+is shown from its preview, in its true size, until it is decoded, so a picture is there from the first moment it grows. All of it is decoded in the confined process as before.
+How a picture flies is known to the toolkit alone (`page/flight.rs`, `face/flying.rs`): each page tells where its tiles and its canvas lie, and when one key goes from a tile to a canvas or back, the next pages are drawn in between.
 It steps through a folder in the order `vde-files` shows it: both read the order of each folder and the general one by
 `Orders` of `vde-work`, and the list is made on a thread of its own, anew when the folder or either order changes.
 Cropped (`cut_out` in `vde-picture`), a picture is written anew, upright and in sRGB. Of what the camera wrote only what is known to

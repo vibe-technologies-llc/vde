@@ -1,3 +1,9 @@
+mod album;
+mod commands;
+mod foot;
+mod seen;
+mod slides;
+
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -8,46 +14,44 @@ use std::{
     time::Duration,
 };
 
-use vde_core::{Chord, Key, Keypad, Modifiers, Picture, Rgb, Size};
+use vde_core::{Modifiers, Picture, Rgb, Size};
 use vde_dates::Dates;
 use vde_picture::Headroom;
 use vde_programs::{Dress, Mimes, own_icons};
 use vde_toolkit::{
-    About, App, Area, Canvas, Carried, Closer, Command, Desk, Drawn, Element, Gives, Ground, Hand,
-    Heeded, Input, Leaf, Look, Looking, Piece, Stepping, TitleButton, Tone, Wide,
+    About, Album, App, Command, Desk, Element, Heeded, Input, Look, Pick, Piece, Stepping,
+    TitleButton,
     config::{self, Settings},
-    is_leftward_now,
     theme::Appearance,
-    wayland,
-    widgets::{Entry, Icon, Measure, Rect, Sketch},
+    wayland::{self, PointerButton},
+    widgets::{Entry, Measure, Rect, Sketch},
 };
-use vde_words::common;
+use vde_words::numbers;
 use vde_work::{Bin, Done, Going, Orders, Outcome, Sorting, Watch, Work, name_of};
 
+use self::{foot::FOOT, seen::Arrow, slides::Slides};
 use crate::{
     crop::{self, Crop},
     cropping::{self, Saved},
+    days::{self, Days, Shots},
+    details::{Details, Facts, Seen},
     error::Error,
-    facts::Facts,
     folder::{self, Beside, Listed, Order},
-    loading::{Held, Loader, Shown, Told},
+    loading::{Held, Loader, Told},
     playing::{Frame, Player},
-    programs, squares,
-    thumbs::{self, Thumbs},
+    programs,
+    thumbs::{self, Cut, Thumbs},
     turning::{Side, Turned, Turner, Why, back},
     words,
 };
 
-const FACTS: &str = "facts";
-const STRIP: f32 = 72.0;
-const CELL: f32 = thumbs::SIDE + 8.0;
-const PITCH: f32 = CELL + 10.0;
+const TITLE: f32 = 34.0;
 
 #[derive(Clone, Debug)]
 pub enum Message {
     Told(Told),
     Thumb(thumbs::Read),
-    Beside(u64, Beside),
+    Beside(u64, Beside, Days),
     SomethingChanged(PathBuf),
     Step(i32),
     Show(PathBuf),
@@ -56,6 +60,13 @@ pub enum Message {
     First,
     Last,
     Look(Look),
+    Along(f64),
+    Leaves,
+    TurnsToTheFolder,
+    Picked(Pick),
+    Preview(thumbs::Read),
+    Sort(Sorting),
+    Choose,
     Turn(Side),
     Turned(Turned),
     Crop(crop::Told),
@@ -66,7 +77,11 @@ pub enum Message {
     FillTheScreen,
     ShowOneAfterAnother,
     Tick(u64),
+    Every(u64),
+    HidesTheBar(u64),
+    NoteIsOver(u64),
     Leave,
+    Close,
     Copy,
     ThrowAway,
     Undo,
@@ -76,16 +91,10 @@ pub enum Message {
     HangUp,
     Mark,
     ShowInItsFolder,
-    Facts,
+    Details,
     ToldFacts(Facts),
     Failed(Arc<Error>),
     Icons(Option<Picture>, Option<Picture>),
-}
-
-#[derive(Debug)]
-struct Slides {
-    number: u64,
-    is_paused: bool,
 }
 
 #[derive(Debug)]
@@ -97,7 +106,19 @@ enum Deed {
 }
 
 pub struct Viewer {
-    all: Vec<PathBuf>,
+    folder: PathBuf,
+    all: Rc<Vec<PathBuf>>,
+    shots: Arc<Shots>,
+    days: Days,
+    laid: Rc<Album>,
+    dates: Dates,
+    is_in_the_folder: bool,
+    is_pressed: bool,
+    near: Option<Arrow>,
+    note: Option<(u64, &'static str)>,
+    notes: u64,
+    shows_the_details: bool,
+    details: Details,
     changed: HashMap<PathBuf, i64>,
     own_sorting: Option<Sorting>,
     orders_in: Option<PathBuf>,
@@ -111,6 +132,8 @@ pub struct Viewer {
     tall: f32,
     loader: Loader,
     thumbs: Thumbs,
+    album: Rc<Thumbs>,
+    has_begun_the_album: bool,
     closer: Option<(PathBuf, Rc<[Piece]>)>,
     last: RefCell<Option<Element<Message>>>,
     done: Vec<Deed>,
@@ -118,7 +141,6 @@ pub struct Viewer {
     crop: Option<Crop>,
     player: Option<Player>,
     played: u64,
-    facts: Option<Facts>,
     slides: Option<Slides>,
     slid: u64,
     fills_the_screen: bool,
@@ -132,16 +154,44 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn of(picture: PathBuf, settings: Settings, mimes: Mimes) -> Self {
+        let of_the_first = size_told_soon(&picture);
+        let folder = picture.parent().map(Path::to_path_buf).unwrap_or_default();
+
+        Self::with(vec![picture], folder, of_the_first, settings, mimes)
+    }
+
+    pub fn of_an_empty(folder: PathBuf, settings: Settings, mimes: Mimes) -> Self {
+        Self::with(Vec::new(), folder, None, settings, mimes)
+    }
+
+    fn with(
+        all: Vec<PathBuf>,
+        folder: PathBuf,
+        of_the_first: Option<(u32, u32)>,
+        settings: Settings,
+        mimes: Mimes,
+    ) -> Self {
         const LARGEST: Size = Size {
             width: 2400,
             height: 1500,
         };
 
-        let of_the_first = size_told_soon(&picture);
         let size = window_for(of_the_first, LARGEST);
 
         Self {
-            all: vec![picture],
+            folder,
+            all: Rc::new(all),
+            shots: Arc::default(),
+            days: Days::default(),
+            laid: Rc::default(),
+            dates: Dates::of_the_person(settings.time.hours),
+            is_in_the_folder: false,
+            is_pressed: false,
+            near: None,
+            note: None,
+            notes: 0,
+            shows_the_details: false,
+            details: Details::default(),
             changed: HashMap::new(),
             own_sorting: None,
             orders_in: Orders::place().and_then(|place| Some(place.parent()?.to_path_buf())),
@@ -154,7 +204,9 @@ impl Viewer {
             wide: size.width as f32,
             tall: size.height as f32,
             loader: Loader::default(),
-            thumbs: Thumbs::default(),
+            thumbs: Thumbs::cut(Cut::Strip),
+            album: Rc::new(Thumbs::cut(Cut::Album)),
+            has_begun_the_album: false,
             closer: None,
             last: RefCell::default(),
             done: Vec::new(),
@@ -162,7 +214,6 @@ impl Viewer {
             crop: None,
             player: None,
             played: 0,
-            facts: None,
             slides: None,
             slid: 0,
             fills_the_screen: false,
@@ -179,6 +230,15 @@ impl Viewer {
     pub fn shows_a_picture(&self) -> bool {
         self.shown()
             .is_some_and(|path| matches!(self.loader.held(path), Some(Held::Shown(_))))
+    }
+
+    #[cfg(test)]
+    pub fn awaits_nothing(&self) -> bool {
+        let is_loaded = self
+            .shown()
+            .is_none_or(|path| self.loader.held(path).is_some());
+
+        is_loaded && self.thumbs.awaits_nothing() && self.album.awaits_nothing()
     }
 
     #[cfg(test)]
@@ -199,10 +259,25 @@ impl Viewer {
         format!("picture {}", self.number)
     }
 
-    fn cells(&self) -> usize {
-        let fit = (self.wide / PITCH).floor().max(1.0) as usize;
+    fn name_of_the_folder(&self) -> String {
+        name_of(&self.folder)
+    }
 
-        (fit - 1) / 2
+    fn is_narrow(&self) -> bool {
+        const NARROW: f32 = 560.0;
+
+        self.wide < NARROW
+    }
+
+    fn has_room_for_words(&self) -> bool {
+        const WIDE_ENOUGH: f32 = 760.0;
+
+        self.wide >= WIDE_ENOUGH * (self.settings.text.size as f32).max(1.0)
+    }
+
+    fn sorting(&self) -> Sorting {
+        self.own_sorting
+            .unwrap_or_else(|| Sorting::of(&self.settings.files))
     }
 
     fn go_to(&mut self, at: usize) {
@@ -235,10 +310,9 @@ impl Viewer {
                 .collect(),
         );
         self.thumbs.want(
-            outward(2 * self.cells() as i32)
-                .skip(1 + 2 * READY_ON_EACH_SIDE as usize)
-                .filter_map(near)
-                .cloned(),
+            self.in_the_strip()
+                .filter(|(at, ..)| at.abs_diff(self.at) > READY_ON_EACH_SIDE as usize)
+                .map(|(at, ..)| self.all[at].clone()),
         );
 
         for path in outward(READY_ON_EACH_SIDE).filter_map(near) {
@@ -247,16 +321,98 @@ impl Viewer {
     }
 
     fn see_small(&self, path: &Path) {
-        if !self.thumbs.knows(path)
-            && let Some(Held::Shown(shown)) = self.loader.held(path)
-        {
+        if self.thumbs.knows(path) && self.album.knows(path) {
+            return;
+        }
+
+        let Some(Held::Shown(shown)) = self.loader.held(path) else {
+            return;
+        };
+
+        if !self.thumbs.knows(path) {
             self.thumbs.see(path, &shown.halvings);
+        }
+
+        if self.is_in_the_folder && !self.album.knows(path) {
+            self.album.see(path, &shown.halvings);
         }
     }
 
     fn is_broken(&self) -> bool {
         self.shown()
             .is_some_and(|path| matches!(self.loader.held(path), Some(Held::Broken)))
+    }
+
+    fn looks(&mut self, look: Look, desk: &mut Desk<Message>) {
+        if !self.is_in_the_folder {
+            desk.look(self.canvas(), look);
+            return;
+        }
+
+        match look {
+            Look::Closer(notches) if notches < 0.0 => {}
+            Look::Closer(_) | Look::Fitted => self.enters(self.at),
+
+            Look::PixelByPixel | Look::Along(_) | Look::Scaled(_) => {
+                self.enters(self.at);
+                desk.look(self.canvas(), look);
+            }
+        }
+    }
+
+    fn goes_along(&mut self, along: f32, desk: &mut Desk<Message>) {
+        const NEARER_TO_THE_FOLDER: f32 = 0.15;
+
+        if along < NEARER_TO_THE_FOLDER {
+            self.leaves_for_the_folder(desk);
+        } else if !self.is_broken() {
+            self.looks(Look::Along(along), desk);
+        } else {
+            self.enters(self.at);
+        }
+    }
+
+    fn is_pointed(
+        &mut self,
+        at: Option<(f32, f32)>,
+        (whole, measure): (Rect, &Measure),
+        desk: &Desk<Message>,
+    ) -> Heeded {
+        const REACHES: f32 = 96.0;
+        const PANE: f32 = 272.0;
+
+        let (title, foot) = if self.fills_the_screen {
+            (0.0, 0.0)
+        } else {
+            (measure.of(TITLE), measure.of(FOOT))
+        };
+        let pane = if self.shows_the_details && !self.fills_the_screen {
+            measure.of(PANE)
+        } else {
+            0.0
+        };
+        let right = whole.right() - pane;
+
+        let near = at
+            .filter(|(_, y)| *y > whole.y + title && *y < whole.bottom() - foot)
+            .and_then(|(x, _)| {
+                if x < whole.x + measure.of(REACHES) {
+                    Some(Arrow::Before)
+                } else if x < right && x > right - measure.of(REACHES) {
+                    Some(Arrow::After)
+                } else {
+                    None
+                }
+            });
+
+        let has_changed = std::mem::replace(&mut self.near, near) != near;
+        let shows_the_bar = self.has_moved_over_the_slides(desk);
+
+        if has_changed || shows_the_bar {
+            Heeded::Anew
+        } else {
+            Heeded::Not
+        }
     }
 
     fn refuses_to_change_a_raw_file(&self, desk: &mut Desk<Message>) -> bool {
@@ -272,10 +428,8 @@ impl Viewer {
     }
 
     fn watch_the_folder(&self) {
-        if let (Some(watch), Some(folder)) =
-            (&self.watch, self.shown().and_then(|path| path.parent()))
-        {
-            let watched: Vec<PathBuf> = std::iter::once(folder.to_path_buf())
+        if let Some(watch) = &self.watch {
+            let watched: Vec<PathBuf> = std::iter::once(self.folder.clone())
                 .chain(self.orders_in.clone())
                 .collect();
 
@@ -284,14 +438,12 @@ impl Viewer {
     }
 
     fn look_at_what_changed(&mut self, folder: &Path, desk: &Desk<Message>) {
-        let Some(shown) = self.shown().and_then(|path| path.parent()) else {
-            return;
-        };
+        let shown = &self.folder;
 
         if folder == shown {
             self.look_for_what_lies_beside(desk);
         } else if self.orders_in.as_deref() == Some(folder) {
-            let (shown, own_sorting, post) = (shown.to_path_buf(), self.own_sorting, desk.post());
+            let (shown, own_sorting, post) = (shown.clone(), self.own_sorting, desk.post());
 
             thread::spawn(move || {
                 if Orders::of_the_person().of(&shown) != own_sorting {
@@ -318,11 +470,15 @@ impl Viewer {
 
     fn open(&mut self, path: PathBuf, desk: &Desk<Message>) {
         if let Some(at) = self.all.iter().position(|there| *there == path) {
+            self.enters(at);
             self.go_to(at);
             return;
         }
 
-        self.all = vec![path];
+        self.folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        self.all = Rc::new(vec![path]);
+        self.days = Days::default();
+        self.is_in_the_folder = false;
         self.at = 0;
         self.number += 1;
         self.crop = None;
@@ -333,11 +489,15 @@ impl Viewer {
     }
 
     fn look_for_what_lies_beside(&mut self, desk: &Desk<Message>) {
-        let Some(shown) = self.shown().cloned() else {
-            return;
-        };
-        let (post, mimes) = (desk.post(), Arc::clone(&self.mimes));
-        let general = self.settings.files.clone();
+        const SOON: Duration = Duration::from_millis(150);
+
+        let (shown, folder) = (self.shown().cloned(), self.folder.clone());
+        let (post, mimes, shots) = (
+            desk.post(),
+            Arc::clone(&self.mimes),
+            Arc::clone(&self.shots),
+        );
+        let (general, dates) = (self.settings.files.clone(), self.dates);
 
         self.listings_asked += 1;
 
@@ -345,20 +505,46 @@ impl Viewer {
 
         thread::spawn(move || {
             let order = Order::of_the_person(general);
+            let by = order.of_folders.by_for(&order.general, &folder);
 
-            post.send(match folder::pictures_beside(&shown, &order, &mimes) {
-                Ok(beside) => Message::Beside(number, beside),
-                Err(error) => Message::Failed(Arc::new(error)),
-            })
+            let Beside { own, all } = match &shown {
+                Some(shown) => match folder::pictures_beside(shown, &order, &mimes) {
+                    Ok(beside) => beside,
+                    Err(error) => return post.send(Message::Failed(Arc::new(error))),
+                },
+
+                None => Beside {
+                    own: order.of_folders.of(&folder),
+                    all: folder::pictures_in(&folder, &order, &mimes).unwrap_or_default(),
+                },
+            };
+            let lies = |all: Vec<Listed>| {
+                let (all, days) = days::laid_by_day(all, &shots, &by, &dates);
+
+                post.send(Message::Beside(number, Beside { own, all }, days))
+            };
+
+            if shots.read_all(&all, Some(SOON)) {
+                return lies(all);
+            }
+
+            let is_awaited = lies(all.clone());
+
+            shots.read_all(&all, None);
+            is_awaited && lies(all)
         });
     }
 
-    fn lie_beside(&mut self, number: u64, Beside { own, all: listed }: Beside) {
-        let Some(at) = self
-            .shown()
-            .and_then(|shown| listed.iter().position(|listed| listed.path == *shown))
-            .filter(|_| number > self.listing_shown)
-        else {
+    fn lie_beside(&mut self, number: u64, Beside { own, all: listed }: Beside, days: Days) {
+        if number < self.listing_shown {
+            return;
+        }
+
+        let at = match self.shown() {
+            Some(shown) => listed.iter().position(|listed| listed.path == *shown),
+            None => (!listed.is_empty()).then_some(0),
+        };
+        let Some(at) = at else {
             return;
         };
 
@@ -377,6 +563,7 @@ impl Viewer {
             {
                 self.loader.forget(path);
                 self.thumbs.forget(path);
+                self.album.forget(path);
             }
         }
 
@@ -384,9 +571,84 @@ impl Viewer {
             .iter()
             .map(|listed| (listed.path.clone(), listed.changed))
             .collect();
-        self.all = listed.into_iter().map(|listed| listed.path).collect();
+        self.all = Rc::new(listed.into_iter().map(|listed| listed.path).collect());
         self.at = at;
+        self.laid = self.laid_anew(&days);
+        self.days = days;
         self.gather();
+    }
+
+    fn laid_anew(&self, days: &Days) -> Rc<Album> {
+        let tall = if self.is_narrow() {
+            album::TALL_WHEN_NARROW
+        } else {
+            album::TALL
+        };
+
+        Rc::new(Album::of(days.days.clone(), Arc::clone(&days.shapes), tall).keeping_its_height())
+    }
+
+    fn sort(&self, sorting: Sorting, desk: &Desk<Message>) {
+        let (folder, post) = (self.folder.clone(), desk.post());
+
+        thread::spawn(move || {
+            let Some(place) = Orders::place() else {
+                return false;
+            };
+            let mut orders = Orders::of_the_person();
+
+            orders.keep(&folder, sorting);
+
+            post.send(match orders.write_to(&place) {
+                Ok(()) => Message::SomethingChanged(folder),
+                Err(source) => Message::Failed(Arc::new(Error::NotWritten {
+                    path: place,
+                    source,
+                })),
+            })
+        });
+    }
+
+    fn choose(&self, desk: &Desk<Message>) {
+        let post = desk.post();
+
+        thread::spawn(move || match crate::chosen() {
+            Ok(Some(path)) => post.send(Message::Open(path)),
+            Ok(None) => true,
+            Err(error) => post.send(Message::Failed(Arc::new(error))),
+        });
+    }
+
+    fn note(&mut self, told: &'static str, desk: &Desk<Message>) {
+        const STAYS: Duration = Duration::from_secs(6);
+
+        self.notes += 1;
+        self.note = Some((self.notes, told));
+
+        let (number, post) = (self.notes, desk.post());
+
+        thread::spawn(move || {
+            thread::sleep(STAYS);
+            post.send(Message::NoteIsOver(number))
+        });
+    }
+
+    fn leaves_out_of_the_days(&mut self, at: usize) {
+        let mut before = 0;
+
+        for day in &mut self.days.days {
+            if at < before + day.count {
+                day.count -= 1;
+                break;
+            }
+
+            before += day.count;
+        }
+
+        self.days.days.retain(|day| day.count > 0);
+        self.days.shapes = without(&self.days.shapes, at);
+        self.days.moments = without(&self.days.moments, at);
+        self.laid = self.laid_anew(&self.days);
     }
 
     fn throw_away(&self, desk: &Desk<Message>) {
@@ -410,8 +672,7 @@ impl Viewer {
 
         self.done
             .push(Deed::Threw(path.clone(), outcome.done.clone()));
-        desk.say(words::moved_to_the_bin());
-
+        self.note(words::moved_to_the_bin(), desk);
         self.leaves_out(&path, desk);
     }
 
@@ -422,7 +683,8 @@ impl Viewer {
         }
 
         if let Some(at) = self.all.iter().position(|there| there == path) {
-            self.all.remove(at);
+            Rc::make_mut(&mut self.all).remove(at);
+            self.leaves_out_of_the_days(at);
 
             if at < self.at || self.at == self.all.len() {
                 self.at -= 1;
@@ -434,6 +696,8 @@ impl Viewer {
     }
 
     fn undo(&mut self, desk: &Desk<Message>) {
+        self.note = None;
+
         let (path, all) = match self.done.pop() {
             Some(Deed::Threw(path, all)) => (path, all),
 
@@ -490,11 +754,12 @@ impl Viewer {
         desk.say(words::brought_back());
         self.loader.forget(&path);
         self.thumbs.forget(&path);
+        self.album.forget(&path);
         self.closer.take_if(|(closer, _)| *closer == path);
 
         match self.all.iter().position(|there| *there == path) {
             Some(at) => self.at = at,
-            None => self.all.insert(self.at, path),
+            None => Rc::make_mut(&mut self.all).insert(self.at, path),
         }
 
         self.crop = None;
@@ -507,6 +772,7 @@ impl Viewer {
         self.player.take_if(|player| player.path == path);
         self.loader.is_being_turned(&path, side);
         self.thumbs.turn(&path, side);
+        self.album.turn(&path, side);
         self.closer.take_if(|(closer, _)| *closer == path);
 
         if let Some(at) = self.all.iter().position(|there| *there == path) {
@@ -538,6 +804,7 @@ impl Viewer {
             Err(source) => {
                 self.loader.is_being_turned(&path, back(side));
                 self.thumbs.turn(&path, back(side));
+                self.album.turn(&path, back(side));
 
                 let error = match *source {
                     vde_picture::Error::CannotBeTurned { .. } => Error::CannotBeTurned,
@@ -592,6 +859,8 @@ impl Viewer {
                     self.fill_the_screen(false, desk);
                 }
 
+                self.enters(self.at);
+
                 self.crop = Some(Crop::of(path, shown.size, shown.grid));
             }
 
@@ -601,6 +870,8 @@ impl Viewer {
     }
 
     fn scale_while_cropping(&self) -> f32 {
+        const AROUND: f32 = 32.0;
+
         let whole = self
             .shown()
             .and_then(|path| match self.loader.held(path)? {
@@ -609,8 +880,8 @@ impl Viewer {
             })
             .unwrap_or(self.size);
 
-        (self.wide / whole.width.max(1) as f32)
-            .min((self.tall - STRIP) / whole.height.max(1) as f32)
+        ((self.wide - AROUND) / whole.width.max(1) as f32)
+            .min((self.tall - TITLE - FOOT - AROUND) / whole.height.max(1) as f32)
             .clamp(0.001, 1.0)
     }
 
@@ -680,9 +951,10 @@ impl Viewer {
         }
 
         if let Some(before) = before {
-            desk.say(words::replaced());
+            self.note(words::replaced(), desk);
             self.loader.forget(&path);
             self.thumbs.forget(&path);
+            self.album.forget(&path);
             self.closer = None;
             self.done.push(Deed::Replaced(path, before));
         } else {
@@ -692,7 +964,7 @@ impl Viewer {
             if !self.all.contains(&path)
                 && let Some(at) = self.all.iter().position(|there| there == of)
             {
-                self.all.insert(at + 1, path);
+                Rc::make_mut(&mut self.all).insert(at + 1, path);
 
                 if is_awaited {
                     self.at = at + 1;
@@ -715,20 +987,21 @@ impl Viewer {
     }
 
     fn ask_for_the_facts(&self, desk: &Desk<Message>) {
-        let Some(path) = self.shown().cloned() else {
+        let Some(path) = self.shown().cloned().filter(|_| self.shows_the_details) else {
             return;
         };
-        let size = match self.loader.held(&path) {
-            Some(Held::Shown(shown)) => Some((shown.size.width, shown.size.height)),
-            _ => None,
+        let seen = match self.loader.held(&path) {
+            Some(Held::Shown(shown)) => Seen {
+                size: Some((shown.size.width, shown.size.height)),
+                written: shown.halvings.first().map(Picture::written),
+                small: self.thumbs.of(&path),
+            },
+            _ => Seen::default(),
         };
-        let (post, mimes) = (desk.post(), Arc::clone(&self.mimes));
-        let hours = self.settings.time.hours;
+        let (post, mimes, dates) = (desk.post(), Arc::clone(&self.mimes), self.dates);
 
         thread::spawn(move || {
-            let dates = Dates::of_the_person(hours);
-
-            post.send(Message::ToldFacts(Facts::of(path, size, &mimes, &dates)))
+            post.send(Message::ToldFacts(Facts::of(path, &seen, &mimes, &dates)))
         });
     }
 
@@ -768,340 +1041,11 @@ impl Viewer {
 
         if self.slides.take().is_some() || self.fills_the_screen {
             self.fill_the_screen(false, desk);
+        } else if self.is_in_the_folder {
+            self.enters(self.at);
         } else {
             desk.close();
         }
-    }
-
-    fn show_one_after_another(&mut self, desk: &mut Desk<Message>) {
-        if let Some(slides) = &mut self.slides {
-            slides.is_paused = !slides.is_paused;
-        } else {
-            self.slides = Some(Slides {
-                number: 0,
-                is_paused: false,
-            });
-            self.fill_the_screen(true, desk);
-        }
-
-        self.await_the_next(desk);
-    }
-
-    fn await_the_next(&mut self, desk: &Desk<Message>) {
-        const EACH: Duration = Duration::from_secs(5);
-
-        let Some(slides) = self.slides.as_mut().filter(|slides| !slides.is_paused) else {
-            return;
-        };
-
-        self.slid += 1;
-        slides.number = self.slid;
-
-        let (number, post) = (self.slid, desk.post());
-
-        thread::spawn(move || {
-            thread::sleep(EACH);
-            post.send(Message::Tick(number))
-        });
-    }
-
-    fn tick(&mut self, number: u64, desk: &Desk<Message>) {
-        let is_due = self
-            .slides
-            .as_ref()
-            .is_some_and(|slides| slides.number == number && !slides.is_paused);
-
-        if is_due {
-            let next = (self.at + 1) % self.all.len().max(1);
-
-            self.go_to(next);
-            self.await_the_next(desk);
-        }
-    }
-
-    fn piece_of(&self, path: &Path, shown: &Shown) -> Canvas<Message> {
-        let frame = self.frame_of(path);
-        let closer = self
-            .closer
-            .as_ref()
-            .filter(|(closer, _)| closer == path && frame.is_none())
-            .map(|(_, pieces)| Closer {
-                than: shown.scale(),
-                pieces: Rc::clone(pieces),
-            });
-
-        let crop = self.crop.as_ref().filter(|crop| crop.path == path);
-        let carried = Carried {
-            paths: vec![path.to_path_buf()],
-            seen: self.thumbs.of(path),
-        };
-
-        Canvas {
-            key: if crop.is_some() {
-                format!("crop {}", self.number)
-            } else {
-                self.canvas()
-            },
-            size: shown.size,
-            tall: 0.0,
-            pieces: Rc::from([frame.map_or_else(
-                || shown.piece(),
-                |frame| Piece {
-                    halvings: Arc::clone(frame),
-                    ..shown.piece()
-                },
-            )]),
-            closer,
-            under: shown.is_see_through.then(squares::behind_a_picture),
-            over: crop.map(Crop::drawing),
-            hand: if crop.is_some() {
-                Hand::Draws(Rc::new(|stroke| Message::Crop(crop::Told::Stroke(stroke))))
-            } else {
-                Hand::Looks(Rc::new(Message::Step))
-            },
-            gives: crop
-                .is_none()
-                .then(|| Rc::new(move || carried.clone()) as Gives),
-            lies_in: None,
-        }
-    }
-
-    fn picture(&self) -> Vec<Element<Message>> {
-        let Some(path) = self.shown() else {
-            return vec![Element::Spread];
-        };
-
-        match self.loader.held(path) {
-            Some(Held::Shown(shown)) => {
-                let canvas = Element::Canvas(self.piece_of(path, &shown));
-
-                self.last.replace(Some(canvas.clone()));
-                vec![canvas.takes(Message::Dropped)]
-            }
-
-            Some(Held::Broken) => vec![
-                Element::Spread,
-                Element::Hollow(
-                    Icon::Image,
-                    words::cannot_be_opened().to_owned(),
-                    words::damaged_or_unknown().to_owned(),
-                ),
-                Element::Spread,
-            ],
-
-            None => vec![self.last.borrow().clone().unwrap_or(Element::Spread)],
-        }
-    }
-
-    fn strip(&self) -> Element<Message> {
-        let around = self.cells() as isize;
-
-        let cells = (-around..=around)
-            .map(|away| {
-                self.at
-                    .checked_add_signed(away)
-                    .and_then(|at| self.all.get(at))
-                    .map_or_else(nothing, |path| self.cell(path, away == 0))
-            })
-            .collect();
-
-        Element::middle(Element::beside(cells))
-    }
-
-    fn cell(&self, path: &Path, is_shown: bool) -> Element<Message> {
-        const RING: f32 = 2.0;
-        const ROUND: f32 = 6.0;
-        const SIGN: f32 = 18.0;
-
-        let picture = self.thumbs.of(path);
-        let drawn = Element::Drawn(Drawn {
-            wide: Some(CELL),
-            tall: CELL,
-            draw: Rc::new(move |cell, on| {
-                let side = on.of(thumbs::SIDE);
-                let rect = cell.centered(side, side);
-
-                match &picture {
-                    Some(picture) => on.picture(rect, picture),
-
-                    None => {
-                        let (raised, faint) = (on.wear.raised, on.wear.off);
-
-                        on.fill(rect, raised, on.of(ROUND));
-                        on.icon_within(rect, SIGN, Icon::Image, faint, raised);
-                    }
-                }
-
-                if is_shown {
-                    let round = ROUND + (CELL - thumbs::SIDE) / 2.0;
-
-                    on.border(cell, on.wear.accent, on.of(round), on.of(RING));
-                }
-            }),
-        });
-        let name = path.display().to_string();
-
-        Element::gliding(
-            name.clone(),
-            Element::Area(Box::new(Area {
-                wide: Wide::Fixed(CELL),
-                means: (!is_shown).then(|| Message::Show(path.to_path_buf())),
-                told: Some(name_of(path)),
-                ..Area::of(name, drawn)
-            })),
-        )
-    }
-
-    fn entries(&self) -> Vec<Vec<Entry<Message>>> {
-        if self.crop.is_some() {
-            return Vec::new();
-        }
-
-        let entry = |icon, text: &str, chord: Chord, means| Entry {
-            means,
-            icon,
-            text: text.to_owned(),
-            about: String::new(),
-            chords: vec![chord.to_string()],
-            marked: None,
-        };
-        let control = |letter| Chord::new(Modifiers::CONTROL, Key::Letter(letter));
-        let plain = |key| Chord::new(Modifiers::NONE, key);
-
-        let plays = self.player.as_ref().map(|player| {
-            let (icon, text) = if player.is_paused() {
-                (Icon::Play, words::play())
-            } else {
-                (Icon::Paused, words::pause())
-            };
-
-            entry(icon, text, plain(Key::Letter('p')), Message::PlayOrPause)
-        });
-
-        let turns = vec![
-            entry(
-                Icon::Restart,
-                words::turn_right(),
-                plain(Key::Letter('r')),
-                Message::Turn(Side::Right),
-            ),
-            entry(
-                Icon::TurnBack,
-                words::turn_left(),
-                Chord::new(Modifiers::SHIFT, Key::Letter('r')),
-                Message::Turn(Side::Left),
-            ),
-            entry(
-                Icon::Crop,
-                words::crop(),
-                plain(Key::Letter('c')),
-                Message::Crop(crop::Told::Begins),
-            ),
-        ];
-
-        vec![
-            plays.into_iter().chain(turns).collect(),
-            vec![
-                entry(Icon::Copy, common::copy(), control('c'), Message::Copy),
-                entry(
-                    Icon::Pencil,
-                    words::add_marks(),
-                    control('e'),
-                    Message::Mark,
-                ),
-            ],
-            vec![
-                entry(
-                    Icon::Image,
-                    words::use_as_wallpaper(),
-                    control('b'),
-                    Message::HangUp,
-                ),
-                entry(
-                    Icon::Play,
-                    words::slide_show(),
-                    plain(Key::Function(5)),
-                    Message::ShowOneAfterAnother,
-                ),
-                entry(
-                    Icon::Fill,
-                    words::full_screen(),
-                    plain(Key::Function(11)),
-                    Message::FillTheScreen,
-                ),
-                entry(
-                    Icon::Folder,
-                    words::show_in_folder(),
-                    Chord::new(Modifiers::CONTROL | Modifiers::SHIFT, Key::Letter('o')),
-                    Message::ShowInItsFolder,
-                ),
-            ],
-            vec![entry(
-                Icon::Trash,
-                words::move_to_the_bin(),
-                plain(Key::Delete),
-                Message::ThrowAway,
-            )],
-        ]
-    }
-
-    fn crops_by_key(&self, key: Key, is_shifted: bool) -> Option<Message> {
-        const FAR: i32 = 10;
-
-        let goes = |right: i32, down: i32| {
-            if is_shifted {
-                crop::Told::Grows(right * FAR, down * FAR)
-            } else {
-                crop::Told::Moves(right * FAR, down * FAR)
-            }
-        };
-
-        self.crop.as_ref()?;
-
-        Some(Message::Crop(match key {
-            Key::Right => goes(1, 0),
-            Key::Left => goes(-1, 0),
-            Key::Down => goes(0, 1),
-            Key::Up => goes(0, -1),
-            Key::Enter => crop::Told::Saves(crop::Keeps::Both),
-            Key::Escape | Key::Letter('c') => crop::Told::GivesUp,
-            _ => return None,
-        }))
-    }
-
-    fn does_by_key(&self, key: Key, desk: &mut Desk<Message>) -> Option<Message> {
-        const PART_OF_THE_VIEW: f32 = 0.2;
-
-        let aside = |by: (f32, f32), step: Option<i32>, desk: &mut Desk<Message>| {
-            let otherwise = step.map_or(Message::Step(0), Message::Step);
-
-            desk.look_aside(self.canvas(), by, otherwise);
-            Message::Step(0)
-        };
-        let forward = if is_leftward_now() { -1 } else { 1 };
-
-        Some(match key {
-            Key::Right => aside((PART_OF_THE_VIEW, 0.0), Some(forward), desk),
-            Key::Left => aside((-PART_OF_THE_VIEW, 0.0), Some(-forward), desk),
-            Key::Down => aside((0.0, PART_OF_THE_VIEW), None, desk),
-            Key::Up => aside((0.0, -PART_OF_THE_VIEW), None, desk),
-
-            Key::Letter(' ') if self.slides.is_some() => Message::ShowOneAfterAnother,
-            Key::PageDown | Key::Letter(' ') => Message::Step(1),
-            Key::PageUp | Key::Backspace => Message::Step(-1),
-            Key::Home => Message::First,
-            Key::End => Message::Last,
-
-            Key::Letter('+' | '=') | Key::Keypad(Keypad::Add) => Message::Look(Look::Closer(1.0)),
-            Key::Letter('-') | Key::Keypad(Keypad::Subtract) => Message::Look(Look::Closer(-1.0)),
-            Key::Letter('0') | Key::Keypad(Keypad::Digit(0)) => Message::Look(Look::Fitted),
-            Key::Letter('1') | Key::Keypad(Keypad::Digit(1)) => Message::Look(Look::PixelByPixel),
-            Key::Letter('.') => Message::OneFrame,
-            Key::Letter('i') => Message::Facts,
-            Key::Letter('f') => Message::FillTheScreen,
-            Key::Escape => Message::Leave,
-            _ => return None,
-        })
     }
 }
 
@@ -1109,10 +1053,24 @@ impl App for Viewer {
     type Message = Message;
 
     fn title(&self) -> String {
-        self.shown().map_or_else(String::new, |path| name_of(path))
+        self.shown()
+            .filter(|_| !self.is_in_the_folder)
+            .map_or_else(|| self.name_of_the_folder(), |path| name_of(path))
+    }
+
+    fn title_before(&self) -> Option<(String, Message)> {
+        let lies_in = self.name_of_the_folder();
+
+        (!self.is_in_the_folder && self.shown().is_some() && !self.is_narrow())
+            .then_some((lies_in, Message::Leaves))
+            .filter(|(name, _)| !name.is_empty())
     }
 
     fn title_beside(&self) -> Option<String> {
+        if self.is_in_the_folder {
+            return Some(numbers().whole(self.all.len() as u64));
+        }
+
         (self.all.len() > 1)
             .then(|| words::place_of(self.all.len() as u64, (self.at + 1).to_string()))
     }
@@ -1145,12 +1103,16 @@ impl App for Viewer {
     }
 
     fn is_fitted(&mut self, width: f32, height: f32) -> bool {
-        let before = self.cells();
+        let (before, was_narrow) = (self.wide, self.is_narrow());
 
         self.wide = width;
         self.tall = height;
 
-        let has_changed = self.cells() != before;
+        if was_narrow != self.is_narrow() {
+            self.laid = self.laid_anew(&self.days);
+        }
+
+        let has_changed = (before - width).abs() > f32::EPSILON;
 
         if has_changed {
             self.gather();
@@ -1160,116 +1122,7 @@ impl App for Viewer {
     }
 
     fn title_buttons(&self) -> Vec<TitleButton<Message>> {
-        const WIDE_ENOUGH_FOR_ALL: f32 = 700.0;
-        const WIDE_ENOUGH_TO_TURN: f32 = 520.0;
-
-        let looks = |icon, name, looks| TitleButton {
-            looks: Some(looks),
-            ..TitleButton::of(icon, name)
-        };
-        let does = |icon, name, chord, means| TitleButton {
-            means: Some(means),
-            chord: Some(chord),
-            ..TitleButton::of(icon, name)
-        };
-        let is_broken = self.is_broken();
-
-        if self.crop.is_some() {
-            return Vec::new();
-        }
-
-        let mut buttons = if is_broken {
-            Vec::new()
-        } else {
-            vec![
-                looks(
-                    Icon::Minus,
-                    words::smaller(),
-                    Looking::Closer(self.canvas(), -1.0),
-                ),
-                looks(
-                    Icon::Blank,
-                    words::whole_picture(),
-                    Looking::HowClose(self.canvas()),
-                ),
-                looks(
-                    Icon::Plus,
-                    words::larger(),
-                    Looking::Closer(self.canvas(), 1.0),
-                ),
-            ]
-        };
-
-        if let Some(player) = &self.player {
-            let (icon, name) = if player.is_paused() {
-                (Icon::Play, words::play())
-            } else {
-                (Icon::Paused, words::pause())
-            };
-
-            buttons.push(does(
-                icon,
-                name,
-                Chord::new(Modifiers::NONE, Key::Letter('p')),
-                Message::PlayOrPause,
-            ));
-        }
-
-        if self.wide >= WIDE_ENOUGH_TO_TURN && !is_broken {
-            buttons.push(does(
-                Icon::Restart,
-                words::turn_right(),
-                Chord::new(Modifiers::NONE, Key::Letter('r')),
-                Message::Turn(Side::Right),
-            ));
-
-            if self.player.is_none() {
-                buttons.push(does(
-                    Icon::Crop,
-                    words::crop(),
-                    Chord::new(Modifiers::NONE, Key::Letter('c')),
-                    Message::Crop(crop::Told::Begins),
-                ));
-            }
-        }
-
-        if self.wide >= WIDE_ENOUGH_FOR_ALL && !is_broken {
-            buttons.extend([
-                does(
-                    Icon::Pencil,
-                    words::add_marks(),
-                    Chord::new(Modifiers::CONTROL, Key::Letter('e')),
-                    Message::Mark,
-                ),
-                does(
-                    Icon::Copy,
-                    common::copy(),
-                    Chord::new(Modifiers::CONTROL, Key::Letter('c')),
-                    Message::Copy,
-                ),
-            ]);
-        }
-
-        let entries = self.entries();
-
-        buttons.extend([
-            TitleButton {
-                raises: Some(FACTS),
-                chord: Some(Chord::new(Modifiers::NONE, Key::Letter('i'))),
-                ..TitleButton::of(Icon::Info, words::facts())
-            },
-            does(
-                Icon::Trash,
-                words::move_to_the_bin(),
-                Chord::new(Modifiers::NONE, Key::Delete),
-                Message::ThrowAway,
-            ),
-            TitleButton {
-                menu: Some(Rc::new(move || entries.clone())),
-                ..TitleButton::of(Icon::More, words::more())
-            },
-        ]);
-        buttons
+        self.title_commands()
     }
 
     fn menu(&self) -> Vec<Vec<Entry<Message>>> {
@@ -1285,43 +1138,7 @@ impl App for Viewer {
     }
 
     fn view(&self) -> Element<Message> {
-        let mut parts = self.picture();
-
-        if let Some(crop) = &self.crop {
-            parts.push(crop.bar(self.wide, STRIP, Message::Crop));
-        } else if !self.fills_the_screen && self.all.len() > 1 {
-            parts.push(Element::Area(Box::new(Area {
-                ground: Ground::Bar,
-                least: STRIP,
-                ..Area::of("strip", self.strip())
-            })));
-        }
-
-        Element::stacked(parts)
-    }
-
-    fn leaf(&self, name: &str) -> Option<Leaf<Message>> {
-        let facts = self
-            .facts
-            .as_ref()
-            .filter(|facts| self.shown() == Some(&facts.path));
-
-        (name == FACTS).then(|| {
-            facts.map_or_else(
-                || Leaf {
-                    view: Element::toned(words::facts_awaited(), Tone::Faint),
-                    wide: 320.0,
-                    tallest: 420.0,
-                },
-                Facts::leaf,
-            )
-        })
-    }
-
-    fn leaf_turned(&mut self, name: &'static str, is_open: bool, desk: &mut Desk<Message>) {
-        if name == FACTS && is_open {
-            self.ask_for_the_facts(desk);
-        }
+        self.whole_view()
     }
 
     fn is_lit(&mut self, times_white: f64) {
@@ -1358,6 +1175,7 @@ impl App for Viewer {
         let goes_otherwise = orders_otherwise(&self.settings.files, &settings.files);
 
         self.settings = settings.clone();
+        self.dates = Dates::of_the_person(settings.time.hours);
 
         if goes_otherwise {
             self.look_for_what_lies_beside(desk);
@@ -1388,12 +1206,24 @@ impl App for Viewer {
     fn hears(
         &mut self,
         input: Input<'_>,
-        _whole: Rect,
-        _measure: &Measure,
+        whole: Rect,
+        measure: &Measure,
         desk: &mut Desk<Message>,
     ) -> Heeded {
-        let Input::Key(event) = input else {
-            return Heeded::Not;
+        let event = match input {
+            Input::Key(event) => {
+                self.is_pressed = false;
+                event
+            }
+
+            Input::Pointed(at) => return self.is_pointed(at, (whole, measure), desk),
+
+            Input::Pressed(_, button) => {
+                self.is_pressed = self.is_in_the_folder && button == PointerButton::Left;
+                return Heeded::Not;
+            }
+
+            _ => return Heeded::Not,
         };
         let held = event.modifiers.without_locks();
 
@@ -1403,6 +1233,10 @@ impl App for Viewer {
 
         let means = if self.crop.is_some() {
             self.crops_by_key(event.key, held == Modifiers::SHIFT)
+        } else if self.shown().is_none() {
+            None
+        } else if self.is_in_the_folder {
+            self.does_in_the_folder_by_key(event.key)
         } else {
             self.does_by_key(event.key, desk)
         };
@@ -1418,10 +1252,16 @@ impl App for Viewer {
     }
 
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
+        let before = self.shown().cloned();
+
         match message {
             Message::Told(Told::Held(path)) => {
                 self.closer.take_if(|(closer, _)| *closer == path);
                 self.see_small(&path);
+
+                if self.shown() == Some(&path) {
+                    self.ask_for_the_facts(desk);
+                }
             }
 
             Message::Told(Told::Closer(path)) => {
@@ -1433,7 +1273,8 @@ impl App for Viewer {
             }
 
             Message::Thumb(read) => self.thumbs.learn(read),
-            Message::Beside(number, beside) => self.lie_beside(number, beside),
+            Message::Preview(read) => self.album.learn(read),
+            Message::Beside(number, beside, days) => self.lie_beside(number, beside, days),
             Message::SomethingChanged(folder) => self.look_at_what_changed(&folder, desk),
             Message::Step(0) => {}
             Message::Step(by) => self.step(by),
@@ -1448,7 +1289,21 @@ impl App for Viewer {
 
             Message::Dropped(paths) => self.look_at_what_was_dropped(paths, desk),
             Message::Open(path) => self.open(path, desk),
-            Message::Look(look) => desk.look(self.canvas(), look),
+            Message::Choose => self.choose(desk),
+            Message::Sort(sorting) => self.sort(sorting, desk),
+            Message::Picked(pick) => self.is_picked(&pick),
+            Message::Leaves => self.leaves_for_the_folder(desk),
+            Message::Along(along) => self.goes_along(along as f32, desk),
+
+            Message::TurnsToTheFolder => {
+                if self.is_in_the_folder {
+                    self.enters(self.at);
+                } else {
+                    self.leaves_for_the_folder(desk);
+                }
+            }
+
+            Message::Look(look) => self.looks(look, desk),
 
             Message::Turn(side) => {
                 if !self.refuses_to_change_a_raw_file(desk)
@@ -1483,7 +1338,15 @@ impl App for Viewer {
             Message::FillTheScreen => self.fill_the_screen(!self.fills_the_screen, desk),
             Message::ShowOneAfterAnother => self.show_one_after_another(desk),
             Message::Tick(number) => self.tick(number, desk),
+            Message::Every(seconds) => self.shows_each_for(seconds, desk),
+            Message::HidesTheBar(moves) => self.hides_the_bar(moves, desk),
+
+            Message::NoteIsOver(number) => {
+                self.note.take_if(|(shown, _)| *shown == number);
+            }
+
             Message::Leave => self.leave(desk),
+            Message::Close => desk.close(),
 
             Message::Copy => {
                 if let Some(path) = self.shown() {
@@ -1527,14 +1390,29 @@ impl App for Viewer {
             }
 
             Message::ShowInItsFolder => self.starts(programs::FILES, "--show", desk),
-            Message::Facts => desk.raise(FACTS),
-            Message::ToldFacts(facts) => self.facts = Some(facts),
+
+            Message::Details => {
+                self.enters(self.at);
+                self.shows_the_details = !self.shows_the_details;
+                self.ask_for_the_facts(desk);
+            }
+
+            Message::ToldFacts(facts) => {
+                if self.shown().is_some_and(|shown| facts.is_of(shown)) {
+                    self.details.learn(facts);
+                }
+            }
+
             Message::Failed(error) => desk.say(error.to_string()),
 
             Message::Icons(icon, big_icon) => {
                 self.icon = icon;
                 self.big_icon = big_icon;
             }
+        }
+
+        if self.shown() != before.as_ref() {
+            self.ask_for_the_facts(desk);
         }
 
         self.play_what_moves(desk);
@@ -1548,49 +1426,16 @@ impl App for Viewer {
     }
 
     fn commands(&self) -> Vec<Command<Message>> {
-        let on = |modifiers, key, icon, name: &str, means| {
-            Command::new(icon, name, means).on(Chord::new(modifiers, key))
-        };
-        let control = Modifiers::CONTROL;
-
-        let mut commands: Vec<Command<Message>> = vec![
-            on(
-                control,
-                Key::Letter('z'),
-                Icon::Undo,
-                common::undo(),
-                Message::Undo,
-            ),
-            on(
-                control,
-                Key::Letter('w'),
-                Icon::Close,
-                common::close(),
-                Message::Leave,
-            ),
-        ];
-
-        for entry in self.entries().into_iter().flatten() {
-            let command = Command::new(entry.icon, entry.text, entry.means);
-
-            commands.push(
-                match entry.chords.first().and_then(|chord| chord.parse().ok()) {
-                    Some(chord) => command.on(chord),
-                    None => command,
-                },
-            );
-        }
-
-        commands
+        self.all_commands()
     }
 }
 
-fn nothing() -> Element<Message> {
-    Element::Drawn(Drawn {
-        wide: Some(CELL),
-        tall: CELL,
-        draw: Rc::new(|_, _| {}),
-    })
+fn without<T: Copy>(all: &[T], at: usize) -> Arc<[T]> {
+    all.iter()
+        .enumerate()
+        .filter(|(place, _)| *place != at)
+        .map(|(_, one)| *one)
+        .collect()
 }
 
 fn orders_otherwise(before: &config::Files, after: &config::Files) -> bool {
@@ -1600,6 +1445,7 @@ fn orders_otherwise(before: &config::Files, after: &config::Files) -> bool {
             by.is_falling,
             by.puts_folders_first,
             by.shows_hidden,
+            by.groups_photos_by_day,
         )
     };
 
@@ -1627,7 +1473,7 @@ fn window_for(picture: Option<(u32, u32)>, most: Size) -> Size {
         width: 640,
         height: 420,
     };
-    const AROUND: i32 = STRIP as i32 + 38;
+    const AROUND: i32 = (FOOT + TITLE) as i32;
     const SHARE: f32 = 0.85;
 
     let (width, height) = picture.unwrap_or(USUAL);
@@ -1659,10 +1505,13 @@ mod tests {
     };
 
     use vde_core::Size;
+    use vde_dates::Dates;
     use vde_programs::Mimes;
     use vde_toolkit::{App, Desk, config::Settings};
 
-    use super::{Deed, Message, Viewer, window_for};
+    use super::{
+        Beside, Days, Deed, Listed, Message, Outcome, Pick, Shots, Viewer, days, window_for,
+    };
     use crate::{
         crop::{self, Crop},
         cropping::Saved,
@@ -1756,7 +1605,8 @@ mod tests {
 
             viewer.update(Message::Cropped(path.clone(), Ok(saved)), &mut desk);
 
-            assert!(format!("{desk:?}").contains("said: Some("));
+            assert_eq!(viewer.note.is_some(), is_replaced);
+            assert_eq!(desk.said().is_some(), !is_replaced);
             assert!(match viewer.done.last() {
                 Some(Deed::Copied(of)) => !is_replaced && *of == copy,
                 Some(Deed::Replaced(of, _)) => is_replaced && *of == path,
@@ -1765,7 +1615,7 @@ mod tests {
             assert_eq!(viewer.shown(), Some(&dropped));
         }
 
-        assert_eq!(viewer.all, [dropped]);
+        assert_eq!(*viewer.all, [dropped]);
         assert_eq!(viewer.number, number);
     }
 
@@ -1807,7 +1657,7 @@ mod tests {
             &mut Desk::default(),
         );
 
-        assert_eq!(viewer.all, [path, copy.clone()]);
+        assert_eq!(*viewer.all, [path, copy.clone()]);
         assert_eq!(viewer.shown(), Some(&copy));
         assert!(viewer.crop.is_none());
     }
@@ -1818,7 +1668,7 @@ mod tests {
             width: 1920,
             height: 1040,
         };
-        let shape = |size: Size| size.width as f32 / (size.height - 110) as f32;
+        let shape = |size: Size| size.width as f32 / (size.height - 92) as f32;
 
         let wide = window_for(Some((6000, 4000)), screen);
         let upright = window_for(Some((3000, 4000)), screen);
@@ -1829,5 +1679,145 @@ mod tests {
         assert!((shape(upright) - 0.75).abs() < 0.2);
         assert_eq!((tiny.width, tiny.height), (640, 420));
         assert_eq!(window_for(None, tiny).width, tiny.width);
+    }
+
+    fn listed(names: &[&str]) -> Beside {
+        Beside {
+            own: None,
+            all: names
+                .iter()
+                .map(|name| Listed {
+                    path: PathBuf::from(format!("/photos/{name}")),
+                    changed: 0,
+                })
+                .collect(),
+        }
+    }
+
+    fn with_four() -> Viewer {
+        let mut viewer = Viewer::of(
+            PathBuf::from("/photos/b"),
+            Settings::default(),
+            Mimes::load(),
+        );
+        let beside = listed(&["a", "b", "c", "d"]);
+        let (all, days) = days::laid_by_day(
+            beside.all.clone(),
+            &Shots::default(),
+            &Settings::default().files,
+            &Dates::default(),
+        );
+
+        viewer.lie_beside(1, Beside { all, ..beside }, days);
+        viewer
+    }
+
+    #[test]
+    fn zooming_out_of_a_picture_leads_to_its_folder_and_picking_another_opens_that() {
+        let mut viewer = with_four();
+        let mut desk = Desk::default();
+        let first = viewer.canvas();
+
+        assert_eq!(viewer.title_before().unwrap().0, "photos");
+
+        viewer.update(Message::Along(0.05), &mut desk);
+
+        assert!(viewer.is_in_the_folder);
+        assert_eq!(viewer.title(), "photos");
+
+        viewer.update(Message::Picked(Pick::Only(2)), &mut desk);
+
+        assert!(viewer.is_in_the_folder);
+        assert_eq!(viewer.shown(), Some(&PathBuf::from("/photos/c")));
+
+        viewer.update(Message::Picked(Pick::Open(3)), &mut desk);
+
+        assert!(!viewer.is_in_the_folder);
+        assert_eq!(viewer.title(), "d");
+        assert_ne!(viewer.canvas(), first);
+    }
+
+    #[test]
+    fn a_press_of_the_mouse_opens_what_the_arrows_only_go_to() {
+        let mut viewer = with_four();
+        let mut desk = Desk::default();
+
+        viewer.update(Message::Leaves, &mut desk);
+        viewer.is_pressed = true;
+        viewer.update(Message::Picked(Pick::Only(0)), &mut desk);
+
+        assert!(!viewer.is_in_the_folder);
+        assert_eq!(viewer.at, 0);
+    }
+
+    #[test]
+    fn what_is_moved_to_the_trash_leaves_its_day_and_can_be_taken_back_from_its_note() {
+        let mut viewer = with_four();
+        let mut desk = Desk::default();
+        let thrown = Arc::new(Outcome::default());
+
+        viewer.update(
+            Message::Thrown(PathBuf::from("/photos/b"), Arc::clone(&thrown)),
+            &mut desk,
+        );
+
+        assert_eq!(viewer.all.len(), 3);
+        assert_eq!(viewer.days.shapes.len(), 3);
+        assert_eq!(viewer.days.days[0].count, 3);
+        assert_eq!(viewer.title(), "c");
+
+        let (number, _) = viewer.note.unwrap();
+
+        viewer.update(Message::NoteIsOver(number - 1), &mut desk);
+
+        assert!(viewer.note.is_some());
+
+        viewer.update(Message::NoteIsOver(number), &mut desk);
+
+        assert!(viewer.note.is_none());
+        assert_eq!(viewer.done.len(), 1);
+    }
+
+    #[test]
+    fn a_slideshow_begins_from_the_folder_and_its_bar_hides_once_nothing_moves() {
+        let mut viewer = with_four();
+        let mut desk = Desk::default();
+        let bar = |viewer: &Viewer| {
+            viewer
+                .slides
+                .as_ref()
+                .is_some_and(|slides| slides.shows_its_bar)
+        };
+
+        viewer.update(Message::Leaves, &mut desk);
+        viewer.update(Message::ShowOneAfterAnother, &mut desk);
+
+        assert!(!viewer.is_in_the_folder && viewer.fills_the_screen);
+        assert!(bar(&viewer));
+
+        viewer.update(Message::HidesTheBar(0), &mut desk);
+
+        assert!(!bar(&viewer));
+        assert!(viewer.has_moved_over_the_slides(&desk));
+
+        viewer.update(Message::HidesTheBar(0), &mut desk);
+
+        assert!(bar(&viewer));
+
+        viewer.update(Message::Leave, &mut desk);
+
+        assert!(viewer.slides.is_none() && !viewer.fills_the_screen);
+    }
+
+    #[test]
+    fn a_folder_without_images_waits_for_the_first() {
+        let mut viewer =
+            Viewer::of_an_empty(PathBuf::from("/photos"), Settings::default(), Mimes::load());
+
+        assert!(viewer.title_commands().is_empty());
+
+        viewer.lie_beside(1, listed(&["a"]), Days::default());
+
+        assert_eq!(viewer.title(), "a");
     }
 }

@@ -1,7 +1,8 @@
 mod crop;
 mod cropping;
+mod days;
+mod details;
 mod error;
-mod facts;
 mod folder;
 mod loading;
 #[cfg(test)]
@@ -10,6 +11,7 @@ mod playing;
 mod programs;
 #[cfg(test)]
 mod scratch;
+mod seen_as;
 #[cfg(test)]
 mod speed;
 mod squares;
@@ -35,6 +37,11 @@ use crate::{
     viewer::Viewer,
 };
 
+enum Named {
+    Picture(PathBuf),
+    NoneIn(PathBuf),
+}
+
 fn main() -> ExitCode {
     if let Some(made) = vde_picture::makes_pictures(&vde_toolkit::render::Pages) {
         return made;
@@ -51,16 +58,18 @@ fn done() -> Result<()> {
 
     let named = match env::args_os().nth(1) {
         Some(said) => Some(named(&said, &settings, &mimes)?),
-        None => chosen()?,
+        None => chosen()?.map(Named::Picture),
     };
-    let Some(picture) = named else {
-        return Ok(());
+    let viewer = match named {
+        Some(Named::Picture(picture)) => Viewer::of(picture, settings, mimes),
+        Some(Named::NoneIn(folder)) => Viewer::of_an_empty(folder, settings, mimes),
+        None => return Ok(()),
     };
 
-    Ok(vde_toolkit::run(Viewer::of(picture, settings, mimes))?)
+    Ok(vde_toolkit::run(viewer)?)
 }
 
-fn chosen() -> Result<Option<PathBuf>> {
+pub fn chosen() -> Result<Option<PathBuf>> {
     let choosing = Choosing {
         title: words::choose_a_picture().to_owned(),
         folder: own_folder("XDG_PICTURES_DIR", "Pictures").filter(|folder| folder.is_dir()),
@@ -82,16 +91,20 @@ fn chosen() -> Result<Option<PathBuf>> {
     Ok(chosen.and_then(|chosen| chosen.paths.into_iter().next()))
 }
 
-fn named(said: &OsStr, settings: &Settings, mimes: &Mimes) -> Result<PathBuf> {
+fn named(said: &OsStr, settings: &Settings, mimes: &Mimes) -> Result<Named> {
     let path = said
         .to_str()
         .and_then(vde_core::path_of)
         .unwrap_or_else(|| PathBuf::from(said));
     let path = path::absolute(path).map_err(|source| Error::NoFolder { source })?;
 
-    if path.is_dir() {
-        folder::first_in(&path, &Order::of_the_person(settings.files.clone()), mimes)
-    } else {
-        Ok(path)
+    if !path.is_dir() {
+        return Ok(Named::Picture(path));
+    }
+
+    match folder::first_in(&path, &Order::of_the_person(settings.files.clone()), mimes) {
+        Ok(first) => Ok(Named::Picture(first)),
+        Err(Error::NoneThere { folder }) => Ok(Named::NoneIn(folder)),
+        Err(error) => Err(error),
     }
 }
