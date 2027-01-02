@@ -233,6 +233,10 @@ fn spawned(
     environment: &[(&str, String)],
 ) -> Result<Child> {
     let name = || entry.name.clone();
+    let set_by_the_command: Vec<(OsString, OsString)> =
+        words.iter().map_while(|word| set_in(word)).collect();
+
+    words.drain(..set_by_the_command.len());
 
     if words.is_empty() {
         return Err(Error::NothingToStart { name: name() });
@@ -273,6 +277,7 @@ fn spawned(
     command
         .args(&words[1..])
         .envs(environment.iter().map(|(name, said)| (name, said)))
+        .envs(set_by_the_command)
         .stdin(Stdio::null())
         .process_group(0);
 
@@ -284,6 +289,18 @@ fn spawned(
         name: name(),
         source,
     })
+}
+
+fn set_in(word: &OsStr) -> Option<(OsString, OsString)> {
+    let letters = word.as_bytes();
+    let (name, said) = letters.split_at(letters.iter().position(|letter| *letter == b'=')?);
+    let is_a_name = name.first().is_some_and(|letter| !letter.is_ascii_digit())
+        && name
+            .iter()
+            .all(|letter| letter.is_ascii_alphanumeric() || *letter == b'_');
+    let owned = |letters| OsStr::from_bytes(letters).to_owned();
+
+    is_a_name.then(|| (owned(name), owned(&said[1..])))
 }
 
 fn watched_in_a_scope_of(entry: &Entry) -> Vec<OsString> {
@@ -421,7 +438,12 @@ fn words_given(command: &str, name: &str, given: &Given<'_>) -> Vec<OsString> {
 #[cfg(test)]
 mod tests {
     use std::{
-        env, ffi::OsString, fs, os::unix::ffi::OsStringExt, path::PathBuf, process, thread,
+        env,
+        ffi::OsString,
+        fs,
+        os::unix::ffi::OsStringExt,
+        path::{Path, PathBuf},
+        process, thread,
         time::Duration,
     };
 
@@ -447,6 +469,18 @@ mod tests {
             opens: Vec::new(),
             actions: Vec::new(),
         }
+    }
+
+    fn once_written(file: &Path) -> String {
+        let said = (0..500)
+            .find_map(|_| {
+                thread::sleep(Duration::from_millis(10));
+                fs::read_to_string(file).ok()
+            })
+            .unwrap();
+
+        fs::remove_file(file).unwrap();
+        said
     }
 
     #[test]
@@ -550,6 +584,27 @@ mod tests {
     }
 
     #[test]
+    fn what_a_command_sets_before_its_program_is_told_to_that_program() {
+        let told = env::temp_dir().join(format!("vde-sets-{}", process::id()));
+        let command = format!(
+            "VDE_SAYS=a=b _VDE_2=\"c d\" sh -c \"echo $VDE_SAYS $_VDE_2 > '{}.new'; mv '{0}.new' '{0}'\"",
+            told.display()
+        );
+
+        begun(&entry(&command), &[], &[]).unwrap().wait().unwrap();
+
+        assert_eq!(once_written(&told).trim(), "a=b c d");
+        assert!(matches!(
+            begun(&entry("VDE_SAYS=a"), &[], &[]),
+            Err(Error::NothingToStart { .. })
+        ));
+        assert!(matches!(
+            begun(&entry("/no/such=program"), &[], &[]),
+            Err(Error::NotInstalled { .. })
+        ));
+    }
+
+    #[test]
     fn what_is_started_for_the_person_is_no_child_of_who_started_it() {
         let told = env::temp_dir().join(format!("vde-apart-{}", process::id()));
         let command = format!(
@@ -559,16 +614,7 @@ mod tests {
 
         begun(&entry(&command), &[], &[]).unwrap().wait().unwrap();
 
-        let taken_in_by = (0..500)
-            .find_map(|_| {
-                thread::sleep(Duration::from_millis(10));
-                fs::read_to_string(&told).ok()
-            })
-            .unwrap();
-
-        fs::remove_file(told).unwrap();
-
-        assert_ne!(taken_in_by.trim(), process::id().to_string());
+        assert_ne!(once_written(&told).trim(), process::id().to_string());
     }
 
     #[test]
