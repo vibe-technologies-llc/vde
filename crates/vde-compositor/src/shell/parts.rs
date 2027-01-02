@@ -204,6 +204,10 @@ impl From<ZwlrLayerSurfaceV1> for Raw {
 }
 
 impl ShellPart {
+    pub(super) const fn card(&self) -> Option<Rect> {
+        self.card
+    }
+
     const fn takes_all_keys(&self) -> bool {
         matches!(
             self.station,

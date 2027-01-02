@@ -23,6 +23,7 @@ use super::{
     Desk, Guest, Heard, LEFT, LETTER, Pane, Program, Typed,
     parts::{PART, bottom_panel, wallpaper},
     screen,
+    seen_panels::SeenPanel,
 };
 use crate::shell::Haste;
 
@@ -236,6 +237,35 @@ impl Dispatch<VdeWindowsSeenV1, ()> for Heard {
             } => heard
                 .seen
                 .push((screen, [x, y, width, height], is_active == 1, program)),
+            vde_windows_seen_v1::Event::Panel {
+                x,
+                y,
+                width,
+                height,
+                is_one,
+                window,
+                identifier,
+                ..
+            } => heard.seen_panels.push(SeenPanel {
+                area: Rect::new(x, y, width, height),
+                pieces: Vec::new(),
+                is_one: is_one == 1,
+                is_of_a_window: !window.is_empty(),
+                windows_above: heard.seen.len(),
+                identifier,
+            }),
+            vde_windows_seen_v1::Event::Piece {
+                x,
+                y,
+                width,
+                height,
+                corner,
+            } => heard
+                .seen_panels
+                .last_mut()
+                .unwrap()
+                .pieces
+                .push((Rect::new(x, y, width, height), corner)),
             vde_windows_seen_v1::Event::InUse { screen } => heard.screen_in_use = Some(screen),
             vde_windows_seen_v1::Event::Done => heard.news += 1,
             _ => {}

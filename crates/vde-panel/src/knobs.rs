@@ -12,8 +12,7 @@ use vde_toolkit::{
     Crew,
     config::Settings,
     wayland::{
-        Knob, Knobs, OpenWindow, Pass, SeenWindow, Sight, Struck, ToCast, what_is_seen,
-        windows_seen,
+        Knob, Knobs, OpenWindow, Pass, SeenWindow, Struck, ToCast, what_is_seen_with_panels,
     },
 };
 use vde_words::common;
@@ -110,20 +109,18 @@ pub fn film_or_stop() {
 }
 
 fn shoot_what_is_seen(what: &str) {
-    let Sight {
-        windows,
-        screen_in_use,
-    } = what_is_seen().unwrap_or_default();
-    let on = screen_in_use.map(|screen| ["--on".to_owned(), screen]);
-    let seen = windows
-        .iter()
-        .flat_map(|window| ["--sees".to_owned(), window.to_string()]);
+    let desk = what_is_seen_with_panels().unwrap_or_default();
+    let on = desk
+        .sight
+        .screen_in_use
+        .clone()
+        .map(|screen| ["--on".to_owned(), screen]);
 
     let arguments = [what, SeenWindow::CAN_BE_ASKED_FOR, STAYS]
         .map(str::to_owned)
         .into_iter()
         .chain(on.into_iter().flatten())
-        .chain(seen);
+        .chain(desk.arguments());
 
     let pass = Pass::for_everything()
         .inspect_err(|error| eprintln!("vde-panel: nothing is let in to the screens: {error}"))
@@ -148,7 +145,9 @@ fn tell_the_windows_when_asked(asks: ChildStdout, mut told: ChildStdin) {
         .filter(|line| line == SeenWindow::ARE_ASKED_FOR);
 
     for _ in asked {
-        if SeenWindow::told(&windows_seen().unwrap_or_default(), &mut told).is_err() {
+        let desk = what_is_seen_with_panels().unwrap_or_default();
+
+        if desk.told(&mut told).is_err() {
             return;
         }
     }

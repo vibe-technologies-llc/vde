@@ -20,7 +20,7 @@ use vde_protocol::client::{
     vde_film_v1::{self, VdeFilmV1},
     vde_films_v1::Kind,
     vde_passes_v1::VdePassesV1,
-    vde_regions_v1::VdeRegionsV1,
+    vde_regions_v1::{self, VdeRegionsV1},
 };
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum,
@@ -250,20 +250,26 @@ pub fn windows_here() -> Result<Vec<WindowHere>> {
 }
 
 pub fn picture_of(what: &ToCast) -> Result<Option<Pixels>> {
-    let Some(mut cast) = Cast::of(what, false)? else {
-        return Ok(None);
+    let depth = match what {
+        ToCast::Screen(_) => Depth::Eight,
+        ToCast::Window(_) => Depth::EightSeeThrough,
     };
+
+    Cast::of(what, false)?.map_or(Ok(None), |cast| picture_taken(cast, depth))
+}
+
+pub fn picture_of_a_panel(identifier: &str) -> Result<Option<Pixels>> {
+    Cast::of_a_panel(identifier)?
+        .map_or(Ok(None), |cast| picture_taken(cast, Depth::EightSeeThrough))
+}
+
+fn picture_taken(mut cast: Cast, depth: Depth) -> Result<Option<Pixels>> {
     let Some(size) = cast.size() else {
         return Ok(None);
     };
     let mut pixels = Pixels::clear(size);
 
     cast.heard.news.clear();
-
-    let depth = match what {
-        ToCast::Screen(_) => Depth::Eight,
-        ToCast::Window(_) => Depth::EightSeeThrough,
-    };
 
     let (sheet, memory) = cast.sheet_in_memory(size, depth)?;
 
@@ -306,6 +312,23 @@ impl Cast {
         let source = source_of_a_region(&globals, &queue.handle(), region)?;
 
         Self::from_a_source(source, (&globals, queue, Heard::default()), has_the_pointer)
+    }
+
+    fn of_a_panel(identifier: &str) -> Result<Option<Self>> {
+        const NAMED_SINCE: u32 = vde_regions_v1::REQ_CREATE_SOURCE_OF_A_PANEL_SINCE;
+
+        let (globals, queue) = known(&connected()?)?;
+        let handle = queue.handle();
+
+        let regions: VdeRegionsV1 = globals
+            .bind(&handle, NAMED_SINCE..=NAMED_SINCE, ())
+            .map_err(|_| Error::NotOffered {
+                interface: VdeRegionsV1::interface().name,
+            })?;
+        let source = regions.create_source_of_a_panel(identifier.to_owned(), &handle, ());
+
+        regions.destroy();
+        Self::from_a_source(source, (&globals, queue, Heard::default()), false)
     }
 
     fn over(connection: &Connection, what: &ToCast, has_the_pointer: bool) -> Result<Option<Self>> {

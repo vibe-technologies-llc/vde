@@ -37,6 +37,7 @@ mod reader;
 mod remote;
 mod screens;
 mod seeing;
+mod seen_panels;
 mod seen_windows;
 mod shared_clipboard;
 mod state;
@@ -59,7 +60,7 @@ pub use crate::{
     carrying::{Carried, Carrier, Dragged, Hung},
     casting::{
         Cast, CastNews, Depth, FilmWish, Gamut, Light, ScreenRegion, Sheet, ToCast, WindowHere,
-        Writing, picture_of, windows_here,
+        Writing, picture_of, picture_of_a_panel, windows_here,
     },
     clerk::Writes,
     colouring::LINEAR_LIGHT,
@@ -90,7 +91,8 @@ pub use crate::{
     remote::{FromTheDesktop, Remote, RemoteInput, RemoteScreen},
     screens::{ModeHere, ScreenHere, screens_here},
     seeing::{Answering, Seer, Seers},
-    seen_windows::{SeenWindow, Sight, what_is_seen, windows_seen},
+    seen_panels::{SeenDesk, SeenPanel, SeenPiece},
+    seen_windows::{SeenWindow, Sight, what_is_seen, what_is_seen_with_panels, windows_seen},
     shared_clipboard::{FromTheClipboard, SharedClipboard},
     state::{LINES_A_NOTCH, PIXELS_A_LINE},
     station::{Bearing, Hides, Screen, Station},

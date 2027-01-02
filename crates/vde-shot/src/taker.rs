@@ -131,6 +131,12 @@ struct Here {
     alone: Option<Alone>,
     program: String,
     identifier: String,
+    panel: Option<Hung>,
+}
+
+struct Hung {
+    of: Option<String>,
+    edges: Vec<(Rect, f32)>,
 }
 
 pub struct Captured {
@@ -161,6 +167,12 @@ struct Raised {
     picture: Picture,
     pixel: Option<(i32, i32)>,
     dimmed_below: Option<Rect>,
+}
+
+struct Above {
+    at: Rect,
+    picture: Picture,
+    edges: Vec<(Rect, f32)>,
 }
 
 #[derive(Clone, Copy)]
@@ -205,6 +217,29 @@ impl From<Act> for Message {
     }
 }
 
+impl Here {
+    fn is_hit(&self, at: At) -> bool {
+        let point = Point {
+            x: at.x as i32,
+            y: at.y as i32,
+        };
+        let is_seen = || {
+            self.alone
+                .as_ref()
+                .is_none_or(|alone| self.panel.is_none() || alone.is_seen_at(at))
+        };
+
+        self.area.holds(point) && is_seen()
+    }
+
+    fn is_a_menu_of(&self, window: &Self) -> bool {
+        self.panel
+            .as_ref()
+            .and_then(|panel| panel.of.as_ref())
+            .is_some_and(|of| *of == window.identifier)
+    }
+}
+
 impl Captured {
     pub fn of(screens: Screens, pictures: Vec<Picture>, windows: &[Vec<Lit>]) -> Self {
         let windows = windows
@@ -236,6 +271,20 @@ impl Captured {
                     alone,
                     program: window.program.clone(),
                     identifier: window.identifier.clone(),
+                    panel: window.panel.as_ref().map(|panel| Hung {
+                        of: panel.of.clone(),
+                        edges: panel
+                            .edges
+                            .iter()
+                            .map(|edge| {
+                                let at = screens.on_the_desk(screen, edge.area);
+                                let share =
+                                    at.size.width as f32 / edge.area.size.width.max(1) as f32;
+
+                                (at, edge.corner as f32 * share)
+                            })
+                            .collect(),
+                    }),
                 }
             })
             .collect();
@@ -284,6 +333,10 @@ impl Captured {
             measured: self.screens.largest(),
             ..Opened::of(&desk)
         }
+    }
+
+    fn has_windows(&self) -> bool {
+        self.windows.iter().any(|window| window.panel.is_none())
     }
 
     fn alone(&self, window: usize) -> Option<&Alone> {
@@ -451,16 +504,10 @@ impl Taker {
         let at = selection.over?;
 
         self.captured.screens.holding(at)?;
-
-        let at = Point {
-            x: at.x as i32,
-            y: at.y as i32,
-        };
-
         self.captured
             .windows
             .iter()
-            .position(|window| window.area.holds(at))
+            .position(|window| window.is_hit(at))
     }
 
     fn window_under_the_pointer(&self, selection: &Selection) -> Option<&Here> {
@@ -470,12 +517,56 @@ impl Taker {
 
     fn raised<'a>(&'a self, selection: &Selection) -> Option<(&'a Here, &'a Alone)> {
         let place = match selection.frame {
-            Some(_) => selection.raised.filter(|_| !selection.films),
+            Some(_) if selection.films => None,
+            Some(frame) => selection
+                .raised
+                .or_else(|| self.panel_framed(selection, frame)),
             None => self.place_of_the_window_under_the_pointer(selection),
         };
         let window = self.captured.windows.get(place?)?;
 
         Some((window, window.alone.as_ref()?))
+    }
+
+    fn panel_framed(&self, selection: &Selection, frame: Rect) -> Option<usize> {
+        self.captured
+            .windows
+            .iter()
+            .position(|window| window.panel.is_some() && window.area == frame)
+            .filter(|_| !selection.drawing.has_marks())
+    }
+
+    fn panels_above_the_window_pointed_at(&self, selection: &Selection) -> Vec<Above> {
+        let mine = self.area();
+        let windows = &self.captured.windows;
+        let Some(place) = self
+            .place_of_the_window_under_the_pointer(selection)
+            .filter(|_| selection.frame.is_none())
+        else {
+            return Vec::new();
+        };
+
+        let window = &windows[place];
+
+        if window.alone.is_none() || window.panel.is_some() {
+            return Vec::new();
+        }
+
+        windows[..place]
+            .iter()
+            .rev()
+            .filter(|above| above.area.meets(&window.area) && above.area.meets(&mine))
+            .filter(|above| !above.is_a_menu_of(window))
+            .filter_map(|above| {
+                let alone = above.alone.as_ref()?;
+
+                Some(Above {
+                    at: alone.at,
+                    picture: alone.seen(selection.has_the_pointer).clone(),
+                    edges: above.panel.as_ref()?.edges.clone(),
+                })
+            })
+            .collect()
     }
 
     fn under_the_pointer(&self, selection: &Selection) -> Option<Rect> {
@@ -891,6 +982,10 @@ impl Taker {
             _ => last,
         };
 
+        if selection.drawing.board.is_none() && !selection.is_opening {
+            selection.raised = windows[next].panel.as_ref().map(|_| next);
+        }
+
         self.frames_by_keys(selection, windows[next].area, desk);
     }
 
@@ -1071,7 +1166,7 @@ impl Taker {
         const DELAYS: [u32; 4] = [0, 3, 5, 10];
         const BESIDE_THE_WORDS: f32 = 10.0;
 
-        let told = if self.captured.windows.is_empty() || !selection.films {
+        let told = if !self.captured.has_windows() || !selection.films {
             words::drag_for_a_part()
         } else {
             words::drag_or_click_a_window()
@@ -1418,7 +1513,7 @@ impl Taker {
         let is_told = selection.frame.is_none()
             && selection.held.is_none()
             && !selection.films
-            && !self.captured.windows.is_empty()
+            && self.captured.has_windows()
             && self.screen_pointed_at(selection) == self.screen;
 
         is_told.then(|| {
@@ -1482,6 +1577,11 @@ impl Taker {
             .window_under_the_pointer(selection)
             .and_then(|window| self.signs.of(&window.program))
             .cloned();
+        let edges = self
+            .window_under_the_pointer(selection)
+            .and_then(|window| window.panel.as_ref())
+            .map(|panel| panel.edges.clone());
+        let above = self.panels_above_the_window_pointed_at(selection);
         let raised = self
             .raised(selection)
             .filter(|(_, alone)| alone.at.meets(&mine))
@@ -1490,7 +1590,7 @@ impl Taker {
                 picture: alone.seen(selection.has_the_pointer).clone(),
                 pixel: selection
                     .over
-                    .filter(|_| frame.is_none())
+                    .filter(|_| frame.is_none() && window.panel.is_none())
                     .map(|at| alone.pixel_at(at)),
                 dimmed_below: window
                     .area
@@ -1567,7 +1667,15 @@ impl Taker {
                         let part = on_the_screen(window, mine, screen);
 
                         draw_what_is_left_out(screen, part, on);
-                        draw_a_lit_window(part, on);
+
+                        match &edges {
+                            Some(edges) => draw_a_lit_panel(edges, mine, screen, on),
+                            None => draw_a_lit_window(part, on),
+                        }
+
+                        for above in &above {
+                            draw_a_panel_above(above, mine, screen, on);
+                        }
 
                         if is_pointed_at_here {
                             draw_the_name(part.shared_with(&screen), on, sign.as_ref(), told);
@@ -1868,9 +1976,41 @@ fn on_the_screen(part: Rect, of: Rect, screen: widgets::Rect) -> widgets::Rect {
 }
 
 fn dim(part: widgets::Rect, on: &mut Sketch<'_>) {
+    dim_a_rounded(part, 0.0, on);
+}
+
+fn dim_a_rounded(part: widgets::Rect, radius: f32, on: &mut Sketch<'_>) {
     const DIM: f32 = 0.52;
 
-    on.faded(part, Rgb::new(0, 0, 0), DIM, 0.0);
+    on.faded(part, Rgb::new(0, 0, 0), DIM, radius);
+}
+
+fn rounded_on_the_screen(
+    (edge, corner): (Rect, f32),
+    of: Rect,
+    screen: widgets::Rect,
+) -> (widgets::Rect, f32) {
+    let share = screen.width / of.size.width.max(1) as f32;
+
+    (on_the_screen(edge, of, screen), corner * share)
+}
+
+fn draw_a_panel_above(above: &Above, mine: Rect, screen: widgets::Rect, on: &mut Sketch<'_>) {
+    on.picture(on_the_screen(above.at, mine, screen), &above.picture);
+
+    for edge in &above.edges {
+        let (part, radius) = rounded_on_the_screen(*edge, mine, screen);
+
+        dim_a_rounded(part, radius, on);
+    }
+}
+
+fn draw_a_lit_panel(edges: &[(Rect, f32)], mine: Rect, screen: widgets::Rect, on: &mut Sketch<'_>) {
+    for edge in edges {
+        let (part, radius) = rounded_on_the_screen(*edge, mine, screen);
+
+        light_up(part, radius, on);
+    }
 }
 
 fn draw_what_is_left_out(screen: widgets::Rect, part: widgets::Rect, on: &mut Sketch<'_>) {
@@ -1912,10 +2052,14 @@ fn draw_the_frame(part: widgets::Rect, on: &mut Sketch<'_>) {
 
 fn draw_a_lit_window(part: widgets::Rect, on: &mut Sketch<'_>) {
     const ROUND: f32 = 10.0;
+
+    light_up(part, on.of(ROUND), on);
+}
+
+fn light_up(part: widgets::Rect, radius: f32, on: &mut Sketch<'_>) {
     const LIT: f32 = 0.03;
 
     let accent = on.wear.accent;
-    let radius = on.of(ROUND);
     let width = on.of(2.5).max(1.0);
 
     on.faded(part, accent, LIT, radius);
@@ -2071,6 +2215,7 @@ mod tests {
     use vde_toolkit::{
         App, Desk, Element, Heeded, Input, Stroke,
         config::Pictures,
+        wayland::SeenPiece,
         widgets::{self, Measure},
     };
 
@@ -2079,7 +2224,7 @@ mod tests {
         alone::Alone,
         board::tests::striped,
         marks::{At, Tool},
-        part::{Lit, Share},
+        part::{Lit, Panel, Share},
         screens::{Screens, Seen},
     };
 
@@ -2089,6 +2234,8 @@ mod tests {
     };
     const WINDOW: Rect = Rect::new(100, 50, 200, 100);
     const GREEN: [u8; 4] = [10, 200, 30, 255];
+    const BLUE: [u8; 4] = [220, 40, 10, 255];
+    const MENU: Rect = Rect::new(120, 70, 60, 100);
     const BESIDE: Rect = Rect::new(400, 60, 300, 140);
 
     struct Screen {
@@ -2121,6 +2268,7 @@ mod tests {
             identifier: "vde-3-7".to_owned(),
             is_active: true,
             alone,
+            panel: None,
         };
         let pictures = sizes.iter().map(|area| striped(area.size).into()).collect();
 
@@ -2170,6 +2318,71 @@ mod tests {
         };
 
         Alone::of(pixels, origin, None)
+    }
+
+    fn menu_over_the_window(of: Option<&str>) -> Arc<Captured> {
+        let screen = Rect::new(0, 0, SIZE.width, SIZE.height);
+        let seen = Seen {
+            name: "DP-1".to_owned(),
+            at: screen,
+            pixels: SIZE,
+        };
+        let size = MENU.size;
+        let mut menu = Pixels {
+            size,
+            bytes: BLUE.repeat((size.width * size.height) as usize),
+        };
+
+        menu.bytes[..4].fill(0);
+
+        let share = |area: Rect| Share {
+            left: area.origin.x as f32 / SIZE.width as f32,
+            top: area.origin.y as f32 / SIZE.height as f32,
+            right: area.right() as f32 / SIZE.width as f32,
+            bottom: area.bottom() as f32 / SIZE.height as f32,
+        };
+        let menu = Lit {
+            share: share(MENU),
+            program: String::new(),
+            identifier: String::new(),
+            is_active: false,
+            alone: Some(Alone::of(menu, MENU.origin, None)),
+            panel: Some(Panel {
+                of: of.map(str::to_owned),
+                edges: vec![SeenPiece {
+                    area: MENU,
+                    corner: 1,
+                }],
+            }),
+        };
+        let window = Lit {
+            share: share(WINDOW),
+            program: String::new(),
+            identifier: "vde-3-7".to_owned(),
+            is_active: true,
+            alone: Some(covered_window(WINDOW.origin, WINDOW.size)),
+            panel: None,
+        };
+
+        Arc::new(Captured::of(
+            Screens::laid_out(&[seen]),
+            vec![striped(SIZE).into()],
+            &[vec![menu, window]],
+        ))
+    }
+
+    fn pointed(taker: &mut Taker, at: (f32, f32)) {
+        let (across, down) = share_of(taker, at);
+
+        told(taker, [Message::Stroke(Stroke::Over { across, down })]);
+    }
+
+    fn above(taker: &Taker) -> Vec<Rect> {
+        taker
+            .panels_above_the_window_pointed_at(&taker.selection.lock())
+            .into_iter()
+            .map(|above| above.at)
+            .collect()
     }
 
     fn taker_over_a_covered_window(
@@ -2528,6 +2741,93 @@ mod tests {
                 .iter()
                 .all(|dot| *dot == GREEN)
         );
+    }
+
+    #[test]
+    fn a_menu_that_is_clicked_is_taken_in_its_own_shape_and_not_the_window_behind_it() {
+        let (mut taker, said) = taker_over(menu_over_the_window(None), &Pictures::default());
+
+        dragged(&mut taker, (150.0, 100.0), (150.0, 100.0));
+
+        let take = taken(&said);
+        let pixels = take.alone.unwrap().taken(false, None);
+
+        assert_eq!(take.area, MENU);
+        assert_eq!(take.window, None);
+        assert_eq!(pixels.size, MENU.size);
+        assert_eq!(pixels.bytes[..4], [0; 4]);
+        assert_eq!(pixels.bytes[4..8], BLUE);
+    }
+
+    #[test]
+    fn beside_the_round_corner_of_a_menu_the_window_behind_it_is_pointed_at() {
+        let (mut taker, said) = taker_over(menu_over_the_window(None), &Pictures::default());
+
+        dragged(&mut taker, (120.2, 70.2), (120.2, 70.2));
+
+        let take = taken(&said);
+
+        assert_eq!(take.area, WINDOW);
+        assert_eq!(take.alone.unwrap().taken(false, None).bytes[..4], GREEN);
+    }
+
+    #[test]
+    fn a_window_that_is_pointed_at_is_never_raised_above_what_is_open_over_it() {
+        let (mut taker, _said) = taker_over(menu_over_the_window(None), &Pictures::default());
+
+        pointed(&mut taker, (250.0, 100.0));
+
+        assert_eq!(above(&taker), [MENU]);
+
+        pointed(&mut taker, (150.0, 100.0));
+
+        assert_eq!(above(&taker), []);
+    }
+
+    #[test]
+    fn the_menu_of_the_window_itself_is_a_part_of_it_where_that_window_is_pointed_at() {
+        let captured = menu_over_the_window(Some("vde-3-7"));
+        let (mut taker, said) = taker_over(captured, &Pictures::default());
+
+        pointed(&mut taker, (250.0, 100.0));
+
+        assert_eq!(above(&taker), []);
+
+        dragged(&mut taker, (150.0, 100.0), (150.0, 100.0));
+
+        assert_eq!(taken(&said).area, MENU);
+    }
+
+    #[test]
+    fn a_menu_that_is_to_be_recorded_is_marked_as_a_part_of_the_screen() {
+        let (mut taker, said) = taker_over(menu_over_the_window(None), &Pictures::default());
+
+        told(&mut taker, [Message::Films(true)]);
+        dragged(&mut taker, (150.0, 100.0), (150.0, 100.0));
+
+        assert_eq!(framed(&taker), Some(MENU));
+
+        told(&mut taker, [Message::Take(How::AsUsual)]);
+
+        let take = taken(&said);
+
+        assert!(matches!(take.how, How::Film(_)));
+        assert_eq!((take.area, take.window), (MENU, None));
+    }
+
+    #[test]
+    fn a_menu_is_gone_to_by_the_page_keys_and_keeps_its_shape() {
+        let (mut taker, said) = taker_over(menu_over_the_window(None), &Pictures::default());
+
+        told(
+            &mut taker,
+            [Message::Next(true), Message::Take(How::AsUsual)],
+        );
+
+        let take = taken(&said);
+
+        assert_eq!(take.area, MENU);
+        assert_eq!(take.alone.unwrap().taken(false, None).bytes[..4], [0; 4]);
     }
 
     #[test]

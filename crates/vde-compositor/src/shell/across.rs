@@ -166,7 +166,7 @@ impl Shell {
     }
 
     pub(super) fn pictures_in(&self, subject: Subject, screen: &str) -> Vec<SurfaceId> {
-        if matches!(subject, Subject::Window(_)) {
+        if subject.is_shown_alone() {
             return self.pictures_where(subject, |_| true);
         }
 

@@ -1,9 +1,14 @@
 use std::{collections::HashMap, ops::Deref};
 
 use vde_core::{Pixels, Rect, Size};
-use vde_toolkit::wayland::{PointedOn, SeenWindow, Taken};
+use vde_toolkit::wayland::{PointedOn, SeenPanel, SeenPiece, SeenWindow, Taken};
 
-use crate::alone::Alone;
+use crate::{
+    alone::Alone,
+    shape::{Covered, shapes_of},
+};
+
+const SHADED_AROUND: i32 = 32;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Share {
@@ -20,6 +25,13 @@ pub struct Lit {
     pub identifier: String,
     pub is_active: bool,
     pub alone: Option<Alone>,
+    pub panel: Option<Panel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Panel {
+    pub of: Option<String>,
+    pub edges: Vec<SeenPiece>,
 }
 
 impl Share {
@@ -47,38 +59,118 @@ impl Share {
     }
 }
 
-pub fn windows_on(
+pub fn seen_on(
     taken: &Taken,
-    seen: &[SeenWindow],
+    (windows, panels): (&[SeenWindow], &[SeenPanel]),
     alone: &mut HashMap<String, Pixels>,
     pointed: Option<&PointedOn>,
 ) -> Vec<Lit> {
-    let size = taken.pixels.size;
+    let mut panels = panels.iter().peekable();
+    let (mut seen, mut above) = (Vec::new(), Vec::new());
+
+    for (place, window) in windows.iter().enumerate() {
+        while let Some(panel) = panels.next_if(|panel| panel.windows_above <= place) {
+            seen.extend(lit_of_a_panel(taken, panel, (alone, &mut above), pointed));
+        }
+
+        if window.screen == taken.name {
+            above.push((window.identifier.as_str(), window.area));
+            seen.push(lit_of_a_window(taken, window, alone, pointed));
+        }
+    }
+
+    for panel in panels {
+        seen.extend(lit_of_a_panel(taken, panel, (alone, &mut above), pointed));
+    }
+
+    seen.retain(|Lit { share, .. }| share.right > share.left && share.bottom > share.top);
+    seen
+}
+
+fn lit_of_a_window(
+    taken: &Taken,
+    window: &SeenWindow,
+    alone: &mut HashMap<String, Pixels>,
+    pointed: Option<&PointedOn>,
+) -> Lit {
     let pointer = pointed.map(|pointed| (&pointed.pixels, pointed.origin));
+
+    Lit {
+        share: share_of(window.area, taken.pixels.size),
+        program: window.program.clone(),
+        identifier: window.identifier.clone(),
+        is_active: window.is_active,
+        alone: alone
+            .remove(&window.identifier)
+            .map(|pixels| Alone::of(pixels, window.area.origin, pointer)),
+        panel: None,
+    }
+}
+
+fn lit_of_a_panel<'a>(
+    taken: &Taken,
+    panel: &'a SeenPanel,
+    (alone, above): (&HashMap<String, Pixels>, &mut Vec<(&'a str, Rect)>),
+    pointed: Option<&PointedOn>,
+) -> Vec<Lit> {
+    if panel.screen != taken.name {
+        return Vec::new();
+    }
+
+    let pointer = pointed.map(|pointed| (&pointed.pixels, pointed.origin));
+
+    let alone = alone.get(&panel.identifier);
+    let shapes = shapes_of(panel, alone);
+    let by: Vec<Rect> = above
+        .iter()
+        .filter(|(identifier, area)| {
+            *identifier != panel.identifier && shapes.iter().any(|shape| area.meets(&shape.area))
+        })
+        .map(|(_, area)| area.inset(-SHADED_AROUND))
+        .collect();
+
+    above.extend(
+        shapes
+            .iter()
+            .map(|shape| (panel.identifier.as_str(), shape.area)),
+    );
+
+    shapes
+        .into_iter()
+        .filter_map(|shape| {
+            let covered = alone.filter(|_| !by.is_empty()).map(|alone| Covered {
+                alone,
+                origin: panel.area.origin,
+                by: &by,
+            });
+            let (pixels, origin) = shape.cut_out_of(&taken.pixels, covered)?;
+
+            let alone = Alone::of(pixels, origin, pointer);
+
+            Some(Lit {
+                share: share_of(alone.at, taken.pixels.size),
+                program: panel.program.clone(),
+                identifier: String::new(),
+                is_active: false,
+                alone: Some(alone),
+                panel: Some(Panel {
+                    of: panel.window.clone(),
+                    edges: shape.edges,
+                }),
+            })
+        })
+        .collect()
+}
+
+fn share_of(area: Rect, size: Size) -> Share {
     let share = |at: i32, length: i32| (at as f32 / length.max(1) as f32).clamp(0.0, 1.0);
 
-    seen.iter()
-        .filter(|window| window.screen == taken.name)
-        .map(|window| {
-            let area = window.area;
-
-            Lit {
-                share: Share {
-                    left: share(area.origin.x, size.width),
-                    top: share(area.origin.y, size.height),
-                    right: share(area.right(), size.width),
-                    bottom: share(area.bottom(), size.height),
-                },
-                program: window.program.clone(),
-                identifier: window.identifier.clone(),
-                is_active: window.is_active,
-                alone: alone
-                    .remove(&window.identifier)
-                    .map(|pixels| Alone::of(pixels, area.origin, pointer)),
-            }
-        })
-        .filter(|Lit { share, .. }| share.right > share.left && share.bottom > share.top)
-        .collect()
+    Share {
+        left: share(area.origin.x, size.width),
+        top: share(area.origin.y, size.height),
+        right: share(area.right(), size.width),
+        bottom: share(area.bottom(), size.height),
+    }
 }
 
 pub fn colour_at<Held: Deref<Target = [u8]>>(

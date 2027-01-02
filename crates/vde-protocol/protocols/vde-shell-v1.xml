@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="vde_shell_v1">
-  <interface name="vde_shell_v1" version="5">
+  <interface name="vde_shell_v1" version="6">
     <description summary="places the parts of the desktop shell">
       Offered only to the processes the session started as parts of the shell. Each part is a client of its
       own, and one that goes away takes nothing with it but its own surfaces.
@@ -373,7 +373,7 @@
       <description summary="says that a window was taken, or none"/>
     </event>
   </interface>
-  <interface name="vde_lookout_v1" version="1">
+  <interface name="vde_lookout_v1" version="6">
     <description summary="tells which windows there are, to what the parts of the shell start">
       For a program of VDE that is no part of the shell itself, such as the settings. It tells what a part is told
       of the windows, which may then be acted on as a part may, and gives no other right over the shell.
@@ -468,7 +468,7 @@
       <arg name="window" type="string" summary="as vde_unanswering_v1.asks told it"/>
     </request>
   </interface>
-  <interface name="vde_regions_v1" version="1">
+  <interface name="vde_regions_v1" version="2">
     <description summary="regions of screens as sources of pictures">
       Offered to the parts of the shell and to what they start themselves. Who captures such a source is given the pixels of
       the region, its size and what changes in it. Of anything beside it nothing is told, not even that it changed, and the
@@ -490,6 +490,14 @@
       <arg name="y" type="int"/>
       <arg name="width" type="int"/>
       <arg name="height" type="int"/>
+    </request>
+    <request name="create_source_of_a_panel" since="2">
+      <description summary="names a menu, a bar or a notice, which is then captured alone">
+        What lies above and below it is left out, and so is what is blurred behind it. The pixels are those of the area that
+        vde_windows_seen_v1 told. What is captured of it ends once it is gone.
+      </description>
+      <arg name="source" type="new_id" interface="ext_image_capture_source_v1"/>
+      <arg name="identifier" type="string" summary="as the panel event of vde_windows_seen_v1 tells it"/>
     </request>
   </interface>
 
@@ -1265,7 +1273,7 @@
       <arg name="key" type="string"/>
     </event>
   </interface>
-  <interface name="vde_windows_seen_v1" version="1">
+  <interface name="vde_windows_seen_v1" version="6">
     <description summary="where the windows are that are seen, the highest first"/>
     <request name="destroy" type="destructor">
       <description summary="is done with it"/>
@@ -1287,6 +1295,32 @@
     <event name="in_use">
       <description summary="tells which output the pointer is on, before all were told"/>
       <arg name="screen" type="string" summary="the name of the output"/>
+    </event>
+    <event name="panel" since="6">
+      <description summary="tells of a menu, a bar or a notice, in its place among the windows">
+        It lies above every window that is told later and below every one that was told before. What belongs to a window
+        names that window. Its area is the one that create_source_of_a_panel of vde_regions_v1 captures, and may be larger than
+        what is seen of it. One whose shape is not told after it shows it only in its own picture. A surface is told once for
+        each card that lies apart on it.
+      </description>
+      <arg name="screen" type="string" summary="the name of the output"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="is_one" type="uint" summary="1 where all that is seen of it belongs together"/>
+      <arg name="is_exact" type="uint" summary="1 where its pieces are right to the pixel, 0 where they may be off by two"/>
+      <arg name="program" type="string" summary="the app id of the window it belongs to, empty if there is none"/>
+      <arg name="window" type="string" summary="the identifier of that window, empty if there is none"/>
+      <arg name="identifier" type="string" summary="what create_source_of_a_panel of vde_regions_v1 takes"/>
+    </event>
+    <event name="piece" since="6">
+      <description summary="tells a rounded piece of the panel that was told last, in the same pixels"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="corner" type="int" summary="the radius of its corners"/>
     </event>
   </interface>
   <interface name="vde_windows_v1" version="1">

@@ -17,6 +17,7 @@ mod pictures;
 mod placing;
 mod pointer;
 mod screens;
+mod shape;
 mod signs;
 mod steering;
 mod straight;
@@ -32,6 +33,7 @@ use std::{
     ffi::{OsStr, OsString},
     io::{self, Read},
     os::unix::{ffi::OsStrExt, process::CommandExt},
+    panic::resume_unwind,
     path::{self, PathBuf},
     process::{Command, ExitCode, Stdio},
     sync::{
@@ -46,7 +48,9 @@ use vde_core::{Picture, Pixels, Point, Rect, address_of, scaled};
 use vde_toolkit::{
     config::{Afterwards, Films, Pictures, Settings},
     reached, run_on_each_screen,
-    wayland::{Pass, PointerApart, Screen, SeenWindow, Taken, TakenApart, ToCast, picture_of},
+    wayland::{
+        Pass, PointerApart, Screen, SeenDesk, SeenWindow, Taken, TakenApart, ToCast, picture_of,
+    },
 };
 use vde_work::Asked as AskedAlong;
 
@@ -56,7 +60,7 @@ use crate::{
     error::{Error, Result},
     filmed::Filmed,
     kept::Offer,
-    part::{Lit, Share, windows_on},
+    part::{Lit, Share, seen_on},
     screens::{Screens, Seen},
     signs::Signs,
     taker::{Answer, Captured, How, Message, Others, Selection, Take, Taker},
@@ -69,7 +73,6 @@ const HOLD: &str = "hold";
 const EDIT: &str = "edit";
 const FILMED: &str = "filmed";
 const TELL: &str = "--tell";
-const SEES: &str = "--sees";
 const ON: &str = "--on";
 const WAIT: &str = "wait";
 const STAYS: &str = "--stays";
@@ -88,7 +91,7 @@ struct Asked {
     wish: Wish,
     is_told: bool,
     window: Option<String>,
-    seen: Vec<SeenWindow>,
+    seen: SeenDesk,
     screen: Option<String>,
     can_ask: bool,
     stays: bool,
@@ -101,7 +104,9 @@ struct Starter {
 }
 
 struct Shown {
-    taken: Taken,
+    screen: Screen,
+    name: String,
+    area: Rect,
     picture: Picture,
     pointed: Option<Picture>,
     windows: Vec<Lit>,
@@ -130,7 +135,7 @@ impl Asked {
             wish: Wish::APart,
             is_told: false,
             window: None,
-            seen: Vec::new(),
+            seen: SeenDesk::default(),
             screen: None,
             can_ask: false,
             stays: false,
@@ -148,9 +153,15 @@ impl Asked {
                 STAYS => asked.stays = true,
                 ON => asked.screen = arguments.next(),
                 SeenWindow::CAN_BE_ASKED_FOR => asked.can_ask = true,
-                SEES => asked
+                SeenDesk::SEES => asked
                     .seen
-                    .extend(arguments.next().and_then(|seen| seen.parse().ok())),
+                    .sight
+                    .windows
+                    .extend(arguments.next().and_then(|window| window.parse().ok())),
+                SeenDesk::SHOWS => asked
+                    .seen
+                    .panels
+                    .extend(arguments.next().and_then(|panel| panel.parse().ok())),
                 _ => return Err(Error::UnknownWish { said }),
             }
         }
@@ -265,7 +276,7 @@ fn done() -> Result<()> {
                             seen = if asked.can_ask {
                                 seen_now()
                             } else {
-                                Vec::new()
+                                SeenDesk::default()
                             };
                             continue;
                         }
@@ -358,7 +369,7 @@ fn done() -> Result<()> {
     keep(&pixels, take.how, &pictures, starter)
 }
 
-fn all_shown(wish: Wish, shows_the_pointer: bool, seen: &[SeenWindow]) -> Result<Vec<Shown>> {
+fn all_shown(wish: Wish, shows_the_pointer: bool, seen: &SeenDesk) -> Result<Vec<Shown>> {
     let wire = reached()?;
     let awaited = matches!(wish, Wish::APart | Wish::AFilm).then(|| alone::taken_of(seen));
     let taken = if wish == Wish::AColour {
@@ -380,23 +391,53 @@ fn all_shown(wish: Wish, shows_the_pointer: bool, seen: &[SeenWindow]) -> Result
         PointerApart::NotTold => (taken.screens, Vec::new()),
     };
 
-    let mut alone = awaited.map_or_else(HashMap::new, Awaited::taken);
+    let pointed_on = |taken: &Taken| {
+        pointed
+            .iter()
+            .find(|pointed| pointed.screen == taken.screen)
+    };
+
+    let (pointed, windows) = thread::scope(|scope| {
+        let windows = scope.spawn(|| {
+            let panels = awaited.as_ref().map_or(&[][..], |_| &seen.panels);
+            let mut alone = awaited.map_or_else(HashMap::new, Awaited::taken);
+
+            screens
+                .iter()
+                .map(|taken| {
+                    seen_on(
+                        taken,
+                        (&seen.sight.windows, panels),
+                        &mut alone,
+                        pointed_on(taken),
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        let pointed: Vec<Option<Picture>> = screens
+            .iter()
+            .map(|taken| {
+                pointed_on(taken).map(|pointed| {
+                    pointer::laid_over(&taken.pixels, &pointed.pixels, pointed.origin).into()
+                })
+            })
+            .collect();
+
+        (pointed, windows.join())
+    });
+    let windows = windows.unwrap_or_else(|panicked| resume_unwind(panicked));
 
     Ok(screens
         .into_iter()
-        .map(|taken| {
-            let pointed = pointed
-                .iter()
-                .find(|pointed| pointed.screen == taken.screen);
-
-            Shown {
-                windows: windows_on(&taken, seen, &mut alone, pointed),
-                picture: taken.pixels.clone().into(),
-                pointed: pointed.map(|pointed| {
-                    pointer::laid_over(&taken.pixels, &pointed.pixels, pointed.origin).into()
-                }),
-                taken,
-            }
+        .zip(pointed)
+        .zip(windows)
+        .map(|((taken, pointed), windows)| Shown {
+            screen: taken.screen,
+            name: taken.name,
+            area: taken.area,
+            picture: taken.pixels.into(),
+            pointed,
+            windows,
         })
         .collect())
 }
@@ -404,20 +445,20 @@ fn all_shown(wish: Wish, shows_the_pointer: bool, seen: &[SeenWindow]) -> Result
 fn laid_out(shown: &[Shown]) -> Screens {
     let seen: Vec<_> = shown
         .iter()
-        .map(|Shown { taken, .. }| Seen {
-            name: taken.name.clone(),
-            at: taken.area,
-            pixels: taken.pixels.size,
+        .map(|shown| Seen {
+            name: shown.name.clone(),
+            at: shown.area,
+            pixels: shown.picture.size,
         })
         .collect();
 
     Screens::laid_out(&seen)
 }
 
-fn seen_now() -> Vec<SeenWindow> {
+fn seen_now() -> SeenDesk {
     println!("{}", SeenWindow::ARE_ASKED_FOR);
 
-    SeenWindow::heard(io::stdin().lock())
+    SeenDesk::heard(io::stdin().lock())
 }
 
 fn is_a_file(said: &OsStr) -> bool {
@@ -538,7 +579,7 @@ fn at_once(
         (Some(active), Wish::TheWindow) => active,
 
         (active, _) => {
-            let names = shown.iter().map(|shown| shown.taken.name.as_str());
+            let names = shown.iter().map(|shown| shown.name.as_str());
             let of_the_window = active.map(|(screen, _)| screen);
 
             (whole_one(names, in_use, of_the_window), Share::WHOLE)
@@ -582,7 +623,7 @@ fn part_chosen(
 ) -> Result<Option<Answer>> {
     let pictures = pictures.clone();
     let others = Others::default();
-    let known: Vec<_> = shown.iter().map(|shown| shown.taken.screen).collect();
+    let known: Vec<_> = shown.iter().map(|shown| shown.screen).collect();
     let windows: Vec<_> = shown.iter().map(|shown| shown.windows.clone()).collect();
     let last = pictures
         .last_part
@@ -650,7 +691,7 @@ fn part_chosen(
 fn colour_chosen(shown: &[Shown]) -> Result<Option<[u8; 3]>> {
     let covers: Vec<_> = shown
         .iter()
-        .map(|shown| (shown.taken.screen, shown.picture.clone()))
+        .map(|shown| (shown.screen, shown.picture.clone()))
         .collect();
 
     answered(move |says| {
@@ -695,9 +736,9 @@ mod tests {
     };
 
     use vde_core::Rect;
-    use vde_toolkit::wayland::SeenWindow;
+    use vde_toolkit::wayland::{SeenDesk, SeenPanel, SeenWindow};
 
-    use super::{Asked, Error, ON, SEES, STAYS, TELL, Wish, once_it_is_in, whole_one};
+    use super::{Asked, Error, ON, STAYS, TELL, Wish, once_it_is_in, whole_one};
 
     #[test]
     fn the_keeper_is_waited_for_until_it_says_that_it_is_in() {
@@ -743,7 +784,28 @@ mod tests {
 
         assert_eq!(asked(&[]).unwrap().wish, Wish::APart);
 
-        let told = asked(&["window", TELL, ON, "DP-2", SEES, &window.to_string()]).unwrap();
+        let panel = SeenPanel {
+            screen: "DP 1".to_owned(),
+            area: Rect::new(1, 2, 3, 4),
+            pieces: Vec::new(),
+            is_one: false,
+            is_exact: true,
+            program: String::new(),
+            window: None,
+            identifier: "panel-7".to_owned(),
+            windows_above: 1,
+        };
+        let told = asked(&[
+            "window",
+            TELL,
+            ON,
+            "DP-2",
+            SeenDesk::SEES,
+            &window.to_string(),
+            SeenDesk::SHOWS,
+            &panel.to_string(),
+        ])
+        .unwrap();
 
         assert!(told.is_told);
         assert!(!told.can_ask);
@@ -752,7 +814,8 @@ mod tests {
         assert!(!told.starter().waits_for_all);
         assert!(asked(&[STAYS]).unwrap().starter().waits_for_all);
         assert_eq!(told.wish, Wish::TheWindow);
-        assert_eq!(told.seen, [window]);
+        assert_eq!(told.seen.sight.windows, [window]);
+        assert_eq!(told.seen.panels, [panel]);
         assert!(matches!(asked(&["moon"]), Err(Error::UnknownWish { .. })));
     }
 }

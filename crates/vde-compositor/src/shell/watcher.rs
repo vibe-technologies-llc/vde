@@ -465,44 +465,6 @@ impl Shell {
         }
     }
 
-    pub(super) fn tell_what_is_seen(&self, to: &VdeWindowsSeenV1) {
-        let focused = self.desktop.focused().map(|window| window.id);
-
-        for window in self.desktop.lowest_first().rev() {
-            let area = self.area_of_window(window);
-            let Some(screen) = self.screen_below(area) else {
-                continue;
-            };
-
-            let on_the_screen = screen.shown.scale.area(Rect {
-                origin: Point {
-                    x: area.origin.x - screen.area.origin.x,
-                    y: area.origin.y - screen.area.origin.y,
-                },
-                ..area
-            });
-
-            to.window(
-                screen.shown.name.clone(),
-                on_the_screen.origin.x,
-                on_the_screen.origin.y,
-                on_the_screen.size.width,
-                on_the_screen.size.height,
-                (focused == Some(window.id)).into(),
-                self.toplevels
-                    .get(&self.desktop.head_of(window.id))
-                    .map_or_else(String::new, |toplevel| toplevel.app_id.clone()),
-                identifier_of(window.id),
-            );
-        }
-
-        if let Some(screen) = self.screen_in_use() {
-            to.in_use(screen.shown.name.clone());
-        }
-
-        to.done();
-    }
-
     fn said_of_the_windows(&self) -> Vec<(WindowId, Said)> {
         let focused = self
             .desktop

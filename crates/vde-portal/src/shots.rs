@@ -1,6 +1,6 @@
 use std::{collections::HashMap, io};
 
-use vde_wayland::{Pass, Sight};
+use vde_wayland::{Pass, SeenDesk};
 use vde_work::{Asked, answered_with};
 use zbus::Variant;
 
@@ -67,19 +67,16 @@ impl Shot {
         )]))
     }
 
-    pub fn taken(self, sight: Sight, asked: &Asked) -> io::Result<Option<String>> {
-        let on = sight
+    pub fn taken(self, desk: &SeenDesk, asked: &Asked) -> io::Result<Option<String>> {
+        let on = desk
+            .sight
             .screen_in_use
+            .clone()
             .map(|screen| ["--on".to_owned(), screen]);
-        let seen = sight
-            .windows
-            .iter()
-            .flat_map(|window| ["--sees".to_owned(), window.to_string()]);
-
         let arguments = [self.argument().to_owned(), "--tell".to_owned()]
             .into_iter()
             .chain(on.into_iter().flatten())
-            .chain(seen);
+            .chain(desk.arguments());
         let pass = Pass::for_everything()
             .inspect_err(|error| eprintln!("vde-portal: nothing is let in to the screens: {error}"))
             .ok();

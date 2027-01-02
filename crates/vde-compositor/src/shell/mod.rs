@@ -65,6 +65,7 @@ mod scaling;
 mod screencopy;
 mod screens;
 mod seat;
+mod seen_panels;
 mod sessions;
 mod shaken;
 mod sharing;
@@ -539,7 +540,9 @@ impl Shell {
         const FILMS: u32 = 2;
         const ASKING: u32 = 3;
         const PASSES: u32 = 2;
-        const SHELL: u32 = 5;
+        const SHELL: u32 = 6;
+        const LOOKOUT: u32 = 6;
+        const REGIONS: u32 = 2;
         const IDLE: u32 = 2;
         const INHIBITS: u32 = 1;
         const LOCKS: u32 = 1;
@@ -597,9 +600,9 @@ impl Shell {
         offering.offer::<VdeShellV1>(&handle, SHELL);
         offering.offer::<VdeAskingV1>(&handle, ASKING);
         offering.offer::<VdeFilmFramesV1>(&handle, FILMS);
-        offering.offer::<VdeLookoutV1>(&handle, PARTS);
+        offering.offer::<VdeLookoutV1>(&handle, LOOKOUT);
         offering.offer::<VdePassesV1>(&handle, PASSES);
-        offering.offer::<VdeRegionsV1>(&handle, PARTS);
+        offering.offer::<VdeRegionsV1>(&handle, REGIONS);
         offering.offer::<VdeFilmColoursV1>(&handle, PARTS);
         offering.offer::<VdeX11V1>(&handle, X11);
         offering.offer::<XwaylandShellV1>(&handle, PARTS);
@@ -857,8 +860,10 @@ impl Shell {
     }
 
     pub fn placed_of(&self, subject: Subject) -> Vec<Placed> {
-        let Subject::Window(window) = subject else {
-            return self.placed();
+        let window = match subject {
+            Subject::Window(window) => window,
+            Subject::Panel(panel) => return self.placed_of_a_panel(panel),
+            _ => return self.placed(),
         };
         let mut placed = self
             .placed_off_show(window)

@@ -41,6 +41,7 @@ use super::{
     offering::Audience,
     sandbox::Guest,
     screencopy::{Framed, Older},
+    seen_panels::in_pixels_of,
     surface::SurfaceId,
     tally::{Counted, Counts},
 };
@@ -53,6 +54,7 @@ const MOST_PQ_NITS: u32 = 10_000;
 pub enum Source {
     Screen(String),
     Window(WindowId),
+    Panel(SurfaceId),
     Region(ScreenRegion),
 }
 
@@ -68,6 +70,7 @@ pub enum Subject {
     AllAsItMoves,
     AllAtRest,
     Window(WindowId),
+    Panel(SurfaceId),
     Pointer,
 }
 
@@ -293,6 +296,12 @@ impl Source {
             (Self::Region(ours), Self::Region(theirs)) => ours.holds(theirs),
             _ => self == other,
         }
+    }
+}
+
+impl Subject {
+    pub const fn is_shown_alone(self) -> bool {
+        matches!(self, Self::Window(_) | Self::Panel(_))
     }
 }
 
@@ -643,7 +652,10 @@ impl Shell {
         let may_name = match source {
             Source::Screen(_) => self.lets::<ExtOutputImageCaptureSourceManagerV1>(client),
             Source::Window(_) => self.lets::<ExtForeignToplevelImageCaptureSourceManagerV1>(client),
-            Source::Region(_) => matches!(Guest::of(client), Some(Guest::Part | Guest::Helper)),
+
+            Source::Panel(_) | Source::Region(_) => {
+                matches!(Guest::of(client), Some(Guest::Part | Guest::Helper))
+            }
         };
 
         may_name && self.lets::<ExtImageCopyCaptureManagerV1>(client)
@@ -1222,18 +1234,22 @@ impl Shell {
                     .find(|screen| screen.area.holds(middle))
                     .or_else(|| self.screens.first())?;
 
-                let within = Rect {
-                    origin: Point {
-                        x: area.origin.x.saturating_sub(screen.area.origin.x),
-                        y: area.origin.y.saturating_sub(screen.area.origin.y),
-                    },
-                    ..area
-                };
+                Some(View {
+                    screen: screen.shown.name.clone(),
+                    area: in_pixels_of(screen, area),
+                    subject: Subject::Window(*id),
+                    is_for_others: true,
+                })
+            }
+
+            Source::Panel(panel) => {
+                let area = self.area_of_a_panel_seen(*panel)?;
+                let screen = self.screen_below(area)?;
 
                 Some(View {
                     screen: screen.shown.name.clone(),
-                    area: screen.shown.scale.area(within),
-                    subject: Subject::Window(*id),
+                    area: in_pixels_of(screen, area),
+                    subject: Subject::Panel(*panel),
                     is_for_others: true,
                 })
             }
@@ -1509,7 +1525,7 @@ impl GlobalDispatch<VdeRegionsV1, Audience> for Shell {
 
 impl Dispatch<VdeRegionsV1, ()> for Shell {
     fn request(
-        _: &mut Self,
+        shell: &mut Self,
         _: &Client,
         _: &VdeRegionsV1,
         request: vde_regions_v1::Request,
@@ -1517,27 +1533,34 @@ impl Dispatch<VdeRegionsV1, ()> for Shell {
         _: &DisplayHandle,
         data: &mut DataInit<'_, Self>,
     ) {
-        if let vde_regions_v1::Request::CreateSource {
-            source,
-            screen,
-            of_width,
-            of_height,
-            x,
-            y,
-            width,
-            height,
-        } = request
-        {
-            let region = ScreenRegion {
+        match request {
+            vde_regions_v1::Request::CreateSource {
+                source,
                 screen,
-                of: Size {
-                    width: of_width,
-                    height: of_height,
-                },
-                part: Rect::new(x, y, width, height),
-            };
+                of_width,
+                of_height,
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let region = ScreenRegion {
+                    screen,
+                    of: Size {
+                        width: of_width,
+                        height: of_height,
+                    },
+                    part: Rect::new(x, y, width, height),
+                };
 
-            data.init(source, Some(Source::Region(region)));
+                data.init(source, Some(Source::Region(region)));
+            }
+
+            vde_regions_v1::Request::CreateSourceOfAPanel { source, identifier } => {
+                data.init(source, shell.panel_named(&identifier).map(Source::Panel));
+            }
+
+            _ => {}
         }
     }
 }
@@ -1607,7 +1630,7 @@ impl Dispatch<ExtImageCopyCaptureManagerV1, ()> for Shell {
                     .data::<Option<Source>>()
                     .cloned()
                     .flatten()
-                    .filter(|source| !matches!(source, Source::Region(_)))
+                    .filter(|source| !matches!(source, Source::Panel(_) | Source::Region(_)))
                     .filter(|source| shell.may_ask_to_capture(client, source))
                     .filter(|source| shell.asks_for_leave(client, source) != Leave::Refused);
 
