@@ -195,6 +195,16 @@ pub enum DpiStorage {
     DeviceMemoryOnly,
 }
 
+impl DpiStorage {
+    pub const fn takes_changes(self) -> bool {
+        matches!(self, Self::Host | Self::DeviceMemoryOnly)
+    }
+
+    pub const fn writes_lasting_memory(self) -> bool {
+        matches!(self, Self::DeviceMemoryOnly)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Confirmation {
     Confirmed,

@@ -200,6 +200,7 @@ pub struct Look<'a> {
     pub focused: Option<u64>,
     pub is_led_by_keys: bool,
     pub held: Option<u64>,
+    pub slid: Option<(u64, f64)>,
     pub copied: Option<u64>,
     pub striking: Option<u64>,
     pub fields: &'a Fields,
@@ -3319,9 +3320,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     is_slid: self.look.held == Some(who),
                     ..style
                 };
+                let shown = self
+                    .look
+                    .slid
+                    .filter(|(held, _)| *held == who)
+                    .map_or(*number, |(_, value)| number.at(value));
 
                 draw_a_touched_slider(
-                    (&key, number),
+                    (&key, &shown),
                     at,
                     false,
                     &style,
@@ -3575,9 +3581,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             track: track_of(along, self.on.measure),
             slid: slid.clone(),
         };
+        let shown = self
+            .look
+            .slid
+            .filter(|(held, _)| *held == who)
+            .map_or(*number, |(_, value)| number.at(value));
 
         draw_a_touched_slider(
-            (&who.to_string(), number),
+            (&who.to_string(), &shown),
             along,
             has_its_value,
             &style,
@@ -5703,6 +5714,7 @@ mod tests {
                 focused: None,
                 is_led_by_keys: false,
                 held: None,
+                slid: None,
                 striking,
                 fields: &HashMap::new(),
                 editors: &HashMap::new(),

@@ -3026,9 +3026,12 @@ bounded axis and line caches). Its own state (typed words, size, opened font, ta
   none chosen. The settings find what is plugged in by `plugged_in` of `vde-input`, from `/sys/class/input`, as only the session may open the devices, and show nothing of what is not.
 - **Mice keep their DPI and report rate by stable identity** (`[mice]` in `vde-config`, keyed by HID++ unit id, serial, or `vendor:product`). Settings and `vde-portal` speak to them only through
   `vde-helper mice` (`vde-mice`), never opening `hidraw` in the session. Settings (`pages/pointing/mice.rs`) lists mice when the page comes into sight and when `hidraw` uevents
-  arrive (`vde-status`'s `Uevents`), never on a clock; every errand runs off the drawing thread, slider drags coalesce to at most one queued latest value while a write is in flight,
-  settings are written only after the helper confirms the value (so `vde-portal` sees the mouse already at that value and never applies it twice), and troubles or onboard-memory
-  control are shown inline on that mouse's card with the value the mouse really holds.
+  arrive (`vde-status`'s `Uevents`), never on a clock; every errand runs off the drawing thread. Mice whose `DpiStorage::takes_changes()` holds (`Host` and `DeviceMemoryOnly`) are
+  changeable while `OnboardMemory` offers switching to host control. For `Host`, slider drags write live and coalesce to at most one queued latest value while a write is in flight;
+  for `DeviceMemoryOnly`, the slider sets `Number::is_said_at_the_end` so a drag writes at most once on release and never writes a value the mouse already holds. Step controls are
+  bounded by `max_steps` and hidden when `max_steps == 1` (writing only `SetDpi`, never `SetSteps`). Where `current_known` is false, Settings shows its kept value from `[mice]` or a
+  dash with a muted slider and no chosen step until the person picks one, and labels `Unconfirmed` writes as set rather than read back. Settings are written only after the helper
+  answers, and troubles (including retryable `Busy`) or onboard-memory control are shown inline on that mouse's card with the value the mouse really holds.
 
 ## Gamepads
 

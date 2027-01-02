@@ -2,18 +2,18 @@ use std::{rc::Rc, thread};
 
 use vde_config::{MOST_MOUSE_STEPS, MouseSettings, Settings};
 use vde_toolkit::{
-    Area, Choice, Desk, DropDown, Element, Ground, Offer, Offers, Post, Stroke, Tone, Wide,
+    Area, Choice, Desk, DropDown, Element, Ground, Offer, Offers, Post, Stroke, Text, Tone, Wide,
     in_a_card,
-    widgets::{Icon, Number},
+    widgets::{Icon, Number, Size},
 };
 use vde_work::{
-    DpiChoices, DpiState, DpiStorage, ListedMouse, Mouse, MouseAddress, MouseDone, MouseErrand,
-    MouseTrouble, ProfileControl, UnsupportedMouse,
+    DpiChoices, DpiState, DpiStorage, ListedMouse, Mouse, MouseAddress, MouseConfirmation,
+    MouseDone, MouseErrand, MouseTrouble, MouseWriteTarget, ProfileControl, UnsupportedMouse,
 };
 
 use super::{
     door::{Door, Watching},
-    feel::{self, Feel},
+    feel::{self, Feel, FeelDpi},
     said,
 };
 use crate::{
@@ -68,11 +68,34 @@ struct TroubleSeen {
     errand: MouseErrand,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ValueState {
+    Read(u16),
+    Kept(u16),
+    SetUnconfirmed(u16),
+    Unknown,
+}
+
+impl ValueState {
+    const fn value(self) -> Option<u16> {
+        match self {
+            Self::Read(value) | Self::Kept(value) | Self::SetUnconfirmed(value) => Some(value),
+            Self::Unknown => None,
+        }
+    }
+
+    const fn is_unconfirmed(self) -> bool {
+        matches!(self, Self::SetUnconfirmed(_))
+    }
+}
+
 #[derive(Clone, Debug)]
 struct ShownMouse {
     mouse: Mouse,
     steps: Vec<u16>,
-    active: usize,
+    active: Option<usize>,
+    dpi_value: ValueState,
+    rate_value: ValueState,
     previous_dpi: Option<u16>,
     draft_dpi: Option<u16>,
     in_flight: Option<InFlight>,
@@ -284,17 +307,35 @@ impl Mice {
                         _ => None,
                     });
                     let saved = mouse.stable_id().and_then(|id| settings.mice.get(&id));
-                    let (steps, active) = mouse
-                        .dpi
-                        .as_ref()
-                        .map_or((Vec::new(), 0), |dpi| initial_steps(dpi, saved));
+
+                    let dpi_value = mouse.dpi.as_ref().map_or(ValueState::Unknown, |dpi| {
+                        initial_dpi_value(dpi, saved, prior.as_ref().map(|p| p.dpi_value))
+                    });
+                    let rate_value =
+                        mouse
+                            .report_rate
+                            .as_ref()
+                            .map_or(ValueState::Unknown, |rate| {
+                                initial_rate_value(
+                                    rate,
+                                    saved,
+                                    prior.as_ref().map(|p| p.rate_value),
+                                )
+                            });
+                    let (steps, active) = mouse.dpi.as_ref().map_or((Vec::new(), None), |dpi| {
+                        initial_steps(dpi, saved, dpi_value.value())
+                    });
                     let had_onboard = matches!(mouse.storage, DpiStorage::OnboardMemory { .. })
                         || prior.as_ref().is_some_and(|p| p.had_onboard_memory);
 
-                    let previous_dpi = prior
-                        .as_ref()
-                        .and_then(|p| p.previous_dpi)
-                        .or_else(|| default_comparison_dpi(&steps, active, mouse.dpi.as_ref()));
+                    let previous_dpi = prior.as_ref().and_then(|p| p.previous_dpi).or_else(|| {
+                        default_comparison_dpi(
+                            &steps,
+                            active,
+                            dpi_value.value(),
+                            mouse.dpi.as_ref(),
+                        )
+                    });
 
                     let in_flight = prior.as_ref().and_then(|p| p.in_flight);
                     let queued_dpi = prior.as_ref().and_then(|p| p.queued_dpi);
@@ -305,6 +346,8 @@ impl Mice {
                         mouse,
                         steps,
                         active,
+                        dpi_value,
+                        rate_value,
                         previous_dpi,
                         draft_dpi: None,
                         in_flight,
@@ -338,15 +381,22 @@ impl Mice {
                 return;
             };
 
-            if entry.mouse.storage != DpiStorage::Host
-                || entry.in_flight.is_some()
+            if !entry.mouse.storage.takes_changes() || entry.in_flight.is_some() {
+                return;
+            }
+
+            let Some(dpi_state) = &entry.mouse.dpi else {
+                return;
+            };
+
+            if max_steps_of(dpi_state) <= 1
                 || index >= entry.steps.len()
-                || index == entry.active
+                || entry.active == Some(index)
             {
                 return;
             }
 
-            if let Some(current) = entry.mouse.dpi.as_ref().map(|dpi| dpi.current) {
+            if let Some(current) = entry.dpi_value.value() {
                 entry.previous_dpi = Some(current);
             }
 
@@ -371,7 +421,7 @@ impl Mice {
                 return;
             };
 
-            if entry.mouse.storage != DpiStorage::Host {
+            if !entry.mouse.storage.takes_changes() {
                 return;
             }
 
@@ -389,7 +439,7 @@ impl Mice {
                 return;
             }
 
-            if snapped == dpi_state.current {
+            if entry.dpi_value.value() == Some(snapped) {
                 entry.draft_dpi = None;
                 return;
             }
@@ -409,22 +459,31 @@ impl Mice {
                 return;
             };
 
-            if entry.mouse.storage != DpiStorage::Host || entry.in_flight.is_some() {
+            if !entry.mouse.storage.takes_changes() || entry.in_flight.is_some() {
                 return;
             }
 
             let Some(dpi_state) = &entry.mouse.dpi else {
                 return;
             };
-            let (steps, active) = in_order(&entry.steps, entry.active);
+            let limit = max_steps_of(dpi_state);
+
+            if limit <= 1 {
+                return;
+            }
+
+            let (steps, active) = in_order(&entry.steps, entry.active.unwrap_or(0));
 
             let Some((next_steps, new_active)) =
-                next_new_step(&dpi_state.supported, &steps, active)
+                next_new_step(&dpi_state.supported, &steps, active, limit)
             else {
                 return;
             };
 
-            entry.previous_dpi = Some(dpi_state.current);
+            if let Some(current) = entry.dpi_value.value() {
+                entry.previous_dpi = Some(current);
+            }
+
             entry.queued_dpi = None;
             entry.draft_dpi = Some(next_steps[new_active]);
 
@@ -444,17 +503,29 @@ impl Mice {
                 return;
             };
 
-            if entry.mouse.storage != DpiStorage::Host || entry.in_flight.is_some() {
+            if !entry.mouse.storage.takes_changes() || entry.in_flight.is_some() {
                 return;
             }
 
-            let (steps, active) = in_order(&entry.steps, entry.active);
+            let Some(dpi_state) = &entry.mouse.dpi else {
+                return;
+            };
+
+            if max_steps_of(dpi_state) <= 1 {
+                return;
+            }
+
+            let Some(active_index) = entry.active else {
+                return;
+            };
+
+            let (steps, active) = in_order(&entry.steps, active_index);
 
             let Some((next_steps, new_active)) = remove_active_step(&steps, active) else {
                 return;
             };
 
-            if let Some(current) = entry.mouse.dpi.as_ref().map(|dpi| dpi.current) {
+            if let Some(current) = entry.dpi_value.value() {
                 entry.previous_dpi = Some(current);
             }
 
@@ -477,7 +548,7 @@ impl Mice {
                 return;
             };
 
-            if entry.mouse.storage != DpiStorage::Host || entry.in_flight.is_some() {
+            if !entry.mouse.storage.takes_changes() || entry.in_flight.is_some() {
                 return;
             }
 
@@ -485,7 +556,7 @@ impl Mice {
                 return;
             };
 
-            if rate.current_hz == hz || !rate.supported_hz.contains(&hz) {
+            if entry.rate_value.value() == Some(hz) || !rate.supported_hz.contains(&hz) {
                 return;
             }
 
@@ -599,16 +670,43 @@ impl Mice {
                 Ok(MouseDone::DpiSet(applied)) => {
                     entry.trouble = None;
 
-                    if let Some(dpi) = &mut entry.mouse.dpi {
-                        if dpi.current != applied.current {
-                            entry.previous_dpi = Some(dpi.current);
-                        }
-
-                        dpi.current = applied.current;
+                    if let Some(old) = entry.dpi_value.value()
+                        && old != applied.current
+                    {
+                        entry.previous_dpi = Some(old);
                     }
 
-                    if let Some(step) = entry.steps.get_mut(entry.active) {
+                    let limit = entry.mouse.dpi.as_ref().map_or(1, max_steps_of);
+
+                    if let Some(dpi) = &mut entry.mouse.dpi
+                        && applied.confirmation == MouseConfirmation::Confirmed
+                    {
+                        dpi.current = applied.current;
+                        dpi.current_known = true;
+                    }
+
+                    entry.dpi_value = match applied.confirmation {
+                        MouseConfirmation::Confirmed => ValueState::Read(applied.current),
+
+                        MouseConfirmation::Unconfirmed => {
+                            ValueState::SetUnconfirmed(applied.current)
+                        }
+                    };
+
+                    if limit <= 1 {
+                        entry.steps = vec![applied.current];
+                        entry.active = Some(0);
+                    } else if let Some(active) = entry.active
+                        && let Some(step) = entry.steps.get_mut(active)
+                    {
                         *step = applied.current;
+                    } else {
+                        sync_steps_after_dpi(
+                            &mut entry.steps,
+                            &mut entry.active,
+                            applied.current,
+                            limit,
+                        );
                     }
 
                     if entry.queued_dpi.is_none() {
@@ -622,26 +720,48 @@ impl Mice {
                     entry.trouble = None;
                     entry.draft_dpi = None;
 
-                    if let Some(dpi) = &mut entry.mouse.dpi {
-                        if dpi.current != applied.current {
-                            entry.previous_dpi = Some(dpi.current);
-                        }
-
-                        dpi.current = applied.current;
+                    if let Some(old) = entry.dpi_value.value()
+                        && old != applied.current
+                    {
+                        entry.previous_dpi = Some(old);
                     }
 
+                    if let Some(dpi) = &mut entry.mouse.dpi
+                        && applied.confirmation == MouseConfirmation::Confirmed
+                    {
+                        dpi.current = applied.current;
+                        dpi.current_known = true;
+                    }
+
+                    entry.dpi_value = match applied.confirmation {
+                        MouseConfirmation::Confirmed => ValueState::Read(applied.current),
+
+                        MouseConfirmation::Unconfirmed => {
+                            ValueState::SetUnconfirmed(applied.current)
+                        }
+                    };
                     entry.steps = applied.steps;
-                    entry.active = applied.active;
+                    entry.active = Some(applied.active);
                     entry.is_unkept = true;
                 }
 
                 Ok(MouseDone::ReportRateSet(applied)) => {
                     entry.trouble = None;
 
-                    if let Some(rate) = &mut entry.mouse.report_rate {
+                    if let Some(rate) = &mut entry.mouse.report_rate
+                        && applied.confirmation == MouseConfirmation::Confirmed
+                    {
                         rate.current_hz = applied.current_hz;
+                        rate.current_known = true;
                     }
 
+                    entry.rate_value = match applied.confirmation {
+                        MouseConfirmation::Confirmed => ValueState::Read(applied.current_hz),
+
+                        MouseConfirmation::Unconfirmed => {
+                            ValueState::SetUnconfirmed(applied.current_hz)
+                        }
+                    };
                     change = keep_rate_change(&entry.mouse, applied.current_hz);
                 }
 
@@ -666,7 +786,22 @@ impl Mice {
                     entry.mouse = mouse;
 
                     if let Some(dpi) = &entry.mouse.dpi {
-                        sync_steps_after_dpi(&mut entry.steps, &mut entry.active, dpi.current);
+                        entry.dpi_value = initial_dpi_value(dpi, None, Some(entry.dpi_value));
+
+                        if let Some(current) = entry.dpi_value.value() {
+                            sync_steps_after_dpi(
+                                &mut entry.steps,
+                                &mut entry.active,
+                                current,
+                                max_steps_of(dpi),
+                            );
+                        } else {
+                            entry.active = None;
+                        }
+                    }
+
+                    if let Some(rate) = &entry.mouse.report_rate {
+                        entry.rate_value = initial_rate_value(rate, None, Some(entry.rate_value));
                     }
                 }
 
@@ -684,18 +819,26 @@ impl Mice {
                             MouseErrand::SetReportRate { .. } => {
                                 if let Some(rate) = &mut entry.mouse.report_rate {
                                     rate.current_hz = read_back;
+                                    rate.current_known = true;
                                 }
+
+                                entry.rate_value = ValueState::Read(read_back);
                             }
 
                             MouseErrand::SetDpi { .. } | MouseErrand::SetSteps { .. } => {
+                                let limit = entry.mouse.dpi.as_ref().map_or(1, max_steps_of);
+
                                 if let Some(dpi) = &mut entry.mouse.dpi {
                                     dpi.current = read_back;
+                                    dpi.current_known = true;
                                 }
 
+                                entry.dpi_value = ValueState::Read(read_back);
                                 sync_steps_after_dpi(
                                     &mut entry.steps,
                                     &mut entry.active,
                                     read_back,
+                                    limit,
                                 );
                             }
 
@@ -706,7 +849,7 @@ impl Mice {
                             entry.had_onboard_memory = true;
                             entry.queued_dpi = None;
 
-                            if entry.mouse.storage == DpiStorage::Host {
+                            if entry.mouse.storage.takes_changes() {
                                 entry.mouse.storage = DpiStorage::OnboardMemory {
                                     active_profile: 0,
                                     profile_count: 1,
@@ -731,13 +874,9 @@ impl Mice {
                 && entry.in_flight.is_none()
                 && let Some(next_dpi) = entry.queued_dpi.take()
             {
-                let differs = entry
-                    .mouse
-                    .dpi
-                    .as_ref()
-                    .is_some_and(|dpi| dpi.current != next_dpi);
+                let differs = entry.dpi_value.value() != Some(next_dpi);
 
-                if differs && entry.mouse.storage == DpiStorage::Host {
+                if differs && entry.mouse.storage.takes_changes() {
                     entry.draft_dpi = Some(next_dpi);
                     follow_up = Some(MouseErrand::SetDpi {
                         target: address.clone(),
@@ -752,10 +891,15 @@ impl Mice {
                 && change.is_none()
                 && std::mem::take(&mut entry.is_unkept)
                 && let Some(dpi) = &entry.mouse.dpi
+                && let Some(current) = entry.dpi_value.value()
             {
-                let (steps, active) = in_order(&entry.steps, entry.active);
+                if max_steps_of(dpi) <= 1 {
+                    change = keep_dpi_change(&entry.mouse, &[], None, current);
+                } else {
+                    let (steps, active) = in_order(&entry.steps, entry.active.unwrap_or(0));
 
-                change = keep_dpi_change(&entry.mouse, &steps, active, dpi.current);
+                    change = keep_dpi_change(&entry.mouse, &steps, Some(active), current);
+                }
             }
         }
 
@@ -846,11 +990,19 @@ fn fill_supported(sheet: &mut Sheet, shown: &ShownMouse, is_narrow: bool, is_lar
         ));
     }
 
-    let controls_enabled = mouse.storage == DpiStorage::Host;
+    let controls_enabled = mouse.storage.takes_changes();
 
     if let Some(dpi) = &mouse.dpi {
-        let shown_dpi = shown.draft_dpi.unwrap_or(dpi.current);
-        let steps_row = steps_strip(shown, dpi, controls_enabled, is_narrow);
+        let shown_dpi = shown.draft_dpi.or_else(|| shown.dpi_value.value());
+        let feel_dpi = match shown_dpi {
+            None => FeelDpi::Unknown,
+
+            Some(value) if shown.draft_dpi.is_none() && shown.dpi_value.is_unconfirmed() => {
+                FeelDpi::Set(value)
+            }
+
+            Some(value) => FeelDpi::Known(value),
+        };
         let tune_row = tuning_row(
             shown,
             dpi,
@@ -861,7 +1013,7 @@ fn fill_supported(sheet: &mut Sheet, shown: &ShownMouse, is_narrow: bool, is_lar
         let feel_pad = feel::view(
             &name,
             Feel {
-                current_dpi: shown_dpi,
+                dpi: feel_dpi,
                 previous_dpi: shown.previous_dpi,
                 pointer: shown.feel_pointer,
             },
@@ -873,13 +1025,18 @@ fn fill_supported(sheet: &mut Sheet, shown: &ShownMouse, is_narrow: bool, is_lar
             },
         );
 
-        let dpi_block = Element::stacked(vec![
-            steps_row,
-            Element::gap(SECTION_GAP),
-            tune_row,
-            Element::gap(SECTION_GAP),
-            feel_pad,
-        ]);
+        let mut rows = Vec::new();
+
+        if max_steps_of(dpi) > 1 {
+            rows.push(steps_strip(shown, dpi, controls_enabled, is_narrow));
+            rows.push(Element::gap(SECTION_GAP));
+        }
+
+        rows.push(tune_row);
+        rows.push(Element::gap(SECTION_GAP));
+        rows.push(feel_pad);
+
+        let dpi_block = Element::stacked(rows);
 
         parts.push(if controls_enabled {
             dpi_block
@@ -887,7 +1044,7 @@ fn fill_supported(sheet: &mut Sheet, shown: &ShownMouse, is_narrow: bool, is_lar
             Element::Off(Box::new(dpi_block))
         });
     } else if let Some(rate) = &mouse.report_rate {
-        let rate_control = report_rate_control(mouse, rate, controls_enabled);
+        let rate_control = report_rate_control(mouse, rate, shown.rate_value, controls_enabled);
 
         parts.push(if controls_enabled {
             rate_control
@@ -1007,11 +1164,19 @@ fn steps_strip(
     is_narrow: bool,
 ) -> Element<Message> {
     let address = &shown.mouse.address;
-    let can_remove = enabled && shown.in_flight.is_none() && shown.steps.len() > 1;
+    let limit = max_steps_of(dpi);
+    let can_remove =
+        enabled && shown.in_flight.is_none() && shown.steps.len() > 1 && shown.active.is_some();
     let can_add = enabled
         && shown.in_flight.is_none()
-        && shown.steps.len() < MOST_MOUSE_STEPS
-        && next_new_step(&dpi.supported, &shown.steps, shown.active).is_some();
+        && shown.steps.len() < limit
+        && next_new_step(
+            &dpi.supported,
+            &shown.steps,
+            shown.active.unwrap_or(0),
+            limit,
+        )
+        .is_some();
 
     let remove = Element::icon(
         Icon::Minus,
@@ -1038,18 +1203,18 @@ fn steps_strip(
         let mid = shown.steps.len().div_ceil(2);
         let first = Element::Tiles(
             make_choices(0..mid),
-            (shown.active < mid).then_some(shown.active),
+            shown.active.filter(|&active| active < mid),
         )
         .called(words::pointing_dpi_active_step());
         let second = Element::Tiles(
             make_choices(mid..shown.steps.len()),
-            shown.active.checked_sub(mid),
+            shown.active.and_then(|active| active.checked_sub(mid)),
         )
         .called(words::pointing_dpi_active_step());
 
         Element::stacked(vec![first, Element::gap(6.0), second])
     } else {
-        Element::Tiles(make_choices(0..shown.steps.len()), Some(shown.active))
+        Element::Tiles(make_choices(0..shown.steps.len()), shown.active)
             .called(words::pointing_dpi_active_step())
     };
 
@@ -1059,43 +1224,76 @@ fn steps_strip(
 fn tuning_row(
     shown: &ShownMouse,
     dpi: &DpiState,
-    shown_dpi: u16,
+    shown_dpi: Option<u16>,
     enabled: bool,
     is_narrow: bool,
 ) -> Element<Message> {
     let mouse = &shown.mouse;
     let name = said::clean_shown(&mouse.name);
-    let (least, most, step) = slider_bounds(&dpi.supported, shown_dpi);
+    let slider_value = shown_dpi.unwrap_or_else(|| sensible_slider_dpi(dpi));
+    let (least, most, step) = slider_bounds(&dpi.supported, slider_value);
     let address = mouse.address.clone();
+    let writes_lasting =
+        mouse.storage.writes_lasting_memory() || dpi.writes_to == MouseWriteTarget::DeviceMemory;
 
-    let slider = Element::Slider(
-        Number {
-            value: f64::from(shown_dpi),
-            least: f64::from(least),
-            most: f64::from(most),
-            step: f64::from(step),
-            unit: "DPI",
-            is_whole: true,
-            is_slid: true,
-            is_said_at_the_end: false,
-        },
-        Rc::new(move |value| message(Asked::SlideDpi(address.clone(), value))),
-    )
-    .called(words::pointing_dpi_slider_name(&name));
+    let number = Number {
+        value: f64::from(slider_value),
+        least: f64::from(least),
+        most: f64::from(most),
+        step: f64::from(step),
+        unit: "DPI",
+        is_whole: true,
+        is_slid: true,
+        is_said_at_the_end: writes_lasting,
+    };
+    let slid = Rc::new(move |value| message(Asked::SlideDpi(address.clone(), value)));
+    let slider_name = words::pointing_dpi_slider_name(&name);
+
+    let slider = match shown_dpi {
+        None => Element::apart(
+            8,
+            vec![
+                Element::MutedTrack(number, slid).called(slider_name),
+                Element::Text(Text {
+                    text: words::pointing_dpi_unknown().to_owned(),
+                    size: Size::Plain,
+                    tone: Tone::Faint,
+                    is_bold: false,
+                }),
+            ],
+        ),
+
+        Some(value) if shown.draft_dpi.is_none() && shown.dpi_value.is_unconfirmed() => {
+            Element::apart(
+                8,
+                vec![
+                    Element::Track(number, slid).called(slider_name),
+                    Element::Text(Text {
+                        text: said::dpi_label_set(value),
+                        size: Size::Plain,
+                        tone: Tone::Plain,
+                        is_bold: false,
+                    }),
+                ],
+            )
+        }
+
+        Some(_) => Element::Slider(number, slid).called(slider_name),
+    };
+
+    let row_label = if max_steps_of(dpi) > 1 {
+        words::pointing_dpi_active_step()
+    } else {
+        words::pointing_dpi_label()
+    };
 
     let slider_part = if is_narrow {
-        Element::apart(
-            10,
-            vec![
-                in_a_card::small(words::pointing_dpi_active_step(), Tone::Faint),
-                slider,
-            ],
-        )
+        Element::apart(10, vec![in_a_card::small(row_label, Tone::Faint), slider])
     } else {
         Element::apart(
             10,
             vec![
-                in_a_card::small(words::pointing_dpi_active_step(), Tone::Faint),
+                in_a_card::small(row_label, Tone::Faint),
                 Area {
                     wide: Wide::Fixed(SLIDER_WIDE),
                     ..Area::of(format!("dpi slider {}", mouse.address.node), slider)
@@ -1113,7 +1311,7 @@ fn tuning_row(
         return slider_part;
     }
 
-    let rate_part = report_rate_control(mouse, rate, enabled);
+    let rate_part = report_rate_control(mouse, rate, shown.rate_value, enabled);
 
     if is_narrow {
         Element::stacked(vec![slider_part, Element::gap(8.0), rate_part])
@@ -1125,13 +1323,19 @@ fn tuning_row(
 fn report_rate_control(
     mouse: &Mouse,
     rate: &vde_work::ReportRateState,
+    rate_value: ValueState,
     _enabled: bool,
 ) -> Element<Message> {
     let address = mouse.address.clone();
-    let chosen = rate
-        .supported_hz
-        .iter()
-        .position(|&hz| hz == rate.current_hz);
+    let (chosen, unless_chosen) = match rate_value {
+        ValueState::Read(hz) | ValueState::Kept(hz) => (
+            rate.supported_hz.iter().position(|&item| item == hz),
+            said::hz_label(hz),
+        ),
+
+        ValueState::SetUnconfirmed(hz) => (None, said::hz_label_set(hz)),
+        ValueState::Unknown => (None, words::pointing_dpi_unknown().to_owned()),
+    };
     let all: Vec<Offer<Message>> = rate
         .supported_hz
         .iter()
@@ -1149,7 +1353,7 @@ fn report_rate_control(
         offers: Offers {
             all,
             chosen,
-            unless_chosen: said::hz_label(rate.current_hz),
+            unless_chosen,
         },
     });
 
@@ -1162,42 +1366,137 @@ fn report_rate_control(
     )
 }
 
-fn initial_steps(dpi: &DpiState, saved: Option<&MouseSettings>) -> (Vec<u16>, usize) {
+fn max_steps_of(dpi: &DpiState) -> usize {
+    usize::from(dpi.max_steps).clamp(1, MOST_MOUSE_STEPS)
+}
+
+fn initial_dpi_value(
+    dpi: &DpiState,
+    saved: Option<&MouseSettings>,
+    prior: Option<ValueState>,
+) -> ValueState {
+    if dpi.current_known {
+        return ValueState::Read(dpi.current);
+    }
+
+    if let Some(kept) = saved
+        .and_then(MouseSettings::chosen_dpi)
+        .filter(|&value| dpi.supported.contains(value))
+    {
+        return ValueState::Kept(kept);
+    }
+
+    if let Some(ValueState::SetUnconfirmed(value)) = prior
+        && dpi.supported.contains(value)
+    {
+        return ValueState::SetUnconfirmed(value);
+    }
+
+    ValueState::Unknown
+}
+
+fn initial_rate_value(
+    rate: &vde_work::ReportRateState,
+    saved: Option<&MouseSettings>,
+    prior: Option<ValueState>,
+) -> ValueState {
+    if rate.current_known {
+        return ValueState::Read(rate.current_hz);
+    }
+
+    if let Some(kept) = saved
+        .and_then(MouseSettings::chosen_report_rate)
+        .filter(|hz| rate.supported_hz.contains(hz))
+    {
+        return ValueState::Kept(kept);
+    }
+
+    if let Some(ValueState::SetUnconfirmed(hz)) = prior
+        && rate.supported_hz.contains(&hz)
+    {
+        return ValueState::SetUnconfirmed(hz);
+    }
+
+    ValueState::Unknown
+}
+
+fn sensible_slider_dpi(dpi: &DpiState) -> u16 {
+    if let Some(def) = dpi.default.filter(|&value| dpi.supported.contains(value)) {
+        return def;
+    }
+
+    for candidate in [800, 1000, 1600, 400] {
+        if dpi.supported.contains(candidate) {
+            return candidate;
+        }
+    }
+
+    let min = dpi.supported.min().unwrap_or(800);
+    let max = dpi.supported.max().unwrap_or(min).max(min);
+
+    let mid = min + (max - min) / 2;
+
+    snap_dpi(&dpi.supported, f64::from(mid)).unwrap_or(min)
+}
+
+fn initial_steps(
+    dpi: &DpiState,
+    saved: Option<&MouseSettings>,
+    current: Option<u16>,
+) -> (Vec<u16>, Option<usize>) {
+    let limit = max_steps_of(dpi);
+
+    if limit <= 1 {
+        return match current {
+            Some(value) => (vec![value], Some(0)),
+            None => (Vec::new(), None),
+        };
+    }
+
     let mut steps: Vec<u16> = saved
         .map(MouseSettings::chosen_steps)
         .unwrap_or_default()
         .into_iter()
         .filter(|&step| dpi.supported.contains(step))
+        .take(limit)
         .collect();
 
     if steps.is_empty() {
-        steps = default_steps(&dpi.supported, dpi.current, dpi.default);
+        steps = default_steps(&dpi.supported, current, dpi.default, limit);
     }
 
-    if let Some(pos) = steps.iter().position(|&step| step == dpi.current) {
-        return (steps, pos);
+    let Some(current) = current else {
+        return (steps, None);
+    };
+
+    if let Some(pos) = steps.iter().position(|&step| step == current) {
+        return (steps, Some(pos));
     }
 
-    if steps.len() < MOST_MOUSE_STEPS {
-        steps.push(dpi.current);
+    if steps.len() < limit {
+        steps.push(current);
         steps.sort_unstable();
         steps.dedup();
     } else if let Some(first) = steps.first_mut() {
-        *first = dpi.current;
+        *first = current;
         steps.sort_unstable();
         steps.dedup();
     }
 
-    let active = steps
-        .iter()
-        .position(|&step| step == dpi.current)
-        .unwrap_or(0);
+    let active = steps.iter().position(|&step| step == current).unwrap_or(0);
 
-    (steps, active)
+    (steps, Some(active))
 }
 
-fn default_steps(supported: &DpiChoices, current: u16, default: Option<u16>) -> Vec<u16> {
+fn default_steps(
+    supported: &DpiChoices,
+    current: Option<u16>,
+    default: Option<u16>,
+    limit: usize,
+) -> Vec<u16> {
+    let limit = limit.clamp(1, MOST_MOUSE_STEPS);
     let mut steps = Vec::new();
+    let presets = [800, 1600, 400, 3200, 6400];
 
     match supported {
         DpiChoices::List(values) => {
@@ -1206,23 +1505,31 @@ fn default_steps(supported: &DpiChoices, current: u16, default: Option<u16>) -> 
             valid.sort_unstable();
             valid.dedup();
 
-            if valid.len() <= 5 {
+            if valid.len() <= limit.min(5) {
                 steps = valid;
             } else {
-                for preset in [400, 800, 1600, 3200, 6400] {
+                for preset in presets {
+                    if steps.len() >= limit {
+                        break;
+                    }
+
                     if valid.contains(&preset) {
                         steps.push(preset);
                     }
                 }
 
                 if steps.is_empty() {
-                    steps.extend(valid.iter().copied().take(4));
+                    steps.extend(valid.iter().copied().take(limit.min(4)));
                 }
             }
         }
 
         DpiChoices::Range(_) | DpiChoices::Ranges(_) => {
-            for preset in [400, 800, 1600, 3200, 6400] {
+            for preset in presets {
+                if steps.len() >= limit {
+                    break;
+                }
+
                 if supported.contains(preset) {
                     steps.push(preset);
                 }
@@ -1230,22 +1537,29 @@ fn default_steps(supported: &DpiChoices, current: u16, default: Option<u16>) -> 
 
             if let Some(def) = default.filter(|&d| supported.contains(d))
                 && !steps.contains(&def)
-                && steps.len() < 5
+                && steps.len() < limit.min(5)
             {
                 steps.push(def);
             }
         }
     }
 
-    if !steps.contains(&current) {
-        steps.push(current);
+    if let Some(current) = current
+        && !steps.contains(&current)
+    {
+        if steps.len() < limit {
+            steps.push(current);
+        } else if let Some(last) = steps.last_mut() {
+            *last = current;
+        }
     }
 
     steps.sort_unstable();
     steps.dedup();
-    steps.truncate(MOST_MOUSE_STEPS);
+    steps.truncate(limit);
 
-    if !steps.contains(&current)
+    if let Some(current) = current
+        && !steps.contains(&current)
         && let Some(last) = steps.last_mut()
     {
         *last = current;
@@ -1256,10 +1570,17 @@ fn default_steps(supported: &DpiChoices, current: u16, default: Option<u16>) -> 
     steps
 }
 
-fn default_comparison_dpi(steps: &[u16], active: usize, dpi: Option<&DpiState>) -> Option<u16> {
-    let current = dpi?.current;
+fn default_comparison_dpi(
+    steps: &[u16],
+    active: Option<usize>,
+    current: Option<u16>,
+    dpi: Option<&DpiState>,
+) -> Option<u16> {
+    let current = current?;
 
-    if active > 0 {
+    if let Some(active) = active
+        && active > 0
+    {
         return steps.get(active - 1).copied().filter(|&v| v != current);
     }
 
@@ -1348,8 +1669,11 @@ pub fn next_new_step(
     supported: &DpiChoices,
     steps: &[u16],
     active: usize,
+    limit: usize,
 ) -> Option<(Vec<u16>, usize)> {
-    if steps.len() >= MOST_MOUSE_STEPS {
+    let limit = limit.clamp(1, MOST_MOUSE_STEPS);
+
+    if steps.len() >= limit {
         return None;
     }
 
@@ -1453,21 +1777,48 @@ fn in_order(steps: &[u16], active: usize) -> (Vec<u16>, usize) {
     (ordered, active)
 }
 
-fn sync_steps_after_dpi(steps: &mut Vec<u16>, active: &mut usize, current: u16) {
-    if let Some(existing) = steps.iter().position(|&step| step == current) {
-        *active = existing;
+fn sync_steps_after_dpi(
+    steps: &mut Vec<u16>,
+    active: &mut Option<usize>,
+    current: u16,
+    limit: usize,
+) {
+    let limit = limit.clamp(1, MOST_MOUSE_STEPS);
+
+    if limit <= 1 {
+        *steps = vec![current];
+        *active = Some(0);
         return;
     }
 
-    if let Some(slot) = steps.get_mut(*active) {
+    if let Some(existing) = steps.iter().position(|&step| step == current) {
+        *active = Some(existing);
+        return;
+    }
+
+    if let Some(index) = *active
+        && let Some(slot) = steps.get_mut(index)
+    {
         *slot = current;
-    } else if steps.len() < MOST_MOUSE_STEPS {
+    } else if steps.len() < limit {
         steps.push(current);
-        *active = steps.len() - 1;
+        steps.sort_unstable();
+        steps.dedup();
+        *active = steps.iter().position(|&step| step == current);
+    } else if let Some(slot) = steps.first_mut() {
+        *slot = current;
+        steps.sort_unstable();
+        steps.dedup();
+        *active = steps.iter().position(|&step| step == current);
     }
 }
 
-fn keep_dpi_change(mouse: &Mouse, steps: &[u16], active: usize, dpi: u16) -> Option<Change> {
+fn keep_dpi_change(
+    mouse: &Mouse,
+    steps: &[u16],
+    active: Option<usize>,
+    dpi: u16,
+) -> Option<Change> {
     let stable_id = mouse.stable_id()?;
     let steps = steps.to_vec();
 
@@ -1476,7 +1827,7 @@ fn keep_dpi_change(mouse: &Mouse, steps: &[u16], active: usize, dpi: u16) -> Opt
 
         entry.dpi = Some(dpi);
         entry.steps = steps.clone();
-        entry.active_step = Some(active);
+        entry.active_step = active;
     }))
 }
 

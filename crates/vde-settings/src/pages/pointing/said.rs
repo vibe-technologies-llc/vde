@@ -118,8 +118,16 @@ pub fn dpi_label(dpi: u16) -> String {
     words::pointing_dpi_value(dpi_number(dpi))
 }
 
+pub fn dpi_label_set(dpi: u16) -> String {
+    words::pointing_dpi_value_set(dpi_number(dpi))
+}
+
 pub fn hz_label(hz: u16) -> String {
     words::pointing_dpi_hz(numbers().whole(u64::from(hz)))
+}
+
+pub fn hz_label_set(hz: u16) -> String {
+    words::pointing_dpi_hz_set(numbers().whole(u64::from(hz)))
 }
 
 pub fn ratio_text(current: u16, previous: u16) -> String {
@@ -131,6 +139,7 @@ pub fn ratio_text(current: u16, previous: u16) -> String {
 pub fn trouble_text(trouble: MouseTrouble, errand: &MouseErrand) -> String {
     match trouble {
         MouseTrouble::Asleep => words::pointing_dpi_trouble_asleep().to_owned(),
+        MouseTrouble::Busy => words::pointing_dpi_trouble_busy().to_owned(),
 
         MouseTrouble::Gone | MouseTrouble::NotFound => {
             words::pointing_dpi_trouble_gone().to_owned()
@@ -161,7 +170,7 @@ pub fn trouble_text(trouble: MouseTrouble, errand: &MouseErrand) -> String {
 pub const fn can_retry(trouble: MouseTrouble) -> bool {
     matches!(
         trouble,
-        MouseTrouble::Asleep | MouseTrouble::NoAnswerInTime | MouseTrouble::Io
+        MouseTrouble::Asleep | MouseTrouble::Busy | MouseTrouble::NoAnswerInTime | MouseTrouble::Io
     )
 }
 
