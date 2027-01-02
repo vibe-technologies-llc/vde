@@ -295,7 +295,11 @@ In the order they are built:
 - [S] The line of `vde-tether` on a real Windows: the first run of its job in CI, the question of the firewall, whether the computer is found with a VPN or several cards, and a folder that OneDrive keeps, whose
   folders it may mark as links, which are then refused. So far it is tried under Wine.
 - [L] `phones/windows`: the app, one page about the computer as on the phones: paired by a code that is typed or pasted, as a PC has no camera to scan with, files and links both ways with an entry "Send to" in the Explorer, text of the
-  clipboard, notices of what arrived, a sign beside the clock, begun with the session if wanted, and an installer. What it is drawn with is settled first, and its look is chosen by the user from drawings.
+  clipboard, notices of what arrived, a sign beside the clock, begun with the session if wanted, and an installer. Settled: one narrow
+  column of 440 × 680 on Mica, with the transfers and the settings behind a back arrow, and Rust with WinUI 3 through Microsoft's `windows-reactor`, which calls the line of `vde-tether` without UniFFI. That crate is a preview, so its
+  version is pinned; 0.101.0 has the sign beside the clock, Mica, dropped files and names for screen readers, and its example builds here for `x86_64-pc-windows-gnu`, but was not run on Windows. C# with WinUI 3 is what is left if it
+  proves too rough. To mind: a value WinUI refuses ends the process (microsoft/windows-rs#5551), and files dropped along with text come without the text (#5619). First a small one with the window, the sign and the pairing, tried on a
+  real Windows. To be looked up before the installer: whether the terms of the Windows App Runtime let it be shipped beside AGPL code, or whether it is only installed from Microsoft.
 - [S] `vde-phones` tried with a real phone and with a PC: pairing, files both ways, and a firewall that keeps port 23833 shut. So far it is tried over the loopback with the phone's own side of `vde-tether`.
 - [S] The notices of an Android phone tried with a real phone: with pictures, answered, put away on either side, secret ones at the lock, and none that is new while the phone is looked at.
 - [S] What plays on either side and the pause for a call tried with a real phone: covers, seeking, volume, two players at once, and a call by the phone as well as one by an app. So far it is tried over the loopback.
