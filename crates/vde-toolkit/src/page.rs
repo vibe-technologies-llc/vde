@@ -1327,7 +1327,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 self.on.left(rect, &text.text, ink);
             }
 
-            Element::Prose(text) => self.draw_prose(text, rect),
+            Element::Prose(text) => {
+                self.draw_prose(text, line_height(text.size, self.on.measure), rect);
+            }
+
+            Element::CloseProse(text) => {
+                self.draw_prose(text, close_line_height(text.size, self.on.measure), rect);
+            }
+
             Element::Centred(text) => self.draw_centred_prose(text, rect),
             Element::Words(words) => self.draw_name_and_about(words, rect),
             Element::Picture(picture, _) => self.on.picture(rect, picture),
@@ -2871,9 +2878,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         }
     }
 
-    fn draw_prose(&mut self, text: &Text, rect: Rect) {
+    fn draw_prose(&mut self, text: &Text, height: f32, rect: Rect) {
         let ink = self.ink_of(text);
-        let height = line_height(text.size, self.on.measure);
 
         for (place, line) in lines_of_prose(text, rect.width, self.on.measure)
             .iter()
@@ -4330,6 +4336,12 @@ fn tall_of_its_letters<M>(element: &Element<M>, measure: &Measure) -> f32 {
     }
 }
 
+fn close_line_height(size: Size, measure: &Measure) -> f32 {
+    const CLOSE: f32 = 1.0;
+
+    measure.letters(size).height + measure.of(CLOSE)
+}
+
 fn lines_of_words(words: &Words, measure: &Measure) -> (f32, f32) {
     const CLOSE: f32 = 1.5;
 
@@ -4819,6 +4831,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         }
 
         Element::Prose(_)
+        | Element::CloseProse(_)
         | Element::Centred(_)
         | Element::Words(_)
         | Element::Item(_)
@@ -5060,6 +5073,12 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
             let lines = lines_of_prose(text, width, measure);
 
             line_height(text.size, measure) * lines.len() as f32
+        }
+
+        Element::CloseProse(text) => {
+            let lines = lines_of_prose(text, width, measure);
+
+            close_line_height(text.size, measure) * lines.len() as f32
         }
 
         Element::Button(_)
@@ -6500,6 +6519,24 @@ mod tests {
 
         assert!(page(&Element::prose(long, Tone::Plain), 0.0).most > 0.0);
         assert_eq!(page(&Element::prose("word", Tone::Plain), 0.0).most, 0.0);
+    }
+
+    #[test]
+    fn close_prose_has_the_lines_of_prose_with_less_between_them() {
+        let measure = Measure::like(1.0, 8.0, 17.0);
+        let text = Text {
+            text: "word ".repeat(20),
+            ..Text::default()
+        };
+
+        let tall = |element: &Element<u8>| super::tall(element, 200.0, &measure);
+        let (wide, close) = (
+            tall(&Element::Prose(text.clone())),
+            tall(&Element::CloseProse(text)),
+        );
+
+        assert!(close < wide && close > 17.0);
+        assert_eq!(wide / 21.0, close / 18.0);
     }
 
     #[test]

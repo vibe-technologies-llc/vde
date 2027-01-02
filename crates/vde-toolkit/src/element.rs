@@ -987,6 +987,7 @@ pub struct Afloat<M> {
 pub enum Element<M> {
     Text(Text),
     Prose(Text),
+    CloseProse(Text),
     Centred(Text),
     Words(Words),
     Picture(Picture, f32),
@@ -1164,6 +1165,7 @@ impl<M> fmt::Debug for Element<M> {
         match self {
             Self::Text(text) => named("Text", &text.text),
             Self::Prose(text) => named("Prose", &text.text),
+            Self::CloseProse(text) => named("CloseProse", &text.text),
             Self::Centred(text) => named("Centred", &text.text),
             Self::Words(words) => named("Words", &words.name),
             Self::Picture(picture, side) => formatter

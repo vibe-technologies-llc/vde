@@ -42,7 +42,7 @@ struct Line {
     heights: Vec<(f32, f32)>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Kept(Rc<RefCell<Option<(Look, Picture)>>>);
 
 impl Default for SoftGraph {

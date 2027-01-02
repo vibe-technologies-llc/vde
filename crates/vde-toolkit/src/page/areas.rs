@@ -237,7 +237,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             || (reaches_the_edge && ends_with_a_named_button(&area.inner));
         let beside = beside_a_last_button(&area.inner, (width, inner), self.on.measure)
             .map(|beside| above + beside)
-            .filter(|beside| lies_at_the_edge && *beside <= self.on.of(FARTHEST_FROM_THE_EDGE));
+            .filter(|beside| lies_at_the_edge && *beside <= self.on.of(FARTHEST_FROM_THE_EDGE))
+            .filter(|beside| {
+                let narrower = width + across - beside;
+
+                *beside <= across || tall(&area.inner, narrower, self.on.measure) <= inner
+            });
 
         let top = rect.y + above;
         let within = Rect::new(
@@ -267,7 +272,17 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Ground::Opened => LiesOn::WhatIsOpened,
             _ => LiesOn::Anything,
         };
+
+        if area.ground == Ground::Bar {
+            self.free_beside = across;
+        }
+
         self.draw(&area.inner, within, named((who, "within")));
+
+        if area.ground == Ground::Bar {
+            self.free_beside = 0.0;
+        }
+
         self.lies_on = lay_on;
         self.ground_ends_at = outer_end;
         self.behind = outer;
