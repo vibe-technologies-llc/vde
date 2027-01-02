@@ -21,6 +21,10 @@ Look here before an item is begun, and push a line of its own here first, so tha
   network of each program, partitions moved, drives that erase themselves, parts of apps that glide, and one pass over how all apps and the shell look.
 - Begun: displays arranged and then applied, start menu and panels in screenshots, recording and sharing stopped apart, a word where a program cannot start, `vde-pdf` (reading), Settings → VPN, the
   color picker, the keyboard on the screen and the pointer without a mouse, `vde-backup`, and for `vde-terminal` tabs on other computers, sent files and screen readers.
+- Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
+  window; Podman and Docker over their sockets (`vde-holds`), without the window; XPSNR (`vde-seeing`).
+- Begun elsewhere: Settings → VPN with all its item says, far along; the line between phone and computer (`vde-tether`) and then both phone apps; a toolkit that draws much faster, which touches `vde-toolkit`, `vde-text`, `vde-render` and
+  `vde-vk` broadly; windows, Alt+Tab, snapping, desktops and the panel tried in a virtual machine and mended; the data of `vde-weather`.
 
 ## 1. What goes wrong today
 
