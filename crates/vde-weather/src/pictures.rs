@@ -214,7 +214,7 @@ fn the_window_in_all_its_states() {
 fn the_full_page_is_laid_out_and_drawn_within_its_budget() {
     const FRAMES: usize = 90;
     const WARMING: usize = 10;
-    const BUDGET: Duration = Duration::from_micros(300);
+    const BUDGET: Duration = Duration::from_micros(if cfg!(debug_assertions) { 3000 } else { 300 });
 
     let renderer = Renderer::open_to_draw().unwrap();
     let look = Look {
