@@ -1,24 +1,44 @@
 use vde_widgets::{Coming, Entrance, Icon, Measure, Rect, mixed, named};
 
-use super::{Pen, RADIUS};
+use super::{Deed, Pen, RADIUS};
 use crate::{element::Element, heard::Label, words};
 
 const WIDE: f32 = 18.0;
 
 impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_branch(&mut self, row: &Element<M>, rect: Rect, who: u64) {
-        if let Some((list, _)) = self.picks {
-            let menu = self
-                .targets
-                .iter()
-                .find(|target| target.who == list)
-                .and_then(|target| target.menu.clone());
-            let deed = self.deed_of(None, menu.as_ref());
+        const POINTED: f32 = 0.07;
 
-            self.target(who, rect, deed, menu);
-        }
+        let Some((list, at)) = self.picks else {
+            self.draw(row, rect, named((who, "branch")));
+            return;
+        };
 
+        let (menu, is_chosen) = self
+            .targets
+            .iter()
+            .find(|target| target.who == list)
+            .map_or((None, false), |target| {
+                let is_chosen = matches!(&target.deed, Deed::Picks(listed)
+                    if listed.picks.chosen.holds(at));
+
+                (target.menu.clone(), is_chosen)
+            });
+        let deed = self.deed_of(None, menu.as_ref());
+        let rest = if is_chosen {
+            self.chosen_colour()
+        } else {
+            self.behind
+        };
+        let over = mixed(rest, self.on.wear.text, POINTED);
+        let radius = self.on.of(RADIUS);
+
+        let behind = self.light(who, rect, (rest, over), radius, true);
+        let outer = std::mem::replace(&mut self.behind, behind);
+
+        self.target(who, rect, deed, menu);
         self.draw(row, rect, named((who, "branch")));
+        self.behind = outer;
     }
 
     pub(super) fn draw_what_unfolds(&mut self, is_unfolded: bool, means: &M, rect: Rect, who: u64) {

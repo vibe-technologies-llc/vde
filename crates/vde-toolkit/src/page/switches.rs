@@ -267,6 +267,7 @@ mod tests {
     fn words_stand_side_by_side_from_the_left_and_their_parts_leave_no_gap() {
         let measure = Measure::like(1.0, 8.0, 17.0);
         let names = ["General", "Permissions", "Details"];
+
         let wide = wide_of_pages(names.into_iter(), &measure);
 
         for width in [wide + 200.0, wide, wide - 15.0, wide / 2.0] {
@@ -290,7 +291,8 @@ mod tests {
 
     #[test]
     fn the_menu_of_a_choice_marks_the_chosen_one_alone() {
-        let options = [("Fill", 1), ("Fit", 2), ("Tile", 3)].map(|(text, means)| (text.to_owned(), means));
+        let options =
+            [("Fill", 1), ("Fit", 2), ("Tile", 3)].map(|(text, means)| (text.to_owned(), means));
         let entries = menu_of_a_choice(&options, Some(1))().concat();
 
         assert_eq!(

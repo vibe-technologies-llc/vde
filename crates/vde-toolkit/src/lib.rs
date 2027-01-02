@@ -30,6 +30,7 @@ mod news;
 mod offscreen;
 mod own;
 mod page;
+pub mod page_head;
 mod picking;
 #[cfg(test)]
 mod pictures;
@@ -42,6 +43,7 @@ mod resting;
 pub mod sheet;
 mod sheets;
 mod slip;
+pub mod soft_graph;
 mod stage;
 mod starting;
 mod stepping;

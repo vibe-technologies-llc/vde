@@ -1047,6 +1047,7 @@ fn heads(files: &Files, side: Side) -> Element<Message> {
         wide: wide.map(|(_, wide)| wide),
         is_at_the_end: wide.is_some_and(|(detail, _)| detail == Detail::Size),
         is_falling: (by.sorted == sorted && by_folder.is_none()).then_some(by.is_falling),
+        total: None,
         means: side.says(Message::Arrange(Arranging::By(sorted))),
         resized: wide.map(|(detail, _)| -> Rc<dyn Fn(Option<f32>) -> Message> {
             Rc::new(move |wide| Message::Arrange(Arranging::ColumnWide(detail, wide)))
@@ -1065,6 +1066,7 @@ fn heads(files: &Files, side: Side) -> Element<Message> {
         wide: Some(FOLDER_WIDE),
         is_at_the_end: false,
         is_falling: by_folder,
+        total: None,
         means: side.says(Message::SortByFolder),
         resized: None,
         menu: Some(Rc::clone(&menu)),

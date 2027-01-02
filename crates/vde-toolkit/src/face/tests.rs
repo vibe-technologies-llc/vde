@@ -3894,6 +3894,7 @@ impl App for Table {
                 wide,
                 is_at_the_end: false,
                 is_falling: None,
+                total: None,
                 means: OfATable::Sorted,
                 resized: wide
                     .map(|_| -> Rc<dyn Fn(Option<f32>) -> OfATable> { Rc::new(OfATable::Column) }),

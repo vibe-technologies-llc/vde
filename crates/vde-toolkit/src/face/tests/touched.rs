@@ -364,6 +364,7 @@ fn controls() -> Vec<(&'static str, Made)> {
                     wide: None,
                     is_at_the_end: false,
                     is_falling: None,
+                    total: None,
                     means: 1,
                     resized: None,
                     menu: None,

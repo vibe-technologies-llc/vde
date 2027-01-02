@@ -2,7 +2,7 @@ use vde_aloud::Role;
 use vde_core::{Picture, Rgb};
 use vde_widgets::{Icon, Ink, Rect, Shape, mixed, named};
 
-use super::{ASIDE, Deed, ICON, Pen, RADIUS, Widened, Widening};
+use super::{ASIDE, CONTROL, Deed, ICON, Pen, RADIUS, Widened, Widening};
 use crate::{
     element::{Head, Line},
     heard::Label,
@@ -11,6 +11,8 @@ use crate::{
 
 pub const NAME_LEAST: f32 = 180.0;
 pub const GRIP: f32 = 8.0;
+const LINE_OF_A_HEAD: f32 = 18.0;
+const ABOVE_THE_HEADS: f32 = 4.0;
 
 impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn chosen_colour(&self) -> Rgb {
@@ -240,6 +242,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let aside = self.on.of(ASIDE);
         let radius = self.on.of(RADIUS);
         let thin = self.on.thin();
+        let has_totals = heads.iter().any(|head| head.total.is_some());
+        let (line, above) = (self.on.of(LINE_OF_A_HEAD), self.on.of(ABOVE_THE_HEADS));
 
         if !self.is_bare {
             self.on.fill(
@@ -269,15 +273,37 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         for (place, (head, part)) in shown.enumerate() {
             let who = named((who, place));
             let behind = self.light(who, part, (self.behind, wear.raised), radius, true);
-            let ink = Ink::of(wear.faint, behind)
+            let colour = if head.is_falling.is_some() {
+                wear.accent_ink
+            } else {
+                wear.faint
+            };
+
+            let ink = Ink::of(colour, behind)
                 .small()
                 .bold_if(head.is_falling.is_some());
 
-            let room = Rect {
+            let lowest = Rect {
                 x: part.x + aside,
                 width: (part.width - 2.0 * aside).max(0.0),
-                ..part
+                y: part.y + if has_totals { line + above } else { 0.0 },
+                height: if has_totals { line } else { part.height },
             };
+            let room = Rect {
+                y: lowest.y - if head.total.is_some() { line } else { 0.0 },
+                ..lowest
+            };
+
+            if let Some(total) = &head.total {
+                let ink = Ink::of(wear.text, behind).bold();
+
+                if head.is_at_the_end {
+                    self.on.right(lowest, total, ink);
+                } else {
+                    self.on.left(lowest, total, ink);
+                }
+            }
+
             let (mark, before) = (self.on.of(MARK), self.on.of(BEFORE_THE_MARK));
 
             let marked = head.is_falling.map_or(0.0, |_| mark + before);
@@ -308,10 +334,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 let at = Rect {
                     x: at,
                     width: mark,
-                    ..part
+                    ..room
                 };
 
-                self.on.icon_within(at, 9.0, icon, wear.faint, behind);
+                self.on.icon_within(at, 9.0, icon, colour, behind);
             }
 
             self.call(who, || {
@@ -323,7 +349,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     }
                 });
 
-                Label::of(Role::ColumnHeader, head.text.as_str()).about(sorted)
+                let about = [head.total.as_deref().unwrap_or_default(), sorted]
+                    .into_iter()
+                    .filter(|told| !told.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+
+                Label::of(Role::ColumnHeader, head.text.as_str()).about(about)
             });
             self.target(who, part, Deed::Say(head.means.clone()), head.menu.clone());
             self.ring(who, part);
@@ -418,6 +450,16 @@ pub fn columns_in(wides: &[f32], room: Rect, name_least: f32) -> Vec<Rect> {
             cell
         })
         .collect()
+}
+
+pub fn tall_of_the_heads<M>(heads: &[Head<M>]) -> f32 {
+    const BELOW: f32 = 6.0;
+
+    if heads.iter().any(|head| head.total.is_some()) {
+        ABOVE_THE_HEADS + 2.0 * LINE_OF_A_HEAD + BELOW
+    } else {
+        CONTROL
+    }
 }
 
 #[cfg(test)]

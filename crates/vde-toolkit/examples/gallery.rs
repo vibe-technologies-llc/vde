@@ -819,6 +819,7 @@ impl App for Gallery {
                 wide,
                 is_at_the_end: wide.is_some(),
                 is_falling,
+                total: None,
                 means: Message::Greet,
                 resized: None,
                 menu: None,

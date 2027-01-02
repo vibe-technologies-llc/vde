@@ -222,6 +222,7 @@ pub struct Head<M> {
     pub wide: Option<f32>,
     pub is_at_the_end: bool,
     pub is_falling: Option<bool>,
+    pub total: Option<String>,
     pub means: M,
     pub resized: Option<Turned<M, Option<f32>>>,
     pub menu: Option<Menus<M>>,

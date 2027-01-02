@@ -360,7 +360,7 @@ fn drawn<M>(side: f32, draw: impl Fn(Rect, &mut vde_widgets::Sketch<'_>) + 'stat
     })
 }
 
-const fn ink_of(tone: Tone, wear: &Wear) -> Rgb {
+pub(crate) const fn ink_of(tone: Tone, wear: &Wear) -> Rgb {
     match tone {
         Tone::Plain => wear.text,
         Tone::Faint => wear.faint,

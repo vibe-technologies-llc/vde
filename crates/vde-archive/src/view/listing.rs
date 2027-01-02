@@ -193,6 +193,7 @@ fn heads(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
         wide,
         is_at_the_end: !matches!(by, SortBy::Name | SortBy::Folder),
         is_falling: (by == sorted).then_some(is_falling),
+        total: None,
         means: Message::Sort(by),
         resized: None,
         menu: None,

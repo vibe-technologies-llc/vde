@@ -110,7 +110,8 @@ Lengths are in logical pixels at a scale of 1.
 | A row with one line, with two | 34, 46 to 50 |
 | A row that folds open, a part below it | 52, 42 |
 | A toolbar under the title bar, the heading of a part of a sidebar | 40 |
-| The heads of a list | 34 |
+| The heads of a list, with a total below the names | 28, 46 |
+| The name of a page with its commands (`PageHead`) | 54 |
 | Around what stands at the top of a sidebar, where it is no heading | 10 |
 | A field or drop-down | 30 to 34 |
 | A button | 28 |
@@ -161,6 +162,12 @@ thin rails, and lie flat.
 - **A row** is the usual part: an icon, a name, a quiet second line, and one thing at its end (a tick, a number, a switch, a chevron). The whole of it is pressed. A button at its end lies as far
   from the side as from the top, up to 16, also in a row that fills its card. What lies beside words is in the middle of the row, whatever the height of the words.
 - **A table** has its headings over the edges of their columns, also where a scrollbar takes room beside the rows. Tiles and choices end where the page does.
+- **A total** (`Head::total`) stands bold below the name of its column, in one line with the names that have none, and the head a list is sorted by is in `accent_ink` with its arrow.
+- **The name of a page** (`PageHead`) is `Large` and bold at the left, with what it is about small and faint after it. Its commands (`Quiet`) stand at the right as a sign and a word without a ground,
+  lit only as they are pointed at, what ends or deletes in `danger`. What cannot be done now is faint (`means: None`), and in a narrow window the words go and the signs stay, each with its hint.
+- **Search stands at the top of the sidebar** (`side_search`) and searches the page that is open.
+- **A graph is soft** (`soft_graph`): a curve of 1.25 through averages, round at its bends and ends, which never goes beyond what was measured and ends 3 before the edge of its frame. Below it lies 22 % of the
+  accent that fades to nothing at the foot and at both ends. A small one is 46 by 26 with corners of 6, and slides without changing its shape. A large one has a thin grid and frame.
 - **A row that asks something** (a password, a code) opens where it lies (`Quick::Opened`): the row stays as it was among the others, and what went wrong, the field, its
   hint and the answers hang below its name, 10 apart. A card with room of its own around a row would push it out of line.
 - **Rows in a card** (`in_a_card`, `Sheet::card`) belong together without lines between them: one `raised` card with a room of 4, rows of 38, or 48 with a second line, signs of 18
@@ -171,7 +178,7 @@ thin rails, and lie flat.
 - **What a key turns up or down**, the volume, the brightness or the microphone, is shown in a card of 248 in the middle of the screen, two thirds of the way down: sign, name and
   number in one row, and a plain bar of 4 below, without a knob, as it is only shown and not moved by the pointer. It grows in where it stands and fades away there in 260 ms.
 - **A level** is a line of 3 in `success` below its slider, with a mark of 2 at the loudest moment of the last second. It is measured only while it is seen.
-- **A tree** (`Element::branch`) is a list of rows of 34 in which what is inside something is 20 further in. A sign before a row unfolds it, a box
+- **A tree** (`Element::branch`) is a list of rows of 32 to 34, lit as they are pointed at and when they are chosen, in which what is inside something is 20 further in. A sign before a row unfolds it, a box
   before that ticks it, and the row itself is chosen like any other. Right unfolds a row and then goes into it, Left folds it and then goes out
   to what holds it, and Space ticks it. Where a row is too long only its words give way, each with "…".
 - **Files are dragged from where one grabs them.** In a list the whole column of the name drags, with the empty room after the name, and so does all of a row that is chosen already. In a view
@@ -207,7 +214,9 @@ thin rails, and lie flat.
 - **The size of a window is told to its app in the lengths of this page**, the same at every scale of the screen, so that its layout does not hang on it.
 - **A page stays as wide as it is read with ease**, in the middle of a larger window (`Element::page`), so that a name and its switch stand together. Lists
   and tables of many columns take the whole width.
-- **A row says its whole sentence.** Options that lie side by side are as wide as their words, on a bar of 26 that is hardly seen, and the chosen one has the tint of what is chosen.
+- **A row says its whole sentence.** A choice between a few values (`Setting::Choice`) is one word with a small arrow, without a ground at rest, whose arrow ends with the
+  row, and it opens a menu with a tick at the chosen one. Pages and views of one thing (`Element::Segmented`, `Element::Switcher`) are words from the left, 20 apart, the chosen one in `text` with a line of 2 in
+  the accent under it that glides along, the others `faint`; a strip over a whole page lies on a hairline. Nothing of this lies on a bar or in a box.
 - **Title bar and sidebar are one surface, and the page lies in it.** Both have the ground `bar`. The page is `ground` with a corner of 10 where the two meet, and its `line` runs along the top, round that
   corner and down, never broken off. `Element::framed` draws it, and so does an `Area` of `Ground::Bar` that stands at
   the left from the title bar to the foot, or at the right from a toolbar to the foot: then the corner is at the right. An app draws no line of its own there.

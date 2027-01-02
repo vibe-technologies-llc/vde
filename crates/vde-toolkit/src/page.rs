@@ -58,6 +58,7 @@ use self::{
     framed::{FACTS, Lead, ROOMY, SNUG, SidePane},
     prompts::keeps_within_its_view,
     switches::{menu_of_a_choice, wide_of_pages},
+    table::tall_of_the_heads,
 };
 pub use self::{
     areas::{ground_of_what_is_opened, who_of_an_area},
@@ -4607,7 +4608,8 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Item(_) => row(ROW),
         Element::Entry(_) => row(ENTRY),
         Element::Line(_) => row(LINE),
-        Element::Heads(_) | Element::Crumbs(..) | Element::Tools(_) => row(CONTROL),
+        Element::Heads(heads) => row(tall_of_the_heads(heads)),
+        Element::Crumbs(..) | Element::Tools(_) => row(CONTROL),
 
         Element::Setting {
             name,
