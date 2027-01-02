@@ -1,4 +1,4 @@
-use std::{fmt, path::PathBuf, sync::Arc};
+use std::{fmt, ops::Range, path::PathBuf, sync::Arc};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
@@ -7,12 +7,13 @@ use thiserror::Error;
 use crate::{
     Address, Algorithm, Checksum, SignIn,
     address::percent_decoded,
-    checksum::to_hex,
+    checksum::{from_hex, to_hex},
     names::{name_from_address, safe_name},
     torrent::metainfo::{InfoHash, Metainfo},
 };
 
 const MOST_MIRRORS: usize = 64;
+pub(crate) const MOST_PIECES: usize = 65_536;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Source {
@@ -28,6 +29,14 @@ pub struct Link {
     pub name: Option<String>,
     pub size: Option<u64>,
     pub checksum: Option<Checksum>,
+    pub pieces: Option<Pieces>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Pieces {
+    pub algorithm: Algorithm,
+    pub length: u64,
+    pub sums: Vec<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -171,7 +180,29 @@ impl Link {
             name: None,
             size: None,
             checksum: None,
+            pieces: None,
         }
+    }
+}
+
+impl Pieces {
+    pub(crate) fn fits_size(&self, size: u64) -> bool {
+        size > 0
+            && self.length > 0
+            && !self.sums.is_empty()
+            && self.sums.len() <= MOST_PIECES
+            && size.div_ceil(self.length) == self.sums.len() as u64
+            && self
+                .sums
+                .iter()
+                .all(|sum| sum.len() == self.algorithm.length())
+    }
+
+    pub(crate) fn range_of(&self, piece: usize, size: u64) -> Range<u64> {
+        let start = (piece as u64).saturating_mul(self.length);
+        let end = start.saturating_add(self.length).min(size);
+
+        start..end
     }
 }
 
@@ -334,16 +365,90 @@ fn link_of(file: roxmltree::Node<'_, '_>) -> Option<Link> {
         })
         .max_by_key(Checksum::algorithm);
 
+    let size = file
+        .descendants()
+        .find(|node| node.has_tag_name_of("size"))
+        .and_then(|node| node.text())
+        .and_then(|text| text.trim().parse().ok());
+    let pieces = file
+        .descendants()
+        .filter(|node| node.has_tag_name_of("pieces"))
+        .filter_map(|node| pieces_of(node, size))
+        .max_by_key(|pieces| pieces.algorithm);
+
     Some(Link {
         address: addresses.next()?,
         mirrors: addresses.collect(),
         name: file.attribute("name").and_then(safe_name),
-        size: file
-            .descendants()
-            .find(|node| node.has_tag_name_of("size"))
-            .and_then(|node| node.text())
-            .and_then(|text| text.trim().parse().ok()),
+        size,
         checksum,
+        pieces,
+    })
+}
+
+fn pieces_of(node: roxmltree::Node<'_, '_>, size: Option<u64>) -> Option<Pieces> {
+    let length = node
+        .attribute("length")?
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|length| *length > 0)?;
+    let algorithm = Algorithm::named(node.attribute("type")?)?;
+    let mut numbered: Vec<(Option<usize>, Vec<u8>)> = Vec::new();
+
+    for child in node
+        .children()
+        .filter(|child| child.has_tag_name_of("hash"))
+    {
+        if numbered.len() >= MOST_PIECES {
+            return None;
+        }
+
+        let place = match child.attribute("piece") {
+            Some(text) => Some(text.trim().parse::<usize>().ok()?),
+            None => None,
+        };
+        let sum = from_hex(child.text()?.trim()).ok()?;
+
+        if sum.len() != algorithm.length() {
+            return None;
+        }
+
+        numbered.push((place, sum));
+    }
+
+    if numbered.is_empty() {
+        return None;
+    }
+
+    let has_numbers = numbered.iter().any(|(place, _)| place.is_some());
+    let sums = if has_numbers {
+        let count = numbered.len();
+        let mut ordered = vec![None; count];
+
+        for (place, sum) in numbered {
+            let place = place.filter(|place| *place < count)?;
+
+            if ordered[place].replace(sum).is_some() {
+                return None;
+            }
+        }
+
+        ordered.into_iter().collect::<Option<Vec<Vec<u8>>>>()?
+    } else {
+        numbered.into_iter().map(|(_, sum)| sum).collect()
+    };
+
+    if let Some(size) = size
+        && (size == 0 || size.div_ceil(length) != sums.len() as u64)
+    {
+        return None;
+    }
+
+    Some(Pieces {
+        algorithm,
+        length,
+        sums,
     })
 }
 
@@ -459,5 +564,123 @@ mod tests {
             link.checksum.as_ref().map(Checksum::digits),
             Some("b".repeat(64))
         );
+        assert_eq!(link.pieces, None);
+    }
+
+    #[test]
+    fn metalink_pieces_are_read_in_both_forms_and_the_strongest_wins() {
+        let (first, second, third) = ("1".repeat(64), "2".repeat(64), "3".repeat(64));
+        let (weak_one, weak_two, weak_three) = ("a".repeat(32), "b".repeat(32), "c".repeat(32));
+        let rfc5854 = format!(
+            r#"<metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="a.iso"><size>10</size>
+            <pieces length="4" type="md5"><hash>{weak_one}</hash><hash>{weak_two}</hash><hash>{weak_three}</hash></pieces>
+            <pieces length="4" type="sha-256"><hash>{first}</hash><hash>{second}</hash><hash>{third}</hash></pieces>
+            <url>http://a.example/a.iso</url></file></metalink>"#
+        );
+        let metalink3 = format!(
+            r#"<metalink version="3.0"><files><file name="b.iso"><size>10</size>
+            <verification>
+                <pieces length="4" type="sha256">
+                    <hash piece="2">{third}</hash>
+                    <hash piece="0">{first}</hash>
+                    <hash piece="1">{second}</hash>
+                </pieces>
+            </verification>
+            <resources><url>http://b.example/b.iso</url></resources></file></files></metalink>"#
+        );
+        let without_size = format!(
+            r#"<metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="c.iso">
+            <pieces length="4" type="sha-256"><hash>{first}</hash><hash>{second}</hash></pieces>
+            <url>http://c.example/c.iso</url></file></metalink>"#
+        );
+
+        let expected = Pieces {
+            algorithm: Algorithm::Sha256,
+            length: 4,
+            sums: vec![vec![0x11; 32], vec![0x22; 32], vec![0x33; 32]],
+        };
+
+        let [Source::Link(from_rfc)] = &Source::metalink(rfc5854.as_bytes()).expect("rfc5854")[..]
+        else {
+            panic!("one link");
+        };
+        let [Source::Link(from_v3)] = &Source::metalink(metalink3.as_bytes()).expect("v3")[..]
+        else {
+            panic!("one link");
+        };
+        let [Source::Link(without_a_size)] =
+            &Source::metalink(without_size.as_bytes()).expect("without size")[..]
+        else {
+            panic!("one link");
+        };
+
+        assert_eq!(from_rfc.pieces.as_ref(), Some(&expected));
+        assert_eq!(from_v3.pieces.as_ref(), Some(&expected));
+        assert_eq!(
+            without_a_size.pieces,
+            Some(Pieces {
+                algorithm: Algorithm::Sha256,
+                length: 4,
+                sums: vec![vec![0x11; 32], vec![0x22; 32]],
+            })
+        );
+    }
+
+    #[test]
+    fn spoilt_metalink_pieces_are_left_out_without_a_panic() {
+        let valid = "a".repeat(64);
+        let short = "a".repeat(62);
+        let bad_hex = format!("{}z", "a".repeat(63));
+        let cases = [
+            format!(
+                r#"<metalink><file name="a"><size>8</size><pieces length="0" type="sha-256"><hash>{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            format!(
+                r#"<metalink><file name="a"><size>8</size><pieces length="4" type="sha-256"><hash>{short}</hash><hash>{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            format!(
+                r#"<metalink><file name="a"><size>8</size><pieces length="4" type="sha-256"><hash>{bad_hex}</hash><hash>{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            format!(
+                r#"<metalink><file name="a"><size>8</size><pieces length="4" type="sha-256"><hash piece="0">{valid}</hash><hash piece="2">{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            format!(
+                r#"<metalink><file name="a"><size>8</size><pieces length="4" type="sha-256"><hash piece="0">{valid}</hash><hash piece="0">{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            format!(
+                r#"<metalink><file name="a"><size>8</size><pieces length="4" type="sha-256"><hash piece="0">{valid}</hash><hash>{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            format!(
+                r#"<metalink><file name="a"><size>12</size><pieces length="4" type="sha-256"><hash>{valid}</hash><hash>{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            format!(
+                r#"<metalink><file name="a"><size>4</size><pieces length="4" type="sha-256"><hash>{valid}</hash><hash>{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            format!(
+                r#"<metalink><file name="a"><size>0</size><pieces length="4" type="sha-256"><hash>{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            r#"<metalink><file name="a"><size>4</size><pieces length="4" type="sha-256"></pieces><url>http://a.example/a</url></file></metalink>"#.to_owned(),
+            {
+                let mut huge = String::from(
+                    r#"<metalink><file name="a"><pieces length="4" type="md5">"#,
+                );
+
+                for _ in 0..=MOST_PIECES {
+                    huge.push_str("<hash>00112233445566778899aabbccddeeff</hash>");
+                }
+
+                huge.push_str("</pieces><url>http://a.example/a</url></file></metalink>");
+                huge
+            },
+        ];
+
+        for text in cases {
+            let [Source::Link(link)] = &Source::metalink(text.as_bytes()).expect("a metalink")[..]
+            else {
+                panic!("one link");
+            };
+
+            assert_eq!(link.pieces, None);
+        }
     }
 }

@@ -938,6 +938,11 @@ fn why_of(reason: &vde_fetching::Reason) -> Why {
         Reason::KeepsChanging => fixed(words::why_changing(), words::why_changing_about()),
         Reason::LengthDiffers { .. } => fixed(words::why_length(), words::why_length_about()),
         Reason::ChecksumDiffers { .. } => fixed(words::why_checksum(), words::why_checksum_about()),
+
+        Reason::PieceChecksumDiffers { .. } => {
+            fixed(words::why_checksum(), words::why_piece_checksum_about())
+        }
+
         Reason::DiskFull { .. } => fixed(words::why_disk_full(), words::why_disk_full_about()),
 
         Reason::FolderMissing { folder } => {

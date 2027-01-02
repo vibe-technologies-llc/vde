@@ -649,4 +649,38 @@ mod tests {
 
         std::fs::remove_dir_all(folder).expect("removed");
     }
+
+    #[test]
+    fn a_journal_keeps_working_when_a_wrong_piece_is_taken_out() {
+        let folder = folder("journal-pieces");
+        let path = folder.join("x.iso");
+        let address = Address::read("http://a.example/x.iso").expect("an address");
+        let target = Target::open(&path, Clash::AddNumber).expect("a target");
+
+        target.make_room(1000).expect("room");
+        target.file.set_len(1000).expect("a length");
+
+        let mut journal = Journal::begin(
+            &target,
+            1000,
+            vec![(address.clone(), Version::default())],
+            &Spans::from_pairs(&[(0, 1000)]),
+        )
+        .expect("a journal");
+        let mut done = Spans::from_pairs(&[(0, 1000)]);
+
+        done.remove(250..500);
+        journal.note(&target, &done).expect("a note");
+
+        let recovered = Journal::recover(&path).expect("recovered");
+
+        assert_eq!(recovered.journal.size(), 1000);
+        assert_eq!(
+            recovered.journal.version(&address),
+            Some(&Version::default())
+        );
+        assert_eq!(recovered.done.ranges(), [0..250, 500..1000]);
+
+        std::fs::remove_dir_all(folder).expect("removed");
+    }
 }

@@ -1673,6 +1673,9 @@ the list, and a few more load. `vde-fetch` is its window.
   Sign-ins and cookies go to the server they were given for and to no other one after a redirect, and nobody is led from HTTPS to HTTP without being asked.
   Sign-ins are never written down.
 - **HTTP/1.1 and SOCKS are its own**, and so are magnet links, peers, trackers and the DHT. `examples/measure.rs` measures it against `aria2c` over loopback.
+- **A Metalink's pieces are checked one by one before the whole checksum.** Both RFC 5854 and Metalink 3 forms are read, taking the strongest known algorithm
+  and leaving out spoilt lists or those above `MOST_PIECES`. Wrong pieces are taken out of the journal and loaded again alone, from another mirror where there
+  is one; the same piece wrong three times ends the download.
 - **A torrent's pieces are checked before they count**, and a peer that gave a wrong one alone is not asked again. Peers are met encrypted first and openly if
   they know no encryption. Trackers of a private torrent are the only ones asked about it.
 

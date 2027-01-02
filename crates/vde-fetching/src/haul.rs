@@ -17,14 +17,15 @@ use smol::{
 };
 
 use crate::{
-    Address, Checksum, Clash, Connection, ConnectionState, Found, Garbled, Link, Reason, Source,
-    Torrent, Via, WorkedPart,
+    Address, Checksum, Clash, Connection, ConnectionState, Found, Garbled, Link, Pieces, Reason,
+    Source, Torrent, Via, WorkedPart,
     checksum::{Hasher, to_hex},
-    disk::{CannotOpen, Journal, SMALL, Target, Version, forget_unfinished},
+    disk::{CannotOpen, Journal, SMALL, Target, Version, disk_reason, forget_unfinished},
     http::{Arrived, Ask, Bit, Body, Client, Crew, Halt, Head, Manners, Place},
     names::{name_from_address, safe_name},
     parts::{Claim, Parts, Spans, Thief},
     progress::{Progress, Seen, Sight},
+    source::MOST_PIECES,
     throttle::Throttle,
 };
 
@@ -38,6 +39,7 @@ const LEAST_BY_HAND: u64 = 1024 * 1024;
 const COMPARED: u64 = 4096;
 const MOST_CHANGES: u32 = 3;
 const MOST_STRIKES: u32 = 3;
+const MOST_PIECE_ATTEMPTS: u32 = 3;
 const HANDS_AT_FIRST: u32 = 4;
 const FIRST_PAUSE: Duration = Duration::from_millis(500);
 
@@ -94,6 +96,41 @@ struct Haul {
     hands: Mutex<Vec<Hand>>,
     sources: Mutex<Vec<Mirror>>,
     begins_in: AtomicU64,
+    piece_length: Option<u64>,
+    piece_mirrors: Mutex<Vec<Vec<usize>>>,
+    memory: Arc<Mutex<PieceMemory>>,
+}
+
+struct PieceMemory {
+    failures: Vec<u32>,
+    bad_mirrors: Vec<Vec<Address>>,
+    last_failed_mirror: Vec<Option<Address>>,
+    no_ranges: Vec<Address>,
+}
+
+impl PieceMemory {
+    fn new(count: usize) -> Self {
+        Self {
+            failures: vec![0; count],
+            bad_mirrors: vec![Vec::new(); count],
+            last_failed_mirror: vec![None; count],
+            no_ranges: Vec::new(),
+        }
+    }
+
+    fn note_no_ranges(&mut self, address: Address) {
+        if !self.no_ranges.contains(&address) {
+            self.no_ranges.push(address);
+        }
+    }
+
+    fn has_no_ranges(&self, address: &Address) -> bool {
+        self.no_ranges.contains(address)
+    }
+
+    fn has_spoiled(&self, address: &Address) -> bool {
+        self.bad_mirrors.iter().any(|list| list.contains(address))
+    }
 }
 
 struct Mirror {
@@ -125,6 +162,7 @@ enum Ended {
     Stopped,
     Changed,
     WithoutRanges,
+    ReloadWhole,
     Halt(Halt),
 }
 
@@ -216,6 +254,13 @@ pub(crate) async fn run(mut job: Job) -> Outcome {
 
         recovered
     });
+    let piece_count = job
+        .link
+        .pieces
+        .as_ref()
+        .filter(|pieces| pieces.length > 0 && pieces.sums.len() <= MOST_PIECES)
+        .map_or(0, |pieces| pieces.sums.len());
+    let memory = Arc::new(Mutex::new(PieceMemory::new(piece_count)));
     let mut single = false;
     let mut changes = 0;
 
@@ -224,15 +269,24 @@ pub(crate) async fn run(mut job: Job) -> Outcome {
             .chain(job.link.trusted_mirrors())
             .map(|address| Mirror::new(address.clone(), job.by_server.max(1)))
             .collect();
+
+        {
+            let memory = memory.lock();
+
+            mirrors.sort_by_key(|mirror| memory.has_spoiled(&mirror.address));
+        }
+
         let stop = job.stop.clone();
 
-        let asked = async { Some(ask_first(&job, &mut mirrors, recovered.as_ref(), single).await) }
-            .or(async {
-                let _ = stop.recv().await;
+        let asked = async {
+            Some(ask_first(&job, &mut mirrors, recovered.as_ref(), single, &memory).await)
+        }
+        .or(async {
+            let _ = stop.recv().await;
 
-                None
-            })
-            .await;
+            None
+        })
+        .await;
 
         let first = match asked {
             None => return Outcome::Stopped,
@@ -259,7 +313,7 @@ pub(crate) async fn run(mut job: Job) -> Outcome {
             Some(Ok(Judged::Goes(first))) => first,
         };
 
-        let haul = match prepare(job, mirrors, &first, recovered.take()) {
+        let haul = match prepare(job, mirrors, &first, recovered.take(), memory.clone()) {
             Ok(haul) => haul,
             Err(outcome) => return *outcome,
         };
@@ -276,6 +330,12 @@ pub(crate) async fn run(mut job: Job) -> Outcome {
         match ended {
             Ended::Stopped => return Outcome::Stopped,
             Ended::Halt(halt) => return halt.into(),
+
+            Ended::ReloadWhole => {
+                haul.target.give_up();
+                haul.job.progress.done.store(0, Ordering::Relaxed);
+                job = haul.job.again(haul.target.path.clone());
+            }
 
             Ended::Changed | Ended::WithoutRanges => {
                 haul.target.give_up();
@@ -390,6 +450,7 @@ async fn ask_first(
     mirrors: &mut [Mirror],
     recovered: Option<&crate::disk::Recovered>,
     single: bool,
+    memory: &Mutex<PieceMemory>,
 ) -> Result<Judged, Halt> {
     let mut first_trouble = None;
 
@@ -397,7 +458,18 @@ async fn ask_first(
         let asked = match recovered {
             Some(recovered) => ask_on(job, mirror, recovered).await,
 
-            None => ask_fresh(&job.client, &job.manners, job.link.size, mirror, single).await,
+            None => {
+                let without_ranges = single || memory.lock().has_no_ranges(&mirror.address);
+
+                ask_fresh(
+                    &job.client,
+                    &job.manners,
+                    job.link.size,
+                    mirror,
+                    without_ranges,
+                )
+                .await
+            }
         };
 
         match asked {
@@ -684,6 +756,7 @@ fn prepare(
     mut mirrors: Vec<Mirror>,
     first: &First,
     recovered: Option<crate::disk::Recovered>,
+    memory: Arc<Mutex<PieceMemory>>,
 ) -> Result<(Haul, Option<Journal>), Box<Outcome>> {
     let failed = |reason| Box::new(Outcome::Failed { reason, wait: None });
     let head = &first.arrived.head;
@@ -693,6 +766,12 @@ fn prepare(
         .can_go_on
         .store(first.in_parts, Ordering::Relaxed);
     job.progress.is_loading.store(true, Ordering::Relaxed);
+
+    if !first.in_parts {
+        memory
+            .lock()
+            .note_no_ranges(mirrors[first.mirror].address.clone());
+    }
 
     if first.in_parts {
         for address in head.mirrors(&first.arrived.address) {
@@ -754,6 +833,13 @@ fn prepare(
 
     job.progress.done.store(done.total(), Ordering::Relaxed);
 
+    let (piece_length, piece_count) = job
+        .link
+        .pieces
+        .as_ref()
+        .filter(|pieces| pieces.length > 0 && pieces.sums.len() <= MOST_PIECES)
+        .map_or((None, 0), |pieces| (Some(pieces.length), pieces.sums.len()));
+
     Ok((
         Haul {
             target,
@@ -761,6 +847,9 @@ fn prepare(
             hands: Mutex::default(),
             sources: Mutex::new(mirrors),
             begins_in: AtomicU64::new(0),
+            piece_length,
+            piece_mirrors: Mutex::new(vec![Vec::new(); piece_count]),
+            memory,
             job,
         },
         journal,
@@ -810,6 +899,7 @@ async fn lead(
         let given = std::mem::take(&mut first.given);
 
         haul.target.write(&given, first.at)?;
+        haul.note_mirror_write(first.mirror, first.at, given.len() as u64);
         haul.parts
             .lock()
             .take(u32::MAX, first.at..first.at + given.len() as u64);
@@ -830,11 +920,100 @@ async fn lead(
 
     lead.fill(haul);
 
+    let piece_count = haul.piece_mirrors.lock().len();
+    let mut verified = vec![false; piece_count];
     let mut next_tick = now + TICK;
 
     let result = loop {
         if haul.parts.lock().is_whole() {
-            break Ok(());
+            haul.let_all_go();
+            lead.places.clear();
+
+            let size = haul.parts.lock().size().unwrap_or_default();
+            let Some(pieces) = haul
+                .job
+                .link
+                .pieces
+                .as_ref()
+                .filter(|pieces| pieces.fits_size(size))
+            else {
+                break Ok(());
+            };
+
+            haul.job.progress.is_checking.store(true, Ordering::Relaxed);
+
+            let checked = async { Some(check_pieces(haul, pieces, &verified, size).await) }
+                .or(async {
+                    let _ = haul.job.stop.recv().await;
+
+                    None
+                })
+                .await;
+
+            haul.job
+                .progress
+                .is_checking
+                .store(false, Ordering::Relaxed);
+
+            let checked = match checked {
+                None => break Err(Ended::Stopped),
+                Some(Err(reason)) => break Err(reason.into()),
+                Some(Ok(checked)) => checked,
+            };
+
+            for piece in checked.good {
+                verified[piece] = true;
+            }
+
+            if checked.bad.is_empty() {
+                break Ok(());
+            }
+
+            let exhausted = {
+                let mut memory = haul.memory.lock();
+
+                checked.bad.iter().copied().find(|&piece| {
+                    memory.failures[piece] += 1;
+                    memory.failures[piece] >= MOST_PIECE_ATTEMPTS
+                })
+            };
+
+            if let Some(piece) = exhausted {
+                break Err(Reason::PieceChecksumDiffers {
+                    piece: piece as u64,
+                    algorithm: pieces.algorithm,
+                }
+                .into());
+            }
+
+            haul.record_bad_pieces(&checked.bad);
+
+            if !haul.can_retry_in_place() {
+                break Err(Ended::ReloadWhole);
+            }
+
+            {
+                let mut parts = haul.parts.lock();
+
+                for &piece in &checked.bad {
+                    parts.remove(pieces.range_of(piece, size));
+                }
+
+                haul.job
+                    .progress
+                    .done
+                    .store(parts.finished().total(), Ordering::Relaxed);
+            }
+
+            keeper.reset_followed(haul).await;
+
+            if let Err(reason) = keeper.note_now(haul).await {
+                break Err(reason.into());
+            }
+
+            lead.fill(haul);
+            next_tick = Instant::now() + TICK;
+            continue;
         }
 
         let event = async { heard.recv().await.ok() }
@@ -886,6 +1065,18 @@ async fn lead(
     };
 
     haul.let_all_go();
+
+    let is_piece_failed = matches!(
+        &result,
+        Err(Ended::Halt(Halt::Failed { reason, .. }))
+            if matches!(**reason, Reason::PieceChecksumDiffers { .. })
+    );
+
+    if is_piece_failed {
+        keeper.abandon(haul).await;
+
+        return Err(result.unwrap_err());
+    }
 
     let closed = keeper.close(haul, result.is_ok()).await;
 
@@ -981,7 +1172,9 @@ impl Lead {
                 return;
             }
 
-            let Some(mirror) = haul.free_mirror(Instant::now()) else {
+            let next = haul.parts.lock().next_gap();
+
+            let Some(mirror) = haul.free_mirror_for(next.as_ref(), Instant::now()) else {
                 return;
             };
             let host = haul.sources.lock()[mirror].address.host().to_owned();
@@ -1050,20 +1243,195 @@ impl Haul {
         self.begins_in.load(Ordering::Relaxed) as f64 / 1e6
     }
 
-    fn free_mirror(&self, now: Instant) -> Option<usize> {
+    fn note_mirror_write(&self, mirror: usize, start: u64, length: u64) {
+        let Some(piece_length) = self.piece_length else {
+            return;
+        };
+
+        if length == 0 {
+            return;
+        }
+
+        let mut piece_mirrors = self.piece_mirrors.lock();
+
+        if piece_mirrors.is_empty() {
+            return;
+        }
+
+        let first = usize::try_from(start / piece_length).unwrap_or(usize::MAX);
+        let last = usize::try_from((start + length - 1) / piece_length)
+            .unwrap_or(usize::MAX)
+            .min(piece_mirrors.len() - 1);
+
+        for slot in piece_mirrors.get_mut(first..=last).into_iter().flatten() {
+            if !slot.contains(&mirror) {
+                slot.push(mirror);
+            }
+        }
+    }
+
+    fn can_retry_in_place(&self) -> bool {
+        let mirrors = self.sources.lock();
+        let memory = self.memory.lock();
+
+        mirrors
+            .iter()
+            .any(|mirror| !mirror.is_dead && !memory.has_no_ranges(&mirror.address))
+    }
+
+    fn record_bad_pieces(&self, bad: &[usize]) {
+        let mirrors = self.sources.lock();
+        let alive: Vec<Address> = mirrors
+            .iter()
+            .filter(|mirror| !mirror.is_dead)
+            .map(|mirror| mirror.address.clone())
+            .collect();
+        let mut piece_mirrors = self.piece_mirrors.lock();
+        let mut memory = self.memory.lock();
+
+        for &piece in bad {
+            let writers: Vec<Address> = std::mem::take(&mut piece_mirrors[piece])
+                .into_iter()
+                .filter_map(|place| mirrors.get(place).map(|mirror| mirror.address.clone()))
+                .collect();
+            let Some(first) = writers.first().cloned() else {
+                continue;
+            };
+
+            if writers.len() == 1 {
+                memory.last_failed_mirror[piece] = Some(first.clone());
+
+                if !memory.bad_mirrors[piece].contains(&first) {
+                    memory.bad_mirrors[piece].push(first);
+                }
+            } else {
+                let untouched = alive.iter().any(|address| !writers.contains(address));
+
+                if untouched {
+                    for address in writers {
+                        if !memory.bad_mirrors[piece].contains(&address) {
+                            memory.bad_mirrors[piece].push(address);
+                        }
+                    }
+                } else {
+                    memory.last_failed_mirror[piece] = Some(first.clone());
+
+                    if !memory.bad_mirrors[piece].contains(&first) {
+                        memory.bad_mirrors[piece].push(first);
+                    }
+                }
+            }
+        }
+    }
+
+    fn bad_mirrors_for(&self, range: &Range<u64>) -> (Vec<Address>, Vec<Address>) {
+        let Some(length) = self.piece_length else {
+            return (Vec::new(), Vec::new());
+        };
+
+        if range.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+
+        let memory = self.memory.lock();
+
+        if memory.bad_mirrors.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+
+        let first = usize::try_from(range.start / length).unwrap_or(usize::MAX);
+        let last = usize::try_from((range.end - 1) / length)
+            .unwrap_or(usize::MAX)
+            .min(memory.bad_mirrors.len() - 1);
+        let mut avoided = Vec::new();
+        let mut recent = Vec::new();
+
+        for piece in first..=last {
+            for address in &memory.bad_mirrors[piece] {
+                if !avoided.contains(address) {
+                    avoided.push(address.clone());
+                }
+            }
+
+            if let Some(address) = &memory.last_failed_mirror[piece]
+                && !recent.contains(address)
+            {
+                recent.push(address.clone());
+            }
+        }
+
+        (avoided, recent)
+    }
+
+    fn avoids_mirror(&self, mirror: usize, range: &Range<u64>) -> bool {
+        let (avoided, recent) = self.bad_mirrors_for(range);
+
+        if avoided.is_empty() {
+            return false;
+        }
+
+        let mirrors = self.sources.lock();
+        let Some(address) = mirrors.get(mirror).map(|mirror| &mirror.address) else {
+            return false;
+        };
+        let has_other = mirrors
+            .iter()
+            .any(|candidate| !candidate.is_dead && !avoided.contains(&candidate.address));
+
+        if has_other {
+            return avoided.contains(address);
+        }
+
+        let has_non_recent = !recent.is_empty()
+            && mirrors
+                .iter()
+                .any(|candidate| !candidate.is_dead && !recent.contains(&candidate.address));
+
+        has_non_recent && recent.contains(address)
+    }
+
+    fn free_mirror_for(&self, range: Option<&Range<u64>>, now: Instant) -> Option<usize> {
+        let (avoided, recent) = range.map_or_else(
+            || (Vec::new(), Vec::new()),
+            |range| self.bad_mirrors_for(range),
+        );
         let hands = self.hands.lock();
         let mirrors = self.sources.lock();
+        let no_ranges = self.memory.lock().no_ranges.clone();
         let working = |place: usize| hands.iter().filter(|hand| hand.mirror == place).count();
         let best = mirrors
             .iter()
             .map(|mirror| mirror.speed)
             .fold(0.0, f64::max);
 
+        let has_range = range.is_some()
+            && !no_ranges.is_empty()
+            && mirrors
+                .iter()
+                .any(|mirror| !mirror.is_dead && !no_ranges.contains(&mirror.address));
+        let has_other = !avoided.is_empty()
+            && mirrors.iter().any(|mirror| {
+                !mirror.is_dead
+                    && (!has_range || !no_ranges.contains(&mirror.address))
+                    && !avoided.contains(&mirror.address)
+            });
+
+        let has_non_recent = !has_other
+            && !recent.is_empty()
+            && mirrors.iter().any(|mirror| {
+                !mirror.is_dead
+                    && (!has_range || !no_ranges.contains(&mirror.address))
+                    && !recent.contains(&mirror.address)
+            });
+
         mirrors
             .iter()
             .enumerate()
             .filter(|(place, mirror)| {
                 !mirror.is_dead
+                    && (!has_range || !no_ranges.contains(&mirror.address))
+                    && (!has_other || !avoided.contains(&mirror.address))
+                    && (!has_non_recent || !recent.contains(&mirror.address))
                     && mirror.rests_until.is_none_or(|until| until <= now)
                     && working(*place) < mirror.most as usize
             })
@@ -1259,6 +1627,12 @@ impl Worker {
             return None;
         }
 
+        if let Some(gap) = self.haul.parts.lock().next_gap()
+            && self.haul.avoids_mirror(self.mirror, &gap)
+        {
+            return None;
+        }
+
         let claim = self.haul.parts.lock().claim(Thief {
             hand: self.number,
             speed: self.speed,
@@ -1438,6 +1812,7 @@ impl Worker {
                 .min(bytes.len());
 
             haul.target.write(&bytes[..fits], at)?;
+            haul.note_mirror_write(self.mirror, at, fits as u64);
             at += fits as u64;
 
             if haul.parts.lock().advance(self.number, at).is_none() {
@@ -1569,6 +1944,50 @@ impl Keeper {
         Ok(())
     }
 
+    async fn reset_followed(&mut self, haul: &Haul) {
+        if let Some(following) = self.following.take() {
+            let _ = following.await;
+        }
+
+        self.followed = haul
+            .job
+            .facts
+            .lock()
+            .checksum
+            .as_ref()
+            .map(|checksum| (checksum.algorithm().hasher(), 0));
+        haul.job.progress.checked.store(0, Ordering::Relaxed);
+    }
+
+    async fn note_now(&mut self, haul: &Arc<Haul>) -> Result<(), Reason> {
+        self.noted_down().await?;
+
+        if let Some(journal) = self.journal.take() {
+            let (journal, result) = note(haul, journal).await;
+
+            self.journal = Some(journal);
+            self.noted = haul.job.progress.done.load(Ordering::Relaxed);
+            self.noted_at = Instant::now();
+            result?;
+        }
+
+        Ok(())
+    }
+
+    async fn abandon(&mut self, haul: &Haul) {
+        if let Some(noting) = self.noting.take() {
+            let _ = noting.await;
+        }
+
+        if let Some(following) = self.following.take() {
+            let _ = following.await;
+        }
+
+        self.journal.take();
+        haul.target.give_up();
+        haul.job.progress.done.store(0, Ordering::Relaxed);
+    }
+
     async fn close(&mut self, haul: &Arc<Haul>, is_whole: bool) -> Result<(), Reason> {
         self.noted_down().await?;
 
@@ -1583,6 +2002,57 @@ impl Keeper {
 
         Ok(())
     }
+}
+
+struct CheckedPieces {
+    good: Vec<usize>,
+    bad: Vec<usize>,
+}
+
+fn check_pieces(
+    haul: &Arc<Haul>,
+    pieces: &Pieces,
+    verified: &[bool],
+    size: u64,
+) -> Task<Result<CheckedPieces, Reason>> {
+    let haul = haul.clone();
+    let pieces = pieces.clone();
+    let verified = verified.to_vec();
+
+    smol::unblock(move || {
+        let mut room = vec![0; ROOM];
+        let mut good = Vec::new();
+        let mut bad = Vec::new();
+
+        for (index, expected) in pieces.sums.iter().enumerate() {
+            if verified.get(index).copied().unwrap_or(false) {
+                continue;
+            }
+
+            let range = pieces.range_of(index, size);
+            let mut hasher = pieces.algorithm.hasher();
+            let mut at = range.start;
+
+            while at < range.end {
+                let most = ROOM.min(usize::try_from(range.end - at).unwrap_or(ROOM));
+
+                haul.target
+                    .file
+                    .read_exact_at(&mut room[..most], at)
+                    .map_err(|trouble| disk_reason(&haul.target.path, &trouble, 0))?;
+                hasher.update(&room[..most]);
+                at += most as u64;
+            }
+
+            if hasher.finish() == *expected {
+                good.push(index);
+            } else {
+                bad.push(index);
+            }
+        }
+
+        Ok(CheckedPieces { good, bad })
+    })
 }
 
 fn note(haul: &Arc<Haul>, mut journal: Journal) -> Task<(Journal, Result<(), Reason>)> {

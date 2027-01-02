@@ -8,11 +8,12 @@ use rustix::fs::FlockOperation;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Address, CannotStart, Checksum, Clash, DownloadLimits, Priority, Reason, Source,
-    disk::write_whole,
+    Address, CannotStart, Checksum, Clash, DownloadLimits, Link, Magnet, Priority, Reason, Source,
+    Torrent, disk::write_whole,
 };
 
-const MARK: &[u8; 8] = b"fetched1";
+const MARK: &[u8; 8] = b"fetched2";
+const BEFORE: &[u8; 8] = b"fetched1";
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub(crate) enum Stage {
@@ -109,10 +110,160 @@ pub(crate) fn write(path: &Path, kept: &[Kept]) {
 }
 
 fn read(bytes: &[u8]) -> Option<Vec<Kept>> {
-    let rest = bytes.strip_prefix(MARK)?;
+    if let Some(body) = verified(bytes, MARK) {
+        return postcard::from_bytes(body).ok();
+    }
+
+    let body = verified(bytes, BEFORE)?;
+    let before: Vec<BeforeKept> = postcard::from_bytes(body).ok()?;
+
+    Some(before.into_iter().map(Kept::from).collect())
+}
+
+fn verified<'a>(bytes: &'a [u8], mark: &[u8; 8]) -> Option<&'a [u8]> {
+    let rest = bytes.strip_prefix(mark)?;
     let (sum, body) = rest.split_at_checked(4)?;
 
-    (crc32fast::hash(body).to_le_bytes() == *sum)
-        .then(|| postcard::from_bytes(body).ok())
-        .flatten()
+    (crc32fast::hash(body).to_le_bytes() == *sum).then_some(body)
+}
+
+#[derive(Deserialize, Serialize)]
+struct BeforeLink {
+    address: Address,
+    mirrors: Vec<Address>,
+    name: Option<String>,
+    size: Option<u64>,
+    checksum: Option<Checksum>,
+}
+
+#[derive(Deserialize, Serialize)]
+enum BeforeSource {
+    Link(BeforeLink),
+    Magnet(Magnet),
+    Torrent(Torrent),
+}
+
+#[derive(Deserialize, Serialize)]
+struct BeforeKept {
+    id: u64,
+    source: BeforeSource,
+    folder: PathBuf,
+    name: Option<String>,
+    clash: Clash,
+    checksum: Option<Checksum>,
+    matches: Option<bool>,
+    referrer: Option<String>,
+    limits: DownloadLimits,
+    files: Vec<Priority>,
+    may_leave_encryption: bool,
+    added: SystemTime,
+    path: Option<PathBuf>,
+    came_from: Option<Address>,
+    size: Option<u64>,
+    done: u64,
+    sent: u64,
+    can_go_on: bool,
+    stage: Stage,
+}
+
+impl From<BeforeKept> for Kept {
+    fn from(before: BeforeKept) -> Self {
+        let source = match before.source {
+            BeforeSource::Link(link) => Source::Link(Link {
+                address: link.address,
+                mirrors: link.mirrors,
+                name: link.name,
+                size: link.size,
+                checksum: link.checksum,
+                pieces: None,
+            }),
+            BeforeSource::Magnet(magnet) => Source::Magnet(magnet),
+            BeforeSource::Torrent(torrent) => Source::Torrent(torrent),
+        };
+
+        Self {
+            id: before.id,
+            source,
+            folder: before.folder,
+            name: before.name,
+            clash: before.clash,
+            checksum: before.checksum,
+            matches: before.matches,
+            referrer: before.referrer,
+            limits: before.limits,
+            files: before.files,
+            may_leave_encryption: before.may_leave_encryption,
+            added: before.added,
+            path: before.path,
+            came_from: before.came_from,
+            size: before.size,
+            done: before.done,
+            sent: before.sent,
+            can_go_on: before.can_go_on,
+            stage: before.stage,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_download_list_written_before_pieces_existed_still_loads() {
+        let address = Address::read("https://a.example/atlas.iso").expect("an address");
+        let mirror = Address::read("https://b.example/atlas.iso").expect("a mirror");
+        let checksum = Checksum::read(&"a".repeat(64)).expect("a checksum");
+
+        let old = vec![BeforeKept {
+            id: 7,
+            source: BeforeSource::Link(BeforeLink {
+                address: address.clone(),
+                mirrors: vec![mirror.clone()],
+                name: Some("atlas.iso".to_owned()),
+                size: Some(4096),
+                checksum: Some(checksum.clone()),
+            }),
+            folder: PathBuf::from("/tmp/downloads"),
+            name: Some("atlas.iso".to_owned()),
+            clash: Clash::AddNumber,
+            checksum: Some(checksum.clone()),
+            matches: None,
+            referrer: None,
+            limits: DownloadLimits::default(),
+            files: Vec::new(),
+            may_leave_encryption: false,
+            added: SystemTime::UNIX_EPOCH,
+            path: Some(PathBuf::from("/tmp/downloads/atlas.iso")),
+            came_from: Some(address.clone()),
+            size: Some(4096),
+            done: 1024,
+            sent: 0,
+            can_go_on: true,
+            stage: Stage::Paused,
+        }];
+        let body = postcard::to_stdvec(&old).expect("encoded");
+        let mut bytes = BEFORE.to_vec();
+
+        bytes.extend_from_slice(&crc32fast::hash(&body).to_le_bytes());
+        bytes.extend_from_slice(&body);
+
+        let loaded = read(&bytes).expect("loaded");
+
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].id, 7);
+        assert_eq!(loaded[0].done, 1024);
+        assert_eq!(loaded[0].stage, Stage::Paused);
+        assert_eq!(
+            loaded[0].source,
+            Source::Link(Link {
+                address,
+                mirrors: vec![mirror],
+                name: Some("atlas.iso".to_owned()),
+                size: Some(4096),
+                checksum: Some(checksum),
+                pieces: None,
+            })
+        );
+    }
 }

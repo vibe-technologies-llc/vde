@@ -258,7 +258,6 @@ the settings say so. For one in a sandbox it is a wall.
   - The part that downloads apart from the window and allowed nothing but the network and its folder.
 - [M] `vde-fetching`: HTTP/3, FTP and SFTP.
 - [M] `vde-fetching`: torrents of version 2, peers over uTP, peers of the same house, web seeds, and the DHT over IPv6.
-- [S] `vde-fetching`: pieces of a Metalink file checked one by one, so that one wrong piece is loaded again and not the whole file.
 - [S] `vde-fetching`: HTTPS on processors without AVX2 or ADX.
 - [S] `vde-fetching`: measured in the VM over a line that loses packets, and over HTTPS at 10 Gbit/s.
 - [M] `vde-camera` tried with real cameras, built in and on USB: what its node tells of sizes, rates and controls, pictures in YUY2, NV12 and MJPEG, a camera

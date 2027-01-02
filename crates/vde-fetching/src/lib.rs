@@ -31,6 +31,6 @@ pub use crate::{
     order::{Clash, ClashAnswer, Cookie, Leftover, Order, Priority, Secret, SignIn, Start},
     setup::{CannotStart, Proxies, Setup, Trust},
     snapshot::{Download, Event, Found, Id, Inquiry, Snapshot, State, Waiting},
-    source::{Link, Magnet, NotASource, Source, Torrent, TorrentFile},
+    source::{Link, Magnet, NotASource, Pieces, Source, Torrent, TorrentFile},
     trouble::{Distrust, Garbled, Reason},
 };

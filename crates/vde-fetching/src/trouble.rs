@@ -67,6 +67,8 @@ pub enum Reason {
     DiskTrouble { path: PathBuf, code: i32 },
     #[error("the list of files could not be had from anyone")]
     NobodyHasTheList,
+    #[error("piece {piece} has the wrong {algorithm} checksum")]
+    PieceChecksumDiffers { piece: u64, algorithm: Algorithm },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Error, Serialize)]

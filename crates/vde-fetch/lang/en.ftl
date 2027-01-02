@@ -193,6 +193,7 @@ why-length = Incomplete
 why-length-about = The file is not as long as the server said.
 why-checksum = Damaged
 why-checksum-about = The checksum is wrong, so the file is damaged.
+why-piece-checksum-about = A piece of the file has the wrong checksum, so the file is damaged.
 why-disk-full = Disk full
 why-disk-full-about = There is not enough space on the drive.
 why-folder = Folder missing
