@@ -37,6 +37,7 @@ turn-off = Turn off
 log-out = Log out
 switch-person = Switch user
 the-keyboard = Keyboard layout: { $layout }
+desktop-numbered = Desktop { $number }
 today = Today
 yesterday = Yesterday
 bytes = B

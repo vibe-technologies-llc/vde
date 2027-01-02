@@ -1281,7 +1281,6 @@ rules-windows-all = All windows
 rules-windows-main = Main windows
 rules-windows-dialogs = Dialogs
 rules-now = Use current value
-rules-now-desktop = Desktop { $number }
 rules-now-size = Size { $width } × { $height }
 rules-now-place = Position { $x }, { $y }
 rules-now-screen = Display { $screen }

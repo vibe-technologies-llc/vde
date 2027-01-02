@@ -1,7 +1,6 @@
 a-program = An app
 not-responding = { $title } (Not responding)
 paused = { $title } (Paused)
-desktop-numbered = Desktop { $number }
 title-bar = Title bar
 window-menu = Window menu
 minimize = Minimize

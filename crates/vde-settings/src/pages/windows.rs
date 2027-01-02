@@ -13,6 +13,7 @@ use vde_toolkit::{
     Area, Drawn, Element, Ground, Setting, Tone, in_a_card,
     widgets::{Icon, Ink, Rect, Sketch},
 };
+use vde_words::common;
 
 use crate::{
     Message, SettingsApp,
@@ -118,7 +119,7 @@ fn names_of_the_desktops(app: &SettingsApp) -> Row {
 fn name_of_a_desktop(place: u32, kept: &str) -> Row {
     const WIDE: f32 = 232.0;
 
-    let numbered = words::rules_now_desktop(place + 1);
+    let numbered = common::desktop_numbered(place + 1);
     let typed = field(
         &format!("name of desktop {place}"),
         kept,
