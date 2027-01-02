@@ -228,7 +228,7 @@ fn place(
         least: 34.0,
         is_chosen,
         means: Some(Message::Goes(page)),
-        told: is_folded.then(|| said(name, warned)),
+        told: Some(said(name, warned)),
         ..Area::of(key, inner)
     }
     .into()

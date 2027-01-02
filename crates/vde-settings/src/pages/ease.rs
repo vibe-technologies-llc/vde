@@ -452,11 +452,18 @@ fn told(name: &str, how: &str) -> Row {
     Row::of(
         name,
         how,
-        Element::row(vec![
-            Element::text(name),
-            Element::Spread,
-            Element::toned(how, Tone::Faint),
-        ]),
+        vde_toolkit::Area {
+            told: Some(format!("{name}: {how}")),
+            ..vde_toolkit::Area::of(
+                format!("ease:{name}"),
+                Element::row(vec![
+                    Element::text(name),
+                    Element::Spread,
+                    Element::toned(how, Tone::Faint),
+                ]),
+            )
+        }
+        .into(),
     )
 }
 

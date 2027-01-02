@@ -123,9 +123,11 @@ pub fn pair(name: &str, value: &str, (tone, is_bold): (Tone, bool)) -> View {
     const TALL: f32 = 28.0;
 
     let said = format!("{name}: {value}");
+    let said_key = name.to_owned();
     let (name, value) = (name.to_owned(), value.to_owned());
 
-    Element::Drawn(Drawn {
+    let hint = said.clone();
+    let drawn = Element::Drawn(Drawn {
         wide: None,
         tall: TALL,
         draw: Rc::new(move |rect, on| {
@@ -142,7 +144,13 @@ pub fn pair(name: &str, value: &str, (tone, is_bold): (Tone, bool)) -> View {
             on.left(left, &name, Ink::of(faint, behind));
         }),
     })
-    .spoken(said)
+    .spoken(said);
+
+    Area {
+        told: Some(hint),
+        ..Area::of(format!("pair:{said_key}"), drawn)
+    }
+    .into()
 }
 
 pub fn in_two_lines(first: View, second: View, tall: (f32, f32)) -> View {

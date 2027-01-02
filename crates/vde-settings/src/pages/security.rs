@@ -567,7 +567,7 @@ fn heads_of_the_columns(is_narrow: bool, grown: f32) -> Element<Message> {
     let wide = column_of(is_narrow, grown);
 
     let heads = columns.into_iter().map(|(sign, name)| {
-        Element::Drawn(Drawn {
+        let drawn = Element::Drawn(Drawn {
             wide: Some(wide),
             tall: TALL,
             draw: Rc::new(move |within, on| {
@@ -597,8 +597,14 @@ fn heads_of_the_columns(is_narrow: bool, grown: f32) -> Element<Message> {
                     );
                 }
             }),
-        })
-        .told(name)
+        });
+
+        Area {
+            wide: Wide::Fixed(wide),
+            told: Some(name.to_owned()),
+            ..Area::of(format!("head-{name}"), drawn)
+        }
+        .into()
     });
     let name = Element::Text(Text {
         text: words::security_an_app().to_owned(),

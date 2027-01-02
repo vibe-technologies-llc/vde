@@ -101,6 +101,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             }
         });
         self.target(who, rect, Deed::Cells, grid.menu.clone());
+
+        if grid.takes_the_keys {
+            self.ring(who, rect);
+        } else if let Some(target) = self.targets.last_mut() {
+            target.is_passed_by_keys = true;
+        }
     }
 
     fn write_what_is_composed(

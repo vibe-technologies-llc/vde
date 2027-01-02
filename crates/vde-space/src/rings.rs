@@ -784,6 +784,8 @@ impl Scene {
         let mut dyed: HashMap<Dye, Rgb> = HashMap::new();
         let mut fills = Vec::with_capacity(rings.parts.len());
 
+        let is_high = vde_toolkit::widgets::contrast(wear.text, wear.lifted) >= 11.0;
+
         for (place, part) in rings.parts.iter().enumerate() {
             let Arc {
                 start,
@@ -809,6 +811,11 @@ impl Scene {
                 mixed(blended(worn, wear.text, LIT), wear.text, HELD)
             } else {
                 blended(worn, wear.text, LIT)
+            };
+            let fill = if is_high {
+                legible_high_contrast_fill(fill, &wear)
+            } else {
+                fill
             };
 
             fills.push(fill);
@@ -1192,6 +1199,35 @@ fn share_counted(node: &Node) -> f32 {
         .count();
 
     AT_FIRST + (AT_LAST - AT_FIRST) * done as f32 / node.children.len() as f32
+}
+
+fn legible_high_contrast_fill(fill: Rgb, wear: &vde_toolkit::theme::Wear) -> Rgb {
+    let fits = |colour: Rgb| {
+        vde_toolkit::widgets::contrast(wear.words_on_a_ring(colour), colour) >= 9.1
+            && vde_toolkit::widgets::contrast(wear.quiet_words_on_a_ring(colour), colour) >= 9.1
+    };
+
+    if fits(fill) {
+        return fill;
+    }
+
+    let toward = if vde_toolkit::widgets::contrast(Rgb::new(255, 255, 255), fill)
+        >= vde_toolkit::widgets::contrast(Rgb::new(0, 0, 0), fill)
+    {
+        Rgb::new(0, 0, 0)
+    } else {
+        Rgb::new(255, 255, 255)
+    };
+
+    for step in 1..=20 {
+        let candidate = mixed(fill, toward, step as f32 * 0.05);
+
+        if fits(candidate) {
+            return candidate;
+        }
+    }
+
+    toward
 }
 
 fn draw_the_words(

@@ -759,3 +759,13 @@ fn drag(window: &mut Offscreen<Camera>, from: (f64, f64), to: (f64, f64)) {
     });
     window.points(moved(to));
 }
+#[test]
+fn camera_states_pass_the_window_check() {
+    let mut trial = Trial::in_a_world("window_check", Kept::default(), Pretended::default());
+
+    trial.window.is_sized(900, 620);
+    trial.window.check().assert_clean();
+
+    trial.sees_a_camera();
+    trial.window.check().assert_clean();
+}

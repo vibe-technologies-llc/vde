@@ -167,7 +167,7 @@ fn settings_row(app: &Weather, is_rail: bool) -> View {
         );
     });
 
-    Area {
+    let row: View = Area {
         around: if is_rail { (0.0, 0.0) } else { (11.0, 0.0) },
         least: 34.0 * share,
         is_chosen,
@@ -175,7 +175,9 @@ fn settings_row(app: &Weather, is_rail: bool) -> View {
         told: is_rail.then(|| common::settings().to_owned()),
         ..Area::of("side-settings", inner)
     }
-    .into()
+    .into();
+
+    row.called(common::settings())
 }
 
 fn told_of(app: &Weather, place: &WeatherPlace) -> Told {

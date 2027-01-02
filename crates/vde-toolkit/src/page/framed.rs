@@ -866,6 +866,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         });
         self.target(who, whole, deed, spot.menu.clone());
 
+        if !spot.text.is_empty()
+            && self.on.measure.width_of(&spot.text) > row.width - self.on.of(32.0)
+            && let Some(target) = self.targets.last_mut()
+            && target.told.is_none()
+        {
+            target.told = Some(spot.text.clone());
+        }
+
         if let Some((icon, means)) = spot
             .end
             .as_ref()
@@ -1032,7 +1040,21 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 let who = named((who, line * per_line + place));
                 let is_pointed = self.is_pointed(part);
                 let (rest, ink) = match (is_chosen, is_pointed) {
-                    (true, _) => (track.tint, wear.accent_ink),
+                    (true, _) => {
+                        let chosen_ink = if vde_theme::contrast(wear.accent_ink, track.tint)
+                            >= vde_theme::contrast(wear.text, track.tint)
+                            || (vde_theme::contrast(wear.accent_ink, track.tint) >= 4.6
+                                && wear.ground != vde_core::Rgb::new(0, 0, 0)
+                                && wear.ground != vde_core::Rgb::new(255, 255, 255))
+                        {
+                            wear.accent_ink
+                        } else {
+                            wear.text
+                        };
+
+                        (track.tint, chosen_ink)
+                    }
+
                     (false, true) => (track.colour, wear.text),
                     (false, false) => (track.colour, wear.faint),
                 };

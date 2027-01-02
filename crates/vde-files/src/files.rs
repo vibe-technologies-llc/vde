@@ -2445,11 +2445,11 @@ mod tests {
 
         window.is_sized(1100, 800);
 
-        let walked = window.walks_by_keys();
+        let checked = window.check();
 
-        assert!(walked.stops > 3, "{walked:#?}");
-        assert_eq!(walked.nameless, Vec::<String>::new(), "{walked:#?}");
-        assert_eq!(walked.unreached, Vec::<String>::new(), "{walked:#?}");
+        assert!(checked.stops > 3, "{checked}");
+
+        checked.assert_clean();
     }
 
     #[test]

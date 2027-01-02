@@ -2254,9 +2254,7 @@ mod tests {
         let (greeter, _, asked) = at_the_door(None);
         let mut window = on_a_screen(greeter);
 
-        let walked = window.walks_by_keys();
-
-        assert_eq!(walked.nameless, Vec::<String>::new(), "{walked:#?}");
+        window.check().assert_clean();
 
         tabs_to(&mut window, "grace");
         strikes(&mut window, Key::Enter);

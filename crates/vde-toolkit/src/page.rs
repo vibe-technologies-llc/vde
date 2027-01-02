@@ -1516,6 +1516,16 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 let ink = self.ink_of(text);
 
                 self.on.left(rect, &text.text, ink);
+
+                if !text.text.is_empty()
+                    && self.on.measure.width_as(ink.size, ink.is_bold, &text.text) > rect.width
+                {
+                    self.target(named((who, "hint")), rect, Deed::Nothing, None);
+
+                    if let Some(target) = self.targets.last_mut() {
+                        target.told = Some(text.text.clone());
+                    }
+                }
             }
 
             Element::Prose(text) => {
@@ -1658,6 +1668,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     },
                     None,
                 );
+                self.ring(who, rect);
             }
 
             Element::Steered(steered, inner) => {
@@ -2713,6 +2724,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             chosen.stands_at().filter(|_| is_led_to)
         });
 
+        if standing.is_none() {
+            self.ring(who, rect);
+        }
+
         if many.is_a_table
             && let Some(chosen) = chosen
         {
@@ -2921,7 +2936,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let wear = *self.on.wear;
         let radius = self.on.of(RADIUS);
         let (aside, apart) = (self.on.of(ASIDE_IN_A_SIGN), self.on.of(APART));
-        let edge = self.on.of(3.0);
+        let edge = self.on.of(2.0);
         let room = rect.width - 2.0 * edge;
         let last = crumbs.len().saturating_sub(1);
         let side = self.on.of(PICTURE).round();
@@ -2952,6 +2967,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.on.fill(rect, wear.raised, radius);
 
         if let Some(rest) = rest {
+            self.call(who, || {
+                Label::named(crumbs.last().map_or("", |crumb| crumb.text.as_str()))
+            });
             self.target(who, rect, Deed::Say(rest.clone()), None);
         }
 
@@ -3093,6 +3111,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Label::named(cell.name.clone()).chosen(cell.is_chosen)
         });
         self.target(who, rect, deed, cell.menu.clone());
+
+        if !cell.name.is_empty()
+            && self.on.measure.width_in(Size::Small, &cell.name) > rect.width
+            && let Some(target) = self.targets.last_mut()
+            && target.told.is_none()
+        {
+            target.told = Some(cell.name.clone());
+        }
     }
 
     fn ring(&mut self, who: u64, rect: Rect) {
@@ -3143,7 +3169,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     fn draw_sign(&mut self, sign: &Sign<M>, rect: Rect, who: u64) {
         let ink = self.colour_of(sign.tone);
         let radius = self.on.of(RADIUS);
-        let deed = self.deed_of(sign.means.as_ref(), sign.menu.as_ref());
+        let deed = if sign.means.is_none() && sign.menu.is_none() {
+            Deed::Nothing
+        } else {
+            self.deed_of(sign.means.as_ref(), sign.menu.as_ref())
+        };
         let can_be_pressed = !matches!(deed, Deed::Nothing);
         let over = self.on.wear.raised;
 
@@ -3284,7 +3314,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let ink = if can_be_pressed || button.is_main {
             ink
         } else {
-            wear.dim
+            wear.off
         };
 
         if rest != self.behind {
@@ -3330,9 +3360,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             match self.keyed.clone() {
                 Some(key) => {
                     let faded = mixed(ink, behind, 0.25);
+                    let key_ink = if vde_theme::contrast(faded, behind) >= 4.6 {
+                        faded
+                    } else {
+                        ink
+                    };
 
                     self.on.left(text, &button.text, Ink::of(ink, behind));
-                    self.on.right(text, &key, Ink::of(faded, behind).small());
+                    self.on.right(text, &key, Ink::of(key_ink, behind).small());
                 }
 
                 None if button.icon.is_some() => {
@@ -3347,6 +3382,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         self.call(who, || Label::named(button.text.clone()));
         self.target(who, rect, deed, None);
+
+        if !button.text.is_empty()
+            && self.on.measure.width_of(&button.text) > rect.width
+            && let Some(target) = self.targets.last_mut()
+            && target.told.is_none()
+        {
+            target.told = Some(button.text.clone());
+        }
     }
 
     fn draw_an_entry(&mut self, entry: &Entry<M>, rect: Rect, who: u64) {
@@ -3367,6 +3410,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         const CHEVRON: f32 = 12.0;
 
         let deed = self.deed_of(item.means.as_ref(), item.menu.as_ref());
+
+        let mut is_cut = false;
 
         if self.is_seen(rect) {
             let wear = *self.on.wear;
@@ -3444,6 +3489,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 right -= aside * 0.7;
             }
 
+            let about_colour = if item.is_chosen {
+                wear.text
+            } else {
+                wear.faint
+            };
+
             if !item.about.is_empty() && self.is_told_beside {
                 let after = self.on.measure.width_of(&item.text).ceil() + aside;
                 let told = Rect {
@@ -3453,7 +3504,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 };
 
                 self.on
-                    .left(told, &item.about, Ink::of(wear.faint, behind).small());
+                    .left(told, &item.about, Ink::of(about_colour, behind).small());
             } else if !item.about.is_empty() {
                 let told = Rect {
                     x: left,
@@ -3464,19 +3515,22 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
                 right -= self
                     .on
-                    .right(told, &item.about, Ink::of(wear.faint, behind).small())
+                    .right(told, &item.about, Ink::of(about_colour, behind).small())
                     + aside;
             }
+
+            let text_room = (right - left).max(0.0);
 
             self.on.left(
                 Rect {
                     x: left,
-                    width: (right - left).max(0.0),
+                    width: text_room,
                     ..rect
                 },
                 &item.text,
                 Ink::of(self.colour_of(item.tone), behind),
             );
+            is_cut = !item.text.is_empty() && self.on.measure.width_of(&item.text) > text_room;
             self.ring(who, rect.inset(self.on.of(3.0)));
         }
 
@@ -3486,6 +3540,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 .chosen(item.is_chosen)
         });
         self.target(who, rect, deed, item.menu.clone());
+
+        if is_cut
+            && let Some(target) = self.targets.last_mut()
+            && target.told.is_none()
+        {
+            target.told = Some(item.text.clone());
+        }
     }
 
     fn draw_setting(
@@ -3752,6 +3813,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
                 if let Drops::Menu(menu) | Drops::Dotted(_, menu) | Drops::Word(menu) = drops {
                     self.target(who, at, Deed::OpenTheMenu, Some(menu.clone()));
+
+                    if !text.is_empty()
+                        && let Some(target) = self.targets.last_mut()
+                        && target.told.is_none()
+                    {
+                        target.told = Some(text.clone());
+                    }
                 }
 
                 match drops {
@@ -3818,11 +3886,51 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     self.on.right(at, text, ink);
                 }
 
+                if !name.is_empty() || !text.is_empty() {
+                    let hint = if name.is_empty() {
+                        text.clone()
+                    } else if text.is_empty() {
+                        name.to_owned()
+                    } else {
+                        format!("{name}: {text}")
+                    };
+
+                    self.target(named((who, "told-hint")), rect, Deed::Nothing, None);
+
+                    if let Some(target) = self.targets.last_mut() {
+                        target.told = Some(hint);
+                        target.is_passed_by_keys = true;
+                    }
+                }
+
                 (Rect::default(), Deed::Nothing)
             }
 
             Setting::Said(said) => {
                 self.draw_what_is_said(said, at, who);
+
+                let name_cut =
+                    !name.is_empty() && self.on.measure.width_of(name) > rect.width - at.width;
+                let said_cut =
+                    !said.text.is_empty() && self.on.measure.width_of(&said.text) > at.width;
+
+                if name_cut || said_cut {
+                    let hint = if name.is_empty() {
+                        said.text.clone()
+                    } else if said.text.is_empty() {
+                        name.to_owned()
+                    } else {
+                        format!("{name}: {}", said.text)
+                    };
+
+                    self.target(named((who, "said-hint")), rect, Deed::Nothing, None);
+
+                    if let Some(target) = self.targets.last_mut() {
+                        target.told = Some(hint);
+                        target.is_passed_by_keys = true;
+                    }
+                }
+
                 return;
             }
 
@@ -3863,6 +3971,24 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         if reached.width > 0.0 {
             self.target(who, reached, deed, None);
+
+            if let Some(target) = self.targets.last_mut()
+                && target.told.is_none()
+            {
+                match control {
+                    Setting::Chords { chords, .. } if !chords.is_empty() => {
+                        let shown: Vec<String> = chords.iter().map(ToString::to_string).collect();
+
+                        target.told = Some(shown.join(", "));
+                    }
+
+                    Setting::Drops { text, .. } if !text.is_empty() => {
+                        target.told = Some(text.clone());
+                    }
+
+                    _ => {}
+                }
+            }
         }
 
         if let Setting::Slider { of, number, slid } = control {
@@ -4105,6 +4231,15 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.on.island_to(island);
         self.take_what_is_typed(typing, rect, field);
 
+        if typing.text.is_empty()
+            && !typing.unless_typed.is_empty()
+            && self.on.measure.width_of(&typing.unless_typed) > field.width
+            && let Some(target) = self.targets.last_mut()
+            && target.told.is_none()
+        {
+            target.told = Some(typing.unless_typed.clone());
+        }
+
         if is_search && self.hearing.is_some() {
             self.close_group();
         }
@@ -4238,6 +4373,34 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             };
 
             self.on.left(below, &words.about, faint);
+        }
+
+        let name_cut = self
+            .on
+            .measure
+            .width_as(Size::Plain, words.is_bold, &words.name)
+            > rect.width;
+        let about_cut = !words.about.is_empty()
+            && self.on.measure.width_in(Size::Small, &words.about) > rect.width;
+
+        if name_cut || about_cut {
+            let hint = if words.about.is_empty() {
+                words.name.clone()
+            } else {
+                format!("{} — {}", words.name, words.about)
+            };
+
+            self.target(
+                named(("words", &words.name, &words.about)),
+                rect,
+                Deed::Nothing,
+                None,
+            );
+
+            if let Some(target) = self.targets.last_mut() {
+                target.told = Some(hint);
+                target.is_passed_by_keys = true;
+            }
         }
     }
 

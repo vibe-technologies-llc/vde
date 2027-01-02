@@ -284,10 +284,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         let (rest, ink) = match answer.kind {
             _ if !cannot => (rest, ink),
-            AnswerKind::Main => (mixed(rest, self.behind, OFF), ink),
 
-            AnswerKind::Quiet | AnswerKind::Deletes => {
-                (mixed(rest, self.behind, OFF), mixed(ink, self.behind, OFF))
+            AnswerKind::Main | AnswerKind::Quiet | AnswerKind::Deletes => {
+                (mixed(rest, self.behind, OFF), wear.off)
             }
         };
 

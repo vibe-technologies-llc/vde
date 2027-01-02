@@ -228,6 +228,17 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             self.on.middle(part, &choice.text, ink);
         }
 
+        let any_cut = choices
+            .iter()
+            .zip(&parts)
+            .enumerate()
+            .any(|(place, (choice, part))| {
+                self.on
+                    .measure
+                    .width_as(Size::Plain, chosen == Some(place), &choice.text)
+                    > part.width
+            });
+
         self.call(who, || {
             Label::default().of_choices(choices.iter().map(|choice| choice.text.as_str()))
         });
@@ -241,6 +252,16 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             },
             None,
         );
+
+        if any_cut
+            && let Some(target) = self.targets.last_mut()
+            && target.told.is_none()
+        {
+            let names: Vec<&str> = choices.iter().map(|choice| choice.text.as_str()).collect();
+
+            target.told = Some(names.join(" · "));
+        }
+
         self.ring(who, rect);
     }
 
@@ -257,7 +278,20 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let behind = self.behind;
 
         self.draw(inner, rect, who);
-        self.targets.truncate(targets);
+
+        let kept_hints: Vec<_> = self
+            .targets
+            .drain(targets..)
+            .filter_map(|mut target| {
+                target.told.as_ref()?;
+                target.deed = Deed::Nothing;
+                target.menu = None;
+                target.is_passed_by_keys = true;
+                Some(target)
+            })
+            .collect();
+
+        self.targets.extend(kept_hints);
         self.hearing = hearing;
 
         let (veiled, name, about) = match inner.bare() {

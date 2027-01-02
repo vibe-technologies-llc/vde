@@ -178,7 +178,7 @@ fn text(editor: &Editor, sheet: &Sheet) -> Element<Message> {
         shown.margin = Rc::new(margin(editor, sheet, tab));
     }
 
-    Element::gliding(key, element.takes(Message::Dropped))
+    Element::gliding(key, element.called(sheet.name()).takes(Message::Dropped))
 }
 
 fn margin(editor: &Editor, sheet: &Sheet, tab: TabId) -> Margin<Message> {

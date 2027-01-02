@@ -108,7 +108,10 @@ pub use crate::{
     mirror::is_leftward_now,
     mixer::{Mixer, MixerPart, Mixing},
     news::{Act, Art, Caption, Cut, Level, Lies, Lift, Lifting, News, Pile, Reply, Weight},
-    offscreen::{BESIDE_WHAT_IS_RAISED, Film, Offscreen, Walked},
+    offscreen::{
+        BESIDE_WHAT_IS_RAISED, Checked, Exception, ExceptionKind, Film, Finding, FindingKind,
+        Offscreen, TextSize, ThemeChecked, Walked, target_meets_size,
+    },
     own::{Neighbour, OwnAsked, OwnSettings, Rows},
     page::columns_within,
     picking::{Carried, Chosen, Gives, Pick, Picks, TypedAhead},

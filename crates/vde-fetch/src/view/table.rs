@@ -320,7 +320,7 @@ impl Listed {
                 }
             }),
         })
-        .spoken(spoken);
+        .spoken(spoken.clone());
 
         let inner = match does {
             Some((name, means)) => with_a_button(inner, self.columns.last, (number, name, means)),
@@ -328,7 +328,8 @@ impl Listed {
         };
 
         let row = fill(format!("row of {number}"), inner);
-        let row = Element::Branch(Box::new(self.branch(place, &download.name)), Box::new(row));
+        let row = Element::Branch(Box::new(self.branch(place, &download.name)), Box::new(row))
+            .told(spoken);
 
         if download.stand.is_finished() || !self.can_be_carried {
             row
@@ -344,17 +345,18 @@ fn with_a_button(row: View, wide: f32, (number, name, means): (u64, &str, Messag
     const ASIDE: f32 = 8.0;
     const LEAST: f32 = 26.0;
 
-    let button = Area {
+    let button: View = Area {
         wide: Wide::Snug,
         around: (ASIDE, 3.0),
         least: LEAST,
         means: Some(means),
         ..Area::of(format!("end of {number}"), Element::text(name))
-    };
+    }
+    .into();
     let end = Element::around(
         INSIDE - ASIDE,
         0.0,
-        Element::row(vec![Element::Spread, button.into()]),
+        Element::row(vec![Element::Spread, button.called(name)]),
     );
 
     Element::joined(vec![

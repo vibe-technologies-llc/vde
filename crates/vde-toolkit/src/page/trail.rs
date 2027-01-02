@@ -206,7 +206,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             (self.lower(rect), SIGN)
         };
 
-        let pressed = lower.centered(rect.width, self.on.measure.letters(size).height + around);
+        let pressed = lower.centered(
+            rect.width,
+            (self.on.measure.letters(size).height + around).max(self.on.of(24.0)),
+        );
         let behind = self.light(
             who,
             pressed,

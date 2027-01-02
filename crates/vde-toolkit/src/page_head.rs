@@ -58,6 +58,10 @@ impl<M: Clone + 'static> PageHead<M> {
                 is_bold: false,
             })
         });
+        let title_hint = match &self.name {
+            Element::Text(text) => Some(text.text.clone()),
+            _ => None,
+        };
         let named = match about {
             Some(about) => Element::apart(
                 12,
@@ -74,7 +78,11 @@ impl<M: Clone + 'static> PageHead<M> {
         let named = self
             .before
             .into_iter()
-            .chain([Area::of("name-of-the-page", named).into()])
+            .chain([Area {
+                told: title_hint,
+                ..Area::of("name-of-the-page", named)
+            }
+            .into()])
             .collect();
         let row = std::iter::once(Element::apart(10, named))
             .chain(self.commands)
@@ -152,7 +160,7 @@ impl<M: Clone + 'static> Quiet<M> {
             around: (beside, 4.0),
             least: LEAST,
             means: self.means,
-            told: (!self.has_words).then_some(self.text),
+            told: Some(self.text),
             ..Area::of(format!("quiet:{}", self.key), Element::apart(8, inner))
         });
 

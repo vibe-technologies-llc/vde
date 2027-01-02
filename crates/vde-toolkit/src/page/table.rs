@@ -153,7 +153,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 ..*cell
             };
             let tone = tone_of_a_part(column.tone, line.is_chosen);
-            let ink = Ink::of(mixed(behind, self.colour_of(tone), strength), behind);
+            let colour = if self.is_dimmed && !line.is_chosen {
+                wear.faint
+            } else {
+                self.colour_of(tone)
+            };
+            let ink = Ink::of(colour, behind);
 
             if column.is_at_the_end {
                 self.on.right(room, &column.text, ink);
@@ -171,7 +176,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             },
         );
         let tone = tone_of_a_part(line.tone, line.is_chosen);
-        let ink = mixed(behind, self.colour_of(tone), strength);
+        let ink = if self.is_dimmed && !line.is_chosen {
+            wear.faint
+        } else {
+            self.colour_of(tone)
+        };
         let taken = line.ends_with.map_or(0.0, |end| {
             self.draw_the_end_of_a_name(end, name, behind) + self.on.of(BEFORE_THE_SIGN)
         });
@@ -218,6 +227,28 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         });
 
         self.target(who, rect, deed, line.menu.clone());
+
+        let is_cut = self.on.measure.width_of(&line.text) > name.width
+            || line.columns.iter().zip(&cells).any(|(column, cell)| {
+                let room = (cell.width - 2.0 * aside).max(0.0);
+
+                self.on.measure.width_of(&column.text) > room
+            });
+
+        if is_cut
+            && let Some(target) = self.targets.last_mut()
+            && target.told.is_none()
+        {
+            let full = std::iter::once(line.text.as_str())
+                .chain(line.columns.iter().map(|column| column.text.as_str()))
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" — ");
+
+            if !full.is_empty() {
+                target.told = Some(full);
+            }
+        }
 
         if self.hearing.is_some()
             && let Some((table_id, row)) = self.table_row
@@ -518,6 +549,19 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 Label::of(Role::ColumnHeader, head.text.as_str()).about(about)
             });
             self.target(who, part, Deed::Say(head.means.clone()), head.menu.clone());
+
+            if self.on.measure.width_as(
+                vde_widgets::Size::Small,
+                head.is_falling.is_some(),
+                &head.text,
+            ) > text.width
+                && !head.text.is_empty()
+                && let Some(target) = self.targets.last_mut()
+                && target.told.is_none()
+            {
+                target.told = Some(head.text.clone());
+            }
+
             self.ring(who, part);
         }
 

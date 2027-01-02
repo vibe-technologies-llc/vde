@@ -1,3 +1,4 @@
+mod check;
 mod film;
 mod walk;
 
@@ -13,7 +14,14 @@ use vde_render::{Framed, Onto, PlacedCells, Renderer, Scene, Sketched};
 use vde_wayland::{Pointed, SCALE_ONE, Touched};
 use vde_widgets::{Entry, Measure, Moment, Mover, Rect, Shape, Stand, Tiles};
 
-pub use self::{film::Film, walk::Walked};
+pub use self::{
+    check::{
+        Checked, Exception, ExceptionKind, Finding, FindingKind, TextSize, ThemeChecked,
+        target_meets_size,
+    },
+    film::Film,
+    walk::Walked,
+};
 use crate::{
     app::App,
     desk::{Desk, Wish},

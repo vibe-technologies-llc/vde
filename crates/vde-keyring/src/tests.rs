@@ -1900,3 +1900,11 @@ fn a_password_typed_into_a_dialog_is_shown_by_its_eye_and_hidden_again_in_the_ne
 
     assert!(!window.app().shows_what_is_typed);
 }
+
+#[test]
+fn keyring_views_pass_the_window_check() {
+    let mut window = Window::with(listed());
+
+    window.face.is_sized(960, 640);
+    window.face.check().assert_clean();
+}

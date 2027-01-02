@@ -221,6 +221,7 @@ fn row(
         .collect::<Vec<_>>()
         .join(", ");
 
+    let row_hint = said.clone();
     let drawn = Element::Drawn(Drawn {
         wide: None,
         tall: TALL,
@@ -284,6 +285,7 @@ fn row(
             .is_none()
             .then(|| Message::ChoosesPiece(stretch.start)),
         menu: app.draft.is_none().then(|| menu_of(app, disk, stretch)),
+        told: Some(row_hint),
         ..Area::of(format!("row:{}", stretch.start), drawn)
     }
     .into()

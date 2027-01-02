@@ -3052,6 +3052,20 @@ Its look is vibeterm's, and its parts can be taken one by one.
   and Orca 52.alpha (`7231a74`). `vde-aloud` keeps the last tree on a thread of its own, answers from it and sends only what differs, so the drawing
   thread never waits for the bus. With nobody listening nothing is noted, built or sent, and a frame costs one look at a flag. It speaks
   AT-SPI2 with `zbus` itself: AccessKit wants a second `zbus`.
+- **Every window is checked in the tests without a GPU, a compositor or a network** (`Offscreen::check` and `Offscreen::check_with` in
+  `vde-toolkit/src/offscreen/check.rs`). One call walks the screen reader tree and the drawn shapes (`Shape`, `Target`) of the page and returns
+  a typed `Checked` holding every `Finding` (its `FindingKind`, words, logical bounds, theme and text size): interactive controls without a name
+  or with a non-interactive role, enabled controls unreached by `Tab`/`Shift+Tab` (folding `walks_by_keys` into the same walk), focused stops
+  whose focus is not seen in the drawn shapes, focus trapped in a cycle while other stops remain unvisited, focus lost when a modal dialog
+  closes (`Face` saves and restores `focused_behind`), text contrast against what really lies behind it in the shapes (compositing fills, moving
+  surfaces and radial wedges under active clips) against what `Wear` promises in all four shipped themes (Dark, Light, Dark High Contrast, Light
+  High Contrast; disabled controls and `wear.off` text are exempt), interactive targets smaller than 24×24 logical pixels unless exempted by
+  WCAG 2.2 (2.5.8) spacing or inline links (`target_meets_size`), text newly cut off with `…` at twice text size with no hover hint or
+  description telling it whole, and bare danger/warning/success indicators drawn without a nearby sign or word. A new page or program joins by
+  building its `Offscreen` with its existing test stand-ins and calling `window.check().assert_clean()` (or `window.check_with(&exceptions)`
+  with typed `Exception { kind, words, reason }` values when an exception is genuinely needed, never a silent filter). What it cannot see:
+  contrast of text drawn over a `Shape::Picture` or video frame (counted in `Checked::unknown_behind`), colour-only cues expressed inside
+  rendered bitmaps or natural-language wording, and surfaces outside `vde-toolkit` such as the compositor's own overlays or external programs.
 - **A line a screen reader is told is a row as it is seen.** An editor notes the rows in sight with the place of each letter, a field its one row
   (`SeenRow`). Any other row is cut from the text when it is asked for, by columns of one width, and never past a row in sight, so that a text read
   from end to end is told once. Offsets are counted in letters, which each node of the rope counts once and keeps, and only when asked.

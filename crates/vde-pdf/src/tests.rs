@@ -690,3 +690,10 @@ fn a_file_that_is_not_there_says_why() {
     ]));
     window.waits(|paper| matches!(paper.state, State::NotThere(_)));
 }
+
+#[test]
+fn pdf_reader_passes_the_window_check() {
+    let mut empty = Window::empty("window_check");
+
+    empty.face.check().assert_clean();
+}

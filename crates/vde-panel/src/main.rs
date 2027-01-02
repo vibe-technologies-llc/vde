@@ -3176,6 +3176,13 @@ mod tests {
 
         assert!(!bar.app().is_quiet());
         assert_eq!(bar.app().quiet_about(), "");
+}
+
+#[test]
+    fn panel_passes_the_window_check() {
+        let mut bar = a_bar_with_three_programs();
+
+        bar.check().assert_clean();
     }
 
     #[test]

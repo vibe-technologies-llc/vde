@@ -2062,12 +2062,154 @@ fn every_page_is_reached_by_keys_alone_and_nothing_on_it_is_without_words() {
 
         window.is_sized(1100, 2400);
 
-        let walked = window.walks_by_keys();
+        let exceptions = [
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Backsp…",
+                reason: "decorative miniature keyboard diagram keycap bounded by key width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Sup…",
+                reason: "decorative miniature keyboard diagram keycap bounded by key width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Right-cli…",
+                reason: "decorative miniature touchpad diagram caption bounded by pad width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::LowContrast,
+                words: "Docu…",
+                reason: "miniature Light/Dark theme preview cards intentionally render normal-theme colours even under High Contrast",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Docume…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Downlo…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Ferry to the …",
+                reason: "decorative font-specimen preview text bounded by specimen card at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: " tide(hour: u8) ->…",
+                reason: "decorative monospace font-specimen preview code bounded by specimen card at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: " hour { 4 |…",
+                reason: "decorative monospace font-specimen preview code bounded by specimen card at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::SmallTarget,
+                words: "Pinned",
+                reason: "scaled-down Start menu model preview item; real Start menu uses 32px rows and full-size controls sit below",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::SmallTarget,
+                words: "All apps",
+                reason: "scaled-down Start menu model preview item; real Start menu uses 32px rows and full-size controls sit below",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::SmallTarget,
+                words: "Recent files",
+                reason: "scaled-down Start menu model preview item; real Start menu uses 32px rows and full-size controls sit below",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::SmallTarget,
+                words: "Home",
+                reason: "scaled-down Start menu model preview item; real Start menu uses 32px rows and full-size controls sit below",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::SmallTarget,
+                words: "Documents",
+                reason: "scaled-down Start menu model preview item; real Start menu uses 32px rows and full-size controls sit below",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::SmallTarget,
+                words: "Downloads",
+                reason: "scaled-down Start menu model preview item; real Start menu uses 32px rows and full-size controls sit below",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "H…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "D…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "P…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "M…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "V…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Ferry ti…",
+                reason: "decorative miniature notification preview card bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Your crossing …",
+                reason: "decorative miniature notification preview card bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Download…",
+                reason: "decorative miniature notification preview card bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Docu…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Down…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Pict…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Vide…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::ToldByColorAlone,
+                words: "Warning indicator",
+                reason: "colour-vision filter preview swatch on the Accessibility page intentionally displays raw colour bars",
+            },
+        ];
+
+        let checked = window.check_with(&exceptions);
         let shown = format!("{} {part:?}", page.id());
 
-        assert!(walked.stops > 20, "{shown}: {walked:#?}");
-        assert_eq!(walked.nameless, Vec::<String>::new(), "{shown}");
-        assert_eq!(walked.unreached, Vec::<String>::new(), "{shown}");
+        assert!(checked.stops > 20, "{shown}: {checked}");
+        assert!(checked.is_clean(), "{shown}:\n{checked}");
     }
 }
 

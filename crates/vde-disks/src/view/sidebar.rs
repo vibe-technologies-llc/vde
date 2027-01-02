@@ -130,7 +130,7 @@ fn opens_an_image(is_folded: bool) -> View {
         around: (beside, 0.0),
         least: 34.0,
         means: Some(Message::OpensAnImage),
-        told,
+        told: told.or_else(|| Some(words::open_an_image().to_owned())),
         ..Area::of("opens-an-image", inner)
     }
     .into()
@@ -176,7 +176,7 @@ fn row(app: &Disks, disk: &Disk, is_folded: bool) -> View {
         is_chosen,
         means: Some(Message::Chooses(disk.id().to_owned())),
         menu: Some(menu_of_a_drive(&app.seen, disk, app.is_busy(disk))),
-        told: is_folded.then(|| disk.name.clone()),
+        told: Some(disk.name.clone()),
         ..Area::of(format!("disk:{}", disk.id()), inner)
     }
     .into()
@@ -231,7 +231,7 @@ fn end_of(app: &Disks, disk: &Disk, (is_chosen, goes_on): (bool, Option<f32>)) -
     match OnADrive::of(disk, app.is_busy(disk)).takes_out {
         Some(takes_out) => Element::from(Area {
             wide: Wide::Snug,
-            around: (3.0, 1.0),
+            around: (5.0, 5.0),
             means: Some(takes_out),
             told: Some(words::take_out().to_owned()),
             ..Area::of(

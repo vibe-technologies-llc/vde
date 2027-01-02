@@ -789,3 +789,22 @@ fn a_color_that_is_picked_and_shown_is_drawn_to_look_at() {
         }
     }
 }
+
+#[test]
+fn shot_taker_passes_the_window_check() {
+    let settings = Settings::default();
+    let (says, _said) = channel();
+    let captured = Arc::new(captured());
+
+    let taker = Taker::over(
+        (0, captured),
+        Arc::new(Mutex::new(Selection::new(&settings.pictures))),
+        &settings.pictures,
+        says,
+        Others::default(),
+    );
+    let mut cover = Offscreen::of(taker, &settings, Measure::like(1.0, 8.0, 17.0));
+
+    cover.is_sized(SCREEN.width as u32, SCREEN.height as u32);
+    cover.check().assert_clean();
+}

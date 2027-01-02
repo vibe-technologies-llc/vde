@@ -272,7 +272,9 @@ impl<A: App> Face<A> {
         match (self.dialog.is_some(), dialog.is_some()) {
             (false, true) => {
                 self.scrolled_behind = std::mem::take(&mut self.scrolled);
-                self.focused = None;
+                self.focused_behind = self.focused.take();
+                self.was_led_by_keys_behind = self.is_led_by_keys;
+                self.focus_lost_after_dialog = None;
                 self.rests();
                 self.hint = None;
                 self.forgets_what_was_there();
@@ -280,7 +282,9 @@ impl<A: App> Face<A> {
 
             (true, false) => {
                 self.scrolled = std::mem::take(&mut self.scrolled_behind);
-                self.focused = None;
+                self.focused = self.focused_behind.take();
+                self.is_led_by_keys = std::mem::take(&mut self.was_led_by_keys_behind);
+                self.dialog_just_closed = true;
                 self.rests();
                 self.hint = None;
                 self.dialog_card = None;

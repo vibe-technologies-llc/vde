@@ -143,20 +143,25 @@ impl Segment {
 
         let wear = *on.wear;
         let round = on.of(ROUND);
-        let (ink, quiet, lit, strength) = if self.is_chosen {
+        let is_high = wear.ground == vde_core::Rgb::new(0, 0, 0)
+            || wear.ground == vde_core::Rgb::new(255, 255, 255);
+        let needed = if is_high { 9.0 } else { 4.6 };
+        let scale_fill = if is_high { 0.45 } else { 1.0 };
+
+        let (mut ink, mut quiet, lit, strength) = if self.is_chosen {
             (
                 wear.accent_ink,
                 wear.accent_ink,
                 wear.accent,
-                USED_OF_THE_CHOSEN,
+                USED_OF_THE_CHOSEN * scale_fill,
             )
         } else {
-            (wear.text, wear.faint, wear.text, USED)
+            (wear.text, wear.faint, wear.text, USED * scale_fill)
         };
         let ground = match (self.is_chosen, &self.hatched) {
-            (true, _) => mixed(wear.ground, wear.accent, CHOSEN),
+            (true, _) => mixed(wear.ground, wear.accent, CHOSEN * scale_fill),
             (false, Some(_)) => wear.bar,
-            (false, None) => mixed(wear.ground, wear.text, RAISED),
+            (false, None) => mixed(wear.ground, wear.text, RAISED * scale_fill),
         };
 
         if self.lies_on_nothing {
@@ -166,7 +171,7 @@ impl Segment {
                 RAISED / 2.0
             } else {
                 RAISED
-            };
+            } * scale_fill;
 
             on.faded(
                 rect,
@@ -193,6 +198,22 @@ impl Segment {
         }
 
         let behind = mixed(ground, lit, if share > 0.3 { strength } else { 0.0 });
+        let filled = mixed(ground, lit, strength);
+
+        if is_high
+            || vde_toolkit::theme::contrast(ink, behind) < needed
+            || vde_toolkit::theme::contrast(ink, filled) < needed
+        {
+            ink = wear.text;
+        }
+
+        if is_high
+            || vde_toolkit::theme::contrast(quiet, behind) < needed
+            || vde_toolkit::theme::contrast(quiet, filled) < needed
+        {
+            quiet = wear.text;
+        }
+
         let named = on.measure.width_as(Letters::Plain, true, &self.name);
         let least = on.of(if self.hatched.is_some() {
             BESIDE_AT_LEAST

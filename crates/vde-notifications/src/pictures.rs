@@ -599,3 +599,27 @@ fn the_cards_are_drawn_as_they_were_designed() {
         }
     }
 }
+
+#[test]
+fn notifications_window_passes_the_window_check() {
+    let settings = Settings::default();
+    let english = Words {
+        program: "Parley",
+        asks: ["Mira", "Are you still coming to the harbour tonight?"],
+        typed: "On my way",
+        urgent: ["Power", "Battery low", "Plug the computer in."],
+        lifted: ["Mail", "Tickets", "Your train leaves at 18:04."],
+        waiting: "A card that waits",
+    };
+    let board = Arc::new(said(&english));
+
+    let app = Notifications::new(Arc::clone(&board), &settings);
+    let mut window = Offscreen::of(
+        app,
+        &settings,
+        vde_toolkit::widgets::Measure::like(1.0, 8.0, 17.0),
+    );
+
+    window.is_sized(1280, 800);
+    window.check().assert_clean();
+}

@@ -249,14 +249,17 @@ fn nav_row(
         );
     });
 
-    Area {
+    let row: View = Area {
         around: (11.0, 0.0),
         least: ROW * share,
         is_chosen,
         means: Some(Message::SelectPage(page)),
+        told: Some(label.to_owned()),
         ..Area::of(format!("side-{}", page.key()), inner)
     }
-    .into()
+    .into();
+
+    row.called(format!("{label}, {count}"))
 }
 
 fn kind_row(app: &FontsApp, kind: Kind, highlight: bool) -> View {
@@ -338,14 +341,19 @@ fn kind_row(app: &FontsApp, kind: Kind, highlight: bool) -> View {
         );
     });
 
-    Area {
+    let count = app.kind_count(kind);
+    let label_for_name = kind.label();
+    let row: View = Area {
         around: (11.0, 0.0),
         least: ROW * share,
         is_chosen,
         means: Some(Message::SelectPage(page)),
+        told: Some(label_for_name.to_owned()),
         ..Area::of(format!("side-{}", page.key()), inner)
     }
-    .into()
+    .into();
+
+    row.called(format!("{label_for_name}, {count}"))
 }
 
 fn rail_row(app: &FontsApp, page: SidePage, icon: Icon, label: &str) -> View {
@@ -514,12 +522,14 @@ fn install_foot(app: &FontsApp, is_rail: bool) -> View {
         );
     });
 
-    Area {
+    let row: View = Area {
         around: if is_rail { (0.0, 0.0) } else { (11.0, 0.0) },
         least: ROW * share,
         means: Some(Message::ChooseToInstall),
-        told: is_rail.then(|| words::install_fonts_ellipsis().to_owned()),
+        told: Some(words::install_fonts_ellipsis().to_owned()),
         ..Area::of("side-install", inner)
     }
-    .into()
+    .into();
+
+    row.called(words::install_fonts_ellipsis())
 }
