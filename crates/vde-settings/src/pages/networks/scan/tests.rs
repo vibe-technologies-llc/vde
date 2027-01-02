@@ -126,7 +126,11 @@ impl CameraWorld for StandInCameras {
             devices: self.folder.join("dev"),
             patience: Duration::from_secs(5),
         };
-        let inner = Eye::opened(Box::new(Through(self.daemon.folder().to_path_buf())), around, told)?;
+        let inner = Eye::opened(
+            Box::new(Through(self.daemon.folder().to_path_buf())),
+            around,
+            told,
+        )?;
 
         self.live.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(CountedEye {

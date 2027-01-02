@@ -7,7 +7,6 @@ pub enum Finish {
     #[default]
     Flat,
     Surface,
-    Page,
     Raised,
     Sunk,
     Bright,
@@ -29,7 +28,6 @@ impl Finish {
         const A_VEIL: f32 = 0.6;
         const THICKER: f32 = 1.45;
         const AS_FAR_AS_IT_GOES: f32 = 130.0;
-        const DOWN_A_PAGE: f32 = 150.0;
         const DOWN_AN_EDGE: f32 = 90.0;
         const BRIGHT: f32 = 0.3;
 
@@ -53,10 +51,8 @@ impl Finish {
         let (top, lower, rim, reach) = match (self, is_light) {
             (Self::Flat, _) | (Self::Line, true) => return None,
 
-            (Self::Surface, false) => (whiter(0.09), colour, 0.0, AS_FAR_AS_IT_GOES),
-            (Self::Surface, true) => (whiter(0.5), whiter(0.1), 0.0, AS_FAR_AS_IT_GOES),
-            (Self::Page, false) => (whiter(0.04), colour, 0.0, DOWN_A_PAGE),
-            (Self::Page, true) => (darker(0.03), colour, 0.0, DOWN_A_PAGE),
+            (Self::Surface, false) => (whiter(0.03), colour, 0.0, AS_FAR_AS_IT_GOES),
+            (Self::Surface, true) => (whiter(0.25), whiter(0.1), 0.0, AS_FAR_AS_IT_GOES),
             (Self::Raised, false) => (whiter(0.06), colour, 0.09, AS_FAR_AS_IT_GOES),
             (Self::Raised, true) => (whiter(0.6), whiter(0.2), 0.6, AS_FAR_AS_IT_GOES),
             (Self::Sunk, false) => (darker(0.4), darker(0.16), 0.0, AS_FAR_AS_IT_GOES),
@@ -77,7 +73,7 @@ impl Finish {
                 AS_FAR_AS_IT_GOES,
             ),
 
-            (Self::Line, false) => (whiter(0.08), colour, 0.0, DOWN_AN_EDGE),
+            (Self::Line, false) => (whiter(0.04), colour, 0.0, DOWN_AN_EDGE),
         };
 
         Some(Gloss {
@@ -106,7 +102,7 @@ impl Wear {
         }
 
         if colour == self.ground || colour == self.floor {
-            return Finish::Page;
+            return Finish::Flat;
         }
 
         if [
@@ -190,8 +186,8 @@ mod tests {
 
             for (colour, finish) in [
                 (wear.bar, Finish::Surface),
-                (wear.ground, Finish::Page),
-                (wear.floor, Finish::Page),
+                (wear.ground, Finish::Flat),
+                (wear.floor, Finish::Flat),
                 (wear.raised, Finish::Raised),
                 (wear.lifted, Finish::Raised),
                 (mixed(wear.bar, wear.text, 0.07), Finish::Raised),

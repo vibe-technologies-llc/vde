@@ -590,18 +590,18 @@ float4 quad_pixel(Corner corner) : SV_Target
 
     if (kind == SATIN)
     {
+        static const float LEAST_OF_A_RIM = 0.25;
         float from = floor(quad.origin.y);
         float rim = quad.origin.y - from;
-        float2 above = from_center - float2(0.0, 1.0);
-        float covered = saturate(0.5 - distance_to_box(from_center, half_size, quad.corner));
-        float covered_above = saturate(0.5 - distance_to_box(above, half_size, quad.corner));
+        float outwards = distance_to_box(from_center, half_size, quad.corner);
+        float on_the_edge = saturate(0.5 - outwards) - saturate(-0.5 - outwards);
 
         float light = falling_from_above(within.y + from, made.w);
         float thicker = frac(quad.origin.x) / 0.99;
 
         colour = lerp(colour, made.xyz, light);
         shown *= lerp(1.0, thicker / max(quad.colour.a, 0.001), light);
-        colour = lerp(colour, float3(1.0), rim * saturate(covered - covered_above));
+        colour = lerp(colour, float3(1.0), rim * lerp(LEAST_OF_A_RIM, 1.0, light) * on_the_edge);
         colour += one_step_at(colour) * (noise_at(within) - 0.5);
     }
 
