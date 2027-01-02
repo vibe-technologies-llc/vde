@@ -290,6 +290,7 @@ fn graph_of(pace: &Pace, done: u64, whole: u64) -> SoftGraph {
         most: round_above(curve.highest()),
         curve,
         under: None,
+        is_dashed_below: false,
         tone: Tone::Accent,
     }
 }
