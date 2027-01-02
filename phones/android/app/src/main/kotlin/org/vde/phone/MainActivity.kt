@@ -543,6 +543,9 @@ fun VdeAppContent(
                         onTogglePower = { cid, power, allowed ->
                             controller.setPowerAllowed(cid, power, allowed)
                         },
+                        onTogglePauseDuringCalls = { enabled ->
+                            controller.setPauseMediaDuringCalls(enabled)
+                        },
                         onRequestNotificationAccess = {
                             rationaleKind = PermissionKind.NOTIFICATION_ACCESS
                             pendingReturnRoute = ScreenRoute.PERMISSIONS

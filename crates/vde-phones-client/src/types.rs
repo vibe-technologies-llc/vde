@@ -29,9 +29,12 @@ pub enum Power {
     SetClipboard,
     ShowNotices,
     ActOnNotices,
+    ShowPlaying,
+    ControlPlaying,
     ShowBattery,
     Ring,
     Steer,
+    PauseForCalls,
 }
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq, Deserialize, Serialize)]
@@ -47,11 +50,17 @@ pub struct Powers {
     #[serde(default)]
     pub act_on_notices: bool,
     #[serde(default)]
+    pub show_playing: bool,
+    #[serde(default)]
+    pub control_playing: bool,
+    #[serde(default)]
     pub show_battery: bool,
     #[serde(default)]
     pub ring: bool,
     #[serde(default)]
     pub steer: bool,
+    #[serde(default)]
+    pub pause_for_calls: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -75,6 +84,8 @@ pub struct Device {
     pub can: Powers,
     pub allows: Powers,
     pub sends_clipboard: bool,
+    #[serde(default)]
+    pub last_used_secs: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -225,9 +236,12 @@ impl Powers {
         set_clipboard: false,
         show_notices: false,
         act_on_notices: false,
+        show_playing: false,
+        control_playing: false,
         show_battery: false,
         ring: false,
         steer: false,
+        pause_for_calls: false,
     };
 
     pub const ALL: Self = Self {
@@ -236,9 +250,12 @@ impl Powers {
         set_clipboard: true,
         show_notices: true,
         act_on_notices: true,
+        show_playing: true,
+        control_playing: true,
         show_battery: true,
         ring: true,
         steer: true,
+        pause_for_calls: true,
     };
 
     pub const DEFAULT_MAY: Self = Self {
@@ -247,9 +264,12 @@ impl Powers {
         set_clipboard: false,
         show_notices: true,
         act_on_notices: true,
+        show_playing: true,
+        control_playing: true,
         show_battery: true,
         ring: true,
         steer: false,
+        pause_for_calls: true,
     };
 
     pub const fn has(self, power: Power) -> bool {
@@ -259,9 +279,12 @@ impl Powers {
             Power::SetClipboard => self.set_clipboard,
             Power::ShowNotices => self.show_notices,
             Power::ActOnNotices => self.act_on_notices,
+            Power::ShowPlaying => self.show_playing,
+            Power::ControlPlaying => self.control_playing,
             Power::ShowBattery => self.show_battery,
             Power::Ring => self.ring,
             Power::Steer => self.steer,
+            Power::PauseForCalls => self.pause_for_calls,
         }
     }
 
@@ -273,9 +296,12 @@ impl Powers {
             Power::SetClipboard => self.set_clipboard = enabled,
             Power::ShowNotices => self.show_notices = enabled,
             Power::ActOnNotices => self.act_on_notices = enabled,
+            Power::ShowPlaying => self.show_playing = enabled,
+            Power::ControlPlaying => self.control_playing = enabled,
             Power::ShowBattery => self.show_battery = enabled,
             Power::Ring => self.ring = enabled,
             Power::Steer => self.steer = enabled,
+            Power::PauseForCalls => self.pause_for_calls = enabled,
         }
 
         self
@@ -325,6 +351,30 @@ impl Device {
     pub const fn has_steer(&self) -> bool {
         if self.has_introduced {
             return self.can.steer;
+        }
+
+        matches!(self.kind, DeviceKind::Phone | DeviceKind::Tablet)
+    }
+
+    pub const fn has_playing(&self) -> bool {
+        if self.has_introduced {
+            return self.can.show_playing;
+        }
+
+        matches!(self.kind, DeviceKind::Phone | DeviceKind::Tablet)
+    }
+
+    pub const fn has_control_playing(&self) -> bool {
+        if self.has_introduced {
+            return self.can.control_playing;
+        }
+
+        matches!(self.kind, DeviceKind::Phone | DeviceKind::Tablet)
+    }
+
+    pub const fn has_pause_for_calls(&self) -> bool {
+        if self.has_introduced {
+            return self.can.pause_for_calls;
         }
 
         matches!(self.kind, DeviceKind::Phone | DeviceKind::Tablet)
@@ -457,13 +507,24 @@ mod tests {
     use super::{Power, Powers};
 
     #[test]
-    fn powers_from_before_steer_load_with_steer_off() {
+    fn powers_from_before_steer_and_media_load_cleanly() {
         let older = r#"{"send_files":true,"open_links":true,"set_clipboard":false,"show_notices":true,"act_on_notices":true,"show_battery":true,"ring":true}"#;
         let parsed: Powers = serde_json::from_str(older).unwrap();
 
-        assert_eq!(parsed, Powers::DEFAULT_MAY);
+        assert!(parsed.send_files);
+        assert!(parsed.open_links);
+        assert!(!parsed.set_clipboard);
+        assert!(parsed.show_notices);
+        assert!(parsed.act_on_notices);
+        assert!(parsed.show_battery);
+        assert!(parsed.ring);
         assert!(!parsed.steer);
         assert!(!parsed.has(Power::Steer));
         assert!(parsed.with(Power::Steer, true).has(Power::Steer));
+        const {
+            assert!(Powers::DEFAULT_MAY.show_playing);
+            assert!(Powers::DEFAULT_MAY.control_playing);
+            assert!(Powers::DEFAULT_MAY.pause_for_calls);
+        }
     }
 }

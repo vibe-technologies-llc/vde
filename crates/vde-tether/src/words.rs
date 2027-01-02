@@ -113,6 +113,7 @@ words! {
     22 KeyPress ForNow Some(Power::Steer),
     23 Typed ForNow Some(Power::Steer),
     24 Arrived Always None,
+    25 Call UntilNewer Some(Power::PauseForCalls),
 }
 
 said! {
@@ -146,6 +147,13 @@ said! {
 
 said! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Call {
+        1 is_on: bool,
+    }
+}
+
+said! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct PictureWanted {
         1 picture: PictureId,
     }
@@ -174,7 +182,7 @@ pub(crate) mod tests {
     use std::net::IpAddr;
 
     use super::{
-        Arrived, Battery, Button, Clip, FileOffer, KeyPress, Kind, Lasts, Link, Notice,
+        Arrived, Battery, Button, Call, Clip, FileOffer, KeyPress, Kind, Lasts, Link, Notice,
         NoticeAnswered, NoticeEnded, NoticePress, NoticePutAway, Offering, Picture, PictureWanted,
         Place, PlayerCommand, PlayerOrder, Playing, PlayingEnded, PlayingState, PointerButton,
         PointerMove, Refusal, Ring, Scroll, StopReason, Stopped, Taken, Typed, Who, Word,
@@ -340,6 +348,7 @@ pub(crate) mod tests {
             .into(),
             Typed { text: text("ä") }.into(),
             Arrived { transfer }.into(),
+            Call { is_on: true }.into(),
         ]
     }
 
@@ -348,7 +357,7 @@ pub(crate) mod tests {
         let all = one_of_each();
         let numbers: Vec<u64> = all.iter().map(Word::number).collect();
 
-        assert_eq!(numbers, (1..=24).collect::<Vec<u64>>());
+        assert_eq!(numbers, (1..=25).collect::<Vec<u64>>());
 
         for word in all {
             assert_eq!(Word::read(&word.written()), Ok(Some(word)));
@@ -433,5 +442,11 @@ pub(crate) mod tests {
         let ring = Word::from(Ring { rings: true });
 
         assert!(!ring.replaces(&ring));
+
+        let call_on = Word::from(Call { is_on: true });
+        let call_off = Word::from(Call { is_on: false });
+
+        assert!(call_off.replaces(&call_on));
+        assert_eq!(call_on.lasts(), Lasts::UntilNewer);
     }
 }

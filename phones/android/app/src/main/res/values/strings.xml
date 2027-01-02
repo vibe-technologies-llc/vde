@@ -203,6 +203,9 @@
     <string name="permissions_ring">Ring this phone</string>
     <string name="permissions_ring_desc">Also while it is silent</string>
     <string name="permissions_battery">See the battery</string>
+    <string name="permissions_pause_for_calls">Pause media during calls</string>
+    <string name="permissions_pause_for_calls_desc">Pauses what plays on your computer while this phone rings or is in a call</string>
+    <string name="permissions_pause_for_calls_unsupported">Needs Android 12 or later</string>
     <string name="permissions_notices">See notifications</string>
     <string name="permissions_notices_desc_ungranted">Answer and dismiss them too. Android has to allow it first</string>
     <string name="permissions_notices_desc_granted">Answer and dismiss them too</string>

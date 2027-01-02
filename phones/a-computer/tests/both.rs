@@ -20,7 +20,7 @@ use vde_bridge::{
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
-pub(crate) const POWERS: [Power; 10] = [
+pub(crate) const POWERS: [Power; 11] = [
     Power::SendFiles,
     Power::OpenLinks,
     Power::SetClipboard,
@@ -31,6 +31,7 @@ pub(crate) const POWERS: [Power; 10] = [
     Power::ShowBattery,
     Power::Ring,
     Power::Steer,
+    Power::PauseForCalls,
 ];
 
 pub(crate) struct Folder(PathBuf);

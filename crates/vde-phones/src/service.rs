@@ -20,8 +20,8 @@ use vde_tether::{
     Power as TetherPower, Powers as TetherPowers, PublicKey, Refused, Sending, Settings, Text,
     TransferId as TetherTransferId, gathered,
     words::{
-        Clip, FileOffer, Kind, LONGEST_CLIP, Link, Offering, Refusal as TetherRefusal, Ring,
-        StopReason, Word,
+        Call, Clip, FileOffer, Kind, LONGEST_CLIP, Link, Offering, PlayerOrder,
+        Refusal as TetherRefusal, Ring, StopReason, Word,
     },
 };
 use vde_words::sized;
@@ -36,6 +36,7 @@ use crate::{
         default_room_check, is_executable_or_program, open_received_file, open_received_link,
         show_in_files,
     },
+    media::{BusMediaPort, LocalDeviceTarget, MediaConfig, MediaEvent, MediaHub, QuietMediaPort},
     notices::{NoticeEvent, NoticeHandle, NoticeImage, NoticeSink, NoticeSpec},
     phone_notices::{DeliveryContext, FRESH_RECONCILE_GRACE, PhoneNotices},
     steer::{
@@ -93,6 +94,7 @@ pub struct Config {
     pub steer_handoff: Duration,
     pub for_now_motion_max_age: Duration,
     pub for_now_discrete_max_age: Duration,
+    pub media: MediaConfig,
 }
 
 impl Config {
@@ -122,6 +124,7 @@ impl Config {
             steer_handoff: STEER_HANDOFF,
             for_now_motion_max_age: FOR_NOW_MOTION_MAX_AGE,
             for_now_discrete_max_age: FOR_NOW_DISCRETE_MAX_AGE,
+            media: MediaConfig::for_session(),
         }
     }
 }
@@ -193,6 +196,7 @@ enum Command {
     SteerEndedByPerson {
         device: DeviceKey,
     },
+    Media(MediaEvent),
     #[cfg(test)]
     Port {
         reply: Sender<Option<u16>>,
@@ -257,6 +261,7 @@ struct Core {
     watchers: HashMap<u64, Sender<State>>,
     gathering: HashSet<TransferId>,
     steer: Arc<SteerHub>,
+    media: MediaHub,
 }
 
 impl ServiceHandle {
@@ -435,6 +440,22 @@ impl Core {
             config.for_now_discrete_max_age,
         );
 
+        let media_tx = commands_tx.clone();
+        let on_media: crate::media::OnMediaEvent = Arc::new(move |event| {
+            let _ = media_tx.send(Command::Media(event));
+        });
+        let media_port: Arc<dyn crate::media::MediaPort> = match config.media.port.clone() {
+            Some(port) => port,
+
+            None if config.media.connect_bus => {
+                BusMediaPort::connect(config.media.bus_address.clone(), Arc::clone(&on_media))
+            }
+
+            None => Arc::new(QuietMediaPort),
+        };
+
+        let media = MediaHub::new(media_port, config.media.art_folder.clone(), on_media);
+
         let is_locked = (config.is_locked)();
         let mut core = Self {
             config,
@@ -457,6 +478,7 @@ impl Core {
             watchers: HashMap::new(),
             gathering: HashSet::new(),
             steer,
+            media,
         };
 
         if store_damaged {
@@ -477,10 +499,16 @@ impl Core {
 
     fn run(&mut self, commands: Receiver<Command>) {
         loop {
-            let command = match self
-                .phone_notices
-                .next_due(self.is_locked, self.config.fresh_reconcile_grace)
-            {
+            let next_due = [
+                self.phone_notices
+                    .next_due(self.is_locked, self.config.fresh_reconcile_grace),
+                self.media.next_due(self.config.fresh_reconcile_grace),
+            ]
+            .into_iter()
+            .flatten()
+            .min();
+
+            let command = match next_due {
                 Some(due) => {
                     let wait = due.saturating_duration_since(Instant::now());
 
@@ -489,6 +517,7 @@ impl Core {
 
                         Err(RecvTimeoutError::Timeout) => {
                             self.tick_phone_notices();
+                            self.tick_media();
                             continue;
                         }
 
@@ -565,6 +594,10 @@ impl Core {
                     self.revoke_steer(device);
                 }
 
+                Command::Media(event) => {
+                    self.handle_media_event(event);
+                }
+
                 #[cfg(test)]
                 Command::Port { reply } => {
                     let port = self.computer.as_ref().map(Computer::port);
@@ -586,6 +619,7 @@ impl Core {
 
                 Command::Shutdown => {
                     self.steer.stop_all();
+                    self.media.stop();
                     self.config.clipboard.set_active(false);
                     self.phone_notices.stop();
                     self.stop_computer();
@@ -670,12 +704,119 @@ impl Core {
 
         self.is_locked = locked;
         self.with_delivery(|phone_notices, ctx| phone_notices.on_lock_changed(ctx));
+        self.sync_local_media(Instant::now());
     }
 
     fn tick_phone_notices(&mut self) {
         let grace = self.config.fresh_reconcile_grace;
 
         self.with_delivery(|phone_notices, ctx| phone_notices.on_tick(grace, ctx));
+    }
+
+    fn tick_media(&mut self) {
+        let grace = self.config.fresh_reconcile_grace;
+        let targets = self.local_media_targets();
+        let hidden = self.is_local_media_hidden_by_lock();
+        let computer = self.computer.as_ref();
+
+        self.media.on_tick(
+            grace,
+            &targets,
+            hidden,
+            Instant::now(),
+            &mut |device, word| {
+                if let Some(comp) = computer {
+                    let _ = comp.tell(&PublicKey::new(device.0), word);
+                }
+            },
+        );
+    }
+
+    fn is_local_media_hidden_by_lock(&self) -> bool {
+        let locked = self.is_locked || (self.config.is_locked)();
+
+        locked && !(self.config.media.shows_what_plays_at_lock)()
+    }
+
+    fn local_media_targets(&self) -> Vec<LocalDeviceTarget> {
+        let Some(computer) = &self.computer else {
+            return Vec::new();
+        };
+
+        computer
+            .known()
+            .into_iter()
+            .map(|known| LocalDeviceTarget {
+                device: DeviceKey(*known.key.bytes()),
+                is_near: computer.is_near(&known.key),
+                allows_show_playing: known.allows.has(TetherPower::ShowPlaying),
+            })
+            .collect()
+    }
+
+    fn sync_local_media(&mut self, now: Instant) {
+        let targets = self.local_media_targets();
+        let hidden = self.is_local_media_hidden_by_lock();
+        let computer = self.computer.as_ref();
+
+        self.media
+            .sync_local_to_devices(&targets, hidden, now, &mut |device, word| {
+                if let Some(comp) = computer {
+                    let _ = comp.tell(&PublicKey::new(device.0), word);
+                }
+            });
+    }
+
+    fn handle_media_event(&mut self, event: MediaEvent) {
+        let now = Instant::now();
+
+        match event {
+            MediaEvent::PhoneOrder {
+                device,
+                player,
+                command,
+                value,
+            } => {
+                if let Ok(player) = Text::new(player)
+                    && let Some(computer) = &self.computer
+                {
+                    let _ = computer.tell(
+                        &PublicKey::new(device.0),
+                        PlayerOrder {
+                            player,
+                            command,
+                            value,
+                        },
+                    );
+                }
+            }
+
+            MediaEvent::LocalPlayers(players) => {
+                let targets = self.local_media_targets();
+                let hidden = self.is_local_media_hidden_by_lock();
+                let computer = self.computer.as_ref();
+
+                self.media
+                    .on_local_players(players, &targets, hidden, now, &mut |device, word| {
+                        if let Some(comp) = computer {
+                            let _ = comp.tell(&PublicKey::new(device.0), word);
+                        }
+                    });
+            }
+
+            MediaEvent::PhoneArtReady { id, path } => {
+                self.media.on_phone_art_ready(id, path, now);
+            }
+
+            MediaEvent::LocalArtReady { source, bytes } => {
+                let computer = self.computer.as_ref();
+
+                self.media.on_local_art_ready(source, bytes, &|data| {
+                    computer.and_then(|comp| comp.keep_picture(data).ok())
+                });
+                self.sync_local_media(now);
+            }
+        }
     }
 
     fn handle_picture_decoded(&mut self, picture: PictureId, image: Option<NoticeImage>) {
@@ -754,41 +895,66 @@ impl Core {
 
         for known in &self.known_snapshot {
             let device = DeviceKey(*known.key.bytes());
+            let mut may = known.may;
+            let mut should_allow = false;
             let revoked = self
                 .local
                 .devices
                 .get(&device)
                 .is_some_and(|meta| meta.steer_revoked);
 
-            if revoked && known.may.has(TetherPower::Steer) {
-                match computer.allow(&known.key, known.may.without(TetherPower::Steer)) {
+            if revoked && may.has(TetherPower::Steer) {
+                may = may.without(TetherPower::Steer);
+                should_allow = true;
+            }
+
+            let needs_media_defaults = !self
+                .local
+                .devices
+                .get(&device)
+                .is_some_and(|meta| meta.media_defaults_applied);
+
+            if needs_media_defaults {
+                may = may
+                    .with(TetherPower::ShowPlaying)
+                    .with(TetherPower::ControlPlaying)
+                    .with(TetherPower::PauseForCalls);
+                should_allow = true;
+            }
+
+            if should_allow {
+                match computer.allow(&known.key, may) {
                     Ok(()) => {
-                        if let Some(meta) = self.local.devices.get_mut(&device) {
+                        let meta = self.local.devices.entry(device).or_default();
+
+                        if revoked {
                             meta.steer_revoked = false;
                         }
 
+                        meta.media_defaults_applied = true;
                         self.save_local();
                     }
 
                     Err(error) => {
-                        tracing::warn!(%error, "could not persist deferred steer revocation");
+                        tracing::warn!(%error, "could not persist device power migration");
                     }
                 }
-
-                self.steer.set_allowed(device, false);
-            } else {
-                self.steer
-                    .set_allowed(device, !revoked && known.may.has(TetherPower::Steer));
             }
+
+            self.steer
+                .set_allowed(device, !revoked && may.has(TetherPower::Steer));
         }
 
         self.known_snapshot = computer.known();
+        self.media
+            .set_watching_local(!self.known_snapshot.is_empty());
         self.computer = Some(computer);
         Ok(())
     }
 
     fn stop_computer(&mut self) {
         self.steer.stop_all();
+        self.media.set_watching_local(false);
 
         if let Some(computer) = self.computer.take() {
             computer.stop();
@@ -998,6 +1164,7 @@ impl Core {
             can: from_tether_powers(known.can),
             allows: from_tether_powers(known.allows),
             sends_clipboard: meta.is_some_and(|meta| meta.sends_clipboard),
+            last_used_secs: meta.map_or(0, |meta| meta.last_used_secs),
         }
     }
 
@@ -1165,7 +1332,10 @@ impl Core {
         self.clear_transfers_for(device);
         self.phone_notices
             .clear_device(device, &*self.config.notices);
+        self.media.on_device_forgotten(device);
         self.known_snapshot = remaining;
+        self.media
+            .set_watching_local(!self.known_snapshot.is_empty());
         self.sync_clipboard_active();
         self.maybe_go_idle();
         Ok(())
@@ -1196,9 +1366,18 @@ impl Core {
                 .clear_device(device, &*self.config.notices);
         }
 
+        if !may.show_playing {
+            self.media.clear_phone_device(device);
+        }
+
+        if !may.pause_for_calls {
+            self.media.clear_call_for_device(device);
+        }
+
         let meta = self.local.devices.entry(device).or_default();
 
         meta.sends_clipboard = sends_clipboard;
+        meta.media_defaults_applied = true;
 
         if may.steer {
             meta.steer_revoked = false;
@@ -1273,6 +1452,12 @@ impl Core {
 
         meta.nickname = (!cleaned.is_empty()).then_some(cleaned);
         self.save_local();
+
+        let shown_name = self.device_name(device);
+        let allows_control = self.device_allows_control_playing(device);
+
+        self.media
+            .on_device_meta_changed(device, &shown_name, allows_control, Instant::now());
         Ok(())
     }
 
@@ -1670,8 +1855,14 @@ impl Core {
                     .is_some_and(|known| known.may.has(TetherPower::Steer));
 
                 self.steer.set_allowed(key, may_steer_by_now);
-                self.local.devices.entry(key).or_default();
+
+                let meta = self.local.devices.entry(key).or_default();
+
+                meta.media_defaults_applied = true;
+                meta.last_used_secs = now_secs();
                 self.save_local();
+                self.media
+                    .set_watching_local(!self.known_snapshot.is_empty());
                 self.notify_watchers();
             }
 
@@ -1684,12 +1875,18 @@ impl Core {
 
             Event::Near { other, is_fresh } => {
                 let device = DeviceKey(*other.bytes());
+                let now = Instant::now();
+
+                self.local.devices.entry(device).or_default().last_used_secs = now_secs();
+                self.save_local();
 
                 if is_fresh {
-                    self.phone_notices.on_fresh_near(device, Instant::now());
+                    self.phone_notices.on_fresh_near(device, now);
+                    self.media.on_fresh_near(device, now);
                 }
 
                 self.flush_pending_for(device);
+                self.sync_local_media(now);
                 self.notify_watchers();
             }
 
@@ -1697,6 +1894,7 @@ impl Core {
                 let device = DeviceKey(*other.bytes());
 
                 self.steer.device_away(device);
+                self.media.on_device_away(device);
 
                 for tracked in self.transfers.values_mut() {
                     if tracked.device == device && tracked.direction == TransferDirection::Outgoing
@@ -1708,12 +1906,22 @@ impl Core {
                 self.notify_watchers();
             }
 
-            Event::Met { .. } => {
+            Event::Met { other } => {
+                let device = DeviceKey(*other.key.bytes());
+                let now = Instant::now();
+
                 self.known_snapshot = self
                     .computer
                     .as_ref()
                     .map(|computer| computer.known())
                     .unwrap_or_default();
+
+                let name = self.device_name(device);
+                let allows_control = other.allows.has(TetherPower::ControlPlaying);
+
+                self.media
+                    .on_device_meta_changed(device, &name, allows_control, now);
+                self.sync_local_media(now);
                 self.notify_watchers();
             }
 
@@ -1721,6 +1929,7 @@ impl Core {
                 let device = DeviceKey(*other.bytes());
 
                 self.steer.forget_device(device);
+                self.media.on_device_forgotten(device);
                 self.local.forget_device(device);
                 self.save_local();
                 self.batteries.remove(&device);
@@ -1732,6 +1941,8 @@ impl Core {
                     .as_ref()
                     .map(|computer| computer.known())
                     .unwrap_or_default();
+                self.media
+                    .set_watching_local(!self.known_snapshot.is_empty());
                 self.sync_clipboard_active();
                 self.maybe_go_idle();
                 self.notify_watchers();
@@ -1779,13 +1990,16 @@ impl Core {
             }
 
             Event::PictureArrived { by, picture } => {
+                let device = DeviceKey(*by.bytes());
+
                 if let Some(bytes) = self
                     .computer
                     .as_ref()
                     .and_then(|computer| computer.picture(picture))
                 {
                     self.phone_notices
-                        .on_picture_arrived(DeviceKey(*by.bytes()), picture, bytes);
+                        .on_picture_arrived(device, picture, Arc::clone(&bytes));
+                    self.media.on_picture_arrived(device, picture, bytes);
                 }
             }
 
@@ -1919,8 +2133,68 @@ impl Core {
                 );
             }
 
+            Word::Playing(playing) => {
+                if !self.device_may(device, TetherPower::ShowPlaying) {
+                    return;
+                }
+
+                let device_name = self.device_name(device);
+                let allows_control = self.device_allows_control_playing(device);
+                let computer = self.computer.as_ref();
+
+                self.media.on_phone_playing(
+                    device,
+                    device_name,
+                    allows_control,
+                    playing,
+                    &|pic_id| computer.and_then(|comp| comp.picture(pic_id)),
+                    Instant::now(),
+                );
+            }
+
+            Word::PlayingEnded(ended) => {
+                self.media
+                    .on_phone_playing_ended(device, ended.player.as_str());
+            }
+
+            Word::PlayerOrder(order) => {
+                if self.device_may(device, TetherPower::ControlPlaying) {
+                    self.media.handle_player_order_from_phone(order);
+                }
+            }
+
+            Word::Call(Call { is_on }) => {
+                let may_pause = self.device_may(device, TetherPower::PauseForCalls);
+
+                self.media.on_call(device, is_on, may_pause);
+            }
+
             _ => {}
         }
+    }
+
+    fn device_may(&self, device: DeviceKey, power: TetherPower) -> bool {
+        let key = PublicKey::new(device.0);
+
+        self.computer.as_ref().is_some_and(|computer| {
+            computer
+                .known()
+                .into_iter()
+                .find(|known| known.key == key)
+                .is_some_and(|known| known.may.has(power))
+        })
+    }
+
+    fn device_allows_control_playing(&self, device: DeviceKey) -> bool {
+        let key = PublicKey::new(device.0);
+
+        self.computer.as_ref().is_some_and(|computer| {
+            computer
+                .known()
+                .into_iter()
+                .find(|known| known.key == key)
+                .is_some_and(|known| known.allows.has(TetherPower::ControlPlaying))
+        })
     }
 
     fn handle_offer(&mut self, device: DeviceKey, offer: Offering) {
@@ -2403,9 +2677,12 @@ fn supported_tether_powers() -> TetherPowers {
         | TetherPower::SetClipboard
         | TetherPower::ShowNotices
         | TetherPower::ActOnNotices
+        | TetherPower::ShowPlaying
+        | TetherPower::ControlPlaying
         | TetherPower::ShowBattery
         | TetherPower::Ring
         | TetherPower::Steer
+        | TetherPower::PauseForCalls
 }
 
 fn to_tether_powers(powers: Powers) -> TetherPowers {
@@ -2431,6 +2708,14 @@ fn to_tether_powers(powers: Powers) -> TetherPowers {
         out = out.with(TetherPower::ActOnNotices);
     }
 
+    if powers.show_playing {
+        out = out.with(TetherPower::ShowPlaying);
+    }
+
+    if powers.control_playing {
+        out = out.with(TetherPower::ControlPlaying);
+    }
+
     if powers.show_battery {
         out = out.with(TetherPower::ShowBattery);
     }
@@ -2443,6 +2728,10 @@ fn to_tether_powers(powers: Powers) -> TetherPowers {
         out = out.with(TetherPower::Steer);
     }
 
+    if powers.pause_for_calls {
+        out = out.with(TetherPower::PauseForCalls);
+    }
+
     out
 }
 
@@ -2453,9 +2742,12 @@ fn from_tether_powers(powers: TetherPowers) -> Powers {
         set_clipboard: powers.has(TetherPower::SetClipboard),
         show_notices: powers.has(TetherPower::ShowNotices),
         act_on_notices: powers.has(TetherPower::ActOnNotices),
+        show_playing: powers.has(TetherPower::ShowPlaying),
+        control_playing: powers.has(TetherPower::ControlPlaying),
         show_battery: powers.has(TetherPower::ShowBattery),
         ring: powers.has(TetherPower::Ring),
         steer: powers.has(TetherPower::Steer),
+        pause_for_calls: powers.has(TetherPower::PauseForCalls),
     }
 }
 

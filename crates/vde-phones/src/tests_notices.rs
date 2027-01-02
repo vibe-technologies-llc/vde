@@ -35,6 +35,7 @@ use zeroize::Zeroizing;
 use crate::{
     clipboard::ClipboardPort,
     door::DoorServer,
+    media::MediaConfig,
     notices::{BusNotices, NoticeSink},
     phone_notices::{MAX_PICTURE_SIDE, MOST_NOTICE_CHANGES_PER_WINDOW, MOST_NOTICES_PER_DEVICE},
     service::{Config, OpenedAction, RunningService, ServiceHandle},
@@ -372,6 +373,7 @@ impl BusHarness {
             steer_handoff: STEER_HANDOFF,
             for_now_motion_max_age: FOR_NOW_MOTION_MAX_AGE,
             for_now_discrete_max_age: FOR_NOW_DISCRETE_MAX_AGE,
+            media: MediaConfig::quiet(scratch.0.join("art")),
         };
         let service = RunningService::start(config).unwrap();
         let _ = handle_slot.set(service.handle());

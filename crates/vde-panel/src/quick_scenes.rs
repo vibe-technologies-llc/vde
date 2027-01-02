@@ -513,3 +513,163 @@ fn the_panels_are_drawn_with_tiles_of_every_size() {
     )));
     scene.takes("quick-sizes", &mut bar);
 }
+
+#[test]
+#[ignore = "draws the phone tile and page in quick settings, to be looked at"]
+fn the_phone_tile_and_page_are_drawn() {
+    use vde_phones_client::{
+        Battery as PhoneBattery, Device as PhoneDevice, DeviceKey, DeviceKind, Powers, State,
+    };
+
+    let out_dir = std::env::var("VDE_PHONE_SCENES_DIR").unwrap_or_else(|_| INTO.to_owned());
+
+    fs::create_dir_all(&out_dir).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let sample_phones = State {
+        devices: vec![
+            PhoneDevice {
+                key: DeviceKey([1; 32]),
+                name: "Pixel 9".to_owned(),
+                remote_name: "Pixel 9".to_owned(),
+                kind: DeviceKind::Phone,
+                system: "Android 15".to_owned(),
+                version: "0.1.0".to_owned(),
+                is_near: true,
+                has_introduced: true,
+                battery: Some(PhoneBattery {
+                    percent: 72,
+                    is_charging: true,
+                }),
+                may: Powers::DEFAULT_MAY,
+                can: Powers::ALL,
+                allows: Powers::ALL,
+                sends_clipboard: false,
+                last_used_secs: 200,
+            },
+            PhoneDevice {
+                key: DeviceKey([2; 32]),
+                name: "Harbour Tablet".to_owned(),
+                remote_name: "Harbour Tablet".to_owned(),
+                kind: DeviceKind::Tablet,
+                system: "Android 15".to_owned(),
+                version: "0.1.0".to_owned(),
+                is_near: false,
+                has_introduced: true,
+                battery: None,
+                may: Powers::DEFAULT_MAY,
+                can: Powers::ALL,
+                allows: Powers::ALL,
+                sends_clipboard: false,
+                last_used_secs: 100,
+            },
+        ],
+        ..State::default()
+    };
+
+    for (name, appearance, scale, text, size, open_page) in [
+        (
+            "phone-dark-medium",
+            Appearance::Dark,
+            2.0,
+            1.0,
+            TileSize::Medium,
+            false,
+        ),
+        (
+            "phone-light-medium",
+            Appearance::Light,
+            2.0,
+            1.0,
+            TileSize::Medium,
+            false,
+        ),
+        (
+            "phone-dark-small",
+            Appearance::Dark,
+            2.0,
+            1.0,
+            TileSize::Small,
+            false,
+        ),
+        (
+            "phone-dark-large",
+            Appearance::Dark,
+            2.0,
+            1.0,
+            TileSize::Large,
+            false,
+        ),
+        (
+            "phone-light-large",
+            Appearance::Light,
+            2.0,
+            1.0,
+            TileSize::Large,
+            false,
+        ),
+        (
+            "phone-dark-text-15",
+            Appearance::Dark,
+            2.0,
+            1.5,
+            TileSize::Medium,
+            false,
+        ),
+        (
+            "phone-page-dark",
+            Appearance::Dark,
+            2.0,
+            1.0,
+            TileSize::Medium,
+            true,
+        ),
+        (
+            "phone-page-light",
+            Appearance::Light,
+            2.0,
+            1.0,
+            TileSize::Medium,
+            true,
+        ),
+        (
+            "phone-page-text-15",
+            Appearance::Dark,
+            2.0,
+            1.5,
+            TileSize::Medium,
+            true,
+        ),
+    ] {
+        let mut settings = settings_of(appearance);
+
+        settings.text.size = text;
+        settings.night_light.is_on = true;
+        settings.night_light.from = config::OfDay::at(14, 0);
+        settings.quick_menu.size(QuickTile::Phone, size);
+
+        let scene = Scene {
+            renderer: &renderer,
+            settings,
+            scale: scale * text as f32,
+            length: 1600,
+        };
+        let mut bar = scene.bar(Vec::new(), false);
+
+        connected(&mut bar, false);
+        bar.says(Message::Phones(crate::phones::Asked::Heard(Some(
+            sample_phones.clone(),
+        ))));
+
+        if open_page {
+            goes_to(&mut bar, Page::Phone);
+        }
+
+        bar.waits(Duration::from_secs(2));
+
+        let pixels = bar.pictured_raised(&renderer).unwrap().unwrap();
+        let path = std::path::Path::new(&out_dir).join(format!("{name}.png"));
+
+        vde_picture::write_a_png(&pixels, fs::File::create(path).unwrap()).unwrap();
+    }
+}

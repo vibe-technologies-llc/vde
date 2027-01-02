@@ -35,6 +35,7 @@ use crate::{
     clipboard::{ClipboardPort, SECRET_MIME},
     door::{DoorServer, MOST_CLIENTS},
     files::RoomCheck,
+    media::MediaConfig,
     notices::{NoticeEvent, NoticeHandle, NoticeSink, NoticeSpec},
     phone_notices::FRESH_RECONCILE_GRACE,
     service::{Config, OpenedAction, RunningService},
@@ -174,6 +175,7 @@ impl Harness {
             steer_handoff: STEER_HANDOFF,
             for_now_motion_max_age: FOR_NOW_MOTION_MAX_AGE,
             for_now_discrete_max_age: FOR_NOW_DISCRETE_MAX_AGE,
+            media: MediaConfig::quiet(scratch.0.join("art")),
         };
         let service = RunningService::start(config).unwrap();
         let door = DoorServer::start(scratch.door(), Gate::SameUser, service.handle()).unwrap();
@@ -449,7 +451,9 @@ fn every_power_given_and_taken_away_is_heeded_at_once() {
     assert!(!phone_knows[0].allows.has(TetherPower::Steer));
     assert!(phone_knows[0].allows.has(TetherPower::ShowNotices));
     assert!(phone_knows[0].allows.has(TetherPower::ActOnNotices));
-    assert!(!phone_knows[0].allows.has(TetherPower::ShowPlaying));
+    assert!(phone_knows[0].allows.has(TetherPower::ShowPlaying));
+    assert!(phone_knows[0].allows.has(TetherPower::ControlPlaying));
+    assert!(phone_knows[0].allows.has(TetherPower::PauseForCalls));
 
     phone
         .phone

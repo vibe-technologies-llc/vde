@@ -40,6 +40,7 @@ use zeroize::Zeroizing;
 use crate::{
     clipboard::ClipboardPort,
     door::DoorServer,
+    media::MediaConfig,
     notices::{NoticeHandle, NoticeSink, NoticeSpec},
     phone_notices::FRESH_RECONCILE_GRACE,
     service::{Config, RunningService},
@@ -512,6 +513,7 @@ impl SteerHarness {
             steer_handoff,
             for_now_motion_max_age,
             for_now_discrete_max_age,
+            media: MediaConfig::quiet(scratch.0.join("art")),
         };
         let service = RunningService::start(config).unwrap();
         let door = DoorServer::start(scratch.door(), Gate::SameUser, service.handle()).unwrap();

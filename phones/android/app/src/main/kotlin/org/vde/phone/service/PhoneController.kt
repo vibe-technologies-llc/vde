@@ -33,6 +33,7 @@ import org.vde.phone.data.OutboxStorage
 import org.vde.phone.model.ActivityEntry
 import org.vde.phone.model.ActivityKind
 import org.vde.phone.model.AppUiState
+import org.vde.phone.model.CallDecisions
 import org.vde.phone.model.ComputerPower
 import org.vde.phone.model.ComputerUi
 import org.vde.phone.model.ExternalPairGate
@@ -117,6 +118,9 @@ class PhoneController(private val context: Context) {
     @Volatile
     var onPictureArrivedHook: ((String, String) -> Unit)? = null
 
+    @Volatile
+    var onPauseMediaDuringCallsChanged: ((Boolean) -> Unit)? = null
+
     private val _state =
         MutableStateFlow(
             AppUiState(
@@ -124,6 +128,8 @@ class PhoneController(private val context: Context) {
                 touchpadSpeed = preferences.touchpadSpeed(),
                 touchpadNaturalScroll = preferences.touchpadNaturalScroll(),
                 presentationVolumeKeys = preferences.presentationVolumeKeys(),
+                pauseMediaDuringCalls = preferences.pauseMediaDuringCalls(),
+                callDetectionSupported = CallDecisions.supportsCallDetection(Build.VERSION.SDK_INT),
             ),
         )
     val state: StateFlow<AppUiState> = _state.asStateFlow()
@@ -326,6 +332,12 @@ class PhoneController(private val context: Context) {
     fun markTileAdded() {
         preferences.setTileAdded(true)
         _state.update { it.copy(tileAdded = true) }
+    }
+
+    fun setPauseMediaDuringCalls(enabled: Boolean) {
+        preferences.setPauseMediaDuringCalls(enabled)
+        _state.update { it.copy(pauseMediaDuringCalls = enabled) }
+        onPauseMediaDuringCallsChanged?.invoke(enabled)
     }
 
     fun selectComputer(computerId: String) {
@@ -1727,18 +1739,21 @@ class PhoneController(private val context: Context) {
     }
 
     private fun allPhonePowers(): List<Power> =
-        listOf(
-            Power.SEND_FILES,
-            Power.OPEN_LINKS,
-            Power.SET_CLIPBOARD,
-            Power.SHOW_NOTICES,
-            Power.ACT_ON_NOTICES,
-            Power.SHOW_PLAYING,
-            Power.CONTROL_PLAYING,
-            Power.SHOW_BATTERY,
-            Power.RING,
-            Power.STEER,
-        )
+        buildList {
+            add(Power.SEND_FILES)
+            add(Power.OPEN_LINKS)
+            add(Power.SET_CLIPBOARD)
+            add(Power.SHOW_NOTICES)
+            add(Power.ACT_ON_NOTICES)
+            add(Power.SHOW_PLAYING)
+            add(Power.CONTROL_PLAYING)
+            add(Power.SHOW_BATTERY)
+            add(Power.RING)
+            add(Power.STEER)
+            if (CallDecisions.supportsCallDetection(Build.VERSION.SDK_INT)) {
+                add(Power.PAUSE_FOR_CALLS)
+            }
+        }
 
     private fun defaultMayPowers(): List<Power> =
         listOf(
@@ -1782,6 +1797,7 @@ class PhoneController(private val context: Context) {
                 Power.SHOW_BATTERY -> ComputerPower.SHOW_BATTERY
                 Power.RING -> ComputerPower.RING
                 Power.STEER -> ComputerPower.STEER
+                Power.PAUSE_FOR_CALLS -> ComputerPower.PAUSE_FOR_CALLS
             }
 
         private fun ComputerPower.toBridgePower(): Power =
@@ -1796,6 +1812,7 @@ class PhoneController(private val context: Context) {
                 ComputerPower.SHOW_BATTERY -> Power.SHOW_BATTERY
                 ComputerPower.RING -> Power.RING
                 ComputerPower.STEER -> Power.STEER
+                ComputerPower.PAUSE_FOR_CALLS -> Power.PAUSE_FOR_CALLS
             }
 
         private fun Player.toUi(computerId: String, artBytes: ByteArray?): RemotePlayerState =

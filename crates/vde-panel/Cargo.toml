@@ -13,6 +13,7 @@ vde-connections.workspace = true
 vde-core.workspace = true
 vde-dates.workspace = true
 vde-password.workspace = true
+vde-phones-client.workspace = true
 vde-picture.workspace = true
 vde-programs.workspace = true
 vde-search.workspace = true

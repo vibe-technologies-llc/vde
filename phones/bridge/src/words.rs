@@ -1,7 +1,7 @@
 use vde_tether::{
     Few, Text,
     words::{
-        self, Battery, Clip, KeyPress, Link, NoticeAnswered, NoticeEnded, NoticePress,
+        self, Battery, Call, Clip, KeyPress, Link, NoticeAnswered, NoticeEnded, NoticePress,
         NoticePutAway, PlayerOrder, Playing, PlayingEnded, PointerButton, PointerMove, Ring,
         Scroll, Typed,
     },
@@ -71,6 +71,9 @@ pub enum Word {
     },
     Typed {
         text: String,
+    },
+    Call {
+        is_on: bool,
     },
 }
 
@@ -298,6 +301,8 @@ impl TryFrom<Word> for words::Word {
                 text: Text::new(text)?,
             }
             .into(),
+
+            Word::Call { is_on } => Call { is_on }.into(),
         })
     }
 }
@@ -415,6 +420,7 @@ impl Word {
             words::Word::Typed(said) => Self::Typed {
                 text: said.text.into_string(),
             },
+            words::Word::Call(said) => Self::Call { is_on: said.is_on },
 
             words::Word::Who(_)
             | words::Word::Offering(_)
@@ -565,6 +571,7 @@ mod tests {
                 is_down: false,
             },
             Word::Typed { text: key() },
+            Word::Call { is_on: true },
         ]
     }
 

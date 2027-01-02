@@ -49,6 +49,7 @@ pub fn phone_device(key: u8, name: &str, is_near: bool) -> Device {
         can: Powers::ALL,
         allows: Powers::ALL,
         sends_clipboard: false,
+        last_used_secs: 0,
     }
 }
 
@@ -59,9 +60,12 @@ pub fn pc_device(key: u8, name: &str, is_near: bool) -> Device {
         set_clipboard: true,
         show_notices: false,
         act_on_notices: false,
+        show_playing: false,
+        control_playing: false,
         show_battery: false,
         ring: false,
         steer: false,
+        pause_for_calls: false,
     };
 
     Device {
@@ -77,13 +81,17 @@ pub fn pc_device(key: u8, name: &str, is_near: bool) -> Device {
         may: Powers {
             show_notices: false,
             act_on_notices: false,
+            show_playing: false,
+            control_playing: false,
             show_battery: false,
             ring: false,
+            pause_for_calls: false,
             ..Powers::DEFAULT_MAY
         },
         can: pc_powers,
         allows: pc_powers,
         sends_clipboard: false,
+        last_used_secs: 0,
     }
 }
 
@@ -94,9 +102,12 @@ pub fn laptop_device(key: u8, name: &str, is_near: bool) -> Device {
         set_clipboard: true,
         show_notices: false,
         act_on_notices: false,
+        show_playing: false,
+        control_playing: false,
         show_battery: true,
         ring: false,
         steer: false,
+        pause_for_calls: false,
     };
 
     Device {
@@ -115,12 +126,16 @@ pub fn laptop_device(key: u8, name: &str, is_near: bool) -> Device {
         may: Powers {
             show_notices: false,
             act_on_notices: false,
+            show_playing: false,
+            control_playing: false,
             ring: false,
+            pause_for_calls: false,
             ..Powers::DEFAULT_MAY
         },
         can: laptop_powers,
         allows: laptop_powers,
         sends_clipboard: true,
+        last_used_secs: 0,
     }
 }
 

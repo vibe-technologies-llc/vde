@@ -24,6 +24,7 @@ enum class ComputerPower {
     SHOW_BATTERY,
     RING,
     STEER,
+    PAUSE_FOR_CALLS,
 }
 
 enum class PairingErrorKind {
@@ -201,6 +202,8 @@ data class AppUiState(
     val touchpadSpeed: Float = 0f,
     val touchpadNaturalScroll: Boolean = true,
     val presentationVolumeKeys: Boolean = false,
+    val pauseMediaDuringCalls: Boolean = true,
+    val callDetectionSupported: Boolean = true,
 ) {
     val activeComputer: ComputerUi?
         get() =
