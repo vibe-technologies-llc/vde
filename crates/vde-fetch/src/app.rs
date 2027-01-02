@@ -113,6 +113,7 @@ pub enum Message {
     BinsTheFiles,
     SignsIn,
     SignsInTo(Number),
+    AllowsWithoutEncryption(Number),
     SignsInBy(Option<String>),
     UserTyped(String),
     PasswordTyped(Secret),
@@ -933,6 +934,10 @@ impl App for FetchApp {
             Message::SignsInTo(number) => {
                 self.chooses_only(number);
                 self.asks_to_sign_in();
+            }
+
+            Message::AllowsWithoutEncryption(number) => {
+                self.behind.wishes(Wish::AllowWithoutEncryption(number));
             }
 
             Message::SignsInBy(browser) => self.signs_in_by(browser),

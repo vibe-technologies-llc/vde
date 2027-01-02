@@ -543,7 +543,7 @@ fn only_what_the_window_takes_is_a_link() {
         "file:///etc/passwd".to_owned(),
         "/etc/passwd".to_owned(),
         list.display().to_string(),
-        "ftp://one.example/a".to_owned(),
+        "gopher://one.example/a".to_owned(),
         "data:text/plain,a".to_owned(),
         "a.zip".to_owned(),
     ] {

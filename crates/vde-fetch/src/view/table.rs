@@ -607,6 +607,11 @@ fn does_at_the_end(download: &Download) -> Option<(&'static str, Message)> {
     match download.stand {
         Stand::NeedsSignIn { .. } => Some((words::sign_in(), Message::SignsInTo(download.number))),
 
+        Stand::NeedsPlainText { .. } => Some((
+            words::send_without_encryption(),
+            Message::AllowsWithoutEncryption(download.number),
+        )),
+
         Stand::Failed(_) | Stand::NameTaken => {
             Some((words::retry(), Message::Retries(download.number)))
         }
@@ -621,6 +626,7 @@ fn word_of(download: &Download) -> (String, Tone) {
     match &download.stand {
         _ if share_shown(download).is_some() => quiet(""),
         Stand::NeedsSignIn { .. } => (words::sign_in_needed().to_owned(), Tone::Warning),
+        Stand::NeedsPlainText { .. } => (words::why_plain_text().to_owned(), Tone::Warning),
         Stand::NameTaken => (words::name_taken().to_owned(), Tone::Danger),
         Stand::Failed(why) => (why.short.clone(), Tone::Danger),
         Stand::Finished { .. } => quiet(""),

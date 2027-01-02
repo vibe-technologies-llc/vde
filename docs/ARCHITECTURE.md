@@ -2091,6 +2091,7 @@ vde-secrets           bin: the keyring, for programs and for VDE's own
 vde-askpass           bin: what ssh, git and sudo ask, put to the person or answered from the keyring
   └── vde-secrets-client      a keyring asked over org.freedesktop.secrets, for vde-shares and vde-consent too
 vde-afar              bin: a folder of another computer, served over SFTP
+  ├── vde-sftp                SFTP version 3 and the system's ssh, shared with vde-fetching
   └── vde-shares              addresses, computers found on the network, and what is mounted
 vde-wallets                 lib: reads what KDE and GNOME keep, for vde-keyring
 the shell and applications    bins
@@ -2134,7 +2135,8 @@ vde-sums              a sum as a person types it, with units, reckoned exactly w
 vde-sqlite            SQLite databases of other programs read, never written: a table whole, or a row and what an index has of a text;
                       for the cookies of Firefox in vde-fetch and the packages of RPM in vde-files
 vde-seeing            how far a coded film looks from its original, by XPSNR and VMAF; no window, no decoding
-vde-fetching          downloads over HTTP and BitTorrent: queued, split over connections and mirrors, gone on with after a crash; no window
+vde-fetching          downloads over HTTP, FTP, FTPS, SFTP and BitTorrent: queued, split over connections and mirrors, gone on with after a crash; no window
+  └── vde-sftp                (above)
 vde-sky               places found, Open-Meteo forecasts, air quality and pollen fetched and cached, moon reckoned, and a day told in a sentence; no window
   ├── vde-fetching        (above)
   └── vde-words           (below)
@@ -2242,7 +2244,9 @@ the list, and a few more load. `vde-fetch` is its window.
 - **Nothing a server says is believed.** A name is cut to its last step and to letters one can see. A part that is not the one asked for ends the use of parts.
   Sign-ins and cookies go to the server they were given for and to no other one after a redirect, and nobody is led from HTTPS to HTTP without being asked.
   Sign-ins are never written down.
-- **HTTP/1.1 and SOCKS are its own**, and so are magnet links, peers, trackers and the DHT. `examples/measure.rs` measures it against `aria2c` over loopback.
+- **HTTP/1.1, FTP, FTPS and SOCKS are its own**, and so are magnet links, peers, trackers and the DHT. `protocol.rs` sits between `haul.rs` and the protocols so the engine above asks only for size, ranges and streams. `examples/measure.rs` measures it against `aria2c` over loopback.
+- **FTP and FTPS** run in `ftp/` as a sans-IO reply parser and state machine over a thin async driver, reusing `rustls` and `Truster` without a switch to skip certificates. `ftp://` upgrades via `AUTH TLS`, `PBSZ 0` and `PROT P` whenever `FEAT` offers TLS, and fails rather than falling back to plain text. Named credentials are refused over plain text unless explicitly allowed for that download (`allow_without_encryption`); anonymous may be plain. `EPSV` is tried before `PASV`, the host inside a `PASV` reply is ignored in favour of the control host, ports below 1024 are refused, replies are bounded in length and line count, CR/LF/NUL in paths or names are refused before anything is sent, and folders are refused with `IsAFolder`.
+- **SFTP** runs in `sftp.rs` over `vde-sftp` (lifted out of `vde-afar`) and the system's `ssh`, so keys, agents, known hosts, `~/.ssh/config` and `vde-askpass` work as in `vde-afar`. Hosts and users beginning with `-` are refused, nothing from a link becomes an option of `ssh`, unknown or changed host keys are never accepted silently, folders are refused with `IsAFolder`, and up to 32 pipelined reads stay in flight per stream. An HTTP proxy never carries FTP or SFTP and is never bypassed silently (`ProxyNotSupported`).
 - **A Metalink's pieces are checked one by one before the whole checksum.** Both RFC 5854 and Metalink 3 forms are read, taking the strongest known algorithm
   and leaving out spoilt lists or those above `MOST_PIECES`. Wrong pieces are taken out of the journal and loaded again alone, from another mirror where there
   is one; the same piece wrong three times ends the download.
@@ -2264,8 +2268,8 @@ the list, and a few more load. `vde-fetch` is its window.
   - *What is refused.* Halves that describe different files, sums that do not lead to their root, one root for two sizes, trees deeper than 32 folders, more than
     a million files, and a tree that is not written in the one way bencode allows. Names follow `safe_name`, and those that fall together are kept apart. In
     the list of downloads a torrent whose halves differ is read by its first half alone, as it was before.
-  - *The list of downloads* is marked `fetched5`. `tests/lists` holds a `fetched3` and a journal written by the code before it, `tests/torrents` the torrents
-    libtorrent tests itself with. Earlier `fetched1` through `fetched4` lists continue to load unchanged.
+  - *The list of downloads* is marked `fetched6`. `tests/lists` holds a `fetched3` and a journal written by the code before it, `tests/torrents` the torrents
+    libtorrent tests itself with. Earlier `fetched1` through `fetched5` lists continue to load unchanged.
   - *Wrong blocks and `so=`.* Where a version 2 or hybrid piece fails its check and has more than one block, `Swarm` asks a peer that speaks version 2 and holds
     the piece for its leaf block sums (`base = 0`, `proofs = 0`), verifies them against the piece sum, and resets only the blocks that differ on disk; only the
     peer that sent a wrong block is blamed. So that the right one is, `one_lands_at_a_time` is held from asking whether a block is still needed until its

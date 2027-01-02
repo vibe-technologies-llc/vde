@@ -243,7 +243,7 @@ impl Ssh {
             command.arg("-oStrictHostKeyChecking=ask");
         }
 
-        if is_quiet {
+        if is_quiet || self.askpass.is_none() {
             command.arg("-oBatchMode=yes");
         }
 
@@ -279,16 +279,30 @@ impl Ssh {
 }
 
 fn ends(child: &Mutex<Child>) {
+    const GRACE: Duration = Duration::from_secs(2);
+    const POLL: Duration = Duration::from_millis(20);
+
     let mut held = child.lock();
 
     if matches!(held.try_wait(), Ok(Some(_))) {
         return;
     }
 
-    if let Err(errno) = kill_process_group(Pid::from_child(&held), Signal::TERM) {
-        eprintln!("vde-sftp: ssh goes on: {errno}");
-        return;
+    let group = Pid::from_child(&held);
+    let _ = kill_process_group(group, Signal::TERM);
+    let _ = kill_process_group(group, Signal::CONT);
+
+    let began = Instant::now();
+
+    while began.elapsed() < GRACE {
+        if matches!(held.try_wait(), Ok(Some(_))) {
+            return;
+        }
+
+        thread::sleep(POLL);
     }
+
+    let _ = kill_process_group(group, Signal::KILL);
 
     if let Err(error) = held.wait() {
         eprintln!("vde-sftp: ssh is not waited for: {error}");
@@ -722,5 +736,59 @@ mod tests {
         assert!(Destination::new("-oProxyCommand=sh", None, None).is_none());
         assert!(Destination::new("box", Some("-l"), None).is_none());
         assert!(Destination::new("box", None, Some(0)).is_none());
+    }
+
+    #[test]
+    fn a_stopped_ssh_does_not_hang_and_is_ended_when_patience_runs_out() {
+        let folder = Folder::new("stopped");
+        let script = folder.path().join("fake-ssh");
+        let made = Command::new("sh")
+            .args([
+                "-c",
+                "printf '#!/bin/sh\\ncase \" $* \" in *\" -G \"*) exit 0 ;; esac\\nkill -STOP $$\\n' > \"$0\" && chmod 700 \"$0\"",
+            ])
+            .arg(&script)
+            .status()
+            .unwrap();
+
+        assert!(made.success());
+
+        let ssh = Ssh {
+            program: script,
+            first: Vec::new(),
+            askpass: None,
+            longest_to_connect: Duration::from_millis(300),
+        };
+        let target = Destination::new("127.0.0.1", None, Some(22)).unwrap();
+        let began = Instant::now();
+
+        let outcome = dialled(&ssh, &target);
+
+        assert!(
+            matches!(outcome, Err(Unreached::NotReached { .. })),
+            "{outcome:?}"
+        );
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "took {:?}",
+            began.elapsed()
+        );
+    }
+
+    #[test]
+    fn without_askpass_an_unknown_host_fails_without_hanging() {
+        let sshd = Sshd::started("no-askpass", "", INTERNAL);
+        let began = Instant::now();
+        let outcome = dialled(&sshd.ssh(""), &sshd.target());
+
+        assert!(
+            matches!(outcome, Err(Unreached::NotTrusted { .. })),
+            "{outcome:?}"
+        );
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "took {:?}",
+            began.elapsed()
+        );
     }
 }

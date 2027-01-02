@@ -408,12 +408,12 @@ impl Engine {
     fn looks_into(&self, link: String, sign_in: Option<&SignIn>) {
         let known = self.book.lock().sources.get(&link).cloned();
         let sources = match known {
-            Some(source) => Ok(vec![source]),
+            Some(source) => Ok((vec![source], None)),
             None => sources_of(&link),
         };
 
         match sources {
-            Ok(sources) if sources.len() == 1 => {
+            Ok((sources, embedded)) if sources.len() == 1 => {
                 for source in sources {
                     let host = host_of(&source);
 
@@ -426,7 +426,9 @@ impl Engine {
                         remembered::keeps(&host, user, password);
                     }
 
-                    let sign_in = sign_in.and_then(|sign_in| answer_of(sign_in, &host));
+                    let sign_in = sign_in
+                        .and_then(|sign_in| answer_of(sign_in, &host))
+                        .or_else(|| embedded.clone());
                     let was_asked = sign_in.is_some();
 
                     self.inspects(Asked {
@@ -438,7 +440,7 @@ impl Engine {
                 }
             }
 
-            Ok(sources) => {
+            Ok((sources, _)) => {
                 let links = sources.iter().map(ToString::to_string).collect::<Vec<_>>();
 
                 self.book
@@ -454,19 +456,31 @@ impl Engine {
 
     fn adds(&self, order: Order) {
         let known = self.book.lock().sources.remove(&order.link);
-        let Some(source) = known.or_else(|| sources_of(&order.link).ok()?.into_iter().next())
-        else {
-            return;
+        let (source, embedded) = match known {
+            Some(source) => (source, None),
+
+            None => {
+                let Ok((mut sources, embedded)) = sources_of(&order.link) else {
+                    return;
+                };
+                let Some(source) = sources.drain(..).next() else {
+                    return;
+                };
+
+                (source, embedded)
+            }
         };
         let host = host_of(&source);
         let folder = self.made_or_instead(order.folder, order.instead);
+        let shown = source.to_string();
 
         let mut wanted = vde_fetching::Order::new(source, folder);
 
         wanted.sign_in = order
             .sign_in
             .as_ref()
-            .and_then(|sign_in| answer_of(sign_in, &host));
+            .and_then(|sign_in| answer_of(sign_in, &host))
+            .or(embedded);
         wanted.files = order.wanted.map(|all| priorities(&all)).unwrap_or_default();
 
         if order.is_paused {
@@ -474,7 +488,7 @@ impl Engine {
         }
 
         if let Err(error) = self.fetcher.add(wanted) {
-            eprintln!("vde-fetch: {} was not added: {error}", order.link);
+            eprintln!("vde-fetch: {shown} was not added: {error}");
         }
     }
 
@@ -591,6 +605,12 @@ impl Engine {
 
             Wish::Move(number, to) => self.moves(number, to),
             Wish::SignIn(number, sign_in) => self.signs_in(number, &sign_in),
+
+            Wish::AllowWithoutEncryption(number) => {
+                for id in self.ids_of(&[number]) {
+                    self.fetcher.allow_without_encryption(id);
+                }
+            }
 
             Wish::Choose(number, wanted) => {
                 for id in self.ids_of(&[number]) {
@@ -755,12 +775,12 @@ pub fn begun_with(mut setup: Setup, prefs: &Prefs, tells: Tells) -> Result<Arc<d
     Ok(Arc::new(Running { engine, hands }))
 }
 
-fn sources_of(link: &str) -> std::result::Result<Vec<Source>, Why> {
+fn sources_of(link: &str) -> std::result::Result<(Vec<Source>, Option<vde_fetching::SignIn>), Why> {
     let path = Path::new(link);
 
     if !is_a_list_of_files(path) || !path.is_absolute() {
-        return Source::read(link)
-            .map(|source| vec![source])
+        return Source::read_with_sign_in(link)
+            .map(|(source, sign_in)| (vec![source], sign_in))
             .map_err(|refused| why_not(&refused));
     }
 
@@ -770,9 +790,9 @@ fn sources_of(link: &str) -> std::result::Result<Vec<Source>, Why> {
         .is_some_and(|ending| ending.eq_ignore_ascii_case("torrent"));
 
     if is_a_torrent {
-        Source::torrent(&bytes).map(|source| vec![source])
+        Source::torrent(&bytes).map(|source| (vec![source], None))
     } else {
-        Source::metalink(&bytes)
+        Source::metalink(&bytes).map(|sources| (sources, None))
     }
     .map_err(|refused| why_not(&refused))
 }
@@ -1048,6 +1068,11 @@ fn stand_of(state: &State) -> Stand {
         State::Sharing => Stand::Sharing,
         State::Paused => Stand::Paused,
         State::NeedsSignIn { host, .. } => Stand::NeedsSignIn { host: host.clone() },
+
+        State::Failed(vde_fetching::Reason::PlainTextSignIn { host }) => {
+            Stand::NeedsPlainText { host: host.clone() }
+        }
+
         State::NameTaken { .. } => Stand::NameTaken,
         State::Finished { at } => Stand::Finished { at: *at },
         State::Failed(reason) => Stand::Failed(why_of(reason)),
@@ -1265,6 +1290,34 @@ fn why_of(reason: &vde_fetching::Reason) -> Why {
         Reason::TorrentHalvesDiffer => why_contradictory(),
         Reason::TorrentTooNew { .. } => why_too_new(),
         Reason::TorrentUnreadable => why_damaged(),
+
+        Reason::ProxyNotSupported { scheme } => why(
+            words::why_proxy_unsupported(),
+            words::why_proxy_unsupported_about(scheme),
+        ),
+
+        Reason::PlainTextSignIn { host } => {
+            why(words::why_plain_text(), words::why_plain_text_about(host))
+        }
+
+        Reason::TlsFailed { host } => {
+            why(words::why_tls_failed(), words::why_tls_failed_about(host))
+        }
+
+        Reason::IsAFolder => fixed(words::why_is_a_folder(), words::why_is_a_folder_about()),
+        Reason::SshNotInstalled => fixed(words::why_no_ssh(), words::why_no_ssh_about()),
+
+        Reason::HostKeyChanged { host } => why(
+            words::why_host_key_changed(),
+            words::why_host_key_changed_about(host),
+        ),
+
+        Reason::HostKeyNotTrusted { host } => why(
+            words::why_host_key_not_trusted(),
+            words::why_host_key_not_trusted_about(host),
+        ),
+
+        Reason::NoSftp { host } => why(words::why_no_sftp(), words::why_no_sftp_about(host)),
     }
 }
 

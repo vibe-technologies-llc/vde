@@ -15,9 +15,10 @@ use crate::{
 };
 
 const PATIENCE: Duration = Duration::from_secs(30);
+const ABORT_PATIENCE: Duration = Duration::from_millis(500);
 
 pub(crate) struct FtpBody {
-    data: Line,
+    data: Option<Line>,
     control: Option<Control>,
     host: String,
     remaining: Option<u64>,
@@ -103,14 +104,16 @@ impl Control {
     }
 
     async fn finish_transfer(mut self, aborted: bool) {
+        let host = self.host.clone();
+
         if aborted {
-            let _ = self.send("ABOR\r\n").await;
-            let _ = self.read_reply().await;
+            let _ = within_io(ABORT_PATIENCE, &host, self.line.write_all(b"ABOR\r\n")).await;
+            let _ = within_reason(ABORT_PATIENCE, &host, self.read_reply()).await;
         } else {
             let _ = self.read_reply().await;
         }
 
-        let _ = self.send("QUIT\r\n").await;
+        let _ = within_io(ABORT_PATIENCE, &host, self.line.write_all(b"QUIT\r\n")).await;
     }
 }
 
@@ -124,6 +127,7 @@ impl FtpBody {
             && remaining == 0
         {
             self.ended = true;
+            self.data.take();
 
             if let Some(control) = self.control.take() {
                 control.finish_transfer(true).await;
@@ -132,13 +136,20 @@ impl FtpBody {
             return Ok(Bit::End);
         }
 
+        let Some(data) = self.data.as_mut() else {
+            self.ended = true;
+
+            return Ok(Bit::End);
+        };
         let limit = self
             .remaining
             .map_or(room.len(), |left| room.len().min(left as usize));
-        let read = within_io(PATIENCE, &self.host, self.data.read(&mut room[..limit])).await?;
+
+        let read = within_io(PATIENCE, &self.host, data.read(&mut room[..limit])).await?;
 
         if read == 0 {
             self.ended = true;
+            self.data.take();
 
             if let Some(mut control) = self.control.take() {
                 let final_reply = control.read_reply().await;
@@ -436,7 +447,7 @@ async fn open_transfer(
                 let via = if encrypted { Via::Ftps } else { Via::Ftp };
                 let version = modified.map(Version::from_modified);
                 let body = FtpBody {
-                    data,
+                    data: Some(data),
                     control: Some(control),
                     host: host.to_owned(),
                     remaining: limit,

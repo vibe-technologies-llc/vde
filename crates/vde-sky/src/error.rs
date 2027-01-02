@@ -104,7 +104,12 @@ impl From<AskError> for Error {
                 | Reason::ProcessorTooOld
                 | Reason::ProxyRefused { .. }
                 | Reason::ProxyUnreadable { .. }
-                | Reason::LeavesSecureConnection { .. } => Self::Untrusted,
+                | Reason::ProxyNotSupported { .. }
+                | Reason::LeavesSecureConnection { .. }
+                | Reason::PlainTextSignIn { .. }
+                | Reason::TlsFailed { .. }
+                | Reason::HostKeyChanged { .. }
+                | Reason::HostKeyNotTrusted { .. } => Self::Untrusted,
                 Reason::NotAllowed { status } => Self::Refused { status },
                 Reason::ServerBusy { .. } => Self::TooManyQuestions { retry_after: None },
                 Reason::ServerTrouble { status }
@@ -124,7 +129,10 @@ impl From<AskError> for Error {
                 | Reason::PieceChecksumDiffers { .. }
                 | Reason::TorrentHalvesDiffer
                 | Reason::TorrentTooNew { .. }
-                | Reason::TorrentUnreadable => Self::NotUnderstood {
+                | Reason::TorrentUnreadable
+                | Reason::IsAFolder
+                | Reason::SshNotInstalled
+                | Reason::NoSftp { .. } => Self::NotUnderstood {
                     what: Malformed::Json,
                 },
             },

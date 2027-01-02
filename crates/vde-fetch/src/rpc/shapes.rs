@@ -121,6 +121,11 @@ fn message_of(stand: &Stand) -> String {
     match stand {
         Stand::Failed(why) => format!("{}: {}", why.short, why.about),
         Stand::NeedsSignIn { host } => format!("{host} needs a sign-in"),
+
+        Stand::NeedsPlainText { host } => {
+            format!("{host} has no encryption, so the sign-in was not sent")
+        }
+
         Stand::NameTaken => "a file of this name exists".to_owned(),
         _ => String::new(),
     }
