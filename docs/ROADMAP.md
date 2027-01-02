@@ -16,7 +16,7 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun: the start menu with its page in Settings, Settings, Archives, Disk Usage, Keyring, fonts and the calculator, the color picker, the
+- Begun: the start menu with its page in Settings, Settings, Archives, Keyring, fonts and the calculator, the color picker, the
   keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
 - Begun on a third computer: the phone as a touchpad, a keyboard and a remote for a talk, peers over uTP, wrong blocks and `so=` in `vde-fetching`, programs left out of a tunnel of WireGuard or only they within, a check that no window goes without, and official warnings in `vde-weather`.
 - Chosen by the user and built one after another, so please leave how these look: Disks, Disk Usage, Archives, Keyring and Settings (begun); the taskbar with every item set up by itself on its page in
@@ -226,7 +226,7 @@ Asked for by the user. None of it needs a program of a maker, a driver of its ow
 - [S] `vde-packing`: RAR read once a sound pure Rust reader with a free licence exists.
 - [S] `vde-packing`: what the `zip` crate works out of a password for the old ZIP lock, and what it and `sevenz-rust2` leave on the stack, is wiped from
   memory once those crates do it.
-- [S] `vde-space`: smooth spring angle transitions when zooming into a ring wedge or when batches arrive mid-scan, and curved labels along outer Ring 2 arcs.
+- [S] `vde-space`: parts that glide when batches arrive mid-scan or something goes to the trash, and the folders chosen before kept for the next start.
 - [S] `vde-disks`: a drive erased by its own command tried on real ones. Only NVMe Format was tried, on a made-up drive: QEMU knows neither ATA Secure Erase nor Sanitize. What a drive that
   ATA left locked after a power cut needs (UDisks sets a password before it erases) is not offered here.
 - [S] `vde-disks`: a partition moved on the drive the system runs from, which takes the kernel being told of one partition alone (`BLKPG`) while others are in use, and one within an extended partition.

@@ -1,13 +1,20 @@
 mod app;
 mod count;
 mod error;
+#[cfg(test)]
+mod imagined;
 mod parts;
 #[cfg(test)]
 mod pictures;
+mod places;
 mod rings;
+mod search;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod timing;
 mod view;
+mod when;
 mod words;
 
 use std::{env, ffi::OsString, path::PathBuf, process::ExitCode};

@@ -327,6 +327,9 @@ thin rails, and lie flat.
 - **A colour** is picked from dots in one row, those made from a picture or by the person parted from the ready ones. One of the person's own is
   mixed (`Mixer`): a field of how strong and how bright, the hues in a line under it, then the colour and how it is written. The arrows move the
   marker by one part in a hundred, with Shift by ten.
+- **Rings** (Disk Usage) show what is inside what, five deep: 2 between parts, corners of 3, and the largest first from the top, clockwise. The first ring has the accent and five colours turned away from it, from
+  `Wear::in_a_ring`, and each ring outward is quieter. What is chosen has an arc of 3.5 in `accent` at its inner edge. What is too thin to be seen is one part. A name stands in a part only where it fits whole. Details are
+  in a card beside the part, never under the pointer, once the pointer has rested. The middle goes up. A folder that is opened turns and widens to the whole circle from where it was.
 - **Letters in a grid** (`Element::Grid`) fill what is left of a window on a ground of their own, 8 from its edges. The block of the cursor is an outline where
   the window has not the keys.
 - **Pages of a document** (`Element::Plane`) lie on `floor`, 16 from its edges and 12 apart, with a thin `line` and a soft shade. They are paper: white whatever the theme, until

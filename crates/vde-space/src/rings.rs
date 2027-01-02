@@ -1,800 +1,1229 @@
-use std::{f32::consts::TAU, ffi::OsString};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    f32::consts::{PI, TAU},
+    ffi::OsString,
+    rc::Rc,
+};
 
 use vde_core::Rgb;
 use vde_toolkit::{
-    theme::{Oklch, Wear, contrast, mixed},
-    widgets::{Ink, Rect, Sketch, Tint},
+    theme::{Wear, blended},
+    widgets::{
+        Along, Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Size, Sketch, Tint,
+        mixed, named,
+    },
 };
-use vde_words::sized;
+use vde_words::{common, sized};
 
-use crate::{count::Node, words};
+use crate::{
+    count::{Node, Snapshot},
+    when::changed_ago,
+    words,
+};
 
-const REF_DIAMETER: f32 = 396.0;
-const CENTER_RADIUS: f32 = 58.0;
-const RING1_INNER: f32 = 64.0;
-const RING1_OUTER: f32 = 126.0;
-const SELECT_INNER: f32 = 60.5;
-const SELECT_OUTER: f32 = 63.5;
-const RING2_INNER: f32 = 130.0;
-const RING2_OUTER: f32 = 174.0;
-const GAP_PX: f32 = 2.6;
-const MIN_SWEEP_RAD: f32 = 0.024;
-const RING1_LABEL_MIN_RAD: f32 = 0.56;
-const RING2_LABEL_MIN_RAD: f32 = 0.54;
-const TAIL_FOLD_SHARE: f64 = 0.012;
-const MAX_DISPLAY_ROWS: usize = 12;
+pub const DEEP: usize = 5;
+pub const BETWEEN_NAMES: &str = " › ";
+const GAP: f32 = 2.0;
+const THINNEST: f32 = 1.5;
+const MOST_ROWS: usize = 15;
+const LEAST_ROWS: usize = 6;
+const LEAST_SHARE_OF_A_ROW: f64 = 0.002;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToneSlot {
-    Accent,
-    Slate,
-    Sage,
-    Sand,
-    Rose,
-    Stone,
+pub type Trail = Vec<OsString>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Order {
+    #[default]
+    Size,
+    Name,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DisplayRow {
+pub struct Row {
     pub name: Option<OsString>,
     pub shown: String,
     pub bytes: u64,
-    pub share: u64,
     pub is_folder: bool,
     pub is_scanning: bool,
-    pub folded_count: u64,
-    pub tone: ToneSlot,
+    pub tone: usize,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct RingWedge {
-    pub row: usize,
-    pub child: Option<usize>,
-    pub name: String,
-    pub bytes: u64,
-    pub start: f32,
-    pub sweep: f32,
-    pub inner: f32,
-    pub outer: f32,
-    pub tone: ToneSlot,
-    pub is_folder: bool,
-    pub is_scanning: bool,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Eye {
+    from: f64,
+    to: f64,
+    depth: f64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct RingGeometry {
-    pub center: (f32, f32),
-    pub scale: f32,
-    pub center_radius: f32,
-    pub ring1: (f32, f32),
-    pub ring2: (f32, f32),
-    pub select_arc: (f32, f32),
-    pub wedges1: Vec<RingWedge>,
-    pub wedges2: Vec<RingWedge>,
-    pub uncounted: Option<(f32, f32)>,
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Arc {
+    start: f32,
+    sweep: f32,
+    inner: f32,
+    outer: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+struct Dye {
+    now: Option<(usize, usize)>,
+    before: Option<(usize, usize)>,
+    is_a_file: bool,
+    is_scanning: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Part {
+    parent: Option<usize>,
+    child: Option<usize>,
+    level: usize,
+    arc: Arc,
+    dye: Dye,
+    bytes: u64,
+    count: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Spot {
+    outward: f32,
+    aside: f32,
+    is_in_two_lines: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Label {
+    part: usize,
+    name: String,
+    bytes: u64,
+    is_bold: bool,
+    spot: Spot,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
-    Center,
-    Ring1(usize),
-    Ring2 { row: usize, child: usize },
-    Uncounted,
+    Middle,
+    Part(usize),
 }
 
-pub struct DrawContext<'a> {
-    pub folder_name: &'a str,
-    pub total_bytes: u64,
-    pub subtitle: &'a str,
-    pub can_go_up: bool,
-    pub selected: Option<usize>,
-    pub hovered: Option<Hit>,
+#[derive(Clone, Debug, Default)]
+pub struct Rings {
+    pub lies: Rect,
+    pub lit: Option<Hit>,
+    center: (f32, f32),
+    radius: f32,
+    middle: f32,
+    parts: Vec<Part>,
+    labels: Vec<Label>,
+    missing: Option<(f32, f32)>,
 }
 
-impl ToneSlot {
-    const ORDER: [Self; 6] = [
-        Self::Accent,
-        Self::Slate,
-        Self::Sage,
-        Self::Sand,
-        Self::Rose,
-        Self::Stone,
-    ];
+#[derive(Clone, Debug)]
+pub struct Before {
+    pub trail: Trail,
+    pub eye: Eye,
+    pub gone: f32,
+}
 
-    pub const fn for_rank(rank: usize) -> Self {
-        if rank < Self::ORDER.len() {
-            Self::ORDER[rank]
-        } else {
-            Self::Stone
-        }
-    }
+pub struct View<'a> {
+    pub root: &'a Node,
+    pub trail: &'a [OsString],
+    pub before: Option<&'a Before>,
+    pub is_counting: bool,
+}
 
-    pub fn ring1_colour(self, wear: &Wear) -> Rgb {
-        let is_dark = contrast(Rgb::new(255, 255, 255), wear.ground)
-            > contrast(Rgb::new(0, 0, 0), wear.ground);
+pub struct Scene {
+    pub snapshot: Rc<Snapshot>,
+    pub trail: Trail,
+    pub name: String,
+    pub before: Option<Before>,
+    pub chosen: Vec<Trail>,
+    pub row: Option<Trail>,
+    pub pointer: Option<(f32, f32)>,
+    pub is_held: bool,
+    pub is_detailed: bool,
+    pub is_counting: bool,
+    pub rings: Rc<RefCell<Rings>>,
+}
 
-        match self {
-            Self::Accent => {
-                let base = Oklch::from(wear.accent);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Follows {
+    Toward(usize),
+    Within { tone: usize, level: usize },
+    Nowhere,
+}
 
-                Oklch {
-                    light: if is_dark { 0.65 } else { 0.56 },
-                    chroma: base.chroma.clamp(0.08, 0.13),
-                    hue: base.hue,
+struct Laying<'a> {
+    rings: Rings,
+    measure: &'a Measure,
+    now: Vec<usize>,
+    before: Option<Vec<usize>>,
+    eye: Eye,
+    rests: Eye,
+    whole: f32,
+    thinnest: f32,
+}
+
+struct Held<'a> {
+    node: &'a Node,
+    from: f64,
+    to: f64,
+    level: usize,
+    parent: Option<usize>,
+    now: Follows,
+    before: Follows,
+}
+
+impl Eye {
+    const WHOLE: Self = Self {
+        from: 0.0,
+        to: 1.0,
+        depth: 0.0,
+    };
+
+    pub fn on(root: &Node, trail: &[OsString]) -> Self {
+        let mut eye = Self::WHOLE;
+        let mut node = root;
+
+        for name in trail {
+            let whole = bytes_within(node) as f64;
+            let mut before = 0_u64;
+
+            let found = node.children.iter().find(|child| {
+                let is_it = child.is_folder && &child.name == name;
+
+                if !is_it {
+                    before += child.bytes;
                 }
-                .into()
-            }
 
-            Self::Slate => Oklch {
-                light: if is_dark { 0.40 } else { 0.69 },
-                chroma: if is_dark { 0.040 } else { 0.045 },
-                hue: 255.0,
-            }
-            .into(),
-
-            Self::Sage => Oklch {
-                light: if is_dark { 0.42 } else { 0.69 },
-                chroma: if is_dark { 0.042 } else { 0.045 },
-                hue: 160.0,
-            }
-            .into(),
-
-            Self::Sand => Oklch {
-                light: if is_dark { 0.42 } else { 0.72 },
-                chroma: if is_dark { 0.042 } else { 0.050 },
-                hue: 74.0,
-            }
-            .into(),
-
-            Self::Rose => Oklch {
-                light: if is_dark { 0.40 } else { 0.69 },
-                chroma: if is_dark { 0.042 } else { 0.045 },
-                hue: 354.0,
-            }
-            .into(),
-
-            Self::Stone => mixed(wear.ground, wear.text, if is_dark { 0.21 } else { 0.22 }),
-        }
-    }
-
-    pub fn ring2_colour(self, wear: &Wear) -> Rgb {
-        let primary = self.ring1_colour(wear);
-        let is_dark = contrast(Rgb::new(255, 255, 255), wear.ground)
-            > contrast(Rgb::new(0, 0, 0), wear.ground);
-
-        mixed(primary, wear.ground, if is_dark { 0.30 } else { 0.34 })
-    }
-}
-
-impl RingGeometry {
-    pub fn build(
-        rect: Rect,
-        node: &Node,
-        rows: &[DisplayRow],
-        is_counting: bool,
-        max_diameter: f32,
-    ) -> Self {
-        let diameter = rect.width.min(rect.height).min(max_diameter).max(160.0);
-        let scale = diameter / REF_DIAMETER;
-        let center = (
-            (rect.x + rect.width * 0.5).round(),
-            (rect.y + rect.height * 0.5).round(),
-        );
-        let center_radius = CENTER_RADIUS * scale;
-        let ring1 = (RING1_INNER * scale, RING1_OUTER * scale);
-        let ring2 = (RING2_INNER * scale, RING2_OUTER * scale);
-        let select_arc = (SELECT_INNER * scale, SELECT_OUTER * scale);
-
-        let total: u64 = rows.iter().map(|row| row.bytes).sum();
-
-        if total == 0 {
-            let uncounted = is_counting.then_some((0.0, TAU));
-
-            return Self {
-                center,
-                scale,
-                center_radius,
-                ring1,
-                ring2,
-                select_arc,
-                wedges1: Vec::new(),
-                wedges2: Vec::new(),
-                uncounted,
-            };
-        }
-
-        let used_fraction = if is_counting {
-            scanning_fraction(node)
-        } else {
-            1.0
-        };
-        let available_angle = TAU * used_fraction;
-        let gap1 = GAP_PX * scale / ((ring1.0 + ring1.1) * 0.5);
-        let gap2 = GAP_PX * scale / ((ring2.0 + ring2.1) * 0.5);
-
-        let mut wedges1 = Vec::new();
-        let mut wedges2 = Vec::new();
-        let mut cursor = 0.0_f32;
-
-        for (index, row) in rows.iter().enumerate() {
-            let raw_sweep = (row.bytes as f64 / total as f64) as f32 * available_angle;
-
-            if raw_sweep < MIN_SWEEP_RAD {
-                cursor += raw_sweep;
-                continue;
-            }
-
-            let half_gap = (gap1 * 0.5).min(raw_sweep * 0.25);
-            let start = cursor + half_gap;
-            let sweep = (raw_sweep - half_gap * 2.0).max(0.0);
-
-            wedges1.push(RingWedge {
-                row: index,
-                child: None,
-                name: row.shown.clone(),
-                bytes: row.bytes,
-                start,
-                sweep,
-                inner: ring1.0,
-                outer: ring1.1,
-                tone: row.tone,
-                is_folder: row.is_folder,
-                is_scanning: row.is_scanning,
+                is_it
             });
+            let Some(child) = found.filter(|child| child.bytes > 0 && whole > 0.0) else {
+                return eye;
+            };
+            let wide = eye.to - eye.from;
 
-            if let Some(child_name) = &row.name
-                && let Some(child_node) = node
-                    .children
-                    .iter()
-                    .find(|child| child.is_folder && &child.name == child_name)
-                && child_node.bytes > 0
-            {
-                let children_sum: u64 = child_node.children.iter().map(|grand| grand.bytes).sum();
-                let parent_total = child_node.bytes.max(children_sum);
-                let mut sub_cursor = cursor;
-
-                for (sub_index, grand) in child_node.children.iter().enumerate() {
-                    let grand_raw = (grand.bytes as f64 / parent_total as f64) as f32 * raw_sweep;
-
-                    if grand_raw < MIN_SWEEP_RAD {
-                        sub_cursor += grand_raw;
-                        continue;
-                    }
-
-                    let sub_half_gap = (gap2 * 0.5).min(grand_raw * 0.25);
-                    let sub_start = sub_cursor + sub_half_gap;
-                    let sub_sweep = (grand_raw - sub_half_gap * 2.0).max(0.0);
-
-                    wedges2.push(RingWedge {
-                        row: index,
-                        child: Some(sub_index),
-                        name: grand.shown.clone(),
-                        bytes: grand.bytes,
-                        start: sub_start,
-                        sweep: sub_sweep,
-                        inner: ring2.0,
-                        outer: ring2.1,
-                        tone: row.tone,
-                        is_folder: grand.is_folder,
-                        is_scanning: grand.is_scanning,
-                    });
-                    sub_cursor += grand_raw;
-                }
-            }
-
-            cursor += raw_sweep;
+            eye.from += wide * before as f64 / whole;
+            eye.to = eye.from + wide * child.bytes as f64 / whole;
+            eye.depth += 1.0;
+            node = child;
         }
 
-        let uncounted = (is_counting && available_angle < TAU - 0.05)
-            .then_some((available_angle + gap1 * 0.5, TAU - available_angle - gap1));
+        eye
+    }
+
+    pub fn on_the_way_to(self, other: Self, gone: f32) -> Self {
+        let gone = f64::from(gone);
+        let (narrow, wide) = (self.to - self.from, other.to - other.from);
+
+        let width = narrow.powf(1.0 - gone) * wide.powf(gone);
+        let share = if (wide - narrow).abs() > wide.max(narrow) * 1e-6 {
+            (width - narrow) / (wide - narrow)
+        } else {
+            gone
+        };
+        let from = self.from + (other.from - self.from) * share;
 
         Self {
-            center,
-            scale,
-            center_radius,
-            ring1,
-            ring2,
-            select_arc,
-            wedges1,
-            wedges2,
-            uncounted,
+            from,
+            to: from + width,
+            depth: self.depth + (other.depth - self.depth) * gone,
         }
     }
 
-    pub fn hit_test(&self, x: f32, y: f32) -> Option<Hit> {
-        let dx = x - self.center.0;
-        let dy = y - self.center.1;
+    fn share_of(&self, place: f64) -> f64 {
+        (place - self.from) / (self.to - self.from)
+    }
+}
 
-        let radius = dx.hypot(dy);
+impl Arc {
+    fn middle(&self) -> f32 {
+        self.start + self.sweep / 2.0
+    }
 
-        if radius <= self.center_radius {
-            return Some(Hit::Center);
+    fn holds(&self, radius: f32, angle: f32) -> bool {
+        (self.inner..=self.outer).contains(&radius)
+            && (angle - self.start).rem_euclid(TAU) <= self.sweep
+    }
+
+    fn at(&self, spot: Spot) -> (f32, f32) {
+        let radius = self.inner + (self.outer - self.inner) * spot.outward;
+        let angle = self.middle() + self.sweep * spot.aside;
+
+        (radius * angle.sin(), -radius * angle.cos())
+    }
+
+    fn holds_words(&self, (x, y): (f32, f32), (width, height): (f32, f32)) -> bool {
+        const BESIDE: f32 = 2.0;
+        const ASIDE: f32 = 0.01;
+        const CORNERS: [(f32, f32); 6] = [
+            (-0.5, -0.5),
+            (0.5, -0.5),
+            (-0.5, 0.5),
+            (0.5, 0.5),
+            (0.0, -0.5),
+            (0.0, 0.5),
+        ];
+
+        CORNERS.into_iter().all(|(across, down)| {
+            let (x, y) = (x + across * width, y + down * height);
+
+            let radius = x.hypot(y);
+            let aside = (x.atan2(-y) - self.start).rem_euclid(TAU);
+
+            radius > self.inner + BESIDE
+                && radius < self.outer - BESIDE
+                && aside > ASIDE
+                && aside < self.sweep - ASIDE
+        })
+    }
+
+    fn spot_for(&self, two_lines: Option<(f32, f32)>, one: (f32, f32)) -> Option<Spot> {
+        const OUTWARD: [f32; 3] = [0.5, 0.42, 0.58];
+        const ASIDE: [f32; 5] = [0.0, -0.12, 0.12, -0.25, 0.25];
+
+        let sizes = [(two_lines, true), (Some(one), false)];
+
+        OUTWARD.into_iter().find_map(|outward| {
+            sizes.into_iter().find_map(|(size, is_in_two_lines)| {
+                let size = size?;
+
+                ASIDE
+                    .into_iter()
+                    .map(|aside| Spot {
+                        outward,
+                        aside,
+                        is_in_two_lines,
+                    })
+                    .find(|spot| self.holds_words(self.at(*spot), size))
+            })
+        })
+    }
+}
+
+impl Follows {
+    fn into_child(self, trail: &[usize], level: usize, (child, rank): (usize, usize)) -> Self {
+        match self {
+            Self::Toward(known) if known == trail.len() => Self::Within {
+                tone: rank.min(Wear::TONES_OF_RINGS),
+                level,
+            },
+            Self::Toward(known) if trail[known] == child => Self::Toward(known + 1),
+            Self::Toward(_) | Self::Nowhere => Self::Nowhere,
+            within @ Self::Within { .. } => within,
+        }
+    }
+
+    fn dyed_at(self, level: usize) -> Option<(usize, usize)> {
+        match self {
+            Self::Within { tone, level: from } => Some((tone, level - from)),
+            Self::Toward(_) | Self::Nowhere => None,
+        }
+    }
+}
+
+impl Dye {
+    fn colour(&self, wear: &Wear, gone: f32) -> Rgb {
+        const WHILE_SCANNED: f32 = 0.12;
+
+        let of =
+            |(tone, outward): (usize, usize)| wear.in_a_ring(tone, outward as f32, self.is_a_file);
+
+        if self.is_scanning {
+            return mixed(wear.ground, wear.text, WHILE_SCANNED);
         }
 
-        let angle = dx.atan2(-dy).rem_euclid(TAU);
-
-        if radius >= self.ring1.0 && radius <= self.ring1.1 {
-            for wedge in &self.wedges1 {
-                if angle_in(angle, wedge.start, wedge.sweep) {
-                    return Some(Hit::Ring1(wedge.row));
-                }
+        match (self.before, self.now) {
+            (Some(before), Some(now)) if before != now && gone < 1.0 => {
+                blended(of(before), of(now), gone)
             }
 
-            if let Some((start, sweep)) = self.uncounted
-                && angle_in(angle, start, sweep)
-            {
-                return Some(Hit::Uncounted);
-            }
+            (_, Some(now)) => of(now),
+            (Some(before), None) => of(before),
+            (None, None) => of((Wear::TONES_OF_RINGS, 0)),
+        }
+    }
+}
 
+impl Laying<'_> {
+    fn bands(&self, ring: f64) -> Option<(f32, f32)> {
+        const WIDTHS: [f32; DEEP] = [0.27, 0.235, 0.195, 0.165, 0.135];
+
+        let Rings { radius, middle, .. } = self.rings;
+
+        let whole = radius - middle;
+        let gap = self.measure.of(GAP);
+        let first = middle + self.measure.of(3.0);
+
+        let of = |ring: i32| match usize::try_from(ring) {
+            Err(_) => (middle, middle),
+            Ok(ring) if ring >= DEEP => (radius, radius),
+
+            Ok(ring) => {
+                let inner = first + whole * WIDTHS[..ring].iter().sum::<f32>();
+
+                (inner, inner + whole * WIDTHS[ring] - gap)
+            }
+        };
+
+        if ring <= -1.0 || ring >= DEEP as f64 {
             return None;
         }
 
-        if radius >= self.ring2.0 && radius <= self.ring2.1 {
-            for wedge in &self.wedges2 {
-                if let Some(child) = wedge.child
-                    && angle_in(angle, wedge.start, wedge.sweep)
-                {
-                    return Some(Hit::Ring2 {
-                        row: wedge.row,
-                        child,
-                    });
-                }
-            }
-        }
+        let inward = ring.floor();
+        let share = (ring - inward) as f32;
+        let (one, next) = (of(inward as i32), of(inward as i32 + 1));
+        let between = |one: f32, next: f32| one + (next - one) * share;
 
-        None
+        Some((between(one.0, next.0), between(one.1, next.1)))
     }
 
-    pub fn draw(&self, context: &DrawContext<'_>, on: &mut Sketch<'_>) {
-        let wear = *on.wear;
+    fn arc(&self, eye: Eye, level: usize, (from, to): (f64, f64)) -> Option<Arc> {
+        let (inner, outer) = self.bands(level as f64 - eye.depth)?;
+        let (from, to) = (
+            eye.share_of(from).clamp(0.0, 1.0) as f32,
+            eye.share_of(to).clamp(0.0, 1.0) as f32,
+        );
 
-        for wedge in &self.wedges1 {
-            let is_selected = context.selected == Some(wedge.row);
-            let is_hovered = context.hovered == Some(Hit::Ring1(wedge.row));
-            let mut fill = wedge.tone.ring1_colour(&wear);
+        (to > from).then_some(Arc {
+            start: from * self.whole,
+            sweep: (to - from) * self.whole,
+            inner,
+            outer,
+        })
+    }
 
-            if is_hovered {
-                fill = mixed(fill, wear.text, 0.14);
-            } else if is_selected && wedge.tone != ToneSlot::Accent {
-                fill = mixed(fill, wear.accent, 0.18);
-            }
+    fn is_thin(&self, level: usize, wide: f64) -> bool {
+        let Some((inner, _)) = self.bands(level as f64 - self.eye.depth) else {
+            return false;
+        };
+        let sweep = (wide / (self.eye.to - self.eye.from)) as f32 * self.whole;
 
-            on.wedge(
-                self.center,
-                (wedge.inner, wedge.outer),
-                (wedge.start, wedge.sweep),
-                fill,
-            );
+        sweep * inner < self.thinnest
+    }
 
-            if is_selected {
-                on.wedge(
-                    self.center,
-                    self.select_arc,
-                    (wedge.start, wedge.sweep),
-                    wear.accent,
-                );
-            }
+    fn walk(&mut self, held: &Held<'_>) {
+        let Held {
+            node, from, level, ..
+        } = *held;
+        let whole = bytes_within(node) as f64;
 
-            if wedge.sweep >= RING1_LABEL_MIN_RAD {
-                draw_ring1_label(self.center, wedge, fill, &wear, on);
-            }
+        if whole <= 0.0 || level as f64 - self.eye.depth >= DEEP as f64 {
+            return;
         }
 
-        for wedge in &self.wedges2 {
-            let is_hovered = matches!(
-                context.hovered,
-                Some(Hit::Ring2 { row, child }) if row == wedge.row && Some(child) == wedge.child
-            );
-            let mut fill = wedge.tone.ring2_colour(&wear);
-
-            if is_hovered {
-                fill = mixed(fill, wear.text, 0.16);
-            }
-
-            on.wedge(
-                self.center,
-                (wedge.inner, wedge.outer),
-                (wedge.start, wedge.sweep),
-                fill,
-            );
-
-            if wedge.sweep >= RING2_LABEL_MIN_RAD {
-                draw_ring2_label(self.center, wedge, fill, &wear, on);
-            }
-        }
-
-        if let Some((start, sweep)) = self.uncounted
-            && sweep > 0.01
-        {
-            let uncounted_fill = mixed(wear.ground, wear.raised, 0.65);
-
-            on.wedge(self.center, self.ring1, (start, sweep), uncounted_fill);
-            on.wedge_styled(
-                self.center,
-                self.ring1,
-                (start, sweep),
-                (on.thin(), on.of(4.0)),
-                Tint::solid(wear.line),
-            );
-
-            if sweep >= RING1_LABEL_MIN_RAD {
-                let line_h = on.measure.small.height;
-                let box_w = inscribed_width(self.ring1, (start, sweep), line_h, 5.0);
-
-                if box_w >= on.of(36.0) {
-                    let mid_angle = start + sweep * 0.5;
-                    let mid_r = (self.ring1.0 + self.ring1.1) * 0.5;
-
-                    let label_x = self.center.0 + mid_r * mid_angle.sin();
-                    let label_y = self.center.1 - mid_r * mid_angle.cos();
-
-                    let rect =
-                        Rect::new(label_x - box_w * 0.5, label_y - line_h * 0.5, box_w, line_h);
-
-                    on.middle(
-                        rect,
-                        words::counting(),
-                        Ink::of(wear.faint, uncounted_fill).small(),
-                    );
-                }
-            }
-        }
-
-        let center_hovered = context.can_go_up && context.hovered == Some(Hit::Center);
-        let center_fill = if center_hovered {
-            wear.lifted
+        let per_byte = (held.to - from) / whole;
+        let is_the_page = held.now == Follows::Toward(self.now.len());
+        let most = if is_the_page {
+            shown_in(node)
         } else {
-            wear.raised
+            node.children.len()
         };
 
-        on.wedge(
-            self.center,
-            (0.0, self.center_radius),
-            (0.0, TAU),
-            center_fill,
+        let mut begins = from;
+        let mut joined = None;
+
+        for (place, child) in node.children.iter().enumerate() {
+            let wide = child.bytes as f64 * per_byte;
+            let ends = begins + wide;
+
+            if place >= most || self.is_thin(level, wide) {
+                joined = Some(place);
+                break;
+            }
+
+            if ends > self.eye.from && begins < self.eye.to {
+                let steps_to = (place, child.rank);
+                let now = held.now.into_child(&self.now, level, steps_to);
+                let before = self.before.as_ref().map_or(Follows::Nowhere, |trail| {
+                    held.before.into_child(trail, level, steps_to)
+                });
+
+                let part = self.lay(
+                    Part {
+                        parent: held.parent,
+                        child: Some(place),
+                        level,
+                        arc: Arc::default(),
+                        dye: Dye {
+                            now: now.dyed_at(level),
+                            before: before.dyed_at(level),
+                            is_a_file: !child.is_folder,
+                            is_scanning: child.is_scanning,
+                        },
+                        bytes: child.bytes,
+                        count: child.items,
+                    },
+                    (begins, ends),
+                    &child.shown,
+                );
+
+                self.walk(&Held {
+                    node: child,
+                    from: begins,
+                    to: ends,
+                    level: level + 1,
+                    parent: Some(part),
+                    now,
+                    before,
+                });
+            }
+
+            begins = ends;
+        }
+
+        let rest = &node.children[joined.unwrap_or(node.children.len())..];
+        let bytes = rest.iter().map(|child| child.bytes).sum::<u64>() + node.folded.bytes;
+        let count = rest.len() as u64 + node.folded.count;
+        let wide = bytes as f64 * per_byte;
+
+        if count == 0 || self.is_thin(level, wide) {
+            return;
+        }
+
+        let of_the_rest = |follows: Follows, trail: Option<&Vec<usize>>| match follows {
+            Follows::Toward(known) if trail.is_some_and(|trail| trail.len() == known) => {
+                Some((Wear::TONES_OF_RINGS, 0))
+            }
+
+            follows => follows.dyed_at(level),
+        };
+        let dye = Dye {
+            now: of_the_rest(held.now, Some(&self.now)),
+            before: of_the_rest(held.before, self.before.as_ref()),
+            is_a_file: true,
+            is_scanning: false,
+        };
+        let told = words::smaller_items(count);
+
+        self.lay(
+            Part {
+                parent: held.parent,
+                child: None,
+                level,
+                arc: Arc::default(),
+                dye,
+                bytes,
+                count,
+            },
+            (begins, begins + wide),
+            &told,
         );
-        draw_center_text(
-            self.center,
-            self.center_radius,
-            context,
-            center_fill,
-            &wear,
-            on,
-        );
+    }
+
+    fn lay(&mut self, part: Part, lies: (f64, f64), name: &str) -> usize {
+        let level = part.level;
+        let arc = self.arc(self.eye, level, lies).unwrap_or_default();
+        let place = self.rings.parts.len();
+
+        let outward = level as f64 - self.rests.depth;
+
+        if outward >= 0.0
+            && let Some(rests) = self.arc(self.rests, level, lies)
+        {
+            self.name(place, rests, (name, part.bytes), outward as usize);
+        }
+
+        self.rings.parts.push(Part { arc, ..part });
+        place
+    }
+
+    fn name(&mut self, part: usize, arc: Arc, (name, bytes): (&str, u64), outward: usize) {
+        const TWO_LINES_WITHIN: usize = 2;
+        const BESIDE: f32 = 4.0;
+        const SHORTEST: f32 = 20.0;
+
+        let measure = self.measure;
+        let line = measure.small.height;
+        let is_bold = outward == 0;
+        let (across, along) = (arc.outer - arc.inner, arc.sweep.min(PI) * arc.outer);
+
+        let least = line - measure.of(2.0);
+
+        if across.max(along) < measure.of(SHORTEST) || across.min(along) < least {
+            return;
+        }
+
+        let beside = measure.of(BESIDE);
+        let alone = measure.width_as(Size::Small, is_bold, name) + beside;
+
+        if alone > across.max(along) * 2.0 {
+            return;
+        }
+
+        let two_lines = (outward < TWO_LINES_WITHIN).then(|| {
+            let size = measure.width_as(Size::Small, false, &sized(bytes)) + beside;
+
+            (alone.max(size), 2.0 * line - measure.of(2.0))
+        });
+
+        if let Some(spot) = arc.spot_for(two_lines, (alone, least)) {
+            self.rings.labels.push(Label {
+                part,
+                name: name.to_owned(),
+                bytes,
+                is_bold,
+                spot,
+            });
+        }
     }
 }
 
-pub fn display_rows(node: &Node) -> Vec<DisplayRow> {
-    let total = node.bytes;
-    let mut rows = Vec::new();
-    let mut tail = node.folded;
+impl Rings {
+    pub fn laid(lies: Rect, measure: &Measure, view: &View<'_>) -> Self {
+        const SHARE_OF_THE_MIDDLE: f32 = 0.235;
+        const ABOVE: f32 = 21.0;
+        const BESIDE: f32 = 22.0;
+        const LEAST: f32 = 60.0;
+        const RISES: f32 = 0.7;
+        const RISES_BY: f32 = 34.0;
 
-    for (index, child) in node.children.iter().enumerate() {
-        let share_frac = if total > 0 {
-            child.bytes as f64 / total as f64
+        let above = measure.of(ABOVE);
+
+        let tallest = (lies.height - above) / 2.0;
+        let radius = (lies.width / 2.0 - measure.of(BESIDE))
+            .min(tallest)
+            .max(measure.of(LEAST));
+
+        let spare = (tallest - radius).max(0.0);
+        let rises = (spare * RISES).min(measure.of(RISES_BY));
+        let center = (lies.x + lies.width / 2.0, lies.y + above + tallest - rises);
+
+        let rests = Eye::on(view.root, view.trail);
+        let eye = view
+            .before
+            .map_or(rests, |before| before.eye.on_the_way_to(rests, before.gone));
+        let page = node_at(view.root, view.trail);
+        let counted = if view.is_counting {
+            page.map_or(0.0, share_counted)
+        } else {
+            1.0
+        };
+
+        let mut laying = Laying {
+            rings: Self {
+                lies,
+                center,
+                radius,
+                middle: radius * SHARE_OF_THE_MIDDLE,
+                missing: view
+                    .is_counting
+                    .then_some((TAU * counted, TAU * (1.0 - counted))),
+                ..Self::default()
+            },
+            measure,
+            now: places_of(view.root, view.trail),
+            before: view
+                .before
+                .map(|before| places_of(view.root, &before.trail)),
+            eye,
+            rests,
+            whole: TAU * counted,
+            thinnest: measure.of(THINNEST).max(THINNEST) + measure.of(GAP),
+        };
+
+        laying.walk(&Held {
+            node: view.root,
+            from: 0.0,
+            to: 1.0,
+            level: 0,
+            parent: None,
+            now: Follows::Toward(0),
+            before: Follows::Toward(0),
+        });
+        laying.rings
+    }
+
+    pub fn hit(&self, (x, y): (f32, f32)) -> Option<Hit> {
+        let (across, down) = (x - self.center.0, y - self.center.1);
+
+        let radius = across.hypot(down);
+
+        if radius > self.radius {
+            return None;
+        }
+
+        if radius <= self.middle {
+            return Some(Hit::Middle);
+        }
+
+        let angle = across.atan2(-down).rem_euclid(TAU);
+
+        self.parts
+            .iter()
+            .position(|part| part.arc.holds(radius, angle))
+            .map(Hit::Part)
+    }
+
+    pub fn trail_of(&self, root: &Node, part: usize) -> Option<Trail> {
+        let mut names = Vec::new();
+        let mut node = root;
+
+        for place in self.places_to(part)? {
+            node = node.children.get(place)?;
+            names.push(node.name.clone());
+        }
+
+        Some(names)
+    }
+
+    fn places_to(&self, part: usize) -> Option<Vec<usize>> {
+        let mut places = Vec::new();
+        let mut at = Some(part);
+
+        while let Some(part) = at {
+            let part = self.parts.get(part)?;
+
+            places.push(part.child?);
+            at = part.parent;
+        }
+
+        places.reverse();
+        Some(places)
+    }
+
+    fn part_at(&self, places: &[usize]) -> Option<usize> {
+        let mut found = None;
+
+        for (level, place) in places.iter().enumerate() {
+            let next = self.parts.iter().position(|part| {
+                part.level == level && part.parent == found && part.child == Some(*place)
+            })?;
+
+            found = Some(next);
+        }
+
+        found
+    }
+
+    #[cfg(test)]
+    pub fn middle_of(&self, root: &Node, trail: &[OsString]) -> Option<(f32, f32)> {
+        let Arc {
+            start,
+            sweep,
+            inner,
+            outer,
+        } = self.parts[self.part_at(&places_of(root, trail))?].arc;
+
+        let (radius, angle) = ((inner + outer) / 2.0, start + sweep / 2.0);
+
+        Some((
+            self.center.0 + radius * angle.sin(),
+            self.center.1 - radius * angle.cos(),
+        ))
+    }
+
+    #[cfg(test)]
+    pub const fn middle(&self) -> (f32, f32) {
+        self.center
+    }
+}
+
+impl Scene {
+    pub fn draw(&self, rect: Rect, on: &mut Sketch<'_>) {
+        let mut rings = Rings::laid(
+            rect,
+            on.measure,
+            &View {
+                root: &self.snapshot.root,
+                trail: &self.trail,
+                before: self.before.as_ref(),
+                is_counting: self.is_counting,
+            },
+        );
+
+        rings.lit = self
+            .pointer
+            .filter(|_| self.before.is_none())
+            .and_then(|at| rings.hit(at));
+
+        self.draw_the_parts(&rings, on);
+        self.draw_what_is_missing(&rings, on);
+        self.draw_the_middle(&rings, on);
+
+        if self.is_detailed
+            && let Some(Hit::Part(part)) = rings.lit
+        {
+            self.draw_the_details(&rings, part, on);
+        }
+
+        self.rings.replace(rings);
+    }
+
+    fn draw_the_parts(&self, rings: &Rings, on: &mut Sketch<'_>) {
+        const CORNER: f32 = 3.0;
+        const MOST_OF_A_CORNER: f32 = 0.25;
+        const MOST_OF_A_GAP: f32 = 0.3;
+        const LIT: f32 = 0.22;
+        const HELD: f32 = 0.14;
+        const CHOSEN: f32 = 0.12;
+        const CHOSEN_IN_LIGHT: f32 = 0.22;
+        const MARK: f32 = 3.5;
+        const WORDS_COME_AFTER: f32 = 0.5;
+
+        let wear = *on.wear;
+        let root = &self.snapshot.root;
+        let gone = self.before.as_ref().map_or(1.0, |before| before.gone);
+        let is_dark = vde_toolkit::widgets::contrast(wear.text, Rgb::new(0, 0, 0))
+            > vde_toolkit::widgets::contrast(wear.text, Rgb::new(255, 255, 255));
+        let (corner, half_a_gap, mark) = (on.of(CORNER), on.of(GAP) / 2.0, on.of(MARK));
+
+        let find = |trail: &Trail| {
+            let places = places_of(root, trail);
+
+            (places.len() == trail.len())
+                .then(|| rings.part_at(&places))
+                .flatten()
+        };
+        let chosen: Vec<usize> = self.chosen.iter().filter_map(find).collect();
+        let lit = match rings.lit {
+            Some(Hit::Part(part)) => Some(part),
+            Some(Hit::Middle) => None,
+            None => self.row.as_ref().and_then(find),
+        };
+
+        let mut dyed: HashMap<Dye, Rgb> = HashMap::new();
+        let mut fills = Vec::with_capacity(rings.parts.len());
+
+        for (place, part) in rings.parts.iter().enumerate() {
+            let Arc {
+                start,
+                sweep,
+                inner,
+                outer,
+            } = part.arc;
+            let rests = *dyed
+                .entry(part.dye)
+                .or_insert_with(|| part.dye.colour(&wear, gone));
+            let is_chosen = chosen.contains(&place);
+
+            let worn = if !is_chosen {
+                rests
+            } else if is_dark {
+                mixed(rests, wear.text, CHOSEN)
+            } else {
+                mixed(rests, wear.accent, CHOSEN_IN_LIGHT)
+            };
+            let fill = if lit != Some(place) {
+                worn
+            } else if self.is_held {
+                mixed(blended(worn, wear.text, LIT), wear.text, HELD)
+            } else {
+                blended(worn, wear.text, LIT)
+            };
+
+            fills.push(fill);
+
+            if outer - inner < 0.5 {
+                continue;
+            }
+
+            let wide = sweep * inner;
+            let aside = half_a_gap.min(wide * MOST_OF_A_GAP);
+            let round = corner
+                .min(wide * MOST_OF_A_CORNER)
+                .min((outer - inner) * MOST_OF_A_CORNER);
+
+            on.part_of_a_ring(
+                rings.center,
+                (inner, outer),
+                (start, sweep),
+                (round, aside),
+                fill,
+            );
+
+            if is_chosen {
+                let reaches = (inner + mark).min(outer);
+
+                on.part_of_a_ring(
+                    rings.center,
+                    (inner, reaches),
+                    (start, sweep),
+                    (round.min((reaches - inner) * MOST_OF_A_CORNER), aside),
+                    wear.accent,
+                );
+            }
+        }
+
+        let seen = ((gone - WORDS_COME_AFTER) / (1.0 - WORDS_COME_AFTER)).clamp(0.0, 1.0);
+
+        if seen <= 0.0 {
+            return;
+        }
+
+        for label in &rings.labels {
+            let fill = fills[label.part];
+            let (x, y) = rings.parts[label.part].arc.at(label.spot);
+
+            draw_the_words(
+                label,
+                (rings.center.0 + x, rings.center.1 + y),
+                (fill, seen),
+                on,
+            );
+        }
+    }
+
+    fn draw_what_is_missing(&self, rings: &Rings, on: &mut Sketch<'_>) {
+        const GROUND: f32 = 0.05;
+        const LEAST: f32 = 0.02;
+        const DASH: f32 = 4.0;
+
+        let Some((start, sweep)) = rings.missing.filter(|(_, sweep)| *sweep > LEAST) else {
+            return;
+        };
+        let wear = *on.wear;
+        let inner = rings.middle + on.of(3.0);
+        let outer = inner + (rings.radius - rings.middle) * 0.27 - on.of(GAP);
+        let (beside, corner) = (on.of(GAP) / 2.0, on.of(3.0));
+
+        let aside = beside / inner.max(1.0);
+
+        on.part_of_a_ring(
+            rings.center,
+            (inner, outer),
+            (start, sweep),
+            (corner, beside),
+            mixed(wear.ground, wear.text, GROUND),
+        );
+        on.wedge_styled(
+            rings.center,
+            (inner, outer),
+            (start + aside, (sweep - 2.0 * aside).max(0.0)),
+            (on.thin(), on.of(DASH)),
+            Tint::solid(wear.line),
+        );
+    }
+
+    fn draw_the_middle(&self, rings: &Rings, on: &mut Sketch<'_>) {
+        const SIGN: f32 = 16.0;
+        const BESIDE: f32 = 6.0;
+        const BETWEEN: f32 = 2.0;
+
+        let wear = *on.wear;
+        let can_go_up = !self.trail.is_empty();
+        let radius = rings.middle - on.of(3.0);
+
+        let ground = match (can_go_up && rings.lit == Some(Hit::Middle), self.is_held) {
+            (false, _) => wear.raised,
+            (true, false) => wear.lifted,
+            (true, true) => mixed(wear.lifted, wear.text, 0.14),
+        };
+        let bytes = node_at(&self.snapshot.root, &self.trail).map_or(0, |node| node.bytes);
+
+        on.wedge(rings.center, (0.0, radius), (0.0, TAU), ground);
+
+        let (line, sign, between) = (on.measure.plain.height, on.of(SIGN), on.of(BETWEEN));
+
+        let has_a_sign = can_go_up && radius > line + sign + between;
+        let tall = 2.0 * line + between;
+        let (x, y) = rings.center;
+
+        let top = if has_a_sign {
+            y - tall / 2.0 + sign / 2.0 - between
+        } else {
+            y - tall / 2.0
+        };
+        let within = |top: f32| {
+            let farthest = (top - y).abs().max((top + line - y).abs());
+            let half = (radius * radius - farthest * farthest).max(0.0).sqrt() - on.of(BESIDE);
+
+            Rect::new(x - half.max(0.0), top, 2.0 * half.max(0.0), line)
+        };
+
+        let (name, size) = (within(top), within(top + line + between));
+
+        if has_a_sign {
+            let above = Rect::new(x - sign / 2.0, top - sign - between, sign, sign);
+
+            on.icon_within(above, SIGN, Icon::Above, wear.faint, ground);
+        }
+
+        on.middle(name, &self.name, Ink::of(wear.text, ground).bold());
+
+        let bytes = sized(bytes);
+        let quiet = Ink::of(wear.faint, ground);
+        let fits = on.measure.width_as(Size::Plain, false, &bytes) <= size.width;
+
+        on.middle(size, &bytes, if fits { quiet } else { quiet.small() });
+    }
+
+    fn draw_the_details(&self, rings: &Rings, part: usize, on: &mut Sketch<'_>) {
+        const WIDE: f32 = 226.0;
+        const AWAY: (f32, f32) = (16.0, 14.0);
+        const AROUND: (f32, f32) = (12.0, 9.0);
+        const BEFORE_THE_LAST: f32 = 5.0;
+        const BETWEEN: f32 = 12.0;
+        const CORNER: f32 = 8.0;
+        const REACH: f32 = 22.0;
+        const EDGE: f32 = 6.0;
+        const LETTERS_AT_ONE: f32 = 17.0;
+        const LEAST_LINE: (f32, f32) = (18.0, 16.0);
+
+        let Part {
+            arc,
+            bytes,
+            count,
+            parent,
+            child,
+            ..
+        } = &rings.parts[part];
+        let wear = *on.wear;
+        let root = &self.snapshot.root;
+        let trail = rings.trail_of(root, part);
+        let node = trail.as_ref().and_then(|trail| node_or_file(root, trail));
+
+        let name = match (&node, child) {
+            (Some(node), Some(_)) => node.shown.clone(),
+            _ => words::smaller_items(*count),
+        };
+        let above = parent.and_then(|parent| rings.trail_of(root, parent));
+        let lies_in = match above {
+            Some(above) if above.len() > self.trail.len() => above[self.trail.len()..]
+                .iter()
+                .map(|name| name.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join(BETWEEN_NAMES),
+            _ => self.name.clone(),
+        };
+        let items = node
+            .filter(|node| node.is_folder)
+            .map(|node| common::items(node.items))
+            .unwrap_or_default();
+        let changed = node
+            .map(|node| changed_ago(node.changed))
+            .unwrap_or_default();
+
+        let (line, small) = (
+            on.measure.plain.height.max(on.of(LEAST_LINE.0)),
+            on.measure.small.height.max(on.of(LEAST_LINE.1)),
+        );
+        let has_a_last_line = !items.is_empty() || !changed.is_empty();
+
+        let last = if has_a_last_line {
+            on.of(BEFORE_THE_LAST) + small
         } else {
             0.0
         };
-        let remaining = node.children.len().saturating_sub(index);
+        let grows = (on.measure.plain.height / on.of(LETTERS_AT_ONE)).clamp(1.0, 1.6);
+        let (around, above) = (on.of(AROUND.0), on.of(AROUND.1));
 
-        let should_fold = !child.is_scanning
-            && (rows.len() >= MAX_DISPLAY_ROWS
-                || (rows.len() >= 5
-                    && share_frac < TAIL_FOLD_SHARE
-                    && (remaining > 1 || !tail.is_empty())));
+        let (wide, tall) = (
+            (on.of(WIDE) * grows).round(),
+            (2.0 * above + line + small + last).round(),
+        );
 
-        if should_fold {
-            tail.add(
-                1,
-                child.bytes,
-                child.items.saturating_add(u64::from(child.is_folder)),
+        let (radius, angle) = ((arc.inner + arc.outer) / 2.0, arc.middle());
+
+        let at = (
+            rings.center.0 + radius * angle.sin(),
+            rings.center.1 - radius * angle.cos(),
+        );
+        let edge = on.of(EDGE);
+        let after = at.0 + on.of(AWAY.0);
+
+        let left = if after + wide + edge > rings.lies.right() {
+            at.0 - on.of(AWAY.0) - wide
+        } else {
+            after
+        };
+        let card = Rect::new(
+            left.max(rings.lies.x + edge).round(),
+            (at.1 + on.of(AWAY.1))
+                .min(rings.lies.bottom() - tall - edge)
+                .max(rings.lies.y + edge)
+                .round(),
+            wide,
+            tall,
+        );
+
+        let who = Glider::Of(named("details of a part"));
+
+        on.come(Coming::from(
+            Entrance::Of(named("details of the rings")),
+            (0.0, 0.0),
+        ));
+        on.moving(Moving::Card {
+            who,
+            along: Along::Both,
+            rect: card,
+            tint: Tint::solid(wear.raised),
+            edge: wear.line,
+            radius: on.of(CORNER),
+            width: on.thin(),
+            reach: on.of(REACH),
+        });
+        on.moving(Moving::ClipTo(who));
+
+        let row =
+            |top: f32, height: f32| Rect::new(card.x + around, top, wide - 2.0 * around, height);
+        let first = row(card.y + above, line);
+
+        let second = row(first.bottom(), small);
+        let third = row(second.bottom() + on.of(BEFORE_THE_LAST), small);
+        let (bold, faint) = (
+            Ink::of(wear.text, wear.raised).bold(),
+            Ink::of(wear.faint, wear.raised).small(),
+        );
+
+        let taken = on.right(first, &sized(*bytes), bold);
+        let before = |rect: Rect, taken: f32| Rect {
+            width: (rect.width - taken - on.of(BETWEEN)).max(0.0),
+            ..rect
+        };
+
+        let named = before(first, taken);
+
+        on.left(named, &name, bold);
+        on.left(second, &lies_in, faint);
+
+        if has_a_last_line {
+            let taken = on.right(third, &changed, faint);
+
+            on.left(
+                Rect {
+                    width: (third.width - taken).max(0.0),
+                    ..third
+                },
+                &items,
+                faint,
             );
-            continue;
         }
 
-        let share = share_percent(child.bytes, total);
+        on.entered();
+    }
+}
 
-        rows.push(DisplayRow {
+pub fn rows_of(node: &Node, order: Order) -> Vec<Row> {
+    let shown = shown_in(node);
+    let mut rows: Vec<Row> = node.children[..shown]
+        .iter()
+        .map(|child| Row {
             name: Some(child.name.clone()),
             shown: child.shown.clone(),
             bytes: child.bytes,
-            share,
             is_folder: child.is_folder,
             is_scanning: child.is_scanning,
-            folded_count: 0,
-            tone: ToneSlot::for_rank(rows.len()),
-        });
+            tone: child.rank,
+        })
+        .collect();
+
+    if order == Order::Name {
+        rows.sort_by_cached_key(|row| row.shown.to_lowercase());
     }
 
-    if !tail.is_empty() {
-        rows.push(DisplayRow {
+    let rest = &node.children[shown..];
+    let count = rest.len() as u64 + node.folded.count;
+
+    if count > 0 {
+        rows.push(Row {
             name: None,
-            shown: words::smaller_items(tail.count),
-            bytes: tail.bytes,
-            share: share_percent(tail.bytes, total),
+            shown: words::smaller_items(count),
+            bytes: rest.iter().map(|child| child.bytes).sum::<u64>() + node.folded.bytes,
             is_folder: false,
             is_scanning: false,
-            folded_count: tail.count,
-            tone: ToneSlot::Stone,
+            tone: Wear::TONES_OF_RINGS,
         });
     }
 
     rows
 }
 
-pub fn share_percent(part: u64, whole: u64) -> u64 {
-    if whole == 0 {
-        return 0;
-    }
-
-    ((part as f64 / whole as f64) * 100.0).round() as u64
+pub fn node_or_file<'a>(root: &'a Node, trail: &[OsString]) -> Option<&'a Node> {
+    trail.iter().try_fold(root, |node, name| {
+        node.children.iter().find(|child| &child.name == name)
+    })
 }
 
-fn scanning_fraction(node: &Node) -> f32 {
+fn node_at<'a>(root: &'a Node, trail: &[OsString]) -> Option<&'a Node> {
+    root.at(trail)
+}
+
+fn shown_in(node: &Node) -> usize {
+    let children = &node.children;
+    let least = node.bytes as f64 * LEAST_SHARE_OF_A_ROW;
+
+    let shown = children
+        .iter()
+        .enumerate()
+        .take(MOST_ROWS)
+        .take_while(|(place, child)| {
+            *place < LEAST_ROWS || child.is_scanning || child.bytes as f64 >= least
+        })
+        .count();
+    let is_one_left = shown + 1 == children.len() && node.folded.is_empty();
+
+    if is_one_left { children.len() } else { shown }
+}
+
+fn bytes_within(node: &Node) -> u64 {
+    let counted = node.children.iter().map(|child| child.bytes).sum::<u64>() + node.folded.bytes;
+
+    node.bytes.max(counted)
+}
+
+fn places_of(root: &Node, trail: &[OsString]) -> Vec<usize> {
+    let mut node = root;
+    let mut places = Vec::with_capacity(trail.len());
+
+    for name in trail {
+        let Some(place) = node.children.iter().position(|child| &child.name == name) else {
+            break;
+        };
+
+        places.push(place);
+        node = &node.children[place];
+    }
+
+    places
+}
+
+fn share_counted(node: &Node) -> f32 {
+    const AT_FIRST: f32 = 0.35;
+    const AT_LAST: f32 = 0.83;
+
     if node.children.is_empty() {
         return 0.0;
     }
 
-    let total = node.children.len();
     let done = node
         .children
         .iter()
         .filter(|child| !child.is_scanning)
         .count();
 
-    (0.35 + 0.48 * (done as f32 / total as f32)).clamp(0.35, 0.83)
+    AT_FIRST + (AT_LAST - AT_FIRST) * done as f32 / node.children.len() as f32
 }
 
-fn angle_in(angle: f32, start: f32, sweep: f32) -> bool {
-    let delta = (angle - start).rem_euclid(TAU);
-
-    delta <= sweep
-}
-
-fn label_ink(fill: Rgb, wear: &Wear) -> Rgb {
-    if contrast(wear.text, fill) >= contrast(wear.ground, fill) {
-        wear.text
-    } else {
-        wear.ground
-    }
-}
-
-fn box_fits_in_wedge(
-    (inner, outer): (f32, f32),
-    (start, sweep): (f32, f32),
-    mid_r: f32,
-    mid_angle: f32,
-    width: f32,
-    height: f32,
-    pad: f32,
-) -> bool {
-    let min_r = inner + pad;
-    let max_r = outer - pad;
-
-    if max_r <= min_r {
-        return false;
-    }
-
-    let ang_pad = pad / mid_r.max(1.0);
-
-    if sweep <= ang_pad * 2.0 {
-        return false;
-    }
-
-    let cx = mid_r * mid_angle.sin();
-    let cy = -mid_r * mid_angle.cos();
-    let hw = width * 0.5;
-    let hh = height * 0.5;
-
-    for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-        let px = cx + sx * hw;
-        let py = cy + sy * hh;
-
-        let r = px.hypot(py);
-
-        if r < min_r || r > max_r {
-            return false;
-        }
-
-        let angle = px.atan2(-py).rem_euclid(TAU);
-        let delta = (angle - start).rem_euclid(TAU);
-
-        if delta < ang_pad || delta > sweep - ang_pad {
-            return false;
-        }
-    }
-
-    true
-}
-
-fn inscribed_width(radii: (f32, f32), angles: (f32, f32), text_height: f32, pad: f32) -> f32 {
-    let mid_r = (radii.0 + radii.1) * 0.5;
-    let mid_angle = angles.0 + angles.1 * 0.5;
-
-    if !box_fits_in_wedge(radii, angles, mid_r, mid_angle, 1.0, text_height, pad) {
-        return 0.0;
-    }
-
-    let mut low = 0.0_f32;
-    let mut high = (radii.1 * 2.0).max(1.0);
-
-    for _ in 0..10 {
-        let mid = (low + high) * 0.5;
-
-        if box_fits_in_wedge(radii, angles, mid_r, mid_angle, mid, text_height, pad) {
-            low = mid;
-        } else {
-            high = mid;
-        }
-    }
-
-    low
-}
-
-fn draw_ring1_label(
-    center: (f32, f32),
-    wedge: &RingWedge,
-    fill: Rgb,
-    wear: &Wear,
+fn draw_the_words(
+    label: &Label,
+    (x, y): (f32, f32),
+    (fill, seen): (Rgb, f32),
     on: &mut Sketch<'_>,
 ) {
-    let line_h = on.measure.small.height;
-    let pad = on.of(2.5);
-    let mid_angle = wedge.start + wedge.sweep * 0.5;
-    let mid_r = wedge.inner + (wedge.outer - wedge.inner) * 0.52;
+    let line = on.measure.small.height;
+    let name = Ink::of(on.wear.words_on_a_ring(fill), fill)
+        .small()
+        .bold_if(label.is_bold);
+    let size = Ink::of(on.wear.quiet_words_on_a_ring(fill), fill).small();
+    let (drawn, nearer) = (on.shapes.len(), on.of(1.0));
 
-    let cx = center.0 + mid_r * mid_angle.sin();
-    let cy = center.1 - mid_r * mid_angle.cos();
-    let ink_colour = label_ink(fill, wear);
-    let secondary = mixed(ink_colour, fill, 0.22);
-    let min_w = on
-        .measure
-        .width_as(vde_toolkit::widgets::Size::Small, true, "WWWW");
+    let mut write = |text: &str, top: f32, ink: Ink| {
+        let width = on.measure.width_as(ink.size, ink.is_bold, text);
 
-    let two_line_w = inscribed_width(
-        (wedge.inner, wedge.outer),
-        (wedge.start, wedge.sweep),
-        line_h * 1.65,
-        pad,
-    );
-
-    if two_line_w >= min_w {
-        on.middle(
-            Rect::new(cx - two_line_w * 0.5, cy - line_h, two_line_w, line_h),
-            &wedge.name,
-            Ink::of(ink_colour, fill).small().bold(),
-        );
-        on.middle(
-            Rect::new(cx - two_line_w * 0.5, cy, two_line_w, line_h),
-            &sized(wedge.bytes),
-            Ink::of(secondary, fill).small(),
-        );
-        return;
-    }
-
-    let one_line_w = inscribed_width(
-        (wedge.inner, wedge.outer),
-        (wedge.start, wedge.sweep),
-        line_h * 0.85,
-        pad,
-    );
-
-    if one_line_w >= min_w {
-        on.middle(
-            Rect::new(cx - one_line_w * 0.5, cy - line_h * 0.5, one_line_w, line_h),
-            &wedge.name,
-            Ink::of(ink_colour, fill).small().bold(),
-        );
-    }
-}
-
-fn draw_ring2_label(
-    center: (f32, f32),
-    wedge: &RingWedge,
-    fill: Rgb,
-    wear: &Wear,
-    on: &mut Sketch<'_>,
-) {
-    let line_h = on.measure.small.height;
-    let pad = on.of(3.0);
-
-    let box_w = inscribed_width(
-        (wedge.inner, wedge.outer),
-        (wedge.start, wedge.sweep),
-        line_h * 0.85,
-        pad,
-    );
-    let name_w = on
-        .measure
-        .width_as(vde_toolkit::widgets::Size::Small, false, &wedge.name);
-    let min_w = on
-        .measure
-        .width_as(vde_toolkit::widgets::Size::Small, false, "WWWW");
-
-    if box_w < min_w || box_w < name_w.min(min_w * 1.4) {
-        return;
-    }
-
-    let mid_angle = wedge.start + wedge.sweep * 0.5;
-    let mid_r = (wedge.inner + wedge.outer) * 0.5;
-
-    let cx = center.0 + mid_r * mid_angle.sin();
-    let cy = center.1 - mid_r * mid_angle.cos();
-    let ink_colour = label_ink(fill, wear);
-
-    on.middle(
-        Rect::new(cx - box_w * 0.5, cy - line_h * 0.5, box_w, line_h),
-        &wedge.name,
-        Ink::of(ink_colour, fill).small(),
-    );
-}
-
-fn draw_center_text(
-    center: (f32, f32),
-    radius: f32,
-    context: &DrawContext<'_>,
-    fill: Rgb,
-    wear: &Wear,
-    on: &mut Sketch<'_>,
-) {
-    let plain_h = on.measure.plain.height;
-    let small_h = on.measure.small.height;
-
-    let use_small = plain_h * 2.0 + small_h > radius * 1.48;
-    let primary_h = if use_small { small_h } else { plain_h };
-    let total_h = primary_h * 2.0 + small_h;
-    let top = center.1 - total_h * 0.5;
-    let width_at = |offset_y: f32| {
-        let dy = offset_y.abs();
-
-        if dy >= radius - 5.0 {
-            0.0
-        } else {
-            ((radius - 6.0).powi(2) - dy * dy).sqrt() * 2.0
-        }
+        on.middle(Rect::new(x - width / 2.0, top, width, line), text, ink);
     };
 
-    let name_y = top + primary_h * 0.5 - center.1;
-    let size_y = top + primary_h * 1.5 - center.1;
-    let sub_y = top + primary_h * 2.0 + small_h * 0.5 - center.1;
-
-    let name_w = width_at(name_y);
-    let size_w = width_at(size_y);
-    let sub_w = width_at(sub_y);
-
-    let primary_ink = if use_small {
-        Ink::of(wear.text, fill).small().bold()
+    if label.spot.is_in_two_lines {
+        write(&label.name, y - line + nearer, name);
+        write(&sized(label.bytes), y, size);
     } else {
-        Ink::of(wear.text, fill).bold()
-    };
-
-    if name_w > 12.0 {
-        on.middle(
-            Rect::new(center.0 - name_w * 0.5, top, name_w, primary_h),
-            context.folder_name,
-            primary_ink,
-        );
+        write(&label.name, y - line / 2.0, name);
     }
 
-    if size_w > 12.0 {
-        on.middle(
-            Rect::new(center.0 - size_w * 0.5, top + primary_h, size_w, primary_h),
-            &sized(context.total_bytes),
-            primary_ink,
-        );
-    }
-
-    if sub_w > 12.0 && !context.subtitle.is_empty() {
-        on.middle(
-            Rect::new(
-                center.0 - sub_w * 0.5,
-                top + primary_h * 2.0,
-                sub_w,
-                small_h,
-            ),
-            context.subtitle,
-            Ink::of(wear.faint, fill).small(),
-        );
+    if seen < 1.0 {
+        for shape in &mut on.shapes[drawn..] {
+            shape.fade(seen);
+        }
     }
 }
 
@@ -802,190 +1231,222 @@ fn draw_center_text(
 mod tests {
     use std::ffi::OsString;
 
-    use vde_toolkit::{
-        theme::{Appearance, Theme, Wear, contrast},
-        widgets::Rect,
+    use vde_toolkit::widgets::{Measure, Rect};
+
+    use super::{Arc, Before, Eye, Hit, Order, Rings, View, places_of, rows_of};
+    use crate::{
+        count::Node,
+        imagined::{GB, a_large_tree, file, folder, half_counted_home, home, many_parts},
     };
 
-    use super::{Hit, RingGeometry, ToneSlot, display_rows};
-    use crate::count::{Folded, Node};
+    const LIES: Rect = Rect::new(0.0, 0.0, 731.0, 581.0);
 
-    fn sample_tree() -> Node {
-        Node {
-            name: OsString::from("Home"),
-            shown: "Home".to_owned(),
-            bytes: 1000,
-            items: 100,
-            is_folder: true,
-            is_scanning: false,
-            folded: Folded::default(),
-            children: vec![
-                Node {
-                    name: OsString::from("Videos"),
-                    shown: "Videos".to_owned(),
-                    bytes: 500,
-                    items: 50,
-                    is_folder: true,
-                    is_scanning: false,
-                    folded: Folded::default(),
-                    children: vec![
-                        Node {
-                            name: OsString::from("Film"),
-                            shown: "Film".to_owned(),
-                            bytes: 300,
-                            items: 10,
-                            is_folder: true,
-                            is_scanning: false,
-                            folded: Folded::default(),
-                            children: Vec::new(),
-                        },
-                        Node {
-                            name: OsString::from("Clips"),
-                            shown: "Clips".to_owned(),
-                            bytes: 200,
-                            items: 40,
-                            is_folder: true,
-                            is_scanning: false,
-                            folded: Folded::default(),
-                            children: Vec::new(),
-                        },
-                    ],
-                },
-                Node {
-                    name: OsString::from("Projects"),
-                    shown: "Projects".to_owned(),
-                    bytes: 300,
-                    items: 30,
-                    is_folder: true,
-                    is_scanning: false,
-                    folded: Folded::default(),
-                    children: Vec::new(),
-                },
-                Node {
-                    name: OsString::from("Games"),
-                    shown: "Games".to_owned(),
-                    bytes: 200,
-                    items: 20,
-                    is_folder: true,
-                    is_scanning: false,
-                    folded: Folded::default(),
-                    children: Vec::new(),
-                },
-            ],
-        }
+    fn trail(names: &[&str]) -> Vec<OsString> {
+        names.iter().map(OsString::from).collect()
+    }
+
+    fn laid(root: &Node, trail: &[OsString], before: Option<&Before>) -> Rings {
+        Rings::laid(
+            LIES,
+            &Measure::like(1.0, 6.0, 17.0),
+            &View {
+                root,
+                trail,
+                before,
+                is_counting: root.is_scanning,
+            },
+        )
+    }
+
+    fn arc_of(rings: &Rings, root: &Node, names: &[&str]) -> Arc {
+        rings.parts[rings.part_at(&places_of(root, &trail(names))).unwrap()].arc
+    }
+
+    fn are_alike(one: Arc, other: Arc) -> bool {
+        let near = |one: f32, other: f32| (one - other).abs() < 0.01;
+
+        near(one.start, other.start)
+            && near(one.sweep, other.sweep)
+            && near(one.inner, other.inner)
+            && near(one.outer, other.outer)
     }
 
     #[test]
-    fn hit_testing_identifies_center_ring_one_ring_two_and_outside_by_angle_and_radius() {
-        let tree = sample_tree();
-        let rows = display_rows(&tree);
-        let rect = Rect::new(0.0, 0.0, 400.0, 400.0);
+    fn a_part_is_hit_in_its_middle_in_each_of_the_five_rings() {
+        let root = home().root;
+        let rings = laid(&root, &[], None);
+        let deepest = ["Videos", "Harbour film", "Exports", "harbour-film-4k.mov"];
 
-        let geometry = RingGeometry::build(rect, &tree, &rows, false, 396.0);
-        let (cx, cy) = geometry.center;
+        for deep in 1..=deepest.len() {
+            let names = trail(&deepest[..deep]);
+            let Some(Hit::Part(part)) = rings.hit(rings.middle_of(&root, &names).unwrap()) else {
+                panic!("nothing is hit in ring {deep}");
+            };
 
-        assert_eq!(geometry.hit_test(cx, cy), Some(Hit::Center));
-        assert_eq!(geometry.hit_test(cx + 30.0, cy), Some(Hit::Center));
-
-        assert_eq!(geometry.hit_test(cx + 95.0, cy), Some(Hit::Ring1(0)));
-
-        assert_eq!(
-            geometry.hit_test(cx + 150.0, cy - 30.0),
-            Some(Hit::Ring2 { row: 0, child: 0 })
-        );
-        assert_eq!(
-            geometry.hit_test(cx + 100.0, cy + 115.0),
-            Some(Hit::Ring2 { row: 0, child: 1 })
-        );
-
-        assert_eq!(geometry.hit_test(cx - 75.0, cy + 60.0), Some(Hit::Ring1(1)));
-        assert_eq!(geometry.hit_test(cx - 70.0, cy - 70.0), Some(Hit::Ring1(2)));
-
-        assert_eq!(geometry.hit_test(cx + 195.0, cy), None);
-        assert_eq!(geometry.hit_test(cx + 61.0, cy), None);
-    }
-
-    #[test]
-    fn hit_testing_distinguishes_the_uncounted_arc_while_scanning() {
-        let mut tree = sample_tree();
-
-        tree.is_scanning = true;
-        tree.children[2].is_scanning = true;
-
-        let rows = display_rows(&tree);
-        let geometry =
-            RingGeometry::build(Rect::new(0.0, 0.0, 400.0, 400.0), &tree, &rows, true, 396.0);
-        let (cx, cy) = geometry.center;
-
-        assert!(geometry.uncounted.is_some());
-        assert_eq!(
-            geometry.hit_test(cx - 60.0, cy - 75.0),
-            Some(Hit::Uncounted)
-        );
-    }
-
-    #[test]
-    fn small_tail_items_are_folded_into_one_quiet_row() {
-        let mut children = Vec::new();
-
-        for i in 0..6 {
-            children.push(Node {
-                name: OsString::from(format!("Big-{i}")),
-                shown: format!("Big-{i}"),
-                bytes: 1600,
-                items: 10,
-                is_folder: true,
-                is_scanning: false,
-                children: Vec::new(),
-                folded: Folded::default(),
-            });
+            assert_eq!(rings.trail_of(&root, part), Some(names));
         }
 
-        for i in 0..8 {
-            children.push(Node {
-                name: OsString::from(format!("Tiny-{i}")),
-                shown: format!("Tiny-{i}"),
-                bytes: 20,
-                items: 1,
-                is_folder: false,
-                is_scanning: false,
-                children: Vec::new(),
-                folded: Folded::default(),
-            });
-        }
-
-        let node = Node {
-            name: OsString::from("Root"),
-            shown: "Root".to_owned(),
-            bytes: 6 * 1600 + 8 * 20,
-            items: 68,
-            is_folder: true,
-            is_scanning: false,
-            children,
-            folded: Folded::default(),
-        };
-        let rows = display_rows(&node);
-
-        assert_eq!(rows.len(), 7);
-        assert_eq!(rows.last().unwrap().folded_count, 8);
-        assert_eq!(rows.last().unwrap().bytes, 160);
+        assert!(rings.parts.iter().any(|part| part.level == 4));
+        assert_eq!(rings.hit(rings.middle()), Some(Hit::Middle));
+        assert_eq!(rings.hit((2.0, 2.0)), None);
     }
 
     #[test]
-    fn ring_colours_are_legible_in_dark_and_light_themes() {
-        for appearance in [Appearance::Dark, Appearance::Light] {
-            let wear = Wear::of(Theme::of(appearance));
+    fn what_is_thinner_than_a_pixel_and_a_half_is_joined_into_one_part() {
+        let many: Vec<Node> = (0..5000).map(|one| file(&one.to_string(), 0.001)).collect();
+        let root = folder(
+            "Root",
+            100.0,
+            vec![folder("Large", 95.0, Vec::new()), folder("Many", 5.0, many)],
+        );
+        let rings = laid(&root, &[], None);
+        let within: Vec<_> = rings.parts.iter().filter(|part| part.level == 1).collect();
 
-            for tone in ToneSlot::ORDER {
-                let fill = tone.ring1_colour(&wear);
-                let ink = super::label_ink(fill, &wear);
+        assert_eq!(within.len(), 1);
+        assert_eq!((within[0].child, within[0].count), (None, 5000));
 
-                assert!(
-                    contrast(ink, fill) >= 3.0,
-                    "{appearance:?} {tone:?}: contrast {}",
-                    contrast(ink, fill)
-                );
+        let whole = arc_of(&rings, &root, &["Many"]);
+
+        assert!((within[0].arc.sweep - whole.sweep).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_large_tree_is_never_more_parts_than_can_be_seen() {
+        let root = a_large_tree().root;
+        let many = many_parts().root;
+
+        for (root, least) in [(&root, 80), (&many, 300)] {
+            let rings = laid(root, &[], None);
+
+            assert!(
+                (least..5000).contains(&rings.parts.len()),
+                "{}",
+                rings.parts.len()
+            );
+
+            for part in &rings.parts {
+                let wide = part.arc.sweep * part.arc.inner;
+
+                assert!(wide >= 3.49, "{wide}");
             }
         }
+    }
+
+    #[test]
+    fn a_folder_that_is_opened_turns_from_where_it_was_to_where_it_rests() {
+        let root = home().root;
+        let (whole, inside) = (Vec::new(), trail(&["Projects"]));
+
+        let before = |gone| Before {
+            trail: whole.clone(),
+            eye: Eye::on(&root, &whole),
+            gone,
+        };
+        let film = ["Projects", "harbour-site"];
+
+        let at = |gone| arc_of(&laid(&root, &inside, Some(&before(gone))), &root, &film);
+        let (from, to) = (
+            arc_of(&laid(&root, &whole, None), &root, &film),
+            arc_of(&laid(&root, &inside, None), &root, &film),
+        );
+
+        assert!(are_alike(at(0.0), from));
+        assert!(are_alike(at(1.0), to));
+
+        let mut last = from.sweep;
+
+        for step in 1..=20 {
+            let arc = at(step as f32 / 20.0);
+
+            assert!(arc.sweep > last && arc.sweep - last < 0.6);
+
+            last = arc.sweep;
+        }
+    }
+
+    #[test]
+    fn a_folder_that_is_left_narrows_to_its_place_in_what_holds_it() {
+        let root = home().root;
+        let inside = trail(&["Projects"]);
+
+        let before = Before {
+            eye: Eye::on(&root, &inside),
+            trail: inside.clone(),
+            gone: 0.0,
+        };
+        let site = ["Projects", "harbour-site"];
+        let turned = laid(&root, &[], Some(&before));
+
+        assert!(are_alike(
+            arc_of(&turned, &root, &site),
+            arc_of(&laid(&root, &inside, None), &root, &site)
+        ));
+    }
+
+    #[test]
+    fn what_lies_in_an_opened_folder_is_known_by_its_whole_trail() {
+        let root = home().root;
+        let (inside, site) = (trail(&["Projects"]), trail(&["Projects", "harbour-site"]));
+
+        let rings = laid(&root, &inside, None);
+        let Some(Hit::Part(part)) = rings.hit(rings.middle_of(&root, &site).unwrap()) else {
+            panic!("nothing is hit");
+        };
+
+        assert_eq!(rings.trail_of(&root, part), Some(site));
+    }
+
+    #[test]
+    fn words_stand_within_their_part() {
+        let root = home().root;
+        let rings = laid(&root, &[], None);
+
+        assert!(rings.labels.len() >= 8, "{}", rings.labels.len());
+
+        for label in &rings.labels {
+            let arc = rings.parts[label.part].arc;
+            let (x, y) = arc.at(label.spot);
+
+            assert!(arc.holds_words((x, y), (20.0, 14.0)), "{}", label.name);
+        }
+    }
+
+    #[test]
+    fn what_is_not_counted_yet_is_an_empty_part_of_the_first_ring() {
+        let root = half_counted_home().root;
+        let rings = laid(&root, &[], None);
+        let (start, sweep) = rings.missing.unwrap();
+
+        let middle = start + sweep / 2.0;
+        let radius = rings.radius * 0.35;
+
+        let at = (
+            rings.center.0 + radius * middle.sin(),
+            rings.center.1 - radius * middle.cos(),
+        );
+
+        assert!(sweep > 0.5);
+        assert_eq!(rings.hit(at), None);
+        assert!(rings.parts.iter().all(|part| part.arc.start < start));
+    }
+
+    #[test]
+    fn small_items_are_one_quiet_row_and_one_that_is_left_over_keeps_its_own() {
+        let many = |small: usize| {
+            let large = (0..6).map(|one| folder(&format!("Large {one}"), 16.0, Vec::new()));
+            let small = (0..small).map(|one| file(&format!("Small {one}"), 0.02));
+
+            folder("Root", 97.0, large.chain(small).collect())
+        };
+        let rows = rows_of(&many(8), Order::Size);
+        let last = rows.last().unwrap();
+
+        assert_eq!((rows.len(), last.bytes), (7, 8 * GB / 50));
+        assert_eq!(last.name, None);
+        assert!(
+            rows_of(&many(1), Order::Size)
+                .iter()
+                .all(|row| row.name.is_some())
+        );
     }
 }

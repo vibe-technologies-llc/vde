@@ -65,10 +65,12 @@ pub struct Node {
     pub shown: String,
     pub bytes: u64,
     pub items: u64,
+    pub changed: i64,
     pub is_folder: bool,
     pub is_scanning: bool,
     pub children: Vec<Node>,
     pub folded: Folded,
+    pub rank: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -109,6 +111,7 @@ pub enum CountError {
 struct DirectFile {
     name: OsString,
     bytes: u64,
+    changed: i64,
 }
 
 struct DirSlot {
@@ -117,6 +120,7 @@ struct DirSlot {
     name: OsString,
     bytes: u64,
     items: u64,
+    changed: i64,
     pending: usize,
     is_scanning: bool,
     subdirs: Vec<usize>,
@@ -149,12 +153,19 @@ struct Hardlinks {
     shards: [Mutex<HashSet<(u64, u64)>>; HARDLINK_SHARDS],
 }
 
+struct FoundDir {
+    name: OsString,
+    bytes: u64,
+    changed: i64,
+    fd: Option<OwnedFd>,
+}
+
 struct ScannedDir {
     self_bytes: u64,
     self_items: u64,
     files: Vec<DirectFile>,
     direct_folded: Folded,
-    subdirs: Vec<(OsString, u64, Option<OwnedFd>)>,
+    subdirs: Vec<FoundDir>,
     unreadable: Vec<PathBuf>,
 }
 
@@ -230,6 +241,12 @@ impl Node {
         });
     }
 
+    pub fn rank_children(&mut self) {
+        for (rank, child) in self.children.iter_mut().enumerate() {
+            child.rank = rank;
+        }
+    }
+
     pub const fn is_empty_folder(&self) -> bool {
         self.is_folder && self.children.is_empty() && self.folded.is_empty() && !self.is_scanning
     }
@@ -267,13 +284,14 @@ impl Hardlinks {
 }
 
 impl Arena {
-    fn new(root_name: OsString, root_blocks: u64) -> Self {
+    fn new(root_name: OsString, root_blocks: u64, changed: i64) -> Self {
         let root = DirSlot {
             parent: None,
             depth: 0,
             name: root_name,
             bytes: root_blocks,
             items: 0,
+            changed,
             pending: 1,
             is_scanning: true,
             subdirs: Vec::new(),
@@ -493,10 +511,10 @@ impl Arena {
                     shown: file.name.to_string_lossy().into_owned(),
                     bytes: file.bytes,
                     items: 1,
+                    changed: file.changed,
                     is_folder: false,
                     is_scanning: false,
-                    children: Vec::new(),
-                    folded: Folded::default(),
+                    ..Node::default()
                 });
             }
 
@@ -518,16 +536,21 @@ impl Arena {
             }
         }
 
-        Node {
+        let mut node = Node {
             name: slot.name.clone(),
             shown: slot.name.to_string_lossy().into_owned(),
             bytes: slot.bytes,
             items: slot.items,
+            changed: slot.changed,
             is_folder: true,
             is_scanning: slot.is_scanning,
             children,
             folded,
-        }
+            rank: 0,
+        };
+
+        node.rank_children();
+        node
     }
 }
 
@@ -574,7 +597,7 @@ impl Walk {
             root_dev: root_stat.st_dev,
             space,
             stop,
-            arena: Mutex::new(Arena::new(root_name, root_blocks)),
+            arena: Mutex::new(Arena::new(root_name, root_blocks, root_stat.st_mtime)),
             queue: Mutex::new(Queue {
                 items: queue,
                 open_fds: 0,
@@ -729,21 +752,28 @@ impl Walk {
             let subdir_count = scanned.subdirs.len() as u64;
             let depth = arena.slots[item.slot].as_ref().map_or(0, |s| s.depth) + 1;
 
-            for (name, blocks, fd) in scanned.subdirs {
+            for FoundDir {
+                name,
+                bytes,
+                changed,
+                fd,
+            } in scanned.subdirs
+            {
                 let rel_path = if item.rel_path.as_os_str().is_empty() {
                     PathBuf::from(&name)
                 } else {
                     item.rel_path.join(&name)
                 };
 
-                subdir_blocks = subdir_blocks.saturating_add(blocks);
+                subdir_blocks = subdir_blocks.saturating_add(bytes);
 
                 let child_slot = arena.alloc(DirSlot {
                     parent: Some(item.slot),
                     depth,
                     name,
-                    bytes: blocks,
+                    bytes,
                     items: 0,
+                    changed,
                     pending: 1,
                     is_scanning: true,
                     subdirs: Vec::new(),
@@ -878,7 +908,12 @@ impl Walk {
                     None
                 };
 
-                subdirs.push((name, blocks, fd));
+                subdirs.push(FoundDir {
+                    name,
+                    bytes: blocks,
+                    changed: stat.st_mtime,
+                    fd,
+                });
                 continue;
             }
 
@@ -900,6 +935,7 @@ impl Walk {
                 DirectFile {
                     name,
                     bytes: blocks,
+                    changed: stat.st_mtime,
                 },
             );
         }

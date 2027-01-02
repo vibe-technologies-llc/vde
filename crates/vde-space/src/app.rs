@@ -2,7 +2,7 @@ use std::{
     cell::RefCell,
     env,
     ffi::OsString,
-    fs,
+    fs, mem,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Command as ProcessCommand, Stdio},
@@ -12,35 +12,47 @@ use std::{
 };
 
 use rustix::process::geteuid;
-use vde_core::{Chord, Key, Modifiers, Picture, Size};
+use vde_core::{Chord, Key, KeyEvent, Modifiers, Picture, Size};
 use vde_programs::own_icons;
-use vde_status::{Drive, Drives, OfADrive};
+use vde_status::{Drives, OfADrive};
 use vde_toolkit::{
-    About, App, Command, Desk, Dialog, Element, Heeded, Input, Leaf, OwnAsked, OwnSettings,
-    SettingsTab, Stepping, Stroke, TitleButton,
+    About, App, Command, Desk, Dialog, Element, Heeded, Input, Keys, Leaf, OwnAsked, OwnSettings,
+    SettingsTab, Stepping,
     config::Settings,
     sheet::Change,
-    widgets::{Entry, Icon, Measure, Rect},
+    wayland::PointerButton,
+    widgets::{COMES, Entry, Icon, Measure, Rect, Spring},
 };
-use vde_words::{common, numbers, sized};
+use vde_words::common;
 use vde_work::{Asked, Bin, Choosing, Done, Going, Wanted, Work, name_of};
 
 use crate::{
     count::{Node, Snapshot, Stop, count_in_background},
     error::{Error, Result},
-    rings::{DisplayRow, Hit, RingGeometry, display_rows, share_percent},
+    places::{Counted, Mounted, holding, keep, mounted},
+    rings::{Before, Eye, Hit, Order, Rings, Row, Trail, node_or_file, rows_of},
+    search::{Found, found_in},
     view, words,
 };
 
 pub const PLACES_LEAF: &str = "places";
+pub const SEARCH: &str = "search";
 pub const UNDO_LASTS: Duration = Duration::from_secs(8);
-const DOUBLE_CLICK_MS: u64 = 400;
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deed {
+    Open,
+    ShowInFiles,
+    CopyPath,
+    Bin,
+}
 
 #[derive(Clone, Debug)]
 pub enum Message {
     Nothing,
     Icons(Option<Picture>, Option<Picture>),
-    Drives(OfADrive),
+    Mounted(Vec<Mounted>),
     Batch(u64, Box<Snapshot>),
     ScanFailed(u64, String),
     Scan(PathBuf),
@@ -51,66 +63,79 @@ pub enum Message {
     Back,
     Up,
     GoToDepth(usize),
-    #[cfg(test)]
-    Select(Option<usize>),
-    ClickRow(usize),
-    HoverRow(usize, bool),
-    EnterRow(usize),
-    GoInsideSelected,
-    ShowRowInFiles(usize),
-    ShowSelectedInFiles,
-    BinRow(usize),
-    BinSelected,
-    Binned(std::result::Result<BinnedResult, String>),
+    Press(Trail),
+    LookAt(Trail, bool),
+    Does(Deed),
+    DoesTo(Trail, Deed),
+    ChooseAll,
+    Binned(Gone, Option<String>),
     Undo,
-    Undone(std::result::Result<String, String>),
-    RingStroke(Stroke),
-    ToggleUnreadable(bool),
-    RowWritability(u64, Vec<OsString>, Option<usize>, bool),
+    Undone(Gone, Option<String>),
+    Unreadable(bool),
+    Binnable(u64, Vec<Trail>, bool),
+    SortBy(Order),
+    Seek(String),
+    OpensTheSearch,
+    OpensWhatIsFound,
     Own(OwnAsked),
     About,
 }
 
-#[derive(Clone, Debug)]
-pub struct BinnedResult {
-    pub name: String,
-    pub parent_trail: Vec<OsString>,
-    pub item_name: OsString,
+#[derive(Clone, Debug, Default)]
+pub struct Gone {
+    pub names: Vec<String>,
+    pub trails: Vec<Trail>,
+    pub nodes: Vec<Node>,
     pub done: Vec<Done>,
 }
 
 #[derive(Clone, Debug)]
-pub struct BinnedUndo {
-    pub name: String,
-    pub parent_trail: Vec<OsString>,
-    pub node: Node,
-    pub done: Vec<Done>,
+pub struct Undo {
+    pub gone: Gone,
     pub until: Option<Instant>,
+    pub is_shown: bool,
+}
+
+struct Turning {
+    from: Trail,
+    eye: Eye,
+    gone: Spring,
+    last: Instant,
 }
 
 pub struct SpaceApp {
     pub root: PathBuf,
-    pub trail: Vec<OsString>,
-    pub history: Vec<Vec<OsString>>,
-    pub snapshot: Snapshot,
-    pub selected: Option<usize>,
-    pub hovered: Option<Hit>,
-    pub hovered_row: Option<usize>,
-    pub drives: Vec<Drive>,
-    pub undo: Option<BinnedUndo>,
+    pub trail: Trail,
+    pub history: Vec<Trail>,
+    pub snapshot: Rc<Snapshot>,
+    pub chosen: Vec<Trail>,
+    pub row: Option<Trail>,
+    pub pointer: Option<(f32, f32)>,
+    pub is_held: bool,
+    pub is_detailed: bool,
+    pub order: Order,
+    pub sought: String,
+    pub found: Vec<Found>,
+    pub is_searching: bool,
+    pub mounted: Vec<Mounted>,
+    pub counted: Vec<Counted>,
+    pub undo: Option<Undo>,
     pub shows_unreadable: bool,
     pub own: OwnSettings,
     pub width: f32,
-    pub height: f32,
     pub text_share: f32,
-    pub ring_cache: Rc<RefCell<Option<(Rect, RingGeometry)>>>,
-    pub selected_can_bin: bool,
+    pub rings: Rc<RefCell<Rings>>,
+    pub can_be_binned: bool,
     home: PathBuf,
     is_imagined: bool,
+    is_chosen_by_itself: bool,
+    held: Modifiers,
+    pace: Option<f32>,
+    turning: Option<Turning>,
     scan_id: u64,
     stop: Option<Stop>,
-    drives_watcher: Option<Drives>,
-    last_click: Option<(Instant, usize)>,
+    drives: Option<Drives>,
+    last_press: Option<(Instant, Trail)>,
     icons: (Option<Picture>, Option<Picture>),
 }
 
@@ -131,40 +156,38 @@ impl SpaceApp {
         let home = env::home_dir().unwrap_or_else(|| PathBuf::from("/"));
 
         Self {
-            snapshot: Snapshot {
-                root_path: root.clone(),
-                root: Node {
-                    name: root
-                        .file_name()
-                        .map_or_else(|| root.as_os_str().to_owned(), ToOwned::to_owned),
-                    shown: folder_label(&root, &home),
-                    is_folder: true,
-                    is_scanning: true,
-                    ..Node::default()
-                },
-                ..Snapshot::default()
-            },
+            snapshot: Rc::new(not_counted_yet(&root, &home)),
             root,
             trail: Vec::new(),
             history: Vec::new(),
-            selected: None,
-            hovered: None,
-            hovered_row: None,
-            drives: Vec::new(),
+            chosen: Vec::new(),
+            row: None,
+            pointer: None,
+            is_held: false,
+            is_detailed: false,
+            order: Order::default(),
+            sought: String::new(),
+            found: Vec::new(),
+            is_searching: false,
+            mounted: Vec::new(),
+            counted: Vec::new(),
             undo: None,
             shows_unreadable: false,
             own: OwnSettings::new(),
-            width: 920.0,
-            height: 600.0,
+            width: 1000.0,
             text_share: 1.0,
-            ring_cache: Rc::new(RefCell::new(None)),
-            selected_can_bin: true,
+            rings: Rc::default(),
+            can_be_binned: true,
             home,
             is_imagined: false,
+            is_chosen_by_itself: true,
+            held: Modifiers::NONE,
+            pace: None,
+            turning: None,
             scan_id: 0,
             stop: None,
-            drives_watcher: None,
-            last_click: None,
+            drives: None,
+            last_press: None,
             icons: (None, None),
         }
     }
@@ -174,10 +197,20 @@ impl SpaceApp {
         Self {
             root,
             home,
-            snapshot,
+            snapshot: Rc::new(snapshot),
             is_imagined: true,
             ..Self::new(PathBuf::from("/"))
         }
+    }
+
+    #[cfg(test)]
+    pub fn is_turned_from(&mut self, from: Trail, gone: f32) {
+        self.turning = Some(Turning {
+            eye: Eye::on(&self.snapshot.root, &from),
+            from,
+            gone: Spring::resting(gone),
+            last: Instant::now(),
+        });
     }
 
     pub fn home_path(&self) -> &Path {
@@ -188,146 +221,104 @@ impl SpaceApp {
         !self.snapshot.is_done && !self.snapshot.is_stopped
     }
 
-    pub fn current_node(&self) -> &Node {
+    pub fn is_narrow(&self) -> bool {
+        const NARROW_BELOW: f32 = 720.0;
+
+        self.width < NARROW_BELOW * self.text_share.max(1.0)
+    }
+
+    pub fn current(&self) -> &Node {
         self.snapshot.at(&self.trail).unwrap_or(&self.snapshot.root)
     }
 
-    pub fn rows(&self) -> Vec<DisplayRow> {
-        display_rows(self.current_node())
+    pub fn rows(&self) -> Vec<Row> {
+        rows_of(self.current(), self.order)
     }
 
     pub fn can_go_up(&self) -> bool {
         !self.trail.is_empty()
     }
 
-    pub fn current_folder_name(&self) -> String {
-        if let Some(last) = self.trail.last() {
-            return last.to_string_lossy().into_owned();
-        }
-
-        folder_label(&self.root, &self.home)
+    pub fn name_of_the_folder(&self) -> String {
+        self.trail.last().map_or_else(
+            || self.name_of_the_root(),
+            |last| last.to_string_lossy().into_owned(),
+        )
     }
 
-    pub fn root_icon(&self) -> Icon {
-        if self.root == self.home {
-            Icon::House
-        } else if self.drive_holding_root().is_some() {
-            Icon::Drive
-        } else {
-            Icon::Folder
-        }
-    }
-
-    pub fn picker_label(&self) -> String {
-        let name = folder_label(&self.root, &self.home);
-
-        if self.snapshot.root.bytes > 0 {
-            words::picker_label(name, sized(self.snapshot.root.bytes))
-        } else {
-            name
-        }
-    }
-
-    pub fn breadcrumb_segments(&self) -> Vec<(String, usize)> {
-        let mut segments = Vec::new();
-
-        if let Some(drive) = self.drive_holding_root()
-            && drive.at.as_deref() != Some(self.root.as_path())
-        {
-            segments.push((drive.called().to_owned(), 0));
-        }
-
-        segments.push((folder_label(&self.root, &self.home), 0));
-
-        for (index, part) in self.trail.iter().enumerate() {
-            segments.push((part.to_string_lossy().into_owned(), index + 1));
-        }
-
-        segments
-    }
-
-    pub fn center_subtitle(&self, current: &Node) -> String {
-        if self.is_counting() {
-            words::files_so_far(current.items)
-        } else if let Some(space) = self.snapshot.space {
-            words::free_space(sized(space.free))
-        } else {
-            common::items(current.items)
-        }
-    }
-
-    pub fn effective_hovered(&self) -> Option<Hit> {
-        self.hovered.or_else(|| self.hovered_row.map(Hit::Ring1))
-    }
-
-    pub fn inspected_caption(&self, rows: &[DisplayRow]) -> Option<String> {
-        match self.hovered? {
-            Hit::Ring1(index) => {
-                let row = rows.get(index)?;
-                let share = words::share_percent(numbers().whole(row.share));
-
-                Some(words::inspect_item(&row.shown, share, sized(row.bytes)))
-            }
-
-            Hit::Ring2 { row, child } => {
-                let parent_row = rows.get(row)?;
-                let parent_name = parent_row.name.as_ref()?;
-                let parent_node = self
-                    .current_node()
-                    .children
-                    .iter()
-                    .find(|entry| entry.is_folder && &entry.name == parent_name)?;
-                let grand = parent_node.children.get(child)?;
-                let share = share_percent(grand.bytes, self.current_node().bytes);
-                let share_text = words::share_percent(numbers().whole(share));
-
-                Some(words::inspect_item(
-                    format!("{} / {}", parent_row.shown, grand.shown),
-                    share_text,
-                    sized(grand.bytes),
-                ))
-            }
-
-            Hit::Center | Hit::Uncounted => None,
-        }
-    }
-
-    pub fn ring_spoken(&self, current: &Node, rows: &[DisplayRow]) -> String {
-        if let Some(index) = self.selected
-            && let Some(row) = rows.get(index)
-        {
-            let share = words::share_percent(numbers().whole(row.share));
-
-            return words::ring_spoken(&row.shown, share, sized(row.bytes));
-        }
-
-        words::finished_summary(current.items, sized(current.bytes))
-    }
-
-    pub fn can_bin_row(&self, index: usize) -> bool {
-        let rows = self.rows();
-
-        if rows.get(index).is_none_or(|row| row.name.is_none()) {
-            return false;
-        }
-
-        if self.selected == Some(index) {
-            return self.selected_can_bin;
-        }
-
-        true
-    }
-
-    fn drive_holding_root(&self) -> Option<&Drive> {
-        self.drives
+    pub fn name_of_the_root(&self) -> String {
+        let of_a_drive = self
+            .mounted
             .iter()
-            .filter(|drive| {
-                drive
-                    .at
-                    .as_deref()
-                    .is_some_and(|mount| self.root.starts_with(mount))
+            .find(|mounted| mounted.at == self.root && self.root != self.home)
+            .map(|mounted| mounted.name.clone());
+
+        of_a_drive.unwrap_or_else(|| folder_label(&self.root, &self.home))
+    }
+
+    pub fn before(&self) -> Option<Before> {
+        self.turning.as_ref().map(|turning| Before {
+            trail: turning.from.clone(),
+            eye: turning.eye,
+            gone: turning.gone.at,
+        })
+    }
+
+    pub fn is_chosen(&self, trail: &Trail) -> bool {
+        self.chosen.contains(trail)
+    }
+
+    pub fn node_of(&self, trail: &[OsString]) -> Option<&Node> {
+        node_or_file(&self.snapshot.root, trail)
+    }
+
+    pub fn apart(&self) -> Vec<Trail> {
+        self.chosen
+            .iter()
+            .filter(|trail| {
+                !self
+                    .chosen
+                    .iter()
+                    .any(|other| other.len() < trail.len() && trail.starts_with(other))
             })
-            .max_by_key(|drive| drive.at.as_ref().map_or(0, |path| path.as_os_str().len()))
+            .cloned()
+            .collect()
+    }
+
+    pub fn bytes_chosen(&self) -> u64 {
+        self.apart()
+            .iter()
+            .filter_map(|trail| self.node_of(trail))
+            .map(|node| node.bytes)
+            .sum()
+    }
+
+    pub fn chosen_folder(&self) -> Option<&Trail> {
+        let [trail] = self.chosen.as_slice() else {
+            return None;
+        };
+
+        self.node_of(trail)
+            .is_some_and(|node| node.is_folder)
+            .then_some(trail)
+    }
+
+    fn listed(&self) -> Vec<Trail> {
+        if !self.sought.is_empty() {
+            return self.found.iter().map(|found| found.trail.clone()).collect();
+        }
+
+        self.rows()
+            .into_iter()
+            .filter_map(|row| Some(self.below(row.name?)))
+            .collect()
+    }
+
+    pub fn below(&self, name: OsString) -> Trail {
+        let mut trail = self.trail.clone();
+
+        trail.push(name);
+        trail
     }
 
     fn start_scan(&mut self, root: PathBuf, desk: &Desk<Message>) {
@@ -342,24 +333,14 @@ impl SpaceApp {
         self.root = root.clone();
         self.trail.clear();
         self.history.clear();
-        self.selected = None;
-        self.hovered = None;
-        self.hovered_row = None;
+        self.chosen.clear();
+        self.is_chosen_by_itself = true;
+        self.row = None;
+        self.turning = None;
         self.shows_unreadable = false;
         self.undo = None;
-        self.snapshot = Snapshot {
-            root_path: root.clone(),
-            root: Node {
-                name: root
-                    .file_name()
-                    .map_or_else(|| root.as_os_str().to_owned(), ToOwned::to_owned),
-                shown: folder_label(&root, &self.home),
-                is_folder: true,
-                is_scanning: true,
-                ..Node::default()
-            },
-            ..Snapshot::default()
-        };
+        self.leave_the_search();
+        self.snapshot = Rc::new(not_counted_yet(&root, &self.home));
 
         if self.is_imagined {
             return;
@@ -378,319 +359,370 @@ impl SpaceApp {
         }
     }
 
-    fn enter_row(&mut self, index: usize, desk: &Desk<Message>) {
-        let rows = self.rows();
-        let Some(row) = rows.get(index) else {
-            return;
-        };
+    fn goes_to(&mut self, trail: Trail) {
+        let root = &self.snapshot.root;
+        let from = mem::replace(&mut self.trail, trail);
+        let now = Instant::now();
 
-        if !row.is_folder {
+        let eye = match &self.turning {
+            Some(turning) => turning
+                .eye
+                .on_the_way_to(Eye::on(root, &from), turning.gone.at),
+            None => Eye::on(root, &from),
+        };
+        let turns = self.pace.is_some() && !self.is_counting() && !self.is_imagined;
+
+        self.turning = turns.then_some(Turning {
+            from,
+            eye,
+            gone: Spring::resting(0.0),
+            last: now,
+        });
+        self.row = None;
+        self.is_held = false;
+        self.leave_the_search();
+    }
+
+    fn enters(&mut self, trail: Trail, desk: &Desk<Message>) {
+        if self.snapshot.at(&trail).is_none() || trail == self.trail {
             return;
         }
-
-        let Some(name) = row.name.clone() else {
-            return;
-        };
 
         self.history.push(self.trail.clone());
-        self.trail.push(name);
-        self.selected = None;
-        self.hovered = None;
-        self.hovered_row = None;
-        self.select_default_if_any(desk);
+        self.goes_to(trail);
+        self.choose(Vec::new(), desk);
     }
 
-    fn select_default_if_any(&mut self, desk: &Desk<Message>) {
-        let rows = self.rows();
+    fn goes_up(&mut self, desk: &Desk<Message>) {
+        let Some((_, above)) = self.trail.split_last() else {
+            return;
+        };
+        let above = above.to_vec();
+        let left = self.trail.clone();
 
-        if rows.first().is_some_and(|row| row.name.is_some()) {
-            self.set_selected(Some(0), desk);
+        self.history.push(left.clone());
+        self.goes_to(above);
+        self.choose(vec![left], desk);
+    }
+
+    fn goes_back(&mut self, desk: &Desk<Message>) {
+        if let Some(previous) = self.history.pop() {
+            self.goes_to(previous);
+            self.choose(Vec::new(), desk);
         } else {
-            self.set_selected(None, desk);
+            self.goes_up(desk);
         }
     }
 
-    fn set_selected(&mut self, selected: Option<usize>, desk: &Desk<Message>) {
-        self.selected = selected;
-        self.selected_can_bin = true;
+    fn choose_the_largest(&mut self, desk: &Desk<Message>) {
+        let largest = self
+            .current()
+            .children
+            .first()
+            .map(|child| self.below(child.name.clone()));
 
-        if self.is_imagined {
+        self.choose(largest.into_iter().collect(), desk);
+    }
+
+    fn choose(&mut self, chosen: Vec<Trail>, desk: &Desk<Message>) {
+        self.chosen = chosen;
+        self.is_chosen_by_itself = false;
+        self.can_be_binned = true;
+
+        if self.is_imagined || self.chosen.is_empty() {
             return;
         }
 
-        let Some(index) = selected else {
-            return;
-        };
-        let Some(path) = self.path_of_row(index) else {
-            self.selected_can_bin = false;
-            return;
-        };
-
-        if self
-            .drive_holding_root()
-            .is_some_and(|drive| drive.is_read_only)
-        {
-            self.selected_can_bin = false;
+        if holding(&self.mounted, &self.root).is_some_and(|mounted| mounted.is_read_only) {
+            self.can_be_binned = false;
             return;
         }
 
+        let paths = self.paths_chosen();
         let post = desk.post();
         let scan_id = self.scan_id;
-        let trail = self.trail.clone();
+        let chosen = self.chosen.clone();
 
         thread::spawn(move || {
-            let writable = is_item_binnable(&path);
+            let can_be = paths.iter().all(|path| is_item_binnable(path));
 
-            post.send(Message::RowWritability(
-                scan_id,
-                trail,
-                Some(index),
-                writable,
-            ));
+            post.send(Message::Binnable(scan_id, chosen, can_be));
         });
     }
 
-    fn path_of_row(&self, index: usize) -> Option<PathBuf> {
-        let rows = self.rows();
-        let name = rows.get(index)?.name.as_ref()?;
-        let mut path = self.snapshot.path_of(&self.trail);
-
-        path.push(name);
-        Some(path)
+    fn paths_chosen(&self) -> Vec<PathBuf> {
+        self.apart()
+            .iter()
+            .map(|trail| self.snapshot.path_of(trail))
+            .collect()
     }
 
-    fn handle_ring_stroke(&mut self, stroke: Stroke, desk: &mut Desk<Message>) {
-        let hit = {
-            let cache = self.ring_cache.borrow();
-            let Some((rect, geometry)) = cache.as_ref() else {
-                return;
-            };
+    fn press(&mut self, trail: Trail, desk: &Desk<Message>) {
+        let now = Instant::now();
 
-            match stroke {
-                Stroke::Over { across, down } | Stroke::Begins { across, down } => {
-                    let x = rect.x + across * rect.width;
-                    let y = rect.y + down * rect.height;
+        if self.held.without_locks() == Modifiers::CONTROL {
+            self.last_press = None;
 
-                    geometry.hit_test(x, y)
+            let mut chosen = self.chosen.clone();
+
+            match chosen.iter().position(|one| *one == trail) {
+                Some(place) => {
+                    chosen.remove(place);
                 }
 
-                Stroke::Goes { .. } | Stroke::Ends => return,
-            }
-        };
-
-        match stroke {
-            Stroke::Over { .. } => {
-                self.hovered = hit;
+                None => chosen.push(trail),
             }
 
-            Stroke::Begins { .. } => match hit {
-                Some(Hit::Center) => {
-                    if self.can_go_up() {
-                        self.go_up(desk);
-                    }
-                }
-
-                Some(Hit::Ring1(index)) => {
-                    let rows = self.rows();
-                    let is_real = rows.get(index).is_some_and(|row| row.name.is_some());
-
-                    if !is_real {
-                        return;
-                    }
-
-                    if self.selected == Some(index)
-                        && rows.get(index).is_some_and(|row| row.is_folder)
-                    {
-                        self.enter_row(index, desk);
-                    } else {
-                        self.set_selected(Some(index), desk);
-                    }
-                }
-
-                Some(Hit::Ring2 { row, child }) => {
-                    let parent_rows = self.rows();
-                    let Some(parent_name) = parent_rows
-                        .get(row)
-                        .and_then(|entry| entry.is_folder.then(|| entry.name.clone()).flatten())
-                    else {
-                        return;
-                    };
-
-                    self.history.push(self.trail.clone());
-                    self.trail.push(parent_name);
-                    self.hovered = None;
-                    self.hovered_row = None;
-
-                    let child_rows = self.rows();
-
-                    if child_rows
-                        .get(child)
-                        .is_some_and(|entry| entry.name.is_some())
-                    {
-                        self.set_selected(Some(child), desk);
-                    } else {
-                        self.select_default_if_any(desk);
-                    }
-                }
-
-                Some(Hit::Uncounted) | None => {}
-            },
-
-            Stroke::Goes { .. } | Stroke::Ends => {}
-        }
-    }
-
-    fn go_up(&mut self, desk: &Desk<Message>) {
-        if let Some(previous_name) = self.trail.pop() {
-            let mut old_trail = self.trail.clone();
-
-            old_trail.push(previous_name.clone());
-            self.history.push(old_trail);
-            self.hovered = None;
-            self.hovered_row = None;
-
-            let rows = self.rows();
-            let chosen = rows
-                .iter()
-                .position(|row| row.name.as_ref() == Some(&previous_name));
-
-            self.set_selected(chosen, desk);
-        }
-    }
-
-    fn go_back(&mut self, desk: &Desk<Message>) {
-        if let Some(previous) = self.history.pop() {
-            self.trail = previous;
-            self.hovered = None;
-            self.hovered_row = None;
-            self.select_default_if_any(desk);
-        }
-    }
-
-    fn move_selection(&mut self, step: isize, desk: &Desk<Message>) {
-        let rows = self.rows();
-        let selectable = rows.iter().filter(|row| row.name.is_some()).count();
-
-        if selectable == 0 {
-            self.set_selected(None, desk);
+            self.choose(chosen, desk);
             return;
         }
 
-        let next = match self.selected {
-            Some(current) => (current as isize + step).clamp(0, selectable as isize - 1) as usize,
-            None => 0,
-        };
+        let is_again = self
+            .last_press
+            .take()
+            .is_some_and(|(at, last)| last == trail && now.duration_since(at) <= DOUBLE_CLICK);
 
-        self.set_selected(Some(next), desk);
+        if is_again {
+            self.opens(trail, desk);
+            return;
+        }
+
+        self.last_press = Some((now, trail.clone()));
+        self.choose(vec![trail], desk);
     }
 
-    fn bin_row(&mut self, index: usize, desk: &mut Desk<Message>) {
-        let rows = self.rows();
-        let Some(row) = rows.get(index) else {
-            return;
-        };
-        let Some(item_name) = row.name.clone() else {
+    fn opens(&mut self, trail: Trail, desk: &Desk<Message>) {
+        let Some(node) = self.node_of(&trail) else {
             return;
         };
 
-        if !self.can_bin_row(index) {
+        if node.is_folder {
+            self.enters(trail, desk);
+            return;
+        }
+
+        let Some((_, above)) = trail.split_last() else {
+            return;
+        };
+
+        if above != self.trail {
+            self.enters(above.to_vec(), desk);
+        } else {
+            self.leave_the_search();
+        }
+
+        self.choose(vec![trail], desk);
+    }
+
+    fn moves_by(&mut self, step: isize, adds: bool, desk: &mut Desk<Message>) {
+        let listed = self.listed();
+
+        if listed.is_empty() {
+            return;
+        }
+
+        let last = self
+            .chosen
+            .last()
+            .and_then(|chosen| listed.iter().position(|trail| trail == chosen));
+        let next = last.map_or(0, |last| {
+            last.saturating_add_signed(step).min(listed.len() - 1)
+        });
+        let trail = listed[next].clone();
+
+        desk.bring_into_view(key_of(&trail));
+
+        if adds {
+            let mut chosen = self.chosen.clone();
+
+            chosen.retain(|one| *one != trail);
+            chosen.push(trail);
+            self.choose(chosen, desk);
+        } else {
+            self.choose(vec![trail], desk);
+        }
+    }
+
+    fn does(&mut self, deed: Deed, desk: &mut Desk<Message>) {
+        match deed {
+            Deed::Open => {
+                if let [trail] = self.chosen.as_slice() {
+                    self.opens(trail.clone(), desk);
+                }
+            }
+
+            Deed::ShowInFiles => self.shows_in_files(desk),
+            Deed::CopyPath => self.copies_the_path(desk),
+            Deed::Bin => self.bins(desk),
+        }
+    }
+
+    fn shows_in_files(&self, desk: &mut Desk<Message>) {
+        let paths = self.paths_chosen();
+
+        if self.is_imagined || paths.is_empty() {
+            return;
+        }
+
+        if let Err(error) = start_files(&paths) {
+            desk.say(format!("{}: {error}", words::files_not_started()));
+        }
+    }
+
+    fn copies_the_path(&self, desk: &mut Desk<Message>) {
+        let paths = self.paths_chosen();
+
+        if paths.is_empty() {
+            return;
+        }
+
+        let told = paths
+            .iter()
+            .map(|path| path.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        desk.copy(told);
+        desk.say(words::paths_copied(paths.len() as u64));
+    }
+
+    fn bins(&mut self, desk: &mut Desk<Message>) {
+        let trails = self.apart();
+
+        if trails.is_empty() {
+            return;
+        }
+
+        if !self.can_be_binned {
             desk.say(words::cannot_bin_read_only());
             return;
         }
 
-        let mut path = self.snapshot.path_of(&self.trail);
+        let all: Vec<(Trail, String, PathBuf)> = trails
+            .into_iter()
+            .filter_map(|trail| {
+                let shown = self.node_of(&trail)?.shown.clone();
+                let path = self.snapshot.path_of(&trail);
 
-        path.push(&item_name);
-
-        let display_name = row.shown.clone();
-        let parent_trail = self.trail.clone();
+                Some((trail, shown, path))
+            })
+            .collect();
 
         if self.is_imagined {
-            if let Some(removed) = self.snapshot.root.remove_at(&parent_trail, &item_name) {
-                self.undo = Some(BinnedUndo {
-                    name: display_name,
-                    parent_trail,
-                    node: removed,
-                    done: Vec::new(),
-                    until: None,
-                });
-                self.fix_selection_after_removal(desk);
-            }
+            let (trails, names) = all
+                .into_iter()
+                .map(|(trail, shown, _)| (trail, shown))
+                .unzip();
 
+            self.is_binned(
+                Gone {
+                    names,
+                    trails,
+                    ..Gone::default()
+                },
+                desk,
+            );
             return;
         }
 
         let post = desk.post();
 
         thread::spawn(move || {
-            let outcome = Work::Bin(vec![path]).done_by(&Bin::of_the_person(), &Going::new(|_| {}));
+            let mut gone = Gone::default();
+            let mut trouble = None;
 
-            if let Some(trouble) = outcome.failed.into_iter().next() {
-                post.send(Message::Binned(Err(trouble.told)));
-            } else {
-                post.send(Message::Binned(Ok(BinnedResult {
-                    name: display_name,
-                    parent_trail,
-                    item_name,
-                    done: outcome.done,
-                })));
+            for (trail, shown, path) in all {
+                let outcome =
+                    Work::Bin(vec![path]).done_by(&Bin::of_the_person(), &Going::new(|_| {}));
+
+                match outcome.failed.into_iter().next() {
+                    Some(failed) => trouble = trouble.or(Some(failed.told)),
+
+                    None => {
+                        gone.names.push(shown);
+                        gone.trails.push(trail);
+                        gone.done.extend(outcome.done);
+                    }
+                }
             }
+
+            post.send(Message::Binned(gone, trouble));
         });
     }
 
-    fn undo_bin(&mut self, desk: &mut Desk<Message>) {
-        let Some(undo) = self.undo.take() else {
+    fn is_binned(&mut self, mut gone: Gone, desk: &Desk<Message>) {
+        let root = &mut Rc::make_mut(&mut self.snapshot).root;
+
+        gone.nodes = gone
+            .trails
+            .iter()
+            .filter_map(|trail| {
+                let (name, above) = trail.split_last()?;
+
+                root.remove_at(above, name)
+            })
+            .collect();
+
+        if gone.nodes.len() != gone.trails.len() {
+            return;
+        }
+
+        self.turning = None;
+        self.undo = Some(Undo {
+            gone,
+            until: (!self.is_imagined).then(|| Instant::now() + UNDO_LASTS),
+            is_shown: true,
+        });
+        self.seek_anew();
+
+        self.choose(Vec::new(), desk);
+    }
+
+    fn undoes(&mut self, desk: &mut Desk<Message>) {
+        let Some(Undo { mut gone, .. }) = self.undo.take() else {
             return;
         };
+        let root = &mut Rc::make_mut(&mut self.snapshot).root;
+
+        for (trail, node) in gone.trails.iter().zip(mem::take(&mut gone.nodes)) {
+            if let Some((_, above)) = trail.split_last() {
+                root.insert_at(above, node);
+            }
+        }
+
+        self.seek_anew();
+        self.choose(gone.trails.clone(), desk);
 
         if self.is_imagined {
-            self.snapshot.root.insert_at(&undo.parent_trail, undo.node);
-            desk.say(words::brought_back(&undo.name));
+            desk.say(told_as_back(&gone.names));
             return;
         }
 
         let post = desk.post();
-        let name = undo.name.clone();
-        let done = undo.done.clone();
-
-        self.snapshot.root.insert_at(&undo.parent_trail, undo.node);
 
         thread::spawn(move || {
-            let outcome = Work::Undo(done).done_by(&Bin::of_the_person(), &Going::new(|_| {}));
+            let outcome = Work::Undo(mem::take(&mut gone.done))
+                .done_by(&Bin::of_the_person(), &Going::new(|_| {}));
+            let trouble = outcome.failed.into_iter().next().map(|failed| failed.told);
 
-            if let Some(trouble) = outcome.failed.into_iter().next() {
-                post.send(Message::Undone(Err(trouble.told)));
-            } else {
-                post.send(Message::Undone(Ok(name)));
-            }
+            post.send(Message::Undone(gone, trouble));
         });
     }
 
-    fn fix_selection_after_removal(&mut self, desk: &Desk<Message>) {
-        let rows = self.rows();
-        let selectable = rows.iter().filter(|row| row.name.is_some()).count();
-
-        if selectable == 0 {
-            self.set_selected(None, desk);
-        } else {
-            let clamped = self.selected.unwrap_or(0).min(selectable - 1);
-
-            self.set_selected(Some(clamped), desk);
-        }
+    fn seek_anew(&mut self) {
+        self.row = None;
+        self.found = found_in(
+            self.current(),
+            &self.trail,
+            &self.name_of_the_folder(),
+            &self.sought,
+        );
     }
 
-    fn show_in_files(&self, index: usize, desk: &mut Desk<Message>) {
-        let Some(path) = self.path_of_row(index) else {
-            return;
-        };
-
-        if self.is_imagined {
-            return;
-        }
-
-        if let Err(error) = start_files(&path) {
-            desk.say(format!("{}: {error}", words::files_not_started()));
-        }
+    fn leave_the_search(&mut self) {
+        self.is_searching = false;
+        self.sought.clear();
+        self.found.clear();
     }
 
     fn choose_folder(&self, desk: &Desk<Message>) {
@@ -721,58 +753,285 @@ impl SpaceApp {
         });
     }
 
-    fn app_menu(&self) -> Vec<Vec<Entry<Message>>> {
-        let mut actions = vec![
-            Entry {
-                means: Message::ChooseFolder,
-                icon: Icon::FolderOpen,
-                text: words::choose_folder().to_owned(),
-                about: String::new(),
-                chords: vec![Chord::new(Modifiers::CONTROL, Key::Letter('o')).to_string()],
-                marked: None,
-            },
-            Entry {
-                means: Message::Rescan,
-                icon: Icon::Restart,
-                text: words::rescan().to_owned(),
-                about: String::new(),
-                chords: vec![Chord::new(Modifiers::CONTROL, Key::Letter('r')).to_string()],
-                marked: None,
-            },
+    fn is_covered(&self, desk: &Desk<Message>) -> bool {
+        self.own.is_in_front() || self.shows_unreadable || desk.has_a_dialog()
+    }
+
+    fn hears_the_pointer(&mut self, at: Option<(f32, f32)>) -> Heeded {
+        let rings = self.rings.borrow();
+        let within = at.filter(|(x, y)| rings.lies.holds(*x, *y));
+
+        let hit = within.and_then(|at| rings.hit(at));
+        let was_lit = rings.lit;
+
+        drop(rings);
+        self.pointer = within;
+
+        if hit == was_lit {
+            return if hit.is_some() {
+                Heeded::AsBefore
+            } else {
+                Heeded::Not
+            };
+        }
+
+        self.is_detailed &= hit.is_some();
+        Heeded::Anew
+    }
+
+    fn hears_a_press(
+        &mut self,
+        at: (f32, f32),
+        button: PointerButton,
+        desk: &mut Desk<Message>,
+    ) -> Heeded {
+        self.is_detailed = false;
+
+        if button == PointerButton::Right
+            && let Some(trail) = self.row.clone()
+        {
+            self.offers_about(trail, desk);
+            return Heeded::Anew;
+        }
+
+        let rings = self.rings.borrow();
+
+        if !rings.lies.holds(at.0, at.1) || self.current().is_empty_folder() {
+            return Heeded::Not;
+        }
+
+        let hit = rings.hit(at);
+        let part = match hit {
+            Some(Hit::Part(part)) => rings.trail_of(&self.snapshot.root, part),
+            _ => None,
+        };
+
+        drop(rings);
+
+        match (button, hit, part) {
+            (PointerButton::Left, Some(Hit::Middle), _) if self.can_go_up() => {
+                self.goes_up(desk);
+                Heeded::Anew
+            }
+
+            (PointerButton::Left, _, Some(trail)) => {
+                self.is_held = true;
+                self.press(trail, desk);
+                Heeded::Anew
+            }
+
+            (PointerButton::Left, None, _) if !self.chosen.is_empty() => {
+                self.choose(Vec::new(), desk);
+                Heeded::Anew
+            }
+
+            (PointerButton::Right, _, Some(trail)) => {
+                self.offers_about(trail, desk);
+                Heeded::Anew
+            }
+
+            _ => Heeded::Not,
+        }
+    }
+
+    fn offers_about(&mut self, trail: Trail, desk: &mut Desk<Message>) {
+        if !self.is_chosen(&trail) {
+            self.choose(vec![trail], desk);
+        }
+
+        desk.offer(self.menu_of_the_chosen(Message::Does));
+    }
+
+    pub fn menu_of_the_chosen(&self, means: impl Fn(Deed) -> Message) -> Vec<Vec<Entry<Message>>> {
+        self.menu_of_one(self.chosen_folder().is_some(), means)
+    }
+
+    pub fn menu_of_one(
+        &self,
+        is_a_folder: bool,
+        means: impl Fn(Deed) -> Message,
+    ) -> Vec<Vec<Entry<Message>>> {
+        let plain = |key| Some(Chord::new(Modifiers::NONE, key));
+        let entry = |icon, text: &str, deed, chord: Option<Chord>| Entry {
+            means: means(deed),
+            icon,
+            text: text.to_owned(),
+            about: String::new(),
+            chords: chord.iter().map(ToString::to_string).collect(),
+            marked: None,
+        };
+
+        let open = is_a_folder.then(|| {
+            entry(
+                Icon::FolderOpen,
+                words::go_inside(),
+                Deed::Open,
+                plain(Key::Enter),
+            )
+        });
+        let others = [
+            entry(Icon::Open, words::show_in_files(), Deed::ShowInFiles, None),
+            entry(
+                Icon::Copy,
+                words::copy_path(),
+                Deed::CopyPath,
+                Some(Chord::new(Modifiers::CONTROL, Key::Letter('c'))),
+            ),
         ];
+        let bin = self.can_be_binned.then(|| {
+            entry(
+                Icon::Trash,
+                words::put_in_bin(),
+                Deed::Bin,
+                plain(Key::Delete),
+            )
+        });
+
+        [
+            open.into_iter().chain(others).collect::<Vec<_>>(),
+            bin.into_iter().collect(),
+        ]
+        .into_iter()
+        .filter(|group| !group.is_empty())
+        .collect()
+    }
+
+    pub fn menu_of_the_app(&self) -> Vec<Vec<Entry<Message>>> {
+        let with_control =
+            |letter| vec![Chord::new(Modifiers::CONTROL, Key::Letter(letter)).to_string()];
+        let entry = |means, icon, text: &str, chords| Entry {
+            means,
+            icon,
+            text: text.to_owned(),
+            about: String::new(),
+            chords,
+            marked: None,
+        };
+
+        let mut first = vec![entry(
+            Message::ChooseFolder,
+            Icon::FolderOpen,
+            words::choose_folder(),
+            with_control('o'),
+        )];
 
         if self.undo.is_some() {
-            actions.push(Entry {
-                means: Message::Undo,
-                icon: Icon::Undo,
-                text: common::undo().to_owned(),
-                about: String::new(),
-                chords: vec![Chord::new(Modifiers::CONTROL, Key::Letter('z')).to_string()],
-                marked: None,
-            });
+            first.push(entry(
+                Message::Undo,
+                Icon::Undo,
+                common::undo(),
+                with_control('z'),
+            ));
         }
 
         vec![
-            actions,
+            first,
             vec![
-                Entry {
-                    means: Message::Own(OwnAsked::Open),
-                    icon: Icon::Settings,
-                    text: common::settings().to_owned(),
-                    about: String::new(),
-                    chords: vec![Chord::new(Modifiers::CONTROL, Key::Letter(',')).to_string()],
-                    marked: None,
-                },
-                Entry {
-                    means: Message::About,
-                    icon: Icon::Info,
-                    text: words::about().to_owned(),
-                    about: String::new(),
-                    chords: Vec::new(),
-                    marked: None,
-                },
+                entry(
+                    Message::Own(OwnAsked::Open),
+                    Icon::Settings,
+                    common::settings(),
+                    with_control(','),
+                ),
+                entry(Message::About, Icon::Info, words::about(), Vec::new()),
             ],
         ]
+    }
+
+    fn hears_a_key(&mut self, event: &KeyEvent, desk: &mut Desk<Message>) -> Heeded {
+        let event = event.on_the_main_keys();
+        let held = event.modifiers.without_locks();
+        let is_typing = matches!(desk.who_has_the_keys(), Keys::Field(_));
+        let has_chosen = !self.chosen.is_empty();
+
+        match (held, event.key) {
+            (Modifiers::NONE | Modifiers::SHIFT, Key::Up) => {
+                self.moves_by(-1, held == Modifiers::SHIFT, desk);
+            }
+
+            (Modifiers::NONE | Modifiers::SHIFT, Key::Down) => {
+                self.moves_by(1, held == Modifiers::SHIFT, desk);
+            }
+
+            (Modifiers::NONE, Key::Escape) => self.steps_out(desk),
+            (Modifiers::CONTROL, Key::Letter('f')) => self.opens_the_search(desk),
+            _ if is_typing => return Heeded::Not,
+
+            (Modifiers::NONE, Key::Enter | Key::Right) if has_chosen => {
+                self.does(Deed::Open, desk);
+
+                if self.chosen.is_empty() {
+                    self.choose_the_largest(desk);
+                }
+            }
+
+            (Modifiers::NONE, Key::Backspace | Key::Left) if self.can_go_up() => {
+                self.goes_up(desk);
+            }
+
+            (Modifiers::NONE, Key::Delete) if has_chosen => self.bins(desk),
+            (Modifiers::CONTROL, Key::Letter('c')) if has_chosen => self.copies_the_path(desk),
+            (Modifiers::CONTROL, Key::Letter('a')) => self.choose(self.listed(), desk),
+            _ => return Heeded::Not,
+        }
+
+        Heeded::Anew
+    }
+
+    fn steps_out(&mut self, desk: &mut Desk<Message>) {
+        if !self.sought.is_empty() || self.is_searching {
+            self.leave_the_search();
+        } else if self.is_counting() {
+            self.stops();
+        } else {
+            desk.close();
+        }
+    }
+
+    fn opens_the_search(&mut self, desk: &mut Desk<Message>) {
+        self.is_searching = true;
+        desk.give_the_keys_to_a_field(SEARCH);
+    }
+
+    fn stops(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            stop.stop();
+        }
+
+        let snapshot = Rc::make_mut(&mut self.snapshot);
+
+        snapshot.is_stopped = true;
+        snapshot.is_done = false;
+        snapshot.scanning_at = None;
+        snapshot.root.is_scanning = false;
+    }
+
+    fn is_counted_further(&mut self, snapshot: Snapshot, desk: &Desk<Message>) {
+        self.snapshot = Rc::new(snapshot);
+
+        if self.snapshot.at(&self.trail).is_none() {
+            self.trail.clear();
+        }
+
+        let root = &self.snapshot.root;
+
+        self.chosen
+            .retain(|trail| node_or_file(root, trail).is_some());
+        self.seek_anew();
+
+        if self.is_counting() {
+            return;
+        }
+
+        self.stop = None;
+
+        if self.snapshot.is_done {
+            keep(&mut self.counted, Counted::of(&self.snapshot));
+        }
+
+        if self.is_chosen_by_itself {
+            self.choose_the_largest(desk);
+        }
     }
 }
 
@@ -793,20 +1052,67 @@ impl App for SpaceApp {
 
     fn size(&self) -> Size {
         Size {
-            width: 920,
-            height: 600,
+            width: 1000,
+            height: 700,
         }
     }
 
     fn least_size(&self) -> Size {
         Size {
-            width: 740,
-            height: 480,
+            width: 440,
+            height: 440,
         }
     }
 
     fn pointer(&self) -> &'static str {
         "default"
+    }
+
+    fn catches_up(&mut self) -> bool {
+        const NEAR: f32 = 0.002;
+        const LONGEST_STEP: f32 = 0.05;
+
+        let now = Instant::now();
+        let mut has_changed = false;
+
+        if let (Some(turning), Some(pace)) = (&mut self.turning, self.pace) {
+            let step = now.duration_since(turning.last).as_secs_f32();
+
+            turning.last = now;
+            has_changed = true;
+
+            if !turning
+                .gone
+                .go(1.0, step.min(LONGEST_STEP) * pace, COMES, NEAR)
+            {
+                self.turning = None;
+            }
+        }
+
+        if let Some(undo) = &mut self.undo
+            && undo.is_shown
+            && undo.until.is_some_and(|until| until <= now)
+        {
+            undo.is_shown = false;
+            has_changed = true;
+        }
+
+        has_changed
+    }
+
+    fn catches_up_at(&self) -> Option<Instant> {
+        let turned = self
+            .turning
+            .as_ref()
+            .filter(|_| self.pace.is_some())
+            .map(|turning| turning.last);
+        let forgotten = self
+            .undo
+            .as_ref()
+            .filter(|undo| undo.is_shown)
+            .and_then(|undo| undo.until);
+
+        turned.into_iter().chain(forgotten).min()
     }
 
     fn begin(&mut self, desk: &mut Desk<Message>) {
@@ -823,10 +1129,11 @@ impl App for SpaceApp {
             post.send(Message::Icons(small, large));
         });
 
-        let drive_post = desk.post();
+        let post = desk.post();
 
-        self.drives_watcher = Some(Drives::watched(move |told| {
-            drive_post.send(Message::Drives(told))
+        self.drives = Some(Drives::watched(move |told| match told {
+            OfADrive::All(drives) => post.send(Message::Mounted(mounted(drives))),
+            _ => post.send(Message::Nothing),
         }));
 
         let root = self.root.clone();
@@ -837,27 +1144,14 @@ impl App for SpaceApp {
     fn settled(&mut self, settings: &Settings, _desk: &mut Desk<Message>) {
         self.own.settled(settings);
         self.text_share = settings.text_of(&vde_toolkit::own_name()).share() as f32;
+        self.pace = (!settings.motion.is_reduced()).then(|| settings.motion.pace_inside() as f32);
     }
 
-    fn is_fitted(&mut self, width: f32, height: f32) -> bool {
-        let changed = (self.width - width).abs() > 1.0 || (self.height - height).abs() > 1.0;
+    fn is_fitted(&mut self, width: f32, _height: f32) -> bool {
+        let was_narrow = self.is_narrow();
 
         self.width = width;
-        self.height = height;
-        changed
-    }
-
-    fn title_buttons(&self) -> Vec<TitleButton<Message>> {
-        if self.own.is_in_front() {
-            return Vec::new();
-        }
-
-        let entries = self.app_menu();
-
-        vec![TitleButton {
-            menu: Some(Rc::new(move || entries.clone())),
-            ..TitleButton::of(Icon::More, words::more())
-        }]
+        self.is_narrow() != was_narrow
     }
 
     fn has_settings(&self) -> bool {
@@ -886,6 +1180,10 @@ impl App for SpaceApp {
         }
 
         self.own.leaf(name)
+    }
+
+    fn is_a_list(&self, leaf: &str) -> bool {
+        leaf == PLACES_LEAF
     }
 
     fn leaf_turned(&mut self, _name: &'static str, is_open: bool, _desk: &mut Desk<Message>) {
@@ -918,22 +1216,29 @@ impl App for SpaceApp {
             return all;
         }
 
-        all.push(
+        all.extend([
             Command::new(Icon::Restart, words::rescan(), Message::Rescan)
                 .on(Chord::new(Modifiers::CONTROL, Key::Letter('r'))),
-        );
-        all.push(
             Command::new(Icon::Restart, words::rescan(), Message::Rescan)
                 .on(Chord::new(Modifiers::NONE, Key::Function(5))),
-        );
-        all.push(
+            Command::new(
+                Icon::FolderOpen,
+                words::choose_folder(),
+                Message::ChooseFolder,
+            )
+            .on(Chord::new(Modifiers::CONTROL, Key::Letter('o'))),
             Command::new(
                 Icon::Open,
                 words::show_in_files(),
-                Message::ShowSelectedInFiles,
+                Message::Does(Deed::ShowInFiles),
             )
-            .on(Chord::new(Modifiers::CONTROL, Key::Letter('o'))),
-        );
+            .on(Chord::new(
+                Modifiers::CONTROL | Modifiers::SHIFT,
+                Key::Letter('o'),
+            )),
+            Command::new(Icon::Search, common::search(), Message::OpensTheSearch),
+            Command::new(Icon::Rows, words::select_all(), Message::ChooseAll),
+        ]);
 
         if self.undo.is_some() {
             all.push(
@@ -959,75 +1264,31 @@ impl App for SpaceApp {
         _measure: &Measure,
         desk: &mut Desk<Message>,
     ) -> Heeded {
-        if self.own.is_in_front() || self.shows_unreadable {
+        if let Input::Held(held) = input {
+            self.held = held;
             return Heeded::Not;
         }
 
-        let Input::Key(event) = input else {
-            return Heeded::Not;
-        };
-
-        if !matches!(
-            event.stroke,
-            vde_core::Stroke::Press | vde_core::Stroke::Repeat
-        ) {
+        if self.is_covered(desk) {
             return Heeded::Not;
         }
 
-        let event = event.on_the_main_keys();
-        let key = event.key;
-        let mods = event.modifiers.without_locks();
+        match input {
+            Input::Pointed(at) => self.hears_the_pointer(at),
+            Input::Pressed(at, button) => self.hears_a_press(at, button, desk),
 
-        if !mods.is_empty() {
-            return Heeded::Not;
-        }
-
-        match key {
-            Key::Up => {
-                self.move_selection(-1, desk);
+            Input::Released(_, PointerButton::Left) if self.is_held => {
+                self.is_held = false;
                 Heeded::Anew
             }
 
-            Key::Down => {
-                self.move_selection(1, desk);
+            Input::Rested(_) if self.pointer.is_some() && !self.is_detailed => {
+                self.is_detailed = true;
                 Heeded::Anew
             }
 
-            Key::Enter | Key::Right => {
-                if let Some(index) = self.selected {
-                    self.enter_row(index, desk);
-                    Heeded::Anew
-                } else {
-                    Heeded::Not
-                }
-            }
-
-            Key::Backspace | Key::Left => {
-                if self.can_go_up() {
-                    self.go_up(desk);
-                    Heeded::Anew
-                } else {
-                    Heeded::Not
-                }
-            }
-
-            Key::Delete => {
-                if let Some(index) = self.selected {
-                    self.bin_row(index, desk);
-                    Heeded::Anew
-                } else {
-                    Heeded::Not
-                }
-            }
-
-            Key::Escape => {
-                if self.is_counting() {
-                    self.update(Message::Stop, desk);
-                } else {
-                    desk.close();
-                }
-
-                Heeded::Anew
+            Input::Key(event) if event.stroke != vde_core::Stroke::Release => {
+                self.hears_a_key(event, desk)
             }
 
             _ => Heeded::Not,
@@ -1038,38 +1299,11 @@ impl App for SpaceApp {
         match message {
             Message::Nothing => {}
             Message::Icons(small, large) => self.icons = (small, large),
-
-            Message::Drives(OfADrive::All(drives)) => {
-                self.drives = drives;
-            }
-
-            Message::Drives(_) => {}
+            Message::Mounted(mounted) => self.mounted = mounted,
 
             Message::Batch(id, snapshot) => {
-                if id != self.scan_id {
-                    return;
-                }
-
-                let was_empty = self.selected.is_none();
-
-                self.snapshot = *snapshot;
-
-                if self.snapshot.is_done || self.snapshot.is_stopped {
-                    self.stop = None;
-                }
-
-                if self.snapshot.at(&self.trail).is_none() {
-                    self.trail.clear();
-                }
-
-                if was_empty {
-                    self.select_default_if_any(desk);
-                } else {
-                    let count = self.rows().iter().filter(|row| row.name.is_some()).count();
-
-                    if self.selected.is_some_and(|index| index >= count) {
-                        self.selected = (count > 0).then_some(count - 1);
-                    }
+                if id == self.scan_id {
+                    self.is_counted_further(*snapshot, desk);
                 }
             }
 
@@ -1078,9 +1312,11 @@ impl App for SpaceApp {
                     return;
                 }
 
+                let snapshot = Rc::make_mut(&mut self.snapshot);
+
+                snapshot.is_done = true;
+                snapshot.root.is_scanning = false;
                 self.stop = None;
-                self.snapshot.is_done = true;
-                self.snapshot.root.is_scanning = false;
                 desk.say(why);
             }
 
@@ -1096,121 +1332,131 @@ impl App for SpaceApp {
 
             Message::FolderChosen(Some(path)) => self.start_scan(path, desk),
             Message::FolderChosen(None) => {}
-
-            Message::Rescan => {
-                let path = self.snapshot.path_of(&self.trail);
-
-                self.start_scan(path, desk);
-            }
-
-            Message::Stop => {
-                if let Some(stop) = self.stop.take() {
-                    stop.stop();
-                }
-
-                self.snapshot.is_stopped = true;
-                self.snapshot.is_done = false;
-                self.snapshot.scanning_at = None;
-                self.snapshot.root.is_scanning = false;
-            }
-
-            Message::Back => self.go_back(desk),
-            Message::Up => self.go_up(desk),
+            Message::Rescan => self.start_scan(self.snapshot.path_of(&self.trail), desk),
+            Message::Stop => self.stops(),
+            Message::Back => self.goes_back(desk),
+            Message::Up => self.goes_up(desk),
 
             Message::GoToDepth(depth) => {
                 if depth < self.trail.len() {
-                    self.history.push(self.trail.clone());
-                    self.trail.truncate(depth);
-                    self.hovered = None;
-                    self.hovered_row = None;
-                    self.select_default_if_any(desk);
+                    let left = self.trail[..=depth].to_vec();
+
+                    self.enters(self.trail[..depth].to_vec(), desk);
+                    self.choose(vec![left], desk);
                 }
             }
 
-            #[cfg(test)]
-            Message::Select(selected) => self.set_selected(selected, desk),
+            Message::Press(trail) => self.press(trail, desk),
 
-            Message::ClickRow(index) => {
-                let now = Instant::now();
-                let is_double = self.last_click.is_some_and(|(at, last)| {
-                    last == index
-                        && now.duration_since(at) <= Duration::from_millis(DOUBLE_CLICK_MS)
-                });
-
-                self.last_click = Some((now, index));
-
-                if is_double {
-                    self.enter_row(index, desk);
-                } else {
-                    self.set_selected(Some(index), desk);
+            Message::LookAt(trail, is_over) => {
+                if is_over {
+                    self.row = Some(trail);
+                } else if self.row.as_ref() == Some(&trail) {
+                    self.row = None;
                 }
             }
 
-            Message::HoverRow(index, over) => {
-                if over {
-                    self.hovered_row = Some(index);
-                } else if self.hovered_row == Some(index) {
-                    self.hovered_row = None;
+            Message::Does(deed) => self.does(deed, desk),
+
+            Message::DoesTo(trail, deed) => {
+                if !self.is_chosen(&trail) {
+                    self.choose(vec![trail], desk);
+                }
+
+                self.does(deed, desk);
+            }
+
+            Message::ChooseAll => self.choose(self.listed(), desk),
+
+            Message::Binned(gone, trouble) => {
+                if !gone.trails.is_empty() {
+                    self.is_binned(gone, desk);
+                }
+
+                if let Some(trouble) = trouble {
+                    desk.say(trouble);
                 }
             }
 
-            Message::EnterRow(index) => self.enter_row(index, desk),
+            Message::Undo => self.undoes(desk),
 
-            Message::GoInsideSelected => {
-                if let Some(index) = self.selected {
-                    self.enter_row(index, desk);
+            Message::Undone(gone, None) => desk.say(told_as_back(&gone.names)),
+
+            Message::Undone(gone, Some(why)) => {
+                let root = &mut Rc::make_mut(&mut self.snapshot).root;
+
+                for (name, above) in gone.trails.iter().filter_map(|trail| trail.split_last()) {
+                    root.remove_at(above, name);
+                }
+
+                self.chosen.clear();
+                self.seek_anew();
+                desk.say(why);
+            }
+
+            Message::Unreadable(is_open) => self.shows_unreadable = is_open,
+
+            Message::Binnable(scan_id, chosen, can_be) => {
+                if scan_id == self.scan_id && chosen == self.chosen {
+                    self.can_be_binned = can_be;
                 }
             }
 
-            Message::ShowRowInFiles(index) => self.show_in_files(index, desk),
+            Message::SortBy(order) => self.order = order,
 
-            Message::ShowSelectedInFiles => {
-                if let Some(index) = self.selected {
-                    self.show_in_files(index, desk);
-                }
+            Message::Seek(sought) => {
+                self.sought = sought;
+                self.seek_anew();
             }
 
-            Message::BinRow(index) => self.bin_row(index, desk),
+            Message::OpensTheSearch => self.opens_the_search(desk),
 
-            Message::BinSelected => {
-                if let Some(index) = self.selected {
-                    self.bin_row(index, desk);
-                }
-            }
+            Message::OpensWhatIsFound => {
+                let wanted = match self.chosen.as_slice() {
+                    [chosen] if self.found.iter().any(|found| found.trail == *chosen) => {
+                        Some(chosen.clone())
+                    }
 
-            Message::Binned(Ok(result)) => {
-                if let Some(removed) = self
-                    .snapshot
-                    .root
-                    .remove_at(&result.parent_trail, &result.item_name)
-                {
-                    self.undo = Some(BinnedUndo {
-                        name: result.name,
-                        parent_trail: result.parent_trail,
-                        node: removed,
-                        done: result.done,
-                        until: Some(Instant::now() + UNDO_LASTS),
-                    });
-                    self.fix_selection_after_removal(desk);
-                }
-            }
+                    _ => self.found.first().map(|found| found.trail.clone()),
+                };
 
-            Message::Binned(Err(why)) => desk.say(why),
-            Message::Undo => self.undo_bin(desk),
-            Message::Undone(Ok(name)) => desk.say(words::brought_back(name)),
-            Message::Undone(Err(why)) => desk.say(why),
-            Message::RingStroke(stroke) => self.handle_ring_stroke(stroke, desk),
-            Message::ToggleUnreadable(open) => self.shows_unreadable = open,
-
-            Message::RowWritability(scan_id, trail, index, writable) => {
-                if scan_id == self.scan_id && trail == self.trail && self.selected == index {
-                    self.selected_can_bin = writable;
+                if let Some(trail) = wanted {
+                    self.opens(trail, desk);
                 }
             }
 
             Message::Own(asked) => self.own.update(asked, desk),
             Message::About => desk.show_the_about(),
         }
+    }
+}
+
+fn told_as_back(names: &[String]) -> String {
+    match names {
+        [name] => words::brought_back(name),
+        names => words::several_brought_back(names.len() as u64),
+    }
+}
+
+pub fn key_of(trail: &Trail) -> String {
+    let names: Vec<_> = trail.iter().map(|name| name.to_string_lossy()).collect();
+
+    format!("row:{}", names.join("/"))
+}
+
+fn not_counted_yet(root: &Path, home: &Path) -> Snapshot {
+    Snapshot {
+        root_path: root.to_owned(),
+        root: Node {
+            name: root
+                .file_name()
+                .map_or_else(|| root.as_os_str().to_owned(), ToOwned::to_owned),
+            shown: folder_label(root, home),
+            is_folder: true,
+            is_scanning: true,
+            ..Node::default()
+        },
+        ..Snapshot::default()
     }
 }
 
@@ -1241,7 +1487,7 @@ fn is_item_binnable(path: &Path) -> bool {
     rustix::fs::access(parent, rustix::fs::Access::WRITE_OK).is_ok()
 }
 
-fn start_files(path: &Path) -> Result<()> {
+fn start_files(paths: &[PathBuf]) -> Result<()> {
     const FILES: &str = "vde-files";
 
     let failed = |source| Error::NotStarted {
@@ -1252,7 +1498,7 @@ fn start_files(path: &Path) -> Result<()> {
 
     let mut begun = ProcessCommand::new(beside)
         .arg("--show")
-        .arg(path)
+        .args(paths)
         .envs(vde_toolkit::said_to_a_new_program())
         .stdin(Stdio::null())
         .spawn()

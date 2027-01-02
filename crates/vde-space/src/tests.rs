@@ -1,472 +1,366 @@
-use std::{ffi::OsString, path::PathBuf};
+use std::{ffi::OsString, path::PathBuf, time::Duration};
 
 use vde_core::{Key, KeyEvent, Modifiers};
 use vde_toolkit::{
-    App, Desk, Heeded, Input,
+    App, Desk, Heeded, Input, Offscreen, Wish,
+    config::Settings,
+    wayland::PointerButton,
     widgets::{Measure, Rect},
 };
 
 use crate::{
-    app::{Message, SpaceApp},
-    count::{DiskSpace, Folded, Node, Snapshot, Unreadable},
+    app::{Deed, Message, SpaceApp},
+    count::Snapshot,
+    imagined::{GB, a_large_tree, empty_home, half_counted_home, home},
+    rings::{Hit, Order, Trail},
 };
 
-pub const GB: u64 = 1_000_000_000;
-
-pub fn demo_snapshot(is_done: bool) -> Snapshot {
-    let videos = Node {
-        name: OsString::from("Videos"),
-        shown: "Videos".to_owned(),
-        bytes: 118_400_000_000,
-        items: 1_240,
-        is_folder: true,
-        is_scanning: false,
-        folded: Folded::default(),
-        children: vec![
-            Node {
-                name: OsString::from("Harbour film"),
-                shown: "Harbour film".to_owned(),
-                bytes: 62_100_000_000,
-                items: 410,
-                is_folder: true,
-                is_scanning: false,
-                folded: Folded::default(),
-                children: vec![
-                    Node {
-                        name: OsString::from("Raw footage"),
-                        shown: "Raw footage".to_owned(),
-                        bytes: 44_000_000_000,
-                        items: 290,
-                        is_folder: true,
-                        is_scanning: false,
-                        folded: Folded::default(),
-                        children: Vec::new(),
-                    },
-                    Node {
-                        name: OsString::from("Exports"),
-                        shown: "Exports".to_owned(),
-                        bytes: 18_100_000_000,
-                        items: 120,
-                        is_folder: true,
-                        is_scanning: false,
-                        folded: Folded::default(),
-                        children: Vec::new(),
-                    },
-                ],
-            },
-            Node {
-                name: OsString::from("Trip north"),
-                shown: "Trip north".to_owned(),
-                bytes: 34_200_000_000,
-                items: 520,
-                is_folder: true,
-                is_scanning: false,
-                folded: Folded::default(),
-                children: Vec::new(),
-            },
-            Node {
-                name: OsString::from("Archive"),
-                shown: "Archive".to_owned(),
-                bytes: 14_100_000_000,
-                items: 210,
-                is_folder: true,
-                is_scanning: false,
-                folded: Folded::default(),
-                children: Vec::new(),
-            },
-            Node {
-                name: OsString::from("Clips"),
-                shown: "Clips".to_owned(),
-                bytes: 8_000_000_000,
-                items: 100,
-                is_folder: true,
-                is_scanning: false,
-                folded: Folded::default(),
-                children: Vec::new(),
-            },
-        ],
-    };
-
-    let projects = Node {
-        name: OsString::from("Projects"),
-        shown: "Projects".to_owned(),
-        bytes: 58_600_000_000,
-        items: 64_200,
-        is_folder: true,
-        is_scanning: false,
-        folded: Folded::default(),
-        children: vec![
-            Node {
-                name: OsString::from("vde-build"),
-                shown: "vde-build".to_owned(),
-                bytes: 38_400_000_000,
-                items: 42_100,
-                is_folder: true,
-                is_scanning: false,
-                folded: Folded::default(),
-                children: Vec::new(),
-            },
-            Node {
-                name: OsString::from("website"),
-                shown: "website".to_owned(),
-                bytes: 13_200_000_000,
-                items: 15_300,
-                is_folder: true,
-                is_scanning: false,
-                folded: Folded::default(),
-                children: Vec::new(),
-            },
-            Node {
-                name: OsString::from("notes"),
-                shown: "notes".to_owned(),
-                bytes: 7_000_000_000,
-                items: 6_800,
-                is_folder: true,
-                is_scanning: false,
-                folded: Folded::default(),
-                children: Vec::new(),
-            },
-        ],
-    };
-
-    let games = Node {
-        name: OsString::from("Games"),
-        shown: "Games".to_owned(),
-        bytes: if is_done {
-            42_100_000_000
-        } else {
-            18_400_000_000
-        },
-        items: if is_done { 38_100 } else { 9_200 },
-        is_folder: true,
-        is_scanning: !is_done,
-        folded: Folded::default(),
-        children: if is_done {
-            vec![
-                Node {
-                    name: OsString::from("Nordic"),
-                    shown: "Nordic".to_owned(),
-                    bytes: 25_000_000_000,
-                    items: 22_000,
-                    is_folder: true,
-                    is_scanning: false,
-                    folded: Folded::default(),
-                    children: Vec::new(),
-                },
-                Node {
-                    name: OsString::from("Harbor"),
-                    shown: "Harbor".to_owned(),
-                    bytes: 17_100_000_000,
-                    items: 16_100,
-                    is_folder: true,
-                    is_scanning: false,
-                    folded: Folded::default(),
-                    children: Vec::new(),
-                },
-            ]
-        } else {
-            Vec::new()
-        },
-    };
-
-    let photos = Node {
-        name: OsString::from("Photos"),
-        shown: "Photos".to_owned(),
-        bytes: 21_800_000_000,
-        items: 14_300,
-        is_folder: true,
-        is_scanning: false,
-        folded: Folded::default(),
-        children: vec![
-            Node {
-                name: OsString::from("2026"),
-                shown: "2026".to_owned(),
-                bytes: 13_800_000_000,
-                items: 8_900,
-                is_folder: true,
-                is_scanning: false,
-                folded: Folded::default(),
-                children: Vec::new(),
-            },
-            Node {
-                name: OsString::from("2025"),
-                shown: "2025".to_owned(),
-                bytes: 8_000_000_000,
-                items: 5_400,
-                is_folder: true,
-                is_scanning: false,
-                folded: Folded::default(),
-                children: Vec::new(),
-            },
-        ],
-    };
-
-    let downloads = Node {
-        name: OsString::from("Downloads"),
-        shown: "Downloads".to_owned(),
-        bytes: 12_400_000_000,
-        items: 890,
-        is_folder: true,
-        is_scanning: false,
-        folded: Folded::default(),
-        children: Vec::new(),
-    };
-
-    let caches = Node {
-        name: OsString::from("Caches"),
-        shown: "Caches".to_owned(),
-        bytes: 8_100_000_000,
-        items: 6_080,
-        is_folder: true,
-        is_scanning: false,
-        folded: Folded::default(),
-        children: Vec::new(),
-    };
-
-    let (children, folded, bytes, items, scanning_at) = if is_done {
-        (
-            vec![videos, projects, games, photos, downloads, caches],
-            Folded {
-                count: 9,
-                bytes: 2_400_000_000,
-                items: 9,
-            },
-            263_800_000_000,
-            124_810,
-            None,
-        )
-    } else {
-        (
-            vec![
-                Node {
-                    bytes: 68_400_000_000,
-                    children: vec![
-                        Node {
-                            name: OsString::from("Harbour film"),
-                            shown: "Harbour film".to_owned(),
-                            bytes: 42_000_000_000,
-                            items: 410,
-                            is_folder: true,
-                            is_scanning: false,
-                            folded: Folded::default(),
-                            children: Vec::new(),
-                        },
-                        Node {
-                            name: OsString::from("Trip north"),
-                            shown: "Trip north".to_owned(),
-                            bytes: 26_400_000_000,
-                            items: 520,
-                            is_folder: true,
-                            is_scanning: false,
-                            folded: Folded::default(),
-                            children: Vec::new(),
-                        },
-                    ],
-                    ..videos
-                },
-                Node {
-                    bytes: 41_200_000_000,
-                    children: vec![
-                        Node {
-                            name: OsString::from("vde-build"),
-                            shown: "vde-build".to_owned(),
-                            bytes: 29_000_000_000,
-                            items: 31_000,
-                            is_folder: true,
-                            is_scanning: false,
-                            folded: Folded::default(),
-                            children: Vec::new(),
-                        },
-                        Node {
-                            name: OsString::from("website"),
-                            shown: "website".to_owned(),
-                            bytes: 12_200_000_000,
-                            items: 11_000,
-                            is_folder: true,
-                            is_scanning: false,
-                            folded: Folded::default(),
-                            children: Vec::new(),
-                        },
-                    ],
-                    ..projects
-                },
-                Node {
-                    bytes: 19_600_000_000,
-                    children: vec![
-                        Node {
-                            name: OsString::from("2026"),
-                            shown: "2026".to_owned(),
-                            bytes: 12_600_000_000,
-                            items: 8_900,
-                            is_folder: true,
-                            is_scanning: false,
-                            folded: Folded::default(),
-                            children: Vec::new(),
-                        },
-                        Node {
-                            name: OsString::from("2025"),
-                            shown: "2025".to_owned(),
-                            bytes: 7_000_000_000,
-                            items: 5_400,
-                            is_folder: true,
-                            is_scanning: false,
-                            folded: Folded::default(),
-                            children: Vec::new(),
-                        },
-                    ],
-                    ..photos
-                },
-                Node {
-                    bytes: 13_600_000_000,
-                    ..downloads
-                },
-                games,
-            ],
-            Folded::default(),
-            161_200_000_000,
-            48_310,
-            Some(PathBuf::from("Home/Games/Nordic/Assets")),
-        )
-    };
-
-    Snapshot {
-        root_path: PathBuf::from("/home/person"),
-        root: Node {
-            name: OsString::from("person"),
-            shown: "Home".to_owned(),
-            bytes,
-            items,
-            is_folder: true,
-            is_scanning: !is_done,
-            children,
-            folded,
-        },
-        space: Some(DiskSpace {
-            free: 482 * GB,
-            whole: 1000 * GB,
-        }),
-        unreadable: Unreadable::default(),
-        scanning_at,
-        is_done,
-        is_stopped: false,
-    }
-}
-
-pub fn empty_snapshot() -> Snapshot {
-    Snapshot {
-        root_path: PathBuf::from("/home/person/Empty"),
-        root: Node {
-            name: OsString::from("Empty"),
-            shown: "Empty".to_owned(),
-            bytes: 0,
-            items: 0,
-            is_folder: true,
-            is_scanning: false,
-            children: Vec::new(),
-            folded: Folded::default(),
-        },
-        space: Some(DiskSpace {
-            free: 482 * GB,
-            whole: 1000 * GB,
-        }),
-        unreadable: Unreadable::default(),
-        scanning_at: None,
-        is_done: true,
-        is_stopped: false,
-    }
-}
+const WHOLE: Rect = Rect::new(0.0, 0.0, 1000.0, 700.0);
 
 fn app_with(snapshot: Snapshot) -> SpaceApp {
-    let root = snapshot.root_path.clone();
+    SpaceApp::imagined(
+        snapshot.root_path.clone(),
+        PathBuf::from("/home/person"),
+        snapshot,
+    )
+}
 
-    SpaceApp::imagined(root, PathBuf::from("/home/person"), snapshot)
+fn window_of(snapshot: Snapshot) -> Offscreen<SpaceApp> {
+    Offscreen::of(
+        app_with(snapshot),
+        &Settings::default(),
+        Measure::like(1.0, 8.0, 17.0),
+    )
+}
+
+fn trail(names: &[&str]) -> Trail {
+    names.iter().map(OsString::from).collect()
+}
+
+fn heard(app: &mut SpaceApp, input: Input<'_>, desk: &mut Desk<Message>) -> Heeded {
+    app.hears(input, WHOLE, &Measure::like(1.0, 8.0, 17.0), desk)
+}
+
+fn strike(app: &mut SpaceApp, modifiers: Modifiers, key: Key, desk: &mut Desk<Message>) -> Heeded {
+    heard(app, Input::Key(&KeyEvent::pressed(key, modifiers)), desk)
+}
+
+fn place_of(app: &SpaceApp, names: &[&str]) -> (f32, f32) {
+    app.rings
+        .borrow()
+        .middle_of(&app.snapshot.root, &trail(names))
+        .unwrap()
+}
+
+fn press(window: &mut Offscreen<SpaceApp>, names: &[&str], button: PointerButton) -> Heeded {
+    let mut desk = Desk::default();
+    let at = place_of(window.app(), names);
+
+    let heeded = heard(window.app_mut(), Input::Pressed(at, button), &mut desk);
+
+    heard(window.app_mut(), Input::Released(at, button), &mut desk);
+    heeded
 }
 
 #[test]
-fn arrow_keys_move_selection_and_enter_drills_in_and_backspace_goes_up() {
-    let mut app = app_with(demo_snapshot(true));
+fn the_arrows_choose_enter_opens_and_backspace_goes_up() {
+    let mut app = app_with(home());
     let mut desk = Desk::default();
-    let whole = Rect::new(0.0, 0.0, 920.0, 600.0);
-    let measure = Measure::like(1.0, 8.0, 18.0);
+    let plain = Modifiers::NONE;
 
-    let strike = |app: &mut SpaceApp, key: Key, desk: &mut Desk<Message>| {
-        let event = KeyEvent::pressed(key, Modifiers::NONE);
+    strike(&mut app, plain, Key::Down, &mut desk);
 
-        app.hears(Input::Key(&event), whole, &measure, desk)
+    assert_eq!(app.chosen, [trail(&["Videos"])]);
+
+    strike(&mut app, plain, Key::Down, &mut desk);
+
+    assert_eq!(app.chosen, [trail(&["Projects"])]);
+
+    strike(&mut app, plain, Key::Up, &mut desk);
+    strike(&mut app, plain, Key::Enter, &mut desk);
+
+    assert_eq!(app.trail, trail(&["Videos"]));
+    assert_eq!(app.chosen, [trail(&["Videos", "Harbour film"])]);
+
+    strike(&mut app, plain, Key::Backspace, &mut desk);
+
+    assert!(app.trail.is_empty());
+    assert_eq!(app.chosen, [trail(&["Videos"])]);
+}
+
+#[test]
+fn several_are_chosen_with_ctrl_and_what_lies_in_another_is_not_summed_twice() {
+    let mut window = window_of(home());
+    let mut desk = Desk::default();
+
+    press(&mut window, &["Videos", "Trip north"], PointerButton::Left);
+    heard(window.app_mut(), Input::Held(Modifiers::CONTROL), &mut desk);
+    press(&mut window, &["Games"], PointerButton::Left);
+    press(&mut window, &["Games", "Nordic"], PointerButton::Left);
+
+    assert_eq!(window.app().chosen.len(), 3);
+    assert_eq!(window.app().bytes_chosen(), 76 * GB);
+
+    press(&mut window, &["Games"], PointerButton::Left);
+
+    assert_eq!(window.app().bytes_chosen(), 60 * GB);
+}
+
+#[test]
+fn several_go_to_the_trash_at_once_and_one_undo_brings_all_of_them_back() {
+    let mut window = window_of(home());
+
+    let before = window.app().snapshot.root.clone();
+
+    window.app_mut().chosen = vec![
+        trail(&["Games"]),
+        trail(&["Videos", "Archive"]),
+        trail(&["Games", "Nordic"]),
+    ];
+    window.says(Message::Does(Deed::Bin));
+
+    let app = window.app();
+    let undo = app.undo.as_ref().unwrap();
+
+    assert_eq!(undo.gone.names, ["Games", "Archive"]);
+    assert_eq!(app.snapshot.root.bytes, before.bytes - 56 * GB);
+    assert!(app.node_of(&trail(&["Games"])).is_none());
+
+    window.says(Message::Undo);
+
+    assert!(window.app().undo.is_none());
+    assert_eq!(window.app().snapshot.root, before);
+}
+
+#[test]
+fn what_stays_keeps_its_colour_when_something_is_moved_to_the_trash() {
+    let mut window = window_of(home());
+    let tones = |window: &Offscreen<SpaceApp>| -> Vec<(String, usize)> {
+        let rows = window.app().rows();
+
+        rows.into_iter().map(|row| (row.shown, row.tone)).collect()
     };
 
-    assert_eq!(strike(&mut app, Key::Down, &mut desk), Heeded::Anew);
-    assert_eq!(app.selected, Some(0));
+    let before = tones(&window);
 
-    assert_eq!(strike(&mut app, Key::Down, &mut desk), Heeded::Anew);
-    assert_eq!(app.selected, Some(1));
+    window.app_mut().chosen = vec![trail(&["Games"])];
+    window.says(Message::Does(Deed::Bin));
 
-    assert_eq!(strike(&mut app, Key::Up, &mut desk), Heeded::Anew);
-    assert_eq!(app.selected, Some(0));
+    let after = tones(&window);
 
-    assert_eq!(strike(&mut app, Key::Enter, &mut desk), Heeded::Anew);
-    assert_eq!(app.trail, [OsString::from("Videos")]);
-    assert_eq!(app.selected, Some(0));
+    assert_eq!(after.len() + 1, before.len());
+    assert!(after.iter().all(|row| before.contains(row)));
 
-    assert_eq!(strike(&mut app, Key::Backspace, &mut desk), Heeded::Anew);
-    assert!(app.trail.is_empty());
-    assert_eq!(app.selected, Some(0));
+    window.says(Message::Undo);
+
+    assert_eq!(tones(&window), before);
 }
 
 #[test]
-fn putting_an_item_in_bin_removes_it_and_undo_restores_it() {
-    let mut app = app_with(demo_snapshot(true));
+fn escape_leaves_the_search_then_stops_the_scan_and_then_closes() {
+    let mut app = app_with(half_counted_home());
     let mut desk = Desk::default();
-    let before_bytes = app.snapshot.root.bytes;
+    let plain = Modifiers::NONE;
 
-    app.update(Message::Select(Some(0)), &mut desk);
-    app.update(Message::BinSelected, &mut desk);
+    app.update(Message::Seek("harbour".to_owned()), &mut desk);
 
-    assert!(app.undo.is_some());
-    assert_eq!(app.snapshot.root.bytes, before_bytes - 118_400_000_000);
-    assert_ne!(app.rows()[0].shown, "Videos");
+    assert!(!app.found.is_empty());
 
-    app.update(Message::Undo, &mut desk);
+    strike(&mut app, plain, Key::Escape, &mut desk);
 
-    assert!(app.undo.is_none());
-    assert_eq!(app.snapshot.root.bytes, before_bytes);
-    assert_eq!(app.rows()[0].shown, "Videos");
+    assert!(app.sought.is_empty() && app.is_counting());
+
+    strike(&mut app, plain, Key::Escape, &mut desk);
+
+    assert!(app.snapshot.is_stopped && !desk.wishes().contains(&Wish::Close));
+
+    strike(&mut app, plain, Key::Escape, &mut desk);
+
+    assert!(desk.wishes().contains(&Wish::Close));
 }
 
 #[test]
-fn escape_stops_an_active_scan_before_closing_the_window() {
-    let mut app = app_with(demo_snapshot(false));
+fn back_returns_to_the_folder_before_and_else_goes_up() {
+    let mut app = app_with(home());
     let mut desk = Desk::default();
-    let whole = Rect::new(0.0, 0.0, 920.0, 600.0);
-    let measure = Measure::like(1.0, 8.0, 18.0);
-    let esc = KeyEvent::pressed(Key::Escape, Modifiers::NONE);
 
-    assert!(app.is_counting());
-    assert_eq!(
-        app.hears(Input::Key(&esc), whole, &measure, &mut desk),
-        Heeded::Anew
+    app.update(
+        Message::DoesTo(trail(&["Videos", "Harbour film"]), Deed::Open),
+        &mut desk,
     );
-    assert!(!app.is_counting());
-    assert!(app.snapshot.is_stopped);
-}
 
-#[test]
-fn back_button_returns_to_previous_folder_in_history() {
-    let mut app = app_with(demo_snapshot(true));
-    let mut desk = Desk::default();
-
-    app.update(Message::EnterRow(0), &mut desk);
-
-    assert_eq!(app.trail, [OsString::from("Videos")]);
-
-    app.update(Message::EnterRow(0), &mut desk);
-
-    assert_eq!(
-        app.trail,
-        [OsString::from("Videos"), OsString::from("Harbour film")]
-    );
+    assert_eq!(app.trail, trail(&["Videos", "Harbour film"]));
 
     app.update(Message::Back, &mut desk);
 
-    assert_eq!(app.trail, [OsString::from("Videos")]);
+    assert!(app.trail.is_empty());
+
+    app.trail = trail(&["Videos"]);
+    app.update(Message::Back, &mut desk);
+
+    assert!(app.trail.is_empty());
+}
+
+#[test]
+fn a_second_press_on_a_part_opens_it_however_deep_it_lies_and_the_middle_goes_up() {
+    let mut window = window_of(home());
+    let film = ["Videos", "Harbour film"];
+
+    press(&mut window, &film, PointerButton::Left);
+
+    assert!(window.app().trail.is_empty());
+
+    press(&mut window, &film, PointerButton::Left);
+
+    assert_eq!(window.app().trail, trail(&film));
+
+    window.says(Message::Nothing);
+
+    let middle = window.app().rings.borrow().middle();
+    let pressed = Input::Pressed(middle, PointerButton::Left);
+
+    heard(window.app_mut(), pressed, &mut Desk::default());
+
+    assert_eq!(window.app().trail, trail(&["Videos"]));
+}
+
+#[test]
+fn a_right_click_chooses_the_part_and_keeps_several_that_were_chosen() {
+    let mut window = window_of(home());
+
+    assert_eq!(
+        press(&mut window, &["Games"], PointerButton::Right),
+        Heeded::Anew
+    );
+    assert_eq!(window.app().chosen, [trail(&["Games"])]);
+
+    window.app_mut().chosen = vec![trail(&["Games"]), trail(&["Photos"])];
+    press(&mut window, &["Photos"], PointerButton::Right);
+
+    assert_eq!(window.app().chosen.len(), 2);
+}
+
+#[test]
+fn a_pointer_within_one_part_draws_nothing_anew_and_details_come_once_it_rests() {
+    let mut window = window_of(home());
+    let mut desk = Desk::default();
+    let (x, y) = place_of(window.app(), &["Games"]);
+
+    let first = heard(window.app_mut(), Input::Pointed(Some((x, y))), &mut desk);
+
+    window.says(Message::Nothing);
+
+    let again = heard(
+        window.app_mut(),
+        Input::Pointed(Some((x + 1.0, y))),
+        &mut desk,
+    );
+
+    assert_eq!((first, again), (Heeded::Anew, Heeded::AsBefore));
+    assert!(matches!(
+        window.app().rings.borrow().lit,
+        Some(Hit::Part(_))
+    ));
+    assert!(!window.app().is_detailed);
+
+    heard(window.app_mut(), Input::Rested((x + 1.0, y)), &mut desk);
+
+    assert!(window.app().is_detailed);
+
+    assert_eq!(
+        heard(window.app_mut(), Input::Pointed(None), &mut desk),
+        Heeded::Anew
+    );
+    assert!(!window.app().is_detailed);
+}
+
+#[test]
+fn what_is_searched_for_is_found_at_any_depth_with_the_largest_first() {
+    let mut app = app_with(home());
+    let mut desk = Desk::default();
+
+    app.update(Message::Seek("HARBOUR".to_owned()), &mut desk);
+
+    let found: Vec<_> = app
+        .found
+        .iter()
+        .map(|found| (found.shown.as_str(), found.lies_in.as_str()))
+        .collect();
+
+    assert_eq!(
+        found,
+        [
+            ("Harbour film", "Videos"),
+            ("harbour-site", "Projects"),
+            ("harbour-film-4k.mov", "Videos › Harbour film › Exports"),
+        ]
+    );
+
+    app.chosen = vec![app.found[2].trail.clone()];
+    app.update(Message::OpensWhatIsFound, &mut desk);
+
+    assert_eq!(app.trail, trail(&["Videos", "Harbour film", "Exports"]));
+    assert_eq!(app.chosen[0].last().unwrap(), "harbour-film-4k.mov");
+}
+
+#[test]
+fn rows_are_put_in_order_by_name_and_keep_their_colour() {
+    let mut app = app_with(home());
+
+    app.order = Order::Name;
+
+    let rows: Vec<_> = app
+        .rows()
+        .into_iter()
+        .map(|row| (row.shown, row.tone))
+        .collect();
+
+    assert_eq!(rows[0], ("Caches".to_owned(), 5));
+    assert_eq!(rows[5], ("Videos".to_owned(), 0));
+    assert_eq!(rows[6].0, "9 smaller items");
+}
+
+#[test]
+fn nothing_wakes_while_it_rests() {
+    for snapshot in [home(), half_counted_home(), empty_home()] {
+        let mut window = window_of(snapshot);
+
+        assert_eq!(window.app().catches_up_at(), None);
+        assert!(!window.app_mut().catches_up());
+    }
+}
+
+#[test]
+fn the_rings_turn_from_where_they_were_and_then_rest() {
+    let mut window = window_of(a_large_tree());
+
+    window.app_mut().trail = trail(&["F 1"]);
+    window.app_mut().is_turned_from(Vec::new(), 0.0);
+
+    assert!(window.app().catches_up_at().is_some());
+
+    let mut pictures = 0;
+
+    while window.app().catches_up_at().is_some() {
+        std::thread::sleep(Duration::from_millis(8));
+        window.hears_what_is_posted();
+        pictures += 1;
+    }
+
+    assert!((5..80).contains(&pictures), "{pictures}");
+    assert!(window.app().before().is_none());
+}
+
+#[test]
+fn everything_is_reached_and_named_with_the_keyboard() {
+    let mut window = window_of(home());
+
+    window.app_mut().chosen = vec![trail(&["Videos"])];
+    window.says(Message::Nothing);
+
+    let walked = window.walks_by_keys();
+
+    assert_eq!(walked.nameless, Vec::<String>::new());
+    assert_eq!(walked.unreached, Vec::<String>::new());
+    assert!(walked.stops > 8, "{}", walked.stops);
 }

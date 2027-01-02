@@ -1,38 +1,21 @@
 use std::{
+    f32::consts::TAU,
     rc::Rc,
     time::{Duration, Instant},
 };
 
 use vde_core::Rgb;
 use vde_toolkit::{
-    Area, Button, Drawn, Element, Ground, Text, Tone, Wide,
-    widgets::{Icon, Moving, Size, Tint},
+    Area, Button, Drawn, Element, Text, Tone, Wide,
+    widgets::{Icon, Moving, Size, Sketch, Tint, mixed},
 };
 
-use crate::{app::Message, rings::ToneSlot};
+use crate::app::Message;
 
 pub type View = Element<Message>;
 
 pub fn plain(text: impl Into<String>) -> View {
     Element::text(text)
-}
-
-pub fn bold(text: impl Into<String>) -> View {
-    Element::Text(Text {
-        text: text.into(),
-        size: Size::Plain,
-        tone: Tone::Plain,
-        is_bold: true,
-    })
-}
-
-pub fn bold_toned(text: impl Into<String>, tone: Tone) -> View {
-    Element::Text(Text {
-        text: text.into(),
-        size: Size::Plain,
-        tone,
-        is_bold: true,
-    })
 }
 
 pub fn small(text: impl Into<String>, tone: Tone) -> View {
@@ -61,14 +44,6 @@ pub fn fill(key: impl Into<String>, inner: View) -> View {
     Area::of(key, inner).into()
 }
 
-pub fn fixed(key: impl Into<String>, wide: f32, inner: View) -> View {
-    Area {
-        wide: Wide::Fixed(wide),
-        ..Area::of(key, inner)
-    }
-    .into()
-}
-
 pub fn snug(key: impl Into<String>, inner: View) -> View {
     Area {
         wide: Wide::Snug,
@@ -81,26 +56,6 @@ pub fn stacked(all: Vec<View>) -> View {
     Element::stacked(all)
 }
 
-pub fn rule() -> View {
-    Element::Drawn(Drawn {
-        wide: None,
-        tall: 1.0,
-        draw: Rc::new(|rect, on| {
-            let line = on.wear.line;
-
-            on.fill(rect, line, 0.0);
-        }),
-    })
-}
-
-pub fn spacer(wide: f32) -> View {
-    Element::Drawn(Drawn {
-        wide: Some(wide),
-        tall: 1.0,
-        draw: Rc::new(|_, _| {}),
-    })
-}
-
 pub fn button(text: impl Into<String>, icon: Option<Icon>, means: Option<Message>) -> View {
     Element::Button(Button {
         text: text.into(),
@@ -110,69 +65,7 @@ pub fn button(text: impl Into<String>, icon: Option<Icon>, means: Option<Message
     })
 }
 
-pub fn sign_button(sign: Icon, told: impl Into<String>, means: Option<Message>) -> View {
-    Element::icon(sign, means).told(told)
-}
-
-pub fn action_button(
-    key: impl Into<String>,
-    sign: Icon,
-    text: &str,
-    means: Option<Message>,
-) -> View {
-    let tone = if means.is_some() {
-        Tone::Plain
-    } else {
-        Tone::Faint
-    };
-    let words = Element::row(vec![icon(sign, 14.0, tone), Element::toned(text, tone)]);
-    let area = Area {
-        ground: Ground::Button,
-        wide: Wide::Snug,
-        around: (9.0, 4.0),
-        least: 28.0,
-        means,
-        ..Area::of(key, words)
-    };
-
-    if area.means.is_some() {
-        area.into()
-    } else {
-        Element::Dimmed(Box::new(area.into()))
-    }
-}
-
-pub fn dangerous(
-    key: impl Into<String>,
-    sign: Icon,
-    text: &str,
-    means: Option<Message>,
-    told: Option<String>,
-) -> View {
-    let tone = if means.is_some() {
-        Tone::Danger
-    } else {
-        Tone::Faint
-    };
-    let words = Element::row(vec![icon(sign, 14.0, tone), Element::toned(text, tone)]);
-    let area = Area {
-        ground: Ground::Button,
-        wide: Wide::Snug,
-        around: (9.0, 4.0),
-        least: 28.0,
-        means,
-        told,
-        ..Area::of(key, words)
-    };
-
-    if area.means.is_some() {
-        area.into()
-    } else {
-        Element::Dimmed(Box::new(area.into()))
-    }
-}
-
-pub fn colour_of(tone: Tone, wear: &vde_toolkit::theme::Wear) -> Rgb {
+fn colour_of(tone: Tone, wear: &vde_toolkit::theme::Wear) -> Rgb {
     match tone {
         Tone::Plain => wear.text,
         Tone::Faint => wear.faint,
@@ -195,63 +88,86 @@ pub fn icon(sign: Icon, side: f32, tone: Tone) -> View {
     })
 }
 
-pub fn orbit(side: f32) -> View {
+pub fn tinted(sign: Icon, side: f32, place: usize) -> View {
     Element::Drawn(Drawn {
         wide: Some(side),
         tall: side,
         draw: Rc::new(move |rect, on| {
-            let side = on.of(side);
+            let (ink, behind) = (on.wear.sign_of_a_ring(place), on.wear.bar);
 
-            on.moving(Moving::Orbit {
-                rect: rect.centered(side, side),
-                tint: Tint::solid(on.wear.faint),
-            });
+            on.icon_within(rect, side, sign, ink, behind);
         }),
     })
 }
 
-pub fn swatch(tone: ToneSlot, is_folded: bool) -> View {
+fn circle(draw: impl Fn((f32, f32), &mut Sketch<'_>) + 'static) -> View {
+    const SIDE: f32 = 24.0;
+
     Element::Drawn(Drawn {
-        wide: Some(10.0),
-        tall: 10.0,
+        wide: Some(SIDE),
+        tall: SIDE,
         draw: Rc::new(move |rect, on| {
-            let side = on.of(10.0);
-            let colour = if is_folded {
-                on.wear.lifted
-            } else {
-                tone.ring1_colour(on.wear)
-            };
+            let center = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
 
-            on.fill(rect.centered(side, side), colour, on.of(3.0));
+            draw(center, on);
         }),
     })
 }
 
-pub fn scan_rail(is_counting: bool) -> View {
-    if !is_counting {
-        return Element::Drawn(Drawn {
-            wide: None,
-            tall: 0.0,
-            draw: Rc::new(|_, _| {}),
-        });
-    }
+pub fn small_rings(parts: Vec<u64>) -> View {
+    const INNER: f32 = 7.25;
+    const OUTER: f32 = 11.75;
+    const BESIDE: f32 = 0.5;
 
-    Element::Drawn(Drawn {
-        wide: None,
-        tall: 2.0,
-        draw: Rc::new(|rect, on| {
-            let wear = *on.wear;
+    circle(move |center, on| {
+        let scale = on.measure.scale;
+        let radii = (INNER * scale, OUTER * scale);
+        let whole = parts.iter().sum::<u64>();
 
-            on.fill(rect, wear.bar, 0.0);
-            on.fill(
-                vde_toolkit::widgets::Rect {
-                    width: (rect.width * 0.56).round(),
-                    ..rect
-                },
-                wear.accent,
-                0.0,
-            );
-        }),
+        if whole == 0 {
+            let empty = mixed(on.wear.raised, on.wear.text, 0.15);
+
+            on.wedge(center, radii, (0.0, TAU), empty);
+            return;
+        }
+
+        let mut start = 0.0;
+
+        for (place, part) in parts.iter().enumerate() {
+            let sweep = (*part as f64 / whole as f64) as f32 * TAU;
+            let aside = (BESIDE * scale).min(sweep * radii.0 * 0.3);
+            let colour = on.wear.of_a_ring(place);
+
+            on.part_of_a_ring(center, radii, (start, sweep), (0.0, aside), colour);
+            start += sweep;
+        }
+    })
+}
+
+pub fn filled_ring(share: f32, is_nearly_full: bool) -> View {
+    const INNER: f32 = 7.5;
+    const OUTER: f32 = 11.5;
+    const ROUND: f32 = 1.8;
+    const LEAST: f32 = 0.05;
+
+    circle(move |center, on| {
+        let scale = on.measure.scale;
+        let radii = (INNER * scale, OUTER * scale);
+        let track = mixed(on.wear.raised, on.wear.text, 0.15);
+        let used = if is_nearly_full {
+            on.wear.warning
+        } else {
+            mixed(on.wear.raised, on.wear.text, 0.55)
+        };
+
+        on.wedge(center, radii, (0.0, TAU), track);
+        on.part_of_a_ring(
+            center,
+            radii,
+            (0.0, share.clamp(LEAST, 1.0) * TAU),
+            (ROUND * scale, 0.0),
+            used,
+        );
     })
 }
 

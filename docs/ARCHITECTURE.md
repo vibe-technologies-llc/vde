@@ -2408,10 +2408,18 @@ followed through `holders` in `/sys/class/block` (`machine.rs`).
 
 ## What fills a drive
 
-`vde-space` shows what fills a drive or a folder as concentric GPU-drawn rings (`Shape::Wedge` / `Paint::Wedge`) beside a sorted breakdown list.
+`vde-space` shows what fills a drive or a folder as five rings (`Shape::Wedge`) that are the whole page, beside a list of what lies in the folder.
 
+- **One layout for what rests and what turns** (`rings.rs`). The tree is always laid out from its root, and an `Eye` says which share of the circle and how deep it is looked at. Opening a folder moves the eye from
+  where it was to where that folder is the whole circle, so every part goes from its old place to its new one. The eye goes by a `Spring` of the toolkit, and nothing wakes once it is there.
+- **Never more parts than can be seen.** Children are sorted by size, so the first of which less than 1.5 would be seen takes all after it into one part. What lies outside of the eye is not walked.
+- **A wedge costs only the pixels it covers.** `Shape::Wedge` names the square around its whole circle, and the vertex shader (`shape_corner`) draws only the box around the wedge itself. A filled wedge with a `dash`
+  has corners as round as that, and one with an `edge` below 0 leaves as much free at both sides: `Sketch::part_of_a_ring` writes both.
+- **The colours of the rings are those of `vde-theme`** (`rings.rs` there): the first is the accent, the others lie at fixed angles from it, and each ring further out is nearer to the ground. Words on them are made
+  legible at 4.5 whatever lies under them.
+- **The pointer is heard by the app itself**, through `App::hears`. Only another part under it draws anew.
 - **Counting never holds up the window.** Worker threads read entries relative to open directory descriptors (`RawDir`, `statat` with `SYMLINK_NOFOLLOW`, `openat2` with `NO_SYMLINKS | BENEATH | NO_XDEV`), count disk blocks, count hard links once via sharded inode tracking, skip other filesystems unless asked for, record unreadable folders by count and name, fold small children to keep memory bounded, and send snapshots about four times a second.
-- **What is found can be acted on at once.** Drilled folders, "Show in Files" (`vde-files --show`), and undoable "Put in bin" (`vde-work::Work::Bin` / `Work::Undo`) work while scanning and once finished.
+- **What is found can be acted on at once.** Drilled folders, "Show in Files" (`vde-files --show`), and undoable "Move to trash", of several at once (`vde-work::Work::Bin` / `Work::Undo`), work while scanning and once finished.
 
 ## What runs
 
