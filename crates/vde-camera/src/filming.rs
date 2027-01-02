@@ -171,13 +171,16 @@ impl Film {
             }
 
             if let Some(sound) = &reel.sound {
-                sound.is_silenced(is_silent.load(Ordering::Relaxed));
+                sound.is_silenced(0, is_silent.load(Ordering::Relaxed));
             }
 
             told(Reached::Going {
                 bytes: reel.bytes,
                 left: room.and_then(|room| reel.lasts(room - KEPT_FREE)),
-                loudness: reel.sound.as_ref().map_or(0.0, Sound::loudness),
+                loudness: reel
+                    .sound
+                    .as_ref()
+                    .map_or(0.0, |sound| sound.loudest_since_last_asked(0)),
             });
         }
 
