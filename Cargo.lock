@@ -4399,6 +4399,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-printing"
+version = "0.1.0"
+dependencies = [
+ "futures-core",
+ "parking_lot 0.13.0",
+ "rustix",
+ "thiserror 2.0.30",
+ "zbus",
+]
+
+[[package]]
 name = "vde-programs"
 version = "0.1.0"
 dependencies = [

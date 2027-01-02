@@ -35,6 +35,7 @@ const ALLOWED: Allowed<'static> = &[
         ],
     ),
     ("vde-holds", &[]),
+    ("vde-printing", &[]),
     (
         "vde-session",
         &["vde-config", "vde-core", "vde-greet", "vde-supervisor"],

@@ -1787,6 +1787,7 @@ vde-status            sound and how it is played, network, Bluetooth, battery an
 vde-search            what the start menu and the search find beside programs: sums, settings, files, commands, ways to leave
 vde-holds             containers, images, volumes and networks of Podman and Docker, seen and steered over their sockets; no window
 vde-faces             installed fonts understood, cached, inspected apart, installed, disabled via fontconfig and removed; no window
+vde-printing          printers, their jobs and their usual choices, seen and steered through CUPS over its socket; no window
 vde-sums              a sum as a person types it, with units, reckoned exactly where it can be; no drawing
 vde-sqlite            SQLite databases of other programs read, never written: a table whole, or a row and what an index has of a text;
                       for the cookies of Firefox in vde-fetch and the packages of RPM in vde-files
@@ -1918,6 +1919,46 @@ closes its connection.
 
 The stand-in daemon of its tests answers over a real socket. The ignored test in `tests/real_podman.rs` runs a Podman of its own, in a folder that it removes
 again, and never the person's.
+
+## Printers
+
+`vde-printing` sees and steers printers through CUPS, and knows no window. It speaks IPP 2.0 inside a small HTTP/1.1 client of its own, over the Unix socket
+`/run/cups/cups.sock` or another absolute path that `CUPS_SERVER` names, and never to a print service on another computer. Calls block; whatever goes on is
+listened to on a thread of its own and ends when its `Listening` is dropped. There is no async runtime beside the one `zbus` brings.
+
+- **IPP is encoded and read here**, not by the crate `ipp`. Of a collection with several values in one member, 8.0 of that crate loses what follows; it knows no
+  bound on depth or number, and dropping 100 000 nested collections overflows its stack. Here the body (16 MiB), the values, the depth (16), every text and the
+  time of an answer are bounded, control characters and those that turn a line around are taken out, and a value of the wrong kind costs only itself.
+- **Nothing fails where there is no CUPS**: lists are empty, and `service` tells one that is not installed from one that does not run. A socket that wakes it
+  counts as running. Starting or installing it is left out.
+- **Who may is decided by CUPS.** Every request names the person by `PeerCred`, which CUPS checks against the socket, so a member of its `SystemGroup` is never
+  asked for a password. Where that way is switched off, the certificate CUPS lays out for that group is shown instead. Any other refusal is `SignInNeeded`; the
+  crate neither asks for a password nor knows one. A person's own jobs, choices and default need no rights.
+- **What is usual has two owners.** `For::Me` writes `~/.cups/lpoptions`, which every program that prints through the library of CUPS reads. Only the words that
+  are replaced change there, also where they were written as options of a PPD; each other line, option and remark stays byte for byte, and the file is replaced
+  at once with its rights kept. `For::Everyone` asks CUPS. One's own goes before `/etc/cups/lpoptions`, which is read and never written, and that before the
+  service. `LPDEST` and `PRINTER` are not looked at.
+- **A choice of everyone is set twice**, as `lpadmin` does it: as an attribute, and as the default in the printer's PPD. CUPS answers with both, and its library
+  believes the last one for the sides, which is that of the PPD.
+- **A printer is added without a driver** (IPP Everywhere), never shared, by an address of `ipp`, `ipps` or `dnssd`. CUPS asks the printer itself meanwhile and
+  takes back one that it could not reach. A name that is taken is refused here first, because CUPS would change that printer and, on failure, remove it.
+- **CUPS cannot rename a printer.** `rename` changes what people call it. The name of the queue stays, and with it jobs, choices and what programs remember; a
+  program that shows the name of the queue goes on showing the old one.
+- **Printers around are found by Avahi, without rights.** CUPS looks only for an administrator and passes over what this computer itself announces, which is
+  where a USB printer behind `ipp-usb` stands. `look_as_cups_does` asks CUPS nevertheless, for printers that are plugged in and need a driver. Those are told
+  and not added. What Avahi told is added by its name, so that a new address of the printer breaks nothing; CUPS looks that name up by `nss-mdns`.
+- **News are asked for and not waited for**: CUPS answers `Get-Notifications` at once, whatever is asked. So a subscription is asked every 2 seconds while
+  things happen and every 5 at rest, which in a minute cost neither side 10 ms of processor time. The notifier over D-Bus would save that and tells everybody
+  on the system bus the names of all documents. Each time the last event already seen is asked for too, so that its absence tells of events lost or of a CUPS
+  that began again. As long as somebody listens, a CUPS that would end itself when idle stays awake.
+- **The job of another person** has no name and no owner where CUPS hides them, and is `Hidden`, not guessed at.
+- **Nothing of the person leaves the computer** but what CUPS sends to the printer. CUPS is told the name of their account and, for a test page, a title that the
+  caller words; the page itself has no words on it.
+
+The made-up CUPS of its tests answers over a real socket, from attributes written out in the tests and from `tests/bytes`, which CUPS 2.4.21 of Fedora 44 sent in
+a container; only the names of the account and of the computer were replaced. The ignored test in `tests/real_cups.rs` builds such a container from packages of
+the net, without a network of its own, and prints to the pretended printer that CUPS ships. It touches neither the print service nor the Podman of the person.
+Levels of ink and a printer on a USB cable were only tried against made-up answers.
 
 ## Sums
 
