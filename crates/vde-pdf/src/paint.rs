@@ -28,11 +28,11 @@ pub fn pages(
     marking: Rc<RefCell<Marking>>,
 ) -> Pen {
     Rc::new(move |rect, on| {
-        let floor = on.wear.floor;
+        let ground = on.wear.ground;
         let mut marking = marking.borrow_mut();
 
         lies_at.set(rect);
-        on.fill(rect, floor, 0.0);
+        on.fill(rect, ground, 0.0);
         marking.begins();
 
         for page in &drawn {
@@ -43,33 +43,54 @@ pub fn pages(
     })
 }
 
-pub fn thumb((wide, tall): (f32, f32), picture: Option<Picture>, paper: Option<Rgb>) -> Pen {
-    const AROUND: f32 = 7.0;
-
+pub fn page_preview(
+    (wide, tall): (f32, f32),
+    picture: Option<Picture>,
+    paper: Option<Rgb>,
+    radius: f32,
+) -> Pen {
     Rc::new(move |rect, on| {
-        let within = rect.inset(on.of(AROUND));
-        let share = (within.width / wide.max(1.0)).min(within.height / tall.max(1.0));
+        let share = (rect.width / wide.max(1.0)).min(rect.height / tall.max(1.0));
         let (width, height) = ((wide * share).round(), (tall * share).round());
-        let (thin, line) = (on.thin(), on.wear.line);
+        let (thin, line, round) = (on.thin(), on.wear.line, on.of(radius));
 
         let page = Rect::new(
-            (within.x + (within.width - width) / 2.0).round(),
-            (within.y + (within.height - height) / 2.0).round(),
+            (rect.x + (rect.width - width) / 2.0).round(),
+            (rect.y + (rect.height - height) / 2.0).round(),
             width.max(1.0),
             height.max(1.0),
         );
 
-        on.fill(page.inset(-thin), line, 0.0);
-        on.fill(page, paper.unwrap_or(WHITE), 0.0);
+        on.fill(page, paper.unwrap_or(WHITE), round);
 
         if let Some(picture) = &picture {
-            on.shapes.push(Shape::Picture {
-                rect: page,
-                picture: picture.clone(),
-                opacity: 1.0,
-            });
+            rounded_picture((page, picture), (round, on.wear.raised), on);
         }
+
+        on.border(page, line, round, thin);
     })
+}
+
+pub fn rounded_picture(
+    (rect, picture): (Rect, &Picture),
+    (round, behind): (f32, Rgb),
+    on: &mut Sketch<'_>,
+) {
+    let outer = on.clip_within(rect);
+    let past_the_corner = (round / 2.0).ceil();
+
+    on.shapes.push(Shape::Picture {
+        rect,
+        picture: picture.clone(),
+        opacity: 1.0,
+    });
+    on.border(
+        rect.inset(-past_the_corner),
+        behind,
+        round + past_the_corner,
+        past_the_corner,
+    );
+    on.clip_to(outer);
 }
 
 fn draw_a_page(
@@ -79,8 +100,6 @@ fn draw_a_page(
     marking: &mut Marking,
     on: &mut Sketch<'_>,
 ) {
-    const SHADE: f32 = 10.0;
-    const DARKNESS: f32 = 0.22;
     const ROUND: f32 = 2.0;
     const EDGE: f32 = 1.5;
 
@@ -92,7 +111,6 @@ fn draw_a_page(
     let (thin, accent, warning) = (on.thin(), on.wear.accent, on.wear.warning);
     let (line, round) = (on.wear.line, on.of(ROUND));
 
-    on.shade(whole, on.of(SHADE), DARKNESS);
     on.fill(whole.inset(-thin), line, 0.0);
     on.fill(whole, paper, 0.0);
 
@@ -182,7 +200,6 @@ fn as_bright_as_paper(colour: Rgb) -> Rgb {
 fn draw_what_cannot_be_shown(whole: Rect, paper: Rgb, on: &mut Sketch<'_>) {
     const SIGN: f32 = 28.0;
     const BELOW: f32 = 30.0;
-
     const TOWARDS_THE_INK: f32 = 0.62;
 
     let ink = if paper == WHITE { BLACK } else { WHITE };

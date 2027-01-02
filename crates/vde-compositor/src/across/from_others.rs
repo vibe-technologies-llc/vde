@@ -173,11 +173,11 @@ impl<Of> FromOthers<Of> {
             .map(|fence| fence.0.as_fd())
     }
 
-    pub fn goes_without(&mut self, surface: SurfaceId, copying: Option<&Error>) {
+    pub fn goes_without(&mut self, surface: SurfaceId, copying: Option<&Error>) -> Option<Lacking> {
         let lacked = self.lacking.remove(&surface);
-        let why = lacked.and_then(|lacked| lacked.why);
+        let why = lacked.as_ref().and_then(|lacked| lacked.why.as_ref());
 
-        if let Some(error) = copying.or(why.as_ref())
+        if let Some(error) = copying.or(why)
             && self.warned_of.insert(surface)
         {
             tracing::warn!(
@@ -185,6 +185,8 @@ impl<Of> FromOthers<Of> {
                 "a program's picture is not shown"
             );
         }
+
+        lacked
     }
 
     pub fn lets_go_of(&mut self, surface: SurfaceId) {

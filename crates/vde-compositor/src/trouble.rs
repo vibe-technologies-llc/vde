@@ -51,6 +51,14 @@ impl Trouble {
             .filter(|tries_at| *tries_at > now)
     }
 
+    pub fn tries_again_at(&self) -> Option<Duration> {
+        self.failing.map(|failing| failing.tries_at)
+    }
+
+    pub const fn is_failing(&self) -> bool {
+        self.failing.is_some()
+    }
+
     pub const fn is_without_blur(&self) -> bool {
         self.failing.is_some() || self.plain_until.is_some()
     }
@@ -119,6 +127,24 @@ mod tests {
             .collect();
 
         assert_eq!(pauses, [100, 200, 400, 800, 1600, 2000, 2000, 2000]);
+    }
+
+    #[test]
+    fn a_try_that_is_overdue_is_still_known_until_it_was_made() {
+        let mut trouble = Trouble::default();
+
+        assert_eq!(trouble.tries_again_at(), None);
+        assert!(!trouble.is_failing());
+
+        trouble.failed(ms(0));
+
+        assert!(trouble.is_failing());
+        assert_eq!(trouble.waits_until(ms(5000)), None);
+        assert_eq!(trouble.tries_again_at(), Some(ms(100)));
+
+        trouble.succeeded(ms(5000));
+
+        assert_eq!(trouble.tries_again_at(), None);
     }
 
     #[test]

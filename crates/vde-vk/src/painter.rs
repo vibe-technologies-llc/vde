@@ -191,7 +191,7 @@ impl<'a> Stroke<'a> {
     pub(crate) fn shown(&self) -> Option<(u64, u64)> {
         match self {
             Self::Quad(_) | Self::Within(_) | Self::Round(_) | Self::Blurred(_) => None,
-            Self::Letter { sheet, .. } | Self::Text { sheet, .. } => Some((sheet.number, 0)),
+            Self::Letter { sheet, .. } | Self::Text { sheet, .. } => Some((sheet.number(), 0)),
 
             Self::Picture {
                 texture, content, ..
@@ -199,7 +199,7 @@ impl<'a> Stroke<'a> {
             | Self::Yuv {
                 texture, content, ..
             } => Some(content.map_or_else(
-                || (texture.number, texture.version()),
+                || (texture.number(), texture.version()),
                 |content| (content.source, content.version),
             )),
         }

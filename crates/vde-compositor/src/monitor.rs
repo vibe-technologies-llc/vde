@@ -720,6 +720,12 @@ impl Monitor {
         is_free.then(|| self.third_drawn_at + THIRD_IS_KEPT_FOR)
     }
 
+    pub fn lets_go_of_what_it_can_spare(&mut self, now: Duration) {
+        if self.lets_go_of_the_third_at().is_some() {
+            self.goes_without_a_third(now);
+        }
+    }
+
     pub fn lets_go_of_the_third(&mut self, now: Duration) -> Result<()> {
         if self.lets_go_of_the_third_at().is_some_and(|at| at <= now) {
             self.easel.lets_go_of_the_third()?;
@@ -1452,6 +1458,14 @@ impl Monitor {
             Ok(()) => {}
 
             Err(error) if error.is_for_want_of_the_screen() => return Err(error.into()),
+
+            Err(error) if error.is_for_want_of_memory() => {
+                if was_drawn_before {
+                    self.was_refused_what_waited(place, now);
+                }
+
+                return Err(error.into());
+            }
 
             Err(_) if let Some(Whole::AsItIs(theirs)) = &whole => {
                 if let Some(spot) = self.spot_to_ask(theirs) {

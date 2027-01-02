@@ -1,7 +1,7 @@
 use std::{
     cell::{OnceCell, RefCell},
     collections::HashMap,
-    fmt, mem,
+    fmt,
     ops::Range,
     rc::Rc,
     sync::{
@@ -110,10 +110,8 @@ impl Sheet {
             height: side,
         };
 
-        static ERAS: AtomicU64 = AtomicU64::new(1);
-
         Ok(Self {
-            era: ERAS.fetch_add(1, Ordering::Relaxed),
+            era: next_era(),
             side,
             texture: Rc::new(Texture::new(pipelines, size, true)?),
             pixels: vec![0; side as usize * side as usize * BYTES_OF_A_PIXEL],
@@ -123,6 +121,17 @@ impl Sheet {
             unsent: 0..0,
             was_sent: false,
         })
+    }
+
+    fn is_begun_anew(&mut self) {
+        self.era = next_era();
+        self.pixels.fill(0);
+        self.spots.clear();
+        self.next = Point::default();
+        self.row = 0;
+        self.unsent = 0..0;
+        self.was_sent = false;
+        self.texture.is_for_something_else();
     }
 
     pub const fn texture(&self) -> &Rc<Texture> {
@@ -204,14 +213,12 @@ impl Sheet {
     }
 
     fn send(&mut self) -> Result<()> {
-        let unsent = mem::take(&mut self.unsent);
-
-        if unsent.is_empty() {
+        if self.unsent.is_empty() {
             return Ok(());
         }
 
-        let rows = if mem::replace(&mut self.was_sent, true) {
-            unsent.start as u32..unsent.end as u32
+        let rows = if self.was_sent {
+            self.unsent.start as u32..self.unsent.end as u32
         } else {
             0..self.side as u32
         };
@@ -224,6 +231,9 @@ impl Sheet {
             into.copy_from_slice(&pixels[from..from + into.len()]);
             Ok(())
         })?;
+
+        self.unsent = 0..0;
+        self.was_sent = true;
         Ok(())
     }
 
@@ -452,6 +462,7 @@ impl Letters {
             None => Sheet::new(&self.pipelines, Sheet::FIRST_SIDE)?,
         };
         let mut is_fresh = false;
+        let mut is_begun_anew = false;
 
         loop {
             let is_full = marks.iter().any(|mark| {
@@ -463,18 +474,36 @@ impl Letters {
                 break;
             }
 
-            sheet = Sheet::new(&self.pipelines, (sheet.side * 2).min(Sheet::LONGEST_SIDE))?;
+            match Sheet::new(&self.pipelines, (sheet.side * 2).min(Sheet::LONGEST_SIDE)) {
+                Ok(larger) => sheet = larger,
+
+                Err(error) if error.is_for_want_of_memory() && !is_begun_anew => {
+                    sheet.is_begun_anew();
+                    is_begun_anew = true;
+                }
+
+                Err(error) => {
+                    *kept = Some(sheet);
+                    return Err(error);
+                }
+            }
+
             is_fresh = true;
             marks = all();
         }
 
-        sheet.send()?;
-
-        let result = done(&sheet);
+        let sent = sheet.send();
+        let result = sent.map(|()| done(&sheet));
 
         *kept = Some(sheet);
-        Ok(result)
+        result
     }
+}
+
+fn next_era() -> u64 {
+    static ERAS: AtomicU64 = AtomicU64::new(1);
+
+    ERAS.fetch_add(1, Ordering::Relaxed)
 }
 
 pub(crate) fn pixels_of(points: f32, scale: f32) -> f32 {

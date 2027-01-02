@@ -319,7 +319,7 @@ impl<A: App> Window<A> {
                     self.comes_back(error)?;
                 }
 
-                Err(error) if error.is_of_a_lost_device() => self.draws_anew()?,
+                Err(error) if error.is_of_a_lost_device() => self.draws_anew_if_it_can()?,
 
                 Err(error) => return Err(error),
             }
@@ -330,11 +330,11 @@ impl<A: App> Window<A> {
         let is_leftward = mirror::is_leftward_now();
         let was_leftward = self.mirror.is_leftward;
 
-        let desired_states = if is_leftward {
+        let desired_states = self.face.stands_in(if is_leftward {
             mirror::states(self.real_states)
         } else {
             self.real_states
-        };
+        });
 
         if desired_states != self.face.extent.states {
             self.face.fits(
@@ -387,6 +387,10 @@ impl<A: App> Window<A> {
     fn goes_on(&mut self) -> Result<()> {
         let now = Instant::now();
 
+        for stage in self.stages() {
+            stage.may_try_again(now);
+        }
+
         self.sync_mirror();
         self.turned_around(Self::sync_mirror);
         self.listening.hears(&mut self.face, now);
@@ -431,7 +435,7 @@ impl<A: App> Window<A> {
         }
 
         if self.wire.is_told_of_its_card_anew() {
-            self.draws_anew()?;
+            self.draws_anew_if_it_can()?;
         }
 
         self.face.take_what_is_posted(now);
@@ -459,6 +463,34 @@ impl<A: App> Window<A> {
             .chain(self.submenus.iter().map(|submenu| &submenu.wire))
             .chain([&self.wire])
             .any(vde_wayland::Window::has_the_keys)
+    }
+
+    fn draws_anew_if_it_can(&mut self) -> Result<()> {
+        match self.draws_anew() {
+            Err(error) if error.may_pass() => {
+                let now = Instant::now();
+
+                for stage in self.stages() {
+                    stage.goes_without_a_frame(&error, now);
+                }
+
+                Ok(())
+            }
+
+            drawn => drawn,
+        }
+    }
+
+    fn stages(&mut self) -> impl Iterator<Item = &mut Stage> {
+        [&mut self.stage]
+            .into_iter()
+            .chain(self.behind.as_mut().map(|behind| &mut behind.stage))
+            .chain(
+                self.raised
+                    .iter_mut()
+                    .chain(&mut self.submenus)
+                    .map(|raised| &mut raised.stage),
+            )
     }
 
     fn draws_anew(&mut self) -> Result<()> {
@@ -771,22 +803,17 @@ impl<A: App> Window<A> {
             .raised
             .iter()
             .chain(&self.submenus)
-            .filter_map(|raised| {
-                raised
-                    .stage
-                    .moves_at
-                    .filter(|until| *until > now || raised.stage.can_draw())
-            });
+            .filter_map(|raised| raised.stage.goes_on_at(now));
         let of_the_frame = self
             .face
             .until(now)
             .into_iter()
-            .chain(self.stage.moves_at)
             .chain(self.is_to_be_lower().then_some(now))
             .chain(self.is_to_grow().then_some(now))
             .filter(|until| *until > now || can_draw);
 
         of_the_frame
+            .chain(self.stage.goes_on_at(now))
             .chain(of_the_menus)
             .chain(self.behind.as_ref().and_then(|behind| behind.moves_at(now)))
             .chain(self.touch.until())

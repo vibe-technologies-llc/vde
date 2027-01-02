@@ -40,6 +40,14 @@ impl Finding {
         self.hits.values().map(Vec::len).sum()
     }
 
+    pub fn hit_pages(&self) -> impl Iterator<Item = u32> + '_ {
+        self.hits.keys().copied()
+    }
+
+    pub fn current_page(&self) -> Option<u32> {
+        self.now.as_ref().map(|now| now.page)
+    }
+
     pub fn place(&self) -> Option<usize> {
         let now = self.now.as_ref()?;
         let before: usize = self

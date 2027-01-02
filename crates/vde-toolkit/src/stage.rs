@@ -9,9 +9,11 @@ use vde_wayland::{Brightness, Canvas, Shown, is_ready};
 use vde_widgets::{GrowsFrom, Moment, Mover, Shape, Stand, Tiles};
 
 use crate::{
-    error::Result,
+    app::own_name,
+    error::{Error, Result},
     glazing::{Glazed, Pane, glazed},
     sheets::{Asked, Sheets},
+    want::Want,
 };
 
 struct Drawing {
@@ -53,6 +55,7 @@ pub struct Stage {
     drawing: Option<Drawing>,
     sheets: Option<Sheets>,
     former: Vec<Sheets>,
+    want: Want,
     canvas: Canvas,
 }
 
@@ -67,6 +70,7 @@ impl Stage {
             drawing: None,
             sheets: None,
             former: Vec::new(),
+            want: Want::default(),
             canvas,
         }
     }
@@ -76,7 +80,33 @@ impl Stage {
     }
 
     pub const fn can_draw(&self) -> bool {
-        self.serial.is_some() && !self.awaits_a_frame && self.drawing.is_none()
+        self.serial.is_some()
+            && !self.awaits_a_frame
+            && self.drawing.is_none()
+            && self.want.tries_at().is_none()
+    }
+
+    pub fn may_try_again(&mut self, now: Instant) {
+        self.want.may_try_again(now);
+    }
+
+    pub fn goes_on_at(&self, now: Instant) -> Option<Instant> {
+        self.moves_at
+            .filter(|until| *until > now || self.can_draw())
+            .into_iter()
+            .chain(self.want.tries_at())
+            .min()
+    }
+
+    pub fn goes_without_a_frame(&mut self, error: &Error, now: Instant) {
+        if self.want.is_felt(now) {
+            eprintln!(
+                "{}: nothing new can be drawn now, and what was drawn last stays: {error}{}",
+                own_name(),
+                std::error::Error::source(error)
+                    .map_or_else(String::new, |why| format!(", because {why}"))
+            );
+        }
     }
 
     pub fn forget_what_is_drawn(&mut self) {
@@ -116,6 +146,29 @@ impl Stage {
         wire: &mut vde_wayland::Window,
         now: Instant,
     ) -> Result<bool> {
+        match self.drawn(picture, renderer, wire, now) {
+            Err(error) if error.may_pass() => {
+                self.goes_without_a_frame(&error, now);
+                renderer.lets_go_of_what_it_can_spare();
+                Ok(false)
+            }
+
+            Ok(true) => {
+                self.want.is_met();
+                Ok(true)
+            }
+
+            otherwise => otherwise,
+        }
+    }
+
+    fn drawn(
+        &mut self,
+        picture: &Picture<'_>,
+        renderer: &Renderer,
+        wire: &mut vde_wayland::Window,
+        now: Instant,
+    ) -> Result<bool> {
         let &Picture {
             shapes,
             size,
@@ -132,19 +185,19 @@ impl Stage {
             },
         );
 
-        if self
+        let fits = self
             .sheets
             .as_ref()
-            .is_some_and(|sheets| sheets.size != size || sheets.asked != asked)
-        {
-            self.former.extend(self.sheets.take());
+            .is_some_and(|sheets| sheets.size == size && sheets.asked == asked);
+
+        if !fits {
+            let made = Sheets::new(renderer, wire, size, self.format, asked)?;
+
+            self.former.extend(self.sheets.replace(made));
         }
 
-        let sheets = match &mut self.sheets {
-            Some(sheets) => sheets,
-            None => self
-                .sheets
-                .insert(Sheets::new(renderer, wire, size, self.format, asked)?),
+        let Some(sheets) = &mut self.sheets else {
+            return Ok(false);
         };
 
         if !sheets.has_a_free_one() {

@@ -77,6 +77,22 @@ pub fn visit(address: &str) -> Result<()> {
         .map_err(|source| Error::LinkNotOpened { source })
 }
 
+pub fn show_in_files(path: &std::path::Path) {
+    let said = said_to_a_new_program();
+
+    if let Some(mut files) = vde_programs::own("vde-files") {
+        files.command = files.command.replace("%f", "--show %f");
+
+        let _ = vde_programs::open(&files, &[path.to_path_buf()], &said);
+    } else if let Some(folder) = path.parent()
+        && let Some(entry) = Openers::load()
+            .of(vde_programs::FOLDER, &Mimes::load())
+            .first()
+    {
+        let _ = vde_programs::open(entry, &[folder.to_path_buf()], &said);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{heard, said_by, visit};

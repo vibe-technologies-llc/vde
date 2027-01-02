@@ -64,6 +64,7 @@ mod remote;
 mod representation;
 mod returning;
 mod ruling;
+mod running_out;
 mod sandbox;
 mod scaling;
 mod screencopy;
@@ -260,6 +261,7 @@ use self::{
     remote::Remotes,
     returning::Returning,
     ruling::Ruling,
+    running_out::RunningOut,
     sandbox::Gate,
     screens::Screen,
     seat::Seat,
@@ -421,6 +423,7 @@ pub struct Shell {
     foreign_managers: Vec<ForeignManager>,
     parts: Vec<ShellPart>,
     watchers: Vec<Watcher>,
+    running_out: RunningOut,
     sticking: Sticking,
     pagers: Vec<Pager>,
     inhibitors: Vec<Inhibitor>,
@@ -552,7 +555,7 @@ impl Shell {
         const ASKING: u32 = 3;
         const MACROS: u32 = 1;
         const PASSES: u32 = 2;
-        const SHELL: u32 = 9;
+        const SHELL: u32 = 10;
         const LOOKOUT: u32 = 6;
         const REGIONS: u32 = 2;
         const IDLE: u32 = 2;
@@ -651,6 +654,7 @@ impl Shell {
             foreign_managers: Vec::new(),
             parts: Vec::new(),
             watchers: Vec::new(),
+            running_out: RunningOut::default(),
             sticking: Sticking::default(),
             pagers: Vec::new(),
             inhibitors: Vec::new(),

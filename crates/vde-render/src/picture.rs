@@ -68,6 +68,10 @@ impl Picture {
         })
     }
 
+    pub(crate) fn is_used_elsewhere(&self) -> bool {
+        Rc::strong_count(&self.texture) > 1
+    }
+
     pub fn lent_by(&self, lender: Rc<dyn Any>) -> Self {
         Self {
             texture: Rc::clone(&self.texture),

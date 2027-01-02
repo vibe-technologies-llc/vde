@@ -37,6 +37,7 @@ mod profile;
 mod profiles;
 mod progress;
 mod pulse;
+mod quotas;
 mod radio;
 mod region;
 mod said;
@@ -100,6 +101,7 @@ pub use crate::{
     profiles::{PowerProfiles, Profiles},
     progress::Progress,
     pulse::{Answer as TunnelAnswer, Counts, Pulse, Pulses},
+    quotas::{Crossing, Quotas},
     region::{Region, RegionDeed, region},
     secret_agent::{KeepsVpnSecrets, KeyringStayedClosed, VpnReply, VpnSecret, VpnSignIn, Wanted},
     security_keys::{

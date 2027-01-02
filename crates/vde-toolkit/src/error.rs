@@ -27,6 +27,10 @@ impl Error {
         matches!(self, Self::Render(error) if error.is_of_a_lost_device())
     }
 
+    pub fn may_pass(&self) -> bool {
+        matches!(self, Self::Render(error) if error.may_pass())
+    }
+
     pub fn is_of_a_lost_connection(&self) -> bool {
         matches!(self, Self::Wayland(error) if error.is_of_a_lost_connection())
     }

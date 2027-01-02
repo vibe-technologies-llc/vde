@@ -725,6 +725,22 @@ impl<A: App> Face<A> {
         }
     }
 
+    pub fn stands_in(&self, told: States) -> States {
+        if !self.app.place().shows_cards() {
+            return told;
+        }
+
+        States {
+            tiled: Sides {
+                left: true,
+                right: true,
+                top: true,
+                bottom: true,
+            },
+            ..told
+        }
+    }
+
     pub fn fits(&mut self, mut extent: Extent, measure: Option<Measure>) {
         if self.is_apart() {
             self.extent = extent;
@@ -734,14 +750,7 @@ impl<A: App> Face<A> {
             return;
         }
 
-        if self.app.place().shows_cards() {
-            extent.states.tiled = Sides {
-                left: true,
-                right: true,
-                top: true,
-                bottom: true,
-            };
-        }
+        extent.states = self.stands_in(extent.states);
 
         if (extent.width, extent.height) != (self.extent.width, self.extent.height) {
             self.came_under = None;

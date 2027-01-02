@@ -18,6 +18,7 @@ mod focus;
 mod gate;
 mod gift;
 mod given;
+mod graphics_memory;
 mod hearing;
 mod icons;
 mod idle;
@@ -77,6 +78,7 @@ pub use crate::{
     gate::{Gate, Gated, Latch},
     gift::Gift,
     given::Files,
+    graphics_memory::GraphicsMemory,
     icons::{IconsLookElse, IconsWanted, KnowsPrograms, WindowIcon},
     idle::Idle,
     keyboard::{Keyboard, SetTo},

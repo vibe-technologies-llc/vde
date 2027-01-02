@@ -17,7 +17,7 @@ use vde_paged::{Document, Goal, Needle, Numbered, Tint};
 use vde_programs::{Dress, Mimes, own_icons};
 use vde_toolkit::{
     About, App, Command, Desk, Element, GridSaid, Leaf, Neighbour, OwnAsked, OwnSettings, Parcel,
-    Pick, PlaneMoved, Post, SettingsTab, TabAsked, TitleButton, Voiced,
+    Pick, PlaneMoved, Post, SettingsTab, Stroke as PadStroke, TabAsked, Voiced,
     config::{PageColours, PageFit, PageLayout, Settings},
     sheet::Change,
     theme::Appearance,
@@ -28,6 +28,7 @@ use vde_words::common;
 use vde_work::Watch;
 
 use crate::{
+    covers::{self, CoverKey},
     error::Error,
     marking::Marking,
     opening::{self, PDF},
@@ -38,17 +39,10 @@ use crate::{
 
 const A_LINE: f64 = 64.0;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Side {
-    #[default]
-    Contents,
-    Pages,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp {
-    changed: i64,
-    length: u64,
+    pub changed: i64,
+    pub length: u64,
     number: u64,
 }
 
@@ -71,11 +65,16 @@ pub enum Message {
     OpenLately(PathBuf),
     ShowLately,
     Lately(Vec<Lately>),
+    ShowInFiles(PathBuf),
+    RemoveLately(PathBuf),
+    UndoRemoveLately,
+    DismissUndo,
     Again,
     New,
     CloseTheTab,
     Turn(bool),
     Find,
+    FindText(String),
     Seek(String),
     MatchCase(bool),
     WholeWords(bool),
@@ -89,11 +88,9 @@ pub enum Message {
     PageBeside(i32),
     Closer(bool),
     Zoom(Zoom),
-    ShowTheSide(bool),
-    Side(Side),
-    SideWide(Option<f32>),
-    SeenThumbs,
-    PickedPage(Pick),
+    EdgeStroked(PadStroke),
+    EdgeLookedAt(bool),
+    ShowContents,
     PickedChapter(Pick),
     Unfolds(usize),
     Layout(PageLayout),
@@ -107,7 +104,6 @@ pub enum Message {
     Follow(Goal),
     Drawn(Option<Picture>, Option<Picture>, Option<Picture>),
     About,
-    Raise(&'static str),
     Changed(PathBuf),
     Failed(Arc<Error>),
     Own(OwnAsked),
@@ -130,21 +126,35 @@ pub struct Moved {
     sheet: Sheet,
 }
 
+#[derive(Clone, Debug)]
+pub struct RemovedLately {
+    pub path: PathBuf,
+    pub title: String,
+    pub left: Left,
+    pub cover: Option<Picture>,
+}
+
 pub struct Reader {
     pub tabs: Tabs,
     pub sheets: HashMap<TabId, Sheet>,
     pub own: OwnSettings,
-    pub side: Side,
+    pub is_editing_page: bool,
     pub typed_page: String,
+    pub page_edit_number: u64,
     pub finding_number: u64,
     pub lately: Vec<Lately>,
+    pub removed_lately: Option<RemovedLately>,
     pub big_icon: Option<Picture>,
     pub shows_the_password: bool,
     pub is_narrow: bool,
-    pub thumbs_seen: Rc<RefCell<Vec<u32>>>,
+    pub window_width: f32,
+    pub open_leaf: Option<&'static str>,
+    pub edge_hover: Option<f32>,
+    pub edge_rect: Rc<Cell<Rect>>,
     pub lies_at: Rc<Cell<Rect>>,
     pub marking: Rc<RefCell<Marking>>,
     pub places_at: Option<PathBuf>,
+    pub covers_at: Option<PathBuf>,
     pub is_still: bool,
     offers_lately: bool,
     icon: Option<Picture>,
@@ -152,7 +162,6 @@ pub struct Reader {
     opening: Vec<PathBuf>,
     arriving: Option<Moved>,
     watch: Option<Watch>,
-    post: Option<Post<Message>>,
 }
 
 impl Stamp {
@@ -187,17 +196,23 @@ impl Reader {
             tabs: Tabs::with(tab_called(words::start())),
             sheets: HashMap::new(),
             own: OwnSettings::new(),
-            side: Side::default(),
+            is_editing_page: false,
             typed_page: String::new(),
+            page_edit_number: 0,
             finding_number: 0,
             lately: Vec::new(),
+            removed_lately: None,
             big_icon: None,
             shows_the_password: false,
             is_narrow: false,
-            thumbs_seen: Rc::default(),
+            window_width: 1000.0,
+            open_leaf: None,
+            edge_hover: None,
+            edge_rect: Rc::default(),
             lies_at: Rc::default(),
             marking: Rc::default(),
             places_at: Places::place(),
+            covers_at: covers::folder(),
             is_still: false,
             offers_lately: false,
             icon: None,
@@ -205,7 +220,6 @@ impl Reader {
             opening: paths,
             arriving: None,
             watch: None,
-            post: None,
         }
     }
 
@@ -242,24 +256,6 @@ impl Reader {
 
     pub fn is_at_the_start(&self) -> bool {
         self.sheets.is_empty() && self.tabs.open().len() == 1
-    }
-
-    pub fn asks_for_thumbs(&self) -> impl Fn(u32) + 'static {
-        let (seen, post) = (Rc::clone(&self.thumbs_seen), self.post.clone());
-
-        move |page| {
-            let mut seen = seen.borrow_mut();
-
-            if seen.is_empty()
-                && let Some(post) = &post
-            {
-                post.send(Message::SeenThumbs);
-            }
-
-            if !seen.contains(&page) {
-                seen.push(page);
-            }
-        }
     }
 
     fn is_reading(&self) -> bool {
@@ -309,6 +305,7 @@ impl Reader {
         Looks {
             layout: settings.pdf.layout,
             tint,
+            is_narrow: self.is_narrow,
         }
     }
 
@@ -318,6 +315,8 @@ impl Reader {
 
     pub fn open(&mut self, path: PathBuf, desk: &Desk<Message>) {
         self.own.step_back();
+        self.is_editing_page = false;
+        self.edge_hover = None;
 
         let held = self
             .sheets
@@ -330,7 +329,9 @@ impl Reader {
             return;
         }
 
-        let paper = Paper::of(path.clone(), self.usual_zoom(), self.looks());
+        let mut paper = Paper::of(path.clone(), self.usual_zoom(), self.looks());
+
+        paper.wants_cover = self.covers_at.is_some();
 
         if self.sheet().is_some() {
             self.tabs.open_beside_the_focused(tab_called(&paper.name));
@@ -411,6 +412,7 @@ impl Reader {
     }
 
     fn is_told(&mut self, tab: TabId, life: u64, said: Numbered, desk: &mut Desk<Message>) {
+        let covers_at = self.covers_at.clone();
         let Some(sheet) = self.sheets.get_mut(&tab) else {
             return;
         };
@@ -427,6 +429,7 @@ impl Reader {
                         sheet.paper.document = Some(document);
                         sheet.paper.forgets_what_was_drawn();
                         sheet.paper.chosen = None;
+                        sheet.paper.cover_saved = false;
                     }
 
                     if let Some(left) = left {
@@ -435,6 +438,8 @@ impl Reader {
                 }
 
                 Numbered::Locked => {
+                    sheet.paper.was_locked = true;
+
                     if let Some((_, document)) = &sheet.next {
                         document.unlock(sheet.password.reveal());
                     }
@@ -453,6 +458,30 @@ impl Reader {
 
         if sheet.paper.life != life {
             return;
+        }
+
+        let cover_picture = match &said {
+            Numbered::Drawn(_, cut, picture)
+                if !sheet.paper.was_locked
+                    && !sheet.paper.cover_saved
+                    && sheet.paper.is_the_cover(cut) =>
+            {
+                Some(picture.clone())
+            }
+
+            _ => None,
+        };
+
+        if let (Some(picture), Some(folder), Some(stamp)) = (cover_picture, covers_at, sheet.stamp)
+        {
+            let key = CoverKey {
+                path: sheet.paper.path.clone(),
+                modified_nsec: stamp.changed,
+                length: stamp.length,
+            };
+
+            sheet.paper.cover_saved = true;
+            thread::spawn(move || covers::save(&folder, &key, &picture));
         }
 
         let is_opened = matches!(said, Numbered::Opened(_));
@@ -532,6 +561,8 @@ impl Reader {
 
     fn close(&mut self, tab: TabId, desk: &mut Desk<Message>) {
         self.keeps_the_places(&[tab]);
+        self.is_editing_page = false;
+        self.edge_hover = None;
 
         let was_at_the_start = self.is_at_the_start();
 
@@ -539,6 +570,10 @@ impl Reader {
 
         if self.tabs.open().len() > 1 {
             self.tabs.close(tab);
+
+            if self.sheet().is_none() {
+                self.recalls(desk);
+            }
         } else if was_at_the_start {
             desk.close();
         } else {
@@ -550,9 +585,12 @@ impl Reader {
 
     fn recalls(&self, desk: &Desk<Message>) {
         if let Some(place) = self.places_at.clone() {
+            let covers = self.covers_at.clone();
             let post = desk.post();
 
-            thread::spawn(move || post.send(Message::Lately(places::lately(&place))));
+            thread::spawn(move || {
+                post.send(Message::Lately(places::lately(&place, covers.as_deref())))
+            });
         }
     }
 
@@ -750,6 +788,7 @@ impl Reader {
     }
 
     fn opens_the_finding(&mut self) {
+        self.is_editing_page = false;
         self.finding_number += 1;
 
         if let Some(paper) = self.paper_mut().filter(|paper| paper.is_ready()) {
@@ -758,6 +797,19 @@ impl Reader {
             if !paper.finding.needle.text.is_empty() && paper.finding.count() == 0 {
                 paper.seeks_again();
             }
+        }
+    }
+
+    fn finds_text(&mut self, text: String) {
+        self.is_editing_page = false;
+        self.finding_number += 1;
+
+        if let Some(paper) = self.paper_mut().filter(|paper| paper.is_ready()) {
+            let mut needle = paper.finding.needle.clone();
+
+            needle.text = text;
+            paper.finding.is_open = true;
+            paper.seeks(needle);
         }
     }
 
@@ -777,12 +829,123 @@ impl Reader {
         }
     }
 
-    fn goes_to_the_typed(&mut self, desk: &mut Desk<Message>) {
+    fn starts_page_edit(&mut self) {
+        if let Some(paper) = self.paper_mut().filter(|paper| paper.is_ready()) {
+            let current = (paper.page() + 1).to_string();
+
+            paper.finding.is_open = false;
+            self.typed_page = current;
+            self.is_editing_page = true;
+            self.page_edit_number += 1;
+        }
+    }
+
+    fn goes_to_the_typed(&mut self) {
         let typed = self.typed_page.trim().parse::<u32>().ok();
 
         if let (Some(page), Some(paper)) = (typed.filter(|page| *page > 0), self.paper_mut()) {
             paper.jumps_to(page - 1, None);
-            desk.leave_the_leaf();
+        }
+
+        self.is_editing_page = false;
+    }
+
+    fn edge_fraction(&self, down: f32) -> f32 {
+        let height = self.edge_rect.get().height;
+        let margin = view::edge::MARGIN;
+
+        if height <= 2.0 * margin {
+            return down.clamp(0.0, 1.0);
+        }
+
+        ((down * height - margin) / (height - 2.0 * margin)).clamp(0.0, 1.0)
+    }
+
+    fn handles_edge_stroke(&mut self, stroke: PadStroke) {
+        match stroke {
+            PadStroke::Over { down, .. } => {
+                let fraction = self.edge_fraction(down);
+
+                self.edge_hover = Some(fraction);
+
+                if let Some(paper) = self.paper_mut().filter(|paper| paper.is_ready()) {
+                    let page = paper.page_of_fraction(fraction);
+
+                    if paper.small_picture(page).is_none() {
+                        paper.sees_the_thumbs(vec![page]);
+                    }
+                }
+            }
+
+            PadStroke::Begins { down, .. } | PadStroke::Goes { down, .. } => {
+                let fraction = self.edge_fraction(down);
+
+                self.edge_hover = Some(fraction);
+
+                if let Some(paper) = self.paper_mut().filter(|paper| paper.is_ready()) {
+                    paper.scrolls_to_fraction(fraction);
+
+                    let page = paper.page_of_fraction(fraction);
+
+                    if paper.small_picture(page).is_none() {
+                        paper.sees_the_thumbs(vec![page]);
+                    }
+                }
+            }
+
+            PadStroke::Ends => {}
+        }
+    }
+
+    fn removes_lately(&mut self, path: PathBuf, desk: &Desk<Message>) {
+        if let Some(place) = self.lately.iter().position(|entry| entry.path == path) {
+            let entry = self.lately.remove(place);
+
+            self.removed_lately = Some(RemovedLately {
+                path: entry.path.clone(),
+                title: entry.title,
+                left: entry.left,
+                cover: entry.cover,
+            });
+        }
+
+        if let Some(place) = self.places_at.clone() {
+            let (covers, post) = (self.covers_at.clone(), desk.post());
+
+            thread::spawn(move || {
+                if let (Some(folder), Some(key)) = (covers, CoverKey::of_path(&path)) {
+                    covers::forget(&folder, &key);
+                }
+
+                if let Err(error) = places::remove(&place, &path) {
+                    post.send(Message::Failed(Arc::new(error)));
+                }
+            });
+        }
+    }
+
+    fn restores_lately(&mut self, desk: &Desk<Message>) {
+        let Some(removed) = self.removed_lately.take() else {
+            return;
+        };
+
+        if let Some(place) = self.places_at.clone() {
+            let covers = self.covers_at.clone();
+            let post = desk.post();
+
+            thread::spawn(move || {
+                if let (Some(folder), Some(cover)) = (&covers, &removed.cover)
+                    && let Some(key) = CoverKey::of_path(&removed.path)
+                {
+                    covers::save(folder, &key, cover);
+                }
+
+                if let Err(error) = places::keep(&place, &[(removed.path, removed.left)]) {
+                    post.send(Message::Failed(Arc::new(error)));
+                } else {
+                    post.send(Message::Lately(places::lately(&place, covers.as_deref())));
+                }
+            });
         }
     }
 
@@ -816,6 +979,14 @@ impl Reader {
                 }
             }
 
+            Message::ShowInFiles(path) => {
+                thread::spawn(move || opening::show_in_files(&path));
+            }
+
+            Message::RemoveLately(path) => self.removes_lately(path, desk),
+            Message::UndoRemoveLately => self.restores_lately(desk),
+            Message::DismissUndo => self.removed_lately = None,
+
             Message::Again => {
                 let tab = self.focused();
 
@@ -831,6 +1002,8 @@ impl Reader {
 
             Message::New => {
                 self.own.step_back();
+                self.is_editing_page = false;
+                self.edge_hover = None;
 
                 if self.sheet().is_some() {
                     self.tabs
@@ -847,16 +1020,21 @@ impl Reader {
                 }
             }
 
-            Message::Turn(is_forward) => self.own.turn(
-                &mut self.tabs,
-                if is_forward {
-                    Neighbour::Next
-                } else {
-                    Neighbour::Previous
-                },
-            ),
+            Message::Turn(is_forward) => {
+                self.is_editing_page = false;
+                self.edge_hover = None;
+                self.own.turn(
+                    &mut self.tabs,
+                    if is_forward {
+                        Neighbour::Next
+                    } else {
+                        Neighbour::Previous
+                    },
+                );
+            }
 
             Message::Find => self.opens_the_finding(),
+            Message::FindText(text) => self.finds_text(text),
             Message::Seek(text) => self.seeks(|needle| needle.text = text),
             Message::MatchCase(minds) => self.seeks(|needle| needle.minds_case = minds),
             Message::WholeWords(whole) => self.seeks(|needle| needle.is_a_whole_word = whole),
@@ -874,7 +1052,9 @@ impl Reader {
             }
 
             Message::Dismiss => {
-                if let Some(paper) = self.paper_mut() {
+                if self.is_editing_page {
+                    self.is_editing_page = false;
+                } else if let Some(paper) = self.paper_mut() {
                     if paper.finding.is_open {
                         paper.finding.is_open = false;
                     } else {
@@ -883,9 +1063,9 @@ impl Reader {
                 }
             }
 
-            Message::GoTo => desk.raise(view::GO_TO),
+            Message::GoTo => self.starts_page_edit(),
             Message::PageTyped(typed) => self.typed_page = typed,
-            Message::GoThere => self.goes_to_the_typed(desk),
+            Message::GoThere => self.goes_to_the_typed(),
 
             Message::Back => {
                 if let Some(paper) = self.paper_mut() {
@@ -913,36 +1093,25 @@ impl Reader {
                 }
             }
 
-            Message::ShowTheSide(shows) => self.changes(
-                Change::by(move |settings| settings.pdf.shows_the_side = shows),
-                desk,
-            ),
-            Message::Side(side) => self.side = side,
+            Message::EdgeStroked(stroke) => self.handles_edge_stroke(stroke),
 
-            Message::SideWide(wide) => self.changes(
-                Change::by(move |settings| {
-                    settings.pdf.sidebar = wide.map(|wide| wide.round() as u32);
-                }),
-                desk,
-            ),
-
-            Message::SeenThumbs => {
-                let pages = std::mem::take(&mut *self.thumbs_seen.borrow_mut());
-
-                if let Some(paper) = self.paper_mut() {
-                    paper.sees_the_thumbs(pages);
+            Message::EdgeLookedAt(is_over) => {
+                if !is_over {
+                    self.edge_hover = None;
                 }
             }
 
-            Message::PickedPage(pick) => {
-                if let (Some(page), Some(paper)) = (view::picked(&pick), self.paper_mut()) {
-                    paper.is_led_by_the_side_to(page as u32, None);
-                }
-            }
+            Message::ShowContents => desk.raise(view::CONTENTS),
 
             Message::PickedChapter(pick) => {
+                let closes = matches!(pick, Pick::Open(_));
+
                 if let (Some(row), Some(paper)) = (view::picked(&pick), self.paper_mut()) {
                     paper.jumps_to_a_chapter(row);
+
+                    if closes {
+                        desk.leave_the_leaf();
+                    }
                 }
             }
 
@@ -998,7 +1167,6 @@ impl Reader {
             }
 
             Message::About => desk.show_the_about(),
-            Message::Raise(leaf) => desk.raise(leaf),
             Message::Changed(folder) => self.looks_again_in(&folder, desk),
             Message::Failed(error) => desk.say(error.to_string()),
 
@@ -1059,10 +1227,6 @@ impl App for Reader {
         }
     }
 
-    fn hides_the_tabs(&self) -> bool {
-        self.is_at_the_start() && self.own.tab() == SettingsTab::Closed
-    }
-
     fn about(&self) -> Option<About> {
         Some(About {
             name: words::pdf_reader(),
@@ -1079,16 +1243,20 @@ impl App for Reader {
         (!self.own.is_in_front()).then_some(Message::Own(OwnAsked::Open))
     }
 
-    fn title_buttons(&self) -> Vec<TitleButton<Message>> {
-        view::title_buttons(self)
-    }
-
     fn is_fitted(&mut self, width: f32, _: f32) -> bool {
         const NARROW: f32 = 620.0;
 
         let was_narrow = std::mem::replace(&mut self.is_narrow, width < NARROW);
+        let width_changed = (self.window_width - width).abs() >= 1.0;
 
-        was_narrow != self.is_narrow
+        self.window_width = width;
+
+        if was_narrow != self.is_narrow {
+            self.looks_as_chosen();
+            true
+        } else {
+            width_changed && self.sheet().is_none()
+        }
     }
 
     fn page(&self) -> String {
@@ -1101,8 +1269,8 @@ impl App for Reader {
 
     fn size(&self) -> Size {
         Size {
-            width: 980,
-            height: 860,
+            width: 1000,
+            height: 780,
         }
     }
 
@@ -1123,7 +1291,6 @@ impl App for Reader {
 
         let (changed, drawn) = (desk.post(), desk.post());
 
-        self.post = Some(desk.post());
         self.own.settled(&Settings::load().unwrap_or_default());
         self.watch = Watch::new(move |folder| changed.send(Message::Changed(folder)));
 
@@ -1178,15 +1345,22 @@ impl App for Reader {
     }
 
     fn is_a_list(&self, leaf: &str) -> bool {
-        leaf != view::LOOKS
+        leaf == view::CONTENTS
     }
 
     fn leaf_turned(&mut self, name: &'static str, is_open: bool, _: &mut Desk<Message>) {
         self.own.leaf_turned();
+        self.open_leaf = is_open.then_some(name);
 
-        if name == view::GO_TO && is_open {
-            self.typed_page.clear();
-            self.finding_number += 1;
+        if name == view::CONTENTS && is_open {
+            self.is_editing_page = false;
+
+            if let Some(paper) = self.paper_mut()
+                && let Some(chapter) = paper.chapter()
+                && let Some(contents) = &mut paper.contents
+            {
+                contents.reveal(chapter);
+            }
         }
     }
 
@@ -1237,7 +1411,6 @@ impl App for Reader {
 
         if self.is_reading() {
             let pdf = self.own.now().pdf;
-            let shows = pdf.shows_the_side;
             let colours = if self.are_pages_dark() {
                 PageColours::Original
             } else {
@@ -1252,12 +1425,20 @@ impl App for Reader {
             commands.extend([
                 new(Icon::Search, words::find(), Message::Find).on(control(letter('f'))),
                 new(Icon::Down, words::find_the_next(), Message::FindNext).on(control(letter('g'))),
+                new(Icon::Down, words::find_the_next(), Message::FindNext)
+                    .on(Chord::new(Modifiers::NONE, Key::Function(3))),
                 new(
                     Icon::Up,
                     words::find_the_one_before(),
                     Message::FindPrevious,
                 )
                 .on(both(letter('g'))),
+                new(
+                    Icon::Up,
+                    words::find_the_one_before(),
+                    Message::FindPrevious,
+                )
+                .on(Chord::new(Modifiers::SHIFT, Key::Function(3))),
                 new(Icon::Bend, words::go_to_a_page(), Message::GoTo).on(control(letter('l'))),
                 new(Icon::Back, words::back(), Message::Back)
                     .on(Chord::new(Modifiers::ALT, Key::Left)),
@@ -1284,16 +1465,6 @@ impl App for Reader {
                     Message::Zoom(Zoom::Fit(PageFit::ActualSize)),
                 )
                 .on(control(letter('0'))),
-                new(
-                    Icon::List,
-                    if shows {
-                        words::hide_the_side()
-                    } else {
-                        words::show_the_side()
-                    },
-                    Message::ShowTheSide(!shows),
-                )
-                .on(Chord::new(Modifiers::NONE, Key::Function(9))),
                 new(Icon::Halves, turned.0, Message::Layout(turned.1)),
                 new(
                     Icon::Moon,
@@ -1306,12 +1477,25 @@ impl App for Reader {
                 )
                 .on(control(letter('d'))),
                 new(Icon::Copy, common::copy(), Message::Copy).on(control(letter('c'))),
-                new(Icon::List, common::select_all(), Message::SelectAll).on(control(letter('a'))),
+                new(Icon::Letters, common::select_all(), Message::SelectAll)
+                    .on(control(letter('a'))),
             ]);
 
-            if self
-                .paper()
-                .is_some_and(|paper| paper.finding.is_open || paper.chosen.is_some())
+            if self.paper().is_some_and(|paper| paper.finding.is_open) {
+                commands.push(
+                    new(
+                        Icon::Up,
+                        words::find_the_one_before(),
+                        Message::FindPrevious,
+                    )
+                    .on(Chord::new(Modifiers::SHIFT, Key::Enter)),
+                );
+            }
+
+            if self.is_editing_page
+                || self
+                    .paper()
+                    .is_some_and(|paper| paper.finding.is_open || paper.chosen.is_some())
             {
                 commands.push(
                     new(Icon::Close, words::close_the_bar(), Message::Dismiss)
@@ -1329,8 +1513,18 @@ impl App for Reader {
     }
 
     fn sign_of_tab(&self, tab: TabId) -> Option<TabSign> {
-        self.sheets.get(&tab)?;
-        self.sign.clone().map(TabSign::Picture)
+        match self.sheets.get(&tab) {
+            Some(sheet) if matches!(sheet.paper.state, State::Locked { .. }) => {
+                Some(TabSign::Icon(Icon::Lock))
+            }
+
+            Some(_) => self
+                .sign
+                .clone()
+                .map(TabSign::Picture)
+                .or(Some(TabSign::Icon(Icon::Page))),
+            None => Some(TabSign::Icon(Icon::Page)),
+        }
     }
 
     fn can_give_away(&self, tab: TabId) -> bool {
@@ -1395,7 +1589,13 @@ impl App for Reader {
             TabAsked::Move(tab, place) => self.tabs.move_to(tab, place),
 
             TabAsked::Focus(tab) => {
+                self.is_editing_page = false;
+                self.edge_hover = None;
                 self.tabs.focus(tab);
+
+                if self.sheet().is_none() {
+                    self.recalls(desk);
+                }
             }
 
             TabAsked::OpenTheSettings | TabAsked::LeaveTheSettings => {}

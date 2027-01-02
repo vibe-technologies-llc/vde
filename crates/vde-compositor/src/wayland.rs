@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::net::sockopt::socket_peercred;
+use rustix::{io::Errno, net::sockopt::socket_peercred};
 use vde_config::Permitted;
 use vde_input::Keys;
 use vde_kin::{Kin, Names, Session, names_of};
@@ -17,12 +17,14 @@ use wayland_server::{Display, DisplayHandle};
 use crate::{
     error::{Error, Result},
     shell::{Guest, Shell, Visitor},
+    trouble::Trouble,
 };
 
 pub struct Wayland {
     pub shell: Shell,
     display: Display<Shell>,
     door: UnixListener,
+    crowding: Trouble,
     session: Session,
 }
 
@@ -39,8 +41,13 @@ impl Wayland {
                 .map_err(|source| Error::Keymap { source })?,
             display,
             door,
+            crowding: Trouble::default(),
             session: Session::of_this_process(),
         })
+    }
+
+    pub fn lets_in_again_at(&self, now: Duration) -> Option<Duration> {
+        self.crowding.waits_until(now)
     }
 
     pub fn door(&self) -> BorrowedFd<'_> {
@@ -51,23 +58,39 @@ impl Wayland {
         self.display.as_fd()
     }
 
-    pub fn let_in(&mut self) {
+    pub fn let_in(&mut self, now: Duration) {
         let Self {
             shell,
             display,
             door,
+            crowding,
             session,
         } = self;
         let mut handle = display.handle();
 
-        let_in_through(&mut handle, door, |client| {
+        let mut entered = let_in_through(&mut handle, door, |client| {
             shell.meets(who_is(session, client))
         });
 
         for gate in shell.gates() {
-            let_in_through(&mut handle, gate.listener(), |_| {
+            entered = entered.and(let_in_through(&mut handle, gate.listener(), |_| {
                 shell.meets(gate.visitor())
-            });
+            }));
+        }
+
+        match entered {
+            Ok(()) => {
+                crowding.succeeded(now);
+            }
+
+            Err(error) => {
+                if crowding.failed(now) {
+                    tracing::warn!(
+                        error = &error as &dyn std::error::Error,
+                        "no more programs are let in for now, which is tried again"
+                    );
+                }
+            }
         }
     }
 
@@ -125,7 +148,7 @@ fn let_in_through(
     handle: &mut DisplayHandle,
     door: &UnixListener,
     mut who: impl FnMut(&UnixStream) -> Visitor,
-) {
+) -> io::Result<()> {
     loop {
         let entered = door.accept().and_then(|(client, _)| {
             let visitor = who(&client);
@@ -135,17 +158,25 @@ fn let_in_through(
 
         match entered {
             Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+            Err(error) if is_for_want_of_room(&error) => return Err(error),
 
             Err(error) => {
                 tracing::warn!(
                     error = &error as &dyn std::error::Error,
                     "a program was not let in"
                 );
-                return;
+                return Ok(());
             }
         }
     }
+}
+
+fn is_for_want_of_room(error: &io::Error) -> bool {
+    matches!(
+        Errno::from_io_error(error),
+        Some(Errno::MFILE | Errno::NFILE | Errno::NOMEM | Errno::NOBUFS)
+    )
 }
 
 #[cfg(test)]
@@ -167,7 +198,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use rustix::process::getpid;
+    use rustix::process::{Resource, Rlimit, getpid, getrlimit, setrlimit};
     use vde_config::{Offered, PROTOCOLS, Permitted, Powers, Strangers};
     use vde_input::Keys;
     use vde_kin::Session;
@@ -283,7 +314,7 @@ mod tests {
                 heard: Heard::default(),
             };
 
-            wayland.let_in();
+            wayland.let_in(Duration::ZERO);
             program.talks_to(wayland);
             program
         }
@@ -356,6 +387,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn who_finds_no_room_at_the_door_waits_there_and_nobody_looks_all_the_time_meanwhile() {
+        const NOW: Duration = Duration::from_secs(1);
+
+        let doors = Doors(env::temp_dir().join(format!("vde-crowded-door-{}", process::id())));
+
+        fs::create_dir_all(&doors.0).unwrap();
+
+        let door = OwnedFd::from(UnixListener::bind(doors.at("door")).unwrap());
+        let mut wayland = over(door);
+        let waiting = UnixStream::connect(doors.at("door")).unwrap();
+
+        let before = getrlimit(Resource::Nofile);
+
+        setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: Some(0),
+                ..before
+            },
+        )
+        .unwrap();
+        wayland.let_in(NOW);
+        setrlimit(Resource::Nofile, before).unwrap();
+
+        let again = wayland.lets_in_again_at(NOW).unwrap();
+
+        assert!(again > NOW);
+        assert_eq!(wayland.lets_in_again_at(again), None);
+
+        wayland.let_in(again);
+
+        assert_eq!(wayland.lets_in_again_at(again), None);
+        assert!(wayland.door.accept().is_err());
+
+        drop(waiting);
     }
 
     #[test]
@@ -501,7 +570,7 @@ mod tests {
                 break;
             }
 
-            wayland.let_in();
+            wayland.let_in(Duration::ZERO);
             wayland.hear().unwrap();
             wayland.answer();
             thread::sleep(Duration::from_millis(2));

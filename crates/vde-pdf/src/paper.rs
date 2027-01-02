@@ -37,6 +37,7 @@ pub enum Zoom {
 pub struct Looks {
     pub layout: PageLayout,
     pub tint: Tint,
+    pub is_narrow: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -96,6 +97,9 @@ pub struct Paper {
     pub name: String,
     pub state: State,
     pub typed: Secret,
+    pub was_locked: bool,
+    pub cover_saved: bool,
+    pub wants_cover: bool,
     pub document: Option<Document>,
     pub life: u64,
     pub opened: Arc<Opened>,
@@ -164,6 +168,9 @@ impl Paper {
             path,
             state: State::Reading,
             typed: Secret::default(),
+            was_locked: false,
+            cover_saved: false,
+            wants_cover: false,
             document: None,
             life: 0,
             opened: Arc::default(),
@@ -226,7 +233,7 @@ impl Paper {
                 Zoom::Fit(_) => None,
             };
 
-            Left::now(self.anchor_at_the_top(), zoom)
+            Left::now(self.anchor_at_the_top(), zoom, self.pages())
         })
     }
 
@@ -235,6 +242,7 @@ impl Paper {
             Numbered::Locked => {
                 let is_tried = matches!(self.state, State::Locked { is_tried: true, .. });
 
+                self.was_locked = true;
                 self.state = State::Locked {
                     was_wrong: is_tried,
                     is_tried: false,
@@ -342,12 +350,29 @@ impl Paper {
     }
 
     fn margins(&self) -> Spacing {
-        Spacing::by(self.view.scale.into())
+        let mut spacing = Spacing::by(self.view.scale.into());
+
+        if self.looks.is_narrow {
+            spacing.around = (4.0 * f64::from(self.view.scale)).round();
+        }
+
+        spacing
+    }
+
+    fn left_balance(&self) -> f64 {
+        const EDGE: f64 = 40.0;
+
+        if self.looks.is_narrow {
+            0.0
+        } else {
+            (EDGE * f64::from(self.view.scale)).round()
+        }
     }
 
     fn scale_wanted(&self) -> f64 {
         let (wide, tall) = widest_and_tallest(&self.opened.sizes, self.looks.layout);
         let Spacing { between, around } = self.margins();
+        let balance = self.left_balance();
         let gap = if self.looks.layout == PageLayout::One {
             0.0
         } else {
@@ -355,7 +380,8 @@ impl Paper {
         };
         let usual = POINTS_TO_PIXELS * f64::from(self.view.scale);
 
-        let across = (f64::from(self.view.width) - 2.0 * around - gap).max(1.0) / wide.max(1.0);
+        let across =
+            (f64::from(self.view.width) - balance - 2.0 * around - gap).max(1.0) / wide.max(1.0);
         let down = (f64::from(self.view.height) - 2.0 * around).max(1.0) / tall.max(1.0);
 
         let scale = match self.zoom {
@@ -401,9 +427,12 @@ impl Paper {
 
     fn middle(&self) -> f64 {
         let wide = f64::from(self.view.width);
+        let balance = self.left_balance();
 
         if self.layout.width > wide {
             (self.layout.width / 2.0 - self.at.0).round()
+        } else if self.layout.width <= wide - balance {
+            ((wide + balance) / 2.0).round()
         } else {
             (wide / 2.0).round()
         }
@@ -626,6 +655,91 @@ impl Paper {
 
     pub fn end(&self) -> f64 {
         self.most().1
+    }
+
+    pub fn scroll_fraction(&self) -> f32 {
+        let end = self.most().1;
+
+        if end <= 0.0 {
+            0.0
+        } else {
+            (self.at.1 / end).clamp(0.0, 1.0) as f32
+        }
+    }
+
+    pub fn scrolls_to_fraction(&mut self, fraction: f32) {
+        let fraction = f64::from(fraction.clamp(0.0, 1.0));
+        let target = fraction * self.end();
+
+        self.landed = None;
+        self.scrolls_down_to(target);
+    }
+
+    pub fn page_of_fraction(&self, fraction: f32) -> u32 {
+        let count = self.pages();
+
+        if count <= 1 {
+            return 0;
+        }
+
+        (fraction.clamp(0.0, 1.0) * (count - 1) as f32).round() as u32
+    }
+
+    pub fn page_size(&self, page: u32) -> (f32, f32) {
+        self.opened
+            .sizes
+            .get(page as usize)
+            .copied()
+            .unwrap_or((595.0, 842.0))
+    }
+
+    pub fn small_picture(&self, page: u32) -> Option<Picture> {
+        self.small(page)
+    }
+
+    pub fn is_the_cover(&self, cut: &Cut) -> bool {
+        self.opened
+            .sizes
+            .first()
+            .is_some_and(|size| *cut == small_of(*size, 0, Tint::AsWritten))
+    }
+
+    pub fn two_pages_shown(&self) -> Option<(u32, u32)> {
+        if self.looks.layout == PageLayout::One {
+            return None;
+        }
+
+        let range = self.layout.row_pages(self.page());
+
+        (range.end > range.start + 1).then_some((range.start, range.end - 1))
+    }
+
+    pub fn section_progress(&self, start_page: u32, end_page: u32) -> f32 {
+        let span = end_page.saturating_sub(start_page).max(1);
+        let page = self.page();
+
+        if page < start_page {
+            return 0.0;
+        }
+
+        let done = page.saturating_sub(start_page).min(span);
+
+        (done as f32 / span as f32).clamp(0.0, 1.0)
+    }
+
+    pub fn heading(&self) -> (Option<String>, String) {
+        if let Some(contents) = &self.contents
+            && let Some(chapter) = self.chapter()
+            && let Some((parent, section)) = contents.heading_for(chapter)
+        {
+            return (parent.map(str::to_owned), section.to_owned());
+        }
+
+        (None, self.name.clone())
+    }
+
+    pub fn chapter_of_page(&self, page: u32) -> Option<usize> {
+        self.contents.as_ref()?.chapter_at(page, f32::MAX)
     }
 
     pub fn spans(&self) -> (PlaneSpan, PlaneSpan) {
@@ -1058,15 +1172,6 @@ impl Paper {
         self.is_to_be_asked = true;
     }
 
-    pub fn small_ones(&self) -> HashMap<u32, Picture> {
-        self.thumbs
-            .iter()
-            .copied()
-            .chain(self.in_sight())
-            .filter_map(|page| Some((page, self.small(page)?)))
-            .collect()
-    }
-
     fn small(&self, page: u32) -> Option<Picture> {
         let size = *self.opened.sizes.get(page as usize)?;
 
@@ -1366,6 +1471,14 @@ impl Paper {
         });
 
         jobs.extend(around.flatten().filter_map(small));
+
+        if self.wants_cover
+            && !self.was_locked
+            && !self.cover_saved
+            && let Some(size) = sizes.first()
+        {
+            jobs.push(Job::Draw(small_of(*size, 0, Tint::AsWritten)));
+        }
 
         let mut known = HashSet::new();
 

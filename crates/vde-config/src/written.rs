@@ -855,14 +855,6 @@ impl Settings {
                 ),
             ),
             (
-                ["pdf", "shows-sidebar"],
-                unless_usual(&self.pdf.shows_the_side, &usual.pdf.shows_the_side),
-            ),
-            (
-                ["pdf", "sidebar"],
-                unless_usual(&self.pdf.sidebar, &usual.pdf.sidebar),
-            ),
-            (
                 ["terminal", "zoom"],
                 unless_usual(&self.terminal.zoom, &usual.terminal.zoom),
             ),
@@ -3224,8 +3216,6 @@ mod tests {
                 fit: PageFit::Page,
                 layout: PageLayout::TwoAfterTheCover,
                 goes_on_where_it_was: false,
-                shows_the_side: true,
-                sidebar: Some(260),
             },
             terminal: Terminal {
                 zoom: 120,

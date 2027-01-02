@@ -239,6 +239,14 @@ impl Layout {
 
         self.rows.get(row as usize).map_or(0, |row| row.pages.start)
     }
+
+    pub fn row_pages(&self, page: u32) -> Range<u32> {
+        let row = row_of(page, self.rows_of) as usize;
+
+        self.rows
+            .get(row)
+            .map_or(page..page, |row| row.pages.clone())
+    }
 }
 
 #[cfg(test)]
