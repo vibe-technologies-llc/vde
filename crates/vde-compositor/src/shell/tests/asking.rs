@@ -508,3 +508,94 @@ fn a_question_that_was_there_behind_the_lock_appears_anew_once_it_is_opened() {
 
     assert_eq!(presses_of(&ours), 1);
 }
+
+#[test]
+fn a_question_of_a_helper_lets_windows_be_switched_and_typed_into_as_well() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+    let mut ours = desk.let_in(Guest::Helper);
+
+    let _keys = (program.seat(), ours.seat());
+    let _windows = [
+        program.opened(&mut desk, 900, 600),
+        program.opened(&mut desk, 900, 600),
+    ];
+    let question = ours.layered(Layer::Overlay);
+
+    question.raw.set_anchor(Anchor::all());
+    question
+        .raw
+        .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+    ours.show_layered(&mut desk, &question);
+    ours.global::<VdeAskingV1>().ask(&question.surface);
+    ours.global::<VdeAskingV1>().wait(&question.surface);
+    desk.talk(&mut ours);
+    desk.shell.time_is(Duration::from_secs(5));
+
+    assert_eq!(
+        taps_the_letter(&mut desk, [&mut program, &mut ours]),
+        [false, true]
+    );
+
+    desk.shell.switch_windows(false);
+    desk.shell.stop_switching(true);
+
+    assert_eq!(
+        taps_the_letter(&mut desk, [&mut program, &mut ours]),
+        [true, false]
+    );
+}
+
+#[test]
+fn a_prompt_on_a_surface_of_the_whole_screen_is_carried_until_its_card_meets_the_edge() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+    let mut ours = desk.let_in(Guest::Helper);
+
+    let _keys = (program.seat(), ours.seat());
+    let _window = program.opened(&mut desk, 900, 600);
+    let prompt = ours.layered(Layer::Overlay);
+    let card = ours
+        .global::<WlCompositor>()
+        .create_region(&ours.handle, ());
+
+    card.add(400, 300, 200, 100);
+    prompt.raw.set_anchor(Anchor::all());
+    prompt
+        .raw
+        .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+    prompt.surface.set_input_region(Some(&card));
+    ours.show_layered(&mut desk, &prompt);
+
+    let asking = ours.global::<VdeAskingV1>();
+
+    asking.wait(&prompt.surface);
+    desk.talk(&mut ours);
+
+    let part = desk.shell.overlay().unwrap();
+    let lies = |desk: &Desk| desk.shell.origin_of_a_part(part).unwrap();
+
+    desk.point_at(500, 350);
+    desk.press(LEFT);
+    asking.carry(&prompt.surface);
+    desk.talk(&mut ours);
+    desk.point_at(530, 370);
+
+    assert_eq!(lies(&desk), Point { x: 30, y: 20 });
+
+    desk.point_at(0, 0);
+
+    assert_eq!(lies(&desk), Point { x: -400, y: -300 });
+
+    desk.release(LEFT);
+    desk.point_at(700, 500);
+    desk.press(LEFT);
+    desk.release(LEFT);
+
+    assert_eq!(
+        taps_the_letter(&mut desk, [&mut program, &mut ours]),
+        [true, false]
+    );
+}
