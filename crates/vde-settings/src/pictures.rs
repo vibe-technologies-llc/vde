@@ -912,6 +912,14 @@ impl App for Drawing {
         self.0.view()
     }
 
+    fn leaf(&self, name: &str) -> Option<vde_toolkit::Leaf<Message>> {
+        self.0.leaf(name)
+    }
+
+    fn is_a_list(&self, leaf: &str) -> bool {
+        self.0.is_a_list(leaf)
+    }
+
     fn theme(&self, desktop: Theme) -> Theme {
         self.0.theme(desktop)
     }

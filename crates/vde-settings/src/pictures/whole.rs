@@ -1199,3 +1199,58 @@ fn draw_the_four_drawn_settings() {
         }
     }
 }
+
+#[test]
+#[ignore = "draws pictures to look at"]
+fn the_list_of_apps_is_drawn() {
+    const LOOKS: [(&str, Appearance, &str); 3] = [
+        ("dark", Appearance::Dark, ""),
+        ("light", Appearance::Light, ""),
+        ("sought", Appearance::Dark, "f"),
+    ];
+    const KINDS: [vde_programs::Group; 5] = [
+        vde_programs::Group::Internet,
+        vde_programs::Group::Office,
+        vde_programs::Group::Media,
+        vde_programs::Group::Building,
+        vde_programs::Group::Tools,
+    ];
+
+    let into = Path::new(INTO).join("whole");
+
+    fs::create_dir_all(&into).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (look, appearance, sought) in LOOKS {
+        let settings = as_it_is_drawn(appearance);
+        let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+
+        let mut whole = Whole::of(&settings, measure, (1060, 1400));
+
+        whole.turns(Page::Start);
+
+        for (place, app) in whole
+            .window
+            .app_mut()
+            .0
+            .shortcuts
+            .programs
+            .iter_mut()
+            .enumerate()
+        {
+            app.group = KINDS[place % KINDS.len()];
+        }
+
+        whole.window.raises_what_opens();
+        whole.window.raises(crate::pages::start::PROGRAM);
+        whole.window.says(Message::SeekInTheLeaf(sought.to_owned()));
+        thread::sleep(Duration::from_millis(400));
+
+        let list = whole.window.pictured_raised(&renderer).unwrap().unwrap();
+
+        let path = into.join(format!("apps-{look}.png"));
+
+        write_a_png(&list, File::create(path).unwrap()).unwrap();
+    }
+}
