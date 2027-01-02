@@ -14,6 +14,7 @@ mod names;
 mod order;
 mod parts;
 mod progress;
+mod protocol;
 mod setup;
 mod snapshot;
 mod source;
