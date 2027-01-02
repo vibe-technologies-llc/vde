@@ -29,9 +29,8 @@ pub use crate::{
     glyphs::{Block, Letter, letter_name, letters_by_block, search_letters},
     install::{
         Candidate, CandidateStatus, ConflictChoice, InstallOutcome, InstallPlan, ReplaceNote,
-        SYSTEM_FONTS_ROOT, SkipReason, SystemInstallFile, SystemInstallPlan, SystemPlanOutcome,
-        install_for_user, plan_for_system, plan_for_system_under, plan_from_entries,
-        prepare_install, remove_user_font, sanitize_component, sanitize_file_name,
+        SkipReason, install_for_user, plan_from_entries, prepare_install, remove_user_font,
+        sanitize_component, sanitize_file_name,
     },
     kind::Kind,
     library::{Family, Library, Origin, Paths, StyleEntry, load_library},

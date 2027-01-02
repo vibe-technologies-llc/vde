@@ -19,10 +19,11 @@ use vde_toolkit::{
 
 use crate::{
     app::{FontsApp, Message, WorkerEvent},
+    install::InstallScope,
     kept::{Kept, Tab},
 };
 
-const INTO: &str = "/tmp/claude-1000/-home-fedora-vde/ba71b0f9-2131-4d8b-be2e-52a2135f19c9/scratchpad/sprint/fonts-window/pictures";
+const INTO: &str = "/tmp/claude-1000/-home-fedora-vde/ba71b0f9-2131-4d8b-be2e-52a2135f19c9/scratchpad/sprint/fonts-everybody/pictures";
 const USUAL: (u32, u32) = (1000, 660);
 
 #[derive(Clone, Copy)]
@@ -423,5 +424,54 @@ fn every_state_of_the_design_is_drawn_to_look_at() {
             demo_install_plan(),
         ))));
         save(&renderer, look, "08-install", &mut window);
+
+        let mut window = make_window(&renderer, look);
+
+        window.says(Message::Worker(WorkerEvent::Inspected(Box::new(
+            demo_install_plan(),
+        ))));
+        window.says(Message::SetInstallScope(InstallScope::Everyone));
+        save(&renderer, look, "09-install-everyone", &mut window);
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn install_leaf_with_choice_is_drawn_to_look_at() {
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    fs::create_dir_all(INTO).unwrap();
+
+    for look in [
+        Look {
+            name: "dark",
+            appearance: Appearance::Dark,
+            text: 1.0,
+        },
+        Look {
+            name: "light",
+            appearance: Appearance::Light,
+            text: 1.0,
+        },
+        Look {
+            name: "large",
+            appearance: Appearance::Dark,
+            text: 1.5,
+        },
+    ] {
+        let mut window = make_window(&renderer, look);
+
+        window.says(Message::Worker(WorkerEvent::Inspected(Box::new(
+            demo_install_plan(),
+        ))));
+        save(&renderer, look, "install-only-me", &mut window);
+
+        let mut window = make_window(&renderer, look);
+
+        window.says(Message::Worker(WorkerEvent::Inspected(Box::new(
+            demo_install_plan(),
+        ))));
+        window.says(Message::SetInstallScope(InstallScope::Everyone));
+        save(&renderer, look, "install-everyone", &mut window);
     }
 }

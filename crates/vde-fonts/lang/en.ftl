@@ -99,6 +99,7 @@ install-title =
        *[other] Install { $count } fonts
     }
 install-from = From { $name }
+install-for = Install for
 install-action =
     { $count ->
         [one] Install 1
@@ -124,7 +125,10 @@ install-partial =
         [one] Installed { $installed-count }, 1 could not be installed
        *[other] Installed { $installed-count }, { $failed-count } could not be installed
     }
+install-partial-one = Installed { $installed-count }. Could not install { $name }: { $reason }
+install-partial-many = Installed { $installed-count }, { $failed-count } could not be installed. { $name }: { $reason }
 install-failed-one = Could not install { $name }: { $reason }
+install-failed-system = Could not install fonts for everyone: { $reason }
 install-none-chosen = Nothing was installed
 inspect-failed = Could not read { $name }: { $reason }
 load-failed = Could not load installed fonts.
@@ -139,17 +143,27 @@ reason-too-many-entries = The archive holds too many files.
 reason-already-exists = A font file with that name is already there.
 reason-trash-failed = The old file could not be moved to the trash.
 reason-config-unread = Fontconfig does not read your personal configuration folder.
-reason-system-font = Installed for everyone on this computer and cannot be removed here.
+reason-system-font = Installed with the system and cannot be removed here.
 reason-unsafe-name = The font file name cannot be used safely.
+reason-not-allowed = You do not have permission to change fonts for everyone.
+reason-no-helper = The system helper could not be started.
+reason-link-in-the-way = A symbolic link stands in the way.
+reason-not-found = The font file could not be found.
+reason-too-many-files = Too many font files were chosen at once.
+reason-total-too-large = The chosen font files are too large together.
 choose-fonts = Choose fonts to install
 font-files = Font files and ZIP archives
 remove-font = Remove…
-remove-system-about = Installed for everyone on this computer and cannot be removed here.
+remove-system-about = Installed with the system and cannot be removed here.
 remove-question = Remove { $name }?
 remove-about = Its files will be moved to the trash. Apps that already opened it keep using it until they restart.
 remove-about-collection = Its files will be moved to the trash. This also removes { $others }, which share the same font collection file.
 remove-confirm = Move to trash
 removed-notice = Moved { $name } to the trash
+remove-system-question-about = Its files will be removed for everyone on this computer. Apps that already opened it keep using it until they restart.
+remove-system-question-about-collection = Its files will be removed for everyone on this computer. This also removes { $others }, which share the same font collection file.
+remove-system-confirm = Remove
+removed-system-notice = Removed { $name }
 show-in-folder = Show in folder
 copy-family-name = Copy family name
 turn-off-font = Turn off

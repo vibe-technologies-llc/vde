@@ -21,7 +21,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Chosen by the user and built one after another, so please leave how these look: Files, Disks, Disk Usage, Archives, Downloads, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
   editor for it, the start menu, Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording,
   first start, weather, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
-- Begun on a third computer: the engine `vde-pads` for gamepads; what asks a mouse for its DPI, with its errand in `vde-helper`; installing fonts for everybody; the app for Android in `phones/android`;
+- Begun on a third computer: the engine `vde-pads` for gamepads; what asks a mouse for its DPI, with its errand in `vde-helper`; the app for Android in `phones/android`;
   the line of `vde-tether` on Windows; `vde-phones`, the first of its two items: the part of the session, Settings → Phones, files and links both ways and the clipboard.
 
 ## 1. What goes wrong today
@@ -336,7 +336,6 @@ The small ones come first, as they are of use soonest.
 - [S] A tunnel of WireGuard by QR code held before the camera. From a picture it is read already.
 - [S] The block of a tunnel tried for weeks on a real computer: as it sleeps and wakes, from a dock to Wi-Fi, with providers whose servers change their address, with a hotel's sign-in page, and with `systemd-resolved` and without.
   The tests in namespaces know a cable, one peer and a NetworkManager without a resolver of its own.
-- [S] `vde-fonts` installs for everybody: a `SystemInstallPlan` of `vde-faces` carried out under `/usr/local/share/fonts` by `vde-helper`, with "Install for" in the leaf that asks before fonts are installed.
 - [M] `vde-weather`: the panel tile, the weather in the taskbar and on the lock screen, and official warnings. The window is there and keeps its places and units
   in `[weather]` of the settings. Settled: the tile and the lock screen say it in a sentence, "Dry until 15:45, then rain", for who wants it there; in the window a
   warning takes the place of the sentence in the list of places and stands above the day, as in the chosen drawing. Official

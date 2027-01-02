@@ -1,5 +1,6 @@
 use std::{
-    path::PathBuf,
+    collections::HashSet,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -8,13 +9,19 @@ use std::{
 };
 
 use vde_faces::{
-    ConflictChoice, Error as FacesError, Family, InstallOutcome, InstallPlan, Paths,
-    install_for_user, load_library, prepare_install, remove_user_font, set_family_names_disabled,
+    CandidateStatus, ConflictChoice, Error as FacesError, Family, InstallOutcome, InstallPlan,
+    Paths, install_for_user, load_library, prepare_install, remove_user_font, sanitize_component,
+    sanitize_file_name, set_family_names_disabled,
 };
 use vde_toolkit::Post;
+use vde_work::{
+    FontClash, FontFileOutcome, FontFileTrouble, FontToInstall, FontToRemove, FontsErrand,
+    FontsTrouble, SYSTEM_FONTS_ROOT,
+};
 
 use crate::{
-    app::{InstallReport, Message, WorkerEvent},
+    app::{InstallReport, Message, SystemFontsRunner, WorkerEvent},
+    install::InstallScope,
     words,
 };
 
@@ -38,6 +45,31 @@ pub fn reason_words(error: &FacesError) -> &'static str {
         FacesError::SystemFontCannotBeRemoved { .. } => words::reason_system_font(),
         FacesError::UnsafeFileName { .. } => words::reason_unsafe_name(),
         FacesError::Stopped => words::reason_unreadable(),
+    }
+}
+
+pub fn font_file_trouble_words(trouble: &FontFileTrouble) -> &'static str {
+    match trouble {
+        FontFileTrouble::InvalidFamily | FontFileTrouble::InvalidFileName => {
+            words::reason_unsafe_name()
+        }
+
+        FontFileTrouble::FileTooLarge => words::install_too_large(),
+        FontFileTrouble::NotAFont => words::reason_not_a_font(),
+        FontFileTrouble::LinkInTheWay => words::reason_link_in_the_way(),
+        FontFileTrouble::AlreadyExists => words::reason_already_exists(),
+        FontFileTrouble::NotFound => words::reason_not_found(),
+        FontFileTrouble::IoFailed => words::reason_unwritable(),
+    }
+}
+
+pub fn fonts_trouble_words(trouble: &FontsTrouble) -> &'static str {
+    match trouble {
+        FontsTrouble::Dismissed | FontsTrouble::NotAllowed => words::reason_not_allowed(),
+        FontsTrouble::NoHelper => words::reason_no_helper(),
+        FontsTrouble::TooManyFiles => words::reason_too_many_files(),
+        FontsTrouble::TotalTooLarge => words::reason_total_too_large(),
+        FontsTrouble::RootUnavailable => words::reason_unwritable(),
     }
 }
 
@@ -104,30 +136,169 @@ pub fn spawn_inspect(
 pub fn spawn_install(
     plan: InstallPlan,
     choices: Vec<ConflictChoice>,
+    scope: InstallScope,
     paths: Paths,
+    system_runner: SystemFontsRunner,
     post: Post<Message>,
 ) {
-    thread::spawn(move || {
-        let outcomes = install_for_user(&plan, &choices, &paths.user_fonts_dir, &paths.trash_dir);
-        let mut installed = 0_u64;
-        let mut failed: Vec<(String, String)> = Vec::new();
+    thread::spawn(move || match scope {
+        InstallScope::OnlyMe => {
+            let outcomes =
+                install_for_user(&plan, &choices, &paths.user_fonts_dir, &paths.trash_dir);
+            let mut installed = 0_u64;
+            let mut failed: Vec<(String, String)> = Vec::new();
 
-        for outcome in outcomes {
-            match outcome {
-                InstallOutcome::Installed { .. } => installed += 1,
-                InstallOutcome::Skipped { .. } => {}
+            for outcome in outcomes {
+                match outcome {
+                    InstallOutcome::Installed { .. } => installed += 1,
+                    InstallOutcome::Skipped { .. } => {}
 
-                InstallOutcome::Failed { file_name, error } => {
-                    failed.push((file_name, reason_words(&error).to_owned()));
+                    InstallOutcome::Failed { file_name, error } => {
+                        failed.push((file_name, reason_words(&error).to_owned()));
+                    }
+                }
+            }
+
+            post.send(Message::Worker(WorkerEvent::Installed(InstallReport {
+                installed,
+                failed,
+            })));
+        }
+
+        InstallScope::Everyone => {
+            let (items, mut failed) = build_system_install_items(&plan, &choices);
+
+            if items.is_empty() {
+                post.send(Message::Worker(WorkerEvent::Installed(InstallReport {
+                    installed: 0,
+                    failed,
+                })));
+                return;
+            }
+
+            match system_runner(&FontsErrand::Install(items)) {
+                Ok(outcomes) => {
+                    let mut installed = 0_u64;
+
+                    for outcome in outcomes {
+                        match outcome {
+                            FontFileOutcome::Installed { .. } => installed += 1,
+                            FontFileOutcome::Removed { .. } => {}
+
+                            FontFileOutcome::Failed { file_name, trouble } => {
+                                failed.push((
+                                    file_name,
+                                    font_file_trouble_words(&trouble).to_owned(),
+                                ));
+                            }
+                        }
+                    }
+
+                    post.send(Message::Worker(WorkerEvent::Installed(InstallReport {
+                        installed,
+                        failed,
+                    })));
+                }
+
+                Err(FontsTrouble::Dismissed) => {
+                    post.send(Message::Worker(WorkerEvent::InstallDismissed));
+                }
+
+                Err(trouble) => {
+                    post.send(Message::Worker(WorkerEvent::InstallSystemFailed(
+                        fonts_trouble_words(&trouble).to_owned(),
+                    )));
                 }
             }
         }
-
-        post.send(Message::Worker(WorkerEvent::Installed(InstallReport {
-            installed,
-            failed,
-        })));
     });
+}
+
+fn place_for_everyone(path: &Path) -> Option<(String, String)> {
+    let within = path.strip_prefix(SYSTEM_FONTS_ROOT).ok()?;
+    let (family, file_name) = within.to_str()?.split_once('/')?;
+
+    (!file_name.contains('/')).then(|| (family.to_owned(), file_name.to_owned()))
+}
+
+pub(crate) fn build_system_install_items(
+    plan: &InstallPlan,
+    choices: &[ConflictChoice],
+) -> (Vec<FontToInstall>, Vec<(String, String)>) {
+    let mut items = Vec::new();
+    let mut failed = Vec::new();
+    let mut seen_bytes: HashSet<&[u8]> = HashSet::new();
+    let mut named: HashSet<(String, String)> = HashSet::new();
+
+    for (idx, candidate) in plan.candidates.iter().enumerate() {
+        let choice = choices.get(idx).copied().unwrap_or(ConflictChoice::Skip);
+
+        let (faces, clash, replaced) = match &candidate.status {
+            CandidateStatus::New { faces } => (faces, FontClash::KeepBoth, None),
+
+            CandidateStatus::AlreadyInstalledSameVersion {
+                faces,
+                existing_path,
+                ..
+            }
+            | CandidateStatus::AlreadyInstalledOtherVersion {
+                faces,
+                existing_path,
+                ..
+            } => match choice {
+                ConflictChoice::Replace => {
+                    (faces, FontClash::Replace, place_for_everyone(existing_path))
+                }
+
+                ConflictChoice::KeepBoth => (faces, FontClash::KeepBoth, None),
+                ConflictChoice::Skip => continue,
+            },
+
+            CandidateStatus::Broken { .. } => continue,
+        };
+
+        if !seen_bytes.insert(candidate.bytes.as_slice()) {
+            continue;
+        }
+
+        let Some(first) = faces.first() else {
+            continue;
+        };
+
+        let family = match sanitize_component(&first.family) {
+            Ok(name) => name,
+
+            Err(error) => {
+                failed.push((candidate.file_name.clone(), reason_words(&error).to_owned()));
+                continue;
+            }
+        };
+        let file_name = match sanitize_file_name(&candidate.file_name) {
+            Ok(name) => name,
+
+            Err(error) => {
+                failed.push((candidate.file_name.clone(), reason_words(&error).to_owned()));
+                continue;
+            }
+        };
+
+        let (family, file_name) = replaced.unwrap_or((family, file_name));
+
+        let is_named_anew = named.insert((family.clone(), file_name.clone()));
+
+        items.push(FontToInstall {
+            family,
+            file_name,
+            bytes: candidate.bytes.clone(),
+            clash: if is_named_anew {
+                clash
+            } else {
+                FontClash::KeepBoth
+            },
+        });
+    }
+
+    (items, failed)
 }
 
 pub fn spawn_set_disabled(
@@ -177,10 +348,63 @@ pub fn spawn_remove_family(
         post.send(Message::Worker(WorkerEvent::Removed {
             family: family_name,
             also_removed,
+            is_system: false,
+            dismissed: false,
             outcome: match failure {
                 None => Ok(()),
                 Some(reason) => Err(reason),
             },
         }));
+    });
+}
+
+pub fn spawn_remove_system_family(
+    system_runner: SystemFontsRunner,
+    family_name: String,
+    files: Vec<FontToRemove>,
+    also_removed: Vec<String>,
+    post: Post<Message>,
+) {
+    thread::spawn(move || match system_runner(&FontsErrand::Remove(files)) {
+        Ok(outcomes) => {
+            let failure = outcomes.into_iter().find_map(|outcome| match outcome {
+                FontFileOutcome::Failed { trouble, .. } => {
+                    Some(font_file_trouble_words(&trouble).to_owned())
+                }
+
+                FontFileOutcome::Installed { .. } | FontFileOutcome::Removed { .. } => None,
+            });
+
+            post.send(Message::Worker(WorkerEvent::Removed {
+                family: family_name,
+                also_removed,
+                is_system: true,
+                dismissed: false,
+                outcome: match failure {
+                    None => Ok(()),
+                    Some(reason) => Err(reason),
+                },
+            }));
+        }
+
+        Err(FontsTrouble::Dismissed) => {
+            post.send(Message::Worker(WorkerEvent::Removed {
+                family: family_name,
+                also_removed,
+                is_system: true,
+                dismissed: true,
+                outcome: Ok(()),
+            }));
+        }
+
+        Err(trouble) => {
+            post.send(Message::Worker(WorkerEvent::Removed {
+                family: family_name,
+                also_removed,
+                is_system: true,
+                dismissed: false,
+                outcome: Err(fonts_trouble_words(&trouble).to_owned()),
+            }));
+        }
     });
 }

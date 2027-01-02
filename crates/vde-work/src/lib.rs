@@ -11,6 +11,7 @@ mod echoes;
 mod error;
 mod finding;
 mod folder;
+mod fonts;
 mod guarding;
 mod held;
 mod helper;
@@ -59,6 +60,12 @@ pub use crate::{
     error::{Error, Result},
     finding::{Finding, Found, MOST_FOUND, MOST_LOOKED_INSIDE, Stop, find},
     folder::{Entry, Folder, Space, UNKNOWN, WriteAccess, is_far_away, name_of, title_of},
+    fonts::{
+        FontClash, FontFileOutcome, FontFileTrouble, FontToInstall, FontToRemove, FontsErrand,
+        FontsTrouble, MAX_FONT_BYTES, MAX_FONT_FILES, MAX_FONT_NAME_BYTES, MAX_TOTAL_FONT_BYTES,
+        SYSTEM_FONTS_ROOT, fonts_does, has_font_signature, is_valid_font_family,
+        is_valid_font_file_name, serve_fonts,
+    },
     guarding::{
         Guards, Hardening, HardeningErrand, HardeningTrouble, Iommu, Lockdown, LockdownStance,
         LockedBy, Machine, NotHeld, SKIPPED_BY, SecureBoot, Stance, Standing, Weakness,

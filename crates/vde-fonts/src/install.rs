@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use vde_faces::{BrokenReason, Candidate, CandidateStatus, ConflictChoice, InstallPlan};
 use vde_toolkit::{
-    Area, Button, Dialog, Drawn, DropDown, Element, Ground, Heading, Offer, Offers, Text, Tone,
-    Way, Wide,
+    Area, Button, Choice, Dialog, Drawn, DropDown, Element, Ground, Heading, Offer, Offers, Text,
+    Tone, Way, Wide,
     widgets::{Icon, Rect, Size},
 };
 use vde_words::common;
@@ -14,10 +14,18 @@ use crate::{
     words,
 };
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InstallScope {
+    #[default]
+    OnlyMe,
+    Everyone,
+}
+
 #[derive(Clone, Debug)]
 pub struct InstallDialog {
     pub plan: InstallPlan,
     pub choices: Vec<ConflictChoice>,
+    pub scope: InstallScope,
     pub is_installing: bool,
 }
 
@@ -37,6 +45,7 @@ impl InstallDialog {
         Self {
             plan,
             choices,
+            scope: InstallScope::OnlyMe,
             is_installing: false,
         }
     }
@@ -87,6 +96,31 @@ impl InstallDialog {
             told: None,
             inner: Element::Several(Way::Flush, rows),
         });
+        let scope_section = Element::Several(
+            Way::Flush,
+            vec![
+                Element::label(words::install_for()),
+                Element::gap(6.0),
+                Element::Tiles(
+                    vec![
+                        Choice {
+                            text: words::only_me().to_owned(),
+                            tone: Tone::Plain,
+                            means: Message::SetInstallScope(InstallScope::OnlyMe),
+                        },
+                        Choice {
+                            text: words::everyone().to_owned(),
+                            tone: Tone::Plain,
+                            means: Message::SetInstallScope(InstallScope::Everyone),
+                        },
+                    ],
+                    Some(match self.scope {
+                        InstallScope::OnlyMe => 0,
+                        InstallScope::Everyone => 1,
+                    }),
+                ),
+            ],
+        );
         let install_button = if to_install > 0 && !self.is_installing {
             Element::main_button(words::install_action(to_install), Message::ConfirmInstall)
         } else {
@@ -102,8 +136,12 @@ impl InstallDialog {
             install_button,
         ]);
 
-        let body = Element::around(16.0, 12.0, Element::Several(Way::Down, vec![card, answers]));
-        let tall = (138.0 + self.plan.candidates.len() as f32 * 48.0).min(520.0);
+        let body = Element::around(
+            16.0,
+            12.0,
+            Element::Several(Way::Down, vec![card, scope_section, answers]),
+        );
+        let tall = (212.0 + self.plan.candidates.len() as f32 * 48.0).min(560.0);
 
         Dialog {
             title: words::install_title(count),

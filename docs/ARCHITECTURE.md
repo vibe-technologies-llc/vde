@@ -361,6 +361,24 @@ polkit, which asks every time. Settings tries without it first, and only what CU
 - **It speaks to `/run/cups/cups.sock` alone, as root** (`Place::of_the_system`), whatever `CUPS_SERVER`, `HOME` or `USER` say. CUPS knows root by the socket, which the test in a
   container shows with its certificate out of reach.
 
+**Fonts for everybody are installed and removed by an errand of its own** (`vde-helper fonts`, `vde-work`'s `fonts.rs`), with its own action of
+polkit (`vde.helper.fonts`), which asks every time. It takes one batch of files to install or remove and ends.
+
+- **What it may**: put font files into `/usr/local/share/fonts/<family>/`, replace one that lies there or keep both by the person's choice, and
+  remove files of a family from there (removing the family's folder once empty).
+- **What it may not**: no path comes from outside, no font is parsed as root (the full inspection already ran in `vde-faces`'s confined reader),
+  and packaged fonts under `/usr/share` are never touched.
+- **Every part is checked again there**: family and file names must be a single safe component (no `/`, `\`, `\0`, `..`, leading dot or control
+  characters, at most 255 bytes), file names must end in `.ttf`, `.otf`, `.ttc` or `.otc`, counts and sizes are bounded to what `vde-faces` allows
+  (at most 512 files, 64 MiB each, 128 MiB together), and the first bytes must match an SFNT or collection signature (`0x00010000`, `OTTO`, `true`,
+  `typ1`, `ttcf`). File bytes arrive on stdin with a bounded 64-bit length prefix, never as a path the helper has to trust.
+- **No link is followed**: the root, the family folder and the file are opened through `held.rs` (`Spot`, `openat2` with `NO_SYMLINKS` and `BENEATH`).
+  Files are written to a temporary file beside the target, given `root:root` and `0644` (folders `0755`), and moved into place; an interrupted stream
+  or write removes the temporary file and leaves nothing half there.
+- **How programs learn of the new font**: no `fc-cache` runs as root, just as none runs for a person's own fonts. `/etc/fonts/fonts.conf` already lists
+  `/usr/local/share/fonts`; `vde-text` and libfontconfig watch font directories by modification time, and `vde-fonts` reloads its library once the
+  errand finishes so new fonts appear at once without a restart.
+
 **How the machine itself is guarded is read by anybody and changed by an errand of its own** (Settings → System security, `vde-helper system-security`, `vde-work`'s
 `guarding`), with its own action of polkit, which asks every time. Reading takes no right: Secure Boot, lockdown, modules, weaknesses of the processor, IOMMU and
 whether memory is emptied come from `/sys`, `/proc` and how the kernel was built. The errand takes a setting out of a fixed list and one of its known values, and the helper
@@ -2794,7 +2812,7 @@ inspection runs confined, loads the library from another thread while the window
 font list and the letter grid via `Element::Many` so only visible lines are built and shaped. Variable axes and OpenType
 features reach `vde-text` through `Shape::Sample` and `Voice::axes` (`harfrust` shaping and `swash` rasterization with
 bounded axis and line caches). Its own state (typed words, size, opened font, tab and pinned font) is kept in
-`$XDG_STATE_HOME/vde/fonts`. System-wide installation ("Everyone") is left out until `vde-helper` gains its errand.
+`$XDG_STATE_HOME/vde/fonts`. System-wide installation ("Everyone") and removal of fonts installed under `/usr/local/share/fonts` go through `vde-helper fonts`.
 
 ## The terminal
 

@@ -2,6 +2,10 @@ use std::{
     fs,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -16,12 +20,14 @@ use vde_toolkit::{
     config::Settings,
     widgets::{Measure, Shape},
 };
+use vde_work::{FontClash, FontFileOutcome, FontFileTrouble, FontsErrand, FontsTrouble};
 
 use crate::{
     app::{FontsApp, InstallReport, Message, WorkerEvent, sentence_case_unicode_name},
     filter::{FeatureFilter, MAX_DISPLAY_CHARS, safe_http_url, sanitize_text},
-    install::InstallDialog,
+    install::{InstallDialog, InstallScope},
     kept::{Kept, KeptSaver, Tab},
+    worker::build_system_install_items,
 };
 
 fn test_paths(dir: &Path) -> Paths {
@@ -850,4 +856,408 @@ fn language_follows_session_and_pressable_controls_have_names() {
     drop(window);
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+fn minimal_face(family: &str, version: &str) -> Face {
+    Face {
+        index: 0,
+        family: family.to_owned(),
+        all_family_names: vec![family.to_owned()],
+        subfamily: "Regular".to_owned(),
+        full_name: family.to_owned(),
+        postscript_name: format!("{}-Regular", family.replace(' ', "")),
+        kind: Kind::SansSerif,
+        weight: 400,
+        width: 5,
+        slant: Slant::Normal,
+        is_variable: false,
+        axes: Vec::new(),
+        named_styles: Vec::new(),
+        features: Vec::new(),
+        scripts: vec![Script::Latin],
+        codepoints: latin_codepoints(),
+        about: About {
+            version: Some(version.to_owned()),
+            ..About::default()
+        },
+    }
+}
+
+fn fake_ttf_bytes(tag: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0x00, 0x01, 0x00, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+
+    bytes.extend_from_slice(tag);
+    bytes
+}
+
+fn all_texts(window: &Offscreen<FontsApp>) -> Vec<String> {
+    window
+        .shapes()
+        .into_iter()
+        .filter_map(|shape| match shape {
+            Shape::Text { text, .. } => Some(text.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn wait_for_worker(window: &mut Offscreen<FontsApp>, until: impl Fn(&FontsApp) -> bool) {
+    let start = Instant::now();
+
+    while start.elapsed() < Duration::from_secs(3) {
+        window.hears_what_is_posted();
+
+        if until(window.app()) {
+            return;
+        }
+
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+#[test]
+fn install_choice_defaults_to_only_me_and_switches_to_everyone() {
+    let dir = std::env::temp_dir().join(format!("vde-fonts-scope-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+
+    let paths = test_paths(&dir);
+    let system_fonts = dir.join("system-fonts");
+
+    fs::create_dir_all(&system_fonts).unwrap();
+
+    let canonical_system = fs::canonicalize(&system_fonts).unwrap();
+    let runner_root = canonical_system.clone();
+    let mut app = FontsApp::with_paths(paths, Kept::default(), Some(dir.join("state")));
+
+    app.system_fonts_dir = canonical_system.clone();
+    app.system_fonts_runner = Arc::new(move |errand| errand.done_under(&runner_root));
+
+    let mut window = offscreen_with(app);
+    let plan = InstallPlan {
+        source_name: "harbor.ttf".to_owned(),
+        candidates: vec![Candidate {
+            file_name: "Harbor.ttf".to_owned(),
+            bytes: fake_ttf_bytes(b"everyone-font"),
+            status: CandidateStatus::New {
+                faces: vec![minimal_face("Harbor Sans", "1.0")],
+            },
+        }],
+    };
+
+    window.says(Message::Worker(WorkerEvent::Inspected(Box::new(plan))));
+
+    assert_eq!(
+        window.app().install_dialog.as_ref().unwrap().scope,
+        InstallScope::OnlyMe
+    );
+
+    window.says(Message::SetInstallScope(InstallScope::Everyone));
+
+    assert_eq!(
+        window.app().install_dialog.as_ref().unwrap().scope,
+        InstallScope::Everyone
+    );
+
+    window.says(Message::ConfirmInstall);
+    wait_for_worker(&mut window, |app| app.install_dialog.is_none());
+
+    let placed = canonical_system.join("Harbor Sans/Harbor.ttf");
+
+    assert!(placed.is_file());
+    assert_eq!(fs::read(&placed).unwrap(), fake_ttf_bytes(b"everyone-font"));
+
+    drop(window);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn refused_password_leaves_install_leaf_open_with_everything_as_it_was() {
+    let dir = std::env::temp_dir().join(format!("vde-fonts-dismissed-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+
+    let paths = test_paths(&dir);
+    let mut app = FontsApp::with_paths(paths, Kept::default(), Some(dir.join("state")));
+
+    app.system_fonts_runner = Arc::new(|_| Err(FontsTrouble::Dismissed));
+
+    let mut window = offscreen_with(app);
+    let plan = InstallPlan {
+        source_name: "harbor.zip".to_owned(),
+        candidates: vec![
+            Candidate {
+                file_name: "Pierhead.ttf".to_owned(),
+                bytes: fake_ttf_bytes(b"pierhead"),
+                status: CandidateStatus::New {
+                    faces: vec![minimal_face("Pierhead Sans", "1.0")],
+                },
+            },
+            Candidate {
+                file_name: "Lamplight.ttf".to_owned(),
+                bytes: fake_ttf_bytes(b"lamplight"),
+                status: CandidateStatus::AlreadyInstalledOtherVersion {
+                    faces: vec![minimal_face("Lamplight Serif", "2.4")],
+                    installed_version: "2.1".to_owned(),
+                    incoming_version: "2.4".to_owned(),
+                    existing_path: PathBuf::from("/usr/local/share/fonts/Lamplight/Lamplight.ttf"),
+                },
+            },
+        ],
+    };
+
+    window.says(Message::Worker(WorkerEvent::Inspected(Box::new(plan))));
+    window.says(Message::SetInstallScope(InstallScope::Everyone));
+    window.says(Message::SetInstallChoice(1, ConflictChoice::KeepBoth));
+
+    let _ = window.wishes();
+
+    window.says(Message::ConfirmInstall);
+    wait_for_worker(&mut window, |app| {
+        app.install_dialog
+            .as_ref()
+            .is_some_and(|dialog| !dialog.is_installing)
+    });
+
+    let dialog = window
+        .app()
+        .install_dialog
+        .as_ref()
+        .expect("install leaf must stay open after refused password");
+
+    assert!(!dialog.is_installing);
+    assert_eq!(dialog.scope, InstallScope::Everyone);
+    assert_eq!(dialog.choices[1], ConflictChoice::KeepBoth);
+    assert_eq!(dialog.plan.candidates.len(), 2);
+    assert!(
+        !all_texts(&window)
+            .iter()
+            .any(|text| text.contains("Could not install")),
+        "refused password should not show an error toast"
+    );
+
+    drop(window);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn one_of_three_files_failing_reports_that_file_and_reason() {
+    let dir = std::env::temp_dir().join(format!("vde-fonts-partial-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+
+    let paths = test_paths(&dir);
+    let mut app = FontsApp::with_paths(paths, Kept::default(), Some(dir.join("state")));
+
+    app.system_fonts_runner = Arc::new(|errand| {
+        let FontsErrand::Install(items) = errand else {
+            panic!("expected Install errand");
+        };
+
+        assert_eq!(items.len(), 3);
+
+        Ok(vec![
+            FontFileOutcome::Installed {
+                file_name: items[0].file_name.clone(),
+                placed_name: items[0].file_name.clone(),
+            },
+            FontFileOutcome::Failed {
+                file_name: items[1].file_name.clone(),
+                trouble: FontFileTrouble::AlreadyExists,
+            },
+            FontFileOutcome::Installed {
+                file_name: items[2].file_name.clone(),
+                placed_name: items[2].file_name.clone(),
+            },
+        ])
+    });
+
+    let mut window = offscreen_with(app);
+    let plan = InstallPlan {
+        source_name: "three-fonts.zip".to_owned(),
+        candidates: vec![
+            Candidate {
+                file_name: "First.ttf".to_owned(),
+                bytes: fake_ttf_bytes(b"one"),
+                status: CandidateStatus::New {
+                    faces: vec![minimal_face("First", "1.0")],
+                },
+            },
+            Candidate {
+                file_name: "Clashing.ttf".to_owned(),
+                bytes: fake_ttf_bytes(b"two"),
+                status: CandidateStatus::New {
+                    faces: vec![minimal_face("Clashing", "1.0")],
+                },
+            },
+            Candidate {
+                file_name: "Third.ttf".to_owned(),
+                bytes: fake_ttf_bytes(b"three"),
+                status: CandidateStatus::New {
+                    faces: vec![minimal_face("Third", "1.0")],
+                },
+            },
+        ],
+    };
+
+    window.says(Message::Worker(WorkerEvent::Inspected(Box::new(plan))));
+    window.says(Message::SetInstallScope(InstallScope::Everyone));
+
+    let _ = window.wishes();
+
+    window.says(Message::ConfirmInstall);
+    wait_for_worker(&mut window, |app| app.install_dialog.is_none());
+
+    let shown = all_texts(&window);
+
+    assert!(
+        shown.iter().any(|text| {
+            text.contains("Installed 2")
+                && text.contains("Clashing.ttf")
+                && text.contains("already there")
+        }),
+        "expected per-file failure message, got {shown:?}"
+    );
+
+    drop(window);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn removing_everyone_font_uses_helper_while_packaged_font_is_refused() {
+    let dir = std::env::temp_dir().join(format!("vde-fonts-sysrm-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+
+    let paths = test_paths(&dir);
+    let system_fonts = dir.join("system-fonts");
+    let harbor_dir = system_fonts.join("Harbor Sans");
+
+    fs::create_dir_all(&harbor_dir).unwrap();
+
+    let harbor_file = harbor_dir.join("Harbor.ttf");
+
+    fs::write(&harbor_file, fake_ttf_bytes(b"harbor")).unwrap();
+
+    let canonical_system = fs::canonicalize(&system_fonts).unwrap();
+    let canonical_harbor = fs::canonicalize(&harbor_file).unwrap();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts_ref = Arc::clone(&attempts);
+    let runner_root = canonical_system.clone();
+
+    let mut app = FontsApp::with_paths(paths, Kept::default(), Some(dir.join("state")));
+
+    app.system_fonts_dir = canonical_system.clone();
+    app.system_fonts_runner = Arc::new(move |errand| {
+        if attempts_ref.fetch_add(1, Ordering::Relaxed) == 0 {
+            return Err(FontsTrouble::Dismissed);
+        }
+
+        errand.done_under(&runner_root)
+    });
+    app.set_families(vec![
+        make_family(
+            "Harbor Sans",
+            Kind::SansSerif,
+            Origin::System,
+            canonical_harbor.clone(),
+        ),
+        make_family(
+            "EB Garamond",
+            Kind::Serif,
+            Origin::System,
+            PathBuf::from("/usr/share/fonts/EBGaramond.ttf"),
+        ),
+    ]);
+
+    let mut window = offscreen_with(app);
+
+    window.says(Message::AskRemove("EB Garamond".to_owned()));
+    window.says(Message::ConfirmRemove("EB Garamond".to_owned()));
+    std::thread::sleep(Duration::from_millis(60));
+    window.hears_what_is_posted();
+
+    assert_eq!(attempts.load(Ordering::Relaxed), 0);
+    assert!(window.app().family_by_name("EB Garamond").is_some());
+
+    let _ = window.wishes();
+
+    window.says(Message::AskRemove("Harbor Sans".to_owned()));
+
+    assert!(
+        all_texts(&window)
+            .iter()
+            .any(|text| text.contains("Remove Harbor Sans?")),
+        "everyone font should open confirmation question"
+    );
+
+    window.says(Message::ConfirmRemove("Harbor Sans".to_owned()));
+    std::thread::sleep(Duration::from_millis(80));
+    window.hears_what_is_posted();
+
+    assert_eq!(attempts.load(Ordering::Relaxed), 1);
+    assert!(canonical_harbor.exists());
+    assert!(window.app().family_by_name("Harbor Sans").is_some());
+
+    window.says(Message::ConfirmRemove("Harbor Sans".to_owned()));
+    wait_for_worker(&mut window, |app| {
+        app.family_by_name("Harbor Sans").is_none()
+    });
+
+    assert!(!canonical_harbor.exists());
+    assert!(window.app().family_by_name("Harbor Sans").is_none());
+
+    drop(window);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fonts_of_one_name_in_an_archive_all_go_to_everyone_and_a_replaced_one_keeps_its_place() {
+    let one_of = |bytes: &[u8], status| Candidate {
+        file_name: "Clash.ttf".to_owned(),
+        bytes: fake_ttf_bytes(bytes),
+        status,
+    };
+    let faces = || vec![minimal_face("Clash", "2.0")];
+
+    let plan = InstallPlan {
+        source_name: "clash.zip".to_owned(),
+        candidates: vec![
+            one_of(b"one", CandidateStatus::New { faces: faces() }),
+            one_of(b"two", CandidateStatus::New { faces: faces() }),
+            one_of(
+                b"three",
+                CandidateStatus::AlreadyInstalledSameVersion {
+                    faces: faces(),
+                    installed_version: "2.0".to_owned(),
+                    existing_path: "/usr/local/share/fonts/Clash/Older.ttf".into(),
+                },
+            ),
+            one_of(
+                b"four",
+                CandidateStatus::AlreadyInstalledSameVersion {
+                    faces: faces(),
+                    installed_version: "2.0".to_owned(),
+                    existing_path: "/home/someone/.local/share/fonts/Clash.ttf".into(),
+                },
+            ),
+        ],
+    };
+
+    let (items, failed) = build_system_install_items(&plan, &[ConflictChoice::Replace; 4]);
+    let told: Vec<(&str, FontClash)> = items
+        .iter()
+        .map(|item| (item.file_name.as_str(), item.clash))
+        .collect();
+
+    assert!(failed.is_empty());
+    assert_eq!(
+        told,
+        [
+            ("Clash.ttf", FontClash::KeepBoth),
+            ("Clash.ttf", FontClash::KeepBoth),
+            ("Older.ttf", FontClash::Replace),
+            ("Clash.ttf", FontClash::KeepBoth),
+        ]
+    );
 }

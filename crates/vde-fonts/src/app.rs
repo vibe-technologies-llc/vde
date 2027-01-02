@@ -21,17 +21,23 @@ use vde_toolkit::{
     config::Settings,
     widgets::{Entry, Icon, Measure, Question, Rect},
 };
-use vde_work::{Asked, Choosing, Rule, Sort};
+use vde_work::{
+    Asked, Choosing, FontFileOutcome, FontToRemove, FontsErrand, FontsTrouble, Rule,
+    SYSTEM_FONTS_ROOT, Sort, fonts_does,
+};
 
 use crate::{
     filter::{
         FeatureFilter, Filtered, Filters, MAX_DISPLAY_CHARS, available_features, available_scripts,
         safe_http_url, sanitize_text,
     },
-    install::InstallDialog,
+    install::{InstallDialog, InstallScope},
     kept::{Kept, KeptSaver, MAX_SIZE, MIN_SIZE, Tab},
     view, words, worker,
 };
+
+pub type SystemFontsRunner =
+    Arc<dyn Fn(&FontsErrand) -> Result<Vec<FontFileOutcome>, FontsTrouble> + Send + Sync>;
 
 const WINDOW_WIDTH: i32 = 1000;
 const WINDOW_HEIGHT: i32 = 660;
@@ -54,6 +60,8 @@ pub enum WorkerEvent {
         reason: String,
     },
     Installed(InstallReport),
+    InstallDismissed,
+    InstallSystemFailed(String),
     DisabledSet {
         family: String,
         disabled: bool,
@@ -62,6 +70,8 @@ pub enum WorkerEvent {
     Removed {
         family: String,
         also_removed: Vec<String>,
+        is_system: bool,
+        dismissed: bool,
         outcome: Result<(), String>,
     },
 }
@@ -104,6 +114,7 @@ pub enum Message {
     ChooseToInstall,
     OpenPathToInstall(PathBuf),
     SetInstallChoice(usize, ConflictChoice),
+    SetInstallScope(InstallScope),
     ConfirmInstall,
     CloseInstall,
     OpenLineMenu(String),
@@ -114,6 +125,8 @@ pub struct FontsApp {
     pub alone: Option<Alone>,
     pub pending_open: Option<PathBuf>,
     pub paths: Paths,
+    pub system_fonts_dir: PathBuf,
+    pub system_fonts_runner: SystemFontsRunner,
     pub language: String,
     pub text_scale: f64,
     pub icon: Option<Picture>,
@@ -171,6 +184,8 @@ impl FontsApp {
             alone: None,
             pending_open: None,
             paths,
+            system_fonts_dir: PathBuf::from(SYSTEM_FONTS_ROOT),
+            system_fonts_runner: Arc::new(fonts_does),
             language,
             text_scale: 1.0,
             icon: None,
@@ -258,6 +273,44 @@ impl FontsApp {
                     .iter()
                     .any(|alias| alias.eq_ignore_ascii_case(protected))
         })
+    }
+
+    pub fn system_remove_targets(&self, family: &Family) -> Option<Vec<FontToRemove>> {
+        if family.origin != Origin::System || family.styles.is_empty() {
+            return None;
+        }
+
+        let system_root = self
+            .system_fonts_dir
+            .canonicalize()
+            .unwrap_or_else(|_| self.system_fonts_dir.clone());
+        let mut seen = HashSet::new();
+        let mut targets = Vec::new();
+
+        for style in &family.styles {
+            let path = style
+                .path
+                .canonicalize()
+                .unwrap_or_else(|_| style.path.clone());
+            let relative = path.strip_prefix(&system_root).ok()?;
+            let mut parts = relative.components();
+
+            let family_dir = parts.next()?.as_os_str().to_str()?.to_owned();
+            let file_name = parts.next()?.as_os_str().to_str()?.to_owned();
+
+            if parts.next().is_some() {
+                return None;
+            }
+
+            if seen.insert((family_dir.clone(), file_name.clone())) {
+                targets.push(FontToRemove {
+                    family: family_dir,
+                    file_name,
+                });
+            }
+        }
+
+        (!targets.is_empty()).then_some(targets)
     }
 
     pub fn shared_collection_families(&self, family: &Family) -> Vec<String> {
@@ -756,14 +809,51 @@ impl App for FontsApp {
                     if report.installed > 0 && failed_count == 0 {
                         desk.say(words::install_done(report.installed));
                         self.start_loading(desk);
+                    } else if report.installed > 0 && failed_count == 1 {
+                        if let Some((file_name, reason)) = report.failed.first() {
+                            desk.say(words::install_partial_one(
+                                report.installed,
+                                sanitize_text(file_name, MAX_DISPLAY_CHARS),
+                                reason,
+                            ));
+                        }
+
+                        self.start_loading(desk);
                     } else if report.installed > 0 {
-                        desk.say(words::install_partial(failed_count, report.installed));
+                        if let Some((file_name, reason)) = report.failed.first() {
+                            desk.say(words::install_partial_many(
+                                failed_count,
+                                report.installed,
+                                sanitize_text(file_name, MAX_DISPLAY_CHARS),
+                                reason,
+                            ));
+                        } else {
+                            desk.say(words::install_partial(failed_count, report.installed));
+                        }
+
                         self.start_loading(desk);
                     } else if let Some((file_name, reason)) = report.failed.first() {
-                        desk.say(words::install_failed_one(file_name, reason));
+                        desk.say(words::install_failed_one(
+                            sanitize_text(file_name, MAX_DISPLAY_CHARS),
+                            reason,
+                        ));
                     } else {
                         desk.say(words::install_none_chosen());
                     }
+                }
+
+                WorkerEvent::InstallDismissed => {
+                    if let Some(dialog) = &mut self.install_dialog {
+                        dialog.is_installing = false;
+                    }
+                }
+
+                WorkerEvent::InstallSystemFailed(reason) => {
+                    if let Some(dialog) = &mut self.install_dialog {
+                        dialog.is_installing = false;
+                    }
+
+                    desk.say(words::install_failed_system(reason));
                 }
 
                 WorkerEvent::DisabledSet {
@@ -795,54 +885,66 @@ impl App for FontsApp {
                 WorkerEvent::Removed {
                     family,
                     also_removed,
+                    is_system,
+                    dismissed,
                     outcome,
-                } => match outcome {
-                    Ok(()) => {
-                        let mut gone: HashSet<String> = also_removed.into_iter().collect();
-
-                        gone.insert(family.clone());
-
-                        if self
-                            .kept
-                            .opened
-                            .as_deref()
-                            .is_some_and(|opened| gone.contains(opened))
-                        {
-                            self.kept.opened = None;
-                            self.sync_opened_controls();
-                        }
-
-                        if self
-                            .kept
-                            .pinned
-                            .as_deref()
-                            .is_some_and(|pinned| gone.contains(pinned))
-                        {
-                            self.kept.pinned = None;
-                        }
-
-                        let remaining: Vec<Family> = self
-                            .families
-                            .iter()
-                            .filter(|item| !gone.contains(&item.name))
-                            .cloned()
-                            .collect();
-
-                        self.set_families(remaining);
-                        self.schedule_save();
-                        desk.say(words::removed_notice(sanitize_text(
-                            &family,
-                            MAX_DISPLAY_CHARS,
-                        )));
+                } => {
+                    if dismissed {
+                        return;
                     }
 
-                    Err(reason) => {
-                        desk.say(words::remove_failed(
-                            sanitize_text(&family, MAX_DISPLAY_CHARS),
-                            reason,
-                        ));
+                    match outcome {
+                        Ok(()) => {
+                            let mut gone: HashSet<String> = also_removed.into_iter().collect();
+
+                            gone.insert(family.clone());
+
+                            if self
+                                .kept
+                                .opened
+                                .as_deref()
+                                .is_some_and(|opened| gone.contains(opened))
+                            {
+                                self.kept.opened = None;
+                                self.sync_opened_controls();
+                            }
+
+                            if self
+                                .kept
+                                .pinned
+                                .as_deref()
+                                .is_some_and(|pinned| gone.contains(pinned))
+                            {
+                                self.kept.pinned = None;
+                            }
+
+                            let remaining: Vec<Family> = self
+                                .families
+                                .iter()
+                                .filter(|item| !gone.contains(&item.name))
+                                .cloned()
+                                .collect();
+
+                            self.set_families(remaining);
+                            self.schedule_save();
+
+                            let safe_name = sanitize_text(&family, MAX_DISPLAY_CHARS);
+
+                            desk.say(if is_system {
+                                words::removed_system_notice(safe_name)
+                            } else {
+                                words::removed_notice(safe_name)
+                            });
+                        }
+
+                        Err(reason) => {
+                            desk.say(words::remove_failed(
+                                sanitize_text(&family, MAX_DISPLAY_CHARS),
+                                reason,
+                            ));
+                        }
                     }
-                },
+                }
             },
 
             Message::TypedSample(text) => {
@@ -1017,26 +1119,42 @@ impl App for FontsApp {
                     return;
                 }
 
-                if family.origin == Origin::System {
+                let is_removable_system = self.system_remove_targets(family).is_some();
+
+                if family.origin == Origin::System && !is_removable_system {
                     desk.say(words::remove_system_about());
                     return;
                 }
 
                 let others = self.shared_collection_families(family);
                 let about = if others.is_empty() {
-                    words::remove_about().to_owned()
+                    if is_removable_system {
+                        words::remove_system_question_about().to_owned()
+                    } else {
+                        words::remove_about().to_owned()
+                    }
                 } else {
                     let joined: Vec<String> = others
                         .iter()
                         .map(|other| sanitize_text(other, MAX_DISPLAY_CHARS))
                         .collect();
 
-                    words::remove_about_collection(joined.join(", "))
+                    if is_removable_system {
+                        words::remove_system_question_about_collection(joined.join(", "))
+                    } else {
+                        words::remove_about_collection(joined.join(", "))
+                    }
                 };
+                let confirm = if is_removable_system {
+                    words::remove_system_confirm()
+                } else {
+                    words::remove_confirm()
+                };
+
                 let question = Question::new(
                     words::remove_question(sanitize_text(&family.name, MAX_DISPLAY_CHARS)),
                     about,
-                    words::remove_confirm(),
+                    confirm,
                     Message::ConfirmRemove(family.name.clone()),
                 )
                 .deletes();
@@ -1054,12 +1172,24 @@ impl App for FontsApp {
                     return;
                 }
 
+                let also_removed = self.shared_collection_families(family);
+
                 if family.origin == Origin::System {
-                    desk.say(words::remove_system_about());
+                    let Some(targets) = self.system_remove_targets(family) else {
+                        desk.say(words::remove_system_about());
+                        return;
+                    };
+
+                    worker::spawn_remove_system_family(
+                        Arc::clone(&self.system_fonts_runner),
+                        family.name.clone(),
+                        targets,
+                        also_removed,
+                        desk.post(),
+                    );
                     return;
                 }
 
-                let also_removed = self.shared_collection_families(family);
                 let mut files: Vec<PathBuf> = family
                     .styles
                     .iter()
@@ -1182,13 +1312,21 @@ impl App for FontsApp {
                 }
             }
 
+            Message::SetInstallScope(scope) => {
+                if let Some(dialog) = &mut self.install_dialog {
+                    dialog.scope = scope;
+                }
+            }
+
             Message::ConfirmInstall => {
                 if let Some(dialog) = &mut self.install_dialog {
                     dialog.is_installing = true;
                     worker::spawn_install(
                         dialog.plan.clone(),
                         dialog.choices.clone(),
+                        dialog.scope,
                         self.paths.clone(),
+                        Arc::clone(&self.system_fonts_runner),
                         desk.post(),
                     );
                 }

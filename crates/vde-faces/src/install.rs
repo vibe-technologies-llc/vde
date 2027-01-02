@@ -15,8 +15,6 @@ use crate::{
     read::Face,
 };
 
-pub const SYSTEM_FONTS_ROOT: &str = "/usr/local/share/fonts";
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum CandidateStatus {
     New {
@@ -87,36 +85,6 @@ pub enum InstallOutcome {
         file_name: String,
         error: Error,
     },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SystemInstallFile {
-    pub family: String,
-    pub target: PathBuf,
-    pub bytes: Vec<u8>,
-}
-
-#[derive(Debug)]
-pub enum SystemPlanOutcome {
-    Planned {
-        file_name: String,
-        family: String,
-        target: PathBuf,
-    },
-    Skipped {
-        file_name: String,
-        reason: SkipReason,
-    },
-    Failed {
-        file_name: String,
-        error: Error,
-    },
-}
-
-#[derive(Debug)]
-pub struct SystemInstallPlan {
-    pub files: Vec<SystemInstallFile>,
-    pub outcomes: Vec<SystemPlanOutcome>,
 }
 
 pub fn prepare_install(
@@ -433,112 +401,6 @@ fn replace_file_trashing_old(target: &Path, bytes: &[u8], trash_dir: &Path) -> R
     }
 
     Ok(())
-}
-
-pub fn plan_for_system(plan: &InstallPlan, choices: &[ConflictChoice]) -> SystemInstallPlan {
-    plan_for_system_under(plan, choices, Path::new(SYSTEM_FONTS_ROOT))
-}
-
-pub fn plan_for_system_under(
-    plan: &InstallPlan,
-    choices: &[ConflictChoice],
-    system_root: &Path,
-) -> SystemInstallPlan {
-    let mut files = Vec::new();
-    let mut outcomes = Vec::with_capacity(plan.candidates.len());
-    let mut seen_bytes: HashSet<&[u8]> = HashSet::new();
-    let mut used_targets: HashSet<PathBuf> = HashSet::new();
-
-    for (idx, candidate) in plan.candidates.iter().enumerate() {
-        let choice = choices.get(idx).copied().unwrap_or(ConflictChoice::Skip);
-
-        let faces = match &candidate.status {
-            CandidateStatus::New { faces } => faces,
-
-            CandidateStatus::AlreadyInstalledSameVersion { faces, .. }
-            | CandidateStatus::AlreadyInstalledOtherVersion { faces, .. } => {
-                if matches!(choice, ConflictChoice::Replace | ConflictChoice::KeepBoth) {
-                    faces
-                } else {
-                    outcomes.push(SystemPlanOutcome::Skipped {
-                        file_name: candidate.file_name.clone(),
-                        reason: SkipReason::ChosenSkip,
-                    });
-                    continue;
-                }
-            }
-
-            CandidateStatus::Broken { .. } => {
-                outcomes.push(SystemPlanOutcome::Skipped {
-                    file_name: candidate.file_name.clone(),
-                    reason: SkipReason::Broken,
-                });
-                continue;
-            }
-        };
-
-        if !seen_bytes.insert(candidate.bytes.as_slice()) {
-            outcomes.push(SystemPlanOutcome::Skipped {
-                file_name: candidate.file_name.clone(),
-                reason: SkipReason::DuplicateBytes,
-            });
-            continue;
-        }
-
-        let Some(first) = faces.first() else {
-            outcomes.push(SystemPlanOutcome::Skipped {
-                file_name: candidate.file_name.clone(),
-                reason: SkipReason::Broken,
-            });
-            continue;
-        };
-
-        let family_dir_name = match sanitize_component(&first.family) {
-            Ok(name) => name,
-
-            Err(error) => {
-                outcomes.push(SystemPlanOutcome::Failed {
-                    file_name: candidate.file_name.clone(),
-                    error,
-                });
-                continue;
-            }
-        };
-        let file_name = match sanitize_file_name(&candidate.file_name) {
-            Ok(name) => name,
-
-            Err(error) => {
-                outcomes.push(SystemPlanOutcome::Failed {
-                    file_name: candidate.file_name.clone(),
-                    error,
-                });
-                continue;
-            }
-        };
-        let target_dir = system_root.join(&family_dir_name);
-
-        let target = pick_target_path(
-            &target_dir,
-            &file_name,
-            &used_targets,
-            false,
-            choice == ConflictChoice::KeepBoth,
-        );
-
-        used_targets.insert(target.clone());
-        files.push(SystemInstallFile {
-            family: first.family.clone(),
-            target: target.clone(),
-            bytes: candidate.bytes.clone(),
-        });
-        outcomes.push(SystemPlanOutcome::Planned {
-            file_name: candidate.file_name.clone(),
-            family: first.family.clone(),
-            target,
-        });
-    }
-
-    SystemInstallPlan { files, outcomes }
 }
 
 fn pick_target_path(

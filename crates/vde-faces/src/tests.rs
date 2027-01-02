@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::BTreeSet,
     env, fs,
     io::{Cursor, Write},
     os::unix::fs::symlink,
@@ -33,12 +33,12 @@ use crate::{
     BrokenReason, Cache, CachedFile, Candidate, CandidateStatus, Codepoints, ConflictChoice,
     Embedding, EmbeddingLevel, Error, FileStamp, InspectedEntry, InstallOutcome, InstallPlan, Kind,
     KnownLicence, MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_TOTAL_BYTES, MAX_FONT_BYTES, Off, Origin, Paths,
-    ReplaceNote, Script, SkipReason, SystemPlanOutcome, UnsupportedFormat, WarmSnapshot,
-    apart::MAX_TOLD_BYTES, disabled_conf_path, inspect_shut_in, install_for_user,
-    is_always_applied, is_conf_d_read, letter_name, letters_by_block, load_library,
-    plan_for_system_under, plan_from_entries, prepare_install, read_disabled_families,
-    read_font_bytes, recognize_licence, remove_user_font, sanitize_component, sanitize_file_name,
-    search_letters, set_family_disabled, set_family_names_disabled,
+    ReplaceNote, Script, SkipReason, UnsupportedFormat, WarmSnapshot, apart::MAX_TOLD_BYTES,
+    disabled_conf_path, inspect_shut_in, install_for_user, is_always_applied, is_conf_d_read,
+    letter_name, letters_by_block, load_library, plan_from_entries, prepare_install,
+    read_disabled_families, read_font_bytes, recognize_licence, remove_user_font,
+    sanitize_component, sanitize_file_name, search_letters, set_family_disabled,
+    set_family_names_disabled,
 };
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -682,16 +682,6 @@ fn install_detects_new_same_other_version_broken_and_never_trusts_names() {
     assert!(installed_paths[0].starts_with(&user_fonts));
     assert!(installed_paths[0].is_file());
 
-    let system_plan = plan_for_system_under(&plan, &choices, Path::new("/usr/local/share/fonts"));
-
-    assert_eq!(system_plan.files.len(), 2);
-    assert!(
-        system_plan
-            .files
-            .iter()
-            .all(|f| f.target.starts_with("/usr/local/share/fonts"))
-    );
-
     remove_user_font(&installed_paths[0], &user_fonts, &trash).unwrap();
 
     assert!(!installed_paths[0].exists());
@@ -1049,26 +1039,6 @@ fn install_returns_per_file_outcomes_dedups_bytes_and_renames_clashes() {
     assert!(matches!(
         &outcomes[4],
         InstallOutcome::Installed { family, .. } if family == "Later Sans"
-    ));
-
-    let system_plan = plan_for_system_under(&plan, &[], Path::new("/usr/local/share/fonts"));
-    let unique_targets: HashSet<&PathBuf> = system_plan.files.iter().map(|f| &f.target).collect();
-
-    assert_eq!(system_plan.files.len(), 3);
-    assert_eq!(unique_targets.len(), system_plan.files.len());
-    assert!(matches!(
-        &system_plan.outcomes[1],
-        SystemPlanOutcome::Skipped {
-            reason: SkipReason::DuplicateBytes,
-            ..
-        }
-    ));
-    assert!(matches!(
-        &system_plan.outcomes[3],
-        SystemPlanOutcome::Failed {
-            error: Error::UnsafeFileName { .. },
-            ..
-        }
     ));
 }
 

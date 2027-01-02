@@ -228,6 +228,22 @@ pub(crate) fn asked_once<T: DeserializeOwned>(
     Ok((answer, ended))
 }
 
+pub(crate) fn asked_once_large<T: DeserializeOwned>(
+    part: &str,
+    errand: &impl Serialize,
+) -> Result<(Result<T>, Option<i32>)> {
+    let (mut child, mut into, mut from) = started_with(part)?;
+
+    let sent = say(&mut into, errand);
+
+    drop(into);
+
+    let answer = sent.and_then(|()| hear(&mut from));
+    let ended = child.wait().ok().and_then(|ended| ended.code());
+
+    Ok((answer, ended))
+}
+
 pub fn answer_in(language: &str) {
     vde_words::settle(Language::coded(language));
 }
@@ -307,6 +323,11 @@ pub(crate) fn say(into: &mut impl Write, said: &impl Serialize) -> Result<()> {
 
 pub(crate) fn hear<T: DeserializeOwned>(from: &mut impl Read) -> Result<T> {
     const MOST: u64 = 1 << 30;
+
+    hear_up_to(from, MOST)
+}
+
+pub(crate) fn hear_up_to<T: DeserializeOwned>(from: &mut impl Read, most: u64) -> Result<T> {
     const HELD_AT_FIRST: u64 = 1 << 20;
 
     let lost = |source| Error::NotHelped { source };
@@ -316,7 +337,7 @@ pub(crate) fn hear<T: DeserializeOwned>(from: &mut impl Read) -> Result<T> {
 
     let length = u64::from_le_bytes(length);
 
-    if length > MOST {
+    if length > most {
         return Err(lost(io::ErrorKind::InvalidData.into()));
     }
 
