@@ -166,10 +166,6 @@ impl<A: App> Face<A> {
 
             let mut dialog = Node::of(named("the dialog"), Role::Dialog).named(title);
 
-            if let Some(about) = self.dialog_about() {
-                dialog = dialog.described(about);
-            }
-
             dialog.states = dialog.states.with(State::Modal);
             dialog.bounds = self
                 .dialog_card

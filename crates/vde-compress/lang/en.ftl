@@ -55,7 +55,6 @@ skip-add = Add
 skip-hint = For example *.tmp
 skip-remove = Stop skipping { $name }
 split = Split into parts
-split-short = Split
 split-about = For small drives and email
 split-no = Off
 split-email = { $size } (email)

@@ -1,23 +1,18 @@
-use vde_toolkit::{Area, Button, Element, Setting, Text, Tone, widgets::Size};
+use vde_toolkit::{Button, Element, Setting, Tone};
 use vde_words::common;
-use vde_work::Format;
 
 use crate::{
     compress::{Compress, Said, Trouble},
-    view::{Art, TWO_LINES, format_name, small, toned_small, trouble_told},
+    view::{format_name, small, toned_small, trouble_told},
     words,
 };
-
-const ROW: f32 = 40.0;
-const WIDE: f32 = 150.0;
 
 impl Compress {
     pub fn pane<M: Clone + 'static>(
         &self,
-        art: &Art,
         says: impl Fn(Said) -> M + Copy + Send + 'static,
     ) -> Element<M> {
-        const IN_A_ROW: usize = 3;
+        const BETWEEN: f32 = 10.0;
 
         let mut all = vec![self.named(says)];
 
@@ -27,44 +22,17 @@ impl Compress {
             Trouble::NameTooLong,
         ]));
         all.extend([
-            Element::gap(10.0),
-            self.formats(0..IN_A_ROW, says),
-            Element::gap(6.0),
-            self.formats(IN_A_ROW..Format::ALL.len(), says),
-            Element::gap(6.0),
-            Element::Prose(Text {
-                text: self.hint().to_owned(),
-                size: Size::Small,
-                tone: Tone::Faint,
-                is_bold: false,
-            }),
-            Element::gap(12.0),
+            Element::gap(BETWEEN),
+            Element::Rows(self.rows_of_the_archive(says)),
+            Element::gap(BETWEEN),
         ]);
-        all.extend(self.compression(says));
-        all.push(Element::gap(5.0));
         all.extend(self.locking(says));
         all.extend([
-            chosen_from(words::save_to(), self.saved_to(art, WIDE, says)),
-            chosen_from(words::split_short(), self.sizes(WIDE, says)),
-            switch(
-                words::skip_hidden(),
-                self.skips.hidden,
-                says(Said::SkipsHidden),
-            ),
+            Element::gap(BETWEEN),
+            Element::Rows(self.rows_of_the_files(says)),
         ]);
         all.extend(self.wrong(&[Trouble::NothingLeft]));
-        all.extend([
-            switch(
-                words::move_originals(),
-                self.bins_the_originals,
-                says(Said::BinsTheOriginals),
-            ),
-            Element::gap(6.0),
-            small(words::skip_named()),
-            Element::gap(7.0),
-            self.skipped(says),
-            Element::gap(12.0),
-        ]);
+        all.push(Element::gap(BETWEEN));
 
         Element::stacked(all)
     }
@@ -88,43 +56,44 @@ impl Compress {
         &self,
         says: impl Fn(Said) -> M + Copy + Send + 'static,
     ) -> Vec<Element<M>> {
-        if !self.format.supports_password() {
-            let about = words::no_password_title(format_name(self.format));
+        let can_be_locked = self.format.supports_password();
+        let about = if can_be_locked {
+            String::new()
+        } else {
+            words::no_password_title(format_name(self.format))
+        };
 
-            return vec![
-                Element::setting(
-                    words::password(),
-                    about,
-                    Setting::Switch {
-                        is_on: false,
-                        turned: says(Said::Locks),
-                    },
-                    None,
-                )
-                .as_tall(TWO_LINES)
-                .off(),
-            ];
+        let switch = Element::setting(
+            words::password(),
+            about,
+            Setting::Switch {
+                is_on: can_be_locked && self.is_to_be_locked,
+                turned: says(Said::Locks),
+            },
+            None,
+        );
+
+        if !can_be_locked {
+            return vec![Element::Rows(vec![switch.off()])];
         }
-
-        let turned = switch(words::password(), self.is_to_be_locked, says(Said::Locks));
 
         if !self.is_to_be_locked {
-            return vec![turned];
+            return vec![Element::Rows(vec![switch])];
         }
 
+        let hides = self.format.hides_names().then(|| self.hides(says));
         let [first, second] = self.fields_of_the_password(says);
 
-        let mut all = vec![turned, Element::gap(2.0), first, Element::gap(6.0), second];
+        let mut all = vec![
+            Element::Rows([switch].into_iter().chain(hides).collect()),
+            Element::gap(8.0),
+            first,
+            Element::gap(6.0),
+            second,
+        ];
 
         all.extend(self.wrong(&[Trouble::NoPassword, Trouble::NotRepeated, Trouble::Differs]));
-        all.push(Element::gap(6.0));
-
-        if self.format.hides_names() {
-            all.push(self.hides(says));
-        }
-
-        all.push(small(words::password_forgotten()));
-        all.push(Element::gap(8.0));
+        all.extend([Element::gap(6.0), small(words::password_forgotten())]);
         all
     }
 
@@ -146,18 +115,4 @@ impl Compress {
             ),
         ]
     }
-}
-
-fn chosen_from<M: Clone + 'static>(name: &str, offers: Element<M>) -> Element<M> {
-    Element::from(Area {
-        least: ROW,
-        ..Area::of(
-            format!("chosen for {name}"),
-            Element::row(vec![Element::text(name), Element::Spread, offers]),
-        )
-    })
-}
-
-fn switch<M>(name: &str, is_on: bool, turned: M) -> Element<M> {
-    Element::setting(name, "", Setting::Switch { is_on, turned }, None).as_tall(ROW)
 }

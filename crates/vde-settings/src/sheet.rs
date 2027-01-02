@@ -1,13 +1,8 @@
-use std::rc::Rc;
-
 pub use vde_toolkit::sheet::{
     Change, Lens, MARKED, POINTS, Reach, field, laid, laid_with_a_part, search, ticked,
-    to_choose_from,
+    to_choose_from, value_of,
 };
-use vde_toolkit::{
-    Drops, Element, Setting,
-    widgets::{Entry, Icon},
-};
+use vde_toolkit::{Drops, Element, Setting};
 
 use crate::Message;
 
@@ -49,33 +44,6 @@ pub fn only_the_value(row: &Row) -> Element<Message> {
 
 pub fn only_a_switch(name: &str, is_on: bool, turned: Message) -> Element<Message> {
     Element::setting("", "", Setting::Switch { is_on, turned }, None).called(name)
-}
-
-pub fn value_of(options: Vec<(String, Message)>, chosen: Option<usize>) -> Setting<Message> {
-    let text = chosen
-        .and_then(|chosen| options.get(chosen))
-        .map_or_else(String::new, |(text, _)| text.clone());
-    let entries: Vec<Entry<Message>> = options
-        .into_iter()
-        .enumerate()
-        .map(|(place, (text, means))| Entry {
-            means,
-            icon: if chosen == Some(place) {
-                Icon::Check
-            } else {
-                Icon::Blank
-            },
-            text,
-            about: String::new(),
-            chords: Vec::new(),
-            marked: None,
-        })
-        .collect();
-
-    Setting::Drops {
-        text,
-        drops: Drops::Menu(Rc::new(move || vec![entries.clone()])),
-    }
 }
 
 #[cfg(test)]

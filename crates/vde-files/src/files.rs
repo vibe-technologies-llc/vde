@@ -18,8 +18,8 @@ use vde_phones_client::{
 use vde_programs::{Dress, FOLDER, Kinds, Mimes, Openers, is_a_program};
 use vde_shares::Meant;
 use vde_toolkit::{
-    About, Album, App, Command, Desk, Dialog, Element, Heading, Heeded, Input, Leaf, Neighbour,
-    OwnAsked, OwnSettings, Parcel, Pick, SettingsTab, Shuffle, Stepping, TabAsked, Zoom,
+    About, Album, App, Command, Desk, Dialog, Element, Heeded, Input, Leaf, Neighbour, OwnAsked,
+    OwnSettings, Parcel, Pick, SettingsTab, Shuffle, Stepping, TabAsked, Zoom,
     config::{self, Arranged, Detail, Settings, Sorted},
     sheet::Change,
     theme::Appearance,
@@ -1704,10 +1704,6 @@ impl App for Files {
             .or_else(|| asking::dialog(self))
             .or_else(|| drive::dialog(self))
             .or_else(|| properties::dialog(self))
-    }
-
-    fn heading_of_the_dialog(&self) -> Option<Heading> {
-        packing::heading(self)
     }
 
     fn leaf(&self, name: &str) -> Option<Leaf<Message>> {

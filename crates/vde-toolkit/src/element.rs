@@ -345,12 +345,6 @@ pub struct Dialog<M> {
     pub closed: M,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Heading {
-    pub picture: Option<Picture>,
-    pub about: String,
-}
-
 #[derive(Clone, Debug)]
 pub struct Offer<M> {
     pub text: String,
