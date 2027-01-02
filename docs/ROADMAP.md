@@ -25,8 +25,8 @@ Look here before an item is begun, and push a line of its own here first, so tha
   further along. How fast a drive writes is measured in what is finished above, for Disks too.
 - Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
   window.
-- Begun elsewhere: the line between phone and computer (`vde-tether`) and then both phone apps; a toolkit that draws much faster, which touches `vde-toolkit`, `vde-text`, `vde-render` and
-  `vde-vk` broadly; windows, Alt+Tab, snapping, desktops and the panel tried in a virtual machine and mended; the data of `vde-weather`.
+- Begun elsewhere: the line between phone and computer (`vde-tether`) and then both phone apps; windows, Alt+Tab, snapping, desktops and the panel tried in a virtual machine and mended; the data
+  of `vde-weather`; how good a film looks measured by VMAF (`vde-seeing`); what `vde-fonts` has to know of fonts, without its window.
 - Begun on a third computer: very long lines of YAML, TOML, shell and the like coloured to their end in `vde-syntax`; printers: a crate that speaks with CUPS, and then their page in Settings;
   aria2's JSON-RPC in `vde-fetch`; people who are not in `/etc/passwd` offered as administrators and shown in Settings → People;
   the DHT over IPv6 and torrents of version 2 in `vde-fetching`. Programs of Wine told apart in the keyring is already finished
@@ -44,6 +44,9 @@ Found by reading the code, not by running it: each begins with a test that shows
 
 ### Editor, calculator and toolkit
 
+- [S] A page of `vde-tasks` with its graphs takes 0.6 ms to lay out where other programs take 0.01 to 0.1 ms, as `Curve::at` and `Stroke::through` work every graph out again for each picture.
+- [S] A drag is told to `update` for every move the mouse sends, and the page is laid out for each, which a mouse of 8000 Hz makes too much on a deep page: 0.1 to 0.25 ms a move. Fewer moves would be other messages to programs, so it has to be settled first whether a program may miss the ones between two pictures.
+- [S] A field of one line with 1500 letters and more takes 1.6 ms for a key, as the whole line is shaped again.
 
 ## 2. What programs may do
 

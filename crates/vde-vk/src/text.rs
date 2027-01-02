@@ -47,6 +47,7 @@ struct Reach {
 }
 
 impl Letter {
+    #[inline]
     pub const fn of(area: [f32; 4], seen: Seen, colour: [f32; 4], behind: f32) -> Self {
         Self(Laid::letter(area, seen, colour, behind))
     }
@@ -139,6 +140,7 @@ impl Held {
         } = self;
 
         all.clear();
+        all.reserve(text.count);
         all.extend(
             text.letters
                 .iter()

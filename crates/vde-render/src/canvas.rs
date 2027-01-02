@@ -687,14 +687,15 @@ pub(crate) fn shadow_of(
     }))
 }
 
-pub(crate) fn sides_of(area: &Rect) -> [f32; 4] {
+pub(crate) const fn sides_of(area: &Rect) -> [f32; 4] {
+    let Rect { origin, size } = area;
+
     [
-        area.origin.x,
-        area.origin.y,
-        area.size.width,
-        area.size.height,
+        origin.x as f32,
+        origin.y as f32,
+        size.width as f32,
+        size.height as f32,
     ]
-    .map(|side| side as f32)
 }
 
 pub(crate) fn plain_light_of(colour: Rgba) -> [f64; 3] {

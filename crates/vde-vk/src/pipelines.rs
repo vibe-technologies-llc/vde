@@ -120,6 +120,7 @@ impl Laid {
         self.area
     }
 
+    #[inline]
     pub const fn written_at(&self, [across, down]: [i32; 2], worn: Worn) -> Self {
         let [x, y, width, height] = self.area;
         let (colour, behind) = match worn {
@@ -140,6 +141,7 @@ impl Laid {
         }
     }
 
+    #[inline]
     pub const fn within(self, round: usize) -> Self {
         Self {
             round: round as f32,
@@ -332,6 +334,7 @@ impl Laid {
         }
     }
 
+    #[inline]
     pub const fn letter(area: [f32; 4], seen: Seen, colour: [f32; 4], behind: f32) -> Self {
         Self {
             colour,
