@@ -56,6 +56,7 @@ pub(crate) enum Command {
     Remove(Vec<Id>, Leftover),
     MoveBefore(Vec<Id>, Option<Id>),
     SignIn(Id, SignIn),
+    LeadTo(Id, Box<Address>),
     AnswerClash(Id, ClashAnswer),
     AllowWithoutEncryption(Id),
     ChooseFiles(Id, Vec<Priority>),
@@ -669,6 +670,19 @@ impl Keeper {
                     if matches!(entry.state, State::NeedsSignIn { .. }) {
                         entry.wait_again();
                     }
+                }
+            }
+
+            Command::LeadTo(id, address) => {
+                if let Some(entry) = self.entry(id)
+                    && let Source::Link(link) = &mut entry.kept.source
+                {
+                    link.address = *address;
+                    link.mirrors.clear();
+                    entry.kept.came_from = None;
+                    entry.shown.facts.lock().came_from = None;
+                    entry.shown.about.lock().source = entry.kept.source.clone();
+                    entry.stop(Then::Wait);
                 }
             }
 

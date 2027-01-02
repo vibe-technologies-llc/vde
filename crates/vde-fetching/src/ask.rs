@@ -1,11 +1,12 @@
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
 
+use bytes::Bytes;
 use parking_lot::Mutex;
 use smol::{
     Executor, Timer,
@@ -15,8 +16,8 @@ use smol::{
 use thiserror::Error;
 
 use crate::{
-    Address, Proxies, Reason, Trust,
-    http::{Ask, Client, Crew, Halt, Manners, ProxyTable},
+    Address, Proxies, Reason, Secret, Trust,
+    http::{AGENT, Ask, Client, Crew, Field, Halt, Load, Manners, ProxyTable},
 };
 
 #[derive(Clone, Debug)]
@@ -84,6 +85,34 @@ pub struct Answer {
     pub final_address: Address,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Method {
+    #[default]
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+#[derive(Clone, Debug)]
+pub struct Call {
+    pub method: Method,
+    pub address: Address,
+    pub fields: Vec<(String, Secret)>,
+    pub body: Option<Arc<[u8]>>,
+    pub max_bytes: usize,
+    pub timeout: Duration,
+    pub sent: Arc<AtomicU64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reply {
+    pub status: u16,
+    pub fields: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum AskError {
     #[error("{0}")]
@@ -96,6 +125,34 @@ pub enum AskError {
     Stopped,
     #[error("{server} asks to sign in ({realm})")]
     NeedsSignIn { server: Address, realm: String },
+}
+
+impl Method {
+    pub const ALL: [Self; 5] = [Self::Get, Self::Post, Self::Put, Self::Patch, Self::Delete];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+            Self::Put => "PUT",
+            Self::Patch => "PATCH",
+            Self::Delete => "DELETE",
+        }
+    }
+}
+
+impl Call {
+    pub fn to(method: Method, address: Address) -> Self {
+        Self {
+            method,
+            address,
+            fields: Vec::new(),
+            body: None,
+            max_bytes: 4 * 1024 * 1024,
+            timeout: Duration::from_secs(30),
+            sent: Arc::default(),
+        }
+    }
 }
 
 pub struct Requests {
@@ -137,6 +194,98 @@ impl Requests {
             work.or(timed).or(stopped).await
         }))
     }
+
+    pub fn call(&self, call: &Call, stop: &Stop) -> Result<Reply, AskError> {
+        if stop.is_stopped() {
+            return Err(AskError::Stopped);
+        }
+
+        let client = self.client.clone();
+        let call = call.clone();
+        let stop = stop.clone();
+
+        smol::block_on(self.crew.run(async move {
+            let silent = async {
+                loop {
+                    let before = call.sent.load(Ordering::Relaxed);
+
+                    Timer::after(call.timeout).await;
+
+                    if call.sent.load(Ordering::Relaxed) == before {
+                        return Err(AskError::TimedOut {
+                            after: call.timeout,
+                        });
+                    }
+                }
+            };
+            let stopped = async {
+                stop.wait().await;
+
+                Err(AskError::Stopped)
+            };
+
+            let replied = called_once(&client, &call).or(silent).or(stopped).await;
+
+            client.drop_idle();
+            replied
+        }))
+    }
+}
+
+async fn called_once(client: &Client, call: &Call) -> Result<Reply, AskError> {
+    let failed = |reason| AskError::Failed(Box::new(reason));
+    let given = |name: &str| {
+        call.fields
+            .iter()
+            .any(|(known, _)| known.eq_ignore_ascii_case(name))
+    };
+
+    let usual = [
+        ("user-agent", AGENT),
+        ("accept", "*/*"),
+        ("accept-encoding", "identity"),
+    ];
+    let mut fields: Vec<Field> = usual
+        .into_iter()
+        .filter(|(name, _)| !given(name))
+        .map(|(name, value)| (name.into(), value.to_owned()))
+        .collect();
+
+    fields.extend(
+        call.fields
+            .iter()
+            .map(|(name, value)| (name.clone().into(), value.reveal().to_owned())),
+    );
+
+    let load = Load {
+        method: call.method.name(),
+        body: call
+            .body
+            .clone()
+            .map(Bytes::from_owner)
+            .or_else(|| (!matches!(call.method, Method::Get)).then(Bytes::new)),
+        sent: Arc::clone(&call.sent),
+    };
+    let arrived = client
+        .on_a_new_line(&call.address, &fields, &load)
+        .await
+        .map_err(failed)?;
+
+    let status = arrived.head.status;
+    let body = arrived
+        .body
+        .collect(call.max_bytes)
+        .await
+        .map_err(failed)?
+        .ok_or(AskError::TooLarge {
+            limit: call.max_bytes,
+        })?;
+
+    Ok(Reply {
+        status,
+        fields: arrived.head.into_fields(),
+        body,
+    })
 }
 
 async fn fetch_once(client: &Client, request: &Request) -> Result<Answer, AskError> {

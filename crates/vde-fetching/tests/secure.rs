@@ -14,9 +14,12 @@ use std::{
 use bytes::Bytes;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use smol::io::{AsyncRead as _, AsyncWrite as _};
-use vde_fetching::{Distrust, Limits, Proxies, Reason, Source, Via};
+use vde_fetching::{
+    Address, Call, Distrust, Limits, Method, Proxies, Reason, Requests, Secret, Source, Stop,
+    Trust, Via,
+};
 
-use crate::world::{Reply, Site, World, assert_same, noise, read_request};
+use crate::world::{Reply, Site, World, assert_same, certificate, noise, read_request};
 
 const MIB: usize = 1024 * 1024;
 
@@ -191,6 +194,29 @@ async fn answer_second(stream: TcpStream, body: Arc<Vec<u8>>) -> Result<(), h2::
             let body = body.clone();
 
             crew.spawn(async move {
+                if request.method() == http::Method::POST {
+                    let told = request.headers().clone();
+                    let mut asked = request.into_body();
+                    let mut heard = Vec::new();
+
+                    while let Some(Ok(piece)) = asked.data().await {
+                        let _ = asked.flow_control().release_capacity(piece.len());
+
+                        heard.extend_from_slice(&piece);
+                    }
+
+                    let answer = http::Response::builder()
+                        .header("x-key", &told["x-key"])
+                        .body(())
+                        .expect("an answer");
+
+                    if let Ok(mut stream) = respond.send_response(answer, false) {
+                        let _ = stream.send_data(heard.into(), true);
+                    }
+
+                    return;
+                }
+
                 let range = request
                     .headers()
                     .get("range")
@@ -294,6 +320,38 @@ fn the_second_version_is_used_where_the_server_has_it() {
     }
 
     assert!(connections.load(Ordering::Relaxed) <= 2);
+}
+
+#[test]
+fn what_is_sent_along_arrives_whole_by_the_second_version_too() {
+    let sent = noise(3 * MIB, 53);
+    let inner = second_version(noise(10, 54), Arc::default());
+    let address = encrypted(
+        inner,
+        include_str!("trust/server.pem"),
+        include_str!("trust/server.key"),
+        "h2",
+    );
+    let ours = certificate(include_str!("trust/ca.pem"));
+    let requests = Requests::new(Proxies::None, Trust::These(vec![ours]));
+    let to = Address::read(&format!("https://localhost:{}/up", address.port())).expect("address");
+
+    let call = Call {
+        fields: vec![("X-Key".to_owned(), Secret::new("tern"))],
+        body: Some(sent.as_slice().into()),
+        ..Call::to(Method::Post, to)
+    };
+
+    let reply = requests.call(&call, &Stop::new()).expect("a reply");
+
+    assert_eq!(reply.status, 200);
+    assert!(reply.body == *sent);
+    assert!(
+        reply
+            .fields
+            .contains(&("x-key".to_owned(), "tern".to_owned()))
+    );
+    assert_eq!(call.sent.load(Ordering::Relaxed), 3 * MIB as u64);
 }
 
 #[test]

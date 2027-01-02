@@ -9,7 +9,7 @@ mod proxy;
 mod trust;
 
 pub(crate) use self::{
-    client::{Arrived, Ask, Bit, Body, Client, Crew, Halt, Place},
+    client::{AGENT, Arrived, Ask, Bit, Body, Client, Crew, Field, Halt, Load, Place},
     head::Head,
     line::Line,
     manners::Manners,

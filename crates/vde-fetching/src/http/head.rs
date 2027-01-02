@@ -110,6 +110,10 @@ impl Head {
             .map(|(_, value)| value.as_str())
     }
 
+    pub(crate) fn into_fields(self) -> Vec<(String, String)> {
+        self.fields
+    }
+
     pub(crate) fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
         self.fields
             .iter()

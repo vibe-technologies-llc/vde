@@ -416,8 +416,15 @@ pub(crate) fn forget_unfinished(path: &Path) {
 }
 
 pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    const FOR_ONESELF: u32 = 0o600;
+
     let fresh = path.with_extension("new");
-    let mut file = File::create(&fresh)?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(FOR_ONESELF)
+        .open(&fresh)?;
 
     file.write_all(bytes)?;
     file.sync_data()?;

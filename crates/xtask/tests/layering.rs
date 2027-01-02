@@ -423,8 +423,13 @@ const ALLOWED: Allowed<'static> = &[
         ],
     ),
     (
+        "vde-asking",
+        &["vde-core", "vde-fetching", "vde-words", "vde-words-build"],
+    ),
+    (
         "vde-fetch",
         &[
+            "vde-asking",
             "vde-core",
             "vde-dates",
             "vde-document",

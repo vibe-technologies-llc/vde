@@ -1,12 +1,17 @@
 use std::{
+    borrow::Cow,
     collections::HashMap,
+    future::poll_fn,
     net::SocketAddr,
-    sync::{Arc, Weak},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use bytes::Bytes;
-use h2::{RecvStream, client::SendRequest};
+use h2::{RecvStream, SendStream, client::SendRequest};
 use parking_lot::Mutex;
 use smol::{Executor, Timer, future::FutureExt};
 
@@ -21,7 +26,7 @@ use super::{
 };
 use crate::{Address, Garbled, Reason, SignIn, Trust, Via};
 
-const AGENT: &str = concat!("vde-fetch/", env!("CARGO_PKG_VERSION"));
+pub(crate) const AGENT: &str = concat!("vde-fetch/", env!("CARGO_PKG_VERSION"));
 const MOST_REDIRECTS: u32 = 20;
 const MOST_IDLE: usize = 16;
 const KEPT_IDLE: Duration = Duration::from_secs(20);
@@ -30,6 +35,7 @@ const ANSWER_PATIENCE: Duration = Duration::from_secs(30);
 const DRAINED: usize = 64 * 1024;
 
 pub(crate) type Crew = Arc<Executor<'static>>;
+pub(crate) type Field = (Cow<'static, str>, String);
 type Names = HashMap<(String, u16), (Vec<SocketAddr>, Instant)>;
 
 pub(crate) struct Client {
@@ -68,6 +74,13 @@ pub(crate) struct Ask {
     pub(crate) range: Option<(u64, Option<u64>)>,
     pub(crate) if_range: Option<String>,
     pub(crate) apart: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Load {
+    pub(crate) method: &'static str,
+    pub(crate) body: Option<Bytes>,
+    pub(crate) sent: Arc<AtomicU64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,11 +128,31 @@ pub(crate) enum Bit {
     End,
 }
 
+impl Default for Load {
+    fn default() -> Self {
+        Self {
+            method: "GET",
+            body: None,
+            sent: Arc::default(),
+        }
+    }
+}
+
 impl From<Reason> for Halt {
     fn from(reason: Reason) -> Self {
         Self::Failed {
             reason: Box::new(reason),
             wait: None,
+        }
+    }
+}
+
+impl Server {
+    fn of(address: &Address) -> Self {
+        Self {
+            secure: address.is_secure(),
+            host: address.host().to_owned(),
+            port: address.port(),
         }
     }
 }
@@ -367,36 +400,48 @@ impl Client {
     }
 
     async fn exchange(&self, ask: &Ask, manners: &Manners) -> Result<Arrived, Reason> {
-        let server = Server {
-            secure: ask.address.is_secure(),
-            host: ask.address.host().to_owned(),
-            port: ask.address.port(),
-        };
+        let server = Server::of(&ask.address);
         let fields = fields(ask, manners);
+        let load = Load::default();
 
         if let Some(line) = self.second_line(&server, ask.apart)
-            && let Ok(arrived) = self.by_second(line, ask, &fields).await
+            && let Ok(arrived) = self.by_second(line, &ask.address, &fields, &load).await
         {
             return Ok(arrived);
         }
 
-        let request = self.request(ask, &fields)?;
+        let request = self.request(&ask.address, &fields, &load)?;
 
         while let Some(line) = self.idle_line(&server) {
-            match self.by_first(line, ask, &request, &server).await {
+            match self
+                .by_first(line, &ask.address, (&request, &load), &server)
+                .await
+            {
                 Err(lost) if lost.before_any_answer => {}
                 other => return other.map_err(|lost| lost.reason),
             }
         }
 
-        let line = self.open(&ask.address).await?;
+        self.on_a_new_line(&ask.address, &fields, &load).await
+    }
+
+    pub(crate) async fn on_a_new_line(
+        &self,
+        address: &Address,
+        fields: &[Field],
+        load: &Load,
+    ) -> Result<Arrived, Reason> {
+        let server = Server::of(address);
+        let line = self.open(address).await?;
 
         if line.speaks_second_version() {
-            let line = self.greet_second(line, &ask.address, server).await?;
+            let line = self.greet_second(line, address, server).await?;
 
-            self.by_second(line, ask, &fields).await
+            self.by_second(line, address, fields, load).await
         } else {
-            self.by_first(line, ask, &request, &server)
+            let request = self.request(address, fields, load)?;
+
+            self.by_first(line, address, (&request, load), &server)
                 .await
                 .map_err(|lost| lost.reason)
         }
@@ -479,14 +524,17 @@ impl Client {
     async fn by_second(
         &self,
         line: SecondLine,
-        ask: &Ask,
-        fields: &[(&'static str, String)],
+        address: &Address,
+        fields: &[Field],
+        load: &Load,
     ) -> Result<Arrived, Reason> {
-        let host = ask.address.bare_host();
-        let mut request = http::Request::builder().uri(ask.address.to_string());
+        let host = address.bare_host();
+        let mut request = http::Request::builder()
+            .method(load.method)
+            .uri(address.to_string());
 
         for (name, value) in fields {
-            request = request.header(*name, value);
+            request = request.header(&**name, value);
         }
 
         let request = request.body(()).map_err(|_| Reason::Garbled {
@@ -496,8 +544,25 @@ impl Client {
         let trouble = |trouble: h2::Error| second_trouble(host, &trouble);
         let mut sender = line.sender.ready().await.map_err(trouble)?;
 
-        let (answer, _) = sender.send_request(request, true).map_err(trouble)?;
-        let (parts, stream) = answer.await.map_err(trouble)?.into_parts();
+        let (answer, body) = sender
+            .send_request(request, load.body.is_none())
+            .map_err(trouble)?;
+
+        let answer = match &load.body {
+            None => answer.await,
+
+            Some(bytes) => {
+                let sends = async {
+                    match pours(body, bytes.clone(), &load.sent).await {
+                        Ok(()) => std::future::pending().await,
+                        Err(trouble) => Err(trouble),
+                    }
+                };
+
+                answer.or(sends).await
+            }
+        };
+        let (parts, stream) = answer.map_err(trouble)?.into_parts();
         let mut head = Head::new(parts.status.as_u16());
 
         for (name, value) in &parts.headers {
@@ -511,7 +576,7 @@ impl Client {
                 host: host.to_owned(),
                 _counted: line.streams,
             }),
-            address: ask.address.clone(),
+            address: address.clone(),
             peer: line.peer,
             via: Via::Http2,
         })
@@ -520,8 +585,8 @@ impl Client {
     async fn by_first(
         &self,
         line: Line,
-        ask: &Ask,
-        request: &[u8],
+        address: &Address,
+        (request, load): (&[u8], &Load),
         server: &Server,
     ) -> Result<Arrived, super::first::Lost> {
         let peer = line.peer();
@@ -529,31 +594,36 @@ impl Client {
             client: self.myself.clone(),
             server: server.clone(),
         };
-        let (head, body) = exchange(line, request, ask.address.bare_host(), home).await?;
+        let (head, body) = exchange(line, (request, load), address.bare_host(), home).await?;
 
         Ok(Arrived {
             head,
             body: Body::First(FirstBodyOf(body)),
-            address: ask.address.clone(),
+            address: address.clone(),
             peer,
             via: Via::Http1,
         })
     }
 
-    fn request(&self, ask: &Ask, fields: &[(&'static str, String)]) -> Result<Vec<u8>, Reason> {
+    fn request(&self, address: &Address, fields: &[Field], load: &Load) -> Result<Vec<u8>, Reason> {
         let proxy = self
             .proxies
-            .for_address(&ask.address)?
-            .filter(|proxy| proxy.speaks == Speaks::Http && !ask.address.is_secure());
+            .for_address(address)?
+            .filter(|proxy| proxy.speaks == Speaks::Http && !address.is_secure());
+        let method = load.method;
         let mut request = match &proxy {
-            Some(_) => format!("GET {} HTTP/1.1\r\n", ask.address),
-            None => format!("GET {} HTTP/1.1\r\n", ask.address.path_and_query()),
+            Some(_) => format!("{method} {address} HTTP/1.1\r\n"),
+            None => format!("{method} {} HTTP/1.1\r\n", address.path_and_query()),
         };
 
-        request.push_str(&format!("host: {}\r\n", ask.address.authority()));
+        request.push_str(&format!("host: {}\r\n", address.authority()));
 
         for (name, value) in fields {
             request.push_str(&format!("{name}: {value}\r\n"));
+        }
+
+        if let Some(body) = &load.body {
+            request.push_str(&format!("content-length: {}\r\n", body.len()));
         }
 
         if let Some(SignIn::Password { user, password }) =
@@ -571,11 +641,38 @@ impl Client {
     }
 }
 
-fn fields(ask: &Ask, manners: &Manners) -> Vec<(&'static str, String)> {
+async fn pours(
+    mut stream: SendStream<Bytes>,
+    mut left: Bytes,
+    sent: &AtomicU64,
+) -> Result<(), h2::Error> {
+    const AT_ONCE: usize = 64 * 1024;
+
+    while !left.is_empty() {
+        stream.reserve_capacity(left.len().min(AT_ONCE));
+
+        let Some(room) = poll_fn(|context| stream.poll_capacity(context)).await else {
+            return Ok(());
+        };
+
+        let piece = left.split_to(room?.min(left.len()));
+        let count = piece.len() as u64;
+
+        stream.send_data(piece, false)?;
+        sent.fetch_add(count, Ordering::Relaxed);
+    }
+
+    stream.send_data(Bytes::new(), true)
+}
+
+fn fields(ask: &Ask, manners: &Manners) -> Vec<Field> {
     let mut fields = vec![
-        ("user-agent", manners.agent().unwrap_or(AGENT).to_owned()),
-        ("accept", "*/*".to_owned()),
-        ("accept-encoding", "identity".to_owned()),
+        (
+            "user-agent".into(),
+            manners.agent().unwrap_or(AGENT).to_owned(),
+        ),
+        ("accept".into(), "*/*".to_owned()),
+        ("accept-encoding".into(), "identity".to_owned()),
     ];
 
     if let Some((start, end)) = ask.range {
@@ -583,23 +680,23 @@ fn fields(ask: &Ask, manners: &Manners) -> Vec<(&'static str, String)> {
             .map(|end| end.saturating_sub(1).to_string())
             .unwrap_or_default();
 
-        fields.push(("range", format!("bytes={start}-{last}")));
+        fields.push(("range".into(), format!("bytes={start}-{last}")));
 
         if let Some(tag) = &ask.if_range {
-            fields.push(("if-range", tag.clone()));
+            fields.push(("if-range".into(), tag.clone()));
         }
     }
 
     if let Some(referrer) = manners.referrer(&ask.address) {
-        fields.push(("referer", referrer.to_owned()));
+        fields.push(("referer".into(), referrer.to_owned()));
     }
 
     if let Some(authorization) = manners.authorization(&ask.address) {
-        fields.push(("authorization", authorization));
+        fields.push(("authorization".into(), authorization));
     }
 
     if let Some(cookies) = manners.cookies(&ask.address) {
-        fields.push(("cookie", cookies));
+        fields.push(("cookie".into(), cookies));
     }
 
     fields

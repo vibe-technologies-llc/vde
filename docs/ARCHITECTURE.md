@@ -2162,6 +2162,8 @@ vde-sums              a sum as a person types it, with units, reckoned exactly w
 vde-sqlite            SQLite databases of other programs read, never written: a table whole, or a row and what an index has of a text;
                       for the cookies of Firefox in vde-fetch and the packages of RPM in vde-files
 vde-seeing            how far a coded film looks from its original, by XPSNR and VMAF; no window, no decoding
+vde-asking            requests to a service that a TOML file describes, and what is found in the answers; no window
+  └── vde-fetching        (below)
 vde-fetching          downloads over HTTP, FTP, FTPS, SFTP and BitTorrent: queued, split over connections and mirrors, gone on with after a crash; no window
   └── vde-sftp                (above)
 vde-sky               places found, Open-Meteo forecasts, air quality and pollen fetched and cached, moon reckoned, and a day told in a sentence; no window
@@ -2338,6 +2340,18 @@ the list, and a few more load. `vde-fetch` is its window.
   query rate limits are capped per IPv4 host and per IPv6 `/64`. When IPv6 is unavailable or unreachable, IPv4 carries on silently without failing or logging;
   because `[::]` binds on Linux even before a global address is configured, IPv6 that arrives later is used on the next lookup without a restart. Private
   torrents never touch the DHT.
+
+### Asking a service that a file describes
+
+`vde-asking` sends requests that are written down in TOML and looks for values in the answers. It knows no window and no service by name, and uses the HTTP and TLS of `vde-fetching`
+(`Requests::call`: one request with a body, one answer, no redirect followed).
+
+- **A file is checked whole before anything is sent.** A name that nobody gives, a path or condition that cannot be read and a body that does not fit its method are a `Flaw` with its place
+  in the text, so the line can be shown. Each value is encoded for where it stands: path, query, form, JSON, header or part of a form.
+- **The server is written out.** Nothing may be filled in before the end of its name, it needs HTTPS unless it lies on this computer or in the network around it, and the address that
+  comes out is compared with it once more. So the servers that may get a key are known from the file alone.
+- **A redirect takes nothing along to another server**: neither headers nor body. It is refused if its address holds a key, leads from outside into the local network or gives up encryption, and after five of them.
+- **An answer has at most 4 MB** and its time, a pattern at most 1 MB once it is built, and what the service says is one line of 300 letters, from which the keys are taken out. `Debug` of a value never tells it.
 
 ## Containers
 

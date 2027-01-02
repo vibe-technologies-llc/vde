@@ -4023,6 +4023,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-asking"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "parking_lot 0.13.0",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.30",
+ "toml",
+ "vde-core",
+ "vde-fetching",
+ "vde-words",
+ "vde-words-build",
+]
+
+[[package]]
 name = "vde-askpass"
 version = "0.1.0"
 dependencies = [
@@ -4433,6 +4450,7 @@ dependencies = [
  "sha1",
  "thiserror 2.0.32",
  "toml",
+ "vde-asking",
  "vde-core",
  "vde-dates",
  "vde-document",

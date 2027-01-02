@@ -11,8 +11,8 @@ use parking_lot::Mutex;
 use thiserror::Error;
 
 use crate::{
-    CannotStart, ClashAnswer, Details, DownloadLimits, Id, Inquiry, Leftover, Limits, Order, Pace,
-    Priority, Setup, SignIn, Snapshot, Source,
+    Address, CannotStart, ClashAnswer, Details, DownloadLimits, Id, Inquiry, Leftover, Limits,
+    Order, Pace, Priority, Setup, SignIn, Snapshot, Source,
     engine::{self, Command, Shared},
 };
 
@@ -119,6 +119,10 @@ impl Fetcher {
 
     pub fn sign_in(&self, id: Id, sign_in: SignIn) {
         self.tell(Command::SignIn(id, sign_in));
+    }
+
+    pub fn lead_to(&self, id: Id, address: Address) {
+        self.tell(Command::LeadTo(id, Box::new(address)));
     }
 
     pub fn answer_clash(&self, id: Id, answer: ClashAnswer) -> Result<(), Refused> {

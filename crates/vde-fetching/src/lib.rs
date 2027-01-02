@@ -28,7 +28,7 @@ mod trouble;
 pub use crate::sftp::SftpDial;
 pub use crate::{
     address::{Address, NotAnAddress, Scheme},
-    ask::{Answer, AskError, Request, Requests, Stop},
+    ask::{Answer, AskError, Call, Method, Reply, Request, Requests, Stop},
     checksum::{Algorithm, Checksum, NotAChecksum},
     details::{
         ChecksumState, Connection, ConnectionState, Details, Pace, Peer, SharedFile, SpeedOverTime,
@@ -36,6 +36,7 @@ pub use crate::{
     },
     fetcher::{Fetcher, Refused},
     limits::{DownloadLimits, Hour, Limits, Week},
+    names::safe_name,
     order::{Clash, ClashAnswer, Cookie, Leftover, Order, Priority, Secret, SignIn, Start},
     setup::{CannotStart, Proxies, Setup, Trust},
     snapshot::{Download, Event, Found, Id, Inquiry, Snapshot, State, Waiting},
