@@ -178,6 +178,8 @@ mod tests {
                 fixed_font: None,
                 share: 1.0,
                 fixed_share: 1.0,
+                letter_spacing: 0.0,
+                line_spacing: 0.0,
             },
             order: Order::default(),
         };
