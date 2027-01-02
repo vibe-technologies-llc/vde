@@ -982,6 +982,23 @@ fn presses_at_the_leaf(window: &mut Offscreen<Stage>, leaf: &'static str) {
 }
 
 #[test]
+fn a_press_on_add_setting_opens_the_list_of_settings() {
+    let settings = with(vec![rule("mpv", Ruled::default())]);
+    let mut window = staged(&settings, Measure::like(1.0, 8.0, 17.0));
+
+    window.is_sized(1000, 700);
+    window.raises_what_opens();
+
+    let first = id(&window, 0);
+
+    asks(&mut window, Asked::Open(first));
+    assert_eq!(window.raised(), None);
+
+    presses(&mut window, "window rule add");
+    assert!(window.raised().is_some());
+}
+
+#[test]
 fn the_page_is_named_window_rules_and_has_a_new_rule_on_control_and_n() {
     let app = app(with(Vec::new()));
     let chords: Vec<Option<Chord>> = app

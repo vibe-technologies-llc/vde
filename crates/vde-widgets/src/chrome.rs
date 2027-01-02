@@ -119,9 +119,9 @@ struct Seen<'a> {
 impl Thickness {
     pub(super) const fn more(self) -> f32 {
         match self {
-            Self::Small => -2.0,
+            Self::Small => -4.0,
             Self::Usual => 0.0,
-            Self::Large => 6.0,
+            Self::Large => 8.0,
         }
     }
 
@@ -135,8 +135,7 @@ impl Thickness {
 
     pub fn side_of_an_icon(self, scale: f32) -> f32 {
         let side = match self {
-            Self::Small => 16.0,
-            Self::Usual => 18.0,
+            Self::Small | Self::Usual => 16.0,
             Self::Large => 24.0,
         };
 
@@ -146,7 +145,9 @@ impl Thickness {
     fn icon(self, height: f32, measure: &Measure) -> Rect {
         let side = self.side_of_an_icon(measure.scale);
 
-        Rect::new(measure.of(10.0), 0.0, side, height).centered(side, side)
+        let aside = ((height - side) / 2.0).round().min(measure.of(10.0));
+
+        Rect::new(aside, 0.0, side, height).centered(side, side)
     }
 }
 

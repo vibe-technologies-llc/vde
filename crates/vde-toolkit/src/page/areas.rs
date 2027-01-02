@@ -132,8 +132,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     fn draw_an_area_where_it_lies(&mut self, area: &Area<M>, rect: Rect) {
         let wear = *self.on.wear;
         let who = who_of_an_area(&area.key);
-        let can_be_pressed =
-            (area.means.is_some() || area.menu.is_some()) && area.ground != Ground::Backdrop;
+        let opens_a_list = self.raises.is_some() && area.ground == Ground::Button;
+        let can_be_pressed = (area.means.is_some() || area.menu.is_some() || opens_a_list)
+            && area.ground != Ground::Backdrop;
         let radius = self.on.of(match area.ground {
             Ground::Clear | Ground::Backdrop => RADIUS + 1.0,
 

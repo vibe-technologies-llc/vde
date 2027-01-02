@@ -127,7 +127,7 @@ Lengths are in logical pixels at a scale of 1.
 | A field or drop-down, a field to search in | 30, 34 |
 | The middle of a search field at the top of a sidebar: on the line of the name of the page beside it, from the title bar | 27 |
 | A button | 28 |
-| A title bar: small, medium, large | 36, 38, 44 |
+| A title bar: slim, normal, large | 32, 36, 44 |
 | The icon in it, which lies 10 from the side, the top and the page | 16, 18, 24 |
 | The name on an arranged window, its icon | 24, 14 |
 | Between arranged windows and around them: cards, with names, no gaps | 8, 6, 0 |
@@ -226,7 +226,7 @@ thin rails, and lie flat.
 - **What is in use stands first** on a page about connections or devices, with what people ask about (speed, signal, address, volume). What is set seldom is one step deeper, on a page with an
   arrow back, which Escape takes as well.
 - **What a key turns up or down**, the volume, the brightness or the microphone, is shown in a card of 248 in the middle of the screen, two thirds of the way down: sign, name and
-  number in one row, and a plain bar of 4 below, without a knob, as it is only shown and not moved by the pointer. It grows in where it stands and fades away there in 260 ms.
+  number in one row, and a plain bar of 4 below, without a knob, as it is only shown and not moved by the pointer. It grows in where it stands and fades away there evenly in 280 ms.
   What is muted keeps its bar, in `faint`, and says "Muted" in place of the number. A muted microphone is its sign and "Microphone muted" alone.
 - **What records the screen has a control** right at what is recorded: 14 below its lower right corner, inside that edge where there is no room, and at the top in the middle for a whole screen. It is a
   card of 40 on `bar` with a red dot, the time in bold, Pause and "Stop" on 18 % of `danger`, never in the recording. What is recorded is marked by four red corners of 22 by 3 that stand 6 outside of it, without a line between them. After 3 s it folds to the dot and the time at 80 %, and unfolds as it is pointed at. It can be dragged

@@ -2192,6 +2192,11 @@ fn every_page_is_reached_by_keys_alone_and_nothing_on_it_is_without_words() {
             },
             vde_toolkit::Exception {
                 kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Recent fil…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
                 words: "Docu…",
                 reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
             },

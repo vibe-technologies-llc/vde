@@ -2421,14 +2421,15 @@ mod tests {
     #[test]
     fn a_folder_is_reached_by_keys_alone_and_nothing_in_the_window_is_without_words() {
         let scratch = Scratch::new("walked");
+        let home = scratch.0.join("people/home");
+
+        fs::create_dir_all(home.join("Projects")).unwrap();
 
         for name in ["letter.txt", "photo.png"] {
-            fs::write(scratch.0.join(name), name).unwrap();
+            fs::write(home.join(name), name).unwrap();
         }
 
-        fs::create_dir_all(scratch.0.join("Projects")).unwrap();
-
-        let mut files = Files::showing(std::slice::from_ref(&scratch.0), false);
+        let mut files = Files::showing(std::slice::from_ref(&home), false);
         let mut desk = Desk::default();
 
         files.update(Message::Begun(Orders::default()), &mut desk);
@@ -2437,7 +2438,7 @@ mod tests {
             Message::Placed(Arc::new(Places {
                 own: vec![Place {
                     key: "",
-                    path: scratch.0.clone(),
+                    path: home.clone(),
                     name: "Home".to_owned(),
                     icon: "user-home",
                     sign: Icon::Folder,
@@ -2452,7 +2453,11 @@ mod tests {
 
         window.is_sized(1100, 800);
 
-        let checked = window.check();
+        let checked = window.check_with(&[vde_toolkit::Exception {
+            kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+            words: "1 of 1 sele…",
+            reason: "the short form stands there once the person's own text size is that large",
+        }]);
 
         assert!(checked.stops > 3, "{checked}");
 

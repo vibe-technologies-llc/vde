@@ -726,7 +726,7 @@ fn gaps<M>(parts: &[Docked<M>], fit: &Fit, measure: &Measure) -> Vec<f32> {
 }
 
 fn lengths<M>(parts: &[Docked<M>], fit: &Fit, is_upright: bool, measure: &Measure) -> Vec<f32> {
-    const LEAST_OF_A_SPACE: f32 = 28.0;
+    const LEAST_OF_A_SPACE: f32 = 32.0;
 
     parts
         .iter()
