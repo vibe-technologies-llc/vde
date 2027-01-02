@@ -12,6 +12,16 @@ Open work only. An item is cut when it lands, never ticked; what it established 
 The milestones are in order, and so are the items within each. Where two compete, the one that makes what is
 seen answer sooner goes first.
 
+## Being built right now
+
+Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
+
+- Finished, on its way to `master`: the keyring (an older file put back is noticed, its memory is kept out of swap, whether it asks lies in the sealed file), security keys and fingers at the
+  login screen and for polkit, keys looked after in Settings, other desktops asking for the login screen over the bus, a region of the screen shared, the clipboard for control from afar, the
+  network of each program, partitions moved, drives that erase themselves, parts of apps that glide, and one pass over how all apps and the shell look.
+- Begun: displays arranged and then applied, start menu and panels in screenshots, recording and sharing stopped apart, a word where a program cannot start, `vde-pdf` (reading), Settings → VPN, the
+  color picker, the keyboard on the screen and the pointer without a mouse, `vde-backup`, and for `vde-terminal` tabs on other computers, sent files and screen readers.
+
 ## 1. What goes wrong today
 
 Found by reading the code, not by running it: each begins with a test that shows it.
