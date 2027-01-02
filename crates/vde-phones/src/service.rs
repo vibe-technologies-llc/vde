@@ -1180,17 +1180,12 @@ impl Core {
         let key = PublicKey::new(device.0);
         let computer = self.computer.as_ref().ok_or(Refusal::UnknownDevice)?;
 
-        if !may.steer {
-            self.steer.set_allowed(device, false);
-        }
+        self.steer.set_allowed(device, may.steer);
 
         computer
             .allow(&key, to_tether_powers(may))
+            .inspect_err(|_| self.steer.set_allowed(device, false))
             .map_err(map_refused)?;
-
-        if may.steer {
-            self.steer.set_allowed(device, true);
-        }
 
         if !may.show_battery {
             self.batteries.remove(&device);
@@ -1662,15 +1657,21 @@ impl Core {
             Event::Paired { other } => {
                 let key = DeviceKey(*other.key.bytes());
 
-                self.steer
-                    .set_allowed(key, other.may.has(TetherPower::Steer));
-                self.local.devices.entry(key).or_default();
-                self.save_local();
                 self.known_snapshot = self
                     .computer
                     .as_ref()
                     .map(|computer| computer.known())
                     .unwrap_or_default();
+
+                let may_steer_by_now = self
+                    .known_snapshot
+                    .iter()
+                    .find(|known| known.key == other.key)
+                    .is_some_and(|known| known.may.has(TetherPower::Steer));
+
+                self.steer.set_allowed(key, may_steer_by_now);
+                self.local.devices.entry(key).or_default();
+                self.save_local();
                 self.notify_watchers();
             }
 
