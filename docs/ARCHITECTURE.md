@@ -2843,10 +2843,21 @@ Its look is vibeterm's, and its parts can be taken one by one.
 - **A screen reader is told what was drawn.** While `org.a11y.Status` says that somebody listens, the walk that draws a page also notes
   what it draws, and `face/heard.rs` makes a tree of that and of the title bar, menus, dialogs, questions and the palette. A program writes
   nothing for it: words come from what it shows and from its hints, `Element::called` names a drawing, `spoken` says words when they change,
-  `hushed` keeps words back, and an `App` that paints itself lists what it painted in `voiced`. The rows of a side bar of a `Frame` are told as lists,
-  one for each run below a heading and named by it, each entry with its place among them (`Hearing::gathers_into_lists`). `vde-aloud` keeps the last tree on a thread
-  of its own, answers from it and sends only what differs, so the drawing thread never waits for the bus. With nobody listening nothing is
-  noted, built or sent, and a frame costs one look at a flag. It speaks AT-SPI2 with `zbus` itself: AccessKit wants a second `zbus`.
+  `hushed` keeps words back, `linked_to` gives a link its address (`org.a11y.atspi.Hyperlink`), `with_cells` lets a virtual table answer for
+  rows that are not drawn without building them (`TableCells`), and an `App` that paints itself lists what it painted in `voiced`. The rows of
+  a side bar of a `Frame` are told as lists, one for each run below a heading and named by it, each entry with its place among them
+  (`Hearing::gathers_into_lists`), inside a `navigation` landmark while the body sits in a `main` landmark, search fields in a `search`
+  landmark and `Tools` in a `tool bar`. Headings carry their `level`, lists carry `posinset` and `setsize` (without `MANAGES_DESCENDANTS`),
+  tables expose `org.a11y.atspi.Table` and `org.a11y.atspi.TableCell` with total rows, columns, column headers, selection and unfolding,
+  asking for an undrawn cell returns a virtual cell object answered from the snapshot and `ScrollTo` scrolls the table to it; controls are tied
+  to their labels, descriptions and `Tone::Danger` errors by `LabelledBy`, `DescribedBy` and `ErrorMessage` (with reciprocal relations and
+  `State::InvalidEntry`); containers expose `org.a11y.atspi.Collection` with bounded match rules for structural navigation; live notices carry
+  `live`/`container-live` and speak politely, field errors and danger prose urgently (never danger figures, keys, headings or table cells),
+  progress bars emit throttled `accessible-value` changes at most once a second and at their end without duplicate announcements, nothing
+  twice, and a password field never reveals its text or length. Interfaces and queries are checked against `at-spi2-core` 2.63.0 (`5ff8847`)
+  and Orca 52.alpha (`7231a74`). `vde-aloud` keeps the last tree on a thread of its own, answers from it and sends only what differs, so the drawing
+  thread never waits for the bus. With nobody listening nothing is noted, built or sent, and a frame costs one look at a flag. It speaks
+  AT-SPI2 with `zbus` itself: AccessKit wants a second `zbus`.
 - **A line a screen reader is told is a row as it is seen.** An editor notes the rows in sight with the place of each letter, a field its one row
   (`SeenRow`). Any other row is cut from the text when it is asked for, by columns of one width, and never past a row in sight, so that a text read
   from end to end is told once. Offsets are counted in letters, which each node of the rope counts once and keeps, and only when asked.

@@ -19,7 +19,7 @@ use std::{
 
 use futures_core::Stream;
 use parking_lot::Mutex;
-use vde_aloud::{Act, Aloud, Node, Program, Role, State, Urgency};
+use vde_aloud::{Act, Aloud, Landmark, Node, Program, RelationKind, Role, State, Urgency};
 use vde_core::{Key, Modifiers, Secret};
 use vde_widgets::{Icon, Measure, Question, Rect};
 use zbus::{
@@ -33,7 +33,8 @@ use crate::{
     app::{App, Voiced},
     desk::{Desk, Wish},
     element::{
-        Aside, Element, Frame, Item, Leaf, Many, SecretTyping, Spot, Steer, Steered, Tone, Towards,
+        Aside, Column, Element, FieldEnd, Frame, Head, Item, Leaf, Line, Many, SecretTyping, Spot,
+        Steer, Steered, TableCells, Tone, Towards,
     },
     face::{
         Face, Over,
@@ -1272,4 +1273,721 @@ fn the_title_bar_is_out_of_reach_while_a_question_lies_over_the_window() {
     face.does(does, Act::Press, Instant::now());
 
     assert!(face.wishes().contains(&Wish::Close));
+}
+
+#[test]
+fn a_dialog_exposes_its_label_and_description_relations() {
+    struct Explained;
+
+    impl App for Explained {
+        type Message = ();
+
+        fn title(&self) -> String {
+            "Explained".to_owned()
+        }
+
+        fn dialog(&self) -> Option<crate::Dialog<()>> {
+            Some(crate::Dialog {
+                icon: Icon::Info,
+                title: "Explained".to_owned(),
+                view: Element::column(vec![
+                    Element::heading("Explained"),
+                    Element::prose("A short description of the program.", Tone::Plain),
+                    Element::button("OK", ()),
+                ]),
+                closed: (),
+                wide: 360.0,
+                tall: 200.0,
+            })
+        }
+
+        fn view(&self) -> Element<()> {
+            Element::button("Open", ())
+        }
+
+        fn update(&mut self, (): (), _desk: &mut Desk<()>) {}
+    }
+
+    let mut face = face(Explained);
+    let now = Instant::now();
+
+    face.is_told_of_the_screen_reader(true);
+    face.settle(now);
+
+    let heard = face.heard(true);
+    let all = every_node(&heard.window);
+    let dialog = all.iter().find(|node| node.role == Role::Dialog).unwrap();
+
+    assert_eq!(dialog.name, "Explained");
+    assert!(
+        dialog
+            .relations
+            .iter()
+            .any(|rel| rel.kind == RelationKind::LabelledBy)
+    );
+    assert!(
+        dialog
+            .relations
+            .iter()
+            .any(|rel| rel.kind == RelationKind::DescribedBy)
+    );
+}
+
+#[test]
+fn a_link_with_an_address_a_field_with_an_error_and_landmarks_are_all_told() {
+    struct Rich;
+
+    impl App for Rich {
+        type Message = ();
+
+        fn title(&self) -> String {
+            "Rich".to_owned()
+        }
+
+        fn view(&self) -> Element<()> {
+            Element::framed(Frame {
+                aside: Some(Aside {
+                    foot: None,
+                    is_a_rail: false,
+                    view: Element::column(vec![Element::Spot(Spot::of(Icon::Drive, "Home", ()))]),
+                    wide: None,
+                    resized: Rc::new(|_| ()),
+                }),
+                head: None,
+                body: Element::column(vec![
+                    Element::heading("Settings"),
+                    Element::Typing(crate::element::Typing {
+                        key: "search".to_owned(),
+                        text: String::new(),
+                        unless_typed: "Search".to_owned(),
+                        icon: Some(Icon::Search),
+                        takes_the_keys: false,
+                        selects: None,
+                        is_wide: false,
+                        typed: Rc::new(|_| ()),
+                        entered: None,
+                    }),
+                    Element::label("Host"),
+                    Element::typing("host", "", |_| ()).ended(FieldEnd::Wrong),
+                    Element::prose("Host is required", Tone::Danger),
+                    Element::link("Docs", ()).linked_to("https://example.org/docs"),
+                ]),
+                foot: None,
+            })
+        }
+
+        fn update(&mut self, (): (), _desk: &mut Desk<()>) {}
+    }
+
+    let mut face = face(Rich);
+
+    face.is_told_of_the_screen_reader(true);
+    face.settle(Instant::now());
+
+    let heard = face.heard(true);
+    let all = every_node(&heard.window);
+
+    assert!(
+        all.iter()
+            .any(|node| node.landmark == Some(Landmark::Navigation))
+    );
+    assert!(all.iter().any(|node| node.landmark == Some(Landmark::Main)));
+    assert!(
+        all.iter()
+            .any(|node| node.landmark == Some(Landmark::Search))
+    );
+
+    let host = all
+        .iter()
+        .find(|node| node.role == Role::Entry && node.name == "Host")
+        .unwrap();
+
+    assert!(host.states.has(State::InvalidEntry));
+    assert!(
+        host.relations
+            .iter()
+            .any(|rel| rel.kind == RelationKind::LabelledBy)
+    );
+    assert!(
+        host.relations
+            .iter()
+            .any(|rel| rel.kind == RelationKind::ErrorMessage)
+    );
+
+    let error = all
+        .iter()
+        .find(|node| node.name == "Host is required")
+        .unwrap();
+
+    assert_eq!(error.speaks, Some(Urgency::Urgent));
+
+    let link = all.iter().find(|node| node.role == Role::Link).unwrap();
+
+    assert_eq!(link.address.as_deref(), Some("https://example.org/docs"));
+}
+
+#[test]
+fn a_table_of_100_000_rows_tells_its_headers_and_cells_without_building_offscreen_rows() {
+    #[derive(Debug)]
+    struct CountingCells {
+        reads: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl TableCells for CountingCells {
+        fn cell_text(&self, row: usize, column: usize) -> Option<String> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+
+            Some(if column == 0 {
+                format!("Item {row}")
+            } else {
+                format!("{row} B")
+            })
+        }
+    }
+
+    struct BigTable {
+        count: usize,
+        made: Arc<std::sync::atomic::AtomicUsize>,
+        reads: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl App for BigTable {
+        type Message = ();
+
+        fn title(&self) -> String {
+            "Big".to_owned()
+        }
+
+        fn view(&self) -> Element<()> {
+            let made = Arc::clone(&self.made);
+            let reads = Arc::clone(&self.reads);
+
+            Element::close(vec![
+                Element::Heads(vec![
+                    Head {
+                        text: "Name".to_owned(),
+                        wide: None,
+                        is_at_the_end: false,
+                        inset: 0.0,
+                        is_falling: None,
+                        total: None,
+                        total_tone: Tone::Plain,
+                        means: (),
+                        resized: None,
+                        menu: None,
+                    },
+                    Head {
+                        text: "Size".to_owned(),
+                        wide: Some(90.0),
+                        is_at_the_end: true,
+                        inset: 0.0,
+                        is_falling: None,
+                        total: None,
+                        total_tone: Tone::Plain,
+                        means: (),
+                        resized: None,
+                        menu: None,
+                    },
+                ]),
+                Element::scrolled(
+                    "rows",
+                    Element::Many(Many {
+                        count: self.count,
+                        wide: None,
+                        tall: 30.0,
+                        is_a_table: true,
+                        made: Rc::new(move |at| {
+                            made.fetch_add(1, Ordering::Relaxed);
+                            Element::Line(Line {
+                                icon: Icon::File,
+                                picture: None,
+                                side: 16.0,
+                                text: format!("Item {at}"),
+                                tone: Tone::Plain,
+                                after: None,
+                                ends_with: None,
+                                columns: vec![Column {
+                                    text: format!("{at} B"),
+                                    tone: Tone::Faint,
+                                    wide: 90.0,
+                                    is_at_the_end: true,
+                                }],
+                                is_chosen: at == 0,
+                                means: None,
+                                menu: None,
+                            })
+                        }),
+                        picks: Some(Picks {
+                            chosen: Rc::new(Chosen::only(0)),
+                            has_the_keys: true,
+                            said: Rc::new(|_| ()),
+                            menu: None,
+                            gives: None,
+                        }),
+                        naming: None,
+                        named: None,
+                    })
+                    .with_cells(Arc::new(CountingCells { reads })),
+                ),
+            ])
+        }
+
+        fn update(&mut self, (): (), _desk: &mut Desk<()>) {}
+    }
+
+    let made_small = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reads_small = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+    let mut small = face(BigTable {
+        count: 100,
+        made: Arc::clone(&made_small),
+        reads: Arc::clone(&reads_small),
+    });
+
+    small.is_told_of_the_screen_reader(true);
+    small.settle(Instant::now());
+
+    let _ = small.heard(true);
+
+    let made_large = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reads_large = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+    let mut large = face(BigTable {
+        count: FILES,
+        made: Arc::clone(&made_large),
+        reads: Arc::clone(&reads_large),
+    });
+
+    large.is_told_of_the_screen_reader(true);
+    large.settle(Instant::now());
+
+    let heard = large.heard(true);
+
+    assert_eq!(reads_large.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        made_small.load(Ordering::Relaxed),
+        made_large.load(Ordering::Relaxed)
+    );
+
+    let all = every_node(&heard.window);
+    let table = all.iter().find(|node| node.role == Role::Table).unwrap();
+    let info = table.table.as_ref().unwrap();
+
+    assert_eq!(info.rows, FILES);
+    assert_eq!(info.columns, 2);
+    assert_eq!(info.header_names, ["Name", "Size"]);
+    assert_eq!(info.headers.len(), 2);
+
+    let sheet = info.sheet.as_ref().unwrap();
+
+    assert_eq!(sheet.cell_name(50_000, 0).as_deref(), Some("Item 50000"));
+    assert_eq!(sheet.cell_name(50_000, 1).as_deref(), Some("50000 B"));
+    assert_eq!(reads_large.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn danger_keys_and_table_cells_do_not_announce_while_a_wrong_password_does() {
+    struct QuietDanger;
+
+    impl App for QuietDanger {
+        type Message = ();
+
+        fn title(&self) -> String {
+            "Quiet".to_owned()
+        }
+
+        fn view(&self) -> Element<()> {
+            Element::column(vec![
+                Element::button("C", ()),
+                Element::Text(crate::element::Text {
+                    text: "C".to_owned(),
+                    size: vde_widgets::Size::Large,
+                    tone: Tone::Danger,
+                    is_bold: false,
+                }),
+                Element::Many(Many {
+                    count: 1,
+                    wide: None,
+                    tall: 30.0,
+                    is_a_table: true,
+                    made: Rc::new(|_| {
+                        Element::Line(Line {
+                            icon: Icon::Drive,
+                            picture: None,
+                            side: 16.0,
+                            text: "sda1".to_owned(),
+                            tone: Tone::Danger,
+                            after: None,
+                            ends_with: None,
+                            columns: vec![Column {
+                                text: "Failing".to_owned(),
+                                tone: Tone::Danger,
+                                wide: 90.0,
+                                is_at_the_end: true,
+                            }],
+                            is_chosen: false,
+                            means: None,
+                            menu: None,
+                        })
+                    }),
+                    picks: None,
+                    naming: None,
+                    named: None,
+                }),
+            ])
+        }
+
+        fn update(&mut self, (): (), _desk: &mut Desk<()>) {}
+    }
+
+    let mut quiet = face(QuietDanger);
+
+    quiet.is_told_of_the_screen_reader(true);
+    quiet.settle(Instant::now());
+
+    let heard = quiet.heard(true);
+    let spoken: Vec<&Node> = every_node(&heard.window)
+        .into_iter()
+        .filter(|node| node.speaks.is_some())
+        .collect();
+
+    assert!(spoken.is_empty(), "non-error danger text spoke: {spoken:?}");
+
+    struct WrongPassword;
+
+    impl App for WrongPassword {
+        type Message = ();
+
+        fn title(&self) -> String {
+            "Unlock".to_owned()
+        }
+
+        fn view(&self) -> Element<()> {
+            Element::column(vec![
+                Element::Secret(SecretTyping {
+                    key: "pw".to_owned(),
+                    text: Secret::of("wrong"),
+                    unless_typed: "Password".to_owned(),
+                    icon: None,
+                    takes_the_keys: false,
+                    is_wide: false,
+                    is_hidden: true,
+                    typed: Rc::new(|_| ()),
+                    entered: None,
+                }),
+                Element::toned("Wrong password", Tone::Danger),
+            ])
+        }
+
+        fn update(&mut self, (): (), _desk: &mut Desk<()>) {}
+    }
+
+    let mut wrong = face(WrongPassword);
+
+    wrong.is_told_of_the_screen_reader(true);
+    wrong.settle(Instant::now());
+
+    let heard = wrong.heard(true);
+    let all = every_node(&heard.window);
+    let secret = all
+        .iter()
+        .find(|node| node.role == Role::SecretEntry)
+        .unwrap();
+    let error = all
+        .iter()
+        .find(|node| node.name == "Wrong password")
+        .unwrap();
+
+    assert!(secret.states.has(State::InvalidEntry));
+    assert!(
+        secret
+            .relations
+            .iter()
+            .any(|rel| rel.kind == RelationKind::ErrorMessage && rel.target == error.id)
+    );
+    assert_eq!(error.speaks, Some(Urgency::Urgent));
+}
+
+#[test]
+fn danger_prose_after_a_switch_does_not_mark_the_switch_invalid() {
+    struct SwitchThenError;
+
+    impl App for SwitchThenError {
+        type Message = ();
+
+        fn title(&self) -> String {
+            "Switches".to_owned()
+        }
+
+        fn view(&self) -> Element<()> {
+            Element::column(vec![
+                Element::switch("Dark", true, ()),
+                Element::prose("Could not reach server", Tone::Danger),
+            ])
+        }
+
+        fn update(&mut self, (): (), _desk: &mut Desk<()>) {}
+    }
+
+    let mut face = face(SwitchThenError);
+
+    face.is_told_of_the_screen_reader(true);
+    face.settle(Instant::now());
+
+    let heard = face.heard(true);
+    let all = every_node(&heard.window);
+    let switch = all.iter().find(|node| node.role == Role::Switch).unwrap();
+    let prose = all
+        .iter()
+        .find(|node| node.name == "Could not reach server")
+        .unwrap();
+
+    assert!(!switch.states.has(State::InvalidEntry));
+    assert!(
+        !switch
+            .relations
+            .iter()
+            .any(|rel| rel.kind == RelationKind::ErrorMessage)
+    );
+    assert_eq!(prose.speaks, Some(Urgency::Urgent));
+}
+
+#[test]
+fn table_row_selection_adds_and_removes_one_row_without_clearing_others() {
+    struct MultiTable {
+        chosen: Chosen,
+    }
+
+    impl App for MultiTable {
+        type Message = Pick;
+
+        fn title(&self) -> String {
+            "Multi".to_owned()
+        }
+
+        fn view(&self) -> Element<Pick> {
+            let chosen = self.chosen.clone();
+
+            Element::Many(Many {
+                count: 5,
+                wide: None,
+                tall: 30.0,
+                is_a_table: true,
+                made: Rc::new(move |at| {
+                    Element::Line(Line {
+                        icon: Icon::File,
+                        picture: None,
+                        side: 16.0,
+                        text: format!("Row {at}"),
+                        tone: Tone::Plain,
+                        after: None,
+                        ends_with: None,
+                        columns: Vec::new(),
+                        is_chosen: chosen.holds(at),
+                        means: None,
+                        menu: None,
+                    })
+                }),
+                picks: Some(Picks {
+                    chosen: Rc::new(self.chosen.clone()),
+                    has_the_keys: true,
+                    said: Rc::new(|pick| pick),
+                    menu: None,
+                    gives: None,
+                }),
+                naming: None,
+                named: None,
+            })
+        }
+
+        fn update(&mut self, message: Pick, _desk: &mut Desk<Pick>) {
+            self.chosen.take(&message, 5);
+        }
+    }
+
+    let mut face = face(MultiTable {
+        chosen: Chosen::only(0),
+    });
+    let now = Instant::now();
+
+    face.is_told_of_the_screen_reader(true);
+    face.settle(now);
+
+    let table_does = |face: &Face<MultiTable>| {
+        let heard = face.heard(true);
+        let table = every_node(&heard.window)
+            .into_iter()
+            .find(|node| node.role == Role::Table)
+            .unwrap();
+
+        heard.does[&table.id]
+    };
+
+    let does = table_does(&face);
+
+    face.does(does, Act::AddRowSelection(2), now);
+    face.settle(now);
+
+    assert!(face.app.chosen.holds(0) && face.app.chosen.holds(2));
+
+    face.does(does, Act::AddRowSelection(2), now);
+    face.settle(now);
+
+    assert!(face.app.chosen.holds(0) && face.app.chosen.holds(2));
+
+    face.does(does, Act::RemoveRowSelection(1), now);
+    face.settle(now);
+
+    assert!(face.app.chosen.holds(0) && face.app.chosen.holds(2));
+
+    face.does(does, Act::RemoveRowSelection(0), now);
+    face.settle(now);
+
+    assert!(!face.app.chosen.holds(0) && face.app.chosen.holds(2));
+
+    face.does(does, Act::SelectRow(3), now);
+    face.settle(now);
+
+    assert!(!face.app.chosen.holds(2) && face.app.chosen.holds(3));
+}
+
+#[test]
+fn a_table_with_a_leading_head_aligns_column_headers_with_drawn_and_undrawn_cells() {
+    #[derive(Debug)]
+    struct DiskCells;
+
+    impl TableCells for DiskCells {
+        fn cell_text(&self, row: usize, column: usize) -> Option<String> {
+            Some(match column {
+                0 => format!("part-{row}"),
+                1 => format!("{row} GB"),
+                _ => return None,
+            })
+        }
+    }
+
+    struct LedTable;
+
+    impl App for LedTable {
+        type Message = ();
+
+        fn title(&self) -> String {
+            "Disks".to_owned()
+        }
+
+        fn view(&self) -> Element<()> {
+            Element::close(vec![
+                Element::Heads(vec![
+                    Head {
+                        text: "#".to_owned(),
+                        wide: Some(48.0),
+                        is_at_the_end: false,
+                        inset: 0.0,
+                        is_falling: None,
+                        total: None,
+                        total_tone: Tone::Plain,
+                        means: (),
+                        resized: None,
+                        menu: None,
+                    },
+                    Head {
+                        text: "Name".to_owned(),
+                        wide: None,
+                        is_at_the_end: false,
+                        inset: 0.0,
+                        is_falling: None,
+                        total: None,
+                        total_tone: Tone::Plain,
+                        means: (),
+                        resized: None,
+                        menu: None,
+                    },
+                    Head {
+                        text: "Size".to_owned(),
+                        wide: Some(90.0),
+                        is_at_the_end: true,
+                        inset: 0.0,
+                        is_falling: None,
+                        total: None,
+                        total_tone: Tone::Plain,
+                        means: (),
+                        resized: None,
+                        menu: None,
+                    },
+                ]),
+                Element::scrolled(
+                    "parts",
+                    Element::Many(Many {
+                        count: 100,
+                        wide: None,
+                        tall: 30.0,
+                        is_a_table: true,
+                        made: Rc::new(|at| {
+                            Element::Line(Line {
+                                icon: Icon::Drive,
+                                picture: None,
+                                side: 16.0,
+                                text: format!("part-{at}"),
+                                tone: Tone::Plain,
+                                after: None,
+                                ends_with: None,
+                                columns: vec![Column {
+                                    text: format!("{at} GB"),
+                                    tone: Tone::Faint,
+                                    wide: 90.0,
+                                    is_at_the_end: true,
+                                }],
+                                is_chosen: false,
+                                means: None,
+                                menu: None,
+                            })
+                        }),
+                        picks: None,
+                        naming: None,
+                        named: None,
+                    })
+                    .with_cells(Arc::new(DiskCells)),
+                ),
+            ])
+        }
+
+        fn update(&mut self, (): (), _desk: &mut Desk<()>) {}
+    }
+
+    let mut face = face(LedTable);
+
+    face.is_told_of_the_screen_reader(true);
+    face.settle(Instant::now());
+
+    let heard = face.heard(true);
+    let all = every_node(&heard.window);
+    let table = all.iter().find(|node| node.role == Role::Table).unwrap();
+    let info = table.table.as_ref().unwrap();
+
+    assert_eq!(info.columns, 2);
+    assert_eq!(info.header_names, ["Name", "Size"]);
+    assert_eq!(info.headers.len(), 2);
+
+    let header0 = all.iter().find(|node| node.id == info.headers[0]).unwrap();
+    let header1 = all.iter().find(|node| node.id == info.headers[1]).unwrap();
+
+    assert_eq!(header0.name, "Name");
+    assert_eq!(header1.name, "Size");
+
+    let cell00 = all
+        .iter()
+        .find(|node| node.cell.is_some_and(|c| c.row == 0 && c.column == 0))
+        .unwrap();
+    let cell01 = all
+        .iter()
+        .find(|node| node.cell.is_some_and(|c| c.row == 0 && c.column == 1))
+        .unwrap();
+
+    assert_eq!(cell00.name, "part-0");
+    assert_eq!(cell01.name, "0 GB");
+
+    let sheet = info.sheet.as_ref().unwrap();
+
+    assert_eq!(sheet.cell_name(80, 0).as_deref(), Some("part-80"));
+    assert_eq!(sheet.cell_name(80, 1).as_deref(), Some("80 GB"));
 }

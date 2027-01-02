@@ -121,6 +121,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             FieldEnd::Wrong => {
                 self.on
                     .icon_within(at, SIGN_OF_A_FIELD, Icon::Close, wear.danger, ground);
+
+                if let Some(hearing) = &mut self.hearing {
+                    hearing.labels.entry(who_types).or_default().is_invalid = true;
+                }
             }
         }
     }

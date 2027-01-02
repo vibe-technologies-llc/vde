@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use vde_aloud::{Act, Acts, Node, Role, State, Urgency, Written};
+use vde_aloud::{Act, Acts, Node, Relation, RelationKind, Role, State, Urgency, Written};
 use vde_document::{Action, Selection};
 use vde_widgets::{
     Around, Form, Measure, Menu, Palette, Part, Question, Reach, TabId, Told, named,
@@ -174,6 +174,24 @@ impl<A: App> Face<A> {
                 .dialog_card
                 .map(|card| shrunk(bounds_of(card), of_the_window))
                 .unwrap_or_default();
+
+            if let Some(heading) = all.iter().find_map(|built| {
+                built.find_id(&|node| node.role == Role::Heading && !node.name.is_empty())
+            }) {
+                dialog.relations.push(Relation {
+                    kind: RelationKind::LabelledBy,
+                    target: heading,
+                });
+            }
+
+            if let Some(about) = all.iter().find_map(|built| {
+                built.find_id(&|node| node.role == Role::Paragraph && !node.name.is_empty())
+            }) {
+                dialog.relations.push(Relation {
+                    kind: RelationKind::DescribedBy,
+                    target: about,
+                });
+            }
 
             return vec![Built::group(dialog, all)];
         }
@@ -831,6 +849,65 @@ impl<A: App> Face<A> {
 
                 _ => {}
             },
+
+            Act::ScrollToRow(row) => {
+                if let Deed::Picks(listed) = deed {
+                    self.scroll_to_a_row(who, &listed, row);
+                }
+            }
+
+            Act::SelectRow(row) => {
+                if let Deed::Picks(listed) = deed {
+                    self.focused = Some(who);
+                    self.is_led_by_keys = true;
+                    self.scroll_to_a_row(who, &listed, row);
+                    self.say((listed.picks.said)(Pick::Only(row)), now);
+                }
+            }
+
+            Act::AddRowSelection(row) => {
+                if let Deed::Picks(listed) = deed
+                    && row < listed.count
+                    && !listed.picks.chosen.holds(row)
+                {
+                    self.focused = Some(who);
+                    self.is_led_by_keys = true;
+                    self.scroll_to_a_row(who, &listed, row);
+                    self.say((listed.picks.said)(Pick::Also(row)), now);
+                }
+            }
+
+            Act::RemoveRowSelection(row) => {
+                if let Deed::Picks(listed) = deed
+                    && row < listed.count
+                    && listed.picks.chosen.holds(row)
+                {
+                    self.say((listed.picks.said)(Pick::Also(row)), now);
+                }
+            }
+        }
+    }
+
+    fn scroll_to_a_row(
+        &mut self,
+        list: u64,
+        listed: &crate::picking::Listed<A::Message>,
+        row: usize,
+    ) {
+        if row >= listed.count {
+            return;
+        }
+
+        let target = listed.rect_of(row);
+
+        if let Some(region) = self.page.region_of(list) {
+            let offset = (target.y - region.view.y + region.scrolled).clamp(0.0, region.most);
+
+            self.regions.insert(region.key.clone(), offset);
+        } else {
+            let offset = (target.y - self.page.view.y + self.scrolled).clamp(0.0, self.page.most);
+
+            self.scrolled = offset;
         }
     }
 
@@ -894,7 +971,14 @@ impl<A: App> Face<A> {
                 }
             }
 
-            Act::Show | Act::Set(_) | Act::Mark { .. } | Act::Write { .. } => {}
+            Act::Show
+            | Act::Set(_)
+            | Act::Mark { .. }
+            | Act::Write { .. }
+            | Act::ScrollToRow(_)
+            | Act::SelectRow(_)
+            | Act::AddRowSelection(_)
+            | Act::RemoveRowSelection(_) => {}
         }
     }
 

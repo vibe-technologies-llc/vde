@@ -5,7 +5,8 @@ use std::{
 };
 
 use vde_aloud::{
-    Acts, Amount, Bounds, Node, Pages, Role, SeenLetter, SeenRow, State, Urgency, Written,
+    Acts, Amount, Bounds, Node, Pages, Relation, RelationKind, Role, SeenLetter, SeenRow, State,
+    TableSheet, Urgency, Written,
 };
 use vde_document::{Rope, Row, Rows};
 use vde_widgets::{
@@ -14,10 +15,70 @@ use vde_widgets::{
 use vde_words::{common, numbers};
 
 use crate::{
+    element::TableCells,
     grid::GridAloud,
     page::{Deed, Field, Fields, Target, Widened, Widening},
+    picking::Chosen,
     words,
 };
+
+#[derive(Debug)]
+pub(crate) struct TableSnapshot {
+    pub rows: usize,
+    pub columns: usize,
+    pub chosen: Chosen,
+    pub cells: Option<Arc<dyn TableCells>>,
+}
+
+impl TableSheet for TableSnapshot {
+    fn rows(&self) -> usize {
+        self.rows
+    }
+
+    fn columns(&self) -> usize {
+        self.columns
+    }
+
+    fn cell_name(&self, row: usize, column: usize) -> Option<String> {
+        self.cells
+            .as_ref()
+            .and_then(|cells| cells.cell_text(row, column))
+    }
+
+    fn cell_description(&self, row: usize, column: usize) -> Option<String> {
+        self.cells
+            .as_ref()
+            .and_then(|cells| cells.cell_description(row, column))
+    }
+
+    fn is_row_selected(&self, row: usize) -> bool {
+        self.chosen.holds(row)
+    }
+
+    fn selected_rows(&self) -> Vec<usize> {
+        self.chosen.runs_within(0..self.rows).flatten().collect()
+    }
+
+    fn selected_row_count(&self) -> usize {
+        self.chosen.count()
+    }
+
+    fn row_is_expandable(&self, row: usize) -> bool {
+        self.cells
+            .as_ref()
+            .is_some_and(|cells| cells.row_is_expandable(row))
+    }
+
+    fn row_is_expanded(&self, row: usize) -> bool {
+        self.cells
+            .as_ref()
+            .is_some_and(|cells| cells.row_is_expanded(row))
+    }
+
+    fn row_level(&self, row: usize) -> Option<u8> {
+        self.cells.as_ref().and_then(|cells| cells.row_level(row))
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Label {
@@ -28,7 +89,9 @@ pub(crate) struct Label {
     pub is_partly: bool,
     pub is_unfolded: Option<bool>,
     pub is_chosen: bool,
+    pub is_invalid: bool,
     pub is_untold: bool,
+    pub address: Option<String>,
     pub choices: Vec<String>,
     pub written: Option<Written>,
 }
@@ -52,6 +115,7 @@ pub(crate) enum Piece {
     Open(Node),
     Close,
     Leaf(Node),
+    Danger(Node),
     Target(usize),
 }
 
@@ -77,6 +141,7 @@ pub(crate) struct Built {
     sort: Sort,
     does: Option<Does>,
     is_a_part_of_a_row: bool,
+    is_danger: bool,
     children: Vec<Self>,
 }
 
@@ -180,6 +245,11 @@ impl Label {
     #[must_use]
     pub fn chosen(self, is_chosen: bool) -> Self {
         Self { is_chosen, ..self }
+    }
+
+    #[must_use]
+    pub fn at_address(self, address: Option<String>) -> Self {
+        Self { address, ..self }
     }
 
     #[must_use]
@@ -352,7 +422,7 @@ impl Hearing {
                         match piece {
                             Piece::Open(_) => depth += 1,
                             Piece::Close => depth -= 1,
-                            Piece::Leaf(_) | Piece::Target(_) => {}
+                            Piece::Leaf(_) | Piece::Danger(_) | Piece::Target(_) => {}
                         }
 
                         entry.push(piece);
@@ -438,7 +508,15 @@ impl Built {
             sort: Sort::Leaf,
             does: None,
             is_a_part_of_a_row: false,
+            is_danger: false,
             children: Vec::new(),
+        }
+    }
+
+    pub fn danger_leaf(node: Node, from: u64) -> Self {
+        Self {
+            is_danger: true,
+            ..Self::leaf(node, from)
         }
     }
 
@@ -449,6 +527,7 @@ impl Built {
             sort: Sort::Group,
             does: None,
             is_a_part_of_a_row: false,
+            is_danger: false,
             children,
         }
     }
@@ -460,6 +539,7 @@ impl Built {
             sort: Sort::Target,
             does: Some(does),
             is_a_part_of_a_row: false,
+            is_danger: false,
             children: Vec::new(),
         }
     }
@@ -501,6 +581,16 @@ impl Built {
         self.children
             .iter_mut()
             .for_each(|child| child.is_named_if_it_is(who, name));
+    }
+
+    pub fn find_id(&self, matches: &impl Fn(&Node) -> bool) -> Option<u64> {
+        if matches(&self.node) {
+            return Some(self.node.id);
+        }
+
+        self.children
+            .iter()
+            .find_map(|child| child.find_id(matches))
     }
 
     pub const fn offers_a_menu(&mut self, offers: bool) {
@@ -757,6 +847,7 @@ fn node_of<M>(
 
     node.name = label.name;
     node.description = label.about;
+    node.address = label.address;
 
     if let Some(told) = &target.told {
         let (said, chord) = said_and_chord(told);
@@ -777,6 +868,7 @@ fn node_of<M>(
         .states
         .with_if(is_reached, State::Focusable)
         .with_if(is_focused, State::Focused)
+        .with_if(label.is_invalid, State::InvalidEntry)
         .with_if(label.is_chosen && role == Role::Button, State::Pressed)
         .with_if(label.is_chosen && role != Role::Button, State::Selected);
 
@@ -981,6 +1073,7 @@ fn node_of<M>(
                 sort: Sort::Target,
                 does: None,
                 is_a_part_of_a_row: false,
+                is_danger: false,
                 children,
             });
         }
@@ -1048,6 +1141,7 @@ fn node_of<M>(
                 sort: Sort::Target,
                 does: None,
                 is_a_part_of_a_row: false,
+                is_danger: false,
                 children,
             });
         }
@@ -1106,6 +1200,12 @@ pub(crate) fn built<M>(
             Piece::Leaf(node) => {
                 if let Some((_, within)) = stack.last_mut() {
                     within.push(Built::leaf(node.clone(), node.id));
+                }
+            }
+
+            Piece::Danger(node) => {
+                if let Some((_, within)) = stack.last_mut() {
+                    within.push(Built::danger_leaf(node.clone(), node.id));
                 }
             }
 
@@ -1196,15 +1296,25 @@ fn merged(into: &mut Built, from: Built) {
     let name = std::mem::take(&mut into.node.name);
     let description = std::mem::take(&mut into.node.description);
     let place = into.node.place;
+    let set_size = into.node.set_size;
     let level = into.node.level;
     let role = into.node.role;
     let states = into.node.states;
+    let landmark = into.node.landmark;
+    let table = into.node.table.take();
+    let cell = into.node.cell;
+    let relations = std::mem::take(&mut into.node.relations);
 
     into.node = node;
     into.node.states = into.node.states.and(states);
     into.node.role = role;
     into.node.place = place.or(into.node.place);
+    into.node.set_size = set_size.or(into.node.set_size);
     into.node.level = level.or(into.node.level);
+    into.node.landmark = landmark.or(into.node.landmark);
+    into.node.table = table.or_else(|| into.node.table.take());
+    into.node.cell = cell.or(into.node.cell);
+    into.node.relations.extend(relations);
 
     if into.node.name.is_empty() {
         into.node.name = name;
@@ -1224,7 +1334,10 @@ fn collapsed(mut built: Built) -> Built {
         return built;
     }
 
-    let is_an_item = matches!(built.node.role, Role::ListItem | Role::TreeItem);
+    let is_an_item = matches!(
+        built.node.role,
+        Role::ListItem | Role::TreeItem | Role::TableRow
+    );
     let own = built.children.iter().position(|child| {
         child.sort == Sort::Target
             && !child.is_a_part_of_a_row
@@ -1246,12 +1359,54 @@ fn collapsed(mut built: Built) -> Built {
         built.node.states = built.node.states.without(State::Focused);
     }
 
-    if is_an_item && built.node.name.is_empty() {
+    if matches!(built.node.role, Role::ListItem | Role::TreeItem) && built.node.name.is_empty() {
         built.node.name = words_of(&built.children);
         built.children.retain(|child| child.sort != Sort::Leaf);
     }
 
+    if matches!(built.node.role, Role::Dialog | Role::Alert) {
+        if let Some(heading) = built
+            .children
+            .iter()
+            .find(|child| child.node.role == Role::Heading && !child.node.name.is_empty())
+        {
+            built.node.relations.push(Relation {
+                kind: RelationKind::LabelledBy,
+                target: heading.node.id,
+            });
+        }
+
+        if let Some(about) = built
+            .children
+            .iter()
+            .find(|child| child.node.role == Role::Paragraph && !child.node.name.is_empty())
+        {
+            built.node.relations.push(Relation {
+                kind: RelationKind::DescribedBy,
+                target: about.node.id,
+            });
+        }
+    }
+
     built
+}
+
+fn is_a_field_control(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Entry | Role::SecretEntry | Role::Editor | Role::SpinButton | Role::ComboBox
+    )
+}
+
+fn trailing_field_control_mut(built: &mut Built) -> Option<&mut Node> {
+    if is_a_field_control(built.node.role) {
+        return Some(&mut built.node);
+    }
+
+    built
+        .children
+        .last_mut()
+        .and_then(trailing_field_control_mut)
 }
 
 fn tidied(all: Vec<Built>) -> Vec<Built> {
@@ -1321,15 +1476,46 @@ fn tidied(all: Vec<Built>) -> Vec<Built> {
     for place in 1..all.len() {
         let (before, after) = all.split_at_mut(place);
 
-        let (Some(label), Some(named_by_it)) = (before.last(), after.first_mut()) else {
+        let (Some(previous), Some(current)) = (before.last_mut(), after.first_mut()) else {
             continue;
         };
 
-        if label.sort == Sort::Leaf
-            && matches!(label.node.role, Role::Label | Role::Heading)
-            && takes_words_from_beside(&named_by_it.node)
+        if previous.sort == Sort::Leaf
+            && matches!(previous.node.role, Role::Label | Role::Heading)
+            && takes_words_from_beside(&current.node)
         {
-            named_by_it.node.name.clone_from(&label.node.name);
+            current.node.name.clone_from(&previous.node.name);
+            current.node.relations.push(Relation {
+                kind: RelationKind::LabelledBy,
+                target: previous.node.id,
+            });
+        } else if previous.sort == Sort::Leaf
+            && matches!(previous.node.role, Role::Label | Role::Heading)
+            && is_a_field_control(current.node.role)
+            && !previous.node.name.is_empty()
+            && current.node.name == previous.node.name
+        {
+            current.node.relations.push(Relation {
+                kind: RelationKind::LabelledBy,
+                target: previous.node.id,
+            });
+        }
+
+        if current.sort == Sort::Leaf
+            && current.is_danger
+            && matches!(current.node.role, Role::Paragraph | Role::Label)
+            && !current.node.name.is_empty()
+        {
+            let error_id = current.node.id;
+
+            if let Some(control) = trailing_field_control_mut(previous) {
+                control.states = control.states.with(State::InvalidEntry);
+                control.relations.push(Relation {
+                    kind: RelationKind::ErrorMessage,
+                    target: error_id,
+                });
+                current.node.speaks = Some(Urgency::Urgent);
+            }
         }
     }
 

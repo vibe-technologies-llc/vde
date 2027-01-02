@@ -212,8 +212,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             self.on.thin(),
         );
 
+        let address = self.link_address.take();
+
         self.on.glow(("link", who), line, ink, 0.0, is_pointed);
-        self.call(who, || Label::of(Role::Link, text));
+        self.call(who, || Label::of(Role::Link, text).at_address(address));
         self.target(who, rect, Deed::Say(means.clone()), None);
 
         if let Some(target) = self.targets.last_mut() {

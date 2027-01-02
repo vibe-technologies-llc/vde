@@ -1,12 +1,51 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    time::{Duration, Instant},
+};
 
 use crate::{
     event::{Any, Event, Kind, Target},
-    node::{Node, State, Urgency},
+    node::{Node, RelationKind, Role, State, Urgency},
     text::{changes as changes_of_a_text, slice},
 };
 
 pub const WINDOW_ITSELF: u64 = 0;
+const PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Copy, Debug)]
+struct ProgressState {
+    at: Instant,
+    value: f64,
+}
+
+#[derive(Debug, Default)]
+pub struct ProgressGate {
+    last: HashMap<(u32, u64), ProgressState>,
+}
+
+impl ProgressGate {
+    pub fn forgets_window(&mut self, window: u32) {
+        self.last.retain(|(of, _), _| *of != window);
+    }
+
+    fn allows(&mut self, window: u32, id: u64, value: f64, most: f64, now: Instant) -> bool {
+        let is_done = value >= most && most > 0.0;
+
+        if let Some(previous) = self.last.get(&(window, id)) {
+            if (previous.value - value).abs() < f64::EPSILON {
+                return false;
+            }
+
+            if !is_done && now.saturating_duration_since(previous.at) < PROGRESS_INTERVAL {
+                return false;
+            }
+        }
+
+        self.last
+            .insert((window, id), ProgressState { at: now, value });
+        true
+    }
+}
 
 #[derive(Debug)]
 pub struct Held {
@@ -18,6 +57,8 @@ pub struct Held {
 #[derive(Debug)]
 pub struct Shown {
     pub held: HashMap<u64, Held>,
+    pub relations: HashMap<u64, Vec<(RelationKind, Vec<u64>)>>,
+    pub table_cells: HashMap<(u64, usize, usize), u64>,
 }
 
 impl Shown {
@@ -27,7 +68,57 @@ impl Shown {
         root.id = WINDOW_ITSELF;
         hold(&mut held, root, None);
 
-        Self { held }
+        let mut shown = Self {
+            held,
+            relations: HashMap::new(),
+            table_cells: HashMap::new(),
+        };
+
+        let order = shown.in_order();
+        let mut relation_map: HashMap<(u64, RelationKind), Vec<u64>> = HashMap::new();
+
+        let add_relation =
+            |map: &mut HashMap<(u64, RelationKind), Vec<u64>>, from: u64, kind, to: u64| {
+                let targets = map.entry((from, kind)).or_default();
+
+                if !targets.contains(&to) {
+                    targets.push(to);
+                }
+            };
+
+        for id in order {
+            let Some(item) = shown.held.get(&id) else {
+                continue;
+            };
+
+            if let Some(cell) = item.node.cell {
+                shown
+                    .table_cells
+                    .insert((cell.table, cell.row, cell.column), id);
+            }
+
+            for relation in &item.node.relations {
+                if relation.target != id && shown.held.contains_key(&relation.target) {
+                    add_relation(&mut relation_map, id, relation.kind, relation.target);
+                    add_relation(
+                        &mut relation_map,
+                        relation.target,
+                        relation.kind.reciprocal(),
+                        id,
+                    );
+                }
+            }
+        }
+
+        for ((id, kind), targets) in relation_map {
+            shown.relations.entry(id).or_default().push((kind, targets));
+        }
+
+        for list in shown.relations.values_mut() {
+            list.sort_by_key(|(kind, _)| kind.number());
+        }
+
+        shown
     }
 
     pub fn index_in_parent(&self, id: u64) -> Option<usize> {
@@ -40,7 +131,7 @@ impl Shown {
             .position(|child| *child == id)
     }
 
-    fn in_order(&self) -> Vec<u64> {
+    pub fn in_order(&self) -> Vec<u64> {
         let mut order = Vec::with_capacity(self.held.len());
         let mut ahead = vec![WINDOW_ITSELF];
 
@@ -81,7 +172,20 @@ fn hold(held: &mut HashMap<u64, Held>, mut node: Node, parent: Option<u64>) {
     }
 }
 
+#[cfg(test)]
 pub fn changes(window: u32, before: Option<&Shown>, after: &Shown) -> Vec<Event> {
+    let mut progress = ProgressGate::default();
+
+    changes_at(window, before, after, Instant::now(), &mut progress)
+}
+
+pub fn changes_at(
+    window: u32,
+    before: Option<&Shown>,
+    after: &Shown,
+    now: Instant,
+    progress: &mut ProgressGate,
+) -> Vec<Event> {
     let mut events = Vec::new();
 
     if let Some(before) = before {
@@ -98,9 +202,26 @@ pub fn changes(window: u32, before: Option<&Shown>, after: &Shown) -> Vec<Event>
         let old = before.and_then(|before| before.held.get(&id));
         let at = Target::Node(window, id);
 
+        let progress_allowed = if new.node.role == Role::ProgressBar {
+            if let Some(amount) = &new.node.amount {
+                let changed = old.is_none_or(|old| {
+                    old.node
+                        .amount
+                        .as_ref()
+                        .is_none_or(|was| (was.now - amount.now).abs() >= f64::EPSILON)
+                });
+
+                changed && progress.allows(window, id, amount.now, amount.most, now)
+            } else {
+                false
+            }
+        } else {
+            true
+        };
+
         match old {
             Some(old) => {
-                properties_changed(at, &old.node, &new.node, &mut events);
+                properties_changed(at, &old.node, &new.node, progress_allowed, &mut events);
                 text_changed(at, &old.node, &new.node, &mut events);
                 states_changed(at, &old.node, &new.node, &mut states);
             }
@@ -112,7 +233,10 @@ pub fn changes(window: u32, before: Option<&Shown>, after: &Shown) -> Vec<Event>
             None => {}
         }
 
-        if let Some(urgency) = new.node.speaks {
+        if let Some(urgency) = new.node.speaks
+            && new.node.role != Role::SecretEntry
+            && progress_allowed
+        {
             let words = spoken(&new.node);
 
             if old.is_none_or(|old| spoken(&old.node) != words) && !words.is_empty() {
@@ -153,6 +277,10 @@ pub fn changes(window: u32, before: Option<&Shown>, after: &Shown) -> Vec<Event>
 }
 
 pub fn spoken(node: &Node) -> String {
+    if node.role == Role::SecretEntry {
+        return String::new();
+    }
+
     let told = node
         .amount
         .as_ref()
@@ -185,7 +313,13 @@ fn states_changed(at: Target, old: &Node, new: &Node, states: &mut Vec<(bool, Ev
     }
 }
 
-fn properties_changed(at: Target, old: &Node, new: &Node, events: &mut Vec<Event>) {
+fn properties_changed(
+    at: Target,
+    old: &Node,
+    new: &Node,
+    progress_allowed: bool,
+    events: &mut Vec<Event>,
+) {
     let mut changed = |detail, any| {
         events.push(Event::object(at, "PropertyChange", detail, (0, 0), any));
     };
@@ -200,7 +334,7 @@ fn properties_changed(at: Target, old: &Node, new: &Node, events: &mut Vec<Event
 
     let now = |node: &Node| node.amount.as_ref().map(|amount| amount.now);
 
-    if let Some(value) = now(new).filter(|_| now(old) != now(new)) {
+    if let Some(value) = now(new).filter(|_| now(old) != now(new) && progress_allowed) {
         changed("accessible-value", Any::Number(value));
     }
 }
@@ -210,6 +344,10 @@ fn counted(number: usize) -> i32 {
 }
 
 fn text_changed(at: Target, old: &Node, new: &Node, events: &mut Vec<Event>) {
+    if new.role == Role::SecretEntry {
+        return;
+    }
+
     let (Some(old), Some(new)) = (&old.written, &new.written) else {
         return;
     };
@@ -337,10 +475,12 @@ pub fn urgency_number(urgency: Urgency) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Shown, changes, kept_in_order};
+    use std::time::{Duration, Instant};
+
+    use super::{ProgressGate, Shown, changes, changes_at, kept_in_order};
     use crate::{
         event::{Any, Event, Kind},
-        node::{Node, Role, State, Urgency, Written},
+        node::{Amount, Node, RelationKind, Role, State, Urgency, Written},
     };
 
     fn told(events: &[Event]) -> Vec<String> {
@@ -464,5 +604,102 @@ mod tests {
             ["Announcement 1 Call"]
         );
         assert_eq!(announced(Some("Mail"), None), Vec::<String>::new());
+    }
+
+    #[test]
+    fn progress_is_throttled_to_once_a_second_and_always_announced_at_its_end() {
+        let bar = |now: f64| {
+            let mut progress = Node::of(1, Role::ProgressBar).named("Copy");
+
+            progress.amount = Some(Amount {
+                now,
+                least: 0.0,
+                most: 100.0,
+                step: 1.0,
+                told: format!("{now:.0}%"),
+            });
+
+            Shown::of(Node::of(0, Role::Window).holding(vec![progress]))
+        };
+
+        let mut gate = ProgressGate::default();
+        let t0 = Instant::now();
+        let s10 = bar(10.0);
+        let s20 = bar(20.0);
+        let s30 = bar(30.0);
+        let s60 = bar(60.0);
+        let s100 = bar(100.0);
+
+        let e0 = told(&changes_at(1, None, &s10, t0, &mut gate));
+        let e1 = told(&changes_at(
+            1,
+            Some(&s10),
+            &s20,
+            t0 + Duration::from_millis(200),
+            &mut gate,
+        ));
+        let e2 = told(&changes_at(
+            1,
+            Some(&s20),
+            &s30,
+            t0 + Duration::from_millis(900),
+            &mut gate,
+        ));
+        let e3 = told(&changes_at(
+            1,
+            Some(&s30),
+            &s60,
+            t0 + Duration::from_millis(1100),
+            &mut gate,
+        ));
+        let e4 = told(&changes_at(
+            1,
+            Some(&s60),
+            &s100,
+            t0 + Duration::from_millis(1200),
+            &mut gate,
+        ));
+        let e5 = told(&changes_at(
+            1,
+            Some(&s100),
+            &s100,
+            t0 + Duration::from_millis(1300),
+            &mut gate,
+        ));
+
+        assert!(e0.is_empty());
+        assert!(e1.is_empty());
+        assert!(e2.is_empty());
+        assert_eq!(e3, ["PropertyChange accessible-value 0"]);
+        assert_eq!(e4, ["PropertyChange accessible-value 0"]);
+        assert!(e5.is_empty());
+    }
+
+    #[test]
+    fn relation_targets_stay_in_document_order() {
+        let window = Node::of(0, Role::Window).holding(vec![
+            Node::of(10, Role::Label).named("First"),
+            Node::of(2, Role::Label).named("Second"),
+            Node::of(99, Role::Label).named("Third"),
+            Node::of(5, Role::Entry)
+                .related(RelationKind::LabelledBy, 10)
+                .related(RelationKind::LabelledBy, 2)
+                .related(RelationKind::LabelledBy, 99),
+            Node::of(30, Role::Entry).related(RelationKind::DescribedBy, 2),
+            Node::of(7, Role::Entry).related(RelationKind::DescribedBy, 2),
+        ]);
+        let shown = Shown::of(window);
+
+        assert_eq!(
+            shown.relations[&5],
+            [(RelationKind::LabelledBy, vec![10, 2, 99])]
+        );
+        assert_eq!(
+            shown.relations[&2],
+            [
+                (RelationKind::LabelFor, vec![5]),
+                (RelationKind::DescriptionFor, vec![30, 7]),
+            ]
+        );
     }
 }

@@ -1,4 +1,4 @@
-use std::{ops::Range, sync::Arc};
+use std::{fmt, ops::Range, sync::Arc};
 
 use crate::text::{Pages, Unit, floor_to_a_letter, unit_around};
 
@@ -45,6 +45,88 @@ pub enum Role {
     TableCell,
     SpinButton,
     Terminal,
+    Landmark,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Landmark {
+    Navigation,
+    Main,
+    Search,
+    Banner,
+    Complementary,
+    ContentInfo,
+    Form,
+    Region,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub enum RelationKind {
+    LabelledBy,
+    LabelFor,
+    DescribedBy,
+    DescriptionFor,
+    ErrorMessage,
+    ErrorFor,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct Relation {
+    pub kind: RelationKind,
+    pub target: u64,
+}
+
+pub trait TableSheet: Send + Sync + fmt::Debug {
+    fn rows(&self) -> usize;
+    fn columns(&self) -> usize;
+    fn cell_name(&self, row: usize, column: usize) -> Option<String>;
+
+    fn cell_description(&self, _row: usize, _column: usize) -> Option<String> {
+        None
+    }
+
+    fn is_row_selected(&self, _row: usize) -> bool {
+        false
+    }
+
+    fn selected_rows(&self) -> Vec<usize> {
+        Vec::new()
+    }
+
+    fn selected_row_count(&self) -> usize {
+        self.selected_rows().len()
+    }
+
+    fn row_is_expandable(&self, _row: usize) -> bool {
+        false
+    }
+
+    fn row_is_expanded(&self, _row: usize) -> bool {
+        false
+    }
+
+    fn row_level(&self, _row: usize) -> Option<u8> {
+        None
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TableInfo {
+    pub rows: usize,
+    pub columns: usize,
+    pub headers: Vec<u64>,
+    pub header_names: Vec<String>,
+    pub selected_rows: Vec<usize>,
+    pub sheet: Option<Arc<dyn TableSheet>>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CellInfo {
+    pub table: u64,
+    pub row: usize,
+    pub column: usize,
+    pub row_span: usize,
+    pub column_span: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +183,10 @@ pub enum Act {
     Set(f64),
     Mark { anchor: usize, caret: usize },
     Write { over: Range<usize>, text: String },
+    ScrollToRow(usize),
+    SelectRow(usize),
+    AddRowSelection(usize),
+    RemoveRowSelection(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -169,8 +255,14 @@ pub struct Node {
     pub amount: Option<Amount>,
     pub written: Option<Written>,
     pub place: Option<(usize, usize)>,
+    pub set_size: Option<usize>,
     pub level: Option<u8>,
     pub speaks: Option<Urgency>,
+    pub landmark: Option<Landmark>,
+    pub address: Option<String>,
+    pub relations: Vec<Relation>,
+    pub table: Option<TableInfo>,
+    pub cell: Option<CellInfo>,
     pub children: Vec<Self>,
 }
 
@@ -217,6 +309,7 @@ impl Role {
             Self::TableCell => 56,
             Self::SpinButton => 52,
             Self::Terminal => 60,
+            Self::Landmark => 110,
         }
     }
 
@@ -262,7 +355,86 @@ impl Role {
             Self::TableCell => "table cell",
             Self::SpinButton => "spin button",
             Self::Terminal => "terminal",
+            Self::Landmark => "landmark",
         }
+    }
+}
+
+impl Landmark {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Navigation => "navigation",
+            Self::Main => "main",
+            Self::Search => "search",
+            Self::Banner => "banner",
+            Self::Complementary => "complementary",
+            Self::ContentInfo => "contentinfo",
+            Self::Form => "form",
+            Self::Region => "region",
+        }
+    }
+}
+
+impl RelationKind {
+    pub const fn number(self) -> u32 {
+        match self {
+            Self::LabelFor => 1,
+            Self::LabelledBy => 2,
+            Self::DescriptionFor => 17,
+            Self::DescribedBy => 18,
+            Self::ErrorMessage => 21,
+            Self::ErrorFor => 22,
+        }
+    }
+
+    pub const fn reciprocal(self) -> Self {
+        match self {
+            Self::LabelledBy => Self::LabelFor,
+            Self::LabelFor => Self::LabelledBy,
+            Self::DescribedBy => Self::DescriptionFor,
+            Self::DescriptionFor => Self::DescribedBy,
+            Self::ErrorMessage => Self::ErrorFor,
+            Self::ErrorFor => Self::ErrorMessage,
+        }
+    }
+}
+
+impl PartialEq for TableInfo {
+    fn eq(&self, other: &Self) -> bool {
+        self.rows == other.rows
+            && self.columns == other.columns
+            && self.headers == other.headers
+            && self.header_names == other.header_names
+            && self.selected_rows == other.selected_rows
+    }
+}
+
+impl TableInfo {
+    pub fn is_row_selected(&self, row: usize) -> bool {
+        if let Some(sheet) = &self.sheet {
+            return sheet.is_row_selected(row);
+        }
+
+        self.selected_rows.contains(&row)
+    }
+
+    pub fn selected_row_count(&self) -> usize {
+        if let Some(sheet) = &self.sheet {
+            return sheet.selected_row_count();
+        }
+
+        self.selected_rows.len()
+    }
+
+    pub fn selected_rows(&self, limit: usize) -> Vec<usize> {
+        let mut rows = if let Some(sheet) = &self.sheet {
+            sheet.selected_rows()
+        } else {
+            self.selected_rows.clone()
+        };
+
+        rows.truncate(limit);
+        rows
     }
 }
 
@@ -564,6 +736,25 @@ impl Node {
     #[must_use]
     pub fn holding(mut self, children: Vec<Self>) -> Self {
         self.children = children;
+        self
+    }
+
+    #[must_use]
+    pub fn with_landmark(mut self, landmark: Landmark) -> Self {
+        self.role = Role::Landmark;
+        self.landmark = Some(landmark);
+        self
+    }
+
+    #[must_use]
+    pub fn linked_to(mut self, address: impl Into<String>) -> Self {
+        self.address = Some(address.into());
+        self
+    }
+
+    #[must_use]
+    pub fn related(mut self, kind: RelationKind, target: u64) -> Self {
+        self.relations.push(Relation { kind, target });
         self
     }
 

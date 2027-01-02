@@ -36,6 +36,7 @@ yescrypt.workspace = true
 [dev-dependencies]
 evdev.workspace = true
 rustix.workspace = true
+vde-aloud.workspace = true
 vde-printing = { workspace = true, features = ["stand-in"] }
 vde-status = { workspace = true, features = ["stand-in"] }
 

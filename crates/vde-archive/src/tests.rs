@@ -456,3 +456,32 @@ pub fn new_archive() -> ArchiveApp {
     ));
     app
 }
+
+#[test]
+fn extracting_an_archive_exposes_a_polite_progress_bar_with_its_percentage() {
+    use vde_toolkit::{Offscreen, config::Settings, widgets::Measure};
+
+    let mut window = Offscreen::of(
+        with(extracting()),
+        &Settings::default(),
+        Measure::like(1.0, 8.0, 17.0),
+    );
+
+    window.is_sized(920, 560);
+
+    let root = window.heard();
+    let mut nodes = Vec::new();
+
+    root.each(&mut |node| nodes.push(node.clone()));
+
+    let bar = nodes
+        .iter()
+        .find(|node| node.role == vde_aloud::Role::ProgressBar)
+        .expect("extracting archive exposes a ProgressBar");
+    let amount = bar.amount.as_ref().expect("ProgressBar has Amount");
+
+    assert!(amount.now > 0.0 && amount.now <= 100.0, "{amount:?}");
+    assert_eq!(amount.least, 0.0);
+    assert_eq!(amount.most, 100.0);
+    assert_eq!(bar.speaks, None);
+}

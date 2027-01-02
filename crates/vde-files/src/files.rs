@@ -2765,4 +2765,71 @@ mod tests {
         assert_eq!(files.title(), "etc");
         assert_eq!(files.title(), files.tabs.focused().title());
     }
+
+    #[test]
+    fn the_list_view_of_files_is_told_as_a_table_with_headers_rows_and_cells() {
+        let folder = env::temp_dir().join(format!("vde-files-table-heard-{}", process::id()));
+
+        let _ = fs::remove_dir_all(&folder);
+
+        fs::create_dir_all(&folder).unwrap();
+
+        for i in 0..40 {
+            fs::write(folder.join(format!("note-{i:02}.txt")), format!("line {i}")).unwrap();
+        }
+
+        let mut app = Files::new(folder.clone());
+
+        app.by.arranged = vde_toolkit::config::Arranged::List;
+
+        let mut window = Offscreen::of(app, &Settings::default(), Measure::like(1.0, 8.0, 17.0));
+
+        window.is_sized(900, 400);
+
+        let began = std::time::Instant::now();
+
+        while window
+            .app()
+            .seen
+            .values()
+            .all(|seen| seen.listing.order.len() < 40)
+        {
+            assert!(began.elapsed() < Duration::from_secs(5));
+
+            window.hears_what_is_posted();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let root = window.heard();
+        let mut nodes = Vec::new();
+
+        root.each(&mut |node| nodes.push(node.clone()));
+
+        let table = nodes
+            .iter()
+            .find(|node| node.table.is_some())
+            .expect("Files list view has a node with TableInfo");
+        let info = table.table.as_ref().expect("Table carries TableInfo");
+
+        assert_eq!(info.rows, 40);
+        assert!(info.columns >= 2, "expected at least 2 columns: {info:?}");
+        assert!(!info.headers.is_empty());
+        assert!(nodes.iter().any(|node| {
+            matches!(
+                node.role,
+                vde_aloud::Role::TableRow | vde_aloud::Role::TreeItem
+            )
+        }));
+        assert!(
+            nodes
+                .iter()
+                .any(|node| node.role == vde_aloud::Role::TableCell && node.cell.is_some())
+        );
+
+        let sheet = info.sheet.as_ref().expect("Files table provides FileCells");
+
+        assert_eq!(sheet.cell_name(39, 0).as_deref(), Some("note-39.txt"));
+
+        let _ = fs::remove_dir_all(&folder);
+    }
 }

@@ -18,7 +18,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 
 - Begun: the taskbar with its editor (`vde-panel` and its page in Settings), Settings, Downloads, Archives, Disk Usage, Weather and the calculator, the color picker, the
   keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
-- Begun on a third computer: the rest of what `vde-aloud` tells (tables, links, headings, lists), the phone as a touchpad, a keyboard and a remote for a talk, peers over uTP, wrong blocks and `so=` in `vde-fetching`, and programs left out of a tunnel of WireGuard or only they within.
+- Begun on a third computer: the phone as a touchpad, a keyboard and a remote for a talk, peers over uTP, wrong blocks and `so=` in `vde-fetching`, and programs left out of a tunnel of WireGuard or only they within.
 - Chosen by the user and built one after another, so please leave how these look: Disks, Disk Usage, Archives, Downloads, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
   editor for it, the start menu, Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording,
   first start, weather, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
@@ -389,8 +389,6 @@ sends what is seen, heard or said to anybody: speech is made and understood on t
 - [M] A check that no window goes without: a walk over everything `vde-toolkit` can draw and every page of every program, in the tests and so in CI, which fails where something that can be pressed has no name, no role or no way to it by
   the keys, where the focus is not seen, goes in circles or is lost as a dialog closes, where letters have less contrast than `Wear` promises in any theme, where a target is smaller than 24 by 24, where a word is cut off at twice the
   size of text, and where something is told by color alone. What it finds on its first run is mended with it.
-- [M] `vde-aloud` tells the rest of what AT-SPI2 knows and the toolkit has: tables with their rows, columns and heads, links, headings and landmarks to jump between, what labels and describes what, errors tied to their field, what changes
-  by itself said politely or at once, progress, and lists of which only a part is drawn with their true length. Held against what Orca asks for, by tests that speak as Orca does.
 - [S] A looking glass for who builds programs: what is under the pointer, with its name, role, state, place in the order of Tab and its contrast, and all that is wrong with it by the check above, for any program on the desktop that
   speaks AT-SPI2.
 

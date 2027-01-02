@@ -1,4 +1,4 @@
-use vde_aloud::{Node, Role, State};
+use vde_aloud::{Landmark, Node, Role, State};
 use vde_core::Rgb;
 use vde_widgets::{
     ChoiceBar, Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Size, Style, Tint,
@@ -133,6 +133,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             self.free_beside = beside - thin;
             self.free_below = beside;
+
+            if self.hearing.is_some() {
+                self.open_group(side, || {
+                    Node::of(named((who, "navigation landmark")), Role::Landmark)
+                        .with_landmark(Landmark::Navigation)
+                });
+            }
+
             self.draw_the_side_bar(&aside.view, within, named((who, "aside")));
             self.free_beside = 0.0;
             self.free_below = 0.0;
@@ -147,6 +155,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             if let Some((foot, lies)) = foot {
                 self.draw_the_foot_of_a_side(foot, lies, beside, named((who, "foot of the aside")));
+            }
+
+            if self.hearing.is_some() {
+                self.close_group();
             }
 
             self.on.entered();
@@ -187,7 +199,19 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let view = std::mem::replace(&mut self.view, body);
         let outer = self.on.clip_within(body);
 
+        if self.hearing.is_some() {
+            self.open_group(body, || {
+                Node::of(named((who, "main landmark")), Role::Landmark)
+                    .with_landmark(Landmark::Main)
+            });
+        }
+
         self.draw(&frame.body, body, named((who, "body")));
+
+        if self.hearing.is_some() {
+            self.close_group();
+        }
+
         self.on.clip_to(outer);
         self.view = view;
 

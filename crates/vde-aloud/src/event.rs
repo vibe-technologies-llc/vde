@@ -13,6 +13,7 @@ const WINDOW_EVENTS: &str = "org.a11y.atspi.Event.Window";
 pub enum Target {
     Program,
     Node(u32, u64),
+    Cell(u32, u64, usize, usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +45,10 @@ impl Target {
         match self {
             Self::Program => ROOT.to_owned(),
             Self::Node(window, node) => format!("{OBJECTS}/{window}/{node}"),
+
+            Self::Cell(window, table, row, column) => {
+                format!("{OBJECTS}/{window}/{table}/cell/{row}/{column}")
+            }
         }
     }
 
@@ -52,12 +57,27 @@ impl Target {
             return Some(Self::Program);
         }
 
-        let (window, node) = path
-            .strip_prefix(OBJECTS)?
-            .strip_prefix('/')?
-            .split_once('/')?;
+        let rest = path.strip_prefix(OBJECTS)?.strip_prefix('/')?;
+        let mut parts = rest.split('/');
 
-        Some(Self::Node(window.parse().ok()?, node.parse().ok()?))
+        let window: u32 = parts.next()?.parse().ok()?;
+        let node: u64 = parts.next()?.parse().ok()?;
+
+        match parts.next() {
+            None => Some(Self::Node(window, node)),
+
+            Some("cell") => {
+                let row: usize = parts.next()?.parse().ok()?;
+                let column: usize = parts.next()?.parse().ok()?;
+
+                parts
+                    .next()
+                    .is_none()
+                    .then_some(Self::Cell(window, node, row, column))
+            }
+
+            Some(_) => None,
+        }
     }
 }
 

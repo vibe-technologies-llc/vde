@@ -198,6 +198,26 @@ pub struct Photo<M> {
     pub menu: Option<Menus<M>>,
 }
 
+pub trait TableCells: Send + Sync + fmt::Debug {
+    fn cell_text(&self, row: usize, column: usize) -> Option<String>;
+
+    fn cell_description(&self, _row: usize, _column: usize) -> Option<String> {
+        None
+    }
+
+    fn row_is_expandable(&self, _row: usize) -> bool {
+        false
+    }
+
+    fn row_is_expanded(&self, _row: usize) -> bool {
+        false
+    }
+
+    fn row_level(&self, _row: usize) -> Option<u8> {
+        None
+    }
+}
+
 #[derive(Clone)]
 pub struct Many<M> {
     pub count: usize,
@@ -1044,6 +1064,8 @@ pub enum Element<M> {
     Called(String, Box<Self>),
     Spoken(String, Box<Self>),
     Hushed(String, Box<Self>),
+    Address(String, Box<Self>),
+    Cells(Arc<dyn TableCells>, Box<Self>),
     Raises(&'static str, Box<Self>),
     Takes(Takes<M>, Box<Self>),
     Keeps(Keeps<M>, Box<Self>),
@@ -1291,6 +1313,12 @@ impl<M> fmt::Debug for Element<M> {
                 .field(instead)
                 .field(inner)
                 .finish(),
+            Self::Address(address, inner) => formatter
+                .debug_tuple("Address")
+                .field(address)
+                .field(inner)
+                .finish(),
+            Self::Cells(_, inner) => formatter.debug_tuple("Cells").field(inner).finish(),
             Self::Raises(name, inner) => formatter
                 .debug_tuple("Raises")
                 .field(name)
@@ -1969,6 +1997,16 @@ impl<M> Element<M> {
         Self::Hushed(instead.into(), Box::new(self))
     }
 
+    #[must_use]
+    pub fn linked_to(self, address: impl Into<String>) -> Self {
+        Self::Address(address.into(), Box::new(self))
+    }
+
+    #[must_use]
+    pub fn with_cells(self, cells: Arc<dyn TableCells>) -> Self {
+        Self::Cells(cells, Box::new(self))
+    }
+
     pub fn raises(self, leaf: &'static str) -> Self {
         Self::Raises(leaf, Box::new(self))
     }
@@ -2030,6 +2068,8 @@ impl<M> Element<M> {
             | Self::Called(_, inner)
             | Self::Spoken(_, inner)
             | Self::Hushed(_, inner)
+            | Self::Address(_, inner)
+            | Self::Cells(_, inner)
             | Self::Raises(_, inner)
             | Self::Takes(_, inner)
             | Self::Keeps(_, inner)
@@ -2158,6 +2198,8 @@ impl<M> Element<M> {
             | Self::Called(_, inner)
             | Self::Spoken(_, inner)
             | Self::Hushed(_, inner)
+            | Self::Address(_, inner)
+            | Self::Cells(_, inner)
             | Self::Raises(_, inner)
             | Self::Takes(_, inner)
             | Self::Keeps(_, inner)

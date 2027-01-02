@@ -5,7 +5,7 @@ use vde_words::{common, numbers};
 
 use super::Pen;
 use crate::{
-    element::{Element, Many, Setting, Text, Ticked},
+    element::{Element, Many, Setting, Text, Ticked, Tone},
     heard::{Label, Piece, bounds_of},
     news::{Level, News},
     words,
@@ -77,7 +77,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             && chosen.and_then(|chosen| chosen.stands_at()) == Some(at);
 
         self.open_group(cell, || {
-            let mut node = Node::of(named((list, "item", at)), Role::ListItem);
+            let role = if many.is_a_table {
+                Role::TableRow
+            } else {
+                Role::ListItem
+            };
+            let mut node = Node::of(named((list, "item", at)), role);
 
             node.place = Some((at + 1, many.count));
             node.states = node
@@ -87,6 +92,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             if let Element::Branch(branch, _) = made {
                 node.role = Role::TreeItem;
+
                 node.name.clone_from(&branch.name);
                 node.level = u8::try_from(branch.depth + 1).ok();
 
@@ -313,6 +319,25 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             _ => None,
         };
         let role = if level.is_some() { Role::Heading } else { role };
+
+        let is_danger = text.tone == Tone::Danger && !self.is_in_a_table && level.is_none();
+
+        if is_danger {
+            self.place(
+                rect,
+                || {
+                    let mut node = Node::of(who, role).named(text.text.clone());
+
+                    if role == Role::Paragraph {
+                        node.speaks = Some(Urgency::Urgent);
+                    }
+
+                    node
+                },
+                Piece::Danger,
+            );
+            return;
+        }
 
         self.note(rect, || {
             let mut node = Node::of(who, role).named(text.text.clone());

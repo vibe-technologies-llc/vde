@@ -1,4 +1,4 @@
-use vde_aloud::Role;
+use vde_aloud::{CellInfo, Node, Role, State};
 use vde_core::{Picture, Rgb};
 use vde_widgets::{Icon, Ink, Measure, Rect, Shape, mixed, named};
 
@@ -219,6 +219,52 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         self.target(who, rect, deed, line.menu.clone());
 
+        if self.hearing.is_some()
+            && let Some((table_id, row)) = self.table_row
+        {
+            let name_rect = name;
+
+            self.note(name_rect, || {
+                let mut cell = Node::of(named((table_id, "cell", row, 0_usize)), Role::TableCell)
+                    .named(line.text.as_str());
+
+                cell.cell = Some(CellInfo {
+                    table: table_id,
+                    row,
+                    column: 0,
+                    row_span: 1,
+                    column_span: 1,
+                });
+                cell.states = cell
+                    .states
+                    .with(State::Selectable)
+                    .with_if(line.is_chosen, State::Selected);
+                cell
+            });
+
+            for (index, (column, cell_rect)) in line.columns.iter().zip(&cells).enumerate() {
+                let col = index + 1;
+
+                self.note(*cell_rect, || {
+                    let mut cell = Node::of(named((table_id, "cell", row, col)), Role::TableCell)
+                        .named(column.text.as_str());
+
+                    cell.cell = Some(CellInfo {
+                        table: table_id,
+                        row,
+                        column: col,
+                        row_span: 1,
+                        column_span: 1,
+                    });
+                    cell.states = cell
+                        .states
+                        .with(State::Selectable)
+                        .with_if(line.is_chosen, State::Selected);
+                    cell
+                });
+            }
+        }
+
         if let Some(leads) = leads {
             self.draw_what_leads(&leads, (rect, indent), behind, who);
         }
@@ -368,8 +414,15 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             .chain([(first, name)])
             .chain(others.iter().zip(cells.iter().copied()));
 
+        let mut recorded_heads = Vec::new();
+
         for (place, (head, part)) in shown.enumerate() {
             let who = named((who, place));
+
+            if self.hearing.is_some() && (led.is_none() || place > 0) {
+                recorded_heads.push((who, head.text.clone()));
+            }
+
             let behind = self.light(who, part, (self.behind, wear.raised), radius, true);
             let colour = if head.is_falling.is_some() {
                 wear.accent_ink
@@ -464,6 +517,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             });
             self.target(who, part, Deed::Say(head.means.clone()), head.menu.clone());
             self.ring(who, part);
+        }
+
+        if self.hearing.is_some() && !recorded_heads.is_empty() {
+            self.last_heads = Some(recorded_heads);
         }
 
         let taken: f32 = cells.iter().map(|cell| cell.width).sum();

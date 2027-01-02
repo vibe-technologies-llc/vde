@@ -3,6 +3,7 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
 };
 
 use jiff::ZonedDateTime;
@@ -12,8 +13,8 @@ use vde_programs::{Entry as Program, FOLDER};
 use vde_shares::Address;
 use vde_toolkit::{
     Album, Aside, Branch, Button, Carried, Cell, Column, Drawn, Element, Frame, Halves, Head, Item,
-    Leaf, Line, Many, Menus, Password, Photo, Picks, Quick, Rows, SecretTyping, Setting, Text,
-    Tone, Typing,
+    Leaf, Line, Many, Menus, Password, Photo, Picks, Quick, Rows, SecretTyping, Setting,
+    TableCells, Text, Tone, Typing,
     config::{self, Arranged, Detail, InTheMenu, Settings, SidePart},
     sheet::{Change, Reach, Row, Sheet},
     widgets::{Icon, Size, TabId, named as item_of},
@@ -67,7 +68,7 @@ pub struct Side {
     pub is_one_of_two: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stands {
     WhereItLies,
     For(Detail),
@@ -856,6 +857,16 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
     });
     let carried = Rc::clone(&shown);
     let listing = seen.listing.clone();
+    let cells = (files.by.arranged == Arranged::List).then(|| {
+        Arc::new(FileCells {
+            listing: seen.listing.clone(),
+            columns: shown.columns.iter().map(|(stands, _)| *stands).collect(),
+            dates: files.dates,
+            now: shown.now.clone(),
+            is_brief: shown.is_brief,
+            unfolds: shown.unfolds,
+        }) as Arc<dyn TableCells>
+    });
 
     let many = Many {
         is_a_table: files.by.arranged == Arranged::List,
@@ -883,6 +894,10 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
     let many = match album {
         Some(album) => Element::Album(album, many),
         None => Element::Many(many),
+    };
+    let many = match cells {
+        Some(cells) => many.with_cells(cells),
+        None => many,
     }
     .takes(drops)
     .keeps(keeps);
@@ -1419,6 +1434,109 @@ fn in_a_square(picture: &Pixels, side: i32) -> Pixels {
     }
 
     square
+}
+
+#[derive(Debug)]
+struct FileCells {
+    listing: Listing,
+    columns: Vec<Stands>,
+    dates: Dates,
+    now: ZonedDateTime,
+    is_brief: bool,
+    unfolds: bool,
+}
+
+impl TableCells for FileCells {
+    fn cell_text(&self, row: usize, column: usize) -> Option<String> {
+        let entry = self.listing.entry(row)?;
+
+        if column == 0 {
+            return Some(entry.shown.clone());
+        }
+
+        let stands = *self.columns.get(column - 1)?;
+
+        Some(match stands {
+            Stands::WhereItLies => {
+                const BETWEEN: &str = " \u{203a} ";
+
+                let parts = Path::new(&entry.name)
+                    .parent()
+                    .into_iter()
+                    .flat_map(Path::components)
+                    .map(|part| part.as_os_str().to_string_lossy().into_owned());
+
+                std::iter::once(self.listing.folder.title())
+                    .chain(parts)
+                    .collect::<Vec<_>>()
+                    .join(BETWEEN)
+            }
+
+            Stands::For(detail) => {
+                let home = self
+                    .listing
+                    .home_of(row)
+                    .map_or(&*self.listing.folder, |(home, _)| home);
+                let dated = if self.is_brief { briefly } else { when };
+
+                match detail {
+                    Detail::Changed | Detail::Permissions | Detail::Owner
+                        if entry.has_no_details() =>
+                    {
+                        String::new()
+                    }
+
+                    Detail::Size if entry.is_broken || entry.is_folder => String::new(),
+                    Detail::Size => sized(entry.size),
+
+                    Detail::Kind => {
+                        let kind = home.kind_of(entry);
+
+                        match (entry.is_broken, entry.is_link) {
+                            (true, _) => words::kind_broken_link().to_owned(),
+                            (false, true) => words::kind_link_to(mid_sentence(kind)),
+                            (false, false) => kind.to_owned(),
+                        }
+                    }
+
+                    Detail::Changed => dated(entry.changed, &self.now, &self.dates),
+                    Detail::Created => entry
+                        .created
+                        .map(|created| dated(created, &self.now, &self.dates))
+                        .unwrap_or_default(),
+                    Detail::Permissions if entry.is_broken => String::new(),
+
+                    Detail::Permissions => {
+                        let mut told = spelled(entry.mode);
+
+                        told.truncate(told.find(',').unwrap_or(told.len()));
+                        told
+                    }
+
+                    Detail::Owner if entry.is_broken => String::new(),
+                    Detail::Owner => home.owners.of(entry.owner),
+                }
+            }
+        })
+    }
+
+    fn row_is_expandable(&self, row: usize) -> bool {
+        self.unfolds && self.listing.entry(row).is_some_and(|entry| entry.is_folder)
+    }
+
+    fn row_is_expanded(&self, row: usize) -> bool {
+        self.unfolds
+            && self
+                .listing
+                .entry(row)
+                .is_some_and(|entry| entry.is_folder && self.listing.inside.holds(&entry.name))
+    }
+
+    fn row_level(&self, row: usize) -> Option<u8> {
+        self.unfolds
+            .then(|| u8::try_from(self.listing.depth_of(row) + 1).ok())
+            .flatten()
+    }
 }
 
 fn small(text: String) -> Element<Message> {

@@ -44,7 +44,7 @@ use std::{
 };
 
 use jiff::civil::Date;
-use vde_aloud::{Node, Role};
+use vde_aloud::{Landmark, Node, Role, TableInfo};
 use vde_core::{Chord, Rgb, Secret};
 use vde_render::PlacedCells;
 use vde_theme::Wear;
@@ -54,6 +54,7 @@ use vde_widgets::{
     draw_a_touched_slider, draw_a_touched_switch, draw_bound, draw_field, draw_secret_field, mixed,
     named, track_of, wide_while_waiting, width_of_chords,
 };
+use vde_words::common;
 
 use self::{
     afloat::Dropped,
@@ -83,12 +84,12 @@ use crate::{
     editor::{Board, KeptRows, Viewports},
     element::{
         Before, Brought, Button, Cell, Crumb, Drawn, Drops, Element, Item, Keeps, Many, Menus,
-        Offers, SecretTyping, Setting, Shuffle, Sign, Steer, Stroke, Takes, Text, Tone, Turned,
-        TypedBy, Typing, Way, Words, Written, Zoom,
+        Offers, SecretTyping, Setting, Shuffle, Sign, Steer, Stroke, TableCells, Takes, Text, Tone,
+        Turned, TypedBy, Typing, Way, Words, Written, Zoom,
     },
     face::Band,
     grid::LaidGrid,
-    heard::{Hearing, Label, said_and_chord},
+    heard::{Hearing, Label, TableSnapshot, said_and_chord},
     news::{Lift, Pile},
     picking::{Gives, Listed},
     plane::LaidPlane,
@@ -501,6 +502,10 @@ struct Pen<'a, 'b, M> {
     planes: Vec<LaidPlane>,
     turned: Turns,
     is_in_a_table: bool,
+    last_heads: Option<Vec<(u64, String)>>,
+    table_cells: Option<Arc<dyn TableCells>>,
+    table_row: Option<(u64, usize)>,
+    link_address: Option<String>,
     leads: Option<Leading<M>>,
     is_dimmed: bool,
     is_bare: bool,
@@ -767,6 +772,10 @@ impl<M: Clone + 'static> Page<M> {
             planes: Vec::new(),
             turned: Turns::new(),
             is_in_a_table: false,
+            last_heads: None,
+            table_cells: None,
+            table_row: None,
+            link_address: None,
             leads: None,
             is_dimmed: false,
             is_bare: false,
@@ -1556,6 +1565,20 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 self.note_words(rect, named((who, "instead")), Role::Label, instead);
             }
 
+            Element::Address(address, inner) => {
+                let previous = self.link_address.replace(address.clone());
+
+                self.draw(inner, rect, who);
+                self.link_address = previous;
+            }
+
+            Element::Cells(cells, inner) => {
+                let previous = self.table_cells.replace(Arc::clone(cells));
+
+                self.draw(inner, rect, who);
+                self.table_cells = previous;
+            }
+
             Element::Shuffled(key, said, inner) => {
                 let who = who_is_shuffled(key, inner);
                 let rect = match self.look.shuffled {
@@ -2308,8 +2331,20 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let last = ((self.view.bottom() - rect.y) / step).ceil().max(0.0) as usize + 1;
         let laid = album.map(|album| album.laid(rect.width, self.on.measure));
 
+        let table_heads = if many.is_a_table {
+            self.last_heads.take()
+        } else {
+            None
+        };
+        let table_cells = if many.is_a_table {
+            self.table_cells.take()
+        } else {
+            None
+        };
+
         if self.hearing.is_some() {
-            let is_a_tree = many.count > 0 && matches!((many.made)(0), Element::Branch(..));
+            let first_made = (many.count > 0).then(|| (many.made)(0));
+            let is_a_tree = matches!(first_made, Some(Element::Branch(..)));
 
             self.open_group(rect.shared_with(&self.view), || {
                 let role = if is_a_tree {
@@ -2319,8 +2354,48 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 } else {
                     Role::List
                 };
+                let mut node = Node::of(who, role);
 
-                Node::of(who, role)
+                if many.is_a_table {
+                    let (headers, header_names): (Vec<u64>, Vec<String>) =
+                        table_heads.unwrap_or_default().into_iter().unzip();
+                    let sample_cols = first_made.as_ref().map_or(0, |element| {
+                        let inner = match element.bare() {
+                            Element::Branch(_, row) => row.bare(),
+                            other => other,
+                        };
+
+                        match inner {
+                            Element::Line(line) => line.columns.len() + 1,
+                            _ => 1,
+                        }
+                    });
+
+                    let cols = headers.len().max(sample_cols).max(1);
+                    let chosen = many
+                        .picks
+                        .as_ref()
+                        .map(|picks| (*picks.chosen).clone())
+                        .unwrap_or_default();
+
+                    node.table = Some(TableInfo {
+                        rows: many.count,
+                        columns: cols,
+                        headers,
+                        header_names,
+                        selected_rows: Vec::new(),
+                        sheet: Some(Arc::new(TableSnapshot {
+                            rows: many.count,
+                            columns: cols,
+                            chosen,
+                            cells: table_cells,
+                        })),
+                    });
+                } else {
+                    node.set_size = Some(many.count);
+                }
+
+                node
             });
         }
 
@@ -2454,9 +2529,19 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             };
 
             if self.hearing.is_some() {
+                let prev_row = if many.is_a_table {
+                    self.table_row.replace((who, place))
+                } else {
+                    None
+                };
+
                 self.open_an_item(many, (who, place), (&made, cell));
                 self.draw(&made, cell, row);
                 self.close_group();
+
+                if many.is_a_table {
+                    self.table_row = prev_row;
+                }
             } else {
                 self.draw(&made, cell, row);
             }
@@ -3710,6 +3795,15 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     fn draw_typing(&mut self, typing: &Typing<M>, rect: Rect) {
         let who = named(("typing", &typing.key));
         let is_focused = self.look.focused == Some(who);
+        let is_search = typing.icon == Some(Icon::Search);
+
+        if is_search && self.hearing.is_some() {
+            self.open_group(rect, || {
+                Node::of(named(("search landmark", &typing.key)), Role::Landmark)
+                    .named(common::search())
+                    .with_landmark(Landmark::Search)
+            });
+        }
 
         let field = self.draw_field_frame((who, rect), typing.icon, is_focused);
         let island = self.on.island_within(field);
@@ -3717,6 +3811,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.write_in(typing, field, is_focused);
         self.on.island_to(island);
         self.take_what_is_typed(typing, rect, field);
+
+        if is_search && self.hearing.is_some() {
+            self.close_group();
+        }
     }
 
     fn draw_secret(&mut self, typing: &SecretTyping<M>, rect: Rect) {
@@ -4527,6 +4625,8 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Called(_, inner)
         | Element::Spoken(_, inner)
         | Element::Hushed(_, inner)
+        | Element::Address(_, inner)
+        | Element::Cells(_, inner)
         | Element::Raises(_, inner)
         | Element::Takes(_, inner)
         | Element::Keeps(_, inner)
@@ -4769,6 +4869,8 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         | Element::Called(_, inner)
         | Element::Spoken(_, inner)
         | Element::Hushed(_, inner)
+        | Element::Address(_, inner)
+        | Element::Cells(_, inner)
         | Element::Raises(_, inner)
         | Element::Takes(_, inner)
         | Element::Keeps(_, inner)

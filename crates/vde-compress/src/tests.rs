@@ -158,6 +158,66 @@ fn a_pattern_is_kept_once_and_can_be_taken_away() {
 }
 
 #[test]
+fn compress_dialog_marks_a_mismatched_password_invalid_and_never_reveals_it() {
+    use vde_toolkit::{App, Desk, Element, Offscreen, config::Settings, widgets::Measure};
+
+    struct Dialog(Compress);
+
+    impl App for Dialog {
+        type Message = Said;
+
+        fn title(&self) -> String {
+            "Compress".to_owned()
+        }
+
+        fn dialog(&self) -> Option<vde_toolkit::Dialog<Said>> {
+            Some(self.0.dialog(&crate::Art::default(), |said| said))
+        }
+
+        fn view(&self) -> Element<Said> {
+            Element::Spread
+        }
+
+        fn update(&mut self, message: Said, _desk: &mut Desk<Said>) {
+            let _ = self.0.hears(message);
+        }
+    }
+
+    let mut compress = asked();
+
+    told(
+        &mut compress,
+        [
+            Said::As(Format::Zip),
+            Said::Turned(Part::Password),
+            Said::Typed(Secret::of("S3cr3t-Pass")),
+            Said::Again(Secret::of("Wrong-Pass")),
+        ],
+    );
+
+    let mut window = Offscreen::of(
+        Dialog(compress),
+        &Settings::default(),
+        Measure::like(1.0, 8.0, 17.0),
+    );
+
+    window.is_sized(600, 600);
+
+    let root = window.heard();
+    let mut nodes = Vec::new();
+
+    root.each(&mut |node| nodes.push(node.clone()));
+
+    let dumped = format!("{root:?}");
+
+    assert!(!dumped.contains("S3cr3t-Pass"));
+    assert!(!dumped.contains("Wrong-Pass"));
+    assert!(nodes.iter().any(|node| {
+        node.role == vde_aloud::Role::SecretEntry && node.states.has(vde_aloud::State::InvalidEntry)
+    }));
+}
+
+#[test]
 fn what_is_remembered_is_the_format_and_the_level_alone() {
     let mut compress = asked();
 

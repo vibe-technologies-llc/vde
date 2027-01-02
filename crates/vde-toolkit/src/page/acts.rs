@@ -1,3 +1,4 @@
+use vde_aloud::{Node, Role};
 use vde_core::Rgb;
 use vde_widgets::{Icon, Ink, Measure, Rect, Size, mixed, named};
 
@@ -34,6 +35,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let square = self.on.of(SQUARE).round();
         let has_words = wide_of_the_tools(tools, self.on.measure) <= rect.width;
         let mut left = rect.x;
+
+        if self.hearing.is_some() {
+            self.open_group(rect, || Node::of(named((who, "toolbar")), Role::ToolBar));
+        }
 
         if let Some(main) = &tools.main {
             left = self.draw_the_main_tool(main, Rect { x: left, ..rect }, named((who, "main")));
@@ -76,6 +81,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             self.draw_a_tool(tool, at, false, named((who, "end", place)));
             left += square + between;
+        }
+
+        if self.hearing.is_some() {
+            self.close_group();
         }
     }
 

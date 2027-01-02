@@ -2402,4 +2402,100 @@ mod tests {
                 .join("\n")
         );
     }
+
+    #[test]
+    fn settings_window_tells_headings_sidebar_landmarks_and_a_field_error() {
+        let app = SettingsApp {
+            page: Page::Network,
+            ..SettingsApp::default()
+        };
+
+        let mut window = Offscreen::of(app, &Settings::default(), Measure::like(1.0, 8.0, 17.0));
+
+        window.is_sized(1000, 700);
+
+        let root = window.heard();
+        let mut nodes = Vec::new();
+
+        root.each(&mut |node| nodes.push(node.clone()));
+
+        assert!(
+            nodes
+                .iter()
+                .any(|node| node.landmark == Some(vde_aloud::Landmark::Navigation))
+        );
+        assert!(
+            nodes
+                .iter()
+                .any(|node| node.landmark == Some(vde_aloud::Landmark::Main))
+        );
+        assert!(
+            nodes
+                .iter()
+                .any(|node| node.landmark == Some(vde_aloud::Landmark::Search))
+        );
+        assert!(
+            nodes
+                .iter()
+                .any(|node| node.role == vde_aloud::Role::Heading && node.level.is_some())
+        );
+
+        let app_with_error = SettingsApp {
+            page: Page::People,
+            ..SettingsApp::default()
+        };
+
+        let mut error_window = Offscreen::of(
+            app_with_error,
+            &Settings::default(),
+            Measure::like(1.0, 8.0, 17.0),
+        );
+
+        error_window.stands_its_dialogs_apart();
+        error_window.says(Message::People(crate::pages::people::Asked::Add));
+        error_window.says(Message::People(crate::pages::people::Asked::TypeAccount(
+            "BAD NAME!".to_owned(),
+        )));
+        error_window.turns_to_its_dialog();
+        error_window.is_sized(1000, 700);
+
+        let error_root = error_window.heard();
+        let mut error_nodes = Vec::new();
+
+        error_root.each(&mut |node| error_nodes.push(node.clone()));
+
+        let invalid_field = error_nodes
+            .iter()
+            .find(|node| {
+                node.role == vde_aloud::Role::Entry
+                    && node.states.has(vde_aloud::State::InvalidEntry)
+            })
+            .unwrap_or_else(|| {
+                let summary: Vec<_> = error_nodes
+                    .iter()
+                    .map(|n| {
+                        (
+                            n.role,
+                            n.name.as_str(),
+                            n.speaks,
+                            n.states.has(vde_aloud::State::InvalidEntry),
+                        )
+                    })
+                    .collect();
+
+                panic!("no invalid entry in {summary:#?}")
+            });
+
+        assert!(
+            invalid_field
+                .relations
+                .iter()
+                .any(|rel| rel.kind == vde_aloud::RelationKind::ErrorMessage),
+            "invalid field should carry ErrorMessage relation: {invalid_field:?}"
+        );
+        assert!(error_nodes.iter().any(|node| {
+            node.role == vde_aloud::Role::Paragraph
+                && node.speaks == Some(vde_aloud::Urgency::Urgent)
+        }));
+    }
 }

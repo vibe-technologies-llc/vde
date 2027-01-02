@@ -245,6 +245,21 @@ impl<A: App> Offscreen<A> {
             .shapes(&self.face.shapes, &self.face.measure)
     }
 
+    pub fn heard(&mut self) -> vde_aloud::Node {
+        let was_heard = self.face.is_heard;
+
+        self.face.is_told_of_the_screen_reader(true);
+        self.face.settle(Instant::now());
+
+        let window = self.face.heard(true).window;
+
+        if !was_heard {
+            self.face.is_told_of_the_screen_reader(false);
+        }
+
+        window
+    }
+
     pub fn pictured(&mut self, renderer: &Renderer) -> Result<Pixels> {
         let window = self.face.extent.window();
 

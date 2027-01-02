@@ -10,6 +10,7 @@ use std::{
     },
     task::{Context, Poll, Waker},
     thread,
+    time::Instant,
 };
 
 use futures_core::Stream;
@@ -25,7 +26,7 @@ use crate::{
     error::{Error, Result},
     event::{Any, Event, Kind, ROOT, Target},
     node::{Asked, Node, Urgency},
-    tree::{Shown, WINDOW_ITSELF, changes},
+    tree::{ProgressGate, Shown, WINDOW_ITSELF, changes_at},
 };
 
 const STATUS_OWNER: &str = "org.a11y.Bus";
@@ -85,6 +86,7 @@ struct Link {
     bus: Connection,
     calls: MessageStream,
     world: World,
+    progress: ProgressGate,
 }
 
 struct Heard {
@@ -269,7 +271,12 @@ impl Link {
             .and_then(|reply| reply.body().deserialize())
             .map_err(|source| Error::NotEmbedded { source })?;
 
-        Ok(Self { bus, calls, world })
+        Ok(Self {
+            bus,
+            calls,
+            world,
+            progress: ProgressGate::default(),
+        })
     }
 
     async fn emits(&self, event: Event) -> Result<()> {
@@ -349,7 +356,13 @@ impl Link {
         let shown = Shown::of(node);
         let before = self.world.windows.remove(&window);
 
-        let changed = changes(window, before.as_ref(), &shown);
+        let changed = changes_at(
+            window,
+            before.as_ref(),
+            &shown,
+            Instant::now(),
+            &mut self.progress,
+        );
 
         self.world.windows.insert(window, shown);
 
@@ -368,6 +381,7 @@ impl Link {
         };
 
         self.world.windows.remove(&window);
+        self.progress.forgets_window(window);
         self.emits_all(gone.into()).await;
     }
 
@@ -408,6 +422,7 @@ async fn replied(bus: &Connection, header: &Header<'_>, reply: Reply) -> zbus::R
         Reply::Object(value) => bus.reply(header, &(value,)).await,
         Reply::Objects(value) => bus.reply(header, &value).await,
         Reply::States(value) => bus.reply(header, &value).await,
+        Reply::Numbers(value) => bus.reply(header, &value).await,
         Reply::Names(value) => bus.reply(header, &value).await,
         Reply::Attributes(value) => bus.reply(header, &value).await,
         Reply::Relations(value) => bus.reply(header, &value).await,
@@ -415,6 +430,16 @@ async fn replied(bus: &Connection, header: &Header<'_>, reply: Reply) -> zbus::R
         Reply::Run(attributes, from, to) => bus.reply(header, &(attributes, from, to)).await,
         Reply::Pair(one, two) => bus.reply(header, &(one, two)).await,
         Reply::Four(one, two, three, four) => bus.reply(header, &(one, two, three, four)).await,
+
+        Reply::RowColumnSpan(ok, row, col, row_span, col_span) => {
+            bus.reply(header, &(ok, row, col, row_span, col_span)).await
+        }
+
+        Reply::TableExtents(ok, row, col, row_span, col_span, is_selected) => {
+            bus.reply(header, &(ok, row, col, row_span, col_span, is_selected))
+                .await
+        }
+
         Reply::Extents(value) => bus.reply(header, &(value,)).await,
         Reply::Actions(value) => bus.reply(header, &value).await,
         Reply::Property(value) => bus.reply(header, &value).await,

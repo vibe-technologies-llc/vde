@@ -1413,10 +1413,10 @@ fn about_tab(app: &FontsApp, family: &Family) -> Element<Message> {
         .and_then(safe_http_url)
     {
         fact_rows.push(Element::gap(6.0));
-        fact_rows.push(Element::link(
-            words::open_designer_site(),
-            Message::OpenUrl(url),
-        ));
+        fact_rows.push(
+            Element::link(words::open_designer_site(), Message::OpenUrl(url.clone()))
+                .linked_to(url),
+        );
     }
 
     let mut right_parts: Vec<Element<Message>> = Vec::new();
@@ -1445,24 +1445,26 @@ fn about_tab(app: &FontsApp, family: &Family) -> Element<Message> {
         right_parts.push(Element::prose(sanitize_text(text, 160), Tone::Faint));
     }
 
+    let licence_url = family.about.licence_url.as_deref().and_then(safe_http_url);
     let has_full_licence = family
         .about
         .licence_text
         .as_deref()
         .is_some_and(|text| !text.trim().is_empty())
-        || family
-            .about
-            .licence_url
-            .as_deref()
-            .and_then(safe_http_url)
-            .is_some();
+        || licence_url.is_some();
 
     if has_full_licence {
         right_parts.push(Element::gap(8.0));
-        right_parts.push(Element::link(
+
+        let link = Element::link(
             words::read_the_license(),
             Message::OpenLicence(family.name.clone()),
-        ));
+        );
+
+        right_parts.push(match licence_url {
+            Some(url) => link.linked_to(url),
+            None => link,
+        });
     }
 
     right_parts.push(Element::gap(14.0));
