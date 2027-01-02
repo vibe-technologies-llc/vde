@@ -3308,21 +3308,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             }
 
             Setting::Choice { options, chosen } => {
-<<<<<<< HEAD
-                self.draw_what_drops((Lead::Nothing, chosen_of(options, *chosen)), true, at, who);
-                (at, Deed::Offer(offers_of_a_choice(options, *chosen)))
-=======
-                let menu = menu_of_a_choice(options, *chosen);
-
                 self.draw_what_drops(
                     (Lead::Nothing, chosen_of(options, *chosen)),
                     !is_below,
                     at,
                     who,
                 );
-                self.target(who, at, Deed::OpenTheMenu, Some(menu));
-                (Rect::default(), Deed::Nothing)
->>>>>>> origin/master
+                (at, Deed::Offer(offers_of_a_choice(options, *chosen)))
             }
 
             Setting::Slider { number, slid, .. } => {
@@ -4225,7 +4217,6 @@ fn lines_of_several<M>(
     (per_line, per_line as f32 * widest)
 }
 
-<<<<<<< HEAD
 fn pen_of_what_is_chosen<M>(offers: &Offers<M>) -> Option<crate::element::Pen> {
     let picture = offers.chosen()?.picture.clone()?;
 
@@ -4246,35 +4237,7 @@ fn size_of_a_word<M>(offers: &Offers<M>, measure: &Measure) -> (f32, f32) {
     )
 }
 
-fn is_below_its_name<M>(
-    (name, about): (&str, &str),
-    control: &Setting<M>,
-    width: f32,
-    measure: &Measure,
-) -> bool {
-    let least = match control {
-        Setting::Several { .. } | Setting::Colours { .. } => size_of(control, measure).0,
-
-        _ => return false,
-    };
-
-    if name.is_empty() {
-        return false;
-    }
-
-    let told = measure
-        .width_of(name)
-        .max(measure.width_in(Size::Small, about));
-    let beside = told.ceil() + measure.of(ASIDE + UNDO + BEFORE_THE_TEXT);
-
-    least + beside > width
-}
-
-fn lines_of_an_about<M>(
-    about: &str,
-=======
 fn words_room_beside<M>(
->>>>>>> origin/master
     control: &Setting<M>,
     has_a_sign_before: bool,
     width: f32,
@@ -4976,20 +4939,13 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
             words + size_below(control, width, measure).1 + measure.of(BEFORE_THE_TEXT)
         }
 
-<<<<<<< HEAD
         Element::Setting {
             name,
             about,
             control,
             ..
         } if about.is_empty() && !(name.is_empty() && matches!(control, Setting::Offers(_))) => {
-            row(ROW)
-=======
-        Element::Setting { about, control, .. }
-            if about.is_empty() && !matches!(control, Setting::Offers(_)) =>
-        {
             row(ROW) + taller_for_a_name(element, width, measure)
->>>>>>> origin/master
         }
 
         Element::Setting { .. } => {
