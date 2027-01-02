@@ -24,7 +24,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
   window.
 - Begun elsewhere: the window of `vde-weather`; how good a film looks measured by VMAF (`vde-seeing`).
-- Begun on a third computer: the window of `vde-fonts`; the page of printers in Settings, with its errand in `vde-helper`;
+- Begun on a third computer: the window of `vde-fonts`; the app for Android in `phones/android`; the page of printers in Settings, with its errand in `vde-helper`;
   small faults around windows (a picture taken of a window counted as seen before it is drawn, a title bar left above the edge, the icon a window brought in the list of Alt+Tab, F11 in `vde-terminal`);
   long fields of one line, and the clock that is drawn twice as the panel changes its width;
   the magnifier as a lens, as a part of the screen and with light turned to dark;
