@@ -35,6 +35,7 @@ mod trees;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
+    sync::Arc,
 };
 
 use jiff::civil::Date;
@@ -44,9 +45,9 @@ use vde_render::PlacedCells;
 use vde_theme::Wear;
 use vde_widgets::{
     Answer, Coming, Entrance, Entry, Glider, GrowsFrom, Icon, Ink, Measure, Moving, Number, Rect,
-    SecretField, Size, Sketch, Style, TextField, Tint, Touch, draw_a_touched_choice,
+    SecretField, Size, Sketch, Style, TextField, Tint, Touch, Wrapping, draw_a_touched_choice,
     draw_a_touched_sign_before, draw_a_touched_slider, draw_a_touched_switch, draw_bound,
-    draw_field, draw_secret_field, mixed, named, options_in, track_of, width_of_chords, wrapped,
+    draw_field, draw_secret_field, mixed, named, options_in, track_of, width_of_chords,
 };
 
 use self::{
@@ -3992,9 +3993,13 @@ fn push_to_the_end(line: &mut [Rect], from: Option<usize>, within: Rect) {
     }
 }
 
-fn lines_of_prose(text: &Text, width: f32, measure: &Measure) -> Vec<String> {
-    wrapped(&text.text, width, MOST_LINES, |line| {
-        measure.width_as(text.size, text.is_bold, line)
+fn lines_of_prose(text: &Text, width: f32, measure: &Measure) -> Arc<[String]> {
+    measure.wrapped_as(Wrapping {
+        text: &text.text,
+        size: text.size,
+        is_bold: text.is_bold,
+        across: width,
+        most: MOST_LINES,
     })
 }
 
@@ -5889,8 +5894,8 @@ mod tests {
             lines_of_prose(&text, 240.0, &measure)
         };
 
-        assert_eq!(lines(false), ["the password for git.example"]);
-        assert_eq!(lines(true), ["the password for", "git.example"]);
+        assert_eq!(*lines(false), ["the password for git.example"]);
+        assert_eq!(*lines(true), ["the password for", "git.example"]);
     }
 
     #[test]

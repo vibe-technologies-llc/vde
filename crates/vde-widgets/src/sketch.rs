@@ -173,16 +173,16 @@ impl<'a> Sketch<'a> {
     }
 
     pub fn left(&mut self, rect: Rect, text: &str, ink: Ink) -> f32 {
-        let fitted = self
-            .measure
-            .fitted_as(ink.size, ink.is_bold, text, rect.width);
+        let (fitted, width) =
+            self.measure
+                .fitted_with_its_width(ink.size, ink.is_bold, text, rect.width);
         let y = self
             .measure
             .letters(ink.size)
             .top_within(rect.y, rect.height);
 
         self.write(rect.x, y, &fitted, ink);
-        self.width_of(&fitted, ink)
+        width
     }
 
     pub fn middle(&mut self, rect: Rect, text: &str, ink: Ink) {

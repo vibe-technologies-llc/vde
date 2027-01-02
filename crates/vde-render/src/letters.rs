@@ -15,7 +15,7 @@ use vde_text::{Family, Fonts, GlyphId, Shape, Voice, Writing};
 use vde_vk::{Pipelines, Texture};
 use vde_widgets::{
     HUGE_BY_LARGE, Icon, Lettered, Letters as Metrics, Measure, POINTS_OF_A_CELL, RowFont, Ruler,
-    Size as Written,
+    Size as Written, Wrapping,
 };
 
 use crate::{
@@ -26,6 +26,7 @@ use crate::{
     },
     error::Result,
     lines::KeptLines,
+    widths::Widths,
 };
 
 const BYTES_OF_A_PIXEL: usize = 4;
@@ -64,12 +65,15 @@ pub struct Letters {
     pub(crate) cells: RefCell<HashMap<usize, KeptCells>>,
     pub(crate) lines: RefCell<KeptLines>,
     pub(crate) marks: RefCell<Marks>,
+    rulings: RefCell<HashMap<u32, Arc<Ruling>>>,
     pipelines: Rc<Pipelines>,
 }
 
 struct Ruling {
     fonts: Arc<Mutex<Fonts>>,
+    written_anew: Arc<AtomicU64>,
     scale: f32,
+    widths: Mutex<Widths>,
 }
 
 impl MarkId {
@@ -228,9 +232,45 @@ impl fmt::Debug for Ruling {
 
 impl Ruler for Ruling {
     fn width_of(&self, text: &str, size: Written, is_bold: bool) -> f32 {
-        let voice = voice_of(size, is_bold, self.scale);
+        let known = self
+            .widths
+            .lock()
+            .written_with(self.written_anew.load(Ordering::Acquire))
+            .width_of(text, size, is_bold);
 
-        self.fonts.lock().line(text, &voice).width
+        known.unwrap_or_else(|| {
+            let mut fonts = self.fonts.lock();
+
+            let width = fonts.line(text, &voice_of(size, is_bold, self.scale)).width;
+
+            self.widths
+                .lock()
+                .written_with(fonts.times_written_anew())
+                .keep_the_width(text, size, is_bold, width);
+            width
+        })
+    }
+
+    fn lines_of(&self, wrapping: Wrapping<'_>, wrapped: &dyn Fn() -> Vec<String>) -> Arc<[String]> {
+        let written_anew = self.written_anew.load(Ordering::Acquire);
+        let known = self
+            .widths
+            .lock()
+            .written_with(written_anew)
+            .lines_of(&wrapping);
+
+        known.unwrap_or_else(|| {
+            let lines: Arc<[String]> = wrapped().into();
+
+            if self.written_anew.load(Ordering::Acquire) == written_anew {
+                self.widths
+                    .lock()
+                    .written_with(written_anew)
+                    .keep_the_lines(&wrapping, Arc::clone(&lines));
+            }
+
+            lines
+        })
     }
 
     fn letter_spans(&self, text: &str, size: Written, is_bold: bool) -> Option<Arc<[LetterSpan]>> {
@@ -285,6 +325,7 @@ impl Letters {
             cells: RefCell::default(),
             lines: RefCell::default(),
             marks: RefCell::default(),
+            rulings: RefCell::default(),
             pipelines,
         }
     }
@@ -311,6 +352,7 @@ impl Letters {
     }
 
     pub fn measure(&self, scale: f32) -> Measure {
+        let ruler = self.ruling_at(scale);
         let mut fonts = self.fonts().lock();
 
         let mut letters = |size| {
@@ -331,11 +373,30 @@ impl Letters {
             large: letters(Written::Large),
             fixed: letters(Written::Fixed),
             code: letters(Written::Code),
-            ruler: Some(Arc::new(Ruling {
+            ruler: Some(ruler),
+        }
+    }
+
+    fn ruling_at(&self, scale: f32) -> Arc<Ruling> {
+        const MOST_SCALES: usize = 8;
+
+        let written_anew = self.fonts().lock().watched();
+        let mut rulings = self.rulings.borrow_mut();
+
+        if rulings.len() >= MOST_SCALES && !rulings.contains_key(&scale.to_bits()) {
+            rulings.clear();
+        }
+
+        let ruling = rulings.entry(scale.to_bits()).or_insert_with(|| {
+            Arc::new(Ruling {
+                written_anew,
                 fonts: Arc::clone(self.fonts()),
                 scale,
-            })),
-        }
+                widths: Mutex::default(),
+            })
+        });
+
+        Arc::clone(ruling)
     }
 
     pub(crate) fn forget_what_is_old(&self) {
@@ -481,9 +542,9 @@ fn shape_of_an_icon(side: u32, covered: Vec<u8>) -> Option<Shape> {
 
 #[cfg(test)]
 mod tests {
-    use vde_widgets::Icon;
+    use std::cell::Cell;
 
-    use super::turned_round;
+    use super::*;
 
     #[test]
     fn a_sign_that_is_turned_round_is_the_same_seen_in_a_mirror() {
@@ -499,5 +560,48 @@ mod tests {
             (0..SIDE * SIDE).all(|at| plain[at] == turned[at / SIDE * SIDE + SIDE - 1 - at % SIDE])
         );
         assert!(turned_round(Icon::Send, 0).is_empty());
+    }
+
+    #[test]
+    fn what_was_measured_is_known_again_until_the_person_chooses_other_letters() {
+        let fonts = Arc::new(Mutex::new(Fonts::default()));
+        let ruling = Ruling {
+            written_anew: fonts.lock().watched(),
+            fonts: Arc::clone(&fonts),
+            scale: 1.0,
+            widths: Mutex::default(),
+        };
+
+        let wraps = Cell::new(0);
+        let wrapping = Wrapping {
+            text: "one line",
+            size: Written::Plain,
+            is_bold: false,
+            across: 100.0,
+            most: 9,
+        };
+
+        let looked_at = || {
+            ruling.lines_of(wrapping, &|| {
+                wraps.set(wraps.get() + 1);
+                vec![wrapping.text.to_owned()]
+            });
+            ruling.width_of(wrapping.text, Written::Plain, false)
+        };
+
+        let first = looked_at();
+
+        assert_eq!(looked_at(), first);
+        assert_eq!(wraps.get(), 1);
+
+        fonts.lock().write_with(&Writing {
+            share: 2.0,
+            ..Writing::default()
+        });
+
+        let larger = looked_at();
+
+        assert!(larger > 1.5 * first, "{larger} {first}");
+        assert_eq!(wraps.get(), 2);
     }
 }

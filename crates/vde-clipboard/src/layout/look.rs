@@ -209,7 +209,7 @@ fn wrapped_lines(text: &str, across: f32, measure: &Measure) -> Vec<String> {
         if wrapped.is_empty() {
             lines.push(String::new());
         } else {
-            lines.extend(wrapped);
+            lines.extend_from_slice(&wrapped);
         }
     }
 

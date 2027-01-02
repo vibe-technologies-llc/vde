@@ -2030,6 +2030,13 @@ there is another sheet. Kept is what was drawn of late and 16 000 letters beside
 when it is first met, and past 64 000 marks all of them, the texts and the sheet begin anew together. A text that lies wholly outside of what it is cut to is left out. One that
 is where it was is neither looked through nor sent to the card again (`Held`), and two that differ are compared letter by letter, so that a key tells no more of the screen than it changed.
 
+**What words measure is kept, the page itself is not.** Laying out a page again is hardly more than asking how wide its words are, a paragraph once for each word and each
+container around it. So every renderer keeps the widths and the lines a paragraph was wrapped into (`Widths` of `vde-render`), for each scale, by the text, its size and
+weight and, of lines, by the width and how many there may be at most, for the last four widths. All of it goes when the person chooses other fonts, which a count in `Fonts` tells
+without its lock, and at 4096 texts or 256 KiB. With that the page of settings of `cost.rs` is laid out in 5 µs and drawn to shapes in 0.1 ms on a Ryzen 7 7700, so nothing
+of a page is kept from one picture to the next, and none can be out of date. `what_a_window_costs` in `cost.rs` of the toolkit times every kind of page (`cargo test --release -p
+vde-toolkit --lib -- --ignored --nocapture what_a_window_costs`, and `COST_OF=terminal` before it for some of them).
+
 **A window of the toolkit draws its own bar, edges and shadow**, and hands a picture over only once the GPU is done
 with it, so no compositor waits for it.
 
@@ -2057,8 +2064,7 @@ went or shows something else makes up at most four areas, and only those are cle
 in the image that is shown, which also catches up with what it missed while the others were, each keeping its own account of that. That is one place for all: a screen and
 a window of the toolkit go through it alike, of a client the rows are known that it damaged in each of its last eight commits
 (`Content`), and the toolkit tells the compositor its areas. A picture drawn in part is the same, to the bit, as one drawn as a
-whole, which a test does with 160 made up ones. At 3840 by 2160 a line that changes takes a ninth of the time of the whole. Laying
-out a window is not worth saving: it takes 0.1 to 0.3 ms. The same parts are told to
+whole, which a test does with 160 made up ones. At 3840 by 2160 a line that changes takes a ninth of the time of the whole. The same parts are told to
 the screen (`FB_DAMAGE_CLIPS`), so that a panel that refreshes itself reads no more, and to who films it by `ext-image-copy-capture`.
 What a program says again as it already was is no change (`stale_once_applied`): a game whose window is committed after each of its
 pictures is shown once for each, and only on its own screen. So it is with a parent said again (`belongs_to`), which Wine does after each

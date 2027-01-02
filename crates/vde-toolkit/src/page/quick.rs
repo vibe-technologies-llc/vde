@@ -1237,14 +1237,13 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         let line = line_height(Size::Small, self.on.measure);
 
-        for text in
-            self.on
-                .measure
-                .wrapped(Size::Small, &blank.text, rect.width - self.on.of(32.0), 6)
-        {
+        let across = rect.width - self.on.of(32.0);
+        let lines = self.on.measure.wrapped(Size::Small, &blank.text, across, 6);
+
+        for text in &*lines {
             self.on.middle(
                 Rect::new(rect.x, top, rect.width, line),
-                &text,
+                text,
                 Ink::of(wear.faint, behind).small(),
             );
             top += line;
@@ -1262,7 +1261,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             .measure
             .wrapped(Size::Small, text, rect.width, MOST_LINES_CENTRED);
 
-        for (place, line) in (0..).zip(lines) {
+        for (place, line) in (0..).zip(&*lines) {
             let row = Rect {
                 y: rect.y + height * place as f32,
                 height,
@@ -1270,7 +1269,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             };
 
             self.on
-                .middle(row, &line, Ink::of(wear.text, behind).small());
+                .middle(row, line, Ink::of(wear.text, behind).small());
         }
     }
 

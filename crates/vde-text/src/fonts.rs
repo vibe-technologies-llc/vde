@@ -3,7 +3,10 @@ use std::{
     collections::HashMap,
     env,
     ops::Range,
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use cosmic_text::{
@@ -98,7 +101,7 @@ pub struct Fonts {
     measured: HashMap<Spoken, Metrics>,
     kept: usize,
     kept_bytes: usize,
-    written_anew: u64,
+    written_anew: Arc<AtomicU64>,
 }
 
 impl Default for Writing {
@@ -230,7 +233,7 @@ impl Default for Fonts {
             measured: HashMap::new(),
             kept: 0,
             kept_bytes: 0,
-            written_anew: 0,
+            written_anew: Arc::default(),
         }
     }
 }
@@ -253,12 +256,16 @@ impl Fonts {
         self.writing = writing.clone();
         self.forget_the_lines();
         self.measured.clear();
-        self.written_anew += 1;
+        self.written_anew.fetch_add(1, Ordering::Release);
         true
     }
 
-    pub const fn times_written_anew(&self) -> u64 {
-        self.written_anew
+    pub fn times_written_anew(&self) -> u64 {
+        self.written_anew.load(Ordering::Acquire)
+    }
+
+    pub fn watched(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.written_anew)
     }
 
     pub fn is_installed(&self, family: &str) -> bool {

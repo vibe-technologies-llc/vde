@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use super::Room;
 use crate::{Entrance, Ink, Measure, Moving, Rect, Size, Sketch, Tint};
@@ -65,7 +68,7 @@ impl Message {
         )
     }
 
-    fn laid(&self, room: &Room, measure: &Measure) -> (Vec<String>, f32, f32) {
+    fn laid(&self, room: &Room, measure: &Measure) -> (Arc<[String]>, f32, f32) {
         let aside = measure.of(ASIDE);
         let widest = room.body.width - 2.0 * measure.of(FROM_THE_EDGE);
 

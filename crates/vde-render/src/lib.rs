@@ -13,6 +13,7 @@ mod renderer;
 mod scene;
 mod sketched;
 mod studio;
+mod widths;
 
 pub use vde_text::{Family, Fonts, Voice, Writing};
 pub use vde_vk::{

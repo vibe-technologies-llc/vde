@@ -611,15 +611,15 @@ fn lines_below_a_name<M>(fold: &Fold<M>, width: f32, measure: &Measure) -> Vec<S
         size: Size::Small,
         ..Text::default()
     };
-    let mut lines = lines_of_prose(&small, width, measure);
+    let lines = lines_of_prose(&small, width, measure);
 
-    if lines.len() > MOST {
-        let rest = lines.split_off(MOST - 1).join(" ");
-
-        lines.push(rest);
+    if lines.len() <= MOST {
+        return lines.to_vec();
     }
 
-    lines
+    let (whole, rest) = lines.split_at(MOST - 1);
+
+    whole.iter().cloned().chain([rest.join(" ")]).collect()
 }
 
 fn sides_of_a_row<M>(

@@ -28,7 +28,8 @@ pub use crate::{
     chrome::{Chrome, ChromeLook, Folds, Part, TabSign, TabStyle, Thickness, draw_the_closer_of},
     field::{SecretField, TextField},
     geometry::{
-        HUGE_BY_LARGE, Letters, Measure, POINTS_OF_A_CELL, Rect, RowFont, Ruler, Size, wrapped,
+        HUGE_BY_LARGE, Letters, Measure, POINTS_OF_A_CELL, Rect, RowFont, Ruler, Size, Wrapping,
+        wrapped,
     },
     host::Host,
     keycaps::{draw_chords, keys_in_words, width_of_chords},

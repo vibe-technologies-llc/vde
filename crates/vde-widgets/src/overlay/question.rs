@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use vde_core::{Key, KeyEvent, Modifiers, Stroke};
 
 use super::{Room, Weight, draw_choice};
@@ -346,9 +348,9 @@ impl<T> Question<T> {
         );
     }
 
-    fn lines_about(&self, width: f32, measure: &Measure) -> Vec<String> {
+    fn lines_about(&self, width: f32, measure: &Measure) -> Arc<[String]> {
         if self.about.is_empty() {
-            return Vec::new();
+            return Arc::default();
         }
 
         measure.wrapped(Size::Plain, &self.about, width, MOST_LINES_ABOUT)

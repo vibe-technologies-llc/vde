@@ -108,6 +108,15 @@ pub enum RowFont {
     Interface,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wrapping<'a> {
+    pub text: &'a str,
+    pub size: Size,
+    pub is_bold: bool,
+    pub across: f32,
+    pub most: usize,
+}
+
 pub trait Ruler: fmt::Debug + Send + Sync {
     fn width_of(&self, text: &str, size: Size, is_bold: bool) -> f32;
 
@@ -117,6 +126,14 @@ pub trait Ruler: fmt::Debug + Send + Sync {
 
     fn cells_of(&self, _lettered: &Lettered) -> Option<Letters> {
         None
+    }
+
+    fn lines_of(
+        &self,
+        _wrapping: Wrapping<'_>,
+        wrapped: &dyn Fn() -> Vec<String>,
+    ) -> Arc<[String]> {
+        wrapped().into()
     }
 
     fn letter_spans(&self, _text: &str, _size: Size, _is_bold: bool) -> Option<Arc<[LetterSpan]>> {
@@ -278,10 +295,22 @@ impl Measure {
     }
 
     pub fn fitted_as(&self, size: Size, is_bold: bool, text: &str, width: f32) -> String {
+        self.fitted_with_its_width(size, is_bold, text, width).0
+    }
+
+    pub fn fitted_with_its_width(
+        &self,
+        size: Size,
+        is_bold: bool,
+        text: &str,
+        width: f32,
+    ) -> (String, f32) {
         const CUT: char = '…';
 
-        if self.width_as(size, is_bold, text) <= width {
-            return text.to_owned();
+        let whole = self.width_as(size, is_bold, text);
+
+        if whole <= width {
+            return (text.to_owned(), whole);
         }
 
         let cut_at = |end: usize| format!("{}{CUT}", &text[..end]);
@@ -289,14 +318,41 @@ impl Measure {
             self.width_as(size, is_bold, &cut_at(end)) <= width
         });
 
-        match end {
-            Some(end) => cut_at(end),
-            None => String::new(),
-        }
+        let fitted = end.map(cut_at).unwrap_or_default();
+        let taken = self.width_as(size, is_bold, &fitted);
+
+        (fitted, taken)
     }
 
-    pub fn wrapped(&self, size: Size, text: &str, width: f32, most: usize) -> Vec<String> {
-        wrapped(text, width, most, |text| self.width_in(size, text))
+    pub fn wrapped(&self, size: Size, text: &str, width: f32, most: usize) -> Arc<[String]> {
+        self.wrapped_as(Wrapping {
+            text,
+            size,
+            is_bold: false,
+            across: width,
+            most,
+        })
+    }
+
+    pub fn wrapped_as(&self, wrapping: Wrapping<'_>) -> Arc<[String]> {
+        let Wrapping {
+            text,
+            size,
+            is_bold,
+            across,
+            most,
+        } = wrapping;
+
+        let anew = || {
+            wrapped(text, across, most, |text| {
+                self.width_as(size, is_bold, text)
+            })
+        };
+
+        match &self.ruler {
+            Some(ruler) if !size.is_fixed() => ruler.lines_of(wrapping, &anew),
+            _ => anew().into(),
+        }
     }
 
     pub fn start_that_fits<'a>(
