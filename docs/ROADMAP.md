@@ -213,8 +213,8 @@ Asked for by the user. None of it needs a program of a maker, a driver of its ow
   are read from their descriptions alone, and older ones such as CRW, 3FR and IIQ not at all.
 - [S] `vde-files`: the finding of Windows computers tried with real ones. A firewall that lets no answer in hides them, as do answers that come
   over IPv6 from a link-local address alone, which are passed over.
-- [S] `vde-files`: shares over NFS tried with real servers: a Linux one, TrueNAS, Synology and FreeBSD, over v4 and v3, by IPv6, one that goes away while it is open, and folders of another number.
-  `cargo xtask nfs-test` mounts one in a virtual machine and has not run yet: it needs QEMU, `virtiofsd` and `nfs-utils`. Exports with a space in their path are left out.
+- [S] `vde-files`: shares over NFS tried with real servers: TrueNAS, Synology and FreeBSD, over v4 and v3, by IPv6, one that goes away while it is open, and folders of another number.
+  The NFS of Linux over v4.2 is mounted, read and let go by `cargo xtask nfs-test` in a virtual machine. Exports with a space in their path are left out.
 - [S] Screen readers: the editor, the settings below their list, the side lists of Settings and Files, questions and the overview tried with Orca
   itself, as the login screen, the start menu, Files, the window switcher, the clipboard and the lock were.
 - [S] Screen readers: Orca is told the keys of a password that nothing says is one, such as at the prompt of a terminal, in a program of X11

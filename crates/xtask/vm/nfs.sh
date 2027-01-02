@@ -51,7 +51,7 @@ fi
 
 exportfs -ra
 rpc.mountd -p 20048
-rpc.nfsd 2
+rpc.nfsd --grace-time 10 --lease-time 10 2
 
 if VDE_HELPER=/run/vde-helper timeout 50 /run/tests --test-threads 1 an_nfs_share_is_mounted_and_unmounted_in_a_vm 2>&1; then
     echo "vm: done"
