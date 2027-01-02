@@ -21,7 +21,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
   backup (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
 - The list "What is kept" below: erasing parts the system uses, replacing for good, the backups, pinned items of the clipboard, and files saved right before a power cut.
 - `vde-play`, the player of films and music: look A was chosen, and it is being built with FFmpeg in a process of its own (`vde-decoding`, `vde-playing`, `Element::Film`, `Speaker` in `vde-stream`, `vde-play`).
-- The bounds on what a program may hold of the compositor (section 1, "What a program can do to the desktop"): open files sent along, chains of popups and things no `Tally` counts.
+- The portal (section 1, "What a program can do to the desktop"): a question for each program without a name, who calls it, and one slow notice that holds up all.
 - AirPods (section 6): the settings of noise control, AAC by itself where no codec was chosen, and music that pauses when a bud is taken out.
 
 ## 1. What goes wrong today
@@ -30,16 +30,10 @@ Found by reading the code, not by running it: each begins with a test that shows
 
 ### What a program can do to the desktop
 
-- [S] A program that sends open files along with requests that take none fills the compositor's table of files: `in_fds` of `vendor/wayland-backend` (`rs/socket.rs`) keeps them all for as long as the program is
-  connected, and `Counts::Files` never sees them. Then no program can connect, share memory or draw. More than a few left over end the connection, as in libwayland. Ask the published crate for the same.
-- [S] Popups opened each from the one before have no limit but the 4096 surfaces of a program, and `dismiss` (`shell/popup.rs`) looks for each parent of each popup along the whole list: thousands in one chain hold
-  the desktop still for seconds. A depth of 32, as subsurfaces have, also in `give_to_a_part`, and popups found by their surface.
 - [S] The keymap of a virtual keyboard (`shell/typed.rs`) is read and copied, up to 1 MiB, on the thread that draws before it is asked whether the keyboard was refused, still waits or has sent too many. A file on a
   share that hangs holds the desktop. Ask first, count the keyboards of a program, and take only sealed memory or read elsewhere.
 - [S] An offer of the clipboard, of the selection or of a drag that a program got before the lock is still read behind it: `receive` of `wl_data_offer` and `zwp_primary_selection_offer_v1` does not ask
   `is_locked`, as `receive_from_control` does.
-- [S] Three things a program may make without end, as no `Tally` counts them: parameters of a dma-buf that is never made (`shell/drawn.rs`), sessions for the pointer's picture (`shell/capture.rs`), each of which is gone
-  through whenever the pointer moves, and feedback that waits for a picture (`shell/presented.rs`).
 - [S] `vde-x11` takes what an X11 program copied as one property of any size (`FromX11::takes`), up to 32 at once: read it in pieces and give up past a limit.
 - [S] What a tray program sends has no limit but that of a D-Bus message (`vde-status/src/emblems.rs`): pictures are copied and multiplied whole before they are made small, and the entries of a menu and the length
   of titles are not counted. `StatusNotifierItemRegistered` is believed from anybody, not only from the watcher.
@@ -105,7 +99,7 @@ the settings say so. For one in a sandbox it is a wall.
 
 - [S] Permissions seen to work with a panel, a dock and an automation tool of others, and which of them are so bound to a program that it is no use without them that they are
   asked for in one go.
-- [S] `vendor/wayland-backend` given up for the published one once that hears each program for a share as well (issue 994 of `wayland-rs`).
+- [S] `vendor/wayland-backend` given up for the published one once that hears each program for a share as well (issue 994 of `wayland-rs`) and bounds the open files that are sent along and that nothing takes, which it was not asked for yet.
 
 ## 3. A window
 
