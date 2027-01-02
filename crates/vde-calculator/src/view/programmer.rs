@@ -1,4 +1,4 @@
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 use vde_toolkit::{
     Area, Drawn, Element, Menus, Room, Tone, Way, Wide,
@@ -229,7 +229,6 @@ fn bits_section(app: &Calculator) -> View {
     let pattern = app.pattern();
     let size = app.choices.word.bits;
     let bit_height = if size == 64 { 22.0 } else { 24.0 };
-    let family = app.own.interface_font();
     let idx_px = 10.0;
 
     let row_count = size.div_ceil(IN_A_ROW);
@@ -258,7 +257,7 @@ fn bits_section(app: &Calculator) -> View {
             }
 
             let squares = Element::Several(Way::Joined, from_left_to_right(cells));
-            let indices = nibble_indices(n_high, n_low, Arc::clone(&family), idx_px);
+            let indices = nibble_indices(n_high, n_low, idx_px);
 
             nibble_views.push(Element::stacked(vec![squares, indices]));
 
@@ -342,7 +341,7 @@ fn bit_cell(bit: u32, is_set: bool, tall: f32) -> View {
     Element::around(1.0, 0.0, cell.into())
 }
 
-fn nibble_indices(high: u32, low: u32, family: Arc<str>, pixels: f32) -> View {
+fn nibble_indices(high: u32, low: u32, pixels: f32) -> View {
     let hi_text = high.to_string();
     let lo_text = low.to_string();
 
@@ -365,7 +364,6 @@ fn nibble_indices(high: u32, low: u32, family: Arc<str>, pixels: f32) -> View {
                 inner,
                 hi_text.clone(),
                 SampleStyle {
-                    family: Arc::clone(&family),
                     pixels,
                     weight: 400,
                     colour: wear.faint,
@@ -382,7 +380,6 @@ fn nibble_indices(high: u32, low: u32, family: Arc<str>, pixels: f32) -> View {
                 },
                 lo_text.clone(),
                 SampleStyle {
-                    family: Arc::clone(&family),
                     pixels,
                     weight: 400,
                     colour: wear.faint,

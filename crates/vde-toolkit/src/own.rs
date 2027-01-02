@@ -1,8 +1,4 @@
-use std::{
-    sync::{Arc, OnceLock},
-    thread,
-    time::Duration,
-};
+use std::{sync::Arc, thread, time::Duration};
 
 use vde_config::{OwnText, Settings};
 use vde_core::{Chord, Key, Modifiers};
@@ -157,22 +153,6 @@ impl OwnSettings {
 
     pub fn share_of_the_text(&self) -> f64 {
         self.settings.text_of(&self.program).share()
-    }
-
-    pub fn interface_font(&self) -> Arc<str> {
-        let text = self.settings.text_of(&self.program);
-
-        if let Some(font) = text.font.as_deref() {
-            return Arc::from(font);
-        }
-
-        if let Some(installed) = &self.installed {
-            return Arc::from(installed.font.as_str());
-        }
-
-        static USUAL: OnceLock<Arc<str>> = OnceLock::new();
-
-        Arc::clone(USUAL.get_or_init(|| Arc::from(Fonts::default().usual_families().0)))
     }
 
     pub fn settled(&mut self, settings: &Settings) {

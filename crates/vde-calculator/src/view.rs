@@ -24,7 +24,6 @@ const PAPER_CAP: f32 = 4.0;
 const PAPER_MARGIN: f32 = 8.0;
 
 pub struct SampleStyle {
-    pub family: Arc<str>,
     pub pixels: f32,
     pub weight: u16,
     pub colour: Rgb,
@@ -331,7 +330,7 @@ pub fn push_sample(
     on.shapes.push(Shape::Sample(Box::new(Sample {
         rect,
         text: text.into(),
-        family: style.family,
+        family: Arc::default(),
         pixels: style.pixels,
         weight: style.weight,
         is_slanted: false,

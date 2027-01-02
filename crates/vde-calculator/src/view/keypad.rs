@@ -1,4 +1,4 @@
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 use vde_sums::DecimalMark;
 use vde_toolkit::{
@@ -163,21 +163,13 @@ fn drawn(app: &Calculator, key: Key) -> View {
     } else {
         18.0
     };
-    let family = app.own.interface_font();
 
     let (name, told, means, ground, inner) = match key {
         Key::Digit(digit) => {
             let is_usable = app.has_the_digit(digit);
             let is_struck = app.active_key_is_struck(digit);
 
-            let inner = key_face(
-                digit,
-                family,
-                tall,
-                font_px,
-                KeyTone::Digit(is_usable),
-                is_struck,
-            );
+            let inner = key_face(digit, tall, font_px, KeyTone::Digit(is_usable), is_struck);
 
             (
                 digit,
@@ -190,7 +182,7 @@ fn drawn(app: &Calculator, key: Key) -> View {
 
         Key::Operator(shown, told) => {
             let is_struck = app.active_key_is_struck(shown);
-            let inner = key_face(shown, family, tall, font_px, KeyTone::Operator, is_struck);
+            let inner = key_face(shown, tall, font_px, KeyTone::Operator, is_struck);
 
             (
                 shown,
@@ -221,7 +213,7 @@ fn drawn(app: &Calculator, key: Key) -> View {
 
         Key::Brackets => {
             let is_struck = app.active_key_is_struck("brackets");
-            let inner = key_face("( )", family, tall, font_px, KeyTone::Operator, is_struck);
+            let inner = key_face("( )", tall, font_px, KeyTone::Operator, is_struck);
 
             (
                 "brackets",
@@ -239,7 +231,7 @@ fn drawn(app: &Calculator, key: Key) -> View {
             };
             let is_struck = app.active_key_is_struck("mark");
 
-            let inner = key_face(mark, family, tall, font_px, KeyTone::Digit(true), is_struck);
+            let inner = key_face(mark, tall, font_px, KeyTone::Digit(true), is_struck);
 
             (
                 "mark",
@@ -252,7 +244,7 @@ fn drawn(app: &Calculator, key: Key) -> View {
 
         Key::Clear => {
             let is_struck = app.active_key_is_struck("clear");
-            let inner = key_face("C", family, tall, font_px, KeyTone::Operator, is_struck);
+            let inner = key_face("C", tall, font_px, KeyTone::Operator, is_struck);
 
             (
                 "clear",
@@ -316,7 +308,6 @@ fn drawn(app: &Calculator, key: Key) -> View {
                         rect,
                         "=",
                         SampleStyle {
-                            family: Arc::clone(&family),
                             pixels: font_px,
                             weight: 400,
                             colour: wear.on_accent,
@@ -353,14 +344,7 @@ enum KeyTone {
     Operator,
 }
 
-fn key_face(
-    shown: &'static str,
-    family: Arc<str>,
-    tall: f32,
-    font_px: f32,
-    tone: KeyTone,
-    is_struck: bool,
-) -> View {
+fn key_face(shown: &'static str, tall: f32, font_px: f32, tone: KeyTone, is_struck: bool) -> View {
     Element::Drawn(Drawn {
         wide: None,
         tall,
@@ -386,7 +370,6 @@ fn key_face(
                 rect,
                 shown,
                 SampleStyle {
-                    family: Arc::clone(&family),
                     pixels: font_px,
                     weight: 400,
                     colour: ink,

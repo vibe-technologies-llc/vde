@@ -1,4 +1,4 @@
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 use jiff::{Timestamp, civil::Date};
 use vde_toolkit::{
@@ -567,7 +567,6 @@ fn live_result(app: &Calculator) -> View {
         Reading::Answer(_) => {
             let (number, unit) = app.live_answer_parts().unwrap_or_default();
             let unit_px = LIVE_UNIT_PX;
-            let family = app.own.interface_font();
 
             Element::Drawn(Drawn {
                 wide: None,
@@ -597,7 +596,6 @@ fn live_result(app: &Calculator) -> View {
                         },
                         number.clone(),
                         SampleStyle {
-                            family: Arc::clone(&family),
                             pixels: font_px,
                             weight: 600,
                             colour: wear.text,
@@ -619,7 +617,6 @@ fn live_result(app: &Calculator) -> View {
                             u_rect,
                             u,
                             SampleStyle {
-                                family: Arc::clone(&family),
                                 pixels: unit_px,
                                 weight: 400,
                                 colour: wear.faint,
@@ -636,7 +633,6 @@ fn live_result(app: &Calculator) -> View {
 
         Reading::Nothing => {
             let font_px = 28.0;
-            let family = app.own.interface_font();
 
             Element::Drawn(Drawn {
                 wide: None,
@@ -654,7 +650,6 @@ fn live_result(app: &Calculator) -> View {
                         },
                         "0",
                         SampleStyle {
-                            family: Arc::clone(&family),
                             pixels: font_px,
                             weight: 400,
                             colour: wear.faint,
