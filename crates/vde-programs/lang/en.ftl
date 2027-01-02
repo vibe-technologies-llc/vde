@@ -44,3 +44,5 @@ archive = Archive
 archives-opened = Open, extract and create archives
 downloads = Downloads
 what-downloads-does = Download files and torrents
+fonts = Fonts
+what-fonts-does = Browse, compare, try and install fonts

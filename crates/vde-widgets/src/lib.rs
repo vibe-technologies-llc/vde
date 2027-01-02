@@ -53,8 +53,8 @@ pub use crate::{
     progress::{Meter, Track},
     scrollbar::{Position, Scrollbar, ScrollbarShown, Stirred},
     shape::{
-        Along, Coming, Entrance, Gaps, Glider, Hop, Icon, Joint, Lettered, Moving, SetLine, Shape,
-        SharedText, Tint, Word,
+        Along, Coming, Entrance, Gaps, Glider, Hop, Icon, Joint, Lettered, Moving, Sample, SetLine,
+        Shape, SharedText, Tint, Word,
     },
     sketch::{Ink, Sketch, named},
     split::{Divider, Landing, Parted, Side, Split, SplitShape},

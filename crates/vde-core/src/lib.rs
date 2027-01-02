@@ -4,6 +4,7 @@ mod colour;
 mod dma_buf;
 mod error;
 mod filmed;
+mod font_file;
 pub mod frame;
 mod geometry;
 mod half;
@@ -26,6 +27,7 @@ pub use crate::{
     dma_buf::{DeviceNumber, DmaBuf, Layout, PlaneLayout},
     error::{Error, Result},
     filmed::door_of_the_film,
+    font_file::FontFile,
     geometry::{Edge, Point, Rect, Size},
     keys::{Held, Key, KeyEvent, Keypad, Media, Modifiers, Stroke},
     letters::{Columns, LetterSpan, columns, is_read_leftward, stands_in_columns},

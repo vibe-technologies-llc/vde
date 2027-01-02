@@ -204,6 +204,11 @@ impl Offset {
                 *tint = self.tint(*tint);
             }
 
+            Shape::Sample(sample) => {
+                sample.rect = self.rect(sample.rect);
+                sample.tint = self.tint(sample.tint);
+            }
+
             Shape::Specimen { rect, opacity, .. }
             | Shape::Picture { rect, opacity, .. }
             | Shape::Line { rect, opacity, .. } => {

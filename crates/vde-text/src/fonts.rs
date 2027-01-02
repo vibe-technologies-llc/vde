@@ -15,11 +15,12 @@ use cosmic_text::{
 };
 use unicode_script::{Script, UnicodeScript};
 use unicode_segmentation::UnicodeSegmentation;
-use vde_core::{Columns, LetterSpan, Point, Rect, Size};
+use vde_core::{Columns, FontFile, LetterSpan, Point, Rect, Size};
 
 use crate::{
     faces::{AS_TEXT, EMOJI, Faces, Look, is_of},
     installed::Installed,
+    variations::{Varied, canonical_axes, shape_varied},
     voice::{Family, Metrics, REGULAR, Voice},
 };
 
@@ -36,7 +37,10 @@ const PREFERRED: [&str; 7] = [
 ];
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub struct GlyphId(CacheKey);
+pub struct GlyphId {
+    key: CacheKey,
+    axes: u64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Glyph {
@@ -56,6 +60,7 @@ pub struct Shape {
 pub struct Line {
     pub width: f32,
     glyphs: Vec<LayoutGlyph>,
+    axes: u64,
     letters: OnceLock<Arc<[LetterSpan]>>,
 }
 
@@ -66,6 +71,8 @@ struct Spoken {
     weight: u16,
     is_slanted: bool,
     features: Arc<[([u8; 4], u16)]>,
+    axes: Arc<[([u8; 4], u32)]>,
+    file: Option<FontFile>,
     set_in: Option<SetIn>,
 }
 
@@ -96,6 +103,7 @@ struct Families {
 pub struct Fonts {
     system: FontSystem,
     scaler: SwashCache,
+    varied: Varied,
     faces: Faces,
     usual: Families,
     chosen: Families,
@@ -153,6 +161,8 @@ impl From<&Voice> for Spoken {
             weight: voice.weight,
             is_slanted: voice.is_slanted,
             features: Arc::clone(&voice.features),
+            axes: canonical_axes(&voice.axes),
+            file: voice.file.clone(),
             set_in: None,
         }
     }
@@ -204,7 +214,10 @@ impl Line {
             let placed = glyph.physical((x, baseline), 1.0);
 
             Glyph {
-                id: GlyphId(placed.cache_key),
+                id: GlyphId {
+                    key: placed.cache_key,
+                    axes: self.axes,
+                },
                 at: Point {
                     x: placed.x,
                     y: placed.y,
@@ -252,6 +265,7 @@ impl Fonts {
         Self {
             system: FontSystem::new_with_locale_and_db(language, Database::new()),
             scaler: SwashCache::new(),
+            varied: Varied::default(),
             faces,
             chosen: usual.clone(),
             usual,
@@ -431,8 +445,18 @@ impl Fonts {
         }
     }
 
+    pub fn kept_counts(&self) -> (usize, usize) {
+        (self.kept, self.varied.count())
+    }
+
     pub fn shape(&mut self, glyph: GlyphId) -> Option<Shape> {
-        let drawn = self.scaler.get_image_uncached(&mut self.system, glyph.0)?;
+        let drawn = if glyph.axes != 0 {
+            self.varied
+                .render(&mut self.system, glyph.key, glyph.axes)?
+        } else {
+            self.scaler
+                .get_image_uncached(&mut self.system, glyph.key)?
+        };
         let size = Size {
             width: drawn.placement.width.try_into().ok()?,
             height: drawn.placement.height.try_into().ok()?,
@@ -509,6 +533,35 @@ impl Fonts {
             Family::Interface | Family::Named(_) => &self.chosen.interface,
             Family::Fixed => &self.chosen.fixed,
         });
+        let on_one_line = on_one_line(text);
+        let pixels = voice.pixels * self.writing.share_of(&voice.family);
+
+        if !voice.axes.is_empty() || voice.file.is_some() {
+            if let Some((width, glyphs, axes, cleared)) = shape_varied(
+                &mut self.system,
+                &mut self.faces,
+                &mut self.varied,
+                &family,
+                &on_one_line,
+                voice,
+                pixels,
+            ) {
+                if cleared {
+                    self.forget_the_lines();
+                }
+
+                return Line {
+                    width,
+                    glyphs,
+                    axes,
+                    letters: OnceLock::new(),
+                };
+            }
+
+            if voice.file.is_some() {
+                return Line::default();
+            }
+        }
 
         let Some(look) = self
             .faces
@@ -516,7 +569,6 @@ impl Fonts {
         else {
             return Line::default();
         };
-        let on_one_line = on_one_line(text);
 
         let mut line = self.laid_out([(&*on_one_line, look.dresses(leaned(&look)))], pixels);
 
@@ -633,6 +685,7 @@ impl Fonts {
             .map_or_else(Line::default, |run| Line {
                 width: run.line_w,
                 glyphs: run.glyphs.to_vec(),
+                axes: 0,
                 letters: OnceLock::new(),
             })
     }

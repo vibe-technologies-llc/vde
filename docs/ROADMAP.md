@@ -23,7 +23,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
   first start, weather, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
 - Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
   window.
-- Begun on a third computer: the window of `vde-fonts`; the app for Android in `phones/android`;
+- Begun on a third computer: the engine `vde-pads` for gamepads; the app for Android in `phones/android`;
   long fields of one line, and the clock that is drawn twice as the panel changes its width;
   for who hears little: one sound for both ears, balance, a flash, notices that stay;
   the line of `vde-tether` on Windows; `vde-phones`, the first of its two items: the part of the session, Settings → Phones, files and links both ways and the clipboard.
@@ -342,10 +342,7 @@ The small ones come first, as they are of use soonest.
 - [S] A tunnel of WireGuard by QR code held before the camera. From a picture it is read already.
 - [S] The block of a tunnel tried for weeks on a real computer: as it sleeps and wakes, from a dock to Wi-Fi, with providers whose servers change their address, with a hotel's sign-in page, and with `systemd-resolved` and without.
   The tests in namespaces know a cable, one peer and a NetworkManager without a resolver of its own.
-- [M] `vde-fonts`: the window over `vde-faces`, which knows every installed font, its letters, axes, features and licence, and which installs, turns off and removes one. Every font seen with words of one's own, by kind,
-  language and what it can do, and two beside each other; all its letters with their names, found and copied; axes and OpenType features tried live. A font is installed by opening its file, with a word where one is there
-  twice or is broken. Fonts from the network are not part of it. Settled: a page of lines, each a font with one's own words, which unfolds where it lies to its axes, letters and licence; one is pinned to the top and the
-  others scroll past it. Fonts without the letters that were typed stand below the rest and say so. Installing for everybody is left too: a `SystemInstallPlan` carried out under `/usr/local/share/fonts` by `vde-helper`.
+- [S] `vde-fonts` installs for everybody: a `SystemInstallPlan` of `vde-faces` carried out under `/usr/local/share/fonts` by `vde-helper`, with "Install for" in the leaf that asks before fonts are installed.
 - [M] `vde-weather`: the panel tile, the weather in the taskbar and on the lock screen, and official warnings. The window is there and keeps its places and units
   in `[weather]` of the settings. Settled: the tile and the lock screen say it in a sentence, "Dry until 15:45, then rain", for who wants it there; in the window a
   warning takes the place of the sentence in the list of places and stands above the day, as in the chosen drawing. Official

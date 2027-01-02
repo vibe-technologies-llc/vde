@@ -227,11 +227,9 @@ impl Cut {
             }
         };
         let plain = Voice {
-            family: family(&lettered.family),
-            pixels: pixels_of(lettered.points, scale),
             weight: lettered.weight,
-            is_slanted: false,
             features: Arc::clone(&lettered.features),
+            ..Voice::of(family(&lettered.family), pixels_of(lettered.points, scale))
         };
 
         let bold = Voice {

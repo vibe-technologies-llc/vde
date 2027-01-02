@@ -42,8 +42,8 @@ pub use crate::{
     openers::Openers,
     permitted::LastUsed,
     programs::{
-        PICTURES_SHOWN, all, behind, is_the_window_of, kept_as, kept_by, of_a_file, of_a_window,
-        of_an_id, own,
+        FONTS_OPENED, PICTURES_SHOWN, all, behind, is_the_window_of, kept_as, kept_by, of_a_file,
+        of_a_window, of_an_id, own,
     },
     recent_files::RecentFiles,
     screen_reader::{begin_the_screen_reader, can_speak, end_the_screen_reader, screen_reader},

@@ -453,6 +453,13 @@ fn turn_shape(shape: &Shape, axis: f32, shift: Option<f32>, measure: &Measure) -
             behind: *behind,
         },
 
+        Shape::Sample(sample) => {
+            let mut mirrored = sample.clone();
+
+            mirrored.rect = rect(sample.rect);
+            Shape::Sample(mirrored)
+        }
+
         Shape::Specimen {
             rect: r,
             words,

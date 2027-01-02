@@ -370,6 +370,39 @@ impl<'a> Drawing<'_, 'a> {
                     self.write(family, (rect.x, top), &voice, ink);
                 }
 
+                Shape::Sample(sample) => {
+                    if !self.fonts.is_installed(&sample.family) && sample.file.is_none() {
+                        continue;
+                    }
+
+                    let ink = self.ink(sample.tint, sample.behind);
+                    let voice = Voice {
+                        weight: sample.weight,
+                        ..Voice::of(
+                            Family::Named(Arc::clone(&sample.family)),
+                            sample.pixels * *scale,
+                        )
+                        .slanted_if(sample.is_slanted)
+                        .with_axes(Arc::clone(&sample.axes))
+                        .with_features(Arc::clone(&sample.features))
+                        .from_file(sample.file.clone())
+                    };
+                    let rect = placed(&sample.rect);
+                    let metrics = self.fonts.metrics(&voice);
+
+                    let top = rect.y.round() + ((rect.height + metrics.capital) / 2.0).round()
+                        - metrics.baseline;
+                    let x = if sample.centred {
+                        let line = self.fonts.line(&sample.text, &voice);
+
+                        rect.x + ((rect.width - line.width) / 2.0).round()
+                    } else {
+                        rect.x
+                    };
+
+                    self.write(&sample.text, (x, top), &voice, ink);
+                }
+
                 Shape::Specimen {
                     rect,
                     words,
@@ -569,11 +602,9 @@ impl<'a> Drawing<'_, 'a> {
             }
         };
         let voice = Voice {
-            family: family(&lettered.family),
-            pixels: pixels_of(lettered.points, scale),
             weight: lettered.weight,
-            is_slanted: false,
             features: lettered.features.clone(),
+            ..Voice::of(family(&lettered.family), pixels_of(lettered.points, scale))
         };
 
         let bold = Voice {

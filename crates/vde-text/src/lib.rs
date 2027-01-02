@@ -2,6 +2,7 @@ mod faces;
 mod fonts;
 pub mod installed;
 mod shelf;
+mod variations;
 mod voice;
 
 pub use crate::{

@@ -4104,6 +4104,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-fonts"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "thiserror 2.0.30",
+ "vde-core",
+ "vde-dates",
+ "vde-faces",
+ "vde-picture",
+ "vde-programs",
+ "vde-toolkit",
+ "vde-words",
+ "vde-words-build",
+ "vde-work",
+]
+
+[[package]]
 name = "vde-greet"
 version = "0.1.0"
 dependencies = [
@@ -4843,6 +4860,8 @@ version = "0.1.0"
 dependencies = [
  "cosmic-text",
  "fontconfig-parser",
+ "swash",
+ "unicode-bidi",
  "unicode-script",
  "unicode-segmentation",
  "vde-core",

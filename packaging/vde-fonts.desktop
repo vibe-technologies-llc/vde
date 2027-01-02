@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Fonts
+GenericName=Font Viewer
+Comment=Browse, compare, try and install fonts
+Exec=/usr/lib/vde/vde-fonts %f
+TryExec=/usr/lib/vde/vde-fonts
+Icon=vde-fonts
+MimeType=font/ttf;font/otf;font/collection;font/woff;font/woff2;application/font-sfnt;application/x-font-ttf;application/x-font-otf;application/font-woff;application/x-font-woff;
+Categories=Utility;Graphics;
+OnlyShowIn=VDE;
+StartupNotify=true

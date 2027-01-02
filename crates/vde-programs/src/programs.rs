@@ -65,6 +65,19 @@ const DOWNLOADS_OPENED: [&str; 4] = [
     "application/metalink+xml",
 ];
 
+pub const FONTS_OPENED: [&str; 10] = [
+    "font/ttf",
+    "font/otf",
+    "font/collection",
+    "font/woff",
+    "font/woff2",
+    "application/font-sfnt",
+    "application/x-font-ttf",
+    "application/x-font-otf",
+    "application/font-woff",
+    "application/x-font-woff",
+];
+
 struct Own {
     program: &'static str,
     name: fn() -> &'static str,
@@ -76,7 +89,7 @@ struct Own {
     files: &'static str,
 }
 
-const OWN: [Own; 15] = [
+const OWN: [Own; 16] = [
     Own {
         program: "vde-editor",
         name: words::text_editor,
@@ -226,6 +239,16 @@ const OWN: [Own; 15] = [
         group: Group::Internet,
         opens: &DOWNLOADS_OPENED,
         files: " %U",
+    },
+    Own {
+        program: "vde-fonts",
+        name: words::fonts,
+        about: words::what_fonts_does,
+        icon: own_icons::FONTS,
+        kind: Kind::Other,
+        group: Group::Tools,
+        opens: &FONTS_OPENED,
+        files: " %f",
     },
 ];
 
@@ -551,7 +574,7 @@ mod tests {
             )
         );
         assert_eq!(own[1].1, "\"/usr/lib/vde/vde-files\" %f");
-        assert_eq!(own.len(), 15);
+        assert_eq!(own.len(), 16);
         assert_eq!(own_programs(|_| None).count(), 0);
     }
 

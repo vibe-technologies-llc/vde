@@ -55,6 +55,7 @@ pub struct InstallPlan {
 pub enum ConflictChoice {
     Skip,
     Replace,
+    KeepBoth,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,8 +240,8 @@ pub fn install_for_user(
     for (idx, candidate) in plan.candidates.iter().enumerate() {
         let choice = choices.get(idx).copied().unwrap_or(ConflictChoice::Skip);
 
-        let (faces, existing_path) = match &candidate.status {
-            CandidateStatus::New { faces } => (faces, None),
+        let (faces, existing_path, keep_both) = match &candidate.status {
+            CandidateStatus::New { faces } => (faces, None, false),
 
             CandidateStatus::AlreadyInstalledSameVersion {
                 faces,
@@ -251,17 +252,18 @@ pub fn install_for_user(
                 faces,
                 existing_path,
                 ..
-            } => {
-                if choice == ConflictChoice::Replace {
-                    (faces, Some(existing_path.as_path()))
-                } else {
+            } => match choice {
+                ConflictChoice::Replace => (faces, Some(existing_path.as_path()), false),
+                ConflictChoice::KeepBoth => (faces, None, true),
+
+                ConflictChoice::Skip => {
                     outcomes.push(InstallOutcome::Skipped {
                         file_name: candidate.file_name.clone(),
                         reason: SkipReason::ChosenSkip,
                     });
                     continue;
                 }
-            }
+            },
 
             CandidateStatus::Broken { .. } => {
                 outcomes.push(InstallOutcome::Skipped {
@@ -289,12 +291,15 @@ pub fn install_for_user(
         };
 
         match install_one_user_file(
-            first,
-            &candidate.file_name,
-            &candidate.bytes,
-            existing_path,
-            user_fonts_dir,
-            trash_dir,
+            UserInstallTarget {
+                face: first,
+                raw_file_name: &candidate.file_name,
+                bytes: &candidate.bytes,
+                existing_path,
+                keep_both,
+                user_fonts_dir,
+                trash_dir,
+            },
             &mut used_targets,
         ) {
             Ok((path, replaced)) => outcomes.push(InstallOutcome::Installed {
@@ -313,21 +318,42 @@ pub fn install_for_user(
     outcomes
 }
 
+struct UserInstallTarget<'a> {
+    face: &'a Face,
+    raw_file_name: &'a str,
+    bytes: &'a [u8],
+    existing_path: Option<&'a Path>,
+    keep_both: bool,
+    user_fonts_dir: &'a Path,
+    trash_dir: &'a Path,
+}
+
 fn install_one_user_file(
-    face: &Face,
-    raw_file_name: &str,
-    bytes: &[u8],
-    existing_path: Option<&Path>,
-    user_fonts_dir: &Path,
-    trash_dir: &Path,
+    target: UserInstallTarget<'_>,
     used_targets: &mut HashSet<PathBuf>,
 ) -> Result<(PathBuf, Option<ReplaceNote>)> {
+    let UserInstallTarget {
+        face,
+        raw_file_name,
+        bytes,
+        existing_path,
+        keep_both,
+        user_fonts_dir,
+        trash_dir,
+    } = target;
     let family_dir_name = sanitize_component(&face.family)?;
     let file_name = sanitize_file_name(raw_file_name)?;
+
     let target_dir = user_fonts_dir.join(&family_dir_name);
     let replace_existing = existing_path.is_some();
 
-    let target = pick_target_path(&target_dir, &file_name, used_targets, !replace_existing);
+    let target = pick_target_path(
+        &target_dir,
+        &file_name,
+        used_targets,
+        !replace_existing,
+        keep_both,
+    );
 
     if target.exists() {
         if !replace_existing {
@@ -431,7 +457,7 @@ pub fn plan_for_system_under(
 
             CandidateStatus::AlreadyInstalledSameVersion { faces, .. }
             | CandidateStatus::AlreadyInstalledOtherVersion { faces, .. } => {
-                if choice == ConflictChoice::Replace {
+                if matches!(choice, ConflictChoice::Replace | ConflictChoice::KeepBoth) {
                     faces
                 } else {
                     outcomes.push(SystemPlanOutcome::Skipped {
@@ -491,7 +517,13 @@ pub fn plan_for_system_under(
         };
         let target_dir = system_root.join(&family_dir_name);
 
-        let target = pick_target_path(&target_dir, &file_name, &used_targets, false);
+        let target = pick_target_path(
+            &target_dir,
+            &file_name,
+            &used_targets,
+            false,
+            choice == ConflictChoice::KeepBoth,
+        );
 
         used_targets.insert(target.clone());
         files.push(SystemInstallFile {
@@ -514,10 +546,11 @@ fn pick_target_path(
     file_name: &str,
     used_targets: &HashSet<PathBuf>,
     check_disk_on_clash: bool,
+    avoid_existing: bool,
 ) -> PathBuf {
     let initial = target_dir.join(file_name);
 
-    if !used_targets.contains(&initial) {
+    if !used_targets.contains(&initial) && (!avoid_existing || !initial.exists()) {
         return initial;
     }
 
@@ -530,7 +563,9 @@ fn pick_target_path(
         };
         let candidate = target_dir.join(candidate_name);
 
-        if !used_targets.contains(&candidate) && (!check_disk_on_clash || !candidate.exists()) {
+        if !used_targets.contains(&candidate)
+            && (!(check_disk_on_clash || avoid_existing) || !candidate.exists())
+        {
             return candidate;
         }
     }

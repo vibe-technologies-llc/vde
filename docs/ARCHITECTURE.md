@@ -30,7 +30,7 @@ vde-dm                root: checks passwords, starts sessions
         └── vde-x11             replaceable; starts Xwayland once a program wants it
 
 vde-editor, vde-files           applications like any other, as are vde-settings, vde-keyring, vde-disks, vde-space, vde-tasks, vde-view,
-                                vde-calculator, vde-weather, vde-camera, vde-archive, vde-fetch and vde-terminal
+                                vde-calculator, vde-weather, vde-camera, vde-archive, vde-fetch, vde-fonts and vde-terminal
 vde-shot                        started for each picture of the screen, and to mark one
 vde-cast                        started for each screen or window that a program is shown
 vde-film                        started for each film of the screen
@@ -1869,6 +1869,7 @@ vde-status            sound and how it is played, network, Bluetooth, battery an
 vde-search            what the start menu and the search find beside programs: sums, settings, files, commands, ways to leave
 vde-holds             containers, images, volumes and networks of Podman and Docker, seen and steered over their sockets; no window
 vde-faces             installed fonts understood, cached, inspected apart, installed, disabled via fontconfig and removed; no window
+vde-fonts             the window over vde-faces: every installed font in one's own words, compared, axes and features tried live, letters found and copied, installed, turned off and removed
 vde-printing          printers, their jobs and their usual choices, seen and steered through CUPS over its socket; no window
 vde-sums              a sum as a person types it, with units, reckoned exactly where it can be; no drawing
 vde-sqlite            SQLite databases of other programs read, never written: a table whole, or a row and what an index has of a text;
@@ -2689,6 +2690,13 @@ installs write atomically into `$XDG_DATA_HOME/fonts/<family>/` with per-file ou
 files via `vde-work::Bin`, and turning fonts off writes `$XDG_CONFIG_HOME/fontconfig/conf.d/90-vde-disabled.conf` with
 `<selectfont><rejectfont>` (which `vde-text` also heeds while keeping a fallback so VDE is never left without letters,
 and `vde-faces` tells our own rule apart from another's via `Off::ByUs` and `Off::ByOtherRule`).
+
+**`vde-fonts` is the window over `vde-faces`.** It calls `vde_faces::reads_apart()` first in `main` so font and ZIP
+inspection runs confined, loads the library from another thread while the window is already up, and virtualizes both the
+font list and the letter grid via `Element::Many` so only visible lines are built and shaped. Variable axes and OpenType
+features reach `vde-text` through `Shape::Sample` and `Voice::axes` (`harfrust` shaping and `swash` rasterization with
+bounded axis and line caches). Its own state (typed words, size, opened font, tab and pinned font) is kept in
+`$XDG_STATE_HOME/vde/fonts`. System-wide installation ("Everyone") is left out until `vde-helper` gains its errand.
 
 ## The terminal
 

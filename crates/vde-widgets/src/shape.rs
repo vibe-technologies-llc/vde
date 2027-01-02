@@ -5,7 +5,7 @@ use std::{
     time::Instant,
 };
 
-use vde_core::{Columns, Picture, Rgb};
+use vde_core::{Columns, FontFile, Picture, Rgb};
 
 use crate::{PaneId, Rect, RowFont, Size, TabId};
 
@@ -462,6 +462,22 @@ pub enum Moving {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Sample {
+    pub rect: Rect,
+    pub text: SharedText,
+    pub family: Arc<str>,
+    pub pixels: f32,
+    pub weight: u16,
+    pub is_slanted: bool,
+    pub axes: Arc<[([u8; 4], f32)]>,
+    pub features: Arc<[([u8; 4], u16)]>,
+    pub file: Option<FontFile>,
+    pub tint: Tint,
+    pub behind: Rgb,
+    pub centred: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     Picture {
         rect: Rect,
@@ -523,6 +539,7 @@ pub enum Shape {
         tint: Tint,
         behind: Rgb,
     },
+    Sample(Box<Sample>),
     Specimen {
         rect: Rect,
         words: Vec<Word>,
@@ -615,6 +632,10 @@ impl Shape {
             | Self::Named { tint, .. }
             | Self::Moving(Moving::Drain { tint, .. } | Moving::Glow { tint, .. }) => {
                 *tint = tint.faded(by);
+            }
+
+            Self::Sample(sample) => {
+                sample.tint = sample.tint.faded(by);
             }
 
             Self::Moving(_) | Self::ClipTo(_) | Self::Island(_) | Self::Mainland(_) => {}

@@ -1,0 +1,853 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use vde_core::{Key, KeyEvent, Modifiers};
+use vde_faces::{
+    About, Axis, BrokenReason, Candidate, CandidateStatus, Codepoints, ConflictChoice, Face,
+    Family, Feature, InstallOutcome, InstallPlan, Kind, KnownLicence, Library, NamedStyle, Off,
+    Origin, Paths, Script, Slant, StyleEntry, install_for_user,
+};
+use vde_toolkit::{
+    Offscreen, Wish,
+    config::Settings,
+    widgets::{Measure, Shape},
+};
+
+use crate::{
+    app::{FontsApp, InstallReport, Message, WorkerEvent, sentence_case_unicode_name},
+    filter::{FeatureFilter, MAX_DISPLAY_CHARS, safe_http_url, sanitize_text},
+    install::InstallDialog,
+    kept::{Kept, KeptSaver, Tab},
+};
+
+fn test_paths(dir: &Path) -> Paths {
+    let user_fonts = dir.join("fonts");
+    let conf_d = dir.join("conf.d");
+    let trash = dir.join("trash");
+    let conf_file = dir.join("fonts.conf");
+
+    fs::create_dir_all(&user_fonts).unwrap();
+    fs::create_dir_all(&conf_d).unwrap();
+    fs::create_dir_all(&trash).unwrap();
+    fs::write(
+        &conf_file,
+        format!(
+            "<?xml version=\"1.0\"?><fontconfig><dir>{}</dir><include>{}</include></fontconfig>",
+            user_fonts.display(),
+            conf_d.display()
+        ),
+    )
+    .unwrap();
+
+    Paths {
+        fontconfig_settings: vec![conf_file],
+        user_fonts_dir: user_fonts,
+        fontconfig_conf_d: conf_d,
+        cache_file: None,
+        trash_dir: trash,
+    }
+}
+
+fn latin_codepoints() -> Codepoints {
+    let mut codepoints: Vec<u32> = (0x20..=0x7E).collect();
+
+    codepoints.extend(0x00C0..=0x017F);
+    Codepoints::from_sorted(codepoints)
+}
+
+fn cjk_codepoints() -> Codepoints {
+    let mut codepoints: Vec<u32> = (0x20..=0x7E).collect();
+
+    for ch in "夜明けに船が出る".chars() {
+        codepoints.push(ch as u32);
+    }
+
+    Codepoints::from_sorted(codepoints)
+}
+
+fn make_family(name: &str, kind: Kind, origin: Origin, path: PathBuf) -> Family {
+    let style = StyleEntry {
+        path,
+        index: 0,
+        file_size: 120_000,
+        modified_sec: 1_762_905_600,
+        subfamily: "Regular".to_owned(),
+        full_name: format!("{name} Regular"),
+        postscript_name: format!("{}-Regular", name.replace(' ', "")),
+        weight: 400,
+        width: 5,
+        slant: Slant::Normal,
+        is_variable: false,
+        axes: Vec::new(),
+        named_styles: Vec::new(),
+        features: vec![Feature {
+            tag: *b"liga",
+            name: "Ligatures".to_owned(),
+        }],
+        about: About {
+            designer: Some("Jane Maker".to_owned()),
+            designer_url: Some("https://example.org/maker".to_owned()),
+            version: Some("2.000".to_owned()),
+            licence_text: Some("SIL Open Font License 1.1 full text.".to_owned()),
+            known_licence: Some(KnownLicence::SilOfl11),
+            ..About::default()
+        },
+        origin,
+    };
+
+    Family {
+        name: name.to_owned(),
+        all_names: vec![name.to_owned()],
+        kind,
+        is_variable: false,
+        off: Off::On,
+        origin,
+        styles: vec![style.clone()],
+        axes: Vec::new(),
+        named_styles: Vec::new(),
+        features: style.features,
+        scripts: vec![Script::Latin],
+        codepoints: latin_codepoints(),
+        about: style.about,
+    }
+}
+
+fn make_variable_family(name: &str) -> Family {
+    let mut family = make_family(
+        name,
+        Kind::SansSerif,
+        Origin::User,
+        PathBuf::from("/tmp/v.ttf"),
+    );
+
+    family.is_variable = true;
+    family.axes = vec![
+        Axis {
+            tag: *b"wght",
+            name: "Weight".to_owned(),
+            min: 100.0,
+            default: 400.0,
+            max: 900.0,
+            is_hidden: false,
+        },
+        Axis {
+            tag: *b"wdth",
+            name: "Width".to_owned(),
+            min: 75.0,
+            default: 100.0,
+            max: 150.0,
+            is_hidden: false,
+        },
+        Axis {
+            tag: *b"GRAD",
+            name: "Grade".to_owned(),
+            min: -200.0,
+            default: 0.0,
+            max: 150.0,
+            is_hidden: true,
+        },
+    ];
+    family.named_styles = vec![
+        NamedStyle {
+            name: "Light".to_owned(),
+            coordinates: vec![(*b"wght", 300.0), (*b"wdth", 100.0)],
+        },
+        NamedStyle {
+            name: "Bold".to_owned(),
+            coordinates: vec![(*b"wght", 700.0), (*b"wdth", 100.0)],
+        },
+    ];
+    family.features = vec![
+        Feature {
+            tag: *b"liga",
+            name: "Ligatures".to_owned(),
+        },
+        Feature {
+            tag: *b"pnum",
+            name: "Proportional numbers".to_owned(),
+        },
+    ];
+    family
+}
+
+fn offscreen_with(app: FontsApp) -> Offscreen<FontsApp> {
+    let settings = Settings::default();
+    let mut window = Offscreen::of(app, &settings, Measure::like(1.0, 8.0, 16.0));
+
+    window.is_sized(1000, 660);
+    window
+}
+
+#[test]
+fn filters_kinds_scripts_features_search_and_missing_letters() {
+    let dir = std::env::temp_dir().join(format!("vde-fonts-filter-{}", std::process::id()));
+    let paths = test_paths(&dir);
+
+    let mut app = FontsApp::with_paths(paths, Kept::default(), Some(dir.join("state")));
+
+    let serif = make_family(
+        "EB Garamond",
+        Kind::Serif,
+        Origin::System,
+        PathBuf::from("/usr/share/fonts/eb.ttf"),
+    );
+    let variable = make_variable_family("Roboto Flex");
+    let mut cjk = make_family(
+        "Noto Sans CJK JP",
+        Kind::SansSerif,
+        Origin::System,
+        PathBuf::from("/usr/share/fonts/noto.otf"),
+    );
+
+    cjk.scripts = vec![Script::Japanese, Script::Latin];
+    cjk.codepoints = cjk_codepoints();
+
+    app.set_families(vec![serif, cjk, variable]);
+
+    let mut window = offscreen_with(app);
+
+    assert_eq!(window.app().filtered.matching.len(), 3);
+    assert_eq!(window.app().filtered.missing.len(), 0);
+
+    window.says(Message::SetKind(Some(Kind::Serif)));
+
+    assert_eq!(window.app().filtered.matching.len(), 1);
+    assert_eq!(
+        window.app().families[window.app().filtered.matching[0]].name,
+        "EB Garamond"
+    );
+
+    window.says(Message::ShowAllKinds);
+
+    assert_eq!(window.app().filtered.matching.len(), 3);
+
+    window.says(Message::SetScript(Some(Script::Japanese)));
+
+    assert_eq!(window.app().filtered.matching.len(), 1);
+    assert_eq!(
+        window.app().families[window.app().filtered.matching[0]].name,
+        "Noto Sans CJK JP"
+    );
+
+    window.says(Message::ClearFilters);
+    window.says(Message::SetFeature(FeatureFilter::Variable));
+
+    assert_eq!(window.app().filtered.matching.len(), 1);
+    assert_eq!(
+        window.app().families[window.app().filtered.matching[0]].name,
+        "Roboto Flex"
+    );
+
+    window.says(Message::ClearFilters);
+    window.says(Message::SearchedFonts("garamond".to_owned()));
+
+    assert_eq!(window.app().filtered.matching.len(), 1);
+
+    window.says(Message::ClearFilters);
+    window.says(Message::TypedSample("夜明けに船が出る".to_owned()));
+
+    assert_eq!(window.app().filtered.matching.len(), 1);
+    assert_eq!(window.app().filtered.missing.len(), 2);
+    assert_eq!(
+        window.app().families[window.app().filtered.matching[0]].name,
+        "Noto Sans CJK JP"
+    );
+
+    drop(window);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn open_tabs_pin_unpin_letters_search_navigation_and_copy() {
+    let dir = std::env::temp_dir().join(format!("vde-fonts-nav-{}", std::process::id()));
+    let paths = test_paths(&dir);
+
+    let mut app = FontsApp::with_paths(paths, Kept::default(), Some(dir.join("state")));
+
+    app.set_families(vec![
+        make_family(
+            "EB Garamond",
+            Kind::Serif,
+            Origin::System,
+            PathBuf::from("/usr/share/fonts/eb.ttf"),
+        ),
+        make_variable_family("Roboto Flex"),
+    ]);
+
+    let mut window = offscreen_with(app);
+
+    window.says(Message::Pin("EB Garamond".to_owned()));
+
+    assert_eq!(window.app().kept.pinned.as_deref(), Some("EB Garamond"));
+
+    window.says(Message::Unpin);
+
+    assert_eq!(window.app().kept.pinned, None);
+
+    window.says(Message::ToggleOpen("Roboto Flex".to_owned()));
+
+    assert_eq!(window.app().kept.opened.as_deref(), Some("Roboto Flex"));
+    assert_eq!(window.app().kept.tab, Tab::Try);
+
+    window.says(Message::SelectTab(Tab::Letters));
+
+    assert_eq!(window.app().kept.tab, Tab::Letters);
+    assert!(!window.app().letters.is_empty());
+    assert!(
+        !window.app().letters[0].ch.is_whitespace(),
+        "first letter cell must not be an empty space"
+    );
+    assert_eq!(
+        sentence_case_unicode_name("LATIN SMALL LETTER G WITH BREVE"),
+        "Latin small letter g with breve"
+    );
+    assert_eq!(
+        sentence_case_unicode_name("LATIN CAPITAL LETTER A WITH ACUTE"),
+        "Latin capital letter A with acute"
+    );
+
+    window.says(Message::SearchLetters("011F".to_owned()));
+
+    assert_eq!(window.app().letters.len(), 1);
+    assert_eq!(window.app().letters[0].ch, 'ğ');
+
+    window.says(Message::SearchLetters("breve".to_owned()));
+
+    assert!(window.app().letters.iter().any(|letter| letter.ch == 'ğ'));
+
+    window.says(Message::SearchLetters(String::new()));
+    window.types(&KeyEvent::pressed(Key::Right, Modifiers::NONE));
+
+    assert_eq!(window.app().selected_letter, 1);
+
+    window.types(&KeyEvent::pressed(Key::Down, Modifiers::NONE));
+
+    assert_eq!(
+        window.app().selected_letter,
+        1 + window.app().letter_columns
+    );
+
+    window.types(&KeyEvent::pressed(Key::Home, Modifiers::NONE));
+
+    assert_eq!(window.app().selected_letter, 0);
+
+    window.says(Message::SearchLetters("011F".to_owned()));
+
+    let _ = window.wishes();
+
+    window.says(Message::CopyLetter);
+
+    assert!(window.wishes().contains(&Wish::Copy("ğ".to_owned())));
+
+    window.says(Message::CopyLetterCode);
+
+    assert!(window.wishes().contains(&Wish::Copy("U+011F".to_owned())));
+
+    window.types(&KeyEvent::pressed(Key::Escape, Modifiers::NONE));
+
+    assert_eq!(window.app().kept.opened, None);
+
+    drop(window);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn axes_and_features_reach_the_drawing() {
+    let dir = std::env::temp_dir().join(format!("vde-fonts-axes-{}", std::process::id()));
+    let paths = test_paths(&dir);
+
+    let mut app = FontsApp::with_paths(paths, Kept::default(), Some(dir.join("state")));
+
+    app.installed_families.insert("Roboto Flex".to_owned());
+    app.set_families(vec![make_variable_family("Roboto Flex")]);
+
+    let mut window = offscreen_with(app);
+
+    window.says(Message::ToggleOpen("Roboto Flex".to_owned()));
+    window.says(Message::SetAxis(*b"wght", 620.0));
+    window.says(Message::SetAxis(*b"wdth", 128.0));
+    window.says(Message::ToggleFeature(*b"pnum"));
+    window.says(Message::ToggleMoreAxes);
+
+    assert!(window.app().show_all_axes);
+    assert!(window.app().axes_are_modified());
+
+    let shapes = window.shapes();
+    let sample = shapes.iter().find_map(|shape| match shape {
+        Shape::Sample(sample) => Some(sample),
+        _ => None,
+    });
+    let sample = sample.expect("opened font should draw a Sample shape");
+
+    assert!(
+        sample
+            .axes
+            .iter()
+            .any(|(tag, value)| *tag == *b"wght" && (*value - 620.0).abs() < 0.1)
+    );
+    assert!(
+        sample
+            .axes
+            .iter()
+            .any(|(tag, value)| *tag == *b"wdth" && (*value - 128.0).abs() < 0.1)
+    );
+    assert!(
+        sample
+            .features
+            .iter()
+            .any(|(tag, value)| *tag == *b"pnum" && *value == 1)
+    );
+
+    window.says(Message::ApplyNamedStyle(1));
+
+    assert_eq!(window.app().axis_values.get(b"wght"), Some(&700.0));
+
+    window.says(Message::ResetAxes);
+
+    assert!(!window.app().axes_are_modified());
+
+    drop(window);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn two_thousand_large_families_shape_only_seen_and_share_rc_without_cloning() {
+    let dir = std::env::temp_dir().join(format!("vde-fonts-2000-{}", std::process::id()));
+    let paths = test_paths(&dir);
+
+    let mut app = FontsApp::with_paths(paths, Kept::default(), Some(dir.join("state")));
+    let big_codepoints = Codepoints::from_sorted(0x0021_u32..0x0BE0_u32);
+
+    let families: Vec<Family> = (0..2000_usize)
+        .map(|index| {
+            let mut family = make_family(
+                &format!("Synthetic Font {index:04}"),
+                Kind::SansSerif,
+                Origin::System,
+                PathBuf::from(format!("/nonexistent/f{index}.ttf")),
+            );
+
+            family.codepoints = big_codepoints.clone();
+            family
+        })
+        .collect();
+
+    app.set_families(families);
+
+    let before_ptr = Rc::as_ptr(&app.families);
+    let start = Instant::now();
+    let window = offscreen_with(app);
+    let elapsed = start.elapsed();
+    let shaped = window.app().shaped_count.get();
+
+    assert_eq!(Rc::as_ptr(&window.app().families), before_ptr);
+    assert!(shaped > 0, "visible lines should be shaped");
+    assert!(
+        shaped < 30,
+        "only visible lines out of 2000 should be shaped, got {shaped}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "drawing 2000 large families should stay fast, took {elapsed:?}"
+    );
+
+    drop(window);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn undrawable_font_shows_unavailable_message_without_drawing_sample() {
+    let dir = std::env::temp_dir().join(format!("vde-fonts-nodraw-{}", std::process::id()));
+    let paths = test_paths(&dir);
+
+    let mut app = FontsApp::with_paths(paths, Kept::default(), Some(dir.join("state")));
+
+    app.set_families(vec![make_family(
+        "Ghost Font",
+        Kind::Serif,
+        Origin::System,
+        PathBuf::from("/nonexistent/ghost.ttf"),
+    )]);
+
+    let window = offscreen_with(app);
+    let has_sample = window
+        .shapes()
+        .iter()
+        .any(|shape| matches!(shape, Shape::Sample(_)));
+
+    assert!(
+        !has_sample,
+        "undrawable font must not draw a Sample with fallback letters"
+    );
+
+    drop(window);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn batches_and_reloads_keep_opened_axes_features_and_letter_search() {
+    let dir = std::env::temp_dir().join(format!("vde-fonts-keepopen-{}", std::process::id()));
+    let paths = test_paths(&dir);
+
+    let mut app = FontsApp::with_paths(paths, Kept::default(), Some(dir.join("state")));
+    let variable = make_variable_family("Roboto Flex");
+
+    app.set_families(vec![variable.clone()]);
+
+    let mut window = offscreen_with(app);
+
+    window.says(Message::ToggleOpen("Roboto Flex".to_owned()));
+    window.says(Message::SetAxis(*b"wght", 640.0));
+    window.says(Message::ToggleFeature(*b"pnum"));
+    window.says(Message::SearchLetters("breve".to_owned()));
+
+    let extra = make_family(
+        "Caladea",
+        Kind::Serif,
+        Origin::System,
+        PathBuf::from("/usr/share/fonts/caladea.ttf"),
+    );
+
+    window.says(Message::Worker(WorkerEvent::Batch(vec![extra.clone()])));
+    window.says(Message::Worker(WorkerEvent::Loaded(Box::new(Library {
+        families: vec![extra, variable],
+        disabled_count: 0,
+        failed_files: Vec::new(),
+    }))));
+
+    assert_eq!(window.app().axis_values.get(b"wght"), Some(&640.0));
+    assert_eq!(window.app().active_features.get(b"pnum"), Some(&true));
+    assert_eq!(window.app().letter_query, "breve");
+
+    drop(window);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn load_and_install_failures_are_reported_and_not_swallowed() {
+    let dir = std::env::temp_dir().join(format!("vde-fonts-err-{}", std::process::id()));
+    let paths = test_paths(&dir);
+
+    let app = FontsApp::with_paths(paths, Kept::default(), Some(dir.join("state")));
+    let mut window = offscreen_with(app);
+
+    window.says(Message::Worker(WorkerEvent::LoadFailed(
+        "The file could not be read.".to_owned(),
+    )));
+
+    assert!(!window.app().is_loading);
+
+    window.says(Message::Worker(WorkerEvent::Installed(InstallReport {
+        installed: 0,
+        failed: vec![(
+            "Broken.ttf".to_owned(),
+            "The font folder could not be written to.".to_owned(),
+        )],
+    })));
+
+    assert!(window.app().install_dialog.is_none());
+
+    drop(window);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn install_replace_keep_both_and_broken() {
+    let dir = std::env::temp_dir().join(format!("vde-fonts-inst-{}", std::process::id()));
+    let paths = test_paths(&dir);
+    let existing_dir = paths.user_fonts_dir.join("Lamplight Serif");
+
+    fs::create_dir_all(&existing_dir).unwrap();
+
+    let existing_path = existing_dir.join("Lamplight.ttf");
+
+    fs::write(&existing_path, b"old-bytes-v1").unwrap();
+
+    let face_for = |family: &str, version: &str| Face {
+        index: 0,
+        family: family.to_owned(),
+        all_family_names: vec![family.to_owned()],
+        subfamily: "Regular".to_owned(),
+        full_name: family.to_owned(),
+        postscript_name: format!("{}-Regular", family.replace(' ', "")),
+        kind: Kind::Serif,
+        weight: 400,
+        width: 5,
+        slant: Slant::Normal,
+        is_variable: false,
+        axes: Vec::new(),
+        named_styles: Vec::new(),
+        features: Vec::new(),
+        scripts: vec![Script::Latin],
+        codepoints: latin_codepoints(),
+        about: About {
+            version: Some(version.to_owned()),
+            ..About::default()
+        },
+    };
+
+    let plan = InstallPlan {
+        source_name: "harbor-type.zip".to_owned(),
+        candidates: vec![
+            Candidate {
+                file_name: "Pierhead.ttf".to_owned(),
+                bytes: b"new-font-bytes".to_vec(),
+                status: CandidateStatus::New {
+                    faces: vec![face_for("Pierhead Sans", "1.0")],
+                },
+            },
+            Candidate {
+                file_name: "Lamplight.ttf".to_owned(),
+                bytes: b"new-bytes-v2".to_vec(),
+                status: CandidateStatus::AlreadyInstalledOtherVersion {
+                    faces: vec![face_for("Lamplight Serif", "2.4")],
+                    installed_version: "2.1".to_owned(),
+                    incoming_version: "2.4".to_owned(),
+                    existing_path: existing_path.clone(),
+                },
+            },
+            Candidate {
+                file_name: "Tidemark.ttf".to_owned(),
+                bytes: Vec::new(),
+                status: CandidateStatus::Broken {
+                    reason: BrokenReason::NotAFont,
+                },
+            },
+        ],
+    };
+
+    let mut dialog = InstallDialog::from_plan(plan.clone());
+
+    assert_eq!(dialog.install_count(), 2);
+
+    dialog.choices[1] = ConflictChoice::KeepBoth;
+
+    assert_eq!(dialog.install_count(), 2);
+
+    let keep_outcomes = install_for_user(
+        &plan,
+        &dialog.choices,
+        &paths.user_fonts_dir,
+        &paths.trash_dir,
+    );
+
+    assert!(matches!(keep_outcomes[0], InstallOutcome::Installed { .. }));
+    assert!(matches!(keep_outcomes[1], InstallOutcome::Installed { .. }));
+    assert!(matches!(keep_outcomes[2], InstallOutcome::Skipped { .. }));
+    assert!(
+        existing_path.exists(),
+        "KeepBoth must preserve original file"
+    );
+    assert!(
+        existing_dir.join("Lamplight 2.ttf").exists(),
+        "KeepBoth must install copy beside original"
+    );
+
+    let replace_outcomes = install_for_user(
+        &plan,
+        &[
+            ConflictChoice::Skip,
+            ConflictChoice::Replace,
+            ConflictChoice::Skip,
+        ],
+        &paths.user_fonts_dir,
+        &paths.trash_dir,
+    );
+
+    assert!(matches!(
+        replace_outcomes[1],
+        InstallOutcome::Installed {
+            replaced: Some(_),
+            ..
+        }
+    ));
+    assert_eq!(fs::read(&existing_path).unwrap(), b"new-bytes-v2");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn turning_off_on_collection_removal_and_vde_font_protection() {
+    let dir = std::env::temp_dir().join(format!("vde-fonts-off-{}", std::process::id()));
+    let paths = test_paths(&dir);
+    let user_collection = paths.user_fonts_dir.join("Harbor/Harbor.ttc");
+    let protected_user = paths.user_fonts_dir.join("Inter/Inter.ttf");
+
+    fs::create_dir_all(user_collection.parent().unwrap()).unwrap();
+    fs::create_dir_all(protected_user.parent().unwrap()).unwrap();
+    fs::write(&user_collection, b"collection-bytes").unwrap();
+    fs::write(&protected_user, b"protected-bytes").unwrap();
+
+    let mut app = FontsApp::with_paths(paths.clone(), Kept::default(), Some(dir.join("state")));
+
+    app.set_families(vec![
+        make_family(
+            "Harbor Sans",
+            Kind::SansSerif,
+            Origin::User,
+            user_collection.clone(),
+        ),
+        make_family(
+            "Harbor Serif",
+            Kind::Serif,
+            Origin::User,
+            user_collection.clone(),
+        ),
+        make_family(
+            "Inter",
+            Kind::SansSerif,
+            Origin::User,
+            protected_user.clone(),
+        ),
+    ]);
+
+    let mut window = offscreen_with(app);
+
+    let shared = window
+        .app()
+        .shared_collection_families(window.app().family_by_name("Harbor Sans").unwrap());
+
+    assert_eq!(shared, vec!["Harbor Serif".to_owned()]);
+
+    window.says(Message::ToggleAvailable("Inter".to_owned()));
+
+    assert!(!window.app().family_by_name("Inter").unwrap().is_disabled());
+
+    window.says(Message::AskRemove("Inter".to_owned()));
+    window.says(Message::ConfirmRemove("Inter".to_owned()));
+    std::thread::sleep(Duration::from_millis(80));
+    window.hears_what_is_posted();
+
+    assert!(
+        protected_user.exists(),
+        "protected VDE font must not be removed"
+    );
+
+    window.says(Message::ToggleAvailable("Harbor Sans".to_owned()));
+    std::thread::sleep(Duration::from_millis(100));
+    window.hears_what_is_posted();
+
+    assert!(
+        window
+            .app()
+            .family_by_name("Harbor Sans")
+            .unwrap()
+            .is_disabled()
+    );
+    assert_eq!(window.app().disabled_count, 1);
+
+    window.says(Message::ConfirmRemove("Harbor Sans".to_owned()));
+    std::thread::sleep(Duration::from_millis(100));
+    window.hears_what_is_posted();
+
+    assert!(
+        !user_collection.exists(),
+        "collection should be moved to trash"
+    );
+    assert!(window.app().family_by_name("Harbor Sans").is_none());
+    assert!(window.app().family_by_name("Harbor Serif").is_none());
+
+    drop(window);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn kept_state_round_trip_debounced_saver_and_unreadable_fallback() {
+    let dir = std::env::temp_dir().join(format!("vde-fonts-kept-{}", std::process::id()));
+    let state_file = dir.join("fonts");
+
+    let kept = Kept {
+        sample: "Hello 05:48".to_owned(),
+        size: 48,
+        opened: Some("Roboto Flex".to_owned()),
+        tab: Tab::Letters,
+        pinned: Some("EB Garamond".to_owned()),
+    };
+
+    {
+        let saver = KeptSaver::start_with_debounce(state_file.clone(), Duration::from_millis(40));
+
+        for step in 12_u32..48 {
+            saver.schedule(Kept {
+                size: step,
+                ..kept.clone()
+            });
+        }
+
+        saver.schedule(kept.clone());
+    }
+
+    assert_eq!(Kept::load_from(&state_file), kept);
+
+    fs::write(&state_file, "corrupt garbage\nwithout header").unwrap();
+
+    assert_eq!(Kept::load_from(&state_file), Kept::default());
+    assert_eq!(Kept::load_from(&dir.join("missing")), Kept::default());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hostile_metadata_is_sanitized_and_links_validated() {
+    let long_hostile = format!("\u{202e}\x00\x1b[31m{}\u{200f}", "A".repeat(250));
+    let cleaned = sanitize_text(&long_hostile, MAX_DISPLAY_CHARS);
+
+    assert!(!cleaned.contains('\x00'));
+    assert!(!cleaned.contains('\x1b'));
+    assert!(!cleaned.contains('\u{202e}'));
+    assert!(!cleaned.contains('\u{200f}'));
+    assert!(cleaned.ends_with('…'));
+    assert!(cleaned.chars().count() <= MAX_DISPLAY_CHARS + 1);
+
+    assert_eq!(
+        safe_http_url("https://example.org/font"),
+        Some("https://example.org/font".to_owned())
+    );
+    assert_eq!(
+        safe_http_url("http://example.org"),
+        Some("http://example.org".to_owned())
+    );
+    assert_eq!(safe_http_url("javascript:alert(1)"), None);
+    assert_eq!(safe_http_url("file:///etc/passwd"), None);
+    assert_eq!(safe_http_url("https://evil.org/\u{202e}spoof"), None);
+}
+
+#[test]
+fn language_follows_session_and_pressable_controls_have_names() {
+    let dir = std::env::temp_dir().join(format!("vde-fonts-a11y-{}", std::process::id()));
+    let paths = test_paths(&dir);
+
+    let mut app = FontsApp::with_paths(paths, Kept::default(), Some(dir.join("state")));
+
+    assert_eq!(app.language, vde_words::spoken().code());
+
+    app.installed_families.insert("Roboto Flex".to_owned());
+    app.set_families(vec![make_variable_family("Roboto Flex")]);
+
+    let mut window = offscreen_with(app);
+
+    window.says(Message::ToggleOpen("Roboto Flex".to_owned()));
+
+    assert!(window.lies_where("toolbar").is_some());
+    assert!(window.lies_where("filter-bar").is_some());
+    assert!(window.lies_where("opened-card-Roboto Flex").is_some());
+    assert!(window.lies_at("Compare with this").is_some());
+    assert!(window.lies_at("More actions").is_some());
+    assert!(window.lies_at("Collapse").is_some());
+
+    drop(window);
+
+    let _ = fs::remove_dir_all(&dir);
+}

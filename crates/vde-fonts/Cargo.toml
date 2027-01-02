@@ -1,0 +1,25 @@
+[package]
+name = "vde-fonts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+jiff.workspace = true
+thiserror.workspace = true
+vde-core.workspace = true
+vde-dates.workspace = true
+vde-faces.workspace = true
+vde-programs.workspace = true
+vde-toolkit.workspace = true
+vde-words.workspace = true
+vde-work.workspace = true
+
+[dev-dependencies]
+vde-picture.workspace = true
+
+[build-dependencies]
+vde-words-build.workspace = true
+
+[lints]
+workspace = true

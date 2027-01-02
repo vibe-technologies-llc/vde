@@ -128,6 +128,7 @@ impl Fonts {
         Line {
             width,
             glyphs,
+            axes: 0,
             letters: OnceLock::from(Arc::from(letters)),
         }
     }
