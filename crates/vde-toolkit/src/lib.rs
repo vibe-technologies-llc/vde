@@ -34,6 +34,7 @@ pub mod page_head;
 mod picking;
 #[cfg(test)]
 mod pictures;
+mod plane;
 mod plea;
 mod previews;
 mod prompt;
@@ -95,6 +96,7 @@ pub use crate::{
     offscreen::{BESIDE_WHAT_IS_RAISED, Film, Offscreen, Walked},
     own::{Neighbour, OwnAsked, OwnSettings, Rows},
     picking::{Carried, Chosen, Gives, Pick, Picks, TypedAhead},
+    plane::{Plane, PlaneFit, PlaneMoved, PlaneSpan},
     plea::{Plea, spaced},
     previews::{Peek, Preview, Previews, Spread},
     prompt::{Answer, AnswerKind, Answered, Emblem, Part, Prompt},

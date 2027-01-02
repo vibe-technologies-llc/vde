@@ -16,7 +16,7 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun: the Task Manager laid out anew (`vde-tasks` whole), start menu and panels in screenshots, `vde-pdf` (reading), the color picker, the
+- Begun: the Task Manager laid out anew (`vde-tasks` whole), start menu and panels in screenshots, the color picker, the
   keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
 - Chosen by the user and built one after another, so please leave how these look: Files, Disks, Disk Usage, Archives, Downloads, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
   editor for it, the start menu, Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording,
@@ -346,10 +346,10 @@ The small ones come first, as they are of use soonest.
 - [M] `vde-scan`: paper made into pictures and PDF. Scanners on the network and on USB without drivers, by eSCL (AirScan) and IPP over USB, which nearly all of the last ten years speak; older ones need SANE,
   which is C, and are told of as not supported. The preview with the frame found by itself, several pages by the feeder or one after another, straightened, cleaned of shadows, empty backs left out, turned and put in order. Letters read from it
   (`ocrs`, pure Rust) so that the PDF can be searched. A phone of section 9 is a scanner too.
-- [L] `vde-pdf`: a PDF document read, and the edits people need. Reading comes first: a thousand pages open at once, scrolling keeps the beat of the screen, sharp at any size, found words, the contents at the side,
-  two pages, a talk, a page darkened for the night, and the place it was left at. Then: marked, underlined, drawn and written onto, notes, forms filled in, a signature drawn once and put in, pages moved, turned, deleted, taken from other
+- [L] `vde-pdf`: the edits people need, and what is left of reading. Reading is there; to it belong still a talk (one page at a time over the whole screen), the pages called as the document calls them, and
+  the letters of Chinese, Japanese and Korean where a file brings none. Then: marked, underlined, drawn and written onto, notes, forms filled in, a signature drawn once and put in, pages moved, turned, deleted, taken from other
   files and split off, pictures put in, a password set or taken away, and made smaller. What is blacked out is taken out of the file and not covered. Changed text in place is no part of it, as no program does that well. Edits are added to the file as
-  the format means it, so that a signature in it stays good where it can. `hayro` draws pages in pure Rust: measured first against hard files. Files shows previews by it and prints nothing itself. Checks that a signature is
+  the format means it, so that a signature in it stays good where it can. Files shows previews by `vde-paged` and prints nothing itself. Checks that a signature is
   genuine and by whom are an item of their own later.
 - [L] `vde-containers`: a window over `vde-holds`, which sees and steers Podman and Docker already, once designs were chosen from. What runs and what it costs,
   with lines over time; begun, stopped, paused, made anew with a newer image, deleted; the log as it comes, searched; a shell inside in `vde-terminal`; ports

@@ -54,7 +54,9 @@ members = [
     "crates/vde-pace",
     "crates/vde-packing",
     "crates/vde-panel",
+    "crates/vde-paged",
     "crates/vde-password",
+    "crates/vde-pdf",
     "crates/vde-picture",
     "crates/vde-pointers",
     "crates/vde-portal",
@@ -163,6 +165,7 @@ fuser = { version = "0.23.0", default-features = false }
 futures-core = { version = "0.3.34", default-features = false, features = ["std"] }
 gif = { version = "0.14.2", default-features = false, features = ["std"] }
 getrandom = { version = "0.4.4", default-features = false, features = ["std"] }
+hayro = { version = "0.10.0", default-features = false, features = ["embed-cmaps", "embed-fonts"] }
 h2 = { version = "0.4.21", default-features = false }
 hmac = { version = "0.13.0", default-features = false, features = ["zeroize"] }
 http = { version = "1.4.0", default-features = false, features = ["std"] }
@@ -298,6 +301,7 @@ vde-load = { version = "0.1.0", path = "crates/vde-load" }
 vde-nested = { version = "0.1.0", path = "crates/vde-nested" }
 vde-pace = { version = "0.1.0", path = "crates/vde-pace" }
 vde-packing = { version = "0.1.0", path = "crates/vde-packing" }
+vde-paged = { version = "0.1.0", path = "crates/vde-paged" }
 vde-password = { version = "0.1.0", path = "crates/vde-password" }
 vde-picture = { version = "0.1.0", path = "crates/vde-picture" }
 vde-printing = { version = "0.1.0", path = "crates/vde-printing" }
@@ -375,6 +379,7 @@ opt-level = 2
 opt-level = 3
 
 [profile.dev.package.vde-keeping]
+[profile.dev.package.vde-paged]
 opt-level = 2
 
 [profile.dev.package.vde-picture]

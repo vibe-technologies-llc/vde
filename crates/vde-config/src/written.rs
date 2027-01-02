@@ -785,6 +785,30 @@ impl Settings {
                 unless_usual(&self.editor.uses_spaces, &usual.editor.uses_spaces),
             ),
             (
+                ["pdf", "colours"],
+                unless_usual(&self.pdf.colours, &usual.pdf.colours),
+            ),
+            (["pdf", "fit"], unless_usual(&self.pdf.fit, &usual.pdf.fit)),
+            (
+                ["pdf", "layout"],
+                unless_usual(&self.pdf.layout, &usual.pdf.layout),
+            ),
+            (
+                ["pdf", "continues"],
+                unless_usual(
+                    &self.pdf.goes_on_where_it_was,
+                    &usual.pdf.goes_on_where_it_was,
+                ),
+            ),
+            (
+                ["pdf", "shows-sidebar"],
+                unless_usual(&self.pdf.shows_the_side, &usual.pdf.shows_the_side),
+            ),
+            (
+                ["pdf", "sidebar"],
+                unless_usual(&self.pdf.sidebar, &usual.pdf.sidebar),
+            ),
+            (
                 ["terminal", "zoom"],
                 unless_usual(&self.terminal.zoom, &usual.terminal.zoom),
             ),
@@ -1968,14 +1992,15 @@ mod tests {
         Fitting, Flash, FocusRing, Glass, GlobalShortcuts, Hearing, Hiding, Hours, Icons,
         InACorner, InTheMenu, InputCapture, Keyboard, Keyring, LastPart, LetterSpacing, Lid,
         LineSpacing, Magnifier, MagnifierShape, Marking, Motion, Movement, NightLight,
-        Notifications, Numbered, OfDay, Offered, OnDesktop, Opens, OpensAt, OwnText, Pace, Painted,
-        Panel, Part, PenButton, PictureFile, Pictures, Pointer, Power, Powers, Preferences,
-        ProgramSound, QuickMenu, QuickPart, QuickTile, RemoteControl, Resampling, Rest, Rule,
-        Ruled, Screen, ScreenWallpaper, Session, SessionPart, Settings, SideBySide, SidePart,
-        Sorted, Sound, Start, StartButton, StartLists, StartPlace, Strangers, Stroked, SuperAlone,
-        SuperScroll, Switcher, Tasks, Tenths, Terminal, TerminalCursor, TerminalRightClick, Text,
-        Tiles, Time, TipFeel, TitleBars, TitleButtons, Touchpad, Touchscreen, Turns, Typing,
-        Varies, Vpn, Wallpaper, Weather, WeatherPlace, When, WhenEmpty, Windows, X11Scale,
+        Notifications, Numbered, OfDay, Offered, OnDesktop, Opens, OpensAt, OwnText, Pace,
+        PageColours, PageFit, PageLayout, Painted, Panel, Part, Pdf, PenButton, PictureFile,
+        Pictures, Pointer, Power, Powers, Preferences, ProgramSound, QuickMenu, QuickPart,
+        QuickTile, RemoteControl, Resampling, Rest, Rule, Ruled, Screen, ScreenWallpaper, Session,
+        SessionPart, Settings, SideBySide, SidePart, Sorted, Sound, Start, StartButton, StartLists,
+        StartPlace, Strangers, Stroked, SuperAlone, SuperScroll, Switcher, Tasks, Tenths, Terminal,
+        TerminalCursor, TerminalRightClick, Text, Tiles, Time, TipFeel, TitleBars, TitleButtons,
+        Touchpad, Touchscreen, Turns, Typing, Varies, Vpn, Wallpaper, Weather, WeatherPlace, When,
+        WhenEmpty, Windows, X11Scale,
     };
 
     struct Folder(PathBuf);
@@ -2419,6 +2444,14 @@ mod tests {
                 zoom: 150,
                 tab_width: 8,
                 uses_spaces: false,
+            },
+            pdf: Pdf {
+                colours: PageColours::LikeTheDesktop,
+                fit: PageFit::Page,
+                layout: PageLayout::TwoAfterTheCover,
+                goes_on_where_it_was: false,
+                shows_the_side: true,
+                sidebar: Some(260),
             },
             terminal: Terminal {
                 zoom: 120,

@@ -3,6 +3,7 @@ use std::{
     ffi::OsStr,
     fs::{self, File},
     io::{self, Read, Write},
+    net::Shutdown,
     os::{
         fd::{AsFd, BorrowedFd},
         unix::net::UnixStream,
@@ -72,6 +73,47 @@ impl Poured {
 
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 Err(source) => return Err(Error::Broke { source }),
+            }
+        }
+    }
+
+    pub fn read_asleep(&self, into: &mut [u8], patience: Option<Duration>) -> Result<usize> {
+        let until = patience.map(|patience| Instant::now() + patience);
+
+        loop {
+            match (&self.from).read(into) {
+                Ok(length) => return Ok(length),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(source) => return Err(Error::Broke { source }),
+            }
+
+            let left = until.map(|until| until.saturating_duration_since(Instant::now()));
+
+            if left.is_some_and(|left| left.is_zero()) {
+                return Err(Error::Silent);
+            }
+
+            let wait = left.and_then(|left| Timespec::try_from(left).ok());
+
+            match poll(&mut [PollFd::new(&self.from, PollFlags::IN)], wait.as_ref()) {
+                Ok(_) | Err(Errno::INTR) => {}
+
+                Err(errno) => {
+                    return Err(Error::Broke {
+                        source: errno.into(),
+                    });
+                }
+            }
+        }
+    }
+
+    pub fn ends(&self) {
+        match &self.talk {
+            Talk::Apart(hand) => hand.ends(),
+
+            Talk::Here(talk) => {
+                let _ = talk.shutdown(Shutdown::Both);
             }
         }
     }

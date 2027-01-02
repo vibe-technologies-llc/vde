@@ -81,7 +81,7 @@ struct Unheard {
 
 impl Drop for Hand {
     fn drop(&mut self) {
-        let _ = pidfd_send_signal(&self.process, Signal::KILL);
+        self.ends();
     }
 }
 
@@ -116,6 +116,10 @@ impl Hand {
             talk,
             process: process?,
         })
+    }
+
+    pub(crate) fn ends(&self) {
+        let _ = pidfd_send_signal(&self.process, Signal::KILL);
     }
 
     fn at_rest(of: &str) -> Option<Self> {

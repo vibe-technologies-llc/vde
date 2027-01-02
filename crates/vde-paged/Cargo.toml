@@ -1,0 +1,33 @@
+[package]
+name = "vde-paged"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[[example]]
+name = "reads"
+required-features = ["stand-ins"]
+
+[features]
+stand-ins = ["dep:md-5"]
+
+[dependencies]
+hayro.workspace = true
+md-5 = { workspace = true, optional = true }
+parking_lot.workspace = true
+postcard.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+unicode-normalization.workspace = true
+vde-apart.workspace = true
+vde-core.workspace = true
+zeroize = { workspace = true, features = ["serde"] }
+
+[dev-dependencies]
+md-5.workspace = true
+
+[lints]
+workspace = true

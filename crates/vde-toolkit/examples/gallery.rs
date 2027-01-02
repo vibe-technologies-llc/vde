@@ -11,8 +11,9 @@ use vde_toolkit::{
     App, Area, Branch, Button, Calendar, Canvas, Cell, Choice, Chosen, Column, Command, Crumb,
     Desk, Dialog, Drawn, DropDown, Element, Face, FieldEnd, Fold, Folded, Footed, Gathered,
     Greeting, Grid, GridScroll, Ground, Guest, Head, Heading, Item, Keyword, Line, Many, Mixer,
-    MixerPart, Offer, Offers, PasswordPill, Pick, Picks, Piece, Ruled, Said, SecretTyping, Setting,
-    Sign, Stepper, Stroke, Swatch, Tag, Ticked, Tone, Tool, Tools, Tried, Way, Wide, Word,
+    MixerPart, Offer, Offers, PasswordPill, Pick, Picks, Piece, Plane, PlaneMoved, PlaneSpan,
+    Ruled, Said, SecretTyping, Setting, Sign, Stepper, Stroke, Swatch, Tag, Ticked, Tone, Tool,
+    Tools, Tried, Way, Wide, Word,
     document::{Action, Document},
     in_a_card::{self, CardRow},
     render::{
@@ -23,6 +24,7 @@ use vde_toolkit::{
 };
 
 const MANY: usize = 14;
+const SIDE_OF_THE_PLANE: f32 = 900.0;
 const FRUIT: [&str; 3] = ["An apple", "A pear", "A plum"];
 
 struct Gallery {
@@ -54,6 +56,7 @@ struct Gallery {
     mixer: Mixer,
     copies: f64,
     screen: CellPlace,
+    plane: (PlaneSpan, PlaneSpan),
 }
 
 #[derive(Clone, Debug)]
@@ -89,6 +92,7 @@ enum Message {
     Written(String),
     Copies(f64),
     Screen,
+    Plane(PlaneMoved),
 }
 
 impl Gallery {
@@ -527,6 +531,45 @@ impl Gallery {
         }))
     }
 
+    fn plane(&self) -> Element<Message> {
+        const TALL: f32 = 160.0;
+        const SQUARE: f32 = 60.0;
+
+        let (across, down) = self.plane;
+
+        let plane = Element::Plane(Box::new(Plane {
+            key: "squares".to_owned(),
+            name: "Squares".to_owned(),
+            across,
+            down,
+            takes_the_keys: false,
+            pointer: "default",
+            draw: Rc::new(move |rect, on| {
+                let (side, many) = (on.of(SQUARE), (SIDE_OF_THE_PLANE / SQUARE) as usize);
+                let (floor, raised) = (on.wear.floor, on.wear.raised);
+
+                on.fill(rect, floor, 0.0);
+
+                for place in (0..many * many).filter(|place| (place % many + place / many) % 2 == 0)
+                {
+                    let square = vde_toolkit::widgets::Rect::new(
+                        rect.x + (place % many) as f32 * side - across.at as f32,
+                        rect.y + (place / many) as f32 * side - down.at as f32,
+                        side,
+                        side,
+                    );
+
+                    on.fill(square, raised, 0.0);
+                }
+            }),
+            said: Rc::new(|_| Message::Screen),
+            moved: Rc::new(Message::Plane),
+            menu: None,
+        }));
+
+        Element::as_tall_as(TALL, plane)
+    }
+
     fn time(&self) -> Setting<Message> {
         let minutes = (19 * 60 + 15 * self.quarters).rem_euclid(24 * 60);
 
@@ -935,6 +978,8 @@ impl App for Gallery {
             }),
             Element::heading("Letters in a grid, as a terminal shows them"),
             self.letters(),
+            Element::heading("A plane that is moved in both ways"),
+            self.plane(),
             Element::heading("Many of which some are chosen"),
             self.many(),
             Element::Progress(level_drawn),
@@ -1064,6 +1109,24 @@ impl App for Gallery {
 
             Message::Copies(copies) => self.copies = copies,
             Message::Screen => {}
+            Message::Plane(PlaneMoved::Across(across)) => self.plane.0.at = across,
+            Message::Plane(PlaneMoved::Down(down)) => self.plane.1.at = down,
+            Message::Plane(PlaneMoved::Zoomed { .. }) => {}
+
+            Message::Plane(PlaneMoved::Fits(fit)) => {
+                let most = |side: f32| f64::from((SIDE_OF_THE_PLANE * fit.scale - side).max(0.0));
+
+                self.plane = (
+                    PlaneSpan {
+                        most: most(fit.width),
+                        ..self.plane.0
+                    },
+                    PlaneSpan {
+                        most: most(fit.height),
+                        ..self.plane.1
+                    },
+                );
+            }
 
             Message::Written(text) => {
                 self.mixer.write(text);
@@ -1139,6 +1202,7 @@ fn main() -> ExitCode {
             mixer: Mixer::default(),
             copies: 2.0,
             screen: CellPlace::new(),
+            plane: (PlaneSpan::default(), PlaneSpan::default()),
         }),
     )
 }

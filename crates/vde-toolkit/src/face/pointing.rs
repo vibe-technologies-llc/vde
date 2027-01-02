@@ -58,6 +58,7 @@ impl<A: App> Face<A> {
                 is_smooth,
             } => {
                 if self.turns_a_canvas((across, down), is_smooth, now)
+                    || self.zooms_a_plane(down, is_smooth, now)
                     || self.zooms_by_the_wheel(down, now)
                 {
                     return;

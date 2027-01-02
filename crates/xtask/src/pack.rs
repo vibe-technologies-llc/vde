@@ -8,7 +8,7 @@ use xtask::{Error, Result};
 
 use crate::run::lay_the_pointers;
 
-pub const PROGRAMS: [&str; 37] = [
+pub const PROGRAMS: [&str; 38] = [
     "vde-afar",
     "vde-archive",
     "vde-askpass",
@@ -34,6 +34,7 @@ pub const PROGRAMS: [&str; 37] = [
     "vde-lock",
     "vde-notifications",
     "vde-panel",
+    "vde-pdf",
     "vde-portal",
     "vde-seats",
     "vde-secrets",
@@ -47,7 +48,7 @@ pub const PROGRAMS: [&str; 37] = [
     "vde-wallpaper",
     "vde-x11",
 ];
-const PLACES: [(&str, &str); 31] = [
+const PLACES: [(&str, &str); 32] = [
     ("LICENSE", "usr/share/licenses/vde"),
     (
         "crates/vde-widgets/assets/phosphor/LICENSE",
@@ -72,6 +73,7 @@ const PLACES: [(&str, &str); 31] = [
     ("packaging/vde-files.desktop", "usr/share/applications"),
     ("packaging/vde-fonts.desktop", "usr/share/applications"),
     ("packaging/vde-keyring.desktop", "usr/share/applications"),
+    ("packaging/vde-pdf.desktop", "usr/share/applications"),
     ("packaging/vde-settings.desktop", "usr/share/applications"),
     ("packaging/vde-shot.desktop", "usr/share/applications"),
     ("packaging/vde-space.desktop", "usr/share/applications"),
@@ -112,7 +114,7 @@ const RENAMED: [(&str, &str, &str); 6] = [
     ),
 ];
 
-const HAVE_ICONS: [&str; 16] = [
+const HAVE_ICONS: [&str; 17] = [
     "vde-archive",
     "vde-calculator",
     "vde-weather",
@@ -123,6 +125,7 @@ const HAVE_ICONS: [&str; 16] = [
     "vde-files",
     "vde-fonts",
     "vde-keyring",
+    "vde-pdf",
     "vde-settings",
     "vde-shot",
     "vde-space",

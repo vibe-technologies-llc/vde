@@ -42,6 +42,7 @@ mod dialogs;
 mod months;
 mod pads;
 mod panes;
+mod planes;
 mod prompts;
 mod room_to_read;
 mod scales;

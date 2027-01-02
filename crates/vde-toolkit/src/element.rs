@@ -13,9 +13,10 @@ use crate::{
     calendar::months_between,
     dock::Dock,
     greeting::Greeting,
-    grid::Grid,
+    grid::{Celled, Grid},
     news::{Caption, Level, News, Pile},
     picking::{Gives, Picks},
+    plane::Plane,
     previews::Previews,
     prompt::{Answer, Answered, Part, Prompt},
     quick::Quick,
@@ -1020,6 +1021,7 @@ pub enum Element<M> {
     Lettered(Lettered<M>, Box<Self>),
     Editor(Editor<M>),
     Grid(Box<Grid<M>>),
+    Plane(Box<Plane<M>>),
     Quick(Box<Quick<M>>),
     Dock(Box<Dock<M>>),
     Previews(Box<Previews<M>>),
@@ -1326,6 +1328,7 @@ impl<M> fmt::Debug for Element<M> {
                 .finish(),
             Self::Editor(editor) => named("Editor", &editor.key),
             Self::Grid(grid) => named("Grid", &grid.key),
+            Self::Plane(plane) => named("Plane", &plane.key),
             Self::Quick(quick) => match quick.page() {
                 Some(page) => formatter.debug_tuple("Arriving").field(page).finish(),
                 None => named("Quick", quick.name()),
@@ -2204,11 +2207,31 @@ impl<M> Element<M> {
         });
     }
 
-    pub(crate) fn each_grid(&self, done: &mut impl FnMut(&Grid<M>)) {
-        self.each_part(&mut |part| {
-            if let Self::Grid(grid) = part {
-                done(grid);
-            }
+    pub(crate) fn each_grid(&self, done: &mut impl FnMut(Celled<'_, M>)) {
+        self.each_part(&mut |part| match part {
+            Self::Grid(grid) => done(Celled {
+                key: &grid.key,
+                takes_the_keys: grid.takes_the_keys,
+                takes_the_pointer: grid.takes_the_pointer,
+                follows_the_pointer: grid.follows_the_pointer,
+                glides: grid.glides,
+                pointer: grid.pointer,
+                said: &grid.said,
+                moved: None,
+            }),
+
+            Self::Plane(plane) => done(Celled {
+                key: &plane.key,
+                takes_the_keys: plane.takes_the_keys,
+                takes_the_pointer: false,
+                follows_the_pointer: true,
+                glides: true,
+                pointer: plane.pointer,
+                said: &plane.said,
+                moved: Some(&plane.moved),
+            }),
+
+            _ => {}
         });
     }
 }

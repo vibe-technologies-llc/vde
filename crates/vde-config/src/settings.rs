@@ -578,6 +578,46 @@ pub struct Editor {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
+pub enum PageColours {
+    #[default]
+    Original,
+    Dark,
+    LikeTheDesktop,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PageFit {
+    #[default]
+    Width,
+    Page,
+    ActualSize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PageLayout {
+    #[default]
+    One,
+    Two,
+    TwoAfterTheCover,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Pdf {
+    pub colours: PageColours,
+    pub fit: PageFit,
+    pub layout: PageLayout,
+    #[serde(rename = "continues")]
+    pub goes_on_where_it_was: bool,
+    #[serde(rename = "shows-sidebar")]
+    pub shows_the_side: bool,
+    pub sidebar: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum TerminalCursor {
     #[default]
     Block,
@@ -776,6 +816,7 @@ pub struct Settings {
     pub powers: Powers,
     pub files: Files,
     pub editor: Editor,
+    pub pdf: Pdf,
     pub terminal: Terminal,
     pub tasks: Tasks,
     pub pictures: Pictures,
@@ -1037,6 +1078,19 @@ impl Default for Touchpad {
             drags_after_a_tap: true,
             clicks: Clicks::ByFingers,
             rests_while_typing: true,
+        }
+    }
+}
+
+impl Default for Pdf {
+    fn default() -> Self {
+        Self {
+            colours: PageColours::default(),
+            fit: PageFit::default(),
+            layout: PageLayout::default(),
+            goes_on_where_it_was: true,
+            shows_the_side: false,
+            sidebar: None,
         }
     }
 }
@@ -1561,6 +1615,7 @@ impl Default for Settings {
             powers: Powers::default(),
             files: Files::default(),
             editor: Editor::default(),
+            pdf: Pdf::default(),
             terminal: Terminal::default(),
             tasks: Tasks::default(),
             pictures: Pictures::default(),

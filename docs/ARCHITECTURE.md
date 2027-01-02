@@ -30,7 +30,7 @@ vde-dm                root: checks passwords, starts sessions
         └── vde-x11             replaceable; starts Xwayland once a program wants it
 
 vde-editor, vde-files           applications like any other, as are vde-settings, vde-keyring, vde-disks, vde-space, vde-tasks, vde-view,
-                                vde-calculator, vde-weather, vde-camera, vde-archive, vde-fetch, vde-fonts and vde-terminal
+                                vde-calculator, vde-weather, vde-camera, vde-archive, vde-fetch, vde-fonts, vde-pdf and vde-terminal
 vde-shot                        started for each picture of the screen, and to mark one
 vde-cast                        started for each screen or window that a program is shown
 vde-film                        started for each film of the screen
@@ -1660,6 +1660,20 @@ reader at the latest. A program that unpacks calls
 `reads_apart` first in its `main`; one that does not reads by itself. The tests of `vde-packing` shut every reader in, so that a
 decoder that comes to need more of the system fails them. Making an archive decodes nothing and stays in the program.
 
+**A PDF document is read by a process of its own for as long as it is open** (`vde-paged`, `pouring.rs` of `vde-apart`). It is shut in as above, gets the open file and the password, and
+opens, draws and reads pages with `hayro`, which is Rust alone. The window asks for what it needs just now, nearest first: what is in sight roughly, then sharp, then the
+words and links there, then the pages beside. Each asking takes the place of the one before, so nothing is drawn that was scrolled past. A page larger than
+about 2.6 million pixels comes in pieces of 1024. At most four threads draw, and the one that seeks words lets every page go first. The sizes of all pages
+come with the opening, so the length of the document is right from the start, and its contents follow. A page on which the process ends, or which takes more than twenty seconds,
+is tried once more by a new one and then shown as one that cannot be; the others stay. The window checks the size of every picture, and that a link leads to a page that
+is there, or to the web or an address of mail, before it follows it. Files of more than 1 GiB are refused. The tests of `vde-paged` shut every reader in.
+
+**Dark pages are drawn dark**, not turned round afterwards: each colour keeps its hue and its lightness is mirrored between the dark paper and the ink, and pictures
+keep their colours. On white paper a mark is multiplied into the picture of the page (`marking.rs` of `vde-pdf`), so that the letters below it stay black.
+
+**Where a document was left** is kept in `vde/pdf-places` of the state folder, for the last 400 files, readable by the person alone: the page, the spot on it and the zoom. A file
+that is written anew while it is open is read by a second process, and takes the place of the first once it is whole.
+
 **What is looked at comes back without a copy.** The program makes memory by `memfd_create`, forbids it to grow or shrink and hands
 it over with the file. The process decodes straight into it (`Pages` of `vde-vk`, the one crate that may map memory), with huge
 pages where the kernel gives them, and a thread beside the decoder has the pages of a large picture made ready ahead of it, which
@@ -1877,6 +1891,9 @@ the shell and applications    bins
         ├── vde-theme         colours, light and dark
         └── vde-aloud         a tree of what a window shows, told to screen readers over AT-SPI2
 vde-fetch             bin: downloads, over vde-fetching
+vde-pdf               bin: PDF documents read in tabs
+  └── vde-paged           a PDF document read and drawn by a process that can do nothing else; no window
+        └── vde-apart           (below)
 vde-terminal          bin: shells in tabs, each in a grid of letters
   ├── vde-pty             a pseudo-terminal, the program in it, and the scripts by which a shell marks its prompts
   ├── vde-vt              what a terminal is told, and the lines and the screen that come of it; no drawing
@@ -2564,6 +2581,9 @@ Its look is vibeterm's, and its parts can be taken one by one.
   grid takes every key but the application's own shortcuts, with its release, and neither the press nor the release of such a
   shortcut, and says what happens in letters (`GridSaid`): how many fit, a
   key, a paste, the pointer, the wheel and the bar.
+- **`Element::Plane` is something larger than its place that the application draws itself**, such as the pages of a document. The application owns where it is and how large it is
+  (`PlaneSpan`), and draws only what is in sight. The toolkit gives it both scrollbars, the keys and the pointer in pixels (`GridSaid`, as a grid has), and says through `PlaneMoved`
+  how much is seen, where a bar was pulled to, and how far Ctrl and the wheel zoom at the pointer, glided as a wheel is.
 - **What changes faster than it can be shown is read when a frame is due** (`App::catches_up`). The window asks only once the last frame was
   taken, so a flood costs no more than a look a frame, and a window nobody sees costs none.
 - **A row of an editor that needs it is set as a whole** (`editor/set.rs`): one with letters of a joining script or one read

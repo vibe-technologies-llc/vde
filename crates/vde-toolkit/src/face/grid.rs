@@ -1,25 +1,54 @@
-use std::time::{Duration, Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
-use vde_core::KeyEvent;
+use vde_core::{KeyEvent, Modifiers};
 use vde_wayland::PointerButton;
 use vde_widgets::named;
 
 use super::{Face, Holding};
 use crate::{
     app::App,
-    grid::{Grid, GridAt, GridSaid, LaidGrid},
+    element::Turned,
+    grid::{GridAt, GridSaid, LaidGrid},
     page::Deed,
+    plane::{LaidPlane, PlaneMoved},
 };
 
 const DRAGS_EVERY: Duration = Duration::from_millis(30);
+const FIRST_STEP: Duration = Duration::from_millis(8);
+
+struct Held<M> {
+    takes_the_pointer: bool,
+    follows_the_pointer: bool,
+    glides: bool,
+    pointer: &'static str,
+    said: Turned<M, GridSaid>,
+    moved: Option<Turned<M, PlaneMoved>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Zooming {
+    who: u64,
+    left: f32,
+    last: Instant,
+}
 
 impl<A: App> Face<A> {
-    fn grid_of(&self, who: u64) -> Option<Grid<A::Message>> {
+    fn grid_of(&self, who: u64) -> Option<Held<A::Message>> {
         let mut found = None;
 
         self.view_in_use().each_grid(&mut |grid| {
-            if named(("grid", &grid.key)) == who {
-                found = Some(grid.clone());
+            if named(("grid", grid.key)) == who {
+                found = Some(Held {
+                    takes_the_pointer: grid.takes_the_pointer,
+                    follows_the_pointer: grid.follows_the_pointer,
+                    glides: grid.glides,
+                    pointer: grid.pointer,
+                    said: Rc::clone(grid.said),
+                    moved: grid.moved.cloned(),
+                });
             }
         });
         found
@@ -29,8 +58,26 @@ impl<A: App> Face<A> {
         self.page.grids.iter().find(|grid| grid.who == who)
     }
 
+    fn laid_plane(&self, who: u64) -> Option<&LaidPlane> {
+        self.page.planes.iter().find(|plane| plane.who == who)
+    }
+
     fn spot_in_the_cells(&self, who: u64) -> Option<GridAt> {
-        Some(self.laid(who)?.at(self.pointed?, self.keys_held))
+        let (at, held) = (self.pointed?, self.keys_held);
+
+        match self.laid(who) {
+            Some(laid) => Some(laid.at(at, held)),
+            None => Some(self.laid_plane(who)?.at(at, held)),
+        }
+    }
+
+    fn tell_the_plane(&mut self, who: u64, moved: PlaneMoved, now: Instant) -> bool {
+        let Some(said) = self.grid_of(who).and_then(|grid| grid.moved) else {
+            return false;
+        };
+
+        self.say(said(moved), now);
+        true
     }
 
     fn tell_the_cells(&mut self, who: u64, said: GridSaid, now: Instant) -> bool {
@@ -117,7 +164,8 @@ impl<A: App> Face<A> {
             return;
         };
 
-        let is_past = self.laid(who).is_some_and(|laid| laid.is_past(point));
+        let is_past = self.laid(who).is_some_and(|laid| laid.is_past(point))
+            || self.laid_plane(who).is_some_and(|laid| laid.is_past(point));
 
         if !is_past {
             self.drags_at = None;
@@ -197,10 +245,10 @@ impl<A: App> Face<A> {
         let Some(who) = self.cells_below() else {
             return false;
         };
-        let (Some(at), Some(laid)) = (self.spot_in_the_cells(who), self.laid(who)) else {
+        let Some(at) = self.spot_in_the_cells(who) else {
             return false;
         };
-        let (wide, tall) = laid.cell;
+        let (wide, tall) = self.laid(who).map_or((1.0, 1.0), |laid| laid.cell);
 
         let said = GridSaid::Wheeled {
             at,
@@ -261,6 +309,16 @@ impl<A: App> Face<A> {
         scrolled: f32,
         now: Instant,
     ) -> bool {
+        for laid in self.page.planes.clone() {
+            if laid.down == Some(place) {
+                return self.tell_the_plane(laid.who, PlaneMoved::Down(scrolled.into()), now);
+            }
+
+            if laid.across == Some(place) {
+                return self.tell_the_plane(laid.who, PlaneMoved::Across(scrolled.into()), now);
+            }
+        }
+
         let laid = self
             .page
             .grids
@@ -291,11 +349,104 @@ impl<A: App> Face<A> {
             self.tell_the_cells(who, GridSaid::Fits(fit), now);
         }
 
+        let planes: Vec<_> = self
+            .page
+            .planes
+            .iter()
+            .map(|laid| (laid.who, laid.fit()))
+            .filter(|(who, fit)| self.planes_told.get(who) != Some(fit))
+            .collect();
+
+        for (who, fit) in planes {
+            self.planes_told.insert(who, fit);
+            self.tell_the_plane(who, PlaneMoved::Fits(fit), now);
+        }
+
+        if self.planes_told.len() > self.page.planes.len() {
+            let page = &self.page;
+
+            self.planes_told
+                .retain(|who, _| page.planes.iter().any(|laid| laid.who == *who));
+        }
+
         if self.fits_told.len() > self.page.grids.len() {
             let page = &self.page;
 
             self.fits_told
                 .retain(|who, _| page.grids.iter().any(|laid| laid.who == *who));
+        }
+    }
+
+    pub(super) fn zooms_a_plane(&mut self, down: f64, is_smooth: bool, now: Instant) -> bool {
+        const LINES_OF_A_NOTCH: f64 = 3.0;
+
+        if !self.keys_held.has(Modifiers::CONTROL) || self.over.is_some() {
+            return false;
+        }
+
+        let Some(who) = self
+            .cells_below()
+            .filter(|who| self.laid_plane(*who).is_some())
+        else {
+            return false;
+        };
+        let notches = (-down / LINES_OF_A_NOTCH) as f32;
+
+        self.rests();
+
+        if is_smooth || !self.can_zoom_evenly() {
+            self.zoom_the_plane(who, notches, now);
+            return true;
+        }
+
+        let left = self
+            .zooming
+            .take()
+            .filter(|zooming| zooming.who == who && zooming.left * notches > 0.0)
+            .map_or(0.0, |zooming| zooming.left);
+
+        self.zooming = Some(Zooming {
+            who,
+            left: left + notches,
+            last: now.checked_sub(FIRST_STEP).unwrap_or(now),
+        });
+        self.zoom_on(now);
+        true
+    }
+
+    fn can_zoom_evenly(&self) -> bool {
+        !self.is_still && !self.settled.glides_in.is_zero()
+    }
+
+    fn zoom_the_plane(&mut self, who: u64, notches: f32, now: Instant) {
+        if let Some(at) = self.spot_in_the_cells(who).map(|at| at.pixels) {
+            self.tell_the_plane(who, PlaneMoved::Zoomed { at, notches }, now);
+        }
+    }
+
+    pub(super) fn zoom_on(&mut self, now: Instant) {
+        const LEAST: f32 = 0.02;
+
+        let Some(Zooming { who, left, last }) = self.zooming.take() else {
+            return;
+        };
+        let gone = now.saturating_duration_since(last).as_secs_f32();
+        let share = 1.0 - (-gone / self.settled.glides_in.as_secs_f32().max(f32::EPSILON)).exp();
+
+        let step = if left.abs() * (1.0 - share) < LEAST {
+            left
+        } else {
+            left * share
+        };
+
+        self.zoom_the_plane(who, step, now);
+
+        if step != left {
+            self.zooming = Some(Zooming {
+                who,
+                left: left - step,
+                last: now,
+            });
         }
     }
 

@@ -42,6 +42,7 @@ use self::{
     branching::Branching,
     dialog::Front,
     editor::{CarriedText, Clicked, Unit, is_for_an_editor},
+    grid::Zooming,
     hanging::{HeldOver, Pulled},
     nearing::Nearing,
     peeking::Peeking,
@@ -70,6 +71,7 @@ use crate::{
         AROUND, AROUND_A_DOCK, Among, BarOf, Canvases, Deed, Easel, Field, Fields, Look, Marked,
         Page, Regions, Turns, Widened, who_answers, who_of_an_area,
     },
+    plane::PlaneFit,
     words,
 };
 
@@ -295,6 +297,8 @@ pub struct Face<A: App> {
     editors: Viewports,
     rows: KeptRows,
     fits_told: HashMap<u64, GridFit>,
+    planes_told: HashMap<u64, PlaneFit>,
+    zooming: Option<Zooming>,
     pub awaits_its_size: bool,
     pointed_cells: Option<u64>,
     pub cells: Vec<PlacedCells>,
@@ -477,6 +481,8 @@ impl<A: App> Face<A> {
             editors: Viewports::new(),
             rows: KeptRows::default(),
             fits_told: HashMap::new(),
+            planes_told: HashMap::new(),
+            zooming: None,
             awaits_its_size: false,
             pointed_cells: None,
             cells: Vec::new(),
@@ -794,6 +800,7 @@ impl<A: App> Face<A> {
         let moving = (self.changing.is_some()
             || self.speed.is_some()
             || self.glide.is_some()
+            || self.zooming.is_some()
             || self.is_nearing()
             || self.afloat.is_gliding())
         .then_some(now);
@@ -853,6 +860,7 @@ impl<A: App> Face<A> {
         self.lets_go_of_what_is_rested_on(now);
         self.coast(now);
         self.glide_on(now);
+        self.zoom_on(now);
         self.near(now);
         self.step_on(now);
         self.drag_on(now);
@@ -1635,7 +1643,7 @@ impl<A: App> Face<A> {
         let mut grids_without_them = Vec::new();
 
         view.each_grid(&mut |grid| {
-            let who = vde_widgets::named(("grid", &grid.key));
+            let who = vde_widgets::named(("grid", grid.key));
 
             if grid.takes_the_keys {
                 keeper = Some(who);

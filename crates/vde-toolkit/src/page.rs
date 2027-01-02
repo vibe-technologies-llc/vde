@@ -20,6 +20,7 @@ mod news;
 mod offers;
 mod pads;
 mod parted;
+mod plane;
 mod plates;
 mod previews;
 mod prompts;
@@ -87,6 +88,7 @@ use crate::{
     heard::{Hearing, Label, said_and_chord},
     news::{Lift, Pile},
     picking::{Gives, Listed},
+    plane::LaidPlane,
     previews::Peek,
     words,
 };
@@ -450,6 +452,7 @@ pub struct Page<M> {
     pub chosen_spots: Vec<u64>,
     pub areas: Vec<Placed>,
     pub grids: Vec<LaidGrid>,
+    pub planes: Vec<LaidPlane>,
     pub turned: Turns,
     pub scrolled: f32,
     pub most: f32,
@@ -490,6 +493,7 @@ struct Pen<'a, 'b, M> {
     zooms: Vec<(Rect, Turned<M, Zoom>)>,
     areas: Vec<Placed>,
     grids: Vec<LaidGrid>,
+    planes: Vec<LaidPlane>,
     turned: Turns,
     is_in_a_table: bool,
     is_dimmed: bool,
@@ -638,6 +642,7 @@ impl<M> Default for Page<M> {
             chosen_spots: Vec::new(),
             areas: Vec::new(),
             grids: Vec::new(),
+            planes: Vec::new(),
             turned: Turns::new(),
             scrolled: 0.0,
             most: 0.0,
@@ -751,6 +756,7 @@ impl<M: Clone + 'static> Page<M> {
             zooms: Vec::new(),
             areas: Vec::new(),
             grids: Vec::new(),
+            planes: Vec::new(),
             turned: Turns::new(),
             is_in_a_table: false,
             is_dimmed: false,
@@ -794,7 +800,7 @@ impl<M: Clone + 'static> Page<M> {
         let (easels, marks, zooms, holds) = (pen.easels, pen.marks, pen.zooms, pen.holds);
         let (cards, begins, ticks) = (pen.cards, pen.begins, pen.ticks);
         let (areas, miniatures, turned) = (pen.areas, pen.miniatures, pen.turned);
-        let (chosen_spots, grids) = (pen.chosen_spots, pen.grids);
+        let (chosen_spots, grids, planes) = (pen.chosen_spots, pen.grids, pen.planes);
         let (main, prompt) = (pen.main, pen.prompt);
 
         on.clip_to(outer);
@@ -822,6 +828,7 @@ impl<M: Clone + 'static> Page<M> {
             chosen_spots,
             areas,
             grids,
+            planes,
             turned,
             scrolled,
             most,
@@ -1629,6 +1636,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             Element::Editor(editor) => self.draw_editor(editor, rect),
             Element::Grid(grid) => self.draw_grid(grid, rect),
+            Element::Plane(plane) => self.draw_a_plane(plane, rect),
             Element::Quick(quick) => self.draw_quick(quick, rect, who),
             Element::Dock(dock) => self.draw_a_dock(dock, rect),
             Element::Previews(previews) => self.draw_the_previews(previews, rect),
@@ -1662,7 +1670,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     Some((_, easel)) => Some(easel.view),
                     None => matches!(
                         below.bare(),
-                        Element::Editor(_) | Element::Grid(_) | Element::Stroked(..)
+                        Element::Editor(_)
+                            | Element::Grid(_)
+                            | Element::Plane(_)
+                            | Element::Stroked(..)
                     )
                     .then_some(rect),
                 };
@@ -4407,6 +4418,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::MutedTrack(..)
         | Element::Editor(_)
         | Element::Grid(_)
+        | Element::Plane(_)
         | Element::Spread
         | Element::Ruled(..)
         | Element::Progress(_)
@@ -4529,6 +4541,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Answered(answered) => prompts::tall_of_the_answered(answered, width, measure),
         Element::Answer(_) => row(prompts::ANSWER),
         Element::Parts(..) => prompts::tall_of_the_parts(measure),
+        Element::Plane(_) => 0.0,
         Element::Grid(grid) => grid.tall.map_or(0.0, |tall| measure.of(tall)),
         Element::Editor(editor) => editor.tall.map_or(0.0, |tall| measure.of(tall)),
         Element::Low(most, _, inner) => tall(inner, width, measure).min(measure.of(*most)),
@@ -4892,7 +4905,8 @@ pub fn stretches<M>(element: &Element<M>) -> bool {
         | Element::Prompt(_)
         | Element::Halves(_)
         | Element::Filling(_)
-        | Element::Canvas(_) => true,
+        | Element::Canvas(_)
+        | Element::Plane(_) => true,
 
         Element::Answered(answered) => stretches(&answered.body),
 

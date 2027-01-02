@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=PDF Reader
+GenericName=Document Viewer
+Comment=Read PDF documents
+Exec=/usr/lib/vde/vde-pdf %F
+TryExec=/usr/lib/vde/vde-pdf
+Icon=vde-pdf
+Categories=Office;Viewer;
+MimeType=application/pdf;
+StartupNotify=true

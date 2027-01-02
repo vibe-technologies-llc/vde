@@ -294,6 +294,9 @@ thin rails, and lie flat.
   marker by one part in a hundred, with Shift by ten.
 - **Letters in a grid** (`Element::Grid`) fill what is left of a window on a ground of their own, 8 from its edges. The block of the cursor is an outline where
   the window has not the keys.
+- **Pages of a document** (`Element::Plane`) lie on `floor`, 16 from its edges and 12 apart, with a thin `line` and a soft shade. They are paper: white whatever the theme, until
+  the person chooses dark pages. A page that is not drawn sharp yet is shown blurred, never empty where a small picture of it is there, and nothing moves as it becomes sharp. What is found has the tint of `warning`,
+  the one that is gone to a stronger one with an edge, and what is chosen that of the accent; on white paper both are as bright as the paper, and the letters stay black.
 - **Nothing here yet**: an icon, a bold line, and a quiet one that says what will come here or what to do.
 - **A message** of a program stands at the foot of its window, in the middle, over nothing that is pressed. A click on it puts it away.
 - **What a window works on** shows in its foot (`Ground::Foot`, a line above it): what is done, how far it is and how long it takes, with Cancel at the end. What is

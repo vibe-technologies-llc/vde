@@ -5,7 +5,10 @@ use vde_render::{CellPlace, Cells, PlacedCells};
 use vde_wayland::PointerButton;
 use vde_widgets::Rect;
 
-use crate::element::{Menus, Pen, Turned};
+use crate::{
+    element::{Menus, Pen, Turned},
+    plane::PlaneMoved,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GridFit {
@@ -96,6 +99,17 @@ pub struct Grid<M> {
     pub menu: Option<Menus<M>>,
     pub over: Option<Pen>,
     pub aloud: Option<Rc<dyn Fn() -> GridAloud>>,
+}
+
+pub(crate) struct Celled<'a, M> {
+    pub key: &'a str,
+    pub takes_the_keys: bool,
+    pub takes_the_pointer: bool,
+    pub follows_the_pointer: bool,
+    pub glides: bool,
+    pub pointer: &'static str,
+    pub said: &'a Turned<M, GridSaid>,
+    pub moved: Option<&'a Turned<M, PlaneMoved>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

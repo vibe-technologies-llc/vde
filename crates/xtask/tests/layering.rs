@@ -444,6 +444,21 @@ const ALLOWED: Allowed<'static> = &[
         ],
     ),
     (
+        "vde-pdf",
+        &[
+            "vde-apart",
+            "vde-core",
+            "vde-dates",
+            "vde-paged",
+            "vde-picture",
+            "vde-programs",
+            "vde-toolkit",
+            "vde-words",
+            "vde-words-build",
+            "vde-work",
+        ],
+    ),
+    (
         "vde-portal",
         &[
             "vde-config",
@@ -666,6 +681,7 @@ const ALLOWED: Allowed<'static> = &[
     ("vde-edid", &[]),
     ("vde-pace", &[]),
     ("vde-packing", &["vde-apart", "vde-core"]),
+    ("vde-paged", &["vde-apart", "vde-core"]),
     ("vde-apart", &["vde-core"]),
     ("vde-picture", &["vde-apart", "vde-color", "vde-core"]),
     ("vde-seat", &[]),
@@ -746,7 +762,7 @@ fn the_graph_reaches_only_crates_it_places() {
     }
 }
 
-const PROCESSES: [&str; 38] = [
+const PROCESSES: [&str; 39] = [
     "vde-afar",
     "vde-archive",
     "vde-askpass",
@@ -772,6 +788,7 @@ const PROCESSES: [&str; 38] = [
     "vde-lock",
     "vde-notifications",
     "vde-panel",
+    "vde-pdf",
     "vde-pointers",
     "vde-portal",
     "vde-seats",
