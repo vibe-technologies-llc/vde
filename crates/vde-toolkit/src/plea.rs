@@ -3,23 +3,21 @@ use std::rc::Rc;
 use vde_widgets::{Icon, Ink, Rect, Size, mixed};
 
 use crate::{
-    element::{Area, Drawn, Element, Ground, Room, Text, Tick, Tone},
-    prompt::{Answer, Answered, Emblem, Prompt},
+    element::{Area, Drawn, Element, Ground, Room, Text, Tone, Way},
+    prompt::{Answer, Answered, Emblem, OnTheFoot, Prompt},
 };
 
-const EMBLEM: f32 = 32.0;
+const PICTURE: f32 = 32.0;
+const EMBLEM: f32 = 34.0;
 
 #[derive(Clone)]
 pub struct Plea<M> {
-    pub icon: Icon,
-    pub heading: String,
     pub emblem: Emblem,
     pub title: String,
     pub about: Vec<String>,
     pub within: Vec<Element<M>>,
-    pub tick: Option<Tick<M>>,
+    pub aside: Option<OnTheFoot<M>>,
     pub answers: Vec<Answer<M>>,
-    pub closes: M,
 }
 
 impl<M> From<Plea<M>> for Prompt<M> {
@@ -27,14 +25,9 @@ impl<M> From<Plea<M>> for Prompt<M> {
         let head = Element::asked(plea.emblem, plea.title, plea.about);
         let body = spaced([head].into_iter().chain(plea.within).collect());
 
-        let view = Answered {
-            body,
-            tick: plea.tick,
-            answers: plea.answers,
-            is_careful: false,
-        };
+        let view = Answered::asking(body, plea.answers).with_aside(plea.aside);
 
-        Self::of(plea.icon, plea.heading, view.into(), plea.closes)
+        Self::of(view.into())
     }
 }
 
@@ -65,9 +58,18 @@ impl<M> Element<M> {
                 before: BESIDE_THE_EMBLEM,
                 ..Room::default()
             },
-            Box::new(Self::close(std::iter::once(title).chain(about).collect())),
+            Box::new(Self::Several(
+                Way::Flush,
+                std::iter::once(title).chain(about).collect(),
+            )),
         );
-        let parts = vec![Self::emblem(emblem, EMBLEM), told];
+        let side = if matches!(emblem, Emblem::Picture(_)) {
+            PICTURE
+        } else {
+            EMBLEM
+        };
+
+        let parts = vec![Self::emblem(emblem, side), told];
 
         if is_alone {
             Self::row(parts)
@@ -86,8 +88,8 @@ impl<M> Element<M> {
             tall: side,
             draw: Rc::new(move |whole, on| {
                 const OF_THE_SIDE: f32 = 0.56;
-                const CHOSEN: f32 = 0.2;
-                const DANGER: f32 = 0.13;
+                const TINTED: f32 = 0.15;
+                const ROUND: f32 = 0.27;
 
                 let wear = *on.wear;
                 let across = on.of(side);
@@ -98,12 +100,18 @@ impl<M> Element<M> {
                 };
 
                 let (ground, ink) = if matches!(emblem, Emblem::Danger(_)) {
-                    (mixed(wear.ground, wear.danger, DANGER), wear.danger)
+                    (mixed(wear.ground, wear.danger, TINTED), wear.danger)
                 } else {
-                    (mixed(wear.ground, wear.accent, CHOSEN), wear.accent_ink)
+                    (mixed(wear.ground, wear.accent, TINTED), wear.accent_ink)
                 };
 
-                on.fill(round, ground, across / 2.0);
+                let radius = if matches!(emblem, Emblem::Letters(_)) {
+                    across / 2.0
+                } else {
+                    (across * ROUND).round()
+                };
+
+                on.fill(round, ground, radius);
 
                 match &emblem {
                     Emblem::Sign(icon) | Emblem::Danger(icon) => {
@@ -118,6 +126,19 @@ impl<M> Element<M> {
                 }
             }),
         })
+    }
+
+    pub fn named_in_the_question(items: Vec<Self>) -> Self {
+        const WITHIN_AN_ITEM: f32 = 11.0;
+
+        Self::with_room(
+            Room {
+                before: -WITHIN_AN_ITEM,
+                after: -WITHIN_AN_ITEM,
+                ..Room::default()
+            },
+            Self::close(items),
+        )
     }
 
     pub(crate) fn quoted(lines: &[String]) -> Self {
@@ -178,23 +199,26 @@ impl<M> Element<M> {
 }
 
 pub fn spaced<M>(all: Vec<Element<M>>) -> Element<M> {
+    const BELOW_THE_HEAD: f32 = 6.0;
     const MORE: f32 = 2.0;
 
     Element::column(
         all.into_iter()
             .enumerate()
             .map(|(place, element)| {
-                if place == 0 {
-                    element
-                } else {
-                    Element::Around(
-                        Room {
-                            above: MORE,
-                            ..Room::default()
-                        },
-                        Box::new(element),
-                    )
-                }
+                let above = match place {
+                    0 => return element,
+                    1 => BELOW_THE_HEAD,
+                    _ => MORE,
+                };
+
+                Element::Around(
+                    Room {
+                        above,
+                        ..Room::default()
+                    },
+                    Box::new(element),
+                )
             })
             .collect(),
     )
@@ -207,29 +231,26 @@ mod tests {
     use super::Plea;
     use crate::{
         element::Element,
-        prompt::{Answer, Emblem},
+        prompt::{Answer, Emblem, OnTheFoot},
     };
 
     #[test]
     fn a_plea_says_what_it_is_who_asks_and_what_can_be_answered() {
         let plea = Plea {
-            icon: Icon::Shield,
-            heading: "Permission".to_owned(),
             emblem: Emblem::Sign(Icon::Shield),
             title: "May it?".to_owned(),
             about: Vec::new(),
             within: Vec::new(),
-            tick: None,
+            aside: Some(OnTheFoot::Said("Nora".to_owned())),
             answers: vec![
                 Answer::quiet("No", 0),
                 Answer::quiet("Always", 1),
                 Answer::main("Once", Some(2)),
             ],
-            closes: 0,
         };
         let shown = format!("{:?}", Element::from(plea));
-        let places = ["Permission", "May it?", "\"No\"", "\"Always\"", "\"Once\""]
-            .map(|part| shown.find(part));
+        let places =
+            ["May it?", "Nora", "\"No\"", "\"Always\"", "\"Once\""].map(|part| shown.find(part));
 
         assert!(places.iter().all(Option::is_some), "{shown}");
         assert!(places.is_sorted(), "{shown}");

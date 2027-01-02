@@ -91,8 +91,6 @@ impl SigningIn {
             .then(|| Element::went_wrong(words::that_was_not_it()));
 
         Plea {
-            icon: Icon::Shield,
-            heading: words::vpn().to_owned(),
             emblem: Emblem::Sign(Icon::Shield),
             title: match &self.trouble {
                 Some(_) => words::not_signed_in_to(&self.name),
@@ -100,7 +98,7 @@ impl SigningIn {
             },
             about: self.said.iter().chain(&self.trouble).cloned().collect(),
             within: fields.chain(wrong).collect(),
-            tick: None,
+            aside: None,
             answers: vec![
                 Answer::quiet(common::cancel(), Message::NotNow),
                 Answer::main(
@@ -111,7 +109,6 @@ impl SigningIn {
                     self.may_answer().then_some(Message::Answer),
                 ),
             ],
-            closes: Message::NotNow,
         }
         .into()
     }

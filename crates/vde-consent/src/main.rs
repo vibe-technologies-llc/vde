@@ -34,12 +34,12 @@ use vde_status::{
     Consent, Heard, KeyStands, KeyWink, Mood, Person, Reply, VpnSignIn, WebSignIn, keep_the_tunnels,
 };
 use vde_toolkit::{
-    Answer, App, Area, Command, Desk, Drawn, Element, Emblem, Ground, Heeded, Input, Menus, Place,
+    Answer, App, Command, Desk, Drawn, Element, Heeded, Input, Offer, Offers, OnTheFoot, Place,
     Plea, Post, Room, SecretTyping, Text, Tone,
     config::Settings,
     theme::Appearance,
     wayland::OpenWindows,
-    widgets::{Entry, Icon, Measure, Rect, Size},
+    widgets::{Icon, Measure, Rect, Size},
 };
 use vde_words::common;
 use vde_work::{
@@ -50,7 +50,7 @@ use vde_work::{
 use crate::{
     by_key::ByKey,
     error::{Error, Result},
-    parts::{caps_lock_turned, letters_of},
+    parts::caps_lock_turned,
 };
 
 const SECRET: &str = "secret";
@@ -339,7 +339,7 @@ impl Asking {
     fn touched(&self) -> Option<Element<Message>> {
         let finger = self.finger.as_ref().filter(|_| !self.prefers_typing)?;
 
-        Some(card(
+        Some(touch(
             "finger",
             (Icon::Fingerprint, finger.stands == ForAFinger::Missed),
             words::touch_the_reader(),
@@ -351,7 +351,7 @@ impl Asking {
         let is_wanted = !self.prefers_typing || self.by_key.asks_the_pin();
         let shown = self.by_key.card().filter(|_| is_wanted)?;
 
-        Some(card(
+        Some(touch(
             "key",
             (Icon::Key, shown.has_missed),
             shown.text,
@@ -409,131 +409,53 @@ impl Asking {
         }
     }
 
-    fn who(&self) -> Option<Element<Message>> {
-        const FACE: f32 = 32.0;
-        const BESIDE_THE_FACE: f32 = 4.0;
-        const LIT: f32 = 6.0;
-
+    fn who(&self) -> Option<OnTheFoot<Message>> {
         let Some(person) = self.people.get(self.person) else {
-            let number = self.waiting_for?;
-            let told = Element::close(vec![
-                Element::text(words::user_numbered(number)),
-                Element::Text(Text {
-                    text: words::administrator().to_owned(),
-                    size: Size::Small,
-                    tone: Tone::Faint,
-                    is_bold: false,
-                }),
-            ]);
-            let row = Element::row(vec![
-                Element::Around(
-                    Room {
-                        after: BESIDE_THE_FACE,
-                        ..Room::default()
-                    },
-                    Box::new(Element::emblem(Emblem::Sign(Icon::Person), FACE)),
-                ),
-                told,
-            ]);
-
-            return Some(row);
-        };
-        let can_be_another = self.people.len() > 1;
-        let role = if person.called != person.name {
-            words::administrator_as(&person.name)
-        } else {
-            words::administrator().to_owned()
+            return self
+                .waiting_for
+                .map(|number| OnTheFoot::Said(words::user_numbered(number)));
         };
 
-        let told = Element::close(vec![
-            Element::text(person.called.clone()),
-            Element::Text(Text {
-                text: role,
-                size: Size::Small,
-                tone: Tone::Faint,
-                is_bold: false,
-            }),
-        ]);
-        let chevron = Element::Drawn(Drawn {
-            wide: Some(13.0),
-            tall: 13.0,
-            draw: Rc::new(|whole, on| {
-                on.icon_within(whole, 13.0, Icon::Down, on.wear.faint, on.wear.ground);
-            }),
-        });
+        if self.people.len() == 1 {
+            return Some(OnTheFoot::Said(person.called.clone()));
+        }
 
-        let row = Element::row(
-            [
-                Element::Around(
-                    Room {
-                        after: BESIDE_THE_FACE,
-                        ..Room::default()
-                    },
-                    Box::new(Element::emblem(
-                        Emblem::Letters(letters_of(&person.called)),
-                        FACE,
-                    )),
-                ),
-                told,
-            ]
-            .into_iter()
-            .chain(can_be_another.then_some(Element::Spread))
-            .chain(can_be_another.then_some(chevron))
-            .collect(),
-        );
-
-        let names: Vec<(String, String)> = self
+        let all = self
             .people
             .iter()
-            .map(|person| {
-                let about = if person.called != person.name {
-                    person.name.clone()
+            .enumerate()
+            .map(|(place, person)| {
+                let has_a_namesake = self
+                    .people
+                    .iter()
+                    .filter(|other| other.called == person.called)
+                    .nth(1)
+                    .is_some();
+
+                let text = if has_a_namesake {
+                    words::person_named_as(&person.called, &person.name)
                 } else {
-                    String::new()
+                    person.called.clone()
                 };
 
-                (person.called.clone(), about)
+                Offer {
+                    text,
+                    picture: None,
+                    means: Message::As(place),
+                }
             })
             .collect();
-        let chosen = self.person;
 
-        let menu: Menus<Message> = Rc::new(move || {
-            let entries = names
-                .iter()
-                .enumerate()
-                .map(|(place, (called, about))| Entry {
-                    means: Message::As(place),
-                    icon: if place == chosen {
-                        Icon::Check
-                    } else {
-                        Icon::Blank
-                    },
-                    text: called.clone(),
-                    about: about.clone(),
-                    chords: Vec::new(),
-                    marked: None,
-                })
-                .collect();
-
-            vec![entries]
-        });
-        let area = Area {
-            around: (LIT, 3.0),
-            menu: can_be_another.then_some(menu),
-            ..Area::of("person", row)
-        };
-
-        Some(Element::Around(
-            Room {
-                before: -LIT,
-                after: -LIT,
-                ..Room::default()
-            },
-            Box::new(area.into()),
-        ))
+        Some(OnTheFoot::Offers(Offers {
+            all,
+            chosen: Some(self.person),
+            unless_chosen: String::new(),
+        }))
     }
 
     fn password(&self) -> Element<Message> {
+        const PASSWORD_OF_PAM: &str = "Password";
+
         let of_the_key = self
             .by_key
             .asks_the_pin()
@@ -541,11 +463,17 @@ impl Asking {
         let (asked, is_secret) = of_the_key
             .or_else(|| self.wants.clone())
             .unwrap_or_else(|| (words::password().to_owned(), true));
+        let asked = asked.trim().trim_end_matches(':');
+        let unless_typed = if asked == PASSWORD_OF_PAM || asked == words::password() {
+            words::administrator_password()
+        } else {
+            asked
+        };
 
         let typing = SecretTyping {
             key: SECRET.to_owned(),
             text: self.typed.clone(),
-            unless_typed: asked.trim_end_matches(':').to_owned(),
+            unless_typed: unless_typed.to_owned(),
             icon: None,
             takes_the_keys: true,
             is_wide: true,
@@ -603,10 +531,15 @@ impl Asking {
             .chain(self.touched_key())
             .collect();
         let denies = Answer::quiet(common::cancel(), Message::NotNow);
-        let by_the_key = self
-            .by_key
-            .offers_the_pin()
-            .then(|| Answer::quiet(words::use_security_key(), Message::UseTheKey));
+        let by_the_key = self.by_key.offers_the_pin().then(|| {
+            let text = if touched.is_empty() {
+                words::use_security_key()
+            } else {
+                words::use_pin()
+            };
+
+            Answer::quiet(text, Message::UseTheKey)
+        });
         let back = self
             .by_key
             .asks_the_pin()
@@ -629,11 +562,7 @@ impl Asking {
             let typing =
                 back.unwrap_or_else(|| Answer::quiet(words::use_password(), Message::PreferTyping));
 
-            [denies]
-                .into_iter()
-                .chain(by_the_key)
-                .chain([typing])
-                .collect()
+            by_the_key.into_iter().chain([typing, denies]).collect()
         };
         let said = (!self.said.is_empty()).then(|| Element::prose(self.said.clone(), Tone::Faint));
         let asks = if touched.is_empty() {
@@ -643,28 +572,15 @@ impl Asking {
         };
 
         Plea {
-            icon: Icon::Shield,
-            heading: if self.by_key.asks_the_pin() {
-                words::security_key().to_owned()
-            } else {
-                words::administrator_password().to_owned()
-            },
             emblem: parts::emblem_of(self.picture.clone(), Icon::Shield),
             title: match &self.program {
                 Some(program) => words::named_wants_to_make_changes(program),
                 None => words::program_wants_to_make_changes().to_owned(),
             },
             about: vec![self.about.clone()],
-            within: self
-                .who()
-                .into_iter()
-                .chain(asks)
-                .chain(self.told())
-                .chain(said)
-                .collect(),
-            tick: None,
+            within: asks.into_iter().chain(self.told()).chain(said).collect(),
+            aside: self.who(),
             answers,
-            closes: Message::NotNow,
         }
         .into()
     }
@@ -804,13 +720,14 @@ impl Drop for Asking {
     }
 }
 
-fn card(
+fn touch(
     key: &str,
     (icon, has_missed): (Icon, bool),
     text: &str,
     below: Option<String>,
 ) -> Element<Message> {
     const SIDE: f32 = 32.0;
+    const SIGN: f32 = 26.0;
     const AFTER_THE_SIGN: f32 = 4.0;
 
     let sign = Element::Drawn(Drawn {
@@ -823,7 +740,7 @@ fn card(
                 on.wear.accent_ink
             };
 
-            on.icon_within(whole, SIDE, icon, ink, on.wear.raised);
+            on.icon_within(whole, SIGN, icon, ink, on.wear.ground);
         }),
     });
     let below = below.map(|below| {
@@ -836,23 +753,19 @@ fn card(
     });
     let told = [Element::text(text)].into_iter().chain(below).collect();
 
-    let row = Element::row(vec![
-        sign,
-        Element::Around(
-            Room {
-                before: AFTER_THE_SIGN,
-                ..Room::default()
-            },
-            Box::new(Element::close(told)),
-        ),
-    ]);
-
-    Area {
-        ground: Ground::Card,
-        around: (12.0, 10.0),
-        ..Area::of(key, row)
-    }
-    .into()
+    Element::gliding(
+        key,
+        Element::row(vec![
+            sign,
+            Element::with_room(
+                Room {
+                    before: AFTER_THE_SIGN,
+                    ..Room::default()
+                },
+                Element::close(told),
+            ),
+        ]),
+    )
 }
 
 fn names_a_finger(said: &str) -> bool {

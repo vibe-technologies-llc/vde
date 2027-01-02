@@ -2,10 +2,11 @@ use vde_core::{Chord, Key, Modifiers};
 use vde_toolkit::{
     Answer as Button, App, Command, Desk, Element, Place, Plea, config::Settings, widgets::Icon,
 };
+use vde_words::common;
 use vde_work::{Given, WantsToSee};
 
 use crate::{
-    keyring::{Answer, Programs, looked_up},
+    keyring::{Answer, Programs, for_how_long, looked_up},
     parts::emblem_of,
     words,
 };
@@ -13,6 +14,7 @@ use crate::{
 pub struct Seeing {
     wants: WantsToSee,
     programs: Programs,
+    lasts: Given,
     says: Box<dyn Fn(Given)>,
 }
 
@@ -21,6 +23,7 @@ impl Seeing {
         Self {
             wants,
             programs: Programs::new(),
+            lasts: Given::Once,
             says: Box::new(says),
         }
     }
@@ -33,19 +36,15 @@ impl Seeing {
             .unwrap_or_default();
 
         Plea {
-            icon: Icon::Screen,
-            heading: words::consent().to_owned(),
             emblem: emblem_of(asker.picture.clone(), Icon::Screen),
             title: words::wants_to_see(asker.called()),
             about: vec![words::would_see_everything().to_owned()],
             within: Vec::new(),
-            tick: None,
+            aside: Some(for_how_long(self.lasts)),
             answers: vec![
                 Button::quiet(words::do_not_allow(), Answer::Deny),
-                Button::quiet(words::always_allow(), Answer::Give(Given::Always)),
-                Button::main(words::allow_once(), Some(Answer::Give(Given::Once))),
+                Button::main(common::allow(), Some(Answer::Give(self.lasts))),
             ],
-            closes: Answer::Deny,
         }
         .into()
     }
@@ -90,6 +89,7 @@ impl App for Seeing {
     fn update(&mut self, message: Answer, desk: &mut Desk<Answer>) {
         match message {
             Answer::Known(programs) => self.programs = programs,
+            Answer::Lasts(given) => self.lasts = given,
             Answer::Deny => desk.close(),
 
             Answer::Give(given) => {

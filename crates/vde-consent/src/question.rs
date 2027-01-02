@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use vde_core::{Chord, Key, Modifiers, Secret};
 use vde_toolkit::{
-    Answer, App, Command, Desk, Element, Emblem, Heeded, Input, Place, Plea, SecretTyping, Text,
-    Tick, Ticked, Tone,
+    Answer, App, Command, Desk, Element, Emblem, Heeded, Input, OnTheFoot, Place, Plea,
+    SecretTyping, Text, Tick, Ticked,
     widgets::{Icon, Measure, Rect, Size as Letters},
 };
 use vde_words::common;
@@ -44,7 +44,7 @@ struct Shown {
     icon: Icon,
     title: String,
     about: Vec<String>,
-    fingerprint: Option<(String, String)>,
+    fingerprint: Option<String>,
     field: Option<Field>,
     denies: &'static str,
     grants: Option<&'static str>,
@@ -143,9 +143,9 @@ impl Shown {
                 fingerprint,
             } => Self {
                 icon: Icon::Shield,
-                title: words::does_not_know_yet(host, program),
-                about: vec![words::connect_only_if().to_owned()],
-                fingerprint: Some((words::fingerprint_of_the_kind(kind), fingerprint.clone())),
+                title: words::connect_to(host),
+                about: vec![words::not_connected_before(kind)],
+                fingerprint: Some(fingerprint.clone()),
                 field: None,
                 denies: words::do_not_connect(),
                 grants: Some(common::connect()),
@@ -155,7 +155,7 @@ impl Shown {
                 icon: Icon::Key,
                 title: words::wants_to_use_the_key(key, program),
                 about: Vec::new(),
-                fingerprint: Some((words::fingerprint().to_owned(), fingerprint.clone())),
+                fingerprint: Some(fingerprint.clone()),
                 field: None,
                 denies: words::do_not_allow(),
                 grants: Some(common::allow()),
@@ -165,7 +165,7 @@ impl Shown {
                 icon: Icon::Key,
                 title: words::touch_your_security_key().to_owned(),
                 about: vec![words::is_waiting_for_it(program)],
-                fingerprint: Some((words::fingerprint().to_owned(), fingerprint.clone())),
+                fingerprint: Some(fingerprint.clone()),
                 field: None,
                 denies: common::close(),
                 grants: None,
@@ -264,20 +264,12 @@ impl Answering {
             .wants
             .missed
             .is_some_and(|missed| missed != Missed::KeyChanged);
-        let fingerprint = shown.fingerprint.map(|(of, fingerprint)| {
-            Element::close(vec![
-                Element::Text(Text {
-                    text: of,
-                    size: Letters::Small,
-                    tone: Tone::Faint,
-                    is_bold: true,
-                }),
-                Element::Prose(Text {
-                    text: fingerprint,
-                    size: Letters::Code,
-                    ..Text::default()
-                }),
-            ])
+        let fingerprint = shown.fingerprint.map(|fingerprint| {
+            Element::Prose(Text {
+                text: fingerprint,
+                size: Letters::Code,
+                ..Text::default()
+            })
         });
         let has_a_field = shown.field.is_some();
 
@@ -315,18 +307,15 @@ impl Answering {
             .map(|grants| Answer::main(grants, self.may_answer().then_some(Message::Answer)));
 
         Plea {
-            icon: shown.icon,
-            heading: heading_of(&self.wants).to_owned(),
             emblem: Emblem::Sign(shown.icon),
             title: shown.title,
             about: shown.about.into_iter().chain(asked_by).collect(),
             within: fingerprint.into_iter().chain(field).chain(told).collect(),
-            tick,
+            aside: tick.map(OnTheFoot::Tick),
             answers: [Answer::quiet(shown.denies, Message::NotNow)]
                 .into_iter()
                 .chain(grants)
                 .collect(),
-            closes: Message::NotNow,
         }
         .into()
     }
@@ -413,31 +402,6 @@ impl App for Answering {
                 self.typed.clear();
                 desk.close();
             }
-        }
-    }
-}
-
-fn heading_of(wants: &WantsAnAnswer) -> &'static str {
-    let is_by_a_program = matches!(wants.asker, Asker::Program { .. });
-
-    match &wants.question {
-        Question::Passphrase { .. } if is_by_a_program => words::passphrase(),
-        Question::Sudo { .. } if is_by_a_program => words::password(),
-        Question::KeyUse { .. } if is_by_a_program => words::question(),
-        Question::Passphrase { .. } | Question::KeyUse { .. } => words::ssh_key(),
-
-        Question::Password { .. }
-        | Question::GitName { .. }
-        | Question::GitPassword { .. }
-        | Question::FromAServer { .. } => words::sign_in(),
-
-        Question::Pin { .. } => words::pin(),
-        Question::Sudo { .. } => words::administrator_password(),
-        Question::UnknownHost { .. } => words::unknown_server(),
-        Question::Touch { .. } => words::security_key(),
-
-        Question::YesOrNo { .. } | Question::Notice { .. } | Question::Other { .. } => {
-            words::question()
         }
     }
 }

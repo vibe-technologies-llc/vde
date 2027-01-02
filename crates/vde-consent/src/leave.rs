@@ -1,6 +1,7 @@
 use vde_core::{Chord, Key, Modifiers, Picture};
 use vde_toolkit::{
-    Answer, App, Command, Desk, Drawn, Element, Emblem, Place, Plea, Setting, widgets::Icon,
+    Answer, App, Command, Desk, Drawn, Element, Emblem, OnTheFoot, Place, Plea, Setting,
+    widgets::Icon,
 };
 use vde_words::common;
 use vde_work::{Ask, Granted, Leave};
@@ -49,7 +50,7 @@ impl Asking {
         });
 
         let also = (!self.leave.also.is_empty())
-            .then(|| Answer::quiet(self.leave.also.clone(), Message::Otherwise));
+            .then(|| OnTheFoot::Answer(Answer::quiet(self.leave.also.clone(), Message::Otherwise)));
         let denies = Answer::quiet(
             label(&self.leave.denies, words::do_not_allow()),
             Message::Deny,
@@ -59,11 +60,7 @@ impl Asking {
             Some(Message::Grant),
         );
 
-        let answers = also.into_iter().chain([denies, grants]).collect();
-
         Plea {
-            icon: Icon::Shield,
-            heading: words::consent().to_owned(),
             emblem: Emblem::Sign(Icon::Shield),
             title: self.leave.title.clone(),
             about: vec![self.leave.about.clone(), self.leave.more.clone()],
@@ -71,9 +68,8 @@ impl Asking {
                 .into_iter()
                 .chain(self.leave.asks.iter().enumerate().map(control_of))
                 .collect(),
-            tick: None,
-            answers,
-            closes: Message::Deny,
+            aside: also,
+            answers: vec![denies, grants],
         }
         .into()
     }

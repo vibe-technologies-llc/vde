@@ -19,7 +19,9 @@ enum Said {
     Closes,
     Agrees,
     Asks,
+    AsksToSave,
     Sure,
+    LosesIt,
     Raises,
 }
 
@@ -87,7 +89,17 @@ impl App for Opening {
                 .unless_sure(),
             ),
 
-            Said::Agrees | Said::Sure => {}
+            Said::AsksToSave => desk.ask(
+                Question::new(
+                    "Save it?".to_owned(),
+                    "It is lost otherwise.".to_owned(),
+                    "Save",
+                    Said::Sure,
+                )
+                .or_else("Don't save", Said::LosesIt),
+            ),
+
+            Said::Agrees | Said::Sure | Said::LosesIt => {}
         }
     }
 }
@@ -230,6 +242,28 @@ fn a_question_stands_in_a_window_and_is_answered_there() {
     press(&mut face, Key::Enter, Modifiers::NONE);
 
     assert_eq!(face.app.heard.last(), Some(&Said::Sure));
+}
+
+#[test]
+fn a_question_has_no_cross_is_carried_by_any_empty_place_and_goes_another_way_at_its_left() {
+    let mut face = opening(Said::AsksToSave);
+
+    let answers: Vec<Rect> = face.page.targets.iter().map(|target| target.rect).collect();
+
+    assert_eq!(answers.len(), 3);
+    assert!(answers.is_sorted_by(|before, after| before.right() < after.x));
+    assert!(answers.iter().all(|answer| answer.y == answers[0].y));
+    assert!(answers[0].x < 20.0);
+
+    for empty in [(200.0, 12.0), (answers[1].x - 20.0, answers[1].y + 4.0)] {
+        clicks(&mut face, empty);
+
+        assert_eq!(face.wishes(), [Wish::Move]);
+    }
+
+    clicks(&mut face, (answers[0].x + 20.0, answers[0].y + 4.0));
+
+    assert_eq!(face.app.heard, [Said::AsksToSave, Said::LosesIt]);
 }
 
 #[test]

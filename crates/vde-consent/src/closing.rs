@@ -37,17 +37,13 @@ impl Closing {
             .programs
             .get(&self.silent.app_id)
             .and_then(|known| known.picture.clone());
-        let (icon, heading, title, about) = if self.silent.is_paused {
+        let (title, about) = if self.silent.is_paused {
             (
-                Icon::Pause,
-                words::paused(),
                 words::is_paused(self.silent.name.as_str()),
                 words::cannot_close_while_paused(),
             )
         } else {
             (
-                Icon::Hourglass,
-                words::not_responding(),
                 words::is_not_responding(self.silent.name.as_str()),
                 words::wait_or_lose_what_is_not_saved(),
             )
@@ -55,7 +51,7 @@ impl Closing {
 
         let asked = Answered {
             is_careful: true,
-            ..Answered::by(
+            ..Answered::asking(
                 Element::asked(
                     emblem_of(picture, Icon::Window),
                     title,
@@ -68,7 +64,7 @@ impl Closing {
             )
         };
 
-        Prompt::of(icon, heading, asked.into(), Message::Wait).into()
+        Prompt::of(asked.into()).into()
     }
 }
 

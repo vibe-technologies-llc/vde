@@ -227,6 +227,12 @@ impl Wanted {
             .filter(|_| self.kinds & SCREENS != 0)
             .enumerate()
             .map(|(place, screen)| {
+                let has_a_twin = screens
+                    .iter()
+                    .filter(|other| other.model == screen.model)
+                    .nth(1)
+                    .is_some();
+
                 let shown = ToShare {
                     seen: Seen::Screen,
                     id: screen.name.clone(),
@@ -236,9 +242,11 @@ impl Wanted {
                         screen.model.clone()
                     },
                     about: match screen.current {
-                        Some(mode) => {
+                        Some(mode) if has_a_twin => {
                             format!("{} · {} × {}", screen.name, mode.width, mode.height)
                         }
+
+                        Some(mode) => format!("{} × {}", mode.width, mode.height),
 
                         None => screen.name.clone(),
                     },

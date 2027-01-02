@@ -1,9 +1,9 @@
 use vde_core::Picture;
 use vde_widgets::Icon;
 
-use crate::element::{Button, Element, Tick, Way};
+use crate::element::{Button, Element, Offers, Tick, Way};
 
-const USUAL_WIDTH: f32 = 460.0;
+const USUAL_WIDTH: f32 = 440.0;
 const USUAL_HEIGHT: f32 = 200.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,29 +23,27 @@ pub struct Answer<M> {
 }
 
 #[derive(Clone)]
+pub enum OnTheFoot<M> {
+    Tick(Tick<M>),
+    Offers(Offers<M>),
+    Said(String),
+    Answer(Answer<M>),
+}
+
+#[derive(Clone)]
 pub struct Answered<M> {
     pub body: Element<M>,
-    pub tick: Option<Tick<M>>,
+    pub aside: Option<OnTheFoot<M>>,
     pub answers: Vec<Answer<M>>,
     pub is_careful: bool,
+    pub is_a_question: bool,
 }
 
 #[derive(Clone)]
 pub struct Prompt<M> {
-    pub icon: Icon,
-    pub title: String,
     pub wide: f32,
     pub usual_height: f32,
     pub view: Element<M>,
-    pub closes: M,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Part<M> {
-    pub icon: Option<Icon>,
-    pub text: String,
-    pub count: Option<usize>,
-    pub means: M,
 }
 
 #[derive(Clone, Debug)]
@@ -90,6 +88,17 @@ impl<M> Answer<M> {
     }
 }
 
+impl<M> OnTheFoot<M> {
+    pub(crate) fn text(&self) -> &str {
+        match self {
+            Self::Tick(tick) => &tick.text,
+            Self::Offers(offers) => offers.text(),
+            Self::Said(said) => said,
+            Self::Answer(answer) => &answer.text,
+        }
+    }
+}
+
 impl<M> From<Button<M>> for Answer<M> {
     fn from(button: Button<M>) -> Self {
         Self {
@@ -109,15 +118,28 @@ impl<M> Answered<M> {
     pub fn by(body: Element<M>, answers: Vec<Answer<M>>) -> Self {
         Self {
             body,
-            tick: None,
+            aside: None,
             answers,
             is_careful: false,
+            is_a_question: false,
+        }
+    }
+
+    pub fn asking(body: Element<M>, answers: Vec<Answer<M>>) -> Self {
+        Self {
+            is_a_question: true,
+            ..Self::by(body, answers)
         }
     }
 
     #[must_use]
+    pub fn with_aside(self, aside: Option<OnTheFoot<M>>) -> Self {
+        Self { aside, ..self }
+    }
+
+    #[must_use]
     pub fn with_a_tick(self, tick: Option<Tick<M>>) -> Self {
-        Self { tick, ..self }
+        self.with_aside(tick.map(OnTheFoot::Tick))
     }
 
     pub(crate) fn rests_on(&self) -> Option<usize> {
@@ -137,14 +159,11 @@ impl<M> Answered<M> {
 }
 
 impl<M> Prompt<M> {
-    pub fn of(icon: Icon, title: impl Into<String>, view: Element<M>, closes: M) -> Self {
+    pub fn of(view: Element<M>) -> Self {
         Self {
-            icon,
-            title: title.into(),
             wide: USUAL_WIDTH,
             usual_height: USUAL_HEIGHT,
             view,
-            closes,
         }
     }
 }
@@ -252,18 +271,18 @@ mod tests {
 
     #[test]
     fn the_keys_rest_on_cancel_only_where_the_other_answer_deletes() {
-        let asked = |kind| Answered {
-            body: Element::text("3 items"),
-            tick: None,
-            answers: vec![
-                Answer::quiet("Skip", 0),
-                Answer::quiet("Cancel", 1),
-                Answer {
-                    kind,
-                    ..Answer::main("Delete", Some(2))
-                },
-            ],
-            is_careful: false,
+        let asked = |kind| {
+            Answered::asking(
+                Element::text("3 items"),
+                vec![
+                    Answer::quiet("Skip", 0),
+                    Answer::quiet("Cancel", 1),
+                    Answer {
+                        kind,
+                        ..Answer::main("Delete", Some(2))
+                    },
+                ],
+            )
         };
 
         assert_eq!(asked(AnswerKind::Deletes).rests_on(), Some(1));

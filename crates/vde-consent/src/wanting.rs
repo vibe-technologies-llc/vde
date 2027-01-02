@@ -1,6 +1,6 @@
 use vde_core::{Chord, Key, Modifiers};
 use vde_toolkit::{
-    Answer, App, Choice, Command, Desk, Element, Place, Plea, Tone,
+    Answer, App, Command, Desk, Element, Place, Plea,
     config::{Power, Settings},
     widgets::Icon,
 };
@@ -9,7 +9,7 @@ use vde_work::{Lasting, WantsPowers};
 
 use crate::{
     keyring::{Programs, looked_up},
-    parts::emblem_of,
+    parts::{emblem_of, how_long},
     words,
 };
 
@@ -56,32 +56,28 @@ impl Wanting {
             .collect();
         let choices = LASTING
             .into_iter()
-            .map(|lasting| Choice {
-                text: match lasting {
-                    Lasting::Once => words::once(),
+            .map(|lasting| {
+                let text = match lasting {
+                    Lasting::Once => words::this_time_only(),
                     Lasting::UntilItCloses => words::until_it_closes(),
                     Lasting::Always => words::always(),
-                }
-                .to_owned(),
-                tone: Tone::Plain,
-                means: Message::Lasts(lasting),
+                };
+
+                (text, Message::Lasts(lasting))
             })
             .collect();
         let chosen = LASTING.iter().position(|lasting| *lasting == self.lasting);
 
         Plea {
-            icon: Icon::Shield,
-            heading: words::consent().to_owned(),
             emblem: emblem_of(asker.picture.clone(), Icon::Shield),
             title: words::wants_a_permission(on_one_line(asker.called())),
             about,
-            within: vec![Element::Switcher(choices, chosen)],
-            tick: None,
+            within: Vec::new(),
+            aside: Some(how_long(choices, chosen)),
             answers: vec![
                 Answer::quiet(words::do_not_allow(), Message::Deny),
                 Answer::main(common::allow(), Some(Message::Give)),
             ],
-            closes: Message::Deny,
         }
         .into()
     }

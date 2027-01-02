@@ -1335,7 +1335,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Element::Prompt(prompt) => self.draw_the_prompt(prompt, rect, who),
             Element::Answered(answered) => self.draw_the_answered(answered, rect, who),
             Element::Answer(answer) => self.draw_an_answer(answer, rect, who),
-            Element::Parts(parts, chosen) => self.draw_the_parts(parts, *chosen, rect, who),
             Element::Halves(halves) => self.draw_two_halves(halves, rect, who),
             Element::Rows(all) => self.draw_the_rows(all, ROOMY, rect, who),
             Element::Snug(all) => self.draw_the_rows(all, SNUG, rect, who),
@@ -4510,7 +4509,6 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Parted(_)
         | Element::Prompt(_)
         | Element::Answered(_)
-        | Element::Parts(..)
         | Element::Halves(_)
         | Element::Rows(_)
         | Element::Snug(_)
@@ -4650,7 +4648,6 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
 
         Element::Answered(answered) => prompts::tall_of_the_answered(answered, width, measure),
         Element::Answer(_) => row(prompts::ANSWER),
-        Element::Parts(..) => prompts::tall_of_the_parts(measure),
         Element::Plane(_) => 0.0,
         Element::Grid(grid) => grid.tall.map_or(0.0, |tall| measure.of(tall)),
         Element::Editor(editor) => editor.tall.map_or(0.0, |tall| measure.of(tall)),
@@ -4981,7 +4978,7 @@ fn tall_unscrolled<M>(element: &Element<M>, width: f32, measure: &Measure) -> Op
         | Element::Canvas(_) => None,
 
         Element::Answered(answered) => {
-            let within = (width - 2.0 * measure.of(AROUND)).max(1.0);
+            let within = (width - 2.0 * measure.of(prompts::AROUND_THE_BODY)).max(1.0);
             let body = tall_unscrolled(&answered.body, within, measure)?;
 
             Some(body.ceil() + prompts::tall_around_the_body(answered, width, measure))

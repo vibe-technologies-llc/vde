@@ -226,10 +226,10 @@ renaming-taken =
        *[other] { $count } names already exist
     }
 
-clashing-one = { $name } already exists
+clashing-one = Replace “{ $name }”?
 clashing-many = { $count } of these items already exist
 clashing-and-more = and { $count } more
-clashing-about-a-file = If you replace it, the existing file goes to the trash.
+clashing-about-a-file = A file with this name is already in { $folder }.
 clashing-about-a-folder = The folders are merged unless you keep both. Replaced files go to the trash.
 clashing-about = Folders are merged unless you keep both. Replaced files go to the trash.
 clashing-leave =
@@ -239,9 +239,8 @@ clashing-leave =
     }
 clashing-replace = Replace
 clashing-in = In { $folder }
-clashing-new = New
-clashing-existing = Existing
-clashing-newer = Newer
+clashing-new = New file
+clashing-existing = Existing file
 clashing-keep-both = Keep both
 
 troubles-not-deleted =

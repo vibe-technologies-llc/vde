@@ -17,7 +17,7 @@ use crate::{
         draw_the_bar, touch_of_a_closer,
     },
     plea::spaced,
-    prompt::{Answer, Answered, Emblem},
+    prompt::{Answer, Answered, Emblem, OnTheFoot},
     words,
 };
 
@@ -68,7 +68,7 @@ impl<M> From<Dialog<M>> for Front<M> {
 
 impl<M: Clone + 'static> Front<M> {
     fn asking(question: &Question<M>, title: String) -> Self {
-        const WIDE: f32 = 460.0;
+        const WIDE: f32 = 440.0;
 
         let destroyed = question.sign_of_what_it_destroys();
         let (icon, emblem) = match destroyed {
@@ -77,19 +77,21 @@ impl<M: Clone + 'static> Front<M> {
         };
         let head = Element::asked(emblem, question.asked.clone(), vec![question.about.clone()]);
         let lines = (!question.lines().is_empty()).then(|| Element::quoted(question.lines()));
-        let answers = question
-            .names_of_its_answers()
-            .into_iter()
-            .map(|(answer, name)| {
-                let means = question.means.clone();
+        let (mut aside, mut answers) = (None, Vec::new());
 
-                match answer {
-                    Answering::Yes if destroyed.is_some() => Answer::deletes(name, means),
-                    Answering::Yes => Answer::main(name, Some(means)),
-                    Answering::Other | Answering::No => Answer::quiet(name, means),
+        for (answer, name) in question.names_of_its_answers() {
+            let means = question.means.clone();
+
+            match answer {
+                Answering::Yes if destroyed.is_some() => {
+                    answers.push(Answer::deletes(name, means));
                 }
-            })
-            .collect();
+
+                Answering::Yes => answers.push(Answer::main(name, Some(means))),
+                Answering::No => answers.push(Answer::quiet(name, means)),
+                Answering::Other => aside = Some(OnTheFoot::Answer(Answer::quiet(name, means))),
+            }
+        }
 
         Self {
             of: Of::AQuestion,
@@ -97,7 +99,8 @@ impl<M: Clone + 'static> Front<M> {
             icon,
             view: Answered {
                 is_careful: question.rests_on_no(),
-                ..Answered::by(spaced([head].into_iter().chain(lines).collect()), answers)
+                aside,
+                ..Answered::asking(spaced([head].into_iter().chain(lines).collect()), answers)
             }
             .into(),
             wide: WIDE,
@@ -122,7 +125,15 @@ impl<M: Clone + 'static> Front<M> {
         }
     }
 
+    fn is_bare(&self) -> bool {
+        matches!(&self.view, Element::Answered(answered) if answered.is_a_question)
+    }
+
     fn bar(&self, measure: &Measure) -> f32 {
+        if self.is_bare() {
+            return 0.0;
+        }
+
         if self.heading.is_none() {
             return measure.of(BAR);
         }
@@ -357,7 +368,14 @@ impl<A: App> Face<A> {
         let touch = |button: Rect| touch_of_a_closer(button, pointed, is_held);
 
         let button = match &dialog.heading {
-            None => draw_the_bar(bar, (dialog.icon, &dialog.title), (closer, touch), on),
+            _ if dialog.is_bare() => None,
+
+            None => Some(draw_the_bar(
+                bar,
+                (dialog.icon, &dialog.title),
+                (closer, touch),
+                on,
+            )),
 
             Some(heading) => {
                 let corner = Rect {
@@ -367,7 +385,7 @@ impl<A: App> Face<A> {
                 let button = draw_the_closer_of(corner, on.of(ROUND), (closer, touch), on);
 
                 draw_the_heading((&dialog.title, heading), bar, button.x, on);
-                button
+                Some(button)
             }
         };
 
@@ -430,6 +448,10 @@ impl<A: App> Face<A> {
             }
         }
 
+        let Some(button) = button else {
+            return page;
+        };
+
         page.take_a_button(bar, button, closer, dialog.closing.clone());
 
         if self.is_led_by_keys && self.focused == Some(closer) && !is_covered {
@@ -443,6 +465,11 @@ impl<A: App> Face<A> {
         let Some(card) = self.dialog_card.filter(|_| self.dialog.is_some()) else {
             return false;
         };
+
+        if self.dialog.as_ref().is_some_and(Front::is_bare) {
+            return !self.has_a_leaf() && card.holds(x, y) && self.page.at(x, y).is_none();
+        }
+
         let bar = Rect {
             height: self
                 .dialog

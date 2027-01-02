@@ -1,31 +1,32 @@
-use vde_core::Rgb;
 use vde_widgets::{
     Along, Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Size, Sketch, Tint, Touch,
-    draw_the_closer_of, mixed, named, options_in,
+    draw_the_closer_of, draw_the_foot, mixed, named,
 };
-use vde_words::common;
 
-use super::{AROUND, Deed, OFF, OVER_THE_MAIN_ONE, Pen, WORKING, stretches, tall, ticks};
+use super::{
+    ASIDE, Deed, OFF, OVER_THE_MAIN_ONE, Pen, WORKING,
+    framed::{Lead, wide_of_what_drops},
+    stretches, tall, ticks,
+};
 use crate::{
     element::Element,
     heard::Label,
-    prompt::{Answer, AnswerKind, Answered, Part, Prompt},
+    prompt::{Answer, AnswerKind, Answered, OnTheFoot, Prompt},
 };
 
 pub const BAR: f32 = 34.0;
 pub const ROUND: f32 = 12.0;
+pub const AROUND_THE_BODY: f32 = 18.0;
 
 pub const ANSWER: f32 = 30.0;
 const BESIDE_AN_ANSWER: f32 = 13.0;
 const BETWEEN_ANSWERS: f32 = 8.0;
 const AROUND_THE_ANSWERS: f32 = 10.0;
-const BEFORE_THE_TICK: f32 = 12.0;
+const ASIDE_OF_THE_ANSWERS: f32 = 28.0;
+const BESIDE_A_BOX: f32 = 4.0;
 const ROUND_AN_ANSWER: f32 = 7.0;
 const FROM_THE_EDGE: f32 = 12.0;
-const PARTS: f32 = 30.0;
-const SIGN_OF_A_PART: f32 = 15.0;
-const AFTER_THE_SIGN_OF_A_PART: f32 = 7.0;
-const BEFORE_A_COUNT: f32 = 9.0;
+const OVER_A_BARE_ANSWER: f32 = 0.07;
 
 struct Foot {
     height: f32,
@@ -50,10 +51,10 @@ impl Foot {
         let whole: f32 = wanted.iter().sum();
 
         let shrunk = (most / whole.max(1.0)).min(1.0);
-        let tick = answered.tick.as_ref().map_or(0.0, |tick| {
-            measure.of(BEFORE_THE_TICK) + ticks::wide_of_a_tick(tick, measure)
+        let aside = answered.aside.as_ref().map_or(0.0, |aside| {
+            before_the_aside(aside, measure) + wide_of_an_aside(aside, measure)
         });
-        let is_in_two_rows = tick > 0.0 && tick + whole + gaps + 2.0 * around > width;
+        let is_in_two_rows = aside > 0.0 && aside + whole + gaps + 2.0 * around > width;
         let rows = if is_in_two_rows { 2.0 } else { 1.0 };
 
         Self {
@@ -75,21 +76,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let wear = *self.on.wear;
         let (round, thin) = (self.on.of(ROUND), self.on.thin());
         let card = place_of_a_prompt(prompt, rect, self.on.measure);
-        let bar = Rect {
-            height: self.on.of(BAR).round().min(card.height),
-            ..card
-        };
-
-        let content = Rect {
-            y: bar.bottom(),
-            height: card.height - bar.height,
-            ..card
-        };
         let grows = Glider::Of(named((who, "card of a prompt")));
 
         self.prompt = Some(card);
-
-        let closer = named((who, "close the prompt"));
 
         self.on.come(Coming {
             is_there: true,
@@ -107,19 +96,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         });
         self.on.moving(Moving::ClipTo(grows));
 
-        let (pointed, held) = (self.look.pointed, self.look.held);
-
-        let button = draw_the_bar(
-            bar,
-            (prompt.icon, &prompt.title),
-            (closer, |button: Rect| {
-                touch_of_a_closer(button, pointed, held == Some(closer))
-            }),
-            self.on,
-        );
         let behind = std::mem::replace(&mut self.behind, wear.ground);
 
-        self.draw(&prompt.view, content, named((who, "view")));
+        self.draw(&prompt.view, card, named((who, "view")));
         self.behind = behind;
 
         self.on.moving(Moving::Ring {
@@ -129,16 +108,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             radius: round,
             width: thin,
         });
-        self.ring(closer, button);
-        self.call(closer, || Label::named(common::close()));
-        self.target(closer, button, Deed::Say(prompt.closes.clone()), None);
         self.on.entered();
     }
 
     pub(super) fn draw_the_answered(&mut self, answered: &Answered<M>, rect: Rect, who: u64) {
         const KEY: &str = "what is asked";
 
-        let around = self.on.of(AROUND);
+        let around = self.on.of(AROUND_THE_BODY);
         let foot = Foot::of(answered, rect.width, self.on.measure);
         let lies_at = |edge: f32| (edge - foot.height).max(rect.y);
 
@@ -175,7 +151,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         who: u64,
     ) {
         let wear = *self.on.wear;
-        let (round, thin) = (self.on.of(ROUND), self.on.thin());
+        let round = self.on.of(ROUND);
         let around = self.on.of(AROUND_THE_ANSWERS);
         let between = self.on.of(BETWEEN_ANSWERS);
 
@@ -185,26 +161,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             ..Coming::from(Entrance::Of(named((who, "foot"))), (0.0, 0.0)).at((0.0, rect.y - from))
         });
 
+        draw_the_foot(rect, round, self.on);
+
         let outer = self.on.clip_within(rect);
         let behind = std::mem::replace(&mut self.behind, wear.bar);
-
-        self.on.fill(
-            Rect {
-                y: rect.y - round,
-                height: rect.height + round,
-                ..rect
-            },
-            wear.bar,
-            round,
-        );
-        self.on.fill(
-            Rect {
-                height: thin,
-                ..rect
-            },
-            wear.raised,
-            0.0,
-        );
 
         let row = Rect {
             y: rect.bottom() - around - foot.answer,
@@ -212,27 +172,22 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             ..rect
         };
 
-        if let Some(tick) = &answered.tick {
+        if let Some(aside) = &answered.aside {
             let above = if foot.is_in_two_rows {
                 foot.answer + around
             } else {
                 0.0
             };
-            let left = row.x + self.on.of(BEFORE_THE_TICK);
-            let wide = ticks::wide_of_a_tick(tick, self.on.measure);
-            let height = ticks::tall_of_a_tick(tick, self.on.measure);
+            let left = row.x + before_the_aside(aside, self.on.measure);
 
             let at = Rect {
                 x: left,
-                width: wide.min(row.right() - around - left),
+                y: row.y - above,
+                width: wide_of_an_aside(aside, self.on.measure).min(row.right() - around - left),
                 ..row
             };
 
-            self.draw_a_tick(
-                tick,
-                at.centered(at.width, height).moved(0.0, -above),
-                named((who, "tick")),
-            );
+            self.draw_an_aside(aside, at, named((who, "aside")));
         }
 
         let gaps = between * foot.widths.len().saturating_sub(1) as f32;
@@ -252,6 +207,55 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.behind = behind;
         self.on.clip_to(outer);
         self.on.entered();
+    }
+
+    fn draw_an_aside(&mut self, aside: &OnTheFoot<M>, rect: Rect, who: u64) {
+        let tall = self.on.of(ASIDE_OF_THE_ANSWERS).min(rect.height);
+        let word = rect.centered(rect.width, tall);
+
+        match aside {
+            OnTheFoot::Tick(tick) => {
+                let tall = ticks::tall_of_a_tick(tick, self.on.measure);
+
+                self.draw_a_tick(tick, rect.centered(rect.width, tall), who);
+            }
+
+            OnTheFoot::Offers(offers) => {
+                self.draw_what_drops((Lead::Nothing, offers.text()), true, word, who);
+                self.call(who, || Label::named(offers.text()));
+                self.target(who, word, Deed::Offer(offers.clone()), None);
+                self.ring(who, word);
+            }
+
+            OnTheFoot::Said(said) => {
+                let ink = Ink::of(self.on.wear.text, self.behind);
+
+                self.on.left(rect, said, ink);
+            }
+
+            OnTheFoot::Answer(answer) => {
+                let wear = *self.on.wear;
+                let can_be_pressed = answer.means.is_some();
+
+                let ink = if can_be_pressed {
+                    wear.text
+                } else {
+                    mixed(wear.text, self.behind, OFF)
+                };
+                let over = mixed(self.behind, wear.text, OVER_A_BARE_ANSWER);
+                let radius = self.on.of(ROUND_AN_ANSWER);
+
+                let behind = self.light(who, rect, (self.behind, over), radius, can_be_pressed);
+
+                self.on.middle(rect, &answer.text, Ink::of(ink, behind));
+                self.ring(who, rect);
+                self.call(who, || Label::named(answer.text.clone()));
+
+                let deed = self.deed_of(answer.means.as_ref(), None);
+
+                self.target(who, rect, deed, None);
+            }
+        }
     }
 
     pub(super) fn draw_an_answer(&mut self, answer: &Answer<M>, rect: Rect, who: u64) {
@@ -299,7 +303,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 tint: Tint::solid(ink),
             });
         } else {
-            let ink = Ink::of(ink, behind).bold_if(answer.kind != AnswerKind::Quiet);
+            let ink = Ink::of(ink, behind).bold_if(answer.kind == AnswerKind::Main);
 
             self.on.middle(rect, &answer.text, ink);
         }
@@ -318,66 +322,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         };
 
         self.target(who, rect, deed, None);
-    }
-
-    pub(super) fn draw_the_parts(
-        &mut self,
-        parts: &[Part<M>],
-        chosen: Option<usize>,
-        rect: Rect,
-        who: u64,
-    ) {
-        const AROUND_THE_PARTS: f32 = 2.0;
-        const ROUND_THE_PARTS: f32 = 8.0;
-        const ROUND_A_PART: f32 = 6.0;
-        const CHOSEN: f32 = 0.2;
-
-        let wear = *self.on.wear;
-        let track = wear.raised;
-        let tint = mixed(wear.ground, wear.accent, CHOSEN);
-        let radius = self.on.of(ROUND_A_PART);
-        let within = rect.inset(self.on.of(AROUND_THE_PARTS));
-        let places = options_in(parts.len(), within);
-
-        self.on.fill(rect, track, self.on.of(ROUND_THE_PARTS));
-
-        for (place, (part, &at)) in parts.iter().zip(&places).enumerate() {
-            let touch = if chosen == Some(place) {
-                Touch::Rest
-            } else {
-                self.touch_of_a_part(who, at)
-            };
-            let behind = self.light_a_part((who, place), at, (track, wear.lifted), radius, touch);
-
-            draw_a_part(part, at, (wear.faint, behind), false, self.on);
-        }
-
-        if let Some(chosen) = chosen.filter(|chosen| *chosen < places.len()) {
-            let marked = Glider::Of(who);
-
-            self.on
-                .gliding(marked, Along::Across, places[chosen], tint, radius);
-            self.on.on_what_glides(marked, |on| {
-                for (part, at) in parts.iter().zip(&places) {
-                    draw_a_part(part, *at, (wear.accent_ink, tint), true, on);
-                }
-            });
-        }
-
-        self.call(who, || {
-            Label::default().of_choices(parts.iter().map(|part| part.text.as_str()))
-        });
-        self.target(
-            who,
-            rect,
-            Deed::Choose {
-                means: parts.iter().map(|part| part.means.clone()).collect(),
-                chosen,
-                parts: places,
-            },
-            None,
-        );
-        self.ring(who, rect);
     }
 }
 
@@ -440,7 +384,7 @@ pub fn touch_of_a_closer(button: Rect, pointed: Option<(f32, f32)>, is_held: boo
 }
 
 pub fn tall_of_the_answered<M>(answered: &Answered<M>, width: f32, measure: &Measure) -> f32 {
-    let around = measure.of(AROUND);
+    let around = measure.of(AROUND_THE_BODY);
     let within = (width - 2.0 * around).max(1.0);
 
     tall(&answered.body, within, measure).ceil()
@@ -449,18 +393,34 @@ pub fn tall_of_the_answered<M>(answered: &Answered<M>, width: f32, measure: &Mea
 }
 
 pub fn wide_of_an_answer<M>(answer: &Answer<M>, measure: &Measure) -> f32 {
-    let is_bold = answer.kind != AnswerKind::Quiet;
+    let is_bold = answer.kind == AnswerKind::Main;
     let words = measure.width_as(Size::Plain, is_bold, &answer.text);
 
     (words + 2.0 * measure.of(BESIDE_AN_ANSWER)).ceil()
 }
 
-pub fn tall_around_the_body<M>(answered: &Answered<M>, width: f32, measure: &Measure) -> f32 {
-    2.0 * measure.of(AROUND) + Foot::of(answered, width, measure).height
+fn wide_of_an_aside<M>(aside: &OnTheFoot<M>, measure: &Measure) -> f32 {
+    match aside {
+        OnTheFoot::Tick(tick) => ticks::wide_of_a_tick(tick, measure),
+        OnTheFoot::Offers(offers) => wide_of_what_drops(offers.text(), 0.0, measure),
+        OnTheFoot::Said(said) => measure.width_of(said).ceil(),
+        OnTheFoot::Answer(answer) => wide_of_an_answer(answer, measure),
+    }
 }
 
-pub fn tall_of_the_parts(measure: &Measure) -> f32 {
-    measure.of(PARTS).max(measure.plain.height + 6.0)
+fn before_the_aside<M>(aside: &OnTheFoot<M>, measure: &Measure) -> f32 {
+    let within = match aside {
+        OnTheFoot::Said(_) => 0.0,
+        OnTheFoot::Tick(_) => BESIDE_A_BOX,
+        OnTheFoot::Offers(_) => ASIDE,
+        OnTheFoot::Answer(_) => BESIDE_AN_ANSWER,
+    };
+
+    measure.of(AROUND_THE_BODY - within)
+}
+
+pub fn tall_around_the_body<M>(answered: &Answered<M>, width: f32, measure: &Measure) -> f32 {
+    2.0 * measure.of(AROUND_THE_BODY) + Foot::of(answered, width, measure).height
 }
 
 pub fn keeps_within_its_view<M>(root: &Element<M>) -> bool {
@@ -473,7 +433,7 @@ pub fn keeps_within_its_view<M>(root: &Element<M>) -> bool {
 fn place_of_a_prompt<M>(prompt: &Prompt<M>, rect: Rect, measure: &Measure) -> Rect {
     let room = rect.inset(measure.of(FROM_THE_EDGE));
     let wide = measure.of(prompt.wide).min(room.width).round();
-    let wanted = measure.of(BAR).round() + tall(&prompt.view, wide, measure);
+    let wanted = tall(&prompt.view, wide, measure);
 
     let height = wanted.min(room.height).round();
     let about = (rect.height - measure.of(prompt.usual_height)) / 2.0;
@@ -487,62 +447,4 @@ fn place_of_a_prompt<M>(prompt: &Prompt<M>, rect: Rect, measure: &Measure) -> Re
         wide,
         height,
     )
-}
-
-fn draw_a_part<M>(
-    part: &Part<M>,
-    rect: Rect,
-    (ink, behind): (Rgb, Rgb),
-    is_bold: bool,
-    on: &mut Sketch<'_>,
-) {
-    let sign = on.of(SIGN_OF_A_PART);
-    let before = part
-        .icon
-        .map_or(0.0, |_| sign + on.of(AFTER_THE_SIGN_OF_A_PART));
-    let words = on.measure.width_as(Size::Plain, true, &part.text).ceil();
-    let count = part.count.map(|count| count.to_string());
-    let after = count.as_ref().map_or(0.0, |count| {
-        on.of(BEFORE_A_COUNT) + on.measure.width_in(Size::Small, count).ceil()
-    });
-
-    let whole = (before + words + after).min(rect.width);
-    let left = (rect.x + (rect.width - whole) / 2.0).round();
-    let ink_of_words = Ink::of(ink, behind).bold_if(is_bold);
-
-    if let Some(icon) = part.icon {
-        on.icon_within(
-            Rect {
-                x: left,
-                width: sign,
-                ..rect
-            },
-            SIGN_OF_A_PART,
-            icon,
-            ink,
-            behind,
-        );
-    }
-
-    on.left(
-        Rect {
-            x: left + before,
-            width: (whole - before - after).max(0.0),
-            ..rect
-        },
-        &part.text,
-        ink_of_words,
-    );
-
-    if let Some(count) = count {
-        on.right(
-            Rect {
-                x: left,
-                width: whole,
-                ..rect
-            },
-            &count,
-            Ink::of(ink, behind).small(),
-        );
-    }
 }

@@ -101,7 +101,7 @@ pub use crate::{
     plane::{Plane, PlaneFit, PlaneMoved, PlaneSpan},
     plea::{Plea, spaced},
     previews::{Peek, Preview, Previews, Spread},
-    prompt::{Answer, AnswerKind, Answered, Emblem, Part, Prompt},
+    prompt::{Answer, AnswerKind, Answered, Emblem, OnTheFoot, Prompt},
     quick::{
         Beside, Blank, Chip, Heed, Lead, Mark, Password, Quick, Row, RowEnd, Seek, Slider, Square,
         Switch, Title, Unlock,

@@ -7,8 +7,8 @@ use std::{
 use vde_core::{Chord, Key, Modifiers, Picture, Pixels, Size};
 use vde_programs::Shelf;
 use vde_toolkit::{
-    Answer, Answered, App, Command, Desk, Element, Part, Place, Plea, Post, Prompt, Room, Setting,
-    Sight, Tick, Ticked, Tone,
+    Answer, Answered, App, Choice, Command, Desk, Element, OnTheFoot, Place, Plea, Post, Prompt,
+    Room, Setting, Sight, Tick, Ticked, Tone,
     config::Settings,
     spaced,
     wayland::{ToCast, picture_of, windows_here},
@@ -174,15 +174,6 @@ impl Choosing {
         });
     }
 
-    fn count_of(&self, seen: Seen) -> usize {
-        self.asked
-            .all
-            .iter()
-            .enumerate()
-            .filter(|(at, one)| one.seen == seen && !self.gone.contains(at))
-            .count()
-    }
-
     fn all_of(&self, seen: Seen) -> Element<Message> {
         const TALLEST: f32 = 382.0;
         const PAST_THE_EDGES: f32 = 12.0;
@@ -243,31 +234,29 @@ impl Choosing {
     }
 
     fn kinds(&self) -> Option<Element<Message>> {
-        let region = self.region.as_ref().map(|_| Part {
-            icon: Some(Icon::Crop),
-            text: words::region().to_owned(),
-            count: None,
-            means: Message::Turn(Tab::Region),
-        });
-        let parts: Vec<Part<Message>> = [
-            (Seen::Screen, Icon::Screen, words::screens()),
-            (Seen::Window, Icon::Window, words::windows()),
+        let region = self.region.as_ref().map(|_| (Tab::Region, words::region()));
+
+        let (tabs, kinds): (Vec<Tab>, Vec<Choice<Message>>) = [
+            (Seen::Screen, words::screens()),
+            (Seen::Window, words::windows()),
         ]
         .into_iter()
-        .filter(|(seen, ..)| self.asked.all.iter().any(|one| one.seen == *seen))
-        .map(|(seen, icon, text)| Part {
-            icon: Some(icon),
-            text: text.to_owned(),
-            count: Some(self.count_of(seen)),
-            means: Message::Turn(Tab::Of(seen)),
-        })
+        .filter(|(seen, _)| self.asked.all.iter().any(|one| one.seen == *seen))
+        .map(|(seen, text)| (Tab::Of(seen), text))
         .chain(region)
-        .collect();
-        let chosen = parts
-            .iter()
-            .position(|part| part.means == Message::Turn(self.shown));
+        .map(|(tab, text)| {
+            let kind = Choice {
+                text: text.to_owned(),
+                tone: Tone::Plain,
+                means: Message::Turn(tab),
+            };
 
-        (parts.len() > 1).then_some(Element::Parts(parts, chosen))
+            (tab, kind)
+        })
+        .unzip();
+        let chosen = tabs.iter().position(|tab| *tab == self.shown);
+
+        (kinds.len() > 1).then_some(Element::Switcher(kinds, chosen))
     }
 
     fn is_of_control_alone(&self) -> bool {
@@ -331,18 +320,15 @@ impl Choosing {
 
     fn asks_for_its_input(&self, about: [&str; 2], allows: &str) -> Element<Message> {
         Plea {
-            icon: Icon::Mouse,
-            heading: words::remote_control().to_owned(),
             emblem: emblem_of(self.signs.get(&self.asked.program).cloned(), Icon::Mouse),
             title: self.asked.title.clone(),
             about: about.map(str::to_owned).to_vec(),
             within: self.whether_to_share_the_clipboard().into_iter().collect(),
-            tick: self.whether_to_remember(),
+            aside: self.whether_to_remember().map(OnTheFoot::Tick),
             answers: vec![
                 Answer::quiet(common::cancel(), Message::Deny),
                 Answer::main(allows, Some(Message::Share)),
             ],
-            closes: Message::Deny,
         }
         .into()
     }
@@ -407,7 +393,7 @@ impl Choosing {
                 .chain(lost)
                 .collect(),
         );
-        let view = Answered::by(
+        let view = Answered::asking(
             body,
             vec![
                 Answer::quiet(common::cancel(), Message::Deny),
@@ -419,12 +405,7 @@ impl Choosing {
         Prompt {
             wide: WIDE,
             usual_height: USUAL,
-            ..Prompt::of(
-                Icon::Screen,
-                words::share_screen(),
-                view.into(),
-                Message::Deny,
-            )
+            ..Prompt::of(view.into())
         }
         .into()
     }
@@ -869,8 +850,8 @@ mod tests {
         };
         let all = if has_screens {
             vec![
-                screen("DP-1", "Lumen 27", "DP-1 · 2560 × 1440"),
-                screen("HDMI-1", "Northwind Wide", "HDMI-1 · 1920 × 1080"),
+                screen("DP-1", "Lumen 27", "2560 × 1440"),
+                screen("HDMI-1", "Northwind Wide", "1920 × 1080"),
                 window("Ferry timetable for the whole harbour, winter and spring"),
                 window("Harbour notes.txt"),
                 window("~/Projects/lantern"),

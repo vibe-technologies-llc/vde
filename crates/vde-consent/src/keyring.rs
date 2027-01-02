@@ -4,8 +4,8 @@ use parking_lot::Mutex;
 use vde_core::{Chord, Key as Pressed, Modifiers, Picture, Secret};
 use vde_password::{Checker, People, waits_after};
 use vde_toolkit::{
-    Answer as Button, App, Command, Desk, Element, Heeded, Input, Item, Place, Plea, Post,
-    SecretTyping, Tone,
+    Answer as Button, App, Command, Desk, Element, Heeded, Input, Item, OnTheFoot, Place, Plea,
+    Post, SecretTyping, Tone,
     config::Settings,
     widgets::{Icon, Measure, Rect},
 };
@@ -15,7 +15,7 @@ use vde_work::{Doing, Given, WantsSecrets, WantsTheKeyring};
 
 use crate::{
     dress_of,
-    parts::{self, caps_lock_turned, emblem_of},
+    parts::{self, caps_lock_turned, emblem_of, how_long},
     words,
 };
 
@@ -32,12 +32,14 @@ pub type Programs = BTreeMap<String, Known>;
 pub struct Reading {
     wants: WantsSecrets,
     programs: Programs,
+    lasts: Given,
     says: Box<dyn Fn(Given)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
     Known(Programs),
+    Lasts(Given),
     Give(Given),
     Deny,
 }
@@ -108,65 +110,67 @@ impl Known {
 impl Reading {
     pub fn new(wants: WantsSecrets, says: impl Fn(Given) + 'static) -> Self {
         Self {
+            lasts: match wants.doing {
+                Doing::TakesOver => Given::Always,
+                Doing::Reads | Doing::Changes | Doing::Deletes => Given::Once,
+            },
             wants,
             programs: Programs::new(),
             says: Box::new(says),
         }
     }
 
-    const fn says_yes_with(&self) -> Given {
-        match self.wants.doing {
-            Doing::TakesOver => Given::Always,
-            Doing::Reads | Doing::Changes | Doing::Deletes => Given::Once,
+    fn can_be_for_good(&self) -> bool {
+        self.wants.doing == Doing::Reads && self.wants.program != UNKNOWN_PROGRAM
+    }
+
+    fn allows(&self) -> &'static str {
+        if self.can_be_for_good() {
+            common::allow()
+        } else {
+            words::allow_once()
         }
     }
 
-    fn for_good(&self) -> Option<Button<Answer>> {
-        let is_for_reading = self.wants.doing == Doing::Reads;
-
-        (is_for_reading && self.wants.program != UNKNOWN_PROGRAM)
-            .then(|| Button::quiet(words::always_allow(), Answer::Give(Given::Always)))
-    }
-
-    fn worded(&self) -> (String, &'static str, &'static str) {
+    fn worded(&self) -> (String, String, &'static str) {
         let known = |program: &str| self.programs.get(program).cloned().unwrap_or_default();
         let asker = known(&self.wants.program);
         let owner = known(self.wants.kept.first().map_or("", |kept| kept.by.as_str()));
         match (self.wants.doing, self.wants.kept.as_slice()) {
             (Doing::Changes, _) => (
                 words::change_one(owner.called_within_a_sentence(), asker.called()),
-                words::would_replace_the_secret(),
+                words::would_replace_the_secret().to_owned(),
                 words::allow_once(),
             ),
 
             (Doing::Deletes, _) => (
                 words::delete_one(owner.called_within_a_sentence(), asker.called()),
-                words::would_delete_the_secret(),
+                words::would_delete_the_secret().to_owned(),
                 common::delete(),
             ),
 
             (Doing::TakesOver, [_]) => (
                 words::take_over_one(owner.called(), asker.called()),
-                words::would_belong_to_the_app(),
+                words::would_belong_to_the_app().to_owned(),
                 common::allow(),
             ),
 
             (Doing::TakesOver, several) => (
                 words::take_over_several(several.len(), owner.called(), asker.called()),
-                words::would_belong_to_the_app(),
+                words::would_belong_to_the_app().to_owned(),
                 common::allow(),
             ),
 
             (Doing::Reads, [_]) => (
                 words::read_one(owner.called_within_a_sentence(), asker.called()),
-                words::would_see_the_secret(),
-                words::allow_once(),
+                words::would_see_the_secret().to_owned(),
+                self.allows(),
             ),
 
             (Doing::Reads, several) => (
                 words::read_several(several.len(), asker.called()),
-                words::would_see_the_secret(),
-                words::allow_once(),
+                words::would_see_the_secrets(asker.called()),
+                self.allows(),
             ),
         }
     }
@@ -176,21 +180,21 @@ impl Reading {
         let asker = known(&self.wants.program);
 
         let (title, about, grants) = self.worded();
-        let once = Answer::Give(self.says_yes_with());
+        let gives = Answer::Give(self.lasts);
 
         let grants = if self.wants.doing == Doing::Deletes {
-            Button::deletes(grants, once)
+            Button::deletes(grants, gives)
         } else {
-            Button::main(grants, Some(once))
+            Button::main(grants, Some(gives))
         };
         let kept = self.wants.kept.iter().map(|kept| {
             let owner = known(&kept.by);
 
             Element::Item(Item {
                 icon: owner.picture.is_none().then_some(Icon::Lock),
-                about: words::kept_by(owner.called_within_a_sentence()),
+                text: owner.called().to_owned(),
+                about: kept.label.clone(),
                 picture: owner.picture,
-                text: kept.label.clone(),
                 tone: Tone::Plain,
                 is_chosen: false,
                 means: None,
@@ -199,19 +203,12 @@ impl Reading {
         });
 
         Plea {
-            icon: Icon::Key,
-            heading: words::saved_passwords().to_owned(),
             emblem: emblem_of(asker.picture.clone(), Icon::Lock),
             title,
-            about: vec![about.to_owned()],
-            within: kept.collect(),
-            tick: None,
-            answers: [Button::quiet(words::do_not_allow(), Answer::Deny)]
-                .into_iter()
-                .chain(self.for_good())
-                .chain([grants])
-                .collect(),
-            closes: Answer::Deny,
+            about: vec![about],
+            within: vec![Element::named_in_the_question(kept.collect())],
+            aside: self.can_be_for_good().then(|| for_how_long(self.lasts)),
+            answers: vec![Button::quiet(words::do_not_allow(), Answer::Deny), grants],
         }
         .into()
     }
@@ -262,6 +259,7 @@ impl App for Reading {
     fn update(&mut self, message: Answer, desk: &mut Desk<Answer>) {
         match message {
             Answer::Known(programs) => self.programs = programs,
+            Answer::Lasts(given) => self.lasts = given,
             Answer::Deny => desk.close(),
 
             Answer::Give(given) => {
@@ -396,25 +394,18 @@ impl Opening {
             .or_else(|| parts::caps_lock(self.has_caps_lock));
 
         Plea {
-            icon: Icon::Key,
-            heading: words::unlock_keyring().to_owned(),
             emblem: emblem_of(asker.picture, Icon::Lock),
             title,
             about: vec![about.to_owned()],
             within: [password].into_iter().chain(trouble).collect(),
-            tick: None,
-            answers: [Button::quiet(common::cancel(), Message::NotNow)]
-                .into_iter()
-                .chain(
-                    wants_the_former
-                        .then(|| Button::quiet(words::start_a_new_keyring(), Message::Anew)),
-                )
-                .chain([
-                    Button::main(words::unlock(), may_try.then_some(Message::Try))
-                        .busy_if(self.is_tried),
-                ])
-                .collect(),
-            closes: Message::NotNow,
+            aside: wants_the_former.then(|| {
+                OnTheFoot::Answer(Button::quiet(words::start_a_new_keyring(), Message::Anew))
+            }),
+            answers: vec![
+                Button::quiet(common::cancel(), Message::NotNow),
+                Button::main(words::unlock(), may_try.then_some(Message::Try))
+                    .busy_if(self.is_tried),
+            ],
         }
         .into()
     }
@@ -606,6 +597,16 @@ fn is_the_login(password: &Secret) -> vde_password::Result<bool> {
     Checker::found()?.is_right(&People::who_runs_this()?.name, password)
 }
 
+pub fn for_how_long(given: Given) -> OnTheFoot<Answer> {
+    how_long(
+        vec![
+            (words::this_time_only(), Answer::Lasts(Given::Once)),
+            (words::always(), Answer::Lasts(Given::Always)),
+        ],
+        Some(usize::from(given == Given::Always)),
+    )
+}
+
 pub fn looked_up<M: Send + 'static>(
     programs: Vec<String>,
     settings: &Settings,
@@ -700,13 +701,13 @@ mod tests {
                 kept: vec![KeptSecret::default()],
             };
 
-            Reading::new(wants, |_| ()).for_good()
+            Reading::new(wants, |_| ()).can_be_for_good()
         };
 
-        assert!(asking("/usr/bin/gh", Doing::Reads).is_some());
-        assert!(asking("/usr/bin/gh", Doing::Changes).is_none());
-        assert!(asking("/usr/bin/gh", Doing::Deletes).is_none());
-        assert!(asking(UNKNOWN_PROGRAM, Doing::Reads).is_none());
+        assert!(asking("/usr/bin/gh", Doing::Reads));
+        assert!(!asking("/usr/bin/gh", Doing::Changes));
+        assert!(!asking("/usr/bin/gh", Doing::Deletes));
+        assert!(!asking(UNKNOWN_PROGRAM, Doing::Reads));
     }
 
     #[test]
@@ -742,8 +743,8 @@ mod tests {
             };
             let reading = Reading::new(wants, |_| ());
 
-            assert_eq!(reading.says_yes_with(), given);
-            assert_eq!(reading.for_good().is_some(), doing == Doing::Reads);
+            assert_eq!(reading.lasts, given);
+            assert_eq!(reading.can_be_for_good(), doing == Doing::Reads);
         }
     }
 

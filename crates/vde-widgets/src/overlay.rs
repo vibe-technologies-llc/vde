@@ -13,7 +13,7 @@ pub use self::{
     menu::Menu,
     message::Message,
     palette::{Beside, Entry, Palette, Picked, Standing},
-    question::{Answer, Question},
+    question::{Answer, Question, draw_the_foot},
     rename::{Rename, Renamed},
     search::{Search, Searched},
 };
@@ -37,6 +37,7 @@ pub struct Room {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Weight {
+    Bare,
     Quiet,
     Main,
     Deletes,
@@ -583,6 +584,7 @@ fn draw_choice(
 
     let wear = *on.wear;
     let (behind, colour) = match weight {
+        Weight::Bare => (wear.bar, wear.text),
         Weight::Main => (wear.accent, wear.on_accent),
         Weight::Deletes => (mixed(wear.ground, wear.danger, DANGER), wear.danger),
         Weight::Quiet => (wear.lifted, wear.text),
@@ -592,7 +594,7 @@ fn draw_choice(
     on.middle(
         rect,
         text,
-        Ink::of(colour, behind).bold_if(weight != Weight::Quiet),
+        Ink::of(colour, behind).bold_if(weight == Weight::Main),
     );
 
     if is_chosen {

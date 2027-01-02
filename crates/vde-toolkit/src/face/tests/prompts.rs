@@ -44,8 +44,6 @@ impl App for Asks {
 
     fn view(&self) -> Element<Said> {
         Plea {
-            icon: Icon::Shield,
-            heading: "Permission".to_owned(),
             emblem: Emblem::Sign(Icon::Shield),
             title: "May it?".to_owned(),
             about: Vec::new(),
@@ -54,7 +52,7 @@ impl App for Asks {
                 .then(|| Element::went_wrong("Wrong password"))
                 .into_iter()
                 .collect(),
-            tick: None,
+            aside: None,
             answers: vec![
                 Answer::quiet("Cancel", Said::Cancels),
                 Answer {
@@ -62,7 +60,6 @@ impl App for Asks {
                     ..Answer::main("Allow", Some(Said::Does))
                 },
             ],
-            closes: Said::Cancels,
         }
         .into()
     }

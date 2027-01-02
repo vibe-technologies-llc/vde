@@ -2,31 +2,33 @@ use std::{
     fs,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    rc::Rc,
     thread,
 };
 
 use jiff::ZonedDateTime;
 use vde_core::Picture;
-use vde_dates::Dates;
 use vde_programs::FOLDER;
 use vde_toolkit::{
-    Answer, Answered, Area, Desk, Dialog, Element, Emblem, Ground, Item, Leaf, Room, Text, Tone,
-    spaced,
-    widgets::{Icon, Size},
+    Answer, Answered, Desk, Dialog, Drawn, Element, Emblem, Item, Leaf, OnTheFoot, Room, Text,
+    Tone, spaced,
+    widgets::{Icon, Rect, Size, Sketch},
 };
 use vde_words::{common, sized};
-use vde_work::{Clash, name_of};
+use vde_work::{Clash, is_far_away, name_of};
 
 use crate::{
     doing::Deed,
     files::{Files, Message},
+    previews::Source,
     telling::when,
     view::icon,
     words,
 };
 
 const SHOWN: usize = 5;
-const WIDE: f32 = 460.0;
+const LONGEST_PREVIEW: u32 = 512;
+const WIDE: f32 = 440.0;
 
 #[derive(Clone, Debug)]
 pub struct Doomed {
@@ -38,14 +40,15 @@ pub struct Doomed {
     pub starts: Deed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
     size: u64,
     changed: i64,
     is_folder: bool,
+    picture: Option<Picture>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Compared {
     pub new: Version,
     pub existing: Version,
@@ -53,41 +56,35 @@ pub struct Compared {
 
 struct Side<'a> {
     name: &'a str,
-    version: Version,
+    version: &'a Version,
     is_newer: bool,
 }
 
 impl Version {
-    fn of(path: &Path) -> Option<Self> {
+    fn of(path: &Path, seen_as: Option<Source>) -> Option<Self> {
         let told = fs::symlink_metadata(path).ok()?;
+        let picture = seen_as
+            .filter(|_| told.is_file())
+            .and_then(|from| from.preview_of(path, told.mtime(), LONGEST_PREVIEW, is_far_away));
 
         Some(Self {
             size: told.size(),
             changed: told.mtime(),
             is_folder: told.is_dir(),
+            picture,
         })
     }
 
-    pub const fn is_folder(self) -> bool {
+    pub const fn is_folder(&self) -> bool {
         self.is_folder
-    }
-
-    fn told(self, now: &ZonedDateTime, dates: &Dates) -> String {
-        let when = when(self.changed, now, dates);
-
-        if self.is_folder {
-            when
-        } else {
-            format!("{} · {when}", sized(self.size))
-        }
     }
 }
 
 impl Compared {
-    fn of(new: &Path, existing: &Path) -> Option<Self> {
+    fn of(new: &Path, existing: &Path, seen_as: Option<Source>) -> Option<Self> {
         Some(Self {
-            new: Version::of(new)?,
-            existing: Version::of(existing)?,
+            new: Version::of(new, seen_as)?,
+            existing: Version::of(existing, seen_as)?,
         })
     }
 }
@@ -100,9 +97,10 @@ impl Files {
 
     pub fn compares(&self, new: PathBuf, existing: PathBuf, desk: &Desk<Message>) {
         let post = desk.post();
+        let seen_as = Source::of(&self.kind_of(&new));
 
         thread::spawn(move || {
-            Compared::of(&new, &existing)
+            Compared::of(&new, &existing, seen_as)
                 .is_some_and(|both| post.send(Message::Do(Deed::Compared(existing, both))))
         });
     }
@@ -160,13 +158,13 @@ pub fn dialog(files: &Files) -> Option<Dialog<Message>> {
             doomed.asked.clone(),
             vec![doomed.about.to_owned()],
         ),
-        card("doomed", rows),
+        Element::named_in_the_question(rows),
     ]);
 
     Some(Dialog {
         title: doomed.title.to_owned(),
         icon: Icon::Trash,
-        view: Answered::by(
+        view: Answered::asking(
             body,
             vec![
                 Answer::quiet(common::cancel(), Message::Do(Deed::Spare)),
@@ -196,32 +194,35 @@ pub fn clashing(files: &Files) -> Option<Leaf<Message>> {
 
         several => (words::clashing_many(several.len() as u64), None),
     };
-    let about = match there.as_slice() {
-        [_] if clashing.is_of_a_folder() => words::clashing_about_a_folder(),
-        [_] => words::clashing_about_a_file(),
-        _ => words::clashing_about(),
-    };
-    let place = there
+    let folder = there
         .first()
         .and_then(|path| path.parent())
-        .map(|folder| words::clashing_in(name_of(folder)));
+        .map(name_of)
+        .unwrap_or_default();
+
+    let about = match there.as_slice() {
+        [_] if clashing.is_of_a_folder() => vec![
+            words::clashing_in(folder),
+            words::clashing_about_a_folder().to_owned(),
+        ],
+        [_] => vec![words::clashing_about_a_file(folder)],
+        _ => vec![
+            words::clashing_in(folder),
+            words::clashing_about().to_owned(),
+        ],
+    };
     let emblem = picture.map_or(Emblem::Sign(Icon::Copy), Emblem::Picture);
 
-    let head = Element::asked(
-        emblem,
-        asked,
-        place.into_iter().chain([about.to_owned()]).collect(),
-    );
+    let head = Element::asked(emblem, asked, about);
 
     let below = match (there.as_slice(), &clashing.compared) {
-        ([path], Some(compared)) => Some(files.both_versions(path, *compared)),
+        ([path], Some(compared)) => Some(files.both_versions(path, compared)),
         ([_], None) => None,
 
         (several, _) => {
             let left = several.len().saturating_sub(SHOWN);
 
-            Some(card(
-                "clashing",
+            Some(Element::named_in_the_question(
                 several
                     .iter()
                     .take(SHOWN)
@@ -233,18 +234,18 @@ pub fn clashing(files: &Files) -> Option<Leaf<Message>> {
     };
 
     Some(Leaf {
-        view: Answered::by(
+        view: Answered::asking(
             spaced([head].into_iter().chain(below).collect()),
             vec![
                 Answer::quiet(common::cancel(), Message::Do(Deed::NotNow)),
-                Answer::quiet(
-                    words::clashing_leave(there.len() as u64),
-                    decide(Clash::Skip),
-                ),
                 Answer::quiet(words::clashing_keep_both(), decide(Clash::KeepBoth)),
                 Answer::main(words::clashing_replace(), Some(decide(Clash::Replace))),
             ],
         )
+        .with_aside(Some(OnTheFoot::Answer(Answer::quiet(
+            words::clashing_leave(there.len() as u64),
+            decide(Clash::Skip),
+        ))))
         .into(),
         wide: WIDE,
         tallest: TALLEST,
@@ -252,9 +253,8 @@ pub fn clashing(files: &Files) -> Option<Leaf<Message>> {
 }
 
 impl Files {
-    fn both_versions(&self, path: &Path, compared: Compared) -> Element<Message> {
-        const SIDE: u32 = 24;
-        const TALL: f32 = 48.0;
+    fn both_versions(&self, path: &Path, compared: &Compared) -> Element<Message> {
+        const NARROWEST: f32 = 120.0;
 
         let now = ZonedDateTime::now();
         let Compared { new, existing } = compared;
@@ -270,64 +270,92 @@ impl Files {
                 version: existing,
                 is_newer: existing.changed > new.changed,
             },
-        ];
-        let rows = sides
-            .into_iter()
-            .enumerate()
-            .map(|(place, side)| {
-                let picture = self
-                    .picture_of_one(path, side.version.is_folder, SIDE)
-                    .map(|picture| Element::Picture(picture, SIDE as f32));
-                let told = Element::close(vec![
-                    Element::text(side.name),
-                    small(side.version.told(&now, &self.dates), Tone::Faint),
-                ]);
-                let newer = side
-                    .is_newer
-                    .then(|| small(words::clashing_newer().to_owned(), Tone::Accent));
+        ]
+        .into_iter()
+        .map(|side| self.version_of_one(path, &side, &now))
+        .collect();
 
-                Element::from(Area {
-                    around: (10.0, 4.0),
-                    least: TALL,
-                    ..Area::of(
-                        format!("version {place}"),
-                        Element::row(
-                            picture
-                                .into_iter()
-                                .chain([told, Element::Spread])
-                                .chain(newer)
-                                .collect(),
-                        ),
-                    )
+        Element::Wrapped(2, NARROWEST, sides)
+    }
+
+    fn version_of_one(
+        &self,
+        path: &Path,
+        side: &Side<'_>,
+        now: &ZonedDateTime,
+    ) -> Element<Message> {
+        const TALL: f32 = 108.0;
+        const TALL_OF_A_KIND: f32 = 48.0;
+        const ABOVE_THE_WORDS: f32 = 6.0;
+
+        let version = side.version;
+        let tall = if version.picture.is_some() {
+            TALL
+        } else {
+            TALL_OF_A_KIND
+        };
+
+        let seen = version
+            .picture
+            .clone()
+            .or_else(|| self.picture_of_one(path, version.is_folder, TALL_OF_A_KIND as u32))
+            .map(|picture| {
+                Element::Drawn(Drawn {
+                    wide: None,
+                    tall,
+                    draw: Rc::new(move |within, on| draw_at_the_left(&picture, within, on)),
                 })
-            })
-            .collect();
+            });
+        let when = small(
+            when(version.changed, now, &self.dates),
+            if side.is_newer {
+                Tone::Plain
+            } else {
+                Tone::Faint
+            },
+        );
+        let size = (!version.is_folder).then(|| small(sized(version.size), Tone::Faint));
 
-        card("versions", rows)
+        let told = Element::with_room(
+            Room {
+                above: ABOVE_THE_WORDS,
+                ..Room::default()
+            },
+            Element::close(
+                [Element::text(side.name), when]
+                    .into_iter()
+                    .chain(size)
+                    .collect(),
+            ),
+        );
+
+        Element::close(seen.into_iter().chain([told]).collect())
     }
 }
 
-fn card(key: &str, rows: Vec<Element<Message>>) -> Element<Message> {
-    const AROUND: f32 = 4.0;
+fn draw_at_the_left(picture: &Picture, within: Rect, on: &mut Sketch<'_>) {
+    let (width, height) = (
+        picture.size.width.max(1) as f32,
+        picture.size.height.max(1) as f32,
+    );
 
-    Area {
-        ground: Ground::Card,
-        around: (AROUND, AROUND),
-        ..Area::of(key, Element::Several(vde_toolkit::Way::Close, rows))
-    }
-    .into()
+    let scale = (within.width / width).min(within.height / height);
+
+    let fitted = Rect {
+        width: (width * scale).round().min(within.width),
+        ..within
+    };
+
+    on.picture(fitted, picture);
 }
 
 fn and_more(left: usize) -> Element<Message> {
-    const BESIDE: f32 = 10.0;
-    const BELOW: f32 = 6.0;
+    const ABOVE: f32 = 4.0;
 
     Element::with_room(
         Room {
-            before: BESIDE,
-            after: BESIDE,
-            above: 0.0,
-            below: BELOW,
+            above: ABOVE,
+            ..Room::default()
         },
         small(words::clashing_and_more(left as u64), Tone::Faint),
     )
@@ -338,6 +366,6 @@ fn small(text: String, tone: Tone) -> Element<Message> {
         text,
         size: Size::Small,
         tone,
-        is_bold: tone == Tone::Accent,
+        is_bold: false,
     })
 }

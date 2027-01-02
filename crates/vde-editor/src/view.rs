@@ -1,8 +1,8 @@
 use std::{path::PathBuf, rc::Rc};
 
 use vde_toolkit::{
-    Afloat, Answer, Answered, Button, Dialog, Drawn, Element, Emblem, End, Leaf, Menus, OwnAsked,
-    Plate, Rows, Sign, Text, Toggle, Tone, Typing, config,
+    Afloat, Answer, Answered, Button, Dialog, Drawn, Element, Emblem, End, Leaf, Menus, OnTheFoot,
+    OwnAsked, Plate, Rows, Sign, Text, Toggle, Tone, Typing, config,
     document::{Encoding, Ending, Indentation, OneByte, Snapshot, TabStop},
     sheet::{Change, POINTS, Reach, Sheet as Page},
     syntax::Language,
@@ -180,8 +180,8 @@ pub fn asks_to_save(editor: &Editor) -> Option<Dialog<Message>> {
         words::save_changes_in(sheet.name()),
         vec![words::changes_are_lost().to_owned()],
     );
+    let leaves = Answer::quiet(words::close_without_saving(), Message::CloseWithoutSaving);
     let answers = vec![
-        Answer::quiet(words::close_without_saving(), Message::CloseWithoutSaving),
         Answer::quiet(common::cancel(), Message::DoNotClose),
         Answer::main(common::save(), Some(Message::SaveAndClose)),
     ];
@@ -189,8 +189,10 @@ pub fn asks_to_save(editor: &Editor) -> Option<Dialog<Message>> {
     Some(Dialog {
         title: words::unsaved_changes().to_owned(),
         icon: Icon::Edit,
-        view: Answered::by(body, answers).into(),
-        wide: 460.0,
+        view: Answered::asking(body, answers)
+            .with_aside(Some(OnTheFoot::Answer(leaves)))
+            .into(),
+        wide: 440.0,
         tall: 0.0,
         closed: Message::DoNotClose,
     })

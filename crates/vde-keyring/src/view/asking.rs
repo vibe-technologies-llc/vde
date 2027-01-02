@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use vde_core::Secret;
 use vde_toolkit::{
-    Answer, Dialog, Drops, Element, Emblem, Menus, Password, Quick, SecretTyping, Setting, Tone,
-    Typing,
+    Answer, Answered, Dialog, Drops, Element, Emblem, Menus, Password, Quick, SecretTyping,
+    Setting, Tone, Typing,
     widgets::{Icon, Size},
 };
 use vde_wallets::Wallet;
@@ -20,6 +20,7 @@ use crate::{
 };
 
 const WIDE: f32 = 460.0;
+const WIDE_OF_A_QUESTION: f32 = 440.0;
 
 fn dialog_of(title: &str, icon: Icon, view: Vec<View>) -> Dialog<Message> {
     Dialog {
@@ -29,6 +30,18 @@ fn dialog_of(title: &str, icon: Icon, view: Vec<View>) -> Dialog<Message> {
         wide: WIDE,
         tall: 0.0,
         closed: Message::ClosesTheDialog,
+    }
+}
+
+fn question_of(
+    (title, icon): (&str, Icon),
+    asked: View,
+    answers: Vec<Answer<Message>>,
+) -> Dialog<Message> {
+    Dialog {
+        view: Answered::asking(asked, answers).into(),
+        wide: WIDE_OF_A_QUESTION,
+        ..dialog_of(title, icon, Vec::new())
     }
 }
 
@@ -60,6 +73,10 @@ fn secret_field(
 
 fn said(text: impl Into<String>) -> View {
     prose(text, Size::Small, Tone::Faint)
+}
+
+fn stays() -> Answer<Message> {
+    Answer::quiet(vde_words::common::cancel(), Message::ClosesTheDialog)
 }
 
 fn cancel() -> View {
@@ -114,19 +131,16 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
                 words::remove_the_keyring_about(many)
             };
 
-            dialog_of(
-                words::remove_keyring_title(),
-                Icon::Trash,
+            question_of(
+                (words::remove_keyring_title(), Icon::Trash),
+                Element::asked(
+                    Emblem::Danger(Icon::Trash),
+                    words::remove_the_keyring(app.called_ring(ring)),
+                    vec![about],
+                ),
                 vec![
-                    Element::asked(
-                        Emblem::Danger(Icon::Trash),
-                        words::remove_the_keyring(app.called_ring(ring)),
-                        vec![about],
-                    ),
-                    Element::answers(vec![
-                        cancel(),
-                        Answer::deletes(words::remove_for_good(), Message::RemovesTheRing).into(),
-                    ]),
+                    stays(),
+                    Answer::deletes(words::remove_for_good(), Message::RemovesTheRing),
                 ],
             )
         }
@@ -222,38 +236,32 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
             dialog_of(words::bring_back_title(), Icon::Upload, all)
         }
 
-        Asks::ForgetTheOwn { program } => dialog_of(
-            words::forget_the_own_title(),
-            Icon::Trash,
+        Asks::ForgetTheOwn { program } => question_of(
+            (words::forget_the_own_title(), Icon::Trash),
+            Element::asked(
+                Emblem::Danger(Icon::Trash),
+                words::forget_the_own(app.faces.called(program)),
+                vec![words::forget_the_own_about().to_owned()],
+            ),
             vec![
-                Element::asked(
-                    Emblem::Danger(Icon::Trash),
-                    words::forget_the_own(app.faces.called(program)),
-                    vec![words::forget_the_own_about().to_owned()],
-                ),
-                Element::answers(vec![
-                    cancel(),
-                    Answer::deletes(words::remove_for_good(), Message::ForgetsTheOwn).into(),
-                ]),
+                stays(),
+                Answer::deletes(words::remove_for_good(), Message::ForgetsTheOwn),
             ],
         ),
 
-        Asks::MoveTheProgram { program, to } => dialog_of(
-            words::move_the_app_title(),
-            Icon::Exchange,
+        Asks::MoveTheProgram { program, to } => question_of(
+            (words::move_the_app_title(), Icon::Exchange),
+            Element::asked(
+                Emblem::Sign(Icon::Exchange),
+                words::move_the_app(app.faces.called(program), app.faces.called(to)),
+                vec![
+                    words::was_at(place_of(program)),
+                    words::is_now_at(place_of(to)),
+                ],
+            ),
             vec![
-                Element::asked(
-                    Emblem::Sign(Icon::Exchange),
-                    words::move_the_app(app.faces.called(program), app.faces.called(to)),
-                    vec![
-                        words::was_at(place_of(program)),
-                        words::is_now_at(place_of(to)),
-                    ],
-                ),
-                Element::answers(vec![
-                    cancel(),
-                    main_button(words::move_it(), Some(Message::MovesTheProgram)),
-                ]),
+                stays(),
+                Answer::main(words::move_it(), Some(Message::MovesTheProgram)),
             ],
         ),
 

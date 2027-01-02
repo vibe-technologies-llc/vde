@@ -285,6 +285,7 @@ impl Clashing {
 
     pub fn is_of_a_folder(&self) -> bool {
         self.compared
+            .as_ref()
             .is_some_and(|compared| compared.existing.is_folder())
     }
 }

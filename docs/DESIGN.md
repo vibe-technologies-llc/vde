@@ -251,9 +251,12 @@ thin rails, and lie flat.
   The answers to a question stand together at the end of their row, on the right (`Element::answers`), in every dialog, popup and question.
 - **A foot that ends with a button** and begins with a field or a button is as far from the edge at both ends.
 - **Everything that asks looks the same** (`Prompt`, `Answered`, `Plea` of `vde-toolkit`): an administrator password, a permission, sharing the screen, the keyring, SSH and git, a file that
-  exists, saving changes. From the top: a bar of 34 with a faint sign and what kind of question it is, and a cross; then who asks, its icon at 32 and 14 beside it the question in bold with a faint
-  line below; then what belongs to it, 12 apart; and a foot on `bar`, with a line of `raised` above it. On the foot the answers lie at the right, 30 high, 8 apart and 10 from the edge, and a box to
-  tick at the left, such as "Don't ask again". It is 460 wide, 760 where pictures are chosen from. In a dialog a last row of `Element::answers` comes to lie on the foot by itself.
+  exists, saving changes. It has no bar and no cross: the quiet answer and Escape say no, and it is carried by any empty place in it. At the top is a page of `ground` with corners of 10 below and its `line`
+  along its lower edge, 18 around what it holds: who asks, its icon at 32 (or a sign at 19 on a square of 34, in the accent or `danger` at 15 %), and 14 beside it the question in bold with a faint line below;
+  then, 16 below, what belongs to it, 12 apart. The page lies on a foot of `bar`, 50 high. There the answers lie at the right, 30 high, 8 apart and 10 from the edge, and at the left, in line with the page, at most
+  one more thing (`OnTheFoot`): a box to tick, a name, a word with a small arrow where there are a few values ("While the app is open", the administrator), or an answer without a ground that goes another
+  way ("Don't save", "Skip"). It is 440 wide, 760 where pictures are chosen from. A dialog that is filled in and is no question keeps its bar and cross, and its last row of `Element::answers` comes to lie on
+  the same foot by itself.
   - Nothing behind it is dimmed or moved. What is asked stays where it is while a line comes or goes, the buttons go with the lower edge, and nothing stretches.
   - While an answer is looked at, the main button shows that it works and the field keeps its dots. What went wrong is one line with a sign below the field, which has an edge of 2 in `danger`.
   - A password has an eye that shows it. "Caps Lock is on" is said before anything is wrong.
@@ -262,7 +265,7 @@ thin rails, and lie flat.
   - Who asks is what the system knows of it, never what the app says of itself. Where nothing is known it is "An app".
 - **A window whose app is not responding** keeps its last picture below a veil: `raised` a fifth lighter, at 72 % where it is dark and 55 % where it is light, which comes and goes in 200 ms. Its title ends with "(Not responding)", which is never cut
   off, and the pointer over it is the busy one. It is moved, sized and put away as ever, its picture stays where it is, and what is new beside it is `ground`. The taskbar marks its icon with an
-  hourglass. The question "… is not responding" hangs in the middle of that window alone, with "Wait" and "Close app", and goes by itself. An app that was paused has the same bar and question, says "(Paused)" and keeps its colours.
+  hourglass. The question "… is not responding" hangs in the middle of that window alone, with "Wait" and "Close app", and goes by itself. An app that was paused has the same question, says "(Paused)" and keeps its colours.
 - **A menu** is for actions on the one thing it was opened on. Groups lie apart, keys stand at the end, dangerous ones come last. What ends something is
   in `danger`, what halts it in `warning`. Where no entry has an icon there is no room for one.
   A row is 30 high with corners of 6 and 10 aside, its sign 16 and `faint` in a place of 18, its name 10 after it, and its key small and `faint` at least 24 after that, in line with the keys of the other rows.
@@ -284,7 +287,7 @@ thin rails, and lie flat.
 - **A row of names to choose several from** (`Setting::Several`) goes below its name where there is no room beside it, and breaks into even lines where one is
   too short, so no name is cut.
 - **A dialog** asks one question. What can be undone is done without asking, with a way to undo it. It is a window of its own, as About, a
-  question and a leaf that hangs at nothing are: it opens over the middle of the window it belongs to and is carried by its bar anywhere, to another screen too.
+  question and a leaf that hangs at nothing are: it opens over the middle of the window it belongs to and is carried anywhere, by its bar or the empty places of a question, to another screen too.
   It is as high as what it holds and scrolls only where the screen ends. Its window hears nothing until it is answered, Escape and the cross close it,
   and Enter does what the filled button does. A leaf beside what was pressed stays one.
 - **A dialog that makes something** has a heading in place of a bar (`App::heading_of_the_dialog`): the picture of what is made, 32, its title in bold and a

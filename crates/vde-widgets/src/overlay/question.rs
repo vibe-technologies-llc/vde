@@ -6,11 +6,11 @@ use vde_words::common;
 use super::{Room, Weight, draw_choice};
 use crate::{Entrance, Icon, Ink, Measure, Rect, Size, Sketch, mixed, words};
 
-const WIDTH: f32 = 460.0;
-const BAR: f32 = 34.0;
-const PADDING: f32 = 16.0;
-const EMBLEM: f32 = 32.0;
+const WIDTH: f32 = 440.0;
+const PADDING: f32 = 18.0;
+const EMBLEM: f32 = 34.0;
 const AFTER_THE_EMBLEM: f32 = 14.0;
+const BELOW_THE_HEAD: f32 = 16.0;
 const BUTTON: f32 = 30.0;
 const BESIDE: f32 = 13.0;
 const BETWEEN: f32 = 8.0;
@@ -42,7 +42,6 @@ pub enum Answer {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Laid {
     card: Rect,
-    bar: Rect,
     foot: Rect,
     emblem: Rect,
     asked: Rect,
@@ -168,8 +167,8 @@ impl<T> Question<T> {
 
     const fn beside_the_chosen(&self, is_onward: bool) -> Answer {
         match (self.chosen, self.other.is_some(), is_onward) {
-            (Answer::Yes, true, false) | (Answer::No, true, true) => Answer::Other,
-            (Answer::Yes, _, _) | (Answer::Other, _, false) => Answer::No,
+            (Answer::Yes, true, true) | (Answer::No, true, false) => Answer::Other,
+            (Answer::Yes, _, _) | (Answer::Other, _, true) => Answer::No,
             (Answer::No | Answer::Other, _, _) => Answer::Yes,
         }
     }
@@ -194,10 +193,12 @@ impl<T> Question<T> {
             .as_ref()
             .map(|(name, _)| (Answer::Other, name.as_str()));
 
-        [(Answer::No, self.no.as_str())]
+        other
             .into_iter()
-            .chain(other)
-            .chain([(Answer::Yes, self.yes.as_str())])
+            .chain([
+                (Answer::No, self.no.as_str()),
+                (Answer::Yes, self.yes.as_str()),
+            ])
             .collect()
     }
 
@@ -228,6 +229,9 @@ impl<T> Question<T> {
     pub fn draw(&self, room: &Room, on: &mut Sketch<'_>) {
         const ROUND: f32 = 12.0;
         const ROUND_AN_ANSWER: f32 = 7.0;
+        const ROUND_THE_EMBLEM: f32 = 9.0;
+        const SIGN: f32 = 19.0;
+        const TINTED: f32 = 0.15;
 
         let laid = self.laid_out(room, on.measure);
         let wear = *on.wear;
@@ -240,38 +244,18 @@ impl<T> Question<T> {
         }
 
         on.card(laid.card, wear.ground, round);
-        self.draw_the_bar(&laid, round, on);
 
-        let outer = on.clip_within(laid.foot);
-
-        on.fill(
-            Rect {
-                y: laid.foot.y - round,
-                height: laid.foot.height + round,
-                ..laid.foot
-            },
-            wear.bar,
-            round,
-        );
-        on.fill(
-            Rect {
-                height: thin,
-                ..laid.foot
-            },
-            wear.raised,
-            0.0,
-        );
-        on.clip_to(outer);
+        draw_the_foot(laid.foot, round, on);
         on.border(laid.card, wear.line, round, thin);
 
-        let (circle, ink) = if self.destroys.is_some() {
-            (mixed(wear.ground, wear.danger, 0.13), wear.danger)
+        let (behind, ink) = if self.destroys.is_some() {
+            (mixed(wear.ground, wear.danger, TINTED), wear.danger)
         } else {
-            (mixed(wear.ground, wear.accent, 0.2), wear.accent_ink)
+            (mixed(wear.ground, wear.accent, TINTED), wear.accent_ink)
         };
 
-        on.fill(laid.emblem, circle, laid.emblem.width / 2.0);
-        on.icon_within(laid.emblem, 18.0, self.sign(), ink, circle);
+        on.fill(laid.emblem, behind, on.of(ROUND_THE_EMBLEM));
+        on.icon_within(laid.emblem, SIGN, self.sign(), ink, behind);
         on.left(
             laid.asked,
             &self.asked,
@@ -299,7 +283,8 @@ impl<T> Question<T> {
             let weight = match answer {
                 Answer::Yes if self.destroys.is_some() => Weight::Deletes,
                 Answer::Yes => Weight::Main,
-                Answer::Other | Answer::No => Weight::Quiet,
+                Answer::Other => Weight::Bare,
+                Answer::No => Weight::Quiet,
             };
 
             draw_choice(rect, name, weight, is_chosen, radius, on);
@@ -310,43 +295,6 @@ impl<T> Question<T> {
 
     fn sign(&self) -> Icon {
         self.destroys.unwrap_or(Icon::Info)
-    }
-
-    fn draw_the_bar(&self, laid: &Laid, round: f32, on: &mut Sketch<'_>) {
-        const SIGN: f32 = 15.0;
-        const BEFORE_THE_SIGN: f32 = 12.0;
-        const AFTER_THE_SIGN: f32 = 8.0;
-
-        let wear = *on.wear;
-        let outer = on.clip_within(laid.bar);
-
-        on.fill(
-            Rect {
-                height: laid.bar.height + round,
-                ..laid.bar
-            },
-            wear.bar,
-            round,
-        );
-        on.clip_to(outer);
-
-        let sign = Rect {
-            x: laid.bar.x + on.of(BEFORE_THE_SIGN),
-            width: on.of(SIGN),
-            ..laid.bar
-        };
-        let left = sign.right() + on.of(AFTER_THE_SIGN);
-
-        on.icon_within(sign, SIGN, self.sign(), wear.faint, wear.bar);
-        on.left(
-            Rect {
-                x: left,
-                width: (laid.bar.right() - left).max(0.0),
-                ..laid.bar
-            },
-            &self.yes,
-            Ink::of(wear.faint, wear.bar).bold(),
-        );
     }
 
     fn lines_about(&self, width: f32, measure: &Measure) -> Arc<[String]> {
@@ -424,14 +372,13 @@ impl<T> Question<T> {
         let about = line * self.lines_about(words, measure).len() as f32;
         let head = (line + about).max(emblem);
         let below = if lines > 0.0 {
-            lines + padding * 0.75
+            lines + measure.of(BELOW_THE_HEAD)
         } else {
             0.0
         };
-        let bar = measure.of(BAR).round();
         let foot = (tall + 2.0 * around + measure.of(1.0).max(1.0)).round();
 
-        let height = bar + padding + head + below + padding + foot;
+        let height = padding + head + below + padding + foot;
 
         let (left, top) = match room.from {
             Some(from) => (from.x + from.width / 2.0 - measure.of(60.0), from.bottom()),
@@ -452,7 +399,7 @@ impl<T> Question<T> {
             height.round(),
         );
         let inner = card.x + padding;
-        let first = (card.y + bar + padding).round();
+        let first = (card.y + padding).round();
         let asked = first + (head - line - about) / 2.0;
         let foot = Rect::new(card.x, card.bottom() - foot, width, foot);
         let buttons = foot.bottom() - around - tall;
@@ -461,22 +408,62 @@ impl<T> Question<T> {
 
         Laid {
             card,
-            bar: Rect::new(card.x, card.y, width, bar),
             foot,
             emblem: Rect::new(inner, first, emblem, emblem),
             asked: Rect::new(inner + before, asked.round(), words, line),
             about: Rect::new(inner + before, (asked + line).round(), words, about),
             lines: Rect::new(
                 inner,
-                (first + head + padding * 0.75).round(),
+                (first + head + measure.of(BELOW_THE_HEAD)).round(),
                 across,
                 lines,
             ),
             yes: Rect::new(right - yes, buttons, yes, tall),
-            other: other.map(|other| Rect::new(left_of_yes - other, buttons, other, tall)),
-            no: Rect::new(left_of_yes - beside_both - no, buttons, no, tall),
+            other: other.map(|other| Rect::new(inner - measure.of(BESIDE), buttons, other, tall)),
+            no: Rect::new(left_of_yes - no, buttons, no, tall),
         }
     }
+}
+
+pub fn draw_the_foot(foot: Rect, round: f32, on: &mut Sketch<'_>) {
+    const CORNER_OF_THE_PAGE: f32 = 10.0;
+
+    let (bar, line) = (on.wear.bar, on.wear.line);
+    let (corner, thin) = (on.of(CORNER_OF_THE_PAGE).round(), on.thin());
+    let outer = on.clip_within(foot);
+
+    on.fill(
+        Rect {
+            y: foot.y - round,
+            height: foot.height + round,
+            ..foot
+        },
+        bar,
+        round,
+    );
+    on.clip_to(outer);
+
+    let page = Rect {
+        y: foot.y + thin - 3.0 * corner,
+        height: 3.0 * corner,
+        ..foot
+    };
+    let outside = Rect::new(
+        page.x - corner,
+        page.y - corner,
+        page.width + 2.0 * corner,
+        page.height + 2.0 * corner,
+    );
+
+    let outer = on.clip_within(Rect {
+        y: page.bottom() - corner,
+        height: corner,
+        ..foot
+    });
+
+    on.border(outside, bar, 2.0 * corner, corner);
+    on.border(page, line, corner, thin);
+    on.clip_to(outer);
 }
 
 fn draw_the_hook(from: Rect, card: Rect, on: &mut Sketch<'_>) {
@@ -528,19 +515,19 @@ mod tests {
         let laid = question.laid_out(&room, &measure);
         let other = laid.other.unwrap();
 
-        assert!(laid.no.right() < other.x && other.right() < laid.yes.x);
+        assert!(other.right() < laid.no.x && laid.no.right() < laid.yes.x);
         assert_eq!(
             question.answer_at(other.x + 1.0, other.y + 1.0, &room, &measure),
             Some(Answer::Other)
         );
 
         for (key, answer) in [
-            (Key::Left, Answer::Other),
             (Key::Left, Answer::No),
-            (Key::Right, Answer::Other),
+            (Key::Left, Answer::Other),
+            (Key::Right, Answer::No),
             (Key::Tab, Answer::Yes),
-            (Key::Tab, Answer::No),
             (Key::Tab, Answer::Other),
+            (Key::Tab, Answer::No),
         ] {
             assert_eq!(question.typed(&press(key)), None);
             assert_eq!(question.typed(&press(Key::Enter)), Some(answer));

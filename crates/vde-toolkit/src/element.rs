@@ -19,7 +19,7 @@ use crate::{
     picking::{Gives, Picks},
     plane::Plane,
     previews::Previews,
-    prompt::{Answer, Answered, Part, Prompt},
+    prompt::{Answer, Answered, OnTheFoot, Prompt},
     quick::Quick,
     words,
 };
@@ -999,7 +999,6 @@ pub enum Element<M> {
     Prompt(Box<Prompt<M>>),
     Answered(Box<Answered<M>>),
     Answer(Answer<M>),
-    Parts(Vec<Part<M>>, Option<usize>),
     Halves(Box<Halves<M>>),
     Around(Room, Box<Self>),
     Rows(Vec<Self>),
@@ -1188,16 +1187,12 @@ impl<M> fmt::Debug for Element<M> {
             Self::Framed(frame) => formatter.debug_tuple("Framed").field(&frame.body).finish(),
             Self::Parted(parted) => formatter.debug_tuple("Parted").field(&parted.body).finish(),
 
-            Self::Prompt(prompt) => formatter
-                .debug_tuple("Prompt")
-                .field(&prompt.title)
-                .field(&prompt.view)
-                .finish(),
+            Self::Prompt(prompt) => formatter.debug_tuple("Prompt").field(&prompt.view).finish(),
 
             Self::Answered(answered) => formatter
                 .debug_tuple("Answered")
                 .field(&answered.body)
-                .field(&answered.tick.as_ref().map(|tick| &tick.text))
+                .field(&answered.aside.as_ref().map(OnTheFoot::text))
                 .field(
                     &answered
                         .answers
@@ -1208,17 +1203,6 @@ impl<M> fmt::Debug for Element<M> {
                 .finish(),
 
             Self::Answer(answer) => named("Answer", &answer.text),
-
-            Self::Parts(parts, chosen) => formatter
-                .debug_tuple("Parts")
-                .field(
-                    &parts
-                        .iter()
-                        .map(|part| part.text.as_str())
-                        .collect::<Vec<_>>(),
-                )
-                .field(chosen)
-                .finish(),
 
             Self::Halves(halves) => formatter
                 .debug_tuple("Halves")

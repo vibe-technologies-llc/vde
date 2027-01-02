@@ -78,18 +78,15 @@ impl Giving {
             .map(|why| Element::prose(why.clone(), Tone::Warning));
 
         Plea {
-            icon: Icon::Keys,
-            heading: words::global_shortcuts().to_owned(),
             emblem: Emblem::Sign(Icon::Keys),
             title: self.wants.title.clone(),
             about: vec![words::keys_work_everywhere().to_owned()],
             within: keys.chain(refused).collect(),
-            tick: None,
+            aside: None,
             answers: vec![
                 Answer::quiet(words::do_not_allow(), Message::Deny),
                 Answer::main(common::allow(), Some(Message::Give)),
             ],
-            closes: Message::Deny,
         }
         .into()
     }

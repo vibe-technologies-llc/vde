@@ -1,5 +1,7 @@
 use vde_core::{Modifiers, Picture};
-use vde_toolkit::{Element, Emblem, Input, Password, Quick, SecretTyping, widgets::Icon};
+use vde_toolkit::{
+    Element, Emblem, Input, Offer, Offers, OnTheFoot, Password, Quick, SecretTyping, widgets::Icon,
+};
 use vde_words::common;
 
 pub fn emblem_of(picture: Option<Picture>, otherwise: Icon) -> Emblem {
@@ -36,23 +38,17 @@ pub fn caps_lock_turned(input: Input<'_>, was_on: bool) -> Option<bool> {
     (is_on != was_on).then_some(is_on)
 }
 
-pub fn letters_of(name: &str) -> String {
-    name.split_whitespace()
-        .filter_map(|word| word.chars().next())
-        .take(2)
-        .flat_map(char::to_uppercase)
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::letters_of;
-
-    #[test]
-    fn a_person_is_shown_by_the_first_letters_of_their_names() {
-        assert_eq!(letters_of("Nora Lind"), "NL");
-        assert_eq!(letters_of("nora"), "N");
-        assert_eq!(letters_of("Ada van Houten"), "AV");
-        assert_eq!(letters_of(""), "");
-    }
+pub fn how_long<M>(all: Vec<(&str, M)>, chosen: Option<usize>) -> OnTheFoot<M> {
+    OnTheFoot::Offers(Offers {
+        all: all
+            .into_iter()
+            .map(|(text, means)| Offer {
+                text: text.to_owned(),
+                picture: None,
+                means,
+            })
+            .collect(),
+        chosen,
+        unless_chosen: String::new(),
+    })
 }
