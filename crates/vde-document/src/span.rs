@@ -76,6 +76,18 @@ impl Stretch {
         }
     }
 
+    fn pass(&mut self, columns: usize) {
+        match &mut self.after {
+            Some(after) => {
+                for column in after {
+                    *column += columns;
+                }
+            }
+
+            None => self.before += columns,
+        }
+    }
+
     fn then(self, next: Self) -> Self {
         match self.after {
             Some(after) => Self {
@@ -99,8 +111,21 @@ impl Span {
         let mut span = Self::default();
         let mut line = Stretch::default();
         let mut is_first = true;
+        let mut rest = text;
 
-        for letter in text.chars() {
+        loop {
+            let plain = plain_letters_at_the_start_of(rest.as_bytes());
+
+            line.pass(plain);
+
+            let mut letters = rest[plain..].chars();
+
+            let Some(letter) = letters.next() else {
+                break;
+            };
+
+            rest = letters.as_str();
+
             if letter == '\n' {
                 if is_first {
                     span.first = line;
@@ -169,6 +194,24 @@ pub fn advanced(column: usize, letter: char, stop: TabStop) -> usize {
     }
 }
 
+fn plain_letters_at_the_start_of(text: &[u8]) -> usize {
+    const AT_ONCE: usize = 16;
+
+    let is_plain = |byte: &u8| matches!(byte, b' '..=b'~');
+    let (steps, _) = text.as_chunks::<AT_ONCE>();
+    let in_whole_steps = AT_ONCE
+        * steps
+            .iter()
+            .take_while(|step| step.iter().fold(true, |all, byte| all & is_plain(byte)))
+            .count();
+
+    in_whole_steps
+        + text[in_whole_steps..]
+            .iter()
+            .take_while(|byte| is_plain(byte))
+            .count()
+}
+
 fn wider(one: [usize; STOPS], other: [usize; STOPS]) -> [usize; STOPS] {
     TabStop::ALL.map(|stop| one[stop as usize].max(other[stop as usize]))
 }
@@ -200,6 +243,23 @@ mod tests {
 
             for stop in TabStop::ALL {
                 assert_eq!(joined.widest(stop), walked(text, stop), "{cut} {stop:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_line_is_as_wide_wherever_something_other_than_a_plain_letter_stands_in_it() {
+        for odd in ["\t", "\n", "\r", "\u{7f}", "漢", "é", "x\u{301}"] {
+            for before in 0..40 {
+                let text = ["a".repeat(before).as_str(), odd, &"b".repeat(37)].concat();
+
+                for stop in TabStop::ALL {
+                    assert_eq!(
+                        Span::of(&text).widest(stop),
+                        walked(&text, stop),
+                        "{odd:?} after {before} {stop:?}"
+                    );
+                }
             }
         }
     }
