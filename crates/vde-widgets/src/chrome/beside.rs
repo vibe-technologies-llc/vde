@@ -12,8 +12,8 @@ use crate::{
     Tabs, Tint, Wear, mixed, words,
 };
 
-const HEIGHT: f32 = 38.0;
-const TALL: f32 = 32.0;
+const HEIGHT: f32 = 36.0;
+const TALL: f32 = 30.0;
 const BUTTON_TALL: f32 = 26.0;
 const BUTTON: f32 = 28.0;
 const ASIDE: f32 = 9.0;

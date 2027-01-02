@@ -603,6 +603,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     .fill(Rect::new(rect.x, top, rect.width, thin), line, 0.0);
             }
 
+            let card_begins = std::mem::replace(&mut self.lies_from, top);
+
             self.draw(
                 element,
                 Rect::new(
@@ -613,6 +615,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 ),
                 who,
             );
+            self.lies_from = card_begins;
             self.on.entered();
             top += height;
             above = goes_with.or(name);

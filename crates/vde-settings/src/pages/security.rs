@@ -20,6 +20,7 @@ use crate::{
     Message, SettingsApp,
     faces::Faces,
     pages::{
+        app_list::Pickable,
         fingers,
         parts::Part,
         permitting::{Asked, Permitting},
@@ -708,15 +709,13 @@ fn what_each_may(sheet: &mut Sheet, app: &Page<'_>) -> Vec<Row> {
     of_programs.chain([of_others, add]).collect()
 }
 
-pub fn options(permitting: &Permitting) -> Vec<(String, Message)> {
+pub fn offered(permitting: &Permitting) -> Vec<Pickable<'_>> {
     permitting
         .programs
         .iter()
-        .map(|program| {
-            (
-                program.entry.name.clone(),
-                Message::Permitting(Asked::Choose(program.key.clone())),
-            )
+        .map(|program| Pickable {
+            app: &program.entry,
+            means: Message::Permitting(Asked::Choose(program.key.clone())),
         })
         .collect()
 }

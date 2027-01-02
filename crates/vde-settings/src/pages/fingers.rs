@@ -385,7 +385,7 @@ fn found(door: &Fprint) -> Found {
 }
 
 fn told_of(error: &FingerError) -> String {
-    eprintln!("vde-settings: a finger was not kept: {error}");
+    eprintln!("vde-settings: a finger was not kept: {error:?}");
 
     error.to_string()
 }

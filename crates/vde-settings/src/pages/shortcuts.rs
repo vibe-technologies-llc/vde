@@ -13,7 +13,7 @@ use vde_words::common;
 
 use crate::{
     Message, SettingsApp,
-    pages::parts::Part,
+    pages::{app_list::Pickable, parts::Part},
     sheet::{Change, Row, Sheet},
     words,
 };
@@ -200,13 +200,6 @@ impl Shortcuts {
         }
     }
 
-    pub fn program_of(&self, asked: &Message) -> Option<&Entry> {
-        match asked {
-            Message::AddAKeyFor(command) => self.program_begun_by(command),
-            _ => None,
-        }
-    }
-
     pub fn program_called(&self, name: &str) -> Option<&Entry> {
         called(&self.programs, name)
     }
@@ -230,20 +223,25 @@ impl Shortcuts {
         }
     }
 
-    pub fn options(&self, typed: &str) -> Vec<(String, Message)> {
+    pub fn offered(&self) -> Vec<Pickable<'_>> {
+        self.programs
+            .iter()
+            .map(|app| Pickable {
+                app,
+                means: Message::AddAKeyFor(app.file()),
+            })
+            .collect()
+    }
+
+    pub fn command_typed(typed: &str) -> Option<(String, Message)> {
         let typed = typed.trim();
-        let own = (!typed.is_empty()).then(|| {
+
+        (!typed.is_empty()).then(|| {
             (
                 words::shortcuts_run_command(typed),
                 Message::AddAKeyFor(typed.to_owned()),
             )
-        });
-
-        self.programs
-            .iter()
-            .map(|entry| (entry.name.clone(), Message::AddAKeyFor(entry.file())))
-            .chain(own)
-            .collect()
+        })
     }
 }
 
@@ -471,7 +469,7 @@ fn own(keys: &Bindings, app: &SettingsApp) -> Vec<Row> {
     let add = Row::of(
         words::shortcuts_add(),
         words::shortcuts_add_search(),
-        in_a_card::adding("add a shortcut", words::shortcuts_add(), PROGRAM),
+        in_a_card::adding("the first own shortcut", words::shortcuts_add(), PROGRAM),
     );
 
     keys.programs

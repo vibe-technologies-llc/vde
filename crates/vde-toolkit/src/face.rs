@@ -927,6 +927,7 @@ impl<A: App> Face<A> {
         self.drift(now);
         self.show_the_hint(now);
         self.peek_when_due(now);
+        self.arrange_the_windows(now);
         self.turns_when_due(now);
         self.tell_of_the_rest(now);
         self.lets_go_of_what_is_rested_on(now);
@@ -1196,7 +1197,7 @@ impl<A: App> Face<A> {
             self.show_the_commands();
         }
 
-        self.turn_the_leaf_over();
+        self.turn_the_leaf_over(now);
 
         if std::mem::take(&mut self.desk.leaves_the_leaf) {
             self.leave_what_is_raised();

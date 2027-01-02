@@ -5,9 +5,9 @@ use std::{
     thread,
 };
 
-use vde_compress::{Art, Compress, Order, Said, Then, kind_of, name_for};
+use vde_compress::{Compress, Order, Said, Then, kind_of, name_for};
 use vde_core::{KeyEvent, Secret};
-use vde_toolkit::{Button, Desk, Dialog, Element, Heading, Leaf};
+use vde_toolkit::{Button, Desk, Dialog, Element, Leaf};
 use vde_words::common;
 use vde_work::{Asked, Choosing, Outcome, Wanted, Why, Work, name_of};
 
@@ -276,26 +276,12 @@ pub fn is_an_archive(kind: &str) -> bool {
 }
 
 pub fn dialog(files: &Files) -> Option<Dialog<Message>> {
+    const SIDE: u32 = 32;
+
     let compress = files.packer.dialog.as_ref()?;
+    let archive = view::icon(&files.pictures, kind_of(compress.format()), SIDE);
 
-    Some(compress.dialog(&art(files, compress), compresses))
-}
-
-pub fn heading(files: &Files) -> Option<Heading> {
-    let compress = files.packer.dialog.as_ref()?;
-
-    Some(compress.heading(&art(files, compress)))
-}
-
-fn art(files: &Files, compress: &Compress) -> Art {
-    const LARGE: u32 = 32;
-    const SMALL: u32 = 16;
-
-    Art {
-        archive: view::icon(&files.pictures, kind_of(compress.format()), LARGE),
-        folder: view::icon(&files.pictures, "folder", SMALL),
-        ..Art::default()
-    }
+    Some(compress.dialog(archive, compresses))
 }
 
 fn compresses(said: Said) -> Message {
@@ -503,7 +489,13 @@ mod tests {
             path
         });
         let (mut files, mut desk) = shown_with(std::slice::from_ref(&notes));
-        let about = |files: &Files| files.heading_of_the_dialog().map(|heading| heading.about);
+        let about = |files: &Files| {
+            files
+                .packer
+                .dialog
+                .as_ref()
+                .map(vde_compress::Compress::counted_files)
+        };
 
         files.update(
             Message::Packs(Packs::Begin(vec![notes, hidden, passing])),

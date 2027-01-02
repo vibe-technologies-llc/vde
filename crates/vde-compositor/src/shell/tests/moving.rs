@@ -1986,7 +1986,9 @@ fn how_loud_it_is_fades_away_where_it_stood() {
             }
         }
 
-        assert!(fading >= 3, "{style:?}: {fading}");
+        let least = if style == Movement::Custom { 3 } else { 8 };
+
+        assert!(fading >= least, "{style:?}: {fading}");
 
         desk.at(AT_REST * 2);
 

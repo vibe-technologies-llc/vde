@@ -171,6 +171,27 @@ fn an_item_dragged_off_is_removed_only_when_it_is_let_go_there() {
 }
 
 #[test]
+fn nothing_below_the_preview_moves_until_an_item_dragged_off_is_let_go() {
+    let mut page = a_page();
+
+    says(&mut page, Asked::Choose(Chosen::Item(Part::Time)));
+
+    let stood = middle_of(&page, name_of(Part::Search));
+    let (x, y) = picks_up(&mut page, name_of(Part::Time));
+
+    for down in [90.0, 300.0, 60.0, 400.0] {
+        points(&mut page, (x, y + down));
+
+        assert_eq!(middle_of(&page, name_of(Part::Search)), stood, "{down}");
+    }
+
+    lets_go(&mut page);
+
+    assert!(!saved(&page).contains(&Part::Time));
+    assert_eq!(page.app().taskbar.chosen, None);
+}
+
+#[test]
 fn what_is_missing_is_dragged_from_below_into_the_bar_or_comes_with_a_click() {
     let mut page = a_page();
 

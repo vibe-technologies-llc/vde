@@ -1214,7 +1214,7 @@ impl Default for Terminal {
             colours: None,
             cursor: TerminalCursor::default(),
             scrollback_lines: Self::USUAL_SCROLLBACK,
-            restores: true,
+            restores: false,
             cursor_blinks: false,
             weight: Self::USUAL_WEIGHT,
             ligatures: false,

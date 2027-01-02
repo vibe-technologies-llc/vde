@@ -558,7 +558,7 @@ fn a_bar_shows_the_name_and_what_is_pointed_at() {
 
 #[test]
 fn the_icon_of_a_program_is_asked_for_once_and_shown_once_it_is_found() {
-    const SIDE: u32 = 18;
+    const SIDE: u32 = 16;
 
     let mut titled = titled(300, 200);
 
@@ -572,7 +572,7 @@ fn the_icon_of_a_program_is_asked_for_once_and_shown_once_it_is_found() {
 
     assert_eq!(
         finder.heard.icons_wanted,
-        [SIDE, 16, 32].map(|side| ("notes".to_owned(), side))
+        [16, 32].map(|side| ("notes".to_owned(), side))
     );
 
     let frame = titled.desk.shell.placed()[0].surface;
@@ -599,7 +599,7 @@ fn the_icon_of_a_program_is_asked_for_once_and_shown_once_it_is_found() {
     icons.forget();
     titled.desk.talk(&mut finder);
 
-    assert_eq!(finder.heard.icons_wanted.len(), 6);
+    assert_eq!(finder.heard.icons_wanted.len(), 4);
 
     icons.show_none("notes".to_owned(), SIDE);
     titled.desk.talk(&mut finder);
@@ -639,7 +639,7 @@ fn the_overview_shows_the_icon_a_window_brought_itself() {
 
 #[test]
 fn a_window_icon_by_name_replaces_its_programs_icon_on_the_bar_and_the_panel() {
-    const SIDE: u32 = 18;
+    const SIDE: u32 = 16;
 
     let mut titled = titled(300, 200);
 
@@ -675,7 +675,7 @@ fn a_window_icon_by_name_replaces_its_programs_icon_on_the_bar_and_the_panel() {
 
     assert_eq!(
         finder.heard.icons_wanted,
-        [SIDE, 16, 32].map(|side| ("notes".to_owned(), side))
+        [16, 32].map(|side| ("notes".to_owned(), side))
     );
     assert_eq!(panel.heard.windows[0].icon_name(), None);
 
@@ -687,7 +687,7 @@ fn a_window_icon_by_name_replaces_its_programs_icon_on_the_bar_and_the_panel() {
     assert_eq!(
         finder.heard.icons_wanted,
         ["notes", "document-edit"]
-            .map(|name| [SIDE, 16, 32].map(|side| (name.to_owned(), side)))
+            .map(|name| [16, 32].map(|side| (name.to_owned(), side)))
             .concat()
     );
     assert_eq!(panel.heard.windows[0].icon_name(), Some("document-edit"));
@@ -833,7 +833,7 @@ fn a_window_icon_by_pictures_picks_the_best_size_and_reaches_the_panel() {
 
 #[test]
 fn a_missing_icon_name_falls_back_to_its_picture_and_sandboxed_programs_may_set_icons() {
-    const SIDE: u32 = 18;
+    const SIDE: u32 = 16;
 
     let mut titled = titled(300, 200);
 

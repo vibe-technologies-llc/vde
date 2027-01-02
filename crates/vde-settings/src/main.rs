@@ -44,9 +44,9 @@ use vde_status::{Battery, Fprint, Leaving, Light, Peer, PowerProfiles, Profiles,
 use vde_taskbar::Chosen;
 use vde_theme::{Accent, Appearance, Theme};
 use vde_toolkit::{
-    Alone, App, Aside, AskedAgain, Command, Desk, Dialog, Element, Frame, Heeded, Input, Item,
-    Leaf, Mixer, MixerPart, Post, Resting, Room, Spot, Started, Steer, Stepping, Stroke, Text,
-    Tone, Typing, Visited,
+    Alone, App, Aside, AskedAgain, Command, Desk, Dialog, Element, Frame, Heeded, Input, Leaf,
+    Mixer, MixerPart, Post, Resting, Room, Spot, Started, Steer, Stepping, Stroke, Text, Tone,
+    Typing, Visited,
     render::Fonts,
     widgets::{self, Icon, Measure, Rect},
 };
@@ -61,6 +61,7 @@ use crate::{
     pages::{
         about::About,
         accent, animations,
+        app_list::{self, Pickable},
         appearance::{self, Packs, Walls},
         beginning::{self, Beginning},
         below_a_head, connection_of,
@@ -1017,23 +1018,18 @@ impl SettingsApp {
         }
     }
 
-    fn program_meant(&self, means: &Message) -> Option<&vde_programs::Entry> {
-        match means {
-            Message::Permitting(permitting::Asked::Choose(key)) => self
-                .permitting
-                .programs
-                .iter()
-                .find(|program| program.key == *key)
-                .map(|program| &program.entry),
-            _ => self.shortcuts.program_of(means),
+    fn apps_offered_in(&self, leaf: &str) -> Option<Vec<Pickable<'_>>> {
+        match leaf {
+            beginning::PROGRAM => Some(self.beginning.offered()),
+            shortcuts::PROGRAM => Some(self.shortcuts.offered()),
+            security::PROGRAM => Some(security::offered(&self.permitting)),
+            start::PROGRAM => Some(start::offered(self)),
+            _ => None,
         }
     }
 
     fn options_of(&self, leaf: &str) -> Vec<(String, Message)> {
         let changes = match leaf {
-            shortcuts::PROGRAM => return self.shortcuts.options(&self.sought_in_the_leaf),
-            security::PROGRAM => return security::options(&self.permitting),
-
             keyboard::LAYOUT => self
                 .choices
                 .layouts
@@ -1415,8 +1411,13 @@ impl App for SettingsApp {
             return Some(self.date_and_time.leaf(&self.sought_in_the_leaf, hours));
         }
 
-        if name == beginning::PROGRAM {
-            return Some(self.beginning.leaf(&self.faces, &self.sought_in_the_leaf));
+        if let Some(apps) = self.apps_offered_in(name) {
+            let sought = &self.sought_in_the_leaf;
+            let instead = (name == shortcuts::PROGRAM)
+                .then(|| Shortcuts::command_typed(sought))
+                .flatten();
+
+            return Some(app_list::leaf(&self.faces, apps, instead, sought));
         }
 
         if let Some(moment) = Moment::of_the_leaf(name) {
@@ -1437,13 +1438,12 @@ impl App for SettingsApp {
 
         let sought = &self.sought_in_the_leaf;
         let options = self.options_of(name);
-        let is_of_programs = [shortcuts::PROGRAM, security::PROGRAM].contains(&name);
 
-        if options.is_empty() && !is_of_programs {
+        if options.is_empty() {
             return None;
         }
 
-        let is_searched = options.len() > FEW || !sought.is_empty() || is_of_programs;
+        let is_searched = options.len() > FEW || !sought.is_empty();
         let chosen = appearance::chosen_of(name, self);
 
         Some(sheet::to_choose_from(
@@ -1453,20 +1453,7 @@ impl App for SettingsApp {
             |text, means| {
                 let is_chosen = chosen.as_deref() == Some(text.as_str());
 
-                if !is_of_programs {
-                    return sheet::ticked(text, is_chosen, means);
-                }
-
-                Element::Item(Item {
-                    icon: None,
-                    picture: self.faces.of(self.program_meant(&means)),
-                    text,
-                    tone: Tone::Plain,
-                    about: String::new(),
-                    is_chosen,
-                    means: Some(means),
-                    menu: None,
-                })
+                sheet::ticked(text, is_chosen, means)
             },
         ))
     }

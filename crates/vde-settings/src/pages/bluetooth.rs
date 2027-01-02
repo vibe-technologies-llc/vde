@@ -107,7 +107,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
 
 fn of_the_devices(sheet: &mut Sheet, teeth: &Teeth, state: &Bluetooth) {
     for peer in state.peers.iter().filter(|peer| tells_much(peer)) {
-        sheet.free("", one_that_is_joined(peer));
+        sheet.free("", one_that_is_joined(teeth, peer));
     }
 
     let joined_first = [true, false].into_iter().flat_map(|is_joined| {
@@ -174,7 +174,7 @@ fn below_the_name(inner: Element<Message>) -> Element<Message> {
     )
 }
 
-fn one_that_is_joined(peer: &Peer) -> Element<Message> {
+fn one_that_is_joined(teeth: &Teeth, peer: &Peer) -> Element<Message> {
     const ABOVE: f32 = 14.0;
 
     let leave = in_a_card::button(
@@ -194,6 +194,13 @@ fn one_that_is_joined(peer: &Peer) -> Element<Message> {
     let charges = charges_of(peer);
     let noise = buds::noise_control::<Message>(peer);
     let mut parts = vec![Element::apart(BETWEEN, head)];
+
+    if let Some(why) = teeth.fault_of(peer) {
+        parts.extend([
+            Element::gap(4.0),
+            below_the_name(Element::prose(why, Tone::Danger)),
+        ]);
+    }
 
     if !charges.is_empty() {
         parts.extend([
@@ -342,7 +349,28 @@ fn one_that_is_known(teeth: &Teeth, peer: &Peer) -> Row {
         ..CardRow::of(format!("known {}", peer.name), parts)
     };
 
-    Row::of(&peer.name, common::bluetooth(), row.view())
+    Row::of(
+        &peer.name,
+        common::bluetooth(),
+        with_its_fault(teeth, peer, row.view()),
+    )
+}
+
+fn with_its_fault(teeth: &Teeth, peer: &Peer, row: Element<Message>) -> Element<Message> {
+    const BELOW_THE_NAME: Room = Room {
+        before: 42.0,
+        after: in_a_card::BESIDE,
+        above: 0.0,
+        below: 10.0,
+    };
+
+    match teeth.fault_of(peer) {
+        Some(why) => Element::stacked(vec![
+            row,
+            Element::with_room(BELOW_THE_NAME, Element::prose(why, Tone::Danger)),
+        ]),
+        None => row,
+    }
 }
 
 fn one_that_is_new(teeth: &Teeth, peer: &Peer) -> Row {
@@ -372,6 +400,89 @@ fn one_that_is_new(teeth: &Teeth, peer: &Peer) -> Row {
     Row::of(
         &peer.name,
         common::bluetooth(),
-        CardRow::of(format!("new {}", peer.name), parts).view(),
+        with_its_fault(
+            teeth,
+            peer,
+            CardRow::of(format!("new {}", peer.name), parts).view(),
+        ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use vde_connections::bluetooth::Asked;
+    use vde_status::{Bluetooth, Peer, PeerFault, Sort, Told};
+    use vde_toolkit::{Element, Tone};
+
+    use super::fill;
+    use crate::{
+        Message, SettingsApp,
+        sheet::{Body, Sheet},
+    };
+
+    fn what_is_wrong(element: &Element<Message>) -> Vec<String> {
+        match element {
+            Element::Prose(prose) if prose.tone == Tone::Danger => vec![prose.text.clone()],
+            Element::Several(_, parts) => parts.iter().flat_map(what_is_wrong).collect(),
+            Element::Around(_, inner) => what_is_wrong(inner),
+            Element::Area(area) => what_is_wrong(&area.inner),
+            _ => Vec::new(),
+        }
+    }
+
+    fn rows_that_are_wrong(app: &SettingsApp) -> Vec<(String, Vec<String>)> {
+        let mut sheet = Sheet::of(&app.settings);
+
+        fill(&mut sheet, app);
+        sheet
+            .groups
+            .into_iter()
+            .flat_map(|group| match group.body {
+                Body::Rows(rows) => rows
+                    .into_iter()
+                    .map(|row| (row.name, what_is_wrong(&row.element)))
+                    .collect(),
+                Body::Free(free) => vec![(String::new(), what_is_wrong(&free))],
+            })
+            .filter(|(_, wrong)| !wrong.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn what_failed_with_a_device_stands_at_its_row_and_goes_once_it_is_connected() {
+        let mut headphones = Peer::unknown("WH-1000XM4", Sort::Headphones, "AC:12:2F:6B:00:01");
+        let mouse = Peer::unknown("Mouse", Sort::Mouse, "AC:12:2F:6B:00:02");
+        let mut bluetooth = Bluetooth::default();
+        let mut app = SettingsApp::default();
+
+        bluetooth.is_on = true;
+        bluetooth.peers = vec![headphones.clone(), mouse];
+        app.connections.see_the_headphones(bluetooth.clone(), None);
+        app.connections
+            .of_bluetooth(Asked::Join(Box::new(headphones.clone())));
+        app.connections.of_bluetooth(Asked::Heard(Told::Ended(
+            headphones.clone(),
+            Some(PeerFault::OutOfReach {
+                name: headphones.name.clone(),
+            }),
+        )));
+
+        assert_eq!(
+            rows_that_are_wrong(&app),
+            [(
+                "WH-1000XM4".to_owned(),
+                vec![
+                    "Could not connect to WH-1000XM4. Make sure it is turned on and nearby, then try again."
+                        .to_owned()
+                ]
+            )]
+        );
+
+        headphones.is_joined = true;
+        bluetooth.peers[0] = headphones;
+        app.connections
+            .of_bluetooth(Asked::Heard(Told::State(Some(bluetooth))));
+
+        assert!(rows_that_are_wrong(&app).is_empty());
+    }
 }

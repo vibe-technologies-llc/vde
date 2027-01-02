@@ -127,7 +127,7 @@ Lengths are in logical pixels at a scale of 1.
 | A field or drop-down, a field to search in | 30, 34 |
 | The middle of a search field at the top of a sidebar: on the line of the name of the page beside it, from the title bar | 27 |
 | A button | 28 |
-| A title bar: small, medium, large | 36, 38, 44 |
+| A title bar: slim, normal, large | 32, 36, 44 |
 | The icon in it, which lies 10 from the side, the top and the page | 16, 18, 24 |
 | The name on an arranged window, its icon | 24, 14 |
 | Between arranged windows and around them: cards, with names, no gaps | 8, 6, 0 |
@@ -226,7 +226,7 @@ thin rails, and lie flat.
 - **What is in use stands first** on a page about connections or devices, with what people ask about (speed, signal, address, volume). What is set seldom is one step deeper, on a page with an
   arrow back, which Escape takes as well.
 - **What a key turns up or down**, the volume, the brightness or the microphone, is shown in a card of 248 in the middle of the screen, two thirds of the way down: sign, name and
-  number in one row, and a plain bar of 4 below, without a knob, as it is only shown and not moved by the pointer. It grows in where it stands and fades away there in 260 ms.
+  number in one row, and a plain bar of 4 below, without a knob, as it is only shown and not moved by the pointer. It grows in where it stands and fades away there evenly in 280 ms.
   What is muted keeps its bar, in `faint`, and says "Muted" in place of the number. A muted microphone is its sign and "Microphone muted" alone.
 - **What records the screen has a control** right at what is recorded: 14 below its lower right corner, inside that edge where there is no room, and at the top in the middle for a whole screen. It is a
   card of 40 on `bar` with a red dot, the time in bold, Pause and "Stop" on 18 % of `danger`, never in the recording. What is recorded is marked by four red corners of 22 by 3 that stand 6 outside of it, without a line between them. After 3 s it folds to the dot and the time at 80 %, and unfolds as it is pointed at. It can be dragged
@@ -303,6 +303,10 @@ thin rails, and lie flat.
   pictures get smaller (128, 108, 86 and so on), until the card takes no more than 60 % of the height. A very narrow or wide window is cut and shows its top. One that is minimized has its icon of 32 on `raised`.
   The chosen one has 19 % of the accent and nothing else; the one pointed at has a cross at the end of its head. As icons they are 48 in cells of 76, eleven in a row, with the title of the chosen one below.
   The card hides twice as much of what lies behind it as a search does.
+- **Pointing at an app in the taskbar** shows a card for each of its windows, side by side, so that all are seen at once: a head of 16 with the icon, the title and a cross, and below it the live picture, 128 high. 6 lie
+  between the cards and around them, and "New window" is a slim row below. What does not fit gets smaller together, down to 60 %, then lies in two rows and in three at most. A row that is up to a quarter shorter than
+  the longest grows to both edges, a shorter one stands in the middle. Beside an upright taskbar the cards are 204 wide and lie below one another, then in two or three columns. Only what fits in none of these is a list of 236
+  beside one large picture. Where a window closes or opens, the cards and the leaf glide to their new places in 220 ms, and the pictures go with them. Going over to another app is at once.
 - **All windows** lie over the wallpaper, which is darkened by 42 %. The desktops stand at the top, 11 % of the width of the screen, with their names and "New desktop" at the end of the row. The windows lie below them
   in rows that stand on one line, each nearly as tall as the others. What lies on the wallpaper itself is white with a soft shadow, in light as well. The one pointed at has a line of 2 in the accent round it
   and a cross of 26 inside its corner, 8 from both edges. A right click opens the same menu as on its title bar.
@@ -331,7 +335,7 @@ thin rails, and lie flat.
 - **Everything that asks looks the same** (`Prompt`, `Answered`, `Plea` of `vde-toolkit`): an administrator password, a permission, sharing the screen, the keyring, SSH and git, a file that
   exists, saving changes. It has no bar and no cross: the quiet answer and Escape say no, and it is carried by any empty place in it. At the top is a page of `ground` with corners of 10 below and its `line`
   along its lower edge, 18 around what it holds: who asks, its icon at 32 (or a sign at 19 on a square of 34, in the accent or `danger` at 15 %), and 14 beside it the question in bold with a faint line below;
-  then, 16 below, what belongs to it, 12 apart. The page lies on a foot of `bar`, 50 high. There the answers lie at the right, 30 high, 8 apart and 10 from the edge, and at the left, in line with the page, at most
+  then, 16 below, what belongs to it, 12 apart. A list of names (`Element::named_in_the_question`) begins on the line of the question, not below its sign. The page lies on a foot of `bar`, 50 high. There the answers lie at the right, 30 high, 8 apart and 10 from the edge, and at the left, in line with the page, at most
   one more thing (`OnTheFoot`): a box to tick, a name, a word with a small arrow where there are a few values ("While the app is open", the administrator), or an answer without a ground that goes another
   way ("Don't save", "Skip"). It is 440 wide, 760 where pictures are chosen from. A dialog that is filled in and is no question keeps its bar and cross, and its last row of `Element::answers` comes to lie on
   the same foot by itself.
@@ -368,9 +372,8 @@ thin rails, and lie flat.
   question and a leaf that hangs at nothing are: it opens over the middle of the window it belongs to and is carried anywhere, by its bar or the empty places of a question, to another screen too.
   It is as high as what it holds and scrolls only where the screen ends. Its window hears nothing until it is answered, Escape and the cross close it,
   and Enter does what the filled button does. A leaf beside what was pressed stays one.
-- **A dialog that makes something** has a heading in place of a bar (`App::heading_of_the_dialog`): the picture of what is made, 32, its title in bold and a
-  quiet second line. It is `raised`, as tall on every part, and its parts are named in full width below the heading. Beside its answers, on the left, one quiet
-  line sums up what is chosen on the parts that are not in sight (`OnTheFoot::Said`). What is wrong stands there as well, in `danger`.
+- **A dialog that makes something** looks like a question: the picture of what is made, 32, its title and a quiet second line, then its parts as words on a line, then a field and cards with a value at
+  the end of each row, as in Settings. At the left of its foot one line sums up what is chosen on the parts that are not in sight (`OnTheFoot::Said`). What is wrong stands there as well.
 - **A few names of one or two syllables to choose one from** are tiles of 32 that share the width, 6 apart (`Element::Tiles`). One line below them says what the chosen one is good for.
 - **What cannot be had with what else is chosen** stays where it is, drawn half way to the ground, and its second line says why (`Element::off`). It is no stop for
   the keys. Where a whole part cannot be had it says so in its middle, and offers what can.
@@ -545,6 +548,8 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - A label names the setting in a few words ("Focus delay"), and the line below it says what it does ("How long the pointer must rest on a window").
 - Only the first letter of a label is large: "Do not disturb". A label has no full stop, a sentence has one.
 - Say what is and what it does for the person: "Turn on Wi-Fi to see networks."
+- What a service, the kernel or another program says in its own words (`br-connection-create-socket`) goes to the log. The person reads a sentence of ours that
+  names what failed and says what to do.
 - Buttons are verbs. A question can be answered by the words on its buttons.
 - No sentence is written in the code. It lies in the catalogue of its crate, in English: [LANGUAGES.md](LANGUAGES.md) says how.
 - A number and its unit stay on one line ("43 °C", "47 MB/s"), wherever a text breaks.

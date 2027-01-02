@@ -16,6 +16,7 @@ use crate::{
     element::{Element, Leaf},
     launched::{Joined, Reaches, StandsAt},
     page::{Deed, Look, Marked, Page, around_of, ground_of_cards},
+    previews::Arranged,
 };
 
 const AROUND_A_LEAF: f32 = 14.0;
@@ -73,7 +74,21 @@ impl<M> Open<M> {
     }
 
     pub(super) const fn is_of_windows(&self) -> bool {
-        matches!(self.leaf.view, Element::Previews(_))
+        self.windows().is_some()
+    }
+
+    pub(super) const fn windows(&self) -> Option<&Arranged<M>> {
+        match &self.leaf.view {
+            Element::Previews(arranged) => Some(arranged),
+            _ => None,
+        }
+    }
+
+    pub(super) const fn windows_to_arrange(&mut self) -> Option<&mut Arranged<M>> {
+        match &mut self.leaf.view {
+            Element::Previews(arranged) => Some(arranged),
+            _ => None,
+        }
     }
 
     pub(super) const fn menu(&self) -> Option<&Menu<Meant<M>>> {
@@ -427,7 +442,7 @@ impl<A: App> Face<A> {
         rect.moved(0.0, before - wanted)
     }
 
-    pub(super) fn turn_the_leaf_over(&mut self) {
+    pub(super) fn turn_the_leaf_over(&mut self, now: Instant) {
         if self
             .leaf_apart
             .is_some_and(|name| self.app.leaf(name).is_none())
@@ -441,8 +456,10 @@ impl<A: App> Face<A> {
 
         match self.app.leaf(open.name) {
             Some(leaf) => {
-                open.leaf = leaf;
+                let former = std::mem::replace(&mut open.leaf, leaf);
+
                 self.is_risen_unseen = true;
+                self.arrange_the_windows_as_before(&former, now);
             }
 
             None => self.leave_what_is_raised(),
@@ -917,6 +934,12 @@ impl<A: App> Face<A> {
             .largest_while_stretched(open)
             .map_or((width, height), |most| (most, most));
 
+        let (width, height) = open.windows().map_or((width, height), |arranged| {
+            let (wide, tall) = arranged.room_it_takes();
+
+            (measure.of(wide).round(), measure.of(tall))
+        });
+
         match open.beside {
             Some(beside) => Rect::new(
                 (beside.x * ratio).round(),
@@ -1008,7 +1031,8 @@ impl<A: App> Face<A> {
         on.come(Coming {
             is_there: true,
             is_held: !glides,
-            ..Coming::from(Entrance::Menu, (0.0, 0.0)).at((card.x - left, card.y - line))
+            ..Coming::from(Entrance::Of(named("page of the leaf")), (0.0, 0.0))
+                .at((card.x - left, card.y - line))
         });
 
         if glides {

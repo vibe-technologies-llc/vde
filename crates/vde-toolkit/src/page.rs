@@ -517,6 +517,7 @@ struct Pen<'a, 'b, M> {
     view: Rect,
     behind: Rgb,
     raises: Option<&'static str>,
+    next_area_raises: bool,
     copies: Option<String>,
     keyed: Option<String>,
     picks: Option<(u64, usize)>,
@@ -892,6 +893,7 @@ impl<M: Clone + 'static> Page<M> {
             view,
             behind,
             raises: None,
+            next_area_raises: false,
             copies: None,
             keyed: None,
             picks: None,
@@ -1971,7 +1973,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     self.draw_what_text_raises(leaf, rect, who);
                 }
 
+                self.next_area_raises = matches!(inner.bare(), Element::Area(_));
                 self.draw(inner, rect, who);
+                self.next_area_raises = false;
                 self.behind = behind;
                 self.raises = outer;
             }

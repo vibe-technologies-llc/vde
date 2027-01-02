@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use vde_compress::{Art, Compress, Order, Said, Then, kind_of, name_for};
+use vde_compress::{Compress, Order, Said, Then, name_for};
 use vde_toolkit::{Desk, widgets::TabId};
 use vde_work::name_of;
 
@@ -196,21 +196,6 @@ impl ArchiveApp {
 
         self.open.insert(tab, archive);
         self.focused_is_another(desk);
-    }
-
-    pub fn art_of(&self, compress: &Compress) -> Art {
-        const LARGE: u32 = 32;
-        const SMALL: u32 = 20;
-
-        Art {
-            archive: self.icon_at(kind_of(compress.format()), LARGE),
-            folder: self.icon_at(vde_programs::FOLDER, SMALL),
-            places: self
-                .places
-                .iter()
-                .map(|place| (place.path.clone(), self.icon_at(place.icon, SMALL)))
-                .collect(),
-        }
     }
 
     fn starts_to_pack(&mut self, tab: TabId, order: Order, desk: &mut Desk<Message>) {

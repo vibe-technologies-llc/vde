@@ -3,9 +3,7 @@ use vde_connections::{
     network::{self, Air},
     sound,
 };
-#[cfg(test)]
-use vde_status::Told;
-use vde_status::{Around, Bluetooth, Link, Mixer, Network, Of, Peer, Sound};
+use vde_status::{Around, Bluetooth, Link, Mixer, Network, Of, Peer, Sound, Told};
 use vde_toolkit::{Awaited, Element, Post};
 
 use crate::Message;
@@ -147,8 +145,8 @@ impl Connections {
         self.teeth.as_ref().and_then(Teeth::state)
     }
 
-    pub fn headphones_failed(&self) -> Option<&str> {
-        self.teeth.as_ref().and_then(Teeth::failed)
+    pub fn fault_of(&self, peer: &Peer) -> Option<String> {
+        self.teeth.as_ref()?.fault_of(peer)
     }
 
     pub fn is_connecting(&self, peer: &Peer) -> bool {
@@ -263,12 +261,18 @@ impl Connections {
     }
 
     pub fn of_bluetooth(&mut self, asked: bluetooth::Asked) {
+        let is_given_up = matches!(
+            &asked,
+            bluetooth::Asked::Heard(Told::Ended(peer, _))
+                if !peer.is_joined && peer.address() == self.wanted_at
+        );
+
+        if is_given_up {
+            self.wanted_at = None;
+        }
+
         if let Some(teeth) = &mut self.teeth {
             teeth.take(asked);
-
-            if teeth.failed().is_some() {
-                self.wanted_at = None;
-            }
         }
     }
 

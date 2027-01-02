@@ -310,11 +310,11 @@ fn question(Stand { goes, .. }: Stand, passage: Passage) -> Plan {
 
 fn level(style: Movement, Stand { goes, .. }: Stand, passage: Passage) -> Plan {
     const COMES: Duration = Duration::from_millis(160);
-    const GOES: Duration = Duration::from_millis(260);
+    const GOES: Duration = Duration::from_millis(280);
 
-    let (smaller, lasts) = match passage {
-        Passage::Comes => (0.92, COMES),
-        Passage::Goes => (0.94, GOES),
+    let (smaller, lasts, moves, fades) = match passage {
+        Passage::Comes => (0.92, COMES, Curve::Settles, Curve::ShowsEarly),
+        Passage::Goes => (0.97, GOES, Curve::Evenly, Curve::Evenly),
     };
     let smaller = if style == Movement::Calm {
         1.0
@@ -325,10 +325,7 @@ fn level(style: Movement, Stand { goes, .. }: Stand, passage: Passage) -> Plan {
 
     Plan::of(
         Look::whole(scaled(goes, smaller, middle_of(goes))).unseen(),
-        Moves::by(by(Curve::Settles)).fading(by(match passage {
-            Passage::Comes => Curve::ShowsEarly,
-            Passage::Goes => Curve::FadesLate,
-        })),
+        Moves::by(by(moves)).fading(by(fades)),
     )
 }
 

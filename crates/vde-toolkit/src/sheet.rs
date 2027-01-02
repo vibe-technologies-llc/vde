@@ -1090,6 +1090,36 @@ pub fn to_choose_from<M: 'static>(
     }
 }
 
+pub fn value_of<M: Clone + 'static>(
+    options: Vec<(String, M)>,
+    chosen: Option<usize>,
+) -> Setting<M> {
+    let text = chosen
+        .and_then(|chosen| options.get(chosen))
+        .map_or_else(String::new, |(text, _)| text.clone());
+    let entries: Vec<Entry<M>> = options
+        .into_iter()
+        .enumerate()
+        .map(|(place, (text, means))| Entry {
+            means,
+            icon: if chosen == Some(place) {
+                Icon::Check
+            } else {
+                Icon::Blank
+            },
+            text,
+            about: String::new(),
+            chords: Vec::new(),
+            marked: None,
+        })
+        .collect();
+
+    Setting::Drops {
+        text,
+        drops: Drops::Menu(Rc::new(move || vec![entries.clone()])),
+    }
+}
+
 fn headed<M>(name: String, body: Element<M>, end: Option<Box<Element<M>>>) -> Element<M> {
     const BELOW_A_NAME: f32 = 6.0;
     const LINE: f32 = 20.0;

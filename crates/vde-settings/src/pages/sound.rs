@@ -200,10 +200,6 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
         outputs(sheet_of(app), app, sound),
     );
 
-    if let Some(why) = app.connections.headphones_failed() {
-        sheet.free("", Element::prose(why, Tone::Danger));
-    }
-
     sheet.card(
         words::sound_input(),
         None,
@@ -471,6 +467,16 @@ fn row_of_what_is_away(app: &SettingsApp, peer: &Peer, is_on: bool) -> Row {
         unfolds(&peer.name, itself, is_unfolded),
     )];
 
+    let fault = app.connections.fault_of(peer);
+    let has_more_below = is_unfolded || fault.is_some();
+
+    if let Some(why) = fault {
+        parts.push(what_hangs_below(
+            (BELOW_THE_NAME, 2.0),
+            vec![Element::prose(why, Tone::Danger)],
+        ));
+    }
+
     if is_unfolded {
         parts.push(what_hangs_below(
             (BELOW_THE_NAME, 2.0),
@@ -493,7 +499,7 @@ fn row_of_what_is_away(app: &SettingsApp, peer: &Peer, is_on: bool) -> Row {
             format!("headphones {}", peer.name),
             Element::with_room(
                 Room {
-                    below: if is_unfolded { 10.0 } else { 0.0 },
+                    below: if has_more_below { 10.0 } else { 0.0 },
                     ..Room::default()
                 },
                 Element::stacked(parts),
@@ -1037,7 +1043,10 @@ fn in_steps(share: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use vde_status::{Bluetooth, Card, Device, Measured, Peer, Player, Sort, Sound, Way};
+    use vde_connections::bluetooth;
+    use vde_status::{
+        Bluetooth, Card, Device, Measured, Peer, PeerFault, Player, Sort, Sound, Told, Way,
+    };
     use vde_toolkit::{App, Desk, Element, Setting};
 
     use super::{Level, Side, fill, modes_of, share_of_a_peak, to_measure};
@@ -1136,6 +1145,25 @@ mod tests {
             rows(&connecting)[0].1[2],
             ("Headphones".to_owned(), "Connecting…".to_owned())
         );
+    }
+
+    #[test]
+    fn headphones_that_could_not_be_reached_are_waited_for_no_longer_and_say_why() {
+        let mut app = open(Some(sound()), Some(&headphones()));
+
+        assert!(app.connections.is_connecting(&headphones()));
+
+        app.connections
+            .of_bluetooth(bluetooth::Asked::Heard(Told::Ended(
+                headphones(),
+                Some(PeerFault::OutOfReach {
+                    name: "Headphones".to_owned(),
+                }),
+            )));
+
+        assert!(!app.connections.is_connecting(&headphones()));
+        assert!(app.connections.fault_of(&headphones()).is_some());
+        assert_eq!(rows(&app)[1].0, "Input");
     }
 
     #[test]

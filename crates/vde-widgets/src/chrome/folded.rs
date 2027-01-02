@@ -36,7 +36,6 @@ const ABOVE_THE_LIT: f32 = 4.0;
 struct Kept {
     open: f32,
     each: f32,
-    end: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -92,7 +91,13 @@ impl Folds {
         ) else {
             return;
         };
-        let last = chrome.tabs.last().filter(|_| chrome.settings.is_none());
+        let is_the_last =
+            chrome.settings.is_none() && chrome.tabs.last().is_some_and(|last| last.id == closed);
+
+        if is_the_last {
+            self.kept = None;
+            return;
+        }
 
         self.kept = Some(Kept {
             open,
@@ -101,9 +106,6 @@ impl Folds {
             } else {
                 each
             },
-            end: last
-                .filter(|last| last.id == closed)
-                .map(|last| last.rect.right()),
         });
     }
 
@@ -213,17 +215,9 @@ pub fn laid_out(
 
     let awaited = folds.awaited.and_then(|awaited| tabs.place_of(awaited));
     let place = awaited.unwrap_or_else(|| beside::place_of_what_is_open(tabs, look));
-    let mut widths = folds.widths(count, room, measure);
+    let widths = folds.widths(count, room, measure);
 
     let start = widths.each * place as f32;
-
-    if let Some(end) = folds.kept.and_then(|kept| kept.end)
-        && place + 1 == count
-    {
-        widths.open =
-            (end + folds.scrolled - left - start).clamp(widths.open, room.max(widths.open));
-    }
-
     let whole = widths.open + widths.each * (count - 1) as f32;
     let shown = whole.min(room);
     let open = (tabs.open().get(place).map(|tab| tab.id), count);

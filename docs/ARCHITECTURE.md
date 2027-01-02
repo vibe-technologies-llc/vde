@@ -2880,7 +2880,8 @@ Its look is vibeterm's, and its parts can be taken one by one.
 - **A tile of the dock may say which leaf shows its windows** (`Tile::peek`). It is shown where the pointer rests, with no grab and no
   keys, and glides to the next such tile. A click on a tile of several windows opens it with the keys instead. The application builds
   it of `Previews`, which only names each window and the place for it: `face/peeking.rs` keeps the times, and the popup tells the
-  compositor where the windows are to be seen.
+  compositor where the windows are to be seen. `previews.rs` lays the cards out once for each answer of the application (`Arranged`) and knows where they were before. While they glide the popup
+  keeps the larger of both sizes and the cards are drawn on their way in it, so the pictures of the compositor move in the same commit, and it is given the smaller size once they have come to rest.
 - **`Element::editor` is text of many lines**, the whole of what is left of a window, or with `Element::lines` a field of a
   height. The application keeps a `Document` of `vde-document` and is told each `Action` to apply, and the element is handed
   only a snapshot. Where it is scrolled to stays with the toolkit, as that of a page does. Only the rows in sight are read
@@ -3179,7 +3180,7 @@ and removal of fonts installed under `/usr/local/share/fonts` confirm first and 
   one that is not shown is neither looked at nor set. Among several grids the one that `takes_the_keys` has them: the toolkit says `GridSaid::Entered` where a
   person turns to another, and the application decides. A pane that is pulled by its bar is told of by `Stroke`, and the grid below it by `GridSaid::Crossed`.
 - **Typing into all panes leaves out one that hides what is typed**, and where that is the one in use, it alone hears the keys. So a password goes to one.
-- **Windows come back at the next start** (`keeper.rs`), unless that is switched off. Their tabs, panes and folders lie in `$XDG_STATE_HOME/vde/terminal-windows`,
+- **Windows come back at the next start** (`keeper.rs`) where that is switched on. Their tabs, panes and folders lie in `$XDG_STATE_HOME/vde/terminal-windows`,
   the last 2000 lines of each pane in `$XDG_RUNTIME_DIR/vde-terminal`, which is memory: what programs wrote never reaches the disk and is gone once the
   person logs out. Both are for the person alone. Commands are never kept, nor is a pane that was opened for one. A thread of its own writes 5 s after
   something was written and sleeps otherwise, and a window that is closed writes at once. Windows closed within 10 s of each other come back together.

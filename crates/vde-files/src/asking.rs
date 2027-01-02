@@ -351,9 +351,11 @@ fn draw_at_the_left(picture: &Picture, within: Rect, on: &mut Sketch<'_>) {
 
 fn and_more(left: usize) -> Element<Message> {
     const ABOVE: f32 = 4.0;
+    const AS_THE_ITEMS: f32 = 11.0;
 
     Element::with_room(
         Room {
+            before: AS_THE_ITEMS,
             above: ABOVE,
             ..Room::default()
         },

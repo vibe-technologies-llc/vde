@@ -77,7 +77,7 @@ pub enum FingerError {
     NoBus(#[source] zbus::Error),
     #[error("{}", words::fingers_no_service())]
     NoService(#[source] zbus::Error),
-    #[error("who answers as fprintd runs as {user} and is not believed")]
+    #[error("{}", words::fingers_not_trusted())]
     Stranger { user: u32 },
     #[error("{}", words::fingers_no_reader())]
     NoReader,

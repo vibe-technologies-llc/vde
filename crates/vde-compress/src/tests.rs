@@ -171,7 +171,7 @@ fn compress_dialog_marks_a_mismatched_password_invalid_and_never_reveals_it() {
         }
 
         fn dialog(&self) -> Option<vde_toolkit::Dialog<Said>> {
-            Some(self.0.dialog(&crate::Art::default(), |said| said))
+            Some(self.0.dialog(None, |said| said))
         }
 
         fn view(&self) -> Element<Said> {
@@ -362,7 +362,7 @@ fn compress_dialog_passes_the_window_check() {
         }
 
         fn dialog(&self) -> Option<vde_toolkit::Dialog<Said>> {
-            Some(self.0.dialog(&crate::Art::default(), |said| said))
+            Some(self.0.dialog(None, |said| said))
         }
 
         fn view(&self) -> Element<Said> {

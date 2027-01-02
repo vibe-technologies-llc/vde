@@ -282,8 +282,25 @@ impl Actor {
                 || self.goes.size.height == screen.size.height)
     }
 
+    fn is_beside_the_button_of(&self, before: &Self) -> bool {
+        match (self.kind, before.kind) {
+            (
+                Kind::Menu {
+                    hinge: Some(here), ..
+                },
+                Kind::Menu {
+                    hinge: Some(there), ..
+                },
+            ) => here.button == there.button,
+            _ => false,
+        }
+    }
+
     fn glides_from(&self, before: &Self) -> bool {
-        self.shows_windows() && before.shows_windows() && self.goes != before.goes
+        self.shows_windows()
+            && before.shows_windows()
+            && self.goes != before.goes
+            && !self.is_beside_the_button_of(before)
     }
 
     fn takes_the_place_of(&self, before: &Self) -> bool {

@@ -68,9 +68,17 @@ fn asked(keeper: &Arc<Keeper>, folder: &Path) -> Window {
             Some(keeper),
             ThoseEarly::default(),
         ),
-        &Settings::default(),
+        &that_restore(),
         Measure::like(1.0, 8.0, 17.0),
     )
+}
+
+fn that_restore() -> Settings {
+    let mut settings = Settings::default();
+
+    settings.terminal.restores = true;
+
+    settings
 }
 
 fn shows(window: &mut Window, text: &str) {
@@ -177,11 +185,8 @@ fn panes_in_front_start_before_there_is_a_window_and_those_behind_wait() {
     assert_eq!(runs(0), [true, true]);
     assert_eq!(runs(1), [false]);
 
-    let mut window: Window = Offscreen::of(
-        terminals,
-        &Settings::default(),
-        Measure::like(1.0, 8.0, 17.0),
-    );
+    let mut window: Window =
+        Offscreen::of(terminals, &that_restore(), Measure::like(1.0, 8.0, 17.0));
 
     shows(&mut window, "teal");
     window.says(Message::LeaveForSure);
@@ -210,7 +215,7 @@ fn what_was_kept_survives_a_crash_and_a_window_that_was_asked_for_something() {
                 Some(&keeper),
                 ThoseEarly::default(),
             ),
-            &Settings::default(),
+            &that_restore(),
             Measure::like(1.0, 8.0, 17.0),
         );
 
@@ -285,7 +290,7 @@ fn a_program_that_was_asked_for_is_not_started_again() {
             Some(&keeper),
             ThoseEarly::default(),
         ),
-        &Settings::default(),
+        &that_restore(),
         Measure::like(1.0, 8.0, 17.0),
     );
 
@@ -317,7 +322,7 @@ fn several_windows_wait_in_one_file() {
             Some(&folder.keeper()),
             ThoseEarly::default(),
         ),
-        &Settings::default(),
+        &that_restore(),
         Measure::like(1.0, 8.0, 17.0),
     );
 

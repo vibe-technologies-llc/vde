@@ -10,6 +10,7 @@ use crate::{
     app::App,
     desk::Desk,
     element::{Choice, Element, Said as Value, Setting, Spot, Tone},
+    sheet::{Body, Fold, Group, Head, Lies, Row, laid},
 };
 
 const A_MOMENT: Duration = Duration::from_millis(16);
@@ -390,4 +391,110 @@ fn rows_that_come_or_go_are_never_seen_outside_of_their_card() {
     }
 
     assert!(pictures_on_the_way > 8);
+}
+
+struct Folds {
+    open: Option<usize>,
+}
+
+impl App for Folds {
+    type Message = Option<usize>;
+
+    fn title(&self) -> String {
+        "Folds".to_owned()
+    }
+
+    fn view(&self) -> Element<Option<usize>> {
+        let rows = ["First", "Second", "Third", "Fourth"]
+            .into_iter()
+            .enumerate()
+            .map(|(place, name)| {
+                let fold = Fold {
+                    key: name.to_owned(),
+                    is_open: self.open == Some(place),
+                    turned: Some(place).filter(|place| self.open != Some(*place)),
+                };
+                let below = ["Camera", "Microphone", "Location"].map(|of| {
+                    let said = Setting::Said(Value::of("Ask"));
+
+                    Row::of(of, "", Element::setting(of, "", said, None))
+                });
+
+                Row::opening(Head::of(name, "", Vec::new()), fold, below.into())
+            })
+            .collect();
+
+        let group = Group {
+            name: "Permissions".to_owned(),
+            body: Body::Rows(rows),
+            lies: Lies::InACard(None),
+        };
+
+        Element::scrolled("page", laid(vec![group]))
+    }
+
+    fn update(&mut self, open: Option<usize>, _: &mut Desk<Option<usize>>) {
+        self.open = open;
+    }
+}
+
+#[test]
+fn rows_below_one_that_opens_or_closes_go_with_it_and_are_seen_whole_all_the_way() {
+    let mut window = Offscreen::of(
+        Folds { open: None },
+        &Settings::default(),
+        Measure::like(1.0, 8.0, 17.0),
+    );
+    let mut film = Film::of(&Motion::default());
+
+    window.rests(&mut film);
+
+    for open in [Some(0), None] {
+        let (before, _) = window.goes_on(&mut film, Duration::ZERO);
+        let mut above = ["Second", "Third", "Fourth"].map(|name| lies_whole(&before, name));
+
+        window.says(open);
+
+        for _ in 0..60 {
+            let (shapes, _) = window.goes_on(&mut film, A_MOMENT);
+
+            for (name, above) in ["Second", "Third", "Fourth"].into_iter().zip(&mut above) {
+                let now = lies_whole(&shapes, name);
+
+                if open.is_some() {
+                    assert!(now >= *above - 0.5, "{name}: {above} {now}");
+                } else {
+                    assert!(now <= *above + 0.5, "{name}: {above} {now}");
+                }
+
+                *above = now;
+            }
+        }
+    }
+}
+
+fn lies_whole(shapes: &[Shape], sought: &str) -> f32 {
+    const TALL: f32 = 12.0;
+
+    let mut clip: Option<Rect> = None;
+
+    for shape in shapes {
+        match shape {
+            Shape::ClipTo(rect) => clip = *rect,
+
+            Shape::Text { text, y, tint, .. } if &**text == sought => {
+                assert_eq!(tint.opacity, 1.0, "{sought}");
+                assert!(
+                    clip.is_none_or(|clip| clip.y <= *y && *y + TALL <= clip.bottom()),
+                    "{sought} at {y} is cut by {clip:?}"
+                );
+
+                return *y;
+            }
+
+            _ => {}
+        }
+    }
+
+    panic!("{sought} is gone")
 }

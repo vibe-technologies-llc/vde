@@ -46,8 +46,8 @@ impl<M: Clone + 'static> Menu<'_, M> {
 
         let field = Element::with_room(
             Room {
-                before: AROUND + 2.0,
-                after: AROUND + 2.0,
+                before: AROUND,
+                after: AROUND,
                 above: 10.0,
                 below: BELOW_THE_FIELD,
             },
@@ -56,10 +56,10 @@ impl<M: Clone + 'static> Menu<'_, M> {
         let list = Element::scrolled("side of the start menu", Element::around(AROUND, 0.0, rows));
         let foot = Element::with_room(
             Room {
-                before: 5.0,
-                after: 5.0,
-                above: 6.0,
-                below: 2.0,
+                before: AROUND,
+                after: AROUND,
+                above: AROUND,
+                below: AROUND,
             },
             self.foot(),
         );

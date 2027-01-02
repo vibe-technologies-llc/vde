@@ -156,7 +156,11 @@ impl App for Bar {
         (name == LEAF && !windows.is_empty()).then(|| {
             Previews {
                 is_upright,
-                room: if is_upright { SCREEN.1 } else { SCREEN.0 } as f32,
+                room: if is_upright {
+                    ((SCREEN.0 - THICK) as f32, SCREEN.1 as f32)
+                } else {
+                    (SCREEN.0 as f32, (SCREEN.1 - THICK) as f32)
+                },
                 windows: windows
                     .iter()
                     .map(|window| Preview {
@@ -366,7 +370,8 @@ impl Stage {
     fn shown(&self) -> Vec<String> {
         match &self.face.over {
             Some(Over::Leaf(open)) => match &open.leaf.view {
-                Element::Previews(previews) => previews
+                Element::Previews(arranged) => arranged
+                    .previews
                     .windows
                     .iter()
                     .map(|window| window.window.clone())
@@ -412,34 +417,26 @@ fn resting_on_a_button_of_one_window_shows_one_picture_of_it_after_a_moment() {
 }
 
 #[test]
-fn several_windows_are_a_list_beside_one_large_picture_of_the_one_that_is_pointed_at() {
+fn several_windows_are_cards_side_by_side_and_each_shows_its_picture() {
     for edge in [Edge::Bottom, Edge::Left] {
         let mut stage = Stage::along(edge);
 
         stage.rests_on("Files");
 
-        let large = |stage: &Stage| -> Vec<String> {
-            let places = stage.places();
-
-            places.into_iter().map(|(window, _)| window).collect()
-        };
-
-        assert_eq!(stage.shown(), ["home", "pictures", "music"]);
-        assert_eq!(large(&stage), ["pictures"]);
-
+        let places = stage.places();
         let card = stage.face.to_raise().unwrap().card;
+        let seen: Vec<&str> = places.iter().map(|(window, _)| window.as_str()).collect();
 
-        stage.point_at_what_is("home");
+        assert_eq!(seen, ["home", "pictures", "music"]);
 
-        assert_eq!(large(&stage), ["home"]);
-        assert_eq!(stage.face.to_raise().unwrap().card.width, card.width);
+        for (window, at) in &places {
+            stage.point_at(middle(*at));
 
-        let (_, at) = stage.places()[0].clone();
+            assert_eq!(stage.places(), places, "{window}");
+            assert_eq!(stage.face.to_raise().unwrap().card, card);
+        }
 
-        stage.point_at(middle(at));
-
-        assert_eq!(large(&stage), ["home"]);
-
+        stage.point_at(middle(places[0].1));
         stage.press(PointerButton::Left);
         stage.release(PointerButton::Left);
 
@@ -448,7 +445,143 @@ fn several_windows_are_a_list_beside_one_large_picture_of_the_one_that_is_pointe
 }
 
 #[test]
-fn another_window_is_opened_at_the_foot_of_the_list() {
+fn the_cards_close_the_gap_smoothly_while_the_leaf_gets_smaller_around_them() {
+    let mut stage = Stage::new();
+
+    stage.face.is_still = false;
+    stage.rests_on("Files");
+
+    let card = stage.face.to_raise().unwrap().card;
+    let before = stage.lies_at("music");
+
+    stage.point_at_what_is("home");
+    stage.press(PointerButton::Middle);
+    stage.release(PointerButton::Middle);
+
+    assert_eq!(stage.shown(), ["pictures", "music"]);
+    assert_eq!(stage.lies_at("music"), before);
+    assert!(stage.face.is_arranging_the_windows());
+
+    let mut last = before;
+
+    for _ in 0..4 {
+        stage.after(40);
+
+        let music = stage.lies_at("music");
+
+        assert!(music.x <= last.x, "{music:?} after {last:?}");
+        assert_eq!(stage.places().len(), 2);
+        assert_eq!(stage.face.to_raise().unwrap().card.width, card.width);
+
+        last = music;
+    }
+
+    stage.after(200);
+
+    let pictures = stage.lies_at("pictures");
+    let music = stage.lies_at("music");
+    let smaller = stage.face.to_raise().unwrap().card;
+
+    assert!(!stage.face.is_arranging_the_windows());
+    assert!(smaller.width < card.width);
+    assert_eq!(smaller.bottom(), card.bottom());
+    assert!((music.x - pictures.right() - 6.0).abs() <= 1.0);
+    assert!((pictures.x - stage.face.put.unwrap().x - 6.0).abs() <= 1.0);
+}
+
+#[test]
+fn a_window_that_opens_is_uncovered_beside_the_others_and_lives_once_all_of_it_is_seen() {
+    let mut stage = Stage::new();
+
+    stage.face.is_still = false;
+    stage.rests_on("Files");
+    stage.face.app.programs[1].1.push("new one".to_owned());
+    stage.face.say(Said::Pressed("anything"), stage.now);
+    stage.face.settle(stage.now);
+    stage.is_put_where_it_asks();
+
+    assert_eq!(stage.places().len(), 3);
+
+    stage.after(300);
+
+    assert_eq!(stage.places().len(), 4);
+    assert!(!stage.face.is_arranging_the_windows());
+}
+
+#[test]
+fn nothing_is_on_its_way_where_movement_is_off_or_the_windows_are_of_another_app() {
+    let mut stage = Stage::new();
+
+    stage.rests_on("Files");
+    stage.point_at_what_is("home");
+    stage.press(PointerButton::Middle);
+    stage.release(PointerButton::Middle);
+
+    assert!(!stage.face.is_arranging_the_windows());
+    assert_eq!(stage.places().len(), 2);
+
+    stage.face.is_still = false;
+    stage.point_at_what_is("Editor");
+
+    assert_eq!(stage.shown(), ["notes"]);
+    assert!(!stage.face.is_arranging_the_windows());
+}
+
+#[test]
+fn the_arrows_go_from_row_to_row_to_the_card_that_is_nearest() {
+    let mut bar = Bar::along(Edge::Bottom);
+
+    bar.programs[1].1 = (0..16).map(|number| format!("window {number}")).collect();
+
+    let mut stage = Stage::of(bar);
+
+    stage.click("Files");
+
+    let goes = |stage: &mut Stage, key| {
+        stage.key(key);
+
+        let who = stage.face.focused.unwrap();
+        let target = stage.face.page.of(who).unwrap();
+
+        target.told.clone().unwrap()
+    };
+
+    assert_eq!(goes(&mut stage, Key::Right), "window 1");
+    assert_eq!(goes(&mut stage, Key::Down), "window 9");
+    assert_eq!(goes(&mut stage, Key::Down), "window 9");
+    assert_eq!(goes(&mut stage, Key::Left), "window 8");
+    assert_eq!(goes(&mut stage, Key::Left), "window 7");
+    assert_eq!(goes(&mut stage, Key::Down), "window 15");
+    assert_eq!(goes(&mut stage, Key::Up), "window 7");
+    assert_eq!(goes(&mut stage, Key::Right), "window 8");
+}
+
+#[test]
+fn every_card_is_told_by_the_title_of_its_window() {
+    fn names(node: &Node, into: &mut Vec<String>) {
+        into.push(node.name.clone());
+
+        for child in &node.children {
+            names(child, into);
+        }
+    }
+
+    let mut stage = Stage::new();
+
+    stage.face.is_told_of_the_screen_reader(true);
+    stage.rests_on("Files");
+
+    let mut told = Vec::new();
+
+    names(&stage.face.heard(true).window, &mut told);
+
+    for title in ["home", "pictures", "music"] {
+        assert_eq!(told.iter().filter(|name| *name == title).count(), 1);
+    }
+}
+
+#[test]
+fn another_window_is_opened_at_the_foot_of_the_cards() {
     let mut stage = Stage::new();
 
     stage.rests_on("Files");

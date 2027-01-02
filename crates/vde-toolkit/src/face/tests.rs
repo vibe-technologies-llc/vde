@@ -6552,6 +6552,27 @@ fn a_menu_within_a_leaf_lies_on_it_and_leaves_it_open() {
 }
 
 #[test]
+fn a_menu_within_a_leaf_never_moves_the_page_it_lies_on() {
+    let (face, _) = cupboard_with_a_menu_open(400.0);
+    let mut movers: Vec<Entrance> = face
+        .risen
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Moving(Moving::Enter(coming)) => Some(coming.who),
+            _ => None,
+        })
+        .collect();
+
+    let count = movers.len();
+
+    movers.sort_unstable_by_key(|who| format!("{who:?}"));
+    movers.dedup();
+
+    assert!(movers.contains(&Entrance::Menu));
+    assert_eq!(movers.len(), count, "{movers:?}");
+}
+
+#[test]
 fn the_side_buttons_close_what_is_raised_and_then_go_back_and_forward() {
     let (mut face, now) = cupboard_with_a_menu_open(400.0);
 
