@@ -451,8 +451,16 @@ impl<A: App> Face<A> {
             return true;
         }
 
-        let Some((who, Deed::Type { key, entered, .. })) =
-            self.focused.and_then(|who| Some((who, self.deed(who)?)))
+        let Some((
+            who,
+            Deed::Type {
+                key,
+                size,
+                is_bold,
+                entered,
+                ..
+            },
+        )) = self.focused.and_then(|who| Some((who, self.deed(who)?)))
         else {
             return false;
         };
@@ -508,7 +516,7 @@ impl<A: App> Face<A> {
                 ..
             })
         );
-        let measure = self.measure_for_the_page().clone();
+        let measure = self.measure_for_the_page().as_plain(size, is_bold);
 
         let Some(field) = self.fields.get_mut(&key) else {
             return false;

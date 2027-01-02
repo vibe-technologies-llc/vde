@@ -1,22 +1,20 @@
 use std::{rc::Rc, sync::Arc};
 
 use jiff::{Timestamp, civil::Date};
-use vde_core::KeyEvent;
 use vde_toolkit::{
-    Area, Drawn, Element, Lettered, Menus, Room, Toggle, Tone, Typing, Way, Wide,
-    widgets::{Entry, Icon, Ink, Rect, Size, Sketch, TextField, mixed},
+    Area, Drawn, Element, Menus, Room, Toggle, Tone, TypedLine, Typing, Way, Wide,
+    widgets::{Entry, Icon, Ink, Rect, Size, mixed},
 };
 use vde_words::common;
 
 use super::{SampleStyle, View, hairline, measure_sample_width, push_sample, small, written};
 use crate::{
-    app::{ACTIVE, Calculator, LIVE_SIZES, MISTAKE, Message, Mode, SEARCH},
+    app::{ACTIVE, Calculator, LINE, LIVE_SIZES, MISTAKE, Message, Mode, SEARCH},
     sheet::{Reading, Sum},
     words,
 };
 
 const TALL_AS_A_ROW: f32 = 32.0;
-const LIVE_TYPED_PX: f32 = 15.0;
 const LIVE_UNIT_PX: f32 = 15.0;
 
 pub fn basic(app: &Calculator) -> View {
@@ -242,13 +240,7 @@ fn sum_row(app: &Calculator, place: usize, sum: &Sum, is_history: bool) -> View 
         .filter(|needle| !needle.is_empty());
 
     let expression = match needle {
-        Some(needle) => highlighted_text(
-            sum.typed.clone(),
-            needle.to_owned(),
-            false,
-            false,
-            is_pointed,
-        ),
+        Some(needle) => highlighted_text(sum.typed.clone(), needle.to_owned(), is_pointed),
 
         None => written(
             sum.typed.as_str(),
@@ -284,12 +276,19 @@ fn sum_row(app: &Calculator, place: usize, sum: &Sum, is_history: bool) -> View 
 
     if let Some(shown_text) = &shown {
         let ans = match needle {
-            Some(needle) => highlighted_text(
-                shown_text.clone(),
-                needle.to_owned(),
-                true,
-                true,
-                is_pointed,
+            Some(needle) => Element::Several(
+                Way::Joined,
+                find_matches(shown_text, needle)
+                    .into_iter()
+                    .map(|(part, hit)| {
+                        written(
+                            part,
+                            Size::Plain,
+                            if hit { Tone::Accent } else { Tone::Plain },
+                            true,
+                        )
+                    })
+                    .collect(),
             ),
 
             None => Area {
@@ -338,21 +337,9 @@ fn sum_row(app: &Calculator, place: usize, sum: &Sum, is_history: bool) -> View 
     )
 }
 
-fn highlighted_text(
-    text: String,
-    needle: String,
-    is_bold: bool,
-    is_right: bool,
-    is_lit: bool,
-) -> View {
-    let fixed_width = is_right;
-
+fn highlighted_text(text: String, needle: String, is_lit: bool) -> View {
     Element::Drawn(Drawn {
-        wide: if fixed_width {
-            Some((text.chars().count() as f32 * 8.2 + 4.0).max(20.0))
-        } else {
-            None
-        },
+        wide: None,
         tall: 20.0,
         draw: Rc::new(move |rect, on| {
             let wear = *on.wear;
@@ -364,23 +351,14 @@ fn highlighted_text(
             let letters = on.measure.plain;
             let y = letters.top_within(rect.y, rect.height);
             let spans = find_matches(&text, &needle);
-
-            let total_width: f32 = spans
-                .iter()
-                .map(|(part, hit)| on.measure.width_as(Size::Plain, is_bold || *hit, part))
-                .sum();
-            let mut x = if is_right {
-                (rect.right() - total_width).max(rect.x)
-            } else {
-                rect.x
-            };
+            let mut x = rect.x;
 
             for (part, hit) in &spans {
-                let ink = Ink::of(if *hit { wear.accent_ink } else { wear.text }, behind)
-                    .bold_if(is_bold || *hit);
+                let ink =
+                    Ink::of(if *hit { wear.accent_ink } else { wear.text }, behind).bold_if(*hit);
                 let width = on.measure.width_as(Size::Plain, ink.is_bold, part);
 
-                if x + width > rect.right() && !is_right {
+                if x + width > rect.right() {
                     let room = (rect.right() - x).max(0.0);
 
                     on.left(
@@ -496,7 +474,7 @@ pub fn menu_of_a_line(place: usize, is_answered: bool) -> Menus<Message> {
 }
 
 fn live_area(app: &Calculator) -> View {
-    let typed = right_typed_line(app, false, 24.0);
+    let typed = right_typed_line(app, false);
     let result = live_result(app);
 
     let inner = Element::stacked(vec![typed, result]);
@@ -504,7 +482,7 @@ fn live_area(app: &Calculator) -> View {
         Room {
             before: 10.0,
             after: 10.0,
-            above: 8.0,
+            above: 6.0,
             below: 6.0,
         },
         inner,
@@ -516,58 +494,27 @@ fn live_area(app: &Calculator) -> View {
     .into()
 }
 
-pub fn right_typed_line(app: &Calculator, is_mono: bool, tall: f32) -> View {
-    let field = app.line_field.clone();
-    let composing = app.composing.clone();
-    let placeholder = if is_mono {
-        String::new()
-    } else {
-        words::type_a_sum().to_owned()
-    };
-    let family = if is_mono {
-        Arc::clone(&app.fixed_font)
-    } else {
-        Arc::clone(&app.interface_font)
-    };
-    let pixels = LIVE_TYPED_PX;
-
-    let drawn = Element::Drawn(Drawn {
-        wide: None,
-        tall: (tall * app.text_share).round(),
-        draw: Rc::new(move |rect, on| {
-            draw_right_field(
-                on,
-                rect,
-                &field,
-                &composing,
-                &placeholder,
-                Arc::clone(&family),
-                pixels,
-                400,
-                is_mono,
-                on.wear.text,
-                on.wear.faint,
-                on.wear.ground,
-                true,
-            );
-        }),
-    });
-
-    Element::Lettered(
-        Lettered {
-            key: app.line_lettered_key(),
-            field: app.line_field.clone(),
-            caret: Rc::new(|rect| Rect {
-                x: rect.right() - 2.0,
-                width: 2.0,
-                ..rect
-            }),
-            typed: Rc::new(|field: &mut TextField, event: &KeyEvent| field.typed(event)),
-            written: Rc::new(Message::LineWritten),
-            entered: Message::Entered,
+pub fn right_typed_line(app: &Calculator, is_mono: bool) -> View {
+    Element::TypedLine(Box::new(TypedLine {
+        typing: Typing {
+            key: LINE.to_owned(),
+            text: app.book().line().to_owned(),
+            unless_typed: if is_mono {
+                String::new()
+            } else {
+                words::type_a_sum().to_owned()
+            },
+            icon: None,
+            takes_the_keys: true,
+            is_wide: true,
+            selects: None,
+            typed: Rc::new(Message::Typed),
+            entered: Some(Message::Entered),
         },
-        Box::new(drawn.stroked(Message::LineStroked)),
-    )
+        size: if is_mono { Size::Fixed } else { Size::Large },
+        is_bold: false,
+        tone: Tone::Plain,
+    }))
 }
 
 fn live_result(app: &Calculator) -> View {
@@ -620,7 +567,7 @@ fn live_result(app: &Calculator) -> View {
         Reading::Answer(_) => {
             let (number, unit) = app.live_answer_parts().unwrap_or_default();
             let unit_px = LIVE_UNIT_PX;
-            let family = Arc::clone(&app.interface_font);
+            let family = app.own.interface_font();
 
             Element::Drawn(Drawn {
                 wide: None,
@@ -689,7 +636,7 @@ fn live_result(app: &Calculator) -> View {
 
         Reading::Nothing => {
             let font_px = 28.0;
-            let family = Arc::clone(&app.interface_font);
+            let family = app.own.interface_font();
 
             Element::Drawn(Drawn {
                 wide: None,
@@ -718,146 +665,6 @@ fn live_result(app: &Calculator) -> View {
                 }),
             })
         }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn draw_right_field(
-    on: &mut Sketch<'_>,
-    rect: Rect,
-    field: &TextField,
-    composing: &str,
-    placeholder: &str,
-    family: Arc<str>,
-    pixels: f32,
-    weight: u16,
-    is_mono: bool,
-    text_colour: vde_core::Rgb,
-    faint_colour: vde_core::Rgb,
-    behind: vde_core::Rgb,
-    show_caret: bool,
-) {
-    let wear = *on.wear;
-    let is_bold = weight >= 600;
-    let caret_width = on.of(2.0).max(1.0);
-    let caret_height = on.of(pixels * 1.15).min(rect.height - 2.0).max(10.0);
-
-    let (before_raw, after_raw) = field.text.split_at(field.cursor());
-    let combined;
-    let shown: &str = if composing.is_empty() {
-        &field.text
-    } else {
-        combined = format!("{before_raw}{composing}{after_raw}");
-        &combined
-    };
-
-    if shown.is_empty() {
-        if !placeholder.is_empty() {
-            let width = measure_sample_width(on, placeholder, pixels, false, is_mono);
-            let x = (rect.right() - caret_width - width).max(rect.x);
-
-            push_sample(
-                on,
-                Rect {
-                    x,
-                    width: width.min(rect.width - caret_width),
-                    ..rect
-                },
-                placeholder.to_owned(),
-                SampleStyle {
-                    family,
-                    pixels,
-                    weight: 400,
-                    colour: faint_colour,
-                    behind,
-                    centred: false,
-                },
-            );
-        }
-
-        if show_caret {
-            let caret = Rect::new(
-                (rect.right() - caret_width).round(),
-                (rect.y + (rect.height - caret_height) / 2.0).round(),
-                caret_width,
-                caret_height,
-            );
-
-            on.typed_at = Some(caret);
-            on.fill(caret, wear.accent_ink, 0.0);
-        }
-
-        return;
-    }
-
-    let total_width = measure_sample_width(on, shown, pixels, is_bold, is_mono);
-    let before_width = measure_sample_width(on, before_raw, pixels, is_bold, is_mono)
-        + if composing.is_empty() {
-            0.0
-        } else {
-            measure_sample_width(on, composing, pixels, is_bold, is_mono)
-        };
-    let room = (rect.width - caret_width).max(1.0);
-
-    let text_x = if total_width <= room {
-        rect.right() - caret_width - total_width
-    } else {
-        let cursor_end = rect.right() - caret_width;
-        let ideal = cursor_end - before_width;
-
-        ideal
-            .min(rect.x)
-            .max(rect.right() - caret_width - total_width)
-    };
-
-    if let Some(selected) = field.selected()
-        && composing.is_empty()
-    {
-        let start_w =
-            measure_sample_width(on, &field.text[..selected.start], pixels, is_bold, is_mono);
-        let end_w = measure_sample_width(on, &field.text[..selected.end], pixels, is_bold, is_mono);
-
-        let sel = Rect::new(
-            (text_x + start_w).max(rect.x).round(),
-            (rect.y + (rect.height - caret_height) / 2.0).round(),
-            (end_w - start_w).max(0.0).round(),
-            caret_height,
-        );
-
-        on.fill(sel, mixed(behind, wear.accent, 0.35), on.of(3.0));
-    }
-
-    push_sample(
-        on,
-        Rect {
-            x: text_x,
-            width: total_width,
-            ..rect
-        },
-        shown.to_owned(),
-        SampleStyle {
-            family,
-            pixels,
-            weight,
-            colour: text_colour,
-            behind,
-            centred: false,
-        },
-    );
-
-    if show_caret {
-        let caret_x = (text_x + before_width)
-            .clamp(rect.x, rect.right() - caret_width)
-            .round();
-        let caret = Rect::new(
-            caret_x,
-            (rect.y + (rect.height - caret_height) / 2.0).round(),
-            caret_width,
-            caret_height,
-        );
-
-        on.typed_at = Some(caret);
-        on.fill(caret, wear.accent_ink, 0.0);
     }
 }
 

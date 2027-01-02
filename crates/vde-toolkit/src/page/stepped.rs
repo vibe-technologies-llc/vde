@@ -1,6 +1,6 @@
 use vde_core::Rgb;
 use vde_widgets::{
-    Glider, Icon, Ink, Measure, Number, Rect, TextField, draw_field, mixed, named, track_of,
+    Glider, Icon, Ink, Measure, Number, Rect, Size, TextField, draw_field, mixed, named, track_of,
 };
 
 use super::{Deed, Field, Pen, RADIUS, Typed};
@@ -113,6 +113,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let deed = Deed::Type {
             key: spinner.key.clone(),
             field,
+            size: Size::Plain,
+            is_bold: false,
             typed: Typed::Number {
                 number: spinner.number,
                 said: spinner.said.clone(),
@@ -213,6 +215,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let deed = Deed::Type {
             key,
             field,
+            size: Size::Plain,
+            is_bold: false,
             typed: Typed::Number {
                 number: *number,
                 said: said.clone(),

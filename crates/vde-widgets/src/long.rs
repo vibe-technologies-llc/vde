@@ -259,6 +259,10 @@ fn is_between_letters(text: &str, at: usize) -> bool {
         .unwrap_or(false)
 }
 
+pub fn is_long_line(text: &str, measure: &Measure) -> bool {
+    long_line(text, measure).is_some()
+}
+
 pub(crate) fn long_line(text: &str, measure: &Measure) -> Option<Arc<LongLine>> {
     if !can_cut(text) {
         return None;

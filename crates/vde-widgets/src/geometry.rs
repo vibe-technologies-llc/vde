@@ -181,6 +181,76 @@ pub struct Measure {
     pub ruler: Option<Arc<dyn Ruler>>,
 }
 
+#[derive(Debug)]
+struct SizedRuler {
+    inner: Arc<dyn Ruler>,
+    size: Size,
+    is_bold: bool,
+}
+
+impl SizedRuler {
+    const fn mapped(&self, size: Size, is_bold: bool) -> (Size, bool) {
+        if matches!(size, Size::Plain) {
+            (self.size, is_bold || self.is_bold)
+        } else {
+            (size, is_bold)
+        }
+    }
+}
+
+impl Ruler for SizedRuler {
+    fn width_of(&self, text: &str, size: Size, is_bold: bool) -> f32 {
+        let (size, is_bold) = self.mapped(size, is_bold);
+
+        self.inner.width_of(text, size, is_bold)
+    }
+
+    fn cells_at(&self, share: f32) -> Option<Letters> {
+        self.inner.cells_at(share)
+    }
+
+    fn cells_of(&self, lettered: &Lettered) -> Option<Letters> {
+        self.inner.cells_of(lettered)
+    }
+
+    fn lines_of(&self, wrapping: Wrapping<'_>, wrapped: &dyn Fn() -> Vec<String>) -> Arc<[String]> {
+        let (size, is_bold) = self.mapped(wrapping.size, wrapping.is_bold);
+
+        self.inner.lines_of(
+            Wrapping {
+                size,
+                is_bold,
+                ..wrapping
+            },
+            wrapped,
+        )
+    }
+
+    fn letter_spans(&self, text: &str, size: Size, is_bold: bool) -> Option<Arc<[LetterSpan]>> {
+        let (size, is_bold) = self.mapped(size, is_bold);
+
+        self.inner.letter_spans(text, size, is_bold)
+    }
+
+    fn spans_in_columns(
+        &self,
+        text: &str,
+        font: RowFont,
+        columns: Columns,
+    ) -> Option<Arc<[LetterSpan]>> {
+        self.inner.spans_in_columns(text, font, columns)
+    }
+
+    fn bold_spans_in_columns(
+        &self,
+        text: &str,
+        font: RowFont,
+        columns: Columns,
+    ) -> Option<Arc<[LetterSpan]>> {
+        self.inner.bold_spans_in_columns(text, font, columns)
+    }
+}
+
 impl Letters {
     fn larger(self, by: f32) -> Self {
         let of = |length: f32| (length * by).round();
@@ -224,6 +294,30 @@ impl Measure {
 
     pub fn of(&self, length: f32) -> f32 {
         (length * self.scale).round()
+    }
+
+    pub fn as_plain(&self, size: Size, is_bold: bool) -> Self {
+        if size == Size::Plain && !is_bold {
+            return self.clone();
+        }
+
+        let ruler = if size.is_fixed() {
+            None
+        } else {
+            self.ruler.as_ref().map(|inner| {
+                Arc::new(SizedRuler {
+                    inner: Arc::clone(inner),
+                    size,
+                    is_bold,
+                }) as Arc<dyn Ruler>
+            })
+        };
+
+        Self {
+            plain: self.letters(size),
+            ruler,
+            ..self.clone()
+        }
     }
 
     pub fn cells(&self, share: f32) -> Letters {

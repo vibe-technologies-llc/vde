@@ -35,13 +35,13 @@ pub use crate::{
     },
     host::Host,
     keycaps::{draw_chords, keys_in_short, keys_in_words, width_of_chords},
-    long::{LONGEST_PIECE, break_within_a_piece},
+    long::{LONGEST_PIECE, break_within_a_piece, is_long_line},
     mover::{COMES, GrowsFrom, Moment, Mover, Seen, Spring, Stand, Tile, Tiled, Tiles},
     naming::Name,
     overlay::{
         Answer, Beside, Entry, Menu, Message, Palette, Picked, Question, Rename, Renamed, Room,
-        Search, Searched, Standing, cursor_at, draw_field, draw_secret_field, draw_the_foot,
-        letters_in_a_field, secret_cursor_at,
+        Search, Searched, Standing, cursor_at, draw_field, draw_field_as, draw_secret_field,
+        draw_the_foot, letters_in_a_field, secret_cursor_at,
     },
     panel::{
         Around, Asked, Book, Card, Cards, ChoiceBar, Control, Field, Form, Kinds, Knob, Number,

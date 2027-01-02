@@ -1,24 +1,17 @@
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
-use vde_core::KeyEvent;
 use vde_toolkit::{
-    Area, Drawn, Element, Lettered, Menus, Room, Tone, Wide,
-    widgets::{Entry, Icon, Rect, Size, TextField, mixed},
+    Area, Drawn, Element, Menus, Room, Tone, TypedLine, Typing, Wide,
+    widgets::{Entry, Icon, Size},
 };
 
-use super::{
-    View, menu_button,
-    sheet::{draw_right_field, words_for},
-    written,
-};
+use super::{View, menu_button, sheet::words_for, written};
 use crate::{
     app::{ACTIVE, Calculator, MISTAKE, Message},
     sheet::Reading,
     units::{CATEGORIES, Measured},
     words,
 };
-
-const UNIT_ACTIVE_PX: f32 = 20.0;
 
 pub fn bar(app: &Calculator) -> View {
     let current = app.choices.category.min(CATEGORIES.len() - 1);
@@ -103,50 +96,22 @@ pub fn list(app: &Calculator) -> View {
 }
 
 fn active_row(app: &Calculator, unit: Measured) -> View {
-    let field = app.unit_field.clone();
-    let composing = app.composing.clone();
-    let family = Arc::clone(&app.interface_font);
-    let pixels = UNIT_ACTIVE_PX;
-
-    let editable = Element::Drawn(Drawn {
-        wide: None,
-        tall: (32.0 * app.text_share).round(),
-        draw: Rc::new(move |rect, on| {
-            let behind = mixed(on.wear.ground, on.wear.accent, 0.2);
-
-            draw_right_field(
-                on,
-                rect,
-                &field,
-                &composing,
-                "0",
-                Arc::clone(&family),
-                pixels,
-                600,
-                false,
-                on.wear.accent_ink,
-                on.wear.accent_ink,
-                behind,
-                true,
-            );
-        }),
-    });
-
-    let lettered = Element::Lettered(
-        Lettered {
-            key: app.line_lettered_key(),
-            field: app.unit_field.clone(),
-            caret: Rc::new(|rect| Rect {
-                x: rect.right() - 2.0,
-                width: 2.0,
-                ..rect
-            }),
-            typed: Rc::new(|field: &mut TextField, event: &KeyEvent| field.typed(event)),
-            written: Rc::new(Message::UnitWritten),
-            entered: Message::UnitEntered,
+    let typed = Element::TypedLine(Box::new(TypedLine {
+        typing: Typing {
+            key: app.unit_field_key(),
+            text: app.choices.amount.clone(),
+            unless_typed: "0".to_owned(),
+            icon: None,
+            takes_the_keys: true,
+            is_wide: true,
+            selects: app.unit_selected.then_some(app.choices.amount.len()),
+            typed: Rc::new(Message::Amount),
+            entered: Some(Message::UnitEntered),
         },
-        Box::new(editable.stroked(Message::UnitStroked)),
-    );
+        size: Size::Large,
+        is_bold: true,
+        tone: Tone::Accent,
+    }));
 
     let symbol = Area {
         wide: Wide::Fixed(32.0),
@@ -159,7 +124,7 @@ fn active_row(app: &Calculator, unit: Measured) -> View {
         10,
         vec![
             written((unit.called)(), Size::Plain, Tone::Accent, false),
-            lettered,
+            typed,
             symbol.into(),
         ],
     );

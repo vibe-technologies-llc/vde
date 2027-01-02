@@ -51,8 +51,8 @@ use vde_theme::Wear;
 use vde_widgets::{
     Answer, Coming, Entrance, Entry, Glider, GrowsFrom, Icon, Ink, Measure, Moving, Number, Rect,
     SecretField, Size, Sketch, Style, TextField, Tint, Touch, Wrapping, draw_a_touched_sign_before,
-    draw_a_touched_slider, draw_a_touched_switch, draw_bound, draw_field, draw_secret_field, mixed,
-    named, track_of, wide_while_waiting, width_of_chords,
+    draw_a_touched_slider, draw_a_touched_switch, draw_bound, draw_field, draw_field_as,
+    draw_secret_field, is_long_line, mixed, named, track_of, wide_while_waiting, width_of_chords,
 };
 use vde_words::common;
 
@@ -85,7 +85,7 @@ use crate::{
     element::{
         Before, Brought, Button, Cell, Crumb, Drawn, Drops, Element, Item, Keeps, Many, Menus,
         Offers, SecretTyping, Setting, Shuffle, Sign, Steer, Stroke, TableCells, Takes, Text, Tone,
-        Turned, TypedBy, Typing, Way, Words, Written, Zoom,
+        Turned, TypedBy, TypedLine, Typing, Way, Words, Written, Zoom,
     },
     face::Band,
     grid::LaidGrid,
@@ -139,13 +139,6 @@ pub enum Field {
 impl Field {
     pub const fn is_secret(&self) -> bool {
         matches!(self, Self::Secret(_))
-    }
-
-    pub fn select_all(&mut self) {
-        match self {
-            Self::Plain(field) => field.select_all(),
-            Self::Secret(field) => field.select_all(),
-        }
     }
 
     pub fn insert(&mut self, text: &str) {
@@ -295,6 +288,8 @@ pub enum Deed<M> {
     Type {
         key: String,
         field: Rect,
+        size: Size,
+        is_bold: bool,
         typed: Typed<M>,
         entered: Option<M>,
     },
@@ -1410,6 +1405,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             }
 
             Element::Typing(typing) => self.draw_typing(typing, rect),
+            Element::TypedLine(line) => self.draw_typed_line(line, rect),
             Element::Secret(typing) => self.draw_secret(typing, rect),
             Element::Pill(typing) => self.draw_a_pill(typing, rect, who),
             Element::Spinner(spinner) => self.draw_the_spinner(spinner, rect),
@@ -3817,6 +3813,66 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         }
     }
 
+    fn draw_typed_line(&mut self, line: &TypedLine<M>, rect: Rect) {
+        let who = named(("typing", &line.typing.key));
+        let is_focused = self.look.focused == Some(who);
+        let sized = self.on.measure.as_plain(line.size, line.is_bold);
+
+        let fallback;
+        let written = match self.look.fields.get(&line.typing.key) {
+            Some(Field::Plain(written)) => written,
+
+            _ => {
+                fallback = TextField::with(&line.typing.text);
+                &fallback
+            }
+        };
+
+        let mut at = where_the_line_lies(written, rect, &sized);
+
+        if is_focused && !self.on.composing.is_empty() {
+            let extra = sized.width_of(self.on.composing);
+            let left = (at.x - extra).max(rect.x);
+
+            at = Rect {
+                x: left,
+                width: (rect.right() - left).min(rect.width),
+                ..at
+            };
+        }
+
+        let wear = *self.on.wear;
+
+        if written.text.is_empty()
+            && (!is_focused || self.on.composing.is_empty())
+            && !line.typing.unless_typed.is_empty()
+        {
+            let aside = 2.0 * self.on.of(2.0).max(1.0);
+            let beside = Rect {
+                width: (rect.width - aside).max(0.0),
+                ..rect
+            };
+
+            self.on.right(
+                beside,
+                &line.typing.unless_typed,
+                Ink::of(wear.faint, self.behind).sized(line.size),
+            );
+        }
+
+        let ink = Ink::of(self.colour_of(line.tone), self.behind)
+            .sized(line.size)
+            .bold_if(line.is_bold);
+
+        draw_field_as(written, at, "", is_focused, ink, self.on);
+
+        if let Some((_, place)) = self.look.landing.filter(|(landing, _)| *landing == who) {
+            self.mark_the_landing(written.x_of(place, at, &sized), at);
+        }
+
+        self.take_what_is_typed_as(&line.typing, rect, at, line.size, line.is_bold);
+    }
+
     fn draw_secret(&mut self, typing: &SecretTyping<M>, rect: Rect) {
         let who = named(("typing", &typing.key));
         let is_focused = self.look.focused == Some(who);
@@ -4062,10 +4118,23 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     }
 
     fn take_what_is_typed(&mut self, typing: &Typing<M>, rect: Rect, field: Rect) {
+        self.take_what_is_typed_as(typing, rect, field, Size::Plain, false);
+    }
+
+    fn take_what_is_typed_as(
+        &mut self,
+        typing: &Typing<M>,
+        rect: Rect,
+        field: Rect,
+        size: Size,
+        is_bold: bool,
+    ) {
         let who = named(("typing", &typing.key));
         let deed = Deed::Type {
             key: typing.key.clone(),
             field,
+            size,
+            is_bold,
             typed: Typed::Plain(typing.typed.clone()),
             entered: typing.entered.clone(),
         };
@@ -4084,6 +4153,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let deed = Deed::Type {
             key: typing.key.clone(),
             field,
+            size: Size::Plain,
+            is_bold: false,
             typed: Typed::Secret {
                 is_hidden: typing.is_hidden,
                 typed: typing.typed.clone(),
@@ -4093,6 +4164,35 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         self.call(who, || Label::named(typing.unless_typed.clone()));
         self.target(who, rect, deed, None);
+    }
+}
+
+fn where_the_line_lies(written: &TextField, field: Rect, measure: &Measure) -> Rect {
+    if is_long_line(&written.text, measure) {
+        return field;
+    }
+
+    let caret = measure.of(2.0).max(1.0);
+    let width = if written.text.is_empty() {
+        0.0
+    } else {
+        measure
+            .letter_spans(&written.text)
+            .iter()
+            .map(|span| span.right)
+            .fold(0.0, f32::max)
+    };
+
+    let needed = width + caret;
+
+    if needed < field.width {
+        Rect {
+            x: field.right() - needed,
+            width: needed,
+            ..field
+        }
+    } else {
+        field
     }
 }
 
@@ -4267,6 +4367,7 @@ fn line_height(size: Size, measure: &Measure) -> f32 {
 fn tall_of_its_letters<M>(element: &Element<M>, measure: &Measure) -> f32 {
     match element.bare() {
         Element::Text(text) => measure.letters(text.size).height,
+        Element::TypedLine(line) => measure.letters(line.size).height,
 
         Element::Setting { about, .. } if !about.is_empty() => {
             measure.plain.height + measure.small.height
@@ -4730,9 +4831,10 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         Element::Fence(_) => measure.of(BETWEEN),
         Element::Picture(_, side) => measure.of(*side),
         Element::Typing(typing) if typing.is_wide => f32::MAX,
+        Element::TypedLine(line) if line.typing.is_wide => f32::MAX,
         Element::Secret(typing) if typing.is_wide => f32::MAX,
         Element::Pill(_) => measure.of(plates::PILL_WIDE),
-        Element::Typing(_) | Element::Secret(_) => measure.of(220.0),
+        Element::Typing(_) | Element::TypedLine(_) | Element::Secret(_) => measure.of(220.0),
         Element::Spinner(spinner) => stepped::wide_of_a_spinner(spinner, measure),
         Element::Filling(_) => f32::MAX,
         Element::Drawn(drawn) => drawn.wide.map_or(f32::MAX, |wide| measure.of(wide)),
@@ -5025,6 +5127,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         | Element::Secret(_)
         | Element::Spinner(_) => row(CONTROL),
 
+        Element::TypedLine(line) => line_height(line.size, measure),
         Element::Pill(_) => row(plates::PILL),
         Element::Item(_) => row(ROW),
         Element::Entry(_) => row(ENTRY),

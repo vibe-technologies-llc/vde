@@ -733,6 +733,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Deed::Type {
                 key: typing.key.clone(),
                 field,
+                size: Size::Plain,
+                is_bold: false,
                 typed: Typed::Plain(typing.typed.clone()),
                 entered: typing.entered.clone(),
             },

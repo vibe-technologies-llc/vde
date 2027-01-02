@@ -818,7 +818,7 @@ mod tests {
 
     fn has_typing<M>(element: &Element<M>) -> bool {
         match element {
-            Element::Typing(_) | Element::Secret(_) => true,
+            Element::Typing(_) | Element::TypedLine(_) | Element::Secret(_) => true,
             Element::Several(_, parts) => parts.iter().any(has_typing),
 
             Element::Around(_, inner) | Element::Middle(inner) | Element::AtMost(_, inner) => {

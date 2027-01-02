@@ -163,7 +163,7 @@ fn drawn(app: &Calculator, key: Key) -> View {
     } else {
         18.0
     };
-    let family = Arc::clone(&app.interface_font);
+    let family = app.own.interface_font();
 
     let (name, told, means, ground, inner) = match key {
         Key::Digit(digit) => {

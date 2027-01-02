@@ -119,13 +119,13 @@ fn signed_switch(is_on: bool) -> View {
 }
 
 fn live_line(app: &Calculator) -> View {
-    let line = sheet::right_typed_line(app, true, 22.0);
+    let line = sheet::right_typed_line(app, true);
     let padded = Element::with_room(
         Room {
             before: 10.0,
             after: 10.0,
-            above: 10.0,
-            below: 8.0,
+            above: 8.0,
+            below: 6.0,
         },
         line,
     );
@@ -229,7 +229,7 @@ fn bits_section(app: &Calculator) -> View {
     let pattern = app.pattern();
     let size = app.choices.word.bits;
     let bit_height = if size == 64 { 22.0 } else { 24.0 };
-    let family = Arc::clone(&app.interface_font);
+    let family = app.own.interface_font();
     let idx_px = 10.0;
 
     let row_count = size.div_ceil(IN_A_ROW);

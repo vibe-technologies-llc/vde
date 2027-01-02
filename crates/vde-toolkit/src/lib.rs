@@ -85,7 +85,7 @@ pub use crate::{
         Paged, PagesLie, Parted, Pen, Photo, Piece, Placing, Plate, Room, Ruled, Said,
         SecretTyping, Setting, Shown, Shuffle, Sight, Sign, Spot, Steer, Steered, Stepper,
         Stretches, Stroke, Swatch, TableCells, Takes, Text, Tick, Ticked, Toggle, Tone, Tool,
-        Tools, Towards, Trail, Turned, TypedBy, Typing, Way, Wide, Words, Written, Zoom,
+        Tools, Towards, Trail, Turned, TypedBy, TypedLine, Typing, Way, Wide, Words, Written, Zoom,
     },
     error::{Error, Result},
     extent::Extent,

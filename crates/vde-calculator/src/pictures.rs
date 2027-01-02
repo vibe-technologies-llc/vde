@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File},
     path::Path,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use vde_picture::write_a_png;
@@ -199,7 +199,8 @@ impl Stage<'_> {
             window.waits(Duration::from_secs(1));
             window.says(Message::PointedAt(4, true));
             self.right_click(&mut window, "sum:4");
-            window.says(Message::Struck("8"));
+            window.app_mut().struck = Some(("8", Instant::now() + Duration::from_secs(5)));
+            window.says(Message::Nothing);
             self.takes_at_once(&format!("a-right-click-{suffix}"), &mut window);
         }
 

@@ -137,6 +137,24 @@ pub fn draw_field(
     behind: Rgb,
     on: &mut Sketch<'_>,
 ) {
+    draw_field_as(
+        field,
+        rect,
+        unless_typed,
+        is_focused,
+        Ink::of(on.wear.text, behind),
+        on,
+    );
+}
+
+pub fn draw_field_as(
+    field: &TextField,
+    rect: Rect,
+    unless_typed: &str,
+    is_focused: bool,
+    ink: Ink,
+    on: &mut Sketch<'_>,
+) {
     let composing = if is_focused { on.composing } else { "" };
 
     draw_written(
@@ -147,7 +165,7 @@ pub fn draw_field(
         rect,
         unless_typed,
         is_focused,
-        behind,
+        ink,
         on,
     );
 }
@@ -162,6 +180,7 @@ pub fn draw_secret_field(
     on: &mut Sketch<'_>,
 ) {
     let composing = if is_focused { on.composing } else { "" };
+    let ink = Ink::of(on.wear.text, behind);
 
     if is_hidden {
         let hidden = field.hidden();
@@ -175,7 +194,7 @@ pub fn draw_secret_field(
             rect,
             unless_typed,
             is_focused,
-            behind,
+            ink,
             on,
         );
     } else {
@@ -187,7 +206,7 @@ pub fn draw_secret_field(
             rect,
             unless_typed,
             is_focused,
-            behind,
+            ink,
             on,
         );
     }
@@ -202,19 +221,21 @@ fn draw_written(
     rect: Rect,
     unless_typed: &str,
     is_focused: bool,
-    behind: Rgb,
+    ink: Ink,
     on: &mut Sketch<'_>,
 ) {
-    if let Some(long) = long_line(raw, on.measure) {
+    let measure = on.measure.as_plain(ink.size, ink.is_bold);
+
+    if let Some(long) = long_line(raw, &measure) {
         draw_long_written(
-            &long, raw, cursor, selected, composing, rect, is_focused, behind, on,
+            &long, raw, cursor, selected, composing, rect, is_focused, ink, &measure, on,
         );
         return;
     }
 
     let island = on.island_within(rect);
     let wear = *on.wear;
-    let letters = on.measure.plain;
+    let letters = measure.plain;
     let y = letters.top_within(rect.y, rect.height);
 
     let caret = on.of(2.0).max(1.0);
@@ -231,22 +252,22 @@ fn draw_written(
     });
     let text = joined.as_ref().map_or(raw, Secret::reveal);
 
-    if text.is_empty() {
+    if text.is_empty() && !unless_typed.is_empty() {
         let aside = 2.0 * caret;
-        let ink = Ink::of(wear.faint, behind);
+        let faint = Ink::of(wear.faint, ink.behind).sized(ink.size);
         let beside_the_caret = Rect {
-            width: rect.width - aside,
+            width: (rect.width - aside).max(0.0),
             ..rect
         };
 
         if begins_at_the_right(text) {
-            on.right(beside_the_caret, unless_typed, ink);
+            on.right(beside_the_caret, unless_typed, faint);
         } else {
-            on.left(beside_the_caret.moved(aside, 0.0), unless_typed, ink);
+            on.left(beside_the_caret.moved(aside, 0.0), unless_typed, faint);
         }
     }
 
-    let spans = on.measure.letter_spans(text);
+    let spans = measure.letter_spans(text);
     let (composes_from, before) = if composing.is_empty() {
         let at = cursor.x_among(&spans);
 
@@ -260,7 +281,7 @@ fn draw_written(
         )
     };
 
-    let scrolled = scrolled_to_show(text, &spans, before, rect, on.measure);
+    let scrolled = scrolled_to_show(text, &spans, before, rect, &measure);
 
     let outer = on.clip_within(rect);
 
@@ -278,13 +299,13 @@ fn draw_written(
 
             on.fill(
                 Rect::new(start, top, (end - start).max(0.0), tall),
-                mixed(behind, wear.accent, 0.35),
+                mixed(ink.behind, wear.accent, 0.35),
                 on.of(3.0),
             );
         });
     }
 
-    on.write(rect.x - scrolled, y, text, Ink::of(wear.text, behind));
+    on.write(rect.x - scrolled, y, text, ink);
 
     if is_focused {
         let above = on.of(3.0);
@@ -320,14 +341,15 @@ fn draw_long_written(
     composing: &str,
     rect: Rect,
     is_focused: bool,
-    behind: Rgb,
+    ink: Ink,
+    measure: &Measure,
     on: &mut Sketch<'_>,
 ) {
     const TOUCHING: f32 = 0.5;
 
     let island = on.island_within(rect);
     let wear = *on.wear;
-    let letters = on.measure.plain;
+    let letters = measure.plain;
     let y = letters.top_within(rect.y, rect.height);
     let caret = on.of(2.0).max(1.0);
 
@@ -345,7 +367,7 @@ fn draw_long_written(
         joined.push_str(composing);
         joined.push_str(after);
 
-        let spans = on.measure.letter_spans(joined.reveal());
+        let spans = measure.letter_spans(joined.reveal());
         let width = spans.iter().map(|span| span.right).fold(0.0, f32::max);
         let from = typed_piece.left + Caret::behind(split).x_among(&spans);
         let to = typed_piece.left + Caret::behind(split + composing.len()).x_among(&spans);
@@ -357,7 +379,7 @@ fn draw_long_written(
         Some((_, shift, from, to)) => (*from, *to, *shift),
 
         None => {
-            let at = long.caret_x(cursor, on.measure);
+            let at = long.caret_x(cursor, measure);
 
             (at, at, 0.0)
         }
@@ -406,7 +428,7 @@ fn draw_long_written(
         && let Some(selected) = &selected
     {
         let mut open: Option<(f32, f32)> = None;
-        let fill = mixed(behind, wear.accent, 0.35);
+        let fill = mixed(ink.behind, wear.accent, 0.35);
         let radius = on.of(3.0);
 
         for nth in range.clone() {
@@ -417,7 +439,7 @@ fn draw_long_written(
             }
 
             let slice = &raw[piece.start..piece.end];
-            let spans = on.measure.letter_spans(slice);
+            let spans = measure.letter_spans(slice);
             let within = selected.start.saturating_sub(piece.start)
                 ..(selected.end - piece.start).min(slice.len());
 
@@ -469,12 +491,7 @@ fn draw_long_written(
             None => &raw[piece.start..piece.end],
         };
 
-        on.write(
-            rect.x + left - scrolled,
-            y,
-            slice,
-            Ink::of(wear.text, behind),
-        );
+        on.write(rect.x + left - scrolled, y, slice, ink);
     }
 
     if is_focused {

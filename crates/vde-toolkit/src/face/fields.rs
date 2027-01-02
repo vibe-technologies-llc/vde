@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use vde_core::{Chord, Key, KeyEvent, Modifiers};
-use vde_widgets::{Entry, Icon};
+use vde_widgets::{Entry, Icon, Measure, Size};
 use vde_words::common;
 
 use super::{Face, Holding, Meant, Over, editor::CarriedText};
@@ -117,14 +117,25 @@ impl<A: App> Face<A> {
         self.is_stale = true;
     }
 
+    fn measure_of_a_field(&self, size: Size, is_bold: bool) -> Measure {
+        self.measure_for_the_page().as_plain(size, is_bold)
+    }
+
     fn is_chosen_in_a_field(&self, who: u64, x: f32) -> bool {
-        let Some(Deed::Type { key, field, .. }) = self.deed(who) else {
+        let Some(Deed::Type {
+            key,
+            field,
+            size,
+            is_bold,
+            ..
+        }) = self.deed(who)
+        else {
             return false;
         };
 
         match self.fields.get(&key) {
             Some(Field::Plain(written)) => {
-                written.is_chosen_at(field, x, self.measure_for_the_page())
+                written.is_chosen_at(field, x, &self.measure_of_a_field(size, is_bold))
             }
 
             _ => false,
@@ -160,7 +171,14 @@ impl<A: App> Face<A> {
             return None;
         }
 
-        let Some(Deed::Type { key, field, .. }) = self.deed(who) else {
+        let Some(Deed::Type {
+            key,
+            field,
+            size,
+            is_bold,
+            ..
+        }) = self.deed(who)
+        else {
             return None;
         };
         let Some(Field::Plain(written)) = self.fields.get(&key) else {
@@ -168,7 +186,12 @@ impl<A: App> Face<A> {
         };
         let mut landed = written.clone();
 
-        landed.put_the_cursor_at(field, self.pointed?.0, false, self.measure_for_the_page());
+        landed.put_the_cursor_at(
+            field,
+            self.pointed?.0,
+            false,
+            &self.measure_of_a_field(size, is_bold),
+        );
 
         let place = landed.before_the_cursor().len();
 
@@ -202,25 +225,61 @@ impl<A: App> Face<A> {
     }
 
     pub(super) fn put_the_cursor(&mut self, who: u64, x: f32, keeps_the_other_end: bool) {
-        let measure = self.measure_for_the_page().clone();
-
         if let Some(Deed::Type {
-            key, field, typed, ..
+            key,
+            field,
+            size,
+            is_bold,
+            typed,
+            ..
         }) = self.deed(who)
-            && let Some(written) = self.fields.get_mut(&key)
         {
-            match (written, typed) {
-                (Field::Plain(written), Typed::Plain(_) | Typed::Number { .. }) => {
-                    written.put_the_cursor_at(field, x, keeps_the_other_end, &measure);
-                }
+            let measure = self.measure_of_a_field(size, is_bold);
 
-                (Field::Secret(written), Typed::Secret { is_hidden, .. }) => {
-                    written.put_the_cursor_at(is_hidden, field, x, keeps_the_other_end, &measure);
-                }
+            if let Some(written) = self.fields.get_mut(&key) {
+                match (written, typed) {
+                    (Field::Plain(written), Typed::Plain(_) | Typed::Number { .. }) => {
+                        written.put_the_cursor_at(field, x, keeps_the_other_end, &measure);
+                    }
 
-                _ => {}
+                    (Field::Secret(written), Typed::Secret { is_hidden, .. }) => {
+                        written.put_the_cursor_at(
+                            is_hidden,
+                            field,
+                            x,
+                            keeps_the_other_end,
+                            &measure,
+                        );
+                    }
+
+                    _ => {}
+                }
             }
         }
+    }
+
+    pub(super) fn double_click_in_a_field(&mut self, who: u64, x: f32) {
+        self.focused = Some(who);
+
+        if let Some(Deed::Type {
+            key,
+            field,
+            size,
+            is_bold,
+            ..
+        }) = self.deed(who)
+        {
+            let measure = self.measure_of_a_field(size, is_bold);
+
+            if let Some(written) = self.fields.get_mut(&key) {
+                match written {
+                    Field::Plain(written) => written.select_word_at(field, x, &measure),
+                    Field::Secret(written) => written.select_all(),
+                }
+            }
+        }
+
+        self.mark_as_primary(who);
     }
 
     pub(super) fn press_what_is_sought(&mut self, (x, y): (f32, f32), at: u32) -> bool {
@@ -756,6 +815,282 @@ mod tests {
                     b.right
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_right_aligned_large_line_places_the_cursor_selects_a_word_opens_its_menu_and_scrolls() {
+        use std::{rc::Rc, sync::Arc};
+
+        use parking_lot::Mutex;
+        use vde_config::Settings;
+        use vde_core::LetterSpan;
+        use vde_render::{Family, Fonts, Voice, Writing};
+        use vde_widgets::{Letters, Measure, Ruler, Shape, Size};
+
+        use crate::{
+            desk::Desk,
+            element::{Element, Tone, TypedLine, Typing},
+            extent::Extent,
+            page::Field,
+        };
+
+        struct Proportional(Mutex<Fonts>);
+
+        impl std::fmt::Debug for Proportional {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("Proportional")
+            }
+        }
+
+        impl Proportional {
+            fn pixels(size: Size) -> f32 {
+                match size {
+                    Size::Small | Size::Code => 12.0,
+                    Size::Plain | Size::Fixed => 13.0,
+                    Size::Large => 20.0,
+                    Size::Huge => 72.0,
+                    Size::Display => 48.0,
+                }
+            }
+        }
+
+        impl Ruler for Proportional {
+            fn width_of(&self, text: &str, size: Size, is_bold: bool) -> f32 {
+                let voice = Voice::of(Family::Interface, Self::pixels(size)).bold_if(is_bold);
+
+                self.0.lock().line(text, &voice).width
+            }
+
+            fn letter_spans(
+                &self,
+                text: &str,
+                size: Size,
+                is_bold: bool,
+            ) -> Option<Arc<[LetterSpan]>> {
+                let voice = Voice::of(Family::Interface, Self::pixels(size)).bold_if(is_bold);
+                let line = self.0.lock().line(text, &voice);
+
+                Some(line.letter_spans(text))
+            }
+        }
+
+        #[derive(Default)]
+        struct RightLine {
+            written: String,
+        }
+
+        impl App for RightLine {
+            type Message = String;
+
+            fn title(&self) -> String {
+                "Line".to_owned()
+            }
+
+            fn view(&self) -> Element<String> {
+                Element::TypedLine(Box::new(TypedLine {
+                    typing: Typing {
+                        key: "line".to_owned(),
+                        text: self.written.clone(),
+                        unless_typed: "Enter".to_owned(),
+                        icon: None,
+                        takes_the_keys: true,
+                        is_wide: true,
+                        selects: None,
+                        typed: Rc::new(|text| text),
+                        entered: None,
+                    },
+                    size: Size::Large,
+                    is_bold: false,
+                    tone: Tone::Plain,
+                }))
+            }
+
+            fn update(&mut self, message: String, _: &mut Desk<String>) {
+                self.written = message;
+            }
+        }
+
+        for share in [1.0_f32, 1.5] {
+            let mut fonts = Fonts::default();
+
+            fonts.write_with(&Writing {
+                share,
+                ..Writing::default()
+            });
+
+            let mut metrics = |size: Size| {
+                let m = fonts.metrics(&Voice::of(Family::Interface, Proportional::pixels(size)));
+
+                Letters {
+                    width: m.width,
+                    height: m.height,
+                    baseline: m.baseline,
+                    capital: m.capital,
+                }
+            };
+
+            let measure = Measure {
+                scale: 1.0,
+                small: metrics(Size::Small),
+                plain: metrics(Size::Plain),
+                large: metrics(Size::Large),
+                fixed: metrics(Size::Fixed),
+                code: metrics(Size::Code),
+                ruler: Some(Arc::new(Proportional(Mutex::new(fonts)))),
+            };
+            let settings = Settings::default();
+
+            let mut face = Face::new(RightLine::default(), &settings, Desk::default(), measure);
+
+            face.is_still = true;
+            face.fits(
+                Extent {
+                    width: 320,
+                    height: 200,
+                    ..face.extent
+                },
+                None,
+            );
+            face.settle(Instant::now());
+
+            let sample = "1W1W1 12345";
+
+            face.paste(sample, Instant::now());
+            face.settle(Instant::now());
+
+            let (whole, field, size) = face
+                .page
+                .targets
+                .iter()
+                .find_map(|target| match target.deed {
+                    Deed::Type { field, size, .. } => Some((target.rect, field, size)),
+                    _ => None,
+                })
+                .unwrap();
+
+            assert_eq!(size, Size::Large);
+            assert!((field.right() - whole.right()).abs() <= 1.0);
+            assert!(field.x > whole.x);
+
+            let sized = face.measure_for_the_page().as_plain(Size::Large, false);
+            let spans = sized.letter_spans(sample);
+            let y = field.y + field.height / 2.0;
+
+            assert!(spans[1].right - spans[1].left > spans[0].right - spans[0].left);
+
+            for boundary in [1usize, 2, 4] {
+                let x = field.x + spans[boundary].left;
+
+                point(&mut face, (x, y));
+                hold(&mut face, 1000 * boundary as u32);
+                let_go(&mut face);
+
+                let Some(Field::Plain(written)) = face.fields.get("line") else {
+                    panic!("missing field");
+                };
+
+                assert_eq!(
+                    written.before_the_cursor(),
+                    &sample[..boundary],
+                    "share={share} boundary={boundary}"
+                );
+            }
+
+            let word_x = field.x + (spans[7].left + spans[7].right) / 2.0;
+
+            point(&mut face, (word_x, y));
+            hold(&mut face, 10_000);
+            let_go(&mut face);
+            hold(&mut face, 10_100);
+            let_go(&mut face);
+
+            let Some(Field::Plain(written)) = face.fields.get("line") else {
+                panic!("missing field");
+            };
+
+            assert_eq!(written.selected_text(), Some("12345"), "share={share}");
+
+            point(&mut face, (word_x, y));
+            face.point(
+                Pointed::Pressed {
+                    button: PointerButton::Right,
+                    at: 20_000,
+                },
+                Instant::now(),
+            );
+            face.point(
+                Pointed::Released {
+                    button: PointerButton::Right,
+                },
+                Instant::now(),
+            );
+            face.settle(Instant::now());
+
+            let items: Vec<String> = match &face.over {
+                Some(Over::Menu(menu)) => menu.texts().map(str::to_owned).collect(),
+                _ => Vec::new(),
+            };
+
+            assert_eq!(
+                items,
+                ["Undo", "Cut", "Copy", "Paste", "Select all"],
+                "share={share}"
+            );
+
+            face.over = None;
+
+            let long = "1234567890 + 9876543210 + 1111111111 + 2222222222";
+
+            press(&mut face, Key::Letter('a'), Modifiers::CONTROL);
+            face.paste(long, Instant::now());
+            face.settle(Instant::now());
+
+            let (whole, field) = face
+                .page
+                .targets
+                .iter()
+                .find_map(|target| match target.deed {
+                    Deed::Type { field, .. } => Some((target.rect, field)),
+                    _ => None,
+                })
+                .unwrap();
+
+            assert!((field.width - whole.width).abs() <= 1.0, "share={share}");
+
+            let accent = face.wear.accent_ink;
+            let has_caret_at_end = face.shapes.iter().any(|shape| match shape {
+                Shape::Fill { rect, tint, .. } => {
+                    tint.colour == accent
+                        && rect.width <= 4.0
+                        && rect.right() >= whole.right() - 4.0
+                        && rect.right() <= whole.right() + 1.0
+                        && rect.y >= whole.y - 4.0
+                        && rect.bottom() <= whole.bottom() + 4.0
+                }
+
+                _ => false,
+            });
+            let text_shape = face.shapes.iter().find_map(|shape| match shape {
+                Shape::Text { x, text, size, .. } if &**text == long => Some((*x, *size)),
+                _ => None,
+            });
+
+            assert!(has_caret_at_end, "caret missing at end for share={share}");
+
+            let (text_x, drawn_size) = text_shape.expect("drawn long text");
+            let total_w = face.measure_for_the_page().width_in(Size::Large, long);
+
+            assert_eq!(drawn_size, Size::Large);
+            assert!(
+                text_x < whole.x,
+                "long line should scroll left for share={share}"
+            );
+            assert!(
+                text_x + total_w >= whole.right() - 6.0 && text_x + total_w <= whole.right() + 2.0,
+                "end of long line should sit at right edge for share={share}: text_x={text_x} total_w={total_w} right={}",
+                whole.right()
+            );
         }
     }
 }

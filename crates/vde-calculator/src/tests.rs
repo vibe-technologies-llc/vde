@@ -6,7 +6,7 @@ use vde_toolkit::{
     App, Offscreen, Wish,
     config::Settings,
     wayland::{Pointed, PointerButton},
-    widgets::Measure,
+    widgets::{Measure, Shape},
 };
 use vde_words::Language;
 
@@ -23,11 +23,11 @@ struct Window {
 
 impl Window {
     fn open() -> Self {
-        let mut face = Offscreen::of(
-            Calculator::default(),
-            &Settings::default(),
-            Measure::like(1.0, 8.0, 17.0),
-        );
+        Self::open_with(&Settings::default(), Measure::like(1.0, 8.0, 17.0))
+    }
+
+    fn open_with(settings: &Settings, measure: Measure) -> Self {
+        let mut face = Offscreen::of(Calculator::default(), settings, measure);
 
         face.is_sized(380, 580);
         Self { face }
@@ -111,11 +111,20 @@ impl Window {
         self.face.wishes()
     }
 
+    fn live_answer(&self) -> Option<String> {
+        let (number, unit) = self.app().live_answer_parts()?;
+
+        Some(match unit {
+            Some(unit) => format!("{number} {unit}"),
+            None => number,
+        })
+    }
+
     fn shows_above(&self, row: &str, below: &str) -> bool {
         let row = self.face.lies_where(row).unwrap();
         let below = self.face.lies_where(below).unwrap();
 
-        row.bottom() <= below.y + 1.0
+        row.bottom() <= below.y
     }
 }
 
@@ -138,7 +147,7 @@ fn a_sum_is_answered_as_it_is_typed_and_kept_with_enter() {
 
     window.types("1480 - 325");
 
-    assert_eq!(window.app().live_answer().as_deref(), Some("1,155"));
+    assert_eq!(window.live_answer().as_deref(), Some("1,155"));
 
     window.presses(Key::Enter);
 
@@ -205,7 +214,7 @@ fn the_last_answer_is_inserted_where_the_cursor_is() {
     window.strikes(Key::Letter('v'), Modifiers::CONTROL | Modifiers::SHIFT);
 
     assert_eq!(window.line(), "(1/3)*3");
-    assert_eq!(window.app().live_answer().as_deref(), Some("1"));
+    assert_eq!(window.live_answer().as_deref(), Some("1"));
 }
 
 #[test]
@@ -376,11 +385,11 @@ fn angles_are_read_as_the_toggle_says() {
 
     window.types("sin(30)");
 
-    assert_eq!(window.app().live_answer().as_deref(), Some("0.5"));
+    assert_eq!(window.live_answer().as_deref(), Some("0.5"));
 
     window.says(Message::TurnsAngles(Angles::Radians));
 
-    assert_ne!(window.app().live_answer().as_deref(), Some("0.5"));
+    assert_ne!(window.live_answer().as_deref(), Some("0.5"));
 }
 
 #[test]
@@ -402,7 +411,7 @@ fn a_programmer_reckons_in_words_and_turns_single_bits_over() {
     window.types("0xFF ^ 0x0F");
 
     assert_eq!(window.app().mode, Mode::Programmer);
-    assert_eq!(window.app().live_answer().as_deref(), Some("0xF0"));
+    assert_eq!(window.live_answer().as_deref(), Some("0xF0"));
     assert_eq!(window.app().pattern(), 0xF0);
 
     window.says(Message::Flips(15));
@@ -413,7 +422,7 @@ fn a_programmer_reckons_in_words_and_turns_single_bits_over() {
     window.says(Message::Shows(Base::Decimal));
     window.says(Message::TogglesSigned);
 
-    assert_eq!(window.app().live_answer().as_deref(), Some("-32,528"));
+    assert_eq!(window.live_answer().as_deref(), Some("-32,528"));
 }
 
 #[test]
@@ -426,7 +435,7 @@ fn an_operator_on_an_empty_line_goes_on_from_the_last_answer() {
     window.types("2");
 
     assert_eq!(window.line(), "0xC8 << 2");
-    assert_eq!(window.app().live_answer().as_deref(), Some("0x320"));
+    assert_eq!(window.live_answer().as_deref(), Some("0x320"));
 }
 
 #[test]
@@ -566,7 +575,7 @@ fn an_answer_is_grouped_as_the_language_groups_numbers() {
     window.types("1234567 + 0,5");
 
     assert_eq!(
-        window.app().live_answer().as_deref(),
+        window.live_answer().as_deref(),
         Some("1\u{202f}234\u{202f}567,5")
     );
 
@@ -679,7 +688,7 @@ fn the_keys_of_a_programmer_write_numbers_in_the_base_that_is_shown() {
     }
 
     assert_eq!(window.line(), "0xFF−0xA");
-    assert_eq!(window.app().live_answer().as_deref(), Some("0xF5"));
+    assert_eq!(window.live_answer().as_deref(), Some("0xF5"));
 
     window.says(Message::Shows(Base::Binary));
     window.clicks(&pad("clear"));
@@ -736,35 +745,98 @@ fn the_keys_and_the_line_being_typed_are_in_sight_in_a_wide_and_low_window() {
 
         assert!(window.shows_above("sub-bar", "active"), "{height}");
         assert!(window.shows_above("active", "keypad"), "{height}");
-        assert!(keys.bottom() <= height as f32 + 1.0, "{height}");
+        assert!(keys.bottom() <= height as f32, "{height}");
     }
 }
 
 #[test]
 fn a_long_answer_shrinks_to_fit_without_cutting_and_copies_whole() {
-    let mut window = Window::open();
+    for share in [1.0_f64, 1.5] {
+        let mut settings = Settings::default();
 
-    window.face.is_sized(300, 480);
-    window.types("123456789 * 9876543210");
+        settings.text.size = share;
 
-    let shown = window.app().live_answer().unwrap();
-    let narrow_size = window
-        .app()
-        .live_font_size(&shown, None, window.app().live_room());
+        let measure = Measure::like(1.0, 8.0 * share as f32, 17.0 * share as f32);
+        let mut sizes = Vec::new();
 
-    assert_eq!(
-        window.app().answer_to_copy().unwrap(),
-        "1219326311126352690"
-    );
+        for (expr, expected_copied) in [
+            ("12345", "12345"),
+            ("123456789012345", "123456789012345"),
+            (
+                "100000000000000 * 1000000000000000",
+                "100000000000000000000000000000",
+            ),
+        ] {
+            let mut window = Window::open_with(&settings, measure.clone());
 
-    window.face.is_sized(900, 480);
+            window.face.is_sized(300, 420);
+            window.types(expr);
 
-    let wide_size = window
-        .app()
-        .live_font_size(&shown, None, window.app().live_room());
+            let (drawn_number, _) = window.app().live_answer_parts().unwrap();
+            let active = window.face.lies_where("active").unwrap();
 
-    assert!(narrow_size < wide_size);
-    assert_eq!(wide_size, 28.0);
+            let sample = window
+                .face
+                .shapes()
+                .into_iter()
+                .find_map(|shape| match shape {
+                    Shape::Sample(sample) if *sample.text == drawn_number => Some(*sample),
+                    _ => None,
+                })
+                .expect("drawn live result sample");
+
+            assert!(
+                sample.rect.x >= active.x,
+                "share={share} expr={expr} left={} active={}",
+                sample.rect.x,
+                active.x
+            );
+            assert!(
+                sample.rect.right() <= active.right(),
+                "share={share} expr={expr} right={} active={}",
+                sample.rect.right(),
+                active.right()
+            );
+            assert!(sample.rect.width <= active.width);
+            assert!(!sample.text.contains('…'));
+            assert_eq!(window.app().answer_to_copy().unwrap(), expected_copied);
+
+            sizes.push(sample.pixels);
+        }
+
+        assert!(sizes[0] >= sizes[1], "share={share} sizes={sizes:?}");
+        assert!(sizes[0] > sizes[1] || share == 1.0 && sizes[1] <= 28.0);
+
+        let mut window = Window::open_with(&settings, measure);
+
+        window.face.is_sized(300, 420);
+        window.types("123456789012345678901234567890");
+
+        let (drawn_number, _) = window.app().live_answer_parts().unwrap();
+        let active = window.face.lies_where("active").unwrap();
+        let sample = window
+            .face
+            .shapes()
+            .into_iter()
+            .find_map(|shape| match shape {
+                Shape::Sample(sample) if *sample.text == drawn_number => Some(*sample),
+                _ => None,
+            })
+            .expect("drawn 30-digit result sample");
+
+        assert!(sample.rect.x >= active.x);
+        assert!(sample.rect.right() <= active.right());
+        assert!(!sample.text.contains('…'));
+        assert!(
+            sample.pixels < sizes[0],
+            "30-digit result should shrink for share={share}: {sample:?} vs {}",
+            sizes[0]
+        );
+        assert_eq!(
+            window.app().answer_to_copy().unwrap(),
+            "123456789012345678901234567890"
+        );
+    }
 }
 
 #[test]
