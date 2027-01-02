@@ -61,6 +61,7 @@ pub fn pc_device(key: u8, name: &str, is_near: bool) -> Device {
         act_on_notices: false,
         show_battery: false,
         ring: false,
+        steer: false,
     };
 
     Device {
@@ -95,6 +96,7 @@ pub fn laptop_device(key: u8, name: &str, is_near: bool) -> Device {
         act_on_notices: false,
         show_battery: true,
         ring: false,
+        steer: false,
     };
 
     Device {

@@ -17,6 +17,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,6 +45,7 @@ import org.vde.phone.model.QueuedFile
 import org.vde.phone.model.QueuedItem
 import org.vde.phone.model.QueuedKind
 import org.vde.phone.model.RemotePlayerState
+import org.vde.phone.model.SteeringOutput
 import org.vde.phone.model.TransferDirection
 import org.vde.phone.model.TransferFailureKind
 import org.vde.phone.model.TransferRecord
@@ -80,6 +82,7 @@ class PhoneController(private val context: Context) {
     val notifications = PhoneNotifications(context)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val steerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val phoneLock = Any()
     private val outboxLock = Any()
     private val activeTransfersByBridgeId = ConcurrentHashMap<String, String>()
@@ -114,7 +117,15 @@ class PhoneController(private val context: Context) {
     @Volatile
     var onPictureArrivedHook: ((String, String) -> Unit)? = null
 
-    private val _state = MutableStateFlow(AppUiState(phoneName = preferences.phoneName()))
+    private val _state =
+        MutableStateFlow(
+            AppUiState(
+                phoneName = preferences.phoneName(),
+                touchpadSpeed = preferences.touchpadSpeed(),
+                touchpadNaturalScroll = preferences.touchpadNaturalScroll(),
+                presentationVolumeKeys = preferences.presentationVolumeKeys(),
+            ),
+        )
     val state: StateFlow<AppUiState> = _state.asStateFlow()
 
     fun ensureStarted() {
@@ -783,6 +794,55 @@ class PhoneController(private val context: Context) {
         scope.launch {
             tellWord(computerId, word)
         }
+    }
+
+    fun sendSteeringOutputs(computerId: String, outputs: List<SteeringOutput>) {
+        if (outputs.isEmpty()) {
+            return
+        }
+
+        val words =
+            outputs.map { output ->
+                when (output) {
+                    is SteeringOutput.Move -> Word.PointerMoved(output.rightFixed, output.downFixed)
+                    is SteeringOutput.Button -> Word.PointerPressed(output.code.toUInt(), output.isDown)
+                    is SteeringOutput.Scroll ->
+                        Word.Scrolled(output.rightFixed, output.downFixed, output.isOver)
+                    is SteeringOutput.Key -> Word.KeyPressed(output.code.toUInt(), output.isDown)
+                    is SteeringOutput.Typed -> Word.Typed(output.text)
+                }
+            }
+
+        steerScope.launch {
+            var offset = 0
+
+            while (offset < words.size) {
+                val end = minOf(offset + MAX_STEER_BURST, words.size)
+
+                runCatching { phone?.tellMany(computerId, words.subList(offset, end)) }
+                offset = end
+                if (offset < words.size) {
+                    delay(3L)
+                }
+            }
+        }
+    }
+
+    fun setTouchpadSpeed(speed: Float) {
+        val clamped = speed.coerceIn(-1f, 1f)
+
+        preferences.setTouchpadSpeed(clamped)
+        _state.update { it.copy(touchpadSpeed = clamped) }
+    }
+
+    fun setTouchpadNaturalScroll(natural: Boolean) {
+        preferences.setTouchpadNaturalScroll(natural)
+        _state.update { it.copy(touchpadNaturalScroll = natural) }
+    }
+
+    fun setPresentationVolumeKeys(enabled: Boolean) {
+        preferences.setPresentationVolumeKeys(enabled)
+        _state.update { it.copy(presentationVolumeKeys = enabled) }
     }
 
     fun keepPicture(bytes: ByteArray): String? =
@@ -1677,6 +1737,7 @@ class PhoneController(private val context: Context) {
             Power.CONTROL_PLAYING,
             Power.SHOW_BATTERY,
             Power.RING,
+            Power.STEER,
         )
 
     private fun defaultMayPowers(): List<Power> =
@@ -1692,6 +1753,7 @@ class PhoneController(private val context: Context) {
 
     companion object {
         private const val TYPED_PAIR_SERVICE = "vde-typed-pair"
+        private const val MAX_STEER_BURST = 120
         private val STORE_PAUSES_MS = listOf(250L, 500L, 1_000L)
 
         fun isNotificationListenerEnabled(context: Context): Boolean {

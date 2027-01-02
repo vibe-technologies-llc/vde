@@ -38,6 +38,10 @@ use crate::{
     notices::{NoticeEvent, NoticeHandle, NoticeSink, NoticeSpec},
     phone_notices::FRESH_RECONCILE_GRACE,
     service::{Config, OpenedAction, RunningService},
+    steer::{
+        FOR_NOW_DISCRETE_MAX_AGE, FOR_NOW_MOTION_MAX_AGE, STEER_HANDOFF, STEER_SILENCE,
+        default_remote_opener,
+    },
 };
 
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -165,6 +169,11 @@ impl Harness {
             opener: Arc::new(move |action| opened_sink.lock().push(action)),
             clipboard: Arc::clone(&clipboard) as _,
             is_locked: Arc::new(move || is_locked.load(Ordering::Relaxed)),
+            remote_opener: default_remote_opener(),
+            steer_silence: STEER_SILENCE,
+            steer_handoff: STEER_HANDOFF,
+            for_now_motion_max_age: FOR_NOW_MOTION_MAX_AGE,
+            for_now_discrete_max_age: FOR_NOW_DISCRETE_MAX_AGE,
         };
         let service = RunningService::start(config).unwrap();
         let door = DoorServer::start(scratch.door(), Gate::SameUser, service.handle()).unwrap();

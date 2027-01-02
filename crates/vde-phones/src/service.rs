@@ -38,6 +38,10 @@ use crate::{
     },
     notices::{NoticeEvent, NoticeHandle, NoticeImage, NoticeSink, NoticeSpec},
     phone_notices::{DeliveryContext, FRESH_RECONCILE_GRACE, PhoneNotices},
+    steer::{
+        FOR_NOW_DISCRETE_MAX_AGE, FOR_NOW_MOTION_MAX_AGE, RemoteOpener, STEER_HANDOFF,
+        STEER_SILENCE, SteerHub, default_remote_opener, is_steering_word,
+    },
     store::{
         KeptFile, KeptStatus, LocalState, PendingLink, PendingTransfer, WEEK_SECS,
         ensure_private_folder, inspect_kept, load_local_state, now_secs, save_local_state,
@@ -84,6 +88,11 @@ pub struct Config {
     pub opener: ActionRunner,
     pub clipboard: Arc<dyn ClipboardPort>,
     pub is_locked: LockCheck,
+    pub remote_opener: RemoteOpener,
+    pub steer_silence: Duration,
+    pub steer_handoff: Duration,
+    pub for_now_motion_max_age: Duration,
+    pub for_now_discrete_max_age: Duration,
 }
 
 impl Config {
@@ -108,6 +117,11 @@ impl Config {
             opener: default_opener(),
             clipboard,
             is_locked: default_lock_check(),
+            remote_opener: default_remote_opener(),
+            steer_silence: STEER_SILENCE,
+            steer_handoff: STEER_HANDOFF,
+            for_now_motion_max_age: FOR_NOW_MOTION_MAX_AGE,
+            for_now_discrete_max_age: FOR_NOW_DISCRETE_MAX_AGE,
         }
     }
 }
@@ -176,6 +190,9 @@ enum Command {
         kinds: Vec<String>,
         text: String,
     },
+    SteerEndedByPerson {
+        device: DeviceKey,
+    },
     #[cfg(test)]
     Port {
         reply: Sender<Option<u16>>,
@@ -183,6 +200,10 @@ enum Command {
     #[cfg(test)]
     NextDue {
         reply: Sender<Option<Instant>>,
+    },
+    #[cfg(test)]
+    SteerState {
+        reply: Sender<(bool, bool)>,
     },
     Shutdown,
 }
@@ -235,6 +256,7 @@ struct Core {
     next_watcher: u64,
     watchers: HashMap<u64, Sender<State>>,
     gathering: HashSet<TransferId>,
+    steer: Arc<SteerHub>,
 }
 
 impl ServiceHandle {
@@ -307,6 +329,21 @@ impl ServiceHandle {
             .send(Command::NextDue { reply: reply_tx })
             .ok()?;
         reply_rx.recv().ok().flatten()
+    }
+
+    #[cfg(test)]
+    pub fn steer_state(&self) -> (bool, bool) {
+        let (reply_tx, reply_rx) = mpsc::channel();
+
+        if self
+            .commands
+            .send(Command::SteerState { reply: reply_tx })
+            .is_err()
+        {
+            return (false, true);
+        }
+
+        reply_rx.recv().unwrap_or((false, true))
     }
 
     pub fn shutdown(&self) {
@@ -386,6 +423,17 @@ impl Core {
         let phone_notices = PhoneNotices::new(move |id, image| {
             let _ = pic_tx.send(Command::PictureDecoded { id, image });
         });
+        let ended_tx = commands_tx.clone();
+        let steer = SteerHub::new(
+            Arc::clone(&config.remote_opener),
+            Arc::new(move |device| {
+                let _ = ended_tx.send(Command::SteerEndedByPerson { device });
+            }),
+            config.steer_silence,
+            config.steer_handoff,
+            config.for_now_motion_max_age,
+            config.for_now_discrete_max_age,
+        );
 
         let is_locked = (config.is_locked)();
         let mut core = Self {
@@ -408,6 +456,7 @@ impl Core {
             next_watcher: 0,
             watchers: HashMap::new(),
             gathering: HashSet::new(),
+            steer,
         };
 
         if store_damaged {
@@ -512,6 +561,10 @@ impl Core {
                     self.handle_local_clipboard(&kinds, text);
                 }
 
+                Command::SteerEndedByPerson { device } => {
+                    self.revoke_steer(device);
+                }
+
                 #[cfg(test)]
                 Command::Port { reply } => {
                     let port = self.computer.as_ref().map(Computer::port);
@@ -526,7 +579,13 @@ impl Core {
                     let _ = reply.send(due);
                 }
 
+                #[cfg(test)]
+                Command::SteerState { reply } => {
+                    let _ = reply.send((self.steer.is_door_open(), self.steer.has_nothing_held()));
+                }
+
                 Command::Shutdown => {
+                    self.steer.stop_all();
                     self.config.clipboard.set_active(false);
                     self.phone_notices.stop();
                     self.stop_computer();
@@ -665,12 +724,24 @@ impl Core {
             ..Settings::new(&self.config.computer_name, Kind::Computer)
         };
         let tx = self.commands_tx.clone();
+        let steer = Arc::clone(&self.steer);
         let store = Arc::clone(&self.kept_file);
 
         let computer = Computer::start(
             settings,
             store,
             Arc::new(move |event| {
+                if let Event::Told { by, word } = event {
+                    if is_steering_word(&word) {
+                        steer.hear(DeviceKey(*by.bytes()), word, Instant::now());
+                        return;
+                    }
+
+                    let _ = tx.send(Command::Tether(Box::new(Event::Told { by, word })));
+
+                    return;
+                }
+
                 let _ = tx.send(Command::Tether(Box::new(event)));
             }),
         )
@@ -680,11 +751,45 @@ impl Core {
         })?;
 
         self.known_snapshot = computer.known();
+
+        for known in &self.known_snapshot {
+            let device = DeviceKey(*known.key.bytes());
+            let revoked = self
+                .local
+                .devices
+                .get(&device)
+                .is_some_and(|meta| meta.steer_revoked);
+
+            if revoked && known.may.has(TetherPower::Steer) {
+                match computer.allow(&known.key, known.may.without(TetherPower::Steer)) {
+                    Ok(()) => {
+                        if let Some(meta) = self.local.devices.get_mut(&device) {
+                            meta.steer_revoked = false;
+                        }
+
+                        self.save_local();
+                    }
+
+                    Err(error) => {
+                        tracing::warn!(%error, "could not persist deferred steer revocation");
+                    }
+                }
+
+                self.steer.set_allowed(device, false);
+            } else {
+                self.steer
+                    .set_allowed(device, !revoked && known.may.has(TetherPower::Steer));
+            }
+        }
+
+        self.known_snapshot = computer.known();
         self.computer = Some(computer);
         Ok(())
     }
 
     fn stop_computer(&mut self) {
+        self.steer.stop_all();
+
         if let Some(computer) = self.computer.take() {
             computer.stop();
         }
@@ -868,7 +973,11 @@ impl Core {
             || known.can != TetherPowers::NONE
             || !known.system.as_str().is_empty()
             || !known.version.as_str().is_empty();
-        let may = from_tether_powers(known.may);
+        let mut may = from_tether_powers(known.may);
+
+        if meta.is_some_and(|meta| meta.steer_revoked) {
+            may.steer = false;
+        }
 
         let battery = may
             .show_battery
@@ -1039,6 +1148,7 @@ impl Core {
         let key = PublicKey::new(device.0);
         let computer = self.computer.as_ref().ok_or(Refusal::UnknownDevice)?;
 
+        self.steer.forget_device(device);
         computer.forget(&key).map_err(map_refused)?;
 
         let deadline = Instant::now() + Duration::from_millis(150);
@@ -1070,8 +1180,11 @@ impl Core {
         let key = PublicKey::new(device.0);
         let computer = self.computer.as_ref().ok_or(Refusal::UnknownDevice)?;
 
+        self.steer.set_allowed(device, may.steer);
+
         computer
             .allow(&key, to_tether_powers(may))
+            .inspect_err(|_| self.steer.set_allowed(device, false))
             .map_err(map_refused)?;
 
         if !may.show_battery {
@@ -1086,10 +1199,62 @@ impl Core {
         let meta = self.local.devices.entry(device).or_default();
 
         meta.sends_clipboard = sends_clipboard;
+
+        if may.steer {
+            meta.steer_revoked = false;
+        }
+
         self.save_local();
         self.known_snapshot = computer.known();
         self.sync_clipboard_active();
         Ok(())
+    }
+
+    fn revoke_steer(&mut self, device: DeviceKey) {
+        self.steer.set_allowed(device, false);
+
+        let meta = self.local.devices.entry(device).or_default();
+
+        meta.steer_revoked = true;
+        self.save_local();
+
+        let key = PublicKey::new(device.0);
+        let Some(computer) = &self.computer else {
+            self.notify_watchers();
+            return;
+        };
+
+        let Some(known) = computer.known().into_iter().find(|known| known.key == key) else {
+            self.notify_watchers();
+            return;
+        };
+
+        if !known.may.has(TetherPower::Steer) {
+            if let Some(meta) = self.local.devices.get_mut(&device) {
+                meta.steer_revoked = false;
+            }
+
+            self.save_local();
+            self.notify_watchers();
+            return;
+        }
+
+        match computer.allow(&key, known.may.without(TetherPower::Steer)) {
+            Ok(()) => {
+                if let Some(meta) = self.local.devices.get_mut(&device) {
+                    meta.steer_revoked = false;
+                }
+
+                self.save_local();
+            }
+
+            Err(error) => {
+                tracing::warn!(%error, "could not persist steer revocation");
+            }
+        }
+
+        self.known_snapshot = computer.known();
+        self.notify_watchers();
     }
 
     fn rename_device(&mut self, device: DeviceKey, name: &str) -> std::result::Result<(), Refusal> {
@@ -1492,13 +1657,21 @@ impl Core {
             Event::Paired { other } => {
                 let key = DeviceKey(*other.key.bytes());
 
-                self.local.devices.entry(key).or_default();
-                self.save_local();
                 self.known_snapshot = self
                     .computer
                     .as_ref()
                     .map(|computer| computer.known())
                     .unwrap_or_default();
+
+                let may_steer_by_now = self
+                    .known_snapshot
+                    .iter()
+                    .find(|known| known.key == other.key)
+                    .is_some_and(|known| known.may.has(TetherPower::Steer));
+
+                self.steer.set_allowed(key, may_steer_by_now);
+                self.local.devices.entry(key).or_default();
+                self.save_local();
                 self.notify_watchers();
             }
 
@@ -1523,6 +1696,8 @@ impl Core {
             Event::Away { other } => {
                 let device = DeviceKey(*other.bytes());
 
+                self.steer.device_away(device);
+
                 for tracked in self.transfers.values_mut() {
                     if tracked.device == device && tracked.direction == TransferDirection::Outgoing
                     {
@@ -1545,6 +1720,7 @@ impl Core {
             Event::ForgottenBy { other } => {
                 let device = DeviceKey(*other.bytes());
 
+                self.steer.forget_device(device);
                 self.local.forget_device(device);
                 self.save_local();
                 self.batteries.remove(&device);
@@ -2229,6 +2405,7 @@ fn supported_tether_powers() -> TetherPowers {
         | TetherPower::ActOnNotices
         | TetherPower::ShowBattery
         | TetherPower::Ring
+        | TetherPower::Steer
 }
 
 fn to_tether_powers(powers: Powers) -> TetherPowers {
@@ -2262,6 +2439,10 @@ fn to_tether_powers(powers: Powers) -> TetherPowers {
         out = out.with(TetherPower::Ring);
     }
 
+    if powers.steer {
+        out = out.with(TetherPower::Steer);
+    }
+
     out
 }
 
@@ -2274,6 +2455,7 @@ fn from_tether_powers(powers: TetherPowers) -> Powers {
         act_on_notices: powers.has(TetherPower::ActOnNotices),
         show_battery: powers.has(TetherPower::ShowBattery),
         ring: powers.has(TetherPower::Ring),
+        steer: powers.has(TetherPower::Steer),
     }
 }
 

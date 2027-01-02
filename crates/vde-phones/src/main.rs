@@ -6,11 +6,14 @@ mod files;
 mod notices;
 mod phone_notices;
 mod service;
+mod steer;
 mod store;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_notices;
+#[cfg(test)]
+mod tests_steer;
 mod words;
 
 use std::{

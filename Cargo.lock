@@ -4937,10 +4937,12 @@ dependencies = [
  "vde-phones-client",
  "vde-picture",
  "vde-programs",
+ "vde-protocol",
  "vde-tether",
  "vde-wayland",
  "vde-words",
  "vde-words-build",
+ "wayland-server",
  "zbus",
  "zeroize",
 ]

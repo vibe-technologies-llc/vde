@@ -186,12 +186,20 @@ struct Tracked {
 struct Registry {
     by_handle: HashMap<NoticeHandle, u32>,
     by_bus: HashMap<u32, Tracked>,
+    restarts: u64,
+    owner: Option<String>,
 }
 
 impl Registry {
-    fn clear(&mut self) {
+    fn belongs_to(&mut self, owner: &str) {
         self.by_handle.clear();
         self.by_bus.clear();
+        self.restarts += 1;
+        self.owner = (!owner.is_empty()).then(|| owner.to_owned());
+    }
+
+    fn is_answered_by_one_that_is_gone(&self, asked_at: u64, by: Option<&str>) -> bool {
+        self.restarts != asked_at && (by.is_none() || by != self.owner.as_deref())
     }
 }
 
@@ -331,9 +339,7 @@ fn outbound_loop(
 
         match op {
             QueuedOp::Post(spec) => {
-                let replaces = registry.lock().by_handle.get(&handle).copied().unwrap_or(0);
-
-                send_notify(&bus, destination, &registry, handle, replaces, *spec);
+                send_notify(&bus, destination, &registry, handle, *spec);
             }
 
             QueuedOp::Close => {
@@ -368,9 +374,17 @@ fn send_notify(
     destination: Option<&str>,
     registry: &Mutex<Registry>,
     handle: NoticeHandle,
-    replaces: u32,
     spec: NoticeSpec,
 ) {
+    let (replaces, asked_at) = {
+        let reg = registry.lock();
+
+        (
+            reg.by_handle.get(&handle).copied().unwrap_or(0),
+            reg.restarts,
+        )
+    };
+
     let actions: Vec<String> = spec
         .actions
         .into_iter()
@@ -452,6 +466,10 @@ fn send_notify(
 
     let mut reg = registry.lock();
 
+    if reg.is_answered_by_one_that_is_gone(asked_at, service.as_deref()) {
+        return;
+    }
+
     if replaces != 0 && replaces != id {
         reg.by_bus.remove(&replaces);
     }
@@ -522,7 +540,7 @@ fn handle_signal(message: &Message, registry: &Mutex<Registry>, on_event: &OnNot
             && name == SERVICE
             && old_owner != new_owner
         {
-            registry.lock().clear();
+            registry.lock().belongs_to(&new_owner);
 
             if !new_owner.is_empty() {
                 on_event(NoticeEvent::ServiceRestarted);

@@ -38,6 +38,10 @@ use crate::{
     notices::{BusNotices, NoticeSink},
     phone_notices::{MAX_PICTURE_SIDE, MOST_NOTICE_CHANGES_PER_WINDOW, MOST_NOTICES_PER_DEVICE},
     service::{Config, OpenedAction, RunningService, ServiceHandle},
+    steer::{
+        FOR_NOW_DISCRETE_MAX_AGE, FOR_NOW_MOTION_MAX_AGE, STEER_HANDOFF, STEER_SILENCE,
+        default_remote_opener,
+    },
 };
 
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -363,6 +367,11 @@ impl BusHarness {
             opener: Arc::new(move |action| opened_sink.lock().push(action)),
             clipboard: Arc::new(QuietClipboard),
             is_locked: Arc::new(move || is_locked.load(Ordering::Relaxed)),
+            remote_opener: default_remote_opener(),
+            steer_silence: STEER_SILENCE,
+            steer_handoff: STEER_HANDOFF,
+            for_now_motion_max_age: FOR_NOW_MOTION_MAX_AGE,
+            for_now_discrete_max_age: FOR_NOW_DISCRETE_MAX_AGE,
         };
         let service = RunningService::start(config).unwrap();
         let _ = handle_slot.set(service.handle());
@@ -1325,6 +1334,41 @@ fn absent_slow_and_restarting_notification_service_never_blocks_or_breaks_core()
             key: Text::new("s1").unwrap(),
         })
     );
+
+    phone.phone.stop();
+}
+
+#[test]
+fn an_answer_of_a_notification_service_that_is_gone_names_no_notice_of_the_next_one() {
+    let scratch = Scratch::new("late-answer-bus");
+    let harness = BusHarness::start(&scratch, true, Duration::from_secs(2));
+    let phone = TestPhone::start("Pixel", TetherPowers::all(), TetherPowers::all());
+
+    let computer = pair(&harness, &phone);
+
+    harness.bus.set_delay(Duration::from_millis(300));
+    phone
+        .phone
+        .tell(&computer, sample_notice("l1", "Mail", "Late", "Body"))
+        .unwrap();
+    thread::sleep(Duration::from_millis(150));
+    harness.bus.emit_service_restarted();
+
+    let late = || -> Vec<u32> {
+        harness
+            .bus
+            .posted()
+            .iter()
+            .filter(|seen| seen.summary == "Late")
+            .map(|seen| seen.replaces_id)
+            .collect()
+    };
+
+    wait_until("the notice is posted to the next service", || {
+        late().len() >= 2
+    });
+
+    assert!(late().iter().all(|replaces| *replaces == 0), "{:?}", late());
 
     phone.phone.stop();
 }

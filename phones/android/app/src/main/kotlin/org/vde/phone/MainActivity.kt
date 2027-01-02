@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.Toast
@@ -37,9 +39,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import org.vde.phone.model.ComputerPower
 import org.vde.phone.model.ExternalPairGate
 import org.vde.phone.model.LinkSafety
 import org.vde.phone.model.PermissionKind
+import org.vde.phone.model.PresentationRemote
 import org.vde.phone.service.ClipboardTileService
 import org.vde.phone.service.PhoneController
 import org.vde.phone.service.PhoneService
@@ -48,7 +52,9 @@ import org.vde.phone.ui.screens.FilesScreen
 import org.vde.phone.ui.screens.HomeScreen
 import org.vde.phone.ui.screens.PermissionRationaleScreen
 import org.vde.phone.ui.screens.PermissionsScreen
+import org.vde.phone.ui.screens.PresentationScreen
 import org.vde.phone.ui.screens.ScanScreen
+import org.vde.phone.ui.screens.TouchpadScreen
 import org.vde.phone.ui.theme.VdeTheme
 
 enum class ScreenRoute {
@@ -57,10 +63,14 @@ enum class ScreenRoute {
     FILES,
     PERMISSIONS,
     PERMISSION_RATIONALE,
+    TOUCHPAD,
+    PRESENTATION,
 }
 
 class MainActivity : ComponentActivity() {
     private lateinit var controller: PhoneController
+    private var currentRoute: ScreenRoute = ScreenRoute.HOME
+    private var steeringReleaseHandler: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,6 +92,15 @@ class MainActivity : ComponentActivity() {
                             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                         }
                     },
+                    onKeepScreenOnChanged = { keepOn ->
+                        if (keepOn) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                    },
+                    onRouteChanged = { route -> currentRoute = route },
+                    onRegisterReleaseHandler = { handler -> steeringReleaseHandler = handler },
                     onOpenAppSettings = { openAppSettings() },
                     onOpenNotificationListenerSettings = { openNotificationListenerSettings() },
                     onRequestAddTile = { requestAddClipboardTile() },
@@ -120,7 +139,64 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (handlePresentationVolumeKey(keyCode, event, isDown = true)) {
+            return true
+        }
+
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (handlePresentationVolumeKey(keyCode, event, isDown = false)) {
+            return true
+        }
+
+        return super.onKeyUp(keyCode, event)
+    }
+
+    private fun handlePresentationVolumeKey(
+        keyCode: Int,
+        event: KeyEvent,
+        isDown: Boolean,
+    ): Boolean {
+        if (currentRoute != ScreenRoute.PRESENTATION ||
+            (keyCode != KeyEvent.KEYCODE_VOLUME_DOWN && keyCode != KeyEvent.KEYCODE_VOLUME_UP)
+        ) {
+            return false
+        }
+
+        val state = controller.state.value
+        val computer = state.activeComputer ?: return false
+        val canSteer = computer.isNear && computer.allows.contains(ComputerPower.STEER)
+
+        if (!state.presentationVolumeKeys || !canSteer) {
+            return false
+        }
+
+        if (isDown) {
+            val action =
+                PresentationRemote.volumeKeyAction(
+                    isVolumeDown = keyCode == KeyEvent.KEYCODE_VOLUME_DOWN,
+                    enabled = true,
+                    canSteer = true,
+                    repeatCount = event.repeatCount,
+                )
+
+            if (action != null) {
+                window.decorView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                controller.sendSteeringOutputs(
+                    computer.id,
+                    PresentationRemote.outputsFor(action),
+                )
+            }
+        }
+
+        return true
+    }
+
     override fun onStop() {
+        steeringReleaseHandler?.invoke()
         controller.setAttention(false)
         super.onStop()
     }
@@ -238,6 +314,9 @@ class MainActivity : ComponentActivity() {
 fun VdeAppContent(
     controller: PhoneController,
     onSecureFlagChanged: (Boolean) -> Unit,
+    onKeepScreenOnChanged: (Boolean) -> Unit,
+    onRouteChanged: (ScreenRoute) -> Unit,
+    onRegisterReleaseHandler: ((() -> Unit)?) -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenNotificationListenerSettings: () -> Unit,
     onRequestAddTile: () -> Unit,
@@ -283,6 +362,10 @@ fun VdeAppContent(
         onDispose {
             onSecureFlagChanged(false)
         }
+    }
+
+    LaunchedEffect(route) {
+        onRouteChanged(route)
     }
 
     LaunchedEffect(state.computers.size) {
@@ -415,6 +498,8 @@ fun VdeAppContent(
                         onSendFiles = { filePicker.launch(arrayOf("*/*")) },
                         onSendClipboard = { controller.sendClipboardText(onReadClipboard()) },
                         onRingComputer = { controller.ringComputer() },
+                        onOpenTouchpad = { route = ScreenRoute.TOUCHPAD },
+                        onOpenTalkRemote = { route = ScreenRoute.PRESENTATION },
                         onStopIncomingRing = { controller.stopIncomingRing() },
                         onCopyFromComputer = { controller.copyToPhoneClipboard(it) },
                         onPlayerCommand = { cid, key, cmd -> controller.sendPlayerOrder(cid, key, cmd) },
@@ -469,6 +554,29 @@ fun VdeAppContent(
                             controller.forgetComputer(cid)
                             route = ScreenRoute.HOME
                         },
+                    )
+                }
+
+                ScreenRoute.TOUCHPAD -> {
+                    TouchpadScreen(
+                        state = state,
+                        onBack = { route = ScreenRoute.HOME },
+                        onOpenTalkRemote = { route = ScreenRoute.PRESENTATION },
+                        onSteering = { cid, outputs -> controller.sendSteeringOutputs(cid, outputs) },
+                        onSpeedChanged = { controller.setTouchpadSpeed(it) },
+                        onNaturalScrollChanged = { controller.setTouchpadNaturalScroll(it) },
+                        onRegisterReleaseHandler = onRegisterReleaseHandler,
+                    )
+                }
+
+                ScreenRoute.PRESENTATION -> {
+                    PresentationScreen(
+                        state = state,
+                        onBack = { route = ScreenRoute.HOME },
+                        onOpenTouchpad = { route = ScreenRoute.TOUCHPAD },
+                        onSteering = { cid, outputs -> controller.sendSteeringOutputs(cid, outputs) },
+                        onVolumeKeysChanged = { controller.setPresentationVolumeKeys(it) },
+                        onKeepScreenOnChanged = onKeepScreenOnChanged,
                     )
                 }
             }

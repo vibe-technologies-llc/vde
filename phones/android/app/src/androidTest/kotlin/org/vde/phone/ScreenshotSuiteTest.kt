@@ -5,7 +5,11 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
+import android.os.Build
+import android.view.WindowInsets
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -43,7 +47,9 @@ import org.vde.phone.ui.screens.FilesScreen
 import org.vde.phone.ui.screens.HomeScreen
 import org.vde.phone.ui.screens.PermissionRationaleScreen
 import org.vde.phone.ui.screens.PermissionsScreen
+import org.vde.phone.ui.screens.PresentationScreen
 import org.vde.phone.ui.screens.ScanScreen
+import org.vde.phone.ui.screens.TouchpadScreen
 import org.vde.phone.ui.theme.VdeTheme
 
 @RunWith(AndroidJUnit4::class)
@@ -97,9 +103,38 @@ class ScreenshotSuiteTest {
         return out.toByteArray()
     }
 
-    private fun capture(name: String) {
+    private fun waitForImeVisibility(expectVisible: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            Thread.sleep(450L)
+            return
+        }
+
+        val deadline = System.currentTimeMillis() + 2_000L
+
+        while (System.currentTimeMillis() < deadline) {
+            var visible = false
+
+            composeRule.runOnUiThread {
+                val insets = composeRule.activity.window.decorView.rootWindowInsets
+
+                visible = insets?.isVisible(WindowInsets.Type.ime()) == true
+            }
+            if (visible == expectVisible) {
+                break
+            }
+
+            Thread.sleep(50L)
+        }
+        Thread.sleep(350L)
+    }
+
+    private fun capture(name: String, expectImeVisible: Boolean? = null) {
         composeRule.waitForIdle()
-        Thread.sleep(200L)
+        if (expectImeVisible != null) {
+            waitForImeVisibility(expectImeVisible)
+        } else {
+            Thread.sleep(200L)
+        }
 
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val bitmap = instrumentation.uiAutomation.takeScreenshot()
@@ -287,6 +322,13 @@ class ScreenshotSuiteTest {
             )
 
         val currentShot = mutableStateOf<ShotSpec?>(null)
+
+        composeRule.runOnUiThread {
+            composeRule.activity.enableEdgeToEdge()
+            composeRule.activity.window.setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+            )
+        }
 
         composeRule.setContent {
             val spec = currentShot.value
@@ -524,5 +566,177 @@ class ScreenshotSuiteTest {
             uri = Uri.parse("content://media/external/downloads/1"),
             mimeType = "application/pdf",
         )
+    }
+
+    @Test
+    fun captureSteeringPagesDarkLightAndLargeText() {
+        val steerAllowed =
+            AppUiState(
+                computers = listOf(studioComputer(isNear = true).copy(allows = setOf(ComputerPower.STEER))),
+                selectedComputerId = "studio-1",
+                phoneName = "Nora’s phone",
+                touchpadSpeed = 0.25f,
+                touchpadNaturalScroll = true,
+                presentationVolumeKeys = true,
+            )
+        val steerBlocked =
+            AppUiState(
+                computers = listOf(studioComputer(isNear = true).copy(allows = emptySet())),
+                selectedComputerId = "studio-1",
+                phoneName = "Nora’s phone",
+            )
+        val currentShot = mutableStateOf<ShotSpec?>(null)
+
+        composeRule.runOnUiThread {
+            composeRule.activity.enableEdgeToEdge()
+            composeRule.activity.window.setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+            )
+        }
+
+        composeRule.setContent {
+            val spec = currentShot.value
+
+            if (spec != null) {
+                val baseDensity = LocalDensity.current
+
+                CompositionLocalProvider(
+                    LocalDensity provides Density(baseDensity.density, fontScale = spec.fontScale),
+                ) {
+                    VdeTheme(darkTheme = spec.dark, dynamicColor = false) {
+                        spec.content()
+                    }
+                }
+            }
+        }
+
+        fun snap(
+            name: String,
+            dark: Boolean,
+            fontScale: Float = 1.0f,
+            expectImeVisible: Boolean = false,
+            content: @Composable () -> Unit,
+        ) {
+            composeRule.runOnUiThread {
+                currentShot.value = ShotSpec(dark, fontScale, content)
+            }
+            capture(name, expectImeVisible = expectImeVisible)
+        }
+
+        for (dark in listOf(true, false)) {
+            val mode = if (dark) "dark" else "light"
+
+            snap("steer_00_home_$mode", dark) {
+                HomeScreen(
+                    state = steerAllowed,
+                    onSelectComputer = {},
+                    onAddComputer = {},
+                    onOpenPermissions = {},
+                    onOpenFiles = {},
+                    onSendFiles = {},
+                    onSendClipboard = {},
+                    onRingComputer = {},
+                    onOpenTouchpad = {},
+                    onOpenTalkRemote = {},
+                    onStopIncomingRing = {},
+                    onCopyFromComputer = {},
+                    onPlayerCommand = { _, _, _ -> },
+                    onOpenLink = {},
+                    onOpenContentUri = { _, _ -> },
+                    onCancelQueuedItem = {},
+                    onAddAddress = { _, _ -> true },
+                    onRequestNotificationAccess = {},
+                    onAddClipboardTile = {},
+                    onRequestLocalNetwork = {},
+                )
+            }
+            snap("steer_01_touchpad_$mode", dark) {
+                TouchpadScreen(
+                    state = steerAllowed,
+                    onBack = {},
+                    onOpenTalkRemote = {},
+                    onSteering = { _, _ -> },
+                    onSpeedChanged = {},
+                    onNaturalScrollChanged = {},
+                    onRegisterReleaseHandler = {},
+                    forceTalkBackForPreview = false,
+                )
+            }
+            snap("steer_02_touchpad_keyboard_$mode", dark, expectImeVisible = true) {
+                TouchpadScreen(
+                    state = steerAllowed,
+                    onBack = {},
+                    onOpenTalkRemote = {},
+                    onSteering = { _, _ -> },
+                    onSpeedChanged = {},
+                    onNaturalScrollChanged = {},
+                    onRegisterReleaseHandler = {},
+                    initialKeyboardOpen = true,
+                    forceTalkBackForPreview = false,
+                )
+            }
+            snap("steer_03_talk_remote_$mode", dark) {
+                PresentationScreen(
+                    state = steerAllowed,
+                    onBack = {},
+                    onOpenTouchpad = {},
+                    onSteering = { _, _ -> },
+                    onVolumeKeysChanged = {},
+                    onKeepScreenOnChanged = {},
+                    initialElapsedMs = 14L * 60_000L + 32_000L,
+                    initialRunning = false,
+                )
+            }
+        }
+
+        snap("steer_04_touchpad_speed_dark", dark = true) {
+            TouchpadScreen(
+                state = steerAllowed,
+                onBack = {},
+                onOpenTalkRemote = {},
+                onSteering = { _, _ -> },
+                onSpeedChanged = {},
+                onNaturalScrollChanged = {},
+                onRegisterReleaseHandler = {},
+                initialSpeedOpen = true,
+                forceTalkBackForPreview = false,
+            )
+        }
+        snap("steer_05_touchpad_off_dark", dark = true) {
+            TouchpadScreen(
+                state = steerBlocked,
+                onBack = {},
+                onOpenTalkRemote = {},
+                onSteering = { _, _ -> },
+                onSpeedChanged = {},
+                onNaturalScrollChanged = {},
+                onRegisterReleaseHandler = {},
+                forceTalkBackForPreview = false,
+            )
+        }
+        snap("steer_06_touchpad_talkback_dark", dark = true) {
+            TouchpadScreen(
+                state = steerAllowed,
+                onBack = {},
+                onOpenTalkRemote = {},
+                onSteering = { _, _ -> },
+                onSpeedChanged = {},
+                onNaturalScrollChanged = {},
+                onRegisterReleaseHandler = {},
+                forceTalkBackForPreview = true,
+            )
+        }
+        snap("steer_07_talk_remote_large_text_dark", dark = true, fontScale = 2.0f) {
+            PresentationScreen(
+                state = steerAllowed,
+                onBack = {},
+                onOpenTouchpad = {},
+                onSteering = { _, _ -> },
+                onVolumeKeysChanged = {},
+                onKeepScreenOnChanged = {},
+                initialElapsedMs = 14L * 60_000L + 32_000L,
+                initialRunning = false,
+            )
+        }
     }
 }

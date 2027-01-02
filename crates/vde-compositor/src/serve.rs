@@ -20,9 +20,8 @@ use rustix::{
 use vde_color::{Filter, Measured, Sight};
 use vde_config::{
     Bindings, Clicks, Colours, Console, Does, DrawingTablet, Keyboard, NightLight, Numbered, Opens,
-    Pace, PenButton, Pointer, Settings, Stands, SuperAlone, SuperScroll, THE_COLOR_PICKER,
-    THE_SCREEN_KEYBOARD, THE_SECOND_SCREEN, THE_TASK_MANAGER, Text, TitleBars, TitleButtons, Trial,
-    Varies, Watch, When, WishedMode, X11Scale, repeated_by,
+    Pace, PenButton, Pointer, Settings, Stands, SuperAlone, SuperScroll, Text, TitleBars,
+    TitleButtons, Trial, Varies, Watch, When, WishedMode, X11Scale, repeated_by,
 };
 use vde_core::{Edge, Scale};
 use vde_dates::{Place, ZoneWatch, warmth_changes_after};
@@ -35,7 +34,6 @@ use vde_render::Writing;
 use vde_seat::Permission;
 use vde_theme::Wear;
 use vde_widgets::Thickness;
-use vde_wm::Placement;
 
 use crate::{
     across,
@@ -1423,6 +1421,8 @@ impl Server {
 
         let shell = &mut self.wayland.shell;
 
+        shell.is_commanded_from_afar_by(&self.shortcuts);
+
         shell.has_tablets(&self.settings.tablets);
         shell.has_touchscreens(&self.settings.touchscreens);
         shell.rests_after(self.settings.rest.darkens());
@@ -1837,41 +1837,10 @@ impl Server {
                     return Course::Leave;
                 }
 
-                Some(Command::OpenTheLauncher) => {
-                    self.wayland.shell.hear(input, now());
-                    self.wayland.shell.open_the_launcher();
-                }
-
-                Some(Command::ShowWhatWasCopied) => {
-                    if self.wayland.shell.walks_what_was_copied() {
-                        self.wayland.shell.hear(input, now());
-                    } else {
-                        self.wayland.shell.show_what_was_copied();
-                    }
-                }
-
-                Some(Command::PickAnEmoji) => self.wayland.shell.pick_an_emoji(),
-
                 Some(Command::Lock) => {
                     self.let_go_of_the_shortcuts();
                     self.wayland.shell.ask_to_lock();
                 }
-
-                Some(Command::StepTheWindow { toward }) => {
-                    self.wayland.shell.step_the_focused(toward);
-                }
-
-                Some(Command::SendTheWindow { toward }) => {
-                    self.wayland.shell.send_the_focused(toward);
-                }
-
-                Some(Command::StepTheDesk {
-                    is_backwards,
-                    takes_the_window,
-                }) => self
-                    .wayland
-                    .shell
-                    .step_the_desk(is_backwards, takes_the_window),
 
                 Some(Command::HearThemAgain) => {
                     self.wayland.shell.hear_the_shortcuts_again();
@@ -1886,63 +1855,10 @@ impl Server {
                 Some(Command::Reduce) => self.lens.enlarges_by(A_STEP.recip(), now()),
                 Some(Command::ShowTheUsualSize) => self.lens.shows_the_usual_size(now()),
 
-                Some(Command::TurnTheScreenReader) => {
-                    self.wayland.shell.asks_for_the_screen_reader();
-                }
-
-                Some(Command::TurnTheScreenKeyboard) => {
-                    self.wayland.shell.begin_a_program(THE_SCREEN_KEYBOARD);
-                }
-
                 Some(Command::SteerThePointer { steer, is_pressed }) => {
                     for input in self.steering.steered(steer, is_pressed, now()) {
                         self.wayland.shell.hear(input, now());
                     }
-                }
-
-                Some(Command::Search) => self.wayland.shell.search(),
-                Some(Command::SendTheWindowBehind) => self.wayland.shell.send_the_focused_behind(),
-                Some(Command::MinimizeTheWindow) => self.wayland.shell.minimize_the_focused(),
-
-                Some(Command::MaximizeTheWindow) => {
-                    self.wayland.shell.turn_the_focused(Placement::Maximized);
-                }
-
-                Some(Command::FillTheScreen) => {
-                    self.wayland.shell.turn_the_focused(Placement::Fullscreen);
-                }
-
-                Some(Command::StayOnTop) => self.wayland.shell.keep_the_focused_on_top_or_not(),
-                Some(Command::FloatTheWindow) => self.wayland.shell.float_the_focused_or_not(),
-                Some(Command::TurnTheSplit) => self.wayland.shell.turn_the_focused_around(),
-                Some(Command::ArrangeTheDesk) => self.wayland.shell.arrange_the_desk_or_not(),
-                Some(Command::ShowTheDesk) => self.wayland.shell.show_the_desk_or_the_windows(),
-
-                Some(Command::ShowAllWindows) => {
-                    if is_let_go_of(input) {
-                        self.wayland.shell.hear(input, now());
-                    }
-
-                    self.wayland.shell.show_all_windows_or_not();
-                }
-
-                Some(Command::OpenTheFiles) => self.wayland.shell.begin_a_program("vde-files"),
-                Some(Command::OpenATerminal) => self.wayland.shell.begin_a_program(""),
-
-                Some(Command::OpenTheTaskManager) => {
-                    self.wayland.shell.begin_a_program(THE_TASK_MANAGER);
-                }
-
-                Some(Command::ChooseWhatTheScreensShow) => {
-                    self.wayland.shell.begin_a_program(THE_SECOND_SCREEN);
-                }
-
-                Some(Command::PickAColor) => {
-                    self.wayland.shell.begin_a_program(THE_COLOR_PICKER);
-                }
-
-                Some(Command::OpenTheSettings) => {
-                    self.wayland.shell.begin_a_program("vde-settings");
                 }
 
                 Some(Command::BeginAProgram { place }) => {
@@ -1960,20 +1876,6 @@ impl Server {
                         self.wayland.shell.hear(input, now());
                     }
                 }
-
-                Some(Command::StrikeAButton { place }) => {
-                    self.wayland.shell.strike_a_button(place);
-                }
-
-                Some(Command::GoToTheDesk {
-                    place,
-                    takes_the_window,
-                }) => {
-                    self.wayland.shell.go_straight_to(place, takes_the_window);
-                }
-
-                Some(Command::CloseTheWindow) => self.wayland.shell.close_the_focused(),
-                Some(Command::KeepTheWindow) => self.wayland.shell.stop_switching(false),
 
                 Some(Command::SwitchWindows { is_backwards }) => {
                     let stride = Stride::Along { is_backwards };
@@ -1998,16 +1900,6 @@ impl Server {
                     self.wayland.shell.strides_on_while_held(stride);
                 }
 
-                Some(Command::CloseTheChosen) => self.wayland.shell.close_the_switched(),
-
-                Some(Command::TakeTheWindow) => {
-                    if is_let_go_of(input) {
-                        self.wayland.shell.hear(input, now());
-                    }
-
-                    self.wayland.shell.stop_switching(true);
-                }
-
                 Some(Command::SwitchTo { console }) => {
                     self.wayland.shell.stop_macros();
 
@@ -2017,6 +1909,15 @@ impl Server {
                             error = &error as &dyn std::error::Error,
                             "the console was not switched"
                         );
+                    }
+                }
+
+                Some(command) => {
+                    if is_let_go_of(input) {
+                        self.wayland.shell.hear(input, now());
+                        self.wayland.shell.does_as_told(command);
+                    } else if !self.wayland.shell.does_as_told(command) {
+                        self.wayland.shell.hear(input, now());
                     }
                 }
             }

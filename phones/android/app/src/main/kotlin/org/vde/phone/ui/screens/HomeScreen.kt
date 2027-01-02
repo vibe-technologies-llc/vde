@@ -47,7 +47,9 @@ import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -115,6 +117,8 @@ fun HomeScreen(
     onSendFiles: () -> Unit,
     onSendClipboard: () -> Unit,
     onRingComputer: () -> Unit,
+    onOpenTouchpad: () -> Unit = {},
+    onOpenTalkRemote: () -> Unit = {},
     onStopIncomingRing: () -> Unit,
     onCopyFromComputer: (String) -> Unit,
     onPlayerCommand: (String, String, PlayerCommand) -> Unit,
@@ -184,6 +188,13 @@ fun HomeScreen(
                     onSendClipboard = onSendClipboard,
                     onRingComputer = onRingComputer,
                 )
+
+                if (computer.isNear) {
+                    ControlActionsRow(
+                        onOpenTouchpad = onOpenTouchpad,
+                        onOpenTalkRemote = onOpenTalkRemote,
+                    )
+                }
 
                 when (mode) {
                     HomeMode.EMPTY -> {
@@ -684,6 +695,120 @@ private fun PrimaryActionsRow(
             RingActionButton(
                 isRingingComputer = isRingingComputer,
                 onRingComputer = onRingComputer,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ControlActionsRow(
+    onOpenTouchpad: () -> Unit,
+    onOpenTalkRemote: () -> Unit,
+) {
+    val largeText = LocalDensity.current.fontScale >= 1.4f
+
+    if (largeText) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilledTonalButton(
+                onClick = onOpenTouchpad,
+                shape = RoundedCornerShape(24.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 52.dp)
+                        .semantics { testTag = "open_touchpad_button" },
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.TouchApp,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.action_touchpad),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+
+            FilledTonalButton(
+                onClick = onOpenTalkRemote,
+                shape = RoundedCornerShape(24.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 52.dp)
+                        .semantics { testTag = "open_talk_remote_button" },
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Slideshow,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.action_talk_remote),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+        }
+        return
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FilledTonalButton(
+            onClick = onOpenTouchpad,
+            shape = RoundedCornerShape(24.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 52.dp)
+                    .semantics { testTag = "open_touchpad_button" },
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.TouchApp,
+                contentDescription = null,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.action_touchpad),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        FilledTonalButton(
+            onClick = onOpenTalkRemote,
+            shape = RoundedCornerShape(24.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 52.dp)
+                    .semantics { testTag = "open_talk_remote_button" },
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Slideshow,
+                contentDescription = null,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.action_talk_remote),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

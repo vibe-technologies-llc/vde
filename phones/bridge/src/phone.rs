@@ -142,6 +142,18 @@ impl Phone {
         Ok(self.engine.tell(&computer.into(), word)?)
     }
 
+    pub fn tell_many(&self, computer: ComputerId, words: Vec<Word>) -> Result<(), PhoneError> {
+        let target = computer.into();
+
+        for word in words {
+            let word = words::Word::try_from(word)?;
+
+            self.engine.tell(&target, word)?;
+        }
+
+        Ok(())
+    }
+
     pub fn send(
         &self,
         computer: ComputerId,

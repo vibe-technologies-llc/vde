@@ -69,6 +69,24 @@ class AppPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_TILE_ADDED, added).apply()
     }
 
+    fun touchpadSpeed(): Float = prefs.getFloat(KEY_TOUCHPAD_SPEED, 0f).coerceIn(-1f, 1f)
+
+    fun setTouchpadSpeed(speed: Float) {
+        prefs.edit().putFloat(KEY_TOUCHPAD_SPEED, speed.coerceIn(-1f, 1f)).apply()
+    }
+
+    fun touchpadNaturalScroll(): Boolean = prefs.getBoolean(KEY_TOUCHPAD_NATURAL_SCROLL, true)
+
+    fun setTouchpadNaturalScroll(natural: Boolean) {
+        prefs.edit().putBoolean(KEY_TOUCHPAD_NATURAL_SCROLL, natural).apply()
+    }
+
+    fun presentationVolumeKeys(): Boolean = prefs.getBoolean(KEY_PRESENTATION_VOLUME_KEYS, false)
+
+    fun setPresentationVolumeKeys(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PRESENTATION_VOLUME_KEYS, enabled).apply()
+    }
+
     fun clearAll() {
         prefs.edit().clear().apply()
     }
@@ -77,5 +95,8 @@ class AppPreferences(context: Context) {
         private const val KEY_PHONE_NAME = "phone_name"
         private const val KEY_SELECTED_COMPUTER = "selected_computer"
         private const val KEY_TILE_ADDED = "tile_added"
+        private const val KEY_TOUCHPAD_SPEED = "touchpad_speed"
+        private const val KEY_TOUCHPAD_NATURAL_SCROLL = "touchpad_natural_scroll"
+        private const val KEY_PRESENTATION_VOLUME_KEYS = "presentation_volume_keys"
     }
 }

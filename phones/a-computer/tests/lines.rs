@@ -93,8 +93,38 @@ fn a_notice_with_its_picture_and_what_plays_are_answered_by_the_phone() {
         right: -3,
         down: 12,
     });
+    tell(Word::PointerPressed {
+        button: 0x110,
+        is_down: true,
+    });
+    tell(Word::PointerPressed {
+        button: 0x110,
+        is_down: false,
+    });
+    tell(Word::Scrolled {
+        right: 0,
+        down: -256,
+        is_over: true,
+    });
+    tell(Word::KeyPressed {
+        key: 106,
+        is_down: true,
+    });
+    tell(Word::KeyPressed {
+        key: 106,
+        is_down: false,
+    });
+    tell(Word::Typed {
+        text: "hello".to_owned(),
+    });
 
     assert_eq!(both.desk.says("moved "), "-3 12");
+    assert_eq!(both.desk.says("button "), "272 down");
+    assert_eq!(both.desk.says("button "), "272 up");
+    assert_eq!(both.desk.says("scrolled "), "0 -256 over");
+    assert_eq!(both.desk.says("key "), "106 down");
+    assert_eq!(both.desk.says("key "), "106 up");
+    assert_eq!(both.desk.says("typed "), "hello");
 }
 
 #[test]

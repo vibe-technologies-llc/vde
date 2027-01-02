@@ -219,6 +219,18 @@ fn permissions(page: &Phones, device: &Device) -> Vec<Row> {
         ));
     }
 
+    if device.has_steer() {
+        rows.push(in_a_row(
+            words::phones_power_steer(),
+            words::phones_power_steer_about(),
+            switch(
+                may.steer,
+                may.with(Power::Steer, !may.steer),
+                sends_clipboard,
+            ),
+        ));
+    }
+
     rows
 }
 

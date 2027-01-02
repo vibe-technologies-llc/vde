@@ -16,7 +16,7 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun on a third computer: the phone as a touchpad, a keyboard and a remote for a talk, FTP and SFTP in `vde-fetching`, a check that no window goes without, and everything pressed without a pointer, by letters.
+- Begun on a third computer: the phone in the quick settings with what plays on either side and a pause for calls, the files of an Android phone in Files, FTP and SFTP in `vde-fetching`, a check that no window goes without, and everything pressed without a pointer, by letters.
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
   backup (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
@@ -307,7 +307,6 @@ In the order they are built:
 - [S] The notices of an Android phone tried with a real phone: with pictures, answered, put away on either side, secret ones at the lock, and none that is new while the phone is looked at.
 - [M] The notices of an iPhone, over Bluetooth by Apple's ANCS, and what plays on it by AMS. BlueZ carries them, without an app that has to be open.
 - [S] What plays on the phone in the panel beside what plays here, and what plays here pausing for a call.
-- [M] The phone as a touchpad, a keyboard and a remote for a talk, as precise as a real touchpad, with the scrolling and gestures of one.
 - [M] The files of an Android phone as a folder in Files, served over the line as `vde-afar` serves other computers.
 - [M] The phone as a camera and a microphone of the computer, over PipeWire, where programs choose it as any other.
 - [S] Messages by SMS read and answered from the computer, and who calls. Google's store lets few apps read SMS, so it may have to be left out of the one that is published there.
