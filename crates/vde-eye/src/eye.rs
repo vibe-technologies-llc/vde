@@ -79,6 +79,7 @@ pub struct Eye {
 }
 
 pub struct Surroundings {
+    pub program: &'static str,
     pub maps: &'static dyn Maps,
     pub processes: PathBuf,
     pub devices: PathBuf,
@@ -248,7 +249,7 @@ impl<F: Fn(Sight)> Seeing<F> {
 
         loop {
             if let Err(error) = self.waits(wakes) {
-                eprintln!("vde-camera: {error}");
+                eprintln!("{}: {error}", self.around.program);
                 return;
             }
 
@@ -322,7 +323,7 @@ impl<F: Fn(Sight)> Seeing<F> {
             Err(Error::Refused) => (self.told)(Sight::Refused),
 
             Err(error) => {
-                report(&error);
+                report(self.around.program, &error);
                 (self.told)(Sight::Unreachable);
             }
         }
@@ -348,7 +349,7 @@ impl<F: Fn(Sight)> Seeing<F> {
 
             Order::AskAgain => {
                 if let Err(error) = self.gate.forget_the_refusal() {
-                    report(&error);
+                    report(self.around.program, &error);
                 }
 
                 self.asks();
@@ -385,7 +386,7 @@ impl<F: Fn(Sight)> Seeing<F> {
         if let Some(watcher) = &mut self.watcher
             && let Err(error) = watcher.set_param(node, PROPS, said)
         {
-            report(&error.into());
+            report(self.around.program, &error.into());
         }
     }
 
@@ -397,7 +398,7 @@ impl<F: Fn(Sight)> Seeing<F> {
             Ok(events) => events,
 
             Err(error) => {
-                report(&error.into());
+                report(self.around.program, &error.into());
                 self.watcher = None;
                 self.found.clear();
                 self.closes();
@@ -464,7 +465,10 @@ impl<F: Fn(Sight)> Seeing<F> {
                     is_changed = true;
                 }
 
-                Event::Refused { why } => eprintln!("vde-camera: PipeWire refuses: {why}"),
+                Event::Refused { why } => {
+                    eprintln!("{}: PipeWire refuses: {why}", self.around.program);
+                }
+
                 Event::Device { .. } | Event::Client { .. } | Event::Property { .. } => {}
             }
         }
@@ -525,7 +529,7 @@ impl<F: Fn(Sight)> Seeing<F> {
         let sink = self.gate.remote().and_then(|socket| {
             Ok(Sink::over(
                 socket,
-                "vde-camera",
+                self.around.program,
                 serial,
                 modes,
                 self.around.maps,
@@ -544,7 +548,7 @@ impl<F: Fn(Sight)> Seeing<F> {
             }
 
             Err(error) => {
-                report(&error);
+                report(self.around.program, &error);
                 self.trouble = Trouble::Silent;
                 (self.told)(Sight::Silent);
             }
@@ -603,7 +607,7 @@ impl<F: Fn(Sight)> Seeing<F> {
         open.has_seen |= has_seen;
 
         if let Err(error) = heard {
-            report(&error.into());
+            report(self.around.program, &error.into());
             self.is_stuck(false);
         } else if is_refused {
             self.is_stuck(true);
@@ -689,7 +693,7 @@ fn waiting(errno: Errno) -> Error {
     }
 }
 
-fn report(error: &Error) {
+fn report(program: &str, error: &Error) {
     let mut told = error.to_string();
     let mut cause = std::error::Error::source(error);
 
@@ -698,7 +702,58 @@ fn report(error: &Error) {
         cause = source.source();
     }
 
-    eprintln!("vde-camera: {told}");
+    eprintln!("{program}: {told}");
+}
+
+pub fn preferred_mode(modes: &[Mode]) -> Option<Mode> {
+    const SMOOTH: u32 = 30;
+    const MOST_WIDE: i32 = 1920;
+    const MOST_TALL: i32 = 1080;
+
+    let mut sizes: Vec<vde_core::Size> = modes.iter().map(|mode| mode.size).collect();
+
+    sizes.sort_by_key(|size| {
+        (
+            -(i64::from(size.width) * i64::from(size.height)),
+            -size.width,
+        )
+    });
+    sizes.dedup();
+
+    let rates_of = |size: vde_core::Size| {
+        let mut rates: Vec<u32> = modes
+            .iter()
+            .filter(|mode| mode.size == size)
+            .map(|mode| mode.rate.a_second())
+            .collect();
+
+        rates.sort_unstable_by(|one, other| other.cmp(one));
+        rates.dedup();
+        rates
+    };
+    let smooth = sizes.iter().find(|size| {
+        size.width <= MOST_WIDE
+            && size.height <= MOST_TALL
+            && rates_of(**size).first().is_some_and(|rate| *rate >= SMOOTH)
+    });
+    let size = *smooth.or_else(|| sizes.first())?;
+
+    let rates = rates_of(size);
+    let rate = rates
+        .iter()
+        .copied()
+        .find(|rate| *rate <= SMOOTH)
+        .or_else(|| rates.last().copied())?;
+
+    modes
+        .iter()
+        .filter(|mode| mode.size == size && mode.rate.a_second() == rate)
+        .min_by_key(|mode| match mode.packing {
+            vde_stream::Packing::Yuy2 => 0,
+            vde_stream::Packing::Nv12 => 1,
+            vde_stream::Packing::Mjpeg => 2,
+        })
+        .copied()
 }
 
 #[cfg(test)]

@@ -1,5 +1,8 @@
 use std::{
-    env, fs,
+    env,
+    fs::{self, File},
+    io,
+    ops::DerefMut,
     os::unix::net::UnixStream,
     path::PathBuf,
     process,
@@ -10,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vde_core::Size;
+use vde_core::{Maps, Size};
 use vde_stream::{
     Field, How, Mode, Packing, Pod, Rate, knobs,
     stand_ins::{
@@ -18,7 +21,6 @@ use vde_stream::{
         lens::{Lens, Matchmaker, Shape},
     },
 };
-use vde_toolkit::render::Pages;
 
 use super::{Eye, Order, Sight, Surroundings};
 use crate::{
@@ -27,6 +29,18 @@ use crate::{
 };
 
 const LONG: Duration = Duration::from_secs(20);
+
+struct Unmapped;
+
+impl Maps for Unmapped {
+    fn lent(&self, _file: &File, _length: usize) -> io::Result<Arc<dyn AsRef<[u8]> + Send + Sync>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    fn filled(&self, _file: File, _length: usize) -> io::Result<Box<dyn DerefMut<Target = [u8]>>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
 
 struct Through(Arc<Daemon>);
 
@@ -75,9 +89,10 @@ impl Gate for TurnedAway {
 
 impl Watching {
     fn over(name: &str, gate: Box<dyn Gate>, patience: Duration) -> Self {
-        let folder = env::temp_dir().join(format!("vde-camera-eye-{name}-{}", process::id()));
+        let folder = env::temp_dir().join(format!("vde-eye-{name}-{}", process::id()));
         let around = Surroundings {
-            maps: &Pages,
+            program: "vde-camera",
+            maps: &Unmapped,
             processes: folder.join("proc"),
             devices: folder.join("dev"),
             patience,

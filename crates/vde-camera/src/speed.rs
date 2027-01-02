@@ -5,12 +5,12 @@ use std::{
 };
 
 use vde_core::{Picture, Pixels, Size, Written};
+use vde_eye::Sight;
 use vde_stream::knobs;
 use vde_toolkit::{Offscreen, config::Settings, render::Renderer};
 
 use crate::{
     app::{Camera, Message},
-    eye::Sight,
     kept::Kept,
     pictures::lensed,
     takes::Folders,
