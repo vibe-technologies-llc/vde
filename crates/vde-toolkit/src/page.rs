@@ -1,5 +1,6 @@
 mod acts;
 mod afloat;
+mod album;
 mod areas;
 mod bars;
 mod canvas;
@@ -33,6 +34,7 @@ mod switches;
 mod table;
 mod ticks;
 mod tools;
+mod trail;
 mod trees;
 
 use std::{
@@ -60,6 +62,7 @@ use self::{
     prompts::keeps_within_its_view,
     switches::{menu_of_a_choice, wide_of_pages},
     table::tall_of_the_heads,
+    trees::Leading,
 };
 pub use self::{
     areas::{ground_of_what_is_opened, who_of_an_area},
@@ -76,6 +79,7 @@ pub use self::{
     tools::said_of,
 };
 use crate::{
+    album::Album,
     dock::THE_PARTS,
     editor::{Board, KeptRows, Viewports},
     element::{
@@ -497,6 +501,7 @@ struct Pen<'a, 'b, M> {
     planes: Vec<LaidPlane>,
     turned: Turns,
     is_in_a_table: bool,
+    leads: Option<Leading<M>>,
     is_dimmed: bool,
     is_bare: bool,
     is_told_beside: bool,
@@ -762,6 +767,7 @@ impl<M: Clone + 'static> Page<M> {
             planes: Vec::new(),
             turned: Turns::new(),
             is_in_a_table: false,
+            leads: None,
             is_dimmed: false,
             is_bare: false,
             is_told_beside: false,
@@ -1297,7 +1303,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Element::Entry(entry) => self.draw_an_entry(entry, rect, who),
             Element::Sign(sign) => self.draw_sign(sign, rect, who),
             Element::Cell(cell) => self.draw_cell(cell, rect, who),
-            Element::Many(many) => self.draw_many(many, rect, who),
+            Element::Many(many) => self.draw_many(many, None, rect, who),
+            Element::Album(album, many) => self.draw_many(many, Some(album), rect, who),
+            Element::Photo(photo) => self.draw_a_photo(photo, rect, who),
             Element::Line(line) => self.draw_line(line, rect, who),
             Element::Heads(heads) => self.draw_the_heads(heads, rect, who),
 
@@ -1305,6 +1313,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 self.draw_the_crumbs(crumbs, rest.as_ref(), rect, who);
             }
 
+            Element::Trail(trail) => self.draw_a_trail(trail, rect, who),
             Element::Tools(tools) => self.draw_the_tools(tools, rect, who),
 
             Element::Scrolled(key, inner) | Element::Low(_, key, inner) => {
@@ -1741,13 +1750,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 self.on.entered();
             }
 
-            Element::Turning(key, from, inner) => {
+            Element::Turning(key, from, waits, inner) => {
                 let who = self.alone(named(("turning", key)));
                 let (across, down) = *from;
 
                 self.on.come(Coming {
                     is_there: *from == (0.0, 0.0),
-                    takes_the_place_of_another: true,
+                    takes_the_place_of_another: *waits <= 0.0,
+                    waits: *waits,
                     ..Coming::from(Entrance::Of(who), (self.on.of(across), self.on.of(down)))
                 });
                 self.draw(inner, rect, who);
@@ -1851,7 +1861,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 self.draw_what_unfolds(*is_unfolded, means, rect, who);
             }
 
-            Element::Branch(_, row) => self.draw_a_branch(row, rect, who),
+            Element::Branch(branch, row) => self.draw_a_branch(branch, row, rect, who),
             Element::Month(calendar) => self.draw_a_month(calendar, rect, who),
             Element::Pad(pad) => self.draw_a_pad(pad, rect, who),
             Element::Spread => {}
@@ -2288,7 +2298,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.region = region;
     }
 
-    fn draw_many(&mut self, many: &Many<M>, rect: Rect, who: u64) {
+    fn draw_many(&mut self, many: &Many<M>, album: Option<&Album>, rect: Rect, who: u64) {
         let between = self.on.of(BETWEEN_ITEMS);
         let below = if many.is_a_table { 0.0 } else { between };
         let (columns, wide) = columns_of(many, rect.width, self.on.measure);
@@ -2297,6 +2307,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let step = tall + below;
         let first = ((self.view.y - rect.y) / step).floor().max(1.0) as usize - 1;
         let last = ((self.view.bottom() - rect.y) / step).ceil().max(0.0) as usize + 1;
+        let laid = album.map(|album| album.laid(rect.width, self.on.measure));
 
         if self.hearing.is_some() {
             let is_a_tree = many.count > 0 && matches!((many.made)(0), Element::Branch(..));
@@ -2320,8 +2331,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 rect,
                 count: many.count,
                 columns,
-                step: (wide + between, step),
+                step: (
+                    wide + between,
+                    laid.as_ref().map_or(step, |laid| laid.usual_step()),
+                ),
                 size: (wide.floor(), tall),
+                album: laid.clone(),
                 picks: picks.clone(),
             };
             let top = rect.y.max(self.view.y);
@@ -2334,7 +2349,16 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             self.target(who, whole, Deed::Picks(listed), picks.menu.clone());
         }
 
-        let shown = first * columns..many.count.min(last * columns);
+        let shown = match &laid {
+            Some(laid) => {
+                let beyond = laid.usual_step();
+                let (top, bottom) = (self.view.y - rect.y, self.view.bottom() - rect.y);
+
+                laid.between(top - beyond, bottom + beyond)
+            }
+
+            None => first * columns..many.count.min(last * columns),
+        };
         let chosen = many.picks.as_ref().map(|picks| &picks.chosen);
         let standing = chosen.and_then(|chosen| {
             let is_led_to =
@@ -2366,7 +2390,21 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let outer = self.picks;
         let was_in_a_table = std::mem::replace(&mut self.is_in_a_table, many.is_a_table);
 
+        if let Some((album, laid)) = album.zip(laid.as_ref()) {
+            self.draw_the_days(album, laid, rect);
+        }
+
         let cell_at = |place: usize| {
+            if let Some(laid) = &laid {
+                let lies = laid.rect_of(place).moved(rect.x, rect.y);
+
+                return Rect {
+                    x: lies.x.round(),
+                    y: lies.y.round(),
+                    ..lies
+                };
+            }
+
             Rect::new(
                 (rect.x + (place % columns) as f32 * (wide + between)).round(),
                 (rect.y + (place / columns) as f32 * step).round(),
@@ -2384,7 +2422,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         for place in others.chain(held) {
             let cell = cell_at(place);
-            let glides = held != Some(place);
+            let glides = held != Some(place) && laid.is_none();
 
             if let Some(name_of) = many.named.as_ref().filter(|_| glides) {
                 let key = (who, name_of(place), columns, cell.width.to_bits());
@@ -2465,6 +2503,28 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let tall = measure.of(CONTROL).max(measure.plain.height);
 
         match element.bare() {
+            Element::Branch(branch, row) => {
+                let indent = self.indent_of(branch.depth);
+
+                self.name_in(
+                    row,
+                    name,
+                    Rect {
+                        x: cell.x + indent,
+                        width: cell.width - indent,
+                        ..cell
+                    },
+                    within,
+                )
+            }
+
+            Element::Photo(_) => Some(Rect::new(
+                cell.x,
+                (cell.bottom() - tall).round(),
+                cell.width.min(measure.of(WIDEST_BELOW)).round(),
+                tall,
+            )),
+
             Element::Cell(drawn) => {
                 let wide = (measure.width_of(name) + measure.of(3.0 * ASIDE))
                     .clamp(cell.width, measure.of(WIDEST_BELOW).max(cell.width))
@@ -3707,6 +3767,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         } else {
             (is_on_what_is_raised
                 || self.behind == ground_of_a_card(&wear)
+                || self.behind == wear.bar
                 || self.lies_in_a_card())
             .then_some(wear.line)
         };
@@ -4407,8 +4468,11 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Line(_)
         | Element::Heads(_)
         | Element::Crumbs(..)
+        | Element::Trail(_)
         | Element::Tools(_)
         | Element::Many(_)
+        | Element::Album(..)
+        | Element::Photo(_)
         | Element::Middle(_)
         | Element::Framed(_)
         | Element::Parted(_)
@@ -4588,6 +4652,9 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
                 + 2.0 * line_height(Size::Small, measure)
         }
 
+        Element::Album(album, _) => album.laid(width, measure).tall,
+        Element::Photo(_) => measure.of(ROW),
+
         Element::Many(many) => {
             let (columns, _) = columns_of(many, width, measure);
             let rows = many.count.div_ceil(columns) as f32;
@@ -4637,6 +4704,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Line(_) => row(LINE),
         Element::Heads(heads) => tall_of_the_heads(heads, measure),
         Element::Crumbs(..) | Element::Tools(_) => row(CONTROL),
+        Element::Trail(_) => row(ROW).max(line_height(Size::Large, measure)),
 
         Element::Setting {
             name,
@@ -4714,7 +4782,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Canvas(canvas) => measure.of(canvas.tall),
         Element::Parting | Element::Rule => measure.of(BETWEEN),
         Element::Edge => measure.of(1.0).max(1.0),
-        Element::HeadingOfASide(_) => framed::tall_of_a_head(row(CONTROL), measure),
+        Element::HeadingOfASide(_) => framed::tall_of_a_heading_of_a_side(measure),
         Element::Fence(_) => row(ROW),
         Element::Bar(all) => tools::tall_of_a_bar(all, width, measure),
         Element::BarButton(button) => tools::side_of_a_button(button, measure),
@@ -4825,6 +4893,7 @@ fn gaps<M>(all: &[Element<M>], measure: &Measure) -> Vec<f32> {
         .map(|(before, element)| match before {
             None => 0.0,
             Some(before) if is_an_entry(before) && is_an_entry(element) => 0.0,
+            Some(before) if is_a_spot(before) && is_a_spot(element) => 0.0,
             Some(before) if is_the_heading_of_a_side(before) => 0.0,
             Some(_) if is_the_heading_of_a_side(element) => 0.0,
 
@@ -4971,6 +5040,10 @@ fn is_in_one_row(one: Rect, other: Rect) -> bool {
 
 fn is_an_entry<M>(element: &Element<M>) -> bool {
     matches!(element.bare(), Element::Entry(_))
+}
+
+fn is_a_spot<M>(element: &Element<M>) -> bool {
+    matches!(element.bare(), Element::Spot(_))
 }
 
 fn is_a_sign<M>(element: &Element<M>) -> bool {

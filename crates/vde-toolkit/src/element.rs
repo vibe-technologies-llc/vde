@@ -10,6 +10,7 @@ use vde_widgets::{Entry, Icon, Measure, Number, Rect, Size, Sketch, TextField};
 use vde_words::common;
 
 use crate::{
+    album::Album,
     calendar::months_between,
     dock::Dock,
     greeting::Greeting,
@@ -185,6 +186,19 @@ pub struct Cell<M> {
 }
 
 #[derive(Clone)]
+pub struct Photo<M> {
+    pub name: String,
+    pub about: String,
+    pub picture: Option<Picture>,
+    pub stands_for: Option<Picture>,
+    pub icon: Icon,
+    pub tone: Tone,
+    pub is_chosen: bool,
+    pub is_always_named: bool,
+    pub menu: Option<Menus<M>>,
+}
+
+#[derive(Clone)]
 pub struct Many<M> {
     pub count: usize,
     pub wide: Option<f32>,
@@ -199,8 +213,15 @@ pub struct Many<M> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Column {
     pub text: String,
+    pub tone: Tone,
     pub wide: f32,
     pub is_at_the_end: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LineEnd {
+    Sign(Icon, Tone),
+    Share(f32),
 }
 
 #[derive(Clone)]
@@ -211,6 +232,7 @@ pub struct Line<M> {
     pub text: String,
     pub tone: Tone,
     pub after: Option<Icon>,
+    pub ends_with: Option<LineEnd>,
     pub columns: Vec<Column>,
     pub is_chosen: bool,
     pub means: Option<M>,
@@ -223,9 +245,21 @@ pub struct Head<M> {
     pub wide: Option<f32>,
     pub is_at_the_end: bool,
     pub is_falling: Option<bool>,
+    pub inset: f32,
     pub total: Option<String>,
+    pub total_tone: Tone,
     pub means: M,
     pub resized: Option<Turned<M, Option<f32>>>,
+    pub menu: Option<Menus<M>>,
+}
+
+#[derive(Clone)]
+pub struct Trail<M> {
+    pub parents: Vec<Crumb<M>>,
+    pub name: String,
+    pub about: String,
+    pub about_tone: Tone,
+    pub means: Option<M>,
     pub menu: Option<Menus<M>>,
 }
 
@@ -408,7 +442,9 @@ impl<M> Sign<M> {
 #[derive(Clone)]
 pub struct Aside<M> {
     pub view: Element<M>,
+    pub foot: Option<Element<M>>,
     pub wide: Option<f32>,
+    pub is_a_rail: bool,
     pub resized: Turned<M, Option<f32>>,
 }
 
@@ -457,7 +493,9 @@ pub struct Spot<M> {
     pub text: String,
     pub tone: Tone,
     pub is_chosen: bool,
+    pub told: String,
     pub full: Option<f32>,
+    pub soon: Option<f32>,
     pub end: Option<(Icon, M)>,
     pub means: Option<M>,
     pub menu: Option<Menus<M>>,
@@ -539,7 +577,9 @@ impl<M> Spot<M> {
             text: text.into(),
             tone: Tone::Plain,
             is_chosen: false,
+            told: String::new(),
             full: None,
+            soon: None,
             end: None,
             means: Some(means),
             menu: None,
@@ -937,9 +977,12 @@ pub enum Element<M> {
     Entry(Entry<M>),
     Cell(Cell<M>),
     Many(Many<M>),
+    Album(Rc<Album>, Many<M>),
+    Photo(Box<Photo<M>>),
     Line(Line<M>),
     Heads(Vec<Head<M>>),
     Crumbs(Vec<Crumb<M>>, Option<M>),
+    Trail(Box<Trail<M>>),
     Tools(Box<Tools<M>>),
     Scrolled(String, Box<Self>),
     Low(f32, String, Box<Self>),
@@ -1010,7 +1053,7 @@ pub enum Element<M> {
     Dimmed(Box<Self>),
     AboutBeside(Box<Self>),
     Gliding(String, Box<Self>),
-    Turning(String, (f32, f32), Box<Self>),
+    Turning(String, (f32, f32), f32, Box<Self>),
     Paged(Box<Paged<M>>),
     OneMark(String, Box<Self>),
     Stroked(Turned<M, Stroke>, Box<Self>),
@@ -1117,11 +1160,14 @@ impl<M> fmt::Debug for Element<M> {
                 .debug_tuple("Crumbs")
                 .field(&crumbs.len())
                 .finish(),
+            Self::Trail(trail) => named("Trail", &trail.name),
             Self::Tools(tools) => formatter
                 .debug_list()
                 .entries(tools.groups.iter().flatten().map(|tool| &tool.text))
                 .finish(),
             Self::Many(many) => formatter.debug_tuple("Many").field(&many.count).finish(),
+            Self::Album(_, many) => formatter.debug_tuple("Album").field(&many.count).finish(),
+            Self::Photo(photo) => formatter.debug_tuple("Photo").field(&photo.name).finish(),
             Self::Scrolled(key, inner) => formatter
                 .debug_tuple("Scrolled")
                 .field(key)
@@ -1309,7 +1355,7 @@ impl<M> fmt::Debug for Element<M> {
                 .field(list)
                 .field(inner)
                 .finish(),
-            Self::Turning(key, from, inner) => formatter
+            Self::Turning(key, from, _, inner) => formatter
                 .debug_tuple("Turning")
                 .field(key)
                 .field(from)
@@ -1560,6 +1606,10 @@ impl<M> Element<M> {
         let row = tick.into_iter().chain([lead]).chain(parts).collect();
         let row = Self::around(AROUND.0, AROUND.1, Self::Several(Way::Fitted, row));
 
+        Self::Branch(Box::new(branch), Box::new(row))
+    }
+
+    pub fn branching(branch: Branch<M>, row: Self) -> Self {
         Self::Branch(Box::new(branch), Box::new(row))
     }
 
@@ -1888,7 +1938,19 @@ impl<M> Element<M> {
     }
 
     pub fn arriving(key: impl Into<String>, from: (f32, f32), inner: Self) -> Self {
-        Self::Turning(key.into(), from, Box::new(inner))
+        Self::Turning(key.into(), from, 0.0, Box::new(inner))
+    }
+
+    pub fn uncovered(key: impl Into<String>, inner: Self) -> Self {
+        const FALLS_BY: f32 = 4.0;
+        const ONCE_THE_OTHERS_GAVE_WAY: f32 = 0.12;
+
+        Self::Turning(
+            key.into(),
+            (0.0, -FALLS_BY),
+            ONCE_THE_OTHERS_GAVE_WAY,
+            Box::new(inner),
+        )
     }
 
     pub fn sideways(key: impl Into<String>, inner: Self) -> Self {
@@ -2171,7 +2233,7 @@ impl<M> Element<M> {
                 number: *number,
             }),
 
-            Self::Many(many) => {
+            Self::Many(many) | Self::Album(_, many) => {
                 if let Some((_, typing)) = &many.naming {
                     done(ShownField::Plain(typing));
                 }

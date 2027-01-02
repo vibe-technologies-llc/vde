@@ -265,6 +265,8 @@ mod tests {
                 is_at_the_end: wide.is_some(),
                 is_falling,
                 total: total.map(str::to_owned),
+                total_tone: Tone::Plain,
+                inset: 0.0,
                 means: (),
                 resized: None,
                 menu: None,

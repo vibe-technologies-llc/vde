@@ -37,6 +37,7 @@ use crate::{
     touch::{Finger, Touch},
 };
 
+mod album;
 mod apart;
 mod dialogs;
 mod months;
@@ -2398,6 +2399,7 @@ impl App for Rack {
                         text: at.to_string(),
                         tone: Tone::Plain,
                         after: None,
+                        ends_with: None,
                         columns: Vec::new(),
                         is_chosen: false,
                         means: None,
@@ -3896,7 +3898,9 @@ impl App for Table {
                 wide,
                 is_at_the_end: false,
                 is_falling: None,
+                inset: 0.0,
                 total: None,
+                total_tone: Tone::Plain,
                 means: OfATable::Sorted,
                 resized: wide
                     .map(|_| -> Rc<dyn Fn(Option<f32>) -> OfATable> { Rc::new(OfATable::Column) }),
@@ -3916,8 +3920,10 @@ impl App for Table {
                     text: format!("n{at}"),
                     tone: Tone::Plain,
                     after: None,
+                    ends_with: None,
                     columns: vec![Column {
                         text: "1 kB".to_owned(),
+                        tone: Tone::Plain,
                         wide: 100.0,
                         is_at_the_end: true,
                     }],
@@ -3939,6 +3945,8 @@ impl App for Table {
 
         Element::framed(Frame {
             aside: Some(Aside {
+                foot: None,
+                is_a_rail: false,
                 view: Element::text("aside"),
                 wide: self.aside,
                 resized: Rc::new(OfATable::Aside),
@@ -4692,7 +4700,7 @@ fn the_side_is_dragged_wider_told_once_and_put_back_by_two_presses() {
 
     face.up();
 
-    assert_eq!(face.app.said, [OfATable::Aside(Some(296.0))]);
+    assert_eq!(face.app.said, [OfATable::Aside(Some(300.0))]);
 
     let grip = face.grip(Widened::Aside);
     let at = (grip.x + 4.0, grip.y + 100.0);

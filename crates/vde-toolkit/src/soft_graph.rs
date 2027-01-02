@@ -29,6 +29,7 @@ struct Look {
     graph: SoftGraph,
     size: Size,
     scale: f32,
+    thick: f32,
     ink: Rgb,
     quiet: Rgb,
     ground: Rgb,
@@ -123,14 +124,13 @@ impl Curve {
 
 impl Line {
     fn of(curve: &Curve, look: &Look) -> Self {
-        const THICK: f32 = 1.25;
         const INSIDE: f32 = 3.0;
         const FADES_OVER: f32 = 5.0;
         const STEPS_IN_A_PIXEL: usize = 2;
 
         let (wide, tall) = (look.size.width as usize, look.size.height as usize);
         let inside = INSIDE * look.scale;
-        let half = THICK * look.scale / 2.0;
+        let half = look.thick * look.scale / 2.0;
 
         let room = (wide as f32 - 2.0 * inside).max(1.0);
         let (top, foot) = (inside.min(tall as f32 / 2.0), tall as f32 - inside);
@@ -264,6 +264,15 @@ pub fn draw_in_a_grid(graph: &SoftGraph, rect: Rect, kept: &Kept, on: &mut Sketc
 }
 
 pub fn draw(graph: &SoftGraph, rect: Rect, kept: &Kept, on: &mut Sketch<'_>) {
+    const THICK: f32 = 1.25;
+    const LARGE: f32 = 150.0;
+    const THICK_WHEN_LARGE: f32 = 1.75;
+
+    let thick = if rect.height >= on.of(LARGE) {
+        THICK_WHEN_LARGE
+    } else {
+        THICK
+    };
     let (left, top) = (rect.x.round(), rect.y.round());
 
     let (wide, tall) = (rect.right().round() - left, rect.bottom().round() - top);
@@ -279,6 +288,7 @@ pub fn draw(graph: &SoftGraph, rect: Rect, kept: &Kept, on: &mut Sketch<'_>) {
             height: tall as i32,
         },
         scale: on.measure.scale,
+        thick,
         ink: if graph.tone == Tone::Accent {
             on.wear.accent
         } else {
@@ -434,6 +444,7 @@ mod tests {
                 height: 26,
             },
             scale: 1.0,
+            thick: 1.25,
             ink: grey(200),
             quiet: grey(128),
             ground: grey(20),

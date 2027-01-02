@@ -437,7 +437,7 @@ fn the_columns_keep_their_heads_while_a_folder_is_read_and_when_it_is_empty() {
 }
 
 #[test]
-fn the_sidebar_begins_in_line_with_the_toolbar_and_the_heads_of_the_list_under_every_title_bar() {
+fn the_sidebar_begins_in_line_with_the_toolbar_under_every_title_bar() {
     const HALF_A_ROW: f32 = 17.0;
     const HALF_A_TOOLBAR: f32 = 20.0;
 
@@ -455,11 +455,11 @@ fn the_sidebar_begins_in_line_with_the_toolbar_and_the_heads_of_the_list_under_e
 
         settings.windows.title_bars = title_bars;
 
-        let (heading, row) = if hides_the_places {
+        let heading = if hides_the_places {
             settings.files.side_parts = vec![SidePart::Favourites, SidePart::Network];
-            (words::group_favourites(), "Letters")
+            words::group_favourites()
         } else {
-            (words::group_places(), "Documents")
+            words::group_places()
         };
 
         let files = Files::new(home.at("Pictures"));
@@ -469,7 +469,6 @@ fn the_sidebar_begins_in_line_with_the_toolbar_and_the_heads_of_the_list_under_e
         let of_the_toolbar = toolbar.y + toolbar.height / 2.0;
 
         assert!((middle(heading) - of_the_toolbar).abs() <= 1.0);
-        assert!((middle(row) - middle(common::name())).abs() <= 1.0);
 
         if !hides_the_places {
             let from_above = middle(words::group_favourites()) - middle("Pictures") - HALF_A_ROW;

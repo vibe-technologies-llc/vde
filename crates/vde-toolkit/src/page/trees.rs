@@ -1,13 +1,67 @@
+use vde_core::Rgb;
 use vde_widgets::{Coming, Entrance, Icon, Measure, Rect, mixed, named};
 
-use super::{Deed, Pen, RADIUS, tall};
-use crate::{element::Element, heard::Label, words};
+use super::{ASIDE, Deed, Pen, RADIUS, tall};
+use crate::{
+    element::{Branch, Element},
+    heard::Label,
+    words,
+};
 
 const WIDE: f32 = 12.0;
+const STEP: f32 = 22.0;
+const FIRST: f32 = 19.0;
+
+#[derive(Clone)]
+pub struct Leading<M> {
+    pub depth: usize,
+    unfolds: Option<(bool, M)>,
+}
 
 impl<M: Clone + 'static> Pen<'_, '_, M> {
-    pub(super) fn draw_a_branch(&mut self, row: &Element<M>, rect: Rect, who: u64) {
+    pub(super) fn indent_of(&self, depth: usize) -> f32 {
+        self.on.of(FIRST + depth as f32 * STEP)
+    }
+
+    pub(super) fn draw_what_leads(
+        &mut self,
+        leads: &Leading<M>,
+        (row, indent): (Rect, f32),
+        behind: Rgb,
+        who: u64,
+    ) {
+        let Some((is_unfolded, means)) = &leads.unfolds else {
+            return;
+        };
+        let at = Rect {
+            x: row.x + indent - self.on.of(ASIDE),
+            width: self.on.of(WIDE),
+            ..row
+        };
+        let outer = std::mem::replace(&mut self.behind, behind);
+
+        self.draw_what_unfolds(*is_unfolded, means, at, named((who, "unfolds")));
+        self.behind = outer;
+    }
+
+    pub(super) fn draw_a_branch(
+        &mut self,
+        branch: &Branch<M>,
+        row: &Element<M>,
+        rect: Rect,
+        who: u64,
+    ) {
         const POINTED: f32 = 0.07;
+
+        if matches!(row.bare(), Element::Line(_)) {
+            self.leads = Some(Leading {
+                depth: branch.depth,
+                unfolds: branch.unfolds.clone(),
+            });
+            self.draw(row, rect, named((who, "branch")));
+            self.leads = None;
+            return;
+        }
 
         let room = Rect {
             y: rect.y + ((rect.height - tall(row, rect.width, self.on.measure)) / 2.0).round(),

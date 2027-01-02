@@ -4,7 +4,7 @@ use vde_widgets::{Icon, Ink, Measure, Rect, Shape, mixed, named};
 
 use super::{ASIDE, CONTROL, Deed, ICON, Pen, RADIUS, Widened, Widening};
 use crate::{
-    element::{Head, Line},
+    element::{Head, Line, LineEnd, Tone},
     heard::Label,
     words,
 };
@@ -12,6 +12,7 @@ use crate::{
 pub const NAME_LEAST: f32 = 180.0;
 pub const GRIP: f32 = 8.0;
 const ABOVE_THE_HEADS: f32 = 4.0;
+const WIDEST_SHARE: f32 = 92.0;
 
 impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn chosen_colour(&self) -> Rgb {
@@ -67,10 +68,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     }
 
     pub(super) fn name_of_a_line(&self, line: &Line<M>, rect: Rect) -> Rect {
-        const AFTER_THE_PICTURE: f32 = 0.7;
+        const AFTER_THE_PICTURE: f32 = 10.0;
 
         let aside = self.on.of(ASIDE);
-        let left = rect.x + aside + self.on.of(line.side) + aside * AFTER_THE_PICTURE;
+        let left = rect.x + aside + self.on.of(line.side) + self.on.of(AFTER_THE_PICTURE);
         let end = self
             .columns_of_a_line(line, rect)
             .first()
@@ -86,8 +87,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_line(&mut self, line: &Line<M>, rect: Rect, who: u64) {
         const BEFORE_THE_SIGN: f32 = 10.0;
 
+        let leads = self.leads.take();
         let deed = self.deed_of(line.means.as_ref(), line.menu.as_ref());
         let aside = self.on.of(ASIDE);
+        let indent = leads
+            .as_ref()
+            .map_or(0.0, |leads| self.indent_of(leads.depth));
 
         self.call(who, || {
             let columns: Vec<&str> = line
@@ -105,7 +110,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let side = self.on.of(line.side);
 
         let picture = Rect {
-            x: rect.x + aside,
+            x: rect.x + aside + indent,
             width: side,
             ..rect
         };
@@ -147,7 +152,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 width: (cell.width - 2.0 * aside).max(0.0),
                 ..*cell
             };
-            let ink = Ink::of(wear.faint, behind).small();
+            let tone = tone_of_a_part(column.tone, line.is_chosen);
+            let ink = Ink::of(mixed(behind, self.colour_of(tone), strength), behind);
 
             if column.is_at_the_end {
                 self.on.right(room, &column.text, ink);
@@ -156,15 +162,26 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             }
         }
 
-        let name = self.name_of_a_line(line, rect);
-        let ink = mixed(behind, self.colour_of(line.tone), strength);
-
-        let room = match line.after {
-            Some(_) => Rect {
-                width: (name.width - self.on.of(ICON + BEFORE_THE_SIGN)).max(0.0),
-                ..name
+        let name = self.name_of_a_line(
+            line,
+            Rect {
+                x: rect.x + indent,
+                width: rect.width - indent,
+                ..rect
             },
-            None => name,
+        );
+        let tone = tone_of_a_part(line.tone, line.is_chosen);
+        let ink = mixed(behind, self.colour_of(tone), strength);
+        let taken = line.ends_with.map_or(0.0, |end| {
+            self.draw_the_end_of_a_name(end, name, behind) + self.on.of(BEFORE_THE_SIGN)
+        });
+        let after = line
+            .after
+            .map_or(0.0, |_| self.on.of(ICON + BEFORE_THE_SIGN));
+
+        let room = Rect {
+            width: (name.width - taken - after).max(0.0),
+            ..name
         };
         let written = self.on.left(room, &line.text, Ink::of(ink, behind));
 
@@ -201,6 +218,62 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         });
 
         self.target(who, rect, deed, line.menu.clone());
+
+        if let Some(leads) = leads {
+            self.draw_what_leads(&leads, (rect, indent), behind, who);
+        }
+    }
+
+    fn draw_the_end_of_a_name(&mut self, end: LineEnd, name: Rect, behind: Rgb) -> f32 {
+        const MOST_OF_THE_NAME: f32 = 0.4;
+        const THICK: f32 = 3.0;
+        const RAIL: f32 = 0.14;
+
+        let wear = *self.on.wear;
+
+        match end {
+            LineEnd::Sign(icon, tone) => {
+                let side = self.on.of(ICON);
+                let at = Rect {
+                    x: (name.right() - side).round(),
+                    width: side,
+                    ..name
+                };
+
+                self.on
+                    .icon_within(at, ICON, icon, self.colour_of(tone), behind);
+                side
+            }
+
+            LineEnd::Share(share) => {
+                let wide = self
+                    .on
+                    .of(WIDEST_SHARE)
+                    .min(name.width * MOST_OF_THE_NAME)
+                    .round();
+                let thick = self.on.of(THICK).round().max(1.0);
+
+                let rail = Rect::new(
+                    (name.right() - wide).round(),
+                    (name.y + (name.height - thick) / 2.0).round(),
+                    wide,
+                    thick,
+                );
+                let filled = Rect {
+                    width: (wide * share.clamp(0.0, 1.0)).round(),
+                    ..rail
+                };
+
+                self.on
+                    .fill(rail, mixed(behind, wear.text, RAIL), thick / 2.0);
+
+                if filled.width > 0.0 {
+                    self.on.fill(filled, wear.accent, thick / 2.0);
+                }
+
+                wide
+            }
+        }
     }
 
     pub(super) fn strength(&self, is_chosen: bool) -> f32 {
@@ -282,9 +355,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 .small()
                 .bold_if(head.is_falling.is_some());
 
+            let inset = self.on.of(head.inset);
+
             let lowest = Rect {
-                x: part.x + aside,
-                width: (part.width - 2.0 * aside).max(0.0),
+                x: part.x + aside + inset,
+                width: (part.width - 2.0 * aside - inset).max(0.0),
                 y: part.y + if has_totals { line + above } else { 0.0 },
                 height: if has_totals { line } else { part.height },
             };
@@ -294,7 +369,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             };
 
             if let Some(total) = &head.total {
-                let ink = Ink::of(wear.text, behind).bold();
+                let ink = Ink::of(self.colour_of(head.total_tone), behind).bold();
 
                 if head.is_at_the_end {
                     self.on.right(lowest, total, ink);
@@ -361,6 +436,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         }
 
         let taken: f32 = cells.iter().map(|cell| cell.width).sum();
+        let is_over_the_heads = self.look.widened.is_some() || self.is_pointed(rect);
 
         for (place, (head, cell)) in others.iter().zip(&cells).enumerate() {
             let Some(resized) = &head.resized else {
@@ -399,7 +475,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             .centered(thin, (rect.height * DIVIDER).round());
             let lit = mixed(wear.line, wear.accent, 0.6);
 
-            self.on.fill(line, wear.line, 0.0);
+            self.on.glow(
+                ("edge", who, place),
+                line,
+                wear.line,
+                0.0,
+                is_over_the_heads,
+            );
             self.on
                 .glow(("divider", who, place), line, lit, 0.0, is_lit);
 
@@ -420,6 +502,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 head.menu.clone(),
             );
         }
+    }
+}
+
+const fn tone_of_a_part(tone: Tone, is_chosen: bool) -> Tone {
+    match tone {
+        Tone::Plain | Tone::Faint if is_chosen => Tone::Accent,
+        tone => tone,
     }
 }
 
@@ -469,9 +558,111 @@ pub fn tall_of_the_heads<M>(heads: &[Head<M>], measure: &Measure) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use vde_widgets::Rect;
+    use std::rc::Rc;
+
+    use vde_config::Settings;
+    use vde_widgets::{Icon, Measure, Rect, Shape, Tint};
 
     use super::columns_in;
+    use crate::{App, Chosen, Column, Desk, Element, Line, LineEnd, Many, Offscreen, Picks, Tone};
+
+    struct Work(Option<LineEnd>);
+
+    impl App for Work {
+        type Message = ();
+
+        fn title(&self) -> String {
+            "Work".to_owned()
+        }
+
+        fn view(&self) -> Element<()> {
+            let ends_with = self.0;
+
+            Element::Many(Many {
+                count: 2,
+                wide: None,
+                tall: 34.0,
+                is_a_table: true,
+                made: Rc::new(move |at| {
+                    Element::Line(Line {
+                        icon: Icon::File,
+                        picture: None,
+                        side: 20.0,
+                        text: format!(
+                            "{at} a name that is much too long for its column of the table"
+                        ),
+                        tone: Tone::Plain,
+                        after: None,
+                        ends_with,
+                        columns: vec![Column {
+                            text: format!("{at} MB"),
+                            tone: Tone::Faint,
+                            wide: 90.0,
+                            is_at_the_end: true,
+                        }],
+                        is_chosen: at == 1,
+                        means: None,
+                        menu: None,
+                    })
+                }),
+                picks: Some(Picks {
+                    chosen: Rc::new(Chosen::only(1)),
+                    has_the_keys: false,
+                    said: Rc::new(|_| ()),
+                    menu: None,
+                    gives: None,
+                }),
+                naming: None,
+                named: None,
+            })
+        }
+
+        fn update(&mut self, (): (), _: &mut Desk<()>) {}
+    }
+
+    fn told(ends_with: Option<LineEnd>) -> Vec<(String, Tint)> {
+        let mut window = Offscreen::of(
+            Work(ends_with),
+            &Settings::default(),
+            Measure::like(1.0, 8.0, 17.0),
+        );
+
+        window.is_sized(460, 200);
+        window
+            .shapes()
+            .into_iter()
+            .filter_map(|shape| match shape {
+                Shape::Text { text, tint, .. } => Some((text.as_str().to_owned(), tint)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_name_gives_way_for_what_stands_at_its_end() {
+        let long_of = |ends_with| told(ends_with)[1].0.chars().count();
+        let bare = long_of(None);
+
+        assert!(long_of(Some(LineEnd::Sign(Icon::Check, Tone::Success))) < bare);
+        assert!(long_of(Some(LineEnd::Share(0.4))) < bare);
+    }
+
+    #[test]
+    fn all_words_of_a_chosen_line_are_in_one_colour_and_those_of_others_are_not() {
+        let words = told(None);
+        let colours_of = |begin: &str| -> Vec<_> {
+            words
+                .iter()
+                .filter(|(text, _)| text.starts_with(begin))
+                .map(|(_, tint)| *tint)
+                .collect()
+        };
+        let (plain, chosen) = (colours_of("0 "), colours_of("1 "));
+
+        assert_ne!(plain[0], plain[1]);
+        assert_eq!(chosen[0], chosen[1]);
+        assert_ne!(chosen[0], plain[0]);
+    }
 
     fn places(wides: &[f32], width: f32) -> Vec<(f32, f32)> {
         columns_in(wides, Rect::new(10.0, 0.0, width, 30.0), 180.0)

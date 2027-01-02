@@ -8,7 +8,10 @@ use std::{
 use vde_core::Picture;
 use vde_widgets::Rect;
 
-use crate::element::{Branch, Element, Menus, Turned};
+use crate::{
+    album::LaidAlbum,
+    element::{Branch, Element, Menus, Turned},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pick {
@@ -63,6 +66,7 @@ pub struct Listed<M> {
     pub columns: usize,
     pub step: (f32, f32),
     pub size: (f32, f32),
+    pub album: Option<Rc<LaidAlbum>>,
     pub picks: Picks<M>,
 }
 
@@ -323,6 +327,10 @@ impl Chosen {
 
 impl<M> Listed<M> {
     pub fn rect_of(&self, at: usize) -> Rect {
+        if let Some(album) = &self.album {
+            return album.rect_of(at).moved(self.rect.x, self.rect.y);
+        }
+
         Rect::new(
             self.rect.x + (at % self.columns) as f32 * self.step.0,
             self.rect.y + (at / self.columns) as f32 * self.step.1,
@@ -340,6 +348,14 @@ impl<M> Listed<M> {
                 && item.y < band.bottom()
                 && band.y < item.bottom()
         };
+
+        if let Some(album) = &self.album {
+            return album
+                .between(band.y - self.rect.y, band.bottom() - self.rect.y)
+                .filter(meets)
+                .collect();
+        }
+
         let row = |y: f32| ((y - self.rect.y) / self.step.1).floor().max(0.0) as usize;
         let (first, last) = (row(band.y), row(band.bottom()) + 1);
 
@@ -364,6 +380,11 @@ impl<M> Listed<M> {
 
     pub fn nearest_to(&self, (x, y): (f32, f32)) -> Option<usize> {
         let last = self.count.checked_sub(1)?;
+
+        if let Some(album) = &self.album {
+            return Some(album.nearest_to((x - self.rect.x, y - self.rect.y)));
+        }
+
         let place = |at: f32, step: f32| (at / step.max(1.0)).floor().max(0.0) as usize;
         let across = place(x - self.rect.x, self.step.0).min(self.columns - 1);
 
@@ -375,6 +396,11 @@ impl<M> Listed<M> {
         let Some(at) = self.picks.chosen.stands_at().filter(|at| *at <= last) else {
             return Some(if right > last as isize { last } else { 0 });
         };
+
+        if let Some(album) = self.album.as_ref().filter(|_| down != 0) {
+            return Some(album.beside(at, down));
+        }
+
         let row = down.saturating_mul(self.columns as isize);
 
         let next = at.saturating_add_signed(right).saturating_add_signed(row);
@@ -422,6 +448,7 @@ mod tests {
             columns: 4,
             step: (50.0, 60.0),
             size: (48.0, 58.0),
+            album: None,
             picks: Picks {
                 has_the_keys: true,
                 chosen: Rc::new(stands_at.map(Chosen::only).unwrap_or_default()),

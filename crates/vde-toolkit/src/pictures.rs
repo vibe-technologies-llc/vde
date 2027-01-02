@@ -1,3 +1,4 @@
+mod album;
 mod dialogs;
 mod mixers;
 mod months;

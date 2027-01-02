@@ -49,6 +49,8 @@ pub struct Comes {
 
 pub fn heads(app: &Tasks, (name, sort): (&'static str, Sort), columns: &[Column]) -> View {
     let head = |name: &str, sort, wide, is_at_the_end, total| Head {
+        total_tone: Tone::Plain,
+        inset: 0.0,
         text: name.to_owned(),
         wide,
         is_at_the_end,

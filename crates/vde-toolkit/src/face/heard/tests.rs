@@ -947,6 +947,8 @@ impl App for Sided {
 
         Element::framed(Frame {
             aside: Some(Aside {
+                foot: None,
+                is_a_rail: false,
                 view: Element::column(vec![
                     Element::label("Places"),
                     Element::Spot(spot("Home")),

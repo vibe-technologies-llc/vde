@@ -54,6 +54,8 @@ impl App for Panes {
 
         Element::framed(Frame {
             aside: Some(Aside {
+                foot: None,
+                is_a_rail: false,
                 view: Element::text("Places"),
                 wide: self.aside,
                 resized: Rc::new(Message::Aside),

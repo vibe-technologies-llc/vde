@@ -10,6 +10,7 @@ use crate::{
     app::{Command, SettingsTab, TabAsked, own_name},
     desk::{Desk, Post},
     element::{Drops, Element, Leaf, Setting, Text, Tone},
+    page_head::PageHead,
     resting::Resting,
     sheet::{Change, Group, POINTS, Reach, Row, Sheet, ticked, to_choose_from},
     words,
@@ -214,6 +215,42 @@ impl OwnSettings {
 
         keeper.keep(change.clone());
         self.on_their_way.push(change);
+    }
+
+    pub fn page<M>(&self, fill: impl FnOnce(&mut Rows<'_, M>)) -> Element<M>
+    where
+        M: From<OwnAsked> + From<Change> + Clone + 'static,
+    {
+        const WIDE: f32 = 760.0;
+        const ACROSS: f32 = 48.0;
+        const DOWN: f32 = 4.0;
+
+        let mut rows = Rows {
+            own: self,
+            sheet: Sheet::of(&self.settings),
+        };
+
+        fill(&mut rows);
+
+        let head = PageHead {
+            before: vec![
+                Element::icon(Icon::Back, Some(OwnAsked::Leave.into())).told(words::back()),
+            ],
+            ..PageHead::of(common::settings(), Vec::new())
+        };
+        let groups = rows.sheet.groups.into_iter().map(Group::view).collect();
+
+        Element::stacked(vec![
+            head.element(),
+            Element::scrolled(
+                "own settings",
+                Element::around(
+                    ACROSS,
+                    DOWN,
+                    Element::at_most(WIDE, Element::column(groups)),
+                ),
+            ),
+        ])
     }
 
     pub fn view<M>(&self, name: &str, fill: impl FnOnce(&mut Rows<'_, M>)) -> Element<M>

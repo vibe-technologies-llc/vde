@@ -311,14 +311,17 @@ impl Costed {
             text: format!("A file with the number {place}.txt"),
             tone: Tone::Plain,
             after: None,
+            ends_with: None,
             columns: vec![
                 Column {
                     text: format!("{} kB", place * 3),
+                    tone: Tone::Plain,
                     wide: 90.0,
                     is_at_the_end: true,
                 },
                 Column {
                     text: format!("{}. May 2026, 12:{:02}", place % 28, place % 60),
+                    tone: Tone::Faint,
                     wide: 180.0,
                     is_at_the_end: false,
                 },
@@ -413,6 +416,8 @@ impl App for Costed {
 
         Element::framed(Frame {
             aside: Some(Aside {
+                foot: None,
+                is_a_rail: false,
                 view: Element::column(vec![
                     Element::typing("sought", self.typed.clone(), Said::Typed),
                     Element::scrolled("pages", pages),

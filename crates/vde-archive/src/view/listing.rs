@@ -117,11 +117,17 @@ impl Shown {
             },
             tone: Tone::Plain,
             after: (self.is_locked && node.is_locked && !node.is_folder).then_some(Icon::Lock),
+            ends_with: None,
             columns: self
                 .columns
                 .all()
                 .map(|(by, wide)| Column {
                     text: self.told_of(node, by),
+                    tone: if by == SortBy::Size {
+                        Tone::Plain
+                    } else {
+                        Tone::Faint
+                    },
                     wide,
                     is_at_the_end: by != SortBy::Folder,
                 })
@@ -193,7 +199,9 @@ fn heads(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
         wide,
         is_at_the_end: !matches!(by, SortBy::Name | SortBy::Folder),
         is_falling: (by == sorted).then_some(is_falling),
+        inset: 0.0,
         total: None,
+        total_tone: Tone::Plain,
         means: Message::Sort(by),
         resized: None,
         menu: None,

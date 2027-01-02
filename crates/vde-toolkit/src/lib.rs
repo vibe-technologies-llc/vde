@@ -1,4 +1,5 @@
 mod about;
+mod album;
 mod alone;
 mod app;
 mod awaited;
@@ -62,6 +63,7 @@ pub use vde_widgets as widgets;
 
 pub use crate::{
     about::{About, VERSION},
+    album::{Album, Day},
     alone::{Alone, AskedAgain, Started, bound_for_the_same_person, of_the_same_person},
     app::{
         App, Asking, Command, Heeded, Input, Looking, Place, Ready, SettingsTab, TabAsked,
@@ -78,11 +80,11 @@ pub use crate::{
         Afloat, Area, Aside, BarButton, Before, Branch, Brought, Button, Calendar, Canvas, Cell,
         Choice, Closer, Column, Crumb, Dialog, Drawn, DropDown, Drops, Editor, Element, End,
         FieldEnd, Fold, Folded, Footed, Frame, Gathered, Ground, Halves, Hand, Head, Heading, Item,
-        Keyword, Leads, Leaf, Lettered, Line, Look, Many, Menus, Offer, Offers, Pad, Paged,
-        PagesLie, Parted, Pen, Piece, Placing, Plate, Room, Ruled, Said, SecretTyping, Setting,
-        Shown, Shuffle, Sight, Sign, Spot, Steer, Steered, Stepper, Stretches, Stroke, Swatch,
-        Takes, Text, Tick, Ticked, Toggle, Tone, Tool, Tools, Towards, Turned, TypedBy, Typing,
-        Way, Wide, Words, Written, Zoom,
+        Keyword, Leads, Leaf, Lettered, Line, LineEnd, Look, Many, Menus, Offer, Offers, Pad,
+        Paged, PagesLie, Parted, Pen, Photo, Piece, Placing, Plate, Room, Ruled, Said,
+        SecretTyping, Setting, Shown, Shuffle, Sight, Sign, Spot, Steer, Steered, Stepper,
+        Stretches, Stroke, Swatch, Takes, Text, Tick, Ticked, Toggle, Tone, Tool, Tools, Towards,
+        Trail, Turned, TypedBy, Typing, Way, Wide, Words, Written, Zoom,
     },
     error::{Error, Result},
     extent::Extent,

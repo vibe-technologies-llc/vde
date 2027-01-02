@@ -32,6 +32,8 @@ fn panes() -> Element<()> {
 
     Element::framed(Frame {
         aside: Some(Aside {
+            foot: None,
+            is_a_rail: false,
             view: places,
             wide: None,
             resized: Rc::new(|_| ()),

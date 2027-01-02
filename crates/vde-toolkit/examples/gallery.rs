@@ -8,12 +8,12 @@ use vde_core::{Chord, Key, Modifiers, Picture, Pixels, Rect, Rgb, Secret, Size};
 use vde_dates::Dates;
 use vde_theme::Appearance;
 use vde_toolkit::{
-    App, Area, Branch, Button, Calendar, Canvas, Cell, Choice, Chosen, Column, Command, Crumb,
-    Desk, Dialog, Drawn, DropDown, Element, Face, FieldEnd, Fold, Folded, Footed, Gathered,
-    Greeting, Grid, GridScroll, Ground, Guest, Head, Heading, Item, Keyword, Line, Many, Mixer,
-    MixerPart, Offer, Offers, PasswordPill, Pick, Picks, Piece, Plane, PlaneMoved, PlaneSpan,
-    Ruled, Said, SecretTyping, Setting, Sign, Stepper, Stroke, Swatch, Tag, Ticked, Tone, Tool,
-    Tools, Tried, Way, Wide, Word,
+    Album, App, Area, Branch, Button, Calendar, Canvas, Cell, Choice, Chosen, Column, Command,
+    Crumb, Day, Desk, Dialog, Drawn, DropDown, Element, Face, FieldEnd, Fold, Folded, Footed,
+    Gathered, Greeting, Grid, GridScroll, Ground, Guest, Head, Heading, Item, Keyword, Line, Many,
+    Mixer, MixerPart, Offer, Offers, PasswordPill, Photo, Pick, Picks, Piece, Plane, PlaneMoved,
+    PlaneSpan, Ruled, Said, SecretTyping, Setting, Sign, Stepper, Stroke, Swatch, Tag, Ticked,
+    Tone, Tool, Tools, Trail, Tried, Way, Wide, Word,
     document::{Action, Document},
     in_a_card::{self, CardRow},
     render::{
@@ -226,6 +226,43 @@ impl Gallery {
             Rc::new(|(part, stroke)| Message::Mix(part, stroke)),
             Message::Written,
         ))
+    }
+
+    fn photos(&self) -> Element<Message> {
+        const SHAPES: [f32; 5] = [1.5, 0.7, 1.8, 1.5, 1.0];
+
+        let day = |name: &str, count| Day {
+            name: name.to_owned(),
+            count,
+        };
+        let days = vec![day("Saturday, 17 October", 3), day("Sunday, 18 October", 2)];
+        let album = Rc::new(Album::of(days, Arc::from(SHAPES), 110.0));
+        let picture = self.picture.clone();
+
+        let many = Many {
+            count: SHAPES.len(),
+            wide: None,
+            tall: 0.0,
+            is_a_table: false,
+            made: Rc::new(move |place| {
+                Element::Photo(Box::new(Photo {
+                    name: format!("Jetty {place}.jpg"),
+                    about: "14:08".to_owned(),
+                    picture: (place != 4).then(|| picture.clone()),
+                    stands_for: None,
+                    icon: Icon::Film,
+                    tone: Tone::Plain,
+                    is_chosen: place == 1,
+                    is_always_named: false,
+                    menu: None,
+                }))
+            }),
+            picks: None,
+            naming: None,
+            named: None,
+        };
+
+        Element::Album(album, many)
     }
 
     fn tree(&self) -> Element<Message> {
@@ -863,7 +900,9 @@ impl App for Gallery {
                 wide,
                 is_at_the_end: wide.is_some(),
                 is_falling,
+                inset: 0.0,
                 total: None,
+                total_tone: Tone::Plain,
                 means: Message::Greet,
                 resized: None,
                 menu: None,
@@ -876,8 +915,10 @@ impl App for Gallery {
             text: "A line".to_owned(),
             tone: Tone::Plain,
             after: None,
+            ends_with: None,
             columns: vec![Column {
                 text: "12 kB".to_owned(),
+                tone: Tone::Plain,
                 wide: SIZE,
                 is_at_the_end: true,
             }],
@@ -944,6 +985,10 @@ impl App for Gallery {
             self.mixing(),
             Element::heading("A tree"),
             self.tree(),
+            Element::heading("Photos by day"),
+            self.photos(),
+            Element::heading("The path of a folder"),
+            path_of_a_folder(),
             Element::heading("A list"),
             item(Icon::Folder, "A folder", "today", false),
             item(Icon::File, "A file", "yesterday", true),
@@ -1168,6 +1213,27 @@ impl App for Gallery {
             Command::new(Icon::Trash, "Forget the name", Message::Ask),
         ]
     }
+}
+
+fn path_of_a_folder() -> Element<Message> {
+    let parents = ["Home", "Pictures"]
+        .into_iter()
+        .map(|text| Crumb {
+            picture: None,
+            text: text.to_owned(),
+            means: Message::Greet,
+            menu: None,
+        })
+        .collect();
+
+    Element::Trail(Box::new(Trail {
+        parents,
+        name: "Holiday".to_owned(),
+        about: "20 items".to_owned(),
+        about_tone: Tone::Faint,
+        means: Some(Message::Greet),
+        menu: None,
+    }))
 }
 
 fn main() -> ExitCode {

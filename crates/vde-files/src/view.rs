@@ -153,6 +153,8 @@ pub fn of(files: &Files) -> Element<Message> {
     Element::framed(Frame {
         aside: Some(Aside {
             view: Element::scrolled("places", places(files)),
+            foot: None,
+            is_a_rail: false,
             wide: files.by.sidebar.map(|wide| wide as f32),
             resized: Rc::new(|wide| Message::Arrange(Arranging::Sidebar(wide))),
         }),
@@ -1044,6 +1046,8 @@ fn heads(files: &Files, side: Side) -> Element<Message> {
     let search = seen.search.as_ref();
     let by_folder = search.and_then(|search| search.by_folder);
     let head = |text: &str, sorted, wide: Option<(Detail, f32)>| Head {
+        inset: 0.0,
+        total_tone: Tone::Plain,
         text: text.to_owned(),
         wide: wide.map(|(_, wide)| wide),
         is_at_the_end: wide.is_some_and(|(detail, _)| detail == Detail::Size),
@@ -1063,6 +1067,8 @@ fn heads(files: &Files, side: Side) -> Element<Message> {
     });
 
     let folder = search.map(|_| Head {
+        inset: 0.0,
+        total_tone: Tone::Plain,
         text: words::column_folder().to_owned(),
         wide: Some(FOLDER_WIDE),
         is_at_the_end: false,
@@ -1292,6 +1298,7 @@ impl Shown {
             }),
 
             Arranged::List => Element::Line(Line {
+                ends_with: None,
                 icon: bare,
                 picture: self.picture_of(entry, side),
                 side: side as f32,
@@ -1341,6 +1348,7 @@ impl Shown {
 
     fn columns_of(&self, entry: &Entry) -> Vec<Column> {
         let folder = self.is_found.then(|| Column {
+            tone: Tone::Faint,
             text: lies_in(&entry.name),
             wide: FOLDER_WIDE,
             is_at_the_end: false,
@@ -1349,6 +1357,7 @@ impl Shown {
         folder
             .into_iter()
             .chain(self.columns.iter().map(|(detail, wide)| Column {
+                tone: Tone::Faint,
                 text: self.told_of(entry, *detail),
                 wide: *wide,
                 is_at_the_end: *detail == Detail::Size,

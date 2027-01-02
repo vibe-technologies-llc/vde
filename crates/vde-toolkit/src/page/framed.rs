@@ -1,8 +1,8 @@
 use vde_aloud::{Node, Role, State};
 use vde_core::Rgb;
 use vde_widgets::{
-    ChoiceBar, Glider, Icon, Ink, Measure, Moving, Rect, Size, Style, Tint, Touch, mixed, named,
-    options_in,
+    ChoiceBar, Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Size, Style, Tint,
+    Touch, mixed, named, options_in,
 };
 
 use super::{
@@ -20,19 +20,29 @@ use crate::{
     words,
 };
 
-const ASIDE_OF_THE_FRAME: f32 = 236.0;
+const ASIDE_OF_THE_FRAME: f32 = 240.0;
+const RAIL: f32 = 52.0;
+const WIDEST_SIGN_ALONE: f32 = 60.0;
 const BESIDE_THE_SPOTS: f32 = 10.0;
+const BESIDE_THE_SIGNS: f32 = 6.0;
 const CORNER_OF_THE_PAGE: f32 = 10.0;
 const BESIDE_A_HEADING: f32 = 11.0;
+const MIDDLE_OF_A_HEADING: f32 = 20.0;
+const BELOW_A_HEADING: f32 = 5.0;
 const AROUND_THE_HEAD: (f32, f32) = (14.0, 6.0);
 const AROUND_THE_FOOT: (f32, f32) = (14.0, 6.0);
+const AROUND_THE_FOOT_OF_A_SIDE: f32 = 8.0;
 const BESIDE_A_ROW: f32 = 16.0;
 const FULL: f32 = 3.0;
-const BELOW_A_SPOT: f32 = 11.0;
+const BELOW_A_SPOT: f32 = 12.0;
+const AFTER_THE_SIGN: f32 = 10.0;
 const BELOW_THE_TRACK: f32 = 10.0;
 const SIGN: f32 = 18.0;
 const AROUND_THE_END: f32 = 24.0;
 const OVER_THE_ROW: f32 = 0.09;
+const ALMOST_FULL: f32 = 0.9;
+const BESIDE_A_SMALL_TRACK: f32 = 4.0;
+const LOWER_ABOVE_A_TRACK: f32 = 2.0;
 const CHEVRON: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug)]
@@ -84,7 +94,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         if let Some(aside) = &frame.aside {
             let thin = self.on.thin();
-            let (wide, least, most) = self.widths_of_the_aside(aside.wide, rect.width);
+            let (wide, least, most) = if aside.is_a_rail {
+                let wide = self.on.of(RAIL).round();
+
+                (wide, wide, wide)
+            } else {
+                self.widths_of_the_aside(aside.wide, rect.width)
+            };
             let side = Rect {
                 width: wide,
                 ..rect
@@ -93,7 +109,15 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             self.on.fill(side, wear.bar, 0.0);
 
-            let beside = self.on.of(BESIDE_THE_SPOTS);
+            let beside = self.on.of(if aside.is_a_rail {
+                BESIDE_THE_SIGNS
+            } else {
+                BESIDE_THE_SPOTS
+            });
+            let foot = aside
+                .foot
+                .as_ref()
+                .map(|foot| (foot, self.foot_of_a_side(foot, side, beside)));
             let above = if begins_with_a_heading(&aside.view) {
                 0.0
             } else {
@@ -104,7 +128,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 side.x + beside,
                 side.y + above,
                 side.width - 2.0 * beside,
-                (side.height - above).max(0.0),
+                (side.height - above - foot.map_or(0.0, |(_, lies)| lies.height)).max(0.0),
             );
 
             self.free_beside = beside - thin;
@@ -112,12 +136,28 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             self.draw_the_side_bar(&aside.view, within, named((who, "aside")));
             self.free_beside = 0.0;
             self.free_below = 0.0;
+
+            self.on.come(Coming {
+                is_there: true,
+                ..Coming::from(
+                    Entrance::Of(named((who, "what holds the foot"))),
+                    (0.0, 0.0),
+                )
+            });
+
+            if let Some((foot, lies)) = foot {
+                self.draw_the_foot_of_a_side(foot, lies, beside, named((who, "foot of the aside")));
+            }
+
+            self.on.entered();
+
             self.behind = behind;
 
             body.x = side.right();
             body.width -= side.width;
             grip = Some((
                 side,
+                aside.is_a_rail,
                 Widening {
                     of: Widened::Aside,
                     is_stacked: false,
@@ -151,7 +191,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.on.clip_to(outer);
         self.view = view;
 
-        if let Some((side, widening)) = grip {
+        if let Some((side, is_a_rail, widening)) = grip {
             self.draw_the_edge_of_a_side(
                 SidePane {
                     lies: side,
@@ -159,8 +199,54 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 },
                 rect,
             );
-            self.draw_the_grip(side, widening, named((who, "grip")));
+
+            if !is_a_rail {
+                self.draw_the_grip(side, widening, named((who, "grip")));
+            }
         }
+    }
+
+    fn foot_of_a_side(&self, foot: &Element<M>, side: Rect, beside: f32) -> Rect {
+        let inner = tall(foot, side.width - 2.0 * beside, self.on.measure);
+        let around = 2.0 * self.on.of(AROUND_THE_FOOT_OF_A_SIDE);
+
+        let height = (inner + around + self.on.thin()).round();
+
+        Rect {
+            y: side.bottom() - height,
+            height,
+            ..side
+        }
+    }
+
+    fn draw_the_foot_of_a_side(&mut self, foot: &Element<M>, lies: Rect, beside: f32, who: u64) {
+        const RISES_BY: f32 = 24.0;
+
+        let (thin, around) = (self.on.thin(), self.on.of(AROUND_THE_FOOT_OF_A_SIDE));
+        let (bar, line) = (self.on.wear.bar, self.on.wear.raised);
+
+        self.on
+            .come(Coming::from(Entrance::Of(who), (0.0, self.on.of(RISES_BY))));
+        self.on.fill(lies, bar, 0.0);
+        self.on.fill(
+            Rect {
+                height: thin,
+                ..lies
+            },
+            line,
+            0.0,
+        );
+        self.draw(
+            foot,
+            Rect::new(
+                lies.x + beside,
+                lies.y + thin + around,
+                lies.width - 2.0 * beside,
+                lies.height - thin - 2.0 * around,
+            ),
+            who,
+        );
+        self.on.entered();
     }
 
     pub(super) fn draw_the_edge_of_a_side(&mut self, side: SidePane, across: Rect) {
@@ -460,16 +546,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
     pub(super) fn draw_the_heading_of_a_side(&mut self, text: &str, rect: Rect, who: u64) {
         let beside = self.on.of(BESIDE_A_HEADING);
-        let label = Element::label(text);
-        let height = tall(&label, rect.width, self.on.measure);
         let within = Rect::new(
             rect.x + beside,
-            rect.y,
+            rect.y + above_a_heading(self.on.measure),
             (rect.width - 2.0 * beside).max(1.0),
-            rect.height,
+            line_of_a_heading(self.on.measure),
         );
 
-        self.draw(&label, within.centered(within.width, height), who);
+        self.draw(&Element::label(text), within, who);
     }
 
     pub(super) fn draw_a_spot(&mut self, spot: &Spot<M>, rect: Rect, who: u64) {
@@ -478,7 +562,15 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             height: tall_of_a_spot(spot, self.on.measure),
             ..rect
         };
+        let has_a_track_below =
+            spot.full.is_some() && !is_a_sign_alone(rect.width, self.on.measure);
+        let lower = if has_a_track_below {
+            self.on.of(LOWER_ABOVE_A_TRACK)
+        } else {
+            0.0
+        };
         let row = Rect {
+            y: rect.y + lower,
             height: self.on.of(ROW).max(self.on.measure.plain.height),
             ..rect
         };
@@ -489,7 +581,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         if self.is_seen(rect) {
             let wear = *self.on.wear;
-            let radius = self.on.of(RADIUS + 1.0);
+            let radius = self.on.of(RADIUS);
             let can_be_pressed = !matches!(deed, Deed::Nothing);
             let chosen = mixed(self.behind, wear.accent, 0.2);
 
@@ -513,10 +605,16 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             let aside = self.on.of(ASIDE);
             let side = self.on.of(SIGN);
 
+            let is_alone = is_a_sign_alone(row.width, self.on.measure);
+
             let sign = Rect {
-                x: row.x + aside,
+                x: if is_alone {
+                    row.centered(side, side).x
+                } else {
+                    row.x + aside
+                },
                 width: side,
-                ..row
+                ..if is_alone { row } else { whole }
             };
             let ink = if spot.is_chosen {
                 wear.accent_ink
@@ -526,11 +624,41 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             self.on.icon_within(sign, SIGN, spot.icon, ink, behind);
 
-            let left = sign.right() + aside;
-            let right = if spot.end.is_some() {
+            let left = if is_alone {
+                row.x + aside - self.on.of(BESIDE_A_SMALL_TRACK)
+            } else {
+                sign.right() + self.on.of(AFTER_THE_SIGN)
+            };
+            let right = if is_alone {
+                left
+            } else if spot.end.is_some() {
                 row.right() - row.height
             } else {
                 row.right() - aside
+            };
+            let is_almost_full = spot.full.is_some_and(|full| full > ALMOST_FULL);
+
+            let right = if spot.told.is_empty() || is_alone {
+                right
+            } else {
+                let ink = if is_almost_full {
+                    wear.warning
+                } else if spot.is_chosen {
+                    wear.accent_ink
+                } else {
+                    wear.faint
+                };
+
+                let wide = self.on.measure.width_in(Size::Small, &spot.told).ceil();
+                let told = Rect {
+                    x: left,
+                    width: (right - left).max(0.0),
+                    ..row
+                };
+
+                self.on
+                    .right(told, &spot.told, Ink::of(ink, behind).small());
+                right - wide - self.on.of(BEFORE_THE_TEXT)
             };
 
             let text = Rect {
@@ -539,18 +667,26 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 ..row
             };
 
-            self.on.left(
-                text,
-                &spot.text,
-                Ink::of(self.colour_of(spot.tone), behind).bold_if(spot.is_chosen),
-            );
+            if !is_alone {
+                let ink = if spot.is_chosen {
+                    wear.accent_ink
+                } else {
+                    self.colour_of(spot.tone)
+                };
+
+                self.on.left(text, &spot.text, Ink::of(ink, behind));
+            }
 
             if let Some(full) = spot.full {
                 let thick = self.on.of(FULL);
                 let track = Rect::new(
                     left,
                     whole.bottom() - self.on.of(BELOW_THE_TRACK) - thick,
-                    (row.right() - aside - left).max(0.0),
+                    if is_alone {
+                        row.width - 2.0 * (left - row.x)
+                    } else {
+                        (row.right() - aside - left).max(0.0)
+                    },
                     thick,
                 );
 
@@ -558,14 +694,24 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     width: (track.width * full.clamp(0.0, 1.0)).max(thick),
                     ..track
                 };
-                let ink = if full > 0.95 {
-                    wear.danger
+                let ink = if is_almost_full {
+                    wear.warning
                 } else {
-                    wear.accent
+                    mixed(behind, wear.text, 0.5)
                 };
 
                 self.on
                     .fill(track, mixed(behind, wear.text, 0.14), thick / 2.0);
+
+                if let Some(soon) = spot.soon {
+                    let soon = Rect {
+                        width: (track.width * soon.clamp(0.0, 1.0)).max(thick),
+                        ..track
+                    };
+
+                    self.on.fill(soon, wear.accent, thick / 2.0);
+                }
+
                 self.on.fill(taken, ink, thick / 2.0);
             }
 
@@ -587,11 +733,15 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 Label::named(spot.text.as_str())
             };
 
-            label.chosen(spot.is_chosen)
+            label.about(spot.told.as_str()).chosen(spot.is_chosen)
         });
         self.target(who, whole, deed, spot.menu.clone());
 
-        if let Some((icon, means)) = &spot.end {
+        if let Some((icon, means)) = spot
+            .end
+            .as_ref()
+            .filter(|_| !is_a_sign_alone(rect.width, self.on.measure))
+        {
             let who = named((who, "end"));
             let at = Rect {
                 x: row.right() - row.height,
@@ -889,8 +1039,18 @@ const fn tall_within(inner: f32, around: f32) -> f32 {
     (inner + 2.0 * around).round()
 }
 
-pub fn tall_of_a_head(inner: f32, measure: &Measure) -> f32 {
-    tall_within(inner, measure.of(AROUND_THE_HEAD.1))
+fn line_of_a_heading(measure: &Measure) -> f32 {
+    const USUAL: f32 = 16.0;
+
+    measure.of(USUAL).max(measure.small.height.ceil())
+}
+
+fn above_a_heading(measure: &Measure) -> f32 {
+    (measure.of(MIDDLE_OF_A_HEADING) - line_of_a_heading(measure) / 2.0).max(0.0)
+}
+
+pub fn tall_of_a_heading_of_a_side(measure: &Measure) -> f32 {
+    above_a_heading(measure) + line_of_a_heading(measure) + measure.of(BELOW_A_HEADING)
 }
 
 fn name_of_a_row<M>(element: &Element<M>) -> Option<&str> {
@@ -929,6 +1089,10 @@ pub fn tall_of_rows<M>(all: &[Element<M>], spacing: Spacing, width: f32, measure
     all.iter()
         .map(|element| tall_of_a_row(element, spacing, within, measure))
         .sum()
+}
+
+fn is_a_sign_alone(width: f32, measure: &Measure) -> bool {
+    width < measure.of(WIDEST_SIGN_ALONE)
 }
 
 pub fn tall_of_a_spot<M>(spot: &Spot<M>, measure: &Measure) -> f32 {

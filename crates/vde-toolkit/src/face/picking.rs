@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use vde_core::{Key, KeyEvent, Modifiers};
 use vde_wayland::PointerButton;
@@ -6,6 +9,7 @@ use vde_widgets::Rect;
 
 use super::{Face, Holding, pointing::AGAIN_WITHIN};
 use crate::{
+    album::LaidAlbum,
     app::{App, Input},
     page::Deed,
     picking::{Listed, Pick},
@@ -30,12 +34,13 @@ pub struct NamesNext {
     pub due: Option<Instant>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Laid {
     rect: Rect,
     columns: usize,
     step: (f32, f32),
     count: usize,
+    album: Option<Rc<LaidAlbum>>,
 }
 
 impl Band {
@@ -363,12 +368,19 @@ impl<A: App> Face<A> {
                 columns: listed.columns,
                 step: listed.step,
                 count: listed.count,
+                album: listed.album.clone(),
             };
 
-            let Some(before) = self.laid.insert(region.key.clone(), now) else {
+            let Some(before) = self.laid.insert(region.key.clone(), now.clone()) else {
                 continue;
             };
-            let is_laid_anew = before.step != now.step || before.columns != now.columns;
+            let is_another_album = match (&before.album, &now.album) {
+                (Some(before), Some(now)) => !Rc::ptr_eq(before, now) && before != now,
+                (before, now) => before.is_some() != now.is_some(),
+            };
+
+            let is_laid_anew =
+                before.step != now.step || before.columns != now.columns || is_another_album;
             let is_at_the_top = region.scrolled == 0.0;
 
             if is_at_the_top || !is_laid_anew || before.count != now.count {
@@ -379,6 +391,7 @@ impl<A: App> Face<A> {
                 rect: before.rect,
                 columns: before.columns,
                 step: before.step,
+                album: before.album,
                 ..listed.clone()
             };
             let point = self
@@ -389,9 +402,16 @@ impl<A: App> Face<A> {
             let Some(at) = then.nearest_to(point) else {
                 continue;
             };
-            let share = ((point.1 - then.rect_of(at).y) / then.step.1).clamp(0.0, 1.0);
+            let (lay, lies) = (then.rect_of(at), listed.rect_of(at));
 
-            let wanted = listed.rect_of(at).y + share * listed.step.1;
+            let (tall_then, tall_now) = if listed.album.is_some() {
+                (lay.height, lies.height)
+            } else {
+                (then.step.1, listed.step.1)
+            };
+            let share = ((point.1 - lay.y) / tall_then).clamp(0.0, 1.0);
+
+            let wanted = lies.y + share * tall_now;
             let scrolled = (region.scrolled + wanted - point.1)
                 .round()
                 .clamp(0.0, region.most);

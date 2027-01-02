@@ -1078,6 +1078,8 @@ impl App for SettingsApp {
 
         Element::framed(Frame {
             aside: Some(Aside {
+                foot: None,
+                is_a_rail: false,
                 view: self.aside(),
                 wide: self.settings.preferences.sidebar.map(|wide| wide as f32),
                 resized: Rc::new(Message::Widen),

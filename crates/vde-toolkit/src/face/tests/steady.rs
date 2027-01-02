@@ -51,6 +51,8 @@ impl App for Pages {
 
         Element::framed(Frame {
             aside: Some(Aside {
+                foot: None,
+                is_a_rail: false,
                 view: Element::stacked(vec![
                     search,
                     Element::scrolled("pages", Element::column(pages.collect())),

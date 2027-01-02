@@ -420,6 +420,8 @@ fn read(reader: &Reader, paper: &Paper) -> Element<Message> {
     Element::framed(Frame {
         aside: Some(Aside {
             view: side(reader, paper),
+            foot: None,
+            is_a_rail: false,
             wide: pdf.sidebar.map(|wide| wide as f32),
             resized: Rc::new(Message::SideWide),
         }),
