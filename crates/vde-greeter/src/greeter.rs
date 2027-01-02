@@ -751,16 +751,10 @@ impl Greeter {
     }
 
     fn face_of(&self, person: &Guest) -> Face {
-        let letter = person
-            .called
-            .chars()
-            .next()
-            .map_or('?', |letter| letter.to_uppercase().next().unwrap_or(letter));
-
         self.looks
             .face_of(&person.name)
             .cloned()
-            .map_or(Face::Letter(letter), Face::Picture)
+            .map_or_else(|| Face::of_a_name(&person.called), Face::Picture)
     }
 
     fn who(&self) -> Vec<(Hangs, Element<Message>)> {
@@ -777,7 +771,7 @@ impl Greeter {
             });
 
             return vec![
-                (AT, Greeting::Face(Face::Letter('?'), FACE).into()),
+                (AT, Greeting::Face(Face::of_a_name(""), FACE).into()),
                 (Hangs::Below(12.0), Element::at_most(WIDEST_NAME, heading)),
                 (Hangs::Below(16.0), Element::gap(0.0)),
             ];
@@ -846,6 +840,7 @@ impl Greeter {
                     } else {
                         String::new()
                     },
+                    is_beside_more: false,
                     is_chosen: place == self.person,
                     means: Message::Person(place),
                 })
@@ -1279,7 +1274,8 @@ impl App for Greeter {
         if !self.is_the_one() || self.leaves {
             return Greeting::Hung(Hung {
                 column: Vec::new(),
-                corner: Vec::new(),
+                before: Vec::new(),
+                after: Vec::new(),
             })
             .into();
         }
@@ -1288,7 +1284,8 @@ impl App for Greeter {
             "column",
             Greeting::Hung(Hung {
                 column: self.column(),
-                corner: self.corner(),
+                before: Vec::new(),
+                after: self.corner(),
             })
             .into(),
         )

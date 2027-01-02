@@ -11,9 +11,9 @@ use vde_toolkit::{
     Album, App, Area, Branch, Button, Calendar, Canvas, Cell, Choice, Chosen, Column, Command,
     Crumb, Day, Desk, Dialog, Drawn, DropDown, Element, Face, FieldEnd, Fold, Folded, Footed,
     Gathered, Greeting, Grid, GridScroll, Ground, Guest, Head, Heading, Item, Keyword, Line,
-    LineEnd, Many, Mixer, MixerPart, Offer, Offers, PasswordPill, Photo, Pick, Picks, Piece, Plane,
-    PlaneMoved, PlaneSpan, Ruled, Said, SecretTyping, Setting, Sign, Stepper, Stroke, Swatch, Tag,
-    Ticked, Tone, Tool, Tools, Trail, Tried, Way, Wide, Word,
+    LineEnd, Many, Mixer, MixerPart, Offer, Offered, Offers, PasswordPill, Photo, Pick, Picks,
+    Piece, Plane, PlaneMoved, PlaneSpan, Ruled, Said, SecretTyping, Setting, Sign, Song, Square,
+    Stepper, Stroke, Swatch, Tag, Ticked, Tone, Tool, Tools, Trail, Tried, Way, Wide, Word,
     document::{Action, Document},
     in_a_card::{self, CardRow},
     render::{
@@ -705,6 +705,7 @@ impl Gallery {
                 face,
                 name: name.to_owned(),
                 about: if is_chosen { "Signed in" } else { "" }.to_owned(),
+                is_beside_more: true,
                 is_chosen,
                 means: Message::Greet,
             })
@@ -736,6 +737,31 @@ impl Gallery {
             text: "Italian".to_owned(),
             leads: true,
         });
+        let song = Greeting::Song(Song {
+            cover: None,
+            title: "Evening on the Harbour".to_owned(),
+            by: "The Lantern Keepers".to_owned(),
+        });
+        let bare = |icon, told: &str| Square {
+            icon,
+            means: Some(Message::Greet),
+            told: told.to_owned(),
+        };
+        let signs = Greeting::Bare(vec![
+            bare(Icon::Backward, "Previous"),
+            bare(Icon::Paused, "Pause"),
+            bare(Icon::Forward, "Next"),
+        ]);
+        let offered = |name: &str, is_chosen| {
+            Greeting::Offered(Offered {
+                icon: Icon::Screen,
+                picture: None,
+                name: name.to_owned(),
+                is_chosen,
+                means: Message::Greet,
+            })
+            .into()
+        };
         let refusal = Greeting::Refusal(
             Icon::Lock,
             "Nobody can sign in here".to_owned(),
@@ -745,12 +771,17 @@ impl Gallery {
         vec![
             Element::heading("Of a screen that greets"),
             Element::row(vec![
-                guest("Ada", Face::Letter('A'), true),
+                guest("Ada", Face::of_a_name("Ada"), true),
                 guest("Grace", Face::Picture(self.picture.clone()), false),
             ]),
             password.into(),
             word.into(),
-            Element::row(vec![tag.into()]),
+            Element::row(vec![
+                tag.into(),
+                Greeting::Way("Other user".to_owned(), Message::Greet).into(),
+            ]),
+            Element::row(vec![song.into(), signs.into()]),
+            Element::close(vec![offered("VDE", true), offered("Plasma", false)]),
             refusal.into(),
         ]
     }

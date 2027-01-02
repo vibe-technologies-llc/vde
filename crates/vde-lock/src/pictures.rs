@@ -4,21 +4,27 @@ use std::{
     sync::Arc,
 };
 
-use vde_core::Secret;
+use vde_core::{Pixels, Secret, Size};
 use vde_password::{Checker, People};
 use vde_picture::write_a_png;
-use vde_status::{KeyStands, Proves, Scan, SigningIn, Slip, Touched};
+use vde_status::{
+    Battery, KeyStands, Link, Playing, Power, Proves, Scan, SigningIn, Slip, Touched,
+};
 use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearance};
 use vde_words::Language;
 
-use crate::{Finger, Lock, Message, SecurityKeyWay, Stands, Switching, Way};
+use crate::{Answer, Finger, Lock, Message, SecurityKeyWay, Stands, Switching, Way, around::News};
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/pictures");
 
 fn way() -> Way {
+    way_of("Ada Example")
+}
+
+fn way_of(called: &str) -> Way {
     Way {
         checker: Checker::with(PathBuf::from("/nowhere")),
-        person: People::read("ada:x:1000:1000:Ada Example:/home/ada:/bin/sh")
+        person: People::read(&format!("ada:x:1000:1000:{called}:/home/ada:/bin/sh"))
             .who_may_log_in()
             .next()
             .unwrap()
@@ -170,4 +176,98 @@ fn the_lock_with_a_security_key_is_drawn() {
         ("key-plug-in-again", key(KeyStands::BlockedUntilReplugged)),
         ("key-copy", key(KeyStands::MayBeACopy)),
     ]);
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_lock_is_drawn_as_it_was_designed() {
+    const COVER: &str = "/covers/harbour.png";
+
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let around = |news| Message::Around(news);
+    let cover = vde_core::with_round_corners(
+        Pixels {
+            size: Size {
+                width: 80,
+                height: 80,
+            },
+            bytes: [200, 140, 110, 255].repeat(80 * 80),
+        },
+        14.0,
+    );
+    let signs = || {
+        vec![
+            around(News::Link(Link::Wireless { strength: 90 })),
+            around(News::Battery(Some(Battery {
+                share: 0.7,
+                power: Power::Drains,
+                lasts: None,
+            }))),
+        ]
+    };
+    let song = Playing {
+        title: "Evening on the Harbour".to_owned(),
+        by: "The Lantern Keepers".to_owned(),
+        cover: Some(COVER.to_owned()),
+        is_playing: true,
+        has_a_previous: true,
+        has_a_next: true,
+        ..Playing::default()
+    };
+
+    for (look, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            language: Some(Language::English),
+            ..Settings::default()
+        };
+
+        settings.text.size = text;
+        vde_words::settle(settings.language);
+
+        let states = [
+            (
+                "locked",
+                vec![
+                    Message::Finger(Touched::Listening(Scan::Press)),
+                    around(News::Plays(vec![song.clone()])),
+                    around(News::Cover(COVER.to_owned(), cover.clone().into())),
+                ],
+            ),
+            ("wrong", vec![Message::Tried(Answer::Wrong)]),
+            (
+                "key",
+                vec![
+                    Message::SecurityKey(KeyStands::WantsPin),
+                    Message::UsesTheKey,
+                    Message::Typed(Secret::of("1234")),
+                ],
+            ),
+        ];
+
+        for (state, said) in states {
+            let measure = Offscreen::<Lock>::measure_of(&renderer, &settings);
+            let mut window =
+                Offscreen::of(Lock::new(way_of("Mara Lind"), None), &settings, measure);
+
+            window.is_sized(864, 540);
+
+            for message in signs().into_iter().chain(said) {
+                window.says(message);
+            }
+
+            window.waits(std::time::Duration::from_secs(1));
+
+            let pixels = window.pictured(&renderer).unwrap();
+            let path = Path::new(INTO).join(format!("drawn-{look}-lock-{state}.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
+    }
 }
