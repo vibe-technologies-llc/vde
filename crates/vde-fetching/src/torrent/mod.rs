@@ -5,10 +5,12 @@ mod crowd;
 mod dht;
 mod files;
 mod info;
+mod local;
 pub(crate) mod metainfo;
 mod pipe;
 mod swarm;
 mod tracker;
+mod web_seed;
 mod words;
 
 use std::{
@@ -32,9 +34,11 @@ use self::{
     dht::Dht,
     files::{Files, keep_bits, kept_bits},
     info::{ask_around, reach},
+    local::LocalDiscovery,
     metainfo::{InfoHash, Metainfo},
     swarm::Swarm,
     tracker::{Announcer, Occasion},
+    web_seed::WebSeeds,
 };
 use crate::{
     Clash, Found, Id, Leftover, Magnet, Priority, Reason, Setup, SharedFile, Source, Torrent,
@@ -72,6 +76,7 @@ pub(crate) struct Share {
     pub(crate) facts: Arc<Mutex<Facts>>,
     pub(crate) down: [Arc<Throttle>; 2],
     pub(crate) up: [Arc<Throttle>; 2],
+    pub(crate) by_server: u32,
     pub(crate) people: u32,
     pub(crate) share_until: Option<f32>,
     pub(crate) tell_whole: Box<dyn Fn(PathBuf) + Send + Sync>,
@@ -83,8 +88,10 @@ pub(crate) struct Swarms {
     client: Arc<Client>,
     own_id: [u8; 20],
     shares: bool,
+    finds_local: bool,
     meeting_points: Vec<String>,
     wanted_port: u16,
+    local_loopback: Option<u16>,
     open: OnceLock<Open>,
     running: Arc<Mutex<Running>>,
 }
@@ -93,6 +100,7 @@ pub(crate) struct Swarms {
 struct Open {
     port: Option<u16>,
     dht: Option<Arc<Dht>>,
+    local: Option<Arc<LocalDiscovery>>,
 }
 
 struct Begun {
@@ -112,8 +120,10 @@ impl Swarms {
             client,
             own_id,
             shares: setup.share_with_strangers,
+            finds_local: setup.find_local_peers,
             meeting_points: setup.meeting_points.clone(),
             wanted_port: setup.port.unwrap_or(0),
+            local_loopback: setup.local_peers_loopback,
             open: OnceLock::new(),
             running: Arc::default(),
         })
@@ -175,6 +185,14 @@ impl Swarms {
             }
 
             let port = self.welcome_everybody();
+            let local = self
+                .finds_local
+                .then(|| {
+                    port.and_then(|port| {
+                        LocalDiscovery::start(&self.crew, port, self.local_loopback)
+                    })
+                })
+                .flatten();
 
             Open {
                 port,
@@ -184,6 +202,7 @@ impl Swarms {
                     port.unwrap_or(0),
                     self.meeting_points.clone(),
                 ),
+                local,
             }
         })
     }
@@ -321,6 +340,11 @@ impl Swarms {
 
         let announcer = self.announcer(magnet.info_hash, crowd, progress);
         let _searching = self.search(&announcer, &magnet.trackers, false);
+        let _local = self
+            .open()
+            .local
+            .as_ref()
+            .map(|local| local.register(magnet.info_hash, crowd.clone(), None));
         let asked =
             async { Ok(ask_around(&self.crew, crowd, magnet.info_hash, self.own_id).await) };
         let mut metainfo = asked
@@ -336,6 +360,7 @@ impl Swarms {
             .iter()
             .map(|tracker| vec![tracker.clone()])
             .collect();
+        metainfo.web_seeds = magnet.web_seeds.clone();
 
         Ok(Torrent(Arc::new(metainfo)))
     }
@@ -370,6 +395,7 @@ impl Swarms {
             own_port: self.open().port,
             shares_people: self.shares && !metainfo.private,
             most_people: share.people as usize,
+            web_seeds: WebSeeds::new(&metainfo, share.by_server),
             metainfo: metainfo.clone(),
         });
 
@@ -387,6 +413,17 @@ impl Swarms {
         let announcer = self.announcer(metainfo.info_hash, &crowd, &progress);
 
         let searching = self.search(&announcer, &trackers, metainfo.private);
+        let local = (!metainfo.private)
+            .then(|| {
+                self.open().local.as_ref().map(|local| {
+                    local.register(
+                        metainfo.info_hash,
+                        crowd.clone(),
+                        Some(swarm.changed.clone()),
+                    )
+                })
+            })
+            .flatten();
         let tell_trackers = |occasion| {
             for tracker in trackers.iter().take(MOST_TRACKERS) {
                 let (announcer, tracker) = (announcer.clone(), tracker.clone());
@@ -403,6 +440,7 @@ impl Swarms {
             .await;
 
         self.running.lock().remove(&metainfo.info_hash);
+        drop(local);
         drop(searching);
         swarm.let_all_go();
         tell_trackers(Occasion::Ends);
@@ -422,6 +460,7 @@ impl Swarms {
         let journal = journal_of(path);
         let mut whole: Option<PathBuf> = None;
         let mut meeting: Vec<Task<()>> = Vec::new();
+        let mut web_tasks: Vec<Task<()>> = Vec::new();
         let mut round = 0;
         let (mut noted_at, mut served_at, mut passed_at) = (began, began, began);
         let mut noted = swarm.board.lock().have.ones();
@@ -464,6 +503,14 @@ impl Swarms {
                 && let Some(address) = swarm.crowd.next(now)
             {
                 meeting.push(self.meet(swarm, address));
+            }
+
+            if whole.is_none() {
+                swarm
+                    .web_seeds
+                    .start_more(swarm, &self.client, now, &mut web_tasks);
+            } else {
+                web_tasks.clear();
             }
 
             swarm.look_after(now, whole.is_some());

@@ -9,7 +9,7 @@ use crate::{
     address::percent_decoded,
     checksum::{from_hex, to_hex},
     names::{name_from_address, safe_name},
-    torrent::metainfo::{InfoHash, Metainfo},
+    torrent::metainfo::{InfoHash, MOST_WEB_SEEDS, Metainfo},
 };
 
 const MOST_MIRRORS: usize = 64;
@@ -45,6 +45,7 @@ pub struct Magnet {
     pub(crate) info_hash: InfoHash,
     pub(crate) trackers: Vec<String>,
     pub(crate) people: Vec<String>,
+    pub(crate) web_seeds: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -223,6 +224,7 @@ impl Magnet {
             info_hash: [0; 20],
             trackers: Vec::new(),
             people: Vec::new(),
+            web_seeds: Vec::new(),
         };
 
         for (key, value) in query.split('&').filter_map(|pair| pair.split_once('=')) {
@@ -239,6 +241,14 @@ impl Magnet {
                 "dn" => magnet.name = safe_name(&value),
                 "tr" if magnet.trackers.len() < MOST_MIRRORS => magnet.trackers.push(value),
                 "x" if magnet.people.len() < MOST_MIRRORS => magnet.people.push(value),
+
+                "ws" if magnet.web_seeds.len() < MOST_WEB_SEEDS
+                    && Address::read(&value).is_ok()
+                    && !magnet.web_seeds.contains(&value) =>
+                {
+                    magnet.web_seeds.push(value);
+                }
+
                 _ => {}
             }
         }
@@ -265,6 +275,10 @@ impl fmt::Display for Magnet {
             write!(formatter, "&tr={}", encoded(tracker))?;
         }
 
+        for seed in &self.web_seeds {
+            write!(formatter, "&ws={}", encoded(seed))?;
+        }
+
         Ok(())
     }
 }
@@ -288,6 +302,7 @@ impl Torrent {
             info_hash: self.0.info_hash,
             trackers: self.0.trackers.iter().flatten().cloned().collect(),
             people: Vec::new(),
+            web_seeds: self.0.web_seeds.clone(),
         }
     }
 }
@@ -537,6 +552,31 @@ mod tests {
         assert_eq!(first.info_hash, second.info_hash);
         assert_eq!(first.trackers, ["udp://t.example:80"]);
         assert_eq!(first.to_string(), digits);
+    }
+
+    #[test]
+    fn a_magnet_keeps_only_http_and_https_web_seeds_up_to_the_limit() {
+        let mut link = String::from("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567");
+
+        link.push_str("&ws=ftp%3A%2F%2Fbad.example%2Fa");
+        link.push_str("&ws=file%3A%2F%2F%2Fetc%2Fpasswd");
+
+        for number in 0..40 {
+            link.push_str(&format!("&ws=https%3A%2F%2Fs{number}.example%2Ffile.bin"));
+        }
+
+        let Ok(Source::Magnet(magnet)) = Source::read(&link) else {
+            panic!("no magnet");
+        };
+
+        assert_eq!(magnet.web_seeds.len(), MOST_WEB_SEEDS);
+        assert_eq!(magnet.web_seeds[0], "https://s0.example/file.bin");
+        assert!(
+            magnet
+                .web_seeds
+                .iter()
+                .all(|seed| seed.starts_with("https://"))
+        );
     }
 
     #[test]

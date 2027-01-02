@@ -6,9 +6,10 @@ use std::{
 use sha1::{Digest, Sha1};
 
 use super::bencode::{Value, Writer};
-use crate::{TorrentFile, names::safe_name};
+use crate::{Address, TorrentFile, names::safe_name};
 
 pub(crate) const BLOCK: u32 = 16 * 1024;
+pub(crate) const MOST_WEB_SEEDS: usize = 32;
 const LARGEST_PIECE: u64 = 512 * 1024 * 1024;
 const MOST_FILES: usize = 1_000_000;
 
@@ -227,20 +228,28 @@ fn trackers_of(whole: &Value<'_>) -> Vec<Vec<String>> {
 }
 
 fn web_seeds_of(whole: &Value<'_>) -> Vec<String> {
-    match whole.get("url-list") {
-        Some(Value::List(list)) => list
-            .iter()
-            .filter_map(Value::text)
-            .map(str::to_owned)
-            .collect(),
+    let raw: Vec<&str> = match whole.get("url-list") {
+        Some(Value::List(list)) => list.iter().filter_map(Value::text).collect(),
         Some(Value::Bytes(_)) => whole
             .get("url-list")
             .and_then(Value::text)
-            .filter(|text| !text.is_empty())
-            .map(|text| vec![text.to_owned()])
-            .unwrap_or_default(),
+            .into_iter()
+            .collect(),
         _ => Vec::new(),
+    };
+    let mut seeds = Vec::new();
+
+    for text in raw {
+        if seeds.len() >= MOST_WEB_SEEDS {
+            break;
+        }
+
+        if Address::read(text).is_ok() && !seeds.iter().any(|known| known == text) {
+            seeds.push(text.to_owned());
+        }
     }
+
+    seeds
 }
 
 #[cfg(test)]
@@ -334,5 +343,31 @@ mod tests {
         let text = String::from_utf8_lossy(&bytes).replace("lengthi5e", "lengthi9e");
 
         assert_eq!(Metainfo::read(text.as_bytes()), None);
+    }
+
+    #[test]
+    fn web_seeds_in_a_torrent_are_limited_to_http_and_https() {
+        let (bytes, _) = example(&[(&["a"], b"hello")], 4);
+        let mut metainfo = Metainfo::read(&bytes).expect("a torrent");
+
+        metainfo.web_seeds.push("ftp://bad.example/a".to_owned());
+        metainfo.web_seeds.push("file:///etc/passwd".to_owned());
+
+        for number in 0..40 {
+            metainfo
+                .web_seeds
+                .push(format!("http://s{number}.example/pub/"));
+        }
+
+        let reread = Metainfo::read(&metainfo.written()).expect("a torrent");
+
+        assert_eq!(reread.web_seeds.len(), MOST_WEB_SEEDS);
+        assert_eq!(reread.web_seeds[0], "http://s0.example/pub/");
+        assert!(
+            reread
+                .web_seeds
+                .iter()
+                .all(|seed| seed.starts_with("http://"))
+        );
     }
 }

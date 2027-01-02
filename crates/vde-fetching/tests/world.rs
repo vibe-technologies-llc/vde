@@ -216,6 +216,7 @@ impl World {
         setup.trust = Trust::These(vec![certificate(include_str!("trust/ca.pem"))]);
         setup.attempts = 3;
         setup.share_with_strangers = false;
+        setup.find_local_peers = false;
         change(&mut setup);
 
         Self {

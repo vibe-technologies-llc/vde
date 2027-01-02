@@ -18,11 +18,12 @@ use smol::{
 use super::{
     bencode::{Value, Writer as Bencode},
     bits::Bits,
-    board::{Block, Board, Put},
+    board::{Block, Board, Giver, Put},
     crowd::{Crowd, compact, compact_people, compact_people_of_six},
     files::Files,
     metainfo::{BLOCK, Metainfo},
     pipe::{Met, Reader, Writer},
+    web_seed::WebSeeds,
     words::{self, INFO_PART, OUR_INFO, OUR_PEOPLE, PIECE_HEAD, Ways, Word},
 };
 use crate::{
@@ -62,6 +63,7 @@ pub(crate) struct Swarm {
     pub(crate) own_port: Option<u16>,
     pub(crate) shares_people: bool,
     pub(crate) most_people: usize,
+    pub(crate) web_seeds: WebSeeds,
 }
 
 pub(crate) struct Peer {
@@ -516,7 +518,7 @@ impl Swarm {
 
         peer.pace.lock().gave_at = Instant::now();
 
-        let put = self.board.lock().put(block, peer.address);
+        let put = self.board.lock().put(block, Giver::Peer(peer.address));
 
         match put {
             Put::Unwanted => {}
@@ -549,7 +551,31 @@ impl Swarm {
         }
     }
 
-    fn check(self: &Arc<Self>, piece: u32) {
+    pub(crate) fn cancel_piece_elsewhere(&self, piece: u32) {
+        let board = self.board.lock();
+
+        for other in self.peers.lock().iter() {
+            let mut asked = other.asked.lock();
+            let mut words = Vec::new();
+            let mut index = 0;
+
+            while index < asked.len() {
+                if asked[index].0 == piece {
+                    let block = asked.swap_remove(index);
+
+                    words::push_request(&mut words, 8, block, board.block_length(block));
+                } else {
+                    index += 1;
+                }
+            }
+
+            if !words.is_empty() {
+                other.say(words);
+            }
+        }
+    }
+
+    pub(crate) fn check(self: &Arc<Self>, piece: u32) {
         let swarm = self.clone();
 
         self.crew
@@ -573,12 +599,12 @@ impl Swarm {
             .detach();
     }
 
-    fn blame(&self, givers: &[SocketAddr]) {
+    fn blame(&self, givers: &[Giver]) {
         for peer in self
             .peers
             .lock()
             .iter()
-            .filter(|peer| givers.contains(&peer.address))
+            .filter(|peer| givers.contains(&Giver::Peer(peer.address)))
         {
             let times = peer.broken_pieces.fetch_add(1, Ordering::Relaxed) + 1;
 
@@ -690,6 +716,8 @@ impl Swarm {
     }
 
     pub(crate) fn look_after(&self, now: Instant, is_whole: bool) {
+        self.web_seeds.sample(now);
+
         let peers = self.peers.lock().clone();
 
         for peer in peers {
@@ -832,7 +860,7 @@ impl Seen for Swarm {
         }
 
         let peers = self.peers.lock().clone();
-        let connections = peers
+        let mut connections: Vec<Connection> = peers
             .iter()
             .map(|peer| {
                 let is_waiting = peer.asked.lock().is_empty();
@@ -854,6 +882,9 @@ impl Seen for Swarm {
                 }
             })
             .collect();
+
+        connections.extend(self.web_seeds.connections());
+
         let with_everything = peers
             .iter()
             .filter(|peer| peer.has.lock().is_full())

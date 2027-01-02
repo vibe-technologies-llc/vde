@@ -33,8 +33,11 @@ pub struct Setup {
     pub trust: Trust,
     pub attempts: u32,
     pub share_with_strangers: bool,
+    pub find_local_peers: bool,
     pub meeting_points: Vec<String>,
     pub port: Option<u16>,
+    #[doc(hidden)]
+    pub local_peers_loopback: Option<u16>,
     pub tell: Tell,
 }
 
@@ -64,6 +67,7 @@ impl Setup {
             trust: Trust::default(),
             attempts: 8,
             share_with_strangers: true,
+            find_local_peers: true,
             meeting_points: [
                 "router.bittorrent.com:6881",
                 "dht.transmissionbt.com:6881",
@@ -72,6 +76,7 @@ impl Setup {
             .map(str::to_owned)
             .to_vec(),
             port: None,
+            local_peers_loopback: None,
             tell: Arc::new(tell),
         }
     }

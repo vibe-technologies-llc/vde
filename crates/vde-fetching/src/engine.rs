@@ -1099,6 +1099,7 @@ impl Keeper {
                     facts: entry.shown.facts.clone(),
                     down: [self.throttles[0].clone(), entry.throttles[0].clone()],
                     up: [self.throttles[1].clone(), entry.throttles[1].clone()],
+                    by_server: self.limits.connections_by_server.max(1),
                     people: self.limits.people_by_torrent.max(1),
                     share_until: self.limits.share_until_ratio,
                     tell_whole: Box::new({

@@ -10,6 +10,12 @@ const MOST_ASKED_TWICE: u8 = 3;
 
 pub(crate) type Block = (u32, u32);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Giver {
+    Peer(SocketAddr),
+    WebSeed(usize),
+}
+
 pub(crate) struct Board {
     pub(crate) have: Bits,
     wanted: Vec<Priority>,
@@ -26,7 +32,15 @@ struct Sizes {
 
 struct Work {
     blocks: Vec<BlockState>,
-    from: Vec<SocketAddr>,
+    from: Vec<Giver>,
+    web: Web,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Web {
+    Away,
+    Began,
+    Joined,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +48,16 @@ enum BlockState {
     Free,
     Asked(u8),
     Got,
+}
+
+impl BlockState {
+    fn ask_one_less(&mut self) {
+        *self = match *self {
+            Self::Asked(times) if times > 1 => Self::Asked(times - 1),
+            Self::Asked(_) => Self::Free,
+            other => other,
+        };
+    }
 }
 
 pub(crate) enum Put {
@@ -172,14 +196,8 @@ impl Board {
     }
 
     pub(crate) fn give_back(&mut self, block: Block) {
-        if let Some(state) = self.state(block)
-            && let BlockState::Asked(times) = *state
-        {
-            *state = if times > 1 {
-                BlockState::Asked(times - 1)
-            } else {
-                BlockState::Free
-            };
+        if let Some(state) = self.state(block) {
+            state.ask_one_less();
         }
     }
 
@@ -188,7 +206,93 @@ impl Board {
             .is_some_and(|state| *state != BlockState::Got)
     }
 
-    pub(crate) fn put(&mut self, block: Block, from: SocketAddr) -> Put {
+    pub(crate) fn pick_piece(&mut self, chance: u32) -> Option<u32> {
+        let count = self.wanted.len() as u32;
+
+        if count == 0 {
+            return None;
+        }
+
+        let unbegun = (0..count)
+            .map(|place| (place + chance % count) % count)
+            .filter(|piece| self.wants(*piece) && !self.works.contains_key(piece))
+            .min_by_key(|piece| {
+                (
+                    std::cmp::Reverse(self.wanted[*piece as usize]),
+                    self.seen[*piece as usize],
+                )
+            });
+
+        if let Some(piece) = unbegun {
+            let blocks = self.sizes.piece_size(piece).div_ceil(BLOCK);
+
+            self.works.insert(
+                piece,
+                Work {
+                    blocks: vec![BlockState::Asked(1); blocks as usize],
+                    from: Vec::new(),
+                    web: Web::Began,
+                },
+            );
+
+            return Some(piece);
+        }
+
+        let endgame = self
+            .works
+            .iter()
+            .filter(|(piece, work)| {
+                self.wants(**piece)
+                    && work.web == Web::Away
+                    && work.blocks.iter().any(|state| *state != BlockState::Got)
+            })
+            .map(|(piece, _)| *piece)
+            .next()?;
+
+        if let Some(work) = self.works.get_mut(&endgame) {
+            work.web = Web::Joined;
+        }
+
+        Some(endgame)
+    }
+
+    pub(crate) fn release_web_piece(&mut self, piece: u32) {
+        let Some(work) = self.works.get_mut(&piece) else {
+            return;
+        };
+
+        if std::mem::replace(&mut work.web, Web::Away) == Web::Began {
+            for state in &mut work.blocks {
+                state.ask_one_less();
+            }
+        }
+
+        if work.blocks.iter().all(|state| *state == BlockState::Free) {
+            self.works.remove(&piece);
+        }
+    }
+
+    pub(crate) fn put_piece(&mut self, piece: u32, from: Giver) -> bool {
+        if !self.wants(piece) {
+            return false;
+        }
+
+        let blocks = self.sizes.piece_size(piece).div_ceil(BLOCK) as usize;
+        let work = self.works.entry(piece).or_insert_with(|| Work {
+            blocks: vec![BlockState::Got; blocks],
+            from: Vec::new(),
+            web: Web::Away,
+        });
+
+        work.blocks.fill(BlockState::Got);
+        work.from.clear();
+        work.from.push(from);
+        work.web = Web::Away;
+
+        true
+    }
+
+    pub(crate) fn put(&mut self, block: Block, from: Giver) -> Put {
         let Some(state) = self.state(block).filter(|state| **state != BlockState::Got) else {
             return Put::Unwanted;
         };
@@ -210,7 +314,7 @@ impl Board {
         }
     }
 
-    pub(crate) fn checked(&mut self, piece: u32, is_right: bool) -> Vec<SocketAddr> {
+    pub(crate) fn checked(&mut self, piece: u32, is_right: bool) -> Vec<Giver> {
         let from = self
             .works
             .remove(&piece)
@@ -292,6 +396,7 @@ impl Board {
             Work {
                 blocks: vec![BlockState::Free; blocks as usize],
                 from: Vec::new(),
+                web: Web::Away,
             },
         );
 
@@ -325,8 +430,8 @@ mod tests {
         bits
     }
 
-    fn peer(number: u16) -> SocketAddr {
-        SocketAddr::from(([127, 0, 0, 1], number))
+    fn peer(number: u16) -> Giver {
+        Giver::Peer(SocketAddr::from(([127, 0, 0, 1], number)))
     }
 
     #[test]
@@ -393,6 +498,24 @@ mod tests {
 
         assert_eq!(board.checked(0, false), [peer(9)]);
         assert!(board.wants(0));
+    }
+
+    #[test]
+    fn a_piece_a_web_seed_let_go_of_is_free_again_for_peers() {
+        let (mut board, _) = board(&[]);
+        let alone = board.pick_piece(0).expect("a piece");
+
+        board.release_web_piece(alone);
+
+        assert!(!board.works.contains_key(&alone));
+
+        let shared = board.pick_piece(0).expect("a piece");
+
+        *board.state((shared, 0)).expect("a block") = BlockState::Asked(2);
+        board.release_web_piece(shared);
+
+        assert_eq!(board.state((shared, 0)), Some(&mut BlockState::Asked(1)));
+        assert_eq!(board.state((shared, BLOCK)), Some(&mut BlockState::Free));
     }
 
     #[test]

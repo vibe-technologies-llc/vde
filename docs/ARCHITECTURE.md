@@ -1744,6 +1744,17 @@ the list, and a few more load. `vde-fetch` is its window.
   is one; the same piece wrong three times ends the download.
 - **A torrent's pieces are checked before they count**, and a peer that gave a wrong one alone is not asked again. Peers are met encrypted first and openly if
   they know no encryption. Trackers of a private torrent are the only ones asked about it.
+- **Web seeds (`url-list` and `ws=`)** load whole pieces over the crate's own HTTP in byte ranges across file borders, through the same board and SHA-1 check as
+  peers, taking unbegun pieces until the end. A piece is summed in memory before
+  it is written, so that a lying seed never writes over what a peer gave. Only `http` and `https` addresses are kept, up to `MOST_WEB_SEEDS`, following the crate's redirect rules (no
+  downgrade from HTTPS, no other scheme, at most twenty hops, and local addresses handled the same way as any other HTTP download in the crate). A seed that
+  answers without ranges, with another size, 404 or a wrong piece is left aside for good; line trouble, 429 or 503 pauses it, honouring `Retry-After`, and it
+  never fails the torrent. What it loads counts under the download and global throttles, and as loaded but not as shared.
+- **Local service discovery (BEP 14)** announces non-private torrents over `239.192.152.143:6771` and, where a local interface carries IPv6,
+  `[ff15::efc0:988f]:6771`, with address reuse so several engines may listen on one computer and a random cookie so each passes over its own words. Announcements
+  go out only on non-loopback multicast interfaces when a torrent begins and then at most every five minutes, never more than once a minute, and stay off for
+  private torrents or when `share_with_strangers` or `find_local_peers` is false. Heard packets are bounded in length, checked for form, non-zero port and a
+  loaded info hash, rate-limited by the minute, and taken only at the sender's own address, which over IPv4 must be a private one.
 
 ## Containers
 

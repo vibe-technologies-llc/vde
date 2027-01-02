@@ -27,8 +27,9 @@ Look here before an item is begun, and push a line of its own here first, so tha
   window.
 - Begun elsewhere: the line between phone and computer (`vde-tether`) and then both phone apps; a toolkit that draws much faster, which touches `vde-toolkit`, `vde-text`, `vde-render` and
   `vde-vk` broadly; windows, Alt+Tab, snapping, desktops and the panel tried in a virtual machine and mended; the data of `vde-weather`.
-- Begun on a third computer: web seeds and peers of the same house in `vde-fetching`; very long lines of YAML, TOML, shell and the like coloured to their end in `vde-syntax`; printers: a crate that
-  speaks with CUPS, and then their page in Settings. Programs of Wine told apart in the keyring is already finished (`Runtime::Wine` in `vde-kin`, on its way with the keyring above): please leave it.
+- Begun on a third computer: very long lines of YAML, TOML, shell and the like coloured to their end in `vde-syntax`; printers: a crate that speaks with CUPS, and then their page in Settings;
+  aria2's JSON-RPC in `vde-fetch`; people who are not in `/etc/passwd` offered as administrators and shown in Settings → People. Programs of Wine told apart in the keyring is already finished
+  (`Runtime::Wine` in `vde-kin`, on its way with the keyring above): please leave it.
 
 ## 1. What goes wrong today
 
@@ -272,7 +273,7 @@ the settings say so. For one in a sandbox it is a wall.
     aria2 works with it.
   - The part that downloads apart from the window and allowed nothing but the network and its folder.
 - [M] `vde-fetching`: HTTP/3, FTP and SFTP.
-- [M] `vde-fetching`: torrents of version 2, peers over uTP, peers of the same house, web seeds, and the DHT over IPv6.
+- [M] `vde-fetching`: torrents of version 2, peers over uTP, and the DHT over IPv6.
 - [S] `vde-fetching`: HTTPS on processors without AVX2 or ADX.
 - [S] `vde-fetching`: measured in the VM over a line that loses packets, and over HTTPS at 10 Gbit/s.
 - [M] `vde-camera` tried with real cameras, built in and on USB: what its node tells of sizes, rates and controls, pictures in YUY2, NV12 and MJPEG, a camera
