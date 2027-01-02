@@ -1,34 +1,61 @@
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use vde_sky::{DayForecast, Forecast, PrecipitationUnit, WindUnit};
+use vde_core::{Picture, Pixels, Rgb, Size as PixelSize};
+use vde_sky::{DayForecast, Forecast, GALE_GUST_KMH, WindUnit};
 use vde_toolkit::{
-    Area, Drawn, Element, Ground, Rows, Tone, Way, Wide,
+    Area, Drawn, Element, Room as Padding, Way, Wide,
     config::{Deep, Degrees, Fast},
-    sheet::Row,
-    widgets::{Icon, Ink, Rect, Size, Sketch},
+    sheet::{Row, Sheet},
+    widgets::{Icon, Ink, Rect, Sketch, mixed},
 };
 
-use super::{Room, View, sign_of};
+use super::{Room, View, section_heading, sign_of};
 use crate::{
     app::{Message, Weather},
     told::{self, Fallen, Telling},
     words,
 };
 
-const BESIDE_EACH_OTHER: f32 = 600.0;
-const DAYS_SHARE: f32 = 410.0 / 716.0;
-const BETWEEN: f32 = 8.0;
-const LOWEST_ROW: f32 = 34.0;
-const TALLEST_ROW: f32 = 48.0;
-const STACKED_ROW: f32 = 40.0;
-const AROUND_THE_DAYS: f32 = 6.0;
-const FACT: f32 = 30.0;
-const AROUND_THE_FACTS: f32 = 6.0;
-const NAME_OF_A_FACT: f32 = 88.0;
+const ROW: f32 = 34.0;
+const COLUMN_GAP: f32 = 40.0;
+const DAYS_SHARE: f32 = 1.35 / 2.35;
+pub const OVERHANG: f32 = 8.0;
+const SIGN: f32 = 18.0;
+const MOON_SIZE: f32 = 16.0;
+const CARET_SIZE: f32 = 13.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MoonKey {
+    side: usize,
+    phase: i32,
+    thin: i32,
+    text: Rgb,
+    raised: Rgb,
+    line: Rgb,
+}
+
+#[derive(Clone, Default)]
+pub struct MoonCache(Rc<RefCell<Option<(MoonKey, Picture)>>>);
+
+impl MoonCache {
+    fn picture(&self, key: MoonKey, fraction: f64, stroke: f32) -> Picture {
+        let mut kept = self.0.borrow_mut();
+
+        if let Some((known, picture)) = &*kept
+            && *known == key
+        {
+            return picture.clone();
+        }
+
+        let picture = rasterize_moon(key, fraction, stroke);
+
+        *kept = Some((key, picture.clone()));
+        picture
+    }
+}
 
 struct Day {
     name: String,
-    is_today: bool,
     sign: Icon,
     wet: Option<String>,
     low: String,
@@ -38,61 +65,76 @@ struct Day {
 }
 
 #[derive(Clone)]
-enum Sign {
-    None,
-    Icon(Icon, Tone),
-    Moon(f64),
+enum FactValue {
+    Plain(String),
+    Warning(String),
+    Moon(f64, String),
+    Air(String),
 }
 
 #[derive(Clone)]
 struct Fact {
     name: &'static str,
-    sign: Sign,
-    value: String,
+    value: FactValue,
 }
 
 pub fn view(app: &Weather, forecast: &Forecast, room: Room) -> View {
     let telling = app.telling_for(forecast);
     let days = days_of(app, forecast, &telling);
+    let chosen = app.chosen_day_of(forecast).map_or(0, |(index, _)| index);
     let facts = facts_of(app, forecast, &telling);
-    let is_beside = room.wide >= BESIDE_EACH_OTHER * room.share;
-    let rows = days.len().max(1) as f32;
-    let around = 2.0 * AROUND_THE_DAYS;
-
-    let row = if is_beside {
-        ((room.tall - around) / rows).clamp(LOWEST_ROW * room.share, TALLEST_ROW * room.share)
+    let facts_title = if chosen > 0 {
+        words::this_day()
     } else {
-        STACKED_ROW * room.share
-    }
-    .floor();
-    let tall = row * rows + around;
+        words::now()
+    };
 
-    let week = days_card(days, row, room.share);
+    let days_col = days_column(days, chosen, room);
+    let facts_col = facts_column(facts_title, facts, room.share, &app.moon_cache);
 
-    if is_beside {
-        let wide = (room.wide * DAYS_SHARE).round();
-        let cards = facts.len().max(1) as f32;
-        let each = ((tall - BETWEEN * (cards - 1.0)) / cards).floor();
-        let stacked = facts_cards(facts, Some(each), room.share);
+    let is_stacked = room.is_narrow || room.wide < 580.0 * room.share;
 
-        Element::Several(
-            Way::Apart(8),
+    if is_stacked {
+        return Element::Several(
+            Way::Flush,
             vec![
+                days_col,
+                Element::with_room(
+                    Padding {
+                        before: OVERHANG,
+                        ..Padding::default()
+                    },
+                    facts_col,
+                ),
+            ],
+        );
+    }
+
+    let days_wide = ((room.wide - COLUMN_GAP) * DAYS_SHARE).round() + 2.0 * OVERHANG;
+
+    Element::Several(
+        Way::Beside,
+        vec![
+            Area {
+                wide: Wide::Fixed(days_wide),
+                around: (0.0, 0.0),
+                ..Area::of("days-col", days_col)
+            }
+            .into(),
+            Element::with_room(
+                Padding {
+                    before: COLUMN_GAP - OVERHANG - 10.0,
+                    ..Padding::default()
+                },
                 Area {
-                    wide: Wide::Fixed(wide),
+                    wide: Wide::Stretched,
                     around: (0.0, 0.0),
-                    ..Area::of("week", week)
+                    ..Area::of("facts-col", facts_col)
                 }
                 .into(),
-                Element::Several(Way::Flush, stacked),
-            ],
-        )
-    } else {
-        let mut all = vec![week, Element::gap(BETWEEN)];
-
-        all.extend(facts_cards(facts, None, room.share));
-        Element::Several(Way::Flush, all)
-    }
+            ),
+        ],
+    )
 }
 
 fn days_of(app: &Weather, forecast: &Forecast, telling: &Telling) -> Vec<Day> {
@@ -101,7 +143,6 @@ fn days_of(app: &Weather, forecast: &Forecast, telling: &Telling) -> Vec<Day> {
     let (coldest, warmest) = shown.iter().fold((f32::MAX, f32::MIN), |(low, high), day| {
         (low.min(day.temp_min_c), high.max(day.temp_max_c))
     });
-
     let range = (warmest - coldest).max(1.0);
 
     shown
@@ -111,7 +152,6 @@ fn days_of(app: &Weather, forecast: &Forecast, telling: &Telling) -> Vec<Day> {
             let fallen = Fallen::of_a_day(day);
             let low = telling.temperature(day.temp_min_c);
             let high = telling.temperature(day.temp_max_c);
-
             let said = words::day_in_words(
                 name.clone(),
                 fallen.map_or_else(
@@ -124,7 +164,6 @@ fn days_of(app: &Weather, forecast: &Forecast, telling: &Telling) -> Vec<Day> {
             );
 
             Day {
-                is_today: day.date == today,
                 sign: sign_of(day.sky, true),
                 wet: fallen.map(|fallen| fallen.amount(telling.units)),
                 range: (
@@ -140,106 +179,154 @@ fn days_of(app: &Weather, forecast: &Forecast, telling: &Telling) -> Vec<Day> {
         .collect()
 }
 
-fn days_card(days: Vec<Day>, row: f32, share: f32) -> View {
-    let names: Rc<[String]> = days.iter().map(|day| day.name.clone()).collect();
-    let rows = days
+fn days_column(days: Vec<Day>, chosen: usize, room: Room) -> View {
+    let share = room.share;
+    let is_narrow = room.is_narrow;
+    let rows: Vec<View> = days
         .into_iter()
-        .map(|day| {
+        .enumerate()
+        .map(|(at, day)| {
+            let is_chosen = at == chosen;
             let said = day.said.clone();
-            let names = Rc::clone(&names);
 
-            Element::Drawn(Drawn {
+            let inner = Element::Drawn(Drawn {
                 wide: None,
-                tall: row,
-                draw: Rc::new(move |rect, on| draw_a_day(&day, &names, share, rect, on)),
-            })
-            .spoken(said)
+                tall: ROW * share,
+                draw: Rc::new(move |rect, on| {
+                    draw_a_day(&day, is_chosen, is_narrow, share, rect, on)
+                }),
+            });
+
+            let row: View = Area {
+                around: (0.0, 0.0),
+                least: ROW * share,
+                is_chosen,
+                means: Some(Message::PicksDay(at)),
+                ..Area::of(format!("day:{at}"), inner)
+            }
+            .into();
+
+            row.called(said)
         })
         .collect();
 
-    Area {
-        ground: Ground::Card,
-        around: (12.0, AROUND_THE_DAYS),
-        ..Area::of("days", Element::Several(Way::Flush, rows))
-    }
-    .into()
+    let list = Element::with_one_mark("days", Element::Several(Way::Flush, rows));
+
+    Element::Several(
+        Way::Flush,
+        vec![
+            Element::with_room(
+                Padding {
+                    before: OVERHANG,
+                    after: OVERHANG,
+                    ..Padding::default()
+                },
+                section_heading(words::next_7_days(), false),
+            ),
+            list,
+        ],
+    )
 }
 
-fn draw_a_day(day: &Day, names: &[String], share: f32, rect: Rect, on: &mut Sketch<'_>) {
-    let (text, faint, info, lifted, accent, ground) = (
+fn draw_a_day(
+    day: &Day,
+    is_chosen: bool,
+    is_narrow: bool,
+    share: f32,
+    rect: Rect,
+    on: &mut Sketch<'_>,
+) {
+    let (text, faint, info, raised, accent, accent_ink, ground) = (
         on.wear.text,
         on.wear.faint,
         on.wear.info,
-        on.wear.lifted,
-        on.wear.accent,
         on.wear.raised,
+        on.wear.accent,
+        on.wear.accent_ink,
+        on.wear.ground,
     );
-    let between = on.of(10.0);
-    let sign = on.of(18.0);
-    let name_wide = names
-        .iter()
-        .map(|name| on.measure.width_as(Size::Plain, true, name).ceil())
-        .fold(on.of(84.0 * share), f32::max)
-        .min(rect.width * 0.3);
+    let (name_ink, sign_ink, low_ink, high_ink) = if is_chosen {
+        (accent_ink, accent_ink, accent_ink, accent_ink)
+    } else {
+        (text, faint, faint, text)
+    };
+    let behind = if is_chosen {
+        mixed(ground, accent, 0.2)
+    } else {
+        ground
+    };
 
-    let mut left = rect.x;
+    let pad_x = on.of(OVERHANG);
+    let name_w = on.of((if is_narrow { 88.0 } else { 96.0 }) * share);
+    let sign_col = on.of(24.0);
+    let wet_w = on.of(64.0 * share);
+    let num_w = on.of((if is_narrow { 36.0 } else { 40.0 }) * share);
+    let sign_side = on.of(SIGN);
+
+    let mut x = rect.x;
 
     on.left(
-        Rect::new(left, rect.y, name_wide, rect.height),
+        Rect::new(x + pad_x, rect.y, (name_w - pad_x).max(0.0), rect.height),
         &day.name,
-        Ink::of(text, ground).bold_if(day.is_today),
+        Ink::of(name_ink, behind),
     );
-    left += name_wide + between;
+    x += name_w;
 
     on.icon(
         Rect::new(
-            left,
-            rect.y + ((rect.height - sign) / 2.0).round(),
-            sign,
-            sign,
+            x + ((sign_col - sign_side) / 2.0).round(),
+            rect.y + ((rect.height - sign_side) / 2.0).round(),
+            sign_side,
+            sign_side,
         ),
         day.sign,
-        text,
-        ground,
+        sign_ink,
+        behind,
     );
-    left += sign + between;
-
-    let wet_wide = on.of(44.0 * share);
+    x += sign_col;
 
     if let Some(wet) = &day.wet {
+        let wet_pad = on.of(10.0);
+
         on.left(
-            Rect::new(left, rect.y, wet_wide, rect.height),
+            Rect::new(x + wet_pad, rect.y, (wet_w - wet_pad).max(0.0), rect.height),
             wet,
-            Ink::of(info, ground).small(),
+            Ink::of(info, behind).small(),
         );
     }
 
-    left += wet_wide + between;
-
-    let number = on.of(28.0 * share);
+    x += wet_w;
 
     on.right(
-        Rect::new(left, rect.y, number, rect.height),
+        Rect::new(x, rect.y, (num_w - pad_x).max(0.0), rect.height),
         &day.low,
-        Ink::of(faint, ground),
+        Ink::of(low_ink, behind),
     );
-    left += number + between;
+    x += num_w;
+
+    let high_x = rect.right() - num_w;
+
     on.right(
-        Rect::new(rect.right() - number, rect.y, number, rect.height),
+        Rect::new(high_x, rect.y, (num_w - pad_x).max(0.0), rect.height),
         &day.high,
-        Ink::of(text, ground),
+        Ink::of(high_ink, behind),
     );
 
-    let bar_wide = rect.right() - number - between - left;
+    let bar_w = high_x - x;
 
-    if bar_wide > 0.0 {
+    if bar_w > 0.0 {
         let thick = on.of(4.0);
         let y = rect.y + ((rect.height - thick) / 2.0).round();
         let (from, to) = day.range;
-        let begins = (left + from * bar_wide).round();
-        let ends = (left + to * bar_wide).round();
+        let begins = (x + from * bar_w).round();
+        let ends = (x + to * bar_w).round();
+        let track = if is_chosen {
+            mixed(behind, accent, 0.24)
+        } else {
+            raised
+        };
 
-        on.fill(Rect::new(left, y, bar_wide, thick), lifted, thick / 2.0);
+        on.fill(Rect::new(x, y, bar_w, thick), track, thick / 2.0);
         on.fill(
             Rect::new(begins, y, (ends - begins).max(thick), thick),
             accent,
@@ -248,217 +335,304 @@ fn draw_a_day(day: &Day, names: &[String], share: f32, rect: Rect, on: &mut Sket
     }
 }
 
-fn facts_of(app: &Weather, forecast: &Forecast, telling: &Telling) -> Vec<Vec<Fact>> {
+fn facts_of(app: &Weather, forecast: &Forecast, telling: &Telling) -> Vec<Fact> {
+    if let Some((_, day)) = app.chosen_day_of(forecast) {
+        let mut facts =
+            vec![
+                Fact {
+                    name: words::wind(),
+                    value: FactValue::Plain(telling.wind_with_direction(
+                        day.wind_speed_max_kmh,
+                        day.wind_direction_dominant_deg,
+                    )),
+                },
+                Fact {
+                    name: words::gusts(),
+                    value: if day.wind_gusts_max_kmh >= GALE_GUST_KMH {
+                        FactValue::Warning(telling.wind(day.wind_gusts_max_kmh))
+                    } else {
+                        FactValue::Plain(telling.wind(day.wind_gusts_max_kmh))
+                    },
+                },
+            ];
+
+        if let Some(chance) = day.precipitation_probability_max_pct {
+            facts.push(Fact {
+                name: words::chance_of_rain(),
+                value: FactValue::Plain(words::percent(u64::from(chance))),
+            });
+        }
+
+        if let Some(seconds) = day.daylight_seconds {
+            facts.push(Fact {
+                name: words::daylight(),
+                value: FactValue::Plain(telling.daylight(seconds)),
+            });
+        }
+
+        facts.push(Fact {
+            name: words::sunrise_and_sunset(),
+            value: FactValue::Plain(telling.sun_span(day)),
+        });
+
+        return facts;
+    }
+
     let now = app.now();
-    let moment_wind = forecast.current.wind_direction_deg;
-    let speed = telling.wind(forecast.current.wind_speed_kmh);
-    let direction = moment_wind.map(|degrees| vde_sky::Compass::from_degrees(degrees).name());
+    let current = &forecast.current;
+    let mut facts = vec![
+        Fact {
+            name: words::wind(),
+            value: FactValue::Plain(
+                telling.wind_with_direction(current.wind_speed_kmh, current.wind_direction_deg),
+            ),
+        },
+        Fact {
+            name: words::gusts(),
+            value: if current.wind_gusts_kmh >= GALE_GUST_KMH {
+                FactValue::Warning(telling.wind(current.wind_gusts_kmh))
+            } else {
+                FactValue::Plain(telling.wind(current.wind_gusts_kmh))
+            },
+        },
+    ];
 
-    let mut wind = vec![Fact {
-        name: words::wind(),
-        sign: Sign::Icon(Icon::Aimed, Tone::Plain),
-        value: direction.map_or_else(
-            || speed.clone(),
-            |direction| words::wind_from(direction, speed.clone()),
-        ),
-    }];
+    if let Some(humidity) = current.relative_humidity_pct {
+        facts.push(Fact {
+            name: words::humidity(),
+            value: FactValue::Plain(words::percent(u64::from(humidity))),
+        });
+    }
 
-    wind.extend(forecast.peak_gust_next_24h(now).map(|(gust, span)| Fact {
-        name: words::gusts(),
-        sign: Sign::None,
-        value: words::gusts_at(telling.wind(gust), telling.time(span.end)),
-    }));
+    if let Some(pressure) = current.pressure_hpa {
+        let formatted = vde_words::numbers().whole(pressure.round().max(0.0) as u64);
+
+        facts.push(Fact {
+            name: words::pressure(),
+            value: FactValue::Plain(words::pressure_hpa(formatted)),
+        });
+    }
 
     let today = telling.date(now);
-    let sun = told::day_of(forecast, today).map(|day| match (day.sunrise, day.sunset) {
-        (Some(rise), Some(set)) if day.daylight_seconds.is_none_or(|light| light < 86_000.0) => {
-            words::sun_from_to(telling.time(rise), telling.time(set))
-        }
 
-        _ if day.daylight_seconds.is_some_and(|light| light > 43_000.0) => {
-            words::sun_up_all_day().to_owned()
-        }
-
-        (Some(rise), None) => words::sun_rises(telling.time(rise)),
-        (None, Some(set)) => words::sun_sets(telling.time(set)),
-        _ => words::sun_down_all_day().to_owned(),
-    });
-    let moon = forecast.moon_at(now);
-
-    let mut sky: Vec<Fact> = sun
-        .into_iter()
-        .map(|value| Fact {
-            name: words::sun(),
-            sign: Sign::Icon(Icon::Horizon, Tone::Plain),
-            value,
-        })
-        .collect();
-
-    sky.push(Fact {
-        name: words::moon(),
-        sign: Sign::Moon(moon.fraction),
-        value: moon.phase.name().to_owned(),
-    });
-
-    let mut air = Vec::new();
-
-    if let Some(quality) = &forecast.air {
-        air.extend(quality.rating().map(|rating| Fact {
-            name: words::air(),
-            sign: Sign::Icon(
-                Icon::Leaf,
-                if rating <= vde_sky::AirRating::Fair {
-                    Tone::Success
-                } else {
-                    Tone::Warning
-                },
-            ),
-            value: rating.name().to_owned(),
-        }));
-        air.extend(quality.dominant_pollen().map(|reading| Fact {
-            name: words::pollen(),
-            sign: Sign::Icon(Icon::Flower, Tone::Plain),
-            value: reading.label(),
-        }));
-    }
-
-    [wind, sky, air]
-        .into_iter()
-        .filter(|card| !card.is_empty())
-        .collect()
-}
-
-fn facts_cards(cards: Vec<Vec<Fact>>, tall: Option<f32>, share: f32) -> Vec<View> {
-    let mut all = Vec::new();
-
-    for (at, facts) in cards.into_iter().enumerate() {
-        if at > 0 {
-            all.push(Element::gap(BETWEEN));
-        }
-
-        let row = FACT * share;
-        let around = tall.map_or(AROUND_THE_FACTS, |tall| {
-            ((tall - row * facts.len() as f32) / 2.0).max(0.0).floor()
+    if let Some(day) = told::day_of(forecast, today) {
+        facts.push(Fact {
+            name: words::sunrise_and_sunset(),
+            value: FactValue::Plain(telling.sun_span(day)),
         });
-        let rows = facts
-            .into_iter()
-            .map(|fact| fact_row(fact, row, share))
-            .collect();
-
-        all.push(
-            Area {
-                ground: Ground::Card,
-                around: (12.0, around),
-                ..Area::of(format!("facts:{at}"), Element::Several(Way::Flush, rows))
-            }
-            .into(),
-        );
     }
 
-    all
+    let moon = forecast.moon_at(now);
+    let pct = (moon.illumination * 100.0).round().clamp(0.0, 100.0) as u64;
+
+    facts.push(Fact {
+        name: words::moon(),
+        value: FactValue::Moon(moon.fraction, words::moon_lit(pct, moon.phase.name())),
+    });
+
+    if let Some(air) = &forecast.air
+        && told::has_air_quality(air)
+        && let Some(rating) = air.rating()
+    {
+        facts.push(Fact {
+            name: words::air_quality(),
+            value: FactValue::Air(rating.name().to_owned()),
+        });
+    }
+
+    facts
 }
 
-fn fact_row(fact: Fact, row: f32, share: f32) -> View {
-    let said = words::fact(fact.name, fact.value.clone());
+fn facts_column(heading: &str, facts: Vec<Fact>, share: f32, moon_cache: &MoonCache) -> View {
+    let mut parts = vec![section_heading(heading, false)];
 
-    Element::Drawn(Drawn {
+    for (at, fact) in facts.into_iter().enumerate() {
+        parts.push(fact_row(at, fact, share, moon_cache.clone()));
+    }
+
+    Element::Several(Way::Flush, parts)
+}
+
+fn fact_row(at: usize, fact: Fact, share: f32, moon_cache: MoonCache) -> View {
+    let is_air = matches!(fact.value, FactValue::Air(_));
+    let value_words = match &fact.value {
+        FactValue::Plain(text)
+        | FactValue::Warning(text)
+        | FactValue::Moon(_, text)
+        | FactValue::Air(text) => text.clone(),
+    };
+    let said = words::fact(fact.name, value_words);
+    let drawn = Element::Drawn(Drawn {
         wide: None,
-        tall: row,
-        draw: Rc::new(move |rect, on| draw_a_fact(&fact, share, rect, on)),
-    })
-    .spoken(said)
+        tall: ROW * share,
+        draw: Rc::new(move |rect, on| draw_a_fact(&fact, &moon_cache, rect, on)),
+    });
+
+    if is_air {
+        Area {
+            around: (0.0, 0.0),
+            least: ROW * share,
+            means: Some(Message::OpensAir),
+            ..Area::of(format!("fact-air:{at}"), drawn)
+        }
+        .into()
+    } else {
+        drawn.spoken(said)
+    }
 }
 
-fn draw_a_fact(fact: &Fact, share: f32, rect: Rect, on: &mut Sketch<'_>) {
-    let (text, faint, ground) = (on.wear.text, on.wear.faint, on.wear.raised);
-    let between = on.of(10.0);
-    let sign = on.of(18.0);
-    let name = on.of(NAME_OF_A_FACT * share).min(rect.width * 0.3);
+fn draw_a_fact(fact: &Fact, moon_cache: &MoonCache, rect: Rect, on: &mut Sketch<'_>) {
+    let (text, faint, warning, ground) =
+        (on.wear.text, on.wear.faint, on.wear.warning, on.wear.ground);
+    let gap = on.of(10.0);
 
-    on.left(
-        Rect::new(rect.x, rect.y, name, rect.height),
-        fact.name,
-        Ink::of(faint, ground).small(),
-    );
+    let taken = match &fact.value {
+        FactValue::Plain(value) => on.right(rect, value, Ink::of(text, ground)),
+        FactValue::Warning(value) => on.right(rect, value, Ink::of(warning, ground)),
 
-    let left = rect.x + name + between;
-    let place = Rect::new(
-        left,
-        rect.y + ((rect.height - sign) / 2.0).round(),
-        sign,
-        sign,
-    );
+        FactValue::Moon(fraction, value) => {
+            let text_w = on.right(rect, value, Ink::of(text, ground)).ceil();
+            let moon_side = on.of(MOON_SIZE);
+            let moon_gap = on.of(8.0);
+            let moon_rect = Rect::new(
+                (rect.right() - text_w - moon_gap - moon_side).round(),
+                rect.y + ((rect.height - moon_side) / 2.0).round(),
+                moon_side,
+                moon_side,
+            );
 
-    match fact.sign {
-        Sign::None => {}
-
-        Sign::Icon(icon, tone) => {
-            let ink = match tone {
-                Tone::Success => on.wear.success,
-                Tone::Warning => on.wear.warning,
-                _ => text,
-            };
-
-            on.icon(place, icon, ink, ground);
+            draw_the_moon(*fraction, moon_rect, moon_cache, on);
+            text_w + moon_gap + moon_side
         }
 
-        Sign::Moon(fraction) => draw_the_moon(fraction, place, on),
-    }
+        FactValue::Air(value) => {
+            let caret = on.of(CARET_SIZE);
+            let caret_rect = Rect::new(
+                rect.right() - caret,
+                rect.y + ((rect.height - caret) / 2.0).round(),
+                caret,
+                caret,
+            );
 
-    let value = left + sign + between;
+            on.icon(caret_rect, Icon::Right, faint, ground);
+
+            let value_rect = Rect::new(
+                rect.x,
+                rect.y,
+                (rect.width - caret - gap).max(0.0),
+                rect.height,
+            );
+            let text_w = on.right(value_rect, value, Ink::of(text, ground)).ceil();
+
+            text_w + gap + caret
+        }
+    };
 
     on.left(
-        Rect::new(value, rect.y, (rect.right() - value).max(0.0), rect.height),
-        &fact.value,
-        Ink::of(text, ground),
+        Rect::new(
+            rect.x,
+            rect.y,
+            (rect.width - taken.ceil() - gap).max(0.0),
+            rect.height,
+        ),
+        fact.name,
+        Ink::of(faint, ground),
     );
 }
 
-fn draw_the_moon(fraction: f64, place: Rect, on: &mut Sketch<'_>) {
-    let (text, faint) = (on.wear.text, on.wear.faint);
-    let disc = place.inset(on.of(1.0));
-    let radius = disc.width / 2.0;
+fn draw_the_moon(fraction: f64, place: Rect, cache: &MoonCache, on: &mut Sketch<'_>) {
+    let side = place.width.round().max(4.0) as usize;
+    let stroke = on.thin();
+    let key = MoonKey {
+        side,
+        phase: (fraction * 1000.0).round() as i32,
+        thin: (stroke * 10.0).round() as i32,
+        text: on.wear.text,
+        raised: on.wear.raised,
+        line: on.wear.line,
+    };
+    let picture = cache.picture(key, fraction, stroke);
+
+    on.picture(place, &picture);
+}
+
+fn rasterize_moon(key: MoonKey, fraction: f64, stroke: f32) -> Picture {
+    let side = key.side;
+    let mut pixels = Pixels::clear(PixelSize {
+        width: side as i32,
+        height: side as i32,
+    });
+    let (text, raised, line) = (key.text, key.raised, key.line);
+    let center = side as f32 / 2.0;
+    let outer = center - 0.5;
+    let inner = (outer - stroke).max(1.0);
     let turned = (fraction * std::f64::consts::TAU).cos() as f32;
     let is_waxing = fraction < 0.5;
 
-    for row in 0..disc.height.round() as u32 {
-        let from_the_middle = row as f32 + 0.5 - radius;
-        let half = (radius * radius - from_the_middle * from_the_middle)
-            .max(0.0)
-            .sqrt();
-        let (from, to) = if is_waxing {
-            (half * turned, half)
+    for (at, pixel) in pixels.bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = (at % side, at / side);
+        let (dx, dy) = (x as f32 + 0.5 - center, y as f32 + 0.5 - center);
+        let dist = dx.hypot(dy);
+        let disc_alpha = (outer + 0.5 - dist).clamp(0.0, 1.0);
+
+        if disc_alpha <= 0.0 {
+            continue;
+        }
+
+        let border_alpha = (dist - (inner - 0.5)).clamp(0.0, 1.0);
+        let half = (inner * inner - dy * dy).max(0.0).sqrt();
+        let lit_alpha = if half > 0.0 {
+            let (from, to) = if is_waxing {
+                (half * turned, half)
+            } else {
+                (-half, -half * turned)
+            };
+
+            ((dx - from + 0.5).min(to - dx + 0.5)).clamp(0.0, 1.0)
+                * (inner + 0.5 - dist).clamp(0.0, 1.0)
         } else {
-            (-half, -half * turned)
+            0.0
         };
 
-        if to - from >= 0.5 {
-            on.fill(
-                Rect::new(disc.x + radius + from, disc.y + row as f32, to - from, 1.0),
-                text,
-                0.0,
-            );
+        let mut shown = [0.0_f32; 4];
+
+        for (colour, alpha) in [
+            (raised, disc_alpha),
+            (text, lit_alpha),
+            (line, border_alpha * disc_alpha),
+        ] {
+            if alpha <= 0.0 {
+                continue;
+            }
+
+            let Rgb { red, green, blue } = colour;
+
+            for (part, channel) in shown.iter_mut().zip([blue, green, red, u8::MAX]) {
+                *part = *part * (1.0 - alpha) + f32::from(channel) * alpha;
+            }
         }
+
+        *pixel = shown.map(|part| part.round().clamp(0.0, 255.0) as u8);
     }
 
-    on.border(disc, faint, radius, on.thin());
+    Picture::from(pixels)
 }
 
-pub fn units(rows: &mut Rows<'_, Message>) -> Vec<Row<Message>> {
+pub fn units(sheet: &mut Sheet<Message>) -> Vec<Row<Message>> {
     let automatic = words::as_the_language();
 
     vec![
-        rows.sheet.choice(
+        sheet.choice(
             words::unit_temperature(),
             "",
             &[
                 (automatic, None),
-                ("°C", Some(Degrees::Celsius)),
-                ("°F", Some(Degrees::Fahrenheit)),
+                (words::unit_celsius_full(), Some(Degrees::Celsius)),
+                (words::unit_fahrenheit_full(), Some(Degrees::Fahrenheit)),
             ],
             |settings| &mut settings.weather.temperature,
         ),
-        rows.sheet.choice(
+        sheet.choice(
             words::unit_wind(),
             "",
             &[
@@ -476,16 +650,13 @@ pub fn units(rows: &mut Rows<'_, Message>) -> Vec<Row<Message>> {
             ],
             |settings| &mut settings.weather.wind,
         ),
-        rows.sheet.choice(
+        sheet.choice(
             words::unit_rain(),
             "",
             &[
                 (automatic, None),
-                (
-                    PrecipitationUnit::Millimetres.rain_symbol(),
-                    Some(Deep::Millimetres),
-                ),
-                (PrecipitationUnit::Inches.rain_symbol(), Some(Deep::Inches)),
+                (words::unit_mm_full(), Some(Deep::Millimetres)),
+                (words::unit_in_full(), Some(Deep::Inches)),
             ],
             |settings| &mut settings.weather.precipitation,
         ),
