@@ -454,6 +454,11 @@ fn behaviour(rows: &mut Rows<'_, Message>) -> Vec<Row<Message>> {
             words::copy_on_select_about(),
             |settings| &mut settings.terminal.copies_on_select,
         ),
+        rows.sheet.switch(
+            words::apps_can_copy(),
+            words::apps_can_copy_about(),
+            |settings| &mut settings.terminal.lets_programs_copy,
+        ),
         rows.sheet
             .switch(words::bell(), words::bell_about(), |settings| {
                 &mut settings.terminal.rings
