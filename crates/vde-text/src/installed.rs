@@ -10,7 +10,10 @@ use cosmic_text::{
     Stretch, Style, Weight,
     fontdb::{Database, FaceInfo, ID, Language, Source},
 };
-use fontconfig_parser::{Alias, FontConfig};
+use fontconfig_parser::{
+    Alias, ConfigPart, Expression, FontConfig, FontMatch, Property, SelectFont, Value,
+    parse_config_parts,
+};
 
 use crate::{
     faces::covers,
@@ -18,9 +21,19 @@ use crate::{
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Watched {
-    path: PathBuf,
-    changed: Option<(i64, i64)>,
+pub struct Watched {
+    pub path: PathBuf,
+    pub changed: Option<(i64, i64)>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Discovered {
+    pub files: Vec<PathBuf>,
+    pub dirs: Vec<PathBuf>,
+    pub watched: Vec<Watched>,
+    pub aliases: Vec<Alias>,
+    pub select_fonts: Vec<SelectFont>,
+    pub included_dirs: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -39,7 +52,7 @@ struct Found {
 }
 
 impl Watched {
-    fn now(path: PathBuf) -> Self {
+    pub fn now(path: PathBuf) -> Self {
         let changed = fs::metadata(&path)
             .ok()
             .map(|about| (about.mtime(), about.mtime_nsec()));
@@ -47,7 +60,7 @@ impl Watched {
         Self { path, changed }
     }
 
-    fn is_as_it_was(&self) -> bool {
+    pub fn is_as_it_was(&self) -> bool {
         Self::now(self.path.clone()) == *self
     }
 }
@@ -85,6 +98,225 @@ impl Found {
     }
 }
 
+pub fn discover(settings: &[PathBuf]) -> Discovered {
+    let mut config = FontConfig::default();
+
+    for path in settings {
+        let _ = config.merge_config(path);
+    }
+
+    let mut included_dirs = Vec::new();
+    let mut seen_includes = HashSet::new();
+
+    for path in settings.iter().chain(&config.config_files) {
+        collect_included_dirs(path, &mut included_dirs, &mut seen_includes);
+    }
+
+    let mut watched_paths = Vec::new();
+    let mut seen_watched = HashSet::new();
+
+    for path in settings
+        .iter()
+        .chain(&config.config_files)
+        .chain(&included_dirs)
+    {
+        if seen_watched.insert(path.clone()) {
+            watched_paths.push(path.clone());
+        }
+    }
+
+    let mut found = Found {
+        watched: watched_paths.into_iter().map(Watched::now).collect(),
+        ..Found::default()
+    };
+    let dirs: Vec<PathBuf> = if config.dirs.is_empty() {
+        vec![PathBuf::from("/usr/share/fonts")]
+    } else {
+        config.dirs.into_iter().map(|folder| folder.path).collect()
+    };
+
+    for folder in &dirs {
+        found.look_into(folder);
+    }
+
+    Discovered {
+        files: found.files,
+        dirs,
+        watched: found.watched,
+        aliases: config.aliases,
+        select_fonts: config.select_fonts,
+        included_dirs,
+    }
+}
+
+fn collect_included_dirs(path: &Path, out: &mut Vec<PathBuf>, seen: &mut HashSet<PathBuf>) {
+    let Ok(text) = fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(parts) = parse_config_parts(&text) else {
+        return;
+    };
+
+    for part in parts {
+        if let ConfigPart::Include(include) = part {
+            let resolved = include.calculate_path(path);
+
+            if seen.insert(resolved.clone()) {
+                out.push(resolved);
+            }
+        }
+    }
+}
+
+pub fn is_rejected(
+    select_fonts: &[SelectFont],
+    path: &Path,
+    families: &[&str],
+    style: Option<&str>,
+    monospaced: Option<bool>,
+) -> bool {
+    if select_fonts.is_empty() {
+        return false;
+    }
+
+    let accepted = select_fonts.iter().any(|rule| {
+        rule.accepts
+            .iter()
+            .any(|matcher| matches_rule(matcher, path, families, style, monospaced))
+    });
+
+    if accepted {
+        return false;
+    }
+
+    select_fonts.iter().any(|rule| {
+        rule.rejects
+            .iter()
+            .any(|matcher| matches_rule(matcher, path, families, style, monospaced))
+    })
+}
+
+fn matches_rule(
+    matcher: &FontMatch,
+    path: &Path,
+    families: &[&str],
+    style: Option<&str>,
+    monospaced: Option<bool>,
+) -> bool {
+    match matcher {
+        FontMatch::Glob(pattern) => glob_matches(pattern, &path.to_string_lossy()),
+
+        FontMatch::Pattern(properties) => {
+            !properties.is_empty()
+                && properties
+                    .iter()
+                    .all(|property| matches_property(property, path, families, style, monospaced))
+        }
+    }
+}
+
+fn matches_property(
+    property: &Property,
+    path: &Path,
+    families: &[&str],
+    style: Option<&str>,
+    monospaced: Option<bool>,
+) -> bool {
+    match property {
+        Property::Family(expr) => string_value(expr)
+            .is_some_and(|wanted| families.iter().any(|family| eq_fontconfig(family, wanted))),
+
+        Property::File(expr) => string_value(expr).is_some_and(|wanted| {
+            let actual = path.to_string_lossy();
+
+            actual == wanted || glob_matches(wanted, &actual)
+        }),
+
+        Property::Style(expr) => string_value(expr)
+            .is_some_and(|wanted| style.is_some_and(|actual| eq_fontconfig(actual, wanted))),
+
+        Property::Scalable(expr) | Property::Outline(expr) => {
+            bool_value(expr).is_some_and(|wanted| wanted)
+        }
+
+        Property::Spacing(expr) => int_value(expr)
+            .is_some_and(|wanted| monospaced.is_some_and(|is_mono| (wanted == 100) == is_mono)),
+
+        _ => false,
+    }
+}
+
+fn string_value(expr: &Expression) -> Option<&str> {
+    match expr {
+        Expression::Simple(Value::String(text)) => Some(text.as_str()),
+        _ => None,
+    }
+}
+
+fn bool_value(expr: &Expression) -> Option<bool> {
+    match expr {
+        Expression::Simple(Value::Bool(flag)) => Some(*flag),
+        _ => None,
+    }
+}
+
+fn int_value(expr: &Expression) -> Option<u32> {
+    match expr {
+        Expression::Simple(Value::Int(number)) => Some(*number),
+        _ => None,
+    }
+}
+
+fn eq_fontconfig(left: &str, right: &str) -> bool {
+    let mut left_chars = left
+        .chars()
+        .filter(|ch| !ch.is_ascii_whitespace())
+        .map(|ch| ch.to_ascii_lowercase());
+    let mut right_chars = right
+        .chars()
+        .filter(|ch| !ch.is_ascii_whitespace())
+        .map(|ch| ch.to_ascii_lowercase());
+
+    left_chars.by_ref().eq(right_chars.by_ref())
+}
+
+fn glob_matches(pattern: &str, text: &str) -> bool {
+    let pat: Vec<char> = pattern.chars().collect();
+    let txt: Vec<char> = text.chars().collect();
+
+    glob_slice(&pat, &txt)
+}
+
+fn glob_slice(pat: &[char], txt: &[char]) -> bool {
+    let mut pi = 0;
+    let mut ti = 0;
+    let mut star_pi = None;
+    let mut star_ti = 0;
+
+    while ti < txt.len() {
+        if pi < pat.len() && (pat[pi] == '?' || pat[pi] == txt[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < pat.len() && pat[pi] == '*' {
+            star_pi = Some(pi);
+            star_ti = ti;
+            pi += 1;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
+        }
+    }
+
+    while pi < pat.len() && pat[pi] == '*' {
+        pi += 1;
+    }
+
+    pi == pat.len()
+}
+
 impl Installed {
     pub fn known() -> Self {
         let settings = settings();
@@ -112,38 +344,26 @@ impl Installed {
         first.take(settings.len()).eq(settings) && self.watched.iter().all(Watched::is_as_it_was)
     }
 
-    fn searched(settings: Vec<PathBuf>) -> Self {
-        let mut config = FontConfig::default();
+    pub(crate) fn searched(settings: Vec<PathBuf>) -> Self {
+        let discovered = discover(&settings);
+        let all_faces = faces_in(&discovered.files);
 
-        for path in &settings {
-            let _ = config.merge_config(path);
-        }
-
-        let mut found = Found {
-            watched: settings
-                .into_iter()
-                .chain(config.config_files)
-                .map(Watched::now)
-                .collect(),
-            ..Found::default()
-        };
-        let folders = if config.dirs.is_empty() {
-            vec![PathBuf::from("/usr/share/fonts")]
+        let filtered: Vec<FaceInfo> = all_faces
+            .iter()
+            .filter(|face| !face_is_rejected(face, &discovered.select_fonts))
+            .cloned()
+            .collect();
+        let faces = if filtered.iter().any(is_read) {
+            filtered
         } else {
-            config.dirs.into_iter().map(|folder| folder.path).collect()
+            all_faces
         };
-
-        for folder in folders {
-            found.look_into(&folder);
-        }
-
-        let faces = faces_in(&found.files);
 
         Self {
-            plain: family_for("sans-serif", &config.aliases, &faces),
-            fixed: family_for("monospace", &config.aliases, &faces),
+            plain: family_for("sans-serif", &discovered.aliases, &faces),
+            fixed: family_for("monospace", &discovered.aliases, &faces),
             faces,
-            watched: found.watched,
+            watched: discovered.watched,
         }
     }
 
@@ -303,6 +523,20 @@ fn is_read(face: &FaceInfo) -> bool {
     covers(face, ANY_TEXT_HAS)
 }
 
+fn face_is_rejected(face: &FaceInfo, select_fonts: &[SelectFont]) -> bool {
+    let path = match &face.source {
+        Source::File(path) | Source::SharedFile(path, _) => path.as_path(),
+        Source::Binary(_) => Path::new(""),
+    };
+    let families: Vec<&str> = face
+        .families
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+
+    is_rejected(select_fonts, path, &families, None, Some(face.monospaced))
+}
+
 fn is_a_font(path: &Path) -> bool {
     path.extension()
         .and_then(|kind| kind.to_str())
@@ -313,7 +547,7 @@ fn is_a_font(path: &Path) -> bool {
         })
 }
 
-fn settings() -> Vec<PathBuf> {
+pub fn settings() -> Vec<PathBuf> {
     const OF_THE_MACHINE: &str = "/etc/fonts";
 
     if let Some(asked) = env::var_os("FONTCONFIG_FILE") {
@@ -461,5 +695,115 @@ mod tests {
         }
 
         assert!(Installed::read(&[u8::MAX; 64]).is_none());
+    }
+
+    #[test]
+    fn rejected_fonts_are_hidden_unless_accepted() {
+        let folder = Folder::named("rejected");
+        let all_system = Installed::searched(super::settings());
+        let mut chosen_files: Vec<(PathBuf, String)> = Vec::new();
+
+        for face in &all_system.faces {
+            if let super::Source::File(path) = &face.source
+                && let Some((family, _)) = face.families.first()
+                && super::is_read(face)
+                && !chosen_files.iter().any(|(_, existing)| existing == family)
+            {
+                chosen_files.push((path.clone(), family.clone()));
+
+                if chosen_files.len() == 2 {
+                    break;
+                }
+            }
+        }
+
+        assert_eq!(chosen_files.len(), 2);
+
+        for (path, _) in &chosen_files {
+            folder.install(path);
+        }
+
+        let rejected_family = &chosen_files[0].1;
+        let kept_family = &chosen_files[1].1;
+        let conf_d = folder.0.join("conf.d");
+
+        fs::create_dir_all(&conf_d).unwrap();
+        fs::write(
+            folder.0.join("fonts.conf"),
+            format!(
+                "<?xml version=\"1.0\"?><fontconfig><dir>{}</dir><include ignore_missing=\"yes\">{}</include></fontconfig>",
+                folder.0.join("fonts").display(),
+                conf_d.display()
+            ),
+        )
+        .unwrap();
+        fs::write(
+            conf_d.join("90-reject.conf"),
+            format!(
+                "<?xml version=\"1.0\"?><fontconfig><selectfont><rejectfont><pattern><patelt name=\"family\"><string>{rejected_family}</string></patelt></pattern></rejectfont></selectfont></fontconfig>"
+            ),
+        )
+        .unwrap();
+
+        let after_reject = Installed::searched(folder.settings());
+
+        assert!(!after_reject.faces.iter().any(|face| {
+            face.families
+                .iter()
+                .any(|(name, _)| name == rejected_family)
+        }));
+        assert!(
+            after_reject
+                .faces
+                .iter()
+                .any(|face| face.families.iter().any(|(name, _)| name == kept_family))
+        );
+
+        fs::write(
+            conf_d.join("95-accept.conf"),
+            format!(
+                "<?xml version=\"1.0\"?><fontconfig><selectfont><acceptfont><pattern><patelt name=\"family\"><string>{rejected_family}</string></patelt></pattern></acceptfont></selectfont></fontconfig>"
+            ),
+        )
+        .unwrap();
+
+        let after_accept = Installed::searched(folder.settings());
+
+        assert!(after_accept.faces.iter().any(|face| {
+            face.families
+                .iter()
+                .any(|(name, _)| name == rejected_family)
+        }));
+    }
+
+    #[test]
+    fn turning_off_the_interface_font_never_leaves_vde_without_letters() {
+        let folder = Folder::named("fallback-letters");
+        let font = a_font();
+
+        folder.install(&font);
+
+        let before = Installed::searched(folder.settings());
+        let family = before.faces[0].families[0].0.clone();
+
+        fs::write(
+            folder.0.join("fonts.conf"),
+            format!(
+                "<?xml version=\"1.0\"?><fontconfig><dir>{}</dir><selectfont><rejectfont><pattern><patelt name=\"family\"><string>{family}</string></patelt></pattern></rejectfont></selectfont></fontconfig>",
+                folder.0.join("fonts").display()
+            ),
+        )
+        .unwrap();
+
+        let after = Installed::searched(folder.settings());
+        let mut fonts = crate::Fonts::from_installed(after, "en".to_owned());
+
+        let line = fonts.line(
+            "Boats leave at dawn",
+            &crate::Voice::of(crate::Family::Interface, 14.0),
+        );
+
+        assert!(line.width > 0.0);
+        assert!(line.glyphs_from(0.0, 14.0).next().is_some());
     }
 }

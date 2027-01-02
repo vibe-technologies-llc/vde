@@ -585,6 +585,18 @@ const ALLOWED: Allowed<'static> = &[
     ("vde-theme", &["vde-core", "vde-words", "vde-words-build"]),
     ("vde-text", &["vde-core"]),
     (
+        "vde-faces",
+        &[
+            "vde-apart",
+            "vde-core",
+            "vde-packing",
+            "vde-text",
+            "vde-words",
+            "vde-words-build",
+            "vde-work",
+        ],
+    ),
+    (
         "vde-widgets",
         &["vde-core", "vde-theme", "vde-words", "vde-words-build"],
     ),

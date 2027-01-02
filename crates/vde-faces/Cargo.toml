@@ -1,0 +1,35 @@
+[package]
+name = "vde-faces"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+fontconfig-parser.workspace = true
+postcard.workspace = true
+read-fonts.workspace = true
+serde.workspace = true
+skrifa.workspace = true
+thiserror.workspace = true
+unicode-blocks.workspace = true
+unicode-script.workspace = true
+unicode_names2.workspace = true
+vde-apart.workspace = true
+vde-core.workspace = true
+vde-packing.workspace = true
+vde-text.workspace = true
+vde-words.workspace = true
+vde-work.workspace = true
+
+[dev-dependencies]
+write-fonts.workspace = true
+zip.workspace = true
+
+[build-dependencies]
+vde-words-build.workspace = true
+
+[lints]
+workspace = true

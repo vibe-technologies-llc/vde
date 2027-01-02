@@ -32,8 +32,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "font"
+path = "fuzz_targets/font.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "tether"
 path = "fuzz_targets/tether.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "faces_cache"
+path = "fuzz_targets/faces_cache.rs"
 test = false
 doc = false
 bench = false
@@ -41,6 +55,7 @@ bench = false
 [dependencies]
 jiff = { version = "1.2.0", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 libfuzzer-sys = "0.4.13"
+vde-faces = { version = "0.1.0", path = "../crates/vde-faces" }
 vde-sky = { version = "0.1.0", path = "../crates/vde-sky" }
 vde-tether = { version = "0.1.0", path = "../crates/vde-tether", features = ["fuzzing"] }
 vde-vt-pictures = { version = "0.1.0", path = "../crates/vde-vt-pictures" }

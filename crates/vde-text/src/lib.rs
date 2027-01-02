@@ -1,6 +1,6 @@
 mod faces;
 mod fonts;
-mod installed;
+pub mod installed;
 mod shelf;
 mod voice;
 

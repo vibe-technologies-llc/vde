@@ -29,6 +29,7 @@ members = [
     "crates/vde-edid",
     "crates/vde-editor",
     "crates/vde-emoji",
+    "crates/vde-faces",
     "crates/vde-fetch",
     "crates/vde-fetching",
     "crates/vde-fido",
@@ -187,6 +188,7 @@ pure-rust-locales = "0.8.2"
 pty-process = { version = "0.5.4", default-features = false }
 pulseaudio = { version = "0.3.2", default-features = false }
 qrcodegen = "1.8.0"
+read-fonts = { version = "0.47.0", default-features = false, features = ["std"] }
 regex = {
     version = "1.13.2",
     default-features = false,
@@ -227,6 +229,7 @@ sha1 = { version = "0.11.0", default-features = false, features = ["zeroize"] }
 sha2 = { version = "0.11.3", default-features = false }
 signal-hook = { version = "0.4.7", default-features = false }
 simdutf8 = { version = "0.1.5", default-features = false, features = ["std"] }
+skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
 smb2 = { version = "0.46.2", default-features = false, features = ["smol"] }
 smol = { version = "2.0.2", default-features = false }
 snow = {
@@ -250,10 +253,12 @@ toml_edit = {
 }
 tracing = { version = "0.1.45", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["ansi", "fmt"] }
+unicode-blocks = { version = "0.1.11", default-features = false }
 unicode-normalization = { version = "0.1.26", default-features = false, features = ["std"] }
 unicode-segmentation = { version = "1.14.0", default-features = false }
 unicode-script = { version = "0.5.9", default-features = false }
 unicode-width = { version = "0.2.3", default-features = false }
+unicode_names2 = { version = "4.0.0", default-features = false }
 vde-apart = { version = "0.1.0", path = "crates/vde-apart" }
 vde-aloud = { version = "0.1.0", path = "crates/vde-aloud" }
 vde-buds = { version = "0.1.0", path = "crates/vde-buds" }
@@ -321,6 +326,7 @@ wayland-protocols-plasma = { version = "0.3.12", default-features = false }
 wayland-protocols-wlr = { version = "0.3.12", default-features = false }
 wayland-scanner = { version = "0.31.11", default-features = false }
 wayland-server = { version = "0.31.14", default-features = false }
+write-fonts = { version = "0.56.0", default-features = false, features = ["tables"] }
 x11rb = {
     version = "0.14.0",
     default-features = false,

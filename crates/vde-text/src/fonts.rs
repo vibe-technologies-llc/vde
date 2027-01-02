@@ -203,6 +203,12 @@ impl Default for Fonts {
             .filter(|told| !matches!(told.as_str(), "" | "C" | "POSIX"))
             .unwrap_or_else(|| "en".to_owned());
 
+        Self::from_installed(installed, language)
+    }
+}
+
+impl Fonts {
+    pub(crate) fn from_installed(installed: Installed, language: String) -> Self {
         let faces = Faces::of(installed.faces, language.clone());
         let interface = PREFERRED
             .into_iter()
@@ -236,9 +242,6 @@ impl Default for Fonts {
             written_anew: Arc::default(),
         }
     }
-}
-
-impl Fonts {
     pub fn write_with(&mut self, writing: &Writing) -> bool {
         if *writing == self.writing {
             return false;

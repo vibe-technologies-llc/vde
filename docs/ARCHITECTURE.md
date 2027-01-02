@@ -1786,6 +1786,7 @@ vde-drives            drives and their parts through UDisks: made, resized, lock
 vde-status            sound and how it is played, network, Bluetooth, battery and missed notifications, as they change
 vde-search            what the start menu and the search find beside programs: sums, settings, files, commands, ways to leave
 vde-holds             containers, images, volumes and networks of Podman and Docker, seen and steered over their sockets; no window
+vde-faces             installed fonts understood, cached, inspected apart, installed, disabled via fontconfig and removed; no window
 vde-sums              a sum as a person types it, with units, reckoned exactly where it can be; no drawing
 vde-sqlite            SQLite databases of other programs read, never written: a table whole, or a row and what an index has of a text;
                       for the cookies of Firefox in vde-fetch and the packages of RPM in vde-files
@@ -2505,6 +2506,18 @@ saved by writing beside it and renaming, with its rights and attributes, or writ
 from its owner or from its other names; what somebody else changed meanwhile is never written over unasked. The ten
 texts opened last are kept in `$XDG_STATE_HOME/vde/recent-texts`, for the person alone to read, and another thread looks
 up which are still there, their icons and their dates for the start screen and "Open recent".
+
+**`vde-faces` knows every installed font without a window.** It shares fontconfig discovery with `vde-text`, reads font
+tables with `skrifa` and `read-fonts`, classifies kinds from PANOSE, `OS/2.sFamilyClass` and `post.isFixedPitch` (with a
+small named table as last resort and `Other` where nothing says it), detects scripts against in-use letter sets, lists
+variable axes (including hidden ones), named styles and user-selectable OpenType features, and resolves Unicode letter
+names and blocks (`unicode_names2`, `unicode-blocks`). Results are kept in a versioned snapshot validated as untrusted
+input, targeting under 5 ms for text coverage across 500 families. Untrusted font files and ZIP archives are inspected
+inside a confined `vde-apart` process (`vde-packing` for ZIPs) with bounded sizes and overlapping-table rejection; user
+installs write atomically into `$XDG_DATA_HOME/fonts/<family>/` with per-file outcomes, trash replaced or removed user
+files via `vde-work::Bin`, and turning fonts off writes `$XDG_CONFIG_HOME/fontconfig/conf.d/90-vde-disabled.conf` with
+`<selectfont><rejectfont>` (which `vde-text` also heeds while keeping a fallback so VDE is never left without letters,
+and `vde-faces` tells our own rule apart from another's via `Off::ByUs` and `Off::ByOtherRule`).
 
 ## The terminal
 
