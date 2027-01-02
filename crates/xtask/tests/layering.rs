@@ -217,7 +217,10 @@ const ALLOWED: Allowed<'static> = &[
             "vde-words-build",
         ],
     ),
-    ("vde-afar", &["vde-core", "vde-shares"]),
+    (
+        "vde-afar",
+        &["vde-core", "vde-phones-client", "vde-shares", "vde-tether"],
+    ),
     ("vde-secrets-client", &["vde-core", "vde-vault"]),
     (
         "vde-askpass",
