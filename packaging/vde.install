@@ -11,6 +11,7 @@ post_upgrade() {
       echo 'vde: the login screen waits for the next start of the computer, as what logs people in could not be renewed'
 
     if systemctl is-active --quiet vde-seats.service; then
+      systemctl daemon-reload
       systemctl restart vde-seats.service
     fi
   fi
