@@ -178,9 +178,13 @@ fn being_taken(path: &Path) -> PathBuf {
 }
 
 pub fn made_small<Held: Deref<Target = [u8]>>(pixels: &Pixels<Held>) -> Picture {
+    no_wider_than(THUMB_WIDE, pixels)
+}
+
+pub fn no_wider_than<Held: Deref<Target = [u8]>>(wide: i32, pixels: &Pixels<Held>) -> Picture {
     let mut small = pixels.copied();
 
-    while small.size.width > THUMB_WIDE {
+    while small.size.width > wide {
         small = small.halved();
     }
 

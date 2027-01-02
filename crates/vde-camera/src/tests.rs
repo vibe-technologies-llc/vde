@@ -23,7 +23,6 @@ use crate::{
     filming::{Coders, Codes, Reached},
     kept::Kept,
     takes::{Folders, Sort, Take},
-    view,
     world::{Sees, Told, World},
 };
 
@@ -509,7 +508,7 @@ fn another_camera_can_be_taken_where_one_is_busy() {
 }
 
 #[test]
-fn escape_leaves_the_card_then_the_look_and_then_closes() {
+fn escape_leaves_the_look_and_then_closes() {
     let mut trial = Trial::new("escape");
 
     trial.sees_a_camera();
@@ -523,24 +522,141 @@ fn escape_leaves_the_card_then_the_look_and_then_closes() {
     trial.strikes(Key::Letter('l'));
 
     assert!(trial.app().looking.is_some());
-    assert_eq!(trial.app().title(), "a.mp4");
 
     trial.strikes(Key::Escape);
 
     assert!(trial.app().looking.is_none());
 
-    trial.strikes(Key::Letter('s'));
-
-    assert!(trial.app().shows_the_card);
-
-    trial.strikes(Key::Escape);
-
-    assert!(!trial.app().shows_the_card);
-
     trial.window.wishes();
     trial.strikes(Key::Escape);
 
     assert!(trial.window.wishes().contains(&Wish::Close));
+}
+
+#[test]
+fn a_value_that_is_slid_is_ordered_at_once_and_the_next_picture_shows_behind_its_slider() {
+    let mut trial = Trial::new("slid");
+    let mut camera = lensed("desk");
+
+    camera.knobs.extend([
+        (
+            Knob {
+                id: knobs::EXPOSURE_HOW,
+                dial: Dial::Choice(vec![1, 3]),
+                usual: 3,
+            },
+            3,
+        ),
+        (
+            Knob {
+                id: knobs::EXPOSURE,
+                dial: Dial::Range {
+                    least: 0,
+                    most: 200,
+                    step: 1,
+                },
+                usual: 100,
+            },
+            100,
+        ),
+    ]);
+    trial.says(Message::Sight(Sight::Cameras(vec![camera])));
+    trial.sees_a_picture();
+    trial.window.raises_what_opens();
+    trial.window.raises("exposure");
+
+    assert!(trial.window.raised().is_some());
+
+    trial.world.orders.borrow_mut().clear();
+    trial.says(Message::Slides(knobs::EXPOSURE, 120));
+
+    assert_eq!(
+        trial.ordered(),
+        [
+            format!("turn {} 1", knobs::EXPOSURE_HOW),
+            format!("turn {} 120", knobs::EXPOSURE),
+        ]
+    );
+
+    let next = made_up_picture();
+
+    *trial.world.newest.borrow_mut() = Some(frame_of(next.clone()));
+    trial.says(Message::Sight(Sight::Frame));
+
+    let is_shown = trial.window.shapes().iter().any(|shape| {
+        matches!(shape, vde_toolkit::widgets::Shape::Picture { picture, .. }
+            if std::ptr::eq(&raw const picture.bytes[0], &raw const next.bytes[0]))
+    });
+
+    assert!(is_shown);
+    assert!(trial.window.raised().is_some());
+
+    trial.says(Message::PutsBackOne(crate::dials::Sort::Exposure));
+
+    let control = trial.app().control(crate::dials::Sort::Exposure).unwrap();
+
+    assert_eq!(control.value, 100);
+    assert!(control.is_by_itself());
+}
+
+#[test]
+fn a_press_on_a_value_opens_what_it_can_be_over_the_picture() {
+    use vde_toolkit::wayland::{Pointed, PointerButton};
+
+    let mut trial = Trial::new("pressed");
+
+    trial.sees_a_camera();
+    trial.window.raises_what_opens();
+
+    for value in ["timer", "resolution", "frame rate", "brightness"] {
+        let lies = trial.window.lies_where(&format!("value: {value}")).unwrap();
+        let (x, y) = trial.window.on_the_surface((lies.x + 20.0, lies.y + 20.0));
+
+        trial.window.points(Pointed::Moved { x, y });
+        trial.window.points(Pointed::Pressed {
+            button: PointerButton::Left,
+            at: 1,
+        });
+        trial.window.points(Pointed::Released {
+            button: PointerButton::Left,
+        });
+
+        assert!(trial.window.raised().is_some(), "{value}");
+
+        trial.strikes(Key::Escape);
+
+        assert!(trial.window.raised().is_none(), "{value}");
+    }
+}
+
+#[test]
+fn what_is_deleted_gives_way_to_the_next_below_it_in_the_strip() {
+    let mut trial = Trial::new("below");
+
+    let take = |name: &str| Take {
+        path: trial.folder.join("Pictures").join(name),
+        sort: Sort::Film,
+    };
+    let [first, second, third] = ["a.mp4", "b.mp4", "c.mp4"].map(take);
+
+    trial.sees_a_camera();
+
+    for take in [&first, &second, &third] {
+        trial.says(Message::Taken(Ok((take.clone(), made_up_picture()))));
+    }
+
+    trial.says(Message::Looks);
+
+    assert_eq!(trial.app().looked_at(), Some(&third));
+
+    trial.strikes(Key::Down);
+    trial.hears_until(|app| app.looking.as_ref().is_some_and(|looking| looking.at == 1));
+
+    assert_eq!(trial.app().looked_at(), Some(&second));
+
+    trial.says(Message::Found(vec![first.clone(), third]));
+
+    assert_eq!(trial.app().looked_at(), Some(&first));
 }
 
 #[test]
@@ -561,7 +677,7 @@ fn dragging_the_last_taken_gives_its_file() {
 
     let (from, to) = (
         on(thumb.x + 20.0, thumb.y + 20.0),
-        on(thumb.x + 80.0, thumb.y - 40.0),
+        on(thumb.x - 80.0, thumb.y - 40.0),
     );
 
     trial.window.wishes();
@@ -642,20 +758,4 @@ fn drag(window: &mut Offscreen<Camera>, from: (f64, f64), to: (f64, f64)) {
         at: 1,
     });
     window.points(moved(to));
-}
-
-#[test]
-fn a_dial_of_the_camera_is_told_in_percent_and_turned_to_the_same_place() {
-    let dial = Dial::Range {
-        least: -64,
-        most: 64,
-        step: 1,
-    };
-
-    for (value, share) in [(-64, 0.0), (0, 0.5), (64, 1.0)] {
-        let told = view::share_of(&dial, value).unwrap().value;
-
-        assert!((told - share).abs() < f64::EPSILON);
-        assert_eq!(view::turned_to(&dial, told), value);
-    }
 }

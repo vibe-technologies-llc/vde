@@ -1,29 +1,29 @@
 use std::rc::Rc;
 
-use vde_stream::{Dial, Knob, knobs};
 use vde_toolkit::{
-    Afloat, Area, BarButton, Button, Choice, Drops, Element, Frame, Leads, Placing, Setting, Tone,
-    Tool, Tools,
-    widgets::{Entry, Icon, Measure, Number, Rect},
+    Afloat, Area, Choice, Element, Ground, Many, Placing, Room, Slab, SlabGround, Tone, Wide,
+    page_head::{PageHead, Quiet},
+    widgets::{Icon, Measure, Rect, Size},
 };
 use vde_words::{common, numbers, sized};
 
 use crate::{
     app::{Camera, Filmed, Looking, Message, Stage},
-    choosing::{rates_of, sizes_of},
     parts::{self, Shutter},
-    takes::Sort,
-    words,
+    takes::{Sort, Take},
+    thumbs::Small,
+    values, words,
 };
 
 pub const SHUTTER: &str = "shutter";
-const FROM_THE_EDGES: f32 = 12.0;
-const BAR_TALL: f32 = 58.0;
-const BESIDE_THE_SIDES: f32 = 92.0;
-const BESIDE_THE_SHUTTER: f32 = 148.0;
-const BESIDE_THE_FILM_SHUTTER: f32 = 172.0;
-const OUTGROWS_BY: f32 = 1.2;
-const BETWEEN_AS_WELL: f32 = 4.0;
+const RAIL: f32 = 92.0;
+const TOP_OF_THE_RAIL: f32 = 10.0;
+const FOOT_OF_THE_RAIL: f32 = 12.0;
+const MODES: f32 = 60.0;
+const NARROW_FOOT: f32 = 78.0;
+const ASIDE: f32 = 16.0;
+const LEAST_FOR_THE_WORDS: f32 = 640.0;
+const BESIDE_WORDS: f32 = 14.0;
 
 pub fn window(app: &Camera) -> Element<Message> {
     if app.own.is_in_front() {
@@ -33,75 +33,126 @@ pub fn window(app: &Camera) -> Element<Message> {
         });
     }
 
-    let (depth, shown) = match &app.looking {
+    let (depth, seen) = match &app.looking {
         Some(looking) => ((1, "looked at"), looked(app, looking)),
         None => ((0, "live"), live(app)),
     };
 
-    Element::tab_of("deeper", depth, shown)
+    let seen = Element::tab_of("deeper", depth, seen);
+
+    if app.is_narrow() {
+        narrow(app, seen)
+    } else {
+        wide(app, seen)
+    }
+}
+
+fn wide(app: &Camera, seen: Element<Message>) -> Element<Message> {
+    let wide = rail_as_wide_as(app);
+    let rail = Area {
+        ground: Ground::Bar,
+        wide: Wide::Fixed(wide),
+        around: ((wide - parts::WIDE_WITH_ITS_RING) / 2.0, 0.0),
+        is_from_the_top: true,
+        ..Area::of("rail", rail(app))
+    };
+    let page = Element::joined(vec![seen, rail.into()]);
+
+    match line(app) {
+        Some(line) => Element::stacked(vec![page, on_a_bar("line", values::LINE, line)]),
+        None => page,
+    }
+}
+
+fn narrow(app: &Camera, seen: Element<Message>) -> Element<Message> {
+    let foot = match &app.looking {
+        Some(looking) => strip_beside_the_way_back(app, looking),
+
+        None => {
+            let (before, after) = (modes_or_the_time(app), last(app));
+            let side = |key, inner| Element::from(Area::of(key, inner));
+
+            Element::around(
+                ASIDE,
+                0.0,
+                Element::apart(
+                    0,
+                    vec![
+                        side("before the shutter", before),
+                        shutter(app),
+                        side(
+                            "after the shutter",
+                            Element::apart(0, vec![Element::Spread, after]),
+                        ),
+                    ],
+                ),
+            )
+        }
+    };
+    let edge = Area {
+        ground: Ground::Card,
+        least: 1.0,
+        ..Area::of("edge of the foot", Element::gap(0.0))
+    };
+    let line = line(app).map(|line| on_a_bar("line", values::LINE, line));
+
+    Element::stacked(
+        [Some(seen), line, Some(edge.into())]
+            .into_iter()
+            .flatten()
+            .chain([on_a_bar("foot", NARROW_FOOT, foot)])
+            .collect(),
+    )
+}
+
+fn on_a_bar(key: &str, tall: f32, inner: Element<Message>) -> Element<Message> {
+    Area {
+        ground: Ground::Bar,
+        least: tall,
+        ..Area::of(key, inner)
+    }
+    .into()
+}
+
+fn rail_as_wide_as(app: &Camera) -> f32 {
+    const WITH_THE_TEXT: f32 = 44.0;
+
+    (RAIL + (app.text_share - 1.0).max(0.0) * WITH_THE_TEXT).round()
+}
+
+fn line(app: &Camera) -> Option<Element<Message>> {
+    if let Some(filmed) = &app.filmed {
+        return Some(of_the_film(app, filmed));
+    }
+
+    if let Some(looking) = &app.looking {
+        return Some(of_the_take(app, looking));
+    }
+
+    matches!(app.stage, Stage::Asking | Stage::Starting | Stage::Live).then(|| values::line(app))
 }
 
 fn live(app: &Camera) -> Element<Message> {
     let counted = app.counting.map(|counting| counting.left);
-    let shows_the_picture = matches!(app.stage, Stage::Live | Stage::Starting);
+    let shows_the_picture =
+        app.stage == Stage::Live || app.stage == Stage::Starting && app.frame.is_some();
 
-    let body = if shows_the_picture {
+    let seen = if shows_the_picture {
         let picture = app.frame.as_ref().map(|frame| frame.picture.clone());
 
         parts::shown(picture, app.is_dimmed, counted).called(words::what_the_camera_sees())
     } else {
         said(app)
     };
-    let mut afloat = Vec::new();
 
-    if app.stage == Stage::Starting {
-        afloat.push(amid(Element::Floating(
-            260.0,
-            Box::new(Element::around(
-                8.0,
-                4.0,
-                Element::Centred(vde_toolkit::Text {
-                    text: words::starting().to_owned(),
-                    ..vde_toolkit::Text::default()
-                }),
-            )),
-        )));
-    }
-
-    if shows_the_picture {
-        afloat.push(Afloat {
-            place: at_the_foot(),
-            inner: bar(app),
-        });
-    }
-
-    if app.filmed.is_none() && !app.takes.is_empty() {
-        afloat.push(thumb(app, shows_the_picture));
-    }
-
-    if let Some(filmed) = &app.filmed {
-        afloat.push(Afloat {
-            place: at_the_head(),
-            inner: Element::Floating(112.0, Box::new(parts::elapsed(filmed.begun.elapsed()))),
-        });
-    }
-
-    if app.shows_the_card && shows_the_picture {
-        afloat.push(Afloat {
-            place: at_the_head_end(),
-            inner: card(app),
-        });
-    }
-
-    if app.binned.is_some() {
-        afloat.push(binned(app));
-    }
-
-    body.under(afloat)
+    seen.under(binned(app).into_iter().collect())
 }
 
 fn said(app: &Camera) -> Element<Message> {
     const SIDE_OF_WHAT_IS_SAID: f32 = 24.0;
+    const CLOSER_TO_THE_BUTTON: f32 = -5.0;
+    const ABOVE_THE_MIDDLE: f32 = 60.0;
+    const TALL_ENOUGH: f32 = 400.0;
 
     let hollow = |icon, title: &str, about: &str| {
         Element::around(
@@ -152,101 +203,71 @@ fn said(app: &Camera) -> Element<Message> {
             (hollow(Icon::Camera, &title, &about), another)
         }
 
-        Stage::Starting | Stage::Live => (Element::Spread, None),
+        Stage::Starting | Stage::Live => (hollow(Icon::Camera, words::starting(), ""), None),
     };
-    let mut all = vec![Element::Spread, told];
+    let mut all = vec![free_room(), told];
 
     if let Some((text, means)) = offers {
-        all.push(Element::row(vec![
-            Element::Spread,
-            Element::Button(Button {
-                text: text.to_owned(),
-                icon: None,
-                is_main: true,
-                means: Some(means),
-            }),
-            Element::Spread,
-        ]));
+        all.push(Element::gap(CLOSER_TO_THE_BUTTON));
+        all.push(in_the_middle(Element::main_button(text, means)));
     }
 
-    all.push(Element::Spread);
-    Element::column(all)
+    all.push(free_room());
+
+    if app.height >= TALL_ENOUGH {
+        all.push(Element::gap(ABOVE_THE_MIDDLE));
+    }
+
+    Element::stacked(all)
 }
 
-fn bar(app: &Camera) -> Element<Message> {
-    let area = |key: &str, wide: f32, inner: Element<Message>| {
-        Element::from(Area {
-            wide: vde_toolkit::Wide::Fixed(wide),
-            ..Area::of(key, inner)
-        })
-    };
-    let shutter = |shutter, told: &str| {
-        let area = Area {
-            wide: vde_toolkit::Wide::Fixed(parts::SHUTTER_SIDE),
-            means: Some(Message::Shutter),
-            told: Some(told.to_owned()),
-            ..Area::of(SHUTTER, parts::shutter(shutter))
-        };
+fn in_the_middle(inner: Element<Message>) -> Element<Message> {
+    Element::apart(0, vec![Element::Spread, inner, Element::Spread])
+}
 
-        Element::from(area).called(told)
-    };
+fn free_room() -> Element<Message> {
+    Element::Filling(Rc::new(|_, _| {}))
+}
 
-    if app.counting.is_some() {
-        return Element::Floating(
-            parts::SHUTTER_SIDE + 20.0,
-            Box::new(Element::around(
-                6.0,
-                3.0,
-                shutter(Shutter::StopsCounting, words::stop_counting()),
-            )),
-        );
+fn rail(app: &Camera) -> Element<Message> {
+    if let Some(looking) = &app.looking {
+        return strip_below_the_way_back(app, looking);
     }
 
-    let (before, middle, after) = match &app.filmed {
-        Some(filmed) => (
-            microphone(app, filmed),
-            shutter(Shutter::Stops, words::stop_filming()),
-            written(filmed),
-        ),
+    Element::stacked(vec![
+        Element::gap(TOP_OF_THE_RAIL),
+        modes_or_the_time(app),
+        free_room(),
+        in_the_middle(shutter(app)),
+        free_room(),
+        Element::gap(-parts::RING_OF_A_THUMB),
+        in_the_middle(last(app)),
+        Element::gap(FOOT_OF_THE_RAIL - parts::RING_OF_A_THUMB),
+    ])
+}
 
-        None => {
-            let takes = if app.films() {
-                shutter(Shutter::Film, words::start_filming())
-            } else {
-                shutter(Shutter::Photo, words::take_a_photo())
-            };
+fn modes_or_the_time(app: &Camera) -> Element<Message> {
+    const ABOVE_THE_TIME: f32 = 4.0;
+    const WIDEST_MODES: f32 = 200.0;
 
-            (modes(app), takes, tools(app))
+    if let Some(filmed) = &app.filmed {
+        let told = parts::elapsed(filmed.begun.elapsed(), !app.is_narrow());
+
+        if app.is_narrow() {
+            return told;
         }
-    };
 
-    let side = if app.filmed.is_some() {
-        let widest = (app.width - 2.0 * FROM_THE_EDGES - BESIDE_THE_SIDES) / 2.0;
+        return Area {
+            least: MODES,
+            is_from_the_top: true,
+            around: (0.0, ABOVE_THE_TIME),
+            ..Area::of("time", told)
+        }
+        .into();
+    }
 
-        let grows_to = 1.0 + (app.text_share - 1.0).max(0.0) * OUTGROWS_BY;
-
-        (BESIDE_THE_FILM_SHUTTER * grows_to).min(widest.max(BESIDE_THE_FILM_SHUTTER))
-    } else {
-        BESIDE_THE_SHUTTER
-    };
-
-    Element::Floating(
-        2.0 * side + BESIDE_THE_SIDES,
-        Box::new(Element::around(
-            6.0,
-            3.0,
-            Element::row(vec![
-                area("before", side, before),
-                Element::around(BETWEEN_AS_WELL, 0.0, middle),
-                area("after", side, after),
-            ]),
-        )),
-    )
-}
-
-fn modes(app: &Camera) -> Element<Message> {
     if !app.can_film {
-        return Element::gap(1.0);
+        return Element::blank(1.0, if app.is_narrow() { 1.0 } else { MODES });
     }
 
     let choice = |text: &str, takes_films| Choice {
@@ -257,546 +278,441 @@ fn modes(app: &Camera) -> Element<Message> {
     let chosen = Element::Segmented(
         vec![choice(words::photo(), false), choice(words::film(), true)],
         Some(usize::from(app.films())),
+    )
+    .called(words::mode());
+
+    let chosen = if app.is_narrow() {
+        let modes = Element::at_most(WIDEST_MODES, chosen);
+        let modes = if app.is_dead() { modes.off() } else { modes };
+
+        return Element::apart(0, vec![modes, Element::Spread]);
+    } else {
+        Element::as_tall_as(MODES, chosen)
+    };
+
+    if app.is_dead() { chosen.off() } else { chosen }
+}
+
+fn shutter(app: &Camera) -> Element<Message> {
+    let (shutter, told) = if app.counting.is_some() {
+        (Shutter::StopsCounting, words::stop_counting())
+    } else if app.is_filming() {
+        (Shutter::Stops, words::stop_filming())
+    } else if app.films() {
+        (Shutter::Film, words::start_filming())
+    } else {
+        (Shutter::Photo, words::take_a_photo())
+    };
+    let is_dead = app.is_dead() && !app.is_filming();
+
+    let area = Element::from(Area {
+        wide: Wide::Fixed(parts::SHUTTER_SIDE),
+        means: (!is_dead).then_some(Message::Shutter),
+        told: Some(told.to_owned()),
+        ..Area::of(SHUTTER, parts::shutter(shutter, is_dead))
+    })
+    .called(told);
+
+    if is_dead { area.off() } else { area }
+}
+
+fn last(app: &Camera) -> Element<Message> {
+    let Some(take) = app.last().filter(|_| !app.is_filming()) else {
+        return Element::blank(parts::WIDE_WITH_ITS_RING, parts::TALL_WITH_ITS_RING);
+    };
+    let small = Small {
+        picture: app.thumb.clone(),
+        lasts: None,
+    };
+
+    let thumb = parts::thumb(
+        small,
+        sign_of(take.sort),
+        false,
+        Some(Rc::clone(&app.gives_lies)),
     );
 
-    chosen.called(words::mode())
-}
-
-fn tool(icon: Icon, text: String, is_chosen: bool, name: &str, means: Message) -> Element<Message> {
-    let button = BarButton {
-        icon: Some(icon),
-        swatch: None,
-        text,
-        is_chosen,
-        is_main: false,
-        is_small: false,
-        leads: Leads::Nowhere,
-        means: Some(means),
-        menu: None,
+    let area = Area {
+        menu: Some(values::menu_of(app.menu_of_a_take())),
+        told: Some(words::last_taken().to_owned()),
+        ..around_a_thumb("last", Message::Looks, thumb)
     };
 
-    Element::BarButton(button).told(name)
+    Element::arriving(
+        take.name(),
+        (0.0, 24.0),
+        Element::from(area).called(words::last_taken()),
+    )
 }
 
-fn tools(app: &Camera) -> Element<Message> {
-    let timer = match app.kept.timer {
-        0 => String::new(),
-        seconds => words::seconds(seconds),
-    };
-    Element::row(vec![
-        Element::Spread,
-        tool(
-            Icon::Timer,
-            timer,
-            app.kept.timer > 0,
-            words::timer(),
-            Message::Times,
-        ),
-        tool(
-            Icon::Exchange,
-            String::new(),
-            app.kept.is_mirrored,
-            words::mirror(),
-            Message::Mirrors,
-        ),
-        tool(
-            Icon::Sliders,
-            String::new(),
-            app.shows_the_card,
-            words::camera_settings(),
-            Message::Card,
-        ),
-    ])
-}
-
-fn microphone(app: &Camera, filmed: &Filmed) -> Element<Message> {
-    if app.microphone().is_none() {
-        return Element::gap(1.0);
+const fn sign_of(sort: Sort) -> Icon {
+    match sort {
+        Sort::Photo => Icon::Image,
+        Sort::Film => Icon::Strip,
     }
-
-    let (icon, name) = if filmed.is_silent {
-        (Icon::MicrophoneOff, words::let_the_microphone_be_heard())
-    } else {
-        (Icon::Microphone, words::silence_the_microphone())
-    };
-
-    Element::row(vec![
-        tool(
-            icon,
-            String::new(),
-            filmed.is_silent,
-            name,
-            Message::Silences,
-        ),
-        parts::meter(filmed.loudness, filmed.is_silent),
-        Element::Spread,
-    ])
 }
 
-fn written(filmed: &Filmed) -> Element<Message> {
+fn around_a_thumb(key: &str, means: Message, thumb: Element<Message>) -> Area<Message> {
+    Area {
+        wide: Wide::Fixed(parts::WIDE_WITH_ITS_RING),
+        means: Some(means),
+        ..Area::of(key, thumb)
+    }
+}
+
+fn of_the_film(app: &Camera, filmed: &Filmed) -> Element<Message> {
+    const BETWEEN_FACTS: u16 = 28;
+    const BESIDE_THE_CURVE: u16 = 6;
+
+    let mode = app.used().map(|(_, mode)| *mode);
+    let size = values::fact(words::weight(), sized(filmed.bytes));
+    let left = filmed
+        .left
+        .map(|left| values::fact(words::time_left(), long(left.as_secs())));
+    let of_the_mode = mode.filter(|_| !app.is_narrow()).map(|mode| {
+        [
+            values::fact(
+                words::size(),
+                words::pixels(mode.size.height, mode.size.width),
+            ),
+            values::fact(words::frames(), words::a_second(mode.rate.a_second())),
+        ]
+    });
+
+    let facts = [Some(size), left]
+        .into_iter()
+        .flatten()
+        .chain(of_the_mode.into_iter().flatten())
+        .collect();
+    let heard = app.microphone().is_some().then(|| {
+        let (icon, name) = if filmed.is_silent {
+            (Icon::MicrophoneOff, words::let_the_microphone_be_heard())
+        } else {
+            (Icon::Microphone, words::silence_the_microphone())
+        };
+        let loudness = filmed.heard.clone();
+
+        Element::apart(
+            BESIDE_THE_CURVE,
+            vec![
+                Element::bar_button(icon, Some(Message::Silences)).told(name),
+                parts::heard(loudness.into_iter(), filmed.curve.clone()),
+            ],
+        )
+    });
+
+    Element::around(
+        ASIDE,
+        values::ABOVE_A_VALUE,
+        Element::apart(
+            0,
+            [Element::apart(BETWEEN_FACTS, facts), Element::Spread]
+                .into_iter()
+                .chain(heard)
+                .collect(),
+        ),
+    )
+}
+
+fn long(seconds: u64) -> String {
     const AN_HOUR: u64 = 3600;
 
-    let size = sized(filmed.bytes);
-    let told = filmed.left.map_or_else(
-        || size.clone(),
-        |left| {
-            let seconds = left.as_secs();
-            let time = if seconds >= AN_HOUR {
-                words::hours(numbers().whole(seconds / AN_HOUR))
-            } else {
-                words::minutes(numbers().whole(seconds / 60))
-            };
+    let minutes = numbers().whole(seconds % AN_HOUR / 60);
 
-            words::written_with_room(&size, &time)
-        },
-    );
-
-    Element::label(told)
-}
-
-fn thumb(app: &Camera, is_beside_the_bar: bool) -> Afloat<Message> {
-    const ALONE_UNDER: f32 = 640.0;
-
-    let picture = app.thumb.clone();
-    let area = Area {
-        means: Some(Message::Looks),
-        menu: Some({
-            let menu = app.menu_of_a_take();
-
-            Rc::new(move || menu.clone())
-        }),
-        told: Some(words::last_taken().to_owned()),
-        ..Area::of("last", parts::thumb(picture, Rc::clone(&app.gives_lies)))
-    };
-    let key = app.last().map(crate::takes::Take::name).unwrap_or_default();
-    let inner = Element::Floating(
-        parts::THUMB_WIDE + 8.0,
-        Box::new(Element::from(area).called(words::last_taken())),
-    );
-    let is_above = is_beside_the_bar && app.width < ALONE_UNDER;
-    let place: Placing = Rc::new(move |over: Rect, size: (f32, f32), measure: &Measure| {
-        let from = measure.of(FROM_THE_EDGES);
-        let below = if is_above {
-            measure.of(BAR_TALL + FROM_THE_EDGES)
-        } else {
-            0.0
-        };
-
-        (over.x + from, over.bottom() - from - below - size.1)
-    });
-
-    Afloat {
-        place,
-        inner: Element::arriving(key, (0.0, 24.0), inner),
+    if seconds >= AN_HOUR {
+        words::hours_and_minutes(numbers().whole(seconds / AN_HOUR), minutes)
+    } else {
+        words::minutes(minutes)
     }
 }
 
-fn card(app: &Camera) -> Element<Message> {
-    const WIDE: f32 = 300.0;
-    const AROUND_THE_CARD: f32 = 182.0;
-    const LEAST_TALL: f32 = 120.0;
-
-    let Some(camera) = app.lensed() else {
+fn of_the_take(app: &Camera, looking: &Looking) -> Element<Message> {
+    let Some(take) = app.looked_at() else {
         return Element::gap(1.0);
     };
-    let mode = app.used().map(|(_, mode)| *mode);
-    let mut rows = Vec::new();
+    let count = app.takes.len();
+    let place = words::place_of(count, numbers().whole((count - looking.at) as u64));
+    let about = looking.bytes.map_or_else(
+        || place.clone(),
+        |bytes| format!("{place} · {}", sized(bytes)),
+    );
 
-    let cameras = app
-        .cameras
-        .iter()
-        .map(|other| {
-            (
-                other.label.clone(),
-                other.name == camera.name,
-                Message::Chooses(other.name.clone()),
-            )
-        })
-        .collect();
-
-    rows.push(dropped(
-        words::which_camera(),
-        camera.label.clone(),
-        cameras,
-    ));
-
-    if app.films() {
-        rows.push(microphones(app));
-    }
-
-    if let Some(mode) = mode {
-        let pixels = |width: i32, height: i32| words::pixels(height, width);
-        let sizes = sizes_of(&camera.modes)
-            .into_iter()
-            .map(|size| {
-                (
-                    pixels(size.width, size.height),
-                    size == mode.size,
-                    Message::Sized([size.width, size.height]),
-                )
-            })
-            .collect();
-        let rates = rates_of(&camera.modes, mode.size)
-            .into_iter()
-            .map(|rate| {
-                (
-                    words::a_second(rate),
-                    rate == mode.rate.a_second(),
-                    Message::Paced(rate),
-                )
-            })
-            .collect();
-
-        rows.push(dropped(
-            words::size(),
-            pixels(mode.size.width, mode.size.height),
-            sizes,
-        ));
-        rows.push(dropped(
-            words::frames(),
-            words::a_second(mode.rate.a_second()),
-            rates,
-        ));
-    }
-
-    rows.extend(turned(&camera.knobs));
-    rows.push(Element::switch(
-        words::save_mirrored(),
-        app.kept.saves_mirrored,
-        Message::SavesMirrored,
-    ));
-
-    if !camera.knobs.is_empty() {
-        rows.push(Element::answers(vec![Element::Button(Button {
-            text: words::put_back().to_owned(),
-            icon: None,
-            is_main: false,
-            means: Some(Message::PutsBack),
-        })]));
-    }
-
-    let tallest = (app.height - AROUND_THE_CARD).max(LEAST_TALL);
-
-    Element::Floating(
-        grown(app, WIDE),
-        Box::new(Element::around(
-            10.0,
-            10.0,
-            Element::no_taller_than(tallest, "camera card", Element::close(rows)),
-        )),
-    )
-}
-
-fn dropped(name: &str, text: String, choices: Vec<(String, bool, Message)>) -> Element<Message> {
-    let entries: Vec<Entry<Message>> = choices
-        .into_iter()
-        .map(|(text, is_chosen, means)| Entry {
-            means,
-            icon: if is_chosen { Icon::Check } else { Icon::Blank },
-            text,
-            about: String::new(),
-            chords: Vec::new(),
-            marked: None,
-        })
-        .collect();
-
-    Element::setting(
-        name,
-        "",
-        Setting::Drops {
-            text,
-            drops: Drops::Menu(Rc::new(move || vec![entries.clone()])),
-        },
-        None,
-    )
-}
-
-fn microphones(app: &Camera) -> Element<Message> {
-    let chosen = app.microphone();
-    let name = chosen
-        .flatten()
-        .map_or_else(|| common::none().to_owned(), |device| device.name.clone());
-    let choices = app
-        .microphones
-        .iter()
-        .map(|device| {
-            (
-                device.name.clone(),
-                chosen
-                    .flatten()
-                    .is_some_and(|one| one.index == device.index),
-                Message::Listens(Some(device.name.clone())),
-            )
-        })
-        .chain([(
-            common::none().to_owned(),
-            chosen.is_none(),
-            Message::Listens(Some(String::new())),
-        )])
-        .collect();
-
-    dropped(words::microphone(), name, choices)
-}
-
-pub fn share_of(dial: &Dial, value: i32) -> Option<Number> {
-    let Dial::Range { least, most, step } = *dial else {
-        return None;
+    let has_words = app.width >= LEAST_FOR_THE_WORDS * app.text_share;
+    let command = |key, icon, text: &str, tone, means| {
+        Quiet {
+            tone,
+            has_words,
+            ..Quiet::of(key, icon, text, Some(means))
+        }
+        .element()
     };
 
-    let reach = f64::from(most) - f64::from(least);
+    PageHead {
+        name: Element::Text(vde_toolkit::Text {
+            text: take.name(),
+            size: Size::Plain,
+            tone: Tone::Plain,
+            is_bold: true,
+        }),
+        about,
+        ..PageHead::of(
+            "",
+            vec![
+                command(
+                    "copy",
+                    Icon::Copy,
+                    common::copy(),
+                    Tone::Plain,
+                    Message::Copies,
+                ),
+                command(
+                    "show",
+                    Icon::FolderOpen,
+                    words::show_in_folder(),
+                    Tone::Plain,
+                    Message::ShowsInFolder,
+                ),
+                command(
+                    "trash",
+                    Icon::Trash,
+                    words::move_to_bin(),
+                    Tone::Danger,
+                    Message::Bins,
+                ),
+            ],
+        )
+    }
+    .element()
+}
 
-    (reach > 0.0).then(|| Number {
-        value: (f64::from(value) - f64::from(least)) / reach,
-        least: 0.0,
-        most: 1.0,
-        step: (f64::from(step.max(1)) / reach).max(0.01),
-        unit: "%",
-        is_whole: false,
-        is_slid: true,
-        is_said_at_the_end: false,
+fn way_back(app: &Camera) -> Element<Message> {
+    const WIDE: f32 = 72.0;
+    const TALL: f32 = 46.0;
+    const WITH_THE_TEXT: f32 = 20.0;
+    const SIGN: f32 = 16.0;
+    const BETWEEN: f32 = 3.0;
+
+    let told = Element::stacked(vec![
+        in_the_middle(parts::sign(Icon::Camera, SIGN)),
+        Element::gap(BETWEEN),
+        in_the_middle(Element::Text(vde_toolkit::Text {
+            text: words::back().to_owned(),
+            size: Size::Small,
+            ..vde_toolkit::Text::default()
+        })),
+    ]);
+
+    Element::from(Area {
+        ground: Ground::Button,
+        wide: Wide::Fixed(WIDE),
+        least: TALL + (app.text_share - 1.0).max(0.0) * WITH_THE_TEXT,
+        means: Some(Message::Back),
+        ..Area::of("way back", told)
     })
+    .called(words::camera())
 }
 
-pub fn turned_to(dial: &Dial, share: f64) -> i32 {
-    match *dial {
-        Dial::Range { least, most, .. } => {
-            let (least, most) = (f64::from(least), f64::from(most));
+fn small_of_a_take(small: Small, (at, take): (usize, &Take), is_chosen: bool) -> Element<Message> {
+    let name = take.name();
+    let thumb = parts::thumb(small, sign_of(take.sort), is_chosen, None);
 
-            (least + share * (most - least)).round() as i32
-        }
-
-        Dial::Switch | Dial::Choice(_) => share.round() as i32,
-    }
+    Element::from(around_a_thumb(
+        &format!("take: {name}"),
+        Message::LooksAt(at),
+        thumb,
+    ))
+    .called(name)
 }
 
-fn turned(dials: &[(Knob, i32)]) -> Vec<Element<Message>> {
-    const BY_ITSELF: i32 = 3;
-    const BY_ITSELF_TOO: i32 = 0;
-    const BY_HAND: i32 = 1;
+fn strip_below_the_way_back(app: &Camera, looking: &Looking) -> Element<Message> {
+    const BELOW_THE_WAY_BACK: f32 = 8.0;
+    const ABOVE_A_CHOSEN_ONE: f32 = 4.0;
 
-    let dial = |id| dials.iter().find(|(knob, _)| knob.id == id);
-    let slider = |id| {
-        let (knob, value) = dial(id)?;
+    let (takes, thumbs, at) = (Rc::clone(&app.takes), Rc::clone(&app.thumbs), looking.at);
+    let count = takes.len();
 
-        let number = share_of(&knob.dial, *value)?;
-        let dial = knob.dial.clone();
-        let slid = Rc::new(move |share: f64| Message::Turns(id, turned_to(&dial, share)));
+    let many = Element::Many(Many {
+        count,
+        wide: None,
+        tall: parts::TALL_WITH_ITS_RING,
+        is_a_table: true,
+        made: Rc::new(move |place| {
+            let shown = count
+                .checked_sub(place + 1)
+                .and_then(|at| Some((at, takes.get(at)?)));
 
-        Some(Element::Slider(number, slid))
-    };
-    let automatic = |id| {
-        let (knob, value) = dial(id)?;
-
-        let (is_on, turned) = match &knob.dial {
-            Dial::Switch => (*value != 0, i32::from(*value == 0)),
-
-            Dial::Choice(choices) => {
-                let by_itself = [BY_ITSELF, BY_ITSELF_TOO]
-                    .into_iter()
-                    .find(|choice| choices.contains(choice))?;
-                let is_on = *value != BY_HAND;
-
-                (is_on, if is_on { BY_HAND } else { by_itself })
-            }
-
-            Dial::Range { .. } => return None,
-        };
-
-        Some((is_on, Message::Turns(id, turned)))
-    };
-    let mut rows = Vec::new();
-
-    for (name, id, by_itself) in [
-        (common::brightness(), knobs::BRIGHTNESS, None),
-        (
-            words::exposure(),
-            knobs::EXPOSURE,
-            Some(knobs::EXPOSURE_HOW),
-        ),
-        (
-            words::warmth(),
-            knobs::WARMTH,
-            Some(knobs::AUTOMATIC_WARMTH),
-        ),
-        (words::focus(), knobs::FOCUS, Some(knobs::AUTOMATIC_FOCUS)),
-    ] {
-        let by_itself = by_itself.and_then(automatic);
-        let is_by_itself = by_itself.as_ref().is_some_and(|(is_on, _)| *is_on);
-        let slider = slider(id);
-
-        match by_itself {
-            Some((is_on, means)) => {
-                rows.push(Element::setting(
-                    name,
-                    "",
-                    Setting::Several {
-                        options: vec![(words::auto().to_owned(), is_on, means)],
-                    },
-                    None,
-                ));
-
-                if !is_by_itself {
-                    rows.extend(slider);
-                }
-            }
-
-            None => {
-                if let Some(slider) = slider {
-                    rows.push(Element::text(name));
-                    rows.push(slider);
-                }
-            }
-        }
-    }
-
-    rows
-}
-
-fn grown(app: &Camera, wide: f32) -> f32 {
-    const GROWS_BY: f32 = 0.5;
-
-    let wide = wide * (1.0 + (app.text_share - 1.0).max(0.0) * GROWS_BY);
-
-    wide.min(app.width - 2.0 * FROM_THE_EDGES).round()
-}
-
-fn binned(app: &Camera) -> Afloat<Message> {
-    const WIDE: f32 = 360.0;
-
-    let undo = Element::BarButton(BarButton {
-        icon: Some(Icon::Undo),
-        swatch: None,
-        text: common::undo().to_owned(),
-        is_chosen: false,
-        is_main: false,
-        is_small: false,
-        leads: Leads::Nowhere,
-        means: Some(Message::Undoes),
-        menu: None,
+            shown.map_or_else(
+                || Element::gap(1.0),
+                |(one, take)| {
+                    in_the_middle(small_of_a_take(
+                        thumbs.wanted(&take.path),
+                        (one, take),
+                        one == at,
+                    ))
+                },
+            )
+        }),
+        picks: None,
+        naming: None,
+        named: None,
     });
 
-    Afloat {
-        place: at_the_head(),
-        inner: Element::Floating(
-            grown(app, WIDE),
-            Box::new(Element::around(
-                8.0,
-                0.0,
-                Element::row(vec![
-                    Element::text(words::moved_to_bin()),
-                    Element::Spread,
-                    undo,
-                ]),
-            )),
+    Element::stacked(vec![
+        Element::gap(TOP_OF_THE_RAIL),
+        in_the_middle(way_back(app)),
+        Element::gap(BELOW_THE_WAY_BACK - ABOVE_A_CHOSEN_ONE),
+        Element::scrolled("strip", many),
+    ])
+}
+
+fn strip_beside_the_way_back(app: &Camera, looking: &Looking) -> Element<Message> {
+    const AROUND_THE_ONE: usize = 24;
+    const AS_MUCH_AS_ITS_BAR: f32 = 9.0;
+
+    let count = app.takes.len();
+    let shown = count.saturating_sub(looking.at + 1);
+    let from = shown.saturating_sub(AROUND_THE_ONE);
+
+    let until = (shown + AROUND_THE_ONE).min(count);
+    let all = (from..until)
+        .filter_map(|place| {
+            let at = count.checked_sub(place + 1)?;
+            let take = app.takes.get(at)?;
+            let small = app.thumbs.wanted(&take.path);
+
+            Some(small_of_a_take(small, (at, take), at == looking.at))
+        })
+        .collect();
+
+    Element::with_room(
+        Room {
+            before: ASIDE,
+            ..Room::default()
+        },
+        Element::apart(
+            8,
+            vec![
+                way_back(app),
+                Element::with_room(
+                    Room {
+                        above: AS_MUCH_AS_ITS_BAR,
+                        ..Room::default()
+                    },
+                    Element::sideways("strip", Element::apart(0, all)),
+                ),
+            ],
         ),
-    }
+    )
 }
 
 fn looked(app: &Camera, looking: &Looking) -> Element<Message> {
-    let tool = |icon, name: &str, means| Tool::of(icon, "", Some(means)).told(name);
-    let head = Element::Tools(Box::new(Tools {
-        main: None,
-        groups: vec![
-            vec![Tool::of(Icon::Back, words::camera(), Some(Message::Back))],
-            vec![
-                tool(Icon::Copy, common::copy(), Message::Copies),
-                tool(
-                    Icon::Folder,
-                    words::show_in_folder(),
-                    Message::ShowsInFolder,
-                ),
-                tool(Icon::Trash, words::move_to_bin(), Message::Bins),
-            ],
-        ],
-        at_the_end: Vec::new(),
-    }));
     let is_film = app.looked_at().is_some_and(|take| take.sort == Sort::Film);
-    let body = if is_film {
-        let name = app
-            .looked_at()
-            .map(crate::takes::Take::name)
-            .unwrap_or_default();
-        let open = Element::Button(Button {
-            text: common::open().to_owned(),
-            icon: Some(Icon::Play),
-            is_main: true,
-            means: Some(Message::Opens),
-        });
+    let mut afloat = Vec::new();
 
-        Element::column(vec![
-            Element::Spread,
+    if is_film && looking.picture.is_some() {
+        afloat.push(Afloat {
+            place: amid(),
+            inner: Slab {
+                ground: SlabGround::Bar,
+                corner: 29.0,
+                around: Room::default(),
+                inner: plays(),
+            }
+            .into(),
+        });
+    }
+
+    let seen = if is_film && looking.picture.is_none() {
+        let name = app.looked_at().map(Take::name).unwrap_or_default();
+
+        Element::stacked(vec![
+            free_room(),
             Element::Hollow(Icon::Strip, name, String::new()),
-            Element::row(vec![Element::Spread, open, Element::Spread]),
-            Element::Spread,
+            in_the_middle(Element::main_button(common::open(), Message::Opens)),
+            free_room(),
         ])
     } else {
         parts::looked(looking.picture.clone(), Rc::clone(&app.gives_lies))
     };
-    let mut afloat = Vec::new();
 
-    if app.hint.is_some() && !is_film {
-        afloat.push(Afloat {
-            place: at_the_head(),
-            inner: Element::Floating(
-                440.0,
-                Box::new(Element::around(
-                    8.0,
-                    2.0,
-                    Element::Centred(vde_toolkit::Text {
-                        text: words::drag_hint().to_owned(),
-                        ..vde_toolkit::Text::default()
-                    }),
-                )),
-            ),
-        });
+    if app.hint.is_some() && !is_film && app.binned.is_none() {
+        afloat.push(note(
+            "hint",
+            vec![Element::text(words::drag_hint())],
+            BESIDE_WORDS,
+        ));
     }
 
-    if app.binned.is_some() {
-        afloat.push(binned(app));
-    }
-
-    Element::framed(Frame {
-        aside: None,
-        head: Some(head),
-        body: body.under(afloat),
-        foot: None,
-    })
+    afloat.extend(binned(app));
+    seen.under(afloat)
 }
 
-fn amid(inner: Element<Message>) -> Afloat<Message> {
+fn plays() -> Element<Message> {
+    Element::from(Area {
+        wide: Wide::Snug,
+        means: Some(Message::Opens),
+        ..Area::of("plays", parts::plays())
+    })
+    .called(common::open())
+}
+
+fn note(key: &str, parts: Vec<Element<Message>>, after: f32) -> Afloat<Message> {
+    const CORNER: f32 = 10.0;
+    const TALL: f32 = 38.0;
+    const BETWEEN: u16 = 14;
+
+    let inner = Area {
+        wide: Wide::Snug,
+        least: TALL,
+        ..Area::of(key, Element::apart(BETWEEN, parts))
+    };
+    let slab = Slab {
+        ground: SlabGround::Raised,
+        corner: CORNER,
+        around: Room {
+            before: BESIDE_WORDS,
+            after,
+            ..Room::default()
+        },
+        inner: inner.into(),
+    };
+
     Afloat {
-        place: Rc::new(|over: Rect, size: (f32, f32), _: &Measure| {
-            (
-                over.x + (over.width - size.0) / 2.0,
-                over.y + (over.height - size.1) / 2.0,
-            )
-        }),
-        inner,
+        place: at_the_foot(),
+        inner: slab.into(),
     }
+}
+
+fn binned(app: &Camera) -> Option<Afloat<Message>> {
+    const BESIDE_THE_BUTTON: f32 = 6.0;
+
+    app.binned.as_ref()?;
+
+    let undo = Quiet::of("undo", Icon::Undo, common::undo(), Some(Message::Undoes)).element();
+
+    Some(note(
+        "moved to trash",
+        vec![Element::text(words::moved_to_bin()), undo],
+        BESIDE_THE_BUTTON,
+    ))
+}
+
+fn amid() -> Placing {
+    Rc::new(|over: Rect, size: (f32, f32), _: &Measure| {
+        (
+            over.x + (over.width - size.0) / 2.0,
+            over.y + (over.height - size.1) / 2.0,
+        )
+    })
 }
 
 fn at_the_foot() -> Placing {
+    const ABOVE_THE_FOOT: f32 = 14.0;
+
     Rc::new(|over: Rect, size: (f32, f32), measure: &Measure| {
         (
             over.x + (over.width - size.0) / 2.0,
-            over.bottom() - measure.of(FROM_THE_EDGES) - size.1,
+            over.bottom() - measure.of(ABOVE_THE_FOOT) - size.1,
         )
-    })
-}
-
-fn at_the_head() -> Placing {
-    Rc::new(|over: Rect, size: (f32, f32), measure: &Measure| {
-        (
-            over.x + (over.width - size.0) / 2.0,
-            over.y + measure.of(FROM_THE_EDGES),
-        )
-    })
-}
-
-fn at_the_head_end() -> Placing {
-    Rc::new(|over: Rect, size: (f32, f32), measure: &Measure| {
-        let from = measure.of(FROM_THE_EDGES);
-
-        (over.right() - from - size.0, over.y + from)
     })
 }

@@ -1,7 +1,8 @@
 use std::{
     any::Any,
     cell::Cell,
-    env,
+    collections::VecDeque,
+    env, fs,
     path::{Path, PathBuf},
     process::{Command as Process, Stdio},
     rc::Rc,
@@ -16,9 +17,10 @@ use vde_status::Device;
 use vde_stream::Mode;
 use vde_toolkit::{
     About, App, Command, Desk, Element, Heeded, Input, Leaf, OwnAsked, OwnSettings, Resting,
-    SettingsTab, Stepping, TitleButton,
+    SettingsTab, Stepping, Stroke, TitleButton, TitleWord,
     config::Settings,
     sheet::Change,
+    soft_graph,
     wayland::{Files, PointerButton},
     widgets::{Entry, Icon, Measure, Rect},
 };
@@ -27,15 +29,19 @@ use vde_work::{Bin, Done, Going, Work};
 
 use crate::{
     choosing::chosen_mode,
+    dials::{self, Control, turned_to},
     eye::{Frame, Lensed, Order, Sight},
     filming::{Film, Reached, Running, as_saved, can_film, room_beside},
     kept::{Kept, OfACamera},
+    parts::Warmths,
     takes::{Folders, Sort, THUMB_WIDE, Take, made_small},
-    view, words,
+    thumbs::{Small, Thumbs, still_of_a_film},
+    values, view, words,
     world::{Sees, World},
 };
 
 const LOOKED_WIDE: u32 = 2560;
+const HEARD: usize = 48;
 
 #[derive(Clone, Debug)]
 pub enum Message {
@@ -52,21 +58,27 @@ pub enum Message {
     Taken(Result<(Take, Picture), String>),
     Films(bool),
     Times,
+    TimesBy(u32),
     Mirrors,
-    Card,
     Chooses(String),
     Sized([i32; 2]),
     Paced(u32),
     Listens(Option<String>),
     SavesMirrored,
     Turns(u32, i32),
+    Slides(u32, i32),
+    Strokes(u32, Stroke),
     PutsBack,
+    PutsBackOne(dials::Sort),
     Silences,
     Filming(Reached),
     AsksAgain,
     TriesAgain,
     UsesAnother,
     Looks,
+    LooksAt(usize),
+    Small(PathBuf, Small),
+    Weighed(PathBuf, u64),
     Goes(isize),
     Back,
     Opens,
@@ -114,7 +126,9 @@ pub struct Filmed {
     pub begun: Instant,
     pub bytes: u64,
     pub left: Option<Duration>,
-    pub loudness: f32,
+    pub heard: VecDeque<f32>,
+    pub heard_at: Instant,
+    pub curve: soft_graph::Kept,
     pub is_silent: bool,
     pub is_ending: bool,
     pub is_unplugged: bool,
@@ -124,6 +138,7 @@ pub struct Filmed {
 pub struct Looking {
     pub at: usize,
     pub picture: Option<Picture>,
+    pub bytes: Option<u64>,
 }
 
 pub struct Camera {
@@ -134,7 +149,9 @@ pub struct Camera {
     pub frame: Option<Frame>,
     pub counting: Option<Counting>,
     pub filmed: Option<Filmed>,
-    pub takes: Vec<Take>,
+    pub takes: Rc<Vec<Take>>,
+    pub thumbs: Rc<Thumbs>,
+    pub warmths: Warmths,
     pub is_listed: bool,
     pub thumb: Option<Picture>,
     pub looking: Option<Looking>,
@@ -144,7 +161,6 @@ pub struct Camera {
     pub own: OwnSettings,
     pub icons: (Option<Picture>, Option<Picture>),
     pub can_film: bool,
-    pub shows_the_card: bool,
     pub is_dimmed: bool,
     pub width: f32,
     pub height: f32,
@@ -154,6 +170,7 @@ pub struct Camera {
     eye: Option<Box<dyn Sees>>,
     keeper: Option<Resting<Kept>>,
     listening: Option<Box<dyn Any>>,
+    film_seen: Option<(PathBuf, Picture)>,
     used: Option<(String, Mode)>,
     turned: Option<String>,
     pressed_at: Option<(f32, f32)>,
@@ -162,6 +179,19 @@ pub struct Camera {
     is_seen: bool,
     is_full_screen: bool,
     is_closing: bool,
+}
+
+impl Filmed {
+    fn hears(&mut self, loudness: f32) {
+        const EVERY: Duration = Duration::from_millis(100);
+
+        if self.heard_at.elapsed() >= EVERY {
+            self.heard_at = Instant::now();
+            self.heard.pop_front();
+            self.heard
+                .push_back(if self.is_silent { 0.0 } else { loudness });
+        }
+    }
 }
 
 impl From<OwnAsked> for Message {
@@ -203,7 +233,9 @@ impl Camera {
             frame: None,
             counting: None,
             filmed: None,
-            takes: Vec::new(),
+            takes: Rc::default(),
+            thumbs: Rc::default(),
+            warmths: Warmths::default(),
             is_listed: false,
             thumb: None,
             looking: None,
@@ -213,16 +245,16 @@ impl Camera {
             own: OwnSettings::new(),
             icons: (None, None),
             can_film: false,
-            shows_the_card: false,
             is_dimmed: false,
-            width: 920.0,
-            height: 552.0,
+            width: 1052.0,
+            height: 594.0,
             text_share: 1.0,
             gives_lies: Rc::default(),
             world,
             eye: None,
             keeper,
             listening: None,
+            film_seen: None,
             used: None,
             turned: None,
             pressed_at: None,
@@ -242,6 +274,20 @@ impl Camera {
 
     pub const fn used(&self) -> Option<&(String, Mode)> {
         self.used.as_ref()
+    }
+
+    pub fn control(&self, sort: dials::Sort) -> Option<Control> {
+        Control::of(sort, &self.lensed()?.knobs)
+    }
+
+    pub fn is_narrow(&self) -> bool {
+        const NARROW_BELOW: f32 = 640.0;
+
+        self.width < NARROW_BELOW
+    }
+
+    pub const fn is_dead(&self) -> bool {
+        !matches!(self.stage, Stage::Live | Stage::Starting | Stage::Asking)
     }
 
     pub fn films(&self) -> bool {
@@ -326,6 +372,7 @@ impl Camera {
 
         if is_another {
             self.turned = None;
+            self.frame = None;
 
             if self.is_filming() {
                 self.ends_the_film();
@@ -397,10 +444,7 @@ impl Camera {
                 }
             }
 
-            Sight::Starting => {
-                self.stage = Stage::Starting;
-                self.frame = None;
-            }
+            Sight::Starting => self.stage = Stage::Starting,
 
             Sight::Frame => self.takes_the_newest(),
 
@@ -458,8 +502,6 @@ impl Camera {
         if self.stage != Stage::Live || self.looking.is_some() {
             return;
         }
-
-        self.shows_the_card = false;
 
         if self.kept.timer == 0 {
             self.shoots(desk);
@@ -561,7 +603,9 @@ impl Camera {
             begun: Instant::now(),
             bytes: 0,
             left: None,
-            loudness: 0.0,
+            heard: VecDeque::from([0.0; HEARD]),
+            heard_at: Instant::now(),
+            curve: soft_graph::Kept::default(),
             is_silent: false,
             is_ending: false,
             is_unplugged: false,
@@ -586,7 +630,8 @@ impl Camera {
                 loudness,
             } => {
                 if let Some(filmed) = &mut self.filmed {
-                    (filmed.bytes, filmed.left, filmed.loudness) = (bytes, left, loudness);
+                    (filmed.bytes, filmed.left) = (bytes, left);
+                    filmed.hears(loudness);
                 }
 
                 return;
@@ -605,9 +650,9 @@ impl Camera {
                     desk.say(words::unplugged_film_saved());
                 }
 
-                self.thumb = Some(thumb);
-                self.takes.retain(|take| take.path != path);
-                self.takes.push(Take {
+                self.thumb = Some(made_small(&thumb.copied()));
+                self.film_seen = Some((path.clone(), thumb));
+                self.keeps_the_take(Take {
                     path,
                     sort: Sort::Film,
                 });
@@ -637,17 +682,26 @@ impl Camera {
         let at_first = self
             .last()
             .filter(|last| **last == take)
-            .and_then(|_| self.thumb.clone());
+            .and_then(|_| self.thumb.clone())
+            .or_else(|| self.thumbs.wanted(&take.path).picture);
+        let film_seen = self
+            .film_seen
+            .as_ref()
+            .filter(|(path, _)| *path == take.path)
+            .map(|(_, seen)| seen.clone());
+
+        let is_seen_already = film_seen.is_some();
 
         self.counting = None;
-        self.shows_the_card = false;
         self.looking = Some(Looking {
             at,
-            picture: at_first,
+            picture: film_seen.or(at_first),
+            bytes: None,
         });
+        weigh(take.path.clone(), desk);
 
-        if take.sort == Sort::Photo {
-            draw_from_the_disk(take.path, LOOKED_WIDE, desk);
+        if !is_seen_already {
+            draw_from_the_disk(take, LOOKED_WIDE, desk);
         }
 
         desk.renew_the_commands();
@@ -671,6 +725,7 @@ impl Camera {
     fn goes_back(&mut self, desk: &mut Desk<Message>) {
         self.looking = None;
         self.hint = None;
+        self.thumbs.forgets();
         self.takes_the_newest();
         desk.renew_the_commands();
     }
@@ -732,16 +787,14 @@ impl Camera {
         let looked_at = self.looked_at().cloned();
         let last_before = self.takes.last().cloned();
 
-        self.takes = takes;
+        self.takes = Rc::new(takes);
         self.is_listed = true;
 
         if self.takes.last() != last_before.as_ref() {
             self.thumb = None;
 
-            if let Some(last) = self.takes.last()
-                && last.sort == Sort::Photo
-            {
-                draw_from_the_disk(last.path.clone(), THUMB_WIDE as u32, desk);
+            if let Some(last) = self.takes.last() {
+                draw_from_the_disk(last.clone(), THUMB_WIDE as u32, desk);
             }
         }
 
@@ -757,7 +810,7 @@ impl Camera {
                 }
 
                 None if self.takes.is_empty() => self.goes_back(desk),
-                None => self.looks_at(before.min(self.takes.len() - 1), desk),
+                None => self.looks_at(before.saturating_sub(1).min(self.takes.len() - 1), desk),
             }
         }
 
@@ -767,6 +820,7 @@ impl Camera {
     fn has_drawn(&mut self, path: &Path, picture: Option<Picture>) {
         if self.looked_at().is_some_and(|take| take.path == path)
             && let Some(looking) = &mut self.looking
+            && picture.is_some()
         {
             looking.picture.clone_from(&picture);
         }
@@ -774,7 +828,8 @@ impl Camera {
         if self.last().is_some_and(|take| take.path == path)
             && let Some(picture) = picture
         {
-            self.thumb.get_or_insert(picture);
+            self.thumb
+                .get_or_insert_with(|| made_small(&picture.copied()));
         }
     }
 
@@ -801,13 +856,90 @@ impl Camera {
         })));
     }
 
-    fn cycles_the_timer(&mut self) {
-        self.kept.timer = match self.kept.timer {
-            0 => 3,
-            3 => 10,
-            _ => 0,
-        };
+    fn times_by(&mut self, seconds: u32) {
+        self.kept.timer = seconds;
         self.keeps();
+    }
+
+    fn cycles_the_timer(&mut self) {
+        let next = values::TIMES
+            .into_iter()
+            .find(|time| *time > self.kept.timer)
+            .unwrap_or_default();
+
+        self.times_by(next);
+    }
+
+    fn turns(&mut self, knob: u32, value: i32) {
+        self.turns_in_the_picture(knob, value);
+        self.order(Order::Turn(knob, value));
+        self.of_the_camera(|of| of.turns(knob, value));
+    }
+
+    fn slides(&mut self, knob: u32, value: i32) {
+        let by_itself = dials::Sort::that_turns(knob)
+            .and_then(|sort| self.control(sort))
+            .and_then(|control| control.by_itself)
+            .filter(|by_itself| by_itself.is_on);
+
+        if let Some(by_itself) = by_itself {
+            self.turns(by_itself.id, by_itself.off);
+        }
+
+        self.turns(knob, value);
+    }
+
+    fn strokes(&mut self, knob: u32, stroke: Stroke) {
+        let (Stroke::Begins { across, .. } | Stroke::Goes { across, .. }) = stroke else {
+            return;
+        };
+        let control = dials::Sort::that_turns(knob).and_then(|sort| self.control(sort));
+
+        if let Some(control) = control {
+            let share = f64::from(across.clamp(0.0, 1.0));
+
+            self.slides(knob, turned_to(&control.dial, share));
+        }
+    }
+
+    fn keeps_the_take(&mut self, take: Take) {
+        let takes = Rc::make_mut(&mut self.takes);
+
+        takes.retain(|known| known.path != take.path);
+        takes.push(take);
+    }
+
+    fn learns_a_small_one(&self, path: PathBuf, mut small: Small) {
+        if small.picture.is_none()
+            && let Some((filmed, seen)) = &self.film_seen
+            && *filmed == path
+        {
+            small.picture = Some(made_small(&seen.copied()));
+        }
+
+        self.thumbs.learns(path, small);
+    }
+
+    fn puts_back_one(&mut self, sort: dials::Sort) {
+        let Some(camera) = self.lensed() else {
+            return;
+        };
+        let usual: Vec<(u32, i32)> = camera
+            .knobs
+            .iter()
+            .map(|(knob, _)| (knob.id, knob.usual))
+            .filter(|(id, _)| *id == sort.id() || Some(*id) == sort.by_itself())
+            .collect();
+
+        for (knob, value) in &usual {
+            self.turns_in_the_picture(*knob, *value);
+            self.order(Order::Turn(*knob, *value));
+        }
+
+        self.of_the_camera(|of| {
+            of.knobs
+                .retain(|(known, _)| usual.iter().all(|(knob, _)| knob != known));
+        });
     }
 
     fn puts_back(&mut self) {
@@ -889,9 +1021,7 @@ impl Camera {
             return Heeded::Anew;
         }
 
-        if self.shows_the_card {
-            self.shows_the_card = false;
-        } else if self.looking.is_some() {
+        if self.looking.is_some() {
             self.goes_back(desk);
         } else if self.is_full_screen {
             self.fills_the_screen(desk);
@@ -947,13 +1077,20 @@ impl Camera {
                 Heeded::Anew
             }
 
-            Key::Left if self.looking.is_some() => {
-                desk.post().send(Message::Goes(-onwards));
+            Key::Enter | Key::Letter(' ') if !self.is_walking => {
+                self.opens_the_take(desk);
                 Heeded::Anew
             }
 
-            Key::Right if self.looking.is_some() => {
-                desk.post().send(Message::Goes(onwards));
+            Key::Left | Key::Right | Key::Up | Key::Down if self.looking.is_some() => {
+                let by = match event.key {
+                    Key::Left => -onwards,
+                    Key::Right => onwards,
+                    Key::Up => -1,
+                    _ => 1,
+                };
+
+                desk.post().send(Message::Goes(by));
                 Heeded::Anew
             }
 
@@ -1027,53 +1164,120 @@ impl Camera {
             return Vec::new();
         }
 
-        let entry = |icon, text: &str, means| Entry {
-            means,
-            icon,
-            text: text.to_owned(),
-            about: String::new(),
-            chords: Vec::new(),
-            marked: None,
+        let entry = |icon, text: &str, means, chord: Option<Chord>| Entry {
+            chords: chord.iter().map(ToString::to_string).collect(),
+            ..values::entry(icon, text, means)
         };
+        let alone = |key| Some(Chord::new(Modifiers::NONE, key));
+
         let open = if self.looking.is_none() {
-            entry(Icon::Image, common::open(), Message::Looks)
+            entry(
+                Icon::Open,
+                common::open(),
+                Message::Looks,
+                alone(Key::Letter('l')),
+            )
         } else {
-            entry(Icon::Open, common::open(), Message::Opens)
+            entry(
+                Icon::Open,
+                common::open(),
+                Message::Opens,
+                alone(Key::Enter),
+            )
         };
 
         vec![
             vec![
                 open,
-                entry(Icon::Copy, common::copy(), Message::Copies),
                 entry(
-                    Icon::Folder,
+                    Icon::Copy,
+                    common::copy(),
+                    Message::Copies,
+                    Some(Chord::new(Modifiers::CONTROL, Key::Letter('c'))),
+                ),
+                entry(
+                    Icon::FolderOpen,
                     words::show_in_folder(),
                     Message::ShowsInFolder,
+                    None,
                 ),
             ],
-            vec![entry(Icon::Trash, words::move_to_bin(), Message::Bins)],
+            vec![entry(
+                Icon::Trash,
+                words::move_to_bin(),
+                Message::Bins,
+                alone(Key::Delete),
+            )],
         ]
     }
 
+    fn cameras_and_microphones(&self) -> Vec<Vec<Entry<Message>>> {
+        let used = self.used.as_ref().map(|(name, _)| name);
+        let cameras = self
+            .cameras
+            .iter()
+            .map(|camera| {
+                values::one_of_them(
+                    camera.label.clone(),
+                    Some(&camera.name) == used,
+                    Message::Chooses(camera.name.clone()),
+                )
+            })
+            .collect();
+
+        if !self.films() {
+            return vec![cameras];
+        }
+
+        let chosen = self.microphone();
+        let microphones = self
+            .microphones
+            .iter()
+            .map(|device| {
+                values::one_of_them(
+                    device.name.clone(),
+                    chosen
+                        .flatten()
+                        .is_some_and(|one| one.index == device.index),
+                    Message::Listens(Some(device.name.clone())),
+                )
+            })
+            .chain([values::one_of_them(
+                words::no_microphone().to_owned(),
+                chosen.is_none(),
+                Message::Listens(Some(String::new())),
+            )])
+            .collect();
+
+        vec![cameras, microphones]
+    }
+
     fn app_menu(&self) -> Vec<Vec<Entry<Message>>> {
-        vec![vec![
-            Entry {
-                means: Message::Own(OwnAsked::Open),
-                icon: Icon::Settings,
-                text: common::settings().to_owned(),
-                about: String::new(),
-                chords: vec![Chord::new(Modifiers::CONTROL, Key::Letter(',')).to_string()],
-                marked: None,
-            },
-            Entry {
-                means: Message::About,
-                icon: Icon::Info,
-                text: words::about().to_owned(),
-                about: String::new(),
-                chords: Vec::new(),
-                marked: None,
-            },
-        ]]
+        let can_be_put_back = self.lensed().is_some_and(|camera| !camera.knobs.is_empty());
+        let saves_mirrored = values::one_of_them(
+            words::save_mirrored().to_owned(),
+            self.kept.saves_mirrored,
+            Message::SavesMirrored,
+        );
+        let put_back = values::entry(Icon::Undo, words::put_back(), Message::PutsBack);
+
+        vec![
+            [Some(saves_mirrored), can_be_put_back.then_some(put_back)]
+                .into_iter()
+                .flatten()
+                .collect(),
+            vec![
+                Entry {
+                    chords: vec![Chord::new(Modifiers::CONTROL, Key::Letter(',')).to_string()],
+                    ..values::entry(
+                        Icon::Settings,
+                        common::settings(),
+                        Message::Own(OwnAsked::Open),
+                    )
+                },
+                values::entry(Icon::Info, words::about(), Message::About),
+            ],
+        ]
     }
 }
 
@@ -1081,8 +1285,7 @@ impl App for Camera {
     type Message = Message;
 
     fn title(&self) -> String {
-        self.looked_at()
-            .map_or_else(|| words::camera().to_owned(), Take::name)
+        words::camera().to_owned()
     }
 
     fn icon(&self) -> Option<Picture> {
@@ -1099,8 +1302,8 @@ impl App for Camera {
 
     fn size(&self) -> Size {
         Size {
-            width: 920,
-            height: 552,
+            width: 1052,
+            height: 628,
         }
     }
 
@@ -1166,6 +1369,11 @@ impl App for Camera {
 
         self.finds_the_takes(desk);
         desk.give_the_keys_to_an_area(view::SHUTTER);
+
+        let post = desk.post();
+
+        self.thumbs
+            .begin(move |path, small| post.send(Message::Small(path, small)));
     }
 
     fn comes_into_sight(&mut self, is_seen: bool, _: &mut Desk<Message>) {
@@ -1194,7 +1402,7 @@ impl App for Camera {
     }
 
     fn title_buttons(&self) -> Vec<TitleButton<Message>> {
-        if self.own.is_in_front() || self.looking.is_some() {
+        if self.own.is_in_front() {
             return Vec::new();
         }
 
@@ -1212,6 +1420,33 @@ impl App for Camera {
         ]
     }
 
+    fn title_word(&self) -> Option<TitleWord<Message>> {
+        let camera = self
+            .lensed()
+            .filter(|_| !self.own.is_in_front())
+            .filter(|_| {
+                !matches!(
+                    self.stage,
+                    Stage::Asking | Stage::Refused | Stage::Unreachable | Stage::NoCamera
+                )
+            })?;
+        let menu = (!self.is_filming()).then(|| values::menu_of(self.cameras_and_microphones()));
+
+        Some(TitleWord {
+            text: camera.label.clone(),
+            told: words::which_camera().to_owned(),
+            menu,
+        })
+    }
+
+    fn opens_above(&self) -> Option<f32> {
+        (!self.own.is_in_front()).then_some(values::ABOVE_THE_LINE)
+    }
+
+    fn is_of_cards(&self, leaf: &str) -> bool {
+        leaf == values::MORE || dials::Sort::of_the_leaf(leaf).is_some()
+    }
+
     fn has_settings(&self) -> bool {
         true
     }
@@ -1225,7 +1460,7 @@ impl App for Camera {
     }
 
     fn leaf(&self, name: &str) -> Option<Leaf<Message>> {
-        self.own.leaf(name)
+        self.own.leaf(name).or_else(|| values::leaf(self, name))
     }
 
     fn leaf_turned(&mut self, _: &'static str, is_open: bool, _: &mut Desk<Message>) {
@@ -1286,12 +1521,6 @@ impl App for Camera {
                     words::mirror(),
                     Message::Mirrors,
                     letter('m'),
-                ),
-                command(
-                    Icon::Sliders,
-                    words::camera_settings(),
-                    Message::Card,
-                    letter('s'),
                 ),
             ]);
 
@@ -1381,8 +1610,7 @@ impl App for Camera {
             Message::Brightens => self.is_dimmed = false,
 
             Message::Taken(Ok((take, thumb))) => {
-                self.takes.retain(|known| known.path != take.path);
-                self.takes.push(take);
+                self.keeps_the_take(take);
                 self.thumb = Some(thumb);
                 desk.renew_the_commands();
             }
@@ -1394,17 +1622,12 @@ impl App for Camera {
 
             Message::Films(takes_films) => self.takes_films(takes_films, desk),
             Message::Times => self.cycles_the_timer(),
+            Message::TimesBy(seconds) => self.times_by(seconds),
 
             Message::Mirrors => {
                 self.kept.is_mirrored = !self.kept.is_mirrored;
                 self.keeps();
                 self.order(Order::Mirrored(self.kept.is_mirrored));
-            }
-
-            Message::Card => {
-                if !self.is_filming() && self.lensed().is_some() {
-                    self.shows_the_card = !self.shows_the_card;
-                }
             }
 
             Message::Chooses(camera) => {
@@ -1432,13 +1655,11 @@ impl App for Camera {
                 self.keeps();
             }
 
-            Message::Turns(knob, value) => {
-                self.turns_in_the_picture(knob, value);
-                self.order(Order::Turn(knob, value));
-                self.of_the_camera(|of| of.turns(knob, value));
-            }
-
+            Message::Turns(knob, value) => self.turns(knob, value),
+            Message::Slides(knob, value) => self.slides(knob, value),
+            Message::Strokes(knob, stroke) => self.strokes(knob, stroke),
             Message::PutsBack => self.puts_back(),
+            Message::PutsBackOne(sort) => self.puts_back_one(sort),
 
             Message::Silences => {
                 if let Some(filmed) = &mut self.filmed {
@@ -1479,10 +1700,30 @@ impl App for Camera {
                 }
             }
 
+            Message::LooksAt(at) => {
+                if self
+                    .looking
+                    .as_ref()
+                    .is_some_and(|looking| looking.at != at)
+                {
+                    self.looks_at(at, desk);
+                }
+            }
+
+            Message::Small(path, small) => self.learns_a_small_one(path, small),
+
+            Message::Weighed(path, bytes) => {
+                if self.looked_at().is_some_and(|take| take.path == path)
+                    && let Some(looking) = &mut self.looking
+                {
+                    looking.bytes = Some(bytes);
+                }
+            }
+
             Message::Goes(by) => {
                 if let Some(at) = self.looking.as_ref().map(|looking| looking.at) {
                     let next = at
-                        .saturating_add_signed(by)
+                        .saturating_add_signed(-by)
                         .min(self.takes.len().saturating_sub(1));
 
                     if next != at {
@@ -1575,16 +1816,31 @@ fn after(time: Duration, message: Message, desk: &Desk<Message>) {
     });
 }
 
-fn draw_from_the_disk(path: PathBuf, side: u32, desk: &Desk<Message>) {
+fn draw_from_the_disk(take: Take, side: u32, desk: &Desk<Message>) {
     let post = desk.post();
 
     thread::spawn(move || {
-        let picture = vde_picture::preview(&path, side, false)
-            .inspect_err(|error| eprintln!("vde-camera: {}: {error}", path.display()))
-            .ok()
-            .map(Picture::from);
+        let Take { path, sort } = take;
+
+        let picture = match sort {
+            Sort::Photo => vde_picture::preview(&path, side, false)
+                .inspect_err(|error| eprintln!("vde-camera: {}: {error}", path.display()))
+                .ok()
+                .map(Picture::from),
+            Sort::Film => still_of_a_film(&path, side),
+        };
 
         post.send(Message::Drawn(path, picture))
+    });
+}
+
+fn weigh(path: PathBuf, desk: &Desk<Message>) {
+    let post = desk.post();
+
+    thread::spawn(move || {
+        if let Ok(about) = fs::metadata(&path) {
+            post.send(Message::Weighed(path, about.len()));
+        }
     });
 }
 
@@ -1606,7 +1862,7 @@ fn open_the_folder(folder: PathBuf, desk: &Desk<Message>) {
     let post = desk.post();
 
     thread::spawn(move || {
-        if let Err(error) = std::fs::create_dir_all(&folder) {
+        if let Err(error) = fs::create_dir_all(&folder) {
             eprintln!("vde-camera: {}: {error}", folder.display());
         }
 

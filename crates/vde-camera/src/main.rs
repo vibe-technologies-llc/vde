@@ -1,6 +1,7 @@
 mod app;
 mod choosing;
 mod develop;
+mod dials;
 mod error;
 mod eye;
 mod filming;
@@ -10,9 +11,13 @@ mod parts;
 #[cfg(test)]
 mod pictures;
 mod portal;
+#[cfg(test)]
+mod speed;
 mod takes;
 #[cfg(test)]
 mod tests;
+mod thumbs;
+mod values;
 mod view;
 mod words;
 mod world;

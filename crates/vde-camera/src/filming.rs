@@ -20,11 +20,12 @@ use crate::{
     develop::mirror,
     error::{Error, Result},
     eye::Frame,
-    takes::{made_small, room_in},
+    takes::{no_wider_than, room_in},
 };
 
 const AT_MOST_A_SECOND: u32 = 60;
 const KEPT_FREE: u64 = 200 << 20;
+const SEEN_WIDE: i32 = 1280;
 
 pub trait Codes {
     fn size(&self) -> Size;
@@ -208,10 +209,11 @@ impl Film {
         let coder = (self.coders)(first.picture.size)?;
         let place = self.place.take().ok_or(Error::NothingSeen)?;
         let path = place()?;
-        let thumb = made_small(&Pixels {
+        let first_seen = Pixels {
             size: first.picture.size,
             bytes: as_saved(first, self.is_saved_mirrored).into_owned(),
-        });
+        };
+        let thumb = no_wider_than(SEEN_WIDE, &first_seen);
         let microphones = Microphones::of(std::mem::take(&mut self.ears))?;
 
         let writer = Writer::begin(
