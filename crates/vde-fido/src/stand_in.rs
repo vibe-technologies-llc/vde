@@ -220,7 +220,8 @@ impl SoftKey {
 
             assert!(
                 !self.0.changed.wait_until(&mut state, until).timed_out(),
-                "never asked {wanted:?} {times} times"
+                "never asked {wanted:?} {times} times, only {:?}",
+                state.as_ref().map(|state| &state.asked)
             );
         }
     }

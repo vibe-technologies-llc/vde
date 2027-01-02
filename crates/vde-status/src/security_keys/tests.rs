@@ -247,6 +247,7 @@ fn a_screen_that_rests_calls_the_key_off_and_looks_for_none_until_it_wakes() {
     let watched = Watched::of(rack, &kept);
 
     watched.sees(KeyStands::Awaits(Proves::Touch));
+    soft.waits_to_be_asked(TOUCH, 1);
     watched.watching.rests(true);
     watched.sees(KeyStands::Silent);
     soft.waits_to_be_asked(Asked::ToStop, 1);
@@ -278,6 +279,7 @@ fn what_is_let_go_of_calls_the_key_off() {
     let watched = Watched::of(rack, &kept);
 
     watched.sees(KeyStands::Awaits(Proves::Touch));
+    soft.waits_to_be_asked(TOUCH, 1);
 
     drop(watched.watching);
 
