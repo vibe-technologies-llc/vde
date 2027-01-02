@@ -54,7 +54,11 @@ pub fn worn() -> Arc<dyn Fn(&str) + Send + Sync> {
         while let Ok(person) = heard.recv() {
             let latest = heard.try_iter().last().unwrap_or(person);
 
-            if let Err(error) = Settings::wears_the_look_in(&look_of(&latest), false) {
+            let Some(look) = look_of(&latest) else {
+                continue;
+            };
+
+            if let Err(error) = Settings::wears_the_look_in(&look, false) {
                 eprintln!("vde-greeter: it looks as before: {error}");
             }
         }

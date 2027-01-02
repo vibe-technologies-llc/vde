@@ -62,13 +62,13 @@ impl Primary {
     }
 
     fn tells_the_login_screen(&self, settings: &Settings) {
-        let Ok(person) = env::var("USER") else {
+        let Some(look) = env::var("USER").ok().and_then(|person| look_of(&person)) else {
             return;
         };
 
         let _ = self
             .login_screen
-            .get_or_init(|| told_in_turn(look_of(&person)))
+            .get_or_init(|| told_in_turn(look))
             .send(settings.clone());
     }
 

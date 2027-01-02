@@ -13,6 +13,7 @@ use vde_core::{Chord, Key, Modifiers, Picture, Rgb, Secret};
 use vde_dates::Dates;
 use vde_greet::{Desktop, Guest, Refusal, Welcome, WithoutAPassword};
 use vde_keys::Inside;
+use vde_password::is_a_name;
 use vde_programs::Dress;
 use vde_scenery::Scenery;
 use vde_status::{
@@ -1412,7 +1413,7 @@ impl App for Greeter {
                     .as_ref()
                     .map(|name| name.reveal().trim().to_owned());
 
-                if let Some(name) = name.filter(|name| !name.is_empty()) {
+                if let Some(name) = name.filter(|name| is_a_name(name)) {
                     self.named(name.clone());
                     self.host.teller.tell(Message::Named(name));
                 }
@@ -1941,6 +1942,32 @@ mod tests {
         greeter.update(Message::Try, &mut desk);
 
         assert!(greeter.said.is_empty());
+    }
+
+    #[test]
+    fn what_cannot_be_the_name_of_a_person_is_not_taken_for_one() {
+        let (mut greeter, mut desk, asked) = greeted(None, true);
+
+        let listed = greeter.people().len();
+
+        for name in ["/tmp/x", "../x", "..", "a/b"] {
+            greeter.update(Message::SomebodyElse, &mut desk);
+            greeter.update(Message::Naming(Secret::of(name)), &mut desk);
+            greeter.update(Message::Names, &mut desk);
+
+            assert_eq!(greeter.people().len(), listed, "{name:?}");
+            assert!(greeter.naming.is_some(), "{name:?}");
+        }
+
+        for name in ["anna@example.org", "CORP\\anna"] {
+            greeter.update(Message::SomebodyElse, &mut desk);
+            greeter.update(Message::Naming(Secret::of(name)), &mut desk);
+            greeter.update(Message::Names, &mut desk);
+
+            assert_eq!(greeter.person().unwrap().name, name);
+        }
+
+        assert!(asked.try_recv().is_err());
     }
 
     #[test]

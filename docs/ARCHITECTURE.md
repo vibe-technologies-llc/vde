@@ -2024,6 +2024,8 @@ logind takes the graphics card away, so leaving it by `chvt` or `loginctl` is th
 **The login screen looks like the desktop of who logged in last**, and then like that of whoever is chosen there. Root reads nothing for that:
 `vde-dm` makes each person a folder in `/var/lib/vde-looks` that they write and the login screen reads, and `vde-wallpaper`, as that person, puts
 its colours and a copy of the wallpaper (64 MB at most) there. The login screen takes only plain files of that very folder and follows no link.
+Which folder that is, `look_of` of `vde-greet` says, and it says none for what is more than one part of a path. A name typed at the login screen that
+`is_a_name` of `vde-password` refuses is not taken at all.
 
 **Who may ask `vde-dm` is very little.** `/run/vde-dm/session` can be connected to by everybody, and is heard only where the kernel says that who
 connected is a direct child of the `vde-session` of a session `vde-dm` began itself, and runs as its person. It has three things to say: whether

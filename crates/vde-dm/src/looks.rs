@@ -5,7 +5,7 @@ use std::{
     path::Path,
 };
 
-use vde_greet::LOOKS;
+use vde_greet::{LOOKS, look_in};
 use vde_password::{People, Person};
 
 const KEPT_BY_THE_SCREEN: &str = "/var/lib/vde-greeter/.cache";
@@ -33,7 +33,9 @@ fn places_for<'a>(
     let read_by_the_screen_alone = Permissions::from_mode(0o750);
 
     for person in people {
-        let place = looks.join(&person.name);
+        let Some(place) = look_in(looks, &person.name) else {
+            continue;
+        };
 
         match fs::create_dir(&place) {
             Ok(()) => {
@@ -56,6 +58,29 @@ mod tests {
     use vde_password::Person;
 
     use super::places_for;
+
+    #[test]
+    fn a_name_that_leads_elsewhere_gets_no_place() {
+        let folder = env::temp_dir().join(format!("vde-dm-looks-astray-{}", process::id()));
+        let looks = folder.join("looks");
+
+        fs::create_dir_all(&looks).unwrap();
+
+        let own = fs::metadata(&looks).unwrap();
+        let astray = Person {
+            name: "../astray".to_owned(),
+            called: "Astray".to_owned(),
+            shell: PathBuf::from("/bin/sh"),
+            number: own.uid(),
+            is_checkable: true,
+        };
+
+        places_for([&astray].into_iter(), &looks, own.gid()).unwrap();
+
+        assert!(!folder.join("astray").exists());
+
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn each_person_has_a_place_that_only_they_write_to() {
