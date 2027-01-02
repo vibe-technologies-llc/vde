@@ -166,8 +166,14 @@ impl Station {
             })
         };
 
-        if self == Self::Cover || self == Self::Overlay && !is_a_part() {
-            return covered(surface, output.as_ref(), globals, queue).map(Frame::Cover);
+        if self == Self::Cover || matches!(self, Self::Overlay | Self::Level) && !is_a_part() {
+            let cover = covered(surface, output.as_ref(), globals, queue)?;
+
+            if self == Self::Level {
+                lies_at_the_top_without_the_keys(&cover);
+            }
+
+            return Ok(Frame::Cover(cover));
         }
 
         let shell: VdeShellV1 = globals
@@ -245,6 +251,14 @@ fn covered(
     cover.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
     shell.destroy();
     Ok(cover)
+}
+
+fn lies_at_the_top_without_the_keys(level: &ZwlrLayerSurfaceV1) {
+    const HEIGHT: u32 = 100;
+
+    level.set_anchor(Anchor::Top | Anchor::Left | Anchor::Right);
+    level.set_size(0, HEIGHT);
+    level.set_keyboard_interactivity(KeyboardInteractivity::None);
 }
 
 const fn named(edge: Edge) -> vde_shell_v1::Edge {

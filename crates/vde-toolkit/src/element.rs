@@ -1007,6 +1007,22 @@ pub struct Afloat<M> {
     pub inner: Element<M>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SlabGround {
+    #[default]
+    Bar,
+    Page,
+    Raised,
+}
+
+#[derive(Clone)]
+pub struct Slab<M> {
+    pub ground: SlabGround,
+    pub corner: f32,
+    pub around: Room,
+    pub inner: Element<M>,
+}
+
 #[derive(Clone)]
 pub enum Element<M> {
     Text(Text),
@@ -1125,6 +1141,7 @@ pub enum Element<M> {
     Facts(Vec<(String, String)>),
     Copies(String, Box<Self>),
     Floating(f32, Box<Self>),
+    Slab(Box<Slab<M>>),
     Toggled(Typing<M>, Vec<Toggle<M>>),
     Strip(Box<Self>),
     Quiet {
@@ -1183,6 +1200,12 @@ impl<M> Area<M> {
 impl<M> From<Area<M>> for Element<M> {
     fn from(area: Area<M>) -> Self {
         Self::Area(Box::new(area))
+    }
+}
+
+impl<M> From<Slab<M>> for Element<M> {
+    fn from(slab: Slab<M>) -> Self {
+        Self::Slab(Box::new(slab))
     }
 }
 
@@ -1452,6 +1475,8 @@ impl<M> fmt::Debug for Element<M> {
             Self::Progress(share) => formatter.debug_tuple("Progress").field(share).finish(),
             Self::Facts(facts) => formatter.debug_tuple("Facts").field(facts).finish(),
             Self::Copies(_, inner) => formatter.debug_tuple("Copies").field(inner).finish(),
+            Self::Slab(slab) => formatter.debug_tuple("Slab").field(&slab.inner).finish(),
+
             Self::Floating(wide, inner) => formatter
                 .debug_tuple("Floating")
                 .field(wide)
@@ -2330,6 +2355,7 @@ impl<M> Element<M> {
             | Self::Branch(_, inner) => inner.each_part(done),
             Self::Quick(quick) => quick.each_inner(&mut |element| element.each_part(done)),
             Self::Area(area) => area.inner.each_part(done),
+            Self::Slab(slab) => slab.inner.each_part(done),
             Self::Paged(paged) => paged.inner.each_part(done),
 
             Self::Launched(launched) => {
