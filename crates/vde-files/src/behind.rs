@@ -4,6 +4,7 @@ use std::{
         Arc, LazyLock,
         atomic::{AtomicU64, Ordering},
     },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -11,7 +12,7 @@ use parking_lot::Mutex;
 use vde_status::{AskedOfOngoing, Heeded, Ongoing, TellsOngoing, Tidings};
 use vde_toolkit::{Desk, Door, Post, Stay};
 use vde_words::{common, sized};
-use vde_work::{Answer, Done, Helper, Outcome, Told, Trouble, Way, Why, Work, name_of};
+use vde_work::{Answer, Done, Helper, Outcome, Told, Trouble, Way, Why, Work, name_of, title_of};
 
 use crate::{
     admin::Asking,
@@ -21,6 +22,7 @@ use crate::{
 };
 
 pub const REMEMBERED: usize = 50;
+pub const WORTH_SHOWING: Duration = Duration::from_millis(500);
 const ITSELF: &str = "vde-files";
 
 static BEHIND: LazyLock<Behind> = LazyLock::new(Behind::default);
@@ -57,9 +59,71 @@ struct Shown {
     line: Line,
     ongoing: Ongoing,
     is_by_the_helper: bool,
-    tells_bytes: bool,
+    tells: Tells,
+    since: Instant,
     begun: Instant,
     had: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tells {
+    Bytes,
+    Items,
+    Nothing,
+}
+
+impl Tells {
+    pub fn of(work: &Work) -> Self {
+        match work {
+            Work::Bring { way: Way::Link, .. } => Self::Nothing,
+            Work::Bring { .. } | Work::Pack { .. } | Work::Unpack { .. } => Self::Bytes,
+
+            Work::Bin(_)
+            | Work::PutBack(_)
+            | Work::Delete(_)
+            | Work::Allow { .. }
+            | Work::RenameAll(_) => Self::Items,
+
+            Work::Rename { .. }
+            | Work::MakeAFolder(_)
+            | Work::MakeAFile(_)
+            | Work::Keep { .. }
+            | Work::Undo(_)
+            | Work::DoAgain(_) => Self::Nothing,
+        }
+    }
+
+    pub fn how_much(self, told: &Told) -> Option<String> {
+        match self {
+            Self::Bytes if told.whole > 0 => {
+                Some(words::behind_of(sized(told.done), sized(told.whole)))
+            }
+
+            Self::Items if told.whole > 0 => Some(words::behind_items_of(told.done, told.whole)),
+            Self::Items if told.done > 0 => Some(common::items(told.done)),
+            _ => None,
+        }
+    }
+
+    pub fn how_fast(self, done: u64, gone: Duration) -> Option<String> {
+        const KNOWN_AFTER: Duration = Duration::from_secs(1);
+
+        if gone < KNOWN_AFTER || done == 0 {
+            return None;
+        }
+
+        let in_a_second = (done as f64 / gone.as_secs_f64()).round() as u64;
+
+        if in_a_second == 0 {
+            return None;
+        }
+
+        match self {
+            Self::Bytes => Some(words::behind_bytes_a_second(sized(in_a_second))),
+            Self::Items => Some(words::behind_items_a_second(in_a_second)),
+            Self::Nothing => None,
+        }
+    }
 }
 
 impl Line {
@@ -99,7 +163,7 @@ impl Left {
         match message {
             Message::Do(Deed::GoesOn(number, told)) => {
                 if let Some(running) = self.running(number) {
-                    running.told = Some(told);
+                    running.goes_on(told);
                 }
 
                 Vec::new()
@@ -363,10 +427,8 @@ impl Shown {
 
         let left = (gone >= KNOWN_AFTER && since > 0 && told.whole > told.done)
             .then(|| gone.mul_f64((told.whole - told.done) as f64 / since as f64));
-        let bytes = (self.tells_bytes && told.whole > 0)
-            .then(|| words::behind_of(sized(told.done), sized(told.whole)));
 
-        self.ongoing.about = [bytes, left.map(told_left)]
+        self.ongoing.about = [self.tells.how_much(told), left.map(told_left)]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
@@ -496,14 +558,29 @@ pub fn is_begun(running: &Running) {
             ..Ongoing::default()
         },
         is_by_the_helper: running.is_by_the_helper(),
-        tells_bytes: matches!(
-            running.work,
-            Work::Bring { .. } | Work::Pack { .. } | Work::Unpack { .. }
-        ),
+        tells: Tells::of(&running.work),
+        since: Instant::now(),
         begun: Instant::now(),
         had: 0,
     });
-    tell_all(&shown);
+    drop(shown);
+    shows_it_once_worth_it(running.number);
+}
+
+fn shows_it_once_worth_it(number: u64) {
+    if cfg!(test) {
+        return;
+    }
+
+    thread::spawn(move || {
+        thread::sleep(WORTH_SHOWING);
+
+        let shown = BEHIND.shown.lock();
+
+        if shown.iter().any(|one| one.number == number) {
+            tell_all(&shown);
+        }
+    });
 }
 
 fn tell_all(shown: &[Shown]) {
@@ -514,7 +591,13 @@ fn tell_all(shown: &[Shown]) {
         return;
     }
 
-    TELLS.goes_on(shown.iter().map(|one| one.ongoing.clone()).collect());
+    TELLS.goes_on(
+        shown
+            .iter()
+            .filter(|one| one.since.elapsed() >= WORTH_SHOWING)
+            .map(|one| one.ongoing.clone())
+            .collect(),
+    );
 }
 
 fn announce(tidings: Tidings, heeded: impl FnOnce(Heeded) + Send + 'static) {
@@ -553,9 +636,17 @@ fn tidings_of(running: &Running, outcome: &Outcome) -> Option<Tidings> {
     };
 
     if outcome.failed.is_empty() {
+        let (title, body) = match &running.work {
+            Work::Delete(_) => (
+                words::behind_deleted(outcome.deleted),
+                title_of(&folder_of(&running.work)),
+            ),
+            work => (finished(work), words::behind_items(items_of(work) as u64)),
+        };
+
         return Some(Tidings {
-            title: finished(&running.work),
-            body: words::behind_items(items_of(&running.work) as u64),
+            title,
+            body,
             does: common::open().to_owned(),
             ..tidings
         });
@@ -599,7 +690,8 @@ fn finished(work: &Work) -> String {
         Work::Bring { way: Way::Move, .. } => words::behind_moved(folder()),
         Work::Unpack { .. } => words::behind_unpacked(folder()),
         Work::Pack { .. } => words::behind_packed(folder()),
-        Work::Delete(_) => words::behind_deleted().to_owned(),
+        Work::Bin(_) => words::behind_binned().to_owned(),
+        Work::PutBack(_) => words::behind_put_back().to_owned(),
         _ => words::behind_done().to_owned(),
     }
 }
@@ -650,7 +742,7 @@ fn folder_of(work: &Work) -> PathBuf {
     }
 }
 
-fn called(work: &Work) -> String {
+pub(crate) fn called(work: &Work) -> String {
     match work {
         Work::Bring { paths, .. }
         | Work::Bin(paths)
@@ -790,6 +882,7 @@ mod tests {
             done,
             whole: 100,
             name: "film".to_owned(),
+            gone: Vec::new(),
         }
     }
 

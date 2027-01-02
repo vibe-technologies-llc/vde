@@ -7,7 +7,7 @@ use std::{
 };
 
 use jiff::ZonedDateTime;
-use vde_compress::{Ongoing, card, kind_of};
+use vde_compress::{Below, Ongoing, card, kind_of};
 use vde_core::{Picture, Pixels, Secret, Size as Extent};
 use vde_dates::Dates;
 use vde_programs::{Entry as Program, FOLDER};
@@ -22,11 +22,12 @@ use vde_toolkit::{
     wayland::Gift,
     widgets::{Icon, Size, TabId, named as item_of},
 };
-use vde_words::{common, mid_sentence, numbers, sized};
+use vde_words::{as_a_sentence, common, mid_sentence, sized};
 use vde_work::{Entry, Error as WorkError, Work, checked_name, name_of, spelled};
 
 use crate::{
     admin::Asking,
+    behind::{self, Tells},
     beside::Siding,
     choosing, completing,
     counts::Counts,
@@ -1542,35 +1543,48 @@ fn told_below(files: &Files) -> Element<Message> {
 }
 
 fn going(files: &Files, running: &Running) -> Option<Element<Message>> {
-    const WIDE: f32 = 220.0;
     const PICTURE: u32 = 24;
 
-    let told = running.told.as_ref()?;
+    let told = running
+        .told
+        .as_ref()
+        .filter(|_| running.is_worth_showing())?;
+    let called = behind::called(&running.work);
 
-    if let Work::Pack { name, how, .. } = &running.work {
-        let ongoing = Ongoing {
-            name: name.to_string_lossy().into_owned(),
-            picture: icon(&files.pictures, kind_of(how.format), PICTURE),
-            done: told.done,
-            whole: told.whole,
-            began: running.began,
-        };
+    let (name, picture) = match &running.work {
+        Work::Pack { name, how, .. } => (name.to_string_lossy().into_owned(), kind_of(how.format)),
+        work @ (Work::Delete(_) | Work::Bin(_)) => (work.going_on(&called), "user-trash"),
+        work => (work.going_on(&called), "folder"),
+    };
+    let below = (!matches!(running.work, Work::Pack { .. })).then(|| {
+        let tells = Tells::of(&running.work);
+        let how_much = tells.how_much(told);
+        let how_fast = tells.how_fast(told.done, running.began.elapsed());
 
-        return Some(card(&ongoing, Message::Do(Deed::Stop(running.number))));
-    }
+        Below {
+            at: if told.name == called {
+                String::new()
+            } else {
+                told.name.clone()
+            },
+            how_far: [how_much, how_fast]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" \u{b7} "),
+        }
+    });
 
-    let share = told.done as f32 / told.whole.max(1) as f32;
+    let ongoing = Ongoing {
+        name,
+        picture: icon(&files.pictures, picture, PICTURE),
+        done: told.done,
+        whole: told.whole,
+        began: running.began,
+        below,
+    };
 
-    Some(Element::row(vec![
-        small(running.work.going_on(&told.name)),
-        Element::Spread,
-        small(words::status_percent(
-            numbers().whole((share * 100.0).round() as u64),
-        )),
-        Element::at_most(WIDE, Element::Progress(share)),
-        Element::icon(Icon::Close, Some(Message::Do(Deed::Stop(running.number))))
-            .told(common::stop()),
-    ]))
+    Some(card(&ongoing, Message::Do(Deed::Stop(running.number))))
 }
 
 fn naming_in_place(files: &Files) -> Typing<Message> {
@@ -1629,20 +1643,45 @@ pub fn naming(files: &Files) -> Option<Leaf<Message>> {
 }
 
 pub fn troubles(files: &Files) -> Leaf<Message> {
+    const MOST: usize = 200;
+
     let troubles = &files.doing.troubles;
-    let lines = troubles
+    let count = troubles.len() as u64;
+    let mut lines: Vec<Element<Message>> = troubles
         .iter()
-        .map(|trouble| Element::prose(trouble.clone(), Tone::Plain))
+        .take(MOST)
+        .map(|trouble| Element::prose(as_a_sentence(trouble.clone()), Tone::Plain))
         .collect();
+
+    if troubles.len() > MOST {
+        lines.push(small(words::troubles_more((troubles.len() - MOST) as u64)));
+    }
+
+    let (heading, answers) = match files.doing.retries {
+        Some(_) => (
+            words::troubles_not_deleted(count),
+            vec![
+                Element::button(common::close(), Message::Do(Deed::NotNow)),
+                Element::main_button(
+                    words::troubles_retry(),
+                    Message::Do(Deed::RetryAsAdministrator),
+                ),
+            ],
+        ),
+        None => (
+            words::troubles_heading(count),
+            vec![Element::main_button(
+                words::troubles_well(),
+                Message::Do(Deed::NotNow),
+            )],
+        ),
+    };
 
     Leaf {
         view: Element::column(vec![
-            Element::heading(words::troubles_heading(troubles.len() as u64)),
+            Element::heading(heading),
             Element::scrolled("troubles", Element::column(lines)),
-            Element::answers(vec![Element::main_button(
-                words::troubles_well(),
-                Message::Do(Deed::NotNow),
-            )]),
+            Element::answers(answers),
         ]),
         wide: 520.0,
         tallest: 420.0,

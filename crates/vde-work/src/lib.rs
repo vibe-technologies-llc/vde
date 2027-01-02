@@ -5,6 +5,7 @@ mod checksum;
 mod choosing;
 mod copiers;
 mod copying;
+mod deleting;
 mod documents;
 mod echoes;
 mod error;

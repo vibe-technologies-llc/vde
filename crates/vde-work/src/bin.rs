@@ -69,6 +69,9 @@ pub struct Binned {
     pub was_at: PathBuf,
 }
 
+#[derive(Debug)]
+pub(crate) struct Notes(File);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lies {
     pub files: PathBuf,
@@ -79,6 +82,12 @@ pub struct Lies {
 pub struct About {
     pub was_at: PathBuf,
     pub since: Option<i64>,
+}
+
+impl Notes {
+    pub fn forget(&self, name: &OsStr) {
+        let _ = unlinkat(&self.0, info_name_of(name), AtFlags::empty());
+    }
 }
 
 impl Bin {
@@ -390,12 +399,10 @@ impl Bin {
         Ok(folder.join(target_name))
     }
 
-    pub fn forget(&self, file: &Path) {
-        if let Ok((_, info_fd)) = self.existing_root_for(file)
-            && let Some(name) = file.file_name()
-        {
-            let _ = unlinkat(&info_fd, info_name_of(name), AtFlags::empty());
-        }
+    pub(crate) fn notes_beside(&self, file: &Path) -> Option<Notes> {
+        let (_, info_fd) = self.existing_root_for(file).ok()?;
+
+        Some(Notes(info_fd))
     }
 
     fn is_theirs(&self) -> bool {

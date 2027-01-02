@@ -159,7 +159,6 @@ taken-cut =
         [one] { $count } item cut
        *[other] { $count } items cut
     }
-status-percent = { $percent } %
 
 command-new-folder = New folder
 command-new-file = New file
@@ -244,7 +243,24 @@ clashing-newer = Newer
 clashing-keep-both = Keep both
 
 troubles-heading = { $count } items could not be processed
+troubles-not-deleted =
+    { $count ->
+        [one] { $count } item could not be deleted
+       *[other] { $count } items could not be deleted
+    }
+troubles-more =
+    { $count ->
+        [one] and { $count } more
+       *[other] and { $count } more
+    }
+troubles-retry = Retry as administrator
 troubles-well = OK
+stopped-deleting =
+    { $count ->
+        [0] Canceled. Nothing was deleted.
+        [one] Canceled. { $count } item was already deleted.
+       *[other] Canceled. { $count } items were already deleted.
+    }
 
 drop-move = Move here
 drop-copy = Copy here
@@ -269,7 +285,13 @@ behind-copied = Copied to { $folder }
 behind-moved = Moved to { $folder }
 behind-unpacked = Extracted to { $folder }
 behind-packed = Compressed in { $folder }
-behind-deleted = Permanently deleted
+behind-deleted =
+    { $count ->
+        [one] Deleted { $count } item
+       *[other] Deleted { $count } items
+    }
+behind-binned = Moved to trash
+behind-put-back = Restored
 behind-done = Done
 behind-items = { $count ->
     [one] 1 item
@@ -279,6 +301,16 @@ behind-failed = Some items failed
 behind-needs-an-answer = Files needs your input
 behind-look = Show
 behind-of = { $done } of { $whole }
+behind-items-of = { $done-count } of { $whole-count ->
+    [one] { $whole-count } item
+   *[other] { $whole-count } items
+}
+behind-items-a-second =
+    { $count ->
+        [one] { $count } item/s
+       *[other] { $count } items/s
+    }
+behind-bytes-a-second = { $size }/s
 behind-left-a-moment = Less than a minute left
 behind-left-minutes = { $count } min left
 behind-left-hours = { $count } h left

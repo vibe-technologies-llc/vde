@@ -483,6 +483,8 @@ impl Files {
                 self.watch_what_is_shown();
                 self.plugged.measure(desk);
 
+                self.take_out_what_is_gone();
+
                 if let Some(paths) = self.tells_about.take() {
                     self.update(Message::Do(Deed::TellAbout(paths)), desk);
                 }
@@ -574,7 +576,9 @@ impl Files {
             self.look_into_the_bin(desk);
         }
 
-        self.read_again(folder, desk);
+        if !self.doing.is_emptied_and_was_just_read(folder) {
+            self.read_again(folder, desk);
+        }
     }
 
     pub(crate) fn read_again(&mut self, folder: &Path, desk: &Desk<Message>) {
@@ -1501,6 +1505,8 @@ impl App for Files {
                 if let Some(seen) = self.seen.get_mut(&tab) {
                     seen.ordered(number, Arc::unwrap_or_clone(order));
                 }
+
+                self.take_out_what_is_gone();
             }
 
             Message::TellAboutWhatIsChosen => {

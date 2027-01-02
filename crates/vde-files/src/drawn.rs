@@ -19,7 +19,9 @@ use vde_toolkit::{
     theme::Appearance,
     widgets::Icon,
 };
-use vde_work::{Choosing, Clash, Format, How, Orders, Sort, Told, Way, Work, WriteAccess};
+use vde_work::{
+    Choosing, Clash, Format, How, Orders, Outcome, Sort, Told, Trouble, Way, Why, Work, WriteAccess,
+};
 
 use crate::{
     behind::Line,
@@ -176,6 +178,7 @@ fn draw_how_far_it_is(renderer: &Renderer, settings: &Settings, folder: &Path, l
         done: 61,
         whole: 100,
         name: "Photos".to_owned(),
+        gone: Vec::new(),
     });
     files.doing.running.push(running);
 
@@ -564,4 +567,148 @@ fn nfs_shares_and_read_only_folder_are_drawn() {
     }
 
     fs::remove_dir_all(&scratch).unwrap();
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn how_deleting_goes_on_is_drawn() {
+    const LONG: &str = "Recording of the meeting about the harbour, the boats and everything that \
+                        was said about the weather afterwards, second part.mkv";
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let above = env::temp_dir().join(format!("vde-files-deleting-{}", process::id()));
+    let folder = above.join("Pictures");
+
+    fs::create_dir_all(INTO).unwrap();
+
+    for name in ["Harbour", "Lisbon", "Rowing club", "Scans", "Winter"] {
+        fs::create_dir_all(folder.join(name)).unwrap();
+    }
+
+    for name in ["Boat trip.mp4", "Map.pdf", "Notes.txt"] {
+        fs::write(folder.join(name), vec![7; 400_000]).unwrap();
+    }
+
+    let several = || {
+        ["Harbour", "Lisbon", "Scans"]
+            .map(|name| folder.join(name))
+            .to_vec()
+    };
+    let copies = || Work::Bring {
+        paths: several(),
+        into: folder.join("Winter"),
+        way: Way::Copy,
+        clash: Clash::KeepBoth,
+    };
+    let told = |done, whole, name: &str| Told {
+        done,
+        whole,
+        name: name.to_owned(),
+        gone: Vec::new(),
+    };
+
+    let states = || {
+        vec![
+            (
+                "counting",
+                Work::Delete(several()),
+                told(1_240, 0, "IMG_2041.jpg"),
+            ),
+            (
+                "counted",
+                Work::Delete(several()),
+                told(1_240, 8_310, "IMG_2041.jpg"),
+            ),
+            (
+                "long",
+                Work::Delete(vec![folder.join(LONG)]),
+                told(7_911_240, 8_318_310, LONG),
+            ),
+            ("trash", Work::Bin(several()), told(1, 3, "Lisbon")),
+            (
+                "copying",
+                copies(),
+                told(1_210_000_000, 3_400_000_000, "IMG_2041.jpg"),
+            ),
+        ]
+    };
+
+    for (look, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.files.arranged = Arranged::List;
+        settings.text.size = text;
+
+        let pictured = |mut window: Offscreen<Files>, called: &str| {
+            window.says(Message::Begun(Orders::default()));
+            window.says(Message::Placed(Arc::new(places())));
+
+            for _ in 0..ROUNDS {
+                thread::sleep(A_MOMENT);
+                window.hears_what_is_posted();
+                window.pictured(&renderer).unwrap();
+            }
+
+            let path = Path::new(INTO).join(format!("{look}-deleting-{called}.png"));
+            let pixels = window.pictured(&renderer).unwrap();
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        };
+        let measure = || Offscreen::<Files>::measure_of(&renderer, &settings);
+
+        for (called, work, told) in states() {
+            let mut files = Files::new(folder.clone());
+            let mut running = Running::of(1, work, None, Line::to(Desk::default().post()));
+
+            running.began = Instant::now() - Duration::from_secs(4);
+            running.told = Some(told);
+            files.doing.running.push(running);
+
+            let mut window = Offscreen::of(files, &settings, measure());
+
+            window.is_sized(760, 420);
+            pictured(window, called);
+        }
+
+        let mut window = Offscreen::of(Files::new(folder.clone()), &settings, measure());
+        let mut running = Running::of(
+            1,
+            Work::Delete(several()),
+            Some(Arc::new(vde_work::Going::new(|_| {}))),
+            Line::to(Desk::default().post()),
+        );
+
+        running.began = Instant::now() - Duration::from_secs(4);
+        window.is_sized(900, 560);
+        window.stands_its_dialogs_apart();
+        window.app_mut().doing.running.push(running);
+        window.says(Message::Do(Deed::IsDone(
+            1,
+            Arc::new(Outcome {
+                failed: ["Scans/2019/Passport.jpg", "Scans/2019/Contract.pdf"]
+                    .map(|name| Trouble {
+                        told: format!(
+                            "could not delete /home/someone/Pictures/{name}: you do not have \
+                             permission"
+                        ),
+                        why: Why::Denied,
+                    })
+                    .to_vec(),
+                deleted: 8_306,
+                stays: vec![folder.join("Scans")],
+                ..Outcome::default()
+            }),
+        )));
+        window.turns_to_its_dialog();
+        pictured(window, "troubles");
+    }
+
+    fs::remove_dir_all(&above).unwrap();
 }

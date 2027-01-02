@@ -19,11 +19,12 @@ use vde_packing::{Format, Level, Skips};
 
 use crate::{
     about::Allowed,
-    bin::{self, Bin, Binned},
+    bin::{Bin, Binned},
     copiers::{Copiers, Job},
     copying::{
         Clash, Going, Keeps, another_name, brought, brought_from, checked_name, is_there, weight_of,
     },
+    deleting::{self, Ended},
     error::{Error, Result},
     folder::name_of,
     held::{Held, Owner, Spot, settled_past_the_links_of_others, trusted_by_the_machine},
@@ -151,6 +152,9 @@ pub struct Outcome {
     #[serde(with = "said::paths")]
     pub shows: Vec<PathBuf>,
     pub failed: Vec<Trouble>,
+    pub deleted: u64,
+    #[serde(with = "said::paths")]
+    pub stays: Vec<PathBuf>,
 }
 
 struct Worker<'a> {
@@ -205,6 +209,13 @@ impl Work {
         }
     }
 
+    pub fn empties(&self) -> &[PathBuf] {
+        match self {
+            Self::Bin(paths) | Self::PutBack(paths) | Self::Delete(paths) => paths,
+            _ => &[],
+        }
+    }
+
     pub fn clashes(&self) -> Vec<PathBuf> {
         match self {
             Self::Bring { paths, into, .. } => paths
@@ -244,7 +255,7 @@ impl Work {
 
             Self::Bin(paths) => worker.each(&paths, Worker::throw_away),
             Self::PutBack(paths) => worker.each(&paths, Worker::put_back),
-            Self::Delete(paths) => worker.each(&paths, Worker::delete),
+            Self::Delete(paths) => worker.delete(&paths),
             Self::Undo(done) | Self::DoAgain(done) => worker.undo(done),
 
             Self::Unpack {
@@ -350,6 +361,10 @@ impl Worker<'_> {
 
             let done = done(self, path);
 
+            if done.is_ok() {
+                self.going.is_rid_of(path);
+            }
+
             self.note(done);
             self.going.advance(1);
         }
@@ -406,16 +421,30 @@ impl Worker<'_> {
         Spot::at(&self.settled(path)?).map_err(|source| Error::written(path, source))
     }
 
-    fn delete(&mut self, path: &Path) -> Result<()> {
-        self.spot(path)?
-            .removes_it_all()
-            .map_err(|source| Error::written(path, source))?;
+    fn delete(&mut self, paths: &[PathBuf]) {
+        const MOST_HANDS: usize = 4;
 
-        if path.parent().is_some_and(bin::holds) {
-            self.bin.forget(path);
-        }
+        let hands = paths
+            .first()
+            .and_then(|path| path.parent())
+            .map_or(1, |folder| {
+                Mounts::now().hands_for(paths, folder, mounts::spins)
+            })
+            .min(MOST_HANDS);
 
-        Ok(())
+        let Ended {
+            deleted,
+            stays,
+            failed,
+        } = deleting::deleted(paths, hands, (self.bin, self.going), |folder| {
+            self.settled_whole(folder)
+        });
+
+        self.outcome.deleted = deleted;
+        self.outcome.stays = stays;
+        self.outcome
+            .failed
+            .extend(failed.into_iter().map(Trouble::from));
     }
 
     fn rename(&mut self, path: &Path, name: &OsString) -> Result<()> {

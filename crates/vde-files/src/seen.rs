@@ -474,6 +474,22 @@ impl Seen {
         self.lay(Arc::new(folder), order);
     }
 
+    pub fn loses(&mut self, gone: &HashSet<PathBuf>) {
+        let folder = Arc::clone(&self.listing.folder);
+
+        let order: Vec<usize> = self
+            .listing
+            .order
+            .iter()
+            .copied()
+            .filter(|at| !gone.contains(&folder.path.join(&folder.entries[*at].name)))
+            .collect();
+
+        if order.len() < self.listing.order.len() {
+            self.lay(folder, order);
+        }
+    }
+
     fn lay(&mut self, folder: Arc<Folder>, order: Vec<usize>) {
         let before = &self.listing;
 

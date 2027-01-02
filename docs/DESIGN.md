@@ -296,7 +296,9 @@ thin rails, and lie flat.
   above it can be used meanwhile. When it is done the foot says so, with what to do next.
 - **What takes long** goes on without its window. Closing it offers "Keep going" first, then "Stop and close", then "Not now". The end of the taskbar shows how far it is,
   and a notice says when it is done. Leaving says what is not finished by its name.
-- **What is made in a folder in sight** tells how far it is on a card at the foot of that folder (`vde_compress::card`): its picture, its name, the percent and the time that is left, and "Cancel".
+- **What a folder in sight works on**, such as copying, deleting or compressing, tells how far it is on a card at the foot of that folder (`vde_compress::card`): its picture, its name, the
+  percent and the time that is left, the bar, and "Cancel". A quiet line below says what is at hand now, how much of all is done and how fast. It is there only once the work took half a second,
+  in the taskbar as well. Nothing waits for a count: until it is known the bar runs (`in_a_card::running_bar`) and only what is done is told. What is gone leaves the list as it goes.
 - **What went wrong** is said where it happened, in one sentence and with what to do, and leaves what was typed as it was.
 - **An app that cannot start** is one notification with its name and icon: "FileZilla could not start", and below it what is missing. Nothing is said where the reason is not known.
 - **Power is always at the foot of the start menu.** The other buttons there are chosen in the settings.

@@ -25,6 +25,12 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("{}", words::could_not_delete(path.display()))]
+    NotDeleted {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("{}", words::neither_file_nor_folder(path.display()))]
     NotAFile { path: PathBuf },
     #[error("{}", words::into_itself(path.display()))]
@@ -116,6 +122,13 @@ impl Error {
         }
     }
 
+    pub fn deleted(path: &Path, source: io::Error) -> Self {
+        Self::NotDeleted {
+            path: path.to_path_buf(),
+            source,
+        }
+    }
+
     pub(crate) fn settling(folder: &Path, source: io::Error) -> Self {
         match source
             .get_ref()
@@ -154,6 +167,12 @@ impl Error {
             Some(io::ErrorKind::QuotaExceeded) => words::room_is_used_up().to_owned(),
             Some(io::ErrorKind::ReadOnlyFilesystem) => words::drive_only_read().to_owned(),
             Some(io::ErrorKind::PermissionDenied) => format!("{self}: {}", words::has_no_right()),
+            Some(io::ErrorKind::ResourceBusy) => format!("{self}: {}", words::is_in_use()),
+
+            Some(io::ErrorKind::DirectoryNotEmpty) => {
+                format!("{self}: {}", words::is_being_filled())
+            }
+
             Some(io::ErrorKind::NotFound) => format!("{self}: {}", words::is_not_there()),
             _ => format!("{self}: {source}"),
         }

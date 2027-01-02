@@ -2,7 +2,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs::{self, File, FileTimes, Metadata, Permissions},
     io::{self, Read, Write},
-    iter,
+    iter, mem,
     os::unix::{
         ffi::{OsStrExt, OsStringExt},
         fs::{FileExt, PermissionsExt},
@@ -30,6 +30,7 @@ use crate::{
     copiers::{Copiers, Job},
     error::{Error, Result},
     held::{Held, Owner, Spot, opened, without_links_above, without_others_links_above},
+    said,
 };
 
 const PART: &str = ".vde-part-";
@@ -55,6 +56,8 @@ pub struct Told {
     pub done: u64,
     pub whole: u64,
     pub name: String,
+    #[serde(with = "said::paths")]
+    pub gone: Vec<PathBuf>,
 }
 
 pub struct Going {
@@ -63,6 +66,7 @@ pub struct Going {
     done: AtomicU64,
     whole: AtomicU64,
     name: Mutex<String>,
+    gone: Mutex<Vec<PathBuf>>,
     said_at: Mutex<Instant>,
     says: Box<dyn Fn(Told) + Send + Sync>,
 }
@@ -75,6 +79,7 @@ impl Going {
             done: AtomicU64::new(0),
             whole: AtomicU64::new(0),
             name: Mutex::default(),
+            gone: Mutex::default(),
             said_at: Mutex::new(Instant::now()),
             says: Box::new(says),
         }
@@ -125,12 +130,25 @@ impl Going {
         if said_at.elapsed() >= EVERY {
             *said_at = Instant::now();
             drop(said_at);
-            (self.says)(Told {
-                done: self.done.load(Ordering::Relaxed),
-                whole: self.whole.load(Ordering::Relaxed),
-                name: self.name.lock().clone(),
-            });
+            self.tells(
+                self.done.load(Ordering::Relaxed),
+                self.whole.load(Ordering::Relaxed),
+                self.name.lock().clone(),
+            );
         }
+    }
+
+    pub(crate) fn is_rid_of(&self, path: &Path) {
+        self.gone.lock().push(path.to_path_buf());
+    }
+
+    pub(crate) fn tells(&self, done: u64, whole: u64, name: String) {
+        (self.says)(Told {
+            done,
+            whole,
+            name,
+            gone: mem::take(&mut *self.gone.lock()),
+        });
     }
 }
 

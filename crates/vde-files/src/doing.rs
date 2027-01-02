@@ -22,7 +22,7 @@ use vde_work::{
 };
 
 use crate::{
-    admin::Pending,
+    admin::{Asking, Pending},
     asking::{Compared, Doomed},
     behind::{self, Line},
     checksum::Sums,
@@ -56,6 +56,7 @@ pub enum Deed {
     FoundAnew(u64, Vec<One>),
     ThrowAway,
     Delete,
+    RetryAsAdministrator,
     EmptyTheBin,
     DeleteAfterAsking(Vec<PathBuf>),
     Undo,
@@ -113,6 +114,8 @@ pub struct Running {
     pub began: Instant,
     going: Option<Arc<Going>>,
     cut: Option<Cut>,
+    gone: HashSet<PathBuf>,
+    empties: HashSet<PathBuf>,
     was_stopped: bool,
     pub(crate) line: Line,
     pub(crate) goes_on_alone: bool,
@@ -132,6 +135,7 @@ pub struct Doing {
     pub selects: usize,
     pub typed: String,
     pub troubles: Vec<String>,
+    pub retries: Option<Work>,
     pub cut: Rc<HashSet<PathBuf>>,
     pub about: About,
     pub properties: Option<Properties>,
@@ -145,12 +149,21 @@ pub struct Doing {
     leaves_it_behind: bool,
     pub(crate) line: Option<Line>,
     progress: Progress,
+    emptied_was_read: Option<Instant>,
 }
 
 impl Running {
-    #[cfg(test)]
     pub fn of(number: u64, work: Work, going: Option<Arc<Going>>, line: Line) -> Self {
         Self {
+            gone: HashSet::new(),
+            empties: work
+                .empties()
+                .iter()
+                .filter_map(|path| path.parent())
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .map(Path::to_path_buf)
+                .collect(),
             number,
             told: None,
             work,
@@ -162,6 +175,15 @@ impl Running {
             goes_on_alone: false,
             is_remembered: false,
         }
+    }
+
+    pub fn goes_on(&mut self, told: Told) {
+        self.gone.extend(told.gone.iter().cloned());
+        self.told = Some(told);
+    }
+
+    pub fn is_worth_showing(&self) -> bool {
+        self.began.elapsed() >= behind::WORTH_SHOWING
     }
 
     pub(crate) fn brought_of_a_cut(&self, outcome: &Outcome) -> Option<&[PathBuf]> {
@@ -253,6 +275,34 @@ impl Clashing {
 impl Doing {
     pub(crate) fn is_at_work(&self) -> bool {
         !self.running.is_empty() || !self.looking.is_empty()
+    }
+
+    pub(crate) fn is_gone(&self, path: &Path) -> bool {
+        self.running
+            .iter()
+            .any(|running| running.gone.contains(path))
+    }
+
+    pub(crate) fn is_emptied_and_was_just_read(&mut self, folder: &Path) -> bool {
+        const EVERY: Duration = Duration::from_secs(2);
+
+        if !self
+            .running
+            .iter()
+            .any(|running| running.empties.contains(folder))
+        {
+            return false;
+        }
+
+        let was_just_read = self
+            .emptied_was_read
+            .is_some_and(|read| read.elapsed() < EVERY);
+
+        if !was_just_read {
+            self.emptied_was_read = Some(Instant::now());
+        }
+
+        was_just_read
     }
 
     fn percent(&self) -> Option<u8> {
@@ -379,6 +429,14 @@ impl Files {
 
             Deed::ThrowAway => self.throw_away(desk),
             Deed::Delete => self.ask_to_delete(self.shown().listing.chosen_paths(), desk),
+
+            Deed::RetryAsAdministrator => {
+                if let Some(work) = self.doing.retries.take() {
+                    desk.leave_the_leaf();
+                    self.administer(Asking::Begin(Some(Box::new(Pending::Do(work, None)))), desk);
+                }
+            }
+
             Deed::Undo => self.undo(desk),
             Deed::Redo => self.redo(desk),
 
@@ -429,6 +487,7 @@ impl Files {
                     .entries
                     .iter()
                     .map(|entry| self.shown().path().join(&entry.name))
+                    .filter(|path| !self.doing.is_gone(path))
                     .collect();
 
                 self.ask_to_delete(all, desk);
@@ -865,16 +924,8 @@ impl Files {
 
         if let (Some(helper), Some(line)) = (self.admin.helper(), self.admin.line.clone()) {
             let running = Running {
-                number,
-                told: None,
-                work: work.clone(),
-                began: Instant::now(),
-                going: None,
                 cut,
-                was_stopped: false,
-                line,
-                goes_on_alone: false,
-                is_remembered: false,
+                ..Running::of(number, work.clone(), None, line)
             };
 
             behind::is_begun(&running);
@@ -894,16 +945,8 @@ impl Files {
         }));
 
         let running = Running {
-            number,
-            told: None,
-            work: work.clone(),
-            began: Instant::now(),
-            going: Some(Arc::clone(&going)),
             cut,
-            was_stopped: false,
-            line,
-            goes_on_alone: false,
-            is_remembered: false,
+            ..Running::of(number, work.clone(), Some(Arc::clone(&going)), line)
         };
 
         behind::is_begun(&running);
@@ -918,10 +961,30 @@ impl Files {
 
     fn goes_on(&mut self, number: u64, told: Told) {
         if let Some(running) = self.running(number) {
-            running.told = Some(told);
+            running.goes_on(told);
         }
 
+        self.take_out_what_is_gone();
         self.doing.tell_how_far_it_is();
+    }
+
+    pub(crate) fn take_out_what_is_gone(&mut self) {
+        let emptying = self
+            .doing
+            .running
+            .iter()
+            .filter(|running| !running.gone.is_empty());
+
+        for running in emptying {
+            let all = self
+                .seen
+                .values_mut()
+                .filter(|seen| running.empties.iter().any(|folder| seen.shows(folder)));
+
+            for seen in all {
+                seen.loses(&running.gone);
+            }
+        }
     }
 
     fn is_done(&mut self, number: u64, outcome: &Outcome, desk: &mut Desk<Message>) {
@@ -943,12 +1006,13 @@ impl Files {
             behind::the_cut_is_brought(paths);
         }
 
-        let (work, cut) = match finished {
-            Some(running) => (Some(running.work), running.cut),
-            None => (None, None),
+        let (work, cut, empties) = match finished {
+            Some(running) => (Some(running.work), running.cut, running.empties),
+            None => (None, None, HashSet::new()),
         };
         let finished = work.clone();
         let is_denied = outcome.done.is_empty()
+            && outcome.deleted == 0
             && !outcome.failed.is_empty()
             && outcome
                 .failed
@@ -1023,7 +1087,18 @@ impl Files {
         self.ask_for_the_password(finished.as_ref(), outcome, desk);
         self.look_at_the_told_again(desk);
         self.show_what_came(outcome, desk);
+        self.read_what_was_emptied(empties, desk);
         self.tell_what_failed(&outcome.failed, desk);
+
+        if let Some(Work::Delete(_)) = finished {
+            let may_retry = !was_stopped && !is_on_a_share && self.admin.helper().is_none();
+
+            self.tell_what_was_not_deleted(outcome, may_retry, desk);
+
+            if was_stopped {
+                desk.say(words::stopped_deleting(outcome.deleted));
+            }
+        }
 
         if let Some(Work::Bring { way, .. }) = finished
             && let Some(doomed) = what_would_be_replaced_for_good(way, &outcome.failed)
@@ -1032,6 +1107,36 @@ impl Files {
         }
 
         self.leave_once_done(desk);
+    }
+
+    fn read_what_was_emptied(&mut self, empties: HashSet<PathBuf>, desk: &Desk<Message>) {
+        for folder in empties {
+            self.read_again(&folder, desk);
+        }
+    }
+
+    fn tell_what_was_not_deleted(
+        &mut self,
+        outcome: &Outcome,
+        may_retry: bool,
+        desk: &mut Desk<Message>,
+    ) {
+        let is_denied = outcome
+            .failed
+            .iter()
+            .any(|trouble| trouble.why == Why::Denied);
+
+        if !may_retry || !is_denied {
+            return;
+        }
+
+        self.doing.retries = Some(Work::Delete(outcome.stays.clone()));
+        self.doing.troubles = outcome
+            .failed
+            .iter()
+            .map(|trouble| trouble.told.clone())
+            .collect();
+        desk.raise(view::TROUBLES);
     }
 
     fn keep_their_bins_in_mind(&self, outcome: &Outcome) {
@@ -1148,6 +1253,7 @@ impl Files {
 
             _ => {
                 self.doing.troubles = troubles;
+                self.doing.retries = None;
                 desk.raise(view::TROUBLES);
             }
         }
@@ -1493,7 +1599,7 @@ mod tests {
             Arc,
             atomic::{AtomicU64, Ordering},
         },
-        time::Duration,
+        time::{Duration, Instant},
     };
 
     use vde_shares::Joined;
@@ -1815,6 +1921,7 @@ mod tests {
             }],
             shows: vec![dst.join("a.txt")],
             failed: Vec::new(),
+            ..Outcome::default()
         };
 
         files.does(Deed::IsDone(number, Arc::new(outcome)), &mut desk);
@@ -1854,6 +1961,7 @@ mod tests {
                 told: "could not move b".to_owned(),
                 why: Why::Other,
             }],
+            ..Outcome::default()
         };
 
         files.does(Deed::IsDone(number, Arc::new(outcome)), &mut desk);
@@ -1914,6 +2022,7 @@ mod tests {
                 done,
                 whole,
                 name: String::new(),
+                gone: Vec::new(),
             })
         };
 
@@ -1977,6 +2086,7 @@ mod tests {
                     }],
                     shows: vec![dst.join("a.txt")],
                     failed: Vec::new(),
+                    ..Outcome::default()
                 }),
             ),
             &mut desk,
@@ -2002,6 +2112,7 @@ mod tests {
                     }],
                     shows: vec![dst.join("b.txt")],
                     failed: Vec::new(),
+                    ..Outcome::default()
                 }),
             ),
             &mut desk,
@@ -2043,6 +2154,7 @@ mod tests {
             }],
             shows: vec![dst.join("a.txt")],
             failed: Vec::new(),
+            ..Outcome::default()
         };
 
         files.does(Deed::IsDone(number, Arc::new(outcome)), &mut desk);
@@ -2069,6 +2181,7 @@ mod tests {
             }],
             shows: vec![dst.join("b.txt")],
             failed: Vec::new(),
+            ..Outcome::default()
         };
 
         files.does(Deed::IsDone(second, Arc::new(second_outcome)), &mut desk);
@@ -2218,5 +2331,164 @@ mod tests {
         looked(&mut files, &mut desk);
 
         assert_eq!(files.doing.running.len(), 1);
+    }
+
+    fn emptying(files: &mut Files, desk: &Desk<Message>, paths: Vec<PathBuf>) -> u64 {
+        let number = crate::behind::next_number();
+        let going = Arc::new(vde_work::Going::new(|_| {}));
+
+        files.doing.running.push(Running::of(
+            number,
+            Work::Delete(paths),
+            Some(going),
+            Line::to(desk.post()),
+        ));
+        number
+    }
+
+    fn told(done: u64, whole: u64, gone: &[PathBuf]) -> Told {
+        Told {
+            done,
+            whole,
+            name: "a picture".to_owned(),
+            gone: gone.to_vec(),
+        }
+    }
+
+    #[test]
+    fn what_was_deleted_leaves_the_list_as_it_goes_and_an_older_reading_does_not_bring_it_back() {
+        let folder = Temp::new("leaves-the-list");
+        let paths: Vec<PathBuf> = (0..6)
+            .map(|at| folder.0.join(format!("{at}.txt")))
+            .collect();
+
+        for path in &paths {
+            fs::write(path, "here").unwrap();
+        }
+
+        let mut files = Files::new(folder.0.clone());
+        let mut desk = Desk::default();
+        let shown = |files: &Files| -> Vec<String> {
+            let listing = &files.shown().listing;
+
+            (0..listing.order.len())
+                .map(|place| listing.entry(place).unwrap().shown.clone())
+                .collect()
+        };
+        let reads = |files: &mut Files, desk: &mut Desk<Message>| {
+            let tab = files.in_use();
+
+            files.step(tab, crate::seen::Step::Again, desk);
+
+            while files.shown().asked.is_some() {
+                let read = desk.next_posted(Duration::from_secs(10)).unwrap();
+
+                files.update(read, desk);
+            }
+        };
+
+        reads(&mut files, &mut desk);
+        files.shown_mut().choose(&["4.txt".into()]);
+
+        let number = emptying(&mut files, &desk, paths[..4].to_vec());
+
+        files.does(
+            Deed::GoesOn(number, told(2, 4, &[paths[0].clone(), paths[2].clone()])),
+            &mut desk,
+        );
+
+        assert_eq!(shown(&files), ["1.txt", "3.txt", "4.txt", "5.txt"]);
+        assert_eq!(files.shown().listing.chosen_paths(), [paths[4].clone()]);
+
+        reads(&mut files, &mut desk);
+
+        assert_eq!(shown(&files), ["1.txt", "3.txt", "4.txt", "5.txt"]);
+        assert_eq!(files.shown().listing.chosen_paths(), [paths[4].clone()]);
+    }
+
+    #[test]
+    fn a_folder_that_is_emptied_is_not_read_over_and_over() {
+        let folder = PathBuf::from("/somewhere");
+        let mut files = Files::new(folder.clone());
+        let desk = Desk::default();
+
+        assert!(!files.doing.is_emptied_and_was_just_read(&folder));
+
+        emptying(&mut files, &desk, vec![folder.join("a")]);
+
+        assert!(!files.doing.is_emptied_and_was_just_read(&folder));
+        assert!(files.doing.is_emptied_and_was_just_read(&folder));
+        assert!(
+            !files
+                .doing
+                .is_emptied_and_was_just_read(Path::new("/other"))
+        );
+    }
+
+    #[test]
+    fn what_could_not_be_deleted_is_listed_and_only_that_is_tried_again_as_administrator() {
+        let mut files = Files::new(PathBuf::from("/somewhere"));
+        let mut desk = Desk::default();
+
+        let all = [PathBuf::from("/somewhere/a"), PathBuf::from("/somewhere/b")];
+        let number = emptying(&mut files, &desk, all.to_vec());
+
+        let outcome = Outcome {
+            failed: vec![Trouble {
+                told: "could not delete /somewhere/b/c: you do not have permission".to_owned(),
+                why: Why::Denied,
+            }],
+            deleted: 7,
+            stays: vec![all[1].clone()],
+            ..Outcome::default()
+        };
+
+        files.does(Deed::IsDone(number, Arc::new(outcome)), &mut desk);
+
+        assert_eq!(files.doing.troubles.len(), 1);
+        assert_eq!(
+            files.doing.retries,
+            Some(Work::Delete(vec![all[1].clone()]))
+        );
+        assert!(!desk.is_asking());
+    }
+
+    #[test]
+    fn deleting_that_was_canceled_says_what_is_already_gone() {
+        let mut files = Files::new(PathBuf::from("/somewhere"));
+        let mut desk = Desk::default();
+
+        let number = emptying(&mut files, &desk, vec![PathBuf::from("/somewhere/a")]);
+
+        files.does(Deed::Stop(number), &mut desk);
+
+        let outcome = Outcome {
+            deleted: 1240,
+            stays: vec![PathBuf::from("/somewhere/a")],
+            ..Outcome::default()
+        };
+
+        files.does(Deed::IsDone(number, Arc::new(outcome)), &mut desk);
+
+        assert_eq!(desk.said(), Some(words::stopped_deleting(1240).as_str()));
+        assert!(files.doing.troubles.is_empty());
+    }
+
+    #[test]
+    fn work_is_shown_only_once_it_takes_long() {
+        let mut files = Files::new(PathBuf::from("/somewhere"));
+        let desk = Desk::default();
+
+        emptying(&mut files, &desk, vec![PathBuf::from("/somewhere/a")]);
+
+        let running = &mut files.doing.running[0];
+
+        running.goes_on(told(1, 2, &[]));
+
+        assert!(!running.is_worth_showing());
+
+        running.began = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+
+        assert!(running.is_worth_showing());
     }
 }

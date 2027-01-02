@@ -937,6 +937,7 @@ impl App for Gallery {
             Element::heading("Many of which some are chosen"),
             self.many(),
             Element::Progress(level_drawn),
+            in_a_card::running_bar(6.0),
             Element::heading("A row wider than its place"),
             Element::sideways(
                 "shades of the row",

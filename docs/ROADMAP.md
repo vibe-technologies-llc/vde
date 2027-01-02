@@ -16,7 +16,7 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun: the Task Manager laid out anew (`vde-tasks` whole), progress while files are deleted, recording and sharing stopped apart, start menu and panels in screenshots, `vde-pdf` (reading), the color picker, the
+- Begun: the Task Manager laid out anew (`vde-tasks` whole), recording and sharing stopped apart, start menu and panels in screenshots, `vde-pdf` (reading), the color picker, the
   keyboard on the screen and the pointer without a mouse, a desktop that stands when memory for its pictures runs out, and for `vde-terminal` sent files and screen readers.
 - Chosen by the user and built one after another, so please leave how these look: Files, Disks, Disk Usage, Archives, Downloads, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
   editor for it, the start menu, Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording,

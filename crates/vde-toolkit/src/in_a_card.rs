@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use vde_core::{Picture, Rgb};
 use vde_theme::Wear;
-use vde_widgets::{Icon, Ink, Moving, Rect, Size, Tint};
+use vde_widgets::{Hop, Icon, Ink, Moving, Rect, Size, Tint};
 
 use crate::{
     element::{Area, Drawn, Element, Ground, Menus, Pen, Room, Text, Tone, Wide, Words},
@@ -194,6 +194,39 @@ pub fn working<M>(side: f32) -> Element<M> {
         let tint = Tint::solid(on.wear.accent);
 
         on.moving(Moving::Orbit { rect, tint });
+    })
+}
+
+pub fn running_bar<M>(tall: f32) -> Element<M> {
+    const AS_LONG_AS: f32 = 0.3;
+    const SPEED: f32 = 0.25;
+
+    Element::Drawn(Drawn {
+        wide: None,
+        tall,
+        draw: Rc::new(move |rect, on| {
+            let tall = on.of(tall).min(rect.height);
+            let track = rect.centered(rect.width, tall);
+
+            let inner = track.inset((tall / 2.0).round());
+
+            let first = Rect {
+                width: (inner.width * AS_LONG_AS).round(),
+                y: track.y,
+                height: track.height,
+                ..inner
+            };
+            let last = first.moved(inner.width - first.width, 0.0);
+            let (off, tint) = (on.wear.off, Tint::solid(on.wear.accent));
+
+            on.fill(track, off, tall / 2.0);
+            on.moving(Moving::Hop {
+                stops: vec![first, last],
+                tint,
+                motion: Hop::Glide,
+                speed: SPEED,
+            });
+        }),
     })
 }
 

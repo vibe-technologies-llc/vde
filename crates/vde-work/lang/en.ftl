@@ -1,4 +1,5 @@
 could-not-read = could not read { $path }
+could-not-delete = could not delete { $path }
 could-not-write = could not write { $path }
 neither-file-nor-folder = { $path } is neither a file nor a folder
 into-itself = { $path } cannot be moved or copied into itself
@@ -32,6 +33,8 @@ room-is-used-up = Your disk quota is used up, so not everything was written
 drive-only-read = This drive is read-only
 has-no-right = you do not have permission
 is-not-there = it does not exist
+is-in-use = it is in use
+is-being-filled = another app is still saving files in it
 may-nothing = No access
 may-read = Can view
 may-change = Can view and change

@@ -271,6 +271,10 @@ impl<M> Desk<M> {
         self.said = Some(vde_words::as_a_sentence(text.into()));
     }
 
+    pub fn said(&self) -> Option<&str> {
+        self.said.as_deref()
+    }
+
     pub fn ask(&mut self, question: Question<M>) {
         self.asked = Some(question);
     }

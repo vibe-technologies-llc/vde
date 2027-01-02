@@ -33,6 +33,7 @@ impl From<Error> for Trouble {
         let why = match error {
             Error::Read { source, .. }
             | Error::Written { source, .. }
+            | Error::NotDeleted { source, .. }
             | Error::NotBinned { source, .. }
             | Error::NotJoined { source, .. }
                 if source.kind() == io::ErrorKind::PermissionDenied =>
