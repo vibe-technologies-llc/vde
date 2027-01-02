@@ -18,7 +18,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 
 - Begun: the PDF reader, the
   keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
-- Begun on a third computer: the phone in the quick settings with what plays on either side and a pause for calls, the files of an Android phone in Files, FTP and SFTP in `vde-fetching`, a check that no window goes without, and everything pressed without a pointer, by letters.
+- Begun on a third computer: the phone in the quick settings with what plays on either side and a pause for calls, the files of an Android phone in Files, FTP and SFTP in `vde-fetching` and a check that no window goes without.
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
   backup and the PDF reader (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
@@ -394,7 +394,7 @@ sends what is seen, heard or said to anybody: speech is made and understood on t
 - [M] A keyboard on the screen, for a finger, a pen, a pointer or a switch: every layout the computer has, with Ctrl, Alt and the rest, words that are proposed, a size and place of one's own, without covering what is typed into. At the login screen
   and the lock as well.
 - [S] The pointer without a mouse: moved by the number block or any keys, and clicked by resting, with a ring that fills, and a small bar for what the next click is: left, right, double, dragging.
-- [M] Everything pressed without a pointer: a key puts short letters on all that can be pressed in the window in front, found over AT-SPI2 in any program that speaks it, and typing them presses it.
+- [S] Pressing by letters tried in a real session with GTK 3 and 4, Qt, Chromium, Firefox, LibreOffice and programs in a sandbox, whose line to the accessibility bus is carried by another process.
 - [S] The magnifier that follows the focus, tried in a live session with GTK 3 and 4, Qt, Chromium and Firefox, and for programs in a sandbox, whose line to the accessibility bus is carried by another process and which are so not followed.
 - [L] Worked with one or two switches, a button, a breath or a wink of whatever sends a key: what is on the screen lights up in turn, by groups and then one by one, at the person's pace, over windows, menus and the keyboard on the screen.
 - [M] What is chosen or pointed at is read aloud without a screen reader, with the words marked as they are spoken, and a voice that is pleasant. Which engine is settled first: good voices run as small neural networks, which pure Rust can do (`rten`, `candle`),
