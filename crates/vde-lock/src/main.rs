@@ -1458,6 +1458,15 @@ mod tests {
             self.lock.update(message, &mut Desk::default());
         }
 
+        fn is_asked_for_a_touch(&self) {
+            self.soft.waits_to_be_asked(
+                Asked::ToAssert {
+                    is_to_be_touched: true,
+                },
+                1,
+            );
+        }
+
         fn sees(&mut self, wanted: KeyStands) {
             loop {
                 let stands = self.heard.recv_timeout(SOON).unwrap();
@@ -1666,6 +1675,7 @@ mod tests {
         let mut keyed = Keyed::covered("key-password", None);
 
         keyed.sees(KeyStands::Awaits(Proves::Touch));
+        keyed.is_asked_for_a_touch();
         keyed.types_and_enters("open", Message::Try);
         keyed.waits_to_open();
 
@@ -1678,6 +1688,7 @@ mod tests {
         let mut keyed = Keyed::covered("key-sleep", None);
 
         keyed.sees(KeyStands::Awaits(Proves::Touch));
+        keyed.is_asked_for_a_touch();
         keyed.way.security_key.sleeps(true);
         keyed.sees(KeyStands::Silent);
         keyed.soft.waits_to_be_asked(Asked::ToStop, 1);
@@ -1692,6 +1703,7 @@ mod tests {
         let mut keyed = Keyed::covered("key-behind", None);
 
         keyed.sees(KeyStands::Awaits(Proves::Touch));
+        keyed.is_asked_for_a_touch();
         keyed.way.security_key.is_kept_away(true);
         keyed.sees(KeyStands::Silent);
         keyed.soft.waits_to_be_asked(Asked::ToStop, 1);
@@ -1741,6 +1753,7 @@ mod tests {
 
         keyed.rack.plugs_in("Pin Key", &pin);
         keyed.sees(KeyStands::AwaitsOrWantsPin(Proves::Touch));
+        keyed.is_asked_for_a_touch();
         keyed.says(Message::UsesTheKey);
         pin.is_touched();
         keyed.types_and_enters("2468", Message::TryPin);
