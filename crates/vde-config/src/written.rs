@@ -166,6 +166,13 @@ impl Settings {
                 unless_usual(&self.windows.come_back, &usual.windows.come_back),
             ),
             (
+                ["windows", "open-on-the-main-screen"],
+                unless_usual(
+                    &self.windows.open_on_the_main_screen,
+                    &usual.windows.open_on_the_main_screen,
+                ),
+            ),
+            (
                 ["windows", "arranged"],
                 unless_usual(&self.windows.are_arranged, &usual.windows.are_arranged),
             ),
@@ -3108,6 +3115,7 @@ mod tests {
                 typing_after: 40,
                 comes_forward: true,
                 come_back: true,
+                open_on_the_main_screen: true,
                 are_arranged: true,
                 darkens_unused: true,
             },

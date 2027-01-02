@@ -251,6 +251,7 @@ pub struct Windows {
     pub typing_after: u32,
     pub comes_forward: bool,
     pub come_back: bool,
+    pub open_on_the_main_screen: bool,
     #[serde(rename = "arranged")]
     pub are_arranged: bool,
     pub darkens_unused: bool,
@@ -1047,6 +1048,7 @@ impl Default for Windows {
             typing_after: 120,
             comes_forward: false,
             come_back: false,
+            open_on_the_main_screen: false,
             are_arranged: false,
             darkens_unused: false,
         }
