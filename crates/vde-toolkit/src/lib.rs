@@ -117,7 +117,7 @@ pub use crate::{
     picking::{Carried, Chosen, Gives, Pick, Picks, TypedAhead},
     plane::{Plane, PlaneFit, PlaneMoved, PlaneSpan},
     plea::{Plea, spaced},
-    previews::{Peek, Preview, Previews, Spread},
+    previews::{Arranged, Peek, Preview, Previews},
     prompt::{Answer, AnswerKind, Answered, Emblem, OnTheFoot, Prompt},
     quick::{
         Beside, Blank, Chip, Heed, Lead, Mark, Named, Password, Quick, Row, RowEnd, Seek, Slider,

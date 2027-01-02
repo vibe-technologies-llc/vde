@@ -168,6 +168,10 @@ impl Raised {
         self.drawn_at.is_some()
     }
 
+    pub const fn can_go_on(&self) -> bool {
+        self.stage.can_draw() && !self.awaits_its_place
+    }
+
     pub const fn is_of(&self, number: u64) -> bool {
         self.rise.number == number
     }

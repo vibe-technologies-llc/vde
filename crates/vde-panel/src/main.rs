@@ -56,7 +56,7 @@ use vde_connections::{
     network::{self, Air},
     sound, stays_in_order,
 };
-use vde_core::{Edge, Key, KeyEvent, Picture, Rect};
+use vde_core::{Edge, Key, KeyEvent, Picture, Rect, Size};
 use vde_dates::{Dates, Place as OnEarth, QuietSchedule, is_light_at};
 use vde_programs::{Dress, Entry as Program, Used, WereOpen};
 use vde_search::{Ending, Typed};
@@ -167,6 +167,7 @@ struct Panel {
     seconds: Option<Arc<AtomicBool>>,
     previewed: Vec<String>,
     room: (f32, f32),
+    screen_size: Option<Size>,
 }
 
 struct Dragged {
@@ -559,6 +560,7 @@ impl App for Panel {
 
     fn is_fitted(&mut self, width: f32, height: f32) -> bool {
         self.room = (width, height);
+        self.screen_size = None;
         false
     }
 
@@ -761,6 +763,7 @@ impl Panel {
             seconds: None,
             previewed: Vec::new(),
             room: (0.0, 0.0),
+            screen_size: None,
         }
     }
 
@@ -1535,7 +1538,13 @@ impl Panel {
 
             Message::Pressed(window) => window.press(),
 
-            Message::Peeked(windows) => self.previewed = windows,
+            Message::Peeked(windows) => {
+                if windows.len() > 1 && self.screen_size.is_none() && self.bell.is_some() {
+                    self.screen_size = self.size_of_the_screen();
+                }
+
+                self.previewed = windows;
+            }
 
             Message::Brought(window) => {
                 window.activate();

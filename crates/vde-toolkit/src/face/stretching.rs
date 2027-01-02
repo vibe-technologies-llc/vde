@@ -256,13 +256,21 @@ impl<A: App> Face<A> {
     pub(super) fn card_within(&self, open: &Open<A::Message>, put: Rect, card: Rect) -> Rect {
         const ROUNDED_BY: f32 = 2.0;
 
-        if open.beside.is_none() || open.is_of_windows() {
+        if open.beside.is_none() {
             return put;
         }
 
-        let (width, height) = self
-            .stretched()
-            .map_or((card.width, card.height), |held| held.size);
+        let (width, height) = match (open.windows(), self.stretched()) {
+            (Some(arranged), _) => {
+                let measure = self.measure_for_what_is_raised();
+                let (wide, tall) = arranged.shown.size;
+
+                (measure.of(wide).round(), measure.of(tall).ceil())
+            }
+
+            (None, Some(held)) => held.size,
+            (None, None) => (card.width, card.height),
+        };
 
         if put.width - width < ROUNDED_BY && put.height - height < ROUNDED_BY {
             return put;

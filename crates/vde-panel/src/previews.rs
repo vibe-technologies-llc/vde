@@ -1,7 +1,10 @@
 use std::rc::Rc;
 
-use vde_core::Picture;
-use vde_toolkit::{Leaf, Peek, Preview, Previews, wayland::OpenWindow};
+use vde_core::{Picture, Size};
+use vde_toolkit::{
+    Leaf, Peek, Preview, Previews,
+    wayland::{OpenWindow, screens_here},
+};
 
 use crate::{
     Message, Panel, is_upright, menus::menu_of_a_window, said_of, stacks::with_any, words,
@@ -34,7 +37,6 @@ impl Panel {
             .collect();
 
         let is_upright = is_upright(&self.settings);
-        let (width, height) = self.room;
         let another = known.entry.as_ref().map(|entry| {
             (
                 words::open_another().to_owned(),
@@ -45,12 +47,41 @@ impl Panel {
         Some(
             Previews {
                 is_upright,
-                room: if is_upright { height } else { width },
+                room: self.room_for_windows(is_upright),
                 windows,
                 another,
             }
             .into_leaf(),
         )
+    }
+
+    pub fn size_of_the_screen(&self) -> Option<Size> {
+        let is_ours = |name: &str| self.desks.screen.is_empty() || name == self.desks.screen;
+
+        screens_here()
+            .ok()?
+            .into_iter()
+            .find(|screen| screen.is_on && is_ours(&screen.name))
+            .map(|screen| screen.area().size)
+    }
+
+    fn room_for_windows(&self, is_upright: bool) -> (f32, f32) {
+        const USUAL: Size = Size {
+            width: 1280,
+            height: 720,
+        };
+
+        let (width, height) = self.room;
+        let Size {
+            width: widest,
+            height: tallest,
+        } = self.screen_size.unwrap_or(USUAL);
+
+        if is_upright {
+            (widest as f32 - width, height)
+        } else {
+            (width, tallest as f32 - height)
+        }
     }
 
     fn preview_of(&self, window: &OpenWindow, of_the_program: Option<Picture>) -> Preview<Message> {

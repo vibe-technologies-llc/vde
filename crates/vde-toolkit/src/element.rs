@@ -20,7 +20,7 @@ use crate::{
     news::{Caption, Level, News, Pile},
     picking::{Gives, Picks},
     plane::Plane,
-    previews::Previews,
+    previews::Arranged,
     prompt::{Answer, Answered, OnTheFoot, Prompt},
     quick::{Quick, Square},
     words,
@@ -1183,7 +1183,7 @@ pub enum Element<M> {
     Quick(Box<Quick<M>>),
     Dock(Box<Dock<M>>),
     Model(Box<Model<M>>),
-    Previews(Box<Previews<M>>),
+    Previews(Box<Arranged<M>>),
     Greeting(Box<Greeting<M>>),
     Progress(f32),
     Facts(Vec<(String, String)>),
@@ -1516,9 +1516,9 @@ impl<M> fmt::Debug for Element<M> {
                 .debug_tuple("Dock")
                 .field(&dock.parts.len())
                 .finish(),
-            Self::Previews(previews) => formatter
+            Self::Previews(arranged) => formatter
                 .debug_tuple("Previews")
-                .field(&previews.windows.len())
+                .field(&arranged.previews.windows.len())
                 .finish(),
             Self::Greeting(greeting) => named("Greeting", greeting.name()),
             Self::Progress(share) => formatter.debug_tuple("Progress").field(share).finish(),

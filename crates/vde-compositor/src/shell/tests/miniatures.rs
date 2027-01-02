@@ -4,7 +4,10 @@ use vde_color::Stored;
 use vde_core::{DmaBuf, Rect, Size};
 use vde_protocol::client::{vde_miniatures_v1::VdeMiniaturesV1, vde_shell_v1::VdeShellV1};
 use wayland_client::delegate_noop;
-use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
+use wayland_protocols::xdg::shell::client::{
+    xdg_positioner::{Anchor, Gravity},
+    xdg_toplevel::State,
+};
 
 use super::{Desk, Heard, Menu, Pane, Program, Stale, locking::Locker, parts, parts::PART, screen};
 use crate::shell::{Laid, Piece, Placed, Subject, filling::Spoilt, toplevels::identifier_of};
@@ -600,6 +603,50 @@ fn a_leaf_glides_to_where_it_is_put_next_and_takes_its_windows_along() {
     assert_eq!(arrived.origin.x, first.origin.x + 300);
     assert_eq!(on_its_way.size, first.size);
     assert!(on_its_way.origin.x > first.origin.x && on_its_way.origin.x < arrived.origin.x);
+}
+
+#[test]
+fn a_leaf_that_gets_another_size_beside_the_same_button_has_it_at_once() {
+    const A_BUTTON: Rect = Rect::new(400, 0, 40, 32);
+
+    let mut desk = Desk::moving();
+
+    let _window = a_window(&mut desk, (400, 200));
+    let names = identifiers(&desk);
+    let mut leaf = a_leaf_beside(&mut desk, A_BUTTON);
+
+    leaf.shows(&mut desk, &[(&names[0], Rect::new(20, 20, 200, 150))]);
+    desk.at(ms(0));
+    desk.at(ms(5000));
+
+    let smaller = Size {
+        width: LEAF.width - 40,
+        height: LEAF.height - 60,
+    };
+    let positioner = leaf.shell.positioner(A_BUTTON, smaller);
+
+    positioner.set_anchor(Anchor::Bottom);
+    positioner.set_gravity(Gravity::Bottom);
+    leaf.menu.popup.reposition(&positioner, 1);
+    desk.talk(&mut leaf.shell);
+    leaf.menu
+        .shell
+        .ack_configure(leaf.shell.heard.serial.unwrap());
+    leaf.menu.surface.attach(
+        Some(&leaf.shell.buffer(smaller.width, smaller.height)),
+        0,
+        0,
+    );
+    leaf.menu.surface.commit();
+    desk.talk(&mut leaf.shell);
+    desk.at(ms(5000));
+    desk.at(ms(5030));
+
+    let at_once = desk.small_as_it_moves();
+
+    desk.at(ms(9000));
+
+    assert_eq!(at_once, desk.small_as_it_moves());
 }
 
 impl Desk {
