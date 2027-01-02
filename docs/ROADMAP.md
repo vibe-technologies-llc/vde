@@ -27,8 +27,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Begun elsewhere: the line between phone and computer (`vde-tether`) and then both phone apps; a toolkit that draws much faster, which touches `vde-toolkit`, `vde-text`, `vde-render` and
   `vde-vk` broadly; windows, Alt+Tab, snapping, desktops and the panel tried in a virtual machine and mended; the data of `vde-weather`.
 - Begun on a third computer: for `vde-terminal` a tab that says which computer it is on and a new one that goes there too, far along, so please leave that half to it (sent files and screen readers are not touched);
-  for `vde-fetch` a limit for one download, a folder for each kind of file and the computer
-  kept awake; web seeds and peers of the same house in `vde-fetching`; very long lines of YAML, TOML, shell and the like coloured to their end in `vde-syntax`; printers: a crate that
+  web seeds and peers of the same house in `vde-fetching`; very long lines of YAML, TOML, shell and the like coloured to their end in `vde-syntax`; printers: a crate that
   speaks with CUPS, and then their page in Settings; programs of Wine told apart in the keyring (`vde-kin`).
 
 ## 1. What goes wrong today
@@ -268,8 +267,7 @@ the settings say so. For one in a sandbox it is a wall.
 - [M] `vde-terminal`: what is written told to screen readers, and the lines walked by their keys. A grid is an editor without text to them now.
   `vde-vt` has `ScreenAloud` and `LineAloud`. From vibeterm `aloud.rs`, `app/speaking.rs` and `vibeterm-ui/src/aloud.rs`.
 - [L] `vde-fetch`: a download manager that is measurably faster and safer than aria2, with a window that is pleasant to use.
-  - Use: what the window still lacks: a speed limit for one download, a folder for each kind of file, the computer kept awake while something downloads, and the
-    list of what runs over the button in the taskbar.
+  - Use: what the window still lacks: the list of what runs over the button in the taskbar.
   - Where links come from: an extension for Firefox and Chromium that hands a download over with its cookies, and aria2's JSON-RPC, so that what speaks to
     aria2 works with it.
   - The part that downloads apart from the window and allowed nothing but the network and its folder.

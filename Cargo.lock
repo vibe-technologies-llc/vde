@@ -3698,6 +3698,7 @@ dependencies = [
  "vde-words",
  "vde-words-build",
  "vde-work",
+ "zbus",
 ]
 
 [[package]]

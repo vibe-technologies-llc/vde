@@ -10,8 +10,8 @@ use crate::{
     app::{FetchApp, Message},
     behind::Behind,
     fetches::{
-        Checksum, Details, Download, Event, Fetches, Found, Held, Number, Server, Stand, Told, Why,
-        Wish,
+        Checksum, Details, Download, Event, Fetches, Found, Held, Number, Server, Speeds, Stand,
+        Told, Why, Wish,
     },
     prefs::Prefs,
 };
@@ -118,6 +118,7 @@ pub fn download(number: Number, name: &str, size: u64, stand: Stand) -> Download
         parts: Arc::from([]),
         is_torrent: false,
         has_files: false,
+        limits: Speeds::default(),
     }
 }
 

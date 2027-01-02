@@ -7,16 +7,26 @@ use super::{FetchApp, Message};
 use crate::words;
 
 impl FetchApp {
+    pub fn shown_folder(&self) -> PathBuf {
+        let usual = self.prefs.folder();
+
+        let Some(adding) = &self.adding else {
+            return usual;
+        };
+
+        match (&adding.chosen, adding.looked.first()) {
+            (Some(chosen), _) => chosen.clone(),
+            (None, Some(looked)) => self.goes_to_folder(adding, looked, &usual).folder,
+            (None, None) => usual,
+        }
+    }
+
     pub(super) fn chooses_a_folder(
         &self,
+        folder: PathBuf,
         said: impl FnOnce(PathBuf) -> Message + Send + 'static,
         desk: &Desk<Message>,
     ) {
-        let folder = self
-            .adding
-            .as_ref()
-            .map_or_else(|| self.prefs.folder(), |adding| adding.folder.clone());
-
         let choosing = Choosing {
             title: words::save_to().to_owned(),
             wanted: Wanted::Folders { several: false },

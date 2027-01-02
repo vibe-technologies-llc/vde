@@ -16,6 +16,7 @@ use vde_words::{common, sized};
 
 use crate::{
     app::Message,
+    awake::Awake,
     fetches::{Download, Event, Fetches, Number, Tells, Told, Wish},
     opening, words,
 };
@@ -47,6 +48,8 @@ pub struct Behind {
     state: Mutex<State>,
     notifies: AtomicBool,
     is_looked_at: AtomicBool,
+    awake: OnceLock<Awake>,
+    stays_awake: AtomicBool,
 }
 
 impl Behind {
@@ -58,6 +61,8 @@ impl Behind {
             state: Mutex::default(),
             notifies: AtomicBool::new(true),
             is_looked_at: AtomicBool::new(false),
+            awake: OnceLock::new(),
+            stays_awake: AtomicBool::new(true),
         });
         let hears = Arc::downgrade(&behind);
 
@@ -90,6 +95,17 @@ impl Behind {
 
     pub fn notifies(&self, notifies: bool) {
         self.notifies.store(notifies, Ordering::Relaxed);
+    }
+
+    pub fn keeps_awake_by(&self, awake: Awake) {
+        let _ = self.awake.set(awake);
+
+        self.rouses(&self.state.lock().told);
+    }
+
+    pub fn stays_awake(&self, stays_awake: bool) {
+        self.stays_awake.store(stays_awake, Ordering::Relaxed);
+        self.rouses(&self.state.lock().told);
     }
 
     pub fn is_looked_at(&self, is_looked_at: bool) {
@@ -165,7 +181,10 @@ impl Behind {
             Event::Told(told) => self.is_told(told),
             Event::Finished(download) => self.tells_of(download, true),
             Event::Failed(download) => self.tells_of(download, false),
-            Event::Details(_) | Event::Found(..) | Event::AreSeveral(..) => {}
+            Event::Details(_)
+            | Event::Found(..)
+            | Event::AreSeveral(..)
+            | Event::FolderNotMade { .. } => {}
         }
 
         if let Some((_, window)) = &self.state.lock().window {
@@ -177,6 +196,7 @@ impl Behind {
         let mut state = self.state.lock();
 
         state.told = told.clone();
+        self.rouses(told);
 
         if state.window.is_none() {
             let goes_on = told.goes_on();
@@ -193,6 +213,12 @@ impl Behind {
                 .map(|share| (share * 100.0).round() as u8);
 
             state.progress.is_at(PROGRAM, percent);
+        }
+    }
+
+    fn rouses(&self, told: &Told) {
+        if let Some(awake) = self.awake.get() {
+            awake.wants(self.stays_awake.load(Ordering::Relaxed) && told.is_loading());
         }
     }
 

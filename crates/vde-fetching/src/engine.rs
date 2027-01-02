@@ -695,6 +695,7 @@ impl Keeper {
                     entry.throttles[0].set(limits.down);
                     entry.throttles[1].set(limits.up);
                     entry.shown.about.lock().limits = limits;
+                    entry.is_changed = true;
                 }
             }
 
@@ -1363,5 +1364,6 @@ fn row_of(id: Id, kept: &Kept, state: &State, (down, up): (u64, u64)) -> Downloa
         added: kept.added,
         is_torrent: kept.source.is_torrent(),
         can_go_on: kept.can_go_on,
+        limits: kept.limits,
     }
 }

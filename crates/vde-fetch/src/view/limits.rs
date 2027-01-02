@@ -23,31 +23,22 @@ pub fn view(app: &FetchApp) -> View {
     const WIDEST: f32 = 1000.0;
 
     let limits = &app.prefs.limits;
-    let fast = |value: u32| Number {
-        value: f64::from(value),
-        least: 0.0,
-        most: MOST_MEGABYTES,
-        step: 1.0,
-        unit: MEGABYTES,
-        is_whole: true,
-        is_slid: false,
-        is_said_at_the_end: false,
-    };
-    let unless_limited = |value: u32| if value == 0 { words::unlimited() } else { "" };
+    let downloads = |value| Message::Limits(Limited::Down(value));
+    let uploads = |value| Message::Limits(Limited::Up(value));
 
     let mut all = vec![
         text(words::speed_limits(), Size::Large, Tone::Plain, true),
         Element::gap(12.0),
         row(
             (words::download_speed(), unless_limited(limits.down)),
-            fast(limits.down),
-            Limited::Down,
+            megabytes(limits.down),
+            downloads,
         ),
         Element::gap(8.0),
         row(
             (words::upload_speed(), unless_limited(limits.up)),
-            fast(limits.up),
-            Limited::Up,
+            megabytes(limits.up),
+            uploads,
         ),
         Element::gap(8.0),
         row(
@@ -57,9 +48,9 @@ pub fn view(app: &FetchApp) -> View {
                 least: 1.0,
                 most: 20.0,
                 unit: "",
-                ..fast(0)
+                ..megabytes(0)
             },
-            Limited::AtOnce,
+            |value| Message::Limits(Limited::AtOnce(value)),
         ),
         Element::gap(8.0),
         card(
@@ -97,7 +88,24 @@ pub fn view(app: &FetchApp) -> View {
     )
 }
 
-fn row((name, about): (&str, &str), number: Number, limits: fn(u32) -> Limited) -> View {
+pub(super) fn unless_limited(value: u32) -> &'static str {
+    if value == 0 { words::unlimited() } else { "" }
+}
+
+pub(super) fn megabytes(value: u32) -> Number {
+    Number {
+        value: f64::from(value),
+        least: 0.0,
+        most: MOST_MEGABYTES,
+        step: 1.0,
+        unit: MEGABYTES,
+        is_whole: true,
+        is_slid: false,
+        is_said_at_the_end: false,
+    }
+}
+
+pub(super) fn row((name, about): (&str, &str), number: Number, means: fn(u32) -> Message) -> View {
     const TALL: (f32, f32) = (44.0, 50.0);
 
     let mut words = vec![Element::text(name)];
@@ -109,7 +117,7 @@ fn row((name, about): (&str, &str), number: Number, limits: fn(u32) -> Limited) 
     let inner = Element::row(vec![
         fill(format!("words {name}"), Element::Several(Way::Flush, words)),
         Element::spinner(format!("number {name}"), name, number, move |value| {
-            Message::Limits(limits(value as u32))
+            means(value as u32)
         }),
     ]);
 

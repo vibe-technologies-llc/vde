@@ -717,6 +717,16 @@ which the settings let them do under the default apps. Who turns it on is offere
 begins `vde-fetch --offer` for a link that ends like a file, and that process shows the notification and lives as long as it is there. `real.rs` tries the window with the real engine against a
 server and a second engine on this computer.
 
+- **One download can have a limit of its own**, set from its menu or its pane with the control of the limits of all, for several rows at once. It is the
+  engine's `Fetcher::limit`, kept in its list and told back in each row of the snapshot, so the window keeps no copy. Both limits hold, and the lower one rules.
+- **A kind of file can have a folder of its own** (`kinds.rs`, by the ending of the name). The folder is chosen when a download is added, by the name the looking
+  up told. One that is chosen by hand wins, a torrent of several files and what nobody has told a name of go to the usual folder. The engine's side makes the
+  folder, and where that fails saves to the usual one and says so.
+- **While something loads the computer does not sleep by itself** (`awake.rs`): `Inhibit` of `org.freedesktop.PowerManagement` on the session bus, which
+  vde-portal serves and which keeps no screen lit. A thread of its own asks, so a slow bus never holds up the window. It lets go a moment after the last one
+  that loads ends, so that a queue does not flicker, and the portal lets go by itself once the program has left the bus. Sharing, paused and failed downloads,
+  and those waiting for their turn or an hour, do not count.
+
 **A picture is read the way it is meant** (`vde-picture`). It stands as the camera was held, and what a matrix profile,
 `cICP`, `gAMA` or `cHRM` says of its colours is brought into sRGB, clipped where sRGB ends; a profile of another kind is left
 aside. sRGB here is the signal of its reference display, a gamma of 2.2, so a picture that says nothing, sRGB or that gamma costs

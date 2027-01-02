@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File},
-    path::Path,
+    path::{Path, PathBuf},
     sync::LazyLock,
     time::Duration,
 };
@@ -17,7 +17,8 @@ use vde_words::Language;
 
 use crate::{
     app::{FetchApp, Message, Part, Place},
-    fetches::{Event, Found, Hour, NotFound, Told},
+    fetches::{Event, Found, Hour, NotFound, Speeds, Told},
+    kinds::Sort,
     made_up::{app_with, atlas, details, found, full, many, says, told, usual},
 };
 
@@ -290,5 +291,115 @@ fn draws_all(stage: &Stage<'_>) {
         usual(),
         USUAL,
         vec![Message::Own(vde_toolkit::OwnAsked::Open)],
+    );
+    draws_use(stage);
+}
+
+fn limited() -> Told {
+    let mut downloads = crate::made_up::usual();
+
+    downloads[0].limits = Speeds { down: 5, up: 0 };
+    downloads[2].limits = Speeds { down: 5, up: 1 };
+    told(downloads)
+}
+
+fn with_folders(window: &mut Offscreen<FetchApp>) {
+    for (sort, folder) in [(Sort::Music, "Music"), (Sort::Videos, "Videos")] {
+        window
+            .app_mut()
+            .prefs
+            .folders
+            .insert(sort, PathBuf::from("/home/ines").join(folder));
+    }
+}
+
+fn right_clicks(window: &mut Offscreen<FetchApp>, at: (f32, f32)) {
+    let at = window.on_the_surface(at);
+
+    window.points(Pointed::Moved { x: at.0, y: at.1 });
+
+    for pointed in [
+        Pointed::Pressed {
+            button: PointerButton::Right,
+            at: 0,
+        },
+        Pointed::Released {
+            button: PointerButton::Right,
+        },
+    ] {
+        window.points(pointed);
+    }
+}
+
+fn draws_use(stage: &Stage<'_>) {
+    let mut menu = stage.window(limited(), (1020, 700));
+
+    right_clicks(&mut menu, (400.0, 130.0));
+    stage.takes("20-menu-limit", &mut menu);
+
+    stage.says(
+        "21-pane-limited",
+        limited(),
+        (1020, 700),
+        vec![
+            Message::Picked(Pick::Only(0)),
+            Message::Heard(details(1, false)),
+        ],
+    );
+    stage.says(
+        "22-pane-torrent-limited",
+        limited(),
+        (1020, 700),
+        vec![
+            Message::Picked(Pick::Only(2)),
+            Message::Heard(details(3, true)),
+        ],
+    );
+    stage.says(
+        "23-limit-dialog",
+        limited(),
+        USUAL,
+        vec![
+            Message::Picked(Pick::Only(0)),
+            Message::Picked(Pick::UpTo(2)),
+            Message::AsksForALimit,
+        ],
+    );
+
+    let mut settings = stage.window(limited(), (1020, 900));
+
+    with_folders(&mut settings);
+    settings.says(Message::Own(vde_toolkit::OwnAsked::Open));
+    stage.takes("24-settings-folders", &mut settings);
+
+    let mut one = stage.window(limited(), USUAL);
+    let song = "https://media.coast.example/seagulls".to_owned();
+
+    with_folders(&mut one);
+    one.says(Message::Brings(vec![song.clone()]));
+    one.says(says(&song, no_files("Seagulls.mp3", 5)));
+    stage.takes("25-add-by-kind", &mut one);
+
+    let mut several = stage.window(limited(), USUAL);
+    let all = links();
+
+    with_folders(&mut several);
+    several.says(Message::Brings(all.clone()));
+    several.says(says(&all[0], no_files("kestrel-26.12-desktop.iso", 4_700)));
+    several.says(says(&all[1], no_files("Seagulls.mp3", 5)));
+    several.says(says(
+        &all[2],
+        no_files("Lighthouse documentary, uncut.mp4", 12_400),
+    ));
+    stage.takes("26-add-several-by-kind", &mut several);
+
+    stage.says(
+        "27-not-made",
+        limited(),
+        USUAL,
+        vec![Message::Heard(Event::FolderNotMade {
+            folder: PathBuf::from("/mnt/boat/Music"),
+            instead: PathBuf::from("/home/ines/Downloads"),
+        })],
     );
 }

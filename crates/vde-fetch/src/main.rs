@@ -1,9 +1,11 @@
 mod app;
+mod awake;
 mod behind;
 mod cookies;
 mod engine;
 mod error;
 mod fetches;
+mod kinds;
 #[cfg(test)]
 mod made_up;
 mod offering;
@@ -26,6 +28,7 @@ use vde_toolkit::{Arrival, Started};
 
 use crate::{
     app::FetchApp,
+    awake::Awake,
     behind::{Behind, PROGRAM},
     error::{Error, Result},
     fetches::{is_a_link, links_in},
@@ -69,6 +72,9 @@ fn done() -> Result<()> {
 
     let prefs = Prefs::load();
     let behind = Behind::begun(|tells| engine::begun(&prefs, tells))?;
+
+    behind.stays_awake(prefs.stays_awake);
+    behind.keeps_awake_by(Awake::on_the_session_bus());
 
     if let Some(alone) = alone {
         let asked = Arc::downgrade(&behind);

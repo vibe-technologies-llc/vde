@@ -1,6 +1,7 @@
 mod adding;
 mod choosing;
 pub(crate) mod commands;
+mod limiting;
 mod listing;
 mod signing;
 
@@ -26,9 +27,11 @@ use vde_toolkit::{
     widgets::{Measure, Question, Rect},
 };
 use vde_words::common;
+use vde_work::name_of;
 
 pub use self::{
     adding::{Adding, Looked, LookedUp},
+    limiting::Limiting,
     listing::{Counts, Place},
     signing::{Of, Signing},
 };
@@ -38,6 +41,7 @@ use crate::{
         DAYS, Details, Download, Event, HOURS, Hour, Limits, Number, Told, Week, Wish,
         is_a_list_of_files, links_in,
     },
+    kinds::Sort,
     opening,
     prefs::Prefs,
     tree::Tree,
@@ -100,6 +104,10 @@ pub enum Message {
     TogglesRemember,
     SignsInNow,
     Limits(Limited),
+    AsksForALimit,
+    LimitsDownload(u32),
+    LimitsUpload(u32),
+    RemovesTheLimits,
     Brush(Hour),
     Paints(Stroke),
     Steers(Steer),
@@ -107,6 +115,10 @@ pub enum Message {
     TogglesBeginning,
     ChoosesTheUsualFolder,
     UsualFolder(PathBuf),
+    ChoosesTheFolderOf(Sort),
+    FolderOf(Sort, PathBuf),
+    UsualFolderFor(Sort),
+    TogglesStayingAwake,
     KeepsGoing,
     StopsAndCloses,
     CloseTheTab,
@@ -144,6 +156,7 @@ pub struct FetchApp {
     pub part: Part,
     pub adding: Option<Adding>,
     pub signing: Option<Signing>,
+    pub limiting: Option<Limiting>,
     pub prefs: Prefs,
     pub brushing: Brushing,
     pub own: OwnSettings,
@@ -188,6 +201,7 @@ impl FetchApp {
             part: Part::Overview,
             adding: None,
             signing: None,
+            limiting: None,
             prefs,
             brushing: Brushing {
                 with: Hour::Limited,
@@ -248,6 +262,10 @@ impl FetchApp {
             Event::AreSeveral(link, links) => self.link_is_several(&link, links),
             Event::Finished(download) => desk.announce(words::was_downloaded(&download.name)),
             Event::Failed(download) => desk.announce(words::was_not_downloaded(&download.name)),
+
+            Event::FolderNotMade { folder, instead } => {
+                desk.say(words::folder_not_made(folder.display(), name_of(&instead)))
+            }
         }
     }
 
@@ -290,6 +308,7 @@ impl FetchApp {
     fn prefers(&mut self, change: impl FnOnce(&mut Prefs)) {
         change(&mut self.prefs);
         self.behind.notifies(self.prefs.notifies);
+        self.behind.stays_awake(self.prefs.stays_awake);
         self.prefs.save_in_background();
     }
 
@@ -555,6 +574,7 @@ impl App for FetchApp {
 
         self.window = window;
         self.behind.notifies(self.prefs.notifies);
+        self.behind.stays_awake(self.prefs.stays_awake);
         self.takes_the_list(told);
 
         let links = std::mem::take(&mut self.links);
@@ -697,7 +717,7 @@ impl App for FetchApp {
                 }
             }
 
-            Message::Adds => self.adding = Some(Adding::new(self.prefs.folder())),
+            Message::Adds => self.adding = Some(Adding::new()),
 
             Message::Pastes => {
                 self.awaits_what_is_pasted = true;
@@ -724,11 +744,16 @@ impl App for FetchApp {
             Message::LinksWritten(action) => self.links_written(action),
             Message::Ticks(at) => self.ticks(at),
             Message::AddsNow => self.adds_now(),
-            Message::ChoosesWhereTo => self.chooses_a_folder(Message::SavesTo, desk),
+
+            Message::ChoosesWhereTo => {
+                let folder = self.shown_folder();
+
+                self.chooses_a_folder(folder, Message::SavesTo, desk);
+            }
 
             Message::SavesTo(folder) => {
                 if let Some(adding) = &mut self.adding {
-                    adding.folder = folder;
+                    adding.chosen = Some(folder);
                 }
             }
 
@@ -815,8 +840,47 @@ impl App for FetchApp {
                 self.prefers(|prefs| prefs.begins_at_once = !prefs.begins_at_once);
             }
 
-            Message::ChoosesTheUsualFolder => self.chooses_a_folder(Message::UsualFolder, desk),
+            Message::ChoosesTheUsualFolder => {
+                self.chooses_a_folder(self.prefs.folder(), Message::UsualFolder, desk);
+            }
+
             Message::UsualFolder(folder) => self.prefers(|prefs| prefs.folder = Some(folder)),
+
+            Message::ChoosesTheFolderOf(sort) => {
+                let folder = self
+                    .prefs
+                    .folders
+                    .get(&sort)
+                    .cloned()
+                    .unwrap_or_else(|| self.prefs.folder());
+
+                self.chooses_a_folder(folder, move |chosen| Message::FolderOf(sort, chosen), desk);
+            }
+
+            Message::FolderOf(sort, folder) => {
+                self.prefers(|prefs| {
+                    prefs.folders.insert(sort, folder);
+                });
+            }
+
+            Message::UsualFolderFor(sort) => {
+                self.prefers(|prefs| {
+                    prefs.folders.remove(&sort);
+                });
+            }
+
+            Message::TogglesStayingAwake => {
+                self.prefers(|prefs| prefs.stays_awake = !prefs.stays_awake);
+            }
+
+            Message::AsksForALimit => self.asks_for_a_limit(),
+
+            Message::LimitsDownload(down) => {
+                self.limits_the_chosen(|speeds| speeds.down = down);
+            }
+
+            Message::LimitsUpload(up) => self.limits_the_chosen(|speeds| speeds.up = up),
+            Message::RemovesTheLimits => self.removes_the_limits(),
 
             Message::KeepsGoing => {
                 self.behind.keeps_going();

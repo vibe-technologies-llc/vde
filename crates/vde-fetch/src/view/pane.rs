@@ -192,6 +192,8 @@ fn facts(app: &FetchApp, download: &Arc<Download>, details: Option<&Details>) ->
         )),
     ));
 
+    rows.extend(limit_facts(app, download));
+
     if let Stand::Failed(why) = &download.stand {
         rows.push(fact(app.grown(), words::problem(), why.about.clone(), None));
     } else if let Some(size) = download.size.filter(|_| {
@@ -235,6 +237,56 @@ fn facts(app: &FetchApp, download: &Arc<Download>, details: Option<&Details>) ->
     }
 
     Element::stacked(rows)
+}
+
+fn limit_facts(app: &FetchApp, download: &Arc<Download>) -> Vec<View> {
+    if !download.stand.can_be_limited() {
+        return Vec::new();
+    }
+
+    let quiet = |icon, told: &str, means| Element::icon(icon, Some(means)).told(told);
+    let mut end = vec![quiet(
+        Icon::Gauge,
+        words::speed_limit_of(),
+        Message::AsksForALimit,
+    )];
+
+    if download.limits.is_limited() {
+        end.push(quiet(
+            Icon::Undo,
+            words::remove_speed_limit(),
+            Message::RemovesTheLimits,
+        ));
+    }
+
+    let end = Element::joined(end);
+    let told = |limit: u32| {
+        if limit == 0 {
+            words::unlimited().to_owned()
+        } else {
+            words::megabytes_by_second(limit)
+        }
+    };
+    let limits = download.limits;
+
+    if download.is_torrent {
+        vec![
+            fact(
+                app.grown(),
+                words::download_limit(),
+                told(limits.down),
+                Some(end),
+            ),
+            fact(app.grown(), words::upload_limit(), told(limits.up), None),
+        ]
+    } else {
+        vec![fact(
+            app.grown(),
+            words::speed_limit(),
+            told(limits.down),
+            Some(end),
+        )]
+    }
 }
 
 fn fact(grown: f32, name: &str, told: String, end: Option<View>) -> View {

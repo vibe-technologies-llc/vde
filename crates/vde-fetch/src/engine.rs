@@ -23,7 +23,8 @@ use crate::{
     error::{Error, Result},
     fetches::{
         Checksum, DAYS, Details, Download, Event, Fetches, Found, HOURS, Held, Hour, Limits,
-        NotFound, Number, Order, Server, SignIn, Stand, Tells, Told, Why, Wish, is_a_list_of_files,
+        NotFound, Number, Order, Server, SignIn, Speeds, Stand, Tells, Told, Why, Wish,
+        is_a_list_of_files,
     },
     prefs::Prefs,
     remembered, words,
@@ -223,6 +224,7 @@ impl Engine {
             parts: details.map_or_else(|| Arc::from([]), |details| parts_of(details, seen.size)),
             is_torrent: seen.is_torrent,
             has_files,
+            limits: speeds_of(seen.limits),
         }
     }
 
@@ -441,7 +443,9 @@ impl Engine {
             return;
         };
         let host = host_of(&source);
-        let mut wanted = vde_fetching::Order::new(source, order.folder);
+        let folder = self.made_or_instead(order.folder, order.instead);
+
+        let mut wanted = vde_fetching::Order::new(source, folder);
 
         wanted.sign_in = order
             .sign_in
@@ -455,6 +459,36 @@ impl Engine {
 
         if let Err(error) = self.fetcher.add(wanted) {
             eprintln!("vde-fetch: {} was not added: {error}", order.link);
+        }
+    }
+
+    fn made_or_instead(&self, folder: PathBuf, instead: Option<PathBuf>) -> PathBuf {
+        match instead {
+            Some(instead) if fs::create_dir_all(&folder).is_err() => {
+                (self.tells)(Event::FolderNotMade {
+                    folder,
+                    instead: instead.clone(),
+                });
+                instead
+            }
+
+            _ => folder,
+        }
+    }
+
+    fn limits_each(&self, all: &[(Number, Speeds)]) {
+        for (number, speeds) in all {
+            let id = self.book.lock().ids.get(number).copied();
+
+            if let Some(id) = id {
+                self.fetcher.limit(
+                    id,
+                    vde_fetching::DownloadLimits {
+                        down: bytes_of(speeds.down),
+                        up: bytes_of(speeds.up),
+                    },
+                );
+            }
         }
     }
 
@@ -549,6 +583,7 @@ impl Engine {
             }
 
             Wish::Limit(limits) => self.fetcher.set_limits(limits_of(&limits)),
+            Wish::LimitEach(all) => self.limits_each(&all),
         }
     }
 
@@ -705,8 +740,24 @@ fn priorities(wanted: &[bool]) -> Vec<Priority> {
         .collect()
 }
 
+fn bytes_of(megabytes: u32) -> Option<u64> {
+    (megabytes > 0).then(|| u64::from(megabytes) * MEGABYTE)
+}
+
+fn speeds_of(limits: vde_fetching::DownloadLimits) -> Speeds {
+    let megabytes = |bytes: Option<u64>| {
+        bytes.map_or(0, |bytes| {
+            u32::try_from(bytes.div_ceil(MEGABYTE)).unwrap_or(u32::MAX)
+        })
+    };
+
+    Speeds {
+        down: megabytes(limits.down),
+        up: megabytes(limits.up),
+    }
+}
+
 fn limits_of(limits: &Limits) -> vde_fetching::Limits {
-    let fast = |megabytes: u32| (megabytes > 0).then(|| u64::from(megabytes) * MEGABYTE);
     let schedule = limits.has_schedule.then(|| {
         let mut week = vde_fetching::Week::default();
 
@@ -726,8 +777,8 @@ fn limits_of(limits: &Limits) -> vde_fetching::Limits {
     });
 
     vde_fetching::Limits {
-        down: fast(limits.down),
-        up: fast(limits.up),
+        down: bytes_of(limits.down),
+        up: bytes_of(limits.up),
         downloads_at_once: limits.at_once.max(1),
         connections_by_server: limits.by_server.max(1),
         schedule,

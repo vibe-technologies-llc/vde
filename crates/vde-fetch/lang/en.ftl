@@ -116,6 +116,31 @@ sunday = Sun
 
 begin-at-once = Start immediately
 begin-at-once-about = New downloads start as soon as it is their turn
+stay-awake = Stay awake while downloading
+stay-awake-about = The computer does not sleep by itself. The screen may still turn off.
+folders-by-kind = Folders by kind
+sort-pictures = Pictures
+sort-music = Music
+sort-videos = Videos
+sort-documents = Documents
+sort-archives = Archives
+sort-programs = Programs
+usual-folder = Usual folder
+use-the-usual-folder = Use the usual folder
+by-kind = By kind
+folder-not-made = { $folder } cannot be made. Saved to { $instead } instead.
+speed-limit = Speed limit
+speed-limit-of = Speed limit…
+download-limit = Download limit
+upload-limit = Upload limit
+remove-speed-limit = Remove limit
+not-the-same = Different for each download
+several-downloads =
+    { $count ->
+        [one] { $count } download
+       *[other] { $count } downloads
+    }
+megabytes-by-second = { $number } MB/s
 notify-when-done = Notifications
 notify-when-done-about = When a download is finished or has failed
 offer-copied-links = Offer to download copied links
