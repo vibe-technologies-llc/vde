@@ -21,7 +21,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Chosen by the user and built one after another, so please leave how these look: Files, Disks, Disk Usage, Archives, Downloads, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
   editor for it, the start menu, Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording,
   first start, weather, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
-- Begun on a third computer: the engine `vde-pads` for gamepads; what asks a mouse for its DPI, with its errand in `vde-helper`;
+- Begun on a third computer: the engine `vde-pads` for gamepads;
   the line of `vde-tether` on Windows; `vde-phones`, the first of its two items: the part of the session, Settings → Phones, files and links both ways and the clipboard.
 
 ## 1. What goes wrong today
@@ -186,8 +186,10 @@ Asked for by the user. None of it needs a program of a maker, a driver of its ow
   and what has to go to SDL and Steam by their own mapping, so that no game gets a button twice or takes it for cheating.
 - [L] Settings → Gamepad: the gamepad drawn as it is, each part lit and moved as it is pressed, the sticks with their dead zone and the path they went, triggers with how far, rumble to feel, buttons changed by pressing them, one set for each
   gamepad. Its look is chosen: a calm page with the gamepad live in a card and what is set in short, behind it a page for sticks and triggers and one for the buttons, each with a way back.
-- [L] The DPI of a mouse in Settings → Mouse: its steps, the one in use, how often it reports, its battery. It is asked of the mouse itself: Logitech by HID++ first, then others whose way is written down, and a mouse nobody knows how to
-  ask says so. What speaks to `hidraw` sees what is typed where a receiver carries a keyboard as well, so it is a helper with a short list of what it does, and never the session.
+- [M] The DPI of a mouse in Settings → Mouse: its steps, the one in use, how often it reports, its battery, over what `vde-helper mice` asks of it (`vde-mice`, Logitech by HID++ so far), and a mouse nobody knows how to ask says so.
+- [S] `vde-mice` tried with real mice of Logitech: by cable, over Bluetooth and behind each of the three receivers. What is set lies in the mouse only until it is switched off, and a mouse switched on again
+  behind a receiver that stayed plugged in brings no event of `hidraw`, so its DPI is not put back then: find what tells of it without the helper staying open.
+- [M] The DPI of mice of other makers (Razer, SteelSeries, Roccat, Corsair, Glorious), which tell nothing of what they can: each model from a table, and only where what is sent is written down.
 - [L] Macros: a button of the mouse, a key or a button of a gamepad plays a row of keys, clicks and waits, or does what a shortcut of VDE does; recorded by doing it, changed by hand, once, while held or until pressed again, for every program or
   the chosen ones. The compositor plays them, they stop at once by one key and at the lock, and what is typed while a password is asked for is never recorded.
 

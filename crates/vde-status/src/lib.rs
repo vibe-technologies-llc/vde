@@ -115,6 +115,7 @@ pub use crate::{
     timedate::{ClockDeed, TimeAndDate, timedate},
     told::{BesideThePassword, Mood, ToldOfAReader},
     tuning::{Jack, Shape, Sounding, Tuned, Tuner, Wireless, is_called},
+    uevent::Uevents,
     web_sign_in::WebSignIn,
     wireguard::{Key as WireGuardKey, NotRead, Peer as WireGuardPeer, Routes, WireGuard, endpoint},
 };

@@ -1112,6 +1112,7 @@ impl Settings {
         self.write_who_may_have_global_shortcuts(file.as_table_mut());
         self.write_the_powers(file.as_table_mut());
         self.write_the_sound(file.as_table_mut());
+        self.write_the_mice(file.as_table_mut());
         self.write_the_tablets(file.as_table_mut());
         self.write_the_magnifier(file.as_table_mut());
         self.write_the_hearing(file.as_table_mut());
@@ -1203,6 +1204,70 @@ impl Settings {
                 ),
             ],
         );
+    }
+
+    fn write_the_mice(&self, file: &mut Table) {
+        if let Some(existing) = file.get_mut("mice").and_then(Item::as_table_like_mut) {
+            let gone: Vec<String> = existing
+                .iter()
+                .map(|(id, _)| id.to_owned())
+                .filter(|id| self.mice.get(id).is_none_or(|mouse| mouse.is_usual()))
+                .collect();
+
+            for id in gone {
+                existing.remove(&id);
+            }
+        }
+
+        for (id, mouse) in &self.mice {
+            if mouse.is_usual() {
+                continue;
+            }
+
+            let steps = mouse.chosen_steps();
+
+            put_all(
+                file,
+                ["mice", id],
+                vec![
+                    (
+                        "dpi",
+                        mouse
+                            .dpi
+                            .filter(|&v| v > 0)
+                            .map(|v| Value::from(i64::from(v))),
+                    ),
+                    (
+                        "steps",
+                        (!steps.is_empty()).then(|| {
+                            Value::Array(Array::from_iter(steps.into_iter().map(i64::from)))
+                        }),
+                    ),
+                    (
+                        "active-step",
+                        mouse
+                            .active_step
+                            .and_then(|index| i64::try_from(index).ok())
+                            .map(Value::from),
+                    ),
+                    (
+                        "report-rate",
+                        mouse
+                            .report_rate
+                            .filter(|&v| v > 0)
+                            .map(|v| Value::from(i64::from(v))),
+                    ),
+                ],
+            );
+        }
+
+        if file
+            .get("mice")
+            .and_then(Item::as_table_like)
+            .is_some_and(|table| table.is_empty())
+        {
+            file.remove("mice");
+        }
     }
 
     fn write_the_tablets(&self, file: &mut Table) {
@@ -2203,6 +2268,15 @@ mod tests {
                 is_left_handed: true,
                 scrolls_with_the_middle_held: true,
             },
+            mice: BTreeMap::from([(
+                "046d:4082:unit-1a2b3c4d".to_owned(),
+                crate::MouseSettings {
+                    dpi: Some(1600),
+                    steps: vec![400, 800, 1600, 3200],
+                    active_step: Some(2),
+                    report_rate: Some(1000),
+                },
+            )]),
             touchpad: Touchpad {
                 is_on: false,
                 speed: 0.25,

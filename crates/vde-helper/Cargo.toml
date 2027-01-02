@@ -16,8 +16,10 @@ zeroize.workspace = true
 
 [dev-dependencies]
 postcard.workspace = true
+roxmltree.workspace = true
 rustix.workspace = true
 vde-fido = { workspace = true, features = ["stand-in"] }
+vde-mice = { workspace = true, features = ["stand-in"] }
 vde-printing = { workspace = true, features = ["stand-in"] }
 
 [lints]

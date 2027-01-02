@@ -4468,10 +4468,12 @@ name = "vde-helper"
 version = "0.1.0"
 dependencies = [
  "postcard",
+ "roxmltree",
  "rustix",
  "thiserror 2.0.30",
  "vde-core",
  "vde-fido",
+ "vde-mice",
  "vde-password",
  "vde-printing",
  "vde-proof",
@@ -4602,6 +4604,16 @@ dependencies = [
  "vde-vault",
  "vde-words",
  "vde-words-build",
+]
+
+[[package]]
+name = "vde-mice"
+version = "0.1.0"
+dependencies = [
+ "parking_lot 0.13.0",
+ "rustix",
+ "serde",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -5481,6 +5493,7 @@ dependencies = [
  "vde-config",
  "vde-core",
  "vde-load",
+ "vde-mice",
  "vde-packing",
  "vde-printing",
  "vde-programs",

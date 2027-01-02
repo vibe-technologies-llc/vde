@@ -16,7 +16,7 @@ optdepends=(
   'bluez: Bluetooth'
   'cups: printers'
   'avahi: printers in the network are found by themselves'
-  'polkit: folders of the system, shares, printers and security keys'
+  'polkit: folders of the system, shares, printers, mice and security keys'
   'fprintd: signing in, the lock and questions for the password answered with a finger'
   'udisks2: drives'
   'openssh: folders of other computers in Files'

@@ -22,6 +22,7 @@ use crate::{
     keys::{Given, GlobalShortcuts, Keys},
     leave,
     looks::{self, Changed, Looks},
+    mice::Mice,
     notification::{self, Notification, Posted},
     power::Power,
     reading::Reading,
@@ -522,7 +523,7 @@ pub fn tells_of_changes(
     keys: &Keys,
     mut looks: Option<Looks>,
     power: &Power,
-    (sight, refusals, wants, reading): (&Sight, &Refusals, &Wants, &Arc<Reading>),
+    (sight, refusals, wants, reading, mice): (&Sight, &Refusals, &Wants, &Arc<Reading>, &Mice),
 ) -> Result<()> {
     let watch = Watch::new().map_err(|source| Error::NotWatched { source })?;
     let initial = Settings::load().unwrap_or_default();
@@ -542,6 +543,7 @@ pub fn tells_of_changes(
             sight.settled(&settings.captures);
             refusals.settled(&settings.powers);
             reading.settled(settings.ease.reads_the_screen);
+            mice.settled(&settings.mice);
             settles_who_may_control_and_take_the_input(bus, settings);
             wants.settled(&settings.powers);
 

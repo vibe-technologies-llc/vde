@@ -379,6 +379,32 @@ polkit (`vde.helper.fonts`), which asks every time. It takes one batch of files 
   `/usr/local/share/fonts`; `vde-text` and libfontconfig watch font directories by modification time, and `vde-fonts` reloads its library once the
   errand finishes so new fonts appear at once without a restart.
 
+**The DPI, report rate and battery of a mouse are read and set by an errand of their own** (`vde-helper mice`, `vde-work`'s `mice.rs`, over `vde-mice`), because a wireless
+receiver's `hidraw` node carries any paired keyboard as well, so the session never opens it.
+
+- **What is spoken**: Logitech HID++ 2.0 and later (`vde-mice`), discovered by `IRoot` (`0x0000`), over cable, Bluetooth and Unifying, Bolt and Lightspeed receivers by slot
+  (`1` to `6`, `0xff` when direct). It reads device identity (`0x0003`), name and kind (`0x0005`), adjustable DPI (`0x2201` and extended `0x2202`, discrete lists and stepped
+  ranges), report rate (`0x8060` 1 to 8 ms and `0x8061` 125 to 8000 Hz), all three batteries (`0x1000` status, `0x1001` voltage, `0x1004` unified) and onboard profile mode
+  (`0x8100`). Every wait has a deadline, replies are matched by device index, feature, function and rotating software id (`1` to `15`), unsolicited and late reports are passed
+  over up to a hard cap, every loop and descriptor length is bounded against hostile devices, values are checked against what the mouse itself reports, and every write is read
+  back to confirm. A mouse whose `0x8100` mode is onboard is reported as holding its own profile and refuses host writes until explicitly switched to host control; live writes
+  target volatile RAM and carry their `WriteTarget` by type.
+- **What is not spoken**: nothing is guessed at a device. Only vendor `0x046d` interfaces whose HID report descriptor declares HID++ usage page `0xff00` (`0x0002` long reports)
+  are opened; unknown vendors and non-HID++ mice are read from sysfs alone and reported as unsupported without ever opening their node. Razer, SteelSeries, Roccat, Corsair,
+  Glorious and Sinowealth mice are left unsupported because none of them expose a self-describing capability protocol like HID++ 2.0 and all rely on per-model tables or raw flash
+  profile layouts where guessing risks wrong values or broken memory.
+- **How the node is opened**: the errand accepts only `hidraw<digits>` and a valid slot, looks up the node anew under `/sys/class/hidraw`, checks vendor, usage page and device
+  kind (refusing keyboards both by descriptor and by HID++ device type), opens `/dev/<node>` with `openat2` (`RESOLVE_NO_SYMLINKS | RESOLVE_BENEATH`), checks `fstat` for a
+  character device with the matching `major:minor`, passes no raw HID report in either direction and prints nothing beside its typed postcard answer.
+- **Who may, and why**: `vde.helper.mice` in `packaging/vde.policy` sets `allow_any=no`, `allow_inactive=no` and `allow_active=yes`. Changing DPI or report rate affects only
+  the pointing device of the active seat and never exposes keystrokes, system files or another person's session, while `no` for inactive and remote sessions keeps other seats
+  and remote users out and guarantees that restoring saved settings never prompts for a password on its own.
+- **What is kept and put back**: `[mice."<stable-id>"]` in `vde-config` keeps `dpi`, `steps`, `active-step` and `report-rate` keyed by HID++ `unit_id` or serial, with bad values
+  falling back one by one and nothing written while usual. `vde-portal` (`mice.rs`) watches `hidraw` uevents and puts saved values back on session start and when a
+  mouse comes back, skipping any mouse in onboard mode, doing nothing when `[mice]` is empty and never retrying in a loop.
+- **Not tried on a real mouse**: this was built in a virtual machine without real Logitech hardware; all HID++ traffic, receivers, batteries, onboard modes, hostile devices and
+  sandboxed helper refusals are proved against stand-ins and have not yet been tried against physical mice.
+
 **How the machine itself is guarded is read by anybody and changed by an errand of its own** (Settings → System security, `vde-helper system-security`, `vde-work`'s
 `guarding`), with its own action of polkit, which asks every time. Reading takes no right: Secure Boot, lockdown, modules, weaknesses of the processor, IOMMU and
 whether memory is emptied come from `/sys`, `/proc` and how the kernel was built. The errand takes a setting out of a fixed list and one of its known values, and the helper
@@ -1933,6 +1959,7 @@ vde-holds             containers, images, volumes and networks of Podman and Doc
 vde-faces             installed fonts understood, cached, inspected apart, installed, disabled via fontconfig and removed; no window
 vde-fonts             the window over vde-faces: every installed font in one's own words, compared, axes and features tried live, letters found and copied, installed, turned off and removed
 vde-printing          printers, their jobs and their usual choices, seen and steered through CUPS over its socket; no window
+vde-mice              Logitech HID++ 2.0+ mouse DPI, report rate, battery and onboard profile mode over hidraw; no window
 vde-sums              a sum as a person types it, with units, reckoned exactly where it can be; no drawing
 vde-sqlite            SQLite databases of other programs read, never written: a table whole, or a row and what an index has of a text;
                       for the cookies of Firefox in vde-fetch and the packages of RPM in vde-files
@@ -2936,6 +2963,8 @@ bounded axis and line caches). Its own state (typed words, size, opened font, ta
   used, its aspect ratio, how hard its pen presses before it counts, how pressure grows, and what its buttons send. How a pen presses is settled
   in `Stylus` of its own device and where it points in the shell, so a mouse and a keyboard pay nothing for it. A screen that is not there counts as
   none chosen. The settings find what is plugged in by `plugged_in` of `vde-input`, from `/sys/class/input`, as only the session may open the devices, and show nothing of what is not.
+- **Mice keep their DPI and report rate by stable identity** (`[mice]` in `vde-config`, keyed by HID++ unit id or serial). Settings and `vde-portal` speak to them only through
+  `vde-helper mice` (`vde-mice`), never opening `hidraw` in the session.
 
 ## Programs that speak X11
 

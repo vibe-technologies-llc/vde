@@ -14,6 +14,7 @@ mod layouts;
 mod lock;
 mod login_look;
 mod menus;
+mod mice;
 mod motion;
 mod night_light;
 mod notifiers;
@@ -54,6 +55,7 @@ pub use crate::{
     layouts::Layout,
     lock::Lock,
     menus::{QuickMenu, QuickPart, QuickTile, StartButton, StartLists, StartPlace},
+    mice::{MOST_MOUSE_STEPS, MouseSettings},
     motion::{Comes, Crosses, Motion, Movement},
     night_light::{NightLight, When},
     notifiers::Notifiers,

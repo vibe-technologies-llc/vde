@@ -18,6 +18,7 @@ mod helper;
 mod keyring;
 mod keys;
 mod leave;
+mod mice;
 mod mounts;
 mod orders;
 mod packed;
@@ -44,6 +45,13 @@ mod whole;
 mod words;
 mod work;
 
+pub use vde_mice::{
+    Battery as MouseBattery, BatteryLevel as MouseBatteryLevel,
+    BatterySource as MouseBatterySource, BatteryState as MouseBatteryState, DpiApplied, DpiChoices,
+    DpiRange, DpiState, DpiStorage, ListedMouse, Mouse, MouseAddress, MouseIdentity,
+    ProfileControl, ReceiverKind, ReportRateApplied, ReportRateState, Slot as MouseSlot,
+    StepsApplied, Transport as MouseTransport, UnsupportedMouse, WriteTarget as MouseWriteTarget,
+};
 pub use vde_packing::{
     Format, Level, Skips, Unwatched, Watching, Weighed, is_a_first_part, reads_apart, weighed,
 };
@@ -75,6 +83,7 @@ pub use crate::{
     keyring::{Doing, Given, KeptSecret, WantsSecrets, WantsTheKeyring},
     keys::{GivenKeys, ToStrike, WantsKeys},
     leave::{Granted, Leave},
+    mice::{MouseDone, MouseErrand, MouseTrouble, mice_does, serve_mice},
     mounts::{Filesystem, MOUNTED, Mounts, unescaped},
     orders::{Orders, Sorting},
     packed::{Made, packed},

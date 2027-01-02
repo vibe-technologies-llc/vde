@@ -133,6 +133,18 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/vde/vde-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">fonts</annotate>
   </action>
+  <action id="vde.helper.mice">
+    <description>Read and change mouse DPI and report rate</description>
+    <message>Authentication is required to change mouse settings</message>
+    <icon_name>input-mouse</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/vde/vde-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">mice</annotate>
+  </action>
   <action id="vde.helper.network-access">
     <description>Change who can see the network usage of their apps</description>
     <message>Authentication is required to change network usage monitoring</message>

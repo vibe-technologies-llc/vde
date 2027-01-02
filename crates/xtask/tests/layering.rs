@@ -35,6 +35,7 @@ const ALLOWED: Allowed<'static> = &[
         ],
     ),
     ("vde-holds", &[]),
+    ("vde-mice", &[]),
     ("vde-printing", &[]),
     (
         "vde-session",
@@ -516,6 +517,7 @@ const ALLOWED: Allowed<'static> = &[
         &[
             "vde-core",
             "vde-fido",
+            "vde-mice",
             "vde-password",
             "vde-printing",
             "vde-proof",
@@ -530,6 +532,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-config",
             "vde-core",
             "vde-load",
+            "vde-mice",
             "vde-packing",
             "vde-printing",
             "vde-programs",
@@ -577,6 +580,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-dates",
             "vde-edid",
             "vde-input",
+            "vde-mice",
             "vde-password",
             "vde-picture",
             "vde-printing",

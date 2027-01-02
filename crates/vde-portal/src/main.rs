@@ -9,6 +9,7 @@ mod files;
 mod keys;
 mod leave;
 mod looks;
+mod mice;
 mod notification;
 mod plugged;
 mod power;
@@ -39,6 +40,7 @@ use crate::{
     error::Result,
     keys::Keys,
     looks::Looks,
+    mice::Mice,
     power::Power,
     reading::{Finds, Reading},
     refusals::Refusals,
@@ -70,6 +72,7 @@ fn done() -> Result<()> {
     background::watches(&bus, &windows);
 
     let _drives = plugged::told_on(&bus)?;
+    let mice = Mice::watch(settings.mice.clone());
 
     let sight = Arc::<Sight>::default();
     let refusals = Refusals::told_on(&bus)?;
@@ -94,6 +97,6 @@ fn done() -> Result<()> {
         &keys,
         looks,
         &power,
-        (&sight, &refusals, &wants, &reading),
+        (&sight, &refusals, &wants, &reading, &mice),
     )
 }
