@@ -53,6 +53,7 @@ fn text_lines_of<A: App>(face: &Face<A>) -> Vec<f32> {
 }
 
 #[test]
+#[ignore = "needs a Vulkan driver"]
 fn a_running_program_heeds_room_to_read_changes_without_a_restart() {
     let renderer = Renderer::open_to_draw().unwrap();
     let mut settings = Settings::default();
@@ -109,6 +110,7 @@ fn a_running_program_heeds_room_to_read_changes_without_a_restart() {
 }
 
 #[test]
+#[ignore = "needs a Vulkan driver"]
 fn caret_selection_presses_wrapping_and_cutting_follow_room_between_letters() {
     let renderer = Renderer::open_to_draw().unwrap();
     let mut settings = Settings::default();
@@ -205,6 +207,7 @@ impl App for Told {
 }
 
 #[test]
+#[ignore = "needs a Vulkan driver"]
 fn a_setting_and_what_it_is_about_have_room_between_them_as_well() {
     let renderer = Renderer::open_to_draw().unwrap();
 
