@@ -22,7 +22,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - The list "What is kept" below: erasing parts the system uses, replacing for good, the backups, pinned items of the clipboard, and files saved right before a power cut.
 - `vde-play`, the player of films and music: look A was chosen, and it is being built with FFmpeg in a process of its own (`vde-decoding`, `vde-playing`, `Element::Film`, `Speaker` in `vde-stream`, `vde-play`).
 - AirPods (section 6): the settings of noise control, AAC by itself where no codec was chosen, and music that pauses when a bud is taken out.
-- The list "Logging in" of section 1: a name typed at the login screen as a path, a security key asked for the person before, and a lock that holds the sleep up.
+- The keymap of a virtual keyboard, and offers that are read behind the lock (section 1, "What a program can do to the desktop").
 
 ## 1. What goes wrong today
 
@@ -38,13 +38,6 @@ Found by reading the code, not by running it: each begins with a test that shows
 - [S] What a tray program sends has no limit but that of a D-Bus message (`vde-status/src/emblems.rs`): pictures are copied and multiplied whole before they are made small, and the entries of a menu and the length
   of titles are not counted. `StatusNotifierItemRegistered` is believed from anybody, not only from the watcher.
 
-### Logging in
-
-- [S] A name typed at the login screen is made part of a path unchecked (`look_of` of `vde-greet`): `/tmp/x` or `../x` has the login screen wear, and keep, the `settings.toml` that somebody laid there. `is_a_name`
-  is asked before the name is used, and `look_of` refuses what is more than one name.
-- [S] `vde-consent` leaves a security key asked for the person before, when the list of people arrives and another comes first, so a touch then counts as a wrong try for them. It also goes on blinking once an account was not
-  found or the directory is silent. `by_key.stops()` is missing in three branches of `hear`.
-- [S] A lock that covers the screens in the very moment the computer falls asleep can leave `vde-lock` holding the sleep up until logind loses its patience: `is_covered` is asked outside the lock of `held`.
 
 ### What is kept
 
