@@ -55,7 +55,9 @@ struct Asking {
     asker: Option<String>,
     picture: Option<Picture>,
     people: Vec<Person>,
+    waiting_for: Option<u32>,
     person: usize,
+    has_chosen: bool,
     reply: Reply,
     heard: Option<Receiver<Heard>>,
     waits_for_a_touch: bool,
@@ -112,7 +114,9 @@ impl Asking {
             asker: consent.program,
             picture: None,
             people: consent.people,
+            waiting_for: consent.waiting_for,
             person: 0,
+            has_chosen: false,
             reply: consent.reply,
             heard: Some(consent.heard),
             waits_for_a_touch,
@@ -133,6 +137,39 @@ impl Asking {
 
     fn hear(&mut self, heard: Heard, desk: &mut Desk<Message>) {
         match heard {
+            Heard::People(people) => {
+                let current = self.people.get(self.person).map(Person::number);
+                let has_interacted = self.has_chosen || !self.typed.is_empty() || self.is_checking;
+
+                self.people = people;
+                self.waiting_for = None;
+
+                if let Some(current) = current {
+                    if !has_interacted
+                        && let Some(first) = self.people.first()
+                        && first.number() != current
+                    {
+                        self.person = 0;
+                        self.reply.answers_as(first.clone());
+                        self.wants = None;
+                        self.finger = None;
+                        self.said.clear();
+                        self.is_wrong = false;
+                        self.is_ready = false;
+                    } else if let Some(place) = self
+                        .people
+                        .iter()
+                        .position(|person| person.number() == current)
+                    {
+                        self.person = place;
+                    } else {
+                        self.person = 0;
+                    }
+                } else {
+                    self.person = 0;
+                }
+            }
+
             Heard::Wants { asked, is_secret } => {
                 let was_typed_ahead = self.finger.take().is_some() && is_secret;
 
@@ -166,6 +203,26 @@ impl Asking {
                 self.is_checking = false;
                 self.is_ready = false;
                 self.said = words::nobody_to_ask(why);
+            }
+
+            Heard::AccountNotFound => {
+                self.typed.clear();
+                self.finger = None;
+                self.wants = None;
+                self.is_wrong = false;
+                self.is_checking = false;
+                self.is_ready = false;
+                self.said = words::account_not_found().to_owned();
+            }
+
+            Heard::DirectorySilent => {
+                self.typed.clear();
+                self.finger = None;
+                self.wants = None;
+                self.is_wrong = false;
+                self.is_checking = false;
+                self.is_ready = false;
+                self.said = words::directory_not_responding().to_owned();
             }
 
             Heard::Over => {
@@ -285,6 +342,7 @@ impl Asking {
         if let Some(other) = self.people.get(person).filter(|_| person != self.person) {
             self.reply.answers_as(other.clone());
             self.person = person;
+            self.has_chosen = true;
             self.wants = None;
             self.finger = None;
             self.typed.clear();
@@ -300,12 +358,41 @@ impl Asking {
         const BESIDE_THE_FACE: f32 = 4.0;
         const LIT: f32 = 6.0;
 
-        let person = self.people.get(self.person)?;
+        let Some(person) = self.people.get(self.person) else {
+            let number = self.waiting_for?;
+            let told = Element::close(vec![
+                Element::text(words::user_numbered(number)),
+                Element::Text(Text {
+                    text: words::administrator().to_owned(),
+                    size: Size::Small,
+                    tone: Tone::Faint,
+                    is_bold: false,
+                }),
+            ]);
+            let row = Element::row(vec![
+                Element::Around(
+                    Room {
+                        after: BESIDE_THE_FACE,
+                        ..Room::default()
+                    },
+                    Box::new(Element::emblem(Emblem::Sign(Icon::Person), FACE)),
+                ),
+                told,
+            ]);
+
+            return Some(row);
+        };
         let can_be_another = self.people.len() > 1;
+        let role = if person.called != person.name {
+            words::administrator_as(&person.name)
+        } else {
+            words::administrator().to_owned()
+        };
+
         let told = Element::close(vec![
-            Element::text(person.name.clone()),
+            Element::text(person.called.clone()),
             Element::Text(Text {
-                text: words::administrator().to_owned(),
+                text: role,
                 size: Size::Small,
                 tone: Tone::Faint,
                 is_bold: false,
@@ -327,7 +414,7 @@ impl Asking {
                         ..Room::default()
                     },
                     Box::new(Element::emblem(
-                        Emblem::Letters(letters_of(&person.name)),
+                        Emblem::Letters(letters_of(&person.called)),
                         FACE,
                     )),
                 ),
@@ -339,10 +426,18 @@ impl Asking {
             .collect(),
         );
 
-        let names: Vec<String> = self
+        let names: Vec<(String, String)> = self
             .people
             .iter()
-            .map(|person| person.name.clone())
+            .map(|person| {
+                let about = if person.called != person.name {
+                    person.name.clone()
+                } else {
+                    String::new()
+                };
+
+                (person.called.clone(), about)
+            })
             .collect();
         let chosen = self.person;
 
@@ -350,15 +445,15 @@ impl Asking {
             let entries = names
                 .iter()
                 .enumerate()
-                .map(|(place, name)| Entry {
+                .map(|(place, (called, about))| Entry {
                     means: Message::As(place),
                     icon: if place == chosen {
                         Icon::Check
                     } else {
                         Icon::Blank
                     },
-                    text: name.clone(),
-                    about: String::new(),
+                    text: called.clone(),
+                    about: about.clone(),
                     chords: Vec::new(),
                     marked: None,
                 })
@@ -811,7 +906,9 @@ mod tests {
                 asker: None,
                 picture: None,
                 people: Vec::new(),
+                waiting_for: None,
                 person: 0,
+                has_chosen: false,
                 reply: vde_status::Reply::to_nobody(),
                 heard: Some(heard),
                 waits_for_a_touch: false,
@@ -1066,5 +1163,35 @@ mod tests {
         asking.update(Message::Typed(Secret::of("secret")), &mut desk);
 
         assert!(asking.may_answer());
+    }
+
+    #[test]
+    fn people_arriving_later_promote_only_before_the_user_types_or_picks() {
+        let (mut asking, mut desk) = asking();
+        let root = vde_status::Person::of("root".to_owned(), 0);
+        let nora = vde_status::Person::called("nora".to_owned(), "Nora Lind".to_owned(), 60_123);
+        let carl =
+            vde_status::Person::called("carl".to_owned(), "Carl Meyer".to_owned(), 1_234_567_890);
+
+        asking.people = vec![root.clone()];
+        says(
+            &mut asking,
+            &mut desk,
+            Heard::People(vec![nora.clone(), root.clone()]),
+        );
+
+        assert_eq!(asking.person, 0);
+        assert_eq!(asking.people[asking.person], nora);
+
+        asking.update(Message::Typed(Secret::of("half")), &mut desk);
+        says(
+            &mut asking,
+            &mut desk,
+            Heard::People(vec![carl.clone(), nora.clone(), root]),
+        );
+
+        assert_eq!(asking.person, 1);
+        assert_eq!(asking.people[asking.person], nora);
+        assert_eq!(asking.typed.reveal(), "half");
     }
 }

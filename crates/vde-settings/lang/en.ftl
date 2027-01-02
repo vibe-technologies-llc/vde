@@ -825,6 +825,21 @@ people-add-ellipsis = Add…
 people-add = Add
 people-added = { $name } was added
 people-administrator = Administrator
+people-administrator-of = Administrator · { $name }
+people-from-homed = Managed by systemd-homed · { $name }
+people-administrator-homed = Administrator · Managed by systemd-homed · { $name }
+people-from-directory = Managed by your organization · { $name }
+people-administrator-directory = Administrator · Managed by your organization · { $name }
+people-own-homed = This account is managed by systemd-homed. Change its name, password or permissions with homectl.
+people-own-directory = This account is managed by your organization and cannot be changed here.
+people-others-homed = Accounts managed by systemd-homed are changed with homectl.
+people-others-directory = Accounts managed by your organization cannot be changed here.
+people-others-homed-and-directory = Accounts managed by systemd-homed are changed with homectl. Accounts managed by your organization cannot be changed here.
+people-directory-cut-short =
+    { $count ->
+        [one] Showing the first { $count } account from your organization.
+       *[other] Showing the first { $count } accounts from your organization.
+    }
 people-administrator-about = Can change system settings and install software
 people-name-start = A user name must begin with a lowercase letter.
 people-name-letters = A user name can only contain the letters a to z, digits, - and _.

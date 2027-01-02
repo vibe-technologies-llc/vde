@@ -1586,6 +1586,17 @@ A desktop begun by another display manager locks for such a person only if their
 back in; `vde-dm` tells the session whose password it checked.
 A home of homed is unlocked by `homectl` with the password before its session begins.
 
+**The same `getent` path serves polkit and Settings → People, without ever waiting on a silent directory.** Polkit expands `unix-group` itself and sends
+only `unix-user` numbers to `vde-consent` (`consent.rs` of `vde-status`); `vde-consent` ignores any other kind and offers nobody polkit did not name.
+The prompt opens at once with whoever is in `/etc/passwd` (and one's own valid `$USER`), or with the first number in words when none is, while a thread
+asks `getent` for the remaining numbers all at once within 2 s and merges them in order (oneself first, root last), switching from the initial choice only
+before the person has typed or picked. Settings → People opens with `/etc/passwd` and `/etc/group` at once, then fills in `systemd-homed` accounts from
+`getent -s systemd passwd` (even if they never logged in) and, where `nsswitch.conf` names another source, a bounded stream of `getent passwd` capped at
+100 login accounts within 2 s; system, dynamic and `nobody` accounts are never shown. Administrator membership comes from `/etc/group`, `getent group` for
+`wheel` and `sudo`, and `getent initgroups` for non-local accounts not already named there. Accounts outside `/etc/passwd` say where they come from and do
+not offer changes that AccountsService can only make to local files. Names and descriptions read from a directory are bounded and carry no control or
+direction characters.
+
 **A password that has run out is changed by the system's `passwd`**, which `vde-dm` has systemd run as its person, over pipes, once
 `unix_chkpwd` has said that the password is right and has run out. Each thing PAM asks is shown at the login screen in its own words and answered
 there, so PAM's rules hold and nothing of ours writes a password. The change lets nobody in: the person signs in with the new one, and the
@@ -1685,8 +1696,9 @@ vde-x11               bin: the window manager of programs that speak X11
 vde-lock, vde-settings  bins
   └── vde-status
         ├── vde-buds          what AirPods and headphones like them say and are told, as packets; no socket
-        └── vde-fido          security keys spoken with, and what they sign checked
-              └── vde-password      which of them open whose lock, as only root writes it
+        ├── vde-fido          security keys spoken with, and what they sign checked
+        │     └── vde-password      which of them open whose lock, as only root writes it
+        └── vde-password      (below)
 vde-dm, vde-greeter   bins
   ├── vde-greet           what they, and a session and `vde-dm`, say to each other, and the order it goes in
   └── vde-password        a password checked by PAM's helper, how long a guess must wait, who may log in

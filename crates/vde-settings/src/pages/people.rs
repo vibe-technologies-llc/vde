@@ -8,12 +8,13 @@ use std::{
     process::{self, Command, Stdio},
     rc::Rc,
     thread,
+    time::Duration,
 };
 
 use vde_core::{Picture, Secret};
 use vde_password::{
-    People as Known, administrators, may_log_in_by_themselves, picture_of,
-    who_logs_in_by_themselves,
+    Directory, People as Known, administrator_groups, administrators, clean_called,
+    may_hold_others, may_log_in_by_themselves, picture_of, who_logs_in_by_themselves,
 };
 use vde_status::{Account, AccountDeed, Asks, Served, accounts};
 use vde_toolkit::{
@@ -58,10 +59,21 @@ pub enum Asked {
     LogsInByItself(Option<String>),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Origin {
+    #[default]
+    Local,
+    Homed,
+    Directory,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Local {
     pub me: Option<u32>,
     pub people: Vec<Account>,
+    pub origins: HashMap<u32, Origin>,
+    pub is_loaded: bool,
+    pub directory_cut_short: Option<usize>,
     pub by_itself: Option<ByItself>,
 }
 
@@ -263,13 +275,19 @@ impl People {
         match asked {
             Asked::Unfold(number) => {
                 self.takes_the_files = false;
-                self.unfolded = (self.unfolded != Some(number)).then_some(number);
+                self.unfolded = (self.unfolded != Some(number) && self.can_manage_account(number))
+                    .then_some(number);
             }
 
             Asked::TypeName(name) => self.typed_name = Some(name),
 
             Asked::KeepName => {
                 let me = self.local.me?;
+
+                if !self.can_edit_own() {
+                    return None;
+                }
+
                 let called = self.typed_name.as_ref()?.trim().to_owned();
 
                 if !is_a_full_name(&called) {
@@ -283,11 +301,19 @@ impl People {
             }
 
             Asked::PictureReady(path) => {
-                return Some(AccountDeed::Picture(self.local.me?, Some(path)));
+                let me = self.local.me?;
+
+                return self
+                    .can_change_picture(me)
+                    .then_some(AccountDeed::Picture(me, Some(path)));
             }
 
             Asked::TakeAwayPicture => {
-                return Some(AccountDeed::Picture(self.local.me?, None));
+                let me = self.local.me?;
+
+                return self
+                    .can_change_picture(me)
+                    .then_some(AccountDeed::Picture(me, None));
             }
 
             Asked::Hashed(meant, hash) => {
@@ -297,10 +323,15 @@ impl People {
             }
 
             Asked::ChangePassword(of) => {
-                self.form = Some(Form::Password {
-                    of,
-                    twice: Twice::default(),
-                });
+                let allowed = (Some(of) == self.local.me && self.can_edit_own())
+                    || self.can_manage_account(of);
+
+                if allowed {
+                    self.form = Some(Form::Password {
+                        of,
+                        twice: Twice::default(),
+                    });
+                }
             }
 
             Asked::Add => {
@@ -367,6 +398,10 @@ impl People {
             }
 
             Asked::SetAdministrator(number, is_one) => {
+                if !self.can_manage_account(number) {
+                    return None;
+                }
+
                 let is_so = self.known_mut(number)?.is_administrator;
 
                 self.administrators
@@ -380,6 +415,10 @@ impl People {
             Asked::WithFiles(takes_them) => self.takes_the_files = takes_them,
 
             Asked::Remove(number, with_files) => {
+                if !self.can_manage_account(number) {
+                    return None;
+                }
+
                 self.unfolded = None;
                 self.takes_the_files = false;
 
@@ -449,7 +488,13 @@ impl People {
 
                 match deed {
                     AccountDeed::Password(..) => desk.say(words::people_password_changed()),
-                    AccountDeed::Add { called, .. } => desk.say(words::people_added(called)),
+
+                    AccountDeed::Add { called, .. } => {
+                        desk.say(words::people_added(called));
+                        look_at_those_known(desk.post());
+                    }
+
+                    AccountDeed::Remove { .. } => look_at_those_known(desk.post()),
                     AccountDeed::Picture(..) => self.look_at_the_faces(&desk.post()),
                     _ => {}
                 }
@@ -478,10 +523,69 @@ impl People {
         }
     }
 
-    fn members(&self) -> Vec<&Account> {
-        let mut all: Vec<&Account> = match &self.service {
-            Some(Some(accounts)) => accounts.iter().collect(),
-            _ => self.local.people.iter().collect(),
+    fn origin_of(&self, number: u32) -> Origin {
+        const OF_HOMED: std::ops::RangeInclusive<u32> = 60_001..=60_513;
+
+        if let Some(&origin) = self.local.origins.get(&number) {
+            origin
+        } else if OF_HOMED.contains(&number) {
+            Origin::Homed
+        } else if self.local.is_loaded {
+            Origin::Directory
+        } else {
+            Origin::Local
+        }
+    }
+
+    fn in_service(&self, number: u32) -> bool {
+        matches!(
+            &self.service,
+            Some(Some(accounts)) if accounts.iter().any(|one| one.number == number)
+        )
+    }
+
+    fn members(&self) -> Vec<Account> {
+        let mut all: Vec<Account> = match &self.service {
+            Some(Some(accounts)) => {
+                let mut merged: Vec<Account> = accounts
+                    .iter()
+                    .map(|one| {
+                        let origin = self.origin_of(one.number);
+                        let is_local_admin = self
+                            .local
+                            .people
+                            .iter()
+                            .find(|local| local.number == one.number)
+                            .is_some_and(|local| local.is_administrator);
+                        let called = clean_called(&one.called);
+
+                        Account {
+                            number: one.number,
+                            name: one.name.clone(),
+                            called: if called.is_empty() {
+                                one.name.clone()
+                            } else {
+                                called
+                            },
+                            is_administrator: if origin == Origin::Local {
+                                one.is_administrator
+                            } else {
+                                one.is_administrator || is_local_admin
+                            },
+                        }
+                    })
+                    .collect();
+
+                for one in &self.local.people {
+                    if merged.iter().all(|known| known.number != one.number) {
+                        merged.push(one.clone());
+                    }
+                }
+
+                merged
+            }
+
+            _ => self.local.people.clone(),
         };
 
         all.sort_by_cached_key(|one| {
@@ -494,11 +598,11 @@ impl People {
         all
     }
 
-    fn member(&self, number: u32) -> Option<&Account> {
+    fn member(&self, number: u32) -> Option<Account> {
         self.members().into_iter().find(|one| one.number == number)
     }
 
-    fn me(&self) -> Option<&Account> {
+    fn me(&self) -> Option<Account> {
         self.member(self.local.me?)
     }
 
@@ -514,8 +618,24 @@ impl People {
         matches!(self.service, Some(Some(_)))
     }
 
+    fn can_change_picture(&self, number: u32) -> bool {
+        self.can_change() && self.in_service(number)
+    }
+
+    fn can_edit_own(&self) -> bool {
+        self.can_change()
+            && self
+                .local
+                .me
+                .is_some_and(|me| self.origin_of(me) == Origin::Local && self.in_service(me))
+    }
+
     fn can_manage(&self) -> bool {
         self.can_change() && self.me().is_some_and(|me| me.is_administrator)
+    }
+
+    fn can_manage_account(&self, number: u32) -> bool {
+        self.can_manage() && self.origin_of(number) == Origin::Local && self.in_service(number)
     }
 
     fn look_at_the_faces(&self, post: &Post<Message>) {
@@ -615,6 +735,20 @@ impl People {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_picture(
+        local: Local,
+        service: Option<Vec<Account>>,
+        unfolded: Option<u32>,
+    ) -> Self {
+        Self {
+            local,
+            service: Some(service),
+            unfolded,
+            ..Self::default()
+        }
+    }
+
     pub fn dialog(&self) -> Option<Dialog<Message>> {
         const WIDE: f32 = 380.0;
 
@@ -708,15 +842,68 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
 
     sheet.group("", own_rows(page));
 
-    let others: Vec<Row> = page
+    if let Some(me) = page.local.me {
+        match page.origin_of(me) {
+            Origin::Local => {}
+
+            Origin::Homed => {
+                sheet.free("", Element::prose(words::people_own_homed(), Tone::Faint));
+            }
+
+            Origin::Directory => {
+                sheet.free(
+                    "",
+                    Element::prose(words::people_own_directory(), Tone::Faint),
+                );
+            }
+        }
+    }
+
+    let other_accounts: Vec<Account> = page
         .members()
         .into_iter()
         .filter(|one| Some(one.number) != page.local.me)
+        .collect();
+    let others: Vec<Row> = other_accounts
+        .iter()
         .flat_map(|one| rows_of(page, one))
         .collect();
 
     if !others.is_empty() {
         sheet.group(words::people_others(), others);
+
+        let has_homed = other_accounts
+            .iter()
+            .any(|one| page.origin_of(one.number) == Origin::Homed);
+        let has_directory = other_accounts
+            .iter()
+            .any(|one| page.origin_of(one.number) == Origin::Directory);
+
+        match (has_homed, has_directory) {
+            (true, true) => sheet.free(
+                "",
+                Element::prose(words::people_others_homed_and_directory(), Tone::Faint),
+            ),
+
+            (true, false) => sheet.free(
+                "",
+                Element::prose(words::people_others_homed(), Tone::Faint),
+            ),
+
+            (false, true) => sheet.free(
+                "",
+                Element::prose(words::people_others_directory(), Tone::Faint),
+            ),
+
+            (false, false) => {}
+        }
+
+        if let Some(shown) = page.local.directory_cut_short {
+            sheet.free(
+                "",
+                Element::prose(words::people_directory_cut_short(shown), Tone::Faint),
+            );
+        }
     }
 
     if page.can_manage() {
@@ -854,15 +1041,22 @@ fn own_rows(page: &People) -> Vec<Row> {
     const SIDE: f32 = 56.0;
 
     let me = page.me();
-    let called = me.map(|me| me.called.clone()).unwrap_or_default();
-    let name = me.map(|me| me.name.clone()).unwrap_or_default();
-    let about = me.map(told_of).unwrap_or_default();
+    let called = me.as_ref().map(|me| me.called.clone()).unwrap_or_default();
+    let name = me.as_ref().map(|me| me.name.clone()).unwrap_or_default();
+    let about = me.as_ref().map(|me| told_of(page, me)).unwrap_or_default();
     let has_a_picture = page.faces.contains_key(&name);
+    let can_change_picture = me
+        .as_ref()
+        .is_some_and(|me| page.can_change_picture(me.number));
+    let can_edit_own = page.can_edit_own();
+    let is_local = me
+        .as_ref()
+        .is_none_or(|me| page.origin_of(me.number) == Origin::Local);
 
     let picture = Element::setting(
         &called,
         &about,
-        if page.can_change() {
+        if can_change_picture {
             Setting::Press {
                 text: words::choose_ellipsis().to_owned(),
                 means: Some(Message::People(Asked::ChoosePicture)),
@@ -870,7 +1064,7 @@ fn own_rows(page: &People) -> Vec<Row> {
         } else {
             Setting::Told(String::new())
         },
-        (page.can_change() && has_a_picture).then_some(Message::People(Asked::TakeAwayPicture)),
+        (can_change_picture && has_a_picture).then_some(Message::People(Asked::TakeAwayPicture)),
     );
     let picture = Element::row(vec![face(&called, page.faces.get(&name), SIDE), picture]);
     let picture = Row::of(
@@ -880,7 +1074,7 @@ fn own_rows(page: &People) -> Vec<Row> {
     );
 
     let full_name = words::people_full_name();
-    let full_name = if page.can_change() {
+    let full_name = if can_edit_own {
         let typed = page.typed_name.clone().unwrap_or_else(|| called.clone());
         let is_changed = typed.trim() != called;
 
@@ -903,7 +1097,7 @@ fn own_rows(page: &People) -> Vec<Row> {
     };
 
     let password = words::people_password();
-    let password = match me.filter(|_| page.can_change()) {
+    let password = match me.as_ref().filter(|_| can_edit_own) {
         Some(me) => row(
             password,
             "",
@@ -915,12 +1109,12 @@ fn own_rows(page: &People) -> Vec<Row> {
         ),
         None => row(password, "", Setting::Told(String::new()), None),
     };
-    let is_refused = matches!(page.service, Some(None));
+    let shows_password = is_local && !matches!(page.service, Some(None));
 
     [
         Some(picture),
         Some(full_name),
-        (!is_refused).then_some(password),
+        shows_password.then_some(password),
     ]
     .into_iter()
     .flatten()
@@ -931,10 +1125,12 @@ fn rows_of(page: &People, one: &Account) -> Vec<Row> {
     const SIDE: f32 = 32.0;
 
     let number = one.number;
-    let about = told_of(one);
-    let is_unfolded = page.unfolded == Some(number) && page.can_manage();
+    let about = told_of(page, one);
+    let can_manage = page.can_manage_account(number);
 
-    let control = if page.can_manage() {
+    let is_unfolded = page.unfolded == Some(number) && can_manage;
+
+    let control = if can_manage {
         Setting::Folds {
             is_open: is_unfolded,
             turned: Message::People(Asked::Unfold(number)),
@@ -1014,11 +1210,14 @@ fn set_in(row: Row, side: f32) -> Row {
     }
 }
 
-fn told_of(one: &Account) -> String {
-    if one.is_administrator {
-        format!("{} \u{b7} {}", words::people_administrator(), one.name)
-    } else {
-        one.name.clone()
+fn told_of(page: &People, one: &Account) -> String {
+    match (page.origin_of(one.number), one.is_administrator) {
+        (Origin::Local, true) => words::people_administrator_of(&one.name),
+        (Origin::Local, false) => one.name.clone(),
+        (Origin::Homed, true) => words::people_administrator_homed(&one.name),
+        (Origin::Homed, false) => words::people_from_homed(&one.name),
+        (Origin::Directory, true) => words::people_administrator_directory(&one.name),
+        (Origin::Directory, false) => words::people_from_directory(&one.name),
     }
 }
 
@@ -1168,6 +1367,9 @@ fn suggested_name(called: &str) -> String {
         .collect()
 }
 
+const DIRECTORY_PATIENCE: Duration = Duration::from_secs(2);
+const MOST_DIRECTORY: usize = 100;
+
 fn numbers_known_here() -> Vec<u32> {
     let me = Known::who_runs_this().ok().map(|me| me.number);
     let mut numbers: Vec<u32> = match Known::here() {
@@ -1179,46 +1381,207 @@ fn numbers_known_here() -> Vec<u32> {
         }
     };
 
+    if let Ok(directory) = Directory::found()
+        && let Ok(homed) = directory.of_the_machine(DIRECTORY_PATIENCE)
+    {
+        for person in homed.who_may_log_in() {
+            if !numbers.contains(&person.number) {
+                numbers.push(person.number);
+            }
+        }
+    }
+
     numbers.extend(me.filter(|me| !numbers.contains(me)));
     numbers
 }
 
-fn look_at_those_known(post: Post<Message>) {
-    thread::spawn(move || {
-        let groups = fs::read_to_string("/etc/group").unwrap_or_default();
-        let administrators: Vec<&str> = administrators(&groups).collect();
-        let account = |number: u32, name: &str, called: &str| Account {
-            number,
-            name: name.to_owned(),
-            called: called.to_owned(),
-            is_administrator: administrators.contains(&name),
-        };
-        let me = Known::who_runs_this().ok();
-        let mut people: Vec<Account> = match Known::here() {
-            Ok(people) => people
-                .who_may_log_in()
-                .map(|one| account(one.number, &one.name, &one.called))
-                .collect(),
+fn read_known(
+    passwd: &str,
+    groups: &str,
+    own: u32,
+    directory: Option<&Directory>,
+    has_other_sources: bool,
+    patience: Duration,
+    most_directory: usize,
+) -> Local {
+    let local_all = Known::read(passwd);
+    let mut admin_names: Vec<String> = administrators(groups).map(str::to_owned).collect();
+    let mut admin_gids: Vec<u32> = administrator_groups(groups).collect();
+    let mut discovered: Vec<(vde_password::Person, Origin)> = local_all
+        .who_may_log_in()
+        .map(|person| (person.clone(), Origin::Local))
+        .collect();
+    let mut directory_cut_short = None;
 
-            Err(error) => {
-                eprintln!("vde-settings: who has an account here is not known: {error}");
-                Vec::new()
-            }
-        };
+    if let Some(me) = local_all.numbered(own)
+        && discovered.iter().all(|(person, _)| person.number != own)
+    {
+        discovered.push((me.clone(), Origin::Local));
+    }
 
-        if let Some(me) = &me
-            && people.iter().all(|one| one.number != me.number)
+    if let Some(directory) = directory {
+        if local_all.numbered(own).is_none()
+            && let Ok(found) = directory.all_known(&[&own.to_string()], patience)
+            && let Some(me) = found.numbered(own)
         {
-            people.push(account(me.number, &me.name, &me.called));
+            let origin = if me.has_a_home_of_homed() {
+                Origin::Homed
+            } else {
+                Origin::Directory
+            };
+
+            discovered.push((me.clone(), origin));
         }
 
-        let local = Local {
-            me: me.map(|me| me.number),
-            people,
-            by_itself: by_itself_here(),
+        if let Ok(of_the_machine) = directory.of_the_machine(patience) {
+            for person in of_the_machine.who_may_log_in() {
+                if local_all.numbered(person.number).is_none()
+                    && discovered
+                        .iter()
+                        .all(|(seen, _)| seen.number != person.number)
+                {
+                    discovered.push((person.clone(), Origin::Homed));
+                }
+            }
+        }
+
+        if has_other_sources && let Ok(listed) = directory.listed(most_directory, patience) {
+            let mut added_from_directory = 0_usize;
+
+            for person in listed.people.who_may_log_in() {
+                if local_all.numbered(person.number).is_none()
+                    && discovered
+                        .iter()
+                        .all(|(seen, _)| seen.number != person.number)
+                {
+                    let origin = if person.has_a_home_of_homed() {
+                        Origin::Homed
+                    } else {
+                        added_from_directory += 1;
+                        Origin::Directory
+                    };
+
+                    discovered.push((person.clone(), origin));
+                }
+            }
+
+            if listed.is_cut_short && added_from_directory > 0 {
+                directory_cut_short = Some(added_from_directory);
+            }
+        }
+
+        if let Ok(found_admins) = directory.administrators(patience) {
+            for name in found_admins.names {
+                if !admin_names.contains(&name) {
+                    admin_names.push(name);
+                }
+            }
+
+            for number in found_admins.numbers {
+                if !admin_gids.contains(&number) {
+                    admin_gids.push(number);
+                }
+            }
+        }
+
+        if !admin_gids.is_empty() {
+            let mut unchecked: Vec<&str> = Vec::new();
+
+            if let Some((me, origin)) = discovered.iter().find(|(person, _)| person.number == own)
+                && *origin != Origin::Local
+                && !admin_names.iter().any(|name| name == &me.name)
+            {
+                unchecked.push(me.name.as_str());
+            }
+
+            for (person, origin) in &discovered {
+                if *origin != Origin::Local
+                    && !admin_names.iter().any(|name| name == &person.name)
+                    && !unchecked.contains(&person.name.as_str())
+                {
+                    unchecked.push(person.name.as_str());
+                }
+            }
+
+            for name in directory.administrators_by_groups(&unchecked, &admin_gids, patience) {
+                if !admin_names.contains(&name) {
+                    admin_names.push(name);
+                }
+            }
+        }
+    }
+
+    let me = discovered
+        .iter()
+        .any(|(person, _)| person.number == own)
+        .then_some(own);
+    let mut origins = HashMap::with_capacity(discovered.len());
+    let mut people = Vec::with_capacity(discovered.len());
+
+    for (person, origin) in discovered {
+        let is_administrator = admin_names.iter().any(|name| name == &person.name);
+
+        origins.insert(person.number, origin);
+        people.push(Account {
+            number: person.number,
+            name: person.name,
+            called: person.called,
+            is_administrator,
+        });
+    }
+
+    Local {
+        me,
+        people,
+        origins,
+        is_loaded: true,
+        directory_cut_short,
+        by_itself: None,
+    }
+}
+
+fn look_at_those_known(post: Post<Message>) {
+    thread::spawn(move || {
+        let passwd = fs::read_to_string("/etc/passwd").unwrap_or_else(|error| {
+            eprintln!("vde-settings: who has an account here is not known: {error}");
+            String::new()
+        });
+        let groups = fs::read_to_string("/etc/group").unwrap_or_default();
+        let own = Known::own_number();
+        let by_itself = by_itself_here();
+
+        let mut local = read_known(
+            &passwd,
+            &groups,
+            own,
+            None,
+            false,
+            DIRECTORY_PATIENCE,
+            MOST_DIRECTORY,
+        );
+
+        local.by_itself.clone_from(&by_itself);
+
+        if !post.send(Message::People(Asked::Local(Box::new(local)))) {
+            return;
+        }
+
+        let Ok(directory) = Directory::found() else {
+            return;
         };
 
-        post.send(Message::People(Asked::Local(Box::new(local))));
+        let mut full = read_known(
+            &passwd,
+            &groups,
+            own,
+            Some(&directory),
+            may_hold_others(),
+            DIRECTORY_PATIENCE,
+            MOST_DIRECTORY,
+        );
+
+        full.by_itself = by_itself;
+        post.send(Message::People(Asked::Local(Box::new(full))));
     });
 }
 
@@ -1301,20 +1664,39 @@ fn hash(meant: Meant, password: Secret, post: Post<Message>) {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs, process};
+    use std::{
+        collections::HashMap,
+        env, fs,
+        os::unix::fs::PermissionsExt,
+        path::PathBuf,
+        process,
+        time::{Duration, Instant},
+    };
 
     use vde_core::{Pixels, Secret, Size};
+    use vde_password::{Directory, People as Known, may_hold_others};
     use vde_status::{Account, AccountDeed, NotDone, Served};
     use vde_toolkit::{Desk, Element, Setting};
 
     use super::{
-        Asked, ByItself, Local, Meant, People, arguments_of_the_helper, fill, made_small,
-        suggested_name,
+        Asked, ByItself, DIRECTORY_PATIENCE, Local, MOST_DIRECTORY, Meant, Origin, People,
+        arguments_of_the_helper, fill, made_small, read_known, suggested_name,
     };
     use crate::{
         SettingsApp,
         sheet::{Body, Sheet},
     };
+
+    fn fake_directory(name: &str, script: &str) -> (Directory, PathBuf) {
+        let folder = env::temp_dir().join(format!("vde-people-dir-{name}-{}", process::id()));
+        let program = folder.join("getent");
+
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(&program, script).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+
+        (Directory::with(program), folder)
+    }
 
     fn account(number: u32, name: &str, called: &str, is_administrator: bool) -> Account {
         Account {
@@ -1337,7 +1719,7 @@ mod tests {
             local: Local {
                 me: Some(1000),
                 people: everybody(false),
-                by_itself: None,
+                ..Local::default()
             },
             service: Some(service),
             ..People::default()
@@ -1662,5 +2044,315 @@ mod tests {
     fn the_helper_is_told_who_and_nothing_where_it_is_nobody() {
         assert_eq!(arguments_of_the_helper(Some("zoe")), ["login", "zoe"]);
         assert_eq!(arguments_of_the_helper(None), ["login"]);
+    }
+
+    #[test]
+    fn homed_and_company_people_are_listed_with_their_origin_and_administrators_marked() {
+        let passwd = "root:x:0:0:root:/root:/bin/bash\n\
+                      ada:x:1000:1000:Ada Lovelace:/home/ada:/bin/bash\n";
+        let groups = "wheel:x:10:ada\n";
+        let (directory, folder) = fake_directory(
+            "homed-company",
+            r#"#!/bin/sh
+case "$*" in
+    "-s systemd passwd")
+        echo 'root:x:0:0:root:/root:/bin/bash'
+        echo 'nobody:x:65534:65534:Nobody:/:/bin/sh'
+        echo 'dyn:x:61184:61184:Dynamic:/:/bin/sh'
+        echo 'greeter:x:60578:60578:Greeter:/:/bin/sh'
+        echo 'nora:x:60123:60123:Nora Lind:/home/nora:/bin/bash'
+        echo 'finn:x:60124:60124:Finn Holm:/home/finn:/bin/bash'
+        ;;
+    "passwd")
+        echo 'root:x:0:0:root:/root:/bin/bash'
+        echo 'ada:x:1000:1000:Ada Lovelace:/home/ada:/bin/bash'
+        echo 'nora:x:60123:60123:Nora Lind:/home/nora:/bin/bash'
+        echo 'carl:*:1234567890:100:Carl Meyer:/home/carl:/bin/sh'
+        echo 'dana:*:1234567891:100:Dana Novak:/home/dana:/bin/sh'
+        ;;
+    "group -- wheel") echo 'wheel:x:10:ada,nora' ;;
+    "group -- sudo") exit 2 ;;
+    "initgroups -- carl") echo 'carl 100 10' ;;
+    "initgroups -- dana") echo 'dana 100' ;;
+    *) exit 2 ;;
+esac
+"#,
+        );
+
+        let local = read_known(
+            passwd,
+            groups,
+            1000,
+            Some(&directory),
+            true,
+            Duration::from_secs(5),
+            100,
+        );
+
+        let by_name = |name: &str| local.people.iter().find(|one| one.name == name);
+
+        assert_eq!(local.people.len(), 5);
+        assert!(by_name("root").is_none());
+        assert!(by_name("nobody").is_none());
+        assert!(by_name("dyn").is_none());
+        assert!(by_name("greeter").is_none());
+
+        assert!(by_name("ada").unwrap().is_administrator);
+        assert_eq!(local.origins.get(&1000), Some(&Origin::Local));
+
+        assert!(by_name("nora").unwrap().is_administrator);
+        assert_eq!(local.origins.get(&60_123), Some(&Origin::Homed));
+
+        assert!(!by_name("finn").unwrap().is_administrator);
+        assert_eq!(local.origins.get(&60_124), Some(&Origin::Homed));
+
+        assert!(by_name("carl").unwrap().is_administrator);
+        assert_eq!(local.origins.get(&1_234_567_890), Some(&Origin::Directory));
+
+        assert!(!by_name("dana").unwrap().is_administrator);
+        assert_eq!(local.origins.get(&1_234_567_891), Some(&Origin::Directory));
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_directory_that_enumerates_fifty_thousand_is_capped_and_says_so() {
+        let passwd = "ada:x:1000:1000:Ada Lovelace:/home/ada:/bin/bash\n";
+        let groups = "wheel:x:10:ada\n";
+        let (directory, folder) = fake_directory(
+            "fifty-thousand",
+            r#"#!/bin/sh
+case "$*" in
+    "-s systemd passwd") exit 0 ;;
+    "passwd")
+        i=1
+        while [ "$i" -le 50000 ]; do
+            echo "corp$i:*:$((70000 + i)):100:Corp $i:/home/corp$i:/bin/sh"
+            i=$((i + 1))
+        done
+        ;;
+    "group -- wheel") echo 'wheel:x:10:ada' ;;
+    *) exit 2 ;;
+esac
+"#,
+        );
+
+        let local = read_known(
+            passwd,
+            groups,
+            1000,
+            Some(&directory),
+            true,
+            Duration::from_secs(5),
+            20,
+        );
+
+        assert_eq!(local.directory_cut_short, Some(20));
+        assert_eq!(local.people.len(), 21);
+
+        let app = SettingsApp {
+            people: People {
+                local,
+                service: Some(None),
+                ..People::default()
+            },
+            ..SettingsApp::default()
+        };
+        let mut sheet = Sheet::of(&app.settings);
+
+        fill(&mut sheet, &app);
+
+        let free_text: Vec<&str> = sheet
+            .groups
+            .iter()
+            .filter_map(|group| match &group.body {
+                Body::Free(element) => match element.as_ref() {
+                    Element::Prose(text) => Some(text.text.as_str()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+
+        assert!(
+            free_text.contains(&"Showing the first 20 accounts from your organization."),
+            "{free_text:?}"
+        );
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_silent_directory_or_no_getent_at_all_still_shows_local_people() {
+        let passwd = "ada:x:1000:1000:Ada Lovelace:/home/ada:/bin/bash\n\
+                      zoe:x:1001:1001:Zoe Adams:/home/zoe:/bin/bash\n";
+        let groups = "wheel:x:10:ada\n";
+
+        let without_getent = read_known(
+            passwd,
+            groups,
+            1000,
+            None,
+            true,
+            Duration::from_millis(200),
+            100,
+        );
+
+        assert_eq!(without_getent.people.len(), 2);
+        assert!(
+            without_getent
+                .people
+                .iter()
+                .find(|one| one.name == "ada")
+                .unwrap()
+                .is_administrator
+        );
+
+        let (silent_dir, folder) = fake_directory("silent", "#!/bin/sh\nexec sleep 30\n");
+        let started = Instant::now();
+        let with_silent = read_known(
+            passwd,
+            groups,
+            1000,
+            Some(&silent_dir),
+            true,
+            Duration::from_millis(150),
+            100,
+        );
+
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(with_silent.people.len(), 2);
+        assert!(
+            with_silent
+                .people
+                .iter()
+                .find(|one| one.name == "ada")
+                .unwrap()
+                .is_administrator
+        );
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn non_local_people_offer_only_what_can_be_done_and_say_where_they_come_from() {
+        let local = Local {
+            me: Some(1000),
+            people: vec![
+                account(1000, "ada", "Ada Lovelace", true),
+                account(1001, "zoe", "Zoe Adams", false),
+                account(60_123, "nora", "Nora Lind", true),
+                account(1_234_567_890, "carl", "Carl Meyer", false),
+            ],
+            origins: HashMap::from([
+                (1000, Origin::Local),
+                (1001, Origin::Local),
+                (60_123, Origin::Homed),
+                (1_234_567_890, Origin::Directory),
+            ]),
+            is_loaded: true,
+            directory_cut_short: None,
+            by_itself: None,
+        };
+        let mut people = People {
+            local,
+            service: Some(Some(vec![
+                account(1000, "ada", "Ada Lovelace", true),
+                account(1001, "zoe", "Zoe Adams", false),
+            ])),
+            ..People::default()
+        };
+
+        people.deed_of(Asked::Unfold(60_123));
+
+        assert_eq!(people.unfolded, None);
+        assert_eq!(people.deed_of(Asked::SetAdministrator(60_123, false)), None);
+        assert_eq!(people.deed_of(Asked::Remove(1_234_567_890, false)), None);
+
+        people.deed_of(Asked::Unfold(1001));
+
+        assert_eq!(people.unfolded, Some(1001));
+
+        let app = SettingsApp {
+            people,
+            ..SettingsApp::default()
+        };
+        let mut sheet = Sheet::of(&app.settings);
+
+        fill(&mut sheet, &app);
+
+        let all_rows: Vec<(String, String)> = sheet
+            .groups
+            .iter()
+            .flat_map(|group| match &group.body {
+                Body::Rows(rows) => rows.as_slice(),
+                Body::Free(_) => &[],
+            })
+            .map(|row| (row.name.clone(), row.about.clone()))
+            .collect();
+
+        assert!(all_rows.contains(&(
+            "Nora Lind".to_owned(),
+            "Administrator · Managed by systemd-homed · nora".to_owned(),
+        )));
+        assert!(all_rows.contains(&(
+            "Carl Meyer".to_owned(),
+            "Managed by your organization · carl".to_owned(),
+        )));
+
+        let own_homed = People {
+            local: Local {
+                me: Some(60_123),
+                people: vec![account(60_123, "nora", "Nora Lind", true)],
+                origins: HashMap::from([(60_123, Origin::Homed)]),
+                is_loaded: true,
+                directory_cut_short: None,
+                by_itself: None,
+            },
+            service: Some(Some(vec![account(60_123, "nora", "Nora Lind", true)])),
+            ..People::default()
+        };
+
+        assert_eq!(rows(own_homed), ["Picture", "Full name", "Add user"]);
+    }
+
+    #[test]
+    #[ignore = "reads real /etc/passwd, /etc/group and getent on this machine"]
+    fn real_getent_shows_nobody_who_is_not_a_person() {
+        let passwd = fs::read_to_string("/etc/passwd").unwrap();
+        let groups = fs::read_to_string("/etc/group").unwrap();
+        let directory = Directory::found().unwrap();
+        let own = Known::own_number();
+
+        let local = read_known(
+            &passwd,
+            &groups,
+            own,
+            Some(&directory),
+            may_hold_others(),
+            DIRECTORY_PATIENCE,
+            MOST_DIRECTORY,
+        );
+        let in_passwd: Vec<u32> = Known::read(&passwd)
+            .who_may_log_in()
+            .map(|one| one.number)
+            .collect();
+
+        for person in &local.people {
+            assert!(
+                person.number >= 1000 && person.number != 65_534 && person.number != 65_535,
+                "non-person account shown: {person:?}"
+            );
+            assert!(
+                !(60_514..=65_535).contains(&person.number),
+                "dynamic or system systemd account shown: {person:?}"
+            );
+            assert!(
+                in_passwd.contains(&person.number)
+                    || local.origins.get(&person.number) == Some(&Origin::Homed)
+                    || local.origins.get(&person.number) == Some(&Origin::Directory),
+                "unexpected origin for {person:?}"
+            );
+        }
     }
 }

@@ -50,6 +50,7 @@ use crate::{
             tunnel::{self, Changing},
         },
         panel::Remembered,
+        people::{Local as LocalPeople, Origin as PersonOrigin, People as PeoplePage},
         permitting::{Nameable, Permitting},
         screens::{Known, Screens},
         security_keys,
@@ -2264,6 +2265,113 @@ fn the_page_of_system_security_is_drawn_in_every_look() {
 
         let pixels = window.pictured(&renderer).unwrap();
         let path = Path::new(INTO).join(format!("{look}-system-security.png"));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_people_with_directory_accounts_is_drawn_in_every_look() {
+    use std::collections::HashMap;
+
+    use vde_status::Account;
+
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let account = |number: u32, name: &str, called: &str, is_administrator: bool| Account {
+        number,
+        name: name.to_owned(),
+        called: called.to_owned(),
+        is_administrator,
+    };
+
+    for (look, appearance, grown) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size *= grown;
+
+        let local = LocalPeople {
+            me: Some(1000),
+            people: vec![
+                account(1000, "ada", "Ada Lovelace", true),
+                account(1001, "zoe", "Zoe Adams", false),
+                account(60_123, "nora", "Nora Lind", true),
+                account(60_124, "finn", "Finn Holm", false),
+                account(1_234_567_890, "carl@nordlicht.example", "Carl Meyer", false),
+                account(1_234_567_891, "dana@nordlicht.example", "Dana Novak", true),
+            ],
+            origins: HashMap::from([
+                (1000, PersonOrigin::Local),
+                (1001, PersonOrigin::Local),
+                (60_123, PersonOrigin::Homed),
+                (60_124, PersonOrigin::Homed),
+                (1_234_567_890, PersonOrigin::Directory),
+                (1_234_567_891, PersonOrigin::Directory),
+            ]),
+            is_loaded: true,
+            directory_cut_short: Some(100),
+            by_itself: None,
+        };
+        let service = vec![
+            account(1000, "ada", "Ada Lovelace", true),
+            account(1001, "zoe", "Zoe Adams", false),
+        ];
+
+        let app = SettingsApp {
+            page: Page::People,
+            settings: settings.clone(),
+            people: PeoplePage::for_picture(local, Some(service), Some(1001)),
+            ..SettingsApp::default()
+        };
+        let measure = Offscreen::<SettingsApp>::measure_of(&renderer, &settings);
+
+        let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+        window.is_sized(1060, 1200);
+
+        let pixels = window.pictured(&renderer).unwrap();
+        let path = Path::new(INTO).join(format!("{look}-people-directory.png"));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+
+        let own_homed = LocalPeople {
+            me: Some(60_123),
+            people: vec![
+                account(60_123, "nora", "Nora Lind", true),
+                account(1000, "ada", "Ada Lovelace", true),
+            ],
+            origins: HashMap::from([(60_123, PersonOrigin::Homed), (1000, PersonOrigin::Local)]),
+            is_loaded: true,
+            directory_cut_short: None,
+            by_itself: None,
+        };
+        let app = SettingsApp {
+            page: Page::People,
+            settings: settings.clone(),
+            people: PeoplePage::for_picture(
+                own_homed,
+                Some(vec![account(1000, "ada", "Ada Lovelace", true)]),
+                None,
+            ),
+            ..SettingsApp::default()
+        };
+        let measure = Offscreen::<SettingsApp>::measure_of(&renderer, &settings);
+
+        let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+        window.is_sized(1060, 800);
+
+        let pixels = window.pictured(&renderer).unwrap();
+        let path = Path::new(INTO).join(format!("{look}-people-own-homed.png"));
 
         write_a_png(&pixels, File::create(path).unwrap()).unwrap();
     }

@@ -26,7 +26,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Begun elsewhere: the line between phone and computer (`vde-tether`) and then both phone apps; windows, Alt+Tab, snapping, desktops and the panel tried in a virtual machine and mended; the window
   of `vde-weather`; how good a film looks measured by VMAF (`vde-seeing`); what `vde-fonts` has to know of fonts, without its window.
 - Begun on a third computer: printers: a crate that speaks with CUPS, and then their page in Settings;
-  aria2's JSON-RPC in `vde-fetch`; people who are not in `/etc/passwd` offered as administrators and shown in Settings → People;
+  aria2's JSON-RPC in `vde-fetch`;
   torrents of version 2 in `vde-fetching`; "New tab on …" in the menus of a tab and of the "+" of `vde-terminal`;
   more room between letters and lines, and a heavier line around what has the focus. Programs of Wine told apart in the keyring is already finished
   (`Runtime::Wine` in `vde-kin`, on its way with the keyring above): please leave it.
@@ -170,13 +170,11 @@ the settings say so. For one in a sandbox it is a wall.
 - [L] Passkeys kept by the machine itself, sealed by its TPM and given out only after a finger or the password, and those of a password manager offered
   beside them.
 - [M] Settings: passkeys and security keys: what is kept, taken away one by one, the PIN of a key set and changed, a key emptied, and fingers added.
-- [M] People who are not in `/etc/passwd`, such as those of `systemd-homed` or a company, are offered as administrators.
 - [S] Pictures and films across screens tried on real screens of different scales, with one turned, which `grim` pictures too, and with a gap between them.
 - [S] The first day of the week chosen apart from the region of dates, which Linux has no setting of its own for.
 - [S] A tunnel read from an OpenVPN file (`.ovpn`) tried with the plugin and real servers, with the files of the common providers. A file that
   lists its servers in `<connection>` blocks is refused.
 - [S] One's own password changed without AccountsService, which would mean driving `passwd` by the words of whatever PAM asks.
-- [S] Settings → People: those who have never logged in here and are not in `/etc/passwd`, such as people of `systemd-homed` or of a company.
 - [M] Settings: printers.
 - [S] System security: lockdown tried on real machines: with SELinux or AppArmor enforcing, asked through polkit, with an initramfs, and with a driver of NVIDIA from DKMS. Only a virtual machine without these has started with it.
 - [S] System security: shadow stacks for programs, by `glibc.cpu.x86_shstk` in `/etc/tunables.conf` where glibc reads one (to be found out: since which version, and what `ldconfig` has to do after), shown for
@@ -194,7 +192,7 @@ the settings say so. For one in a sandbox it is a wall.
 - [M] Logging in with a security key or a finger, by VDE itself. The keyring still opens, or asks for the password once.
 - [M] People whose password `unix_chkpwd` cannot check, such as those of `sssd`, `winbind` or Kerberos, log in and unlock, which takes PAM for them or
   a way of our own to ask what knows it.
-- [S] People of `systemd-homed` and of a directory tried on real machines: listed or typed, the home unlocked at login and locked again at logout, the screen
+- [S] People of `systemd-homed` and of a directory tried on real machines: offered as administrators, shown in Settings, listed or typed at the login screen, the home unlocked at login and locked again at logout, the screen
   unlocked, and a password that has run out.
 - [S] A password that has run out changed at the login screen, tried on a real system with shadow's `passwd` and `pam_pwquality`.
 - [S] The keyring opens by itself after a password was changed at the login screen, where it asks for the old one once now.

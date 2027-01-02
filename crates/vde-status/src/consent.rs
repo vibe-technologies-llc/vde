@@ -13,11 +13,13 @@ use std::{
     },
     task::{Poll, Waker},
     thread,
+    time::Duration,
 };
 
 use parking_lot::Mutex;
 use rustix::process::getuid;
 use vde_core::Secret;
+use vde_password::{Directory, People, is_a_name};
 use zbus::{
     Connection, DBusError, MatchRule, OwnedVariant, Variant, block_on,
     connection::Builder,
@@ -35,22 +37,28 @@ const POLKIT: &str = "org.freedesktop.PolicyKit1";
 const AUTHORITY_AT: &str = "/org/freedesktop/PolicyKit1/Authority";
 const AUTHORITY: &str = "org.freedesktop.PolicyKit1.Authority";
 const AGENT_AT: &str = "/vde/consent";
+const LOOKUP_PATIENCE: Duration = Duration::from_secs(2);
+const MOST_LOOKED_UP: usize = 32;
 
 type Subject<'a> = (&'a str, HashMap<&'a str, Variant<'a>>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Person {
     pub name: String,
+    pub called: String,
     number: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heard {
+    People(Vec<Person>),
     Wants { asked: String, is_secret: bool },
     Says(String),
     Warns(String),
     Wrong,
     Unreachable(String),
+    AccountNotFound,
+    DirectorySilent,
     Over,
 }
 
@@ -60,6 +68,7 @@ pub struct Consent {
     pub action: String,
     pub program: Option<String>,
     pub people: Vec<Person>,
+    pub waiting_for: Option<u32>,
     pub heard: Receiver<Heard>,
     pub reply: Reply,
 }
@@ -115,8 +124,24 @@ enum Next {
 }
 
 impl Person {
-    pub const fn of(name: String, number: u32) -> Self {
-        Self { name, number }
+    pub fn of(name: String, number: u32) -> Self {
+        Self {
+            called: name.clone(),
+            name,
+            number,
+        }
+    }
+
+    pub const fn called(name: String, called: String, number: u32) -> Self {
+        Self {
+            name,
+            called,
+            number,
+        }
+    }
+
+    pub const fn number(&self) -> u32 {
+        self.number
     }
 }
 
@@ -209,10 +234,23 @@ impl<T: Fn(Consent) -> bool + Send + Sync + 'static> Agent<T> {
             return Err(Refused::Failed("only polkit asks here".to_owned()));
         }
 
-        let people = people_in(&identities);
-        let Some(first) = people.first().cloned() else {
+        let numbers = numbers_in(&identities);
+
+        if numbers.is_empty() {
             return Err(Refused::Failed("nobody may allow it".to_owned()));
-        };
+        }
+
+        let passwd = fs::read_to_string(PathBuf::from("/etc/passwd")).unwrap_or_default();
+        let own = getuid().as_raw();
+        let own_name = env::var("USER").ok();
+
+        let resolved = known_among(&numbers, &passwd, own, own_name.as_deref());
+        let waiting_for = resolved
+            .known
+            .is_empty()
+            .then(|| resolved.missing.first().copied())
+            .flatten();
+
         let end = End::default();
         let (tells, heard) = channel();
         let (says, said) = channel();
@@ -222,7 +260,8 @@ impl<T: Fn(Consent) -> bool + Send + Sync + 'static> Agent<T> {
             about: message,
             action: action_id,
             program: program_in(&details),
-            people,
+            people: resolved.known.clone(),
+            waiting_for,
             heard,
             reply: Reply {
                 shows,
@@ -236,15 +275,14 @@ impl<T: Fn(Consent) -> bool + Send + Sync + 'static> Agent<T> {
             .insert(cookie.clone(), (end.clone(), tells.clone()));
 
         if (self.asks)(consent) {
-            let (end, cookie) = (end.clone(), cookie.clone());
-
-            thread::spawn(move || {
-                let Some(person) = once_shown(first, &shown, &said) else {
-                    return end.comes(false);
-                };
-
-                talk(person, &cookie, &tells, &said, &end);
-            });
+            begin_with(
+                resolved,
+                own,
+                Directory::found(),
+                LOOKUP_PATIENCE,
+                (cookie.clone(), end.clone()),
+                (tells, shown, said),
+            );
         } else {
             end.comes(false);
         }
@@ -560,39 +598,181 @@ fn session() -> Option<String> {
         .filter(|session| !session.is_empty())
 }
 
-fn people_in(identities: &[(String, HashMap<String, OwnedVariant>)]) -> Vec<Person> {
-    let known = fs::read_to_string(PathBuf::from("/etc/passwd")).unwrap_or_default();
-    let own = getuid().as_raw();
-    let mut people: Vec<Person> = identities
-        .iter()
-        .filter(|(kind, _)| kind == "unix-user")
-        .filter_map(|(_, about)| u32::try_from(about.get("uid")?.clone()).ok())
-        .filter_map(|number| {
-            Some(Person {
-                name: name_of(number, &known)?,
-                number,
-            })
-        })
-        .collect();
-
-    people.sort_by_key(|person| (person.number != own, person.number == 0, person.number));
-    people
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Resolved {
+    known: Vec<Person>,
+    missing: Vec<u32>,
 }
 
-fn name_of(number: u32, known: &str) -> Option<String> {
-    let named = known.lines().find_map(|line| {
-        let mut parts = line.split(':');
+fn begin_with(
+    resolved: Resolved,
+    own: u32,
+    directory: vde_password::Result<Directory>,
+    patience: Duration,
+    (cookie, end): (String, End),
+    (tells, shown, said): (Sender<Heard>, Receiver<()>, Receiver<Said>),
+) {
+    if let Some(first) = resolved.known.first().cloned() {
+        let (talk_end, talk_tells) = (end.clone(), tells.clone());
 
-        let name = parts.next()?;
+        thread::spawn(move || {
+            let Some(person) = once_shown(first, &shown, &said) else {
+                return talk_end.comes(false);
+            };
 
-        (parts.nth(1)?.parse() == Ok(number)).then(|| name.to_owned())
-    });
+            talk(person, &cookie, &talk_tells, &said, &talk_end);
+        });
 
-    named.or_else(|| {
-        (number == getuid().as_raw())
-            .then(|| env::var("USER").ok())
-            .flatten()
-    })
+        if !resolved.missing.is_empty() {
+            thread::spawn(move || {
+                let Ok(directory) = directory else {
+                    return;
+                };
+                let Ok(found) = looked_up(&resolved.missing, &directory, patience) else {
+                    return;
+                };
+
+                if end.is_there() || found.is_empty() {
+                    return;
+                }
+
+                let all = merged(&resolved.known, found, own);
+
+                if all != resolved.known {
+                    let _ = tells.send(Heard::People(all));
+                }
+            });
+        }
+    } else {
+        thread::spawn(move || {
+            let found =
+                directory.and_then(|directory| looked_up(&resolved.missing, &directory, patience));
+
+            if end.is_there() {
+                return;
+            }
+
+            match found {
+                Ok(found) if !found.is_empty() => {
+                    let all = merged(&[], found, own);
+                    let first = all[0].clone();
+
+                    let _ = tells.send(Heard::People(all));
+
+                    let Some(person) = once_shown(first, &shown, &said) else {
+                        return end.comes(false);
+                    };
+
+                    talk(person, &cookie, &tells, &said, &end);
+                }
+
+                Ok(_) => {
+                    let _ = tells.send(Heard::AccountNotFound);
+                }
+
+                Err(vde_password::Error::DirectorySilent { .. }) => {
+                    let _ = tells.send(Heard::DirectorySilent);
+                }
+
+                Err(_) => {
+                    let _ = tells.send(Heard::AccountNotFound);
+                }
+            }
+        });
+    }
+}
+
+fn order(number: u32, own: u32) -> (bool, bool, u32) {
+    (number != own, number == 0, number)
+}
+
+fn numbers_in(identities: &[(String, HashMap<String, OwnedVariant>)]) -> Vec<u32> {
+    let mut numbers = Vec::new();
+
+    for (kind, about) in identities {
+        if kind != "unix-user" {
+            continue;
+        }
+
+        if let Some(number) = about
+            .get("uid")
+            .and_then(|uid| u32::try_from(uid.clone()).ok())
+            && !numbers.contains(&number)
+        {
+            numbers.push(number);
+        }
+    }
+
+    numbers
+}
+
+fn known_among(numbers: &[u32], passwd: &str, own: u32, own_name: Option<&str>) -> Resolved {
+    let local = People::read(passwd);
+    let mut known = Vec::new();
+    let mut missing = Vec::new();
+
+    for &number in numbers {
+        if let Some(person) = local.numbered(number) {
+            known.push(Person::called(
+                person.name.clone(),
+                person.called.clone(),
+                number,
+            ));
+        } else {
+            missing.push(number);
+
+            if number == own
+                && let Some(name) = own_name.filter(|name| is_a_name(name))
+            {
+                known.push(Person::of(name.to_owned(), own));
+            }
+        }
+    }
+
+    known.sort_by_key(|person| order(person.number, own));
+    missing.sort_by_key(|&number| order(number, own));
+    Resolved { known, missing }
+}
+
+fn looked_up(
+    missing: &[u32],
+    directory: &Directory,
+    patience: Duration,
+) -> vde_password::Result<Vec<Person>> {
+    let wanted: &[u32] = &missing[..missing.len().min(MOST_LOOKED_UP)];
+    let keys: Vec<String> = wanted.iter().map(u32::to_string).collect();
+    let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+    let found = directory.all_known(&key_refs, patience)?;
+    let mut people = Vec::new();
+
+    for person in found.all() {
+        if wanted.contains(&person.number)
+            && people
+                .iter()
+                .all(|seen: &Person| seen.number != person.number)
+        {
+            people.push(Person::called(
+                person.name.clone(),
+                person.called.clone(),
+                person.number,
+            ));
+        }
+    }
+
+    Ok(people)
+}
+
+fn merged(known: &[Person], found: Vec<Person>, own: u32) -> Vec<Person> {
+    let mut all = found;
+
+    for person in known {
+        if all.iter().all(|seen| seen.number != person.number) {
+            all.push(person.clone());
+        }
+    }
+
+    all.sort_by_key(|person| order(person.number, own));
+    all
 }
 
 fn without_escapes(line: &str) -> String {
@@ -637,21 +817,45 @@ fn without_escapes(line: &str) -> String {
 mod tests {
     use std::{
         collections::HashMap,
-        env,
+        env, fs,
         io::{BufRead, BufReader, Write},
-        os::unix::net::UnixStream,
+        os::unix::{fs::PermissionsExt, net::UnixStream},
+        path::PathBuf,
         process,
         sync::mpsc::channel,
         thread,
-        time::Duration,
+        time::{Duration, Instant},
     };
 
     use vde_core::Secret;
+    use vde_password::Directory;
+    use zbus::{OwnedVariant, Variant};
 
     use super::{
-        End, Heard, Helper, Next, Person, Said, name_of, once_shown, program_in, talk_with,
-        without_escapes,
+        End, Heard, Helper, Next, Person, Said, begin_with, known_among, looked_up, merged,
+        numbers_in, once_shown, program_in, talk_with, without_escapes,
     };
+
+    fn fake_directory(name: &str, script: &str) -> (Directory, PathBuf) {
+        let folder = env::temp_dir().join(format!("vde-consent-dir-{name}-{}", process::id()));
+        let program = folder.join("getent");
+
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(&program, script).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+
+        (Directory::with(program), folder)
+    }
+
+    fn identity(kind: &str, key: &str, value: u32) -> (String, HashMap<String, OwnedVariant>) {
+        (
+            kind.to_owned(),
+            HashMap::from([(
+                key.to_owned(),
+                OwnedVariant::try_from(Variant::from(value)).unwrap(),
+            )]),
+        )
+    }
 
     #[test]
     fn debug_of_a_consent_reply_says_nothing_of_the_secret() {
@@ -671,10 +875,140 @@ mod tests {
 
     #[test]
     fn people_are_known_by_their_numbers() {
-        let known = "root:x:0:0::/root:/bin/sh\nsomeone:x:1234:1234\n";
+        let known =
+            "root:x:0:0::/root:/bin/sh\nsomeone:x:1234:1234:Some One:/home/someone:/bin/sh\n";
+        let resolved = known_among(&[0, 1234, 77_777], known, 1234, None);
 
-        assert_eq!(name_of(1234, known).as_deref(), Some("someone"));
-        assert_eq!(name_of(77_777, known), None);
+        assert_eq!(
+            resolved.known,
+            [
+                Person::called("someone".to_owned(), "Some One".to_owned(), 1234),
+                Person::of("root".to_owned(), 0),
+            ]
+        );
+        assert_eq!(resolved.missing, [77_777]);
+    }
+
+    #[test]
+    fn homed_and_company_people_are_offered_as_administrators_in_order() {
+        let (directory, folder) = fake_directory(
+            "homed-company",
+            r#"#!/bin/sh
+case "$*" in
+    "passwd -- 60123") echo 'nora:x:60123:60123:Nora Lind:/home/nora:/bin/bash' ;;
+    "passwd -- 1234567890") echo 'carl:*:1234567890:100:Carl Meyer:/home/carl:/bin/sh' ;;
+    "passwd -- 99999") echo 'intruder:x:55555:55555:Not Asked:/home/no:/bin/sh' ;;
+    *) exit 2 ;;
+esac
+"#,
+        );
+        let identities = vec![
+            identity("unix-user", "uid", 0),
+            identity("unix-user", "uid", 1_234_567_890),
+            identity("unix-user", "uid", 60_123),
+            identity("unix-user", "uid", 99_999),
+            identity("unix-group", "gid", 10),
+        ];
+        let numbers = numbers_in(&identities);
+        let passwd = "root:x:0:0:root:/root:/bin/sh\n";
+
+        let resolved = known_among(&numbers, passwd, 60_123, None);
+        let found = looked_up(&resolved.missing, &directory, Duration::from_secs(5)).unwrap();
+
+        let people = merged(&resolved.known, found, 60_123);
+
+        assert_eq!(numbers, [0, 1_234_567_890, 60_123, 99_999]);
+        assert_eq!(
+            people,
+            [
+                Person::called("nora".to_owned(), "Nora Lind".to_owned(), 60_123),
+                Person::called("carl".to_owned(), "Carl Meyer".to_owned(), 1_234_567_890),
+                Person::of("root".to_owned(), 0),
+            ]
+        );
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_silent_directory_leaves_the_prompt_open_at_once() {
+        let (directory, folder) = fake_directory("silent", "#!/bin/sh\nexec sleep 30\n");
+        let passwd = "root:x:0:0:root:/root:/bin/sh\n";
+        let resolved = known_among(&[60_123, 0], passwd, 1000, None);
+        let (tells, heard) = channel();
+        let (_shows, shown) = channel();
+        let (_says, said) = channel();
+        let end = End::default();
+        let started = Instant::now();
+
+        begin_with(
+            resolved.clone(),
+            1000,
+            Ok(directory),
+            Duration::from_millis(200),
+            ("cookie".to_owned(), end.clone()),
+            (tells, shown, said),
+        );
+
+        assert!(started.elapsed() < Duration::from_millis(100));
+        assert_eq!(resolved.known, [Person::of("root".to_owned(), 0)]);
+
+        end.comes(false);
+
+        assert!(heard.try_recv().is_err());
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn an_identity_unknown_everywhere_reports_unreachable_without_hanging() {
+        let (directory, folder) = fake_directory("unknown", "#!/bin/sh\nexit 2\n");
+        let resolved = known_among(&[99_999], "", 1000, None);
+        let (tells, heard) = channel();
+        let (_shows, shown) = channel();
+        let (_says, said) = channel();
+        let end = End::default();
+
+        begin_with(
+            resolved,
+            1000,
+            Ok(directory),
+            Duration::from_secs(2),
+            ("cookie".to_owned(), end.clone()),
+            (tells, shown, said),
+        );
+
+        let message = heard.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        assert_eq!(message, Heard::AccountNotFound);
+
+        end.comes(false);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn directory_names_with_control_characters_are_cleaned_or_dropped() {
+        let (directory, folder) = fake_directory(
+            "controls",
+            "#!/bin/sh\n\
+case \"$*\" in\n\
+    \"passwd -- 70001\") printf 'bad\\033name:x:70001:70001:Bad:/home/bad:/bin/sh\\n' ;;\n\
+    \"passwd -- 70002\") printf 'carl:x:70002:70002:Carl\\007\\033 Meyer:/home/carl:/bin/sh\\n' ;;\n\
+    *) exit 2 ;;\n\
+esac\n",
+        );
+        let found = looked_up(&[70_001, 70_002], &directory, Duration::from_secs(5)).unwrap();
+
+        assert_eq!(
+            found,
+            [Person::called(
+                "carl".to_owned(),
+                "Carl Meyer".to_owned(),
+                70_002
+            )]
+        );
+
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -711,10 +1045,7 @@ mod tests {
 
     #[test]
     fn nothing_is_asked_of_pam_until_the_question_is_shown_and_never_if_it_is_not() {
-        let person = |name: &str, number| Person {
-            name: name.to_owned(),
-            number,
-        };
+        let person = |name: &str, number| Person::of(name.to_owned(), number);
         let (shows, shown) = channel();
         let (says, said) = channel();
 
