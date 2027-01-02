@@ -16,11 +16,12 @@ use serde::Serialize;
 use vde_fetching::{Proxies, Stop, Trust};
 use vde_sky::{
     AirQuality, CACHE_MAGIC, Coords, Current, DayForecast, Endpoints, Error, ForecastCache,
-    HourPoint, MAX_ATOM_ENTRIES, MAX_FEATURES, Malformed, QuarterHour, SkyClient, USER_AGENT,
-    WarningCertainty, WarningSeverity, WarningSource, WarningTarget, WarningUrgency,
-    active_warnings, decode_cached, meteoalarm_slug_for_country, parse_cap_xml, parse_eccc_geojson,
-    parse_forecast, parse_meteoalarm_atom, parse_nws_geojson, point_in_circle, point_in_polygon,
-    sanitize_https_url, warning_source_for_country,
+    HourPoint, MAX_ATOM_ENTRIES, MAX_CACHE_FILE_BYTES, MAX_FEATURES, MAX_WARNINGS_TOTAL_BYTES,
+    Malformed, QuarterHour, SkyClient, USER_AGENT, Warning, WarningCertainty, WarningSeverity,
+    WarningSource, WarningTarget, WarningUrgency, active_warnings, decode_cached, emma_regions_for,
+    encode_cached, meteoalarm_slug_for_country, parse_cap_xml, parse_eccc_geojson, parse_forecast,
+    parse_meteoalarm_atom, parse_nws_geojson, point_in_circle, point_in_polygon,
+    sanitize_https_url, select_atom_cap_urls, warning_source_for_country,
 };
 
 const REAL_NWS_GEOJSON: &str = r#"{
@@ -1114,4 +1115,514 @@ fn old_v1_cache_loads_unchanged_and_v2_cache_round_trips_warnings() {
     assert_eq!(loaded_v2.warnings_fetched_at, Some(fetched_at));
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+const REAL_GERMANY_CAP_XML: &str = r#"<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+  <identifier>2.49.0.0.276.0.DWD.PVW.1798842180000.899f121f-1828-4f4d-8e18-660c7494b0b9.MUL</identifier>
+  <sender>opendata@dwd.de</sender>
+  <sent>2027-01-01T23:23:00+01:00</sent>
+  <status>Actual</status>
+  <msgType>Update</msgType>
+  <scope>Public</scope>
+  <info>
+    <language>de-DE</language>
+    <category>Met</category>
+    <event>SCHWERES GEWITTER mit ORKANBÖEN</event>
+    <urgency>Immediate</urgency>
+    <severity>Severe</severity>
+    <certainty>Likely</certainty>
+    <onset>2027-01-01T23:23:00+01:00</onset>
+    <expires>2027-01-02T12:00:00+01:00</expires>
+    <senderName>Deutscher Wetterdienst</senderName>
+    <description>Schwere Gewitter mit Orkanböen.</description>
+    <web>https://www.dwd.de/DE/wetter/warnungen_gemeinden/warnWetter_node.html</web>
+    <area>
+      <areaDesc>Kreis Weißenburg-Gunzenhausen</areaDesc>
+      <geocode>
+        <valueName>EMMA_ID</valueName>
+        <value>DE410</value>
+      </geocode>
+    </area>
+  </info>
+</alert>"#;
+
+const REAL_SPAIN_CAP_XML: &str = r#"<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+  <identifier>2.49.0.0.724.0.ES.270101102610.713603PRP2021499170</identifier>
+  <sender>http://www.aemet.es</sender>
+  <sent>2027-01-01T10:26:10+00:00</sent>
+  <status>Actual</status>
+  <msgType>Update</msgType>
+  <scope>Public</scope>
+  <info>
+    <language>es-ES</language>
+    <category>Met</category>
+    <event>Aviso de lluvias de nivel amarillo</event>
+    <urgency>Future</urgency>
+    <severity>Moderate</severity>
+    <certainty>Likely</certainty>
+    <onset>2027-01-01T21:00:00+01:00</onset>
+    <expires>2027-01-02T14:59:59+01:00</expires>
+    <senderName>AEMET. Agencia Estatal de Meteorología</senderName>
+    <headline>Aviso de lluvias de nivel amarillo. Miño de Pontevedra</headline>
+    <description>Precipitación acumulada en 12 horas: 40 mm.</description>
+    <instruction>Esté atento. Manténgase informado de la predicción meteorológica.</instruction>
+    <web>https://www.aemet.es/es/eltiempo/prediccion/avisos</web>
+    <area>
+      <areaDesc>Miño de Pontevedra</areaDesc>
+      <geocode>
+        <valueName>EMMA_ID</valueName>
+        <value>ES217</value>
+      </geocode>
+    </area>
+  </info>
+  <info>
+    <language>en-GB</language>
+    <category>Met</category>
+    <event>Yellow Rain Warning</event>
+    <urgency>Future</urgency>
+    <severity>Moderate</severity>
+    <certainty>Likely</certainty>
+    <onset>2027-01-01T21:00:00+01:00</onset>
+    <expires>2027-01-02T14:59:59+01:00</expires>
+    <senderName>AEMET. State Meteorological Agency</senderName>
+    <description>Accumulated rainfall in 12 hours: 40 mm.</description>
+    <web>https://www.aemet.es/en/eltiempo/prediccion/avisos</web>
+    <area>
+      <areaDesc>Miño de Pontevedra</areaDesc>
+      <geocode>
+        <valueName>EMMA_ID</valueName>
+        <value>ES217</value>
+      </geocode>
+    </area>
+  </info>
+</alert>"#;
+
+const REAL_NORWAY_CAP_XML: &str = r#"<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+  <identifier>2.49.0.1.578.0.20261231104637.053</identifier>
+  <sender>meteorologi@met.no</sender>
+  <sent>2026-12-31T12:49:02+00:00</sent>
+  <status>Actual</status>
+  <msgType>Alert</msgType>
+  <scope>Public</scope>
+  <info>
+    <language>no</language>
+    <category>Met</category>
+    <event>Kuling</event>
+    <urgency>Future</urgency>
+    <severity>Moderate</severity>
+    <certainty>Likely</certainty>
+    <onset>2027-01-01T00:00:00+00:00</onset>
+    <expires>2027-01-02T15:00:00+00:00</expires>
+    <senderName>Meteorologisk Institutt</senderName>
+    <headline>Kuling, gult nivå, Torsvåg - Fruholmen</headline>
+    <description>Fra natt til fredag sørøstlig stiv kuling 15 m/s.</description>
+    <web>https://www.met.no/vaer-og-klima/ekstremvaervarsler-og-andre-farevarsler</web>
+    <area>
+      <areaDesc>Torsvåg - Fruholmen</areaDesc>
+      <polygon>70.1832,21.6 70.462684,21.334715 70.4112,20.8072 70.342,20.1677 70.3127,19.2152 70.039,19.9602 70.1832,21.6</polygon>
+    </area>
+  </info>
+</alert>"#;
+
+#[test]
+fn emma_regions_resolve_european_cities_and_border_points_match_both_sides() {
+    let cities = [
+        ("DE", 52.5, 13.4),
+        ("AT", 48.2, 16.4),
+        ("ES", 40.4, -3.7),
+        ("PL", 52.2, 21.0),
+        ("FI", 60.2, 24.9),
+        ("GR", 38.0, 23.7),
+        ("IT", 41.9, 12.5),
+        ("PT", 38.7, -9.1),
+        ("FR", 48.9, 2.3),
+    ];
+
+    for (country, lat, lon) in cities {
+        let codes = emma_regions_for(country, Coords::new(lat, lon).unwrap());
+
+        assert!(
+            !codes.is_empty(),
+            "expected EMMA_ID for {country} at ({lat}, {lon})"
+        );
+    }
+
+    let border_codes = emma_regions_for("DE", Coords::new(49.0, 11.0).unwrap());
+
+    assert!(
+        border_codes.len() >= 2,
+        "border point should match adjacent regions: {border_codes:?}"
+    );
+    assert!(emma_regions_for("JP", Coords::new(35.7, 139.7).unwrap()).is_empty());
+}
+
+#[test]
+fn real_germany_spain_and_norway_cap_fixtures_match_by_emma_id_and_polygon() {
+    let now: Timestamp = "2027-01-02T06:00:00Z".parse().unwrap();
+
+    let de_coords = Coords::new(49.0, 11.0).unwrap();
+    let de_codes = emma_regions_for("DE", de_coords);
+
+    let de_target =
+        WarningTarget::new(de_coords, Some("DE".to_owned()), "de").with_region_codes(de_codes);
+    let de = parse_cap_xml(
+        REAL_GERMANY_CAP_XML.as_bytes(),
+        WarningSource::MeteoAlarm,
+        &de_target,
+        now,
+    )
+    .unwrap();
+
+    assert_eq!(de.len(), 1);
+    assert_eq!(de[0].event, "SCHWERES GEWITTER mit ORKANBÖEN");
+    assert_eq!(de[0].severity, WarningSeverity::Severe);
+
+    let es_coords = Coords::new(42.1, -8.5).unwrap();
+    let es_codes = emma_regions_for("ES", es_coords);
+
+    let es_target =
+        WarningTarget::new(es_coords, Some("ES".to_owned()), "en").with_region_codes(es_codes);
+    let es = parse_cap_xml(
+        REAL_SPAIN_CAP_XML.as_bytes(),
+        WarningSource::MeteoAlarm,
+        &es_target,
+        now,
+    )
+    .unwrap();
+
+    assert_eq!(es.len(), 1);
+    assert_eq!(es[0].event, "Yellow Rain Warning");
+    assert_eq!(es[0].language.as_deref(), Some("en-GB"));
+
+    let no_target = WarningTarget::new(
+        Coords::new(70.3, 20.5).unwrap(),
+        Some("NO".to_owned()),
+        "no",
+    );
+    let no = parse_cap_xml(
+        REAL_NORWAY_CAP_XML.as_bytes(),
+        WarningSource::MeteoAlarm,
+        &no_target,
+        now,
+    )
+    .unwrap();
+
+    assert_eq!(no.len(), 1);
+    assert_eq!(no[0].event, "Kuling");
+}
+
+#[test]
+fn streaming_atom_parser_handles_a_feed_several_times_larger_than_germany() {
+    let now: Timestamp = "2027-01-02T06:00:00Z".parse().unwrap();
+    let entry_count = 10_000usize;
+    let mut xml = String::with_capacity(entry_count * 500);
+
+    xml.push_str(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">"#,
+    );
+
+    for idx in 0..entry_count {
+        xml.push_str(&format!(
+            r#"<entry>
+  <cap:geocode><valueName>EMMA_ID</valueName><value>DE{:03}</value></cap:geocode>
+  <cap:severity>Moderate</cap:severity>
+  <cap:status>Actual</cap:status>
+  <cap:scope>Public</cap:scope>
+  <cap:expires>2030-01-02T12:00:00Z</cap:expires>
+  <cap:identifier>storm-{idx}</cap:identifier>
+  <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/storm-{idx}"/>
+</entry>"#,
+            idx % 400
+        ));
+    }
+
+    xml.push_str("</feed>");
+
+    assert!(xml.len() > 3_500_000);
+
+    let entries = parse_meteoalarm_atom(xml.as_bytes(), now).unwrap();
+
+    assert_eq!(entries.len(), entry_count);
+}
+
+#[test]
+fn meteoalarm_prefilters_by_geocode_sorts_by_severity_and_rejects_foreign_cap_origins() {
+    let addr_cell: Arc<Mutex<Option<SocketAddr>>> = Arc::new(Mutex::new(None));
+    let addr_for_handler = Arc::clone(&addr_cell);
+
+    let server = MockServer::start(move |path| {
+        let addr = addr_for_handler.lock().unwrap();
+
+        if path == "/meteoalarm/atom-germany" {
+            let mut xml = String::from(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">"#,
+            );
+
+            for idx in 0..200 {
+                xml.push_str(&format!(
+                    r#"<entry>
+  <cap:geocode><valueName>EMMA_ID</valueName><value>DE999</value></cap:geocode>
+  <cap:severity>Extreme</cap:severity>
+  <cap:status>Actual</cap:status>
+  <cap:scope>Public</cap:scope>
+  <cap:expires>2035-01-01T12:00:00Z</cap:expires>
+  <cap:identifier>other-{idx}</cap:identifier>
+  <link type="application/cap+xml" href="http://{addr}/cap/other-{idx}.xml"/>
+</entry>"#
+                ));
+            }
+
+            xml.push_str(&format!(
+                r#"<entry>
+  <cap:geocode><valueName>EMMA_ID</valueName><value>DE410</value></cap:geocode>
+  <cap:severity>Minor</cap:severity>
+  <cap:status>Actual</cap:status>
+  <cap:scope>Public</cap:scope>
+  <cap:expires>2035-01-01T12:00:00Z</cap:expires>
+  <cap:identifier>hit-minor</cap:identifier>
+  <link type="application/cap+xml" href="http://{addr}/cap/hit-minor.xml"/>
+</entry>
+<entry>
+  <cap:geocode><valueName>EMMA_ID</valueName><value>DE410</value></cap:geocode>
+  <cap:severity>Extreme</cap:severity>
+  <cap:status>Actual</cap:status>
+  <cap:scope>Public</cap:scope>
+  <cap:expires>2035-01-01T12:00:00Z</cap:expires>
+  <cap:identifier>hit-extreme</cap:identifier>
+  <link type="application/cap+xml" href="http://{addr}/cap/hit-extreme.xml"/>
+</entry>
+<entry>
+  <cap:geocode><valueName>EMMA_ID</valueName><value>DE410</value></cap:geocode>
+  <cap:severity>Extreme</cap:severity>
+  <cap:status>Actual</cap:status>
+  <cap:scope>Public</cap:scope>
+  <cap:expires>2035-01-01T12:00:00Z</cap:expires>
+  <cap:identifier>foreign-host</cap:identifier>
+  <link type="application/cap+xml" href="https://evil.example/cap/foreign.xml"/>
+</entry>
+</feed>"#
+            ));
+
+            MockReply::ok(xml)
+        } else if path == "/cap/hit-extreme.xml" {
+            MockReply::ok(
+                REAL_GERMANY_CAP_XML
+                    .replace("2027-01-02T12:00:00+01:00", "2035-01-01T12:00:00+01:00"),
+            )
+        } else if path == "/cap/hit-minor.xml" {
+            MockReply::ok(
+                REAL_GERMANY_CAP_XML
+                    .replace("899f121f-1828-4f4d-8e18-660c7494b0b9", "minor-id-1")
+                    .replace("Severe", "Minor")
+                    .replace("SCHWERES GEWITTER mit ORKANBÖEN", "Glätte")
+                    .replace("2027-01-02T12:00:00+01:00", "2035-01-01T12:00:00+01:00"),
+            )
+        } else {
+            MockReply::status(404, b"unexpected")
+        }
+    });
+
+    *addr_cell.lock() = Some(server.addr);
+
+    let client =
+        SkyClient::new(Proxies::None, Trust::System, None).with_endpoints(server.endpoints());
+    let stop = Stop::new();
+    let target = WarningTarget::new(
+        Coords::new(49.0, 11.0).unwrap(),
+        Some("DE".to_owned()),
+        "de",
+    );
+
+    let warnings = client.fetch_warnings(&target, &stop).unwrap();
+
+    assert_eq!(warnings.len(), 2);
+
+    let paths: Vec<String> = server.requests().into_iter().map(|req| req.path).collect();
+
+    assert_eq!(
+        paths,
+        vec![
+            "/meteoalarm/atom-germany",
+            "/cap/hit-extreme.xml",
+            "/cap/hit-minor.xml",
+        ]
+    );
+
+    let refs = parse_meteoalarm_atom(
+        br#"<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+          <entry>
+            <cap:geocode><valueName>EMMA_ID</valueName><value>DE410</value></cap:geocode>
+            <cap:severity>Minor</cap:severity>
+            <link type="application/cap+xml" href="https://feeds.meteoalarm.org/a"/>
+          </entry>
+          <entry>
+            <cap:geocode><valueName>EMMA_ID</valueName><value>DE410</value></cap:geocode>
+            <cap:severity>Extreme</cap:severity>
+            <link type="application/cap+xml" href="https://feeds.meteoalarm.org/b"/>
+          </entry>
+        </feed>"#,
+        "2027-01-02T06:00:00Z".parse().unwrap(),
+    )
+    .unwrap();
+    let selected = select_atom_cap_urls(&refs, &target, 1);
+
+    assert_eq!(selected, vec!["https://feeds.meteoalarm.org/b"]);
+}
+
+#[test]
+fn failed_warning_fetch_preserves_earlier_unexpired_warnings_in_cache() {
+    let fail_warnings = Arc::new(AtomicBool::new(false));
+    let fail_flag = Arc::clone(&fail_warnings);
+
+    let server = MockServer::start(move |path| {
+        if path.starts_with("/v1/forecast") {
+            MockReply::ok(minimal_forecast_json())
+        } else if path.starts_with("/v1/air-quality") {
+            MockReply::ok(r#"{"current":{}}"#)
+        } else if path.starts_with("/nws/alerts/active") {
+            if fail_flag.load(Ordering::Relaxed) {
+                MockReply::status(503, b"temporarily unavailable")
+            } else {
+                MockReply::ok(
+                    REAL_NWS_GEOJSON
+                        .replace("2027-01-03T03:00:00-07:00", "2035-01-03T03:00:00-07:00"),
+                )
+            }
+        } else {
+            MockReply::status(404, b"missing")
+        }
+    });
+
+    let dir = temp_cache_dir("preserve");
+    let client = SkyClient::new(Proxies::None, Trust::System, Some(ForecastCache::new(&dir)))
+        .with_endpoints(server.endpoints());
+    let stop = Stop::new();
+    let coords = Coords::new(33.0, -115.5).unwrap();
+
+    let first = client
+        .fetch_forecast_for_place(coords, Some("US"), "en", &stop)
+        .unwrap();
+
+    assert_eq!(first.warnings.len(), 1);
+    assert!(first.warnings_fetched_at.is_some());
+
+    let original_second = first.warnings_fetched_at.map(Timestamp::as_second);
+
+    fail_warnings.store(true, Ordering::Relaxed);
+
+    let second = client
+        .fetch_forecast_for_place(coords, Some("US"), "en", &stop)
+        .unwrap();
+
+    assert_eq!(second.warnings.len(), 1);
+    assert_eq!(second.warnings[0].event, "Wind Advisory");
+    assert_eq!(
+        second.warnings_fetched_at.map(Timestamp::as_second),
+        original_second
+    );
+
+    let cached = client.cached_forecast(coords).unwrap().unwrap();
+
+    assert_eq!(cached.warnings.len(), 1);
+    assert_eq!(
+        cached.warnings_fetched_at.map(Timestamp::as_second),
+        original_second
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn greek_warning_with_200_characters_passes_validation_and_caches() {
+    let fetched_at: Timestamp = "2027-01-02T06:00:00Z".parse().unwrap();
+    let mut forecast = parse_forecast(minimal_forecast_json().as_bytes(), fetched_at).unwrap();
+    let greek_area = "Αττική και Βόρειο Αιγαίο ".repeat(8);
+
+    assert!(greek_area.chars().count() <= 256);
+    assert!(greek_area.len() > 256);
+
+    forecast.warnings = vec![Warning {
+        id: "gr-1".to_owned(),
+        source: WarningSource::MeteoAlarm,
+        event: "Ισχυρή βροχόπτωση".to_owned(),
+        severity: WarningSeverity::Severe,
+        certainty: WarningCertainty::Likely,
+        urgency: WarningUrgency::Expected,
+        area: greek_area.clone(),
+        sent: fetched_at,
+        onset: Some(fetched_at),
+        expires: "2027-01-02T18:00:00Z".parse().unwrap(),
+        headline: None,
+        description: "Έντονες βροχοπτώσεις και καταιγίδες.".to_owned(),
+        instruction: None,
+        sender: "Εθνική Μετεωρολογική Υπηρεσία".to_owned(),
+        link: Some("https://meteoalarm.org/".to_owned()),
+        language: Some("el-GR".to_owned()),
+    }];
+    forecast.warnings_fetched_at = Some(fetched_at);
+
+    let encoded = encode_cached(&forecast).expect("Greek warning encodes");
+    let decoded = decode_cached(&encoded).expect("Greek warning decodes");
+
+    assert_eq!(decoded.warnings.len(), 1);
+    assert_eq!(decoded.warnings[0].area, greek_area);
+}
+
+#[test]
+fn sixty_four_full_length_warnings_are_bounded_to_fit_in_cache() {
+    let now: Timestamp = "2027-01-02T06:00:00Z".parse().unwrap();
+    let target = WarningTarget::new(
+        Coords::new(33.0, -115.5).unwrap(),
+        Some("US".to_owned()),
+        "en",
+    );
+    let long_desc = "A".repeat(8_000);
+    let long_inst = "B".repeat(4_000);
+
+    let mut features = Vec::new();
+
+    for idx in 0..64 {
+        let severity = if idx == 0 { "Extreme" } else { "Moderate" };
+
+        features.push(format!(
+            r#"{{
+                "properties": {{
+                    "id": "big-{idx}",
+                    "status": "Actual",
+                    "messageType": "Alert",
+                    "severity": "{severity}",
+                    "event": "Storm Warning {idx}",
+                    "sent": "2027-01-02T05:00:00Z",
+                    "expires": "2027-01-03T00:00:00Z",
+                    "description": "{long_desc}",
+                    "instruction": "{long_inst}"
+                }}
+            }}"#
+        ));
+    }
+
+    let json = format!("{{\"features\":[{}]}}", features.join(","));
+    let parsed = parse_nws_geojson(json.as_bytes(), &target, now).unwrap();
+
+    assert!(!parsed.is_empty());
+    assert_eq!(parsed[0].severity, WarningSeverity::Extreme);
+
+    let mut forecast = parse_forecast(minimal_forecast_json().as_bytes(), now).unwrap();
+
+    forecast.warnings = parsed;
+    forecast.warnings_fetched_at = Some(now);
+
+    let encoded = encode_cached(&forecast).expect("bounded warnings fit in cache");
+
+    assert!(encoded.len() < MAX_CACHE_FILE_BYTES);
+    assert!(encoded.len() < MAX_WARNINGS_TOTAL_BYTES + 64 * 1024);
+
+    let decoded = decode_cached(&encoded).expect("bounded warnings decode cleanly");
+
+    assert_eq!(decoded.warnings[0].id, "big-0");
 }

@@ -4,19 +4,21 @@ use std::{
 };
 
 use jiff::Timestamp;
+use quick_xml::{Reader, events::Event};
 use roxmltree::{Document, Node, ParsingOptions};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use vde_fetching::Address;
 
 use crate::{
-    Coords, Error, Malformed,
+    Coords, Error, Malformed, emma_regions_for,
     weather::{serde_opt_timestamp, serde_timestamp},
     words,
 };
 
 pub const MAX_WARNINGS: usize = 64;
-pub const MAX_WARNINGS_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_WARNINGS_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_WARNINGS_TOTAL_BYTES: usize = 256 * 1024;
 pub const MAX_CAP_FETCHES: usize = 32;
 pub const MAX_XML_DEPTH: usize = 32;
 pub const MAX_XML_NODES: u32 = 50_000;
@@ -25,7 +27,7 @@ pub const MAX_POLYGONS: usize = 64;
 pub const MAX_POLYGON_POINTS: usize = 4_096;
 pub const MAX_REFERENCES: usize = 64;
 pub const MAX_INFO_BLOCKS: usize = 16;
-pub const MAX_ATOM_ENTRIES: usize = 4_096;
+pub const MAX_ATOM_ENTRIES: usize = 32_768;
 pub const MAX_FEATURES: usize = 256;
 pub const MAX_EVENT_LEN: usize = 160;
 pub const MAX_AREA_LEN: usize = 256;
@@ -36,14 +38,12 @@ pub const MAX_SENDER_LEN: usize = 160;
 pub const MAX_ID_LEN: usize = 256;
 pub const MAX_URL_LEN: usize = 512;
 
-const ATOM_NS: &str = "http://www.w3.org/2005/Atom";
-const CAP_NS: &str = "urn:oasis:names:tc:emergency:cap:1.2";
 const EARTH_RADIUS_KM: f64 = 6_371.008_8;
 
 const METEOALARM_COUNTRIES: &[(&str, &str)] = &[
     ("AD", "andorra"),
     ("AT", "austria"),
-    ("BA", "bosnia-and-herzegovina"),
+    ("BA", "bosnia-herzegovina"),
     ("BE", "belgium"),
     ("BG", "bulgaria"),
     ("CH", "switzerland"),
@@ -68,7 +68,7 @@ const METEOALARM_COUNTRIES: &[(&str, &str)] = &[
     ("LV", "latvia"),
     ("MD", "moldova"),
     ("ME", "montenegro"),
-    ("MK", "north-macedonia"),
+    ("MK", "republic-of-north-macedonia"),
     ("MT", "malta"),
     ("NL", "netherlands"),
     ("NO", "norway"),
@@ -257,12 +257,14 @@ impl WarningTarget {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AtomWarningRef {
     pub identifier: String,
     pub cap_url: String,
+    pub severity: WarningSeverity,
     pub expires: Option<Timestamp>,
     pub geocodes: Vec<(String, String)>,
+    pub polygons: Vec<Vec<(f64, f64)>>,
 }
 
 #[derive(Clone, Debug)]
@@ -818,97 +820,333 @@ pub fn parse_meteoalarm_atom(bytes: &[u8], now: Timestamp) -> Result<Vec<AtomWar
     let text = std::str::from_utf8(bytes).map_err(|_| Error::NotUnderstood {
         what: Malformed::Xml,
     })?;
-    let doc = parse_bounded_xml(text)?;
-    let root = doc.root_element();
+    let mut reader = Reader::from_str(text);
 
-    if root.tag_name().name() != "feed" {
+    reader.config_mut().trim_text(false);
+
+    let mut depth = 0usize;
+    let mut saw_feed = false;
+    let mut in_entry = false;
+    let mut seen_entries = 0usize;
+    let mut current_tag = String::new();
+    let mut in_geocode = false;
+    let mut geo_name = String::new();
+    let mut geo_value = String::new();
+    let mut text_buf = String::new();
+
+    let mut status = String::new();
+    let mut scope = String::new();
+    let mut expires_text = String::new();
+    let mut identifier = String::new();
+    let mut atom_id = String::new();
+    let mut severity_text = String::new();
+    let mut cap_url = String::new();
+    let mut geocodes: Vec<(String, String)> = Vec::new();
+    let mut polygons: Vec<Vec<(f64, f64)>> = Vec::new();
+    let mut out = Vec::new();
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::DocType(_)) => {
+                return Err(Error::NotUnderstood {
+                    what: Malformed::Xml,
+                });
+            }
+
+            Ok(Event::Start(tag)) => {
+                depth += 1;
+
+                if depth > MAX_XML_DEPTH {
+                    return Err(Error::NotUnderstood {
+                        what: Malformed::TooDeep,
+                    });
+                }
+
+                let qname = tag.name();
+                let local = local_xml_name(qname.as_ref());
+
+                if depth == 1 {
+                    if local != "feed" {
+                        return Err(Error::NotUnderstood {
+                            what: Malformed::Xml,
+                        });
+                    }
+
+                    saw_feed = true;
+                } else if depth == 2 && local == "entry" {
+                    seen_entries += 1;
+
+                    if seen_entries > MAX_ATOM_ENTRIES {
+                        return Err(Error::NotUnderstood {
+                            what: Malformed::TooManyItems,
+                        });
+                    }
+
+                    in_entry = true;
+                    status.clear();
+                    scope.clear();
+                    expires_text.clear();
+                    identifier.clear();
+                    atom_id.clear();
+                    severity_text.clear();
+                    cap_url.clear();
+                    geocodes.clear();
+                    polygons.clear();
+                } else if in_entry {
+                    if local == "link" {
+                        if let Some(href) = extract_cap_link_href(&tag) {
+                            cap_url = href;
+                        }
+                    } else if local == "geocode" {
+                        in_geocode = true;
+                        geo_name.clear();
+                        geo_value.clear();
+                    } else {
+                        current_tag.clear();
+                        current_tag.push_str(local);
+                        text_buf.clear();
+                    }
+                }
+            }
+
+            Ok(Event::Empty(tag)) => {
+                if depth + 1 > MAX_XML_DEPTH {
+                    return Err(Error::NotUnderstood {
+                        what: Malformed::TooDeep,
+                    });
+                }
+
+                let qname = tag.name();
+                let local = local_xml_name(qname.as_ref());
+
+                if depth == 0 && local == "feed" {
+                    saw_feed = true;
+                } else if depth == 1 && local == "entry" {
+                    seen_entries += 1;
+
+                    if seen_entries > MAX_ATOM_ENTRIES {
+                        return Err(Error::NotUnderstood {
+                            what: Malformed::TooManyItems,
+                        });
+                    }
+                } else if in_entry
+                    && local == "link"
+                    && let Some(href) = extract_cap_link_href(&tag)
+                {
+                    cap_url = href;
+                }
+            }
+
+            Ok(Event::Text(text)) => {
+                if in_entry && !current_tag.is_empty() && text_buf.len() < MAX_DESCRIPTION_LEN {
+                    let decoded = text.decode().map_err(|_| Error::NotUnderstood {
+                        what: Malformed::Xml,
+                    })?;
+
+                    text_buf.push_str(&decoded);
+                }
+            }
+
+            Ok(Event::CData(data)) => {
+                if in_entry
+                    && !current_tag.is_empty()
+                    && text_buf.len() < MAX_DESCRIPTION_LEN
+                    && let Ok(decoded) = std::str::from_utf8(data.as_ref())
+                {
+                    text_buf.push_str(decoded);
+                }
+            }
+
+            Ok(Event::End(tag)) => {
+                let qname = tag.name();
+                let local = local_xml_name(qname.as_ref());
+
+                if in_entry {
+                    if local == "entry" && depth == 2 {
+                        in_entry = false;
+
+                        let is_actual =
+                            status.is_empty() || status.trim().eq_ignore_ascii_case("actual");
+                        let is_public =
+                            scope.is_empty() || scope.trim().eq_ignore_ascii_case("public");
+                        let expires = parse_rfc3339(&expires_text);
+                        let is_active = expires.is_none_or(|exp| exp > now);
+
+                        if is_actual && is_public && is_active && !cap_url.is_empty() {
+                            let id = if !identifier.is_empty() {
+                                sanitize_single_line(&identifier, MAX_ID_LEN)
+                            } else {
+                                sanitize_single_line(&atom_id, MAX_ID_LEN)
+                            };
+
+                            out.push(AtomWarningRef {
+                                identifier: id,
+                                cap_url: cap_url.clone(),
+                                severity: WarningSeverity::from_cap(&severity_text),
+                                expires,
+                                geocodes: geocodes.clone(),
+                                polygons: polygons.clone(),
+                            });
+                        }
+                    } else if local == "geocode" && in_geocode {
+                        in_geocode = false;
+
+                        let name = sanitize_single_line(&geo_name, 64);
+                        let value = sanitize_single_line(&geo_value, 64);
+
+                        if !name.is_empty() && !value.is_empty() {
+                            geocodes.push((name, value));
+                        }
+                    } else if in_geocode {
+                        match local {
+                            "valueName" => {
+                                geo_name.clear();
+                                geo_name.push_str(&text_buf);
+                            }
+
+                            "value" => {
+                                geo_value.clear();
+                                geo_value.push_str(&text_buf);
+                            }
+
+                            _ => {}
+                        }
+
+                        current_tag.clear();
+                        text_buf.clear();
+                    } else {
+                        match current_tag.as_str() {
+                            "status" => status = text_buf.clone(),
+                            "scope" => scope = text_buf.clone(),
+                            "expires" => expires_text = text_buf.clone(),
+                            "identifier" => identifier = text_buf.clone(),
+                            "id" => atom_id = text_buf.clone(),
+                            "severity" => severity_text = text_buf.clone(),
+
+                            "polygon" => {
+                                if polygons.len() < MAX_POLYGONS
+                                    && let Some(ring) = parse_cap_polygon(&text_buf)
+                                {
+                                    polygons.push(ring);
+                                }
+                            }
+
+                            _ => {}
+                        }
+
+                        current_tag.clear();
+                        text_buf.clear();
+                    }
+                }
+
+                depth = depth.saturating_sub(1);
+            }
+
+            Ok(Event::Eof) => break,
+
+            Err(_) => {
+                return Err(Error::NotUnderstood {
+                    what: Malformed::Xml,
+                });
+            }
+
+            _ => {}
+        }
+    }
+
+    if !saw_feed {
         return Err(Error::NotUnderstood {
             what: Malformed::Xml,
         });
     }
 
-    let mut out = Vec::new();
-    let mut seen_entries = 0usize;
+    Ok(out)
+}
 
-    for entry in root
-        .children()
-        .filter(|node| node.is_element() && node.tag_name().name() == "entry")
-    {
-        seen_entries += 1;
+pub fn select_atom_cap_urls(
+    entries: &[AtomWarningRef],
+    target: &WarningTarget,
+    max_fetches: usize,
+) -> Vec<String> {
+    let region_codes: Vec<String> = if !target.region_codes.is_empty() {
+        target.region_codes.clone()
+    } else if let Some(code) = target.country_code.as_deref() {
+        emma_regions_for(code, target.coords.rounded())
+    } else {
+        Vec::new()
+    };
 
-        if seen_entries > MAX_ATOM_ENTRIES {
-            return Err(Error::NotUnderstood {
-                what: Malformed::TooManyItems,
-            });
-        }
+    let mut matching: Vec<(WarningSeverity, &str)> = Vec::new();
 
-        if let Some(status) = child_text(entry, "status", Some(CAP_NS))
-            && !status.trim().eq_ignore_ascii_case("actual")
-        {
-            continue;
-        }
-
-        if let Some(scope) = child_text(entry, "scope", Some(CAP_NS))
-            && !scope.trim().eq_ignore_ascii_case("public")
-        {
-            continue;
-        }
-
-        let expires = child_text(entry, "expires", Some(CAP_NS)).and_then(parse_rfc3339);
-
-        if let Some(exp) = expires
-            && exp <= now
-        {
-            continue;
-        }
-
-        let cap_url = entry
-            .children()
-            .filter(|node| node.is_element() && node.tag_name().name() == "link")
-            .find(|link| {
-                link.attribute("type")
-                    .is_some_and(|kind| kind.eq_ignore_ascii_case("application/cap+xml"))
-            })
-            .and_then(|link| link.attribute("href"))
-            .map(|href| href.trim().to_owned())
-            .filter(|href| !href.is_empty() && href.len() <= MAX_URL_LEN);
-
-        let Some(cap_url) = cap_url else {
-            continue;
+    for entry in entries {
+        let matches = if !entry.polygons.is_empty() {
+            entry
+                .polygons
+                .iter()
+                .any(|ring| point_in_polygon(target.coords, ring))
+        } else if !entry.geocodes.is_empty() {
+            !region_codes.is_empty()
+                && entry.geocodes.iter().any(|(_, value)| {
+                    region_codes
+                        .iter()
+                        .any(|code| code.eq_ignore_ascii_case(value.trim()))
+                })
+        } else {
+            true
         };
 
-        let identifier = child_text(entry, "identifier", Some(CAP_NS))
-            .or_else(|| child_text(entry, "id", Some(ATOM_NS)))
-            .map(|text| sanitize_single_line(text, MAX_ID_LEN))
-            .unwrap_or_default();
-
-        let mut geocodes = Vec::new();
-
-        for geo in entry
-            .children()
-            .filter(|node| node.is_element() && node.tag_name().name() == "geocode")
-        {
-            let name = child_text(geo, "valueName", None)
-                .map(|text| sanitize_single_line(text, 64))
-                .unwrap_or_default();
-            let value = child_text(geo, "value", None)
-                .map(|text| sanitize_single_line(text, 64))
-                .unwrap_or_default();
-
-            if !name.is_empty() && !value.is_empty() {
-                geocodes.push((name, value));
-            }
+        if matches {
+            matching.push((entry.severity, entry.cap_url.as_str()));
         }
-
-        out.push(AtomWarningRef {
-            identifier,
-            cap_url,
-            expires,
-            geocodes,
-        });
     }
 
-    Ok(out)
+    matching.sort_by_key(|left| std::cmp::Reverse(left.0));
+
+    let mut seen = HashSet::new();
+    let mut urls = Vec::new();
+
+    for (_, url) in matching {
+        if urls.len() >= max_fetches {
+            break;
+        }
+
+        if seen.insert(url) {
+            urls.push(url.to_owned());
+        }
+    }
+
+    urls
+}
+
+fn local_xml_name(raw: &[u8]) -> &str {
+    let text = std::str::from_utf8(raw).unwrap_or("");
+
+    text.rsplit_once(':').map_or(text, |(_, local)| local)
+}
+
+fn extract_cap_link_href(tag: &quick_xml::events::BytesStart<'_>) -> Option<String> {
+    let mut is_cap = false;
+    let mut href = None;
+
+    for attr in tag.attributes().flatten() {
+        let key = local_xml_name(attr.key.as_ref());
+        let Ok(raw_value) = std::str::from_utf8(attr.value.as_ref()) else {
+            continue;
+        };
+        let value = raw_value.replace("&amp;", "&");
+
+        if key == "type" && value.eq_ignore_ascii_case("application/cap+xml") {
+            is_cap = true;
+        } else if key == "href" {
+            let trimmed = value.trim();
+
+            if !trimmed.is_empty() && trimmed.len() <= MAX_URL_LEN {
+                href = Some(trimmed.to_owned());
+            }
+        }
+    }
+
+    is_cap.then_some(href).flatten()
 }
 
 pub fn parse_cap_xml(
@@ -1417,7 +1655,22 @@ pub(crate) fn reconcile_warnings(
 
     out.sort_by(compare_warnings);
     out.truncate(MAX_WARNINGS);
-    out
+
+    let mut bounded = Vec::with_capacity(out.len());
+    let mut total_bytes = 0usize;
+
+    for warning in out {
+        let size = warning_byte_size(&warning);
+
+        if total_bytes.saturating_add(size) > MAX_WARNINGS_TOTAL_BYTES {
+            break;
+        }
+
+        total_bytes += size;
+        bounded.push(warning);
+    }
+
+    bounded
 }
 
 fn compare_warnings(left: &Warning, right: &Warning) -> Ordering {
@@ -1669,18 +1922,39 @@ fn sanitize_plain_text(input: &str, max_chars: usize) -> String {
     out.trim().to_owned()
 }
 
+fn warning_byte_size(warning: &Warning) -> usize {
+    warning.id.len()
+        + warning.event.len()
+        + warning.area.len()
+        + warning.description.len()
+        + warning.sender.len()
+        + warning.headline.as_ref().map_or(0, String::len)
+        + warning.instruction.as_ref().map_or(0, String::len)
+        + warning.link.as_ref().map_or(0, String::len)
+        + warning.language.as_ref().map_or(0, String::len)
+        + 64
+}
+
 pub(crate) fn validate_warnings(warnings: &[Warning]) -> Result<(), Malformed> {
     if warnings.len() > MAX_WARNINGS {
         return Err(Malformed::TooManyItems);
     }
 
+    let mut total_bytes = 0usize;
+
     for warning in warnings {
+        total_bytes = total_bytes.saturating_add(warning_byte_size(warning));
+
+        if total_bytes > MAX_WARNINGS_TOTAL_BYTES {
+            return Err(Malformed::TooManyItems);
+        }
+
         if warning.id.is_empty()
-            || warning.id.len() > MAX_ID_LEN
+            || warning.id.chars().count() > MAX_ID_LEN
             || warning.event.is_empty()
-            || warning.event.len() > MAX_EVENT_LEN
-            || warning.area.len() > MAX_AREA_LEN
-            || warning.sender.len() > MAX_SENDER_LEN
+            || warning.event.chars().count() > MAX_EVENT_LEN
+            || warning.area.chars().count() > MAX_AREA_LEN
+            || warning.sender.chars().count() > MAX_SENDER_LEN
             || warning.description.chars().count() > MAX_DESCRIPTION_LEN
             || warning
                 .headline

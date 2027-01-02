@@ -60,6 +60,10 @@ pub enum Job {
         country_code: Option<String>,
         language: String,
     },
+    Locate {
+        name: String,
+        coords: Coords,
+    },
 }
 
 pub fn forecasts(client: Arc<SkyClient>, post: Post<Message>) -> Sender<Job> {
@@ -87,6 +91,23 @@ pub fn forecasts(client: Arc<SkyClient>, post: Post<Message>) -> Sender<Job> {
                         .map_err(|error| Failure::of(&error));
 
                     Message::Answered(coords, answer)
+                }
+
+                Job::Locate { name, coords } => {
+                    let rounded = coords.rounded();
+                    let found = client
+                        .search_places(&name, "en", &stop)
+                        .ok()
+                        .and_then(|places| {
+                            places.into_iter().find_map(|place| {
+                                (place.coords.rounded() == rounded)
+                                    .then_some(place.country_code)
+                                    .flatten()
+                                    .filter(|code| !code.trim().is_empty())
+                            })
+                        });
+
+                    Message::Located(coords, found)
                 }
             };
 

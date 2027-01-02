@@ -451,6 +451,7 @@ impl Forecast {
     pub fn active_warnings(&self, now: Timestamp) -> Vec<&Warning> {
         active_warnings(&self.warnings, now)
     }
+
     pub fn next_24_hours(&self, now: Timestamp) -> Vec<&HourPoint> {
         let end = Timestamp::from_second(now.as_second().saturating_add(24 * HOUR_SECONDS))
             .unwrap_or(now);

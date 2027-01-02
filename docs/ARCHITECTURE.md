@@ -2402,12 +2402,18 @@ of its own.
     contact only above 86 400 requests/day). Sends 0.1° rounded coordinates and `User-Agent`.
   - **MET Norway (`api.met.no`) is left out**: its Terms of Service (`https://api.met.no/doc/TermsOfService`) require a contact address, website or repository in
     `User-Agent`, which VDE never sends. Norway (`NO`) is served through MeteoAlarm instead.
-  - **Strangers' data and areas.** XML (Atom and CAP) is parsed with pure-Rust `roxmltree` with DTDs and external entities disabled; JSON and XML enforce bounds
-    on size (4 MiB), nesting depth (32), item counts, polygon vertex counts and text lengths; HTML tags are stripped and only `https://` links are kept. Broken
-    warning answers lose the warnings and never the forecast. Tests, exercises, drafts and non-public messages are dropped; updates replace referenced alerts,
-    cancellations remove them, duplicates across languages or sources collapse to one, and expired warnings disappear locally without asking the network. An area
-    is decided by polygon (including across the date line), circle or region code, never by guessing from place names; a warning whose area cannot be matched to
-    the place is not shown.
+  - **Strangers' data and areas.** Atom feeds are streamed with pure-Rust `quick-xml` (up to 16 MiB and 32 768 entries, rejecting DTDs and depth > 32) and
+    pre-filtered by polygon or geocode before fetching any CAP 1.2 XML (only from the feed's own origin, most severe first, up to 32 files). CAP XML is parsed
+    with pure-Rust `roxmltree` with DTDs and external entities disabled; JSON and XML enforce bounds on size, nesting depth (32), item counts, polygon vertex
+    counts, character lengths and total cached warning size (256 KiB). HTML tags are stripped and only `https://` links are kept. Broken warning answers never
+    lose the forecast and preserve earlier unexpired warnings with their original timestamp. Tests, exercises, drafts and non-public messages are dropped;
+    updates replace referenced alerts, cancellations remove them, duplicates across languages or sources collapse to one, and expired warnings disappear locally
+    without asking the network. An area is decided by polygon (including across the date line), circle or region code, never by guessing from place names; for
+    MeteoAlarm countries that issue geocode-only CAP files, `vde-sky` maps rounded coordinates locally to `EMMA_ID` regions and their aliases (`WARNCELL`,
+    `NUTS2`) using a compact table (`crates/vde-sky/data/emma_regions.bin`, ~254 KiB, regenerated via `cargo run -p vde-sky --example build_emma_table -- <geocodes.json> <aliases.csv> crates/vde-sky/data/emma_regions.bin`
+    from EUMETNET MeteoAlarm's CC BY 4.0 geocode files at `https://gitlab.com/meteoalarm-pm-group/documents`). Polygons are Douglas-Peucker simplified to 0.01°
+    (~1.1 km) and quantized to 0.01°; matching applies a 0.06° (~6.6 km) border margin so a place rounded to 0.1° near a border matches both regions rather than
+    neither.
 - **Sentences and moon.** `describe_now`, `describe_part`, `day_parts` and `describe_day` are pure functions over named thresholds using `vde-sky`'s Fluent
   catalogue. `moon_at` computes moon phase and illumination locally from the timestamp.
 
@@ -2415,13 +2421,15 @@ of its own.
 
 - **Places are settings.** They lie in `[weather]` of the settings file, with the units somebody chose, optional country code, and coordinates at tenths of a
   degree by their very type, so that whatever else comes to show the weather reads the same list and nothing finer than what is sent is ever written down.
+  Places saved without a country code are resolved once against the geocoding service by matching their rounded coordinates and written back to settings.
 - **Nothing is waited for where the window is drawn.** One thread reads what is kept and then asks, one request at a time and the opened place first; each
   search has a thread and a way to be stopped of its own; the places are written by a third. A place is asked about again when `RefreshPolicy` allows it,
   and only while the window is open.
 - **Official warnings in the window.** Active warnings take the place of the sentence in the list of places and stand above the day for the opened place,
   ordered by severity then time, with severity told by both sign and word. Unfolding a warning shows its full text, instructions, issuer, source and `https://`
   link (opened only when pressed). New severe or extreme warnings are announced to screen readers once; expired ones vanish as their time passes without network
-  traffic, and offline kept warnings show when they are from.
+  traffic, offline kept warnings show when they are from, and when a place has no warning service or warnings could not be checked with nothing kept, one quiet
+  line says so (distinguishing unknown from checked with no active warnings).
 - **A drawing says what it shows.** The day of 24 hours is walked with the arrows, and a screen reader is given it as a list of hours in words.
 
 ## Drives

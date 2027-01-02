@@ -5,9 +5,11 @@ use vde_fetching::{Address, Answer, Proxies, Request, Requests, Stop, Trust};
 
 use crate::{
     Coords, Error, Forecast, ForecastCache, MAX_CAP_FETCHES, MAX_WARNINGS_RESPONSE_BYTES,
-    Malformed, Place, Warning, WarningSource, WarningTarget, meteoalarm_slug_for_country,
+    Malformed, Place, Warning, WarningSource, WarningTarget, emma_regions_for,
+    meteoalarm_slug_for_country,
     parse::{parse_air_quality, parse_forecast, parse_geocoding, parse_service_error},
-    parse_eccc_geojson, parse_meteoalarm_atom, parse_nws_geojson, warning_source_for_country,
+    parse_eccc_geojson, parse_meteoalarm_atom, parse_nws_geojson, select_atom_cap_urls,
+    warning_source_for_country,
     warnings::{parse_cap_xml_records, reconcile_warnings},
 };
 
@@ -177,7 +179,21 @@ impl SkyClient {
                 }
 
                 Err(Error::Stopped) => return Err(Error::Stopped),
-                Err(_) => {}
+
+                Err(_) => {
+                    if let Some(cache) = &self.cache
+                        && let Ok(Some(previous)) = cache.load(rounded)
+                    {
+                        let now = Timestamp::now();
+                        let kept: Vec<Warning> =
+                            previous.active_warnings(now).into_iter().cloned().collect();
+
+                        if !kept.is_empty() {
+                            forecast.warnings = kept;
+                            forecast.warnings_fetched_at = previous.warnings_fetched_at;
+                        }
+                    }
+                }
             }
         }
 
@@ -236,30 +252,29 @@ impl SkyClient {
                 let answer = self.get_checked_with_limit(&url, self.max_warnings_bytes, stop)?;
                 let refs = parse_meteoalarm_atom(&answer.body, now)?;
 
+                let effective_target = if target.region_codes.is_empty() {
+                    let codes = emma_regions_for(code, rounded);
+
+                    target.clone().with_region_codes(codes)
+                } else {
+                    target.clone()
+                };
+
+                let cap_urls = select_atom_cap_urls(&refs, &effective_target, MAX_CAP_FETCHES);
                 let mut seen_urls = HashSet::new();
                 let mut records = Vec::new();
-                let mut fetched = 0usize;
 
-                for entry in refs {
-                    if fetched >= MAX_CAP_FETCHES {
-                        break;
-                    }
-
-                    if !self.is_allowed_cap_url(&entry.cap_url)
-                        || !seen_urls.insert(entry.cap_url.clone())
-                    {
+                for cap_url in cap_urls {
+                    if !self.is_allowed_cap_url(&cap_url) || !seen_urls.insert(cap_url.clone()) {
                         continue;
                     }
 
-                    fetched += 1;
-
-                    match self.get_checked_with_limit(&entry.cap_url, self.max_warnings_bytes, stop)
-                    {
+                    match self.get_checked_with_limit(&cap_url, self.max_warnings_bytes, stop) {
                         Ok(cap_answer) => {
                             if let Ok(parsed) = parse_cap_xml_records(
                                 &cap_answer.body,
                                 WarningSource::MeteoAlarm,
-                                target,
+                                &effective_target,
                             ) {
                                 records.extend(parsed);
                             }
@@ -270,24 +285,20 @@ impl SkyClient {
                     }
                 }
 
-                Ok(reconcile_warnings(records, now, &target.language))
+                Ok(reconcile_warnings(records, now, &effective_target.language))
             }
         }
     }
 
     fn is_allowed_cap_url(&self, url: &str) -> bool {
-        if url.starts_with("https://") {
-            return Address::read(url).is_ok();
-        }
+        let Some(base_origin) = url_origin(&self.endpoints.meteoalarm_atom) else {
+            return false;
+        };
+        let Some(candidate_origin) = url_origin(url) else {
+            return false;
+        };
 
-        if let Some(base_origin) = url_origin(&self.endpoints.meteoalarm_atom)
-            && let Some(candidate_origin) = url_origin(url)
-            && base_origin == candidate_origin
-        {
-            return Address::read(url).is_ok();
-        }
-
-        false
+        base_origin.eq_ignore_ascii_case(candidate_origin) && Address::read(url).is_ok()
     }
 
     pub fn cached_forecast(&self, coords: Coords) -> Result<Option<Forecast>, Error> {

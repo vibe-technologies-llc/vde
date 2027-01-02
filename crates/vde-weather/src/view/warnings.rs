@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
-use vde_sky::{Forecast, Warning, WarningSeverity, sanitize_https_url};
+use vde_sky::{Forecast, Warning, WarningSeverity, sanitize_https_url, warning_source_for_country};
 use vde_toolkit::{
     Area, Drawn, Element, Ground, Tone, Way,
+    config::WeatherPlace,
     widgets::{Icon, Size},
 };
 
@@ -15,11 +16,36 @@ use crate::{
 const ROW: f32 = 38.0;
 const WIDE_FOR_INLINE_TIME: f32 = 460.0;
 
-pub fn view(app: &Weather, forecast: &Forecast, known: &Known, room: Room) -> Option<View> {
+pub fn view(
+    app: &Weather,
+    place: &WeatherPlace,
+    forecast: &Forecast,
+    known: &Known,
+    room: Room,
+) -> Option<View> {
     let active = app.active_warnings_of(forecast);
 
     if active.is_empty() {
-        return None;
+        let supported = !place.country_code.is_empty()
+            && warning_source_for_country(&place.country_code).is_some();
+
+        return if !supported {
+            Some(wrapping(
+                words::warnings_not_available(),
+                Size::Small,
+                Tone::Faint,
+                false,
+            ))
+        } else if forecast.warnings_fetched_at.is_none() {
+            Some(wrapping(
+                words::warnings_not_checked(),
+                Size::Small,
+                Tone::Faint,
+                false,
+            ))
+        } else {
+            None
+        };
     }
 
     let mut cards = Vec::with_capacity(active.len() * 2);

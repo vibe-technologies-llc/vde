@@ -1,5 +1,6 @@
 mod cache;
 mod client;
+mod emma;
 mod error;
 mod moon;
 mod parse;
@@ -23,6 +24,7 @@ pub use crate::{
         DEFAULT_TIMEOUT, Endpoints, FORECAST_DAYS, FORECAST_QUARTER_HOURS, GEOCODING_COUNT,
         MAX_RESPONSE_BYTES, SkyClient, USER_AGENT,
     },
+    emma::{EMMA_BORDER_MARGIN_DEG, EMMA_SIMPLIFY_TOLERANCE_DEG, emma_regions_for},
     error::{CacheFault, Error, Malformed},
     moon::{Moon, MoonPhase, moon_at},
     parse::{parse_air_quality, parse_forecast, parse_geocoding, resolve_timezone},
@@ -42,11 +44,12 @@ pub use crate::{
         AtomWarningRef, MAX_AREA_LEN, MAX_ATOM_ENTRIES, MAX_CAP_FETCHES, MAX_DESCRIPTION_LEN,
         MAX_EVENT_LEN, MAX_FEATURES, MAX_HEADLINE_LEN, MAX_ID_LEN, MAX_INFO_BLOCKS,
         MAX_INSTRUCTION_LEN, MAX_JSON_DEPTH, MAX_POLYGON_POINTS, MAX_POLYGONS, MAX_REFERENCES,
-        MAX_SENDER_LEN, MAX_URL_LEN, MAX_WARNINGS, MAX_WARNINGS_RESPONSE_BYTES, MAX_XML_DEPTH,
-        MAX_XML_NODES, Warning, WarningCertainty, WarningMessageType, WarningSeverity,
-        WarningSource, WarningTarget, WarningUrgency, active_warnings, meteoalarm_slug_for_country,
-        parse_cap_xml, parse_eccc_geojson, parse_meteoalarm_atom, parse_nws_geojson,
-        point_in_circle, point_in_polygon, sanitize_https_url, warning_source_for_country,
+        MAX_SENDER_LEN, MAX_URL_LEN, MAX_WARNINGS, MAX_WARNINGS_RESPONSE_BYTES,
+        MAX_WARNINGS_TOTAL_BYTES, MAX_XML_DEPTH, MAX_XML_NODES, Warning, WarningCertainty,
+        WarningMessageType, WarningSeverity, WarningSource, WarningTarget, WarningUrgency,
+        active_warnings, meteoalarm_slug_for_country, parse_cap_xml, parse_eccc_geojson,
+        parse_meteoalarm_atom, parse_nws_geojson, point_in_circle, point_in_polygon,
+        sanitize_https_url, select_atom_cap_urls, warning_source_for_country,
     },
     weather::{
         AirQuality, AirRating, Compass, Current, DayForecast, Forecast, HOUR_SECONDS, HourPoint,
