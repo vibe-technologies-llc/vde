@@ -1,10 +1,13 @@
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use vde_core::{Edge, Rgb};
 use vde_wayland::Along;
 use vde_widgets::{
-    Along::Both, Coming, Entrance, Glider, Ink, Menu, Moving, Rect, Size, Sketch, TabId, Tint,
-    draw_chords, named, width_of_chords,
+    Along::Both, Coming, Entrance, Glider, Ink, Measure, Menu, Moving, Rect, Size, Sketch, TabId,
+    Tint, keys_in_short, named,
 };
 
 use super::{Face, Meant, Over, typing::MARGIN};
@@ -17,8 +20,11 @@ use crate::{
 const AROUND_A_LEAF: f32 = 14.0;
 const TELLS_AFTER: Duration = Duration::from_millis(450);
 const AGAIN_WITHIN: Duration = Duration::from_millis(200);
-const BEFORE_THE_CHORD: f32 = 10.0;
-const TALL_AS_A_KEY: f32 = 18.0;
+const BEFORE_THE_CHORD: f32 = 12.0;
+const BESIDE_A_HINT: f32 = 9.0;
+const ABOVE_A_HINT: f32 = 5.0;
+const WIDEST_HINT: f32 = 300.0;
+const MOST_LINES_OF_A_HINT: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rise {
@@ -755,16 +761,18 @@ impl<A: App> Face<A> {
         let measure = self.measure_for_what_is_raised();
         let (text, chord) = told_and_chord(hint);
         let beside = chord.map_or(0.0, |chord| {
-            width_of_chords(&[chord], measure) + measure.of(BEFORE_THE_CHORD)
+            measure.width_in(Size::Small, &keys_in_short(chord)) + measure.of(BEFORE_THE_CHORD)
         });
 
-        let width = measure.width_in(Size::Small, text) + beside + 2.0 * measure.of(9.0);
-        let tallest = chord.map_or(measure.small.height, |_| {
-            measure.small.height.max(measure.of(TALL_AS_A_KEY))
-        });
-        let height = tallest + 2.0 * measure.of(5.0);
+        let lines = lines_of_a_hint(text, measure);
+        let widest = lines
+            .iter()
+            .map(|line| measure.width_of(line))
+            .fold(0.0, f32::max);
+        let width = widest + beside + 2.0 * measure.of(BESIDE_A_HINT);
+        let height = measure.plain.height * lines.len() as f32 + 2.0 * measure.of(ABOVE_A_HINT);
 
-        Rect::new(0.0, 0.0, width.min(measure.of(420.0)).ceil(), height.ceil())
+        Rect::new(0.0, 0.0, width.ceil(), height.ceil())
     }
 
     fn lay_the_card_of(
@@ -924,29 +932,48 @@ impl<A: App> Face<A> {
     }
 }
 
+fn lines_of_a_hint(text: &str, measure: &Measure) -> Arc<[String]> {
+    measure.wrapped(
+        Size::Plain,
+        text,
+        measure.of(WIDEST_HINT),
+        MOST_LINES_OF_A_HINT,
+    )
+}
+
 fn draw_a_hint(hint: &str, card: Rect, on: &mut Sketch<'_>) {
+    const CORNER: f32 = 8.0;
+
     let wear = *on.wear;
-    let radius = on.of(7.0);
+    let radius = on.of(CORNER);
     let thin = on.thin();
-    let ink = Ink::of(wear.text, wear.raised).small();
 
     on.fill(card, wear.raised, radius);
     on.border(card, wear.line, radius, thin);
 
-    match told_and_chord(hint) {
-        (text, None) => on.middle(card, text, ink),
+    let (text, chord) = told_and_chord(hint);
+    let lines = lines_of_a_hint(text, on.measure);
+    let tall = on.measure.plain.height;
+    let aside = on.of(BESIDE_A_HINT);
 
-        (text, Some(chord)) => {
-            let within = card.inset(on.of(9.0));
-            let row = Rect {
-                y: card.y,
-                height: card.height,
-                ..within
-            };
+    let mut row = Rect {
+        x: card.x + aside,
+        y: card.y + ((card.height - tall * lines.len() as f32) / 2.0).round(),
+        width: card.width - 2.0 * aside,
+        height: tall,
+    };
 
-            on.left(row, text, ink);
-            draw_chords(&[chord], row, wear.lifted, on.of(4.0), on);
-        }
+    if let Some(chord) = chord {
+        on.right(
+            row,
+            &keys_in_short(chord),
+            Ink::of(wear.faint, wear.raised).small(),
+        );
+    }
+
+    for line in lines.iter() {
+        on.left(row, line, Ink::of(wear.text, wear.raised));
+        row.y += tall;
     }
 }
 

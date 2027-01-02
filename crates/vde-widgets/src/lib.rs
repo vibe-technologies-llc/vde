@@ -34,7 +34,7 @@ pub use crate::{
         Size, Wrapping, wrapped,
     },
     host::Host,
-    keycaps::{draw_chords, keys_in_words, width_of_chords},
+    keycaps::{draw_chords, keys_in_short, keys_in_words, width_of_chords},
     long::{LONGEST_PIECE, break_within_a_piece},
     mover::{COMES, GrowsFrom, Moment, Mover, Seen, Spring, Stand, Tile, Tiled, Tiles},
     naming::Name,
