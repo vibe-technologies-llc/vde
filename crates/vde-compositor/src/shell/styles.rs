@@ -198,7 +198,12 @@ pub fn sizes(motion: &Motion) -> Option<Sizes> {
                 return None;
             }
 
-            (settles(lasts), settles(lasts), false)
+            let by = By::Curve {
+                lasts,
+                curve: Curve::Chosen(motion.sizes_curve, motion.curve),
+            };
+
+            (by, settles(lasts), false)
         }
     };
 

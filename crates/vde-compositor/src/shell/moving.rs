@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use vde_config::{Comes, Corner, Crosses, Motion, Movement};
+use vde_config::{Comes, Corner, Crosses, Easing, Motion, Movement};
 use vde_core::{Edge, Point, Rect, Size};
 use vde_wm::{Placement, Window, WindowId};
 
@@ -1283,23 +1283,23 @@ fn plan_of_ones_own(
     cause: Cause,
     passage: Passage,
 ) -> Option<Plan> {
-    let (way, lasts) = way(wished, actor, cause)?;
-    let by = |lasts: Duration, curve: Curve| By::Curve { lasts, curve };
+    let (way, lasts, easing) = way(wished, actor, cause, passage)?;
+    let by = |curve: Curve| By::Curve { lasts, curve };
+
+    let chosen = by(Curve::Chosen(easing, wished.curve));
 
     let moves = match (cause, passage) {
         (Cause::PutAway(Some(_)), Passage::Comes) => {
-            Moves::by(by(lasts, Curve::OutOfTheButton)).fading(by(lasts, Curve::ShowsEarly))
+            Moves::by(chosen_or(easing, chosen, by(Curve::OutOfTheButton)))
+                .fading(by(Curve::ShowsEarly))
         }
 
         (Cause::PutAway(Some(_)), Passage::Goes) => {
-            Moves::by(by(lasts, Curve::IntoTheButton)).fading(by(lasts, Curve::FadesLate))
+            Moves::by(chosen_or(easing, chosen, by(Curve::IntoTheButton)))
+                .fading(by(Curve::FadesLate))
         }
 
-        (Cause::Itself | Cause::PutAway(None), Passage::Goes) => {
-            Moves::by(by(lasts * 3 / 4, Curve::Settles))
-        }
-
-        _ => Moves::by(by(lasts, Curve::Settles)),
+        _ => Moves::by(chosen),
     };
     let plan = Plan::of(actor.aside(way), moves);
 
@@ -1309,7 +1309,20 @@ fn plan_of_ones_own(
     })
 }
 
-fn way(wished: &Motion, actor: &Actor, cause: Cause) -> Option<(Way, Duration)> {
+fn chosen_or(easing: Easing, chosen: By, usual: By) -> By {
+    if easing == Easing::EaseOut {
+        usual
+    } else {
+        chosen
+    }
+}
+
+fn way(
+    wished: &Motion,
+    actor: &Actor,
+    cause: Cause,
+    passage: Passage,
+) -> Option<(Way, Duration, Easing)> {
     const OF_THE_GROUND: u32 = 400;
 
     let comes = |comes: Comes| match comes {
@@ -1323,9 +1336,30 @@ fn way(wished: &Motion, actor: &Actor, cause: Cause) -> Option<(Way, Duration)> 
         Crosses::Fading => Some(Way::Fades),
         Crosses::AtOnce => None,
     };
+    let goes = matches!(passage, Passage::Goes);
+
+    let as_it_passes =
+        |opens: Comes, closes: Option<Comes>| comes(closes.filter(|_| goes).unwrap_or(opens));
+    let lasts_as_it_passes = |opens: u32, closes: Option<u32>| {
+        if goes {
+            Motion::closing(opens, closes)
+        } else {
+            opens
+        }
+    };
+
+    let of_a_window = || {
+        (
+            as_it_passes(wished.windows, wished.windows_close),
+            lasts_as_it_passes(wished.windows_last, wished.windows_close_last),
+            wished.windows_curve,
+        )
+    };
+    let notices_last = lasts_as_it_passes(wished.notices_last, wished.notices_close_last);
+
     let Size { width, height } = actor.goes.size;
 
-    let (way, lasts) = match (actor.kind, cause) {
+    let (way, lasts, easing) = match (actor.kind, cause) {
         (Kind::Window { .. }, Cause::AnotherDesk { is_backwards }) => {
             let wide = actor.screen.size.width;
             let by = Point {
@@ -1333,21 +1367,31 @@ fn way(wished: &Motion, actor: &Actor, cause: Cause) -> Option<(Way, Duration)> 
                 y: 0,
             };
 
-            (crosses(wished.desktops, by), wished.desktops_last)
+            (
+                crosses(wished.desktops, by),
+                wished.desktops_last,
+                wished.desktops_curve,
+            )
         }
 
         (Kind::Window { .. }, Cause::PutAway(None)) => (
             comes(wished.windows).map(|_| Way::Grows),
-            wished.windows_last,
+            lasts_as_it_passes(wished.windows_last, None),
+            wished.windows_curve,
         ),
 
         (Kind::Window { .. }, Cause::PutAway(Some(goal))) => (
             comes(wished.windows).map(|_| Way::Into(goal.put_into(actor))),
-            wished.windows_last * 3 / 2,
+            wished.windows_last.min(Motion::LONGEST) * 3 / 2,
+            wished.windows_curve,
         ),
 
-        (Kind::Window { .. }, Cause::Itself) => (comes(wished.windows), wished.windows_last),
-        (Kind::Menu { .. }, _) => (comes(wished.menus), wished.menus_last),
+        (Kind::Window { .. }, Cause::Itself) => of_a_window(),
+        (Kind::Menu { .. }, _) => (
+            as_it_passes(wished.menus, wished.menus_close),
+            lasts_as_it_passes(wished.menus_last, wished.menus_close_last),
+            wished.menus_curve,
+        ),
 
         (Kind::At(edge), _) => {
             let by = match edge {
@@ -1357,19 +1401,41 @@ fn way(wished: &Motion, actor: &Actor, cause: Cause) -> Option<(Way, Duration)> 
                 Edge::Bottom => Point { x: 0, y: height },
             };
 
-            (crosses(wished.notices, by), wished.notices_last)
+            (
+                crosses(
+                    wished
+                        .notices_close
+                        .filter(|_| goes)
+                        .unwrap_or(wished.notices),
+                    by,
+                ),
+                notices_last,
+                wished.notices_curve,
+            )
         }
 
-        (Kind::Level, _) => (comes(wished.menus), wished.notices_last),
-        (Kind::Ground, _) => (Some(Way::Fades), OF_THE_GROUND),
-        (Kind::Question, _) => (comes(wished.windows), wished.windows_last),
-        (Kind::Lock, _) => (Some(Way::Fades), wished.windows_last),
-        (Kind::Cover | Kind::Carried | Kind::AtTheText, _) => (None, 0),
+        (Kind::Level, _) => (
+            as_it_passes(wished.menus, wished.menus_close),
+            notices_last,
+            wished.notices_curve,
+        ),
+        (Kind::Ground, _) => (
+            Some(Way::Fades),
+            lasts_as_it_passes(OF_THE_GROUND, None),
+            Easing::EaseOut,
+        ),
+        (Kind::Question, _) => of_a_window(),
+        (Kind::Lock, _) => (
+            Some(Way::Fades),
+            lasts_as_it_passes(wished.windows_last, None),
+            Easing::EaseOut,
+        ),
+        (Kind::Cover | Kind::Carried | Kind::AtTheText, _) => (None, 0, Easing::EaseOut),
     };
     let lasts = wished.lasts(lasts);
 
     way.filter(|_| lasts > Duration::ZERO)
-        .map(|way| (way, lasts))
+        .map(|way| (way, lasts, easing))
 }
 
 const fn middle_of(area: Rect) -> Point {

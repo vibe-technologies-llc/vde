@@ -3,6 +3,7 @@ mod aeroplane;
 mod bindings;
 mod console;
 mod corners;
+mod curves;
 mod ease;
 mod error;
 mod films;
@@ -52,6 +53,7 @@ pub use crate::{
     },
     console::Console,
     corners::{Corners, InACorner},
+    curves::{Bend, Easing},
     ease::{Colours, Ease, Flash, FocusRing, Hearing, KeyboardSize, Magnifier, MagnifierShape},
     error::{Error, Result},
     films::Films,

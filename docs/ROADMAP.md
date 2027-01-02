@@ -16,7 +16,6 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun: animations with curves of one's own, and closing set apart from opening (Settings, compositor).
 - Begun on a third computer: four settings that were drawn (clicks on a title bar, the screen on battery, quiet hours, a folder for recordings), the phone in the quick settings with what plays on either side and a pause for calls, the files of an Android phone in Files, FTP and SFTP in `vde-fetching` and a check that no window goes without.
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
@@ -172,7 +171,6 @@ the settings say so. For one in a sandbox it is a wall.
   only its modes, AirPods Max tell their battery, and a phone may take them over. Then music that pauses when a bud is taken out, what a press does, their name, and going over from another device.
 - [S] Settings that were drawn and have nothing behind them yet: what a double, a middle and a right click on a title bar do; turning the screen off at another time on battery; quiet hours for
   notifications; a folder of its own for recordings; which app opens which type of file, beside the default apps of today.
-- [M] Animations with curves of one's own, and opening set apart from closing, on the page Animations.
 
 ### Gamepads, mice and macros
 

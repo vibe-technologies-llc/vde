@@ -1,6 +1,6 @@
 pub mod about;
 pub mod accent;
-mod animations;
+pub mod animations;
 pub mod appearance;
 pub mod beginning;
 mod bluetooth;

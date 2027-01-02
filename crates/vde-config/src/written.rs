@@ -534,12 +534,31 @@ impl Settings {
                 unless_usual(&self.motion.windows_last, &usual.motion.windows_last),
             ),
             (
+                ["motion", "windows-close"],
+                unless_usual(&self.motion.windows_close, &usual.motion.windows_close),
+            ),
+            (
+                ["motion", "windows-close-last"],
+                unless_usual(
+                    &self.motion.windows_close_last,
+                    &usual.motion.windows_close_last,
+                ),
+            ),
+            (
+                ["motion", "windows-curve"],
+                unless_usual(&self.motion.windows_curve, &usual.motion.windows_curve),
+            ),
+            (
                 ["motion", "sizes"],
                 unless_usual(&self.motion.sizes_move, &usual.motion.sizes_move),
             ),
             (
                 ["motion", "sizes-last"],
                 unless_usual(&self.motion.sizes_last, &usual.motion.sizes_last),
+            ),
+            (
+                ["motion", "sizes-curve"],
+                unless_usual(&self.motion.sizes_curve, &usual.motion.sizes_curve),
             ),
             (
                 ["motion", "desktops"],
@@ -550,6 +569,10 @@ impl Settings {
                 unless_usual(&self.motion.desktops_last, &usual.motion.desktops_last),
             ),
             (
+                ["motion", "desktops-curve"],
+                unless_usual(&self.motion.desktops_curve, &usual.motion.desktops_curve),
+            ),
+            (
                 ["motion", "menus"],
                 unless_usual(&self.motion.menus, &usual.motion.menus),
             ),
@@ -558,12 +581,46 @@ impl Settings {
                 unless_usual(&self.motion.menus_last, &usual.motion.menus_last),
             ),
             (
+                ["motion", "menus-close"],
+                unless_usual(&self.motion.menus_close, &usual.motion.menus_close),
+            ),
+            (
+                ["motion", "menus-close-last"],
+                unless_usual(
+                    &self.motion.menus_close_last,
+                    &usual.motion.menus_close_last,
+                ),
+            ),
+            (
+                ["motion", "menus-curve"],
+                unless_usual(&self.motion.menus_curve, &usual.motion.menus_curve),
+            ),
+            (
                 ["motion", "notices"],
                 unless_usual(&self.motion.notices, &usual.motion.notices),
             ),
             (
                 ["motion", "notices-last"],
                 unless_usual(&self.motion.notices_last, &usual.motion.notices_last),
+            ),
+            (
+                ["motion", "notices-close"],
+                unless_usual(&self.motion.notices_close, &usual.motion.notices_close),
+            ),
+            (
+                ["motion", "notices-close-last"],
+                unless_usual(
+                    &self.motion.notices_close_last,
+                    &usual.motion.notices_close_last,
+                ),
+            ),
+            (
+                ["motion", "notices-curve"],
+                unless_usual(&self.motion.notices_curve, &usual.motion.notices_curve),
+            ),
+            (
+                ["motion", "curve"],
+                unless_usual(&self.motion.curve, &usual.motion.curve),
             ),
             (
                 ["glass", "on"],
@@ -2627,13 +2684,13 @@ mod tests {
     use vde_words::Language;
 
     use crate::{
-        Afterwards, Arranged, AskedFor, AxisRange, Backing, Bindings, Buttons, Captures, Clicks,
-        Clipboard, Codec, ColourFormat, ColourRange, ColourSample, Colours, Comes, Corner, Corners,
-        Crosses, Day, Degrees, Depth, Desks, Detail, DeviceSound, Does, DrawingTablet, Ease,
-        Editor, Error, Files, Filling, Films, Fitting, Flash, FocusRing, Gamepad, GamepadButton,
-        Glass, GlobalShortcuts, Hearing, Hiding, Hours, Icons, InACorner, InTheMenu, InputCapture,
-        Keyboard, KeyboardSize, Keyring, LastPart, LetterSpacing, Lid, LineSpacing, Macro,
-        MacroRepeat, MacroStep, MacroTrigger, Magnifier, MagnifierShape, Marking, Motion,
+        Afterwards, Arranged, AskedFor, AxisRange, Backing, Bend, Bindings, Buttons, Captures,
+        Clicks, Clipboard, Codec, ColourFormat, ColourRange, ColourSample, Colours, Comes, Corner,
+        Corners, Crosses, Day, Degrees, Depth, Desks, Detail, DeviceSound, Does, DrawingTablet,
+        Ease, Easing, Editor, Error, Files, Filling, Films, Fitting, Flash, FocusRing, Gamepad,
+        GamepadButton, Glass, GlobalShortcuts, Hearing, Hiding, Hours, Icons, InACorner, InTheMenu,
+        InputCapture, Keyboard, KeyboardSize, Keyring, LastPart, LetterSpacing, Lid, LineSpacing,
+        Macro, MacroRepeat, MacroStep, MacroTrigger, Magnifier, MagnifierShape, Marking, Motion,
         MouseButton, Movement, NightLight, Notifications, Numbered, OfDay, Offered, OnDesktop,
         Opens, OpensAt, OwnText, Pace, PageColours, PageFit, PageLayout, Painted, Panel, Part, Pdf,
         PenButton, PictureFile, Pictures, Pointer, Power, Powers, Preferences, ProgramSound,
@@ -3039,14 +3096,26 @@ mod tests {
                 style: Movement::Depth,
                 windows: Comes::Rising,
                 windows_last: 90,
+                windows_close: Some(Comes::Fading),
+                windows_close_last: Some(95),
+                windows_curve: Easing::Bounce,
                 sizes_move: false,
                 sizes_last: 91,
+                sizes_curve: Easing::EaseInAndOut,
                 desktops: Crosses::Fading,
                 desktops_last: 92,
+                desktops_curve: Easing::Linear,
                 menus: Comes::AtOnce,
                 menus_last: 93,
+                menus_close: Some(Comes::Rising),
+                menus_close_last: Some(96),
+                menus_curve: Easing::Custom,
                 notices: Crosses::AtOnce,
                 notices_last: 94,
+                notices_close: Some(Crosses::Fading),
+                notices_close_last: Some(97),
+                notices_curve: Easing::Bounce,
+                curve: Bend::from([0.1, -0.2, 0.3, 1.4]),
             },
             glass: Glass {
                 is_on: false,

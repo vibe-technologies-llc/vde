@@ -60,7 +60,7 @@ use crate::{
     finding::Finding,
     pages::{
         about::About,
-        accent,
+        accent, animations,
         appearance::{self, Packs, Walls},
         beginning::{self, Beginning},
         below_a_head, connection_of,
@@ -122,6 +122,7 @@ pub struct SettingsApp {
     played: u64,
     tried_keys: String,
     grip: Option<Grip>,
+    bending: animations::bending::Bending,
     sought: String,
     finding: Finding,
     sought_in_the_leaf: String,
@@ -191,6 +192,7 @@ pub enum Message {
     Fold(String),
     Unfold(Vec<String>),
     PlayTheAnimation,
+    Bends(animations::bending::Asked),
     KeysTried(String),
     Area(String, Stroke),
     Widen(Option<f32>),
@@ -1510,6 +1512,13 @@ impl App for SettingsApp {
             Message::Fold(key) => self.turn_the_fold(key),
             Message::Unfold(keys) => self.unfolded.extend(keys),
             Message::PlayTheAnimation => self.played += 1,
+
+            Message::Bends(asked) => {
+                if let Some(change) = self.bending.take(asked, &self.settings.motion.curve) {
+                    self.change(&change, desk);
+                }
+            }
+
             Message::KeysTried(tried) => self.tried_keys = tried,
             Message::Area(tablet, stroke) => self.draw_the_area(tablet, stroke, desk),
 

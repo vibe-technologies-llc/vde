@@ -1,5 +1,6 @@
 use std::{ops::Range, time::Duration};
 
+use vde_config::{Bend, Easing};
 use vde_core::{Point, Rect, Size};
 
 const NUMBERS: usize = 9;
@@ -26,8 +27,9 @@ pub struct Look {
     pub cut: Cut,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Curve {
+    Chosen(Easing, Bend),
     Settles,
     Leaves,
     IntoTheButton,
@@ -509,6 +511,7 @@ impl Curve {
         const IS_SEEN_AFTER: f64 = 0.35;
 
         match self {
+            Self::Chosen(easing, own) => easing.of(gone, &own),
             Self::Settles => 1.0 - (1.0 - gone).powi(3),
             Self::Leaves => 1.0 - (1.0 - gone).powi(2),
             Self::OutOfTheButton => 1.0 - (1.0 - gone).powi(4),

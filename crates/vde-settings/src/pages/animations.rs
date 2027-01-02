@@ -1,6 +1,8 @@
+pub mod bending;
+
 use std::rc::Rc;
 
-use vde_config::{Comes, Crosses, Motion, Movement, Settings};
+use vde_config::{Comes, Crosses, Easing, Motion, Movement, Settings};
 use vde_toolkit::{
     Afloat, Element, Tone, in_a_card,
     widgets::{Coming, Entrance, Icon, Rect, Sketch},
@@ -86,6 +88,10 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
         let rows = each(sheet, app);
 
         sheet.group(words::customize(), rows);
+
+        if bending::is_used(&app.settings) {
+            sheet.group(words::curve_of_ones_own(), app.bending.rows(motion.curve));
+        }
     }
 }
 
@@ -101,18 +107,43 @@ fn each(sheet: &mut Sheet, app: &SettingsApp) -> Vec<Row> {
         (words::comes_fade(), Crosses::Fading),
         (common::none(), Crosses::AtOnce),
     ];
+    let closes = [
+        (words::closes_as_it_opens(), None),
+        (words::closes_shrink(), Some(Comes::Growing)),
+        (words::closes_drop(), Some(Comes::Rising)),
+        (words::comes_fade(), Some(Comes::Fading)),
+        (common::none(), Some(Comes::AtOnce)),
+    ];
+    let hides = [
+        (words::hides_as_it_shows(), None),
+        (words::crosses_slide(), Some(Crosses::Sliding)),
+        (words::comes_fade(), Some(Crosses::Fading)),
+        (common::none(), Some(Crosses::AtOnce)),
+    ];
     let motion = &app.settings.motion;
 
     let windows = vec![
+        sheet.choice(words::opening(), "", &comes, |settings| {
+            &mut settings.motion.windows
+        }),
+        lasting(sheet, words::opening_time(), |settings| {
+            &mut settings.motion.windows_last
+        }),
         sheet
             .choice(
-                words::opening_and_closing(),
-                words::opening_and_closing_windows_about(),
-                &comes,
-                |settings| &mut settings.motion.windows,
+                words::closing(),
+                words::closing_windows_about(),
+                &closes,
+                |settings| &mut settings.motion.windows_close,
             )
             .briefly(),
-        lasting(sheet, |settings| &mut settings.motion.windows_last),
+        lasting(sheet, words::closing_time(), |settings| {
+            closing_time(
+                settings.motion.windows_last,
+                &mut settings.motion.windows_close_last,
+            )
+        }),
+        curve(sheet, |settings| &mut settings.motion.windows_curve),
     ];
     let sizes = vec![
         sheet
@@ -122,25 +153,55 @@ fn each(sheet: &mut Sheet, app: &SettingsApp) -> Vec<Row> {
                 |settings| &mut settings.motion.sizes_move,
             )
             .briefly(),
-        lasting(sheet, |settings| &mut settings.motion.sizes_last),
+        lasting(sheet, words::how_long(), |settings| {
+            &mut settings.motion.sizes_last
+        }),
+        curve(sheet, |settings| &mut settings.motion.sizes_curve),
     ];
     let desktops = vec![
         sheet.choice(words::going_to_another(), "", &crosses, |settings| {
             &mut settings.motion.desktops
         }),
-        lasting(sheet, |settings| &mut settings.motion.desktops_last),
+        lasting(sheet, words::how_long(), |settings| {
+            &mut settings.motion.desktops_last
+        }),
+        curve(sheet, |settings| &mut settings.motion.desktops_curve),
     ];
     let menus = vec![
-        sheet.choice(words::opening_and_closing(), "", &comes, |settings| {
+        sheet.choice(words::opening(), "", &comes, |settings| {
             &mut settings.motion.menus
         }),
-        lasting(sheet, |settings| &mut settings.motion.menus_last),
+        lasting(sheet, words::opening_time(), |settings| {
+            &mut settings.motion.menus_last
+        }),
+        sheet.choice(words::closing(), "", &closes, |settings| {
+            &mut settings.motion.menus_close
+        }),
+        lasting(sheet, words::closing_time(), |settings| {
+            closing_time(
+                settings.motion.menus_last,
+                &mut settings.motion.menus_close_last,
+            )
+        }),
+        curve(sheet, |settings| &mut settings.motion.menus_curve),
     ];
     let notices = vec![
-        sheet.choice(words::coming_and_going(), "", &crosses, |settings| {
+        sheet.choice(words::showing(), "", &crosses, |settings| {
             &mut settings.motion.notices
         }),
-        lasting(sheet, |settings| &mut settings.motion.notices_last),
+        lasting(sheet, words::showing_time(), |settings| {
+            &mut settings.motion.notices_last
+        }),
+        sheet.choice(words::hiding(), "", &hides, |settings| {
+            &mut settings.motion.notices_close
+        }),
+        lasting(sheet, words::hiding_time(), |settings| {
+            closing_time(
+                settings.motion.notices_last,
+                &mut settings.motion.notices_close_last,
+            )
+        }),
+        curve(sheet, |settings| &mut settings.motion.notices_curve),
     ];
 
     let of_comes = |comes_as: Comes, lasts| {
@@ -217,11 +278,32 @@ fn told(name: &str, moves: bool, lasts: u32) -> Element<Message> {
     in_a_card::small(text, Tone::Faint)
 }
 
-fn lasting(sheet: &mut Sheet, lens: impl Lens<u32>) -> Row {
+fn closing_time(opening: u32, chosen: &mut Option<u32>) -> &mut u32 {
+    let usual = Motion::closing(opening, None);
+
+    chosen.get_or_insert(usual)
+}
+
+fn curve(sheet: &mut Sheet, lens: impl Lens<Easing>) -> Row {
+    let curves = [
+        (words::curve_ease_out().to_owned(), Easing::EaseOut),
+        (
+            words::curve_ease_in_and_out().to_owned(),
+            Easing::EaseInAndOut,
+        ),
+        (words::curve_linear().to_owned(), Easing::Linear),
+        (words::curve_bounce().to_owned(), Easing::Bounce),
+        (words::movement_custom().to_owned(), Easing::Custom),
+    ];
+
+    sheet.drops(words::curve(), "", curves.to_vec(), lens)
+}
+
+fn lasting(sheet: &mut Sheet, name: &str, lens: impl Lens<u32>) -> Row {
     const SHORTEST: u32 = 40;
 
     sheet.number(
-        words::how_long(),
+        name,
         "",
         Reach {
             least: SHORTEST,

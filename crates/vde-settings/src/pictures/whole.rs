@@ -8,8 +8,8 @@ use std::{
 };
 
 use vde_config::{
-    Hours, InACorner, Movement, OnDesktop, Page, Power, Rule, Ruled, Settings, Strangers, Turns,
-    Typing, When,
+    Easing, Hours, InACorner, Movement, OnDesktop, Page, Power, Rule, Ruled, Settings, Strangers,
+    Turns, Typing, When,
 };
 use vde_connections::network::Asked as AskedOfTheNetwork;
 use vde_core::Picture;
@@ -590,6 +590,7 @@ fn as_it_is_drawn(appearance: Appearance) -> Settings {
     settings.start.most_used = 6;
     settings.windows.are_arranged = true;
     settings.motion.style = Movement::Custom;
+    settings.motion.windows_curve = Easing::Custom;
     settings.glass.is_on = true;
     settings.keyboard.layout = Some("us,no".to_owned());
     settings.keyboard.options = ["caps:escape", "compose:rctrl", "grp:alt_shift_toggle"]
@@ -644,6 +645,7 @@ fn with_everything_on() -> Settings {
     settings.windows.are_arranged = true;
     settings.windows.typing = Typing::Follows;
     settings.motion.style = Movement::Custom;
+    settings.motion.windows_curve = Easing::Custom;
     settings.start.most_used = 6;
     settings.glass.is_on = true;
     settings.keyboard.layout = Some("us,no".to_owned());
@@ -680,7 +682,19 @@ fn all_that_is_found() -> BTreeSet<String> {
 
 #[test]
 fn every_setting_of_the_pages_before_is_still_found() {
-    const MOVED: [(&str, &str); 17] = [
+    const MOVED: [(&str, &str); 20] = [
+        (
+            "Animations|Menus and search|Opening and closing",
+            "Animations|Customize|Opening",
+        ),
+        (
+            "Animations|Notifications and the taskbar|Showing and hiding",
+            "Animations|Customize|Showing",
+        ),
+        (
+            "Animations|Windows|Opening and closing",
+            "Animations|Customize|Opening",
+        ),
         ("Animations||Custom speed", "Animations||Speed"),
         (
             "Appearance|Text|Focus outline",

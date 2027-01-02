@@ -1,6 +1,6 @@
 use std::{ops::Range, time::Duration};
 
-use vde_config::{Motion, Movement};
+use vde_config::{Comes, Easing, Motion, Movement};
 use vde_core::{Edge, Point, Rect, Size};
 use vde_protocol::client::{
     vde_shell_surface_v1::Hiding,
@@ -45,6 +45,17 @@ impl Desk {
         desk.shell.moves_as(Motion {
             style,
             ..Motion::default()
+        });
+        desk.at(Duration::ZERO);
+        desk
+    }
+
+    fn moving_as_chosen(motion: Motion) -> Self {
+        let mut desk = Self::new();
+
+        desk.shell.moves_as(Motion {
+            style: Movement::Custom,
+            ..motion
         });
         desk.at(Duration::ZERO);
         desk
@@ -120,6 +131,89 @@ fn what_closes_is_seen_and_its_picture_kept_until_it_is_gone() {
 
     assert_eq!(desk.pictures(), []);
     assert_eq!(desk.shell.forgotten().len(), 1);
+}
+
+#[test]
+fn what_closes_may_go_otherwise_than_it_came() {
+    let opened_and_closed = |motion: Motion| {
+        let mut desk = Desk::moving_as_chosen(motion);
+
+        let mut program = desk.enter();
+
+        program.opened(&mut desk, 400, 300);
+        desk.at(Duration::ZERO);
+        desk.at(HALF_WAY);
+
+        let opens_by_moving = desk.opacities()[0] < 1.0;
+
+        desk.at(AT_REST);
+        drop(program);
+
+        let mut other = desk.enter();
+
+        desk.talk(&mut other);
+        desk.at(AT_REST);
+
+        let is_seen_after = |desk: &mut Desk, millis| {
+            desk.at(AT_REST + Duration::from_millis(millis));
+            !desk.pictures().is_empty()
+        };
+
+        (
+            opens_by_moving,
+            is_seen_after(&mut desk, 20),
+            is_seen_after(&mut desk, 400),
+            is_seen_after(&mut desk, 700),
+        )
+    };
+
+    assert_eq!(
+        opened_and_closed(Motion::default()),
+        (true, true, false, false)
+    );
+    assert_eq!(
+        opened_and_closed(Motion {
+            windows_close: Some(Comes::AtOnce),
+            ..Motion::default()
+        }),
+        (true, false, false, false)
+    );
+    assert_eq!(
+        opened_and_closed(Motion {
+            windows_close: Some(Comes::Fading),
+            windows_close_last: Some(600),
+            ..Motion::default()
+        }),
+        (true, true, true, false)
+    );
+}
+
+#[test]
+fn a_window_opens_along_the_curve_that_was_chosen() {
+    let wide_after = |curve: Easing, millis| {
+        let mut desk = Desk::moving_as_chosen(Motion {
+            windows_last: 400,
+            windows_curve: curve,
+            ..Motion::default()
+        });
+
+        let mut program = desk.enter();
+
+        program.opened(&mut desk, 400, 300);
+        desk.at(Duration::ZERO);
+        desk.at(Duration::from_millis(millis));
+        desk.pictures()[0].size.width
+    };
+    let whole = wide_after(Easing::Linear, 1000);
+
+    for curve in [Easing::EaseOut, Easing::EaseInAndOut, Easing::Bounce] {
+        assert_eq!(wide_after(curve, 1000), whole, "{curve:?}");
+    }
+
+    assert!(wide_after(Easing::EaseInAndOut, 100) < wide_after(Easing::Linear, 100));
+    assert!(wide_after(Easing::Linear, 100) < wide_after(Easing::EaseOut, 100));
+    assert!(wide_after(Easing::EaseOut, 255) <= whole);
+    assert!(wide_after(Easing::Bounce, 255) > whole);
 }
 
 #[test]

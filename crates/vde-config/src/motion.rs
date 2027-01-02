@@ -2,6 +2,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::curves::{Bend, Easing};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Movement {
@@ -41,15 +43,27 @@ pub struct Motion {
     pub style: Movement,
     pub windows: Comes,
     pub windows_last: u32,
+    pub windows_close: Option<Comes>,
+    pub windows_close_last: Option<u32>,
+    pub windows_curve: Easing,
     #[serde(rename = "sizes")]
     pub sizes_move: bool,
     pub sizes_last: u32,
+    pub sizes_curve: Easing,
     pub desktops: Crosses,
     pub desktops_last: u32,
+    pub desktops_curve: Easing,
     pub menus: Comes,
     pub menus_last: u32,
+    pub menus_close: Option<Comes>,
+    pub menus_close_last: Option<u32>,
+    pub menus_curve: Easing,
     pub notices: Crosses,
     pub notices_last: u32,
+    pub notices_close: Option<Crosses>,
+    pub notices_close_last: Option<u32>,
+    pub notices_curve: Easing,
+    pub curve: Bend,
 }
 
 impl Default for Motion {
@@ -60,14 +74,26 @@ impl Default for Motion {
             style: Movement::Depth,
             windows: Comes::Growing,
             windows_last: 200,
+            windows_close: None,
+            windows_close_last: None,
+            windows_curve: Easing::EaseOut,
             sizes_move: true,
             sizes_last: 220,
+            sizes_curve: Easing::EaseOut,
             desktops: Crosses::Sliding,
             desktops_last: 260,
+            desktops_curve: Easing::EaseOut,
             menus: Comes::Growing,
             menus_last: 130,
+            menus_close: None,
+            menus_close_last: None,
+            menus_curve: Easing::EaseOut,
             notices: Crosses::Sliding,
             notices_last: 220,
+            notices_close: None,
+            notices_close_last: None,
+            notices_curve: Easing::EaseOut,
+            curve: Bend::default(),
         }
     }
 }
@@ -76,6 +102,10 @@ impl Motion {
     pub const SLOWEST: f64 = 0.25;
     pub const FASTEST: f64 = 4.0;
     pub const LONGEST: u32 = 1000;
+
+    pub fn closing(opening: u32, chosen: Option<u32>) -> u32 {
+        chosen.unwrap_or(opening.min(Self::LONGEST) * 3 / 4)
+    }
 
     pub const fn pace(&self) -> f64 {
         if self.speed.is_nan() {
@@ -155,5 +185,12 @@ mod tests {
         assert_eq!(lasts(true, f64::INFINITY, 200), Duration::from_millis(50));
         assert_eq!(lasts(true, 1.0, u32::MAX), Duration::from_secs(1));
         assert_eq!(lasts(false, 1.0, 200), Duration::ZERO);
+    }
+
+    #[test]
+    fn what_closes_is_a_little_faster_than_it_opened_until_it_is_told_otherwise() {
+        assert_eq!(Motion::closing(200, None), 150);
+        assert_eq!(Motion::closing(200, Some(400)), 400);
+        assert_eq!(Motion::closing(u32::MAX, None), 750);
     }
 }
