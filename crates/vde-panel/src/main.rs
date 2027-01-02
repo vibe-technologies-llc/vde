@@ -14,6 +14,7 @@ mod knobs;
 mod menus;
 mod missed;
 mod ongoing;
+mod phones;
 #[cfg(test)]
 mod pictures;
 mod playing;
@@ -143,6 +144,8 @@ struct Panel {
     start: Start,
     air: Air,
     teeth: Teeth,
+    phones: phones::Phones,
+    phones_watch: Option<phones::Watcher>,
     open_leaf: Option<&'static str>,
     basket: Basket,
     shelf: Shelf,
@@ -241,6 +244,7 @@ enum Message {
     ChooseProfile(String),
     Network(network::Asked),
     Bluetooth(bluetooth::Asked),
+    Phones(phones::Asked),
     Missed(missed::Asked),
     Quiet(bool),
     StayLit(bool),
@@ -486,6 +490,12 @@ impl App for Panel {
             self.teeth.watch(&desk.post());
         }
 
+        let of_phones = desk.post();
+
+        self.phones_watch = phones::watch(vde_phones_client::Client::here(), move |state| {
+            let _ = of_phones.send(Message::Phones(phones::Asked::Heard(state)));
+        });
+
         if let Some(screen) = self.missing.take() {
             let post = desk.post();
             let watched = vde_toolkit::once_there_is_a_screen(screen, move || {
@@ -717,6 +727,8 @@ impl Panel {
             start: Start::default(),
             air: Air::default(),
             teeth: Teeth::default(),
+            phones: phones::Phones::default(),
+            phones_watch: None,
             open_leaf: None,
             basket: Basket::default(),
             shelf: Shelf::of(emblems),
@@ -1586,6 +1598,19 @@ impl Panel {
                 }
             }
 
+            Message::Phones(asked) => match asked {
+                phones::Asked::Heard(state) => {
+                    self.phones.heard(state);
+
+                    if self.quick.page == Page::Phone && !self.phones.has_any() {
+                        self.quick.go(Page::Home);
+                    }
+                }
+
+                phones::Asked::Ring(device) => phones::ring_in_background(device),
+                phones::Asked::SendFiles(device) => phones::send_files_in_background(device),
+            },
+
             Message::Missed(asked) => self.basket.take(asked),
             Message::TurnTheCalendar(months) => self.calendar.turn(months),
 
@@ -1892,6 +1917,7 @@ impl Panel {
             profiles: self.status.power_profiles(),
             air: &self.air,
             teeth: &self.teeth,
+            phones: &self.phones,
             playing: &self.playing,
             faces: self.faces.as_ref(),
             is_quiet: self.is_quiet(),

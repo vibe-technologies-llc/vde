@@ -968,6 +968,7 @@ mod tests {
             can: Powers::ALL,
             allows: Powers::ALL,
             sends_clipboard: false,
+            last_used_secs: 0,
         };
 
         let scratch = env::temp_dir().join(format!("vde-files-send-menu-{}", process::id()));

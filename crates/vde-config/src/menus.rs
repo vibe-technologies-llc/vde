@@ -17,6 +17,7 @@ pub enum QuickTile {
     Network,
     Bluetooth,
     Tunnels,
+    Phone,
     Airplane,
     NightLight,
     Quiet,
@@ -53,10 +54,11 @@ impl QuickPart {
 }
 
 impl QuickTile {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Network,
         Self::Bluetooth,
         Self::Tunnels,
+        Self::Phone,
         Self::NightLight,
         Self::Quiet,
         Self::StaysLit,
@@ -66,10 +68,11 @@ impl QuickTile {
         Self::Recording,
         Self::ColorPicker,
     ];
-    const USUALLY: [Self; 6] = [
+    const USUALLY: [Self; 7] = [
         Self::Network,
         Self::Bluetooth,
         Self::Tunnels,
+        Self::Phone,
         Self::NightLight,
         Self::Quiet,
         Self::StaysLit,
@@ -129,5 +132,25 @@ mod tests {
         menu.size(QuickTile::Network, TileSize::Medium);
 
         assert_eq!(menu, QuickMenu::default());
+    }
+
+    #[test]
+    fn an_older_arranged_quick_menu_loads_without_inserting_phone() {
+        let older = r#"
+            tiles = ["network", "bluetooth", "quiet"]
+            small = ["quiet"]
+        "#;
+        let menu: QuickMenu = toml::from_str(older).unwrap();
+
+        assert_eq!(
+            menu.tiles,
+            [QuickTile::Network, QuickTile::Bluetooth, QuickTile::Quiet]
+        );
+        assert_eq!(menu.size_of(QuickTile::Quiet), TileSize::Small);
+        assert!(!menu.tiles.contains(&QuickTile::Phone));
+
+        let default_menu: QuickMenu = toml::from_str("").unwrap();
+
+        assert!(default_menu.tiles.contains(&QuickTile::Phone));
     }
 }

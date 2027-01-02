@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.PhoneInTalk
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -61,6 +62,7 @@ fun PermissionsScreen(
     state: AppUiState,
     onBack: () -> Unit,
     onTogglePower: (String, ComputerPower, Boolean) -> Unit,
+    onTogglePauseDuringCalls: (Boolean) -> Unit,
     onRequestNotificationAccess: () -> Unit,
     onRenamePhone: (String) -> Unit,
     onForgetComputer: (String) -> Unit,
@@ -110,7 +112,7 @@ fun PermissionsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     PermissionToggleRow(
                         index = 0,
-                        count = 5,
+                        count = 6,
                         icon = Icons.Outlined.Download,
                         title = stringResource(R.string.permissions_send_files),
                         description = stringResource(R.string.permissions_send_files_desc),
@@ -121,7 +123,7 @@ fun PermissionsScreen(
                     )
                     PermissionToggleRow(
                         index = 1,
-                        count = 5,
+                        count = 6,
                         icon = Icons.Outlined.MusicNote,
                         title = stringResource(R.string.permissions_control_playing),
                         description = null,
@@ -132,7 +134,7 @@ fun PermissionsScreen(
                     )
                     PermissionToggleRow(
                         index = 2,
-                        count = 5,
+                        count = 6,
                         icon = Icons.Outlined.NotificationsActive,
                         title = stringResource(R.string.permissions_ring),
                         description = stringResource(R.string.permissions_ring_desc),
@@ -143,7 +145,7 @@ fun PermissionsScreen(
                     )
                     PermissionToggleRow(
                         index = 3,
-                        count = 5,
+                        count = 6,
                         icon = Icons.Outlined.Battery5Bar,
                         title = stringResource(R.string.permissions_battery),
                         description = null,
@@ -152,7 +154,38 @@ fun PermissionsScreen(
                             onTogglePower(computer.id, ComputerPower.SHOW_BATTERY, it)
                         },
                     )
-                    GroupedListRow(index = 4, count = 5) {
+                    if (state.callDetectionSupported) {
+                        PermissionToggleRow(
+                            index = 4,
+                            count = 6,
+                            icon = Icons.Outlined.PhoneInTalk,
+                            title = stringResource(R.string.permissions_pause_for_calls),
+                            description = stringResource(R.string.permissions_pause_for_calls_desc),
+                            checked = state.pauseMediaDuringCalls,
+                            onCheckedChange = onTogglePauseDuringCalls,
+                        )
+                    } else {
+                        GroupedListRow(index = 4, count = 6) {
+                            Icon(
+                                imageVector = Icons.Outlined.PhoneInTalk,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(24.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.permissions_pause_for_calls),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    text = stringResource(R.string.permissions_pause_for_calls_unsupported),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    GroupedListRow(index = 5, count = 6) {
                         Icon(
                             imageVector = Icons.Outlined.Notifications,
                             contentDescription = null,

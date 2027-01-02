@@ -271,6 +271,21 @@ fn every_press_on_a_device_page_sends_its_request_and_remove_asks_first() {
         })
     );
 
+    window.presses("Pause media during calls");
+    window.rests();
+
+    assert!(
+        stage.requests().contains(&Request::SetPowers {
+            device: phone.key,
+            may: Powers::DEFAULT_MAY
+                .with(Power::SetClipboard, true)
+                .with(Power::ShowNotices, false)
+                .with(Power::ActOnNotices, false)
+                .with(Power::PauseForCalls, false),
+            sends_clipboard: true,
+        })
+    );
+
     window.presses("Control this computer");
     window.rests();
 
@@ -281,6 +296,7 @@ fn every_press_on_a_device_page_sends_its_request_and_remove_asks_first() {
                 .with(Power::SetClipboard, true)
                 .with(Power::ShowNotices, false)
                 .with(Power::ActOnNotices, false)
+                .with(Power::PauseForCalls, false)
                 .with(Power::Steer, true),
             sends_clipboard: true,
         })

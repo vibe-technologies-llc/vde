@@ -4878,6 +4878,7 @@ dependencies = [
  "vde-core",
  "vde-dates",
  "vde-password",
+ "vde-phones-client",
  "vde-picture",
  "vde-programs",
  "vde-search",

@@ -16,7 +16,7 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun on a third computer: four settings that were drawn (clicks on a title bar, the screen on battery, quiet hours, a folder for recordings), the phone in the quick settings with what plays on either side and a pause for calls, the files of an Android phone in Files, FTP and SFTP in `vde-fetching` and a check that no window goes without.
+- Begun on a third computer: four settings that were drawn (clicks on a title bar, the screen on battery, quiet hours, a folder for recordings), the files of an Android phone in Files, FTP and SFTP in `vde-fetching` and a check that no window goes without.
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
   backup (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
@@ -297,11 +297,10 @@ In the order they are built:
   folders it may mark as links, which are then refused. So far it is tried under Wine.
 - [L] `phones/windows`: the app, one page about the computer as on the phones: paired by a code that is typed or pasted, as a PC has no camera to scan with, files and links both ways with an entry "Send to" in the Explorer, text of the
   clipboard, notices of what arrived, a sign beside the clock, begun with the session if wanted, and an installer. What it is drawn with is settled first, and its look is chosen by the user from drawings.
-- [S] `vde-phones`: a tile in the panel with the phone, whether it is near and its battery, over the control line that Settings and Files use (`vde-phones-client`). Quick settings get their new look first.
 - [S] `vde-phones` tried with a real phone and with a PC: pairing, files both ways, and a firewall that keeps port 23833 shut. So far it is tried over the loopback with the phone's own side of `vde-tether`.
 - [S] The notices of an Android phone tried with a real phone: with pictures, answered, put away on either side, secret ones at the lock, and none that is new while the phone is looked at.
+- [S] What plays on either side and the pause for a call tried with a real phone: covers, seeking, volume, two players at once, and a call by the phone as well as one by an app. So far it is tried over the loopback.
 - [M] The notices of an iPhone, over Bluetooth by Apple's ANCS, and what plays on it by AMS. BlueZ carries them, without an app that has to be open.
-- [S] What plays on the phone in the panel beside what plays here, and what plays here pausing for a call.
 - [M] The files of an Android phone as a folder in Files, served over the line as `vde-afar` serves other computers.
 - [M] The phone as a camera and a microphone of the computer, over PipeWire, where programs choose it as any other.
 - [S] Messages by SMS read and answered from the computer, and who calls. Google's store lets few apps read SMS, so it may have to be left out of the one that is published there.

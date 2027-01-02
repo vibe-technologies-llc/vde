@@ -219,6 +219,42 @@ fn permissions(page: &Phones, device: &Device) -> Vec<Row> {
         ));
     }
 
+    if device.has_playing() {
+        rows.push(in_a_row(
+            words::phones_power_playing(),
+            words::phones_power_playing_about(),
+            switch(
+                may.show_playing,
+                may.with(Power::ShowPlaying, !may.show_playing),
+                sends_clipboard,
+            ),
+        ));
+    }
+
+    if device.has_control_playing() {
+        rows.push(in_a_row(
+            words::phones_power_control_playing(),
+            words::phones_power_control_playing_about(),
+            switch(
+                may.control_playing,
+                may.with(Power::ControlPlaying, !may.control_playing),
+                sends_clipboard,
+            ),
+        ));
+    }
+
+    if device.has_pause_for_calls() {
+        rows.push(in_a_row(
+            words::phones_power_pause_for_calls(),
+            words::phones_power_pause_for_calls_about(),
+            switch(
+                may.pause_for_calls,
+                may.with(Power::PauseForCalls, !may.pause_for_calls),
+                sends_clipboard,
+            ),
+        ));
+    }
+
     if device.has_steer() {
         rows.push(in_a_row(
             words::phones_power_steer(),

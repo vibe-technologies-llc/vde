@@ -3,6 +3,7 @@ mod clipboard;
 mod door;
 mod error;
 mod files;
+mod media;
 mod notices;
 mod phone_notices;
 mod service;
@@ -10,6 +11,8 @@ mod steer;
 mod store;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_media;
 #[cfg(test)]
 mod tests_notices;
 #[cfg(test)]

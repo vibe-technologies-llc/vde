@@ -38,6 +38,10 @@ pub struct DeviceMeta {
     pub accepted_files: bool,
     #[serde(default)]
     pub steer_revoked: bool,
+    #[serde(default)]
+    pub media_defaults_applied: bool,
+    #[serde(default)]
+    pub last_used_secs: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

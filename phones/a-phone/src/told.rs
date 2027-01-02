@@ -5,7 +5,7 @@ use vde_tether::{
     words::{Kind, PlayerCommand, PlayingState, Refusal, StopReason, Word},
 };
 
-pub(crate) const POWERS: [(Power, &str); 10] = [
+pub(crate) const POWERS: [(Power, &str); 11] = [
     (Power::SendFiles, "send-files"),
     (Power::OpenLinks, "open-links"),
     (Power::SetClipboard, "set-clipboard"),
@@ -16,6 +16,7 @@ pub(crate) const POWERS: [(Power, &str); 10] = [
     (Power::ShowBattery, "show-battery"),
     (Power::Ring, "ring"),
     (Power::Steer, "steer"),
+    (Power::PauseForCalls, "pause-for-calls"),
 ];
 
 pub(crate) enum Told<'a> {
@@ -320,6 +321,7 @@ fn told(word: &Word, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         ),
         Word::KeyPress(said) => write!(formatter, "key {} {}", said.key, way(said.is_down)),
         Word::Typed(said) => write!(formatter, "typed {}", Plain(said.text.as_str())),
+        Word::Call(said) => formatter.write_str(if said.is_on { "call on" } else { "call off" }),
         _ => Ok(()),
     }
 }

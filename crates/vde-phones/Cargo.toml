@@ -22,7 +22,7 @@ vde-programs.workspace = true
 vde-tether.workspace = true
 vde-wayland.workspace = true
 vde-words.workspace = true
-zbus.workspace = true
+zbus = { workspace = true, features = ["service"] }
 zeroize.workspace = true
 
 [build-dependencies]

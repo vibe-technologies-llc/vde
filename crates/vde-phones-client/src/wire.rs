@@ -335,6 +335,27 @@ impl Client {
 
         Ok(Watching { stopped, stream })
     }
+
+    pub fn watch_until_gone(&self, on_state: impl Fn(State), stopped: &AtomicBool) -> Result<()> {
+        if stopped.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+
+        let mut line = self.connect()?;
+
+        line.says(&Request::Watch)?;
+        line.clear_read_timeout();
+
+        while !stopped.load(Ordering::Relaxed) {
+            match line.hears::<Reply>() {
+                Ok(Reply::State(state)) => on_state(*state),
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+
+        Ok(())
+    }
 }
 
 impl Drop for Watching {

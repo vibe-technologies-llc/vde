@@ -595,6 +595,7 @@ fn the_send_to_menu_is_drawn_in_dark_light_and_large() {
         can: Powers::ALL,
         allows: Powers::ALL,
         sends_clipboard: false,
+        last_used_secs: 0,
     };
     let devices = Arc::new(vec![
         make(1, "Fairphone 5", DeviceKind::Phone, true),

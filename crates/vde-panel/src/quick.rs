@@ -33,6 +33,7 @@ use crate::{
     faces::Faces,
     flight::{Antennas, Flight},
     menus::entry,
+    phones::{self, Phones},
     playing::{Block, Sought},
     power, words,
 };
@@ -58,6 +59,7 @@ pub enum Page {
     Wifi,
     Tunnels,
     Bluetooth,
+    Phone,
     Sound,
     Power,
 }
@@ -88,6 +90,7 @@ pub struct Seen<'a> {
     pub profiles: Option<&'a PowerProfiles>,
     pub air: &'a Air,
     pub teeth: &'a Teeth,
+    pub phones: &'a Phones,
     pub playing: &'a [Playing],
     pub faces: Option<&'a Faces>,
     pub is_quiet: bool,
@@ -145,6 +148,7 @@ impl Page {
             Self::Wifi => "wifi",
             Self::Tunnels => "tunnels",
             Self::Bluetooth => "bluetooth",
+            Self::Phone => "phone",
             Self::Sound => "sound",
             Self::Power => "power",
         }
@@ -272,6 +276,15 @@ impl Quick {
                 "bluetooth",
                 seen.teeth
                     .page(back(), Message::OpenTheSettings("Bluetooth")),
+            )]),
+
+            Page::Phone => Element::stacked(vec![arriving(
+                "phone",
+                phones::page(
+                    seen.phones.devices(),
+                    back(),
+                    Message::OpenTheSettings(config::Page::Phones.id()),
+                ),
             )]),
 
             Page::Sound => {
@@ -437,6 +450,7 @@ impl Quick {
                 .state()
                 .map(|_| bluetooth_tile(seen.teeth, named())),
             QuickTile::Tunnels => antennas.wifi.and_then(|_| tunnels_tile(seen.air, named())),
+            QuickTile::Phone => phones::tile(seen.phones.devices(), named()),
 
             QuickTile::Airplane => antennas.are_any().then(|| {
                 let is_on = self.flight.is_on(antennas);
@@ -599,6 +613,7 @@ fn menu_of_a_tile(tile: QuickTile) -> Menus<Message> {
             QuickTile::Network => Some(config::Page::Network),
             QuickTile::Bluetooth => Some(config::Page::Bluetooth),
             QuickTile::Tunnels => Some(config::Page::Vpn),
+            QuickTile::Phone => Some(config::Page::Phones),
             QuickTile::NightLight => Some(config::Page::Screens),
             QuickTile::Quiet => Some(config::Page::Notifications),
             QuickTile::StaysLit => Some(config::Page::Rest),
@@ -914,7 +929,8 @@ mod tests {
     };
 
     use super::{
-        Asked, Night, Page, Quick, Seen, listening, menu_of_a_tile, menu_of_the_page, volume,
+        Asked, Night, Page, Phones, Quick, Seen, listening, menu_of_a_tile, menu_of_the_page,
+        volume,
     };
     use crate::Message;
 
@@ -923,6 +939,7 @@ mod tests {
         network: Option<Network>,
         air: Air,
         teeth: Teeth,
+        phones: Phones,
         playing: Vec<Playing>,
         now: Instant,
         settings: Settings,
@@ -935,6 +952,7 @@ mod tests {
                 network: None,
                 air: Air::default(),
                 teeth: Teeth::default(),
+                phones: Phones::default(),
                 playing: Vec::new(),
                 now: Instant::now(),
                 settings: Settings::default(),
@@ -949,6 +967,7 @@ mod tests {
                 profiles: None,
                 air: &self.air,
                 teeth: &self.teeth,
+                phones: &self.phones,
                 playing: &self.playing,
                 faces: None,
                 is_quiet: false,

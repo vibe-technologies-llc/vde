@@ -87,6 +87,12 @@ class AppPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_PRESENTATION_VOLUME_KEYS, enabled).apply()
     }
 
+    fun pauseMediaDuringCalls(): Boolean = prefs.getBoolean(KEY_PAUSE_MEDIA_DURING_CALLS, true)
+
+    fun setPauseMediaDuringCalls(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PAUSE_MEDIA_DURING_CALLS, enabled).apply()
+    }
+
     fun clearAll() {
         prefs.edit().clear().apply()
     }
@@ -98,5 +104,6 @@ class AppPreferences(context: Context) {
         private const val KEY_TOUCHPAD_SPEED = "touchpad_speed"
         private const val KEY_TOUCHPAD_NATURAL_SCROLL = "touchpad_natural_scroll"
         private const val KEY_PRESENTATION_VOLUME_KEYS = "presentation_volume_keys"
+        private const val KEY_PAUSE_MEDIA_DURING_CALLS = "pause_media_during_calls"
     }
 }
