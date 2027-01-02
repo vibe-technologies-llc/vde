@@ -344,7 +344,7 @@ impl Shell {
         }
     }
 
-    fn size_drawn(&self, toplevel: &Toplevel) -> Option<Size> {
+    pub(super) fn size_drawn(&self, toplevel: &Toplevel) -> Option<Size> {
         toplevel
             .geometry
             .map(|geometry| geometry.size)

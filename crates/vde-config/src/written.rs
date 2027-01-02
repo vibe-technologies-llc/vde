@@ -1192,6 +1192,10 @@ impl Settings {
                     "turns-light-to-dark",
                     unless_usual(&chosen.turns_light_to_dark, &usual.turns_light_to_dark),
                 ),
+                (
+                    "follows-the-focus",
+                    unless_usual(&chosen.follows_the_focus, &usual.follows_the_focus),
+                ),
             ],
         );
     }
@@ -2821,6 +2825,7 @@ mod tests {
                 magnifier: Magnifier {
                     shape: MagnifierShape::PartOfTheScreen,
                     turns_light_to_dark: true,
+                    follows_the_focus: false,
                 },
                 hearing: Hearing {
                     is_mono: true,

@@ -534,6 +534,10 @@ impl Shell {
     }
 
     pub(super) fn heed_a_key(&mut self, code: u16, is_pressed: bool, time: u32) {
+        if is_pressed {
+            self.focus.keyed();
+        }
+
         if let Some(surface) = self.seat.typed_into.filter(|_| is_pressed) {
             self.feel_the_pulse_of(surface);
         }
@@ -752,6 +756,7 @@ impl Shell {
         }
 
         self.seat.typed_into = wanted;
+        self.focus.forget_the_report();
 
         if let Some(wanted) = wanted {
             self.gives_all_keys_to(wanted);
@@ -1327,6 +1332,10 @@ impl Shell {
     }
 
     pub(super) fn click(&mut self, code: u16, is_pressed: bool, time: u32) {
+        if is_pressed {
+            self.focus.clicked(self.now);
+        }
+
         if self.is_dragging() && !self.is_x11_dragging() {
             self.click_while_dragging(code, is_pressed, time);
             return;

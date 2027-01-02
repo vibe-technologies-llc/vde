@@ -19,6 +19,7 @@ mod family;
 mod filling;
 mod films;
 mod flashing;
+mod focus;
 mod following;
 mod frames;
 mod full_desk;
@@ -225,6 +226,7 @@ struct Heard {
     over: Vec<&'static str>,
     asked_keys: Vec<asked_keys::Asked>,
     read: Vec<reader::Read>,
+    focus_wanted: Vec<bool>,
     from_remote: Vec<remote::Told>,
     told_remotes: Vec<u32>,
     told_layouts: Vec<u32>,

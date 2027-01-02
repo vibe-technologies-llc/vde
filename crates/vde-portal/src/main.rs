@@ -6,6 +6,7 @@ mod controlling;
 mod eis;
 mod error;
 mod files;
+mod focus;
 mod keys;
 mod leave;
 mod looks;
@@ -39,6 +40,7 @@ use zbus::{block_on, connection::Builder};
 
 use crate::{
     error::Result,
+    focus::Focus,
     keys::Keys,
     looks::Looks,
     mice::Mice,
@@ -93,6 +95,10 @@ fn done() -> Result<()> {
     let reading = Reading::over(&bus, Finds::HERE)?;
 
     reading.hears_the_compositor();
+
+    let focus = Focus::over(&bus);
+
+    focus.hears_the_compositor();
 
     service::tells_of_changes(
         &bus,

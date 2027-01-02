@@ -472,10 +472,20 @@ impl Server {
     fn look_through_the_lens(&mut self) {
         let now = now();
         let shell = &mut self.wayland.shell;
-        let pointer = shell.pointer().map(|pointer| pointer.exactly_at.into());
+        let is_needed = self.lens.is_needed(now);
 
-        let caret = self.lens.is_needed(now).then(|| shell.caret()).flatten();
-        let looked = self.lens.looks(pointer, caret, |at| shell.area_at(at), now);
+        shell.wants_the_focus(is_needed && self.settings.ease.magnifier.follows_the_focus);
+
+        let pointer = shell.pointer().map(|pointer| pointer.exactly_at.into());
+        let caret = is_needed.then(|| shell.caret()).flatten();
+        let focus = is_needed
+            .then(|| shell.reported_focus())
+            .flatten()
+            .map(|reported| (reported.area, reported.serial));
+
+        let looked = self
+            .lens
+            .looks(pointer, caret, focus, |at| shell.area_at(at), now);
 
         for graphics in &mut self.graphics {
             graphics.look_through(looked, shell);

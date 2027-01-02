@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="vde_shell_v1">
-  <interface name="vde_shell_v1" version="6">
+  <interface name="vde_shell_v1" version="7">
     <description summary="places the parts of the desktop shell">
       Offered only to the processes the session started as parts of the shell. Each part is a client of its
       own, and one that goes away takes nothing with it but its own surfaces.
@@ -242,6 +242,34 @@
       <description summary="hears who records or shares a screen or a window, and ends one of them alone"/>
       <arg name="id" type="new_id" interface="vde_films_v1"/>
     </request>
+    <request name="get_focus" since="7">
+      <description summary="becomes the part that tells the magnifier where the keyboard focus lies">
+        One that asks later takes the place of the one before.
+      </description>
+      <arg name="id" type="new_id" interface="vde_focus_v1"/>
+    </request>
+  </interface>
+  <interface name="vde_focus_v1" version="1">
+    <description summary="tells the magnifier where the keyboard focus lies">
+      The compositor says when it wants to hear of focus, only while the magnifier is enlarging and follows the focus.
+      Extents are counted in logical pixels relative to the window that has the focus, and are heeded only when the
+      process matches that window.
+    </description>
+    <request name="destroy" type="destructor">
+      <description summary="tells of focus no more"/>
+    </request>
+    <request name="focused">
+      <description summary="tells where the focused control lies within its window"/>
+      <arg name="process" type="int" summary="PID of the program on the accessibility bus"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+    <event name="wanted">
+      <description summary="says whether the magnifier wants to hear of keyboard focus"/>
+      <arg name="is_wanted" type="uint" summary="1 while the magnifier is enlarging and follows the focus"/>
+    </event>
   </interface>
   <interface name="vde_unanswering_v1" version="1">
     <description summary="says which window of a program that does not answer the person wants to be rid of">

@@ -107,6 +107,11 @@ pub fn fill(sheet: &mut Sheet) {
             words::ease_magnifier_dark_about(),
             |settings| &mut settings.ease.magnifier.turns_light_to_dark,
         ),
+        sheet.switch(
+            words::ease_magnifier_focus(),
+            words::ease_magnifier_focus_about(),
+            |settings| &mut settings.ease.magnifier.follows_the_focus,
+        ),
     ];
 
     let magnifier = shape
@@ -233,4 +238,39 @@ fn waits(sheet: &mut Sheet, (name, about): (&str, &str), lens: impl Lens<u32>) -
         },
         lens,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use vde_config::Settings;
+
+    use super::fill;
+    use crate::{
+        sheet::{Body, Sheet},
+        words,
+    };
+
+    #[test]
+    fn follow_the_keyboard_focus_is_in_the_magnifier_group_and_found_by_search() {
+        let settings = Settings::default();
+        let mut sheet = Sheet::of(&settings);
+
+        fill(&mut sheet);
+
+        let magnifier = sheet
+            .groups
+            .iter()
+            .find(|group| group.name == words::ease_group_magnifier())
+            .unwrap();
+        let sought = ["keyboard".to_owned(), "focus".to_owned()];
+        let Body::Rows(rows) = &magnifier.body else {
+            panic!("expected rows");
+        };
+        let row = rows
+            .iter()
+            .find(|row| row.name == words::ease_magnifier_focus())
+            .unwrap();
+
+        assert!(row.is_about(&sought));
+    }
 }

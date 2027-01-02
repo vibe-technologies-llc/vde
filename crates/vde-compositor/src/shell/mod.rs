@@ -25,6 +25,7 @@ mod filling;
 mod filmed;
 mod films;
 pub(crate) mod flashing;
+mod focus;
 mod following;
 mod frames;
 mod gamma;
@@ -227,6 +228,7 @@ use self::{
     filmed::FilmFrame,
     films::Films,
     flashing::Flashing,
+    focus::Focus,
     following::Following,
     frames::Frames,
     gamma::Gamma,
@@ -422,6 +424,7 @@ pub struct Shell {
     knobs: Option<VdeKnobsV1>,
     asked_keys: Option<AskedKeys>,
     reader: Reader,
+    focus: Focus,
     remotes: Remotes,
     elsewhere: Elsewhere,
     asking: Asking,
@@ -540,7 +543,7 @@ impl Shell {
         const FILMS: u32 = 2;
         const ASKING: u32 = 3;
         const PASSES: u32 = 2;
-        const SHELL: u32 = 6;
+        const SHELL: u32 = 7;
         const LOOKOUT: u32 = 6;
         const REGIONS: u32 = 2;
         const IDLE: u32 = 2;
@@ -647,6 +650,7 @@ impl Shell {
             knobs: None,
             asked_keys: None,
             reader: Reader::default(),
+            focus: Focus::default(),
             remotes: Remotes::default(),
             elsewhere: Elsewhere::default(),
             asking: Asking::default(),

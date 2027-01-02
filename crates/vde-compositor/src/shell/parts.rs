@@ -1572,6 +1572,10 @@ impl Dispatch<VdeShellV1, ()> for Shell {
                 shell.reader.is_heard_by(data.init(id, ()));
             }
 
+            vde_shell_v1::Request::GetFocus { id } => {
+                shell.focus.is_heard_by(data.init(id, ()));
+            }
+
             vde_shell_v1::Request::GetCaptures { id } => {
                 let made = data.init(id, ());
 

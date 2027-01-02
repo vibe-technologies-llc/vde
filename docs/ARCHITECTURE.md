@@ -3333,6 +3333,31 @@ keys from the keyboard.
     light the shader has before the matrix of the screen, and so before the filters for weak eyes and the night light, which
     are made for what reaches the eyes: turned afterwards, what a filter moved into a channel to make it tell apart would be
     turned back into darkness.
+  - **Keyboard focus** (`[ease.magnifier] follows-the-focus`, on by default) is heard over AT-SPI2 by `vde-portal` (`focus.rs`),
+    and only while the magnifier is enlarging and that setting is on. The compositor tells `vde-portal` when to listen over
+    `vde_focus_v1` (a part of `vde_shell_v1`, offered to shell parts alone). While wanted, `vde-portal` reads and switches on
+    `org.a11y.Status.IsEnabled` (never `ScreenReaderEnabled`, so programs do not think a screen reader runs), connects to the
+    accessibility bus, registers `object:state-changed:focused` and listens for `StateChanged("focused", 1)`. As soon as the
+    magnifier returns to usual size, the setting is turned off or the compositor goes away, it drops the accessibility bus
+    connection and puts `IsEnabled` back to what it was, unless a screen reader came meanwhile. Every bus call has a deadline, replies are bounded and checked as from
+    a stranger, and a program that floods is coalesced to at most once per frame (16 ms) with its last word so nobody waits on
+    it. For each focus event `vde-portal` queries the sender's PID and `org.a11y.atspi.Component.GetExtents(ATSPI_COORD_TYPE_WINDOW)`.
+    The compositor checks that the PID owns the focused surface, places the extents relative to the focused window's content area
+    (`picture`, excluding server-side title bars and client-side shadow margins) and cuts them to the window. In `Lens`, the newest
+    of pointer moved by hand, caret and focus wins; a focus change right after a pointer click does not pull the view away until a
+    key is pressed or the brief click grace ends; a focus already in sight whole moves nothing; a focus larger than the view shows
+    its beginning; and it glides as for the caret or jumps when animations are off, across all three shapes. VDE's own windows
+    (`vde-toolkit`) go the same way through `vde-aloud`, with no second path.
+    - *Window-relative extents across toolkits*: GTK 4 (`gtk/a11y/gtkatspiutils.c`, `gtk/gtkwidget.c`) sums accessible bounds up to
+      the root `GtkWindow`, whose border box excludes client-side shadow margins (`xdg_surface` window geometry). Qt 6
+      (`src/gui/accessible/linux/atspiadaptor.cpp`) subtracts `getWindow(interface)->rect().topLeft()`, which is `QWindow::geometry()`
+      (content area without shadows or server title bar). Chromium (`ui/accessibility/platform/ax_platform_node_auralinux.cc`)
+      subtracts `GetParentFrameOriginInScreenCoordinates()` in DIPs (visible window geometry without shadow margins). `vde-aloud`
+      reports bounds relative to the window content area as well. GTK 3 (`gtk/a11y/gtkwidgetaccessible.c`) subtracts
+      `gdk_window_get_origin` of `gdk_window_get_toplevel`, so on CSD windows its extents are offset by the shadow margin. X11
+      windows match by `_NET_WM_PID` when present and scale extents by X11 density; X11 programs without `_NET_WM_PID` or with
+      nested X11 child windows that do not match the toplevel are not followed. Nor is a program in a sandbox whose line to the
+      accessibility bus is carried by another process, such as `xdg-dbus-proxy` of Flatpak, as the bus then names that one.
 
 ## Frames
 

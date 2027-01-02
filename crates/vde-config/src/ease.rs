@@ -30,11 +30,22 @@ pub enum MagnifierShape {
     PartOfTheScreen,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Magnifier {
     pub shape: MagnifierShape,
     pub turns_light_to_dark: bool,
+    pub follows_the_focus: bool,
+}
+
+impl Default for Magnifier {
+    fn default() -> Self {
+        Self {
+            shape: MagnifierShape::default(),
+            turns_light_to_dark: false,
+            follows_the_focus: true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -146,31 +157,50 @@ mod tests {
         assert_eq!(settings.ease.magnifier, Magnifier::default());
         assert_eq!(settings.ease.magnifier.shape, MagnifierShape::WholeScreen);
         assert!(!settings.ease.magnifier.turns_light_to_dark);
+        assert!(settings.ease.magnifier.follows_the_focus);
         assert!(skipped.is_empty(), "{skipped:?}");
     }
 
     #[test]
     fn a_shape_and_dark_for_light_are_read_and_strange_values_fall_back_to_the_usual() {
-        let (settings, _) =
-            read("[ease.magnifier]\nshape = \"part-of-the-screen\"\nturns-light-to-dark = true\n");
+        let (settings, _) = read(
+            "[ease.magnifier]\nshape = \"part-of-the-screen\"\nturns-light-to-dark = true\nfollows-the-focus = false\n",
+        );
 
         assert_eq!(
             settings.ease.magnifier,
             Magnifier {
                 shape: MagnifierShape::PartOfTheScreen,
                 turns_light_to_dark: true,
+                follows_the_focus: false,
             }
         );
 
+        let written = settings.edited(Path::new("settings.toml"), "").unwrap();
+        let (reread, skipped) = read(&written);
+
+        assert_eq!(reread.ease.magnifier, settings.ease.magnifier);
+        assert!(skipped.is_empty(), "{skipped:?}");
+
+        let usual = Settings::default()
+            .edited(Path::new("settings.toml"), "")
+            .unwrap();
+
+        assert!(!usual.contains("follows-the-focus"), "{usual}");
+
         let (settings, skipped) = read(
-            "[ease]\ncolours = \"grey\"\n\n[ease.magnifier]\nshape = \"hexagon\"\nturns-light-to-dark = 3\n",
+            "[ease]\ncolours = \"grey\"\n\n[ease.magnifier]\nshape = \"hexagon\"\nturns-light-to-dark = 3\nfollows-the-focus = \"sometimes\"\n",
         );
 
         assert_eq!(settings.ease.magnifier, Magnifier::default());
         assert_eq!(settings.ease.colours, crate::Colours::Grey);
         assert_eq!(
             skipped,
-            ["ease.magnifier.shape", "ease.magnifier.turns-light-to-dark"]
+            [
+                "ease.magnifier.follows-the-focus",
+                "ease.magnifier.shape",
+                "ease.magnifier.turns-light-to-dark",
+            ]
         );
     }
 

@@ -27,13 +27,23 @@ pub struct Looked {
     pub line: [f32; 3],
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Followed {
+    #[default]
+    Pointer,
+    Caret,
+    Focus,
+}
+
 #[derive(Debug, Default)]
 pub struct Lens {
     doublings: Glide,
     is_at_once: bool,
     pointer: Option<(f64, f64)>,
     caret: Option<(f64, f64)>,
-    follows_the_caret: bool,
+    focus: Option<(Rect, u64)>,
+    focus_toward: Option<(f64, f64)>,
+    followed: Followed,
     is_looked_through: bool,
     away: [Glide; 2],
     magnifier: Magnifier,
@@ -187,32 +197,60 @@ impl Lens {
         &mut self,
         pointer: Option<(f64, f64)>,
         caret: Option<(f64, f64)>,
+        focus: Option<(Rect, u64)>,
         screen_at: impl Fn((f64, f64)) -> Option<Rect>,
         now: Duration,
     ) -> Option<Looked> {
         let was_at = self.looks_toward();
+        let was_followed = self.followed;
 
         let has_the_pointer_moved = self.pointer != pointer;
         let has_the_caret_moved = self.is_looked_through && caret.is_some() && self.caret != caret;
+        let has_the_focus_moved = self.is_looked_through
+            && self.magnifier.follows_the_focus
+            && focus.is_some()
+            && self.focus != focus;
 
         self.pointer = pointer;
         self.caret = caret;
+        self.focus = focus;
         self.is_looked_through = self.is_needed(now);
 
         if !self.is_looked_through {
-            self.follows_the_caret = false;
+            self.followed = Followed::Pointer;
+            self.focus_toward = None;
             self.away = [Glide::default(); 2];
             self.lies_below = false;
             return None;
         }
 
-        let follows_the_caret = caret.is_some()
-            && !has_the_pointer_moved
-            && (has_the_caret_moved || self.follows_the_caret);
-        let jumps =
-            follows_the_caret && has_the_caret_moved || follows_the_caret != self.follows_the_caret;
+        if self.followed == Followed::Caret && caret.is_none() {
+            self.followed = Followed::Pointer;
+        }
 
-        self.follows_the_caret = follows_the_caret;
+        if self.followed == Followed::Focus && !self.magnifier.follows_the_focus {
+            self.followed = Followed::Pointer;
+            self.focus_toward = None;
+        }
+
+        let mut focus_moved_the_view = false;
+
+        if has_the_pointer_moved {
+            self.followed = Followed::Pointer;
+        } else if has_the_caret_moved {
+            self.followed = Followed::Caret;
+        } else if has_the_focus_moved
+            && let Some((area, _)) = focus
+            && let Some(target) = self.aim_at_focus(area, was_at, &screen_at, now)
+        {
+            self.followed = Followed::Focus;
+            self.focus_toward = Some(target);
+            focus_moved_the_view = true;
+        }
+
+        let jumps = (self.followed == Followed::Caret && has_the_caret_moved)
+            || focus_moved_the_view
+            || self.followed != was_followed;
 
         let toward = self.looks_toward()?;
 
@@ -242,6 +280,67 @@ impl Lens {
         })
     }
 
+    fn aim_at_focus(
+        &self,
+        area: Rect,
+        was_at: Option<(f64, f64)>,
+        screen_at: &impl Fn((f64, f64)) -> Option<Rect>,
+        now: Duration,
+    ) -> Option<(f64, f64)> {
+        let centre = (
+            f64::from(area.origin.x) + f64::from(area.size.width) / 2.0,
+            f64::from(area.origin.y) + f64::from(area.size.height) / 2.0,
+        );
+        let Some(screen) = screen_at(centre)
+            .or_else(|| screen_at((f64::from(area.origin.x), f64::from(area.origin.y))))
+        else {
+            return Some(centre);
+        };
+
+        let enlarges = self.doublings.to.max(self.doublings.at(now)).exp2();
+        let origin = [f64::from(screen.origin.x), f64::from(screen.origin.y)];
+        let size = [f64::from(screen.size.width), f64::from(screen.size.height)];
+        let local = [
+            f64::from(area.origin.x) - origin[0],
+            f64::from(area.origin.y) - origin[1],
+            f64::from(area.size.width),
+            f64::from(area.size.height),
+        ];
+
+        if let Some(was_at) = was_at
+            && screen_at(was_at) == Some(screen)
+        {
+            let view = view_on(screen, was_at, enlarges, self.magnifier.shape);
+            let fits_in_view = local[0] >= view[0] - 0.5
+                && local[0] + local[2] <= view[2] + 0.5
+                && local[1] >= view[1] - 0.5
+                && local[1] + local[3] <= view[3] + 0.5;
+
+            if fits_in_view {
+                return None;
+            }
+        }
+
+        let [vw, vh] = view_size_on(size, enlarges, self.magnifier.shape);
+        let desired_x = if local[2] > vw {
+            local[0].clamp(0.0, (size[0] - vw).max(0.0))
+        } else {
+            (local[0] + local[2] / 2.0 - vw / 2.0).clamp(0.0, (size[0] - vw).max(0.0))
+        };
+        let desired_y = if local[3] > vh {
+            local[1].clamp(0.0, (size[1] - vh).max(0.0))
+        } else {
+            (local[1] + local[3] / 2.0 - vh / 2.0).clamp(0.0, (size[1] - vh).max(0.0))
+        };
+
+        Some(toward_for_view(
+            screen,
+            [desired_x, desired_y],
+            enlarges,
+            self.magnifier.shape,
+        ))
+    }
+
     fn parts_the_screen(
         &mut self,
         toward: (f64, f64),
@@ -268,10 +367,116 @@ impl Lens {
     }
 
     fn looks_toward(&self) -> Option<(f64, f64)> {
-        self.caret
-            .filter(|_| self.follows_the_caret)
-            .or(self.pointer)
+        match self.followed {
+            Followed::Pointer => self.pointer,
+            Followed::Caret => self.caret.or(self.pointer),
+            Followed::Focus => self.focus_toward.or(self.pointer),
+        }
     }
+}
+
+fn view_size_on(size: [f64; 2], enlarges: f64, shape: MagnifierShape) -> [f64; 2] {
+    match shape {
+        MagnifierShape::WholeScreen => [size[0] / enlarges, size[1] / enlarges],
+
+        MagnifierShape::Lens => [
+            LENS_AT_MOST[0].min(size[0] / 2.0) / enlarges,
+            LENS_AT_MOST[1].min(size[1] / 2.0) / enlarges,
+        ],
+
+        MagnifierShape::PartOfTheScreen => [size[0] / enlarges, (size[1] / 3.0) / enlarges],
+    }
+}
+
+fn view_on(screen: Rect, toward: (f64, f64), enlarges: f64, shape: MagnifierShape) -> [f64; 4] {
+    let origin = [f64::from(screen.origin.x), f64::from(screen.origin.y)];
+    let size = [f64::from(screen.size.width), f64::from(screen.size.height)];
+
+    let at = [
+        (toward.0 - origin[0]).clamp(0.0, size[0]),
+        (toward.1 - origin[1]).clamp(0.0, size[1]),
+    ];
+    let keeps = 1.0 - enlarges.recip();
+    let [vw, vh] = view_size_on(size, enlarges, shape);
+
+    let [vx0, vy0] = match shape {
+        MagnifierShape::WholeScreen => [at[0] * keeps, at[1] * keeps],
+
+        MagnifierShape::Lens => {
+            let lens = [
+                LENS_AT_MOST[0].min(size[0] / 2.0),
+                LENS_AT_MOST[1].min(size[1] / 2.0),
+            ];
+            let left = (at[0] - lens[0] / 2.0).clamp(0.0, size[0] - lens[0]);
+            let top = (at[1] - lens[1] / 2.0).clamp(0.0, size[1] - lens[1]);
+
+            [
+                at[0] * keeps + left / enlarges,
+                at[1] * keeps + top / enlarges,
+            ]
+        }
+
+        MagnifierShape::PartOfTheScreen => [
+            (at[0] - vw / 2.0).clamp(0.0, (size[0] - vw).max(0.0)),
+            (at[1] - vh / 2.0).clamp(0.0, (size[1] - vh).max(0.0)),
+        ],
+    };
+
+    [vx0, vy0, vx0 + vw, vy0 + vh]
+}
+
+fn toward_for_view(
+    screen: Rect,
+    view_origin: [f64; 2],
+    enlarges: f64,
+    shape: MagnifierShape,
+) -> (f64, f64) {
+    let origin = [f64::from(screen.origin.x), f64::from(screen.origin.y)];
+    let size = [f64::from(screen.size.width), f64::from(screen.size.height)];
+    let keeps = 1.0 - enlarges.recip();
+
+    if keeps <= 1e-9 {
+        return (origin[0] + view_origin[0], origin[1] + view_origin[1]);
+    }
+
+    let [vw, vh] = view_size_on(size, enlarges, shape);
+
+    let [at_x, at_y] = match shape {
+        MagnifierShape::WholeScreen => [
+            (view_origin[0] / keeps).clamp(0.0, size[0]),
+            (view_origin[1] / keeps).clamp(0.0, size[1]),
+        ],
+
+        MagnifierShape::Lens => {
+            let axis = |v: f64, s: f64, cap: f64| {
+                let lens = cap.min(s / 2.0);
+                let low = (lens / 2.0) * keeps;
+                let high = s - lens / 2.0 - lens / (2.0 * enlarges);
+
+                let at = if v <= low {
+                    v / keeps
+                } else if v >= high {
+                    (v - (s - lens) / enlarges) / keeps
+                } else {
+                    v + lens / (2.0 * enlarges)
+                };
+
+                at.clamp(0.0, s)
+            };
+
+            [
+                axis(view_origin[0], size[0], LENS_AT_MOST[0]),
+                axis(view_origin[1], size[1], LENS_AT_MOST[1]),
+            ]
+        }
+
+        MagnifierShape::PartOfTheScreen => [
+            (view_origin[0] + vw / 2.0).clamp(0.0, size[0]),
+            (view_origin[1] + vh / 2.0).clamp(0.0, size[1]),
+        ],
+    };
+
+    (origin[0] + at_x, origin[1] + at_y)
 }
 
 #[cfg(test)]
@@ -298,12 +503,12 @@ mod tests {
     fn it_grows_smoothly_to_a_limit_and_is_gone_at_the_usual_size() {
         let mut lens = Lens::default();
 
-        assert_eq!(lens.looks(POINTER, None, nowhere, after(0)), None);
+        assert_eq!(lens.looks(POINTER, None, None, nowhere, after(0)), None);
 
         lens.enlarges_by(2.0, after(0));
 
         let halfway = lens
-            .looks(POINTER, None, nowhere, LASTS / 2)
+            .looks(POINTER, None, None, nowhere, LASTS / 2)
             .unwrap()
             .enlarges;
 
@@ -311,7 +516,7 @@ mod tests {
         assert!(lens.is_gliding(LASTS / 2));
         assert!(!lens.is_gliding(after(1)));
         assert_eq!(
-            lens.looks(POINTER, None, nowhere, after(1))
+            lens.looks(POINTER, None, None, nowhere, after(1))
                 .unwrap()
                 .enlarges,
             2.0
@@ -320,7 +525,7 @@ mod tests {
         lens.enlarges_by(100.0, after(1));
 
         let largest = lens
-            .looks(POINTER, None, nowhere, after(2))
+            .looks(POINTER, None, None, nowhere, after(2))
             .unwrap()
             .enlarges;
 
@@ -328,8 +533,8 @@ mod tests {
 
         lens.shows_the_usual_size(after(2));
 
-        assert!(lens.looks(POINTER, None, nowhere, after(2)).is_some());
-        assert_eq!(lens.looks(POINTER, None, nowhere, after(3)), None);
+        assert!(lens.looks(POINTER, None, None, nowhere, after(2)).is_some());
+        assert_eq!(lens.looks(POINTER, None, None, nowhere, after(3)), None);
         assert!(!lens.is_gliding(after(3)));
     }
 
@@ -340,11 +545,13 @@ mod tests {
         lens.enlarges_by(2.0, after(0));
 
         assert_eq!(
-            lens.looks(POINTER, None, nowhere, after(1)).unwrap().at,
+            lens.looks(POINTER, None, None, nowhere, after(1))
+                .unwrap()
+                .at,
             (100.0, 50.0)
         );
         assert_eq!(
-            lens.looks(Some((300.0, 80.0)), None, nowhere, after(1))
+            lens.looks(Some((300.0, 80.0)), None, None, nowhere, after(1))
                 .unwrap()
                 .at,
             (300.0, 80.0)
@@ -375,25 +582,27 @@ mod tests {
         let caret = Some((500.0, 400.0));
 
         lens.enlarges_by(2.0, after(0));
-        lens.looks(POINTER, None, nowhere, after(1));
+        lens.looks(POINTER, None, None, nowhere, after(1));
 
-        let first = lens.looks(POINTER, caret, nowhere, after(1)).unwrap();
+        let first = lens.looks(POINTER, caret, None, nowhere, after(1)).unwrap();
 
         assert_eq!(first.at, (100.0, 50.0));
         assert_eq!(first.toward, (500.0, 400.0));
         assert_eq!(
-            lens.looks(POINTER, caret, nowhere, after(2)).unwrap().at,
+            lens.looks(POINTER, caret, None, nowhere, after(2))
+                .unwrap()
+                .at,
             (500.0, 400.0)
         );
 
         let back = lens
-            .looks(Some((110.0, 50.0)), caret, nowhere, after(2))
+            .looks(Some((110.0, 50.0)), caret, None, nowhere, after(2))
             .unwrap();
 
         assert_eq!(back.toward, (110.0, 50.0));
         assert_eq!(back.at, (500.0, 400.0));
         assert_eq!(
-            lens.looks(Some((110.0, 50.0)), caret, nowhere, after(3))
+            lens.looks(Some((110.0, 50.0)), caret, None, nowhere, after(3))
                 .unwrap()
                 .at,
             (110.0, 50.0)
@@ -409,7 +618,7 @@ mod tests {
 
         assert!(!lens.is_gliding(after(0)));
         assert_eq!(
-            lens.looks(POINTER, None, nowhere, after(0))
+            lens.looks(POINTER, None, None, nowhere, after(0))
                 .unwrap()
                 .enlarges,
             2.0
@@ -423,6 +632,7 @@ mod tests {
             Magnifier {
                 shape,
                 turns_light_to_dark: false,
+                follows_the_focus: true,
             },
             [0.5; 3],
         );
@@ -445,7 +655,7 @@ mod tests {
     fn glass_at(lens: &mut Lens, screens: &[Rect], screen: Rect, at: (f64, f64)) -> Option<Glass> {
         let scale = Scale::nearest(1.0).unwrap();
 
-        lens.looks(Some(at), None, screens_of(screens), after(1))?
+        lens.looks(Some(at), None, None, screens_of(screens), after(1))?
             .glass_on(screen, scale)
     }
 
@@ -478,7 +688,7 @@ mod tests {
                 let mut lens = shaped(MagnifierShape::Lens);
 
                 let glass = lens
-                    .looks(Some(at), None, nowhere, after(1))
+                    .looks(Some(at), None, None, nowhere, after(1))
                     .unwrap()
                     .glass_on(screen, scale)
                     .unwrap();
@@ -525,20 +735,20 @@ mod tests {
         let pointer = Some((600.0, 500.0));
         let caret = Some((1300.0, 700.0));
 
-        let first = lens.looks(pointer, None, nowhere, after(2)).unwrap();
+        let first = lens.looks(pointer, None, None, nowhere, after(2)).unwrap();
 
         assert_eq!(middle(first), [600.0, 500.0]);
 
-        let writing = lens.looks(pointer, caret, nowhere, after(2)).unwrap();
+        let writing = lens.looks(pointer, caret, None, nowhere, after(2)).unwrap();
 
         assert_eq!(middle(writing), [600.0, 500.0]);
 
-        let halfway = lens.looks(pointer, caret, nowhere, after(2) + LASTS / 2);
+        let halfway = lens.looks(pointer, caret, None, nowhere, after(2) + LASTS / 2);
         let [across, _] = middle(halfway.unwrap());
 
         assert!(across > 600.0 && across < 1300.0, "{across}");
 
-        let there = lens.looks(pointer, caret, nowhere, after(4)).unwrap();
+        let there = lens.looks(pointer, caret, None, nowhere, after(4)).unwrap();
 
         assert_eq!(middle(there), [1300.0, 700.0]);
     }
@@ -608,7 +818,7 @@ mod tests {
         let pointer = Some((600.0, 800.0));
 
         let below = |lens: &mut Lens, pointer, caret| {
-            lens.looks(pointer, caret, screens_of(&screens), after(1))
+            lens.looks(pointer, caret, None, screens_of(&screens), after(1))
                 .unwrap()
                 .lies_below
         };
@@ -635,7 +845,13 @@ mod tests {
             let mut lens = shaped(shape);
 
             let looked = lens
-                .looks(Some((1600.0, 400.0)), None, screens_of(&screens), after(1))
+                .looks(
+                    Some((1600.0, 400.0)),
+                    None,
+                    None,
+                    screens_of(&screens),
+                    after(1),
+                )
                 .unwrap();
 
             assert!(looked.glass_on(screens[0], scale).is_none());
@@ -645,7 +861,7 @@ mod tests {
         let mut lens = shaped(MagnifierShape::PartOfTheScreen);
 
         let mut below = |at| {
-            lens.looks(Some(at), None, screens_of(&screens), after(1))
+            lens.looks(Some(at), None, None, screens_of(&screens), after(1))
                 .unwrap()
                 .lies_below
         };
@@ -666,16 +882,215 @@ mod tests {
             Magnifier {
                 shape: MagnifierShape::WholeScreen,
                 turns_light_to_dark: true,
+                follows_the_focus: true,
             },
             [0.5; 3],
         );
         lens.enlarges_by(2.0, after(0));
 
-        let begins = lens.looks(POINTER, None, nowhere, after(0)).unwrap();
-        let grown = lens.looks(POINTER, None, nowhere, after(1)).unwrap();
+        let begins = lens.looks(POINTER, None, None, nowhere, after(0)).unwrap();
+        let grown = lens.looks(POINTER, None, None, nowhere, after(1)).unwrap();
 
         assert!(!begins.glass_on(screen, scale).unwrap().turns_light_to_dark);
         assert!(grown.glass_on(screen, scale).unwrap().turns_light_to_dark);
         assert_eq!(grown.glass_on(screen, scale).unwrap().within, None);
+    }
+
+    #[test]
+    fn the_newest_of_pointer_caret_and_focus_wins() {
+        let screens = [Rect::new(0, 0, 1600, 900)];
+        let mut lens = shaped(MagnifierShape::WholeScreen);
+        let pointer = Some((100.0, 100.0));
+        let focus_one = Some((Rect::new(1100, 600, 80, 30), 1));
+        let caret = Some((500.0, 300.0));
+        let focus_two = Some((Rect::new(1300, 700, 80, 30), 2));
+
+        let start = lens
+            .looks(pointer, None, None, screens_of(&screens), after(1))
+            .unwrap();
+
+        assert_eq!(start.toward, (100.0, 100.0));
+
+        let on_focus = lens
+            .looks(pointer, None, focus_one, screens_of(&screens), after(1))
+            .unwrap();
+
+        assert!(on_focus.toward.0 > 1000.0 && on_focus.toward.1 > 500.0);
+
+        let on_caret = lens
+            .looks(pointer, caret, focus_one, screens_of(&screens), after(1))
+            .unwrap();
+
+        assert_eq!(on_caret.toward, (500.0, 300.0));
+
+        let back_to_focus = lens
+            .looks(pointer, caret, focus_two, screens_of(&screens), after(1))
+            .unwrap();
+
+        assert!(back_to_focus.toward.0 > 1200.0 && back_to_focus.toward.1 > 600.0);
+
+        let back_to_pointer = lens
+            .looks(
+                Some((120.0, 100.0)),
+                caret,
+                focus_two,
+                screens_of(&screens),
+                after(1),
+            )
+            .unwrap();
+
+        assert_eq!(back_to_pointer.toward, (120.0, 100.0));
+    }
+
+    #[test]
+    fn a_focus_already_in_sight_whole_moves_nothing_in_every_shape() {
+        let screen = Rect::new(0, 0, 1600, 900);
+        let screens = [screen];
+
+        for shape in [
+            MagnifierShape::WholeScreen,
+            MagnifierShape::Lens,
+            MagnifierShape::PartOfTheScreen,
+        ] {
+            let mut lens = shaped(shape);
+            let pointer = Some((800.0, 450.0));
+
+            let before = lens
+                .looks(pointer, None, None, screens_of(&screens), after(1))
+                .unwrap();
+
+            let inside = Rect::new(790, 440, 20, 20);
+            let after_inside = lens
+                .looks(
+                    pointer,
+                    None,
+                    Some((inside, 1)),
+                    screens_of(&screens),
+                    after(1),
+                )
+                .unwrap();
+
+            assert_eq!(after_inside.toward, before.toward, "{shape:?}");
+            assert_eq!(after_inside.at, before.at, "{shape:?}");
+
+            let outside = Rect::new(1400, 750, 40, 30);
+            let after_outside = lens
+                .looks(
+                    pointer,
+                    None,
+                    Some((outside, 2)),
+                    screens_of(&screens),
+                    after(1),
+                )
+                .unwrap();
+
+            assert_ne!(after_outside.toward, before.toward, "{shape:?}");
+        }
+    }
+
+    #[test]
+    fn a_focus_larger_than_the_view_shows_its_beginning_in_every_shape() {
+        let screen = Rect::new(0, 0, 1600, 900);
+        let screens = [screen];
+
+        for shape in [
+            MagnifierShape::WholeScreen,
+            MagnifierShape::Lens,
+            MagnifierShape::PartOfTheScreen,
+        ] {
+            let mut lens = shaped(shape);
+            let pointer = Some((50.0, 50.0));
+
+            lens.looks(pointer, None, None, screens_of(&screens), after(1));
+
+            let large = Rect::new(400, 250, 900, 500);
+            let looked = lens
+                .looks(
+                    pointer,
+                    None,
+                    Some((large, 1)),
+                    screens_of(&screens),
+                    after(1),
+                )
+                .unwrap();
+            let view = super::view_on(screen, looked.toward, looked.enlarges, shape);
+
+            assert!((view[0] - 400.0).abs() < 1.0, "{shape:?} {view:?}");
+            assert!((view[1] - 250.0).abs() < 1.0, "{shape:?} {view:?}");
+        }
+    }
+
+    #[test]
+    fn focus_glides_when_animations_are_on_and_jumps_when_they_are_off() {
+        let screens = [Rect::new(0, 0, 1600, 900)];
+        let pointer = Some((100.0, 100.0));
+        let focus = Some((Rect::new(1200, 700, 80, 30), 1));
+
+        let mut gliding = shaped(MagnifierShape::WholeScreen);
+
+        gliding.moves_at_once(false);
+        gliding.looks(pointer, None, None, screens_of(&screens), after(2));
+
+        let starts = gliding
+            .looks(pointer, None, focus, screens_of(&screens), after(2))
+            .unwrap();
+        let mid = gliding
+            .looks(
+                pointer,
+                None,
+                focus,
+                screens_of(&screens),
+                after(2) + LASTS / 2,
+            )
+            .unwrap();
+        let ends = gliding
+            .looks(pointer, None, focus, screens_of(&screens), after(4))
+            .unwrap();
+
+        assert_eq!(starts.at, (100.0, 100.0));
+        assert!(mid.at.0 > 100.0 && mid.at.0 < ends.toward.0);
+        assert_eq!(ends.at, ends.toward);
+
+        let mut instant = shaped(MagnifierShape::WholeScreen);
+
+        instant.moves_at_once(true);
+        instant.looks(pointer, None, None, screens_of(&screens), after(2));
+
+        let jumped = instant
+            .looks(pointer, None, focus, screens_of(&screens), after(2))
+            .unwrap();
+
+        assert_eq!(jumped.at, jumped.toward);
+    }
+
+    #[test]
+    fn turning_off_follow_the_focus_ignores_focus_reports() {
+        let screens = [Rect::new(0, 0, 1600, 900)];
+        let mut lens = shaped(MagnifierShape::WholeScreen);
+
+        lens.is_made_as(
+            Magnifier {
+                shape: MagnifierShape::WholeScreen,
+                turns_light_to_dark: false,
+                follows_the_focus: false,
+            },
+            [0.5; 3],
+        );
+
+        let pointer = Some((100.0, 100.0));
+
+        lens.looks(pointer, None, None, screens_of(&screens), after(1));
+
+        let stayed = lens
+            .looks(
+                pointer,
+                None,
+                Some((Rect::new(1200, 700, 80, 30), 1)),
+                screens_of(&screens),
+                after(1),
+            )
+            .unwrap();
+
+        assert_eq!(stayed.toward, (100.0, 100.0));
     }
 }

@@ -14,6 +14,7 @@ mod error;
 mod event;
 mod film_frame;
 mod films;
+mod focus;
 mod gate;
 mod gift;
 mod given;
@@ -72,6 +73,7 @@ pub use crate::{
     event::{Can, Clipboard, Configured, Event, Pointed, PointerButton, Sides, States, Touched},
     film_frame::FilmFrame,
     films::{FilmEnder, FilmHere, FilmTime, FilmsHere},
+    focus::{Focus, FocusReport},
     gate::{Gate, Gated, Latch},
     gift::Gift,
     given::Files,
