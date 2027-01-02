@@ -1286,8 +1286,8 @@ every length, and a broken packet changes nothing. AirPods and some Beats name t
 is connected, and BlueZ finds the L2CAP channel over SDP and hands the open socket over, so it takes neither root, nor `unsafe`, nor another Bluetooth daemon. A UUID can be registered only
 once on the whole system, so the panel holds the line and tells the settings over `vde.Buds1` on the session bus, where a mode is chosen with `Choose` and another
 setting of the headphones with `Set`, by its identifier. What is asked for is sent in order, and of what waits only the newest of each setting. A device is tried five times for
-each time it connects, ever less often. A mode or a setting stands where it was wished until the device says what it took, and goes back after three seconds without an
-answer. A setting is offered only where the device tells of it. A mode is offered only where the device tells of one: adaptive where it tells how strong that is, and off where it
+each time it connects, ever less often. A mode or a setting stands where it was wished until the device says what it took. Without an answer for three seconds a mode goes back,
+and a setting stays as it was wished, since not every one is said to be answered for (conversation awareness is not). A setting is offered only where the device tells of it. A mode is offered only where the device tells of one: adaptive where it tells how strong that is, and off where it
 does not forbid it. Ears are told as the leading bud and the other one, and the bud that comes first among the batteries is taken for the one that leads.
 
 **What headphones leave to the host, the panel does** (`worn.rs` of `vde-panel`), so it happens with no settings window open. Headphones that hear

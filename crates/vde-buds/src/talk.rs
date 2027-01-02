@@ -69,7 +69,13 @@ impl Talk {
     }
 
     pub fn give_up(&mut self, number: u32) {
-        self.wished.retain(|_, (wished, _)| *wished != number);
+        let unanswered = self
+            .wished
+            .extract_if(.., |_, (wished, _)| *wished == number)
+            .filter(|(identifier, _)| *identifier != MODE)
+            .map(|(identifier, (_, control))| (identifier, control));
+
+        self.known.extend(unanswered);
     }
 
     pub fn buds(&self) -> Buds {

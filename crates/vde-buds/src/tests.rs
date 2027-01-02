@@ -422,20 +422,24 @@ fn each_setting_is_told_wished_and_taken_as_the_device_says() {
 }
 
 #[test]
-fn a_setting_nobody_answers_for_goes_back_and_never_takes_another_with_it() {
+fn a_setting_nobody_answers_for_stays_as_wished_until_the_device_says_otherwise() {
     let mut talk = met(&mut MadeUp::in_both_ears());
 
-    let strength = talk.wish(Control::AdaptiveStrength(10)).unwrap();
+    let weaker = talk.wish(Control::AdaptiveStrength(10)).unwrap();
+    let stronger = talk.wish(Control::AdaptiveStrength(90)).unwrap();
     let aware = talk.wish(Control::ConversationAwareness(true)).unwrap();
 
-    assert_eq!(talk.buds().controls.adaptive_strength, Some(10));
+    talk.give_up(weaker.number);
 
-    talk.give_up(strength.number);
+    assert_eq!(talk.buds().controls.adaptive_strength, Some(90));
 
-    assert_eq!(talk.buds().controls.adaptive_strength, Some(50));
+    talk.give_up(stronger.number);
+    talk.give_up(aware.number);
+
+    assert_eq!(talk.buds().controls.adaptive_strength, Some(90));
     assert_eq!(talk.buds().controls.conversation_awareness, Some(true));
 
-    talk.give_up(aware.number);
+    talk.hear(&[4, 0, 4, 0, 9, 0, 0x28, 2, 0, 0, 0]).unwrap();
 
     assert_eq!(talk.buds().controls.conversation_awareness, Some(false));
 }

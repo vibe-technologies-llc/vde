@@ -833,30 +833,6 @@ mod tests {
     }
 
     #[test]
-    fn a_setting_nobody_answers_for_goes_back_by_itself() {
-        let (lines, heard) = lines();
-        let (worn, socket) = Worn::joined(MadeUp::in_both_ears());
-
-        lines.opens(headphones(), socket);
-        until(&heard, || of_the_headphones(&lines), is_whole);
-        worn.device.lock().ignores_settings = true;
-        lines
-            .choose(&headphones(), Control::ConversationAwareness(true))
-            .unwrap();
-
-        let aware =
-            || of_the_headphones(&lines).and_then(|buds| buds.controls.conversation_awareness);
-
-        assert_eq!(aware(), Some(true));
-
-        until(
-            &heard,
-            || of_the_headphones(&lines),
-            |buds| buds.is_some_and(|buds| buds.controls.conversation_awareness == Some(false)),
-        );
-    }
-
-    #[test]
     fn what_is_written_for_another_program_is_read_back_the_same() {
         let (lines, heard) = lines();
         let (_worn, socket) = Worn::joined(MadeUp::in_both_ears());

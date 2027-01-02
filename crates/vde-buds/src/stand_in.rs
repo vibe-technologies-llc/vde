@@ -12,7 +12,6 @@ pub struct MadeUp {
     pub away: Vec<Part>,
     pub mode: Option<Mode>,
     pub controls: Controls,
-    pub ignores_settings: bool,
     pub answers_with: Option<Mode>,
     pub is_greeted: bool,
 }
@@ -42,7 +41,6 @@ impl MadeUp {
                 long_press: Some(vec![Mode::NoiseCancellation, Mode::Transparency]),
                 adapting_volume: Some(false),
             },
-            ignores_settings: false,
             answers_with: None,
             is_greeted: false,
         }
@@ -70,16 +68,14 @@ impl MadeUp {
                 self.tells_the_mode().into_iter().collect()
             }
 
-            [4, 0, 4, 0, 9, 0, which, value, 0, 0, 0] if !self.ignores_settings => {
-                match Control::read(*which, *value) {
-                    Some(control) => {
-                        self.controls.take(control);
-                        vec![setting(*which, *value)]
-                    }
-
-                    None => Vec::new(),
+            [4, 0, 4, 0, 9, 0, which, value, 0, 0, 0] => match Control::read(*which, *value) {
+                Some(control) => {
+                    self.controls.take(control);
+                    vec![setting(*which, *value)]
                 }
-            }
+
+                None => Vec::new(),
+            },
 
             _ => Vec::new(),
         }
