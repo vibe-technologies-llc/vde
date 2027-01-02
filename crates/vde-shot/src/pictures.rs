@@ -2,24 +2,29 @@ use std::{
     fs::{self, File},
     path::Path,
     sync::{Arc, mpsc::channel},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use parking_lot::Mutex;
 use vde_core::{Modifiers, Pixels, Point, Rect, Size};
 use vde_picture::write_a_png;
 use vde_toolkit::{
-    App, Desk, Input, Offscreen, Stroke,
-    config::Settings,
+    App, BESIDE_WHAT_IS_RAISED, Desk, Input, Offscreen, Stroke,
+    config::{Films, Settings},
     render::Renderer,
     theme::Appearance,
+    wayland::{Pointed, PointerButton},
     widgets::{self, Measure},
 };
 
 use crate::{
     alone::Alone,
+    cover::{Cover, Message as CoverMessage},
+    editor::{Editor, Message as EditorMessage},
+    marks::Tool,
     part::{Lit, Share},
     screens::{Screens, Seen},
+    signs::{Sign, Signs},
     taker::{Captured, Message, Others, Selection, Taker},
 };
 
@@ -179,5 +184,516 @@ fn what_is_lit_and_marked_over_a_covered_window_is_drawn_to_look_at() {
                 Message::Stroke(Stroke::Ends),
             ],
         );
+    }
+}
+
+#[test]
+#[ignore = "measures with a graphics card"]
+fn the_time_to_the_first_picture_and_to_follow_the_pointer_is_told() {
+    const MOVES: usize = 200;
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let settings = Settings::default();
+    let middle = |mut times: Vec<Duration>| {
+        times.sort_unstable();
+        (times[times.len() / 2], times[times.len() * 95 / 100])
+    };
+    let mut firsts = Vec::new();
+
+    for _ in 0..20 {
+        let captured = Arc::new(captured());
+        let (says, _said) = channel();
+        let began = Instant::now();
+
+        let taker = Taker::over(
+            (0, captured),
+            Arc::new(Mutex::new(Selection::new(&settings.pictures))),
+            &settings.pictures,
+            says,
+            Others::default(),
+        );
+        let measure = Offscreen::<Taker>::measure_of(&renderer, &settings);
+
+        let mut cover = Offscreen::of(taker, &settings, measure);
+
+        cover.is_sized(SCREEN.width as u32, SCREEN.height as u32);
+        cover.pictured(&renderer).unwrap();
+        firsts.push(began.elapsed());
+    }
+
+    println!("first picture: {:?}", middle(firsts));
+
+    let (says, _said) = channel();
+    let taker = Taker::over(
+        (0, Arc::new(captured())),
+        Arc::new(Mutex::new(Selection::new(&settings.pictures))),
+        &settings.pictures,
+        says,
+        Others::default(),
+    );
+    let measure = Offscreen::<Taker>::measure_of(&renderer, &settings);
+
+    let mut cover = Offscreen::of(taker, &settings, measure);
+
+    cover.is_sized(SCREEN.width as u32, SCREEN.height as u32);
+    cover.pictured(&renderer).unwrap();
+
+    let at = |place: usize| {
+        (
+            0.3 + 0.4 * place as f32 / MOVES as f32,
+            0.3 + 0.3 * place as f32 / MOVES as f32,
+        )
+    };
+    let timed = |cover: &mut Offscreen<Taker>, name: &str, stroke: fn(f32, f32) -> Stroke| {
+        let times = (0..MOVES)
+            .map(|place| {
+                let (across, down) = at(place);
+                let began = Instant::now();
+
+                cover.says(Message::Stroke(stroke(across, down)));
+                cover.hears_what_is_posted();
+                cover.pictured(&renderer).unwrap();
+                began.elapsed()
+            })
+            .collect();
+
+        println!("{name}: {:?}", middle(times));
+    };
+
+    timed(&mut cover, "pointing", |across, down| Stroke::Over {
+        across,
+        down,
+    });
+    cover.says(Message::Stroke(Stroke::Begins {
+        across: 0.1,
+        down: 0.1,
+    }));
+    timed(&mut cover, "dragging an area", |across, down| {
+        Stroke::Goes { across, down }
+    });
+    cover.says(Message::Stroke(Stroke::Ends));
+    std::thread::sleep(Duration::from_millis(500));
+    cover.hears_what_is_posted();
+    cover.says(Message::Pick(Tool::Pen));
+    cover.pictured(&renderer).unwrap();
+    cover.says(Message::Stroke(Stroke::Begins {
+        across: 0.2,
+        down: 0.2,
+    }));
+    timed(&mut cover, "drawing with the pen", |across, down| {
+        Stroke::Goes { across, down }
+    });
+}
+
+const DESK: &str = "VDE_SHOT_DESK";
+const VIEWER: Rect = Rect::new(580, 58, 960, 732);
+const FILES: Rect = Rect::new(40, 104, 1100, 720);
+
+struct Stage<'a> {
+    cover: Offscreen<Taker>,
+    renderer: &'a Renderer,
+    size: Size,
+    look: String,
+}
+
+fn cut(from: &Pixels, area: Rect) -> Pixels {
+    let bytes = (area.origin.y..area.bottom())
+        .flat_map(|y| {
+            let at = |x: i32| ((y * from.size.width + x) * 4) as usize;
+
+            from.bytes[at(area.origin.x)..at(area.right())]
+                .iter()
+                .copied()
+        })
+        .collect();
+
+    Pixels {
+        size: area.size,
+        bytes,
+    }
+}
+
+fn desk_as_drawn(size: Size) -> Captured {
+    let Some(path) = std::env::var_os(DESK) else {
+        return captured();
+    };
+    let screen = Pixels {
+        size: SCREEN,
+        bytes: fs::read(path).unwrap(),
+    };
+    let share = |at: i32, length: i32| (at as f32 / length as f32).clamp(0.0, 1.0);
+
+    let lit = [(VIEWER, "viewer"), (FILES, "files")]
+        .map(|(area, name)| Lit {
+            share: Share {
+                left: share(area.origin.x, size.width),
+                top: share(area.origin.y, size.height),
+                right: share(area.right(), size.width),
+                bottom: share(area.bottom(), size.height),
+            },
+            program: name.to_owned(),
+            identifier: name.to_owned(),
+            is_active: false,
+            alone: (size == SCREEN).then(|| Alone::of(cut(&screen, area), area.origin, None)),
+            panel: None,
+        })
+        .to_vec();
+    let whole = Rect {
+        size,
+        ..Rect::default()
+    };
+    let screens = Screens::laid_out(&[Seen {
+        name: "DP-1".to_owned(),
+        at: whole,
+        pixels: size,
+    }]);
+
+    Captured::of(screens, vec![cut(&screen, whole).into()], &[lit])
+}
+
+impl<'a> Stage<'a> {
+    fn of(
+        (look, settings, size): (&str, &Settings, Size),
+        films: bool,
+        renderer: &'a Renderer,
+    ) -> Self {
+        let (says, _said) = channel();
+        let wishes = Films {
+            has_the_sound: true,
+            has_the_microphone: true,
+            ..Films::default()
+        };
+        let captured = desk_as_drawn(size);
+        let last = (size == SCREEN).then_some(Rect::new(690, 140, 560, 380));
+        let signs = Signs::known([(
+            "viewer",
+            Sign {
+                name: "Yellow house.jpg".to_owned(),
+                icon: None,
+            },
+        )]);
+
+        let taker = Taker::over(
+            (0, Arc::new(captured)),
+            Arc::new(Mutex::new(
+                Selection::new(&settings.pictures)
+                    .filming(films, wishes)
+                    .offering_again(last),
+            )),
+            &settings.pictures,
+            says,
+            Others::default(),
+        )
+        .naming(signs);
+        let measure = Offscreen::<Taker>::measure_of(renderer, settings);
+
+        let mut cover = Offscreen::of(taker, settings, measure);
+
+        cover.raises_what_opens();
+        cover.is_sized(size.width as u32, size.height as u32);
+
+        Self {
+            cover,
+            renderer,
+            size,
+            look: look.to_owned(),
+        }
+    }
+
+    fn strokes(&mut self, from: (f32, f32), to: (f32, f32), is_let_go: bool) {
+        let share = |(x, y): (f32, f32)| (x / self.size.width as f32, y / self.size.height as f32);
+        let ((across, down), (then_across, then_down)) = (share(from), share(to));
+        let ends = is_let_go.then_some(Stroke::Ends);
+
+        for stroke in [
+            Stroke::Begins { across, down },
+            Stroke::Goes {
+                across: then_across,
+                down: then_down,
+            },
+        ]
+        .into_iter()
+        .chain(ends)
+        {
+            self.cover.says(Message::Stroke(stroke));
+            self.cover.hears_what_is_posted();
+        }
+
+        if is_let_go {
+            let until = Instant::now() + Duration::from_millis(400);
+
+            while Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+                self.cover.hears_what_is_posted();
+            }
+        }
+    }
+
+    fn takes(&mut self, name: &str) {
+        self.cover.waits(Duration::from_secs(1));
+        self.cover.hears_what_is_posted();
+
+        let mut pixels = self.cover.pictured(self.renderer).unwrap();
+        let raised = self.cover.pictured_raised(self.renderer).unwrap();
+
+        if let (Some(raised), Some(at)) = (raised, self.cover.raised()) {
+            let origin = Point {
+                x: at.x as i32 - BESIDE_WHAT_IS_RAISED,
+                y: at.y as i32 - BESIDE_WHAT_IS_RAISED,
+            };
+
+            pixels = crate::pointer::laid_over(&pixels, &raised, origin);
+        }
+
+        let path = Path::new(INTO).join(format!("{}-{name}.png", self.look));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+
+    fn clicks(&mut self, button: PointerButton, (x, y): (f64, f64)) {
+        self.cover.points(Pointed::Moved { x, y });
+        self.cover.points(Pointed::Pressed { button, at: 0 });
+        self.cover.points(Pointed::Released { button });
+    }
+}
+
+fn draws_what_the_drawing_shows(stage: &mut Stage<'_>, (right, bottom): (f32, f32)) {
+    let (left, top) = (right - 760.0, bottom - 520.0);
+
+    stage.strokes((left, top), (right, bottom), true);
+    stage.takes("area-kept");
+
+    stage.cover.says(Message::Pick(Tool::Pixelate));
+    stage.strokes(
+        (left + 572.0, top + 304.0),
+        (left + 668.0, top + 412.0),
+        true,
+    );
+    stage.cover.says(Message::Pick(Tool::Box));
+    stage.strokes(
+        (left + 374.0, top + 294.0),
+        (left + 481.0, top + 486.0),
+        true,
+    );
+    stage.takes("box-chosen");
+    stage.cover.says(Message::Pick(Tool::Text));
+    stage.takes("text");
+    stage.cover.says(Message::Pick(Tool::Arrow));
+    stage.strokes((left + 320.0, top + 92.0), (left + 486.0, top + 60.0), true);
+    stage.cover.says(Message::Pick(Tool::Arrow));
+    stage.takes("drawing");
+
+    stage.clicks(
+        PointerButton::Right,
+        (f64::from(left) + 440.0, f64::from(top) + 190.0),
+    );
+    stage.takes("right-click");
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn every_state_at_the_area_is_drawn_to_look_at() {
+    let renderer = Renderer::open_to_draw().unwrap();
+    let narrow = Size {
+        width: 1000,
+        height: 700,
+    };
+
+    fs::create_dir_all(INTO).unwrap();
+
+    for (look, appearance, text, size) in [
+        ("dark", Appearance::Dark, 1.0, SCREEN),
+        ("light", Appearance::Light, 1.0, SCREEN),
+        ("large", Appearance::Dark, 1.5, SCREEN),
+        ("narrow", Appearance::Dark, 1.0, narrow),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size *= text;
+
+        let corner = if size == SCREEN {
+            (1450.0, 660.0)
+        } else {
+            (900.0, 640.0)
+        };
+        let asked = (look, &settings, size);
+        let mut stage = Stage::of(asked, false, &renderer);
+        let over = |x: f32, y: f32| {
+            Message::Stroke(Stroke::Over {
+                across: x / size.width as f32,
+                down: y / size.height as f32,
+            })
+        };
+
+        stage.cover.says(over(corner.0 - 345.0, 428.0));
+        stage.takes("window");
+        stage.strokes(
+            (corner.0 - 760.0, corner.1 - 520.0),
+            (corner.0 - 200.0, corner.1 - 140.0),
+            false,
+        );
+        stage.takes("area");
+
+        let mut stage = Stage::of(asked, false, &renderer);
+
+        draws_what_the_drawing_shows(&mut stage, corner);
+
+        let mut stage = Stage::of(asked, false, &renderer);
+
+        stage.strokes((corner.0 - 760.0, corner.1 - 520.0), corner, true);
+        stage.clicks(
+            PointerButton::Left,
+            (f64::from(corner.0) - 730.0, f64::from(corner.1) - 543.0),
+        );
+        stage.takes("size");
+
+        let mut stage = Stage::of(asked, true, &renderer);
+
+        stage.strokes((corner.0 - 760.0, corner.1 - 520.0), corner, true);
+        stage.takes("record");
+
+        let mut stage = Stage::of(asked, false, &renderer);
+
+        stage.cover.says(Message::Whole);
+        stage.takes("whole");
+        draws_the_color_picker(asked, &renderer);
+    }
+}
+
+fn draws_the_color_picker((look, settings, size): (&str, &Settings, Size), renderer: &Renderer) {
+    let Some(path) = std::env::var_os(DESK) else {
+        return;
+    };
+    let screen = Pixels {
+        size: SCREEN,
+        bytes: fs::read(path).unwrap(),
+    };
+    let (says, _said) = channel();
+    let whole = Rect {
+        size,
+        ..Rect::default()
+    };
+    let measure = Offscreen::<Cover>::measure_of(renderer, settings);
+
+    let mut cover = Offscreen::of(
+        Cover::over(cut(&screen, whole).into(), says),
+        settings,
+        measure,
+    );
+
+    cover.is_sized(size.width as u32, size.height as u32);
+    cover.says(CoverMessage::Stroke(Stroke::Over {
+        across: 0.61,
+        down: 0.32,
+    }));
+    cover.waits(Duration::from_secs(1));
+
+    let path = Path::new(INTO).join(format!("{look}-color-picker.png"));
+
+    write_a_png(
+        &cover.pictured(renderer).unwrap(),
+        File::create(path).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn the_editor_and_the_countdown_are_drawn_to_look_at() {
+    let Some(picture) = std::env::var_os("VDE_SHOT_PICTURE") else {
+        return;
+    };
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    fs::create_dir_all(INTO).unwrap();
+
+    for (look, appearance, text, (width, height)) in [
+        ("dark", Appearance::Dark, 1.0, (1100, 686)),
+        ("light", Appearance::Light, 1.0, (1100, 686)),
+        ("large", Appearance::Dark, 1.5, (1100, 686)),
+        ("narrow", Appearance::Dark, 1.0, (520, 586)),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size *= text;
+
+        let measure = Offscreen::<Editor>::measure_of(&renderer, &settings);
+        let mut editor = Editor::of(picture.clone().into(), &settings.pictures);
+        let mut desk = Desk::default();
+
+        editor.settled(&settings, &mut desk);
+
+        let mut window = Offscreen::of(editor, &settings, measure);
+
+        window.is_sized(width, height);
+
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(20));
+            window.hears_what_is_posted();
+        }
+
+        let share = |(x, y): (f32, f32)| (x / 760.0, y / 520.0);
+
+        for (tool, from, to) in [
+            (Tool::Pixelate, (572.0, 304.0), (668.0, 412.0)),
+            (Tool::Box, (374.0, 294.0), (481.0, 486.0)),
+            (Tool::Arrow, (320.0, 92.0), (486.0, 60.0)),
+        ] {
+            let ((across, down), (to_across, to_down)) = (share(from), share(to));
+
+            window.says(EditorMessage::Pick(tool));
+
+            for stroke in [
+                Stroke::Begins { across, down },
+                Stroke::Goes {
+                    across: to_across,
+                    down: to_down,
+                },
+                Stroke::Ends,
+            ] {
+                window.says(EditorMessage::Stroke(stroke));
+                window.hears_what_is_posted();
+            }
+        }
+
+        let kept = |name: &str, window: &mut Offscreen<Editor>| {
+            window.waits(Duration::from_secs(1));
+
+            let path = Path::new(INTO).join(format!("{look}-{name}.png"));
+
+            write_a_png(
+                &window.pictured(&renderer).unwrap(),
+                File::create(path).unwrap(),
+            )
+            .unwrap();
+        };
+
+        kept("editor", &mut window);
+        window.says(EditorMessage::Pick(Tool::Box));
+        kept("editor-box", &mut window);
+        window.says(EditorMessage::Pick(Tool::Text));
+        kept("editor-text", &mut window);
+
+        let mut countdown = Offscreen::of(
+            crate::waiting::tests::countdown(Duration::from_secs(3)).0,
+            &settings,
+            Offscreen::<crate::waiting::Countdown>::measure_of(&renderer, &settings),
+        );
+
+        countdown.is_sized(640, 100);
+
+        let path = Path::new(INTO).join(format!("{look}-countdown.png"));
+
+        write_a_png(
+            &countdown.pictured(&renderer).unwrap(),
+            File::create(path).unwrap(),
+        )
+        .unwrap();
     }
 }

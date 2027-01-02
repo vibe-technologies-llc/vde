@@ -2,11 +2,16 @@ use std::{rc::Rc, sync::mpsc::Sender};
 
 use vde_core::{Chord, Key, Modifiers, Picture};
 use vde_toolkit::{
-    App, Command, Desk, Drawn, Element, Place, Stroke,
-    widgets::{Icon, Ink, Rect, Sketch},
+    Afloat, App, Command, Desk, Drawn, Element, Place, Stroke, Tone, page_head::parting,
+    widgets::Icon,
 };
 
-use crate::{loupe, part::colour_at, words};
+use crate::{
+    bar,
+    loupe::{self, Told},
+    part::colour_at,
+    parts, words,
+};
 
 #[derive(Clone, Debug)]
 pub enum Message {
@@ -77,13 +82,35 @@ impl App for Cover {
                         screen.y + down * screen.height,
                     );
 
-                    loupe::draw(screen, on, (&picture, pixel), pointer, pixel);
+                    loupe::draw(
+                        screen,
+                        on,
+                        (&picture, pixel),
+                        pointer,
+                        (pixel, Told::Colour),
+                    );
                 }
-
-                draw_a_hint(screen, on, words::click_a_colour());
             }),
         })
         .stroked(Message::Stroke)
+        .under(vec![Afloat {
+            place: Rc::new(|screen, (width, _), measure| {
+                const FROM_THE_TOP: f32 = 16.0;
+
+                (
+                    (screen.x + (screen.width - width) / 2.0).round(),
+                    screen.y + measure.of(FROM_THE_TOP).round(),
+                )
+            }),
+            inner: parts::top_bar(vec![
+                parts::sign(Icon::Palette, 16.0, Tone::Accent),
+                Element::blank(6.0, 1.0),
+                Element::text(words::click_a_colour()),
+                Element::blank(2.0, 1.0),
+                parting(),
+                bar::leaving(Message::Nothing),
+            ]),
+        }])
     }
 
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
@@ -114,28 +141,6 @@ impl App for Cover {
                 .on(Chord::new(Modifiers::NONE, Key::Escape)),
         ]
     }
-}
-
-pub fn draw_a_pill(at: Rect, on: &mut Sketch<'_>, text: &str) {
-    let (ground, ink) = (on.wear.raised, on.wear.text);
-
-    on.card(at, ground, at.height / 2.0);
-    on.middle(at, text, Ink::of(ink, ground));
-}
-
-pub fn draw_a_hint(screen: Rect, on: &mut Sketch<'_>, text: &str) {
-    const FROM_THE_EDGE: f32 = 72.0;
-
-    let (width, height) = (on.measure.width_of(text) + on.of(36.0), on.of(34.0));
-
-    let at = Rect::new(
-        (screen.x + (screen.width - width) / 2.0).round(),
-        (screen.bottom() - on.of(FROM_THE_EDGE)).round(),
-        width.ceil(),
-        height,
-    );
-
-    draw_a_pill(at, on, text);
 }
 
 #[cfg(test)]

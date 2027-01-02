@@ -3,7 +3,6 @@ use std::thread;
 use vde_core::{Rect, Rgb};
 use vde_toolkit::{
     config::{Backing, Filling, Marking, Pictures, Settings, Stroked},
-    theme::{Accent, Appearance},
     widgets::Icon,
 };
 
@@ -217,19 +216,15 @@ pub fn stepped(letters: u32, by: isize) -> Option<u32> {
     }
 }
 
-pub fn colours() -> [Rgb; 9] {
-    let accent = |accent: Accent| accent.seen_in(Appearance::Light, None);
-
+pub fn colours() -> [(Rgb, &'static str); 7] {
     [
-        Pictures::RED,
-        accent(Accent::Orange),
-        Rgb::new(0xff, 0xd6, 0x0a),
-        accent(Accent::Green),
-        accent(Accent::Blue),
-        accent(Accent::Purple),
-        accent(Accent::Pink),
-        Rgb::new(0xff, 0xff, 0xff),
-        Rgb::new(0, 0, 0),
+        (Pictures::RED, words::red()),
+        (Rgb::new(0xf5, 0xa5, 0x24), words::orange()),
+        (Rgb::new(0x46, 0xa7, 0x58), words::green()),
+        (Rgb::new(0x3e, 0x8b, 0xff), words::blue()),
+        (Rgb::new(0xc4, 0xa7, 0xe7), words::purple()),
+        (Rgb::new(0xff, 0xff, 0xff), words::white()),
+        (Rgb::new(0x17, 0x17, 0x1a), words::black()),
     ]
 }
 
