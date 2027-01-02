@@ -67,6 +67,9 @@ the settings say so. For one in a sandbox it is a wall.
 
 ## 3. A window
 
+- [S] The list of Alt+Tab felt on real hardware: how fast a wheel and two fingers on a touchpad lead through it, and the time from the last key to the window in front on a real screen, which
+  is 10 to 12 ms in the virtual machine at 75 Hz.
+- [S] The prompt of a real `pkexec` clicked past, typed beside and moved by its bar, in a session with polkit, which the virtual machine has not.
 - [S] A window thrown to the edge of the screen or beside another by a finger or a pen lands in the tree as it does by the mouse, tried on real hardware.
 - [S] Arranged windows tried for days in a real session, with browsers, terminals, games and Wine.
 - [M] Steam, real games, Wine and older tools that speak X11 tried for hours in a real session. A small SDL game does all it should.

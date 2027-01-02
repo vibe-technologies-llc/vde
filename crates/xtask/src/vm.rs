@@ -71,6 +71,9 @@ impl<'a> News<'a> {
             Some(("press", "letter")) => Self::Press(&[
                 r#"{"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":"a"}]}}"#,
             ]),
+            Some(("press", "switch")) => Self::Press(&[
+                r#"{"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":"alt"},{"type":"qcode","data":"tab"}]}}"#,
+            ]),
             Some(("press", "mouse")) => Self::Press(&[
                 r#"{"execute":"input-send-event","arguments":{"events":[{"type":"abs","data":{"axis":"x","value":16384}},{"type":"abs","data":{"axis":"y","value":16384}}]}}"#,
                 r#"{"execute":"input-send-event","arguments":{"events":[{"type":"btn","data":{"button":"left","down":true}}]}}"#,
@@ -429,6 +432,7 @@ mod tests {
 
         assert!(is_pressed("vm: press console", "f2"));
         assert!(is_pressed("vm: press leave", "backspace"));
+        assert!(is_pressed("vm: press switch", "tab"));
         assert!(is_pressed("vm: press mouse", "abs"));
         assert_eq!(News::of("vm: press nothing"), News::Else);
         assert_eq!(

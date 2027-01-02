@@ -275,9 +275,14 @@ else waits for it, and what it showed last stays on the screen.
 
 **There is always a way out.** With logind in control the kernel no longer switches consoles, so the compositor
 hears Ctrl+Alt+F1 to F12 itself, and Ctrl+Alt+Backspace ends the session. Alt+Tab and the Super key are heard
-there too. While windows are switched nobody is typed into. The windows change at once with each
-press, and `vde-launcher` lays a list of them over the screen once Alt is held for longer than a moment.
-It only leaves room for their pictures and says where: the compositor draws the windows there itself, as they are at that
+there too.
+
+**Alt+Tab is led by the compositor and drawn by `vde-launcher`** (`shell/switching.rs`, `vde_switching_v1`). The list is there with the first
+press and the windows change only as the keys are let go, so a quick press never waits for the list to be drawn. Meanwhile nobody is typed into: Tab held down goes on
+and round, the arrows and the wheel lead through it, a click takes a window, Delete or the middle button closes one, Escape leaves. Alt+\` lists
+only the windows of the program in front, and Alt+Escape sends the window in front behind all others without a list. A window that
+closes leaves the list and the next one is chosen, one that opens joins it at its end. A window that waits for an answer to
+its dialog is not in it, as the dialog stands for both (`Desktop::is_kept_waiting`). The launcher only leaves room for the pictures and says where: the compositor draws the windows there itself, as they are at that
 moment, so none is copied and none is late.
 
 **It can be tried in a window.** `cargo xtask nested` builds the compositor with its feature `nested`. Then `vde-nested` stands in for
@@ -290,6 +295,11 @@ inside locks or confines the pointer, the real one is locked by the desktop arou
 of it stands where the one inside does. That movement is told in pixels of the window's picture with the window it
 came from, and the compositor turns and scales it as it does a place; what is not accelerated is only turned. All else is the compositor as it is. It is one more way to look, not a test of what only real screens do:
 planes, tearing, HDR, consoles and the machine's own login stay with `vm-test`, which is run before a merge.
+
+**It is used without a window.** `cargo xtask vm-try [scenario] [folder]` starts the same virtual machine without a window, reads lines such as `open vde-files`, `hold alt`,
+`tap tab 1`, `move 960 540 200`, `click left 1`, `plug 1280x800`, `picture name` and `film name 20` from a file or from `-`, and keeps the pictures as PNG in the folder. The pointer is drawn into
+them as a red cross, as it lies on a plane of its own. What the session says of its pace is in `/tmp/measures` there. So anything seen can be walked through by hand or by a script, without the desktop of the
+machine it runs on.
 
 **It is tried, not trusted.** `cargo xtask vm-test` runs a session in a virtual machine and kills every part in
 turn. Parts of the shell and programs die alone. A dead compositor is replaced, the shell's parts are started
@@ -309,7 +319,8 @@ brings the text console to the front, and a restart of `vde-dm` by itself (`Rest
 **A prompt leaves the rest of the desktop usable** (`vde_asking_v1.wait`, `App::waits_for_an_answer`, `shell/asking.rs`). It has the keys as it appears and
 keeps them from windows that open by themselves, so that no password is typed into one. A press on a window, the taskbar, Alt+Tab or the overview turns the
 keys to that window while the prompt stays above it; a press on the prompt takes them back, and it has them while no window is there to take them. What closes
-a launcher leaves a prompt alone; only the lock closes it. What is chosen in the clipboard history is pasted into the prompt when that has the keys.
+a launcher leaves a prompt alone; only the lock closes it. That goes for a prompt of any program that covers the screen to ask, such as the one about a program that hangs: its surface is as large as the
+screen, but takes the pointer only where its card lies (`Face::takes_input_at_its_cards`), by which the compositor also knows what is dragged by the bar and keeps it within the screen. What is chosen in the clipboard history is pasted into the prompt when that has the keys.
 Files of the machine itself are read and changed by `vde-helper`, which `pkexec` starts once the person agreed and which
 ends with the window that asked. It does what `vde-work` does for the window otherwise, and nothing else. It is started by
 root without the settings of anybody, so the one who asks names their language as it starts, and what it says of a failure is in that one. A path is
@@ -486,7 +497,8 @@ ends with its screen, and one is there for every screen that comes.
 **The panel is told of windows, not shown them**: over `vde-shell-v1` it hears their titles, their programs and which
 is typed into, and may bring one up or put it away. A minimized window is kept as it was, and its program is asked
 for no more pictures until it is back.
-A window that wants to the front and has no token for it, or rings the bell, is marked there until it is looked at. The panel
+A window that wants to the front and has no token for it, or rings the bell, is marked there until it is looked at. So is one that
+opens by itself, without a token and from another program, while somebody types: it waits behind the window that is typed into (`window_it_would_interrupt`). The panel
 also hears which program keeps the screens lit.
 
 **Small pictures of windows are drawn by the compositor, never handed over.** A surface of the shell says where on itself each window
@@ -1108,7 +1120,11 @@ lie does not change. How they are spread is worked out anew for every picture, w
 meanwhile, and those that stay glide to where they lie next. Each has its icon and title below it, which the compositor writes as it
 writes title bars, and those put away are among them, paler. A click or the keys take one, the cross on its corner or the middle
 button asks it to close, and one dragged onto a desktop goes there. Four fingers up open it and once more the
-menu, four fingers down leave.
+menu, four fingers down leave. Enter takes the window that is chosen, Tab goes through them, Delete closes one, the wheel goes through the desktops, and
+what is typed goes on in the search of the launcher. No key that leaves it reaches the window below.
+
+**A new window opens in the middle**, and where another of the same desktop begins there already, a title bar further down and to the
+right, until the screen ends; then from its top left corner on (`Desktop::place_for`).
 
 **The signs of the panel are one half of a plate**, the bell and the clock the other. It opens one surface with what plays, a tile for each radio, the night light and do not disturb,
 the loudness, the brightness, who is using the microphone and the battery. A tile is there only for what the computer has, and
@@ -2522,7 +2538,7 @@ up which are still there, their icons and their dates for the start screen and "
   is not heard. It holds no clock: `due` says when it wants to be asked again. Fingers that came and stay where they are for 40 ms rest, which is told as a
   hold, so that a page that coasts stops. One that is left behind after scrolling does not rest.
 - **Three fingers belong to the program below the pointer**, over `pointer-gestures-v1`. Four belong to the desktop: up shows all windows,
-  and to the side goes through the windows.
+  and to the side goes through the desktops, or through the windows where there is only one desktop.
 - **A finger on a screen is a finger** to a program that knows them, and the pointer to one that does not. One
   that moves a window or drags something is taken from its program and steers the pointer, so that there is one way
   to move and to drag. The pointer is not shown meanwhile.

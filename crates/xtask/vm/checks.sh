@@ -284,6 +284,10 @@ check "a picture of the screen is kept" takes_a_picture
 HOME=/root WAYLAND_DISPLAY=$(echo /run/user/*/wayland-0) /vde/programs/vde-files / &
 files=$!
 check "a program of VDE's own opens" stays_open
+check "its window stands" stands "$files"
+echo "vm: press switch"
+echo "vm: press letter"
+check "Alt and Tab give the keys back to the window before it" has_heard "key 30"
 kill -KILL "$files"
 wait "$files" 2> /dev/null
 check "a notice is taken" notify

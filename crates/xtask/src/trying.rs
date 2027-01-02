@@ -289,7 +289,8 @@ impl Hands {
     fn points_at(&mut self, (x, y): (f64, f64)) -> io::Result<()> {
         let (width, height) = SCREEN;
         let told = |axis: &str, at: f64, length: u16| {
-            let at = (at / f64::from(length) * FURTHEST_PLACE).clamp(0.0, FURTHEST_PLACE) as u32;
+            let at =
+                (at / f64::from(length - 1) * FURTHEST_PLACE).clamp(0.0, FURTHEST_PLACE) as u32;
 
             format!(r#"{{"type":"abs","data":{{"axis":"{axis}","value":{at}}}}}"#)
         };
