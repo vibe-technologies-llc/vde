@@ -1,7 +1,9 @@
+mod asked_by_pam;
 mod finger;
 mod login;
 mod network;
 mod security_key;
+mod without_a_password;
 
 use std::{env, io, process::ExitCode};
 
@@ -41,10 +43,31 @@ fn main() -> ExitCode {
             return vde_core::outcome("vde-helper", security_key::changed(&rest));
         }
 
+        "sign-in" => {
+            let rest: Vec<String> = env::args().skip(2).collect();
+
+            return vde_core::outcome("vde-helper", without_a_password::signs_in(&rest));
+        }
+
+        "polkit-key" => {
+            let rest: Vec<String> = env::args().skip(2).collect();
+
+            return vde_core::outcome("vde-helper", without_a_password::answers_polkit(&rest));
+        }
+
+        "answers-polkit" => {
+            let rest: Vec<String> = env::args().skip(2).collect();
+
+            return match asked_by_pam::answered(&rest) {
+                Err(answer) if answer.is_usual() => ExitCode::FAILURE,
+                answered => vde_core::outcome("vde-helper", answered),
+            };
+        }
+
         _ => {
             eprintln!(
                 "vde-helper: it helps with files, shares, the system, system security, the \
-                 network of apps, who logs in, a finger or a security key"
+                 network of apps, who logs in and how, a finger or a security key"
             );
             return ExitCode::FAILURE;
         }

@@ -1,6 +1,6 @@
 [Unit]
 Description=Logging in to VDE and other desktops
-Wants=systemd-logind.service
+Wants=systemd-logind.service vde-seats.service
 After=systemd-logind.service systemd-user-sessions.service plymouth-quit.service
 StartLimitIntervalSec=60
 StartLimitBurst=3

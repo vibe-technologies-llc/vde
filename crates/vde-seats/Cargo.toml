@@ -1,0 +1,19 @@
+[package]
+name = "vde-seats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rustix.workspace = true
+thiserror.workspace = true
+vde-core.workspace = true
+vde-greet.workspace = true
+vde-status.workspace = true
+zbus = { workspace = true, features = ["service"] }
+
+[dev-dependencies]
+vde-status = { workspace = true, features = ["stand-in"] }
+
+[lints]
+workspace = true

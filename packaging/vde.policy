@@ -62,7 +62,7 @@
     <annotate key="org.freedesktop.policykit.exec.argv1">finger</annotate>
   </action>
   <action id="vde.helper.security-key">
-    <description>Manage security keys for the lock screen</description>
+    <description>Manage security keys</description>
     <message>Authentication is required to change security keys</message>
     <icon_name>dialog-password</icon_name>
     <defaults>
@@ -72,6 +72,30 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/vde/vde-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">security-key</annotate>
+  </action>
+  <action id="vde.helper.sign-in">
+    <description>Sign in without a password</description>
+    <message>Authentication is required to change how you sign in</message>
+    <icon_name>system-users</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/vde/vde-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">sign-in</annotate>
+  </action>
+  <action id="vde.helper.polkit-key">
+    <description>Use a security key for administrator prompts</description>
+    <message>Authentication is required to change how administrator prompts are answered</message>
+    <icon_name>dialog-password</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/vde/vde-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">polkit-key</annotate>
   </action>
   <action id="vde.helper.shares">
     <description>Connect to and disconnect from network shares</description>

@@ -8,7 +8,7 @@ use xtask::{Error, Result};
 
 use crate::run::lay_the_pointers;
 
-pub const PROGRAMS: [&str; 35] = [
+pub const PROGRAMS: [&str; 36] = [
     "vde-afar",
     "vde-archive",
     "vde-askpass",
@@ -34,6 +34,7 @@ pub const PROGRAMS: [&str; 35] = [
     "vde-notifications",
     "vde-panel",
     "vde-portal",
+    "vde-seats",
     "vde-secrets",
     "vde-session",
     "vde-settings",
@@ -45,7 +46,7 @@ pub const PROGRAMS: [&str; 35] = [
     "vde-wallpaper",
     "vde-x11",
 ];
-const PLACES: [(&str, &str); 28] = [
+const PLACES: [(&str, &str); 30] = [
     ("LICENSE", "usr/share/licenses/vde"),
     (
         "crates/vde-widgets/assets/phosphor/LICENSE",
@@ -89,6 +90,8 @@ const PLACES: [(&str, &str); 28] = [
     ("packaging/vde-session.target", "usr/lib/systemd/user"),
     ("packaging/vde-dm.service", "usr/lib/systemd/system"),
     ("packaging/vde-dm-failed.service", "usr/lib/systemd/system"),
+    ("packaging/vde-seats.service", "usr/lib/systemd/system"),
+    ("packaging/vde-seats.conf", "usr/share/dbus-1/system.d"),
 ];
 const RENAMED: [(&str, &str, &str); 6] = [
     ("packaging/vde-login.pam", "etc/pam.d", "vde-login"),

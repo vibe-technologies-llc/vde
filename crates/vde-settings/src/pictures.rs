@@ -17,7 +17,7 @@ use vde_connections::{
 use vde_core::{Picture, Pixels, Point, Secret, Size};
 use vde_dates::Place;
 use vde_input::{Kind as InputKind, PluggedIn};
-use vde_password::{FingerForPolkit, People, SecurityKey};
+use vde_password::{FingerForPolkit, KeyForPolkit, People, SecurityKey, Ways};
 use vde_picture::write_a_png;
 use vde_programs::{Entry, Group, Kind};
 use vde_status::{
@@ -44,7 +44,7 @@ use crate::{
     pages::{
         appearance::Part,
         connections::Heard,
-        fingers,
+        fingers, key_care,
         networks::{
             self, Networks, VpnFile, VpnLine, openvpn as openvpn_page,
             tunnel::{self, Changing},
@@ -140,6 +140,7 @@ fn the_fingers_on_the_page_of_security_are_drawn_in_every_look() {
                     scan: Scan::Press,
                 }),
                 polkit: FingerForPolkit::Off,
+                signs_in: Some(true),
             };
             let mut said = vec![fingers::Asked::Looked(Box::new(found))];
 
@@ -224,6 +225,12 @@ fn the_security_keys_on_the_page_of_security_are_drawn_in_every_look() {
                 .clone();
             let found = security_keys::Found {
                 person,
+                ways: Ways {
+                    key_signs_in: true,
+                    ..Ways::default()
+                },
+                may_sign_in: true,
+                polkit: KeyForPolkit::Off,
                 keys: vec![
                     key(1, true, "Maker Key 5 NFC"),
                     key(
@@ -257,6 +264,88 @@ fn the_security_keys_on_the_page_of_security_are_drawn_in_every_look() {
 
             let pixels = window.pictured(&renderer).unwrap();
             let path = Path::new(INTO).join(format!("{look}-settings-security-keys-{state}.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn what_lies_on_a_security_key_is_drawn_in_every_look() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let asked = |window: &mut Offscreen<SettingsApp>, asked| {
+        window.says(Message::KeyCare(asked));
+        thread::sleep(Duration::from_millis(300));
+        window.hears_what_is_posted();
+    };
+
+    for (look, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        for state in [
+            "none", "pin", "wrong", "open", "changing", "finger", "reset",
+        ] {
+            let settings = Settings {
+                appearance,
+                ..Settings::default()
+            };
+            let soft = SoftKey::new(SoftKeyMake {
+                pin: Some("2468"),
+                keeps_passkeys: true,
+                has_a_reader: true,
+                ..SoftKeyMake::default()
+            });
+            let rack = KeyRack::default();
+
+            for (site, account) in [
+                ("example.org", "nora@example.org"),
+                (
+                    "a-very-long-name-of-a-site-that-goes-on.example.net",
+                    "nora",
+                ),
+            ] {
+                soft.keeps(site, account);
+            }
+
+            if state != "none" {
+                rack.plugs_in("Maker Key 5 NFC", &soft);
+            }
+
+            let app = SettingsApp {
+                page: Page::Security,
+                settings: settings.clone(),
+                key_care: key_care::Care::through(rack.keyholes()),
+                ..SettingsApp::default()
+            };
+
+            let measure = Offscreen::<SettingsApp>::measure_of(&renderer, &settings);
+            let mut window = Offscreen::of(app, &settings, measure);
+
+            window.is_sized(1060, 900);
+            window.pictured(&renderer).unwrap();
+            asked(&mut window, key_care::Asked::Deeper(true));
+
+            let pin = match state {
+                "wrong" => Some("0000"),
+                "open" | "changing" | "finger" => Some("2468"),
+                _ => None,
+            };
+
+            if let Some(pin) = pin {
+                asked(&mut window, key_care::Asked::TypePin(Secret::of(pin)));
+                asked(&mut window, key_care::Asked::Open);
+            }
+
+            match state {
+                "changing" => asked(&mut window, key_care::Asked::ChangesThePin(true)),
+                "finger" => asked(&mut window, key_care::Asked::AddAFinger),
+                "reset" => asked(&mut window, key_care::Asked::Empty),
+                _ => {}
+            }
+
+            let pixels = window.pictured(&renderer).unwrap();
+            let path = Path::new(INTO).join(format!("{look}-settings-key-care-{state}.png"));
 
             write_a_png(&pixels, File::create(path).unwrap()).unwrap();
         }

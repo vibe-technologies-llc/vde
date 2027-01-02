@@ -7,8 +7,10 @@ mod keeper;
 mod looks;
 mod machine;
 mod memory;
+mod other_ways;
 mod run;
 mod seating;
+mod seats_door;
 mod sessions_door;
 mod signed_in;
 mod threshold;
@@ -22,8 +24,11 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use vde_greet::{DOOR, SESSIONS_DOOR};
-use vde_password::{Checker, People, person_named, who_logs_in_by_themselves};
+use vde_greet::{DOOR, SEATS_DOOR, SESSIONS_DOOR, WithoutAPassword};
+use vde_password::{
+    Checker, KeptWays, KeyCounts, People, Person, SecurityKeys, person_named,
+    who_logs_in_by_themselves,
+};
 
 use crate::{
     desktops::Desktops,
@@ -31,14 +36,17 @@ use crate::{
     error::{Error, Result},
     machine::Computer,
     memory::Memory,
+    other_ways::{Machine, OtherWays},
     run::{CONSOLES, SCREEN},
     seating::Seating,
+    seats_door::SeatsDoor,
     sessions_door::{Served, SessionsDoor},
     signed_in::SignedIn,
     threshold::{Chosen, Threshold},
 };
 
 const DRAWS_THE_SCREEN: &str = "vde-greeter";
+const ANSWERS_ON_THE_BUS: &str = "vde-seats";
 pub const REMEMBERS_AT: &str = "/var/lib/vde-dm/last";
 
 fn main() -> ExitCode {
@@ -106,7 +114,27 @@ fn done() -> Result<()> {
             signed_in: signed_in.clone(),
         },
     )?
-    .attended(checker.clone());
+    .attended(checker.clone(), ways_of, || OtherWays::new(machine()));
+
+    let on_the_bus = People::here()?
+        .named(ANSWERS_ON_THE_BUS)
+        .map(|person| person.number);
+
+    if let Some(on_the_bus) = on_the_bus {
+        SeatsDoor::opened(
+            Path::new(SEATS_DOOR),
+            on_the_bus,
+            seats_door::Served {
+                signed_in: signed_in.clone(),
+                events: events.clone(),
+                front_console: run::console_in_front,
+                locks: run::locks_the_session_on,
+            },
+        )?
+        .attended();
+    } else {
+        tracing::warn!("other programs cannot ask for the login screen on the bus");
+    }
 
     SessionsDoor::opened(
         Path::new(SESSIONS_DOOR),
@@ -133,6 +161,22 @@ fn done() -> Result<()> {
     }
 
     Ok(())
+}
+
+fn machine() -> Machine {
+    const COUNTS_AT: &str = "/var/lib/vde-dm/security-key-counts";
+
+    Machine {
+        ways: KeptWays::of_the_system(),
+        keys: SecurityKeys::of_the_system(),
+        counts: KeyCounts::kept_at(PathBuf::from(COUNTS_AT)),
+        reads_fingers: run::reading_fingers,
+        is_the_screen_in_front: run::is_the_screen_in_front,
+    }
+}
+
+fn ways_of(person: &Person) -> WithoutAPassword {
+    machine().offers(person)
 }
 
 fn who_is_in_by_themselves(checker: &Checker) -> Option<Chosen> {

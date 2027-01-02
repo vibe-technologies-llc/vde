@@ -5,7 +5,11 @@ use std::{
 
 use vde_password::{Checker, Person, Standing, may_log_in_by_themselves};
 
-use crate::{desktops::Desktops, memory::Memory, threshold::Chosen};
+use crate::{
+    desktops::Desktops,
+    memory::Memory,
+    threshold::{Chosen, Proof},
+};
 
 pub fn is_the_first_start_since_the_boot(kept_at: &Path, boot: &str) -> bool {
     if boot.is_empty() {
@@ -74,7 +78,7 @@ pub fn chosen(
     Some(Chosen {
         person,
         found,
-        password: None,
+        proof: Proof::NotAskedFor,
     })
 }
 
@@ -85,7 +89,7 @@ mod tests {
     use vde_password::{Checker, People, Person};
 
     use super::{chosen, is_the_first_start_since_the_boot};
-    use crate::{desktops::Desktops, memory::Memory};
+    use crate::{desktops::Desktops, memory::Memory, threshold::Proof};
 
     fn folder(name: &str) -> PathBuf {
         let folder = env::temp_dir().join(format!("vde-by-itself-{name}-{}", process::id()));
@@ -150,7 +154,7 @@ mod tests {
 
         let desktop_of = |person, memory: &Memory| {
             chosen(person, &checker, memory, &desktops).map(|chosen| {
-                assert!(chosen.password.is_none());
+                assert!(matches!(chosen.proof, Proof::NotAskedFor));
                 chosen.found.desktop.id
             })
         };

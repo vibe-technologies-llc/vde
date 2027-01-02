@@ -34,12 +34,12 @@ const MANAGER: &str = "net.reactivated.Fprint.Manager";
 const DEVICE: &str = "net.reactivated.Fprint.Device";
 const DBUS: &str = "org.freedesktop.DBus";
 const DBUS_AT: &str = "/org/freedesktop/DBus";
-const THE_ONE_WHO_ASKS: &str = "";
 
 #[derive(Clone, Debug)]
 pub struct Fprint {
     address: String,
     owner: u32,
+    person: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -120,6 +120,7 @@ struct Reader {
     connection: Connection,
     owner: OwnedUniqueName,
     path: OwnedObjectPath,
+    person: String,
 }
 
 impl Fprint {
@@ -131,7 +132,18 @@ impl Fprint {
     }
 
     pub const fn at(address: String, owner: u32) -> Self {
-        Self { address, owner }
+        Self {
+            address,
+            owner,
+            person: String::new(),
+        }
+    }
+
+    pub fn for_the_person(self, person: &str) -> Self {
+        Self {
+            person: person.to_owned(),
+            ..self
+        }
     }
 
     async fn connected(&self) -> Result<Connection, FingerError> {
@@ -175,6 +187,7 @@ impl Fprint {
             connection: connection.clone(),
             owner,
             path,
+            person: self.person.clone(),
         })
     }
 }
@@ -338,7 +351,7 @@ impl Reader {
 
     async fn fingers(&self) -> Result<Vec<Finger>, FingerError> {
         let listed = self
-            .asks("ListEnrolledFingers", &THE_ONE_WHO_ASKS)
+            .asks("ListEnrolledFingers", &self.person)
             .await
             .and_then(|reply| {
                 reply

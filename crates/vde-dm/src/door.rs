@@ -1,9 +1,12 @@
 use std::{
     fs::{self, Permissions},
     io,
-    os::unix::{
-        fs::{PermissionsExt, chown},
-        net::{UnixListener, UnixStream},
+    os::{
+        fd::AsFd,
+        unix::{
+            fs::{PermissionsExt, chown},
+            net::{UnixListener, UnixStream},
+        },
     },
     path::{Path, PathBuf},
     sync::Arc,
@@ -14,7 +17,8 @@ use std::{
 use parking_lot::Mutex;
 use rustix::net::sockopt::socket_peercred;
 use vde_greet::{
-    Authenticator, Ending, Error as NotHeard, Guest, Launcher, Login, Reply, Request, Welcome, Wire,
+    Ending, Error as NotHeard, Guest, Launcher, Login, Reply, Request, Welcome, Wire,
+    WithoutAPassword,
 };
 use vde_password::{
     Checker, Directory, People, Person, is_a_name, may_hold_others, person_named, picture_of,
@@ -25,10 +29,13 @@ use crate::{
     error::{Error, Result},
     keeper::{Granted, Keeper},
     memory::Memory,
+    other_ways::OtherWays,
     run::{self, SCREEN},
     signed_in::SignedIn,
     threshold::{Chosen, Threshold, Turn},
 };
+
+pub type Offers = fn(&Person) -> WithoutAPassword;
 
 pub struct Door {
     listener: UnixListener,
@@ -57,13 +64,13 @@ impl Launcher for Chooses {
             return false;
         };
 
-        self.granted_by.taken().is_some_and(|(person, password)| {
+        self.granted_by.taken().is_some_and(|(person, proof)| {
             self.threshold.crossed(
                 self.turn,
                 Chosen {
                     person,
                     found,
-                    password: Some(password),
+                    proof,
                 },
             )
         })
@@ -97,7 +104,7 @@ impl Door {
         })
     }
 
-    pub fn attended(self, checker: Checker) {
+    pub fn attended(self, checker: Checker, offers: Offers, others: fn() -> OtherWays) {
         let Self {
             listener,
             only,
@@ -105,7 +112,7 @@ impl Door {
         } = self;
 
         thread::spawn(move || {
-            let mut keeper = Keeper::new(checker, person_named, run::password_change);
+            let mut keeper = Keeper::new(checker, person_named, run::password_change, others());
 
             for asking in listener.incoming() {
                 let asking = match asking {
@@ -128,9 +135,9 @@ impl Door {
                     continue;
                 }
 
-                let attended = host.attend(Wire::over(asking), &mut keeper);
+                let attended = host.attend(Wire::over(asking), &mut keeper, offers);
 
-                keeper.cancel();
+                keeper.leaves();
 
                 if let Err(error) = attended {
                     tracing::info!(
@@ -148,6 +155,7 @@ impl Host {
         &mut self,
         mut wire: Wire<UnixStream>,
         keeper: &mut Keeper,
+        offers: Offers,
     ) -> std::result::Result<(), NotHeard> {
         let turn = self.threshold.asked_by(wire.stream().try_clone().ok());
         let (people, desktops) = (known_here(), Desktops::here());
@@ -163,7 +171,7 @@ impl Host {
                 &desktops,
                 &self.memory,
                 self.last.lock().take(),
-                &signed_in,
+                (&signed_in, offers),
             )
         };
 
@@ -181,6 +189,13 @@ impl Host {
         );
 
         loop {
+            while let Some(news) = login
+                .authenticator()
+                .finger_news_before(wire.stream().as_fd())
+            {
+                wire.say(&Reply::Finger(news))?;
+            }
+
             let request: Request = wire.hear()?;
             let whose = granted_by.person();
 
@@ -298,7 +313,7 @@ fn welcome(
     desktops: &Desktops,
     memory: &Memory,
     last: Option<Ending>,
-    signed_in: &[String],
+    (signed_in, offers): (&[String], Offers),
 ) -> Welcome {
     let mut known: Vec<&Person> = people.who_may_log_in().chain(elsewhere).collect();
 
@@ -316,6 +331,7 @@ fn welcome(
                     .filter(|desktop| desktops.named(desktop).is_some())
                     .map(str::to_owned),
                 is_signed_in: signed_in.contains(&person.name),
+                without_a_password: offers(person),
             })
             .collect(),
         desktops: desktops.all().cloned().collect(),
@@ -334,17 +350,27 @@ mod tests {
         sync::Arc,
     };
 
-    use vde_greet::{Refusal, Reply, Request, Secret, Welcome, Wire};
+    use vde_greet::{Refusal, Reply, Request, Secret, Welcome, Wire, WithoutAPassword};
     use vde_password::{Checker, People};
 
     use super::{Door, Host, welcome};
-    use crate::{desktops::Desktops, memory::Memory, signed_in::SignedIn, threshold::Threshold};
+    use crate::{
+        desktops::Desktops,
+        memory::Memory,
+        other_ways::{self, OtherWays},
+        signed_in::SignedIn,
+        threshold::Threshold,
+    };
 
     fn folder(name: &str) -> PathBuf {
         let folder = env::temp_dir().join(format!("vde-door-{name}-{}", process::id()));
 
         fs::create_dir_all(&folder).unwrap();
         folder
+    }
+
+    fn nobody_else() -> OtherWays {
+        other_ways::tests::none_in(&env::temp_dir().join("vde-door-no-other-ways"))
     }
 
     fn opened(folder: &std::path::Path, only: u32) -> Door {
@@ -372,7 +398,11 @@ mod tests {
 
         assert_eq!(mode & 0o777, 0o600);
 
-        door.attended(Checker::with("/bin/false".into()));
+        door.attended(
+            Checker::with("/bin/false".into()),
+            |_| WithoutAPassword::default(),
+            nobody_else,
+        );
 
         let mut wire = Wire::over(UnixStream::connect(folder.join("greeter")).unwrap());
 
@@ -407,7 +437,11 @@ mod tests {
         let mut door = opened(&folder, rustix::process::getuid().as_raw());
 
         door.only = u32::MAX;
-        door.attended(Checker::with("/bin/true".into()));
+        door.attended(
+            Checker::with("/bin/true".into()),
+            |_| WithoutAPassword::default(),
+            nobody_else,
+        );
 
         let mut wire = Wire::over(UnixStream::connect(folder.join("greeter")).unwrap());
 
@@ -431,7 +465,10 @@ mod tests {
             &Desktops::default(),
             &memory,
             None,
-            &["ada".to_owned()],
+            (&["ada".to_owned()], |person| WithoutAPassword {
+                by_a_key: person.name == "ada",
+                by_a_finger: false,
+            }),
         );
         let names: Vec<&str> = welcome
             .people
@@ -447,6 +484,10 @@ mod tests {
                 .map(|guest| guest.is_signed_in)
                 .collect::<Vec<_>>(),
             [false, true]
+        );
+        assert!(
+            !welcome.people[0].without_a_password.by_a_key
+                && welcome.people[1].without_a_password.by_a_key
         );
 
         fs::remove_dir_all(folder).unwrap();

@@ -51,18 +51,10 @@ pub enum Error {
     NoPinProtocol,
     #[error("a PIN of {length} bytes cannot be right")]
     PinOfNoLength { length: usize },
-    #[error("the answer was made for another place than the lock")]
-    OtherPlace,
-    #[error("the security key did not say that it was touched")]
-    NobodyThere,
-    #[error("the security key did not say that it knows who holds it")]
-    NotVerified,
-    #[error("the security key counts {told}, which is no more than {kept} before")]
-    OldCount { kept: u32, told: u32 },
-    #[error("the answer is not signed by the key that was kept")]
-    NotSigned,
-    #[error("the security key answered with another key than was asked for")]
-    OtherKey,
+    #[error("the security key has nothing of the kind to be cared for")]
+    NotOffered,
+    #[error(transparent)]
+    NotProven(#[from] vde_proof::Error),
 }
 
 #[cfg(test)]

@@ -1,3 +1,4 @@
+mod caring;
 mod enrolling;
 mod mail;
 mod plugged;
@@ -15,9 +16,10 @@ use std::{
 use vde_fido::{Key, Wait};
 
 pub use crate::security_keys::{
+    caring::{AboutAKey, CareFault, CareOrder, Caring, KeptOnAKey, KeyCare},
     enrolling::{Enrolling, KeyFault, KeysEnrolment},
     plugged::Keyholes,
-    watching::{KeyStands, KeyWink, KeysWatching},
+    watching::{KeyStands, KeyWink, KeysWatching, ToBeSigned},
 };
 use crate::security_keys::{mail::Mail, plugged::Port};
 

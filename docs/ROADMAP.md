@@ -30,9 +30,6 @@ Look here before an item is begun, and push a line of its own here first, so tha
 
 Found by reading the code, not by running it: each begins with a test that shows it.
 
-### Logging in, the keyring and what is asked
-
-
 ### Settings
 
 
@@ -142,10 +139,13 @@ the settings say so. For one in a sandbox it is a wall.
   AnyConnect: a server that asks for a name and a password in a form of its own, and the web pages of GlobalProtect and others, are still told as not supported.
 - [S] A hidden network of WPA3 with keys of 192 bits, and one that is seen, tried with a real one.
 - [S] Networks where no NetworkManager runs.
-- [M] The questions of polkit answered by a security key, and the lock and those questions by a smart card.
-- [S] The lock's security key tried with real keys: of several makers, with a PIN, with a finger on the key and with neither, plugged in while
-  locked and across a sleep, and added and removed in Settings. Only a key written in the tests has answered.
-- [S] The fingerprint reader tried on real hardware: the lock, the question of polkit with `pam_fprintd`, adding and removing fingers, and a sleep.
+- [M] The lock and the questions of polkit answered by a smart card.
+- [S] A question of polkit that takes both a finger and a security key takes the key at once. PAM waits for the finger before it asks for anything, so an answer of
+  the key counts only once the reader has given up, which the question says.
+- [S] Security keys tried with real ones at the lock, the login screen and the questions of polkit: of several makers, with a PIN, with a finger on the key and with neither, two at once,
+  plugged in while locked and across a sleep. In Settings too: added and removed, the PIN set and changed, passkeys and fingers listed and taken away, and one emptied. Only a key written in the
+  tests has answered, in a virtual machine through the kernel, udev, `vde-dm` and polkit (`cargo xtask keys-test`).
+- [S] The fingerprint reader tried on real hardware: the lock, the login screen, the question of polkit with `pam_fprintd`, adding and removing fingers, and a sleep.
 - [S] Films coded by the processor, for cards that code no H.264: a game or a film that fills the screen on a computer with two cores. A desktop at
   work on one (Ryzen 3 3200U, 1920 × 1080) took 8 % of one core.
 - [S] Films larger than the graphics card codes in H.264, often 4096 × 2176, in HEVC or AV1. They are made smaller now.
@@ -163,7 +163,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [M] Passkeys on a phone nearby, by a QR code and Bluetooth.
 - [L] Passkeys kept by the machine itself, sealed by its TPM and given out only after a finger or the password, and those of a password manager offered
   beside them.
-- [M] Settings: passkeys and security keys: what is kept, taken away one by one, the PIN of a key set and changed, a key emptied, and fingers added.
 - [S] Pictures and films across screens tried on real screens of different scales, with one turned, which `grim` pictures too, and with a gap between them.
 - [S] The first day of the week chosen apart from the region of dates, which Linux has no setting of its own for.
 - [S] A tunnel read from an OpenVPN file (`.ovpn`) tried with the plugin and real servers, with the files of the common providers. A file that
@@ -186,15 +185,12 @@ the settings say so. For one in a sandbox it is a wall.
 
 ## 7. Logging in
 
-- [M] Logging in with a security key or a finger, by VDE itself. The keyring still opens, or asks for the password once.
 - [M] People whose password `unix_chkpwd` cannot check, such as those of `sssd`, `winbind` or Kerberos, log in and unlock, which takes PAM for them or
   a way of our own to ask what knows it.
 - [S] People of `systemd-homed` and of a directory tried on real machines: offered as administrators, shown in Settings, listed or typed at the login screen, the home unlocked at login and locked again at logout, the screen
   unlocked, and a password that has run out.
 - [S] A password that has run out changed at the login screen, tried on a real system with shadow's `passwd` and `pam_pwquality`.
-- [S] The keyring opens by itself after a password was changed at the login screen, where it asks for the old one once now.
-- [S] Other desktops, and tools such as `dm-tool`, ask `vde-dm` for the login screen over `org.freedesktop.DisplayManager`, and "Switch person"
-  is offered under LightDM and SDDM by asking them.
+- [S] "Switch person" is offered under LightDM and SDDM by asking them over `org.freedesktop.DisplayManager`, as `vde-dm` is asked by others.
 - [S] What the kernel says on the console is still seen between the login screen and the desktop where the machine lets it speak there. Keeping it off takes
   `KD_GRAPHICS`, which is an `ioctl` that only `vde-vk` may make and that somebody has to take back after a crash.
 - [S] The handover between the login screen and the desktop watched on a real machine: that neither text nor cursor is seen, with `quiet` and without.

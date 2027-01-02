@@ -18,6 +18,24 @@ pub trait Authenticator {
     fn answer(&mut self, secret: &Secret) -> Step;
 
     fn cancel(&mut self);
+
+    fn challenge(&mut self, _: &str) -> Reply {
+        Reply::Refused(Refusal::NotOffered)
+    }
+
+    fn signed(&mut self, _: usize, _: (Vec<u8>, Vec<u8>)) -> Step {
+        Step::Refused(Refusal::NotOffered)
+    }
+
+    fn reads_fingers(&mut self, _: &str) -> Reply {
+        Reply::Refused(Refusal::NotOffered)
+    }
+
+    fn leaves_fingers(&mut self) {}
+
+    fn was_the_finger(&mut self) -> Step {
+        Step::Refused(Refusal::NotOffered)
+    }
 }
 
 impl<A: Authenticator> Authenticator for &mut A {
@@ -31,6 +49,26 @@ impl<A: Authenticator> Authenticator for &mut A {
 
     fn cancel(&mut self) {
         (**self).cancel();
+    }
+
+    fn challenge(&mut self, user: &str) -> Reply {
+        (**self).challenge(user)
+    }
+
+    fn signed(&mut self, which: usize, signed: (Vec<u8>, Vec<u8>)) -> Step {
+        (**self).signed(which, signed)
+    }
+
+    fn reads_fingers(&mut self, user: &str) -> Reply {
+        (**self).reads_fingers(user)
+    }
+
+    fn leaves_fingers(&mut self) {
+        (**self).leaves_fingers();
+    }
+
+    fn was_the_finger(&mut self) -> Step {
+        (**self).was_the_finger()
     }
 }
 
@@ -65,6 +103,10 @@ impl<A: Authenticator, L: Launcher> Login<A, L> {
         }
     }
 
+    pub const fn authenticator(&mut self) -> &mut A {
+        &mut self.authenticator
+    }
+
     pub fn told(&mut self, request: Request) -> Reply {
         match (std::mem::take(&mut self.state), request) {
             (State::Idle, Request::Begin { user }) => {
@@ -89,6 +131,40 @@ impl<A: Authenticator, L: Launcher> Login<A, L> {
                 Reply::NoSuchDesktop
             }
 
+            (State::Idle, Request::AsksForAChallenge { user }) => {
+                self.authenticator.challenge(&user)
+            }
+
+            (
+                State::Idle,
+                Request::Signed {
+                    which,
+                    data,
+                    signature,
+                },
+            ) => {
+                let step = self.authenticator.signed(which, (data, signature));
+
+                self.proved(step)
+            }
+
+            (State::Idle, Request::ReadsFingers { user }) => {
+                self.authenticator.reads_fingers(&user)
+            }
+
+            (State::Idle, Request::WasTheFinger) => {
+                let step = self.authenticator.was_the_finger();
+
+                self.proved(step)
+            }
+
+            (state, Request::LeavesFingers) => {
+                self.authenticator.leaves_fingers();
+                self.state = state;
+
+                Reply::Cancelled
+            }
+
             (State::Idle, Request::Cancel) => Reply::Cancelled,
 
             (_, Request::Cancel) => {
@@ -104,6 +180,13 @@ impl<A: Authenticator, L: Launcher> Login<A, L> {
 
                 Reply::OutOfTurn
             }
+        }
+    }
+
+    fn proved(&mut self, step: Step) -> Reply {
+        match step {
+            Step::Granted | Step::Refused(_) => self.stepped(String::new(), step),
+            _ => Reply::OutOfTurn,
         }
     }
 
@@ -289,6 +372,110 @@ mod tests {
 
         assert_eq!(login.told(start()), Reply::OutOfTurn);
         assert!(login.authenticator.0.is_empty());
+    }
+
+    struct OneKey {
+        has_asked: bool,
+    }
+
+    impl Authenticator for OneKey {
+        fn begin(&mut self, _: &str) -> Step {
+            Step::Ask {
+                prompt: "Password".to_owned(),
+                is_hidden: true,
+            }
+        }
+
+        fn answer(&mut self, _: &Secret) -> Step {
+            Step::Refused(Refusal::Wrong {
+                again_in: Duration::ZERO,
+            })
+        }
+
+        fn cancel(&mut self) {
+            self.has_asked = false;
+        }
+
+        fn challenge(&mut self, _: &str) -> Reply {
+            self.has_asked = true;
+
+            Reply::Challenge {
+                challenge: [1; 32],
+                keys: Vec::new(),
+            }
+        }
+
+        fn signed(&mut self, which: usize, _: (Vec<u8>, Vec<u8>)) -> Step {
+            if std::mem::take(&mut self.has_asked) && which == 0 {
+                Step::Granted
+            } else {
+                Step::Refused(Refusal::NotProven)
+            }
+        }
+    }
+
+    #[test]
+    fn a_key_lets_in_only_by_an_answer_to_a_challenge_and_only_when_it_is_its_turn() {
+        let asks = || Request::AsksForAChallenge {
+            user: "ada".to_owned(),
+        };
+        let signed = |which| Request::Signed {
+            which,
+            data: Vec::new(),
+            signature: Vec::new(),
+        };
+
+        let ways_there: [&[Request]; 6] = [
+            &[signed(0)],
+            &[asks()],
+            &[asks(), signed(1)],
+            &[asks(), signed(1), signed(0)],
+            &[asks(), begin(), signed(0)],
+            &[asks(), signed(0), Request::Cancel],
+        ];
+
+        for way in ways_there {
+            let mut login = Login::new(OneKey { has_asked: false }, Started::default());
+
+            for request in way {
+                login.told(request.clone());
+            }
+
+            assert_eq!(login.told(start()), Reply::OutOfTurn, "{way:?}");
+            assert!(login.launcher.0.is_empty(), "{way:?}");
+        }
+
+        let mut login = Login::new(OneKey { has_asked: false }, Started::default());
+
+        login.told(asks());
+
+        assert_eq!(login.told(signed(0)), Reply::Granted);
+        assert_eq!(login.told(start()), Reply::Starting);
+        assert_eq!(login.told(start()), Reply::OutOfTurn);
+        assert_eq!(login.launcher.0.len(), 1);
+    }
+
+    #[test]
+    fn who_offers_neither_a_key_nor_a_finger_lets_nobody_in_by_them() {
+        for request in [
+            Request::AsksForAChallenge {
+                user: "ada".to_owned(),
+            },
+            Request::Signed {
+                which: 0,
+                data: Vec::new(),
+                signature: Vec::new(),
+            },
+            Request::ReadsFingers {
+                user: "ada".to_owned(),
+            },
+            Request::WasTheFinger,
+        ] {
+            let mut login = login();
+
+            assert_eq!(login.told(request), Reply::Refused(Refusal::NotOffered));
+            assert_eq!(login.told(start()), Reply::OutOfTurn);
+        }
     }
 
     #[test]

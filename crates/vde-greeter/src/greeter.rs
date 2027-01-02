@@ -11,10 +11,13 @@ use jiff::ZonedDateTime;
 use parking_lot::Mutex;
 use vde_core::{Chord, Key, Modifiers, Rgb, Secret};
 use vde_dates::Dates;
-use vde_greet::{Desktop, Guest, Refusal, Welcome};
+use vde_greet::{Desktop, Guest, Refusal, Welcome, WithoutAPassword};
 use vde_programs::Dress;
 use vde_scenery::Scenery;
-use vde_status::{Battery, Clock, Leaving, Power};
+use vde_status::{
+    Battery, BesideThePassword, Clock, KeyStands, Leaving, Mood, Power, Proves, ToldOfAReader,
+    Touched,
+};
 use vde_toolkit::{
     App, Beside, Command, Crew, Desk, Element, Face, Greeting, Guest as Shown, Hangs, Heeded, Hung,
     Input, Leaf, Mark, PasswordPill, Place, Quick, Row, RowEnd, Seat, SecretTyping, Tag, Text,
@@ -28,7 +31,8 @@ use vde_words::common;
 use crate::{
     looks::Looks,
     reading::Unread,
-    talk::{Attempt, Talk, Told},
+    talk::{Attempt, KeyAnswer, Talk, Told},
+    ways_in::WaysIn,
     words,
 };
 
@@ -48,6 +52,7 @@ pub struct Teller {
 pub struct Host {
     pub teller: Teller,
     pub talk: Talk,
+    pub ways: WaysIn,
     pub wears: Arc<dyn Fn(&str) + Send + Sync>,
 }
 
@@ -81,6 +86,9 @@ pub struct Greeter {
     asks_to_end: Option<Leaving>,
     leaves: bool,
     unread: Option<Unread>,
+    finger: Touched,
+    security_key: KeyStands,
+    asks_the_pin: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,6 +106,8 @@ enum Answer {
     NoSuchDesktop,
     Changed,
     Unchanged,
+    KeyNotProven,
+    FingerNotProven,
     Lost,
 }
 
@@ -136,6 +146,13 @@ pub enum Message {
     EndAnyway(Leaving),
     KeepsOn,
     Unread(Option<Unread>),
+    Finger(Touched),
+    FingerMatched,
+    SecurityKey(KeyStands),
+    KeySigned(KeyAnswer),
+    UsesTheKey,
+    UsesThePassword,
+    TryPin,
     Tick,
 }
 
@@ -145,6 +162,10 @@ impl Teller {
 
         self.crew.tell_all(&message);
         told.push(message);
+    }
+
+    pub fn tells_now(&self, message: &Message) {
+        self.crew.tell_all(message);
     }
 }
 
@@ -180,6 +201,9 @@ impl Greeter {
             asks_to_end: None,
             leaves: false,
             unread: None,
+            finger: Touched::Silent,
+            security_key: KeyStands::Silent,
+            asks_the_pin: false,
         }
     }
 
@@ -250,7 +274,12 @@ impl Greeter {
             Answer::Checked | Answer::Refused(_) | Answer::Lost => true,
             Answer::Wrong { again_at } => again_at.is_some_and(|at| at > now),
             Answer::MustWait { until } => until > now,
-            Answer::Awaited | Answer::NoSuchDesktop | Answer::Changed | Answer::Unchanged => false,
+            Answer::Awaited
+            | Answer::NoSuchDesktop
+            | Answer::Changed
+            | Answer::Unchanged
+            | Answer::KeyNotProven
+            | Answer::FingerNotProven => false,
         };
 
         if let Some(Changing { step, .. }) = self.changing {
@@ -351,9 +380,97 @@ impl Greeter {
             }
 
             Told::Refused(why) => Answer::Refused(why),
+            Told::Finger(_) => self.answer,
+
+            Told::NotProven(_) if self.finger == Touched::Matched => {
+                self.finger = Touched::Silent;
+
+                if self.is_the_one() {
+                    self.host.ways.reads_a_finger_again();
+                }
+
+                Answer::FingerNotProven
+            }
+
+            Told::NotProven(_) => {
+                if self.is_the_one() {
+                    self.host.ways.asks_the_key_again();
+                }
+
+                Answer::KeyNotProven
+            }
+
             Told::NoSuchDesktop => Answer::NoSuchDesktop,
             Told::Lost => Answer::Lost,
         };
+        self.ways_are_for_the_person();
+    }
+
+    fn ways_are_for_the_person(&mut self) {
+        if !self.is_the_one() {
+            return;
+        }
+
+        let are_held_back = self.changing.is_some()
+            || self.naming.is_some()
+            || self.leaves
+            || matches!(self.answer, Answer::Lost | Answer::Refused(_));
+
+        self.host.ways.are_held_back(are_held_back);
+        self.host.ways.are_for(self.person());
+
+        (self.security_key, self.finger) = self.host.ways.stand();
+
+        if self.asks_the_pin && !self.security_key.is_at_its_pin() {
+            self.asks_for_the_pin(false);
+        }
+    }
+
+    fn asks_for_the_pin(&mut self, asks_the_pin: bool) {
+        self.asks_the_pin = asks_the_pin;
+        self.typed.clear();
+        self.is_hidden = true;
+
+        if asks_the_pin && self.answer != Answer::Checked {
+            self.answer = Answer::Awaited;
+        }
+    }
+
+    fn try_the_pin(&mut self) {
+        const SHORTEST: usize = 4;
+
+        let is_whole = self.typed.reveal().chars().count() >= SHORTEST;
+
+        if self.asks_the_pin && self.security_key.takes_a_pin() && is_whole {
+            self.security_key = KeyStands::TriesPin;
+            self.is_hidden = true;
+            self.host.ways.tries_pin(std::mem::take(&mut self.typed));
+        }
+    }
+
+    fn hears_of_the_key(&mut self, stands: KeyStands) {
+        self.security_key = stands;
+
+        if self.asks_the_pin && !stands.is_at_its_pin() {
+            self.asks_for_the_pin(false);
+        }
+    }
+
+    fn enters_without_a_password(&mut self, enters: impl FnOnce(&Talk, String)) {
+        let is_free = !matches!(
+            self.answer,
+            Answer::Checked | Answer::Refused(_) | Answer::Lost
+        );
+        let desktop = self.desktop().map(|desktop| desktop.id.clone());
+
+        let Some(desktop) = desktop.filter(|_| self.is_the_one() && is_free && !self.leaves) else {
+            return;
+        };
+
+        enters(&self.host.talk, desktop);
+        self.typed.clear();
+        self.said.clear();
+        self.answer = Answer::Checked;
     }
 
     fn give_up_the_change(&mut self) {
@@ -370,6 +487,7 @@ impl Greeter {
             self.typed.clear();
             self.is_hidden = true;
             self.answer = Answer::Awaited;
+            self.ways_are_for_the_person();
         }
     }
 
@@ -389,6 +507,8 @@ impl Greeter {
             self.answer = Answer::Awaited;
         }
 
+        self.asks_the_pin = false;
+        self.ways_are_for_the_person();
         self.looks_like_the_desktop_of_the_person();
     }
 
@@ -410,7 +530,9 @@ impl Greeter {
             self.typed.clear();
             self.said.clear();
             self.answer = Answer::Awaited;
+            self.asks_the_pin = false;
             self.naming = Some(Secret::default());
+            self.ways_are_for_the_person();
         }
     }
 
@@ -429,6 +551,7 @@ impl Greeter {
                     picture: None,
                     desktop: None,
                     is_signed_in: false,
+                    without_a_password: WithoutAPassword::default(),
                 };
 
                 match self.typed_in {
@@ -489,6 +612,10 @@ impl Greeter {
             };
         }
 
+        if self.asks_the_pin && self.answer == Answer::Awaited {
+            return self.word_of_the_pin();
+        }
+
         Some(match self.answer {
             Answer::Checked => plain(words::a_moment().to_owned()),
 
@@ -509,6 +636,8 @@ impl Greeter {
             Answer::Refused(Refusal::CannotBeChecked) => failed(words::not_checked()),
 
             Answer::Lost => failed(words::out_of_order()),
+            Answer::KeyNotProven => failed(words::key_not_proven()),
+            Answer::FingerNotProven => failed(words::finger_not_proven()),
 
             Answer::NoSuchDesktop => warns(Icon::Warning, words::desktop_gone().to_owned()),
 
@@ -535,13 +664,72 @@ impl Greeter {
                     unread
                 } else if let Some(desktop) = self.closed_at_once() {
                     warns(Icon::Warning, words::closed_at_once(desktop))
+                } else if let Some(layout) = keyboard().filter(|_| self.says_the_layout) {
+                    plain(words::the_keyboard(layout))
                 } else {
-                    plain(words::the_keyboard(
-                        keyboard().filter(|_| self.says_the_layout)?,
-                    ))
+                    word_of(Icon::Fingerprint, self.finger.told()?)
                 }
             }
         })
+    }
+
+    fn word_of_the_pin(&self) -> Option<Word> {
+        let caps_lock = || {
+            self.has_caps_lock.then(|| Word {
+                icon: Some(Icon::Warning),
+                text: common::caps_lock_is_on().to_owned(),
+                tone: Tone::Warning,
+            })
+        };
+
+        self.security_key
+            .below_its_pin()
+            .map(|told| {
+                let icon = match told.mood {
+                    Mood::Fails => Icon::Trouble,
+                    Mood::Offers | Mood::Plain | Mood::Warns => Icon::Key,
+                };
+
+                word_of(icon, told)
+            })
+            .or_else(caps_lock)
+    }
+
+    fn has_room_for_the_key(&self) -> bool {
+        self.naming.is_none()
+            && self.changing.is_none()
+            && self.refusal().is_none()
+            && self.answer != Answer::Checked
+    }
+
+    fn of_the_key(&self) -> Option<Element<Message>> {
+        if !self.has_room_for_the_key() {
+            return None;
+        }
+
+        if self.asks_the_pin {
+            return Some(Element::button(
+                KeyStands::back_to_the_password(),
+                Message::UsesThePassword,
+            ));
+        }
+
+        match self.security_key.beside_the_password() {
+            BesideThePassword::Nothing => None,
+
+            BesideThePassword::Says(told) => Some(Greeting::Word(word_of(Icon::Key, told)).into()),
+
+            BesideThePassword::OffersThePin { text } => {
+                Some(Element::button(text, Message::UsesTheKey))
+            }
+        }
+    }
+
+    fn offers_the_key(&self) -> Option<Element<Message>> {
+        self.security_key
+            .offers_its_pin_beside_a_touch()
+            .filter(|_| !self.asks_the_pin && self.has_room_for_the_key())
+            .map(|text| Element::button(text, Message::UsesTheKey))
     }
 
     fn refusal(&self) -> Option<(Icon, &'static str)> {
@@ -704,6 +892,11 @@ impl Greeter {
         }
 
         let tried = match self.answer {
+            Answer::Awaited if self.asks_the_pin => match self.security_key {
+                KeyStands::TriesPin => Tried::IsChecked,
+                KeyStands::WrongPin { .. } => Tried::WasWrong,
+                _ => Tried::NotYet,
+            },
             Answer::Checked => Tried::IsChecked,
             Answer::Wrong { .. } | Answer::Refused(Refusal::CannotBeChecked) => Tried::WasWrong,
             Answer::MustWait { .. } | Answer::Lost => Tried::MustWait,
@@ -715,14 +908,21 @@ impl Greeter {
                 .into();
         }
 
-        let (key, unless_typed) = match &self.changing {
+        let (key, unless_typed, entered) = match &self.changing {
             Some(changing) => (
                 format!("change {}", changing.step),
                 changing.prompt.trim_end_matches([':', ' ']).to_owned(),
+                Message::Try,
+            ),
+            None if self.asks_the_pin => (
+                format!("pin {}", self.person),
+                KeyStands::name_of_its_pin().to_owned(),
+                Message::TryPin,
             ),
             None => (
                 format!("password {}", self.person),
                 words::password().to_owned(),
+                Message::Try,
             ),
         };
 
@@ -736,7 +936,7 @@ impl Greeter {
                 is_wide: true,
                 is_hidden: self.is_hidden,
                 typed: Rc::new(Message::Typed),
-                entered: Some(Message::Try),
+                entered: Some(entered),
             },
             shows: Message::Shows,
             tried,
@@ -789,9 +989,14 @@ impl Greeter {
     }
 
     fn column(&self) -> Vec<(Hangs, Element<Message>)> {
-        let word = self
+        let mut below = self
             .word()
-            .map_or_else(|| Element::gap(20.0), |word| Greeting::Word(word).into());
+            .map(|word| Element::from(Greeting::Word(word)))
+            .into_iter()
+            .chain(self.of_the_key())
+            .chain(self.offers_the_key());
+
+        let word = below.next().unwrap_or_else(|| Element::gap(20.0));
         let mut column = vec![
             (
                 Hangs::At(0.128),
@@ -817,6 +1022,7 @@ impl Greeter {
         if self.welcome.is_some() {
             column.push((Hangs::Below(0.0), self.pill()));
             column.push((Hangs::Below(10.0), word));
+            column.extend(below.map(|beside| (Hangs::Below(6.0), beside)));
 
             let below_what_was_said = if self.said.is_empty() {
                 18.0
@@ -1143,7 +1349,12 @@ impl App for Greeter {
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
         match message {
             Message::Ready => {}
-            Message::SeatsChanged => self.leads = None,
+
+            Message::SeatsChanged => {
+                self.leads = None;
+                self.ways_are_for_the_person();
+            }
+
             Message::Minute(now) => self.now = now,
             Message::Told(told) => self.heard(told, desk),
             Message::Looks(looks) => self.looks = looks,
@@ -1152,12 +1363,27 @@ impl App for Greeter {
             Message::CapsLock(is_on) => self.has_caps_lock = is_on,
             Message::Shows => self.is_hidden = !self.is_hidden,
             Message::Try => self.try_it(),
+            Message::TryPin => self.try_the_pin(),
+            Message::UsesTheKey => self.asks_for_the_pin(true),
+            Message::UsesThePassword => self.asks_for_the_pin(false),
+            Message::Finger(touched) => self.finger = touched,
+            Message::SecurityKey(stands) => self.hears_of_the_key(stands),
+
+            Message::FingerMatched => {
+                self.enters_without_a_password(Talk::enters_by_the_finger);
+            }
+
+            Message::KeySigned(answer) => {
+                self.enters_without_a_password(|talk, desktop| talk.signed(answer, desktop));
+            }
+
             Message::Person(person) => self.choose(person),
             Message::From(first) => self.first_shown = first,
 
             Message::PointedAtOn(screen) => {
                 self.leads = Some(screen == self.screen);
                 self.typed.clear();
+                self.ways_are_for_the_person();
             }
 
             Message::Clear if self.naming.is_some() => {
@@ -1168,6 +1394,7 @@ impl App for Greeter {
 
             Message::Clear => {
                 if self.typed.is_empty() {
+                    self.asks_the_pin = false;
                     self.give_up_the_change();
                 }
 
@@ -1175,7 +1402,11 @@ impl App for Greeter {
                 self.is_hidden = true;
             }
 
-            Message::GivesUp if self.naming.is_some() => self.naming = None,
+            Message::GivesUp if self.naming.is_some() => {
+                self.naming = None;
+                self.ways_are_for_the_person();
+            }
+
             Message::GivesUp => self.give_up_the_change(),
             Message::SomebodyElse => self.asks_for_a_name(),
             Message::Naming(name) => self.naming = Some(name),
@@ -1205,6 +1436,8 @@ impl App for Greeter {
                         | Answer::Changed
                         | Answer::Unchanged
                         | Answer::NoSuchDesktop
+                        | Answer::KeyNotProven
+                        | Answer::FingerNotProven
                         | Answer::Refused(Refusal::CannotBeChecked)
                 ) {
                     self.answer = Answer::Awaited;
@@ -1275,6 +1508,19 @@ impl Drop for Greeter {
     fn drop(&mut self) {
         self.seat = None;
         self.host.teller.crew.tell_all(&Message::SeatsChanged);
+    }
+}
+
+fn word_of(icon: Icon, told: ToldOfAReader) -> Word {
+    Word {
+        icon: Some(icon),
+        text: told.text,
+        tone: match told.mood {
+            Mood::Offers => Tone::Faint,
+            Mood::Plain => Tone::Plain,
+            Mood::Warns => Tone::Warning,
+            Mood::Fails => Tone::Danger,
+        },
     }
 }
 
@@ -1373,14 +1619,14 @@ mod tests {
     use std::{
         sync::{
             Arc,
-            mpsc::{Receiver, channel},
+            mpsc::{Receiver, TryRecvError, channel},
         },
         time::Duration,
     };
 
     use vde_core::{Key, KeyEvent, Modifiers, Secret};
-    use vde_greet::{Desktop, Ending, Guest, Refusal, Welcome};
-    use vde_status::Leaving;
+    use vde_greet::{Desktop, Ending, FingerNews, Guest, Refusal, Welcome, WithoutAPassword};
+    use vde_status::{KeyRack, KeyStands, Leaving, Proves, Signed, Touched};
     use vde_toolkit::{
         App, Desk, Element, Greeting, Offscreen, Tone, config::Settings, widgets::Measure,
     };
@@ -1388,9 +1634,21 @@ mod tests {
     use super::{Greeter, Host, Message, POWER, Teller};
     use crate::{
         reading::Unread,
-        talk::{Asked, Attempt, Talk, Told},
+        talk::{Asked, Attempt, Incoming, KeyAnswer, Talk, Told},
+        ways_in::WaysIn,
         words,
     };
+
+    struct Door(Receiver<Incoming>);
+
+    impl Door {
+        fn try_recv(&self) -> Result<Asked, TryRecvError> {
+            match self.0.try_recv()? {
+                Incoming::Asked(asked) => Ok(asked),
+                Incoming::Heard(heard) => panic!("{heard:?}"),
+            }
+        }
+    }
 
     fn guest(name: &str, desktop: Option<&str>) -> Guest {
         Guest {
@@ -1399,6 +1657,7 @@ mod tests {
             picture: None,
             desktop: desktop.map(str::to_owned),
             is_signed_in: false,
+            without_a_password: WithoutAPassword::default(),
         }
     }
 
@@ -1410,18 +1669,18 @@ mod tests {
         }
     }
 
-    fn at_the_door(last: Option<Ending>) -> (Greeter, Desk<Message>, Receiver<Asked>) {
+    fn at_the_door(last: Option<Ending>) -> (Greeter, Desk<Message>, Door) {
         greeted(last, false)
     }
 
-    fn greeted(
-        last: Option<Ending>,
-        takes_a_name: bool,
-    ) -> (Greeter, Desk<Message>, Receiver<Asked>) {
+    fn greeted(last: Option<Ending>, takes_a_name: bool) -> (Greeter, Desk<Message>, Door) {
         let (asks, asked) = channel();
+        let (talk, teller) = (Talk::heard_by(asks), Teller::default());
+
         let host = Host {
-            teller: Teller::default(),
-            talk: Talk::heard_by(asks),
+            ways: WaysIn::new(talk.clone(), teller.clone(), KeyRack::default().keyholes()),
+            teller,
+            talk,
             wears: Arc::new(|_| {}),
         };
         let mut greeter = Greeter::new(host, None);
@@ -1438,10 +1697,16 @@ mod tests {
         };
 
         greeter.update(Message::Told(Told::Welcome(welcome)), &mut desk);
-        (greeter, desk, asked)
+        (greeter, desk, Door(asked))
     }
 
-    fn attempted(asked: &Receiver<Asked>) -> Attempt {
+    fn lets_grace_in_by_a_finger(greeter: &mut Greeter) {
+        greeter.welcome.as_mut().unwrap().people[1]
+            .without_a_password
+            .by_a_finger = true;
+    }
+
+    fn attempted(asked: &Door) -> Attempt {
         match asked.try_recv().unwrap() {
             Asked::Attempt(attempt) => attempt,
             other => panic!("{other:?}"),
@@ -1672,6 +1937,191 @@ mod tests {
 
         assert_eq!(attempt.user, "carl");
         assert_eq!(attempt.desktop, "vde");
+    }
+
+    fn signed() -> KeyAnswer {
+        KeyAnswer {
+            credential: vec![1],
+            signed: Signed {
+                credential: None,
+                data: vec![2],
+                signature: vec![3],
+            },
+        }
+    }
+
+    #[test]
+    fn what_a_key_signed_is_sent_once_with_the_chosen_desktop_and_never_beside_a_password() {
+        let (mut greeter, mut desk, asked) = at_the_door(None);
+
+        greeter.update(Message::Desktop("vde".to_owned()), &mut desk);
+        greeter.update(Message::KeySigned(signed()), &mut desk);
+        greeter.update(Message::KeySigned(signed()), &mut desk);
+
+        assert!(matches!(
+            asked.try_recv(),
+            Ok(Asked::Signed { answer, desktop }) if answer == signed() && desktop == "vde"
+        ));
+        assert!(asked.try_recv().is_err());
+
+        greeter.update(
+            Message::Told(Told::NotProven(Refusal::NotProven)),
+            &mut desk,
+        );
+
+        assert_eq!(greeter.word().unwrap().text, words::key_not_proven());
+
+        greeter.update(Message::Typed(Secret::of("right")), &mut desk);
+
+        assert!(greeter.word().is_none());
+
+        greeter.update(Message::Try, &mut desk);
+
+        assert!(matches!(asked.try_recv(), Ok(Asked::Attempt(_))));
+
+        greeter.update(Message::KeySigned(signed()), &mut desk);
+
+        assert!(asked.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_reader_is_asked_for_who_turned_it_on_and_let_go_of_for_anybody_else() {
+        let (mut greeter, mut desk, asked) = at_the_door(None);
+
+        lets_grace_in_by_a_finger(&mut greeter);
+
+        assert!(asked.try_recv().is_err());
+
+        greeter.update(Message::Person(1), &mut desk);
+
+        assert!(matches!(
+            asked.try_recv(),
+            Ok(Asked::ReadsFingers { user }) if user == "grace"
+        ));
+
+        greeter.host.ways.hears_of_a_finger(FingerNews::Press);
+        greeter.update(Message::Finger(greeter.host.ways.stand().1), &mut desk);
+
+        assert_eq!(
+            greeter.word().unwrap().text,
+            greeter.finger.told().unwrap().text
+        );
+
+        greeter.update(Message::Finger(Touched::Matched), &mut desk);
+        greeter.update(Message::FingerMatched, &mut desk);
+
+        assert!(matches!(
+            asked.try_recv(),
+            Ok(Asked::EntersByTheFinger { desktop }) if desktop == "vde"
+        ));
+
+        greeter.update(
+            Message::Told(Told::NotProven(Refusal::NotProven)),
+            &mut desk,
+        );
+
+        assert_eq!(greeter.word().unwrap().text, words::finger_not_proven());
+        assert!(matches!(asked.try_recv(), Ok(Asked::ReadsFingers { .. })));
+
+        greeter.update(Message::Person(0), &mut desk);
+
+        assert!(matches!(asked.try_recv(), Ok(Asked::LeavesFingers)));
+        assert!(asked.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_reader_is_let_go_of_while_a_password_is_changed_or_a_name_is_typed() {
+        let (mut greeter, mut desk, asked) = greeted(None, true);
+
+        lets_grace_in_by_a_finger(&mut greeter);
+        greeter.update(Message::Person(1), &mut desk);
+
+        assert!(matches!(asked.try_recv(), Ok(Asked::ReadsFingers { .. })));
+
+        greeter.update(Message::SomebodyElse, &mut desk);
+
+        assert!(matches!(asked.try_recv(), Ok(Asked::LeavesFingers)));
+
+        greeter.update(Message::GivesUp, &mut desk);
+
+        assert!(matches!(asked.try_recv(), Ok(Asked::ReadsFingers { .. })));
+
+        greeter.update(
+            Message::Told(Told::Change {
+                step: 1,
+                said: Vec::new(),
+                prompt: "New password:".to_owned(),
+            }),
+            &mut desk,
+        );
+
+        assert!(matches!(asked.try_recv(), Ok(Asked::LeavesFingers)));
+    }
+
+    #[test]
+    fn a_password_that_is_being_typed_never_becomes_the_pin_of_a_key() {
+        let (mut greeter, mut desk, asked) = at_the_door(None);
+
+        greeter.update(Message::Typed(Secret::of("my passw")), &mut desk);
+        greeter.update(
+            Message::SecurityKey(KeyStands::Awaits(Proves::Touch)),
+            &mut desk,
+        );
+        greeter.update(Message::SecurityKey(KeyStands::WantsPin), &mut desk);
+
+        assert!(!greeter.asks_the_pin);
+        assert_eq!(greeter.typed, Secret::of("my passw"));
+
+        greeter.update(Message::UsesTheKey, &mut desk);
+
+        assert!(greeter.asks_the_pin);
+        assert!(greeter.typed.is_empty());
+
+        greeter.update(Message::Typed(Secret::of("1234")), &mut desk);
+        greeter.update(
+            Message::SecurityKey(KeyStands::Awaits(Proves::Touch)),
+            &mut desk,
+        );
+
+        assert!(!greeter.asks_the_pin);
+        assert!(greeter.typed.is_empty());
+
+        greeter.update(Message::SecurityKey(KeyStands::WantsPin), &mut desk);
+        greeter.update(Message::UsesTheKey, &mut desk);
+        greeter.update(Message::Typed(Secret::of("1234")), &mut desk);
+        greeter.update(Message::TryPin, &mut desk);
+
+        assert!(greeter.asks_the_pin && greeter.security_key == KeyStands::TriesPin);
+        assert!(greeter.typed.is_empty());
+        assert!(asked.try_recv().is_err());
+
+        greeter.update(Message::Person(1), &mut desk);
+
+        assert!(!greeter.asks_the_pin);
+    }
+
+    #[test]
+    fn a_pin_is_offered_beside_the_touch_of_another_key() {
+        let (mut greeter, mut desk, _asked) = at_the_door(None);
+
+        greeter.update(
+            Message::SecurityKey(KeyStands::AwaitsOrWantsPin(Proves::Touch)),
+            &mut desk,
+        );
+
+        assert!(greeter.of_the_key().is_some() && greeter.offers_the_key().is_some());
+
+        greeter.update(Message::UsesTheKey, &mut desk);
+
+        assert!(greeter.asks_the_pin && greeter.offers_the_key().is_none());
+
+        greeter.update(Message::UsesThePassword, &mut desk);
+        greeter.update(
+            Message::SecurityKey(KeyStands::Awaits(Proves::Touch)),
+            &mut desk,
+        );
+
+        assert!(greeter.of_the_key().is_some() && greeter.offers_the_key().is_none());
     }
 
     #[test]

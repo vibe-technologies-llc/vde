@@ -58,6 +58,7 @@ members = [
     "crates/vde-portal",
     "crates/vde-printing",
     "crates/vde-programs",
+    "crates/vde-proof",
     "crates/vde-protocol",
     "crates/vde-pty",
     "crates/vde-reel",
@@ -65,6 +66,7 @@ members = [
     "crates/vde-scenery",
     "crates/vde-search",
     "crates/vde-seat",
+    "crates/vde-seats",
     "crates/vde-secrets",
     "crates/vde-secrets-client",
     "crates/vde-seeing",
@@ -289,6 +291,7 @@ vde-packing = { version = "0.1.0", path = "crates/vde-packing" }
 vde-password = { version = "0.1.0", path = "crates/vde-password" }
 vde-picture = { version = "0.1.0", path = "crates/vde-picture" }
 vde-programs = { version = "0.1.0", path = "crates/vde-programs" }
+vde-proof = { version = "0.1.0", path = "crates/vde-proof" }
 vde-pty = { version = "0.1.0", path = "crates/vde-pty" }
 vde-protocol = { version = "0.1.0", path = "crates/vde-protocol" }
 vde-reel = { version = "0.1.0", path = "crates/vde-reel" }

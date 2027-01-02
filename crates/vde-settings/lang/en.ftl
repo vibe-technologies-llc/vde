@@ -1377,6 +1377,8 @@ fingers-lift-first = Lift your finger and try again
 fingers-open-the-lock = Unlock the screen with your fingerprint
 fingers-open-the-lock-about = Your password always works too
 fingers-open-the-lock-about-with-the-keyring = Your password always works too. The keyring stays locked until you enter it.
+fingers-sign-in = Sign in with your fingerprint
+fingers-sign-in-about = At the login screen. The keyring stays locked until you enter your password.
 fingers-for-questions = Use your fingerprint for password prompts
 fingers-for-questions-about = Applies to all users. You can enter your password if the reader fails.
 fingers-set-by-the-system = Managed by the system
@@ -1391,7 +1393,7 @@ keys-add-button = Add
 keys-remove = Remove
 keys-unnamed = Security key
 keys-asks-who = Added { $day }. Requires a PIN or fingerprint.
-keys-only-a-touch = Added { $day }. Anyone who has this key can unlock the computer.
+keys-only-a-touch = Added { $day }. Only unlocks the screen. Anyone who has this key can do that.
 keys-awaits-the-password = Waiting for your password
 keys-plug-one-in = Connect your security key
 keys-only-one = Only connect the key you want to add
@@ -1400,11 +1402,11 @@ keys-type-the-pin = Enter the PIN of the key
 keys-pin = Key PIN
 keys-pin-wrong-left =
     { $left-count ->
-        [one] Wrong PIN. { $left-count } attempt left
-       *[other] Wrong PIN. { $left-count } attempts left
+        [one] Wrong PIN. { $left-count } attempt left.
+       *[other] Wrong PIN. { $left-count } attempts left.
     }
 keys-touch-it = Touch the key
-keys-touch-it-without-a-pin = Touch the key. It has no PIN, so anyone who has it can unlock this computer.
+keys-touch-it-without-a-pin = Touch the key. It has no PIN, so it only unlocks the screen, and anyone who has it can do that.
 keys-put-a-finger-on-it = Use the fingerprint reader of the key
 keys-is-kept = Saving…
 keys-kept-already = This key is already added
@@ -1415,6 +1417,63 @@ keys-unplugged = The key was unplugged
 keys-not-taken-in = The key could not be added
 keys-not-kept = The security key was not added
 keys-not-removed = The security key could not be removed
+keys-sign-in = Sign in with a security key
+keys-sign-in-about = At the login screen, with the PIN or fingerprint of the key. The keyring stays locked until you enter your password.
+keys-for-questions = Use a security key for administrator prompts
+keys-for-questions-about = With the PIN or fingerprint of the key. Your password still works.
+care-row = PIN, passkeys and fingerprints
+care-row-about = View and change what is stored on a security key, or reset it
+care-open = Manage
+care-title = Manage security key
+care-only-one = Connect only one security key
+care-pin = PIN
+care-no-pin = This key has no PIN
+care-has-a-pin = A PIN is set
+care-set-pin = Set PIN
+care-change-pin = Change PIN
+care-manage = Passkeys and fingerprints
+care-manage-about = Enter the PIN of the key to see them
+care-continue = Continue
+care-former-pin = Current PIN
+care-new-pin = New PIN
+care-pin-again = Repeat new PIN
+care-pin-rules = At least { $shortest } characters
+care-pins-differ = The PINs do not match
+care-pin-is-set = The PIN was saved
+care-pin-wrong = Wrong PIN
+care-pin-too-short = This PIN is too short or too long
+care-pin-not-taken = The key does not accept this PIN. Choose another one.
+care-pin-blocked = The PIN of this key is blocked. Only a reset makes it usable again.
+care-passkeys = Passkeys
+care-no-passkeys = No passkeys on this key
+care-room =
+    { $left-count ->
+        [one] Space for { $left-count } more passkey
+       *[other] Space for { $left-count } more passkeys
+    }
+care-forget-title = Remove the passkey for { $site }?
+care-forget-about = You can no longer sign in as { $account } with this key. This cannot be undone.
+care-finger-number = Fingerprint { $number }
+care-touch-repeatedly = Touch the key repeatedly with the same finger
+care-finger-too-fast = Keep your finger on the key longer
+care-finger-known = This finger is already added
+care-no-room-for-fingers = The key has no space for more fingerprints
+care-reset-group = Reset
+care-reset = Reset security key
+care-reset-about = Deletes the PIN and all passkeys and fingerprints
+care-reset-button = Reset
+care-reset-title = Reset this security key?
+care-reset-means = Everything on the key is permanently deleted: its PIN, all passkeys and all fingerprints. You can no longer use it to sign in to any website, app or computer where it is registered. Make sure you have another way to sign in.
+care-plug-in-again = Unplug the key and plug it in again
+care-reset-follows = The reset continues after that
+care-last-touch = Touch the key to reset it
+care-last-touch-about = Everything on it will be deleted
+care-reset-too-late = The key was not reset. Try again and touch it right after plugging it in.
+care-another-key = This is a different key, so it was not reset
+care-is-emptied = The key was reset
+care-worthless = This key was added to this computer
+care-worthless-about = It no longer unlocks anything here. You can remove it and add it again.
+care-failed = The key could not do this. Try again.
 panel-part-second-space = Second spacer
 panel-part-line = Separator
 panel-part-desktop = Show desktop

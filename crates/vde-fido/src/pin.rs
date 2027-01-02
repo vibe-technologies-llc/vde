@@ -8,6 +8,7 @@ use p256::{PublicKey, SecretKey, elliptic_curve::sec1::ToSec1Point};
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 use vde_core::Secret;
+use vde_proof::POINT;
 use zeroize::Zeroizing;
 
 use crate::{
@@ -15,10 +16,11 @@ use crate::{
     error::{Error, Result},
 };
 
-pub const POINT: usize = 65;
 pub const LONG: usize = 32;
 
 const BLOCK: usize = 16;
+const PADDED: usize = 64;
+const SHORTEST: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Protocol {
@@ -29,6 +31,7 @@ pub enum Protocol {
 pub struct Shared {
     protocol: Protocol,
     seals: Zeroizing<[u8; LONG]>,
+    proves: Zeroizing<[u8; LONG]>,
 }
 
 impl Protocol {
@@ -74,20 +77,32 @@ impl Shared {
     }
 
     pub fn of(protocol: Protocol, met: &[u8]) -> Self {
-        let seals = match protocol {
-            Protocol::One => Sha256::digest(met).into(),
+        let (seals, proves) = match protocol {
+            Protocol::One => {
+                let met: [u8; LONG] = Sha256::digest(met).into();
+
+                (met, met)
+            }
 
             Protocol::Two => {
-                let extracted = hmac(&[0; LONG], &[met]);
+                let extracted = Zeroizing::new(hmac(&[0; LONG], &[met]));
 
-                hmac(extracted.as_slice(), &[b"CTAP2 AES key", &[1]])
+                (
+                    hmac(extracted.as_slice(), &[b"CTAP2 AES key", &[1]]),
+                    hmac(extracted.as_slice(), &[b"CTAP2 HMAC key", &[1]]),
+                )
             }
         };
 
         Self {
             protocol,
             seals: Zeroizing::new(seals),
+            proves: Zeroizing::new(proves),
         }
+    }
+
+    pub fn proves(&self, message: &[u8]) -> Vec<u8> {
+        self.protocol.proves(self.proves.as_slice(), message)
     }
 
     pub fn sealed(&self, plain: &[u8]) -> Result<Vec<u8>> {
@@ -156,8 +171,7 @@ pub fn point_of_key(key: &PublicKey) -> Result<[u8; POINT]> {
 }
 
 pub fn pin_hashed(pin: &Secret) -> Result<Zeroizing<[u8; BLOCK]>> {
-    const SHORTEST: usize = 4;
-    const LONGEST: usize = 63;
+    const LONGEST: usize = PADDED - 1;
 
     let pin = Zeroizing::new(pin.reveal().nfc().collect::<String>());
 
@@ -170,6 +184,22 @@ pub fn pin_hashed(pin: &Secret) -> Result<Zeroizing<[u8; BLOCK]>> {
 
     front.copy_from_slice(&hashed[..BLOCK]);
     Ok(front)
+}
+
+pub fn new_pin_padded(pin: &Secret, shortest: usize) -> Result<Zeroizing<[u8; PADDED]>> {
+    const LONGEST: usize = PADDED - 1;
+
+    let pin = Zeroizing::new(pin.reveal().nfc().collect::<String>());
+    let length = pin.chars().count();
+
+    if length < shortest.max(SHORTEST) || pin.len() > LONGEST {
+        return Err(Error::PinOfNoLength { length });
+    }
+
+    let mut padded = Zeroizing::new([0; PADDED]);
+
+    padded[..pin.len()].copy_from_slice(pin.as_bytes());
+    Ok(padded)
 }
 
 pub fn offered(point: &[u8; POINT], algorithm: i64) -> Value {
@@ -213,7 +243,10 @@ fn hmac(key: &[u8], parts: &[&[u8]]) -> [u8; LONG] {
 mod tests {
     use vde_core::Secret;
 
-    use super::{Protocol, Shared, drawn_key, offered, pin_hashed, point_of_key, point_offered};
+    use super::{
+        Protocol, Shared, drawn_key, new_pin_padded, offered, pin_hashed, point_of_key,
+        point_offered,
+    };
     use crate::error::Error;
 
     #[test]
@@ -299,6 +332,21 @@ mod tests {
             pin_hashed(&Secret::of("ze\u{301}ro")).unwrap(),
             pin_hashed(&Secret::of("z\u{e9}ro")).unwrap()
         );
+    }
+
+    #[test]
+    fn a_new_pin_is_as_long_as_the_key_wants_it_counted_in_letters_and_padded_to_one_length() {
+        let padded = |pin: &str, shortest| new_pin_padded(&Secret::of(pin), shortest);
+
+        assert_eq!(padded("1234", 4).unwrap()[..5], *b"1234\0");
+        assert!(padded(&"1".repeat(63), 4).is_ok());
+
+        for (pin, shortest) in [("123", 4), ("öö", 4), ("12345", 6), (&"1".repeat(64), 4)] {
+            assert!(
+                matches!(padded(pin, shortest), Err(Error::PinOfNoLength { .. })),
+                "{pin}"
+            );
+        }
     }
 
     #[test]

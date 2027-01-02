@@ -61,10 +61,24 @@ pub enum Error {
     KeyKeptAlready,
     #[error("no security key of that name is kept")]
     NoSuchKey,
+    #[error("how one may sign in without a password cannot be read")]
+    WaysNotRead {
+        #[source]
+        source: io::Error,
+    },
+    #[error("others than the administrator may write how one signs in without a password")]
+    WaysNotTrusted,
+    #[error("how one may sign in without a password was not written down")]
+    WaysNotKept {
+        #[source]
+        source: io::Error,
+    },
     #[error("the administrator has said how polkit's questions are answered")]
     PamSetByTheAdministrator,
     #[error("PAM's module for fingers, or a stack for polkit to keep to, is not here")]
     NoFingerForPam,
+    #[error("PAM's module that runs a program, or a stack for polkit to keep to, is not here")]
+    NoKeyForPam,
     #[error("how polkit's questions are answered was not written down")]
     PamNotKept {
         #[source]

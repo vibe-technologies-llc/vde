@@ -62,7 +62,9 @@ impl Watched {
         self.sees(KeyStands::Matched);
 
         match self.next() {
-            KeyWink::Opens { credential, count } => {
+            KeyWink::Opens {
+                credential, count, ..
+            } => {
                 assert_eq!(credential, kept.credential);
                 assert!(count > kept.count);
             }
@@ -111,7 +113,7 @@ fn known(make: Make, pin: Option<&str>) -> (SoftKey, SecurityKey) {
         match heard.recv_timeout(SOON).unwrap() {
             Enrolling::WantsPin { .. } => enrolment.tries_pin(Secret::of(pin.unwrap())),
             Enrolling::Awaits { .. } => {}
-            Enrolling::Made(kept) => break kept,
+            Enrolling::Made { key: kept, .. } => break kept,
             other => panic!("{other:?}"),
         }
     };
@@ -369,7 +371,7 @@ fn a_key_is_taken_in_once_only_one_is_plugged_in() {
     soft.is_touched();
 
     match next() {
-        Enrolling::Made(kept) => {
+        Enrolling::Made { key: kept, .. } => {
             assert_eq!(kept.name, "Soft Key");
             assert!(!kept.asks_who);
         }
@@ -413,7 +415,7 @@ fn a_wrong_pin_is_asked_again_with_the_tries_left_and_a_known_key_is_not_taken_t
 
     assert!(matches!(next(), Enrolling::Awaits { asks_who: true, .. }));
 
-    let Enrolling::Made(kept) = next() else {
+    let Enrolling::Made { key: kept, .. } = next() else {
         panic!("no key was made");
     };
 
@@ -500,7 +502,9 @@ fn both_touch_keys_touched_at_once_open_the_lock_once() {
     watched.sees(KeyStands::Matched);
 
     match watched.next() {
-        KeyWink::Opens { credential, count } => {
+        KeyWink::Opens {
+            credential, count, ..
+        } => {
             assert!(credential == kept_first.credential || credential == kept_second.credential);
             assert_eq!(count, 1);
         }
@@ -916,4 +920,91 @@ fn unanswered_limits_are_kept_per_key() {
         good.asked().iter().filter(|asked| **asked == TOUCH).count(),
         1
     );
+}
+
+#[test]
+fn a_key_signs_the_challenge_of_who_decides_and_is_asked_again_where_that_was_refused() {
+    let (soft, kept) = known(Make::default(), None);
+    let rack = KeyRack::default();
+    let (tells, heard) = channel();
+    let wanted = vec![kept.clone()];
+
+    rack.plugs_in("Soft Key", &soft);
+
+    let watching = rack
+        .keyholes()
+        .watched_for(
+            move || wanted,
+            || Some([5; 32]),
+            move |wink| {
+                let _ = tells.send(wink);
+            },
+        )
+        .unwrap();
+    let signed = || {
+        loop {
+            if let KeyWink::Opens { signed, count, .. } = heard.recv_timeout(SOON).unwrap() {
+                return (signed, count);
+            }
+        }
+    };
+
+    soft.is_touched();
+
+    let (first, count) = signed();
+
+    assert_eq!(vde_fido::verified(&first, &kept, &[5; 32]), Ok(count));
+    assert!(vde_fido::verified(&first, &kept, &[6; 32]).is_err());
+
+    watching.asks_again();
+    soft.is_touched();
+
+    assert!(signed().1 > count);
+}
+
+#[test]
+fn where_nobody_sets_a_challenge_no_key_is_asked() {
+    let (soft, kept) = known(Make::default(), None);
+    let rack = KeyRack::default();
+
+    rack.plugs_in("Soft Key", &soft);
+
+    let _watching = rack
+        .keyholes()
+        .watched_for(move || vec![kept], || None, |_| {})
+        .unwrap();
+
+    thread::sleep(A_WHILE);
+
+    assert!(!soft.asked().contains(&TOUCH));
+}
+
+#[test]
+fn a_key_that_has_got_a_pin_since_is_added_again_in_place_of_what_a_touch_alone_opened() {
+    let (soft, kept) = known(Make::default(), None);
+    let rack = KeyRack::default();
+
+    soft.is_given_the_pin("1234");
+    rack.plugs_in("Soft Key", &soft);
+    soft.is_touched();
+
+    let (enrolment, heard) = enrols(&rack, vec![kept.clone()]);
+
+    assert_eq!(
+        heard.recv_timeout(SOON).unwrap(),
+        Enrolling::WantsPin { left: None }
+    );
+
+    enrolment.tries_pin(Secret::of("1234"));
+
+    let made = loop {
+        match heard.recv_timeout(SOON).unwrap() {
+            Enrolling::Made { key, instead_of } => break (key, instead_of),
+            Enrolling::Awaits { .. } => {}
+            other => panic!("{other:?}"),
+        }
+    };
+
+    assert!(made.0.asks_who);
+    assert_eq!(made.1, Some(kept.credential));
 }

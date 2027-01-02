@@ -28,9 +28,17 @@ pub enum Enrolling {
     PlugOneIn,
     OnlyOne,
     TooOld,
-    WantsPin { left: Option<u8> },
-    Awaits { proves: Proves, asks_who: bool },
-    Made(SecurityKey),
+    WantsPin {
+        left: Option<u8>,
+    },
+    Awaits {
+        proves: Proves,
+        asks_who: bool,
+    },
+    Made {
+        key: SecurityKey,
+        instead_of: Option<Vec<u8>>,
+    },
     Failed(KeyFault),
 }
 
@@ -97,27 +105,34 @@ impl<T: Fn(Enrolling)> Enroller<T> {
     fn enrol(&self) -> Option<Enrolling> {
         let (port, mut key) = self.the_one_plugged_in()?;
 
+        let info = key.info();
+        let knows_who = info.has_own_check || info.pin == PinIs::Set;
+        let mut instead_of = None;
+
         for kept in &self.kept {
             match waiting(TO_ANSWER, |wait| key.holds(&kept.credential, wait)) {
                 Ok(false) => {}
+
+                Ok(true) if knows_who && !kept.asks_who => {
+                    instead_of = Some(kept.credential.clone());
+                }
+
                 Ok(true) => return Some(Enrolling::Failed(KeyFault::KeptAlready)),
                 Err(error) => return Some(failed(&error)),
             }
         }
 
-        let info = key.info();
-
         if info.has_own_check {
             match self.makes(&mut key, &port, Proof::OwnCheck) {
                 Err(Error::Said(Status::OwnCheckBlocked)) if info.pin == PinIs::Set => {}
-                made => return ended(made),
+                made => return ended(made, instead_of),
             }
         }
 
         if info.pin != PinIs::Set {
             let made = self.makes(&mut key, &port, Proof::Touch);
 
-            return ended(made);
+            return ended(made, instead_of);
         }
 
         let mut left = None;
@@ -133,7 +148,7 @@ impl<T: Fn(Enrolling)> Enroller<T> {
                 }
 
                 Err(Error::PinOfNoLength { .. }) => {}
-                made => return ended(made),
+                made => return ended(made, instead_of),
             }
         }
     }
@@ -222,9 +237,9 @@ impl<T: Fn(Enrolling)> Enroller<T> {
     }
 }
 
-fn ended(made: vde_fido::Result<SecurityKey>) -> Option<Enrolling> {
+fn ended(made: vde_fido::Result<SecurityKey>, instead_of: Option<Vec<u8>>) -> Option<Enrolling> {
     match made {
-        Ok(key) => Some(Enrolling::Made(key)),
+        Ok(key) => Some(Enrolling::Made { key, instead_of }),
         Err(Error::CalledOff) => None,
         Err(error) => Some(failed(&error)),
     }

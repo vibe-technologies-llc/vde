@@ -13,7 +13,13 @@ use vde_greet::{Desktop, Ending, NotShown, Secret, ToASession, Wire};
 use vde_password::{People, Person};
 
 use super::{Elsewhere, Event, Machine, Seating};
-use crate::{desktops::Found, error::Error, signed_in::SignedIn, threshold::Chosen};
+use crate::{
+    desktops::Found,
+    error::Error,
+    handing::Held,
+    signed_in::SignedIn,
+    threshold::{Chosen, Proof},
+};
 
 const ADA: u32 = 1000;
 const BEN: u32 = 1001;
@@ -93,11 +99,11 @@ impl Machine for FakeComputer {
         self.does(format!("session of {} on {console}", chosen.person.name));
     }
 
-    fn hands_over(&mut self, console: u32, person: &Person, password: Secret) {
+    fn hands_over(&mut self, console: u32, person: &Person, held: Held) {
         self.does(format!(
             "key of {} for {console}, made of {}",
             person.name,
-            password.reveal()
+            held.password.reveal()
         ));
     }
 
@@ -187,7 +193,10 @@ fn chosen(name: &str, number: u32) -> Chosen {
             begins_with: "/usr/bin/vde-session".to_owned(),
             names: "VDE".to_owned(),
         },
-        password: Some(Secret::of("right")),
+        proof: Proof::Password {
+            typed: Secret::of("right"),
+            former: None,
+        },
     }
 }
 
@@ -332,6 +341,36 @@ fn who_is_signed_in_comes_back_to_their_session_which_is_opened_once_it_is_in_fr
     );
     assert!(was_told_to_open(&mut lock));
     assert_eq!(trial.signed_in.console_of(ADA), Some(7));
+}
+
+#[test]
+fn a_key_or_a_finger_opens_the_lock_of_its_own_person_and_hands_over_no_key_of_the_keyring() {
+    for (proof, opens) in [(Proof::WithoutAPassword, true), (Proof::NotAskedFor, false)] {
+        let mut trial = Trial::with_ada_in();
+
+        trial.asks_from(7);
+        trial.computer.done();
+
+        let mut lock = trial.lock_of(7);
+
+        trial
+            .hears(Event::ScreenEnded {
+                chosen: Some(Chosen {
+                    proof,
+                    ..chosen("ada", ADA)
+                }),
+            })
+            .unwrap();
+
+        assert_eq!(was_told_to_open(&mut lock), opens);
+        assert!(
+            !trial
+                .computer
+                .done()
+                .iter()
+                .any(|done| done.starts_with("key of"))
+        );
+    }
 }
 
 #[test]

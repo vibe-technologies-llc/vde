@@ -7,8 +7,7 @@ use zbus::{
 
 use crate::{
     fingers::{
-        FingerError, Fprint, Next, Orders, Reader, Scan, Slip, THE_ONE_WHO_ASKS, hears_fprintd_go,
-        is_the_end_of,
+        FingerError, Fprint, Next, Orders, Reader, Scan, Slip, hears_fprintd_go, is_the_end_of,
     },
     signals::is_owner,
 };
@@ -213,7 +212,7 @@ impl<T: Fn(Wink)> Watcher<T> {
             return Ok(None);
         }
 
-        let claimed = reader.asks("Claim", &THE_ONE_WHO_ASKS).await?;
+        let claimed = reader.asks("Claim", &reader.person).await?;
         let scan = reader.scan().await;
         let started = async {
             let heard = reader.hears("VerifyStatus").await?;

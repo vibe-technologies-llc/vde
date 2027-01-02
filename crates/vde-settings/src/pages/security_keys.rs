@@ -11,13 +11,19 @@ use std::{
 use jiff::{Timestamp, tz::TimeZone};
 use vde_core::Secret;
 use vde_dates::Dates;
-use vde_password::{MOST_KEYS, People, Person, SecurityKey, SecurityKeys, hex};
+use vde_password::{
+    KeyForPolkit, MOST_KEYS, Pam, People, Person, SecurityKey, SecurityKeys, Ways, hex,
+};
 use vde_status::{Enrolling, KeyFault, Keyholes, KeysEnrolment, Proves};
-use vde_toolkit::{Desk, Element, Post, Room, SecretTyping, Setting, Tone, widgets::Icon};
+use vde_toolkit::{Awaited, Desk, Element, Post, Room, SecretTyping, Setting, Tone, widgets::Icon};
 use vde_words::common;
 
 use crate::{
     Message,
+    pages::{
+        key_care,
+        without_a_password::{asks_the_helper, logs_in_by_vde, ways_of},
+    },
     sheet::{Row, Sheet},
     words,
 };
@@ -36,12 +42,18 @@ pub enum Asked {
     Cancel,
     Remove(Vec<u8>),
     Removed(bool),
+    SignsIn(bool),
+    AnswersPolkit(bool),
+    IsSet(bool),
 }
 
 #[derive(Clone, Debug)]
 pub struct Found {
     pub person: Person,
     pub keys: Vec<SecurityKey>,
+    pub ways: Ways,
+    pub may_sign_in: bool,
+    pub polkit: KeyForPolkit,
 }
 
 #[derive(Clone, Debug)]
@@ -83,6 +95,14 @@ pub struct Keys {
     adding: Option<Adding>,
     round: u32,
     failed: Option<&'static str>,
+    signing_in: Awaited,
+    polkit: Awaited,
+}
+
+impl Found {
+    fn has_one_that_asks_who(&self) -> bool {
+        self.keys.iter().any(|key| key.asks_who)
+    }
 }
 
 impl Errand {
@@ -150,7 +170,13 @@ impl Keys {
             let found = People::who_runs_this().and_then(|person| {
                 let keys = door.keys.of(&person)?;
 
-                Ok(Found { person, keys })
+                Ok(Found {
+                    ways: ways_of(&person),
+                    person,
+                    keys,
+                    may_sign_in: logs_in_by_vde(),
+                    polkit: Pam::of_the_system().key_for_polkit(),
+                })
             });
 
             match found {
@@ -187,7 +213,12 @@ impl Keys {
 
     pub fn take(&mut self, asked: Asked, desk: &mut Desk<Message>) {
         match asked {
-            Asked::Looked(found) => self.found = Some(*found),
+            Asked::Looked(found) => {
+                self.signing_in.end();
+                self.polkit.end();
+                self.found = Some(*found);
+            }
+
             Asked::Add => self.add(&desk.post()),
 
             Asked::Allowed(round, is_allowed) if round == self.round => {
@@ -227,7 +258,38 @@ impl Keys {
                 self.failed = (!is_removed).then(words::keys_not_removed);
                 self.look(&desk.post());
             }
+
+            Asked::SignsIn(is_wanted) => {
+                self.failed = None;
+
+                if !self.signing_in.is_working() {
+                    self.signing_in.begin(is_wanted, !is_wanted);
+                    asks_the_helper(&["sign-in", "security-key"], is_wanted, is_set, desk.post());
+                }
+            }
+
+            Asked::AnswersPolkit(is_wanted) => {
+                self.failed = None;
+
+                if !self.polkit.is_working() {
+                    self.polkit.begin(is_wanted, !is_wanted);
+                    asks_the_helper(&["polkit-key"], is_wanted, is_set, desk.post());
+                }
+            }
+
+            Asked::IsSet(is_done) => {
+                self.failed = (!is_done).then(words::fingers_polkit_not_changed);
+                self.look(&desk.post());
+            }
         }
+    }
+
+    pub fn credentials(&self) -> Vec<Vec<u8>> {
+        self.found
+            .iter()
+            .flat_map(|found| &found.keys)
+            .map(|key| key.credential.clone())
+            .collect()
     }
 
     fn add(&mut self, post: &Post<Message>) {
@@ -324,10 +386,15 @@ impl Keys {
         };
 
         match told {
-            Enrolling::Made(key) => {
+            Enrolling::Made { key, instead_of } => {
                 adding.stage = Stage::IsKept;
                 adding.enrolment = None;
-                keeps(adding.helper.take(), key, self.round, post.clone());
+                keeps(
+                    adding.helper.take(),
+                    (key, instead_of),
+                    self.round,
+                    post.clone(),
+                );
             }
 
             Enrolling::Failed(fault) => {
@@ -396,6 +463,9 @@ pub fn fill(sheet: &mut Sheet, keys: &Keys) {
         None => {}
     }
 
+    rows.push(manage());
+    rows.extend(for_signing_in(found, &keys.signing_in));
+    rows.extend(for_polkit(found, &keys.polkit));
     sheet.group(words::keys_group(), rows);
 
     if let Some(failed) = keys.failed {
@@ -428,6 +498,61 @@ fn known(key: &SecurityKey, dates: &Dates) -> Row {
     row(name, &about, remove)
 }
 
+fn manage() -> Row {
+    row(
+        words::care_row(),
+        words::care_row_about(),
+        Setting::Press {
+            text: words::care_open().to_owned(),
+            means: Some(key_care::Asked::Deeper(true).into()),
+        },
+    )
+}
+
+fn for_signing_in(found: &Found, awaited: &Awaited) -> Option<Row> {
+    let is_on = found.ways.key_signs_in;
+
+    (is_on || found.may_sign_in && found.has_one_that_asks_who()).then(|| {
+        let about = awaited
+            .word()
+            .unwrap_or_else(|| words::keys_sign_in_about());
+        let switch = awaited.switch(is_on, |is_wanted| {
+            Message::SecurityKeys(Asked::SignsIn(is_wanted))
+        });
+
+        row(words::keys_sign_in(), about, switch)
+    })
+}
+
+fn for_polkit(found: &Found, awaited: &Awaited) -> Option<Row> {
+    let is_on = found.ways.key_answers_polkit && found.polkit == KeyForPolkit::OnByVde;
+    let is_offered = is_on || found.has_one_that_asks_who();
+
+    let (about, control) = match found.polkit {
+        KeyForPolkit::NotOffered => return None,
+
+        KeyForPolkit::SetByTheAdministrator => (
+            words::fingers_set_by_hand(),
+            Setting::Told(words::fingers_off().to_owned()),
+        ),
+
+        KeyForPolkit::Off | KeyForPolkit::OnByVde => (
+            awaited
+                .word()
+                .unwrap_or_else(|| words::keys_for_questions_about()),
+            awaited.switch(is_on, |is_wanted| {
+                Message::SecurityKeys(Asked::AnswersPolkit(is_wanted))
+            }),
+        ),
+    };
+
+    is_offered.then(|| row(words::keys_for_questions(), about, control))
+}
+
+const fn is_set(is_done: bool) -> Message {
+    Message::SecurityKeys(Asked::IsSet(is_done))
+}
+
 fn being_added(adding: &Adding) -> Row {
     let about = match &adding.stage {
         Stage::AwaitsThePassword => words::keys_awaits_the_password().to_owned(),
@@ -447,7 +572,7 @@ fn being_added(adding: &Adding) -> Row {
 
             Enrolling::Awaits { asks_who: true, .. } => words::keys_touch_it().to_owned(),
             Enrolling::Awaits { .. } => words::keys_touch_it_without_a_pin().to_owned(),
-            Enrolling::Made(_) | Enrolling::Failed(_) => words::keys_is_kept().to_owned(),
+            Enrolling::Made { .. } | Enrolling::Failed(_) => words::keys_is_kept().to_owned(),
         },
     };
     let cancel = Setting::Press {
@@ -485,11 +610,19 @@ fn row(name: &str, about: &str, control: Setting<Message>) -> Row {
     Row::of(name, about, Element::setting(name, about, control, None))
 }
 
-fn keeps(helper: Option<Helper>, key: SecurityKey, round: u32, post: Post<Message>) {
+fn keeps(
+    helper: Option<Helper>,
+    (key, instead_of): (SecurityKey, Option<Vec<u8>>),
+    round: u32,
+    post: Post<Message>,
+) {
     let added = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    let line = SecurityKey { added, ..key }.written();
+    let replaced = instead_of.map_or_else(String::new, |former| {
+        format!("\ninstead-of {}", hex(&former))
+    });
+    let line = format!("{}{replaced}", SecurityKey { added, ..key }.written());
 
     thread::spawn(move || {
         let is_kept = helper.is_some_and(|helper| told_and_ended(helper, &line));
@@ -530,7 +663,7 @@ mod tests {
     use rustix::process::getuid;
     use vde_config::Settings;
     use vde_core::Secret;
-    use vde_password::{MOST_KEYS, People, SecurityKey, SecurityKeys, hex};
+    use vde_password::{KeyForPolkit, MOST_KEYS, People, SecurityKey, SecurityKeys, Ways, hex};
     use vde_status::{Enrolling, KeyRack, SoftKey, SoftKeyAsked, SoftKeyMake};
     use vde_toolkit::{Desk, Element, Setting};
 
@@ -689,7 +822,13 @@ esac"#,
         let mut page = Keys::default();
 
         page.take(
-            Asked::Looked(Box::new(Found { person, keys })),
+            Asked::Looked(Box::new(Found {
+                person,
+                keys,
+                ways: Ways::default(),
+                may_sign_in: true,
+                polkit: KeyForPolkit::Off,
+            })),
             &mut Desk::default(),
         );
         page
@@ -702,7 +841,17 @@ esac"#,
         let page = found(vec![a_key(1, true), a_key(2, false)]);
         let names: Vec<String> = rows(&page).into_iter().map(|row| row.name).collect();
 
-        assert_eq!(names, ["Key 1", "Key 2", words::keys_add()]);
+        assert_eq!(
+            names,
+            [
+                "Key 1",
+                "Key 2",
+                words::keys_add(),
+                words::care_row(),
+                words::keys_sign_in(),
+                words::keys_for_questions(),
+            ]
+        );
 
         let (asks, touched) = (row_of(&page, "Key 1"), row_of(&page, "Key 2"));
 
@@ -710,7 +859,7 @@ esac"#,
         assert!(
             touched
                 .about
-                .ends_with("Anyone who has this key can unlock the computer.")
+                .ends_with("Only unlocks the screen. Anyone who has this key can do that.")
         );
         assert!(matches!(
             asks.element,
@@ -726,7 +875,39 @@ esac"#,
         let most = u8::try_from(MOST_KEYS).unwrap();
         let full = found((0..most).map(|which| a_key(which, true)).collect());
 
-        assert_eq!(rows(&full).len(), MOST_KEYS);
+        assert_eq!(rows(&full).len(), MOST_KEYS + 3);
+    }
+
+    #[test]
+    fn a_key_that_only_needs_a_touch_is_offered_neither_for_signing_in_nor_for_questions() {
+        let page = found(vec![a_key(2, false)]);
+        let names: Vec<String> = rows(&page).into_iter().map(|row| row.name).collect();
+
+        assert_eq!(names, ["Key 2", words::keys_add(), words::care_row()]);
+    }
+
+    #[test]
+    fn what_is_on_can_be_turned_off_even_once_no_key_is_left() {
+        let mut page = found(Vec::new());
+
+        let found = page.found.as_mut().unwrap();
+
+        found.polkit = KeyForPolkit::OnByVde;
+        found.ways = Ways {
+            key_signs_in: true,
+            key_answers_polkit: true,
+            ..Ways::default()
+        };
+
+        for name in [words::keys_sign_in(), words::keys_for_questions()] {
+            assert!(matches!(
+                row_of(&page, name).element,
+                Element::Setting {
+                    control: Setting::Switch { is_on: true, .. },
+                    ..
+                }
+            ));
+        }
     }
 
     #[test]

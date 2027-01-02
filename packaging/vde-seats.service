@@ -1,0 +1,37 @@
+[Unit]
+Description=The login screen asked for by other programs
+PartOf=vde-dm.service
+After=vde-dm.service dbus.service
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.DisplayManager
+ExecStart=/usr/lib/vde/vde-seats
+User=vde-seats
+Restart=on-failure
+RestartSec=5
+CapabilityBoundingSet=
+DevicePolicy=closed
+IPAddressDeny=any
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077

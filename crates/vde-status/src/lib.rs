@@ -50,6 +50,7 @@ mod sound;
 mod tallies;
 mod tidings;
 mod timedate;
+mod told;
 mod tuning;
 mod uevent;
 mod web_sign_in;
@@ -60,6 +61,9 @@ mod x25519;
 pub use vde_buds::{Buds, Charge, Mode as ListeningMode, Part as BudPart, Place as BudPlace};
 #[cfg(any(test, feature = "stand-in"))]
 pub use vde_fido::stand_in::{Asked as SoftKeyAsked, Make as SoftKeyMake, SoftKey};
+pub use vde_fido::{
+    Challenge, Passkey, Print as KeyPrint, Purpose, Room as KeyRoom, Sample as KeySample, Signed,
+};
 
 pub use crate::{
     accounts::{Account, AccountDeed, accounts},
@@ -99,7 +103,8 @@ pub use crate::{
     region::{Region, RegionDeed, region},
     secret_agent::{KeepsVpnSecrets, KeyringStayedClosed, VpnReply, VpnSecret, VpnSignIn, Wanted},
     security_keys::{
-        Enrolling, KeyFault, KeyStands, KeyWink, Keyholes, KeysEnrolment, KeysWatching, Proves,
+        AboutAKey, CareFault, CareOrder, Caring, Enrolling, KeptOnAKey, KeyCare, KeyFault,
+        KeyStands, KeyWink, Keyholes, KeysEnrolment, KeysWatching, Proves, ToBeSigned,
     },
     served::{Asks, NotDone, Told as Served},
     signals::names_that_leave,
@@ -108,9 +113,12 @@ pub use crate::{
     tallies::{Tallies, Tally},
     tidings::{Heeded, Tidings},
     timedate::{ClockDeed, TimeAndDate, timedate},
+    told::{BesideThePassword, Mood, ToldOfAReader},
     tuning::{Jack, Shape, Sounding, Tuned, Tuner, Wireless, is_called},
     web_sign_in::WebSignIn,
     wireguard::{Key as WireGuardKey, NotRead, Peer as WireGuardPeer, Routes, WireGuard, endpoint},
 };
 #[cfg(any(test, feature = "stand-in"))]
-pub use crate::{fingers::stand_in::StandIn, security_keys::stand_in::KeyRack};
+pub use crate::{
+    fingers::stand_in::StandIn, private_bus::Bus as PrivateBus, security_keys::stand_in::KeyRack,
+};

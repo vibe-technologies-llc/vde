@@ -5,11 +5,16 @@ mod looks;
 mod pictures;
 mod reading;
 mod talk;
+mod ways_in;
 mod words;
 
-use std::{process::ExitCode, sync::Arc};
+use std::{
+    process::ExitCode,
+    sync::{Arc, OnceLock},
+};
 
 use rustix::process::{DumpableBehavior, set_dumpable_behavior};
+use vde_status::Keyholes;
 use vde_toolkit::{
     Ready,
     wayland::{Gate, Gated},
@@ -20,6 +25,7 @@ use crate::{
     greeter::{Greeter, Host, Message, Teller, dress_of},
     looks::Looks,
     talk::{Talk, Told},
+    ways_in::WaysIn,
 };
 
 fn main() -> ExitCode {
@@ -46,7 +52,18 @@ fn done() -> Result<()> {
     let teller = Teller::default();
     let of_the_talk = teller.clone();
 
+    let heard_by: Arc<OnceLock<WaysIn>> = Arc::default();
+    let hears = Arc::clone(&heard_by);
+
     let talk = Talk::begun(move |heard| {
+        if let Told::Finger(news) = heard {
+            if let Some(ways) = hears.get() {
+                ways.hears_of_a_finger(news);
+            }
+
+            return;
+        }
+
         if let Told::Welcome(welcome) = &heard {
             let teller = of_the_talk.clone();
 
@@ -58,11 +75,18 @@ fn done() -> Result<()> {
         of_the_talk.tell(Message::Told(heard));
     });
 
+    let ways = WaysIn::new(talk.clone(), teller.clone(), Keyholes::of_the_machine());
+
+    ways.heeds_who_is_there();
+
+    let _ = heard_by.set(ways.clone());
+
     reading::heard_for(teller.clone(), settings.ease.reads_the_screen);
 
     let host = Host {
         teller,
         talk,
+        ways,
         wears: looks::worn(),
     };
 

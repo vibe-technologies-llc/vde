@@ -18,7 +18,22 @@ pub enum ToASession {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub enum FromTheBus {
+    AsksWho,
+    WantsTheLoginScreen { by: u32 },
+    WantsTheLock { by: u32, on: Option<u32> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub enum ToTheBus {
+    SignedIn(Vec<(u32, String)>),
+    Done,
+    Not(NotShown),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum NotShown {
+    NotLocked,
     NotInFront,
     TooSoon,
     NoFreeConsole,

@@ -223,7 +223,9 @@ impl SecurityKeyWay {
                     }
                 }
 
-                KeyWink::Opens { credential, count } => {
+                KeyWink::Opens {
+                    credential, count, ..
+                } => {
                     opens();
                     writes.remembers(&credential, count);
                 }

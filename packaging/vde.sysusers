@@ -1,1 +1,2 @@
 u vde-greeter - "Login screen of VDE" /var/lib/vde-greeter
+u vde-seats - "What asks for the login screen of VDE"

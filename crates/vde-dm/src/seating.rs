@@ -4,14 +4,15 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use vde_greet::{Ending, NotShown, Secret, ToASession};
+use vde_greet::{Ending, NotShown, ToASession};
 use vde_password::Person;
 
 use crate::{
     error::{Error, Result},
+    handing::Held,
     run::CONSOLES,
     signed_in::SignedIn,
-    threshold::Chosen,
+    threshold::{Chosen, Proof},
 };
 
 const TEXT_CONSOLE: u32 = 1;
@@ -71,7 +72,7 @@ pub trait Machine {
 
     fn begins_a_session(&mut self, console: u32, chosen: Chosen);
 
-    fn hands_over(&mut self, console: u32, person: &Person, password: Secret);
+    fn hands_over(&mut self, console: u32, person: &Person, held: Held);
 
     fn forgets_the_key(&mut self, number: u32);
 
@@ -304,9 +305,19 @@ impl<M: Machine> Seating<M> {
 
         self.locked_itself.take_if(|locked| *locked == console);
 
-        if let Some(password) = chosen.password {
-            self.machine.hands_over(console, &chosen.person, password);
-            self.signed_in.opens(console);
+        match chosen.proof {
+            Proof::Password { typed, former } => {
+                let held = Held {
+                    password: typed,
+                    former,
+                };
+
+                self.machine.hands_over(console, &chosen.person, held);
+                self.signed_in.opens(console);
+            }
+
+            Proof::WithoutAPassword => self.signed_in.opens(console),
+            Proof::NotAskedFor => {}
         }
     }
 

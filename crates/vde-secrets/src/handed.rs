@@ -1,10 +1,10 @@
-use std::{sync::Arc, thread};
+use std::{path::Path, sync::Arc, thread};
 
 use parking_lot::Mutex;
 use rustix::process::getuid;
-use vde_vault::{handed_over_at, key_handed_over};
+use vde_vault::{HandedOver, Recipe, handed_over_at};
 
-use crate::safe::Safe;
+use crate::safe::{Opened, Refusal, Safe};
 
 pub fn opens_with_the_login(safe: &Arc<Mutex<Safe>>) {
     let path = handed_over_at(getuid().as_raw());
@@ -20,23 +20,26 @@ pub fn opens_with_the_login(safe: &Arc<Mutex<Safe>>) {
     let safe = Arc::clone(safe);
 
     thread::spawn(move || {
-        let handed = key_handed_over(&path, &recipe);
-        let mut safe = safe.lock();
-
-        let opened = match handed {
-            Ok(Some(key)) => safe.opens(recipe, &key, true).err(),
-            Ok(None) => None,
-
-            Err(error) => {
-                eprintln!("vde-secrets: no key came with the login: {error}");
-                None
-            }
-        };
-
-        if let Some(refusal) = opened {
-            eprintln!("vde-secrets: {refusal}");
+        if let Err(error) = opened_by(&path, &recipe, &safe) {
+            eprintln!("vde-secrets: the login did not open the keyring: {error}");
         }
 
-        safe.shuts_for_now(false);
+        safe.lock().shuts_for_now(false);
     });
+}
+
+fn opened_by(path: &Path, recipe: &Recipe, safe: &Mutex<Safe>) -> Result<(), Refusal> {
+    let Some(mut handed) = HandedOver::by_the_login(path)? else {
+        return Ok(());
+    };
+    let key = handed.key(recipe)?;
+    let opened = safe.lock().opens(*recipe, &key, true)?;
+
+    if opened == Opened::WrongKey
+        && let Some(former) = handed.key_of_the_former_password(recipe)
+    {
+        safe.lock().opens(*recipe, &former, false)?;
+    }
+
+    Ok(())
 }

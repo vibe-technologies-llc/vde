@@ -166,6 +166,9 @@ impl Default for Listed {
     }
 }
 
+#[derive(Debug)]
+pub struct HandedOver(Line);
+
 impl Line {
     const LONGEST: usize = 64 * 1024 * 1024;
 
@@ -248,24 +251,33 @@ pub fn handed_over_at(whose: u32) -> PathBuf {
     PathBuf::from(format!("/run/vde-dm/key-{whose}"))
 }
 
-pub fn key_handed_over(path: &Path, recipe: &Recipe) -> Result<Option<Key>> {
-    const PATIENCE: Duration = Duration::from_secs(10);
+impl HandedOver {
+    pub fn by_the_login(path: &Path) -> Result<Option<Self>> {
+        const PATIENCE: Duration = Duration::from_secs(10);
 
-    let mut line = Line::at(path)?;
+        let line = Line::at(path)?;
 
-    let is_of_root = socket_peercred(line.stream()).is_ok_and(|peer| peer.uid.is_root());
+        let is_of_root = socket_peercred(line.stream()).is_ok_and(|peer| peer.uid.is_root());
 
-    if !is_of_root {
-        return Ok(None);
+        if !is_of_root {
+            return Ok(None);
+        }
+
+        line.stream()
+            .set_read_timeout(Some(PATIENCE))
+            .and_then(|()| line.stream().set_write_timeout(Some(PATIENCE)))
+            .map_err(|source| Error::LineBroke { source })?;
+        Ok(Some(Self(line)))
     }
 
-    line.stream()
-        .set_read_timeout(Some(PATIENCE))
-        .and_then(|()| line.stream().set_write_timeout(Some(PATIENCE)))
-        .map_err(|source| Error::LineBroke { source })?;
+    pub fn key(&mut self, recipe: &Recipe) -> Result<Key> {
+        self.0.says(recipe)?;
+        self.0.hears()
+    }
 
-    line.says(recipe)?;
-    line.hears().map(Some)
+    pub fn key_of_the_former_password(&mut self, recipe: &Recipe) -> Option<Key> {
+        self.key(recipe).ok()
+    }
 }
 
 pub fn opened_door(path: &Path) -> Result<UnixListener> {

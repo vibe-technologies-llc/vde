@@ -9,6 +9,7 @@ pub mod defaults;
 mod ease;
 pub mod fingers;
 mod glass;
+pub mod key_care;
 pub mod keyboard;
 mod language;
 pub mod networks;
@@ -33,6 +34,7 @@ pub mod system_security;
 pub mod times;
 pub mod window_rules;
 mod windows;
+mod without_a_password;
 
 use vde_config::Page;
 use vde_toolkit::{Element, widgets::Icon};
@@ -100,6 +102,10 @@ pub fn sheet_of(page: Page, app: &SettingsApp) -> Sheet {
         Page::Keyboard => keyboard::fill(&mut sheet, app),
         Page::Pointing => pointing::fill(&mut sheet, app),
 
+        Page::Security if app.key_care.is_deeper() => {
+            key_care::fill(&mut sheet, &app.key_care);
+        }
+
         Page::Security => {
             fingers::fill(&mut sheet, &app.fingers);
             security_keys::fill(&mut sheet, &app.security_keys);
@@ -152,6 +158,7 @@ pub fn depth_of(page: Page, app: &SettingsApp) -> Option<&'static str> {
     match page {
         Page::Network | Page::Vpn => Some(app.networks.depth()),
         Page::Sound => Some(app.quality.depth()),
+        Page::Security => app.key_care.depth(),
         _ => None,
     }
 }
@@ -164,6 +171,7 @@ pub fn head_of(page: Page, app: &SettingsApp) -> Element<Message> {
     let deeper = match page {
         Page::Network | Page::Vpn => networks::head(&app.networks),
         Page::Sound => app.quality.is_deeper().then(sound_quality::head),
+        Page::Security => app.key_care.is_deeper().then(key_care::head),
         _ => None,
     };
     let below = match (&deeper, page) {

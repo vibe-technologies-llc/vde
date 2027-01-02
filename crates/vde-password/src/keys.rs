@@ -34,6 +34,9 @@ pub struct SecurityKeys {
     owner: u32,
 }
 
+#[derive(Clone, Debug)]
+pub struct KeyCounts(PathBuf);
+
 impl SecurityKey {
     pub fn named(said: &str) -> String {
         let kept: String = said
@@ -120,8 +123,10 @@ impl SecurityKeys {
             .collect())
     }
 
-    pub fn add(&self, person: &Person, key: SecurityKey) -> Result<()> {
+    pub fn add(&self, person: &Person, key: SecurityKey, instead_of: Option<&[u8]>) -> Result<()> {
         let mut kept = self.of(person)?;
+
+        kept.retain(|known| Some(known.credential.as_slice()) != instead_of);
 
         if kept.iter().any(|known| known.credential == key.credential) {
             return Err(Error::KeyKeptAlready);
@@ -171,6 +176,54 @@ impl SecurityKeys {
     }
 }
 
+impl KeyCounts {
+    pub const fn kept_at(path: PathBuf) -> Self {
+        Self(path)
+    }
+
+    pub fn of(&self, key: &SecurityKey) -> u32 {
+        self.all()
+            .into_iter()
+            .filter(|(credential, _)| *credential == key.credential)
+            .fold(key.count, |most, (_, count)| most.max(count))
+    }
+
+    pub fn remember(&self, key: &SecurityKey, count: u32) -> Result<()> {
+        const MOST: usize = 1000;
+
+        if count == 0 {
+            return Ok(());
+        }
+
+        let mut all = self.all();
+
+        all.retain(|(credential, _)| *credential != key.credential);
+        all.push((key.credential.clone(), count));
+
+        let first = all.len().saturating_sub(MOST);
+        let said = all[first..]
+            .iter()
+            .fold(String::new(), |mut said, (credential, count)| {
+                let _ = writeln!(said, "{} {count}", hex(credential));
+                said
+            });
+
+        written::for_all_to_read(&self.0, &said).map_err(|source| Error::KeysNotKept { source })
+    }
+
+    fn all(&self) -> Vec<(Vec<u8>, u32)> {
+        fs::read_to_string(&self.0)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| {
+                let (credential, count) = line.split_once(' ')?;
+
+                Some((unhex(credential)?, count.parse().ok()?))
+            })
+            .collect()
+    }
+}
+
 pub fn hex(bytes: &[u8]) -> String {
     bytes
         .iter()
@@ -212,7 +265,7 @@ mod tests {
 
     use rustix::process::getuid;
 
-    use super::{MOST_KEYS, SecurityKey, SecurityKeys, hex, unhex};
+    use super::{KeyCounts, MOST_KEYS, SecurityKey, SecurityKeys, hex, unhex};
     use crate::{error::Error, people::People};
 
     fn folder(name: &str) -> PathBuf {
@@ -256,12 +309,15 @@ mod tests {
 
         assert!(keys.of(ada).unwrap().is_empty());
 
-        keys.add(ada, key(1)).unwrap();
-        keys.add(ada, key(2)).unwrap();
+        keys.add(ada, key(1), None).unwrap();
+        keys.add(ada, key(2), None).unwrap();
 
         assert_eq!(keys.of(ada).unwrap(), [key(1), key(2)]);
         assert!(keys.of(bea).unwrap().is_empty());
-        assert!(matches!(keys.add(ada, key(1)), Err(Error::KeyKeptAlready)));
+        assert!(matches!(
+            keys.add(ada, key(1), None),
+            Err(Error::KeyKeptAlready)
+        ));
         assert!(matches!(
             keys.remove(bea, &key(1).credential),
             Err(Error::NoSuchKey)
@@ -285,11 +341,13 @@ mod tests {
         let before = people();
         let after = People::read("cleo:x:1000:1000::/home/cleo:/bin/sh");
 
-        keys.add(before.named("ada").unwrap(), key(1)).unwrap();
+        keys.add(before.named("ada").unwrap(), key(1), None)
+            .unwrap();
 
         assert!(keys.of(after.named("cleo").unwrap()).unwrap().is_empty());
 
-        keys.add(after.named("cleo").unwrap(), key(2)).unwrap();
+        keys.add(after.named("cleo").unwrap(), key(2), None)
+            .unwrap();
 
         assert_eq!(keys.of(after.named("cleo").unwrap()).unwrap(), [key(2)]);
         assert!(keys.of(before.named("ada").unwrap()).unwrap().is_empty());
@@ -304,7 +362,7 @@ mod tests {
         let people = people();
         let ada = people.named("ada").unwrap();
 
-        keys.add(ada, key(1)).unwrap();
+        keys.add(ada, key(1), None).unwrap();
 
         let file = folder.join("security-keys/1000");
 
@@ -337,13 +395,51 @@ mod tests {
         let most = u8::try_from(MOST_KEYS).unwrap();
 
         for which in 0..most {
-            keys.add(ada, key(which)).unwrap();
+            keys.add(ada, key(which), None).unwrap();
         }
 
         assert!(matches!(
-            keys.add(ada, key(most)),
+            keys.add(ada, key(most), None),
             Err(Error::TooManyKeys { most: MOST_KEYS })
         ));
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_key_takes_the_place_of_the_one_it_was_made_for_also_where_no_other_has_room() {
+        let folder = folder("instead");
+        let keys = kept_in(&folder);
+        let people = people();
+        let ada = people.named("ada").unwrap();
+        let most = u8::try_from(MOST_KEYS).unwrap();
+
+        for which in 0..most {
+            keys.add(ada, key(which), None).unwrap();
+        }
+
+        keys.add(ada, key(most), Some(&key(0).credential)).unwrap();
+
+        let kept = keys.of(ada).unwrap();
+
+        assert_eq!(kept.len(), MOST_KEYS);
+        assert!(!kept.contains(&key(0)) && kept.contains(&key(most)));
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn how_far_a_key_counted_only_goes_up_and_is_kept_for_each_key() {
+        let folder = folder("counts");
+        let counts = KeyCounts::kept_at(folder.join("counts"));
+
+        assert_eq!(counts.of(&key(1)), 7);
+
+        counts.remember(&key(1), 9).unwrap();
+        counts.remember(&key(2), 3).unwrap();
+        counts.remember(&key(2), 0).unwrap();
+
+        assert_eq!((counts.of(&key(1)), counts.of(&key(2))), (9, 7));
 
         fs::remove_dir_all(folder).unwrap();
     }

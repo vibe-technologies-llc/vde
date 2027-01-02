@@ -1,11 +1,6 @@
-use std::{
-    env,
-    process::{Command, Stdio},
-    rc::Rc,
-    thread,
-};
+use std::{rc::Rc, thread};
 
-use vde_password::{FingerForPolkit, Pam};
+use vde_password::{FingerForPolkit, Pam, People};
 use vde_status::{Enrolled, Enrolment, Finger, FingerError, Fprint, Scan, Slip, Taken};
 use vde_toolkit::{
     Awaited, Desk, Drops, Element, Post, Setting, Tone,
@@ -15,6 +10,7 @@ use vde_words::common;
 
 use crate::{
     Message,
+    pages::without_a_password::{asks_the_helper, logs_in_by_vde, ways_of},
     sheet::{Row, Sheet},
     words,
 };
@@ -29,12 +25,14 @@ pub enum Asked {
     Removed(Option<String>),
     PolkitTakesAFinger(bool),
     PolkitIsSet(bool),
+    SignsIn(bool),
 }
 
 #[derive(Clone, Debug)]
 pub struct Found {
     pub reader: Option<Enrolled>,
     pub polkit: FingerForPolkit,
+    pub signs_in: Option<bool>,
 }
 
 struct Taking {
@@ -53,6 +51,7 @@ pub struct Fingers {
     round: u32,
     failed: Option<String>,
     polkit: Awaited,
+    signing_in: Awaited,
 }
 
 impl Fingers {
@@ -81,6 +80,7 @@ impl Fingers {
         match asked {
             Asked::Looked(found) => {
                 self.polkit.end();
+                self.signing_in.end();
                 self.found = Some(*found);
             }
 
@@ -108,7 +108,16 @@ impl Fingers {
 
                 if !self.polkit.is_working() {
                     self.polkit.begin(is_wanted, !is_wanted);
-                    asks_the_helper(is_wanted, desk.post());
+                    asks_the_helper(&["finger"], is_wanted, is_set, desk.post());
+                }
+            }
+
+            Asked::SignsIn(is_wanted) => {
+                self.failed = None;
+
+                if !self.signing_in.is_working() {
+                    self.signing_in.begin(is_wanted, !is_wanted);
+                    asks_the_helper(&["sign-in", "finger"], is_wanted, is_set, desk.post());
                 }
             }
 
@@ -189,6 +198,7 @@ pub fn fill(sheet: &mut Sheet, fingers: &Fingers) {
     let Some(Found {
         reader: Some(enrolled),
         polkit,
+        signs_in,
     }) = &fingers.found
     else {
         return;
@@ -219,6 +229,10 @@ pub fn fill(sheet: &mut Sheet, fingers: &Fingers) {
                 &mut settings.rest.finger_opens
             }),
         );
+    }
+
+    if let Some(is_on) = signs_in.filter(|is_on| has_any || *is_on) {
+        rows.push(for_signing_in(is_on, &fingers.signing_in));
     }
 
     if has_any || *polkit == FingerForPolkit::OnByVde {
@@ -295,6 +309,17 @@ fn being_taken(taking: &Taking, scan: Scan) -> Row {
     Row::of(name, about, element)
 }
 
+fn for_signing_in(is_on: bool, awaited: &Awaited) -> Row {
+    let about = awaited
+        .word()
+        .unwrap_or_else(|| words::fingers_sign_in_about());
+    let switch = awaited.switch(is_on, |is_wanted| {
+        Message::Fingers(Asked::SignsIn(is_wanted))
+    });
+
+    row(words::fingers_sign_in(), about, switch)
+}
+
 fn for_polkit(polkit: FingerForPolkit, awaited: &Awaited) -> Option<Row> {
     let name = words::fingers_for_questions();
     let switch = |is_on: bool| {
@@ -341,6 +366,10 @@ fn found(door: &Fprint) -> Found {
     Found {
         reader,
         polkit: Pam::of_the_system().finger_for_polkit(),
+        signs_in: logs_in_by_vde()
+            .then(|| People::who_runs_this().ok())
+            .flatten()
+            .map(|person| ways_of(&person).finger_signs_in),
     }
 }
 
@@ -350,33 +379,8 @@ fn told_of(error: &FingerError) -> String {
     error.to_string()
 }
 
-fn arguments_of_the_helper(is_wanted: bool) -> [&'static str; 2] {
-    ["finger", if is_wanted { "on" } else { "off" }]
-}
-
-fn asks_the_helper(is_wanted: bool, post: Post<Message>) {
-    const DISMISSED: i32 = 126;
-
-    if cfg!(test) {
-        return;
-    }
-
-    thread::spawn(move || {
-        let ended = env::current_exe().and_then(|own| {
-            Command::new("pkexec")
-                .arg("--disable-internal-agent")
-                .arg(own.with_file_name("vde-helper"))
-                .args(arguments_of_the_helper(is_wanted))
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .status()
-        });
-        let is_done = ended
-            .as_ref()
-            .is_ok_and(|status| status.success() || status.code() == Some(DISMISSED));
-
-        post.send(Message::Fingers(Asked::PolkitIsSet(is_done)));
-    });
+const fn is_set(is_done: bool) -> Message {
+    Message::Fingers(Asked::PolkitIsSet(is_done))
 }
 
 #[cfg(test)]
@@ -386,7 +390,7 @@ mod tests {
     use vde_status::{Enrolled, Finger, Scan, Slip, Taken};
     use vde_toolkit::{Desk, Element, Setting};
 
-    use super::{Asked, Fingers, Found, arguments_of_the_helper, fill};
+    use super::{Asked, Fingers, Found, fill};
     use crate::{
         Message,
         sheet::{Body, Row, Sheet},
@@ -403,6 +407,7 @@ mod tests {
                     scan: Scan::Press,
                 }),
                 polkit,
+                signs_in: Some(false),
             })),
             &mut Desk::default(),
         );
@@ -454,6 +459,7 @@ mod tests {
                 Finger::RightIndex.name(),
                 words::fingers_add(),
                 words::fingers_open_the_lock(),
+                words::fingers_sign_in(),
                 words::fingers_for_questions(),
             ]
         );
@@ -542,8 +548,23 @@ mod tests {
     }
 
     #[test]
-    fn the_helper_is_asked_with_on_or_off_and_nothing_else() {
-        assert_eq!(arguments_of_the_helper(true), ["finger", "on"]);
-        assert_eq!(arguments_of_the_helper(false), ["finger", "off"]);
+    fn signing_in_with_a_finger_is_offered_only_where_vde_logs_in_and_waits_for_the_password() {
+        let mut page = found(Some(&[Finger::LeftThumb]), FingerForPolkit::Off);
+
+        assert!(matches!(
+            control_of(&page, words::fingers_sign_in()),
+            Setting::Switch {
+                is_on: false,
+                turned: Message::Fingers(Asked::SignsIn(true)),
+            }
+        ));
+
+        page.take(Asked::SignsIn(true), &mut Desk::default());
+
+        assert!(page.signing_in.is_working());
+
+        page.found.as_mut().unwrap().signs_in = None;
+
+        assert!(!names(&page).contains(&words::fingers_sign_in().to_owned()));
     }
 }

@@ -15,6 +15,7 @@ vde-dm                root: checks passwords, starts sessions
   ├── vde-session         one for the login screen, as an account that can do nothing else
   │     ├── vde-compositor      vital, locked from its first picture to its last
   │     └── vde-greeter         vital: the login screen
+  ├── vde-seats           answers other programs on the bus, as an account that can do nothing else; reads a finger for `vde-dm`
   └── vde-session         one for each login: holds the display's socket, supervises
         ├── vde-compositor      vital: screens, input, windows
         ├── vde-secrets         replaceable: the keyring
@@ -1635,8 +1636,8 @@ that stays, and again each time a lock is wanted, which the compositor tells it 
 
 ## Logging in
 
-**`vde-dm` is small, and draws and links nothing it could do without.** It has no D-Bus and no PAM in it. It reads who may log in and
-which desktops are installed (`wayland-sessions`, `xsessions`), has passwords checked by `unix_chkpwd`, and has systemd
+**`vde-dm` is small, and draws and links nothing it could do without.** It has no D-Bus, no PAM and nothing that speaks to a device in it. It reads who may
+log in and which desktops are installed (`wayland-sessions`, `xsessions`), has passwords checked by `unix_chkpwd`, and has systemd
 begin what it wants begun. Each wrong password makes the next try for that person wait longer, up to 15 s, and nobody else.
 
 **The login screen is a session of its own**: `vde-session --greeter`, as the account `vde-greeter`. Its compositor
@@ -1675,8 +1676,9 @@ direction characters.
 
 **A password that has run out is changed by the system's `passwd`**, which `vde-dm` has systemd run as its person, over pipes, once
 `unix_chkpwd` has said that the password is right and has run out. Each thing PAM asks is shown at the login screen in its own words and answered
-there, so PAM's rules hold and nothing of ours writes a password. The change lets nobody in: the person signs in with the new one, and the
-keyring asks for the old one once.
+there, so PAM's rules hold and nothing of ours writes a password. The change lets nobody in: the person signs in with the new one. The password
+that had run out was found right a moment before, so `vde-dm` keeps it for ten minutes at most and hands the key made of it over beside that of the new one:
+the keyring opens with the old key, is sealed anew with the new one, and asks for nothing.
 
 **Both sessions are units of systemd**, begun by `systemd-run` with `PAMName=`. So systemd opens the PAM session, logind
 knows it and it has a console of its own (7). A login screen lets one person in: what it granted is worth nothing once it is gone, and
@@ -1719,8 +1721,19 @@ its colours and a copy of the wallpaper (64 MB at most) there. The login screen 
 **Who may ask `vde-dm` is very little.** `/run/vde-dm/session` can be connected to by everybody, and is heard only where the kernel says that who
 connected is a direct child of the `vde-session` of a session `vde-dm` began itself, and runs as its person. It has three things to say: whether
 another person can sign in, that it wants the login screen, and that it waits to be opened. The login screen is given to the session in front alone,
-at most once in 2 s. The messages are the bounded ones of `vde-greet`, and at most 16 are heard at once. `vde-dm` does not own
-`org.freedesktop.DisplayManager`, as LightDM and SDDM do: that would put D-Bus into the one process that is root, with a method for anybody to call.
+at most once in 2 s. The messages are the bounded ones of `vde-greet`, and at most 16 are heard at once.
+
+**Other desktops and tools ask over `org.freedesktop.DisplayManager`**, as they ask LightDM and SDDM: `SwitchToGreeter`, `SwitchToUser`, `Lock`, who is signed in
+and on which seat. It is not `vde-dm` that owns the name, as that would put D-Bus into the one process that is root. `vde-seats` does, as an account of its own
+that may open nothing but `/run/vde-dm/seats`, and it says there what was asked and the number of who asked, as the bus knows it.
+
+- **Nobody is obeyed but who sits in front**, and root. Anybody else, signed in behind or not at all, hears that it is not theirs to ask, and nothing moves.
+- **A session is never left open.** LightDM leaves that to who calls. Here `vde-dm` has logind lock the session first and waits at most 5 s until the session says
+  that it is locked. Otherwise, as with a desktop that has no lock, nothing is switched. Once in 2 s is the most.
+- `SwitchToUser` shows the login screen and lets nobody in, whoever is named. There is no guest. A session has `XDG_SEAT_PATH` and `XDG_SESSION_PATH`, by which
+  `dm-tool` and other desktops find this.
+- Who took `vde-seats` over could lock the session in front and show the login screen, and could say so of whom they like. They learn who is signed in, which
+  logind tells everybody, and can let nobody in.
 
 **A right password at the login screen opens that person's lock, so it is asked once.** `vde-lock` holds a connection to `vde-dm` while the session is
 locked. `vde-dm` writes "open" to it after `unix_chkpwd` said the password of this very account is right, only to the session of that account, and only
@@ -1728,6 +1741,26 @@ once its console is in front. The lock believes only a peer that runs as root, a
 looked into, no program of the person can take the line from it. The keyring gets its key as it does at a login. logind's `Unlock` is not heeded:
 logind lets the person's own programs call `UnlockSession`, so to heed it would let any of them open the lock. Where the line is not there, as
 after the lock or `vde-dm` was started again and gave up reconnecting, the session shows its lock and asks once more.
+
+**Who turned it on signs in with a security key or a finger.** It is off for everybody at first. Settings turns it on for the one who asks, by `vde-helper`, for their own
+password, and it is kept in `/etc/vde/without-a-password/<number>`, which only root writes and which names the person too. It is for those alone who could be let in
+without a password at all: not for a home of homed, which needs it, nor for an account that has run out or whose password has to be changed.
+
+- **Only a key that asks who holds it signs in**: one that was added with its PIN, or that reads fingers itself. A key that is content with a touch opens the lock and
+  no more, as the small ones stay in the computer for years. What counts is how it was when it was added, and not what it says now: who finds
+  such a key could give it a PIN of their own. One that got a PIN later is added again, and takes the place of its former self.
+- **Root speaks to no key.** The account of the login screen does, which logind gives the keys as it does to who sits there. `vde-dm` draws 32 bytes by
+  chance, and looks with `vde-proof` at what comes back: signed by a key of that person, for VDE, touched, with the PIN or a finger, over this challenge, for signing in
+  and for this name. A challenge is good once, for 120 s, at the connection that asked for it, and only while the login screen is in front.
+  Keys that are plugged in together are asked with the same one, the one before it still counts for a key that was asked earlier, and the first answer ends them all. What was signed for the
+  lock or for polkit is worth nothing here, nor what was signed for somebody else.
+- **How far a key counted is kept by root**, in `/var/lib/vde-dm/security-key-counts`, where no program of the person sets it back.
+- **A finger is read by `vde-seats fingers <name>`**, which `vde-dm` begins for just that and which writes one letter for each thing the reader says. `fprintd` is believed
+  as the lock believes it. A finger that matched counts for 30 s and once. Five wrong ones end it for that person until their password was given, however
+  often the login screen comes and goes.
+- **Neither gives a password**, so the keyring asks for it once, when it is first needed. They open the lock of a session that is open already, as the password does.
+- **The password is asked for first on the screen** and works all the time. Nobody is told who has a key before they are chosen; who may use one is in the list
+  that only the login screen hears.
 
 **What is typed elsewhere reaches no session behind.** logind takes the input devices from a session that is not in front and revokes what it had
 opened, the compositor lets every key go, and new descriptors are handed over when it comes back. A lock that is behind lets go of the reader of
@@ -1772,11 +1805,13 @@ vde-x11               bin: the window manager of programs that speak X11
 vde-lock, vde-settings  bins
   └── vde-status
         ├── vde-buds          what AirPods and headphones like them say and are told, as packets; no socket
-        ├── vde-fido          security keys spoken with, and what they sign checked
-        │     └── vde-password      which of them open whose lock, as only root writes it
+        ├── vde-fido          security keys spoken with, and cared for
+        │     ├── vde-proof         what is given them to sign, and what they signed checked; no device and no parser of one
+        │     └── vde-password      which of them belong to whom, as only root writes it
         └── vde-password      (below)
 vde-dm, vde-greeter   bins
-  ├── vde-greet           what they, and a session and `vde-dm`, say to each other, and the order it goes in
+  ├── vde-greet           what they, and a session, `vde-seats` and `vde-dm`, say to each other, and the order it goes in
+  ├── vde-proof           (above), for `vde-helper` and `vde-consent` too
   └── vde-password        a password checked by PAM's helper, how long a guess must wait, who may log in
 vde-secrets           bin: the keyring, for programs and for VDE's own
   └── vde-vault           the sealed file, who may read what, and the words spoken at its door
@@ -3316,7 +3351,7 @@ stays away at the login screen or where the socket path would reach the 108-byte
 ## A finger in place of the password
 
 The lock and the questions of polkit take a finger where `fprintd` has a reader and an enrolled finger. The password works all the time.
-The lock takes [a security key](#a-security-key-in-place-of-the-password) too. Cards, and a key for the questions of polkit, are *(open)*.
+So does the login screen, for who turned that on. All of them take [a security key](#a-security-key-in-place-of-the-password) too. Cards are *(open)*.
 
 **At the lock, `vde-lock` decides, and believes root's `fprintd` alone** (`fingers.rs` of `vde-status`).
 
@@ -3350,12 +3385,13 @@ password typed meanwhile stays in the field until PAM asks for one.
 
 ## A security key in place of the password
 
-The lock takes a security key of FIDO2 that was added for it in Settings → Security. `vde-fido` speaks CTAP2 over the kernel's `hidraw` in Rust,
-without `libfido2`: the framing of USB, the few commands, the two protocols of PINs, and the check of what a key signs.
+The lock takes a security key of FIDO2 that was added for it in Settings → Security. [The login screen](#logging-in) and the questions of polkit take one too, where that was
+turned on. `vde-fido` speaks CTAP2 over the kernel's `hidraw` in Rust, without `libfido2`: the framing of USB, the commands and the two protocols of PINs.
+What a key signs is checked by `vde-proof`.
 
 - **The key is made for VDE and no website.** Its relying party is `vde-lock`, which is no domain, so no page can ask for it. Only its
   public half is kept. Where the key has a PIN or reads fingers of its own, it was made with that and has to show it every time. A key with
-  neither opens by a touch, and Settings says before and after that whoever holds it can unlock.
+  neither opens the lock by a touch, and Settings says before and after that whoever holds it can unlock. It neither signs in nor answers polkit.
 - **Each time is a new challenge** of 32 bytes by chance, drawn inside the call that checks the answer. The answer has to name `vde-lock`, say
   that the key was touched, say that it knows who holds it where that is required, be signed by the key that was kept, and count more than it
   did before where the key counts at all. A count that went back may be a copied key: it opens nothing and is said.
@@ -3383,6 +3419,41 @@ without `libfido2`: the framing of USB, the few commands, the two protocols of P
   blocked, set the kept counts back, which leaves a copy to be told only by the count the key had when it was added, or end `vde-lock`, which
   leaves the session locked. It cannot add a key, as that takes the password. It may have a key sign for `vde-lock`, which is worth nothing, as
   the lock takes only an answer to its own challenge, from a device it opened itself.
+
+**For polkit it is PAM here too, and the agent only carries.** The switch in Settings, by `vde-helper` under an action of polkit that asks an administrator, puts two lines before
+what the system ships in `/etc/pam.d/polkit-1`. Both are `pam_exec` of `vde-helper answers-polkit`, which runs as root below polkit's own helper.
+
+- **The first says a challenge**, as `pam_exec` hands on what a program writes: `vde-consent` hears it as a word of PAM, never shows it, and has the key sign it. **The second
+  takes what was typed**: where that is an answer of a key it is checked and is enough, and where it is a password it goes on to the stack of the system.
+- **The challenge is kept nowhere.** That unit of polkit may write nothing, so both lines work it out: HMAC of a secret only root reads (`/etc/vde/polkit-seed`), over the process
+  of polkit's helper, when it began, the boot and the name. Another question is another process, so an answer is good for one question and no later one.
+- Somebody else's agent or a program that runs `polkit-agent-helper-1` itself hears a challenge too. It can do nothing with it but have a key sign, which takes the PIN or a finger.
+- Who did not turn it on, and who has only a key that is content with a touch, is asked for the password as ever, and no challenge is said.
+- **The key is asked only while the question is on the screen**, the session is open, and that person is the one chosen. "Use security key" turns the field into that of the PIN.
+- Where a finger is taken too, PAM waits for it before it asks for anything. A key that answered meanwhile counts as soon as the reader has given up *(open)*.
+
+**Settings looks after a key**: which passkeys lie on it, each taken away by itself, its PIN set and changed, fingers of a key that reads them added and taken away, and all of it emptied.
+
+- It is the person's own key and none of this needs a right, so no helper takes part. A list is read only after the PIN, which is sent once, and the leave the key gives for it ends with the page.
+- **Emptying a key asks first and says what goes with it.** The key itself wants to be plugged in anew and touched within seconds. VDE looks that it is the same one: the same name, and
+  holding what of ours it held. Another one is left alone.
+- A key that was emptied opens nothing here any more. Its entries are offered to be removed, as they would only stand there.
+
+**It is tried with a key made of software.** `cargo xtask keys-test` starts a virtual machine without a graphics card, gives its kernel a key by `/dev/uhid`, and goes the whole way: udev
+tells of it, `vde-helper` adds it, `vde-dm` as it is shipped lets in by it, real polkit in its own sandbox is answered by it and refuses what was signed for somebody else, and the login
+screen is asked for over the bus by who may and who may not. What draws is left out of it.
+
+### What somebody could do
+
+| | With the session open and the person away | With another account here | With the computer in hands |
+|---|---|---|---|
+| Signing in with a key | Cannot turn it on: that is a question of polkit to the person. Adding a key is one too. | Nothing. `/etc/vde` is root's, and a key that is theirs belongs to their own name. | Needs the key and its PIN or finger. The key locks itself after eight wrong PINs. |
+| Signing in with a finger | The same. `fprintd` asks polkit before it adds a finger. | Could hold the reader, so that it is silent. | Five tries, then the password. As good as the reader is. |
+| The lock | Is not there yet. Whoever sits at an open session has it. | Nothing. | A key that is content with a touch opens it, where one was added and is at hand. Settings says so. |
+| Questions of polkit | Has to have the key and its PIN or finger. A program that runs as the person could ask by an agent of its own, and wait until they touch and prove themselves for something else; it could wait for their password as well. | Nothing. A challenge is for one name, and only root writes who has which key. | The same as with the session open. |
+| The login screen over the bus | Locks the session and leaves it. | Is refused. | Is the button that the lock has as well. |
+| The keyring after a changed password | Nothing. | Nothing: both keys go once, to a process the session began. | Has to know the old password, which was asked for before it was changed. |
+| Looking after a key | Without its PIN sees its name and can empty it, as anywhere. | Cannot open it while somebody else sits there. | The same as with the session open. |
 
 ## Phones
 
@@ -3530,7 +3601,7 @@ Every program lies in `/usr/lib/vde` beside the others, since they find each oth
 `packaging` holds what the rest of a system reads: the entry of the login screen, that of the portal, the entries of the
 two applications, the policy and `vde-session.target`, by which services of the person that belong to a graphical session
 begin and end with it. `cargo xtask pack` puts all of that in place below a folder, and nothing else knows where it lies.
-`vde-dm.service` lies there too and is off until somebody turns it on. `/etc/vde/protocols.toml` is the administrator's to write; VDE ships none. `setsid` and `setpriv` of util-linux have to be there.
+`vde-dm.service` lies there too and is off until somebody turns it on, and `vde-seats.service` comes and goes with it. `/etc/vde/protocols.toml` is the administrator's to write; VDE ships none. `setsid` and `setpriv` of util-linux have to be there.
 
 Who sits at the machine opens a share without a password: `vde-helper` mounts it for that person alone, in a folder of
 theirs, without devices and without programs that gain rights. Work in the folders of the system asks for one.
@@ -3594,7 +3665,7 @@ The EDID, the colour conversions and the frame clock are VDE's own.
 - **Only the password is checked by PAM's helper**: `unix_chkpwd` is PAM's helper and not PAM. What an administrator put into the `auth` part of PAM, such as a
   second factor or `pam_faillock`, is not asked, neither at the login screen nor by the lock. Whether the account may log in at all is, by systemd.
   That is meant so: libpam is C. A finger is asked of `fprintd` by VDE itself, see [A finger](#a-finger-in-place-of-the-password).
-- `Login` starts a session only after a password was granted, once for each grant; anything out of turn puts it
+- `Login` starts a session only after a password, a key or a finger was granted, once for each grant; anything out of turn puts it
   back to the start.
 - Every password in the desktop (login, lock, polkit, shares, drives, Wi-Fi and Bluetooth) is held in `Secret`
   from the field onward: wiped when used, replaced, closed or dropped, never written out by `Debug`, and never

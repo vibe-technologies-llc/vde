@@ -25,6 +25,7 @@ use vde_words::common;
 
 use crate::{
     Message, SettingsApp,
+    pages::without_a_password::logs_in_by_vde,
     password::{Strength, hashed, judged},
     sheet::{Row, Sheet},
     words,
@@ -1010,12 +1011,7 @@ fn asks_to_log_in_by_itself(name: Option<String>, post: Post<Message>) {
 }
 
 fn by_itself_here() -> Option<ByItself> {
-    const DISPLAY_MANAGER: &str = "/etc/systemd/system/display-manager.service";
-
-    let is_ours = fs::read_link(DISPLAY_MANAGER)
-        .is_ok_and(|to| to.file_name().is_some_and(|name| name == "vde-dm.service"));
-
-    if !is_ours {
+    if !logs_in_by_vde() {
         return None;
     }
 

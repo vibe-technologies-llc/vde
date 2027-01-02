@@ -7,7 +7,9 @@ use std::{
 
 use rustix::event::PollFlags;
 use vde_core::Secret;
-use vde_fido::{Error, Info, Key, PinIs, Proof, SecurityKey, Status};
+use vde_fido::{
+    Challenge, Error, Info, Key, PinIs, Proof, Purpose, SecurityKey, Signed, Status, Unproven,
+};
 
 use crate::security_keys::{
     Proves, called_off_by,
@@ -20,6 +22,10 @@ const TO_BE_TOUCHED: Duration = Duration::from_secs(35);
 const MOST_UNANSWERED: u32 = 8;
 const MOST_WRONG_FINGERS: u32 = 3;
 const MOST_FAULTS: u32 = 3;
+
+pub type ToBeSigned = [u8; 32];
+
+type Draws = Box<dyn Fn() -> Option<ToBeSigned> + Send>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum KeyStands {
@@ -43,7 +49,11 @@ pub enum KeyStands {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyWink {
     Stands(KeyStands),
-    Opens { credential: Vec<u8>, count: u32 },
+    Opens {
+        credential: Vec<u8>,
+        count: u32,
+        signed: Signed,
+    },
 }
 
 #[derive(Debug)]
@@ -54,6 +64,7 @@ enum Order {
     Rests(bool),
     Sleeps(bool),
     Pin(Secret),
+    Again,
     Stop,
 }
 
@@ -134,6 +145,7 @@ enum Report {
         id: u64,
         credential: Vec<u8>,
         count: u32,
+        signed: Signed,
     },
     CalledOff {
         id: u64,
@@ -177,6 +189,7 @@ enum Report {
 struct Watcher<T> {
     keyholes: Keyholes,
     kept: Vec<SecurityKey>,
+    draws: Draws,
     told: T,
     mail: Arc<Mail<Order>>,
     news: Arc<Mail<Report>>,
@@ -224,6 +237,22 @@ impl Keyholes {
         kept: impl FnOnce() -> Vec<SecurityKey> + Send + 'static,
         told: impl Fn(KeyWink) + Send + 'static,
     ) -> Option<KeysWatching> {
+        let draws = || {
+            Challenge::drawn()
+                .inspect_err(|error| eprintln!("vde-status: no key can be asked: {error}"))
+                .ok()
+                .map(|challenge| challenge.to_be_signed(Purpose::Lock))
+        };
+
+        self.watched_for(kept, draws, told)
+    }
+
+    pub fn watched_for(
+        &self,
+        kept: impl FnOnce() -> Vec<SecurityKey> + Send + 'static,
+        draws: impl Fn() -> Option<ToBeSigned> + Send + 'static,
+        told: impl Fn(KeyWink) + Send + 'static,
+    ) -> Option<KeysWatching> {
         let mail = Mail::new()
             .inspect_err(|errno| eprintln!("vde-status: keys are not listened for: {errno}"))
             .ok()?;
@@ -234,6 +263,7 @@ impl Keyholes {
         let watcher = Watcher {
             keyholes: self.clone(),
             kept: Vec::new(),
+            draws: Box::new(draws),
             told,
             mail: Arc::clone(&mail),
             news,
@@ -271,6 +301,10 @@ impl KeysWatching {
 
     pub fn tries_pin(&self, pin: Secret) {
         self.0.send(Order::Pin(pin));
+    }
+
+    pub fn asks_again(&self) {
+        self.0.send(Order::Again);
     }
 }
 
@@ -335,6 +369,11 @@ impl<T: Fn(KeyWink)> Watcher<T> {
                 }
 
                 Order::Pin(secret) => pin = Some(secret),
+
+                Order::Again => {
+                    self.is_to_look |= self.is_over;
+                    self.is_over = false;
+                }
             }
         }
 
@@ -647,13 +686,16 @@ impl<T: Fn(KeyWink)> Watcher<T> {
         kept: SecurityKey,
         asked: AskedProof,
     ) -> Option<Worker> {
+        let to_be_signed = (self.draws)()?;
         let stop = Mail::new()
             .inspect_err(|errno| eprintln!("vde-status: keys are not listened for: {errno}"))
             .ok()?;
         let worker_stop = Arc::clone(&stop);
         let news = Arc::clone(&self.news);
 
-        let handle = thread::spawn(move || ask_key(id, key, kept, asked, worker_stop, news));
+        let handle = thread::spawn(move || {
+            ask_key(id, key, (kept, to_be_signed), asked, worker_stop, news);
+        });
 
         Some(Worker { stop, handle })
     }
@@ -729,7 +771,10 @@ impl<T: Fn(KeyWink)> Watcher<T> {
 
         match report {
             Report::Opened {
-                credential, count, ..
+                credential,
+                count,
+                signed,
+                ..
             } => {
                 self.stops_all();
 
@@ -739,7 +784,11 @@ impl<T: Fn(KeyWink)> Watcher<T> {
 
                 self.is_over = true;
                 self.say(KeyStands::Matched);
-                (self.told)(KeyWink::Opens { credential, count });
+                (self.told)(KeyWink::Opens {
+                    credential,
+                    count,
+                    signed,
+                });
                 true
             }
 
@@ -1085,7 +1134,7 @@ impl<T: Fn(KeyWink)> Watcher<T> {
 fn ask_key(
     id: u64,
     mut key: Key,
-    kept: SecurityKey,
+    (kept, to_be_signed): (SecurityKey, ToBeSigned),
     asked: AskedProof,
     stop: Arc<Mail<()>>,
     news: Arc<Mail<Report>>,
@@ -1104,13 +1153,14 @@ fn ask_key(
         &stop,
         TO_BE_TOUCHED,
         |()| true,
-        |wait| key.unlocks(&kept, proof, wait),
+        |wait| key.signs(&kept, &to_be_signed, proof, wait),
     );
     let report = match answered {
-        Ok(count) => Report::Opened {
+        Ok((count, signed)) => Report::Opened {
             id,
             credential: kept.credential,
             count,
+            signed,
         },
 
         Err(Error::CalledOff) => Report::CalledOff { id },
@@ -1167,7 +1217,7 @@ fn ask_key(
             Report::FallBackToPin { id, key }
         }
 
-        Err(error @ Error::OldCount { .. }) => {
+        Err(error @ Error::NotProven(Unproven::OldCount { .. })) => {
             eprintln!("vde-status: a security key is not believed: {error}");
             Report::Ended {
                 id,

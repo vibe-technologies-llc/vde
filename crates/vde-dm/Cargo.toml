@@ -14,7 +14,11 @@ vde-core.workspace = true
 vde-greet.workspace = true
 vde-kin.workspace = true
 vde-password.workspace = true
+vde-proof.workspace = true
 vde-vault.workspace = true
+
+[dev-dependencies]
+vde-fido = { workspace = true, features = ["stand-in"] }
 
 [lints]
 workspace = true

@@ -3,6 +3,8 @@ use std::{
     os::fd::{AsFd, BorrowedFd, OwnedFd},
     path::PathBuf,
     sync::Arc,
+    thread,
+    time::Duration,
 };
 
 use parking_lot::Mutex;
@@ -19,6 +21,7 @@ struct Rack {
     keys: Vec<(String, SoftKey)>,
     hearing: Vec<OwnedFd>,
     looks: usize,
+    looks_when_pulled_out: usize,
 }
 
 #[derive(Clone, Default)]
@@ -48,11 +51,26 @@ impl KeyRack {
         }
 
         rack.keys.retain(|(known, _)| known != name);
+        rack.looks_when_pulled_out = rack.looks;
         rack.tells();
     }
 
     pub fn looks(&self) -> usize {
         self.0.lock().looks
+    }
+
+    pub fn is_looked_at_once_more(&self) {
+        const AGAIN: Duration = Duration::from_millis(5);
+
+        let has_been = || {
+            let rack = self.0.lock();
+
+            rack.looks > rack.looks_when_pulled_out
+        };
+
+        while !has_been() {
+            thread::sleep(AGAIN);
+        }
     }
 }
 

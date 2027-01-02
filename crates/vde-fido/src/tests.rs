@@ -6,10 +6,10 @@ use std::{
 
 use rustix::{io::write, pipe::pipe};
 use vde_core::Secret;
-use vde_password::SecurityKey;
 
 use crate::{
-    Error, Key, PinIs, Proof, Status, Wait,
+    Care, Challenge, Error, Key, PinIs, Proof, Purpose, Room, Sample, SecurityKey, Status,
+    Unproven, Wait,
     stand_in::{Asked, Lie, Make, SoftKey},
 };
 
@@ -97,7 +97,7 @@ fn the_pin_is_proven_in_each_way_keys_hear_it() {
 
         assert!(matches!(
             unlocks(&mut key, &kept, Proof::Touch),
-            Err(Error::NotVerified)
+            Err(Error::NotProven(Unproven::NotVerified))
         ));
     }
 }
@@ -210,13 +210,25 @@ fn a_key_that_lies_or_babbles_opens_nothing() {
         told.unwrap_err()
     };
 
-    assert!(matches!(told(Lie::CountsNoFurther), Error::OldCount { .. }));
-    assert!(matches!(told(Lie::SignsWithAnotherKey), Error::NotSigned));
-    assert!(matches!(told(Lie::SawNobody), Error::NobodyThere));
-    assert!(matches!(told(Lie::DoesNotKnowWho), Error::NotVerified));
+    assert!(matches!(
+        told(Lie::CountsNoFurther),
+        Error::NotProven(Unproven::OldCount { .. })
+    ));
+    assert!(matches!(
+        told(Lie::SignsWithAnotherKey),
+        Error::NotProven(Unproven::NotSigned)
+    ));
+    assert!(matches!(
+        told(Lie::SawNobody),
+        Error::NotProven(Unproven::NobodyThere)
+    ));
+    assert!(matches!(
+        told(Lie::DoesNotKnowWho),
+        Error::NotProven(Unproven::NotVerified)
+    ));
     assert!(matches!(
         told(Lie::AnswersForAnotherPlace),
-        Error::OtherPlace
+        Error::NotProven(Unproven::OtherPlace)
     ));
     assert!(matches!(told(Lie::SaysNoise), Error::Broken(_)));
     assert!(matches!(
@@ -297,4 +309,252 @@ fn a_key_that_gives_up_waiting_says_so() {
         unlocks(&mut key, &kept, Proof::Touch),
         Err(Error::Said(Status::TimedOut))
     ));
+}
+
+fn cared_for(soft: &SoftKey, pin: &str) -> (Key, Care) {
+    let mut key = open(soft);
+
+    let care = waiting(SOON, |wait| key.is_cared_for_by(&Secret::of(pin), wait)).unwrap();
+
+    (key, care)
+}
+
+#[test]
+fn a_pin_is_set_once_and_changed_only_by_who_knows_the_former_one() {
+    for protocols in [&[1][..], &[2, 1][..]] {
+        let soft = SoftKey::new(Make {
+            protocols,
+            ..Make::default()
+        });
+        let (first, second) = (Secret::of("1234"), Secret::of("längere PIN"));
+
+        let mut key = open(&soft);
+
+        assert_eq!(key.info().pin, PinIs::NotSet);
+        assert!(matches!(
+            waiting(SOON, |wait| key.is_given_a_pin(&Secret::of("123"), wait)),
+            Err(Error::PinOfNoLength { length: 3 })
+        ));
+
+        waiting(SOON, |wait| key.is_given_a_pin(&first, wait)).unwrap();
+
+        assert_eq!(key.info().pin, PinIs::Set);
+        assert!(soft.is_opened_by("1234"));
+        assert!(matches!(
+            waiting(SOON, |wait| key.is_given_a_pin(&second, wait)),
+            Err(Error::Said(Status::NotAllowed))
+        ));
+        assert!(matches!(
+            waiting(SOON, |wait| key.changes_its_pin(&second, &first, wait)),
+            Err(Error::Said(Status::PinWrong))
+        ));
+        assert_eq!(soft.tries_left(), 7);
+
+        waiting(SOON, |wait| key.changes_its_pin(&first, &second, wait)).unwrap();
+
+        assert!(soft.is_opened_by("längere PIN"));
+    }
+}
+
+#[test]
+fn what_is_kept_on_a_key_is_listed_by_site_and_account_and_taken_away_one_by_one() {
+    let soft = SoftKey::new(Make {
+        pin: Some("1234"),
+        keeps_passkeys: true,
+        ..Make::default()
+    });
+
+    let (mut key, care) = cared_for(&soft, "1234");
+
+    assert!(
+        waiting(SOON, |wait| key.passkeys(&care, wait))
+            .unwrap()
+            .is_empty()
+    );
+
+    for (site, account) in [
+        ("mail.example", "ada"),
+        ("bank.example", "ada lovelace"),
+        ("mail.example", "office"),
+    ] {
+        soft.keeps(site, account);
+    }
+
+    let kept = waiting(SOON, |wait| key.passkeys(&care, wait)).unwrap();
+    let named: Vec<(&str, &str)> = kept
+        .iter()
+        .map(|kept| (kept.site.as_str(), kept.account.as_str()))
+        .collect();
+
+    assert_eq!(
+        named,
+        [
+            ("bank.example", "ada lovelace"),
+            ("mail.example", "ada"),
+            ("mail.example", "office"),
+        ]
+    );
+    assert_eq!(
+        waiting(SOON, |wait| key.room(&care, wait)).unwrap(),
+        Room { used: 3, left: 22 }
+    );
+
+    waiting(SOON, |wait| {
+        key.forgets_the_passkey(&kept[1].credential, &care, wait)
+    })
+    .unwrap();
+
+    assert_eq!(
+        soft.accounts(),
+        [
+            ("bank.example".to_owned(), "ada lovelace".to_owned()),
+            ("mail.example".to_owned(), "office".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn nothing_on_a_key_is_cared_for_without_its_pin_or_after_it_was_plugged_in_anew() {
+    let soft = SoftKey::new(Make {
+        pin: Some("1234"),
+        keeps_passkeys: true,
+        ..Make::default()
+    });
+
+    soft.keeps("mail.example", "ada");
+
+    let mut key = open(&soft);
+
+    assert!(matches!(
+        waiting(SOON, |wait| key.is_cared_for_by(&Secret::of("4321"), wait)),
+        Err(Error::Said(Status::PinWrong))
+    ));
+
+    let (_, care) = cared_for(&soft, "1234");
+    let mut again = open(&soft);
+
+    assert!(matches!(
+        waiting(SOON, |wait| again.passkeys(&care, wait)),
+        Err(Error::Said(Status::PinWrong))
+    ));
+    assert_eq!(soft.accounts().len(), 1);
+}
+
+#[test]
+fn a_finger_is_taken_in_by_samples_named_and_removed() {
+    let soft = SoftKey::new(Make {
+        pin: Some("1234"),
+        has_a_reader: true,
+        ..Make::default()
+    });
+
+    let (mut key, care) = cared_for(&soft, "1234");
+    let mut told = Vec::new();
+
+    assert!(!key.info().has_own_check);
+    assert!(
+        waiting(SOON, |wait| key.prints(&care, wait))
+            .unwrap()
+            .is_empty()
+    );
+
+    soft.reads_the_next_fingers_wrong(1);
+    soft.is_touched_whenever_asked();
+
+    let id = waiting(SOON, |wait| {
+        key.takes_a_print(&care, &mut |sample, left| told.push((sample, left)), wait)
+    })
+    .unwrap();
+
+    assert_eq!(
+        told,
+        [
+            (Sample::Unread, 3),
+            (Sample::Good, 2),
+            (Sample::Good, 1),
+            (Sample::Good, 0),
+        ]
+    );
+
+    waiting(SOON, |wait| {
+        key.names_the_print(&id, "Right index finger", &care, wait)
+    })
+    .unwrap();
+
+    let prints = waiting(SOON, |wait| key.prints(&care, wait)).unwrap();
+
+    assert_eq!(prints.len(), 1);
+    assert_eq!(prints[0].name, "Right index finger");
+
+    waiting(SOON, |wait| {
+        key.forgets_the_print(&prints[0].id, &care, wait)
+    })
+    .unwrap();
+
+    assert!(soft.names_of_prints().is_empty());
+}
+
+#[test]
+fn a_key_is_emptied_only_by_a_touch_soon_after_it_was_plugged_in() {
+    let soft = SoftKey::new(Make {
+        pin: Some("1234"),
+        keeps_passkeys: true,
+        ..Make::default()
+    });
+
+    soft.keeps("mail.example", "ada");
+    soft.has_been_plugged_in_for_long();
+
+    let mut key = open(&soft);
+
+    assert!(matches!(
+        waiting(SOON, |wait| key.is_emptied(wait)),
+        Err(Error::Said(Status::NotAllowed))
+    ));
+    assert_eq!(soft.accounts().len(), 1);
+
+    soft.is_pulled_out();
+    soft.is_touched();
+
+    let mut key = open(&soft);
+
+    waiting(SOON, |wait| key.is_emptied(wait)).unwrap();
+
+    assert!(soft.accounts().is_empty());
+    assert!(!soft.is_opened_by("1234"));
+}
+
+#[test]
+fn an_answer_for_one_purpose_is_refused_for_another() {
+    let soft = SoftKey::new(Make {
+        pin: Some("1234"),
+        ..Make::default()
+    });
+    let pin = Secret::of("1234");
+
+    let (mut key, kept) = enrolled(&soft, Proof::Pin(&pin));
+
+    let challenge = Challenge::drawn().unwrap();
+    let to_be_signed = challenge.to_be_signed(Purpose::SignIn { person: "ada" });
+
+    soft.is_touched();
+
+    let (count, signed) = waiting(SOON, |wait| {
+        key.signs(&kept, &to_be_signed, Proof::Pin(&pin), wait)
+    })
+    .unwrap();
+
+    assert_eq!(count, 1);
+    assert_eq!(vde_proof::verified(&signed, &kept, &to_be_signed), Ok(1));
+
+    for other in [
+        Purpose::Lock,
+        Purpose::SignIn { person: "bea" },
+        Purpose::Polkit { person: "ada" },
+    ] {
+        assert_eq!(
+            vde_proof::verified(&signed, &kept, &challenge.to_be_signed(other)),
+            Err(Unproven::NotSigned)
+        );
+    }
 }

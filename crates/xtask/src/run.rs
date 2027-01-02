@@ -62,12 +62,20 @@ pub fn lay_the_pointers(programs: &Path, icons: &Path) -> Result<()> {
 }
 
 pub fn lay_the_tests_of_the_planes(programs: &Path) -> Result<()> {
-    const PACKAGE: &str = "vde-kms";
+    laid_beside(programs, "vm-planes", "vde-kms", &["--lib"])
+}
 
-    println!("== build the tests of the planes");
+pub fn laid_beside(
+    programs: &Path,
+    called: &'static str,
+    package: &'static str,
+    which: &[&str],
+) -> Result<()> {
+    println!("== build the tests of {package}");
 
     let built = Command::new("cargo")
-        .args(["test", "--package", PACKAGE, "--lib", "--no-run"])
+        .args(["test", "--package", package, "--no-run"])
+        .args(which)
         .arg("--message-format=json-render-diagnostics")
         .stderr(Stdio::inherit())
         .output()
@@ -78,14 +86,14 @@ pub fn lay_the_tests_of_the_planes(programs: &Path) -> Result<()> {
 
     if !built.status.success() {
         return Err(Error::StepFailed {
-            step: "build the tests of the planes",
+            step: "build tests for the virtual machine",
             code: built.status.code(),
         });
     }
 
-    let tests = executable_in(&String::from_utf8_lossy(&built.stdout))
-        .ok_or(Error::NoTests { package: PACKAGE })?;
-    let path = programs.join("vm-planes");
+    let tests =
+        executable_in(&String::from_utf8_lossy(&built.stdout)).ok_or(Error::NoTests { package })?;
+    let path = programs.join(called);
 
     fs::copy(tests, &path)
         .map(|_| ())
@@ -94,9 +102,11 @@ pub fn lay_the_tests_of_the_planes(programs: &Path) -> Result<()> {
 
 fn executable_in(messages: &str) -> Option<PathBuf> {
     const NAMED: &str = "\"executable\":\"";
+    const BUILT_AS_TESTS: &str = "\"test\":true},\"features\"";
 
     messages
         .lines()
+        .filter(|message| message.contains(BUILT_AS_TESTS))
         .filter_map(|message| message.split_once(NAMED)?.1.split_once('"'))
         .map(|(path, _)| PathBuf::from(path))
         .next_back()
@@ -132,11 +142,13 @@ mod tests {
     use super::executable_in;
 
     #[test]
-    fn a_program_cargo_built_is_found_in_what_it_says() {
+    fn the_tests_cargo_built_are_found_in_what_it_says_and_no_program_beside_them() {
         let messages = concat!(
             r#"{"reason":"compiler-artifact","executable":null}"#,
             "\n",
-            r#"{"reason":"compiler-artifact","executable":"/target/debug/tests","fresh":true}"#,
+            r#"{"profile":{"test":true},"features":[],"executable":"/target/debug/tests"}"#,
+            "\n",
+            r#"{"profile":{"test":false},"features":[],"executable":"/target/debug/program"}"#,
             "\n",
             r#"{"reason":"build-finished","success":true}"#,
         );

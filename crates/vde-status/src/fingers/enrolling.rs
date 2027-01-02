@@ -3,8 +3,7 @@ use std::thread;
 use zbus::{Connection, block_on, message::Sequence};
 
 use crate::fingers::{
-    Finger, FingerError, Fprint, Next, Orders, Reader, Scan, Slip, THE_ONE_WHO_ASKS,
-    hears_fprintd_go, is_the_end_of,
+    Finger, FingerError, Fprint, Next, Orders, Reader, Scan, Slip, hears_fprintd_go, is_the_end_of,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -44,7 +43,7 @@ impl Fprint {
             let connection = self.connected().await?;
             let reader = self.reader(&connection).await?;
 
-            reader.asks("Claim", &THE_ONE_WHO_ASKS).await?;
+            reader.asks("Claim", &reader.person).await?;
 
             let forgotten = reader
                 .asks("DeleteEnrolledFinger", &finger.told_to_fprintd())
@@ -84,7 +83,7 @@ impl Fprint {
         let connection = self.connected().await?;
         let reader = self.reader(&connection).await?;
 
-        let claimed = reader.asks("Claim", &THE_ONE_WHO_ASKS).await?;
+        let claimed = reader.asks("Claim", &reader.person).await?;
         let since = claimed.recv_position();
 
         let taken = taken_in(&connection, &reader, since, finger, stops, told).await;

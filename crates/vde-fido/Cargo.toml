@@ -23,6 +23,7 @@ thiserror.workspace = true
 unicode-normalization.workspace = true
 vde-core.workspace = true
 vde-password.workspace = true
+vde-proof.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]

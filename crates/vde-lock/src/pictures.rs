@@ -160,6 +160,10 @@ fn the_lock_with_a_security_key_is_drawn() {
                 Message::SecurityKey(KeyStands::Awaits(Proves::Touch)),
             ],
         ),
+        (
+            "key-touch-or-pin",
+            key(KeyStands::AwaitsOrWantsPin(Proves::Touch)),
+        ),
         ("key-offered", key(KeyStands::WantsPin)),
         ("key-pin", chosen(KeyStands::WantsPin)),
         ("key-pin-wrong", chosen(KeyStands::WrongPin { left: 2 })),

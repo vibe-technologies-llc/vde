@@ -67,7 +67,7 @@ mod tests {
     use super::{LONGEST, Wire};
     use crate::{
         error::Error,
-        message::{Desktop, Guest, Refusal, Reply, Request, Welcome},
+        message::{Desktop, Guest, Refusal, Reply, Request, Welcome, WithoutAPassword},
     };
 
     #[test]
@@ -116,6 +116,7 @@ mod tests {
                     picture: None,
                     desktop: Some("vde".to_owned()),
                     is_signed_in: false,
+                    without_a_password: WithoutAPassword::default(),
                 })
                 .collect(),
             ..Welcome::default()

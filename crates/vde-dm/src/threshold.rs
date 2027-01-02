@@ -6,11 +6,21 @@ use vde_password::Person;
 
 use crate::desktops::Found;
 
+#[derive(Clone, Debug)]
+pub enum Proof {
+    Password {
+        typed: Secret,
+        former: Option<Secret>,
+    },
+    WithoutAPassword,
+    NotAskedFor,
+}
+
 #[derive(Debug)]
 pub struct Chosen {
     pub person: Person,
     pub found: Found,
-    pub password: Option<Secret>,
+    pub proof: Proof,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -79,7 +89,7 @@ mod tests {
     use vde_greet::Desktop;
     use vde_password::People;
 
-    use super::{Chosen, Threshold};
+    use super::{Chosen, Proof, Threshold};
     use crate::desktops::Found;
 
     fn chosen(name: &str) -> Chosen {
@@ -97,7 +107,10 @@ mod tests {
                 begins_with: "/usr/bin/vde-session".to_owned(),
                 names: "VDE".to_owned(),
             },
-            password: Some(Secret::of("right")),
+            proof: Proof::Password {
+                typed: Secret::of("right"),
+                former: None,
+            },
         }
     }
 

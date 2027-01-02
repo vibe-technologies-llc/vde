@@ -9,11 +9,14 @@ rustix.workspace = true
 thiserror.workspace = true
 vde-core.workspace = true
 vde-password.workspace = true
+vde-proof.workspace = true
 vde-traffic.workspace = true
 vde-work.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 rustix.workspace = true
+vde-fido = { workspace = true, features = ["stand-in"] }
 
 [lints]
 workspace = true

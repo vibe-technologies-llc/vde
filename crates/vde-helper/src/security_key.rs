@@ -1,6 +1,6 @@
 use std::{
     env,
-    io::{self, BufRead, Write},
+    io::{self, Read, Write},
 };
 
 use vde_password::{SecurityKey, SecurityKeys, person_numbered, unhex};
@@ -40,10 +40,11 @@ fn changed_for(
     number: u32,
     arguments: &[String],
     keys: &SecurityKeys,
-    asker: impl BufRead,
+    asker: impl Read,
     mut told: impl Write,
 ) -> Result<(), Unchanged> {
-    const LONGEST: u64 = 4096;
+    const LONGEST: u64 = 8192;
+    const INSTEAD_OF: &str = "instead-of ";
 
     let person = person_numbered(number)?.ok_or(Unchanged::Nobody { number })?;
 
@@ -52,16 +53,27 @@ fn changed_for(
             writeln!(told, "{ALLOWED}")?;
             told.flush()?;
 
-            let mut line = String::new();
+            let mut said = String::new();
 
-            asker.take(LONGEST).read_line(&mut line)?;
+            asker.take(LONGEST).read_to_string(&mut said)?;
 
-            let Some(line) = line.strip_suffix('\n') else {
+            let Some(said) = said.strip_suffix('\n') else {
                 return Ok(());
+            };
+            let (line, instead_of) = match said.split_once('\n') {
+                Some((line, rest)) => (
+                    line,
+                    Some(
+                        rest.strip_prefix(INSTEAD_OF)
+                            .and_then(unhex)
+                            .ok_or(Unchanged::NotSaid)?,
+                    ),
+                ),
+                None => (said, None),
             };
             let key = SecurityKey::read(line).ok_or(vde_password::Error::BrokenKey)?;
 
-            keys.add(&person, key)?;
+            keys.add(&person, key, instead_of.as_deref())?;
         }
 
         [what, which] if what == "remove" => {
@@ -158,7 +170,27 @@ mod tests {
             ));
         }
 
-        let which = hex(&key.credential);
+        let stronger = SecurityKey {
+            credential: vec![8; 32],
+            ..key.clone()
+        };
+
+        changed_for(
+            number,
+            &said(&["add"]),
+            &keys,
+            Cursor::new(format!(
+                "{}\ninstead-of {}\n",
+                stronger.written(),
+                hex(&key.credential)
+            )),
+            &mut told,
+        )
+        .unwrap();
+
+        assert_eq!(keys.of(&person).unwrap(), std::slice::from_ref(&stronger));
+
+        let which = hex(&stronger.credential);
 
         changed_for(
             number,

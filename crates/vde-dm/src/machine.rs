@@ -7,17 +7,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vde_greet::{Ending, Secret};
+use vde_greet::Ending;
 use vde_password::Person;
 
 use crate::{
     REMEMBERS_AT,
-    handing::Handing,
+    handing::{Handing, Held},
     looks,
     memory::Memory,
     run::{self, Run, SCREEN},
     seating::{Elsewhere, Event, Machine},
-    threshold::{Chosen, Threshold},
+    threshold::{Chosen, Proof, Threshold},
 };
 
 const DRAWS_THE_SCREEN: &str = "vde-greeter";
@@ -67,11 +67,11 @@ impl Computer {
         });
     }
 
-    fn hands_the_key(&mut self, console: u32, person: &Person, password: Secret) {
+    fn hands_the_key(&mut self, console: u32, person: &Person, held: Held) {
         self.handed.remove(&person.number);
         self.handed.insert(
             person.number,
-            Handing::begun(person, password, run::unit_of(console)),
+            Handing::begun(person, held, run::unit_of(console)),
         );
     }
 }
@@ -175,14 +175,22 @@ impl Machine for Computer {
         let Chosen {
             person,
             found,
-            password,
+            proof,
         } = chosen;
         let events = self.events.clone();
 
-        let is_checked = password.is_some();
+        let held = match proof {
+            Proof::Password { typed, former } => Some(Held {
+                password: typed,
+                former,
+            }),
+            Proof::WithoutAPassword | Proof::NotAskedFor => None,
+        };
+        let is_checked = held.is_some();
+        let password = held.as_ref().map(|held| held.password.clone());
 
-        if let Some(password) = password.clone().filter(|_| found.has_our_keyring()) {
-            self.hands_the_key(console, &person, password);
+        if let Some(held) = held.filter(|_| found.has_our_keyring()) {
+            self.hands_the_key(console, &person, held);
         }
 
         tracing::info!(desktop = found.desktop.id, console, "a session begins");
@@ -225,9 +233,9 @@ impl Machine for Computer {
         });
     }
 
-    fn hands_over(&mut self, console: u32, person: &Person, password: Secret) {
-        run::unlock_the_home(person, &password);
-        self.hands_the_key(console, person, password);
+    fn hands_over(&mut self, console: u32, person: &Person, held: Held) {
+        run::unlock_the_home(person, &held.password);
+        self.hands_the_key(console, person, held);
     }
 
     fn forgets_the_key(&mut self, number: u32) {

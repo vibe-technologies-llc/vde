@@ -7,7 +7,10 @@ use std::{
 
 use vde_core::{Pixels, Secret, Size};
 use vde_picture::write_a_png;
-use vde_status::{Consent, Heard, Person, Reply, VpnReply, VpnSignIn, Wanted};
+use vde_proof::{AskedOfAKey, Challenge};
+use vde_status::{
+    Consent, Heard, KeyStands, KeyWink, Person, Proves, Reply, VpnReply, VpnSignIn, Wanted,
+};
 use vde_toolkit::{
     App, Offscreen,
     config::{Bindings, Settings},
@@ -576,6 +579,22 @@ fn states_of_polkit(renderer: &Renderer, settings: &Settings) -> Vec<Pixels> {
         ))
     };
     let missed = || OfPolkit::Heard(Heard::Warns("Failed to match fingerprint".to_owned()));
+    let of_a_key = |stands: &[KeyStands]| {
+        let asked = AskedOfAKey(Challenge::of([7; 32])).said();
+
+        [OfPolkit::Heard(Heard::Says(asked)), asks()]
+            .into_iter()
+            .chain(
+                stands
+                    .iter()
+                    .map(|stands| OfPolkit::OfTheKey(1, KeyWink::Stands(*stands))),
+            )
+            .collect::<Vec<_>>()
+    };
+    let with = |mut says: Vec<OfPolkit>, more: Vec<OfPolkit>| {
+        says.extend(more);
+        says
+    };
 
     [
         (&TWO[..], false, vec![asks()]),
@@ -597,6 +616,34 @@ fn states_of_polkit(renderer: &Renderer, settings: &Settings) -> Vec<Pixels> {
             &ONE[..],
             true,
             vec![finger(), OfPolkit::PreferTyping, typed(), OfPolkit::Answer],
+        ),
+        (
+            &TWO[..],
+            false,
+            of_a_key(&[KeyStands::Awaits(Proves::Touch)]),
+        ),
+        (
+            &TWO[..],
+            false,
+            of_a_key(&[KeyStands::Awaits(Proves::Finger), KeyStands::WrongFinger]),
+        ),
+        (&TWO[..], false, of_a_key(&[KeyStands::WantsPin])),
+        (
+            &TWO[..],
+            false,
+            of_a_key(&[KeyStands::AwaitsOrWantsPin(Proves::Touch)]),
+        ),
+        (
+            &TWO[..],
+            false,
+            with(
+                of_a_key(&[KeyStands::WantsPin]),
+                vec![
+                    OfPolkit::UseTheKey,
+                    OfPolkit::Typed(Secret::of("2468")),
+                    OfPolkit::OfTheKey(1, KeyWink::Stands(KeyStands::WrongPin { left: 7 })),
+                ],
+            ),
         ),
     ]
     .into_iter()

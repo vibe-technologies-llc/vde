@@ -1,20 +1,21 @@
 use std::{
     fs::{self, File},
     path::Path,
-    sync::mpsc::channel,
+    sync::mpsc::{Sender, channel},
     time::Duration,
 };
 
 use vde_core::{Pixels, Secret};
-use vde_greet::{Desktop, Guest, Refusal, Welcome};
+use vde_greet::{Desktop, Guest, Refusal, Welcome, WithoutAPassword};
 use vde_picture::write_a_png;
-use vde_status::{Battery, Leaving, Power};
+use vde_status::{Battery, KeyRack, KeyStands, Leaving, Power, Proves, Scan, Touched};
 use vde_toolkit::{BESIDE_WHAT_IS_RAISED, Offscreen, config::Settings, render::Renderer};
 use vde_words::Language;
 
 use crate::{
     greeter::{Greeter, Host, Message, Teller},
-    talk::{Talk, Told},
+    talk::{Incoming, Talk, Told},
+    ways_in::WaysIn,
 };
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/greeter");
@@ -31,6 +32,17 @@ struct Stage<'a> {
     look: Look,
 }
 
+fn host_heard_by(asks: Sender<Incoming>) -> Host {
+    let (talk, teller) = (Talk::heard_by(asks), Teller::default());
+
+    Host {
+        ways: WaysIn::new(talk.clone(), teller.clone(), KeyRack::default().keyholes()),
+        teller,
+        talk,
+        wears: std::sync::Arc::new(|_| {}),
+    }
+}
+
 impl Stage<'_> {
     fn takes(&self, name: &str, people: &[&str], messages: Vec<Message>) {
         let mut settings = Settings::default();
@@ -38,11 +50,7 @@ impl Stage<'_> {
         settings.text.size = self.look.text;
 
         let (asks, _asked) = channel();
-        let host = Host {
-            teller: Teller::default(),
-            talk: Talk::heard_by(asks),
-            wears: std::sync::Arc::new(|_| {}),
-        };
+        let host = host_heard_by(asks);
         let measure = Offscreen::<Greeter>::measure_of(self.renderer, &settings);
 
         let mut window = Offscreen::of(Greeter::new(host, None), &settings, measure);
@@ -143,6 +151,52 @@ impl Stage<'_> {
             ONE,
             vec![told(Told::Refused(Refusal::HasExpired))],
         );
+
+        let key = Message::SecurityKey;
+        let finger = Message::Finger(Touched::Listening(Scan::Press));
+
+        self.takes(
+            "12-key-by-touch-and-finger",
+            THREE,
+            vec![finger, key(KeyStands::Awaits(Proves::Touch))],
+        );
+        self.takes("13-key-offers-its-pin", ONE, vec![key(KeyStands::WantsPin)]);
+        self.takes(
+            "18-key-by-touch-or-pin",
+            ONE,
+            vec![key(KeyStands::AwaitsOrWantsPin(Proves::Touch))],
+        );
+        self.takes(
+            "14-key-pin-wrong",
+            THREE,
+            vec![
+                key(KeyStands::WantsPin),
+                Message::UsesTheKey,
+                key(KeyStands::WrongPin { left: 7 }),
+            ],
+        );
+        self.takes(
+            "15-key-touch-after-the-pin",
+            ONE,
+            vec![
+                key(KeyStands::WantsPin),
+                Message::UsesTheKey,
+                key(KeyStands::TriesPin),
+            ],
+        );
+        self.takes(
+            "16-key-not-proven",
+            ONE,
+            vec![
+                key(KeyStands::WantsPin),
+                told(Told::NotProven(Refusal::NotProven)),
+            ],
+        );
+        self.takes(
+            "17-finger-not-that-one",
+            ONE,
+            vec![Message::Finger(Touched::NotThatOne)],
+        );
     }
 }
 
@@ -157,6 +211,7 @@ fn welcome(people: &[&str], takes_a_name: bool) -> Welcome {
                 called: (*called).to_owned(),
                 picture: None,
                 desktop: None,
+                without_a_password: WithoutAPassword::default(),
             })
             .collect(),
         desktops: vec![Desktop {
@@ -191,11 +246,7 @@ fn the_login_screen_with_somebody_signed_in_is_drawn() {
 
         let pictured = |name: &str, people: &[&str], ends: &[Leaving], then: &[Message]| {
             let (asks, _asked) = channel();
-            let host = Host {
-                teller: Teller::default(),
-                talk: Talk::heard_by(asks),
-                wears: std::sync::Arc::new(|_| {}),
-            };
+            let host = host_heard_by(asks);
             let measure = Offscreen::<Greeter>::measure_of(&renderer, &settings);
             let mut greeter = Greeter::new(host, None);
 
@@ -318,11 +369,7 @@ fn the_menus_of_the_login_screen_are_drawn_to_look_at() {
         vde_words::settle(Some(Language::English));
 
         let (asks, _asked) = channel();
-        let host = Host {
-            teller: Teller::default(),
-            talk: Talk::heard_by(asks),
-            wears: std::sync::Arc::new(|_| {}),
-        };
+        let host = host_heard_by(asks);
         let measure = Offscreen::<Greeter>::measure_of(&renderer, &settings);
 
         let mut window = Offscreen::of(Greeter::new(host, None), &settings, measure);

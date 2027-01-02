@@ -64,7 +64,7 @@ use crate::{
         defaults::{self, Defaults},
         depth_of,
         fingers::{self, Fingers},
-        head_of, icon_of, keyboard,
+        head_of, icon_of, key_care, keyboard,
         networks::{self, Networks},
         panel::{self, Remembered},
         people::{self, People},
@@ -113,6 +113,7 @@ pub struct SettingsApp {
     people: People,
     fingers: Fingers,
     security_keys: security_keys::Keys,
+    key_care: key_care::Care,
     system_security: SystemSecurity,
     about: About,
     notifiers: Notifiers,
@@ -202,6 +203,7 @@ pub enum Message {
     People(people::Asked),
     Fingers(fingers::Asked),
     SecurityKeys(security_keys::Asked),
+    KeyCare(key_care::Asked),
     SystemSecurity(system_security::Asked),
     About(Box<About>),
     CopyAbout,
@@ -461,6 +463,7 @@ impl SettingsApp {
         self.people.leave();
         self.fingers.leave();
         self.security_keys.leave();
+        self.key_care.leave();
         self.networks.leave();
 
         if page != Page::Screens {
@@ -535,6 +538,7 @@ impl SettingsApp {
         match self.page {
             Page::Network | Page::Vpn => self.networks.goes_back(self.connections.air()),
             Page::Sound => self.quality.goes_back(),
+            Page::Security => self.key_care.goes_back(),
             _ => None,
         }
     }
@@ -1357,6 +1361,12 @@ impl App for SettingsApp {
             Message::Fingers(asked) => self.fingers.take(asked, desk),
             Message::SecurityKeys(asked) => self.security_keys.take(asked, desk),
 
+            Message::KeyCare(asked) => {
+                self.security_keys.leave();
+                self.key_care
+                    .take(asked, self.security_keys.credentials(), desk);
+            }
+
             Message::SystemSecurity(asked) => {
                 self.system_security.take(asked, self.can_hibernate, desk)
             }
@@ -1605,6 +1615,7 @@ fn done() -> Result<()> {
         screens: Screens::with_profiles_in(profiles_folder().ok()),
         fingers: Fingers::through(Fprint::of_the_system()),
         security_keys: security_keys::Keys::of_the_machine(),
+        key_care: key_care::Care::of_the_machine(),
         system_security: SystemSecurity::of_the_machine(),
         ..SettingsApp::default()
     })?)

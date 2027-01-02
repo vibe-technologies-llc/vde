@@ -12,12 +12,17 @@ thiserror.workspace = true
 vde-core.workspace = true
 vde-dates.workspace = true
 vde-greet.workspace = true
+vde-password.workspace = true
 vde-picture.workspace = true
 vde-programs.workspace = true
 vde-scenery.workspace = true
 vde-status.workspace = true
 vde-toolkit.workspace = true
 vde-words.workspace = true
+
+[dev-dependencies]
+vde-proof.workspace = true
+vde-status = { workspace = true, features = ["stand-in"] }
 
 [build-dependencies]
 vde-words-build.workspace = true

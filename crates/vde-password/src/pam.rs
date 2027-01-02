@@ -16,7 +16,10 @@ const NOTHING_IS_TYPED_FOR: [&str; 4] = [
     "pam_u2f.so",
     "pam_howdy.so",
 ];
-const OURS: &str = "#%PAM-1.0\n# Written by VDE: a finger may answer what polkit asks\n";
+const RUNS_A_PROGRAM: &str = "pam_exec.so";
+const OURS: &str = "#%PAM-1.0\n# Written by VDE: ";
+const ASKS_A_KEY: &str = "answers-polkit asks";
+const CHECKS_A_KEY: &str = "answers-polkit checks";
 const SET_BY_HAND: &str = "etc/pam.d";
 const SHIPPED: [&str; 2] = ["usr/lib/pam.d", "usr/etc/pam.d"];
 
@@ -27,6 +30,20 @@ pub enum FingerForPolkit {
     OnByTheSystem,
     SetByTheAdministrator,
     NotOffered,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyForPolkit {
+    Off,
+    OnByVde,
+    SetByTheAdministrator,
+    NotOffered,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Wanted {
+    finger: bool,
+    key_by: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug)]
@@ -45,18 +62,92 @@ impl Pam {
 
     pub fn polkit_waits_for_a_touch(&self) -> bool {
         self.asks_in_auth(POLKIT, &NOTHING_IS_TYPED_FOR)
+            || self.key_for_polkit() == KeyForPolkit::OnByVde
+    }
+
+    pub fn key_for_polkit(&self) -> KeyForPolkit {
+        match self.ours() {
+            Some(Wanted {
+                key_by: Some(_), ..
+            }) => KeyForPolkit::OnByVde,
+
+            Some(_) => KeyForPolkit::Off,
+            None if self.is_set_by_hand() => KeyForPolkit::SetByTheAdministrator,
+
+            None if self.has_the_module(RUNS_A_PROGRAM) && self.shipped().is_some() => {
+                KeyForPolkit::Off
+            }
+
+            None => KeyForPolkit::NotOffered,
+        }
+    }
+
+    pub fn lets_a_key_answer_polkit(&self, by: Option<&Path>) -> Result<()> {
+        match (self.key_for_polkit(), by) {
+            (KeyForPolkit::SetByTheAdministrator, Some(_)) => Err(Error::PamSetByTheAdministrator),
+            (KeyForPolkit::NotOffered, Some(_)) => Err(Error::NoKeyForPam),
+
+            (KeyForPolkit::OnByVde | KeyForPolkit::Off, Some(by)) => self.keeps(&Wanted {
+                key_by: Some(by.to_path_buf()),
+                ..self.ours().unwrap_or_default()
+            }),
+
+            (KeyForPolkit::OnByVde, None) => self.keeps(&Wanted {
+                key_by: None,
+                ..self.ours().unwrap_or_default()
+            }),
+
+            (_, None) => Ok(()),
+        }
+    }
+
+    fn ours(&self) -> Option<Wanted> {
+        let said = fs::read_to_string(self.by_hand())
+            .ok()
+            .filter(|said| said.starts_with(OURS))?;
+
+        Some(Wanted {
+            finger: said.lines().any(|line| line.ends_with(FINGER)),
+            key_by: said
+                .lines()
+                .find_map(|line| line.strip_suffix(CHECKS_A_KEY))
+                .and_then(|line| line.split_whitespace().last())
+                .map(PathBuf::from),
+        })
+    }
+
+    fn is_set_by_hand(&self) -> bool {
+        !matches!(
+            fs::read_to_string(self.by_hand()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound
+        )
+    }
+
+    fn keeps(&self, wanted: &Wanted) -> Result<()> {
+        let not_kept = |source| Error::PamNotKept { source };
+
+        if *wanted == Wanted::default() {
+            return match fs::remove_file(self.by_hand()) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(not_kept(error)),
+                _ => Ok(()),
+            };
+        }
+
+        let shipped = self.shipped().ok_or(Error::NoFingerForPam)?;
+
+        written::for_all_to_read(&self.by_hand(), &stack_over(&shipped, wanted)).map_err(not_kept)
     }
 
     pub fn finger_for_polkit(&self) -> FingerForPolkit {
-        let by_hand = fs::read_to_string(self.by_hand());
+        let ours = self.ours();
 
-        if by_hand.as_ref().is_ok_and(|said| said.starts_with(OURS)) {
+        if ours.as_ref().is_some_and(|ours| ours.finger) {
             FingerForPolkit::OnByVde
         } else if self.asks_in_auth(POLKIT, &[FINGER]) {
             FingerForPolkit::OnByTheSystem
-        } else if !matches!(&by_hand, Err(error) if error.kind() == io::ErrorKind::NotFound) {
+        } else if ours.is_none() && self.is_set_by_hand() {
             FingerForPolkit::SetByTheAdministrator
-        } else if self.has_the_finger_module() && self.shipped().is_some() {
+        } else if self.has_the_module(FINGER) && self.shipped().is_some() {
             FingerForPolkit::Off
         } else {
             FingerForPolkit::NotOffered
@@ -68,9 +159,10 @@ impl Pam {
 
         if !is_wanted {
             return match stands {
-                FingerForPolkit::OnByVde => {
-                    fs::remove_file(self.by_hand()).map_err(|source| Error::PamNotKept { source })
-                }
+                FingerForPolkit::OnByVde => self.keeps(&Wanted {
+                    finger: false,
+                    ..self.ours().unwrap_or_default()
+                }),
 
                 FingerForPolkit::Off | FingerForPolkit::NotOffered => Ok(()),
 
@@ -85,12 +177,10 @@ impl Pam {
             FingerForPolkit::SetByTheAdministrator => Err(Error::PamSetByTheAdministrator),
             FingerForPolkit::NotOffered => Err(Error::NoFingerForPam),
 
-            FingerForPolkit::Off => {
-                let shipped = self.shipped().ok_or(Error::NoFingerForPam)?;
-
-                written::for_all_to_read(&self.by_hand(), &stack_over(&shipped))
-                    .map_err(|source| Error::PamNotKept { source })
-            }
+            FingerForPolkit::Off => self.keeps(&Wanted {
+                finger: true,
+                ..self.ours().unwrap_or_default()
+            }),
         }
     }
 
@@ -106,7 +196,7 @@ impl Pam {
             .map(|file| Path::new("/").join(file))
     }
 
-    fn has_the_finger_module(&self) -> bool {
+    fn has_the_module(&self, module: &str) -> bool {
         const FOLDERS: [&str; 7] = [
             "usr/lib/security",
             "usr/lib64/security",
@@ -119,7 +209,7 @@ impl Pam {
 
         FOLDERS
             .iter()
-            .any(|folder| self.root.join(folder).join(FINGER).is_file())
+            .any(|folder| self.root.join(folder).join(module).is_file())
     }
 
     fn asks_in_auth(&self, service: &str, modules: &[&str]) -> bool {
@@ -192,21 +282,51 @@ impl Pam {
     }
 }
 
-fn stack_over(shipped: &Path) -> String {
+fn stack_over(shipped: &Path, wanted: &Wanted) -> String {
+    const SUFFICES: &str = "auth       sufficient   ";
+
     let shipped = shipped.display();
+    let about = match (wanted.finger, &wanted.key_by) {
+        (true, None) => "a finger may answer what polkit asks",
+        (false, _) => "a security key may answer what polkit asks",
+        (true, Some(_)) => "a finger or a security key may answer what polkit asks",
+    };
+    let finger = if wanted.finger {
+        format!("{SUFFICES}{FINGER}\n")
+    } else {
+        String::new()
+    };
+    let (asks, checks) = wanted
+        .key_by
+        .as_ref()
+        .map(|by| {
+            let by = by.display();
+
+            (
+                format!(
+                    "auth       [default=ignore] {RUNS_A_PROGRAM} quiet stdout {by} {ASKS_A_KEY}\n"
+                ),
+                format!("{SUFFICES}{RUNS_A_PROGRAM} quiet expose_authtok {by} {CHECKS_A_KEY}\n"),
+            )
+        })
+        .unwrap_or_default();
     let rest: String = ["auth", "account", "password", "session"]
         .iter()
         .map(|kind| format!("{kind:<10} include      {shipped}\n"))
         .collect();
 
-    format!("{OURS}auth       sufficient   {FINGER}\n{rest}")
+    format!("{OURS}{about}\n{asks}{finger}{checks}{rest}")
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs, path::PathBuf, process};
+    use std::{
+        env, fs,
+        path::{Path, PathBuf},
+        process,
+    };
 
-    use super::{FingerForPolkit, Pam};
+    use super::{FingerForPolkit, KeyForPolkit, Pam};
     use crate::error::Error;
 
     const ARCH: &str = "#%PAM-1.0\n\nauth       include      system-auth\n\
@@ -229,6 +349,7 @@ mod tests {
             machine.has("usr/lib/pam.d/polkit-1", ARCH);
             machine.has("etc/pam.d/system-auth", "auth required pam_unix.so\n");
             machine.has("usr/lib/security/pam_fprintd.so", "");
+            machine.has("usr/lib/security/pam_exec.so", "");
             machine
         }
 
@@ -276,6 +397,88 @@ mod tests {
 
         assert_eq!(machine.pam.finger_for_polkit(), FingerForPolkit::Off);
         assert!(!machine.root.join("etc/pam.d/polkit-1").exists());
+    }
+
+    #[test]
+    fn a_key_is_asked_before_a_finger_and_checked_after_it_and_each_goes_without_the_other() {
+        const HELPER: &str = "/usr/lib/vde/vde-helper";
+        const OF_THE_SYSTEM: &str = "auth       include      /usr/lib/pam.d/polkit-1\n\
+             account    include      /usr/lib/pam.d/polkit-1\n\
+             password   include      /usr/lib/pam.d/polkit-1\n\
+             session    include      /usr/lib/pam.d/polkit-1\n";
+
+        let machine = Machine::new("key");
+        let said = || fs::read_to_string(machine.root.join("etc/pam.d/polkit-1")).unwrap();
+
+        assert_eq!(machine.pam.key_for_polkit(), KeyForPolkit::Off);
+
+        machine.pam.lets_a_key_answer_polkit(None).unwrap();
+
+        assert!(!machine.root.join("etc/pam.d/polkit-1").exists());
+
+        machine
+            .pam
+            .lets_a_key_answer_polkit(Some(Path::new(HELPER)))
+            .unwrap();
+
+        assert_eq!(
+            said(),
+            format!(
+                "#%PAM-1.0\n\
+                 # Written by VDE: a security key may answer what polkit asks\n\
+                 auth       [default=ignore] pam_exec.so quiet stdout {HELPER} answers-polkit asks\n\
+                 auth       sufficient   pam_exec.so quiet expose_authtok {HELPER} answers-polkit checks\n\
+                 {OF_THE_SYSTEM}"
+            )
+        );
+        assert_eq!(machine.pam.key_for_polkit(), KeyForPolkit::OnByVde);
+        assert_eq!(machine.pam.finger_for_polkit(), FingerForPolkit::Off);
+        assert!(machine.pam.polkit_waits_for_a_touch());
+
+        machine.pam.lets_a_finger_answer_polkit(true).unwrap();
+
+        let both = said();
+        let place = |wanted: &str| both.find(wanted).unwrap();
+
+        assert!(
+            place("answers-polkit asks") < place("pam_fprintd.so")
+                && place("pam_fprintd.so") < place("answers-polkit checks")
+        );
+        assert_eq!(machine.pam.key_for_polkit(), KeyForPolkit::OnByVde);
+        assert_eq!(machine.pam.finger_for_polkit(), FingerForPolkit::OnByVde);
+
+        machine.pam.lets_a_key_answer_polkit(None).unwrap();
+
+        assert!(!said().contains("answers-polkit"));
+        assert_eq!(machine.pam.finger_for_polkit(), FingerForPolkit::OnByVde);
+
+        machine.pam.lets_a_finger_answer_polkit(false).unwrap();
+
+        assert!(!machine.root.join("etc/pam.d/polkit-1").exists());
+    }
+
+    #[test]
+    fn no_key_is_put_into_what_the_administrator_wrote_or_where_pam_runs_no_program() {
+        let machine = Machine::new("key-theirs");
+        let wanted = || {
+            machine
+                .pam
+                .lets_a_key_answer_polkit(Some(Path::new("/vde-helper")))
+        };
+
+        machine.has("etc/pam.d/polkit-1", "auth required pam_unix.so\n");
+
+        assert_eq!(
+            machine.pam.key_for_polkit(),
+            KeyForPolkit::SetByTheAdministrator
+        );
+        assert!(matches!(wanted(), Err(Error::PamSetByTheAdministrator)));
+
+        machine.loses("etc/pam.d/polkit-1");
+        machine.loses("usr/lib/security/pam_exec.so");
+
+        assert_eq!(machine.pam.key_for_polkit(), KeyForPolkit::NotOffered);
+        assert!(matches!(wanted(), Err(Error::NoKeyForPam)));
     }
 
     #[test]

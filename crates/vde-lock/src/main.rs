@@ -33,8 +33,8 @@ use vde_password::{
 };
 use vde_scenery::Scenery;
 use vde_status::{
-    Clock, Fprint, Guard, Guarded, Held, KeyStands, Keyholes, Proves, Scan, SigningIn, Slip,
-    Touched,
+    BesideThePassword, Clock, Fprint, Guard, Guarded, Held, KeyStands, Keyholes, Mood, Proves,
+    SigningIn, ToldOfAReader, Touched,
 };
 use vde_toolkit::{
     App, Command, Desk, Element, Greeting, Hangs, Heeded, Hung, Input, PasswordPill, Place,
@@ -195,10 +195,7 @@ impl Lock {
     fn try_the_pin(&mut self) {
         const SHORTEST: usize = 4;
 
-        let is_asked = matches!(
-            self.security_key,
-            KeyStands::WantsPin | KeyStands::AwaitsOrWantsPin(_) | KeyStands::WrongPin { .. }
-        );
+        let is_asked = self.security_key.takes_a_pin();
 
         let is_whole = self.typed.reveal().chars().count() >= SHORTEST;
 
@@ -212,17 +209,9 @@ impl Lock {
     }
 
     fn hears_of_the_key(&mut self, stands: KeyStands) {
-        let takes_a_pin = matches!(
-            stands,
-            KeyStands::WantsPin
-                | KeyStands::AwaitsOrWantsPin(_)
-                | KeyStands::TriesPin
-                | KeyStands::WrongPin { .. }
-        );
-
         self.security_key = stands;
 
-        if self.asks_the_pin && !takes_a_pin {
+        if self.asks_the_pin && !stands.is_at_its_pin() {
             self.asks_for_the_pin(false);
         }
     }
@@ -265,7 +254,13 @@ impl Lock {
                 Tone::Warning,
             ),
 
-            Answer::Awaited => return told_of_the_finger(self.finger),
+            Answer::Awaited => {
+                return self
+                    .finger
+                    .told()
+                    .map(|told| word_of(Icon::Fingerprint, told));
+            }
+
             Answer::Checked => (None, words::a_moment(), Tone::Plain),
             Answer::Wrong => (Some(Icon::Trouble), words::that_was_not_it(), Tone::Danger),
             Answer::Unasked => (Some(Icon::Trouble), words::not_asked(), Tone::Danger),
@@ -279,94 +274,58 @@ impl Lock {
     }
 
     fn word_of_the_pin(&self) -> Option<Word> {
-        let (icon, text, tone) = match self.security_key {
-            KeyStands::TriesPin => (
-                Icon::Key,
-                words::touch_the_security_key().to_owned(),
-                Tone::Plain,
-            ),
-
-            KeyStands::WrongPin { left: 0 } => (
-                Icon::Trouble,
-                words::security_key_pin_wrong().to_owned(),
-                Tone::Danger,
-            ),
-
-            KeyStands::WrongPin { left } => (
-                Icon::Trouble,
-                words::security_key_pin_wrong_left(left),
-                Tone::Danger,
-            ),
-
-            _ if self.has_caps_lock => (
-                Icon::Warning,
-                common::caps_lock_is_on().to_owned(),
-                Tone::Warning,
-            ),
-
-            _ => return None,
+        let caps_lock = || {
+            self.has_caps_lock.then(|| Word {
+                icon: Some(Icon::Warning),
+                text: common::caps_lock_is_on().to_owned(),
+                tone: Tone::Warning,
+            })
         };
 
-        Some(Word {
-            icon: Some(icon),
-            text,
-            tone,
-        })
+        self.security_key
+            .below_its_pin()
+            .map(|told| {
+                let icon = match told.mood {
+                    Mood::Fails => Icon::Trouble,
+                    Mood::Offers | Mood::Plain | Mood::Warns => Icon::Key,
+                };
+
+                word_of(icon, told)
+            })
+            .or_else(caps_lock)
     }
 
     fn of_the_key(&self) -> Option<Element<Message>> {
-        let told = |text: &str, tone| {
-            Element::from(Greeting::Word(Word {
-                icon: Some(Icon::Key),
-                text: text.to_owned(),
-                tone,
-            }))
-        };
-
         if self.asks_the_pin {
             return Some(Element::button(
-                words::use_the_password(),
+                KeyStands::back_to_the_password(),
                 Message::UsesThePassword,
             ));
         }
 
-        Some(match self.security_key {
-            KeyStands::Silent | KeyStands::Matched => return None,
+        match self.security_key.beside_the_password() {
+            BesideThePassword::Nothing => None,
 
-            KeyStands::WantsPin | KeyStands::WrongPin { .. } => {
-                Element::button(words::use_the_security_key(), Message::UsesTheKey)
+            BesideThePassword::Says(told) => Some(Greeting::Word(word_of(Icon::Key, told)).into()),
+
+            BesideThePassword::OffersThePin { text } => {
+                Some(Element::button(text, Message::UsesTheKey))
             }
-
-            KeyStands::Awaits(Proves::Touch)
-            | KeyStands::AwaitsOrWantsPin(Proves::Touch)
-            | KeyStands::TriesPin => told(words::or_touch_the_security_key(), Tone::Faint),
-
-            KeyStands::Awaits(Proves::Finger) | KeyStands::AwaitsOrWantsPin(Proves::Finger) => {
-                told(words::or_a_finger_on_the_security_key(), Tone::Faint)
-            }
-
-            KeyStands::WrongFinger => told(words::security_key_finger_wrong(), Tone::Danger),
-
-            KeyStands::BlockedUntilReplugged => {
-                told(words::security_key_plug_in_again(), Tone::Warning)
-            }
-
-            KeyStands::Blocked => told(words::security_key_blocked(), Tone::Danger),
-            KeyStands::MayBeACopy => told(words::security_key_may_be_a_copy(), Tone::Danger),
-            KeyStands::NotBelieved => told(words::security_key_not_believed(), Tone::Danger),
-        })
+        }
     }
 
     fn offers_the_key(&self) -> Option<Element<Message>> {
-        (!self.asks_the_pin && matches!(self.security_key, KeyStands::AwaitsOrWantsPin(_)))
-            .then(|| Element::button(words::use_the_security_key(), Message::UsesTheKey))
+        self.security_key
+            .offers_its_pin_beside_a_touch()
+            .filter(|_| !self.asks_the_pin)
+            .map(|text| Element::button(text, Message::UsesTheKey))
     }
 
     fn pill(&self) -> Element<Message> {
         if self.asks_the_pin {
             return self.pill_of(
                 "pin of the security key",
-                words::security_key_pin(),
+                KeyStands::name_of_its_pin(),
                 Message::TryPin,
                 match self.security_key {
                     KeyStands::TriesPin => Tried::IsChecked,
@@ -612,24 +571,17 @@ impl App for Lock {
     }
 }
 
-fn told_of_the_finger(touched: Touched) -> Option<Word> {
-    let (text, tone) = match touched {
-        Touched::Silent | Touched::Matched => return None,
-        Touched::Listening(Scan::Press) => (words::or_touch_the_reader(), Tone::Faint),
-        Touched::Listening(Scan::Swipe) => (words::or_swipe_a_finger(), Tone::Faint),
-        Touched::Slipped(Slip::Unread) => (words::finger_not_read(), Tone::Warning),
-        Touched::Slipped(Slip::TooShort) => (words::finger_too_short(), Tone::Warning),
-        Touched::Slipped(Slip::NotCentred) => (words::finger_not_centred(), Tone::Warning),
-        Touched::Slipped(Slip::StillThere) => (words::finger_lift_first(), Tone::Warning),
-        Touched::NotThatOne => (words::finger_not_that_one(), Tone::Danger),
-        Touched::GivenUp => (words::finger_given_up(), Tone::Danger),
-    };
-
-    Some(Word {
-        icon: Some(Icon::Fingerprint),
-        text: text.to_owned(),
-        tone,
-    })
+fn word_of(icon: Icon, told: ToldOfAReader) -> Word {
+    Word {
+        icon: Some(icon),
+        text: told.text,
+        tone: match told.mood {
+            Mood::Offers => Tone::Faint,
+            Mood::Plain => Tone::Plain,
+            Mood::Warns => Tone::Warning,
+            Mood::Fails => Tone::Danger,
+        },
+    }
 }
 
 fn main() -> ExitCode {
@@ -1216,7 +1168,10 @@ mod tests {
         fingered.way.finger.is_covered();
         fingered.sees(Touched::Listening(Scan::Press));
 
-        assert_eq!(fingered.told(), words::or_touch_the_reader());
+        assert_eq!(
+            fingered.told(),
+            Touched::Listening(Scan::Press).told().unwrap().text
+        );
         assert!(!fingered.is_open());
 
         fingered.fprintd.touches("verify-match");
@@ -1234,7 +1189,10 @@ mod tests {
         fingered.fprintd.touches("verify-swipe-too-short");
         fingered.sees(Touched::Slipped(Slip::TooShort));
 
-        assert_eq!(fingered.told(), words::finger_too_short());
+        assert_eq!(
+            fingered.told(),
+            Touched::Slipped(Slip::TooShort).told().unwrap().text
+        );
 
         for tried in 1..=4 {
             fingered.fprintd.touches("verify-no-match");
@@ -1243,12 +1201,12 @@ mod tests {
 
         fingered.sees(Touched::NotThatOne);
 
-        assert_eq!(fingered.told(), words::finger_not_that_one());
+        assert_eq!(fingered.told(), Touched::NotThatOne.told().unwrap().text);
 
         fingered.fprintd.touches("verify-no-match");
         fingered.sees(Touched::GivenUp);
 
-        assert_eq!(fingered.told(), words::finger_given_up());
+        assert_eq!(fingered.told(), Touched::GivenUp.told().unwrap().text);
         assert!(!fingered.is_open());
         assert!(!fingered.fprintd.is_claimed());
     }
@@ -1423,7 +1381,7 @@ mod tests {
             };
 
             door.keys
-                .add(&way.person, enrolled(&rack, &soft, pin))
+                .add(&way.person, enrolled(&rack, &soft, pin), None)
                 .unwrap();
             way.security_key = Arc::new(SecurityKeyWay::new(Some(door)));
 
@@ -1530,7 +1488,7 @@ mod tests {
             match heard.recv_timeout(SOON).unwrap() {
                 Enrolling::WantsPin { .. } => enrolment.tries_pin(Secret::of(pin.unwrap())),
 
-                Enrolling::Made(key) => {
+                Enrolling::Made { key, .. } => {
                     rack.pulls_out("Soft Key");
                     return key;
                 }
@@ -1622,7 +1580,13 @@ mod tests {
         keyed.types_and_enters("1111", Message::TryPin);
         keyed.sees(KeyStands::WrongPin { left: 7 });
 
-        assert_eq!(keyed.told(), words::security_key_pin_wrong_left(7_u8));
+        assert_eq!(
+            keyed.told(),
+            KeyStands::WrongPin { left: 7 }
+                .below_its_pin()
+                .unwrap()
+                .text
+        );
 
         keyed.says(Message::Typed(Secret::of("99")));
         keyed.says(Message::UsesThePassword);
@@ -1731,7 +1695,11 @@ mod tests {
         };
 
         door.keys
-            .add(&keyed.way.person, enrolled(&keyed.rack, &pin, Some("2468")))
+            .add(
+                &keyed.way.person,
+                enrolled(&keyed.rack, &pin, Some("2468")),
+                None,
+            )
             .unwrap();
         keyed.rack.plugs_in("Soft Key", &keyed.soft);
         keyed.rack.plugs_in("Pin Key", &pin);

@@ -1,6 +1,7 @@
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
 use vde_core::Secret;
+use vde_proof::{Signed, THE_LOCK};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -10,7 +11,6 @@ use crate::{
     pin::{self, Protocol, Shared},
 };
 
-pub const THE_LOCK: &str = "vde-lock";
 pub const ES256: i64 = -7;
 pub const AGREEMENT: i64 = -25;
 
@@ -18,14 +18,23 @@ pub const MAKE_CREDENTIAL: u8 = 0x01;
 pub const GET_ASSERTION: u8 = 0x02;
 pub const GET_INFO: u8 = 0x04;
 pub const CLIENT_PIN: u8 = 0x06;
+pub const RESET: u8 = 0x07;
+pub const FINGERS: u8 = 0x09;
+pub const CREDENTIALS: u8 = 0x0a;
+pub const FINGERS_BEFORE: u8 = 0x40;
+pub const CREDENTIALS_BEFORE: u8 = 0x41;
 
 pub const PIN_TRIES: u64 = 1;
 pub const KEY_AGREEMENT: u64 = 2;
+pub const SET_PIN: u64 = 3;
+pub const CHANGE_PIN: u64 = 4;
 pub const TOKEN: u64 = 5;
 pub const TOKEN_FOR: u64 = 9;
 
 pub const TO_MAKE: u64 = 1;
 pub const TO_ASSERT: u64 = 2;
+pub const TO_CARE_FOR_CREDENTIALS: u64 = 4;
+pub const TO_CARE_FOR_FINGERS: u64 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -40,6 +49,10 @@ pub enum Status {
     TimedOut,
     Denied,
     Cancelled,
+    NotAllowed,
+    NoneThere,
+    Full,
+    PinNotGoodEnough,
     Code(u8),
 }
 
@@ -52,12 +65,23 @@ pub enum PinIs {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Offers {
+    Here,
+    AsAPreview,
+    #[default]
+    NotAtAll,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Info {
     pub pin: PinIs,
+    pub shortest_pin: u8,
     pub has_own_check: bool,
     pub always_checks: bool,
     pub protocol: Option<Protocol>,
     pub gives_tokens_for: bool,
+    pub credentials: Offers,
+    pub fingers: Offers,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -68,20 +92,13 @@ pub enum Proof<'a> {
 }
 
 #[derive(Debug)]
-pub struct Assertion {
-    pub credential: Option<Vec<u8>>,
-    pub data: Vec<u8>,
-    pub signature: Vec<u8>,
-}
-
-#[derive(Debug)]
 pub struct Key {
     line: Line,
     info: Info,
 }
 
 impl Status {
-    const NAMED: [(u8, Self); 13] = [
+    const NAMED: [(u8, Self); 18] = [
         (0x2e, Self::NoCredentials),
         (0x31, Self::PinWrong),
         (0x32, Self::PinBlocked),
@@ -94,6 +111,11 @@ impl Status {
         (0x3a, Self::TimedOut),
         (0x27, Self::Denied),
         (0x2d, Self::Cancelled),
+        (0x30, Self::NotAllowed),
+        (0x2c, Self::NoneThere),
+        (0x28, Self::Full),
+        (0x17, Self::Full),
+        (0x37, Self::PinNotGoodEnough),
         (0x33, Self::PinWrong),
     ];
 
@@ -117,6 +139,8 @@ impl Status {
 
 impl Info {
     fn read(told: &Value) -> Self {
+        const SHORTEST_PIN: u8 = 4;
+
         let option = |name| {
             told.at(4)
                 .and_then(|options| options.named(name))
@@ -126,6 +150,15 @@ impl Info {
             .at(6)
             .map(|told| told.items().iter().filter_map(Value::unsigned).collect())
             .unwrap_or_else(|| vec![Protocol::One.number()]);
+        let offers = |name, before| {
+            if option(name).is_some() {
+                Offers::Here
+            } else if option(before).is_some() {
+                Offers::AsAPreview
+            } else {
+                Offers::NotAtAll
+            }
+        };
 
         Self {
             pin: match option("clientPin") {
@@ -133,6 +166,12 @@ impl Info {
                 Some(false) => PinIs::NotSet,
                 None => PinIs::NotKnownToIt,
             },
+            shortest_pin: told
+                .at(13)
+                .and_then(Value::unsigned)
+                .and_then(|length| u8::try_from(length).ok())
+                .unwrap_or_default()
+                .max(SHORTEST_PIN),
             has_own_check: option("uv") == Some(true),
             always_checks: option("alwaysUv") == Some(true),
             protocol: protocols
@@ -140,6 +179,11 @@ impl Info {
                 .filter_map(Protocol::of)
                 .reduce(|best, next| if next == Protocol::Two { next } else { best }),
             gives_tokens_for: option("pinUvAuthToken") == Some(true),
+            credentials: match option("credMgmt") {
+                Some(false) => Offers::NotAtAll,
+                _ => offers("credMgmt", "credentialMgmtPreview"),
+            },
+            fingers: offers("bioEnroll", "userVerificationMgmtPreview"),
         }
     }
 }
@@ -151,10 +195,15 @@ impl Key {
             info: Info::default(),
         };
 
-        let told = key.asks(GET_INFO, None, wait)?;
-
-        key.info = Info::read(&told);
+        key.reads_itself(wait)?;
         Ok(key)
+    }
+
+    pub fn reads_itself(&mut self, wait: &mut Wait<'_>) -> Result<Info> {
+        let told = self.asks(GET_INFO, None, wait)?;
+
+        self.info = Info::read(&told);
+        Ok(self.info)
     }
 
     pub const fn info(&self) -> Info {
@@ -183,7 +232,7 @@ impl Key {
         challenge: &[u8],
         proof: Option<Proof<'_>>,
         wait: &mut Wait<'_>,
-    ) -> Result<Assertion> {
+    ) -> Result<Signed> {
         let is_touched = proof.is_some();
         let mut options = vec![(Value::text("up"), Value::Bool(is_touched))];
         let mut asked = vec![
@@ -198,7 +247,7 @@ impl Key {
 
         match proof {
             Some(Proof::Pin(pin)) => {
-                let (protocol, token) = self.token(pin, TO_ASSERT, wait)?;
+                let (protocol, token) = self.token(pin, (TO_ASSERT, Some(THE_LOCK)), wait)?;
 
                 proven.push((
                     Value::Unsigned(6),
@@ -222,7 +271,7 @@ impl Key {
                 .ok_or(Error::Missing { what })
         };
 
-        Ok(Assertion {
+        Ok(Signed {
             credential: told
                 .at(1)
                 .and_then(|credential| credential.named("id"))
@@ -276,7 +325,7 @@ impl Key {
 
         match proof {
             Proof::Pin(pin) => {
-                let (protocol, token) = self.token(pin, TO_MAKE, wait)?;
+                let (protocol, token) = self.token(pin, (TO_MAKE, Some(THE_LOCK)), wait)?;
 
                 proven.push((
                     Value::Unsigned(8),
@@ -302,7 +351,7 @@ impl Key {
             })
     }
 
-    fn of_the_pin(&self, asked: u64, more: Vec<(Value, Value)>) -> Result<Value> {
+    pub(crate) fn of_the_pin(&self, asked: u64, more: Vec<(Value, Value)>) -> Result<Value> {
         let protocol = self.info.protocol.ok_or(Error::NoPinProtocol)?;
         let mut parts = vec![
             (Value::Unsigned(1), Value::Unsigned(protocol.number())),
@@ -313,14 +362,11 @@ impl Key {
         Ok(Value::Map(parts))
     }
 
-    fn token(
+    pub(crate) fn agrees(
         &mut self,
-        pin: &Secret,
-        to: u64,
         wait: &mut Wait<'_>,
-    ) -> Result<(Protocol, Zeroizing<Vec<u8>>)> {
+    ) -> Result<(Protocol, Shared, (Value, Value))> {
         let protocol = self.info.protocol.ok_or(Error::NoPinProtocol)?;
-        let hashed = pin::pin_hashed(pin)?;
         let asked = self.of_the_pin(KEY_AGREEMENT, Vec::new())?;
         let told = self.asks(CLIENT_PIN, Some(asked), wait)?;
         let theirs = told
@@ -332,17 +378,33 @@ impl Key {
 
         let (shared, ours) = Shared::agreed(protocol, &theirs)?;
 
-        let mut more = vec![
+        Ok((
+            protocol,
+            shared,
             (Value::Unsigned(3), pin::offered(&ours, AGREEMENT)),
+        ))
+    }
+
+    pub(crate) fn token(
+        &mut self,
+        pin: &Secret,
+        (to, at): (u64, Option<&str>),
+        wait: &mut Wait<'_>,
+    ) -> Result<(Protocol, Zeroizing<Vec<u8>>)> {
+        let hashed = pin::pin_hashed(pin)?;
+        let (protocol, shared, ours) = self.agrees(wait)?;
+
+        let mut more = vec![
+            ours,
             (
                 Value::Unsigned(6),
                 Value::Bytes(shared.sealed(hashed.as_slice())?),
             ),
         ];
 
-        let which = if self.info.gives_tokens_for {
+        let which = if self.info.gives_tokens_for && to != 0 {
             more.push((Value::Unsigned(9), Value::Unsigned(to)));
-            more.push((Value::Unsigned(10), Value::text(THE_LOCK)));
+            more.extend(at.map(|at| (Value::Unsigned(10), Value::text(at))));
             TOKEN_FOR
         } else {
             TOKEN
@@ -357,7 +419,7 @@ impl Key {
         Ok((protocol, shared.opened(sealed)?))
     }
 
-    fn asks(
+    pub(crate) fn asks(
         &mut self,
         command: u8,
         parameters: Option<Value>,
@@ -395,7 +457,7 @@ fn answered(told: &[u8]) -> Result<Value> {
     Ok(Value::decoded(rest)?.0)
 }
 
-fn descriptor(credential: &[u8]) -> Value {
+pub(crate) fn descriptor(credential: &[u8]) -> Value {
     Value::Map(vec![
         (Value::text("id"), Value::Bytes(credential.to_vec())),
         (Value::text("type"), Value::text("public-key")),
@@ -404,7 +466,7 @@ fn descriptor(credential: &[u8]) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{Info, PinIs, Status, answered};
+    use super::{Info, Offers, PinIs, Status, answered};
     use crate::{cbor::Value, error::Error, pin::Protocol};
 
     #[test]
@@ -430,11 +492,53 @@ mod tests {
         assert_eq!(info.pin, PinIs::Set);
         assert_eq!(info.protocol, Some(Protocol::Two));
         assert!(!info.has_own_check && !info.always_checks && info.gives_tokens_for);
+        assert_eq!(
+            (info.credentials, info.fingers, info.shortest_pin),
+            (Offers::NotAtAll, Offers::NotAtAll, 4)
+        );
 
         let bare = Info::read(&Value::Null);
 
         assert_eq!(bare.pin, PinIs::NotKnownToIt);
         assert_eq!(bare.protocol, Some(Protocol::One));
+    }
+
+    #[test]
+    fn what_can_be_cared_for_on_a_key_is_told_apart_from_what_only_a_preview_did() {
+        let told = |options: &[(&str, bool)]| {
+            Info::read(&Value::Map(vec![
+                (
+                    Value::Unsigned(1),
+                    Value::Array(vec![Value::text("FIDO_2_0"), Value::text("FIDO_2_1")]),
+                ),
+                (
+                    Value::Unsigned(4),
+                    Value::Map(
+                        options
+                            .iter()
+                            .map(|(name, is_on)| (Value::text(name), Value::Bool(*is_on)))
+                            .collect(),
+                    ),
+                ),
+                (Value::Unsigned(13), Value::Unsigned(6)),
+            ]))
+        };
+
+        let newer = told(&[("credMgmt", true), ("bioEnroll", false)]);
+        let older = told(&[
+            ("credentialMgmtPreview", true),
+            ("userVerificationMgmtPreview", true),
+        ]);
+
+        assert_eq!(
+            (newer.credentials, newer.fingers),
+            (Offers::Here, Offers::Here)
+        );
+        assert_eq!(newer.shortest_pin, 6);
+        assert_eq!(
+            (older.credentials, older.fingers),
+            (Offers::AsAPreview, Offers::AsAPreview)
+        );
     }
 
     #[test]

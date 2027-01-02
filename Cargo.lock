@@ -3816,6 +3816,7 @@ dependencies = [
  "vde-password",
  "vde-picture",
  "vde-programs",
+ "vde-proof",
  "vde-secrets-client",
  "vde-status",
  "vde-toolkit",
@@ -3873,9 +3874,11 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vde-core",
+ "vde-fido",
  "vde-greet",
  "vde-kin",
  "vde-password",
+ "vde-proof",
  "vde-vault",
 ]
 
@@ -4037,6 +4040,7 @@ dependencies = [
  "unicode-normalization",
  "vde-core",
  "vde-password",
+ "vde-proof",
  "zeroize",
 ]
 
@@ -4121,8 +4125,10 @@ dependencies = [
  "vde-core",
  "vde-dates",
  "vde-greet",
+ "vde-password",
  "vde-picture",
  "vde-programs",
+ "vde-proof",
  "vde-scenery",
  "vde-status",
  "vde-toolkit",
@@ -4137,9 +4143,12 @@ dependencies = [
  "rustix",
  "thiserror 2.0.30",
  "vde-core",
+ "vde-fido",
  "vde-password",
+ "vde-proof",
  "vde-traffic",
  "vde-work",
+ "zeroize",
 ]
 
 [[package]]
@@ -4426,6 +4435,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-proof"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "hmac",
+ "p256",
+ "sha2",
+ "thiserror 2.0.30",
+ "vde-password",
+ "zeroize",
+]
+
+[[package]]
 name = "vde-protocol"
 version = "0.1.0"
 dependencies = [
@@ -4507,6 +4529,18 @@ dependencies = [
  "futures-core",
  "rustix",
  "thiserror 2.0.30",
+ "zbus",
+]
+
+[[package]]
+name = "vde-seats"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "thiserror 2.0.30",
+ "vde-core",
+ "vde-greet",
+ "vde-status",
  "zbus",
 ]
 

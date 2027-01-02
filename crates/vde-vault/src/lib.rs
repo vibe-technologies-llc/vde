@@ -13,8 +13,8 @@ pub use crate::{
     bytes::Bytes,
     content::{Content, Heed, May, Outcome, Read, Ring, Rule, UNKNOWN_PROGRAM, USUAL},
     door::{
-        Change, Line, Listed, PASSING, Place, Reply, Request, RingChange, Stands, Trouble, door,
-        handed_over_at, key_handed_over, opened_door,
+        Change, HandedOver, Line, Listed, PASSING, Place, Reply, Request, RingChange, Stands,
+        Trouble, door, handed_over_at, opened_door,
     },
     error::{Error, Result},
     file::{By, Closed, Vault},

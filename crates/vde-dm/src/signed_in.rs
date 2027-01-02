@@ -59,6 +59,14 @@ impl SignedIn {
         self.0.lock().iter().map(|one| one.name.clone()).collect()
     }
 
+    pub fn consoles_and_names(&self) -> Vec<(u32, String)> {
+        self.0
+            .lock()
+            .iter()
+            .map(|one| (one.console, one.name.clone()))
+            .collect()
+    }
+
     pub fn console_of_the_part(
         &self,
         asking: &UnixStream,

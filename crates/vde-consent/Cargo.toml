@@ -12,6 +12,7 @@ vde-core.workspace = true
 vde-password.workspace = true
 vde-picture.workspace = true
 vde-programs.workspace = true
+vde-proof.workspace = true
 vde-secrets-client.workspace = true
 vde-status.workspace = true
 vde-toolkit.workspace = true
@@ -21,6 +22,9 @@ vde-work.workspace = true
 
 [build-dependencies]
 vde-words-build.workspace = true
+
+[dev-dependencies]
+vde-status = { workspace = true, features = ["stand-in"] }
 
 [lints]
 workspace = true

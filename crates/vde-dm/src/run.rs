@@ -1,11 +1,14 @@
 use std::{
+    env,
     ffi::{OsStr, OsString},
     fs::{self, OpenOptions},
     io::{self, Write},
     ops::RangeInclusive,
     os::{fd::AsFd, unix::fs::OpenOptionsExt},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
 use rustix::{
@@ -14,7 +17,7 @@ use rustix::{
     process::{Pid, PidfdFlags, pidfd_open},
 };
 use vde_core::Secret;
-use vde_greet::LOOKS_LIKE;
+use vde_greet::{LOOKS_LIKE, SEAT_ON_THE_BUS, session_on_the_bus};
 use vde_password::{CHECKED_AT_LOGIN, Person};
 
 use crate::{
@@ -28,7 +31,7 @@ const BEGINS: &str = "systemd-run";
 const PASSWORD: &str = "vde-password.service";
 const HOLDS_NO_KEYS_IN_A_CORE: &str = "LimitCORE=0";
 const WITHOUT_THE_POWERS_OF_THE_LOGIN: [&str; 3] =
-    ["setpriv", "--ambient-caps=-all", "--inh-caps=-all"];
+    ["/usr/bin/setpriv", "--ambient-caps=-all", "--inh-caps=-all"];
 const BLANK: &str = "\x1b[?25l\x1b[H\x1b[2J\x1b[3J";
 const BLANKS_ITS_CONSOLE: &str = r"printf '\033[?25l\033[H\033[2J\033[3J' 2>/dev/null >&0";
 
@@ -106,6 +109,8 @@ impl Asked {
                 ("XDG_SESSION_DESKTOP", found.stem().to_owned()),
                 ("XDG_CURRENT_DESKTOP", found.names.clone()),
                 ("DESKTOP_SESSION", found.stem().to_owned()),
+                ("XDG_SEAT_PATH", SEAT_ON_THE_BUS.to_owned()),
+                ("XDG_SESSION_PATH", session_on_the_bus(console)),
             ],
             command: begun_by(&person.shell, found, console),
         };
@@ -227,6 +232,117 @@ pub fn password_change(name: &str) -> Command {
 
     command.args(changes_the_password_of(name));
     command
+}
+
+pub fn reading_fingers(name: &str) -> Command {
+    let mut command = Command::new(beside_this_program("vde-seats"));
+
+    command.args(["fingers", name]).env_clear();
+    command
+}
+
+pub fn beside_this_program(name: &str) -> PathBuf {
+    env::current_exe().map_or_else(
+        |_| Path::new("/usr/lib/vde").join(name),
+        |own| own.with_file_name(name),
+    )
+}
+
+pub fn console_in_front() -> Option<u32> {
+    front_console(Path::new("/sys/class/tty/tty0/active"))
+}
+
+pub fn locks_the_session_on(console: u32) -> bool {
+    const LOCKS_WITHIN: Duration = Duration::from_secs(5);
+    const LOOKS_EVERY: Duration = Duration::from_millis(50);
+
+    let Some(session) = session_on(console) else {
+        return false;
+    };
+    let is_asked = Command::new("loginctl")
+        .args(["lock-session", "--", &session])
+        .stdin(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    let until = Instant::now() + LOCKS_WITHIN;
+
+    while is_asked && Instant::now() < until {
+        let is_locked = told_by_logind(&[
+            "show-session",
+            "-p",
+            "LockedHint",
+            "--value",
+            "--",
+            &session,
+        ])
+        .is_some_and(|told| told.trim() == "yes");
+
+        if is_locked {
+            return true;
+        }
+
+        thread::sleep(LOOKS_EVERY);
+    }
+
+    false
+}
+
+fn session_on(console: u32) -> Option<String> {
+    let sessions = told_by_logind(&["show-seat", "seat0", "-p", "Sessions", "--value"])?;
+
+    sessions.split_whitespace().find_map(|session| {
+        let told = told_by_logind(&[
+            "show-session",
+            "-p",
+            "VTNr",
+            "-p",
+            "Class",
+            "-p",
+            "State",
+            "--",
+            session,
+        ])?;
+
+        is_of_the_console(&told, console).then(|| session.to_owned())
+    })
+}
+
+fn is_of_the_console(told: &str, console: u32) -> bool {
+    let said = |name: &str| {
+        told.lines()
+            .filter_map(|line| line.split_once('='))
+            .find(|(known, _)| *known == name)
+            .map(|(_, said)| said)
+    };
+
+    said("VTNr").and_then(|number| number.parse().ok()) == Some(console)
+        && said("Class").is_some_and(|class| class.starts_with("user"))
+        && said("State") != Some("closing")
+}
+
+fn told_by_logind(arguments: &[&str]) -> Option<String> {
+    Command::new("loginctl")
+        .args(arguments)
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .filter(|told| told.status.success())
+        .and_then(|told| String::from_utf8(told.stdout).ok())
+}
+
+pub fn is_the_screen_in_front() -> bool {
+    let told = Command::new("systemctl")
+        .args(["show", "--property=TTYPath", "--value", SCREEN])
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .and_then(|told| String::from_utf8(told.stdout).ok())
+        .unwrap_or_default();
+
+    told.trim()
+        .strip_prefix("/dev/tty")
+        .and_then(|number| number.parse().ok())
+        .is_some_and(|console| console_in_front() == Some(console))
 }
 
 pub fn unlock_the_home(person: &Person, password: &Secret) {
@@ -430,7 +546,8 @@ mod tests {
     use vde_password::{People, Person};
 
     use super::{
-        Asked, BLANK, activating, blanked, changes_the_password_of, front_console, unit_of,
+        Asked, BLANK, activating, blanked, changes_the_password_of, front_console,
+        is_of_the_console, unit_of,
     };
     use crate::desktops::Found;
 
@@ -469,6 +586,8 @@ mod tests {
             "--setenv=XDG_SESSION_TYPE=wayland",
             "--setenv=XDG_CURRENT_DESKTOP=KDE",
             "--setenv=DESKTOP_SESSION=plasma",
+            "--setenv=XDG_SEAT_PATH=/org/freedesktop/DisplayManager/Seat0",
+            "--setenv=XDG_SESSION_PATH=/org/freedesktop/DisplayManager/Session7",
         ] {
             assert!(has(&asked, argument), "{argument}");
         }
@@ -693,7 +812,7 @@ mod tests {
 
         assert_eq!(
             screen.command[3..6],
-            ["setpriv", "--ambient-caps=-all", "--inh-caps=-all"]
+            ["/usr/bin/setpriv", "--ambient-caps=-all", "--inh-caps=-all"]
         );
         assert!(told.stdout.ends_with(b"--greeter\n"));
     }
@@ -719,6 +838,21 @@ mod tests {
         }
 
         assert!(beside.command[9].to_string_lossy().contains(" -- vt9 "));
+    }
+
+    #[test]
+    fn only_the_open_session_of_a_person_on_that_console_is_the_one_to_be_locked() {
+        assert!(is_of_the_console("VTNr=8\nClass=user\nState=active\n", 8));
+
+        for other in [
+            "VTNr=7\nClass=user\nState=online\n",
+            "VTNr=8\nClass=greeter\nState=active\n",
+            "VTNr=8\nClass=user\nState=closing\n",
+            "VTNr=\nClass=user\nState=active\n",
+            "",
+        ] {
+            assert!(!is_of_the_console(other, 8), "{other}");
+        }
     }
 
     #[test]

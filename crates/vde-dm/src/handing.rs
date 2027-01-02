@@ -31,11 +31,17 @@ pub struct Handing {
     lasts: Option<(OwnedFd, JoinHandle<()>)>,
 }
 
+#[derive(Clone, Debug)]
+pub struct Held {
+    pub password: Secret,
+    pub former: Option<Secret>,
+}
+
 impl Handing {
-    pub fn begun(person: &Person, password: Secret, unit: String) -> Self {
+    pub fn begun(person: &Person, held: Held, unit: String) -> Self {
         let path = vde_vault::handed_over_at(person.number);
 
-        Self::at(path, person.number, password, move |asking| {
+        Self::at(path, person.number, held, move |asking| {
             is_of_the_unit(asking, &unit)
         })
     }
@@ -43,7 +49,7 @@ impl Handing {
     fn at(
         path: PathBuf,
         whose: u32,
-        password: Secret,
+        held: Held,
         may_have_it: impl Fn(&UnixStream) -> bool + Send + 'static,
     ) -> Self {
         const LASTS: Duration = Duration::from_secs(120);
@@ -65,7 +71,7 @@ impl Handing {
                         continue;
                     }
 
-                    if let Err(error) = hands(asking, &password) {
+                    if let Err(error) = hands(asking, &held) {
                         tracing::warn!(
                             error = &error as &dyn std::error::Error,
                             "the keyring did not get its key"
@@ -142,7 +148,7 @@ fn is_of_the_unit(asking: &UnixStream, unit: &str) -> bool {
         .is_ok_and(|leader| Session::led_by(leader, None).knows(asking) == Kin::Part)
 }
 
-fn hands(asking: UnixStream, password: &Secret) -> vde_vault::Result<()> {
+fn hands(asking: UnixStream, held: &Held) -> vde_vault::Result<()> {
     const PATIENCE: Duration = Duration::from_secs(5);
 
     asking
@@ -154,7 +160,17 @@ fn hands(asking: UnixStream, password: &Secret) -> vde_vault::Result<()> {
 
     let recipe: Recipe = line.hears()?;
 
-    line.says(&recipe.makes(password)?)
+    line.says(&recipe.makes(&held.password)?)?;
+
+    let Some(former) = &held.former else {
+        return Ok(());
+    };
+
+    match line.hears::<Recipe>() {
+        Ok(again) => line.says(&again.makes(former)?),
+        Err(vde_vault::Error::LineBroke { .. }) => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]
@@ -165,10 +181,46 @@ mod tests {
     use vde_core::Secret;
     use vde_vault::{Key, Line, Recipe};
 
-    use super::Handing;
+    use super::{Handing, Held};
 
     fn at(name: &str) -> PathBuf {
         env::temp_dir().join(format!("vde-handing-{name}-{}", process::id()))
+    }
+
+    fn held(password: &str, former: Option<&str>) -> Held {
+        Held {
+            password: Secret::of(password),
+            former: former.map(Secret::of),
+        }
+    }
+
+    #[test]
+    fn the_key_of_the_former_password_is_handed_over_as_well_where_it_was_just_changed() {
+        for former in [Some("former"), None] {
+            let path = at(&format!("former-{}", former.is_some()));
+            let _handing = Handing::at(
+                path.clone(),
+                getuid().as_raw(),
+                held("newer", former),
+                |_| true,
+            );
+            let recipe = Recipe::fresh().unwrap();
+            let mut line = Line::over(UnixStream::connect(&path).unwrap());
+
+            line.says(&recipe).unwrap();
+
+            assert_eq!(
+                line.hears::<Key>().unwrap(),
+                recipe.makes(&Secret::of("newer")).unwrap()
+            );
+
+            let _ = line.says(&recipe);
+
+            assert_eq!(
+                line.hears::<Key>().ok(),
+                former.map(|former| recipe.makes(&Secret::of(former)).unwrap())
+            );
+        }
     }
 
     #[test]
@@ -176,7 +228,9 @@ mod tests {
         let path = at("once");
         let password = Secret::of("right");
 
-        let _handing = Handing::at(path.clone(), getuid().as_raw(), password.clone(), |_| true);
+        let _handing = Handing::at(path.clone(), getuid().as_raw(), held("right", None), |_| {
+            true
+        });
         let recipe = Recipe::fresh().unwrap();
         let mut line = Line::over(UnixStream::connect(&path).unwrap());
 
@@ -199,7 +253,7 @@ mod tests {
     #[test]
     fn nobody_else_gets_the_key_and_none_is_left_when_the_session_is_over() {
         let path = at("else");
-        let handing = Handing::at(path.clone(), getuid().as_raw(), Secret::of("right"), |_| {
+        let handing = Handing::at(path.clone(), getuid().as_raw(), held("right", None), |_| {
             false
         });
         let mut line = Line::over(UnixStream::connect(&path).unwrap());
