@@ -77,7 +77,7 @@ impl Finish {
                 AS_FAR_AS_IT_GOES,
             ),
 
-            (Self::Line, false) => (whiter(0.22), colour, 0.0, DOWN_AN_EDGE),
+            (Self::Line, false) => (whiter(0.08), colour, 0.0, DOWN_AN_EDGE),
         };
 
         Some(Gloss {

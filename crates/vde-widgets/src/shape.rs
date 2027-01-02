@@ -649,12 +649,10 @@ impl Shape {
                 Moving::OpenTab {
                     ground: page,
                     behind,
-                    line,
                     ..
                 } => {
                     ground(page);
                     ground(behind);
-                    edge(line);
                 }
 
                 _ => {}

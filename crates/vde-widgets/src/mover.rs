@@ -14,7 +14,9 @@ use tiling::Tiling;
 pub use tiling::{Seen, Tile, Tiled, Tiles};
 use vde_core::Rgb;
 
-use crate::{Along, Coming, Entrance, Finish, Glider, Hop, Joint, Moving, PaneId, Rect, Shape, Tint};
+use crate::{
+    Along, Coming, Entrance, Finish, Glider, Hop, Joint, Moving, PaneId, Rect, Shape, Tint,
+};
 
 const DRAINS_NO_OFTENER: Duration = Duration::from_millis(50);
 const A_STEP_AROUND: Duration = Duration::from_millis(300);
