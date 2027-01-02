@@ -24,8 +24,70 @@ Look here before an item is begun, and push a line of its own here first, so tha
 
 Found by reading the code, not by running it: each begins with a test that shows it.
 
+### What a program can do to the desktop
+
+- [S] A program that sends open files along with requests that take none fills the compositor's table of files: `in_fds` of `vendor/wayland-backend` (`rs/socket.rs`) keeps them all for as long as the program is
+  connected, and `Counts::Files` never sees them. Then no program can connect, share memory or draw. More than a few left over end the connection, as in libwayland. Ask the published crate for the same.
+- [S] Popups opened each from the one before have no limit but the 4096 surfaces of a program, and `dismiss` (`shell/popup.rs`) looks for each parent of each popup along the whole list: thousands in one chain hold
+  the desktop still for seconds. A depth of 32, as subsurfaces have, also in `give_to_a_part`, and popups found by their surface.
+- [S] The keymap of a virtual keyboard (`shell/typed.rs`) is read and copied, up to 1 MiB, on the thread that draws before it is asked whether the keyboard was refused, still waits or has sent too many. A file on a
+  share that hangs holds the desktop. Ask first, count the keyboards of a program, and take only sealed memory or read elsewhere.
+- [S] An offer of the clipboard, of the selection or of a drag that a program got before the lock is still read behind it: `receive` of `wl_data_offer` and `zwp_primary_selection_offer_v1` does not ask
+  `is_locked`, as `receive_from_control` does.
+- [S] Three things a program may make without end, as no `Tally` counts them: parameters of a dma-buf that is never made (`shell/drawn.rs`), sessions for the pointer's picture (`shell/capture.rs`), each of which is gone
+  through whenever the pointer moves, and feedback that waits for a picture (`shell/presented.rs`).
+- [S] `vde-x11` takes what an X11 program copied as one property of any size (`FromX11::takes`), up to 32 at once: read it in pieces and give up past a limit.
+- [S] What a tray program sends has no limit but that of a D-Bus message (`vde-status/src/emblems.rs`): pictures are copied and multiplied whole before they are made small, and the entries of a menu and the length
+  of titles are not counted. `StatusNotifierItemRegistered` is believed from anybody, not only from the watcher.
+- [S] Programs without a known name share one question about the screen (`vde-portal/src/seeing.rs`): a yes for one, "once", lets in every other that waits as `?`. Each needs a question of its own.
+- [S] `vde-portal` does not ask whether it is the portal that calls in `AddNotification`, `RemoveNotification`, `CreateMonitor` and `Close` of sessions and requests, as it does everywhere else. So a program outside a
+  sandbox can post and take away notices in the name of another app, and end what another shares.
+- [S] One notice that is slow to read or to be shown holds up those of all apps, as the list in `vde-portal/src/notification.rs` stays locked meanwhile.
+
+### Logging in
+
+- [S] A name typed at the login screen is made part of a path unchecked (`look_of` of `vde-greet`): `/tmp/x` or `../x` has the login screen wear, and keep, the `settings.toml` that somebody laid there. `is_a_name`
+  is asked before the name is used, and `look_of` refuses what is more than one name.
+- [S] `vde-consent` leaves a security key asked for the person before, when the list of people arrives and another comes first, so a touch then counts as a wrong try for them. It also goes on blinking once an account was not
+  found or the directory is silent. `by_key.stops()` is missing in three branches of `hear`.
+- [S] A lock that covers the screens in the very moment the computer falls asleep can leave `vde-lock` holding the sleep up until logind loses its patience: `is_covered` is asked outside the lock of `held`.
+
+### What is kept
+
+- [S] `vde-disks` offers to erase parts the system or other people use, if they are mounted below a folder it guards and not at it: `/home/anna`, `/var/lib`, `/usr/local` (`is_of_the_machine` in
+  `vde-drives/src/machine.rs`). Only a file that happens to be open there stops it. Homes and all below `/usr`, `/var`, `/etc`, `/nix`, `/opt`, `/srv` and `/root` count too; a drive for games somewhere in a home should stay free.
+- [S] Replacing for good, offered where there is no trash as on many shares, deletes what is there before the new one has arrived (`bring` in `vde-work/src/work.rs`), when a file takes the place of a folder or a folder that of a
+  file. If the copy then fails, both are missing. Put the old one aside under another name, and delete it once the new one stands.
+- [S] `vde-keeping` waits 30 s for its claim and its backup to be listed and then goes on: `retirements_before` reads the retirements without having been seen, and a backup that is not listed is told as done with step 7 of
+  `BACKUP-FORMAT.md` left out. Drives list at once, so this comes before any store that lags, such as SFTP, S3 or NFS.
+- [S] `vde-keeping`: a backup fails whole if another computer deletes an older one while `parent_of` reads through them. One that is gone is passed over, as `live.rs` and `check.rs` do.
+- [S] `vde-keeping`: on links, pipes and devices `trusted.*` attributes come back though nobody asked for privileges: `gives_metadata_without_opening` does not ask `is_a_privilege`.
+- [S] A pinned item of the clipboard is renamed into place without being synced, so a power cut can lose it, and its file is named by `DefaultHasher`, which another version of Rust may change: then an item that was let go comes
+  back at the next start (`vde-clipboard/src/pinned.rs`). Files with the old names are taken over.
+- [S] The editor says a file is saved before its folder was synced (`saved` in `vde-work/src/saving.rs`), so a power cut right after can take a new file away.
+
+### Files, the network and phones
+
+- [M] With a proxy set, torrents go past it: only uTP is switched off (`Swarms::open` in `vde-fetching/src/torrent/mod.rs`), while peers over TCP, the DHT, the search in the local network and trackers over UDP
+  tell everybody one's own address. They go through a SOCKS proxy or not at all, and the window says which.
+- [M] The terminal decodes pictures itself, those of kitty's protocol, PNG, JPEG and Sixel, from whatever is printed in it, a far computer's output too (`vde-vt-pictures`, `shell.rs`). All its windows are one process, so a
+  picture that breaks a decoder or asks for all memory takes them all along. Through `vde-apart`, as everywhere else. One picture may also outgrow `MOST_BYTES_HELD`, as the one just kept is never dropped.
+- [S] A server that answers every signed-in request with 401 and `stale=true` is asked again without end (`travel` in `vde-fetching/src/http/client.rs`). Once or twice is enough.
+- [S] What a provider of downloads names may not lead into the local network, but a redirect from there may (`real_link` in `vde-fetch/src/providers/errands.rs` looks at the first address only). `Manners` has to
+  know it.
+- [S] A program in the terminal, in a tab behind too, writes up to 24 MB into the clipboard unasked (OSC 52, and `Copy` of iTerm2). A limit of about 1 MiB, only from the pane in use, and a switch in the settings.
+- [S] A single packed file (`.gz`, `.xz`, `.zst`, `.bz2`) is unpacked whole, up to 64 GiB, only to tell its size in the list (`listed_alone` in `vde-packing/src/unpacking.rs`). Past a modest measure the list says that the size is
+  not known.
+- [S] A phone hides `Android/data` and `Android/obb` from a computer that browses it, but lets it rename `Android`, after which both lie open (`vde-tether/src/sftp`). Nothing above a hidden folder is renamed or deleted, and a
+  link that leads into one is refused.
+- [S] `phones/android` decodes pictures of notices and covers in full size, so a small PNG of 16384 × 16384 ends the app. Measured first and made smaller while decoding, in one place for all three.
+- [S] `phones/android` tells a computer which app stopped playing even if it was not allowed to know what plays: `broadcastPlayingEnded` does not ask, as `broadcastControllerState` does.
+
 ### Editor, calculator and toolkit
 
+- [S] The calculator loses the unit of an answer that is too long for its row, in the list and in "Copy with calculation": `5 km in mi = 3.106856`. `fitted_for_room` reckons the number anew and does not put
+  `answer.unit` back.
+- [S] Where the clock has twice twelve hours, `0:30` typed as a time of day is offered for the afternoon as well (`read_time_of_day` in `vde-dates`): only 1 to 12 have two meanings.
 - [S] A long field of one line is cut between two letters that the font moves closer together: with a proportional Japanese font "ト。" stands 0.26 px apart from the
   uncut line, and `a_cut_long_field_places_every_letter_where_shaping_the_whole_line_does` fails where such a font is installed. Cut elsewhere, or bring a font of its own.
 - [S] A drag is told to `update` for every move the mouse sends, and the page is laid out for each, which a mouse of 8000 Hz makes too much on a deep page: 0.1 to 0.25 ms a move. Fewer moves would be other messages to programs, so it has to be settled first whether a program may miss the ones between two pictures.

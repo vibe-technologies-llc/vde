@@ -4538,8 +4538,8 @@ from Settings (`vde-status`, `permissions.rs`). It tells nobody when they were u
 program says of itself only where its file bears that out. The switch for notifications is that of their own page, for every name the program notifies by.
 
 **A question of VDE's own is above everything** (`shell/asking.rs`, `vde_asking_v1`, offered to VDE's programs alone). Its surface lies over every layer
-any program puts up and has the keys. For 700 ms after it appears, and again when the lock opens, it takes no press and no key but Escape, and each one
-turned away starts the wait anew, so that nothing meant for something else answers it, not even from one who was clicking fast. While one is there, what programs that may already type and point do goes nowhere, so that no program answers for the person. Dialogs that
+any program puts up and has the keys. For 400 ms after it appears, and again when the lock opens, it takes no press and no key but Escape, and each one
+turned away has it wait for 250 ms more, 900 ms at most in all, so that what was meant for something else does not answer it. While one is there, what programs that may already type and point do goes nowhere, so that no program answers for the person. Dialogs that
 ask for a password are not questions in this sense, as an on-screen keyboard has to type into them.
 
 **The administrator says it in `/etc/vde/protocols.toml`**, in the same words, and the stricter of the two holds. It is
