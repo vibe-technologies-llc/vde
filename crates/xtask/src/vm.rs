@@ -14,18 +14,21 @@ use xtask::{Error, Result, Tool};
 use crate::{
     headset::{self, Extent},
     run::lay_the_pointers,
+    trying,
 };
 
 const FILES_SOCKET: &str = "files.sock";
-const KEYS_SOCKET: &str = "keys.sock";
-const HEADSET_SOCKET: &str = "headset.sock";
+pub const KEYS_SOCKET: &str = "keys.sock";
+pub const SCREEN_SOCKET: &str = "screen.sock";
+pub const SECOND_SCREEN_SOCKET: &str = "headset.sock";
 const PATIENCE: Duration = Duration::from_secs(90);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Purpose {
+pub enum Purpose {
     Window { has_a_program: bool },
     Login,
     Test,
+    Try,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +38,15 @@ enum News<'a> {
     Failed(&'a str),
     Done,
     Else,
+}
+
+impl Purpose {
+    const fn screen(self) -> (u16, u16) {
+        match self {
+            Self::Try => trying::SCREEN,
+            _ => (1280, 800),
+        }
+    }
 }
 
 impl<'a> News<'a> {
@@ -104,11 +116,11 @@ impl Drop for Running {
     }
 }
 
-struct Machine {
-    qemu: Running,
+pub struct Machine {
+    pub qemu: Running,
     _files: Running,
-    folder: Folder,
-    boot_log: PathBuf,
+    pub folder: Folder,
+    pub boot_log: PathBuf,
 }
 
 pub fn shown(program: &[String]) -> Result<()> {
@@ -166,7 +178,7 @@ pub fn tested() -> Result<()> {
 }
 
 impl Machine {
-    fn started(purpose: Purpose) -> Result<Self> {
+    pub fn started(purpose: Purpose) -> Result<Self> {
         let programs = programs()?;
 
         lay_the_pointers(&programs, &programs.join("share/icons"))?;
@@ -191,7 +203,10 @@ impl Machine {
             Purpose::Window { .. } => "window",
             Purpose::Login => "login",
             Purpose::Test => "test",
+            Purpose::Try => "try",
         };
+        let (width, height) = purpose.screen();
+        let has_a_second_screen = matches!(purpose, Purpose::Test | Purpose::Try);
         let settings = settings().filter(|_| matches!(purpose, Purpose::Window { .. }));
         let mut qemu = Command::new("qemu-system-x86_64");
 
@@ -218,8 +233,8 @@ impl Machine {
             .arg("-device")
             .arg(format!(
                 "virtio-gpu-gl-pci,id=gpu,blob=on,hostmem=4G,drm_native_context=on,\
-                 xres=1280,yres=800,max_outputs={}",
-                if purpose == Purpose::Test { 2 } else { 1 }
+                 xres={width},yres={height},max_outputs={}",
+                if has_a_second_screen { 2 } else { 1 }
             ))
             .args(["-device", "virtio-keyboard-pci"])
             .args(["-device", "virtio-tablet-pci"])
@@ -233,11 +248,19 @@ impl Machine {
                 qemu.args(["-display", "sdl,gl=on"]).args(["-name", "VDE"]);
             }
 
-            Purpose::Test => {
+            Purpose::Test | Purpose::Try => {
                 qemu.args(["-display", "egl-headless"])
-                    .args(["-vnc", &format!("unix:{HEADSET_SOCKET},display=gpu,head=1")])
+                    .args([
+                        "-vnc",
+                        &format!("unix:{SECOND_SCREEN_SOCKET},display=gpu,head=1"),
+                    ])
                     .args(["-qmp", &format!("unix:{KEYS_SOCKET},server=on,wait=off")])
                     .stdout(Stdio::piped());
+
+                if purpose == Purpose::Try {
+                    qemu.args(["-vnc", &format!("unix:{SCREEN_SOCKET},display=gpu,head=0")])
+                        .stdin(Stdio::piped());
+                }
             }
         }
 
@@ -266,7 +289,7 @@ impl Machine {
     }
 
     fn has_a_headset(&self, extent: Extent) -> Result<()> {
-        headset::turns_into(&self.folder.0.join(HEADSET_SOCKET), extent)
+        headset::turns_into(&self.folder.0.join(SECOND_SCREEN_SOCKET), extent)
             .map_err(|source| Error::Headset { source })
     }
 

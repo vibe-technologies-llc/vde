@@ -16,6 +16,12 @@ cargo xtask <task>
           `cargo xtask vm kwrite` opens a program in it
   vm-login the same from the login screen on, where the password is `vde`
   vm-test a session in a virtual machine, its parts killed and its console switched
+  vm-try  a scenario done by made-up hands in a virtual machine nobody sees, with pictures of
+          its screen: `cargo xtask vm-try <file> [folder for the pictures]`, or `-` to have
+          each line done as it is typed. A line is one of `open vde-files /etc`,
+          `ask pgrep vde-files`, `tap alt+tab 2`, `hold alt`, `release alt`, `type hello`,
+          `move 960 540 300` (the last in ms), `press left`, `lift left`, `click right`,
+          `wheel down 3`, `wait 500`, `picture name`, `film name 12`, `plug 1280x720`, `unplug`
   drives-test what `vde-drives` does to drives, done to made-up ones in a virtual machine
   traffic-test what `vde-traffic` counts, over a made-up network in a virtual machine
   pack    every program built for good and put where a system wants it, below
@@ -36,6 +42,7 @@ pub enum Task {
     Vm,
     VmLogin,
     VmTest,
+    VmTry,
     DrivesTest,
     TrafficTest,
     Pack,
@@ -139,6 +146,7 @@ impl Task {
         match self {
             Self::Nested | Self::Vm => usize::MAX,
             Self::Pack | Self::Emoji => 1,
+            Self::VmTry => 2,
             _ => 0,
         }
     }
@@ -151,7 +159,7 @@ impl Task {
             Self::Lint => &[LINT, LINT_FOR_A_WINDOW],
             Self::Test => &[TEST],
             Self::Nested => &[BUILD_FOR_A_WINDOW],
-            Self::Vm | Self::VmLogin | Self::VmTest => &[BUILD],
+            Self::Vm | Self::VmLogin | Self::VmTest | Self::VmTry => &[BUILD],
             Self::TrafficTest => &[BUILD_THE_HELPER],
             Self::Pack => &[RELEASE],
             Self::DrivesTest | Self::Emoji | Self::Help => &[],
@@ -174,6 +182,7 @@ pub fn parsed(words: impl IntoIterator<Item = String>) -> Result<Asked> {
         "vm" => Task::Vm,
         "vm-login" => Task::VmLogin,
         "vm-test" => Task::VmTest,
+        "vm-try" => Task::VmTry,
         "drives-test" => Task::DrivesTest,
         "traffic-test" => Task::TrafficTest,
         "pack" => Task::Pack,

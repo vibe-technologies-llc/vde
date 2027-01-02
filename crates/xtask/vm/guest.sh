@@ -19,6 +19,8 @@ scripts=$(dirname "$0")
 programs=$(said programs)
 task=$(said task)
 settings=$(said settings)
+measures=
+[ "$task" = try ] && measures=/tmp/measures
 owner=$(stat -c %u "$programs")
 home=$(getent passwd "$owner" | cut -d: -f6)
 layout=$(. /etc/vconsole.conf 2> /dev/null; echo "${XKBLAYOUT:-${KEYMAP%%-*}}")
@@ -47,7 +49,7 @@ chmod 1777 $root/tmp
 mkdir -p "$root$home"
 chown "$owner" "$root$home"
 
-if [ "$task" = test ]; then
+if [ "$task" = test ] || [ "$task" = try ]; then
     mkdir -p "$root$home/.local/state/vde"
     touch "$root$home/.local/state/vde/first-start"
     chown -R "$owner" "$root$home/.local"
@@ -85,6 +87,10 @@ if [ "$task" = program ] || [ "$task" = login ]; then
     sed -i '2s|::|:'"$(openssl passwd -6 vde)"':|' $root/etc/shadow
 fi
 
+if [ "$task" = try ]; then
+    rm -f $root/etc/xdg/autostart/*
+fi
+
 cat > $root/etc/pam.d/vde-vm << END
 account required pam_permit.so
 session required pam_systemd.so
@@ -114,6 +120,7 @@ WorkingDirectory=/
 Environment=XDG_SEAT=seat0 XDG_VTNR=1 XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user-light XKB_DEFAULT_LAYOUT=${layout:-us}
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$owner/bus
 ${settings:+Environment=XDG_CONFIG_HOME=/vde/settings}
+${measures:+Environment=VDE_MEASURES=$measures}
 ExecStart=/bin/sh -c 'dbus-daemon --session --fork --address=\$\$DBUS_SESSION_BUS_ADDRESS && exec /vde/programs/vde-session'
 END
 
@@ -140,6 +147,21 @@ Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$owner/bus
 Environment=MESA_LOADER_DRIVER_OVERRIDE=zink
 ${settings:+Environment=XDG_CONFIG_HOME=/vde/settings}
 ExecStart=/vde/scripts/program.sh
+END
+
+cat > $root/etc/systemd/system/vde-tries.service << END
+[Unit]
+After=vde-session.service
+
+[Service]
+User=$owner
+SupplementaryGroups=uucp
+StandardOutput=file:/dev/ttyS1
+StandardError=file:/dev/ttyS1
+Environment=WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/$owner XDG_SESSION_TYPE=wayland
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$owner/bus
+Environment=MESA_LOADER_DRIVER_OVERRIDE=zink
+ExecStart=/vde/scripts/tries.sh
 END
 
 if [ "$task" = login ]; then
@@ -175,6 +197,7 @@ fi
 
 case $task in
     test) last=vde-checks ;;
+    try) last=vde-tries ;;
     login) last=vde-dm ;;
     *) last=vde-session ;;
 esac
