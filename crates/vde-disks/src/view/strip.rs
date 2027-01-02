@@ -143,9 +143,8 @@ impl Segment {
 
         let wear = *on.wear;
         let round = on.of(ROUND);
-        let is_high = wear.ground == vde_core::Rgb::new(0, 0, 0)
-            || wear.ground == vde_core::Rgb::new(255, 255, 255);
-        let needed = if is_high { 9.0 } else { 4.6 };
+        let is_high = wear.is_in_high_contrast;
+        let needed = wear.promised_letter();
         let scale_fill = if is_high { 0.45 } else { 1.0 };
 
         let (mut ink, mut quiet, lit, strength) = if self.is_chosen {

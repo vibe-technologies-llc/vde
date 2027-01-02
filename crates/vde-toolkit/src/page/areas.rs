@@ -257,7 +257,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         self.note_the_area(who, &area.key, rect);
 
-        if can_be_pressed || area.is_chosen || area.told.is_some() {
+        if can_be_pressed || area.is_chosen {
             let deed = self.deed_of(area.means.as_ref(), area.menu.as_ref());
 
             self.target(who, rect, deed, area.menu.clone());
@@ -265,6 +265,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             if let (Some(told), Some(target)) = (&area.told, self.targets.last_mut()) {
                 target.told = Some(told.clone());
             }
+        } else if let Some(told) = &area.told {
+            self.tell_at(who, rect, told.clone());
         }
 
         let (across, down) = (self.on.of(area.around.0), self.on.of(area.around.1));

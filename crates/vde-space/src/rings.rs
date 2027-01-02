@@ -784,7 +784,7 @@ impl Scene {
         let mut dyed: HashMap<Dye, Rgb> = HashMap::new();
         let mut fills = Vec::with_capacity(rings.parts.len());
 
-        let is_high = vde_toolkit::widgets::contrast(wear.text, wear.lifted) >= 11.0;
+        let is_high = wear.is_in_high_contrast;
 
         for (place, part) in rings.parts.iter().enumerate() {
             let Arc {

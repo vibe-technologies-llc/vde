@@ -704,3 +704,242 @@ fn named_exception_exempts_only_matching_finding() {
 
     assert!(!faulty.check_with(&wrong_kind).is_clean());
 }
+
+#[derive(Clone, Debug, PartialEq)]
+enum SwallowMessage {
+    PressedArea,
+    MenuAction,
+    Dragged,
+    Switched,
+}
+
+#[derive(Default)]
+struct CutOffClickApp {
+    pressed: usize,
+    dragged: usize,
+    switched: usize,
+}
+
+impl App for CutOffClickApp {
+    type Message = SwallowMessage;
+
+    fn title(&self) -> String {
+        "CutOffClick".to_owned()
+    }
+
+    fn view(&self) -> Element<SwallowMessage> {
+        let menu: crate::element::Menus<SwallowMessage> = Rc::new(|| {
+            vec![vec![vde_widgets::Entry {
+                icon: Icon::Info,
+                text: "Inspect".to_owned(),
+                about: String::new(),
+                chords: Vec::new(),
+                marked: None,
+                means: SwallowMessage::MenuAction,
+            }]]
+        });
+        let long = "A remarkably long item name that cannot possibly fit inside a narrow row";
+
+        let area_row: Element<SwallowMessage> = Area {
+            wide: Wide::Fixed(140.0),
+            means: Some(SwallowMessage::PressedArea),
+            menu: Some(menu),
+            ..Area::of("narrow-area", Element::text(long))
+        }
+        .into();
+
+        let dragged_row: Element<SwallowMessage> = Area {
+            wide: Wide::Fixed(140.0),
+            means: Some(SwallowMessage::PressedArea),
+            ..Area::of("drag-row-1", Element::text(long))
+        }
+        .into();
+        let dragged_row = dragged_row.shuffled("drag-row-1", |_| SwallowMessage::Dragged);
+
+        let dragged_row_two: Element<SwallowMessage> = Area {
+            wide: Wide::Fixed(140.0),
+            means: Some(SwallowMessage::PressedArea),
+            ..Area::of("drag-row-2", Element::text(long))
+        }
+        .into();
+        let dragged_row_two = dragged_row_two.shuffled("drag-row-2", |_| SwallowMessage::Dragged);
+
+        let setting_row = Element::at_most(
+            180.0,
+            Element::setting(
+                long,
+                "",
+                crate::element::Setting::Switch {
+                    is_on: self.switched % 2 == 1,
+                    turned: SwallowMessage::Switched,
+                },
+                None,
+            ),
+        );
+
+        Element::around(
+            24.0,
+            24.0,
+            Element::column(vec![
+                area_row,
+                Element::column(vec![dragged_row, dragged_row_two]),
+                setting_row,
+            ]),
+        )
+    }
+
+    fn update(&mut self, message: SwallowMessage, _desk: &mut Desk<SwallowMessage>) {
+        match message {
+            SwallowMessage::PressedArea => self.pressed += 1,
+            SwallowMessage::MenuAction => {}
+            SwallowMessage::Dragged => self.dragged += 1,
+            SwallowMessage::Switched => self.switched += 1,
+        }
+    }
+}
+
+#[test]
+fn cut_off_text_hints_do_not_swallow_clicks_menus_drags_or_controls() {
+    use vde_wayland::{Pointed, PointerButton};
+
+    let mut window = window_of(CutOffClickApp::default());
+
+    let shapes = window.shapes();
+
+    let text_centers: Vec<(f64, f64)> = shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            vde_widgets::Shape::Text { x, y, text, .. } if text.contains('…') => {
+                Some((f64::from(*x) + 12.0, f64::from(*y) + 6.0))
+            }
+
+            _ => None,
+        })
+        .collect();
+
+    assert!(
+        text_centers.len() >= 2,
+        "expected at least 2 truncated text labels, got {text_centers:?}"
+    );
+
+    let margins = window.face.extent.margins();
+    let factor = f64::from(window.face.extent.factor());
+
+    let to_surface = |(x, y): (f64, f64)| {
+        (
+            x / factor + f64::from(margins.left),
+            y / factor + f64::from(margins.top),
+        )
+    };
+
+    let area_at = text_centers[0];
+    let area_surface = to_surface(area_at);
+
+    assert!(
+        window
+            .face
+            .page
+            .hint_at(area_at.0 as f32, area_at.1 as f32)
+            .is_some_and(|hint| hint.words.contains("remarkably long")),
+        "hover hint must still be recorded for cut-off text"
+    );
+
+    window.points(Pointed::Moved {
+        x: area_surface.0,
+        y: area_surface.1,
+    });
+    window.points(Pointed::Pressed {
+        button: PointerButton::Left,
+        at: 1,
+    });
+    window.points(Pointed::Released {
+        button: PointerButton::Left,
+    });
+
+    assert_eq!(
+        window.app().pressed,
+        1,
+        "left click on cut-off text inside Area must reach Area::means"
+    );
+
+    window.points(Pointed::Pressed {
+        button: PointerButton::Right,
+        at: 2,
+    });
+    window.points(Pointed::Released {
+        button: PointerButton::Right,
+    });
+
+    assert!(
+        window
+            .face
+            .menu_texts()
+            .iter()
+            .any(|text| text == "Inspect"),
+        "right click on cut-off text inside Area must open its menu"
+    );
+
+    window.types(&KeyEvent::pressed(Key::Escape, Modifiers::NONE));
+
+    let drag_surface = to_surface(text_centers[1]);
+
+    window.points(Pointed::Moved {
+        x: drag_surface.0,
+        y: drag_surface.1,
+    });
+    window.points(Pointed::Pressed {
+        button: PointerButton::Left,
+        at: 3,
+    });
+    window.points(Pointed::Moved {
+        x: drag_surface.0,
+        y: drag_surface.1 + 30.0,
+    });
+    window.points(Pointed::Released {
+        button: PointerButton::Left,
+    });
+
+    assert!(
+        window.app().dragged > 0,
+        "dragging from cut-off text inside a shuffled row must start the drag"
+    );
+
+    let switch_surface = to_surface(
+        window
+            .face
+            .page
+            .targets
+            .iter()
+            .find(|target| {
+                matches!(
+                    target.deed,
+                    crate::page::Deed::Say(SwallowMessage::Switched)
+                )
+            })
+            .map(|target| {
+                (
+                    f64::from(target.rect.x) + 12.0,
+                    f64::from(target.rect.y + target.rect.height / 2.0),
+                )
+            })
+            .expect("switch setting target"),
+    );
+
+    window.points(Pointed::Moved {
+        x: switch_surface.0,
+        y: switch_surface.1,
+    });
+    window.points(Pointed::Pressed {
+        button: PointerButton::Left,
+        at: 4,
+    });
+    window.points(Pointed::Released {
+        button: PointerButton::Left,
+    });
+
+    assert_eq!(
+        window.app().switched,
+        1,
+        "clicking on a setting with cut-off text must toggle its control"
+    );
+}

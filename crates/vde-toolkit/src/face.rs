@@ -276,7 +276,7 @@ pub struct Face<A: App> {
     below: Option<Page<A::Message>>,
     spots_of_the_bar: Vec<Rect>,
     chrome: Option<Chrome>,
-    room: Room,
+    pub(crate) room: Room,
     panel: Option<Panel>,
     section: Option<usize>,
     chapter: Option<Rect>,

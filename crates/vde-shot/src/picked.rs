@@ -682,13 +682,20 @@ fn named_in_a_column(name: &'static str, text: f32) -> Element<Message> {
     const WIDE: f32 = 52.0;
     const TALL: f32 = 18.0;
 
-    Element::Drawn(Drawn {
+    let drawn = Element::Drawn(Drawn {
         wide: Some(WIDE * text),
         tall: TALL * text,
         draw: Rc::new(move |rect, on| {
             on.left(rect, name, Ink::of(on.wear.faint, on.wear.raised).small());
         }),
-    })
+    });
+
+    Area {
+        wide: Wide::Fixed(WIDE * text),
+        told: Some(name.to_owned()),
+        ..Area::of(format!("format-{name}"), drawn)
+    }
+    .into()
 }
 
 fn two_texts(colour: Colour, beside: Colour) -> Element<Message> {
@@ -697,7 +704,7 @@ fn two_texts(colour: Colour, beside: Colour) -> Element<Message> {
 
     let (one, other) = (colour.shown(), beside.shown());
 
-    Element::Drawn(Drawn {
+    let drawn = Element::Drawn(Drawn {
         wide: None,
         tall: TALL,
         draw: Rc::new(move |rect, on| {
@@ -730,7 +737,13 @@ fn two_texts(colour: Colour, beside: Colour) -> Element<Message> {
                 on.middle(half, words::sample_text(), Ink::of(ink, ground));
             }
         }),
-    })
+    });
+
+    Area {
+        told: Some(words::sample_text().to_owned()),
+        ..Area::of("contrast-sample", drawn)
+    }
+    .into()
 }
 
 #[cfg(test)]

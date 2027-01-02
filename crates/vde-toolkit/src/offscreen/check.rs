@@ -476,6 +476,7 @@ impl<A: App> Offscreen<A> {
                     factor: self.face.extent.factor(),
                     dialog_card: self.face.dialog_card,
                     theme,
+                    is_worked: self.face.is_worked_by_screen_readers(),
                 },
                 &mut findings,
             );
@@ -894,6 +895,8 @@ impl<A: App> Offscreen<A> {
                         .told
                         .as_deref()
                         .is_some_and(|hint| !hint.is_empty() && hint != text)
+            }) || self.face.page.hints.iter().any(|hint| {
+                hint.place.holds(center.0, center.1) && !hint.words.is_empty() && hint.words != text
             });
 
             if has_hint {
@@ -1172,6 +1175,7 @@ struct ContrastContext<'a> {
     factor: f32,
     dialog_card: Option<Rect>,
     theme: ThemeChecked,
+    is_worked: bool,
 }
 
 fn check_contrast(
@@ -1186,6 +1190,7 @@ fn check_contrast(
         factor,
         dialog_card,
         theme,
+        is_worked,
     } = context;
     let mut unknown = 0;
     let mut clip: Option<Rect> = None;
@@ -1270,7 +1275,7 @@ fn check_contrast(
                 );
                 let logical = logical_bounds(visible, factor);
 
-                if is_inside_disabled_node(window, logical) {
+                if is_inside_disabled_node(window, logical, is_worked) {
                     continue;
                 }
 
@@ -1327,7 +1332,7 @@ fn check_contrast(
                 );
                 let logical = logical_bounds(sample.rect, factor);
 
-                if is_inside_disabled_node(window, logical) {
+                if is_inside_disabled_node(window, logical, is_worked) {
                     continue;
                 }
 
@@ -1619,7 +1624,7 @@ fn doubled_measure(measure: &Measure) -> Measure {
     }
 }
 
-fn is_inside_disabled_node(node: &Node, bounds: Bounds) -> bool {
+fn is_inside_disabled_node(node: &Node, bounds: Bounds, is_worked: bool) -> bool {
     let contains = node.bounds.width > 0
         && node.bounds.height > 0
         && bounds.x >= node.bounds.x - 2
@@ -1628,15 +1633,16 @@ fn is_inside_disabled_node(node: &Node, bounds: Bounds) -> bool {
         && bounds.y + bounds.height <= node.bounds.y + node.bounds.height + 2;
 
     if contains
-        && !node.states.has(State::Enabled)
-        && (node.acts.press || node.acts.set || node.acts.write || takes_a_name(node))
+        && ((!node.states.has(State::Enabled)
+            && (node.acts.press || node.acts.set || node.acts.write || takes_a_name(node)))
+            || (is_worked && node.role == Role::Button && !node.acts.press))
     {
         return true;
     }
 
     node.children
         .iter()
-        .any(|child| is_inside_disabled_node(child, bounds))
+        .any(|child| is_inside_disabled_node(child, bounds, is_worked))
 }
 
 fn node_at_has_hint(node: &Node, bounds: Bounds) -> bool {

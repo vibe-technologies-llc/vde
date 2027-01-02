@@ -201,13 +201,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Face::Letters(letters) => {
                 let is_roomy = self.on.measure.large.height <= rect.height * LARGEST;
                 let size = if is_roomy { Size::Large } else { Size::Plain };
-                let is_high = vde_theme::contrast(wear.text, wear.lifted) >= 11.0;
-                let needed = if is_high { 9.0 } else { 4.6 };
-                let colour = if vde_theme::contrast(wear.accent_ink, ground) >= needed {
-                    wear.accent_ink
-                } else {
-                    wear.text
-                };
+                let colour = wear.readable(wear.accent_ink, wear.text, ground);
 
                 let ink = Ink::of(colour, ground).sized(size).bold();
 
@@ -586,30 +580,20 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.on
             .left(title, &song.title, Ink::of(wear.text, self.behind).bold());
         self.on.left(by, &song.by, quiet);
-
-        if !song.title.is_empty()
-            && self.on.measure.width_as(Size::Plain, true, &song.title) > title.width
-        {
-            self.target(
-                named(("song-title", &song.title)),
-                title,
-                Deed::Nothing,
-                None,
-            );
-
-            if let Some(target) = self.targets.last_mut() {
-                target.told = Some(song.title.clone());
-            }
-        }
-
-        if !song.by.is_empty() && self.on.measure.width_as(Size::Small, false, &song.by) > by.width
-        {
-            self.target(named(("song-by", &song.by)), by, Deed::Nothing, None);
-
-            if let Some(target) = self.targets.last_mut() {
-                target.told = Some(song.by.clone());
-            }
-        }
+        self.tells_if_cut(
+            named(("song-title", &song.title)),
+            title,
+            Size::Plain,
+            true,
+            &song.title,
+        );
+        self.tells_if_cut(
+            named(("song-by", &song.by)),
+            by,
+            Size::Small,
+            false,
+            &song.by,
+        );
     }
 
     fn draw_what_is_offered(&mut self, offered: &Offered<M>, rect: Rect, who: u64) {

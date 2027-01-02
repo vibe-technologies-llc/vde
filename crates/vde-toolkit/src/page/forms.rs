@@ -279,22 +279,20 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         self.draw(inner, rect, who);
 
-        let kept_hints: Vec<_> = self
-            .targets
-            .drain(targets..)
-            .filter_map(|mut target| {
-                target.told.as_ref()?;
-                target.deed = Deed::Nothing;
-                target.menu = None;
-                target.is_passed_by_keys = true;
-                Some(target)
-            })
-            .collect();
+        for target in self.targets.drain(targets..) {
+            if let Some(told) = target.told {
+                self.hints.push(super::Hint {
+                    who: target.who,
+                    place: target.rect,
+                    region: target.region,
+                    words: told,
+                });
+            }
+        }
 
-        self.targets.extend(kept_hints);
         self.hearing = hearing;
 
-        let (veiled, name, about) = match inner.bare() {
+        let (veiled, role, name, about) = match inner.bare() {
             Element::Setting {
                 name,
                 about,
@@ -302,17 +300,19 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 before,
             } => (
                 self.room_of_the_control((who, control), (name, before.is_some()), rect),
+                Role::Switch,
                 name.as_str(),
                 about.as_str(),
             ),
-            _ => (rect, "", ""),
+            Element::Button(button) => (rect, Role::Button, button.text.as_str(), ""),
+            _ => (rect, Role::Switch, "", ""),
         };
 
         self.on.faded(veiled, behind, HALF_WAY, self.on.of(RADIUS));
 
         if !name.is_empty() {
             self.note(rect, || {
-                let mut node = Node::of(named((who, "off")), Role::Switch)
+                let mut node = Node::of(named((who, "off")), role)
                     .named(name)
                     .described(about);
 

@@ -454,11 +454,19 @@ pub struct Region {
 
 pub type Carded<M> = (u64, Rect, Option<Turned<M, bool>>);
 
+pub struct Hint {
+    pub who: u64,
+    pub place: Rect,
+    pub region: Option<usize>,
+    pub words: String,
+}
+
 pub struct Page<M> {
     pub view: Rect,
     pub cards: Vec<Carded<M>>,
     pub begins: Vec<(u64, M)>,
     pub targets: Vec<Target<M>>,
+    pub hints: Vec<Hint>,
     pub regions: Vec<Region>,
     pub easels: Vec<(u64, Easel)>,
     pub leaves: Vec<(String, M)>,
@@ -555,6 +563,7 @@ struct Pen<'a, 'b, M> {
     cards: Vec<Carded<M>>,
     begins: Vec<(u64, M)>,
     targets: Vec<Target<M>>,
+    hints: Vec<Hint>,
     hearing: Option<Hearing>,
     dropped: Option<Dropped<M>>,
     is_one_with: Option<Rect>,
@@ -757,6 +766,7 @@ impl<M> Default for Page<M> {
             cards: Vec::new(),
             begins: Vec::new(),
             targets: Vec::new(),
+            hints: Vec::new(),
             regions: Vec::new(),
             easels: Vec::new(),
             leaves: Vec::new(),
@@ -926,6 +936,7 @@ impl<M: Clone + 'static> Page<M> {
             cards: Vec::new(),
             begins: Vec::new(),
             targets: Vec::new(),
+            hints: Vec::new(),
             hearing: look.is_heard.then(Hearing::default),
             dropped: None,
             is_one_with: None,
@@ -951,7 +962,7 @@ impl<M: Clone + 'static> Page<M> {
             hearing.catch_up(pen.targets.len());
         }
 
-        let (targets, regions) = (pen.targets, pen.regions);
+        let (targets, hints, regions) = (pen.targets, pen.hints, pen.regions);
         let (easels, marks, zooms, holds) = (pen.easels, pen.marks, pen.zooms, pen.holds);
         let (cards, begins, ticks) = (pen.cards, pen.begins, pen.ticks);
         let (areas, miniatures, turned) = (pen.areas, pen.miniatures, pen.turned);
@@ -977,6 +988,7 @@ impl<M: Clone + 'static> Page<M> {
             cards,
             begins,
             targets,
+            hints,
             regions,
             easels,
             leaves,
@@ -1033,6 +1045,12 @@ impl<M: Clone + 'static> Page<M> {
         self.targets
             .iter()
             .rfind(|target| self.view_of(target).holds(x, y) && target.rect.holds(x, y))
+    }
+
+    pub fn hint_at(&self, x: f32, y: f32) -> Option<&Hint> {
+        self.hints
+            .iter()
+            .rfind(|hint| self.view_of_region(hint.region).holds(x, y) && hint.place.holds(x, y))
     }
 
     pub fn region_at(&self, x: f32, y: f32) -> Option<&Region> {
@@ -1118,8 +1136,11 @@ impl<M: Clone + 'static> Page<M> {
     }
 
     fn view_of(&self, target: &Target<M>) -> Rect {
-        target
-            .region
+        self.view_of_region(target.region)
+    }
+
+    pub(crate) fn view_of_region(&self, region: Option<usize>) -> Rect {
+        region
             .and_then(|region| self.regions.get(region))
             .map_or(self.view, |region| region.view)
     }
@@ -1516,16 +1537,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 let ink = self.ink_of(text);
 
                 self.on.left(rect, &text.text, ink);
-
-                if !text.text.is_empty()
-                    && self.on.measure.width_as(ink.size, ink.is_bold, &text.text) > rect.width
-                {
-                    self.target(named((who, "hint")), rect, Deed::Nothing, None);
-
-                    if let Some(target) = self.targets.last_mut() {
-                        target.told = Some(text.text.clone());
-                    }
-                }
+                self.tells_if_cut(
+                    named((who, "hint")),
+                    rect,
+                    ink.size,
+                    ink.is_bold,
+                    &text.text,
+                );
             }
 
             Element::Prose(text) => {
@@ -1771,6 +1789,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 } else if self.targets.len() == before {
                     let said = told.split('\t').next().unwrap_or_default();
 
+                    self.tell_at(named((who, "told")), rect, told.clone());
                     self.note_words(rect, named((who, "told")), Role::Image, said);
                 }
             }
@@ -2372,6 +2391,32 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             rect,
             region: self.region,
         });
+    }
+
+    pub(super) fn tell_at(&mut self, who: u64, place: Rect, words: impl Into<String>) {
+        let words = words.into();
+
+        if !words.is_empty() {
+            self.hints.push(Hint {
+                who,
+                place,
+                region: self.region,
+                words,
+            });
+        }
+    }
+
+    pub(super) fn tells_if_cut(
+        &mut self,
+        who: u64,
+        place: Rect,
+        size: Size,
+        is_bold: bool,
+        words: &str,
+    ) {
+        if !words.is_empty() && self.on.measure.width_as(size, is_bold, words) > place.width {
+            self.tell_at(who, place, words);
+        }
     }
 
     fn target(&mut self, who: u64, rect: Rect, deed: Deed<M>, menu: Option<Menus<M>>) {
@@ -3380,15 +3425,28 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         self.ring(who, rect);
 
-        self.call(who, || Label::named(button.text.clone()));
-        self.target(who, rect, deed, None);
+        if can_be_pressed {
+            self.call(who, || Label::named(button.text.clone()));
+            self.target(who, rect, deed, None);
 
-        if !button.text.is_empty()
-            && self.on.measure.width_of(&button.text) > rect.width
-            && let Some(target) = self.targets.last_mut()
-            && target.told.is_none()
-        {
-            target.told = Some(button.text.clone());
+            if !button.text.is_empty()
+                && self.on.measure.width_of(&button.text) > rect.width
+                && let Some(target) = self.targets.last_mut()
+                && target.told.is_none()
+            {
+                target.told = Some(button.text.clone());
+            }
+        } else if !button.text.is_empty() {
+            self.note(rect, || {
+                let mut node = Node::of(who, Role::Button).named(button.text.as_str());
+
+                node.states = node
+                    .states
+                    .without(vde_aloud::State::Enabled)
+                    .without(vde_aloud::State::Sensitive);
+                node
+            });
+            self.tells_if_cut(named((who, "hint")), rect, Size::Plain, false, &button.text);
         }
     }
 
@@ -3895,12 +3953,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                         format!("{name}: {text}")
                     };
 
-                    self.target(named((who, "told-hint")), rect, Deed::Nothing, None);
-
-                    if let Some(target) = self.targets.last_mut() {
-                        target.told = Some(hint);
-                        target.is_passed_by_keys = true;
-                    }
+                    self.tell_at(named((who, "told-hint")), rect, hint);
                 }
 
                 (Rect::default(), Deed::Nothing)
@@ -3923,12 +3976,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                         format!("{name}: {}", said.text)
                     };
 
-                    self.target(named((who, "said-hint")), rect, Deed::Nothing, None);
-
-                    if let Some(target) = self.targets.last_mut() {
-                        target.told = Some(hint);
-                        target.is_passed_by_keys = true;
-                    }
+                    self.tell_at(named((who, "said-hint")), rect, hint);
                 }
 
                 return;
@@ -4390,17 +4438,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 format!("{} — {}", words.name, words.about)
             };
 
-            self.target(
-                named(("words", &words.name, &words.about)),
-                rect,
-                Deed::Nothing,
-                None,
-            );
-
-            if let Some(target) = self.targets.last_mut() {
-                target.told = Some(hint);
-                target.is_passed_by_keys = true;
-            }
+            self.tell_at(named(("words", &words.name, &words.about)), rect, hint);
         }
     }
 

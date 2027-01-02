@@ -476,6 +476,13 @@ impl<A: App> Face<A> {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn menu_texts(&mut self) -> Vec<String> {
+        self.menu_in_use()
+            .map(|menu| menu.texts().map(str::to_owned).collect())
+            .unwrap_or_default()
+    }
+
     pub(super) fn lays_on_the_leaf(&mut self, menu: &Menu<Meant<A::Message>>) -> bool {
         let Some(Over::Leaf(open)) = &self.over else {
             return false;
@@ -573,9 +580,25 @@ impl<A: App> Face<A> {
             .pointed
             .filter(|_| can_be_told && self.holding.is_none())
             .and_then(|(x, y)| {
-                let target = self.page.at(x, y).filter(|target| target.peek.is_none())?;
+                if let Some(target) = self.page.at(x, y) {
+                    if target.peek.is_some() {
+                        return None;
+                    }
 
-                Some((target.who, target.told.clone()?, target.rect))
+                    if let Some(told) = &target.told {
+                        return Some((target.who, told.clone(), target.rect));
+                    }
+
+                    return self
+                        .page
+                        .hint_at(x, y)
+                        .filter(|hint| hint.region == target.region)
+                        .map(|hint| (hint.who, hint.words.clone(), hint.place));
+                }
+
+                self.page
+                    .hint_at(x, y)
+                    .map(|hint| (hint.who, hint.words.clone(), hint.place))
             });
         let was_shown = self
             .hint

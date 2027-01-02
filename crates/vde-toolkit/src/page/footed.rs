@@ -219,14 +219,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             .on
             .left(name, &one.name, Ink::of(wear.text, self.behind).bold());
 
-        if self.on.measure.width_as(Size::Plain, true, &one.name) > name.width {
-            self.target(named((who, "foot-name")), name, Deed::Nothing, None);
-
-            if let Some(target) = self.targets.last_mut() {
-                target.told = Some(one.name.clone());
-                target.is_passed_by_keys = true;
-            }
-        }
+        self.tells_if_cut(
+            named((who, "foot-name")),
+            name,
+            Size::Plain,
+            true,
+            &one.name,
+        );
 
         let room = (name.width - written - between).max(0.0);
 
