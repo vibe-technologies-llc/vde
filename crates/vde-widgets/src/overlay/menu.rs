@@ -1,11 +1,12 @@
 use std::hash::Hash;
 
-use vde_core::{Key, KeyEvent, Modifiers, Picture, Stroke};
+use vde_core::{Key, KeyEvent, Modifiers, Picture, Rgb, Stroke};
+use vde_words::common;
 
-use super::{Entry, Picked};
+use super::{Entry, Picked, draw_field};
 use crate::{
-    Entrance, Icon, Ink, Measure, Rect, Row, Size, Sketch, keycaps::keys_in_short, named,
-    overlay::behind_the_chosen,
+    Entrance, Icon, Ink, Measure, Rect, Row, Size, Sketch, TextField, Wear, keycaps::keys_in_short,
+    mixed, named, words,
 };
 
 const ROW: f32 = 30.0;
@@ -13,16 +14,26 @@ const PICTURE: f32 = 18.0;
 const AFTER_THE_PICTURE: f32 = 8.0;
 const PARTING: f32 = 9.0;
 const AROUND: f32 = 5.0;
-const ASIDE: f32 = 9.0;
-const ICON: f32 = 15.0;
+const CORNER: f32 = 10.0;
+const CORNER_OF_A_ROW: f32 = 6.0;
+const ASIDE: f32 = 10.0;
+const ICON: f32 = 16.0;
+const ROOM_FOR_AN_ICON: f32 = 18.0;
 const AFTER_THE_ICON: f32 = 10.0;
-const BEFORE_THE_CHORD: f32 = 28.0;
-const TURN: f32 = 10.0;
+const BEFORE_THE_CHORD: f32 = 24.0;
+const TURN: f32 = 12.0;
 const NARROWEST: f32 = 190.0;
 const WIDEST: f32 = 420.0;
 const FROM_THE_EDGE: f32 = 4.0;
 const OVER_ITS_PARENT: f32 = 4.0;
 const MOVES_AFTER: f32 = 6.0;
+const ARROW: f32 = 22.0;
+const SIGN_OF_AN_ARROW: f32 = 13.0;
+const SEARCH: f32 = 32.0;
+const BELOW_THE_SEARCH: f32 = 5.0;
+const SEARCHED_FROM: usize = 12;
+const ROWS_OF_A_SEARCHED_LIST: f32 = 9.0;
+const WIDE_ENOUGH_TO_SEARCH: f32 = 240.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Line<T> {
@@ -48,13 +59,52 @@ struct List {
     ticked: Option<usize>,
     pictures: Vec<Option<Picture>>,
     wide: f32,
+    begins_with_its_word: bool,
+    sought: Option<Sought>,
+}
+
+#[derive(Clone, Debug)]
+struct Sought {
+    field: TextField,
+    found: Vec<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Laid {
     card: Rect,
+    search: Option<Rect>,
+    arrows: Option<(Rect, Rect)>,
     list: Rect,
     most: f32,
+}
+
+impl PartialEq for Sought {
+    fn eq(&self, other: &Self) -> bool {
+        self.field.text == other.field.text
+    }
+}
+
+impl Sought {
+    fn of(lines: usize) -> Self {
+        Self {
+            field: TextField::default(),
+            found: vec![true; lines],
+        }
+    }
+
+    fn looks_through<T>(&mut self, lines: &[Line<T>]) {
+        let sought = self.field.text.trim().to_lowercase();
+
+        self.found = lines
+            .iter()
+            .map(|line| {
+                sought.is_empty()
+                    || line
+                        .item()
+                        .is_some_and(|item| item.text.to_lowercase().contains(&sought))
+            })
+            .collect();
+    }
 }
 
 impl<T> Line<T> {
@@ -124,24 +174,104 @@ impl<T: Clone> Menu<T> {
                 ticked,
                 pictures,
                 wide,
+                begins_with_its_word: false,
+                sought: None,
             }),
             ..self
         }
     }
 
-    pub fn of_a_few_rows_around(self, place: usize, measure: &Measure) -> Self {
-        const ROWS: f32 = 12.5;
+    pub fn beginning_with_its_word(mut self) -> Self {
+        if let Some(list) = &mut self.list {
+            list.begins_with_its_word = true;
+        }
 
-        let row = measure.of(ROW);
-        let tallest = row * ROWS;
+        self
+    }
+
+    pub fn searched_where_it_is_long(mut self, measure: &Measure) -> Self {
+        let lines = self.lines.len();
+        let Some(list) = self.list.as_mut().filter(|_| lines > SEARCHED_FROM) else {
+            return self;
+        };
+        let ticked = list.ticked.unwrap_or(0);
+
+        list.sought = Some(Sought::of(lines));
+        self.with_rows_around(ticked, ROWS_OF_A_SEARCHED_LIST, measure)
+    }
+
+    pub fn of_a_few_rows_around(self, place: usize, measure: &Measure) -> Self {
+        const ROWS: f32 = 12.0;
+
+        self.with_rows_around(place, ROWS, measure)
+    }
+
+    fn with_rows_around(self, place: usize, rows: f32, measure: &Measure) -> Self {
+        let row = measure.of(ROW).max(measure.plain.height);
+        let tallest = row * rows;
         let whole = self.top_of(self.lines.len(), measure);
 
-        let scrolled = self.top_of(place, measure) + (row - tallest) / 2.0;
+        let above = ((rows - 1.0) / 2.0).floor() * row;
+        let scrolled = self.top_of(place, measure) - above;
 
         Self {
             tallest,
             scrolled: scrolled.clamp(0.0, (whole - tallest).max(0.0)),
             ..self
+        }
+    }
+
+    pub fn is_searched(&self) -> bool {
+        self.sought().is_some()
+    }
+
+    pub fn is_sought(&mut self, text: &str, window: Rect, measure: &Measure) -> bool {
+        let Some(sought) = self.list.as_mut().and_then(|list| list.sought.as_mut()) else {
+            return false;
+        };
+
+        sought.field.insert(text);
+        self.looks_through_its_lines(window, measure);
+        true
+    }
+
+    fn sought(&self) -> Option<&Sought> {
+        self.list.as_ref()?.sought.as_ref()
+    }
+
+    fn looks_through_its_lines(&mut self, window: Rect, measure: &Measure) {
+        let Some(list) = self.list.as_mut() else {
+            return;
+        };
+        let ticked = list.ticked;
+        let Some(sought) = list.sought.as_mut() else {
+            return;
+        };
+
+        sought.looks_through(&self.lines);
+
+        let is_untouched = sought.field.text.trim().is_empty();
+        let first = sought.found.iter().position(|is_found| *is_found);
+
+        self.chosen = if is_untouched {
+            ticked.or(first)
+        } else {
+            first
+        };
+        self.scrolled = 0.0;
+        self.show_the_chosen(window, measure);
+    }
+
+    fn is_found(&self, place: usize) -> bool {
+        self.sought()
+            .is_none_or(|sought| sought.found.get(place).copied().unwrap_or_default())
+    }
+
+    fn height_of(&self, place: usize, measure: &Measure) -> f32 {
+        if self.is_found(place) {
+            self.lines[place].height(ROW, measure)
+        } else {
+            0.0
         }
     }
 
@@ -173,7 +303,10 @@ impl<T: Clone> Menu<T> {
     }
 
     fn entry_at(&self, place: usize) -> Option<&Entry<T>> {
-        self.lines.get(place)?.item()
+        self.lines
+            .get(place)
+            .filter(|_| self.is_found(place))?
+            .item()
     }
 
     pub fn row_at(&self, place: usize, window: Rect, measure: &Measure) -> Option<Rect> {
@@ -182,7 +315,7 @@ impl<T: Clone> Menu<T> {
         let laid = self.laid_out(window, measure);
         let row = Rect {
             y: laid.list.y + self.top_of(place, measure) - self.scrolled.min(laid.most),
-            height: self.lines[place].height(ROW, measure),
+            height: self.height_of(place, measure),
             ..laid.list
         };
 
@@ -228,7 +361,7 @@ impl<T: Clone> Menu<T> {
     }
 
     pub(crate) fn picked(&self) -> Option<&Entry<T>> {
-        self.lines.get(self.chosen?)?.item()
+        self.entry_at(self.chosen?)
     }
 
     fn take(&self) -> Picked<T> {
@@ -238,16 +371,14 @@ impl<T: Clone> Menu<T> {
 
     pub fn rows(&self, window: Rect, measure: &Measure) -> Vec<Row> {
         let laid = self.laid_out(window, measure);
-        let entries = self
-            .lines
-            .iter()
-            .filter(|line| line.item().is_some())
+        let entries = (0..self.lines.len())
+            .filter(|place| self.entry_at(*place).is_some())
             .count();
         let mut top = laid.list.y - self.scrolled.min(laid.most);
         let mut rows = Vec::with_capacity(entries);
 
-        for (place, line) in self.lines.iter().enumerate() {
-            let height = line.height(ROW, measure);
+        for place in 0..self.lines.len() {
+            let height = self.height_of(place, measure);
             let rect = Rect {
                 y: top,
                 height,
@@ -256,7 +387,7 @@ impl<T: Clone> Menu<T> {
 
             top += height;
 
-            if let Some(item) = line.item() {
+            if let Some(item) = self.entry_at(place) {
                 rows.push(Row {
                     place,
                     of: entries,
@@ -274,7 +405,7 @@ impl<T: Clone> Menu<T> {
     }
 
     pub fn take_the_line(&mut self, place: usize) -> Picked<T> {
-        if self.lines.get(place).and_then(Line::item).is_none() {
+        if self.entry_at(place).is_none() {
             return Picked::Nothing;
         }
 
@@ -287,6 +418,10 @@ impl<T: Clone> Menu<T> {
 
         if event.stroke == Stroke::Release {
             return Picked::Nothing;
+        }
+
+        if let Some(picked) = self.types_into_its_search(event, window, measure) {
+            return picked;
         }
 
         let count = self.lines.len();
@@ -324,12 +459,53 @@ impl<T: Clone> Menu<T> {
         Picked::Moved
     }
 
+    fn types_into_its_search(
+        &mut self,
+        event: &KeyEvent,
+        window: Rect,
+        measure: &Measure,
+    ) -> Option<Picked<T>> {
+        let sought = self.list.as_mut()?.sought.as_mut()?;
+        let is_empty = sought.field.text.is_empty();
+
+        let leads_the_rows = match event.key {
+            Key::Up
+            | Key::Down
+            | Key::Tab
+            | Key::PageUp
+            | Key::PageDown
+            | Key::Enter
+            | Key::Menu => true,
+            Key::Escape | Key::Left | Key::Home | Key::End | Key::Letter(' ') => is_empty,
+            _ => false,
+        };
+
+        if leads_the_rows {
+            return None;
+        }
+
+        if event.key == Key::Escape {
+            sought.field = TextField::default();
+        } else {
+            let before = sought.field.text.clone();
+
+            sought.field.typed_as_seen(event, measure);
+
+            if sought.field.text == before {
+                return Some(Picked::Moved);
+            }
+        }
+
+        self.looks_through_its_lines(window, measure);
+        Some(Picked::Moved)
+    }
+
     fn go_from(&mut self, start: usize, step: usize) {
         let count = self.lines.len();
 
         self.chosen = (0..count)
             .map(|steps| (start + steps * step) % count)
-            .find(|place| self.lines[*place].item().is_some());
+            .find(|place| self.entry_at(*place).is_some());
     }
 
     fn show_the_chosen(&mut self, window: Rect, measure: &Measure) {
@@ -340,7 +516,7 @@ impl<T: Clone> Menu<T> {
         };
         let top = self.top_of(chosen, measure);
 
-        let bottom = top + self.lines[chosen].height(ROW, measure);
+        let bottom = top + self.height_of(chosen, measure);
 
         self.scrolled = self
             .scrolled
@@ -349,10 +525,7 @@ impl<T: Clone> Menu<T> {
     }
 
     fn top_of(&self, place: usize, measure: &Measure) -> f32 {
-        self.lines[..place]
-            .iter()
-            .map(|line| line.height(ROW, measure))
-            .sum()
+        (0..place).map(|place| self.height_of(place, measure)).sum()
     }
 
     pub fn scroll(&mut self, by: f32, (x, y): (f32, f32), window: Rect, measure: &Measure) {
@@ -371,12 +544,12 @@ impl<T: Clone> Menu<T> {
 
         let mut top = laid.list.y - self.scrolled.min(laid.most);
 
-        self.lines.iter().position(|line| {
-            let height = line.height(ROW, measure);
+        (0..self.lines.len()).find(|place| {
+            let height = self.height_of(*place, measure);
             let is_here = (top..top + height).contains(&y);
 
             top += height;
-            is_here && line.item().is_some()
+            is_here && self.entry_at(*place).is_some()
         })
     }
 
@@ -415,9 +588,28 @@ impl<T: Clone> Menu<T> {
             return Picked::Left;
         }
 
+        self.goes_on_by_its_arrows(x, y, window, measure);
         self.chosen = self.place_at(x, y, window, measure);
         self.is_let_go_of = true;
         Picked::Nothing
+    }
+
+    fn goes_on_by_its_arrows(&mut self, x: f32, y: f32, window: Rect, measure: &Measure) {
+        let laid = self.laid_out(window, measure);
+        let Some((up, down)) = laid.arrows else {
+            return;
+        };
+        let step = (laid.list.height - measure.of(ROW)).max(1.0);
+
+        let by = if up.holds(x, y) {
+            -step
+        } else if down.holds(x, y) {
+            step
+        } else {
+            return;
+        };
+
+        self.scrolled = (self.scrolled.min(laid.most) + by).clamp(0.0, laid.most);
     }
 
     pub fn released(&mut self, x: f32, y: f32, window: Rect, measure: &Measure) -> Picked<T> {
@@ -444,7 +636,7 @@ impl<T: Clone> Menu<T> {
 
     fn beside_the_icons(&self) -> f32 {
         if self.has_icons() {
-            ICON + AFTER_THE_ICON
+            ROOM_FOR_AN_ICON + AFTER_THE_ICON
         } else {
             0.0
         }
@@ -485,33 +677,58 @@ impl<T: Clone> Menu<T> {
                     0.0
                 };
 
-                2.0 * ASIDE + ICON + AFTER_THE_ICON + picture
+                2.0 * ASIDE + ROOM_FOR_AN_ICON + AFTER_THE_ICON + picture
             }
 
             None => 2.0 * ASIDE + self.beside_the_icons(),
         };
-        let narrowest = self
-            .list
-            .as_ref()
-            .map_or_else(|| measure.of(NARROWEST), |list| list.wide);
+        let narrowest = self.list.as_ref().map_or_else(
+            || measure.of(NARROWEST),
+            |list| match list.sought {
+                Some(_) => list.wide.max(measure.of(WIDE_ENOUGH_TO_SEARCH)),
+                None => list.wide,
+            },
+        );
 
         let width = (widest + measure.of(beside_the_text) + 2.0 * around)
             .clamp(narrowest, measure.of(WIDEST).max(narrowest))
             .min(window.width - 2.0 * edge)
             .ceil();
 
-        let whole = self.top_of(self.lines.len(), measure);
-        let height = (whole.min(self.tallest) + 2.0 * around)
-            .min(window.height - 2.0 * edge)
+        let searched = self
+            .sought()
+            .map_or(0.0, |_| measure.of(SEARCH + BELOW_THE_SEARCH));
+        let whole: f32 = self
+            .lines
+            .iter()
+            .map(|line| line.height(ROW, measure))
+            .sum();
+        let most_tall = window.height - 2.0 * edge;
+
+        let is_longer =
+            whole.min(self.tallest) + searched + 2.0 * around > most_tall || whole > self.tallest;
+        let fits_a_row = most_tall - 2.0 * (around + measure.of(ARROW)) >= measure.of(ROW);
+
+        let arrow = if is_longer && fits_a_row && self.list.is_none() {
+            measure.of(ARROW)
+        } else {
+            0.0
+        };
+
+        let height = (whole.min(self.tallest) + searched + 2.0 * (around + arrow))
+            .min(most_tall)
             .max(1.0);
 
         let (x, y) = self.at;
         let left = match &self.list {
+            Some(list) if list.begins_with_its_word => x,
             Some(list) => x + list.wide - width,
             None if x + width + edge <= window.right() => x,
             None => x - width,
         };
-        let top = if y + height + edge <= window.bottom() {
+        let has_no_room_above = self.list.is_some() && y - height < window.y + edge;
+
+        let top = if y + height + edge <= window.bottom() || has_no_room_above {
             y
         } else {
             y - height
@@ -524,12 +741,35 @@ impl<T: Clone> Menu<T> {
             width,
             height,
         );
-        let list = card.inset(around);
+        let within = card.inset(around);
+        let list = Rect {
+            y: within.y + searched + arrow,
+            height: (within.height - searched - 2.0 * arrow).max(0.0),
+            ..within
+        };
+        let found = self.top_of(self.lines.len(), measure);
 
         Laid {
             card,
+            search: self.sought().map(|_| Rect {
+                height: measure.of(SEARCH),
+                ..within
+            }),
+            arrows: (arrow > 0.0).then(|| {
+                (
+                    Rect {
+                        height: arrow,
+                        ..within
+                    },
+                    Rect {
+                        y: list.bottom(),
+                        height: arrow,
+                        ..within
+                    },
+                )
+            }),
             list,
-            most: (whole - list.height).max(0.0),
+            most: (found - list.height).max(0.0),
         }
     }
 
@@ -567,16 +807,27 @@ impl<T: Clone> Menu<T> {
         let laid = self.laid_out(window, on.measure);
         let scrolled = self.scrolled.min(laid.most).round();
 
-        let radius = if self.list.is_some() { 12.0 } else { 9.0 };
-
         on.enter(who, from);
-        on.card(laid.card, wear.raised, on.of(radius));
+        on.card(laid.card, wear.raised, on.of(CORNER));
+
+        if let Some((sought, at)) = self.sought().zip(laid.search) {
+            draw_the_search(&sought.field, at, on);
+        }
+
+        if let Some((up, down)) = laid.arrows {
+            draw_an_arrow(Icon::Up, up, scrolled > 0.5, on);
+            draw_an_arrow(Icon::Down, down, laid.most - scrolled > 0.5, on);
+        }
+
+        if self.sought().is_some() && (0..self.lines.len()).all(|place| !self.is_found(place)) {
+            self.draw_that_nothing_is_found(laid.list, on);
+        }
 
         let outer = on.clip_within(laid.list);
         let mut top = laid.list.y - scrolled;
 
         for (place, line) in self.lines.iter().enumerate() {
-            let height = line.height(ROW, on.measure);
+            let height = self.height_of(place, on.measure);
             let row = Rect {
                 y: top,
                 height,
@@ -584,6 +835,10 @@ impl<T: Clone> Menu<T> {
             };
 
             top += height;
+
+            if height == 0.0 || row.bottom() < laid.list.y || row.y > laid.list.bottom() {
+                continue;
+            }
 
             match line {
                 Line::Item(item) => {
@@ -611,22 +866,39 @@ impl<T: Clone> Menu<T> {
                     on.left(within, text, Ink::of(wear.faint, wear.raised));
                 }
 
-                Line::Parting => {
-                    let line = row.centered(row.width - on.of(2.0 * ASIDE), on.thin());
-
-                    on.fill(line, wear.line, 0.0);
-                }
+                Line::Parting => {}
             }
         }
 
         on.clip_to(outer);
-        on.scrolled(
-            &format!("menu {level}"),
-            laid.list,
-            (scrolled, laid.most),
-            true,
-        );
+
+        if laid.arrows.is_none() {
+            on.scrolled(
+                &format!("menu {level}"),
+                Rect {
+                    width: laid.list.width + on.of(AROUND + 1.0),
+                    ..laid.list
+                },
+                (scrolled, laid.most),
+                true,
+            );
+        }
+
         on.entered();
+    }
+
+    fn draw_that_nothing_is_found(&self, list: Rect, on: &mut Sketch<'_>) {
+        let wear = *on.wear;
+        let row = Rect {
+            height: on.of(ROW).max(on.measure.plain.height),
+            ..list
+        };
+
+        on.middle(
+            row,
+            words::nothing_found(),
+            Ink::of(wear.faint, wear.raised),
+        );
     }
 }
 
@@ -650,19 +922,21 @@ impl<T> Entry<T> {
         on: &mut Sketch<'_>,
     ) {
         let wear = *on.wear;
-        let behind = if is_chosen {
-            behind_the_chosen(&wear)
-        } else {
-            wear.raised
-        };
+        let behind = behind_a_row(&wear, is_chosen);
         let aside = on.of(ASIDE);
-        let tick = Rect::new(row.x + aside, row.y, on.of(ICON), row.height);
+        let tick = Rect::new(row.x + aside, row.y, on.of(ROOM_FOR_AN_ICON), row.height);
         let mut left = tick.right() + on.of(AFTER_THE_ICON);
 
-        on.glow(("menu", place), row, behind, on.of(6.0), is_chosen);
+        on.glow(
+            ("menu", place),
+            row,
+            behind,
+            on.of(CORNER_OF_A_ROW),
+            is_chosen,
+        );
 
         if list.ticked == Some(place) {
-            on.icon_within(tick, ICON, Icon::Check, wear.faint, behind);
+            on.icon_within(tick, ICON, Icon::Check, wear.accent_ink, behind);
         }
 
         if let Some(Some(picture)) = list.pictures.get(place) {
@@ -704,13 +978,9 @@ impl<T> Entry<T> {
         on: &mut Sketch<'_>,
     ) {
         let wear = *on.wear;
-        let behind = if is_chosen {
-            behind_the_chosen(&wear)
-        } else {
-            wear.raised
-        };
+        let behind = behind_a_row(&wear, is_chosen);
         let aside = on.of(ASIDE);
-        let icon = Rect::new(row.x + aside, row.y, on.of(ICON), row.height);
+        let icon = Rect::new(row.x + aside, row.y, on.of(ROOM_FOR_AN_ICON), row.height);
         let left = if is_beside_icons {
             icon.right() + on.of(AFTER_THE_ICON)
         } else {
@@ -723,16 +993,23 @@ impl<T> Entry<T> {
             ..row
         };
 
-        on.glow(("menu", place), row, behind, on.of(6.0), is_chosen);
+        on.glow(
+            ("menu", place),
+            row,
+            behind,
+            on.of(CORNER_OF_A_ROW),
+            is_chosen,
+        );
 
         let warns = match self.icon {
             Icon::Prohibited => Some(wear.danger),
             Icon::Pause => Some(wear.warning),
             _ => None,
         };
-        let ink = if is_chosen { wear.text } else { wear.faint };
-
-        let ink = warns.unwrap_or(ink);
+        let ink = match self.icon {
+            Icon::Check => wear.accent_ink,
+            _ => warns.unwrap_or(wear.faint),
+        };
 
         if self.icon != Icon::Right {
             on.icon_within(icon, ICON, self.icon, ink, behind);
@@ -773,6 +1050,56 @@ impl<T> Entry<T> {
             Ink::of(warns.unwrap_or(wear.text), behind),
         );
     }
+}
+
+fn behind_a_row(wear: &Wear, is_chosen: bool) -> Rgb {
+    const LIT: f32 = 0.07;
+
+    if is_chosen {
+        mixed(wear.raised, wear.text, LIT)
+    } else {
+        wear.raised
+    }
+}
+
+fn draw_the_search(field: &TextField, rect: Rect, on: &mut Sketch<'_>) {
+    const CORNER_OF_THE_SEARCH: f32 = 7.0;
+    const SIGN: f32 = 15.0;
+    const AFTER_THE_SIGN: f32 = 8.0;
+
+    let wear = *on.wear;
+    let radius = on.of(CORNER_OF_THE_SEARCH);
+    let aside = on.of(ASIDE);
+    let sign = Rect {
+        x: rect.x + aside,
+        width: on.of(SIGN),
+        ..rect
+    };
+    let left = sign.right() + on.of(AFTER_THE_SIGN);
+
+    let words = Rect {
+        x: left,
+        width: (rect.right() - aside - left).max(0.0),
+        ..rect
+    };
+
+    on.fill(rect, wear.ground, radius);
+    on.border(rect, wear.accent_ink, radius, on.of(1.5));
+    on.icon_within(sign, SIGN, Icon::Search, wear.faint, wear.ground);
+    draw_field(field, words, common::search(), true, wear.ground, on);
+}
+
+fn draw_an_arrow(icon: Icon, rect: Rect, goes_on: bool, on: &mut Sketch<'_>) {
+    const WHERE_IT_ENDS: f32 = 0.65;
+
+    let wear = *on.wear;
+    let ink = if goes_on {
+        wear.faint
+    } else {
+        mixed(wear.faint, wear.raised, WHERE_IT_ENDS)
+    };
+
+    on.icon_within(rect, SIGN_OF_AN_ARROW, icon, ink, wear.raised);
 }
 
 #[cfg(test)]
@@ -1013,6 +1340,125 @@ mod tests {
 
         assert!(!is_seen(&opened(20), 0) && !is_seen(&opened(20), 39));
         assert!(opened(0).scrolled == 0.0);
+    }
+
+    fn zones() -> Menu<&'static str> {
+        let names = [
+            "Amsterdam",
+            "Berlin",
+            "Cairo",
+            "Copenhagen",
+            "Dublin",
+            "Halifax",
+            "Helsinki",
+            "Istanbul",
+            "Karachi",
+            "Lisbon",
+            "Madrid",
+            "New York",
+            "Oslo",
+            "Prague",
+            "Rome",
+        ];
+
+        Menu::of(vec![names.map(item).to_vec()], (100.0, 0.0))
+            .unwrap()
+            .as_a_list(Some(3), Vec::new(), 128.0)
+            .searched_where_it_is_long(&measure())
+    }
+
+    fn letters(menu: &mut Menu<&'static str>, text: &str) {
+        for letter in text.chars() {
+            let event = KeyEvent {
+                text: letter.to_string(),
+                ..KeyEvent::pressed(Key::Letter(letter), Modifiers::NONE)
+            };
+
+            assert_eq!(menu.typed(&event, WINDOW, &measure()), Picked::Moved);
+        }
+    }
+
+    fn named_rows(menu: &Menu<&'static str>) -> Vec<String> {
+        menu.rows(WINDOW, &measure())
+            .into_iter()
+            .map(|row| row.name)
+            .collect()
+    }
+
+    #[test]
+    fn a_long_list_is_searched_as_one_types_and_keeps_its_size() {
+        let mut menu = zones();
+
+        let before = menu.card(WINDOW, &measure());
+
+        letters(&mut menu, "el");
+
+        assert_eq!(named_rows(&menu), ["Helsinki"]);
+        assert_eq!(menu.picked().unwrap().text, "Helsinki");
+        assert_eq!(menu.card(WINDOW, &measure()), before);
+
+        assert_eq!(typed(&mut menu, Key::Escape), Picked::Moved);
+        assert_eq!(named_rows(&menu).len(), 15);
+        assert_eq!(menu.picked().unwrap().text, "Copenhagen");
+        assert_eq!(typed(&mut menu, Key::Escape), Picked::Left);
+    }
+
+    #[test]
+    fn a_space_is_sought_for_once_something_is_typed_and_what_is_pasted_is_sought_as_well() {
+        let mut menu = zones();
+
+        letters(&mut menu, "w y");
+
+        assert_eq!(typed(&mut menu, Key::Enter), Picked::Taken("New York"));
+
+        let mut menu = zones();
+
+        assert!(menu.is_sought("RO", WINDOW, &measure()));
+        assert_eq!(typed(&mut menu, Key::Down), Picked::Moved);
+        assert_eq!(named_rows(&menu), ["Cairo", "Rome"]);
+        assert_eq!(menu.picked().unwrap().text, "Rome");
+        assert!(!self::menu((0.0, 0.0)).is_sought("a", WINDOW, &measure()));
+    }
+
+    #[test]
+    fn nothing_is_taken_from_a_list_in_which_nothing_was_found() {
+        let mut menu = zones();
+
+        letters(&mut menu, "gramophone");
+
+        assert_eq!(named_rows(&menu), Vec::<String>::new());
+        assert_eq!(typed(&mut menu, Key::Enter), Picked::Nothing);
+    }
+
+    #[test]
+    fn a_menu_longer_than_its_room_goes_on_by_the_arrows_at_its_ends() {
+        let measure = measure();
+        let entries = (0..40).map(|_| item("Copy")).collect();
+        let mut menu = Menu::of(vec![entries], (100.0, 0.0)).unwrap();
+
+        let laid = menu.laid_out(WINDOW, &measure);
+        let (up, down) = laid.arrows.unwrap();
+        let middle = |rect: Rect| (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+
+        assert_eq!((up.bottom(), down.y), (laid.list.y, laid.list.bottom()));
+
+        let (x, y) = middle(down);
+
+        assert_eq!(menu.pressed(x, y, WINDOW, &measure), Picked::Nothing);
+
+        let gone = menu.scrolled;
+
+        assert!(gone > 0.0 && gone < laid.list.height);
+
+        let (x, y) = middle(up);
+
+        menu.pressed(x, y, WINDOW, &measure);
+
+        assert_eq!(menu.scrolled, 0.0);
+        assert_eq!(
+            self::menu((0.0, 0.0)).laid_out(WINDOW, &measure).arrows,
+            None
+        );
     }
 
     #[test]

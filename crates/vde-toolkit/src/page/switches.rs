@@ -1,11 +1,10 @@
-use std::rc::Rc;
-
-use vde_widgets::{Along, Entry, Glider, Icon, Ink, Measure, Rect, Size, Touch, mixed, options_in};
+use vde_widgets::{Along, Glider, Icon, Ink, Measure, Rect, Size, Touch, mixed, options_in};
 
 use super::{Deed, ICON, Pen};
 use crate::{
-    element::{Choice, Menus},
+    element::{Choice, Offer, Offers},
     heard::Label,
+    words,
 };
 
 pub const TALL: f32 = 32.0;
@@ -150,32 +149,19 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     }
 }
 
-pub fn menu_of_a_choice<M: Clone + 'static>(
-    options: &[(String, M)],
-    chosen: Option<usize>,
-) -> Menus<M> {
-    let options = options.to_vec();
-
-    Rc::new(move || {
-        let entries = options
+pub fn offers_of_a_choice<M: Clone>(options: &[(String, M)], chosen: Option<usize>) -> Offers<M> {
+    Offers {
+        all: options
             .iter()
-            .enumerate()
-            .map(|(place, (text, means))| Entry {
-                means: means.clone(),
-                icon: if chosen == Some(place) {
-                    Icon::Check
-                } else {
-                    Icon::Blank
-                },
+            .map(|(text, means)| Offer {
                 text: text.clone(),
-                about: String::new(),
-                chords: Vec::new(),
-                marked: None,
+                picture: None,
+                means: means.clone(),
             })
-            .collect();
-
-        vec![entries]
-    })
+            .collect(),
+        chosen,
+        unless_chosen: words::custom_value().to_owned(),
+    }
 }
 
 pub fn wide_of_pages<'a>(names: impl Iterator<Item = &'a str>, measure: &Measure) -> f32 {
@@ -259,9 +245,9 @@ fn widths_of<'a>(names: impl Iterator<Item = &'a str>, measure: &Measure) -> Vec
 
 #[cfg(test)]
 mod tests {
-    use vde_widgets::{Icon, Measure, Rect};
+    use vde_widgets::{Measure, Rect};
 
-    use super::{laid, menu_of_a_choice, wide_of_pages};
+    use super::{laid, wide_of_pages};
 
     #[test]
     fn words_stand_side_by_side_from_the_left_and_their_parts_leave_no_gap() {
@@ -287,21 +273,5 @@ mod tests {
                     .all(|pair| pair[1].x - pair[0].right() >= 9.0)
             );
         }
-    }
-
-    #[test]
-    fn the_menu_of_a_choice_marks_the_chosen_one_alone() {
-        let options =
-            [("Fill", 1), ("Fit", 2), ("Tile", 3)].map(|(text, means)| (text.to_owned(), means));
-        let entries = menu_of_a_choice(&options, Some(1))().concat();
-
-        assert_eq!(
-            entries.iter().map(|entry| entry.means).collect::<Vec<_>>(),
-            [1, 2, 3]
-        );
-        assert_eq!(
-            entries.iter().map(|entry| entry.icon).collect::<Vec<_>>(),
-            [Icon::Blank, Icon::Check, Icon::Blank]
-        );
     }
 }

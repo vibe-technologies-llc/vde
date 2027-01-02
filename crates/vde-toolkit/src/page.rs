@@ -60,7 +60,7 @@ use self::{
     bars::{LANE, room_left_for_a_bar},
     framed::{FACTS, Lead, ROOMY, SNUG, SidePane},
     prompts::keeps_within_its_view,
-    switches::{menu_of_a_choice, wide_of_pages},
+    switches::{offers_of_a_choice, wide_of_pages},
     table::tall_of_the_heads,
     trees::Leading,
 };
@@ -69,7 +69,6 @@ pub use self::{
     bars::{Bar, BarOf},
     canvas::{Canvases, Easel, Seeing},
     docked::{AROUND as AROUND_A_DOCK, round_of_a_bar},
-    forms::DROP_DOWN as TALL_DROP_DOWN,
     news::ground_of_cards,
     previews::who_of_a_preview,
     prompts::{
@@ -3205,20 +3204,25 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         rect: Rect,
     ) -> Rect {
         let measure = self.on.measure;
-        let (mut wanted, tall) = size_of(control, measure);
+        let (mut wanted, tall) = match control {
+            Setting::Offers(offers) if !name.is_empty() => size_of_a_word(offers, measure),
+            _ => size_of(control, measure),
+        };
 
         if matches!(control, Setting::Chords { .. }) && self.look.striking == Some(who) {
             wanted = wanted.max(wide_while_waiting(measure));
         }
 
         let room = match control {
-            Setting::Said(_) | Setting::Offers(_) | Setting::Typed(_) if !name.is_empty() => {
+            Setting::Said(_) | Setting::Typed(_) if !name.is_empty() => {
                 let taken = self.on.measure.width_of(name).ceil() + self.on.of(ASIDE);
 
                 (rect.width - taken).max(0.0)
             }
 
-            Setting::Drops { .. } | Setting::Choice { .. } if !name.is_empty() => {
+            Setting::Drops { .. } | Setting::Choice { .. } | Setting::Offers(_)
+                if !name.is_empty() =>
+            {
                 let beside = self.on.of(ASIDE + UNDO + BEFORE_THE_TEXT);
                 let taken = self.on.measure.width_of(name).ceil() + beside;
 
@@ -3229,7 +3233,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         };
 
         let is_filled = matches!(control, Setting::Drops { .. }) && name.is_empty();
-        let is_a_word = matches!(control, Setting::Drops { .. } | Setting::Choice { .. });
+        let is_a_word = matches!(
+            control,
+            Setting::Drops { .. } | Setting::Choice { .. } | Setting::Offers(_)
+        );
         let wide = if is_filled { room } else { wanted.min(room) };
         let tall = if is_filled && self.lies_in_a_card() {
             rect.height
@@ -3289,11 +3296,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             }
 
             Setting::Choice { options, chosen } => {
-                let menu = menu_of_a_choice(options, *chosen);
-
                 self.draw_what_drops((Lead::Nothing, chosen_of(options, *chosen)), true, at, who);
-                self.target(who, at, Deed::OpenTheMenu, Some(menu));
-                (Rect::default(), Deed::Nothing)
+                (at, Deed::Offer(offers_of_a_choice(options, *chosen)))
             }
 
             Setting::Slider { number, slid, .. } => {
@@ -3418,6 +3422,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Setting::Several { options } => {
                 self.draw_several(options, at, who);
                 return;
+            }
+
+            Setting::Offers(offers) if !name.is_empty() => {
+                let pen = pen_of_what_is_chosen(offers);
+                let lead = pen.as_ref().map_or(Lead::Nothing, Lead::Drawn);
+
+                self.draw_what_drops((lead, offers.text()), true, at, who);
+                (at, Deed::Offer(offers.clone()))
             }
 
             Setting::Offers(offers) => {
@@ -4142,6 +4154,26 @@ fn lines_of_several<M>(
     (per_line, per_line as f32 * widest)
 }
 
+fn pen_of_what_is_chosen<M>(offers: &Offers<M>) -> Option<crate::element::Pen> {
+    let picture = offers.chosen()?.picture.clone()?;
+
+    Some(Rc::new(move |at, on| {
+        on.picture_amid(at, at.width, &picture);
+    }))
+}
+
+fn size_of_a_word<M>(offers: &Offers<M>, measure: &Measure) -> (f32, f32) {
+    let lead = offers
+        .chosen()
+        .and_then(|offer| offer.picture.as_ref())
+        .map_or(0.0, |_| measure.of(LEAD + AFTER_THE_LEAD));
+
+    (
+        framed::wide_of_what_drops(offers.text(), lead, measure),
+        measure.of(CONTROL).max(measure.plain.height),
+    )
+}
+
 fn is_below_its_name<M>(
     (name, about): (&str, &str),
     control: &Setting<M>,
@@ -4717,9 +4749,12 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
                 + measure.of(BEFORE_THE_TEXT)
         }
 
-        Element::Setting { about, control, .. }
-            if about.is_empty() && !matches!(control, Setting::Offers(_)) =>
-        {
+        Element::Setting {
+            name,
+            about,
+            control,
+            ..
+        } if about.is_empty() && !(name.is_empty() && matches!(control, Setting::Offers(_))) => {
             row(ROW)
         }
 
@@ -5999,7 +6034,7 @@ mod tests {
     }
 
     #[test]
-    fn a_choice_is_one_word_that_ends_with_its_row_and_opens_a_menu() {
+    fn a_choice_is_one_word_that_ends_with_its_row_and_opens_a_list() {
         let wide = |chosen: usize| {
             let options = [("No", 0), ("When a window is near", 1), ("Yes", 2)]
                 .map(|(name, means)| (name.to_owned(), means));
@@ -6015,8 +6050,10 @@ mod tests {
             let page = page_as_wide_as(&row, 760.0);
             let target = &page.targets[0];
 
-            assert!(matches!(target.deed, Deed::OpenTheMenu));
-            assert_eq!(target.menu.as_ref().unwrap()().concat().len(), 3);
+            assert!(matches!(
+                &target.deed,
+                Deed::Offer(offers) if offers.all.len() == 3 && offers.chosen == Some(chosen)
+            ));
             target.rect.width
         };
 

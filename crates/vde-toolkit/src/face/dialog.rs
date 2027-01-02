@@ -27,8 +27,7 @@ const TITLE: f32 = 18.0;
 const ABOUT: f32 = 16.0;
 const FROM_THE_WINDOW: f32 = 12.0;
 const BELOW_THE_WORD: f32 = 4.0;
-const NARROWEST_LIST_OF_A_WORD: f32 = 180.0;
-const BEFORE_THE_WORD: f32 = 16.0;
+const NARROWEST_LIST_OF_A_WORD: f32 = 128.0;
 const AS_WIDE_AS_THE_ABOUT: f32 = 440.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -554,16 +553,14 @@ impl<A: App> Face<A> {
         };
         let measure = self.measure_for_the_page();
 
-        let is_a_word = rect.height < measure.of(crate::page::TALL_DROP_DOWN);
-        let wide = if is_a_word {
-            rect.width.max(measure.of(NARROWEST_LIST_OF_A_WORD))
-        } else {
-            rect.width
-        };
-        let left = if is_a_word {
-            rect.x - measure.of(BEFORE_THE_WORD)
-        } else {
+        let wide = rect.width.max(measure.of(NARROWEST_LIST_OF_A_WORD));
+        let holder = self.page.prompt.unwrap_or(self.page.view);
+
+        let begins_with_its_word = rect.right() - wide < holder.x;
+        let left = if begins_with_its_word {
             rect.x
+        } else {
+            rect.right() - wide
         };
         let at = (left, rect.bottom() + measure.of(BELOW_THE_WORD));
         let entries = offers
@@ -587,7 +584,14 @@ impl<A: App> Face<A> {
         let Some(menu) = Menu::of(all_by_the_app(vec![entries]), at) else {
             return;
         };
-        let menu = menu.as_a_list(offers.chosen, pictures, wide);
+        let menu = menu
+            .as_a_list(offers.chosen, pictures, wide)
+            .searched_where_it_is_long(self.measure_for_what_is_raised());
+        let menu = if begins_with_its_word {
+            menu.beginning_with_its_word()
+        } else {
+            menu
+        };
         let menu = if self.is_led_by_keys {
             menu.led_by_keys()
         } else {

@@ -265,6 +265,8 @@ thin rails, and lie flat.
   hourglass. The question "… is not responding" hangs in the middle of that window alone, with "Wait" and "Close app", and goes by itself. An app that was paused has the same bar and question, says "(Paused)" and keeps its colours.
 - **A menu** is for actions on the one thing it was opened on. Groups lie apart, keys stand at the end, dangerous ones come last. What ends something is
   in `danger`, what halts it in `warning`. Where no entry has an icon there is no room for one.
+  A row is 30 high with corners of 6 and 10 aside, its sign 16 and `faint` in a place of 18, its name 10 after it, and its key small and `faint` at least 24 after that, in line with the keys of the other rows.
+  Groups are 9 apart, without a line. A tick is in the accent and takes the place of the sign. A menu that is longer than its room ends with an arrow of 22 above and below, which scrolls it while the pointer rests there.
 - **A submenu** never takes the place of its menu. It opens beside its row, with its first row level with it and 4 over the edge of the menu, which stays open
   with the row marked. It goes to the other side where there is no room, and up where the bottom has none, and it may leave its window.
   It opens 150 ms after the pointer came to rest on the row, and at once on a click, Right or Enter. Left and Esc close it alone. On the way to it the pointer
@@ -276,7 +278,9 @@ thin rails, and lie flat.
 - **How something looks is not in its menu.** It is in a leaf or a page with one switch or choice in a row, and the menu leads there.
 - **What a field offers while it is typed in** is one box with it (`Element::drops`): one outline around both, a thin line between them, over what lies there, so that nothing moves. What was typed is
   bold in each row, the arrows walk through them, Tab takes one over and Enter goes to the marked one.
-- **A drop-down** is for one choice among a few names. Fonts are shown in themselves, colours as dots, places as small pictures.
+- **A drop-down** is for one choice among a few names. Fonts are shown in themselves, colours as dots, places as small pictures. Its list ends where the word ends, or begins where it begins where there is no room, and is at least 128 wide. With more than 12 names
+  it has a field for searching at its top, which has the keys from the start, and it keeps its size while it is searched.
+- **A hint** is one line: what it is, and its key small and `faint` 12 after it, with 9 aside and 5 above. A name that is too long for 300 wraps. It says only what is not read beside it already.
 - **A row of names to choose several from** (`Setting::Several`) goes below its name where there is no room beside it, and breaks into even lines where one is
   too short, so no name is cut.
 - **A dialog** asks one question. What can be undone is done without asking, with a way to undo it. It is a window of its own, as About, a

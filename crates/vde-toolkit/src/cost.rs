@@ -762,6 +762,21 @@ fn opens_a_menu(face: &mut Face<Costed>, nth: usize, now: Instant) {
     moves_to(face, 720.0, 320.0 + (nth % 10) as f64 * 31.0, now);
 }
 
+fn opens_a_menu_each_time(face: &mut Face<Costed>, nth: usize, now: Instant) {
+    let entry = |place: usize| Entry {
+        means: Said::Nothing,
+        icon: Icon::Copy,
+        text: format!("Entry {place} of menu {nth}"),
+        about: String::new(),
+        chords: vec!["ctrl+shift+c".to_owned()],
+        marked: None,
+    };
+
+    face.typed(&KeyEvent::pressed(Key::Escape, Modifiers::NONE), now);
+    face.desk.offer(vec![(0..12).map(entry).collect()]);
+    face.take_back(now);
+}
+
 fn is_drawn_anew(face: &mut Face<Costed>, _: usize, _: Instant) {
     face.is_stale = true;
 }
@@ -834,7 +849,7 @@ fn what_a_window_costs() {
         "frame"
     );
 
-    let cases: [(&str, Kind, Happens); 20] = [
+    let cases: [(&str, Kind, Happens); 21] = [
         ("settings, drawn anew", Kind::Settings, is_drawn_anew),
         ("settings, read aloud", Kind::Settings, is_read_aloud),
         ("settings, hovered", Kind::Settings, hovers_the_pages),
@@ -847,6 +862,11 @@ fn what_a_window_costs() {
         ("settings, resized", Kind::Settings, resizes),
         ("settings, typed into", Kind::Settings, types_into_the_field),
         ("settings, a menu", Kind::Settings, opens_a_menu),
+        (
+            "settings, opening a menu",
+            Kind::Settings,
+            opens_a_menu_each_time,
+        ),
         ("10 entries, drawn anew", Kind::Few, is_drawn_anew),
         (
             "100 000 entries, drawn anew",

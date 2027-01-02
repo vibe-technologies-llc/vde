@@ -1,5 +1,6 @@
 mod album;
 mod dialogs;
+mod hanging;
 mod mixers;
 mod months;
 mod panes;
@@ -119,12 +120,11 @@ impl Camera {
         self.window_of(look, size, shown)
     }
 
-    pub fn window_of(
-        &self,
-        look: Look,
-        (width, height): (u32, u32),
-        shown: Shown,
-    ) -> Offscreen<Shown> {
+    pub fn window_of(&self, look: Look, size: (u32, u32), shown: Shown) -> Offscreen<Shown> {
+        self.window_for(look, size, shown)
+    }
+
+    fn window_for<A: App>(&self, look: Look, (width, height): (u32, u32), app: A) -> Offscreen<A> {
         let mut settings = Settings {
             appearance: look.appearance,
             language: Some(look.language),
@@ -134,9 +134,9 @@ impl Camera {
         settings.text.size = look.text;
         vde_words::settle(settings.language);
 
-        let measure = Offscreen::<Shown>::measure_of(&self.renderer, &settings);
+        let measure = Offscreen::<A>::measure_of(&self.renderer, &settings);
 
-        let mut window = Offscreen::of(shown, &settings, measure);
+        let mut window = Offscreen::of(app, &settings, measure);
 
         window.is_sized(width, height);
         window
