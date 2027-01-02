@@ -101,12 +101,11 @@ fn signed_switch(is_on: bool) -> View {
         }),
     });
 
-    Area {
+    Element::from(Area {
         wide: Wide::Snug,
         least: 28.0,
         around: (4.0, 0.0),
         means: Some(Message::TogglesSigned),
-        told: Some(words::signed().to_owned()),
         ..Area::of(
             "signed",
             Element::apart(
@@ -114,8 +113,8 @@ fn signed_switch(is_on: bool) -> View {
                 vec![Element::toned(words::signed(), Tone::Faint), toggle],
             ),
         )
-    }
-    .into()
+    })
+    .called(words::signed())
 }
 
 fn live_line(app: &Calculator) -> View {
@@ -202,15 +201,14 @@ fn bases_section(app: &Calculator) -> View {
             let inner = Element::apart(8, vec![label.into(), Element::stacked(digits)]);
             let least = if lines.len() > 1 { 48.0 } else { 30.0 };
 
-            Area {
+            Element::from(Area {
                 is_chosen,
                 around: (10.0, 2.0),
                 least,
                 means: Some(Message::Shows(base)),
-                told: Some(told),
                 ..Area::of(format!("base:{}", base.short()), inner)
-            }
-            .into()
+            })
+            .called(told)
         })
         .collect();
 

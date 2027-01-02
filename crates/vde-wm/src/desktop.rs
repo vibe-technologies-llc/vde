@@ -498,6 +498,25 @@ impl Desktop {
         }
     }
 
+    pub fn send_behind(&mut self, id: WindowId) {
+        let head = self.head_of(id);
+
+        if let Some(at) = self.at(head) {
+            let mut window = self.lowest_first.remove(at);
+
+            window.stays_on_top = false;
+            self.lowest_first.insert(0, window);
+        }
+
+        if let Some(at) = self.used_last.iter().position(|used| *used == head) {
+            let used = self.used_last.remove(at);
+
+            self.used_last.insert(0, used);
+        }
+
+        self.keep_the_families_together();
+    }
+
     pub fn looks_used(&self, id: WindowId) -> bool {
         self.focused().is_some_and(|focused| {
             focused.id == id || focused.is_modal && self.elders(focused.id).any(|elder| elder == id)

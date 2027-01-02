@@ -1478,3 +1478,18 @@ fn what_a_tick_with_many_processes_costs() {
         took[took.len() / 2].1
     );
 }
+
+#[test]
+fn tasks_pages_pass_the_window_check() {
+    for page in [
+        Page::Processes,
+        Page::Details,
+        Page::Startup,
+        Page::Users,
+        Page::Services,
+    ] {
+        let mut window = opened(page);
+
+        window.check().assert_clean();
+    }
+}

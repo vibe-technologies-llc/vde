@@ -231,7 +231,7 @@ fn end_of(app: &Disks, disk: &Disk, (is_chosen, goes_on): (bool, Option<f32>)) -
     match OnADrive::of(disk, app.is_busy(disk)).takes_out {
         Some(takes_out) => Element::from(Area {
             wide: Wide::Snug,
-            around: (3.0, 1.0),
+            around: (5.0, 5.0),
             means: Some(takes_out),
             told: Some(words::take_out().to_owned()),
             ..Area::of(

@@ -612,7 +612,9 @@ meanwhile, and the first key or move lights them again.
 reaches 15 % and with a staying notice at 5 % until it charges again, and sleeps or hibernates before it is empty. Where a lid is
 present it holds logind's `handle-lid-switch` lock until it ends, and does nothing on close while another screen is connected unless
 asked otherwise. Idle sleep uses `ext-idle-notify-v1` with separate times on battery and on power, and respects programs that keep the
-machine awake. Power profiles from `power-profiles-daemon` (or tuned's compatible name) are read and switched by `vde-status`, and
+machine awake. `vde-portal` also tells the compositor whether the computer runs on battery over `vde_shell_v1::on_battery`, so the
+compositor darkens screens after `[rest] darkens-after-on-battery` when unplugged (or `[rest] darkens-after` where unset), giving at
+least ten seconds of grace when power changes while the screens are lit. Power profiles from `power-profiles-daemon` (or tuned's compatible name) are read and switched by `vde-status`, and
 shown in the settings and the panel only where the service is there.
 
 **The parts of the shell have places of their own**, asked for over `vde-shell-v1`: the wallpaper below every
@@ -1080,7 +1082,13 @@ map with numbers or samples of its own for each channel says by a profile which 
 written beside it only if the original had it. A map that is broken, or larger than its base, is left out and never fails the crop.
 
 **Which program opens a kind of file is kept in the person's own `mimeapps.list`**, read and edited by `Openers` in `vde-programs`
-for both the file manager and the settings, leaving everything else in the file untouched.
+for both the file manager and the settings, leaving everything else in the file untouched. Lists of the desktop and of the system are read
+in their order of precedence beside the person's own list, and only the person's own list is written or has an entry taken back (leaving an
+empty `[Default Applications]` section out). `Mimes` resolves aliases to their canonical type, keeps endings per type in order of glob weight,
+and reads `<comment xml:lang="…">` in the person's language with English as fallback. In Settings, the Default apps page marks a kind whose
+types do not all open in the same app, and leads from Files to "By type of file", which catalogs every known file type (leaving out
+`x-scheme-handler/*` and `inode/*`) once on its loading thread, groups the person's own choices first while keeping rows in place until
+reopened, trims groups above 100 rows behind "Show all", and reloads when `mimeapps.list` changes.
 
 **The chosen terminal is kept in `vde-xdg-terminals.list`**, the list `xdg-terminal-exec` reads for this desktop alone, so that the choice of another
 desktop stays as it is. `terminal` in `vde-programs` takes the first in that list that is installed, then the first in the person's `xdg-terminals.list`.
@@ -1312,6 +1320,10 @@ told the size of what is left to it. Any window that is seen whole and up to its
 shadow and edges to resize it by, but for one that is maximized. One that was put on a part of the screen keeps its corners, its line and its shadow, and is resized by the line between it and its neighbour. All of that is laid down beside the pictures of the window, moves
 with them, and is drawn in the same pass, by what each stroke is told of the window it is cut by. What a bar shows is worked out once for each change.
 Icons are found by `vde-launcher` (`vde_icons_v1`), as the compositor reads no pictures itself. A window that gives an icon of its own over `xdg-toplevel-icon-v1`, by name or by pixels, wears it on its title bar, on its button in the panel and in the list of Alt+Tab in place of its program's; a last-resort icon such as X11's counts only where the program has none (`WindowIcon::chosen` in `vde-wayland`).
+Double, middle and right clicks on the empty part of a title bar follow `[windows] double-click`, `middle-click` and `right-click` on both compositor-drawn
+bars and `vde-toolkit`'s own bars (using `vde_window_actions_v1::send_behind` and `toggle_on_top`, offered to every client for its own windows alone); `vde-portal` hands
+the choices over in `org.gnome.desktop.wm.preferences` (`action-double-click-titlebar`, `action-middle-click-titlebar` and
+`action-right-click-titlebar`).
 **The pointers of VDE are drawn from its own files** by `vde-pointers`, which lays them down as a theme (`VDE`) that every program can read, in ten
 sizes with none stretched between them. It runs when a package or the virtual machine is made, never in a session. A pointer that moves is
 drawn step by step on the pointer's plane, and the compositor wakes for it only while it is seen.
@@ -1436,6 +1448,11 @@ is shown where it lies in a file of bounded size in the places such files are wr
 
 **Notifications close up instead of jumping** (`Element::Pile`). Where a card lies is told from the end the pile grows from, so a surface that grows or
 shrinks at its other end moves none of them (`GrowsFrom`). It grows at once for a card that comes, and gets smaller only once all of them rest.
+Quiet hours (`[notifications.quiet-hours]`, evaluated by `QuietSchedule` in `vde-dates`) silence non-urgent notices on a schedule that may
+cross midnight on the day it begins, woken by a single `CLOCK_REALTIME` `timerfd` with `TFD_TIMER_CANCEL_ON_SET` and `ZoneWatch` without
+ticking. Turning "Do not disturb" off by hand during quiet hours suppresses them until the current span ends (`vde.Notifications1::SuppressQuietUntil`,
+read back by `QuietSuppressedUntil` when the panel reconnects and re-sent if the service restarts),
+turning it on by hand outlives them, and both the quick settings tile and the notification calendar show when quiet hours end.
 
 **Emblems of programs lie in the panel** (`StatusNotifierItem`), which is also the watcher they ask for. Each program's is spoken with
 by a thread of its own, which waits two seconds at most for any answer, so one that hangs holds up its own alone, and no more
@@ -1500,7 +1517,8 @@ program is known by its desktop entry, so that one kept on the panel and its win
 that button offers what the entry offers (`Desktop Action`), as the start menu does, such as a private window of a browser. Icons that were found are
 kept for the other panels and for one that opens anew at another edge.
 It lies on the first screen, or on the one that is named once that one is there. Days and times are written by `vde-dates` as
-`LC_TIME` has it, wherever they are told.
+`LC_TIME` has it, wherever they are told. Where a week or month is laid out — the calendar of the panel, the days of the quiet hours and the weekly download
+schedule — `vde-dates` begins the week on `[time] week-begins` (`Dates::beginning_on`), falling back to `LC_TIME` when unset.
 
 **Programs are chosen from a menu or by a search**, whichever the person has the Super key open. The menu is a leaf of
 the panel, and the search is `vde-launcher`. The compositor asks for the one that is wanted, and for the other where
@@ -1626,7 +1644,8 @@ On a Radeon RX 9070 XT a picture of 2560 by 1440 takes the compositor 1.9 ms thi
 3840 by 2160 4.8 ms and not 0.4, and 4.7 ms more (`what_a_picture_that_comes_through_shared_memory_costs` in `vde-render`).
 
 `vde-reel` writes the MP4 in parts of a second, so that a film cut off by a crash still plays; at the end one table of the whole
-is added and the head of the file overwritten, after which it is a plain MP4. The film ends when its sign on the panel or "Stop" on its control is clicked, when the
+is added and the head of the file overwritten, after which it is a plain MP4. `vde-shot` puts new films into `[captures] recordings` when
+set, falling back to `Videos/Screencasts` and saying so in the finished "Recording saved" notice when that folder is missing, read-only or full. The film ends when its sign on the panel or "Stop" on its control is clicked, when the
 shortcut is struck again, which knocks at the socket `vde-film` opens, or when the screen is gone.
 A part of the screen that is filmed has a frame around it (`vde_film_frames_v1`, offered to VDE's own programs), which the compositor draws onto the screen only and into no
 picture that is taken, so it is not in the film even where the part reaches the edge. A whole screen has none, so that what fills it is still shown as it is.
@@ -3039,6 +3058,20 @@ Its look is vibeterm's, and its parts can be taken one by one.
   and Orca 52.alpha (`7231a74`). `vde-aloud` keeps the last tree on a thread of its own, answers from it and sends only what differs, so the drawing
   thread never waits for the bus. With nobody listening nothing is noted, built or sent, and a frame costs one look at a flag. It speaks
   AT-SPI2 with `zbus` itself: AccessKit wants a second `zbus`.
+- **Every window is checked in the tests without a GPU, a compositor or a network** (`Offscreen::check` and `Offscreen::check_with` in
+  `vde-toolkit/src/offscreen/check.rs`). One call walks the screen reader tree and the drawn shapes (`Shape`, `Target`) of the page and returns
+  a typed `Checked` holding every `Finding` (its `FindingKind`, words, logical bounds, theme and text size): interactive controls without a name
+  or with a non-interactive role, enabled controls unreached by `Tab`/`Shift+Tab` (folding `walks_by_keys` into the same walk), focused stops
+  whose focus is not seen in the drawn shapes, focus trapped in a cycle while other stops remain unvisited, focus lost when a modal dialog
+  closes (`Face` saves and restores `focused_behind`), text contrast against what really lies behind it in the shapes (compositing fills, moving
+  surfaces and radial wedges under active clips) against what `Wear` promises in all four shipped themes (Dark, Light, Dark High Contrast, Light
+  High Contrast; disabled controls and `wear.off` text are exempt), interactive targets smaller than 24×24 logical pixels unless exempted by
+  WCAG 2.2 (2.5.8) spacing or inline links (`target_meets_size`), text newly cut off with `…` at twice text size with no hover hint or
+  description telling it whole, and bare danger/warning/success indicators drawn without a nearby sign or word. A new page or program joins by
+  building its `Offscreen` with its existing test stand-ins and calling `window.check().assert_clean()` (or `window.check_with(&exceptions)`
+  with typed `Exception { kind, words, reason }` values when an exception is genuinely needed, never a silent filter). What it cannot see:
+  contrast of text drawn over a `Shape::Picture` or video frame (counted in `Checked::unknown_behind`), colour-only cues expressed inside
+  rendered bitmaps or natural-language wording, and surfaces outside `vde-toolkit` such as the compositor's own overlays or external programs.
 - **A line a screen reader is told is a row as it is seen.** An editor notes the rows in sight with the place of each letter, a field its one row
   (`SeenRow`). Any other row is cut from the text when it is asked for, by columns of one width, and never past a row in sight, so that a text read
   from end to end is told once. Offsets are counted in letters, which each node of the rope counts once and keeps, and only when asked.

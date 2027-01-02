@@ -515,6 +515,7 @@ pub fn right_typed_line(app: &Calculator, is_mono: bool) -> View {
         is_bold: false,
         tone: Tone::Plain,
     }))
+    .called(words::type_a_sum())
 }
 
 fn live_result(app: &Calculator) -> View {

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use vde_config::{Settings, TitleButtons, gtk};
+use vde_config::{Settings, TitleBarClick, TitleButtons, gtk};
 use vde_theme::Appearance;
 use zbus::Variant;
 
@@ -97,19 +97,43 @@ pub fn of(settings: &Settings) -> Wishes {
         (INTERFACE, interface),
         (
             OF_WINDOWS,
-            BTreeMap::from([(
-                "button-layout",
-                text(
-                    match (settings.windows.buttons, settings.windows.shows_icons) {
-                        (TitleButtons::Right, true) => "icon:minimize,maximize,close",
-                        (TitleButtons::Right, false) => ":minimize,maximize,close",
-                        (TitleButtons::Left, true) => "close,minimize,maximize,icon:",
-                        (TitleButtons::Left, false) => "close,minimize,maximize:",
-                    },
+            BTreeMap::from([
+                (
+                    "button-layout",
+                    text(
+                        match (settings.windows.buttons, settings.windows.shows_icons) {
+                            (TitleButtons::Right, true) => "icon:minimize,maximize,close",
+                            (TitleButtons::Right, false) => ":minimize,maximize,close",
+                            (TitleButtons::Left, true) => "close,minimize,maximize,icon:",
+                            (TitleButtons::Left, false) => "close,minimize,maximize:",
+                        },
+                    ),
                 ),
-            )]),
+                (
+                    "action-double-click-titlebar",
+                    text(gnome_titlebar_action(settings.windows.double_click)),
+                ),
+                (
+                    "action-middle-click-titlebar",
+                    text(gnome_titlebar_action(settings.windows.middle_click)),
+                ),
+                (
+                    "action-right-click-titlebar",
+                    text(gnome_titlebar_action(settings.windows.right_click)),
+                ),
+            ]),
         ),
     ])
+}
+
+const fn gnome_titlebar_action(action: TitleBarClick) -> &'static str {
+    match action {
+        TitleBarClick::Maximize => "toggle-maximize",
+        TitleBarClick::Minimize => "minimize",
+        TitleBarClick::SendBehind => "lower",
+        TitleBarClick::Menu => "menu",
+        TitleBarClick::StayOnTop | TitleBarClick::Close | TitleBarClick::Nothing => "none",
+    }
 }
 
 pub fn is_asked_for(namespace: &str, asked: &[String]) -> bool {
@@ -139,10 +163,10 @@ pub fn changed(before: &Wishes, after: &Wishes) -> Vec<(&'static str, &'static s
 
 #[cfg(test)]
 mod tests {
-    use vde_config::{Motion, Movement, Settings};
+    use vde_config::{Motion, Movement, Settings, TitleBarClick};
     use vde_theme::Appearance;
 
-    use super::{APPEARANCE, Wish, changed, is_asked_for, of};
+    use super::{APPEARANCE, OF_WINDOWS, Wish, changed, is_asked_for, of};
 
     #[test]
     fn a_change_of_the_look_tells_only_what_changed_with_it() {
@@ -201,5 +225,29 @@ mod tests {
         assert!(asked(&["org.kde", APPEARANCE]));
         assert!(!asked(&["org.gnome.*"]));
         assert!(!asked(&["org.freedesktop"]));
+    }
+
+    #[test]
+    fn title_bar_clicks_are_handed_over_in_the_gnome_windows_namespace() {
+        let mut settings = Settings::default();
+
+        settings.windows.double_click = TitleBarClick::Minimize;
+        settings.windows.middle_click = TitleBarClick::SendBehind;
+        settings.windows.right_click = TitleBarClick::Nothing;
+
+        let wishes = of(&settings);
+
+        assert_eq!(
+            wishes[OF_WINDOWS]["action-double-click-titlebar"],
+            Wish::Text("minimize".to_owned())
+        );
+        assert_eq!(
+            wishes[OF_WINDOWS]["action-middle-click-titlebar"],
+            Wish::Text("lower".to_owned())
+        );
+        assert_eq!(
+            wishes[OF_WINDOWS]["action-right-click-titlebar"],
+            Wish::Text("none".to_owned())
+        );
     }
 }

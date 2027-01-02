@@ -15,7 +15,10 @@ use rustix::{
 };
 use vde_core::{DmaBuf, Pixels, Rect, Secret};
 use vde_protocol::{
-    client::{vde_asking_v1::VdeAskingV1, vde_hands_v1::VdeHandsV1, vde_shell_v1::VdeShellV1},
+    client::{
+        vde_asking_v1::VdeAskingV1, vde_hands_v1::VdeHandsV1, vde_shell_v1::VdeShellV1,
+        vde_window_actions_v1::VdeWindowActionsV1,
+    },
     session_management::client::xdg_session_manager_v1::Reason,
 };
 use wayland_client::{
@@ -233,6 +236,7 @@ pub struct Window {
     chief: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
     takes_all: Option<ZwpKeyboardShortcutsInhibitorV1>,
     farewell: Vec<Box<dyn FnOnce()>>,
+    window_actions: Option<VdeWindowActionsV1>,
     miniatures: Miniatures,
     nameplate: Nameplate,
 }
@@ -559,6 +563,9 @@ impl Window {
             .ok();
 
         let shm = globals.bind::<WlShm, _, _>(&handle, 1..=1, ()).ok();
+        let window_actions = globals
+            .bind::<VdeWindowActionsV1, _, _>(&handle, 1..=1, ())
+            .ok();
         let miniatures = Miniatures::of(globals.bind::<VdeShellV1, _, _>(&handle, 1..=1, ()).ok());
         let chief = globals
             .bind::<ZwpKeyboardShortcutsInhibitManagerV1, _, _>(&handle, 1..=1, ())
@@ -651,6 +658,7 @@ impl Window {
             chief,
             takes_all: None,
             farewell,
+            window_actions,
             miniatures,
             nameplate,
         })
@@ -1194,6 +1202,18 @@ impl Window {
     pub fn minimize(&self) {
         if let Some(top) = &self.top {
             top.set_minimized();
+        }
+    }
+
+    pub fn send_behind(&self) {
+        if let Some(actions) = &self.window_actions {
+            actions.send_behind(self.surface());
+        }
+    }
+
+    pub fn toggle_on_top(&self) {
+        if let Some(actions) = &self.window_actions {
+            actions.toggle_on_top(self.surface());
         }
     }
 

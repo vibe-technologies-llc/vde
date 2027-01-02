@@ -499,3 +499,11 @@ fn f11_does_not_reach_a_program_that_asks_to_hear_of_every_key() {
 
     assert!(!heard.contains("[23"), "{heard}");
 }
+
+#[test]
+fn terminal_window_passes_the_window_check() {
+    let mut window = window("sleep 5");
+
+    window.is_sized(800, 500);
+    window.check().assert_clean();
+}

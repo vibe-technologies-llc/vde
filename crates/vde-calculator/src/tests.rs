@@ -856,3 +856,14 @@ fn striking_a_key_lights_it_briefly_and_rests_without_waking() {
     assert!(!window.app().active_key_is_struck("8"));
     assert!(window.app().catches_up_at().is_none());
 }
+
+#[test]
+fn calculator_modes_pass_the_window_check() {
+    for mode in [Mode::Sheet, Mode::Programmer, Mode::Units] {
+        let mut window = Window::open();
+
+        window.face.is_sized(600, 640);
+        window.says(Message::Goes(mode));
+        window.face.check().assert_clean();
+    }
+}

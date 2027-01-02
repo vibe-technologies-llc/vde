@@ -214,6 +214,8 @@ pub enum Message {
     ChooseAWallpaper,
     ChooseAFolderForPictures,
     FolderForPictures(PathBuf),
+    ChooseAFolderForRecordings,
+    FolderForRecordings(PathBuf),
     Wallpaper(PathBuf),
     WallpaperScreen(Option<String>),
     Failed(String),
@@ -446,6 +448,7 @@ impl SettingsApp {
     fn begin_for_the_first_start(&mut self, desk: &mut Desk<Message>) {
         if self.is_kept {
             self.keep_by(Lock::on_settings, desk);
+            defaults::follow_the_list(desk.post());
         }
 
         Self::look_for_what_is_here(desk);
@@ -558,6 +561,10 @@ impl SettingsApp {
             self.quality.close();
         }
 
+        if page != Page::Defaults {
+            self.defaults.leave();
+        }
+
         if self.page == Page::WindowRules && page != Page::WindowRules {
             self.leave_the_window_rules(desk);
         }
@@ -667,6 +674,7 @@ impl SettingsApp {
             Page::Macros => self.macros.goes_back(),
             Page::Printers => self.printers.goes_back(),
             Page::Phones => self.phones.goes_back(),
+            Page::Defaults => self.defaults.goes_back(),
             _ => None,
         }
     }
@@ -1230,6 +1238,7 @@ impl App for SettingsApp {
     fn begin(&mut self, desk: &mut Desk<Message>) {
         if self.is_kept {
             self.keep_by(Lock::on_settings, desk);
+            defaults::follow_the_list(desk.post());
         }
 
         self.look_for_the_icons(desk);
@@ -1612,6 +1621,17 @@ impl App for SettingsApp {
                 );
             }
 
+            Message::ChooseAFolderForRecordings => {
+                let folder = self.settings.captures.recordings.clone();
+
+                Self::choose(
+                    desk,
+                    words::no_folder_chosen,
+                    Message::FolderForRecordings,
+                    |asker| a_folder_chosen(folder, asker),
+                );
+            }
+
             Message::ChooseAColourProfile(screen) => {
                 Self::choose(
                     desk,
@@ -1632,6 +1652,10 @@ impl App for SettingsApp {
 
             Message::FolderForPictures(folder) => {
                 self.change(&pages::pictures::put_into(&folder), desk);
+            }
+
+            Message::FolderForRecordings(folder) => {
+                self.change(&pages::pictures::put_recordings_into(&folder), desk);
             }
 
             Message::Wallpaper(path) => {
@@ -1689,11 +1713,22 @@ impl App for SettingsApp {
             }
 
             Message::Defaults(asked) => {
+                if self.is_searching() && asked.goes_deeper() {
+                    self.turn_to(Page::Defaults, desk);
+                }
+
                 if let defaults::Asked::Loaded(openers, ..) = &asked {
                     self.shortcuts.programs = openers.programs().to_vec();
                 }
 
-                self.defaults.take(asked, self.keeper.as_ref());
+                if matches!(asked, defaults::Asked::FileChanged) {
+                    if self.page == Page::Defaults {
+                        self.defaults.look(&desk.post());
+                    }
+                } else {
+                    self.defaults
+                        .take(asked, self.keeper.as_ref(), &desk.post());
+                }
             }
 
             Message::DateAndTime(asked) => {
@@ -2845,5 +2880,136 @@ mod tests {
             node.role == vde_toolkit::aloud::Role::Paragraph
                 && node.speaks == Some(vde_toolkit::aloud::Urgency::Urgent)
         }));
+    }
+
+    #[test]
+    fn the_four_new_settings_are_found_by_search_and_named_for_a_screen_reader() {
+        use std::path::PathBuf;
+
+        use vde_toolkit::{Offscreen, widgets::Measure};
+
+        let mut settings = Settings::default();
+
+        settings.notifications.quiet_hours.is_on = true;
+        settings.captures.recordings = Some(PathBuf::from("/tmp/films"));
+
+        let sought = |query: &str| {
+            let app = SettingsApp {
+                settings: settings.clone(),
+                has_a_battery: true,
+                sought: query.to_owned(),
+                ..SettingsApp::default()
+            };
+
+            finding::first_found(&app)
+        };
+
+        for query in [
+            "title bar double-click",
+            "title bar middle-click",
+            "title bar right-click",
+        ] {
+            let found = sought(query).unwrap_or_else(|| panic!("search did not find {query}"));
+
+            assert!(
+                matches!(found, Message::ShowOnPage(Page::Windows, _)),
+                "{query} -> {found:?}"
+            );
+        }
+
+        for query in [
+            "turn off screen on battery",
+            "turn off screen when plugged in",
+        ] {
+            let found = sought(query).unwrap_or_else(|| panic!("search did not find {query}"));
+
+            assert!(
+                matches!(found, Message::ShowOnPage(Page::Rest, _)),
+                "{query} -> {found:?}"
+            );
+        }
+
+        for query in ["quiet hours", "days"] {
+            let found = sought(query).unwrap_or_else(|| panic!("search did not find {query}"));
+
+            assert!(
+                matches!(found, Message::ShowOnPage(Page::Notifications, _)),
+                "{query} -> {found:?}"
+            );
+        }
+
+        let found = sought("films").unwrap_or_else(|| panic!("search did not find recordings"));
+
+        assert!(
+            matches!(found, Message::ShowOnPage(Page::Pictures, _)),
+            "films -> {found:?}"
+        );
+
+        let heard_names = |page: Page, part: Option<Part>| -> Vec<String> {
+            let mut app = SettingsApp {
+                settings: settings.clone(),
+                has_a_battery: true,
+                page,
+                ..SettingsApp::default()
+            };
+
+            if let Some(part) = part {
+                app.parts.choose(part);
+            }
+
+            let mut window = Offscreen::of(app, &settings, Measure::like(1.0, 8.0, 17.0));
+
+            window.app_mut().has_a_battery = true;
+            window.says(Message::Ready);
+            window.is_sized(1000, 800);
+
+            let mut names = Vec::new();
+
+            window.heard().each(&mut |node| {
+                if !node.name.is_empty() {
+                    names.push(node.name.clone());
+                }
+            });
+            names
+        };
+
+        let title_bar_names = heard_names(Page::Windows, Some(Part::TitleBars));
+
+        for wanted in ["Double-click", "Middle-click", "Right-click"] {
+            assert!(
+                title_bar_names.iter().any(|name| name == wanted),
+                "missing {wanted} in {title_bar_names:?}"
+            );
+        }
+
+        let rest_names = heard_names(Page::Rest, None);
+
+        for wanted in [
+            "Turn off screen on battery",
+            "Turn off screen when plugged in",
+        ] {
+            assert!(
+                rest_names.iter().any(|name| name == wanted),
+                "missing {wanted} in {rest_names:?}"
+            );
+        }
+
+        let notification_names = heard_names(Page::Notifications, None);
+
+        for wanted in ["Quiet hours", "From", "Until", "Sun", "Mon", "Sat"] {
+            assert!(
+                notification_names.iter().any(|name| name == wanted),
+                "missing {wanted} in {notification_names:?}"
+            );
+        }
+
+        let recording_names = heard_names(Page::Pictures, Some(Part::ScreenRecording));
+
+        for wanted in ["Choose…", "Reset"] {
+            assert!(
+                recording_names.iter().any(|name| name == wanted),
+                "missing {wanted} in {recording_names:?}"
+            );
+        }
     }
 }

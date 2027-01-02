@@ -16,7 +16,7 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun on a third computer: four settings that were drawn (clicks on a title bar, the screen on battery, quiet hours, a folder for recordings), a check that no window goes without, a tunnel of WireGuard by a code held before the camera, the first day of the week, and the phone as a camera and a microphone.
+- Begun on a third computer: a tunnel of WireGuard by a code held before the camera, the phone as a camera and a microphone, the weather in the taskbar, quick settings and on the lock screen, and a control of recording that tells size and sound.
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
   backup (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
@@ -153,7 +153,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [L] Passkeys kept by the machine itself, sealed by its TPM and given out only after a finger or the password, and those of a password manager offered
   beside them.
 - [S] Pictures and films across screens tried on real screens of different scales, with one turned, which `grim` pictures too, and with a gap between them.
-- [S] The first day of the week chosen apart from the region of dates, which Linux has no setting of its own for.
 - [S] A tunnel read from an OpenVPN file (`.ovpn`) tried with the plugin and real servers, with the files of the common providers. A file that
   lists its servers in `<connection>` blocks is refused.
 - [S] One's own password changed without AccountsService, which would mean driving `passwd` by the words of whatever PAM asks.
@@ -169,8 +168,7 @@ the settings say so. For one in a sandbox it is a wall.
   there when it was built.
 - [M] AirPods and the headphones like them tried with real ones, as none were there when they were built: that BlueZ hands the line over, left and right are not swapped, each model offers
   only its modes, AirPods Max tell their battery, and a phone may take them over. Then music that pauses when a bud is taken out, what a press does, their name, and going over from another device.
-- [S] Settings that were drawn and have nothing behind them yet: what a double, a middle and a right click on a title bar do; turning the screen off at another time on battery; quiet hours for
-  notifications; a folder of its own for recordings; which app opens which type of file, beside the default apps of today.
+- [S] "Other app…" on the page which app opens which type of file, for an app that does not say it opens the type. The chooser of Files has it, tied to Files (`opening` in `vde-files/src/view.rs`), and would have to be lifted out first.
 
 ### Gamepads, mice and macros
 
@@ -374,10 +372,7 @@ sends what is seen, heard or said to anybody: speech is made and understood on t
 
 ### The toolkit sees to it
 
-- [M] A check that no window goes without: a walk over everything `vde-toolkit` can draw and every page of every program, in the tests and so in CI, which fails where something that can be pressed has no name, no role or no way to it by
-  the keys, where the focus is not seen, goes in circles or is lost as a dialog closes, where letters have less contrast than `Wear` promises in any theme, where a target is smaller than 24 by 24, where a word is cut off at twice the
-  size of text, and where something is told by color alone. What it finds on its first run is mended with it.
-- [S] A looking glass for who builds programs: what is under the pointer, with its name, role, state, place in the order of Tab and its contrast, and all that is wrong with it by the check above, for any program on the desktop that
+- [S] A looking glass for who builds programs: what is under the pointer, with its name, role, state, place in the order of Tab and its contrast, and all that is wrong with it by the check of every window (`Offscreen::check`), for any program on the desktop that
   speaks AT-SPI2.
 
 ### Tools

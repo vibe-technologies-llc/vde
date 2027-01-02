@@ -126,6 +126,18 @@ impl Settings {
                 unless_usual(&self.windows.buttons, &usual.windows.buttons),
             ),
             (
+                ["windows", "double-click"],
+                unless_usual(&self.windows.double_click, &usual.windows.double_click),
+            ),
+            (
+                ["windows", "middle-click"],
+                unless_usual(&self.windows.middle_click, &usual.windows.middle_click),
+            ),
+            (
+                ["windows", "right-click"],
+                unless_usual(&self.windows.right_click, &usual.windows.right_click),
+            ),
+            (
                 ["windows", "switcher"],
                 unless_usual(&self.windows.switcher, &usual.windows.switcher),
             ),
@@ -717,8 +729,18 @@ impl Settings {
                 unless_usual(&self.rest.darkens_after, &usual.rest.darkens_after),
             ),
             (
+                ["rest", "darkens-after-on-battery"],
+                self.rest
+                    .darkens_after_on_battery
+                    .map(|minutes| i64::from(minutes).into()),
+            ),
+            (
                 ["time", "hours"],
                 unless_usual(&self.time.hours, &usual.time.hours),
+            ),
+            (
+                ["time", "week-begins"],
+                unless_usual(&self.time.week_begins, &usual.time.week_begins),
             ),
             (
                 ["rest", "locks"],
@@ -777,6 +799,14 @@ impl Settings {
             (
                 ["captures", "asks"],
                 unless_usual(&self.captures.asks, &usual.captures.asks),
+            ),
+            (
+                ["captures", "recordings"],
+                self.captures
+                    .recordings
+                    .as_deref()
+                    .and_then(Path::to_str)
+                    .and_then(said),
             ),
             (
                 ["powers", "unknown"],
@@ -1288,6 +1318,7 @@ impl Settings {
         self.write_the_rules(file.as_table_mut());
         self.write_the_vpn_tunnels(file.as_table_mut());
         self.write_the_weather(file.as_table_mut());
+        self.write_the_quiet_hours(file.as_table_mut());
         self.write_the_items_of_the_taskbar(file.as_table_mut());
 
         for (name, screen) in &self.screens {
@@ -1339,6 +1370,22 @@ impl Settings {
         }
 
         file
+    }
+
+    fn write_the_quiet_hours(&self, file: &mut Table) {
+        let usual = crate::QuietHours::default();
+        let hours = &self.notifications.quiet_hours;
+
+        put_all(
+            file,
+            ["notifications", "quiet-hours"],
+            vec![
+                ("on", unless_usual(&hours.is_on, &usual.is_on)),
+                ("from", unless_usual(&hours.from, &usual.from)),
+                ("until", unless_usual(&hours.until, &usual.until)),
+                ("days", unless_usual(&hours.days, &usual.days)),
+            ],
+        );
     }
 
     fn write_the_items_of_the_taskbar(&self, file: &mut Table) {
@@ -3052,6 +3099,9 @@ mod tests {
                 title_bars: TitleBars::Large,
                 shows_icons: false,
                 buttons: TitleButtons::Left,
+                double_click: crate::TitleBarClick::Minimize,
+                middle_click: crate::TitleBarClick::SendBehind,
+                right_click: crate::TitleBarClick::StayOnTop,
                 x11_scale: X11Scale::Stretched,
                 switcher: Switcher::Icons,
                 typing: Typing::Follows,
@@ -3223,6 +3273,12 @@ mod tests {
                 at_most: 3,
                 seconds: 12,
                 is_quiet: true,
+                quiet_hours: crate::QuietHours {
+                    is_on: true,
+                    from: crate::OfDay::at(21, 30),
+                    until: crate::OfDay::at(6, 45),
+                    days: vec![crate::Weekday::Monday, crate::Weekday::Wednesday],
+                },
                 quiet_while_filmed: false,
                 quiet_in_full_screen: false,
                 silenced: vec!["Chat".to_owned(), "Mail".to_owned()],
@@ -3242,9 +3298,11 @@ mod tests {
             language: Some(Language::German),
             time: Time {
                 hours: Hours::Twelve,
+                week_begins: crate::WeekBegins::Sunday,
             },
             rest: Rest {
                 darkens_after: 0,
+                darkens_after_on_battery: Some(5),
                 locks: false,
                 locks_when_left: true,
                 finger_opens: false,
@@ -3266,6 +3324,7 @@ mod tests {
                     ("/usr/bin/grim".to_owned(), true),
                     ("flatpak:org.example.Films".to_owned(), false),
                 ]),
+                recordings: Some(PathBuf::from("/tmp/recordings")),
             },
             remote_control: RemoteControl {
                 programs: BTreeMap::from([
@@ -3873,5 +3932,77 @@ mod tests {
             Settings::read(&path).unwrap().screens["HDMI-A-1"].range,
             ColourRange::Automatic
         );
+    }
+
+    #[test]
+    fn the_first_day_of_the_week_is_read_written_left_out_when_usual_and_unknown_words_are_kept() {
+        let folder = Folder::new("week-begins");
+        let path = folder.0.join("settings.toml");
+
+        fs::write(&path, "version = 1\n\n[time]\nhours = \"twenty-four\"\n").unwrap();
+
+        let loaded = Settings::read(&path).unwrap();
+
+        assert_eq!(loaded.time.week_begins, crate::WeekBegins::Language);
+
+        for (day, written) in [
+            (crate::WeekBegins::Monday, "week-begins = \"monday\""),
+            (crate::WeekBegins::Tuesday, "week-begins = \"tuesday\""),
+            (crate::WeekBegins::Wednesday, "week-begins = \"wednesday\""),
+            (crate::WeekBegins::Thursday, "week-begins = \"thursday\""),
+            (crate::WeekBegins::Friday, "week-begins = \"friday\""),
+            (crate::WeekBegins::Saturday, "week-begins = \"saturday\""),
+            (crate::WeekBegins::Sunday, "week-begins = \"sunday\""),
+        ] {
+            let mut settings = loaded.clone();
+
+            settings.time.week_begins = day;
+            settings.write(&path).unwrap();
+
+            let text = fs::read_to_string(&path).unwrap();
+
+            assert!(text.contains(written), "{text}");
+            assert_eq!(Settings::read(&path).unwrap().time.week_begins, day);
+        }
+
+        let mut back = Settings::read(&path).unwrap();
+
+        back.time.week_begins = crate::WeekBegins::Language;
+        back.write(&path).unwrap();
+
+        let text = fs::read_to_string(&path).unwrap();
+
+        assert!(!text.contains("week-begins"), "{text}");
+        assert_eq!(
+            Settings::read(&path).unwrap().time.week_begins,
+            crate::WeekBegins::Language
+        );
+
+        let unknown = "version = 1\n\n[time]\nhours = \"twenty-four\"\nweek-begins = \"funday\"\n";
+
+        fs::write(&path, unknown).unwrap();
+
+        let (read, skipped) = super::understood::<Settings>(unknown).unwrap();
+
+        assert_eq!(read.time.week_begins, crate::WeekBegins::Language);
+        assert_eq!(
+            Settings::read(&path).unwrap().time.week_begins,
+            crate::WeekBegins::Language
+        );
+        assert!(
+            skipped
+                .iter()
+                .any(|entry| entry.to_string() == "time.week-begins"),
+            "{skipped:?}"
+        );
+
+        Settings::change_at(&path, |settings| {
+            settings.time.hours = Hours::Twelve;
+        })
+        .unwrap();
+
+        let text = fs::read_to_string(&path).unwrap();
+
+        assert!(text.contains("week-begins = \"funday\""), "{text}");
     }
 }

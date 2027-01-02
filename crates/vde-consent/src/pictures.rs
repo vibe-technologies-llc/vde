@@ -888,3 +888,56 @@ fn every_leave_a_program_asks_for_is_drawn_to_look_at() {
         );
     }
 }
+
+#[test]
+fn consent_dialogs_pass_the_window_check() {
+    use vde_toolkit::widgets::Measure;
+
+    let settings = Settings::default();
+    let measure = Measure::like(1.0, 8.0, 17.0);
+
+    let mut opening = Offscreen::of(
+        keyring::Opening::new(
+            WantsTheKeyring {
+                program: "Postbox".to_owned(),
+            },
+            |_, _| keyring::Came::Opened,
+        ),
+        &settings,
+        measure.clone(),
+    );
+
+    opening.is_sized(520, 400);
+    opening.check().assert_clean();
+
+    let mut seeing = Offscreen::of(
+        seeing::Seeing::new(
+            WantsToSee {
+                program: "Parley".to_owned(),
+            },
+            |_| {},
+        ),
+        &settings,
+        measure.clone(),
+    );
+
+    seeing.is_sized(520, 400);
+    seeing.check().assert_clean();
+
+    let mut tunnel = Offscreen::of(
+        SigningIn::new(VpnSignIn {
+            name: "Office".to_owned(),
+            said: None,
+            wanted: vec![Wanted::Password],
+            is_again: false,
+            trouble: None,
+            reply: VpnReply::to_nobody(),
+            over: channel().1,
+        }),
+        &settings,
+        measure,
+    );
+
+    tunnel.is_sized(520, 400);
+    tunnel.check().assert_clean();
+}

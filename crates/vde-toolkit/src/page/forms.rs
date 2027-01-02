@@ -228,6 +228,17 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             self.on.middle(part, &choice.text, ink);
         }
 
+        let any_cut = choices
+            .iter()
+            .zip(&parts)
+            .enumerate()
+            .any(|(place, (choice, part))| {
+                self.on
+                    .measure
+                    .width_as(Size::Plain, chosen == Some(place), &choice.text)
+                    > part.width
+            });
+
         self.call(who, || {
             Label::default().of_choices(choices.iter().map(|choice| choice.text.as_str()))
         });
@@ -241,6 +252,16 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             },
             None,
         );
+
+        if any_cut
+            && let Some(target) = self.targets.last_mut()
+            && target.told.is_none()
+        {
+            let names: Vec<&str> = choices.iter().map(|choice| choice.text.as_str()).collect();
+
+            target.told = Some(names.join(" · "));
+        }
+
         self.ring(who, rect);
     }
 
@@ -257,10 +278,21 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let behind = self.behind;
 
         self.draw(inner, rect, who);
-        self.targets.truncate(targets);
+
+        for target in self.targets.drain(targets..) {
+            if let Some(told) = target.told {
+                self.hints.push(super::Hint {
+                    who: target.who,
+                    place: target.rect,
+                    region: target.region,
+                    words: told,
+                });
+            }
+        }
+
         self.hearing = hearing;
 
-        let (veiled, name, about) = match inner.bare() {
+        let (veiled, role, name, about) = match inner.bare() {
             Element::Setting {
                 name,
                 about,
@@ -268,17 +300,19 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 before,
             } => (
                 self.room_of_the_control((who, control), (name, before.is_some()), rect),
+                Role::Switch,
                 name.as_str(),
                 about.as_str(),
             ),
-            _ => (rect, "", ""),
+            Element::Button(button) => (rect, Role::Button, button.text.as_str(), ""),
+            _ => (rect, Role::Switch, "", ""),
         };
 
         self.on.faded(veiled, behind, HALF_WAY, self.on.of(RADIUS));
 
         if !name.is_empty() {
             self.note(rect, || {
-                let mut node = Node::of(named((who, "off")), Role::Switch)
+                let mut node = Node::of(named((who, "off")), role)
                     .named(name)
                     .described(about);
 

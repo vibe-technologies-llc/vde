@@ -1,11 +1,12 @@
 use std::{
+    cmp::Reverse,
     collections::HashMap,
     fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
 };
 
-use crate::folders::of_data;
+use crate::{entry::Person, folders::of_data};
 
 pub const FOLDER: &str = "inode/directory";
 const TEXT: &str = "text/plain";
@@ -15,9 +16,11 @@ const ANYTHING: &str = "application/octet-stream";
 pub struct Mimes {
     names: HashMap<String, (u32, String)>,
     endings: HashMap<String, (u32, String)>,
+    endings_of: HashMap<String, Vec<(u32, String)>>,
     icons: HashMap<String, String>,
     parents: HashMap<String, Vec<String>>,
     aliases: HashMap<String, String>,
+    aliases_of: HashMap<String, Vec<String>>,
     folders: Vec<PathBuf>,
 }
 
@@ -31,11 +34,29 @@ impl Mimes {
         Self::within(&folders)
     }
 
-    fn within(folders: &[PathBuf]) -> Self {
+    pub fn within(folders: &[PathBuf]) -> Self {
         let mut mimes = Self {
             folders: folders.to_vec(),
             ..Self::default()
         };
+
+        for folder in folders {
+            let text = fs::read_to_string(folder.join("aliases")).unwrap_or_default();
+
+            for line in text.lines() {
+                if let Some((alias, mime)) = line.split_once(' ') {
+                    mimes.aliases.insert(alias.to_owned(), mime.to_owned());
+                }
+            }
+        }
+
+        for (alias, mime) in &mimes.aliases {
+            mimes
+                .aliases_of
+                .entry(mime.clone())
+                .or_default()
+                .push(alias.clone());
+        }
 
         for folder in folders {
             let lines = |name: &str| fs::read_to_string(folder.join(name)).unwrap_or_default();
@@ -62,12 +83,10 @@ impl Mimes {
                         .push(parent.to_owned());
                 }
             }
+        }
 
-            for line in lines("aliases").lines() {
-                if let Some((alias, mime)) = line.split_once(' ') {
-                    mimes.aliases.insert(alias.to_owned(), mime.to_owned());
-                }
-            }
+        for endings in mimes.endings_of.values_mut() {
+            endings.sort_by_key(|(weight, _)| Reverse(*weight));
         }
 
         mimes
@@ -83,6 +102,7 @@ impl Mimes {
         ) else {
             return;
         };
+        let is_ending = glob.starts_with('*');
         let (known, name) = match glob.strip_prefix('*') {
             Some(ending) => (&mut self.endings, ending),
             None => (&mut self.names, glob),
@@ -96,6 +116,19 @@ impl Mimes {
 
         if weight > known.0 {
             *known = (weight, mime.to_owned());
+        }
+
+        if is_ending {
+            let canonical = self.known_as(mime).to_owned();
+            let listed = self.endings_of.entry(canonical).or_default();
+
+            if let Some(existing) = listed.iter_mut().find(|(_, ending)| ending == name) {
+                if weight > existing.0 {
+                    existing.0 = weight;
+                }
+            } else {
+                listed.push((weight, name.to_owned()));
+            }
         }
     }
 
@@ -141,18 +174,26 @@ impl Mimes {
         )
     }
 
+    pub fn endings_of(&self, mime: &str) -> Vec<&str> {
+        self.endings_of
+            .get(self.known_as(mime))
+            .map(|endings| endings.iter().map(|(_, ending)| ending.as_str()).collect())
+            .unwrap_or_default()
+    }
+
     pub fn name_of(&self, mime: &str) -> String {
+        self.name_of_in(mime, &Person::here().languages)
+    }
+
+    pub fn name_of_in(&self, mime: &str, languages: &[String]) -> String {
+        let canonical = self.known_as(mime);
+
         self.folders
             .iter()
-            .filter_map(|folder| fs::read_to_string(folder.join(format!("{mime}.xml"))).ok())
-            .find_map(|text| {
-                let start = text.find("<comment>")? + "<comment>".len();
-                let name = text[start..].split('<').next()?;
-
-                Some(name.replace("&amp;", "&"))
-            })
+            .filter_map(|folder| fs::read_to_string(folder.join(format!("{canonical}.xml"))).ok())
+            .find_map(|text| comment_in(&text, languages))
             .map_or_else(
-                || mime.to_owned(),
+                || canonical.to_owned(),
                 |name| {
                     let mut letters = name.chars();
 
@@ -165,6 +206,12 @@ impl Mimes {
 
     pub fn known_as<'a>(&'a self, mime: &'a str) -> &'a str {
         self.aliases.get(mime).map_or(mime, String::as_str)
+    }
+
+    pub fn aliases_of(&self, mime: &str) -> &[String] {
+        self.aliases_of
+            .get(self.known_as(mime))
+            .map_or(&[], Vec::as_slice)
     }
 
     pub fn icons_of(&self, mime: &str) -> Vec<String> {
@@ -201,6 +248,87 @@ impl Mimes {
 
         lineage
     }
+}
+
+fn comment_in(text: &str, languages: &[String]) -> Option<String> {
+    let mut best: Option<(usize, &str)> = None;
+    let mut fallback: Option<&str> = None;
+    let mut rest = text;
+
+    while let Some(at) = rest.find("<comment") {
+        let after = &rest[at + "<comment".len()..];
+        let Some(end_tag) = after.find('>') else {
+            break;
+        };
+
+        let attrs = &after[..end_tag];
+        let body = &after[end_tag + 1..];
+        let Some(close) = body.find("</comment>") else {
+            break;
+        };
+
+        let value = body[..close].trim();
+
+        rest = &body[close + "</comment>".len()..];
+
+        if attrs.is_empty() {
+            if fallback.is_none() && !value.is_empty() {
+                fallback = Some(value);
+            }
+
+            continue;
+        }
+
+        if !attrs.starts_with(char::is_whitespace) {
+            continue;
+        }
+
+        if let Some(lang) = xml_lang_in(attrs)
+            && let Some(rank) = languages
+                .iter()
+                .position(|wanted| same_language(wanted, lang))
+            && best.is_none_or(|(best_rank, _)| rank < best_rank)
+            && !value.is_empty()
+        {
+            best = Some((rank, value));
+        }
+    }
+
+    best.map(|(_, value)| value).or(fallback).map(unescaped)
+}
+
+fn xml_lang_in(attrs: &str) -> Option<&str> {
+    let after = attrs.split("xml:lang=").nth(1)?;
+    let quote = after.chars().next().filter(|&ch| ch == '"' || ch == '\'')?;
+
+    let rest = &after[quote.len_utf8()..];
+    let end = rest.find(quote)?;
+
+    Some(&rest[..end])
+}
+
+fn same_language(first: &str, second: &str) -> bool {
+    let normalize = |ch: char| {
+        if ch == '-' {
+            '_'
+        } else {
+            ch.to_ascii_lowercase()
+        }
+    };
+
+    first.len() == second.len()
+        && first
+            .chars()
+            .zip(second.chars())
+            .all(|(a, b)| normalize(a) == normalize(b))
+}
+
+fn unescaped(text: &str) -> String {
+    text.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
 }
 
 fn of_what_it_holds(start: &[u8]) -> &'static str {
@@ -309,5 +437,92 @@ mod tests {
         assert_eq!(of_what_it_holds(&"ü".as_bytes()[..1]), "text/plain");
         assert_eq!(of_what_it_holds(b"a\0b"), "application/octet-stream");
         assert_eq!(of_what_it_holds(b""), "text/plain");
+    }
+
+    #[test]
+    fn endings_of_a_type_follow_their_weight_and_merge_aliases() {
+        let folder = env::temp_dir().join(format!(
+            "vde-mimes-endings-{}-{:?}",
+            process::id(),
+            thread::current().id()
+        ));
+
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("aliases"),
+            "image/x-png image/png\napplication/x-pdf application/pdf\n",
+        )
+        .unwrap();
+        fs::write(
+            folder.join("globs2"),
+            "50:image/jpeg:*.jpg\n\
+             50:image/jpeg:*.jpeg\n\
+             60:image/jpeg:*.jpe\n\
+             40:image/jpeg:*.jfif\n\
+             50:image/x-png:*.png\n\
+             50:image/png:*.png\n\
+             80:image/png:*.apng\n\
+             50:application/x-pdf:*.pdf\n",
+        )
+        .unwrap();
+
+        let mimes = Mimes::within(std::slice::from_ref(&folder));
+
+        assert_eq!(
+            mimes.endings_of("image/jpeg"),
+            [".jpe", ".jpg", ".jpeg", ".jfif"]
+        );
+        assert_eq!(mimes.endings_of("image/png"), [".apng", ".png"]);
+        assert_eq!(mimes.endings_of("image/x-png"), [".apng", ".png"]);
+        assert_eq!(mimes.endings_of("application/pdf"), [".pdf"]);
+        assert!(mimes.endings_of("application/octet-stream").is_empty());
+
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_name_follows_the_persons_language_and_falls_back_to_english() {
+        let folder = env::temp_dir().join(format!(
+            "vde-mimes-lang-{}-{:?}",
+            process::id(),
+            thread::current().id()
+        ));
+
+        fs::create_dir_all(folder.join("image")).unwrap();
+        fs::write(folder.join("aliases"), "image/x-png image/png\n").unwrap();
+        fs::write(
+            folder.join("image/png.xml"),
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
+             <mime-type xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\" type=\"image/png\">\n\
+               <comment>PNG image</comment>\n\
+               <comment xml:lang=\"de\">PNG-Bild</comment>\n\
+               <comment xml:lang=\"pt-BR\">imagem PNG &amp; alfa</comment>\n\
+               <comment xml:lang=\"pl\">obraz PNG</comment>\n\
+             </mime-type>\n",
+        )
+        .unwrap();
+
+        let mimes = Mimes::within(std::slice::from_ref(&folder));
+        let in_lang = |langs: &[&str]| {
+            let langs: Vec<String> = langs.iter().map(|lang| (*lang).to_owned()).collect();
+
+            mimes.name_of_in("image/png", &langs)
+        };
+
+        assert_eq!(in_lang(&["de_DE", "de"]), "PNG-Bild");
+        assert_eq!(in_lang(&["pt_BR", "pt"]), "Imagem PNG & alfa");
+        assert_eq!(in_lang(&["pl_PL", "pl"]), "Obraz PNG");
+        assert_eq!(in_lang(&["fr_FR", "fr"]), "PNG image");
+        assert_eq!(in_lang(&[]), "PNG image");
+        assert_eq!(
+            mimes.name_of_in("image/x-png", &["de".to_owned()]),
+            "PNG-Bild"
+        );
+        assert_eq!(
+            mimes.name_of_in("model/stl", &["de".to_owned()]),
+            "model/stl"
+        );
+
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

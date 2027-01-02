@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="vde_shell_v1">
-  <interface name="vde_shell_v1" version="11">
+  <interface name="vde_shell_v1" version="12">
     <description summary="places the parts of the desktop shell">
       Offered only to the processes the session started as parts of the shell. Each part is a client of its
       own, and one that goes away takes nothing with it but its own surfaces.
@@ -263,6 +263,24 @@
         One that asks later takes the place of the one before.
       </description>
       <arg name="id" type="new_id" interface="vde_press_v1"/>
+    </request>
+    <request name="on_battery" since="12">
+      <description summary="tells the compositor whether the computer runs on battery"/>
+      <arg name="on_battery" type="uint"/>
+    </request>
+  </interface>
+  <interface name="vde_window_actions_v1" version="1">
+    <description summary="window stacking actions a client may ask for its own windows">
+      Lets any client lower or toggle always-on-top on one of its own toplevel windows.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="send_behind">
+      <description summary="sends a window of this client behind the others"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+    <request name="toggle_on_top">
+      <description summary="keeps a window of this client on top or lets it back down"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
     </request>
   </interface>
   <interface name="vde_press_v1" version="1">

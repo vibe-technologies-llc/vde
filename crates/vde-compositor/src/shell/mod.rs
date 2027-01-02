@@ -123,6 +123,7 @@ use vde_protocol::{
         vde_film_frames_v1::VdeFilmFramesV1, vde_hands_v1::VdeHandsV1, vde_knobs_v1::VdeKnobsV1,
         vde_lookout_v1::VdeLookoutV1, vde_macros_v1::VdeMacrosV1, vde_passes_v1::VdePassesV1,
         vde_regions_v1::VdeRegionsV1, vde_shell_v1::VdeShellV1,
+        vde_window_actions_v1::VdeWindowActionsV1,
     },
     session_management::server::xdg_session_manager_v1::XdgSessionManagerV1,
     x11::server::vde_x11_v1::VdeX11V1,
@@ -299,7 +300,7 @@ pub use self::{
     drawn::{Drawn, Gpu},
     filling::Stale,
     flashing::Flashed,
-    frames::{Bars, Frame, Order, Piece, Round},
+    frames::{BarClicks, Bars, Frame, Order, Piece, Round},
     gamma::Table,
     heads::{Head, HeadMode, HeadShown},
     headsets::HeadsetsOf,
@@ -566,7 +567,7 @@ impl Shell {
         const ASKING: u32 = 3;
         const MACROS: u32 = 1;
         const PASSES: u32 = 2;
-        const SHELL: u32 = 11;
+        const SHELL: u32 = 12;
         const LOOKOUT: u32 = 6;
         const REGIONS: u32 = 2;
         const IDLE: u32 = 2;
@@ -624,6 +625,7 @@ impl Shell {
         offering.offer::<ZwlrOutputPowerManagerV1>(&handle, INHIBITS);
         offering.offer::<ZwlrGammaControlManagerV1>(&handle, INHIBITS);
         offering.offer::<VdeShellV1>(&handle, SHELL);
+        offering.offer::<VdeWindowActionsV1>(&handle, 1);
         offering.offer::<VdeAskingV1>(&handle, ASKING);
         offering.offer::<VdeHandsV1>(&handle, PARTS);
         offering.offer::<VdeMacrosV1>(&handle, MACROS);

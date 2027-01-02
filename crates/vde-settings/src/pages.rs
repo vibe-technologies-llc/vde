@@ -178,6 +178,7 @@ pub fn depth_of(page: Page, app: &SettingsApp) -> Option<&'static str> {
         Page::Macros => Some(app.macros.depth()),
         Page::Printers => Some(app.printers.depth()),
         Page::Phones => Some(app.phones.depth()),
+        Page::Defaults => app.defaults.depth(),
         _ => None,
     }
 }
@@ -191,6 +192,7 @@ pub fn head_of(page: Page, app: &SettingsApp) -> Element<Message> {
         Page::Macros => macros::head(app),
         Page::Printers => printers::head(&app.printers),
         Page::Phones => phones::head(&app.phones),
+        Page::Defaults => app.defaults.is_deeper().then(defaults::by_type_head),
         _ => None,
     };
     let end = || match page {

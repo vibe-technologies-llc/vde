@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use vde_config::TitleBarClick;
 use vde_core::{Edge, Modifiers};
 use vde_wayland::{LINES_A_NOTCH, PIXELS_A_LINE, Pointed, PointerButton, PointerShape};
 use vde_widgets::{Answer, Menu, Panel, Part, Picked, Rect, TabId, named};
@@ -1666,6 +1667,18 @@ impl<A: App> Face<A> {
         }
     }
 
+    fn on_bar_click(&mut self, action: TitleBarClick, now: Instant) {
+        match action {
+            TitleBarClick::Maximize => self.wish(Wish::Maximize),
+            TitleBarClick::Minimize => self.wish(Wish::Minimize),
+            TitleBarClick::SendBehind => self.wish(Wish::SendBehind),
+            TitleBarClick::StayOnTop => self.wish(Wish::StayOnTop),
+            TitleBarClick::Close => self.asks_to_close(now),
+            TitleBarClick::Menu => self.wish(Wish::ShowTheMenu),
+            TitleBarClick::Nothing => {}
+        }
+    }
+
     fn press_the_chrome(
         &mut self,
         part: Part,
@@ -1675,8 +1688,19 @@ impl<A: App> Face<A> {
         now: Instant,
     ) {
         match (part, button) {
-            (Part::Empty, PointerButton::Left) if is_again => self.wish(Wish::Maximize),
+            (Part::Empty, PointerButton::Left) if is_again => {
+                self.on_bar_click(self.windows.double_click, now);
+            }
+
             (Part::Empty, PointerButton::Left) => self.wish(Wish::Move),
+
+            (Part::Empty, PointerButton::Middle) => {
+                self.on_bar_click(self.windows.middle_click, now);
+            }
+
+            (Part::Empty, PointerButton::Right) => {
+                self.on_bar_click(self.windows.right_click, now);
+            }
 
             (Part::Icon, PointerButton::Left) if self.app.about().is_some() => {
                 if !self.has_just_closed_the_menu_of_the_program(now) {
@@ -1690,8 +1714,9 @@ impl<A: App> Face<A> {
                 }
             }
 
-            (Part::Icon, PointerButton::Left)
-            | (Part::Empty | Part::Icon, PointerButton::Right) => self.wish(Wish::ShowTheMenu),
+            (Part::Icon, PointerButton::Left | PointerButton::Right) => {
+                self.wish(Wish::ShowTheMenu);
+            }
 
             (Part::Tab(tab), PointerButton::Left) => {
                 let left = self

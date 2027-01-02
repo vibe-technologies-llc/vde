@@ -917,3 +917,11 @@ fn an_image_being_written_takes_the_page_of_its_drive_and_tells_which_half_it_is
     assert!(drawn(&window).contains("32 GB of 64 GB"));
     assert!(drawn(&window).contains("Read speed"));
 }
+
+#[test]
+fn disks_views_pass_the_window_check() {
+    let mut window = window();
+
+    window.is_sized(960, 640);
+    window.check().assert_clean();
+}

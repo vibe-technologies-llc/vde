@@ -399,3 +399,60 @@ fn a_part_can_put_the_screens_to_rest_and_wake_them_again() {
 
     assert!(!desk.shell.is_at_rest());
 }
+
+#[test]
+fn screens_darken_at_the_battery_or_power_time_with_ten_seconds_grace_when_unplugged() {
+    let mut desk = Desk::new();
+
+    let mut part = desk.let_in(PART);
+
+    desk.shell.rests_after(Some(Duration::from_secs(600)));
+    desk.shell
+        .rests_after_on_battery(Some(Duration::from_secs(120)));
+
+    desk.shell.time_is(Duration::from_secs(0));
+    desk.shell.someone_is_here(Duration::from_secs(0));
+
+    desk.shell.time_is(Duration::from_secs(300));
+
+    assert!(!desk.shell.is_at_rest());
+
+    part.global::<VdeShellV1>().on_battery(1);
+    desk.talk(&mut part);
+
+    assert!(!desk.shell.is_at_rest());
+
+    desk.shell.time_is(Duration::from_secs(309));
+
+    assert!(!desk.shell.is_at_rest());
+
+    desk.shell.time_is(Duration::from_secs(310));
+
+    assert!(desk.shell.is_at_rest());
+
+    part.global::<VdeShellV1>().on_battery(0);
+    desk.talk(&mut part);
+
+    assert!(!desk.shell.is_at_rest());
+
+    desk.shell.time_is(Duration::from_secs(599));
+
+    assert!(!desk.shell.is_at_rest());
+
+    desk.shell.time_is(Duration::from_secs(600));
+
+    assert!(desk.shell.is_at_rest());
+
+    desk.shell.someone_is_here(Duration::from_secs(700));
+    desk.shell.time_is(Duration::from_secs(760));
+    part.global::<VdeShellV1>().on_battery(1);
+    desk.talk(&mut part);
+
+    desk.shell.time_is(Duration::from_secs(819));
+
+    assert!(!desk.shell.is_at_rest());
+
+    desk.shell.time_is(Duration::from_secs(820));
+
+    assert!(desk.shell.is_at_rest());
+}

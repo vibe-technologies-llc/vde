@@ -276,14 +276,19 @@ fn filters(now: Colours) -> Element<Message> {
                 colours,
             );
 
-            scenes::pick(
+            let pick = scenes::pick(
                 short(),
                 TALL,
                 colours == now,
                 change.into(),
                 move |within, on| draw_a_filter(colours, within, on),
-            )
-            .told(name())
+            );
+
+            if name() == short() {
+                pick
+            } else {
+                pick.told(name())
+            }
         })
         .collect();
 
@@ -452,11 +457,15 @@ fn told(name: &str, how: &str) -> Row {
     Row::of(
         name,
         how,
-        Element::row(vec![
-            Element::text(name),
-            Element::Spread,
-            Element::toned(how, Tone::Faint),
-        ]),
+        vde_toolkit::Area::of(
+            format!("ease:{name}"),
+            Element::row(vec![
+                Element::text(name),
+                Element::Spread,
+                Element::toned(how, Tone::Faint),
+            ]),
+        )
+        .into(),
     )
 }
 

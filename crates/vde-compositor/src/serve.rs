@@ -1425,7 +1425,8 @@ impl Server {
 
         shell.has_tablets(&self.settings.tablets);
         shell.has_touchscreens(&self.settings.touchscreens);
-        shell.rests_after(self.settings.rest.darkens());
+        shell.rests_after(self.settings.rest.darkens_on(false));
+        shell.rests_after_on_battery(self.settings.rest.darkens_on(true));
         shell.locks_when_left(self.settings.rest.locks_when_left);
         shell.repeats(self.settings.keyboard.repeats());
         shell.is_typed_into_by(
@@ -1464,6 +1465,12 @@ impl Server {
             self.settings.ease.magnifier,
             [line.red, line.green, line.blue].map(|part| f32::from(part) / 255.0),
         );
+
+        shell.bar_clicks(crate::shell::BarClicks {
+            double_click: self.settings.windows.double_click,
+            middle_click: self.settings.windows.middle_click,
+            right_click: self.settings.windows.right_click,
+        });
 
         if let Some(graphics) = self.graphics.first() {
             shell.has_bars(Bars {

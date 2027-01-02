@@ -311,3 +311,62 @@ fn every_state_is_drawn_in_other_accents() {
     draws("orange-light", Appearance::Light, 1.0, Accent::Orange);
     draws("grey", Appearance::Dark, 1.0, Accent::Grey);
 }
+
+#[test]
+fn space_window_passes_the_window_check() {
+    let snapshot = home();
+    let root = snapshot.root_path.clone();
+
+    let app = SpaceApp::imagined(root, PathBuf::from("/home/person"), snapshot);
+    let mut window = Offscreen::of(
+        app,
+        &Settings::default(),
+        vde_toolkit::widgets::Measure::like(1.0, 8.0, 17.0),
+    );
+
+    let exceptions = [
+        vde_toolkit::Exception {
+            kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+            words: "Vid…",
+            reason: "ring-chart wedge label is bounded by arc geometry; full name is in the sidebar list",
+        },
+        vde_toolkit::Exception {
+            kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+            words: "Proje…",
+            reason: "ring-chart wedge label is bounded by arc geometry; full name is in the sidebar list",
+        },
+        vde_toolkit::Exception {
+            kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+            words: "Gam…",
+            reason: "ring-chart wedge label is bounded by arc geometry; full name is in the sidebar list",
+        },
+        vde_toolkit::Exception {
+            kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+            words: "42 …",
+            reason: "ring-chart wedge size is bounded by arc geometry; full size is in the sidebar list",
+        },
+        vde_toolkit::Exception {
+            kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+            words: "vde-…",
+            reason: "ring-chart outer wedge label is bounded by arc geometry; full name is shown on focus/hover",
+        },
+        vde_toolkit::Exception {
+            kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+            words: "264…",
+            reason: "ring-chart center summary is bounded by inner circle radius; total is shown in header",
+        },
+        vde_toolkit::Exception {
+            kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+            words: "482 GB…",
+            reason: "ring-chart center summary is bounded by inner circle radius; total is shown in header",
+        },
+        vde_toolkit::Exception {
+            kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+            words: "Largest item…",
+            reason: "sidebar section heading beside fixed-width ring chart at 200% text size",
+        },
+    ];
+
+    window.is_sized(960, 640);
+    window.check_with(&exceptions).assert_clean();
+}

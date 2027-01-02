@@ -125,6 +125,7 @@ fn many_missed() -> Missed {
     Missed {
         count: 100,
         notices: notices.collect(),
+        quiet_suppressed_until: 0,
     }
 }
 

@@ -146,6 +146,7 @@ impl Scene<'_> {
         bar.says(Message::Missed(missed::Asked::Heard(Some(Missed {
             count,
             notices: Vec::new(),
+            quiet_suppressed_until: 0,
         }))));
     }
 

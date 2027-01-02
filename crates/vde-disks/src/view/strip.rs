@@ -143,20 +143,24 @@ impl Segment {
 
         let wear = *on.wear;
         let round = on.of(ROUND);
-        let (ink, quiet, lit, strength) = if self.is_chosen {
+        let is_high = wear.is_in_high_contrast;
+        let needed = wear.promised_letter();
+        let scale_fill = if is_high { 0.45 } else { 1.0 };
+
+        let (mut ink, mut quiet, lit, strength) = if self.is_chosen {
             (
                 wear.accent_ink,
                 wear.accent_ink,
                 wear.accent,
-                USED_OF_THE_CHOSEN,
+                USED_OF_THE_CHOSEN * scale_fill,
             )
         } else {
-            (wear.text, wear.faint, wear.text, USED)
+            (wear.text, wear.faint, wear.text, USED * scale_fill)
         };
         let ground = match (self.is_chosen, &self.hatched) {
-            (true, _) => mixed(wear.ground, wear.accent, CHOSEN),
+            (true, _) => mixed(wear.ground, wear.accent, CHOSEN * scale_fill),
             (false, Some(_)) => wear.bar,
-            (false, None) => mixed(wear.ground, wear.text, RAISED),
+            (false, None) => mixed(wear.ground, wear.text, RAISED * scale_fill),
         };
 
         if self.lies_on_nothing {
@@ -166,7 +170,7 @@ impl Segment {
                 RAISED / 2.0
             } else {
                 RAISED
-            };
+            } * scale_fill;
 
             on.faded(
                 rect,
@@ -193,6 +197,22 @@ impl Segment {
         }
 
         let behind = mixed(ground, lit, if share > 0.3 { strength } else { 0.0 });
+        let filled = mixed(ground, lit, strength);
+
+        if is_high
+            || vde_toolkit::theme::contrast(ink, behind) < needed
+            || vde_toolkit::theme::contrast(ink, filled) < needed
+        {
+            ink = wear.text;
+        }
+
+        if is_high
+            || vde_toolkit::theme::contrast(quiet, behind) < needed
+            || vde_toolkit::theme::contrast(quiet, filled) < needed
+        {
+            quiet = wear.text;
+        }
+
         let named = on.measure.width_as(Letters::Plain, true, &self.name);
         let least = on.of(if self.hatched.is_some() {
             BESIDE_AT_LEAST
@@ -204,6 +224,7 @@ impl Segment {
 
         if beside < least {
             on.middle(rect, &self.number, Ink::of(quiet, behind).small());
+            on.cut.push((rect, format!("{}\n{}", self.name, self.size)));
             return;
         }
 
@@ -213,8 +234,10 @@ impl Segment {
             width: room,
             ..first
         };
+        let name_ink = Ink::of(ink, behind).bold();
 
-        on.left(first, &self.name, Ink::of(ink, behind).bold());
+        on.left(first, &self.name, name_ink);
+        on.tell_if_cut(first, &self.name, name_ink);
 
         let (lock, before) = (on.of(LOCK), on.of(BEFORE_THE_LOCK));
 
@@ -234,8 +257,12 @@ impl Segment {
                 width: room,
                 ..second
             };
+            let size_ink = Ink::of(quiet, behind).small();
 
-            on.left(second, &self.size, Ink::of(quiet, behind).small());
+            on.left(second, &self.size, size_ink);
+            on.tell_if_cut(second, &self.size, size_ink);
+        } else {
+            on.cut.push((rect, format!("{}\n{}", self.name, self.size)));
         }
     }
 }
@@ -284,7 +311,7 @@ pub fn view(app: &Disks, disk: &Disk) -> View {
         .map(|(place, (stretch, laid))| {
             let is_chosen = chosen == Some(stretch.start);
             let segment = Segment::of(app, stretch, place, is_chosen, false);
-            let told = format!("{}\n{}", name_of(stretch), segment.size);
+            let spoken = format!("{}, {}", name_of(stretch), segment.size);
 
             let drawn = Element::Drawn(Drawn {
                 wide: None,
@@ -302,9 +329,9 @@ pub fn view(app: &Disks, disk: &Disk) -> View {
                 is_chosen,
                 means: Some(Message::ChoosesPiece(stretch.start)),
                 menu: Some(menu_of(app, disk, stretch)),
-                told: Some(told),
                 ..Area::of(format!("piece:{}", stretch.start), drawn)
             })
+            .called(spoken)
         })
         .collect();
 

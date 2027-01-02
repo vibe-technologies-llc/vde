@@ -656,3 +656,16 @@ fn an_emoji_of_one_letter_is_drawn_as_a_picture_and_goes_in_as_it_is() {
 
     assert_eq!(cell.as_a_picture(&cell.text), cell.text);
 }
+
+#[test]
+fn emoji_picker_passes_the_window_check() {
+    let trial = Trial::having_used(&["😀", "🚀", "☕"]);
+    let mut window = vde_toolkit::Offscreen::of(
+        trial.picker,
+        &Settings::default(),
+        Measure::like(1.0, 8.0, 17.0),
+    );
+
+    window.is_sized(420, 480);
+    window.check().assert_clean();
+}

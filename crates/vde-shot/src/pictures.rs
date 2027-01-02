@@ -789,3 +789,90 @@ fn a_color_that_is_picked_and_shown_is_drawn_to_look_at() {
         }
     }
 }
+
+#[test]
+fn shot_taker_passes_the_window_check() {
+    let settings = Settings::default();
+    let (says, _said) = channel();
+    let captured = Arc::new(captured());
+
+    let taker = Taker::over(
+        (0, captured),
+        Arc::new(Mutex::new(Selection::new(&settings.pictures))),
+        &settings.pictures,
+        says,
+        Others::default(),
+    );
+    let mut cover = Offscreen::of(taker, &settings, Measure::like(1.0, 8.0, 17.0));
+
+    cover.is_sized(SCREEN.width as u32, SCREEN.height as u32);
+    cover.check().assert_clean();
+}
+
+#[test]
+fn shot_color_picker_passes_the_window_check() {
+    let settings = Settings::default();
+    let measure = Measure::like(1.0, 8.0, 17.0);
+    let captured = captured();
+    let picture = captured.opened_picture();
+
+    let covers = Arc::new(Covers {
+        screens: captured.screens.clone(),
+        pictures: vec![picture],
+        light: Vec::new(),
+        hidden: Hidden::default(),
+    });
+    let (says, _said) = channel();
+    let aiming = Aiming::new(ColourSample::Five, Some(ColourFormat::Oklch));
+
+    let cover = Cover::over(
+        (0, covers),
+        Arc::new(Mutex::new(aiming)),
+        says,
+        cover::Others::default(),
+    );
+    let mut cover_window = Offscreen::of(cover, &settings, measure.clone());
+
+    cover_window.is_sized(SCREEN.width as u32, SCREEN.height as u32);
+    cover_window.says(cover::Message::Stroke(Stroke::Over {
+        across: 0.5,
+        down: 0.45,
+    }));
+
+    let exceptions = [
+        vde_toolkit::Exception {
+            kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+            words: "35% 0.0…",
+            reason: "cursor-following magnifying loupe readout is bounded by pixel grid width at 200% text size; full values are spoken and shown in Picked",
+        },
+        vde_toolkit::Exception {
+            kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+            words: "rgb 40, 6…",
+            reason: "cursor-following magnifying loupe readout is bounded by pixel grid width at 200% text size; full values are spoken and shown in Picked",
+        },
+    ];
+
+    cover_window.check_with(&exceptions).assert_clean();
+
+    let lilac = Colour::plain([0xc4, 0xa7, 0xe7]);
+    let lately = vec![
+        lilac,
+        Colour::plain([0x1f, 0x4e, 0x79]),
+        Colour::plain([0xe0, 0xb8, 0x72]),
+    ];
+
+    for is_unfolded in [false, true] {
+        let picked = Picked::of(lilac, ColourFormat::Hex, lately.clone())
+            .in_text_of(&settings)
+            .at((0.4, 0.2));
+        let mut window = Offscreen::of(picked, &settings, measure.clone());
+
+        window.is_sized(SCREEN.width as u32, SCREEN.height as u32);
+
+        if is_unfolded {
+            window.says(picked::Message::Unfold);
+        }
+
+        window.check().assert_clean();
+    }
+}

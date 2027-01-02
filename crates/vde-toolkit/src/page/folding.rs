@@ -536,7 +536,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     Rect::new(rect.x + before, line.bottom(), sides.control, height)
                 };
 
-                self.draw(control, at, named((who, "control")));
+                let control_who = named((who, "control"));
+
+                self.call(control_who, || Label::named(name.as_str()));
+                self.draw(control, at, control_who);
 
                 if let Some(end) = end {
                     let height = tall(end, sides.end, measure).min(line.height);

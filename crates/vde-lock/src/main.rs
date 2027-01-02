@@ -83,6 +83,7 @@ struct Lock {
     answer: Answer,
     has_caps_lock: bool,
     around: Around,
+    rest: vde_toolkit::config::Rest,
     layouts: Layouts,
     finger: Touched,
     security_key: KeyStands,
@@ -149,6 +150,7 @@ impl Lock {
             answer: Answer::Awaited,
             has_caps_lock: false,
             around: Around::default(),
+            rest: vde_toolkit::config::Rest::default(),
             layouts: Layouts::default(),
             finger: Touched::Silent,
             security_key: KeyStands::Silent,
@@ -459,8 +461,12 @@ impl App for Lock {
         self.around
             .hears_what_plays(settings.rest.shows_what_plays, &desk.post());
         self.layouts.follow(settings, &desk.post());
-        self.way.finger.is_wanted(&settings.rest);
-        self.way.security_key.is_rested_by(&settings.rest);
+        self.rest = settings.rest.clone();
+
+        let on_battery = self.around.is_on_battery();
+
+        self.way.finger.is_wanted(&self.rest, on_battery);
+        self.way.security_key.is_rested_by(&self.rest, on_battery);
     }
 
     fn draw_what_is_behind(&self, whole: Rect, on: &mut Sketch<'_>) {
@@ -593,7 +599,20 @@ impl App for Lock {
             Message::Told(now) => self.now = now,
             Message::Try => self.try_it(desk),
             Message::Shows => self.is_hidden = !self.is_hidden,
-            Message::Around(news) => self.around.take(news, &desk.post()),
+
+            Message::Around(news) => {
+                let is_battery = matches!(news, News::Battery(_));
+
+                self.around.take(news, &desk.post());
+
+                if is_battery {
+                    let on_battery = self.around.is_on_battery();
+
+                    self.way.finger.is_wanted(&self.rest, on_battery);
+                    self.way.security_key.is_rested_by(&self.rest, on_battery);
+                }
+            }
+
             Message::Hands(told) => self.keys.hears(told),
             Message::TurnsTheKeys => self.keys.shows(!self.keys.is_shown()),
 
@@ -968,7 +987,7 @@ mod tests {
 
             way.finger
                 .shows_on(move |touched| tells.send(touched).is_ok());
-            way.finger.is_wanted(&Rest::default());
+            way.finger.is_wanted(&Rest::default(), false);
 
             Self {
                 fprintd,
@@ -1387,7 +1406,7 @@ mod tests {
             ..Rest::default()
         };
 
-        fingered.way.finger.is_wanted(&off);
+        fingered.way.finger.is_wanted(&off, false);
         fingered.sees(Touched::Silent);
         fingered.fprintd.waits_for("Release", 1);
 
@@ -1410,9 +1429,9 @@ mod tests {
         }
 
         fingered.sees(Touched::NotThatOne);
-        fingered.way.finger.is_wanted(&off);
+        fingered.way.finger.is_wanted(&off, false);
         fingered.sees(Touched::Silent);
-        fingered.way.finger.is_wanted(&Rest::default());
+        fingered.way.finger.is_wanted(&Rest::default(), false);
         fingered.sees(Touched::Listening(Scan::Press));
         fingered.fprintd.touches("verify-no-match");
         fingered.sees(Touched::GivenUp);
@@ -1827,5 +1846,56 @@ mod tests {
         keyed.types_and_enters("2468", Message::TryPin);
         keyed.waits_to_open();
         keyed.soft.waits_to_be_asked(Asked::ToStop, 1);
+    }
+
+    #[test]
+    fn finger_and_security_key_follow_battery_and_power_screen_timeout() {
+        use vde_status::{Battery, Power};
+        use vde_toolkit::config::Settings;
+
+        use crate::around::News;
+
+        let mut settings = Settings::default();
+
+        settings.rest.darkens_after = 0;
+        settings.rest.darkens_after_on_battery = Some(2);
+
+        let (way, _opened, folder) = test_way("reader-battery", "exit 1");
+        let mut lock = Lock::new(way.clone(), None);
+        let mut desk = Desk::default();
+
+        lock.settled(&settings, &mut desk);
+
+        assert_eq!(way.finger.rests_after(), None);
+        assert_eq!(way.security_key.rests_after(), None);
+
+        lock.update(
+            Message::Around(News::Battery(Some(Battery {
+                share: 0.5,
+                power: Power::Drains,
+                lasts: None,
+            }))),
+            &mut desk,
+        );
+
+        assert_eq!(way.finger.rests_after(), Some(Duration::from_secs(60)));
+        assert_eq!(
+            way.security_key.rests_after(),
+            Some(Duration::from_secs(60))
+        );
+
+        lock.update(
+            Message::Around(News::Battery(Some(Battery {
+                share: 0.5,
+                power: Power::Fills,
+                lasts: None,
+            }))),
+            &mut desk,
+        );
+
+        assert_eq!(way.finger.rests_after(), None);
+        assert_eq!(way.security_key.rests_after(), None);
+
+        let _ = fs::remove_dir_all(folder);
     }
 }

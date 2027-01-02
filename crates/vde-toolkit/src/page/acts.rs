@@ -214,7 +214,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let ink = match (can_be_pressed, is_pointed) {
             (true, true) => wear.text,
             (true, false) => rest,
-            (false, _) => mixed(self.behind, rest, LEFT_WHEN_OFF),
+            (false, _) => wear.off,
         };
         let behind = if is_held {
             pressed(wear.raised, &wear)
@@ -228,7 +228,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             .glow(("tool", who), rect, wear.raised, radius, is_pointed);
         self.press(who, rect, wear.raised, radius, is_held);
 
-        if has_words {
+        let is_cut = if has_words {
             let sign = Rect {
                 x: rect.x + self.on.of(BESIDE_A_TOOL),
                 width: self.on.of(SIGN),
@@ -243,6 +243,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             self.draw_a_sign_that_answers(who, sign, (tool.icon, SIGN), (ink, behind), is_held);
             self.on.left(name, &tool.text, Ink::of(ink, behind));
+            self.on.measure.width_of(&tool.text) > name.width
         } else {
             self.draw_a_sign_that_answers(
                 who,
@@ -251,7 +252,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 (ink, behind),
                 is_held,
             );
-        }
+            false
+        };
 
         self.ring(who, rect);
         self.call(who, || Label::named(tool.text.as_str()));
@@ -263,7 +265,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         };
 
         self.target(who, owned, deed, tool.menu.clone());
-        self.tell_of_a_tool(tool, has_words);
+        self.tell_of_a_tool(tool, has_words && !is_cut);
     }
 
     fn above_its_menu(&self, rect: Rect) -> Rect {

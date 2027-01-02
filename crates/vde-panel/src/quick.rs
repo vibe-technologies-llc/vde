@@ -94,6 +94,7 @@ pub struct Seen<'a> {
     pub playing: &'a [Playing],
     pub faces: Option<&'a Faces>,
     pub is_quiet: bool,
+    pub quiet_about: String,
     pub stays_lit: bool,
     pub night: Night,
     pub now: Instant,
@@ -469,10 +470,10 @@ impl Quick {
                 }))
             }
 
-            QuickTile::Quiet => Some(Part::Switch(switched(
-                seen.is_quiet,
-                Message::Quiet(!seen.is_quiet),
-            ))),
+            QuickTile::Quiet => Some(Part::Switch(Switch {
+                about: seen.quiet_about.clone(),
+                ..switched(seen.is_quiet, Message::Quiet(!seen.is_quiet))
+            })),
 
             QuickTile::StaysLit => Some(Part::Switch(switched(
                 seen.stays_lit,
@@ -971,6 +972,7 @@ mod tests {
                 playing: &self.playing,
                 faces: None,
                 is_quiet: false,
+                quiet_about: String::new(),
                 stays_lit: false,
                 night: Night::Off,
                 now: self.now,

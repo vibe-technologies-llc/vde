@@ -871,6 +871,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         });
         self.target(who, whole, deed, spot.menu.clone());
 
+        if !spot.text.is_empty()
+            && self.on.measure.width_of(&spot.text) > row.width - self.on.of(32.0)
+            && let Some(target) = self.targets.last_mut()
+            && target.told.is_none()
+        {
+            target.told = Some(spot.text.clone());
+        }
+
         if let Some((icon, means)) = spot
             .end
             .as_ref()
@@ -1037,7 +1045,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 let who = named((who, line * per_line + place));
                 let is_pointed = self.is_pointed(part);
                 let (rest, ink) = match (is_chosen, is_pointed) {
-                    (true, _) => (track.tint, wear.accent_ink),
+                    (true, _) => (
+                        track.tint,
+                        wear.readable(wear.accent_ink, wear.text, track.tint),
+                    ),
+
                     (false, true) => (track.colour, wear.text),
                     (false, false) => (track.colour, wear.faint),
                 };
@@ -1131,15 +1143,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             }
         }
 
-        self.on.left(
-            Rect {
-                x: left,
-                width: (mark.x - left - self.on.of(BEFORE_THE_CHEVRON)).max(0.0),
-                ..rect
-            },
-            text,
-            Ink::of(wear.text, behind),
-        );
+        let words = Rect {
+            x: left,
+            width: (mark.x - left - self.on.of(BEFORE_THE_CHEVRON)).max(0.0),
+            ..rect
+        };
+
+        self.on.left(words, text, Ink::of(wear.text, behind));
+        self.tells_if_cut(named((who, "drop")), words, Size::Plain, false, text);
     }
 }
 

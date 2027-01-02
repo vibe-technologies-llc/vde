@@ -339,7 +339,7 @@ fn row(is_folded: bool, side: Side) -> View {
         is_chosen,
         means: Some(means),
         menu,
-        told: Some(name),
+        told: is_folded.then_some(name),
         ..Area::of(key, inner)
     }
     .into()

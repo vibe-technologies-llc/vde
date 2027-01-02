@@ -24,6 +24,7 @@ pub struct Sketch<'a> {
     pub composing: &'a str,
     pub typed_at: Option<Rect>,
     pub has_heavy_ring: bool,
+    pub cut: Vec<(Rect, String)>,
 }
 
 impl Ink {
@@ -64,6 +65,7 @@ impl<'a> Sketch<'a> {
             composing: "",
             typed_at: None,
             has_heavy_ring: false,
+            cut: Vec::new(),
         }
     }
 
@@ -223,6 +225,12 @@ impl<'a> Sketch<'a> {
 
     fn width_of(&self, text: &str, ink: Ink) -> f32 {
         self.measure.width_as(ink.size, ink.is_bold, text)
+    }
+
+    pub fn tell_if_cut(&mut self, rect: Rect, text: &str, ink: Ink) {
+        if self.measure.is_cut(ink.size, ink.is_bold, text, rect.width) {
+            self.cut.push((rect, text.to_owned()));
+        }
     }
 
     pub fn left(&mut self, rect: Rect, text: &str, ink: Ink) -> f32 {

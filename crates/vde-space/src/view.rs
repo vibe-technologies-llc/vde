@@ -303,7 +303,9 @@ fn pressed_row(
         least,
         is_chosen: app.is_chosen(&trail),
         menu: Some(menu),
-        told: Some(words::row_spoken(name, sized(bytes))),
+        told: app
+            .is_narrow()
+            .then(|| words::row_spoken(name, sized(bytes))),
         means: Some(Message::Press(trail.clone())),
         ..Area::of(key_of(&trail), inner)
     };

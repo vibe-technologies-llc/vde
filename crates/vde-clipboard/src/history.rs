@@ -1883,4 +1883,29 @@ mod tests {
 
         assert_eq!(clipboard.history.scrolled, 0.0);
     }
+
+    #[test]
+    fn clipboard_history_passes_the_window_check() {
+        let clipboard = Clipboard::words(&["Ferry leaves at seven", "https://example.com/ferry"]);
+        let mut window = vde_toolkit::Offscreen::of(
+            clipboard.history,
+            &vde_toolkit::config::Settings::default(),
+            vde_toolkit::widgets::Measure::like(1.0, 8.0, 17.0),
+        );
+        let exceptions = [
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Ferry leaves at s…",
+                reason: "user-copied clipboard text is single-line truncated in the picker popup",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "example.com/f…",
+                reason: "user-copied clipboard URL is single-line truncated in the picker popup",
+            },
+        ];
+
+        window.is_sized(520, 600);
+        window.check_with(&exceptions).assert_clean();
+    }
 }

@@ -184,16 +184,16 @@ fn other_row(app: &Calculator, place: usize, unit: Measured) -> View {
         .into(),
     );
 
-    let row = Area {
+    let row = Element::from(Area {
         around: (10.0, 0.0),
         least: 32.0,
         means: Some(Message::From(place)),
-        told: Some(words::in_unit(name, &number)),
         ..Area::of(format!("unit:{}", unit.name), Element::apart(10, items))
-    };
+    })
+    .called(words::in_unit(name, &number));
 
     Element::LookedAt(
         Rc::new(move |pointed| Message::PointedUnit(place, pointed)),
-        Box::new(row.into()),
+        Box::new(row),
     )
 }

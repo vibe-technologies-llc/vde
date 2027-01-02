@@ -79,9 +79,25 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
                     self.on.icon_within(at, SIGN, sign, ink, behind);
                     self.on.left(words, &sample.name, Ink::of(ink, behind));
+                    self.tells_if_cut(
+                        vde_widgets::named((who, "sample")),
+                        words,
+                        vde_widgets::Size::Plain,
+                        false,
+                        &sample.name,
+                    );
                 }
 
-                None => self.on.middle(below, &sample.name, Ink::of(ink, behind)),
+                None => {
+                    self.on.middle(below, &sample.name, Ink::of(ink, behind));
+                    self.tells_if_cut(
+                        vde_widgets::named((who, "sample")),
+                        below,
+                        vde_widgets::Size::Plain,
+                        false,
+                        &sample.name,
+                    );
+                }
             }
 
             self.ring(who, rect);

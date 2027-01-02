@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+jiff.workspace = true
 lewton.workspace = true
 opus-pure.workspace = true
 parking_lot.workspace = true
@@ -14,6 +15,7 @@ serde.workspace = true
 thiserror.workspace = true
 vde-apart.workspace = true
 vde-core.workspace = true
+vde-dates.workspace = true
 vde-kin.workspace = true
 vde-picture.workspace = true
 vde-programs.workspace = true

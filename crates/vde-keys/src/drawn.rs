@@ -240,8 +240,22 @@ impl Cap {
         match &self.label {
             Label::Nothing => {}
             Label::Letter(letter) => on.middle(rect, letter.encode_utf8(&mut [0; 4]), ink),
-            Label::Name(name) => on.middle(rect, name, ink.small()),
-            Label::Numbered(number) => on.middle(rect, &format!("F{number}"), ink.small()),
+
+            Label::Name(name) => {
+                let small = ink.small();
+
+                on.middle(rect, name, small);
+                on.tell_if_cut(rect, name, small);
+            }
+
+            Label::Numbered(number) => {
+                let text = format!("F{number}");
+                let small = ink.small();
+
+                on.middle(rect, &text, small);
+                on.tell_if_cut(rect, &text, small);
+            }
+
             Label::Sign(icon) => on.icon_within(rect, SIGN, *icon, colour, behind),
         }
 

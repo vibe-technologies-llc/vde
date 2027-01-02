@@ -264,6 +264,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             if let (Some(told), Some(target)) = (&area.told, self.targets.last_mut()) {
                 target.told = Some(told.clone());
             }
+        } else if let Some(told) = &area.told {
+            self.tell_at(who, rect, told.clone());
         }
 
         let (across, down) = (self.on.of(area.around.0), self.on.of(area.around.1));

@@ -1,5 +1,6 @@
-use vde_config::{Corner, Notifiers, OfDay};
-use vde_dates::Dates;
+use jiff::{ZonedDateTime, civil::Weekday as CivilWeekday};
+use vde_config::{Corner, Notifiers, OfDay, Weekday};
+use vde_dates::{Dates, is_quiet_at, quiet_hours_change_after};
 use vde_toolkit::{
     Element, Setting, Stroke, Tone,
     widgets::{Icon, Ink, Rect, Size, Sketch, mixed},
@@ -8,6 +9,7 @@ use vde_words::common;
 
 use crate::{
     Message, SettingsApp,
+    pages::times::Moment,
     scenes::Scene,
     sheet::{Change, Head, Reach, Row, Sheet, only_a_switch},
     words,
@@ -27,8 +29,10 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     );
 
     let quiet = quiet_row(sheet, app);
+    let quiet_hours = quiet_hours_rows(sheet, app);
 
     sheet.group("", vec![quiet]);
+    sheet.group("", quiet_hours);
 
     let corners = [
         (words::corner_top_left(), Corner::TopLeft),
@@ -145,6 +149,91 @@ fn quiet_row(sheet: &mut Sheet, app: &SettingsApp) -> Row {
         app.fold("do not disturb"),
         rows,
     )
+}
+
+fn quiet_hours_rows(sheet: &mut Sheet, app: &SettingsApp) -> Vec<Row> {
+    let about = quiet_hours_about(app, &ZonedDateTime::now());
+    let mut rows = vec![
+        sheet.switch(words::notifications_quiet_hours(), &about, |settings| {
+            &mut settings.notifications.quiet_hours.is_on
+        }),
+    ];
+
+    if app.settings.notifications.quiet_hours.is_on {
+        rows.push(Moment::QuietFrom.row(sheet, &app.settings));
+        rows.push(Moment::QuietUntil.row(sheet, &app.settings));
+        rows.push(quiet_days_row(app));
+    }
+
+    rows
+}
+
+fn quiet_hours_about(app: &SettingsApp, now: &ZonedDateTime) -> String {
+    let hours = &app.settings.notifications.quiet_hours;
+
+    if is_quiet_at(hours, now)
+        && let Some(until) = quiet_hours_change_after(hours, now)
+    {
+        let dates = Dates::of_the_person(app.settings.time.hours);
+        let time = until.to_zoned_datetime(now.time_zone().clone()).time();
+
+        return words::notifications_quiet_hours_active(dates.time(time));
+    }
+
+    words::notifications_quiet_hours_about().to_owned()
+}
+
+fn quiet_days_row(app: &SettingsApp) -> Row {
+    let time = app.settings.time;
+    let dates = Dates::of_the_person(time.hours).beginning_on(time.week_begins);
+    let begins = dates.begins_on();
+    let chosen = &app.settings.notifications.quiet_hours.days;
+
+    let options = (0..7)
+        .map(|offset| {
+            let civil = begins.wrapping_add(offset);
+            let day = from_civil_weekday(civil);
+            let is_chosen = chosen.contains(&day);
+            let means = Change::by(move |settings| {
+                let days = &mut settings.notifications.quiet_hours.days;
+
+                if days.contains(&day) {
+                    days.retain(|kept| *kept != day);
+                } else {
+                    days.push(day);
+                }
+            });
+
+            (
+                dates.short_name_of_the_day(civil).to_owned(),
+                is_chosen,
+                means.into(),
+            )
+        })
+        .collect();
+
+    Row::of(
+        words::notifications_quiet_days(),
+        "",
+        Element::setting(
+            words::notifications_quiet_days(),
+            "",
+            Setting::Several { options },
+            None,
+        ),
+    )
+}
+
+const fn from_civil_weekday(day: CivilWeekday) -> Weekday {
+    match day {
+        CivilWeekday::Monday => Weekday::Monday,
+        CivilWeekday::Tuesday => Weekday::Tuesday,
+        CivilWeekday::Wednesday => Weekday::Wednesday,
+        CivilWeekday::Thursday => Weekday::Thursday,
+        CivilWeekday::Friday => Weekday::Friday,
+        CivilWeekday::Saturday => Weekday::Saturday,
+        CivilWeekday::Sunday => Weekday::Sunday,
+    }
 }
 
 fn place_of(corner: Corner, within: Rect, size: (f32, f32), on: &Sketch<'_>) -> Rect {
@@ -376,7 +465,7 @@ mod tests {
     use vde_config::{Notifiers, Settings};
     use vde_toolkit::{Element, Setting};
 
-    use super::{fill, programs_of};
+    use super::{CivilWeekday, Dates, fill, programs_of, quiet_days_row};
     use crate::{Message, SettingsApp, sheet::Body};
 
     #[test]
@@ -452,5 +541,70 @@ mod tests {
                 assert!(!settings.notifications.is_silenced("Chat"));
             }
         }
+    }
+
+    #[test]
+    fn the_days_of_the_quiet_hours_begin_on_the_first_day_of_the_week() {
+        use vde_config::WeekBegins;
+
+        for (begins, first) in [
+            (WeekBegins::Monday, CivilWeekday::Monday),
+            (WeekBegins::Sunday, CivilWeekday::Sunday),
+            (WeekBegins::Saturday, CivilWeekday::Saturday),
+        ] {
+            let mut app = SettingsApp::default();
+
+            app.settings.time.week_begins = begins;
+
+            let Element::Setting {
+                control: Setting::Several { options },
+                ..
+            } = quiet_days_row(&app).element
+            else {
+                panic!("the days are several choices");
+            };
+
+            let name = Dates::of_the_person(app.settings.time.hours).short_name_of_the_day(first);
+
+            assert_eq!(options.len(), 7);
+            assert_eq!(options[0].0, name);
+        }
+    }
+
+    #[test]
+    fn quiet_hours_row_says_when_quiet_hours_are_active_now() {
+        use jiff::{Timestamp, tz::TimeZone};
+        use vde_config::{Hours, OfDay, QuietHours, Weekday};
+
+        use super::quiet_hours_about;
+
+        let mut settings = Settings::default();
+
+        settings.time.hours = Hours::TwentyFour;
+        settings.notifications.quiet_hours = QuietHours {
+            is_on: true,
+            from: OfDay::at(22, 0),
+            until: OfDay::at(7, 0),
+            days: Weekday::ALL.to_vec(),
+        };
+
+        let app = SettingsApp {
+            settings,
+            ..SettingsApp::default()
+        };
+        let during = "2026-05-01T23:00:00Z"
+            .parse::<Timestamp>()
+            .unwrap()
+            .to_zoned_datetime(TimeZone::UTC);
+        let outside = "2026-05-01T12:00:00Z"
+            .parse::<Timestamp>()
+            .unwrap()
+            .to_zoned_datetime(TimeZone::UTC);
+
+        assert_eq!(quiet_hours_about(&app, &during), "Active until 07:00");
+        assert_eq!(
+            quiet_hours_about(&app, &outside),
+            "Silence non-urgent notifications on a schedule"
+        );
     }
 }

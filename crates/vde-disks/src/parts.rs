@@ -133,13 +133,18 @@ pub fn pair(name: &str, value: &str, (tone, is_bold): (Tone, bool)) -> View {
 
             let (faint, ink, behind) = (on.wear.faint, colour_of(tone, on.wear), on.wear.ground);
 
-            let taken = on.right(rect, &value, Ink::of(ink, behind).bold_if(is_bold));
+            let value_ink = Ink::of(ink, behind).bold_if(is_bold);
+
+            let taken = on.right(rect, &value, value_ink);
             let left = Rect {
                 width: (rect.width - taken - on.of(BETWEEN)).max(0.0),
                 ..rect
             };
+            let name_ink = Ink::of(faint, behind);
 
-            on.left(left, &name, Ink::of(faint, behind));
+            on.tell_if_cut(rect, &value, value_ink);
+            on.left(left, &name, name_ink);
+            on.tell_if_cut(left, &name, name_ink);
         }),
     })
     .spoken(said)

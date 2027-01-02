@@ -350,6 +350,7 @@ mod tests {
         Captures {
             asks: true,
             programs: [(program.to_owned(), may)].into(),
+            recordings: None,
         }
     }
 

@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, sync::Arc, thread};
 
-use jiff::ZonedDateTime;
-use vde_config::Hours;
+use jiff::{ZonedDateTime, civil::Weekday};
+use vde_config::{Hours, WeekBegins};
 use vde_dates::Dates;
 use vde_status::{Asks, Region, RegionDeed, Served, region};
 use vde_toolkit::{Area, Desk, Drops, Element, Ground, Leaf, Post, Setting, in_a_card};
@@ -294,17 +294,39 @@ fn fill_at(sheet: &mut Sheet, app: &SettingsApp, now: &ZonedDateTime) {
         })
         .collect();
 
-    let begins = is_heard.then(|| {
-        let region = Dates::in_the_region(&page.written_as(Written::Dates), hours);
+    let region = Dates::in_the_region(&page.written_as(Written::Dates), hours);
+    let dates = Dates::of_the_person(hours);
 
-        Dates::of_the_person(hours).name_of_the_day(region.begins_on())
-    });
-    let first_day = row(
+    let default_day = if is_heard {
+        words::region_first_day_default(dates.name_of_the_day(region.begins_on()))
+    } else {
+        words::region_as_the_language().to_owned()
+    };
+    let days = [
+        (Weekday::Monday, WeekBegins::Monday),
+        (Weekday::Tuesday, WeekBegins::Tuesday),
+        (Weekday::Wednesday, WeekBegins::Wednesday),
+        (Weekday::Thursday, WeekBegins::Thursday),
+        (Weekday::Friday, WeekBegins::Friday),
+        (Weekday::Saturday, WeekBegins::Saturday),
+        (Weekday::Sunday, WeekBegins::Sunday),
+    ];
+
+    let first_day_options: Vec<(String, WeekBegins)> =
+        std::iter::once((default_day, WeekBegins::Language))
+            .chain(
+                days.into_iter()
+                    .map(|(day, chosen)| (dates.name_of_the_day(day).to_owned(), chosen)),
+            )
+            .collect();
+    let mut first_day = sheet.drops(
         words::region_first_day(),
-        (words::region_first_day_about().to_owned(), String::new()),
-        Setting::Told(begins.unwrap_or_default().to_owned()),
+        words::region_first_day_about(),
+        first_day_options,
+        |settings| &mut settings.time.week_begins,
     );
 
+    first_day.about = format!("{} {}", first_day.about, words::region_search());
     rows.insert(3, first_day);
     sheet.group(if is_heard { "" } else { words::region() }, rows);
 
@@ -396,10 +418,10 @@ mod tests {
         civil::{self, Weekday},
         tz::TimeZone,
     };
-    use vde_config::{Hours, Settings};
+    use vde_config::{Hours, Settings, WeekBegins};
     use vde_dates::Dates;
     use vde_status::{Region, RegionDeed};
-    use vde_toolkit::{Element, Setting};
+    use vde_toolkit::{Drops, Element, Setting};
     use vde_words::Language;
 
     use super::{Offered, Regions, Written, fill_at};
@@ -491,8 +513,14 @@ mod tests {
             ("Letter, 216 \u{d7} 279 mm", "System default")
         );
         assert_eq!(
-            row("First day of the week").1,
-            Dates::of_the_person(Hours::TwentyFour).name_of_the_day(Weekday::Sunday)
+            row("First day of the week"),
+            (
+                words::region_first_day_about(),
+                words::region_first_day_default(
+                    Dates::of_the_person(Hours::TwentyFour).name_of_the_day(Weekday::Sunday)
+                )
+                .as_str()
+            )
         );
         assert_eq!(notes, ["Takes effect in apps after you log in again."]);
     }
@@ -549,14 +577,98 @@ mod tests {
         fill_at(&mut sheet, &app, &ZonedDateTime::now());
 
         assert!(sheet.groups.iter().all(|group| match &group.body {
-            Body::Rows(rows) => rows.iter().all(|row| matches!(
-                row.element,
-                Element::Setting {
-                    control: Setting::Told(_),
-                    ..
+            Body::Rows(rows) => rows.iter().all(|row| {
+                if row.name == words::region_first_day() {
+                    matches!(
+                        row.element,
+                        Element::Setting {
+                            control: Setting::Drops { .. },
+                            ..
+                        }
+                    )
+                } else {
+                    matches!(
+                        row.element,
+                        Element::Setting {
+                            control: Setting::Told(_),
+                            ..
+                        }
+                    )
                 }
-            )),
+            }),
             Body::Free(_) => true,
         }));
+    }
+
+    #[test]
+    fn the_first_day_of_the_week_offers_the_region_and_all_seven_days_and_is_found_by_search() {
+        let mut app = app(Some(&["LANG=en_US.UTF-8"]));
+        let now = civil::date(2026, 12, 3)
+            .at(14, 5, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap();
+        let mut sheet = Sheet::of(&app.settings);
+
+        fill_at(&mut sheet, &app, &now);
+
+        let first_day = sheet
+            .groups
+            .into_iter()
+            .flat_map(|group| match group.body {
+                Body::Rows(rows) => rows,
+                Body::Free(_) => Vec::new(),
+            })
+            .find(|row| row.name == words::region_first_day())
+            .unwrap();
+
+        assert!(first_day.about.contains("VDE apps"));
+        assert!(first_day.about.contains("region"));
+
+        let Element::Setting {
+            about,
+            control:
+                Setting::Drops {
+                    text,
+                    drops: Drops::Menu(menu),
+                },
+            ..
+        } = first_day.element
+        else {
+            panic!("first day of the week is a drop-down");
+        };
+
+        assert_eq!(about, words::region_first_day_about());
+        assert_eq!(text, "System default: Sunday");
+
+        let labels: Vec<String> = menu()
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.text)
+            .collect();
+
+        assert_eq!(
+            labels,
+            [
+                "System default: Sunday",
+                "Monday",
+                "Tuesday",
+                "Wednesday",
+                "Thursday",
+                "Friday",
+                "Saturday",
+                "Sunday",
+            ]
+        );
+
+        app.settings.time.week_begins = WeekBegins::Monday;
+
+        let (rows, _) = shown(&app);
+        let chosen = rows
+            .iter()
+            .find(|(name, ..)| name == words::region_first_day())
+            .map(|(_, _, text)| text.as_str())
+            .unwrap();
+
+        assert_eq!(chosen, "Monday");
     }
 }

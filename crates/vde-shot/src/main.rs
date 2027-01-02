@@ -367,7 +367,9 @@ fn done() -> Result<()> {
             None => Filmed::part_of(&screens, take.area)?,
         };
 
-        return filmed::begins(&what, &films, seen.as_deref());
+        let recordings = Settings::load().unwrap_or_default().captures.recordings;
+
+        return filmed::begins(&what, &films, recordings.as_deref(), seen.as_deref());
     }
 
     let in_the_frame = || kept::solid_where_anything_is(&screens.picture(take.area, &captured));

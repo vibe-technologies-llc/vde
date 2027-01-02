@@ -323,6 +323,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             );
         }
 
+        let mut is_cut = false;
+
         if !is_small {
             let left = sign.right() + self.on.of(AFTER_A_SIGN);
             let after = if arrow.is_some() {
@@ -342,6 +344,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 ..rect
             };
 
+            is_cut = self.on.measure.width_of(&toggle.name) > words.width
+                || (!toggle.about.is_empty()
+                    && self.on.measure.width_in(Size::Small, &toggle.about) > words.width);
             self.write_in_two_lines(
                 words,
                 (&toggle.name, Ink::of(name, behind)),
@@ -359,7 +364,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         if let Some(target) = self.targets.last_mut() {
             target.told = match &toggle.failed {
                 Some(why) => Some(why.clone()),
-                None if is_small => Some(toggle.name.clone()),
+
+                None if is_small || is_cut => {
+                    Some(words::named_and_told(&toggle.name, &toggle.about))
+                }
+
                 None => None,
             };
         }

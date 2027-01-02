@@ -83,6 +83,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Label::default().of_choices(choices.iter().map(|choice| choice.text.as_str()))
         });
         self.ring(who, rect);
+
+        let any_cut = choices
+            .iter()
+            .zip(&words)
+            .any(|(choice, word)| self.on.measure.width_of(&choice.text) > word.width);
+
         self.target(
             who,
             rect,
@@ -93,6 +99,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             },
             None,
         );
+
+        if any_cut
+            && let Some(target) = self.targets.last_mut()
+            && target.told.is_none()
+        {
+            target.told = Some(names.join(" · "));
+        }
     }
 
     fn line_under(&self, word: Rect) -> Rect {
@@ -288,7 +301,12 @@ fn laid_upright(names: &[&str], within: Rect, measure: &Measure) -> Laid {
 
 fn widths_of<'a>(names: impl Iterator<Item = &'a str>, measure: &Measure) -> Vec<f32> {
     names
-        .map(|name| measure.width_in(Size::Plain, name).ceil())
+        .map(|name| {
+            measure
+                .width_in(Size::Plain, name)
+                .ceil()
+                .max(measure.of(24.0))
+        })
         .collect()
 }
 

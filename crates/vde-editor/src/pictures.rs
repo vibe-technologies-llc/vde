@@ -211,3 +211,42 @@ fn every_script_is_drawn_to_look_at_while_it_runs_from_right_to_left() {
         language: Language::Arabic,
     });
 }
+
+#[test]
+fn editor_window_passes_the_window_check() {
+    let folder =
+        std::env::temp_dir().join(format!("vde-editor-window-check-{}", std::process::id()));
+    let path = folder.join("letter.txt");
+
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&path, LETTER).unwrap();
+
+    let mut window = Offscreen::of(
+        opened(&path),
+        &Settings::default(),
+        vde_toolkit::widgets::Measure::like(1.0, 8.0, 17.0),
+    );
+
+    let exceptions = [
+        vde_toolkit::Exception {
+            kind: vde_toolkit::ExceptionKind::FocusInCircles,
+            words: "letter.txt",
+            reason: "full-window code editor consumes Tab for indentation",
+        },
+        vde_toolkit::Exception {
+            kind: vde_toolkit::ExceptionKind::Unreached,
+            words: "Line 1, column 1",
+            reason: "status bar button reached via Ctrl+G while editor consumes Tab",
+        },
+        vde_toolkit::Exception {
+            kind: vde_toolkit::ExceptionKind::Unreached,
+            words: "Language",
+            reason: "status bar button behind full-window editor that consumes Tab",
+        },
+    ];
+
+    window.is_sized(960, 640);
+    window.check_with(&exceptions).assert_clean();
+
+    let _ = fs::remove_dir_all(&folder);
+}

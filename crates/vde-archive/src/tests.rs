@@ -697,3 +697,15 @@ fn extracting_an_archive_exposes_a_polite_progress_bar_with_its_percentage() {
     assert_eq!(amount.most, 100.0);
     assert_eq!(bar.speaks, None);
 }
+
+#[test]
+fn archive_pages_pass_the_window_check() {
+    use vde_toolkit::{Offscreen, config::Settings, widgets::Measure};
+
+    for app in [with(lisbon()), with(extracting())] {
+        let mut window = Offscreen::of(app, &Settings::default(), Measure::like(1.0, 8.0, 17.0));
+
+        window.is_sized(920, 560);
+        window.check().assert_clean();
+    }
+}

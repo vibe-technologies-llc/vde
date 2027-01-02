@@ -235,8 +235,11 @@ fn row(
             let led = on.of(wide_before);
 
             let quiet = colour_of(number_tone, on.wear);
+            let number_rect = inside(rect.x, led);
+            let number_ink = Ink::of(quiet, behind);
 
-            on.left(inside(rect.x, led), &number, Ink::of(quiet, behind));
+            on.left(number_rect, &number, number_ink);
+            on.tell_if_cut(number_rect, &number, number_ink);
 
             let mut room = inside(rect.x + led, rect.width - led - taken);
             let ink = colour_of(name_tone, on.wear);
@@ -246,7 +249,10 @@ fn row(
                 room.width = (room.width - side - between).max(0.0);
             }
 
-            let written = on.left(room, &name, Ink::of(ink, behind));
+            let name_ink = Ink::of(ink, behind);
+            let written = on.left(room, &name, name_ink);
+
+            on.tell_if_cut(room, &name, name_ink);
 
             if let Some(sign) = lock {
                 let at = Rect {
@@ -262,14 +268,16 @@ fn row(
 
             for cell in &cells {
                 let wide = on.of(cell.wide);
+                let cell_rect = inside(left, wide);
                 let ink = Ink::of(colour_of(cell.tone, on.wear), behind).bold_if(cell.is_bold);
 
                 if cell.is_at_the_end {
-                    on.right(inside(left, wide), &cell.text, ink);
+                    on.right(cell_rect, &cell.text, ink);
                 } else {
-                    on.left(inside(left, wide), &cell.text, ink);
+                    on.left(cell_rect, &cell.text, ink);
                 }
 
+                on.tell_if_cut(cell_rect, &cell.text, ink);
                 left += wide;
             }
         }),

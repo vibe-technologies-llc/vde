@@ -2254,9 +2254,16 @@ mod tests {
         let (greeter, _, asked) = at_the_door(None);
         let mut window = on_a_screen(greeter);
 
-        let walked = window.walks_by_keys();
+        window.check().assert_clean();
 
-        assert_eq!(walked.nameless, Vec::<String>::new(), "{walked:#?}");
+        let (greeter_with_keys, _, _) = at_the_door(None);
+        let mut with_keys = on_a_screen(greeter_with_keys);
+
+        with_keys.says(Message::Hands(vde_toolkit::wayland::ForTheHands::Keymap(
+            vde_keys::stand_in::keymap("us"),
+        )));
+        with_keys.says(Message::TurnsTheKeys);
+        with_keys.check().assert_clean();
 
         tabs_to(&mut window, "grace");
         strikes(&mut window, Key::Enter);

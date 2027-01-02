@@ -298,7 +298,7 @@ fn hours(app: &FetchApp) -> View {
 fn week(app: &FetchApp) -> View {
     let high = (CELL * app.grown()).round();
     let tall = high * DAYS as f32 + BETWEEN * (DAYS - 1) as f32;
-    let days = [
+    let names_by_day = [
         words::monday(),
         words::tuesday(),
         words::wednesday(),
@@ -307,6 +307,9 @@ fn week(app: &FetchApp) -> View {
         words::saturday(),
         words::sunday(),
     ];
+    let order: [usize; DAYS] = std::array::from_fn(|row| app.day_of_row(row));
+
+    let days: [&'static str; DAYS] = order.map(|day| names_by_day[day]);
 
     let names = Element::Drawn(Drawn {
         wide: Some(names_wide(app)),
@@ -328,11 +331,12 @@ fn week(app: &FetchApp) -> View {
     });
     let (week, stands_at): (Week, _) = (app.prefs.limits.week.clone(), app.brushing.stands_at);
 
-    let (day, hour) = stands_at;
+    let (row, hour) = stands_at;
+    let day = order[row];
 
     let told = format!(
         "{} {hour:02}:00, {}",
-        days[day],
+        days[row],
         name_of_an_hour(week.hour(day, hour))
     );
     let cells = Element::Drawn(Drawn {
@@ -343,10 +347,10 @@ fn week(app: &FetchApp) -> View {
 
             let (tall, radius) = (on.of(high), on.of(ROUND));
 
-            for at in (0..DAYS).flat_map(|day| (0..HOURS).map(move |hour| (day, hour))) {
+            for at in (0..DAYS).flat_map(|row| (0..HOURS).map(move |hour| (row, hour))) {
                 let cell = cell_of(rect, at, tall, on);
 
-                draw_an_hour(week.hour(at.0, at.1), cell, radius, on);
+                draw_an_hour(week.hour(order[at.0], at.1), cell, radius, on);
             }
         }),
     })

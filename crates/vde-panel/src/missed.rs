@@ -219,6 +219,7 @@ impl Basket {
     pub fn leaf(
         &self,
         wanted: &Notifications,
+        quiet: Option<&str>,
         now: &ZonedDateTime,
         dates: &Dates,
         calendar: Element<Message>,
@@ -238,7 +239,6 @@ impl Basket {
             below: AROUND,
         };
 
-        let is_quiet = wanted.is_quiet;
         let is_kept = self.count.is_some();
         let listed = if self.kept.is_empty() {
             Element::gliding(
@@ -275,11 +275,13 @@ impl Basket {
             .iter()
             .filter(|kept| kept.notice.was_never_shown)
             .count();
-        let about = if is_quiet && never_shown > 0 {
-            words::waiting(never_shown)
-        } else {
-            String::new()
+        let is_quiet = quiet.is_some();
+        let about = match quiet {
+            Some(_) if never_shown > 0 => words::waiting(never_shown),
+            Some(about) => about.to_owned(),
+            None => String::new(),
         };
+
         let quiet = Quick::Row(Row {
             about,
             end: RowEnd::Switch(is_quiet, Message::Quiet(!is_quiet)),
@@ -665,6 +667,7 @@ mod tests {
                 notice(3, "Mail"),
                 notice(4, "Chat"),
             ],
+            quiet_suppressed_until: 0,
         })));
 
         let programs: Vec<(&str, Vec<u32>)> = basket
@@ -678,6 +681,7 @@ mod tests {
             basket.take(Asked::Heard(Some(Missed {
                 count,
                 notices: Vec::new(),
+                quiet_suppressed_until: 0,
             })));
 
             basket.signs(false).into_iter().find_map(|told| match told {
@@ -711,6 +715,7 @@ mod tests {
         basket.take(Asked::Heard(Some(Missed {
             count: 6,
             notices: of_the_chat.chain([notice(6, "Mail")]).collect(),
+            quiet_suppressed_until: 0,
         })));
 
         assert_eq!(cards_in(&view_of(&basket)), 4);
@@ -755,6 +760,7 @@ mod tests {
         basket.take(Asked::Heard(Some(Missed {
             count: notices.len(),
             notices,
+            quiet_suppressed_until: 0,
         })));
         basket
     }
@@ -784,6 +790,7 @@ mod tests {
         basket
             .leaf(
                 &Notifications::default(),
+                None,
                 &now,
                 &Dates::default(),
                 Element::Spread,
@@ -813,11 +820,13 @@ mod tests {
         basket.take(Asked::Heard(Some(Missed {
             count: 2,
             notices: Vec::new(),
+            quiet_suppressed_until: 0,
         })));
         basket.turned(true);
         basket.take(Asked::Heard(Some(Missed {
             count: 2,
             notices: vec![asking.clone(), notice(2, "Mail")],
+            quiet_suppressed_until: 0,
         })));
 
         assert_eq!(
@@ -837,6 +846,7 @@ mod tests {
                 reply: None,
                 ..asking
             }],
+            quiet_suppressed_until: 0,
         })));
 
         assert_eq!(answers(&view_of(&basket)), [None]);
@@ -904,5 +914,47 @@ mod tests {
         assert_eq!(told(5, 7), "07:04");
         assert_eq!(told(4, 23), "Yesterday 23:04");
         assert_eq!(told(1, 9), "1 Mar 09:04");
+    }
+
+    #[test]
+    fn calendar_do_not_disturb_switch_follows_quiet_hours_and_turns_them_off() {
+        use vde_toolkit::{Quick, RowEnd};
+
+        fn quiet_row(element: &Element<Message>) -> Option<(bool, String, Message)> {
+            match element {
+                Element::Several(_, all) => all.iter().find_map(quiet_row),
+                Element::Around(_, inner)
+                | Element::Low(_, _, inner)
+                | Element::Gliding(_, inner) => quiet_row(inner),
+                Element::Quick(quick) => match quick.as_ref() {
+                    Quick::Row(row) => match &row.end {
+                        RowEnd::Switch(is_on, means) => {
+                            Some((*is_on, row.about.clone(), means.clone()))
+                        }
+
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+
+        let basket = holding(Vec::new());
+        let now = date(2026, 3, 5).at(23, 0, 0, 0).in_tz("UTC").unwrap();
+
+        let leaf = basket.leaf(
+            &Notifications::default(),
+            Some("Until 07:00"),
+            &now,
+            &Dates::default(),
+            Element::Spread,
+            &Text::default(),
+        );
+
+        assert!(matches!(
+            quiet_row(&leaf.view),
+            Some((true, ref about, Message::Quiet(false))) if about == "Until 07:00"
+        ));
     }
 }
