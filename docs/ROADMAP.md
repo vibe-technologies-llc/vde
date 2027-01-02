@@ -29,7 +29,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Begun on a third computer: for `vde-terminal` a tab that says which computer it is on and a new one that goes there too, far along, so please leave that half to it (sent files and screen readers are not touched);
   for `vde-fetch` a limit for one download, a folder for each kind of file and the computer
   kept awake; web seeds and peers of the same house in `vde-fetching`; very long lines of YAML, TOML, shell and the like coloured to their end in `vde-syntax`; printers: a crate that
-  speaks with CUPS, and then their page in Settings.
+  speaks with CUPS, and then their page in Settings; programs of Wine told apart in the keyring (`vde-kin`).
 
 ## 1. What goes wrong today
 
