@@ -1,42 +1,37 @@
-use std::{cell::RefCell, collections::HashMap, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 use unicode_segmentation::UnicodeSegmentation;
 use vde_color::Matrix;
 use vde_core::{Point, Rgb, Rgba, Seen, columns};
 use vde_text::{Family, Fonts, Line, Voice};
-use vde_vk::{Colours, Paint, Pane, Quad, Round, Stroke};
+use vde_vk::{Colours, Paint, Pane, Quad, Round, Stroke, Worn};
 use vde_widgets::{Icon, Lettered, Rect, SetLine, Shape, Size, Tint, Word};
 
 use crate::{
     canvas::{light_of, plain_light_of},
-    cells::{KeptCells, PlacedCells, RowAt},
-    letters::{Mark, pixels_of, voice_of, voice_of_a_row},
+    cells::{
+        KeptCells, PlacedCells, RowAt,
+        set::{SetInk, SetRow},
+    },
+    letters::{Mark, Marks, pixels_of, voice_of, voice_of_a_row},
+    lines::{Asked, Dyes, KeptLines, Moves, Way},
     picture::Picture,
     pictures::Sent,
     scene::Sketched,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Stretch {
     from: (f32, f32),
     by: (f32, f32),
 }
 
-pub(crate) struct Inked {
-    pub mark: Mark,
-    pub at: Point,
-    pub colour: [f32; 4],
-    pub behind: f32,
-    pub stretch: Stretch,
-}
-
 pub(crate) enum Step<'a> {
     Stroke(Stroke<'a>),
-    Ink(Inked),
     Row(RowAt),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Ink {
     pub colour: [f32; 4],
     pub behind: f32,
@@ -49,11 +44,53 @@ pub(crate) struct Drawing<'s, 'a> {
     pub pictures: &'a HashMap<Sent, Picture>,
     pub coloured: &'a HashMap<usize, Colours>,
     pub cells: &'a RefCell<HashMap<usize, KeptCells>>,
+    pub lines: &'s RefCell<KeptLines>,
+    pub marks: &'s mut Marks,
     pub placed: &'a HashMap<usize, PlacedCells>,
     pub is_cut_round: bool,
 }
 
+impl Ink {
+    pub fn of(into_light: &Matrix, tint: Tint, behind: Rgb) -> Self {
+        const BRIGHTNESS_OF_PLAIN_LIGHT: [f64; 3] = [0.2126, 0.7152, 0.0722];
+
+        let light = plain_light_of(Rgba::from(behind));
+
+        Self {
+            colour: light_of_a_tint(into_light, tint),
+            behind: light
+                .iter()
+                .zip(BRIGHTNESS_OF_PLAIN_LIGHT)
+                .map(|(part, share)| part * share)
+                .sum::<f64>() as f32,
+        }
+    }
+}
+
+impl Dyes<'_> {
+    fn ink_at(&self, from: usize) -> Ink {
+        let Self {
+            line,
+            behind,
+            into_light,
+        } = self;
+        let after = line.inks.partition_point(|(part, _)| part.end <= from);
+
+        let colour = line
+            .inks
+            .get(after)
+            .filter(|(part, _)| part.contains(&from))
+            .map_or(line.colour, |(_, colour)| *colour);
+
+        Ink::of(into_light, Tint::solid(colour), *behind)
+    }
+}
+
 impl Stretch {
+    pub fn is_none(self) -> bool {
+        self.by == Self::NONE.by
+    }
+
     pub const NONE: Self = Self {
         from: (0.0, 0.0),
         by: (1.0, 1.0),
@@ -74,8 +111,7 @@ impl Stretch {
 
     fn stretches(self, step: &mut Step<'_>) {
         match step {
-            Step::Ink(inked) => inked.stretch = self,
-            Step::Row(row) => row.lies.stretch = self,
+            Step::Row(row) => row.stretch = self,
 
             Step::Stroke(Stroke::Quad(quad)) => {
                 let scale = self.by.0.min(self.by.1);
@@ -113,7 +149,7 @@ impl Stretch {
                     .map(|side| side.round() as i32);
             }
 
-            Step::Stroke(Stroke::Within(None) | Stroke::Round(_) | Stroke::Letters { .. }) => {}
+            Step::Stroke(Stroke::Within(None) | Stroke::Round(_) | Stroke::Text { .. }) => {}
         }
     }
 }
@@ -388,50 +424,134 @@ impl<'a> Drawing<'_, 'a> {
     }
 
     pub(crate) fn light(&self, tint: Tint) -> [f32; 4] {
-        let [red, green, blue] = light_of(self.into_light, Rgba::from(tint.colour));
-
-        [red, green, blue, tint.opacity.clamp(0.0, 1.0)]
+        light_of_a_tint(self.into_light, tint)
     }
 
     pub(crate) fn ink(&self, tint: Tint, behind: Rgb) -> Ink {
-        const BRIGHTNESS_OF_PLAIN_LIGHT: [f64; 3] = [0.2126, 0.7152, 0.0722];
+        Ink::of(self.into_light, tint, behind)
+    }
 
-        let light = plain_light_of(Rgba::from(behind));
+    fn write(&mut self, text: &str, at: (f32, f32), voice: &Voice, ink: Ink) {
+        self.write_by(Way::Whole, text, at, voice, ink);
+    }
 
-        Ink {
-            colour: self.light(tint),
-            behind: light
-                .iter()
-                .zip(BRIGHTNESS_OF_PLAIN_LIGHT)
-                .map(|(part, share)| part * share)
-                .sum::<f64>() as f32,
+    fn write_in_cells(&mut self, text: &str, at: (f32, f32), voice: &Voice, width: f32, ink: Ink) {
+        self.write_by(Way::InCells { width }, text, at, voice, ink);
+    }
+
+    fn write_by(&mut self, way: Way, text: &str, (x, y): (f32, f32), voice: &Voice, ink: Ink) {
+        let asked = Asked {
+            text,
+            voice,
+            way,
+            left: x.round(),
+            top: y.round(),
+            dyes: None,
+        };
+        let worn = Worn::Anew {
+            colour: ink.colour,
+            behind: ink.behind,
+        };
+
+        self.lay_a_line(&asked, worn);
+    }
+
+    fn lay_a_line(&mut self, asked: &Asked<'_>, worn: Worn) {
+        let row = self.line(asked);
+        let at = Point {
+            x: asked.left as i32,
+            y: asked.top as i32,
+        };
+
+        self.lay_a_row(row, at, worn);
+    }
+
+    fn lay_a_row(&mut self, row: Rc<SetRow>, at: Point, worn: Worn) {
+        if !row.inks.is_empty() {
+            self.steps.push(Step::Row(RowAt {
+                row,
+                at,
+                worn,
+                under_the_cursor: None,
+                stretch: Stretch::NONE,
+            }));
         }
     }
 
-    fn write(&mut self, text: &str, (x, y): (f32, f32), voice: &Voice, ink: Ink) {
-        let baseline = self.fonts.metrics(voice).baseline;
-        let line = self.fonts.line(text, voice);
+    fn line(&mut self, asked: &Asked<'_>) -> Rc<SetRow> {
+        let mut lines = self.lines.borrow_mut();
 
-        self.set(&line, (x.round(), y.round() + baseline), ink);
+        if let Some(known) = lines.line(asked) {
+            return known;
+        }
+
+        let (left, top) = (asked.left as i32, asked.top as i32);
+        let baseline = asked.top + self.fonts.metrics(asked.voice).baseline;
+        let (mut inks, farthest) = self.inks_of(asked, baseline);
+
+        let moves = Moves {
+            across_as_far_as: farthest.filter(|farthest| asked.left.abs() <= *farthest),
+            down: inks.iter().all(|ink| ink.at.y == baseline as i32),
+        };
+
+        for ink in &mut inks {
+            ink.at.x = ink.at.x.saturating_sub(left);
+            ink.at.y = ink.at.y.saturating_sub(top);
+        }
+
+        let row = Rc::new(SetRow::of(inks));
+
+        lines.keep(asked, &row, moves);
+        row
     }
 
-    fn write_in_cells(
-        &mut self,
-        text: &str,
-        (x, y): (f32, f32),
-        voice: &Voice,
-        width: f32,
-        ink: Ink,
-    ) {
-        let baseline = y.round() + self.fonts.metrics(voice).baseline;
-        let mut left = x.round();
+    fn inks_of(&mut self, asked: &Asked<'_>, baseline: f32) -> (Vec<SetInk>, Option<f32>) {
+        let &Asked {
+            text, voice, left, ..
+        } = asked;
+        let marks = &mut *self.marks;
+        let mut set = |line: &Line, left: f32| -> Vec<SetInk> {
+            line.glyphs_from(left, baseline)
+                .map(|glyph| SetInk {
+                    mark: marks.id_of(Mark::Glyph(glyph.id)),
+                    at: glyph.at,
+                    column: 0,
+                    ink: asked
+                        .dyes
+                        .map_or_else(Ink::default, |dyes| dyes.ink_at(glyph.from)),
+                })
+                .collect()
+        };
+
+        let (line, cells) = match asked.way {
+            Way::Whole => (self.fonts.line(text, voice), None),
+            Way::InColumns(columns) => (self.fonts.line_in_columns(text, voice, columns), None),
+            Way::InCells { width } => (Arc::default(), Some(width)),
+        };
+
+        let Some(width) = cells else {
+            return (
+                set(&line, left),
+                line.farthest_where_its_glyphs_stay_the_same(),
+            );
+        };
+        let mut inks = Vec::new();
+        let (mut begins, mut taken) = (left, 0.0);
+        let mut farthest = (width.fract() == 0.0).then_some(f32::MAX);
 
         for cell in text.graphemes(true) {
             let line = self.fonts.line(cell, voice);
+            let wide = cell.chars().map(columns).sum::<usize>() as f32 * width;
 
-            self.set(&line, (left, baseline), ink);
-            left += cell.chars().map(columns).sum::<usize>() as f32 * width;
+            inks.extend(set(&line, begins));
+            farthest = farthest
+                .zip(line.farthest_where_its_glyphs_stay_the_same())
+                .map(|(farthest, of_the_cell)| farthest.min(of_the_cell - taken));
+            begins += wide;
+            taken += wide;
         }
+
+        (inks, farthest)
     }
 
     fn write_a_specimen(
@@ -488,63 +608,50 @@ impl<'a> Drawing<'_, 'a> {
         (behind, opacity, scale): (Rgb, f32, f32),
     ) {
         let voice = voice_of_a_row(line.font, scale).bold_if(line.is_bold);
-        let baseline = rect.y.round() + self.fonts.metrics(&voice).baseline;
-        let set = self.fonts.line_in_columns(&line.text, &voice, line.columns);
+        let asked = Asked {
+            text: &line.text,
+            voice: &voice,
+            way: Way::InColumns(line.columns),
+            left: rect.x.round(),
+            top: rect.y.round(),
+            dyes: Some(Dyes {
+                line,
+                behind,
+                into_light: self.into_light,
+            }),
+        };
+        let worn = Worn::AsWritten {
+            opacity: opacity.clamp(0.0, 1.0),
+        };
 
-        for glyph in set.glyphs_from(rect.x.round(), baseline) {
-            let after = line
-                .inks
-                .partition_point(|(part, _)| part.end <= glyph.from);
-            let colour = line
-                .inks
-                .get(after)
-                .filter(|(part, _)| part.contains(&glyph.from))
-                .map_or(line.colour, |(_, colour)| *colour);
-            let ink = self.ink(Tint::solid(colour).faded(opacity), behind);
-
-            self.steps.push(Step::Ink(Inked {
-                mark: Mark::Glyph(glyph.id),
-                at: glyph.at,
-                colour: ink.colour,
-                behind: ink.behind,
-                stretch: Stretch::NONE,
-            }));
-        }
-    }
-
-    fn set(&mut self, line: &Line, (x, baseline): (f32, f32), ink: Ink) {
-        let marks = line.glyphs_from(x, baseline).map(|glyph| {
-            Step::Ink(Inked {
-                mark: Mark::Glyph(glyph.id),
-                at: glyph.at,
-                colour: ink.colour,
-                behind: ink.behind,
-                stretch: Stretch::NONE,
-            })
-        });
-
-        self.steps.extend(marks);
+        self.lay_a_line(&asked, worn);
     }
 
     fn draw_an_icon(&mut self, rect: Rect, icon: Icon, ink: Ink) {
         let side = rect.width.abs().min(rect.height).round().max(0.0) as u32;
-        let is_turned_round = rect.width < 0.0;
-
-        self.steps.push(Step::Ink(Inked {
-            mark: if is_turned_round {
-                Mark::IconTurnedRound(icon, side)
-            } else {
-                Mark::Icon(icon, side)
-            },
-            at: Point {
-                x: rect.x.min(rect.right()).round() as i32,
-                y: rect.y.round() as i32,
-            },
+        let mark = self.marks.id_of(if rect.width < 0.0 {
+            Mark::IconTurnedRound(icon, side)
+        } else {
+            Mark::Icon(icon, side)
+        });
+        let row = self.lines.borrow_mut().icon(mark);
+        let at = Point {
+            x: rect.x.min(rect.right()).round() as i32,
+            y: rect.y.round() as i32,
+        };
+        let worn = Worn::Anew {
             colour: ink.colour,
             behind: ink.behind,
-            stretch: Stretch::NONE,
-        }));
+        };
+
+        self.lay_a_row(row, at, worn);
     }
+}
+
+fn light_of_a_tint(into_light: &Matrix, tint: Tint) -> [f32; 4] {
+    let [red, green, blue] = light_of(into_light, Rgba::from(tint.colour));
+
+    [red, green, blue, tint.opacity.clamp(0.0, 1.0)]
 }
 
 fn seen_through_above(shadow: &Rect, next: Option<&Shape>) -> Option<(Rect, f32)> {

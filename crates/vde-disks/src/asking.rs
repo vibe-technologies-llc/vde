@@ -1,9 +1,9 @@
 use std::{path::PathBuf, rc::Rc};
 
 use vde_core::Secret;
-use vde_drives::{Deed, Disk, Fill, Free, Holds, Image, Part, Resizes, Table};
+use vde_drives::{Deed, Disk, Fill, Free, Holds, Image, OwnErase, Part, Resizes, Table};
 use vde_toolkit::{
-    Answer, Dialog, Drops, Element, Menus, SecretTyping, Setting, Tone, Typing,
+    Answer, Dialog, Drops, Element, Menus, Password, Quick, SecretTyping, Setting, Tone, Typing,
     widgets::{Entry, Icon, Size},
 };
 use vde_words::{common, sized};
@@ -11,7 +11,10 @@ use vde_words::{common, sized};
 use crate::{
     app::Message,
     bench::{Errand, Seen},
-    naming::{file_called, format_called, format_is_for, part_called},
+    naming::{
+        file_called, format_called, format_is_for, part_called, power_cut_during, takes_about,
+        time_of, time_to_move, way_called,
+    },
     parts::{View, button, main_button, prose},
     sizing::{MEBIBYTE, Sizing},
     words,
@@ -23,7 +26,9 @@ const WIDE: f32 = 420.0;
 pub enum Asks {
     Fills(Filling),
     Erases(Erasing),
+    ErasesItself(OwnErasing),
     Resizes(Resizing),
+    Moves(Moving),
     Names {
         part: Box<Part>,
         name: String,
@@ -76,6 +81,22 @@ pub struct Resizing {
     pub part: Box<Part>,
     pub sizing: Sizing,
     pub passphrase: Secret,
+}
+
+#[derive(Clone, Debug)]
+pub struct OwnErasing {
+    pub disk: Box<Disk>,
+    pub way: OwnErase,
+    pub typed: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Moving {
+    pub disk: Box<Disk>,
+    pub part: Box<Part>,
+    pub first: u64,
+    pub before: Sizing,
+    pub reads_at: Option<f64>,
 }
 
 struct Lost {
@@ -163,16 +184,8 @@ impl Erasing {
 
             Erase::Disk(disk, _) | Erase::Image(disk, ..) => {
                 let holds_something = disk.parts().iter().any(|part| part.holds != Holds::Nothing);
-                let used: Vec<u64> = disk
-                    .parts()
-                    .iter()
-                    .filter_map(|part| Some(seen.used.get(&part.device)?.0))
-                    .collect();
 
-                holds_something.then(|| Lost {
-                    name: disk.name.clone(),
-                    bytes: (!used.is_empty()).then(|| used.iter().sum()),
-                })
+                holds_something.then(|| lost_on(disk, seen))
             }
         }
     }
@@ -227,6 +240,35 @@ impl Resizing {
     }
 }
 
+impl OwnErasing {
+    pub fn of(disk: &Disk) -> Option<Self> {
+        Some(Self {
+            way: *disk.own_erases.ways.first()?,
+            disk: Box::new(disk.clone()),
+            typed: String::new(),
+        })
+    }
+}
+
+impl Moving {
+    pub fn of(disk: &Disk, part: &Part, reads_at: Option<f64>) -> Option<Self> {
+        let (least, most) = disk.room_to_move(part)?;
+
+        Some(Self {
+            disk: Box::new(disk.clone()),
+            part: Box::new(part.clone()),
+            first: least,
+            before: Sizing::of(part.start - least, 0, most - least),
+            reads_at,
+        })
+    }
+
+    pub fn planned(&self) -> Option<vde_drives::Move> {
+        self.disk
+            .move_of(&self.part, self.first + self.before.size()?)
+    }
+}
+
 impl Lost {
     fn is_meant(&self, typed: &str) -> bool {
         typed.trim() == self.name.trim()
@@ -234,8 +276,14 @@ impl Lost {
 }
 
 impl Asks {
-    pub fn errand(&self) -> Errand {
-        match self {
+    pub fn errand(&self) -> Option<Errand> {
+        Some(match self {
+            Self::Moves(moving) => Errand::Moves {
+                disk: moving.disk.clone(),
+                name: part_called(&moving.part),
+                moving: moving.planned()?,
+            },
+
             Self::Fills(filling) => filling.errand(),
             Self::Erases(erasing) => erasing.errand(),
 
@@ -244,6 +292,10 @@ impl Asks {
                 size: resizing.sizing.size().unwrap_or(resizing.part.size),
                 passphrase: (!resizing.passphrase.is_empty()).then(|| resizing.passphrase.clone()),
             }),
+
+            Self::ErasesItself(erasing) => {
+                Errand::Does(Deed::EraseItself(erasing.disk.clone(), erasing.way))
+            }
 
             Self::Names { part, name } => Errand::Does(Deed::Rename(
                 part.clone(),
@@ -262,7 +314,7 @@ impl Asks {
                 old: old.clone(),
                 new: new[0].clone(),
             }),
-        }
+        })
     }
 
     pub fn can_be_done(&self, seen: &Seen) -> bool {
@@ -281,6 +333,12 @@ impl Asks {
                     && (!resizing.part.is_encrypted || !resizing.passphrase.is_empty())
             }
 
+            Self::ErasesItself(erasing) => {
+                !erasing.disk.own_erases.is_frozen
+                    && lost_on(&erasing.disk, seen).is_meant(&erasing.typed)
+            }
+
+            Self::Moves(moving) => moving.planned().is_some(),
             Self::Names { .. } => true,
             Self::Unlocks { secret, .. } => !secret.is_empty(),
 
@@ -290,21 +348,23 @@ impl Asks {
         }
     }
 
-    pub fn dialog(&self, seen: &Seen) -> Dialog<Message> {
+    pub fn dialog(&self, seen: &Seen, is_shown: bool) -> Dialog<Message> {
         let (title, icon, view) = match self {
-            Self::Fills(filling) => self.fills(filling, seen),
+            Self::Fills(filling) => self.fills(filling, (seen, is_shown)),
             Self::Erases(erasing) => self.erases(erasing, seen),
-            Self::Resizes(resizing) => self.resizes(resizing, seen),
+            Self::ErasesItself(erasing) => self.erases_itself(erasing, seen),
+            Self::Resizes(resizing) => self.resizes(resizing, (seen, is_shown)),
+            Self::Moves(moving) => self.moves(moving, seen),
             Self::Names { part, name } => self.names(part, name, seen),
 
             Self::Unlocks {
                 part,
                 secret,
                 is_wrong,
-            } => self.unlocks(part, secret, *is_wrong, seen),
+            } => self.unlocks(part, secret, *is_wrong, (seen, is_shown)),
 
             Self::ChangesPassphrase { part, old, new } => {
-                self.changes_the_passphrase(part, old, new, seen)
+                self.changes_the_passphrase(part, old, new, (seen, is_shown))
             }
         };
 
@@ -335,7 +395,11 @@ impl Asks {
         ])
     }
 
-    fn fills(&self, filling: &Filling, seen: &Seen) -> (String, Icon, Vec<View>) {
+    fn fills(
+        &self,
+        filling: &Filling,
+        (seen, is_shown): (&Seen, bool),
+    ) -> (String, Icon, Vec<View>) {
         let lost = filling.lost(seen);
         let (title, word) = match &filling.place {
             Place::Part(part) if lost.is_some() => (
@@ -367,7 +431,7 @@ impl Asks {
         if matches!(filling.place, Place::Free(..)) {
             let kept = filling.clone();
 
-            all.extend(filling.sizing.view(move |sizing| {
+            all.extend(filling.sizing.view(words::size(), move |sizing| {
                 Message::Asks(Box::new(Self::Fills(Filling {
                     sizing,
                     ..kept.clone()
@@ -412,10 +476,9 @@ impl Asks {
                 let kept = filling.clone();
 
                 all.push(secret_field(
-                    &format!("passphrase-{place}"),
+                    (&format!("passphrase-{place}"), told),
                     &filling.passphrase[place],
-                    told,
-                    false,
+                    (false, false, is_shown),
                     move |secret| {
                         let mut filling = kept.clone();
 
@@ -508,9 +571,13 @@ impl Asks {
         (title, sign, all)
     }
 
-    fn resizes(&self, resizing: &Resizing, seen: &Seen) -> (String, Icon, Vec<View>) {
+    fn resizes(
+        &self,
+        resizing: &Resizing,
+        (seen, is_shown): (&Seen, bool),
+    ) -> (String, Icon, Vec<View>) {
         let kept = resizing.clone();
-        let mut all = Vec::from(resizing.sizing.view(move |sizing| {
+        let mut all = Vec::from(resizing.sizing.view(words::size(), move |sizing| {
             Message::Asks(Box::new(Self::Resizes(Resizing {
                 sizing,
                 ..kept.clone()
@@ -521,10 +588,9 @@ impl Asks {
             let kept = resizing.clone();
 
             all.push(secret_field(
-                "passphrase",
+                ("passphrase", words::passphrase()),
                 &resizing.passphrase,
-                words::passphrase(),
-                false,
+                (false, false, is_shown),
                 move |passphrase| {
                     Message::Asks(Box::new(Self::Resizes(Resizing {
                         passphrase,
@@ -542,6 +608,118 @@ impl Asks {
             Icon::Sliders,
             all,
         )
+    }
+
+    fn moves(&self, moving: &Moving, seen: &Seen) -> (String, Icon, Vec<View>) {
+        let kept = moving.clone();
+        let mut all = Vec::from(moving.before.view(words::space_before(), move |before| {
+            Message::Asks(Box::new(Self::Moves(Moving {
+                before,
+                ..kept.clone()
+            })))
+        }));
+        let planned = moving.planned();
+        let keeps_all = planned
+            .as_ref()
+            .is_none_or(vde_drives::Move::keeps_the_old_place_whole);
+
+        all.push(if keeps_all {
+            prose(words::power_cut_move_whole(), Size::Small, Tone::Faint)
+        } else {
+            told_to_heed(words::move_backup(), Tone::Warning, words::power_cut_move())
+        });
+        all.push(prose(
+            format!(
+                "{} {}",
+                takes_about(time_to_move(
+                    &moving.disk,
+                    moving.part.size,
+                    moving.reads_at
+                )),
+                words::move_about()
+            ),
+            Size::Small,
+            Tone::Faint,
+        ));
+        all.push(self.answers(words::move_it(), false, seen));
+        (
+            words::move_the(part_called(&moving.part)),
+            Icon::Sliders,
+            all,
+        )
+    }
+
+    fn erases_itself(&self, erasing: &OwnErasing, seen: &Seen) -> (String, Icon, Vec<View>) {
+        let disk = &erasing.disk;
+        let lost = lost_on(disk, seen);
+        let (way_name, way_about) = way_called(erasing.way);
+        let ways: Vec<Entry<Message>> = disk
+            .own_erases
+            .ways
+            .iter()
+            .map(|way| {
+                let (name, about) = way_called(*way);
+
+                Entry {
+                    means: Message::Asks(Box::new(Self::ErasesItself(OwnErasing {
+                        way: *way,
+                        ..erasing.clone()
+                    }))),
+                    icon: if *way == erasing.way {
+                        Icon::Check
+                    } else {
+                        Icon::Blank
+                    },
+                    text: name.to_owned(),
+                    about: about.to_owned(),
+                    chords: Vec::new(),
+                    marked: None,
+                }
+            })
+            .collect();
+        let mut all = vec![warning(&lost)];
+
+        if disk.own_erases.is_frozen {
+            all.push(told_to_heed(
+                words::is_frozen(),
+                Tone::Warning,
+                words::is_frozen_about(),
+            ));
+        }
+
+        all.extend([
+            prose(words::erase_itself_about(), Size::Small, Tone::Faint),
+            Element::setting(
+                words::way_to_erase(),
+                way_about,
+                Setting::Drops {
+                    text: way_name.to_owned(),
+                    drops: Drops::Menu(Rc::new(move || vec![ways.clone()])),
+                },
+                None,
+            ),
+            prose(
+                format!("{} {}", time_of(erasing.way), power_cut_during(erasing.way)),
+                Size::Small,
+                Tone::Faint,
+            ),
+        ]);
+
+        let kept = erasing.clone();
+
+        all.extend(typed_name(
+            &lost,
+            &erasing.typed,
+            move |typed| {
+                Message::Asks(Box::new(Self::ErasesItself(OwnErasing {
+                    typed,
+                    ..kept.clone()
+                })))
+            },
+            self.done(seen),
+        ));
+        all.push(self.answers(words::erase_it(), true, seen));
+        (words::erase_itself_the(&disk.name), Icon::Trash, all)
     }
 
     fn names(&self, part: &Part, name: &str, seen: &Seen) -> (String, Icon, Vec<View>) {
@@ -574,14 +752,13 @@ impl Asks {
         part: &Part,
         secret: &Secret,
         is_wrong: bool,
-        seen: &Seen,
+        (seen, is_shown): (&Seen, bool),
     ) -> (String, Icon, Vec<View>) {
         let kept = Box::new(part.clone());
         let mut all = vec![secret_field(
-            "passphrase",
+            ("passphrase", words::passphrase()),
             secret,
-            words::passphrase(),
-            true,
+            (true, is_wrong, is_shown),
             move |secret| {
                 Message::Asks(Box::new(Self::Unlocks {
                     part: kept.clone(),
@@ -593,11 +770,7 @@ impl Asks {
         )];
 
         if is_wrong {
-            all.push(prose(
-                words::error_wrong_passphrase(),
-                Size::Small,
-                Tone::Danger,
-            ));
+            all.push(Element::went_wrong(words::error_wrong_passphrase()));
         }
 
         all.push(self.answers(words::unlock(), false, seen));
@@ -609,7 +782,7 @@ impl Asks {
         part: &Part,
         old: &Secret,
         new: &[Secret; 2],
-        seen: &Seen,
+        (seen, is_shown): (&Seen, bool),
     ) -> (String, Icon, Vec<View>) {
         let with = |change: fn(&mut Secret, &mut [Secret; 2], Secret)| {
             let (part, old, new) = (Box::new(part.clone()), old.clone(), new.clone());
@@ -631,26 +804,23 @@ impl Asks {
             Icon::Lock,
             vec![
                 secret_field(
-                    "old",
+                    ("old", words::passphrase_now()),
                     old,
-                    words::passphrase_now(),
-                    true,
+                    (true, false, is_shown),
                     with(|old, _, secret| *old = secret),
                     None,
                 ),
                 secret_field(
-                    "new",
+                    ("new", words::passphrase_new()),
                     &new[0],
-                    words::passphrase_new(),
-                    false,
+                    (false, false, is_shown),
                     with(|_, new, secret| new[0] = secret),
                     None,
                 ),
                 secret_field(
-                    "again",
+                    ("again", words::passphrase_again()),
                     &new[1],
-                    words::passphrase_again(),
-                    false,
+                    (false, false, is_shown),
                     with(|_, new, secret| new[1] = secret),
                     self.done(seen),
                 ),
@@ -755,20 +925,40 @@ fn lost_with(part: &Part, seen: &Seen) -> Option<Lost> {
     })
 }
 
+fn lost_on(disk: &Disk, seen: &Seen) -> Lost {
+    let used: Vec<u64> = disk
+        .parts()
+        .iter()
+        .filter_map(|part| Some(seen.used.get(&part.device)?.0))
+        .collect();
+
+    Lost {
+        name: disk.name.clone(),
+        bytes: (!used.is_empty()).then(|| used.iter().sum()),
+    }
+}
+
 fn warning(lost: &Lost) -> View {
     let head = lost.bytes.map_or_else(
         || words::everything_is_lost().to_owned(),
         |bytes| words::bytes_are_lost(sized(bytes)),
     );
+
+    told_to_heed(head, Tone::Danger, words::is_lost_about(&lost.name))
+}
+
+fn told_to_heed(head: impl Into<String>, tone: Tone, about: impl Into<String>) -> View {
+    let head = head.into();
+    let key = format!("heeded:{head}");
     let told = Element::close(vec![
-        prose(head, Size::Plain, Tone::Danger),
-        prose(words::is_lost_about(&lost.name), Size::Small, Tone::Plain),
+        prose(head, Size::Plain, tone),
+        prose(about, Size::Small, Tone::Plain),
     ]);
 
     vde_toolkit::Area {
         ground: vde_toolkit::Ground::Warning,
         around: (12.0, 10.0),
-        ..vde_toolkit::Area::of("lost", told)
+        ..vde_toolkit::Area::of(key, told)
     }
     .into()
 }
@@ -807,22 +997,27 @@ fn field(
 }
 
 fn secret_field(
-    key: &str,
+    (key, unless_typed): (&str, &str),
     text: &Secret,
-    unless_typed: &str,
-    takes_the_keys: bool,
+    (takes_the_keys, is_wrong, is_shown): (bool, bool, bool),
     typed: impl Fn(Secret) -> Message + 'static,
     entered: Option<Message>,
 ) -> View {
-    Element::Secret(SecretTyping {
-        key: key.to_owned(),
-        text: text.clone(),
-        unless_typed: unless_typed.to_owned(),
-        icon: Some(Icon::Lock),
-        is_wide: true,
-        is_hidden: true,
-        typed: Rc::new(typed),
-        takes_the_keys,
-        entered,
+    Quick::Password(Password {
+        typing: SecretTyping {
+            key: key.to_owned(),
+            text: text.clone(),
+            unless_typed: unless_typed.to_owned(),
+            icon: None,
+            takes_the_keys,
+            is_wide: true,
+            is_hidden: !is_shown,
+            typed: Rc::new(typed),
+            entered,
+        },
+        is_wrong,
+        is_busy: false,
+        show: Some(Message::ShowsPassphrases),
     })
+    .into()
 }

@@ -24,8 +24,8 @@ pub use self::{
     apart::ARCHIVES,
     placing::{bin_archive, undo_bin},
     reading::{
-        arrange, check_password, find_recent, load_preview, name_the_kind, probe_sources, remember,
-        scan_archive,
+        arrange, check_password, find_recent, load_preview, look_at_sources, name_the_kind,
+        remember, scan_archive,
     },
     taking::{cleanup_session_dir, clear_what_was_left, copy_out, open_entry, unpacked_for_now},
     working::{start_edit, start_pack, start_test, start_unpack},
@@ -36,6 +36,7 @@ pub use self::{
     taking::{
         Session, clear_what_was_left_in, opened_as, private_folder_below, without_the_right_to_run,
     },
+    working::run_pack,
 };
 use crate::error::Failure;
 
@@ -110,13 +111,6 @@ pub enum PreviewContent {
     Image(Picture),
     Text(String),
     Unavailable,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct SourceProbe {
-    pub files: u64,
-    pub bytes: u64,
-    pub mostly_media: bool,
 }
 
 #[derive(Clone, Debug)]

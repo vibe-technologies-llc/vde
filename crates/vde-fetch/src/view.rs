@@ -1,6 +1,7 @@
 mod adding;
 mod files;
 mod graph;
+mod limiting;
 mod limits;
 mod menus;
 mod pane;
@@ -52,6 +53,10 @@ pub fn places_in_a_leaf(app: &FetchApp) -> Leaf<Message> {
 pub fn dialog(app: &FetchApp) -> Option<Dialog<Message>> {
     if let Some(signing) = &app.signing {
         return Some(signing::dialog(app, signing));
+    }
+
+    if let Some(limiting) = &app.limiting {
+        return Some(limiting::dialog(app, limiting));
     }
 
     app.adding

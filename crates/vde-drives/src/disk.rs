@@ -4,6 +4,7 @@ use zbus::OwnedObjectPath;
 
 use crate::{
     begins::{Begins, Item},
+    erasing::OwnErases,
     health::Health,
     machine::{Machine, is_of_the_machine},
     objects::{
@@ -47,6 +48,7 @@ pub struct Disk {
     pub is_plugged_in: bool,
     pub can_be_turned_off: bool,
     pub can_be_ejected: bool,
+    pub own_erases: OwnErases,
     pub(crate) block: OwnedObjectPath,
     pub(crate) drive: Option<OwnedObjectPath>,
 }
@@ -89,6 +91,7 @@ pub struct Part {
     pub begins: Option<Begins>,
     pub(crate) is_in_the_tables: bool,
     pub(crate) uuid: String,
+    pub(crate) identity: String,
     pub(crate) block: OwnedObjectPath,
     pub(crate) opened: Option<OwnedObjectPath>,
     pub(crate) opened_size: Option<u64>,
@@ -105,6 +108,19 @@ impl Disk {
 
         for disk in &mut all {
             mark_what_carries(&machine, &mut disk.pieces);
+        }
+
+        let drives: Vec<Option<OwnedObjectPath>> =
+            all.iter().map(|disk| disk.drive.clone()).collect();
+
+        for disk in &mut all {
+            let sharing = drives
+                .iter()
+                .filter(|drive| drive.is_some() && **drive == disk.drive);
+
+            if sharing.count() > 1 {
+                disk.own_erases = OwnErases::default();
+            }
         }
 
         all.sort_by_cached_key(|disk| (disk.is_plugged_in, disk.device.clone()));
@@ -154,6 +170,10 @@ impl Disk {
                 _ => None,
             }),
             health: of_the_drive.and_then(Health::of),
+            own_erases: of_the_drive
+                .filter(|_| !is_plugged_in)
+                .map(OwnErases::of)
+                .unwrap_or_default(),
             is_read_only: taken(block, "ReadOnly").unwrap_or(false),
             is_plugged_in: is_plugged_in || matches!(kind, Kind::Image(_)),
             can_be_turned_off: is_plugged_in && says("CanPowerOff"),
@@ -225,6 +245,9 @@ impl Part {
             .filter_map(|(said, key)| taken::<Vec<Item>>(said?, key))
             .any(|items| !items.is_empty()),
             uuid: written(within_block, "IdUUID"),
+            identity: partition
+                .map(|partition| written(partition, "UUID"))
+                .unwrap_or_default(),
             block: path.clone(),
             opened_size: opened
                 .is_some()

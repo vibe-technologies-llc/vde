@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use vde_core::Picture;
 use vde_status::{Play, Playing, Timeline};
 use vde_toolkit::{
-    Chip, Element, Mark, Music, Quick, Row, RowEnd, Seek, Square, Text, Tone,
+    Area, Chip, Element, Mark, Music, Quick, Row, RowEnd, Seek, Square, Text, Tone,
     widgets::{Icon, Size},
 };
 
@@ -48,7 +48,6 @@ impl Block<'_> {
 
     fn head(&self) -> Element<Message> {
         const COVER: f32 = 48.0;
-        const WIDEST_NAME: f32 = 156.0;
 
         let playing = self.current;
         let by = if playing.by.is_empty() && playing.title != playing.program {
@@ -77,8 +76,7 @@ impl Block<'_> {
 
         Element::row(vec![
             cover,
-            Element::at_most(WIDEST_NAME, named),
-            Element::Spread,
+            Area::of("what plays", named).into(),
             transport(playing),
         ])
     }

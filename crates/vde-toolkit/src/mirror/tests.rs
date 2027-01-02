@@ -82,7 +82,7 @@ fn sample_shapes() -> Vec<Shape> {
         Shape::Text {
             x: 25.0,
             y: 15.0,
-            text: "Hello".to_owned(),
+            text: "Hello".into(),
             size: Size::Plain,
             tint,
             behind,
@@ -289,7 +289,7 @@ fn turning_twice_gives_the_original_back() {
     shapes.push(Shape::Text {
         x: 28.0,
         y: 16.0,
-        text: "abc".to_owned(),
+        text: "abc".into(),
         size: Size::Plain,
         tint: Tint::solid(Rgb::new(255, 255, 255)),
         behind: Rgb::new(0, 0, 0),
@@ -620,7 +620,7 @@ fn a_click_inside_a_mirrored_field_sets_the_cursor_where_it_is_seen() {
         Shape::Text {
             x: 24.0,
             y: 56.0,
-            text: "hello".to_owned(),
+            text: "hello".into(),
             size: Size::Plain,
             tint: Tint::solid(Rgb::new(255, 255, 255)),
             behind: Rgb::new(0, 0, 0),
@@ -880,7 +880,7 @@ fn arabic_is_leftward_and_an_arabic_notice_is_not_turned_twice() {
     let shapes = vec![Shape::Text {
         x: 20.0,
         y: 10.0,
-        text: "مرحبا".to_owned(),
+        text: "مرحبا".into(),
         size: Size::Plain,
         tint: Tint::solid(Rgb::new(255, 255, 255)),
         behind: Rgb::new(0, 0, 0),

@@ -32,6 +32,7 @@ pub struct Process {
     pub processor: f32,
     pub memory: u64,
     pub disk: Option<Flow>,
+    pub network: Option<Flow>,
     pub graphics: Option<Drawn>,
 }
 

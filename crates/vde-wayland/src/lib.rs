@@ -37,6 +37,7 @@ mod remote;
 mod screens;
 mod seeing;
 mod seen_windows;
+mod shared_clipboard;
 mod state;
 mod station;
 mod summons;
@@ -55,8 +56,8 @@ pub use crate::{
     canvas::{Canvas, Margins, Shown},
     carrying::{Carried, Carrier, Dragged, Hung},
     casting::{
-        Cast, CastNews, Depth, Gamut, Light, Sheet, ToCast, WindowHere, Writing, picture_of,
-        windows_here,
+        Cast, CastNews, Depth, Gamut, Light, ScreenRegion, Sheet, ToCast, WindowHere, Writing,
+        picture_of, windows_here,
     },
     clerk::Writes,
     colouring::LINEAR_LIGHT,
@@ -87,10 +88,11 @@ pub use crate::{
     screens::{ModeHere, ScreenHere, screens_here},
     seeing::{Answering, Seer, Seers},
     seen_windows::{SeenWindow, Sight, what_is_seen, windows_seen},
+    shared_clipboard::{FromTheClipboard, SharedClipboard},
     state::{LINES_A_NOTCH, PIXELS_A_LINE},
     station::{Bearing, Hides, Screen, Station},
     summons::{Bell, Caret, Choosing, Summons},
-    switching::{Shows, Switches, Switching, ToSwitchTo},
+    switching::{Shows, Step, Switches, Switching, ToSwitchTo},
     taking::{PointedOn, PointerApart, Taken, TakenApart},
     token::token_to_come_to_the_front,
     transfer::{Arrived, Source},

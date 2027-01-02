@@ -3,7 +3,10 @@ use std::{
     collections::HashMap,
     env,
     ops::Range,
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use cosmic_text::{
@@ -98,6 +101,7 @@ pub struct Fonts {
     measured: HashMap<Spoken, Metrics>,
     kept: usize,
     kept_bytes: usize,
+    written_anew: Arc<AtomicU64>,
 }
 
 impl Default for Writing {
@@ -149,6 +153,31 @@ impl Line {
         Arc::clone(self.letters.get_or_init(|| spans_of(written, &self.glyphs)))
     }
 
+    pub fn farthest_where_its_glyphs_stay_the_same(&self) -> Option<f32> {
+        const STEPS_IN_A_PIXEL: f32 = 4.0;
+        const AS_FAR_AS_STEPS_ARE_TOLD_APART: f32 = 4096.0;
+        const TOO_NEAR: f32 = 1.0 / 4096.0;
+
+        let step = 1.0 / STEPS_IN_A_PIXEL;
+        let places = self
+            .glyphs
+            .iter()
+            .map(|glyph| glyph.x + glyph.font_size * glyph.x_offset);
+
+        let is_amid_its_step = |place: f32| {
+            let past = (place - step / 2.0).rem_euclid(step);
+
+            past > TOO_NEAR && past < step - TOO_NEAR
+        };
+        let reach = places.clone().map(f32::abs).fold(0.0, f32::max);
+
+        places
+            .clone()
+            .all(is_amid_its_step)
+            .then_some(AS_FAR_AS_STEPS_ARE_TOLD_APART - reach)
+            .filter(|farthest| *farthest > 0.0)
+    }
+
     pub fn glyphs_from(&self, x: f32, baseline: f32) -> impl Iterator<Item = Glyph> {
         self.glyphs.iter().map(move |glyph| {
             let placed = glyph.physical((x, baseline), 1.0);
@@ -174,6 +203,12 @@ impl Default for Fonts {
             .filter(|told| !matches!(told.as_str(), "" | "C" | "POSIX"))
             .unwrap_or_else(|| "en".to_owned());
 
+        Self::from_installed(installed, language)
+    }
+}
+
+impl Fonts {
+    pub(crate) fn from_installed(installed: Installed, language: String) -> Self {
         let faces = Faces::of(installed.faces, language.clone());
         let interface = PREFERRED
             .into_iter()
@@ -204,11 +239,9 @@ impl Default for Fonts {
             measured: HashMap::new(),
             kept: 0,
             kept_bytes: 0,
+            written_anew: Arc::default(),
         }
     }
-}
-
-impl Fonts {
     pub fn write_with(&mut self, writing: &Writing) -> bool {
         if *writing == self.writing {
             return false;
@@ -226,7 +259,16 @@ impl Fonts {
         self.writing = writing.clone();
         self.forget_the_lines();
         self.measured.clear();
+        self.written_anew.fetch_add(1, Ordering::Release);
         true
+    }
+
+    pub fn times_written_anew(&self) -> u64 {
+        self.written_anew.load(Ordering::Acquire)
+    }
+
+    pub fn watched(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.written_anew)
     }
 
     pub fn is_installed(&self, family: &str) -> bool {
@@ -1034,5 +1076,54 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_line_that_says_so_has_the_same_glyphs_wherever_it_begins() {
+        const TEXTS: [&str; 5] = [
+            "Plain words, and more of them",
+            "A̋ stacked Å̊̊ letter",
+            "שלום and مرحبا",
+            "if a != b -> 0xff",
+            "Wi-Fi 6, 5 GHz",
+        ];
+
+        let mut fonts = Fonts::default();
+        let mut moved = 0;
+
+        let all = TEXTS
+            .into_iter()
+            .flat_map(|text| (80..300).map(move |tenths| (text, tenths)));
+
+        for (text, tenths) in all {
+            let voice = Voice::of(Family::Interface, tenths as f32 / 10.0);
+            let line = fonts.line(text, &voice);
+            let Some(farthest) = line.farthest_where_its_glyphs_stay_the_same() else {
+                continue;
+            };
+            let glyphs_from = |left: f32| -> Vec<_> {
+                line.glyphs_from(left, 20.0)
+                    .map(|glyph| (glyph.id, glyph.at.x - left as i32, glyph.at.y))
+                    .collect()
+            };
+            let at_the_edge = glyphs_from(0.0);
+
+            moved += 1;
+
+            for left in [
+                -3000.0,
+                -1000.0,
+                -101.0,
+                -7.0,
+                1.0,
+                64.0,
+                777.0,
+                farthest.floor(),
+            ] {
+                assert_eq!(glyphs_from(left), at_the_edge, "{text} {tenths} {left}");
+            }
+        }
+
+        assert!(moved > 500, "{moved}");
     }
 }

@@ -156,6 +156,20 @@ pub(crate) fn compact(address: SocketAddr) -> Option<[u8; 6]> {
     Some([a, b, c, d, high, low])
 }
 
+pub(crate) fn compact_of_six(address: SocketAddr) -> Option<[u8; 18]> {
+    let SocketAddr::V6(address) = address else {
+        return None;
+    };
+    let octets = address.ip().octets();
+    let [high, low] = address.port().to_be_bytes();
+
+    Some(std::array::from_fn(|place| match place {
+        0..16 => octets[place],
+        16 => high,
+        _ => low,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,5 +207,15 @@ mod tests {
         let packed = compact(one).expect("six bytes");
 
         assert_eq!(compact_people(&packed).collect::<Vec<_>>(), [one]);
+
+        let six = SocketAddr::from((Ipv6Addr::LOCALHOST, 6881));
+        let packed_six = compact_of_six(six).expect("eighteen bytes");
+
+        assert_eq!(
+            compact_people_of_six(&packed_six).collect::<Vec<_>>(),
+            [six]
+        );
+        assert!(compact(six).is_none());
+        assert!(compact_of_six(one).is_none());
     }
 }

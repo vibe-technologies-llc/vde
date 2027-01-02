@@ -7,8 +7,8 @@ use vde_widgets::{
 use vde_words::{common, numbers};
 
 use super::{
-    Deed, GIVES_WAY_FOR, OVER_THE_MAIN_ONE, Pen, Turn, heard::name_of_a_sign, line_height, named,
-    tall, wide,
+    Deed, GIVES_WAY_FOR, OVER_THE_MAIN_ONE, Pen, heard::name_of_a_sign, line_height, named, tall,
+    wide,
 };
 use crate::{
     element::{Element, Tone},
@@ -84,9 +84,13 @@ impl<M: Clone> Pen<'_, '_, M> {
                 } else {
                     rect.shared_with(&self.view)
                 };
-                let side = self.side_it_comes_from(who, *place);
+                let side = self.side_it_comes_from(who, (*place, named(name)));
 
-                let aside = if is_pushed { side * within.width } else { 0.0 };
+                let aside = if is_pushed {
+                    side.share() * within.width
+                } else {
+                    0.0
+                };
                 let outer = self.on.clip_within(within);
 
                 self.on.come(Coming {
@@ -113,24 +117,6 @@ impl<M: Clone> Pen<'_, '_, M> {
             Quick::Password(password) => self.draw_a_password(password, rect, who),
             Quick::Unlock(unlock) => self.draw_an_unlock(unlock, rect, who),
         }
-    }
-
-    fn side_it_comes_from(&mut self, who: u64, place: usize) -> f32 {
-        let turned = match self.look.turned.get(&who) {
-            Some(before) if before.place != place => Turn {
-                place,
-                is_back: place < before.place,
-            },
-            Some(before) => *before,
-            None => Turn {
-                place,
-                is_back: false,
-            },
-        };
-
-        self.turned.insert(who, turned);
-
-        if turned.is_back { -1.0 } else { 1.0 }
     }
 
     fn draw_the_pairs(&mut self, all: &[Element<M>], rect: Rect, who: u64) {
@@ -477,9 +463,15 @@ impl<M: Clone> Pen<'_, '_, M> {
         } else {
             0.0
         };
+        let full = self
+            .on
+            .measure
+            .width_in(Size::Small, &words::percent(numbers().whole(100)));
+        let wide = self.on.of(NUMBER).max(full.ceil());
+
         let number = Rect {
-            x: rect.right() - after - self.on.of(NUMBER),
-            width: self.on.of(NUMBER),
+            x: rect.right() - after - wide,
+            width: wide,
             ..rect
         };
         let rail_left = start + between;
@@ -852,7 +844,9 @@ impl<M: Clone> Pen<'_, '_, M> {
                     ..rect
                 };
 
-                self.on.icon_within(at, 14.0, Icon::Half, faint, behind);
+                let icon = Icon::of_a_charge(f32::from(*share) / 100.0);
+
+                self.on.icon_within(at, 14.0, icon, faint, behind);
                 at.x - between
             }
 
@@ -1237,14 +1231,13 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         let line = line_height(Size::Small, self.on.measure);
 
-        for text in
-            self.on
-                .measure
-                .wrapped(Size::Small, &blank.text, rect.width - self.on.of(32.0), 6)
-        {
+        let across = rect.width - self.on.of(32.0);
+        let lines = self.on.measure.wrapped(Size::Small, &blank.text, across, 6);
+
+        for text in &*lines {
             self.on.middle(
                 Rect::new(rect.x, top, rect.width, line),
-                &text,
+                text,
                 Ink::of(wear.faint, behind).small(),
             );
             top += line;
@@ -1262,7 +1255,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             .measure
             .wrapped(Size::Small, text, rect.width, MOST_LINES_CENTRED);
 
-        for (place, line) in (0..).zip(lines) {
+        for (place, line) in (0..).zip(&*lines) {
             let row = Rect {
                 y: rect.y + height * place as f32,
                 height,
@@ -1270,7 +1263,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             };
 
             self.on
-                .middle(row, &line, Ink::of(wear.text, behind).small());
+                .middle(row, line, Ink::of(wear.text, behind).small());
         }
     }
 
@@ -1570,12 +1563,12 @@ pub fn tall_of<M>(quick: &Quick<M>, width: f32, measure: &Measure) -> f32 {
 
         Quick::Footed(_) => measure.of(FOOT),
         Quick::Arriving(.., inner) | Quick::Opened(inner) => tall(inner, width, measure),
-        Quick::Switch(_) => measure.of(TOGGLE).max(text + measure.of(8.0)),
+        Quick::Switch(_) => measure.of(TOGGLE).max(text + measure.of(14.0)),
         Quick::Slider(_) => measure.of(LEVEL),
         Quick::Seek(_) => measure.of(SEEK).max(measure.small.height),
 
         Quick::Row(row) if row.about.is_empty() => measure.of(ROW_OF_ONE),
-        Quick::Row(_) => measure.of(ROW_OF_TWO).max(text + measure.of(6.0)),
+        Quick::Row(_) => measure.of(ROW_OF_TWO).max(text + measure.of(10.0)),
 
         Quick::Title(_) => measure.of(TITLE),
         Quick::Heading(..) => measure.of(HEADING),

@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Hardening, HardeningErrand, HardeningTrouble, Sysctl, serves};
+use super::{Guards, Hardening, HardeningErrand, HardeningTrouble, serves};
 use crate::{
     helper::{hear_secret, say_secret},
     scratch::Scratch,
@@ -16,14 +16,14 @@ const INTERFACES: [&str; 5] = ["all", "default", "lo", "eth0", "wlan0.1"];
 
 struct Computer {
     scratch: Scratch,
-    sysctl: Sysctl,
+    guards: Guards,
 }
 
 impl Computer {
     fn with(name: &str, files: &[(&str, &str)]) -> Self {
         let scratch = Scratch::new(&format!("sysctl-{name}"));
         let computer = Self {
-            sysctl: Sysctl::below(scratch.at(".")),
+            guards: Guards::below(scratch.at(".")),
             scratch,
         };
 
@@ -63,7 +63,7 @@ impl Computer {
     }
 
     fn sets(&self, hardening: Hardening, value: i64) -> Result<(), HardeningTrouble> {
-        self.sysctl.does(HardeningErrand::Set(hardening, value))
+        self.guards.does(HardeningErrand::Set(hardening, value))
     }
 }
 
@@ -79,7 +79,7 @@ fn a_value_holds_at_once_and_after_a_restart_and_is_given_back_as_it_was() {
             .says(OWN)
             .ends_with("\nkernel.yama.ptrace_scope = 2")
     );
-    assert!(computer.sysctl.has_changes());
+    assert!(computer.guards.has_changes());
 
     let mode = fs::metadata(computer.scratch.at(OWN))
         .unwrap()
@@ -90,13 +90,13 @@ fn a_value_holds_at_once_and_after_a_restart_and_is_given_back_as_it_was() {
 
     computer.sets(Hardening::Tracing, 0).unwrap();
 
-    let stance = computer.sysctl.stance(Hardening::Tracing).unwrap();
+    let stance = computer.guards.stance(Hardening::Tracing).unwrap();
 
     assert_eq!((stance.now, stance.after_a_restart), (Some(0), None));
     assert!(stance.is_changed);
 
     computer
-        .sysctl
+        .guards
         .does(HardeningErrand::Reset(Hardening::Tracing))
         .unwrap();
 
@@ -119,12 +119,12 @@ fn everything_is_given_back_as_the_distribution_says_or_as_it_was() {
     computer.sets(Hardening::Tracing, 0).unwrap();
     computer.sets(Hardening::SysRq, 0).unwrap();
     computer.sets(Hardening::KernelMessages, 0).unwrap();
-    computer.sysctl.does(HardeningErrand::ResetAll).unwrap();
+    computer.guards.does(HardeningErrand::ResetAll).unwrap();
 
     assert_eq!(computer.says(PTRACE), "1");
     assert_eq!(computer.says("proc/sys/kernel/sysrq"), "16");
     assert_eq!(computer.says("proc/sys/kernel/dmesg_restrict"), "1");
-    assert!(!computer.sysctl.has_changes());
+    assert!(!computer.guards.has_changes());
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn one_value_given_back_leaves_the_others() {
     computer.sets(Hardening::Tracing, 2).unwrap();
     computer.sets(Hardening::KernelAddresses, 2).unwrap();
     computer
-        .sysctl
+        .guards
         .does(HardeningErrand::Reset(Hardening::KernelAddresses))
         .unwrap();
 
@@ -145,7 +145,7 @@ fn one_value_given_back_leaves_the_others() {
     assert_eq!(computer.says(PTRACE), "2");
     assert!(!computer.says(OWN).contains("kptr_restrict"));
 
-    computer.sysctl.does(HardeningErrand::ResetAll).unwrap();
+    computer.guards.does(HardeningErrand::ResetAll).unwrap();
 
     assert_eq!(computer.says(PTRACE), "1");
 }
@@ -166,7 +166,7 @@ fn a_later_file_of_the_administrator_wins_and_is_named_and_left_alone() {
         ],
     );
     let file = PathBuf::from("/").join(THEIRS);
-    let stance = computer.sysctl.stance(Hardening::Tracing).unwrap();
+    let stance = computer.guards.stance(Hardening::Tracing).unwrap();
 
     assert_eq!(stance.set_by, Some(file.clone()));
     assert_eq!(
@@ -194,14 +194,14 @@ fn a_file_of_that_name_that_vde_did_not_write_stays_as_it_is() {
         HardeningErrand::ResetAll,
     ] {
         assert_eq!(
-            computer.sysctl.does(errand),
+            computer.guards.does(errand),
             Err(HardeningTrouble::NotOurs { file: file.clone() })
         );
     }
 
     assert_eq!(computer.says(OWN), theirs);
     assert_eq!(
-        computer.sysctl.stance(Hardening::Tracing).unwrap().set_by,
+        computer.guards.stance(Hardening::Tracing).unwrap().set_by,
         Some(file)
     );
 }
@@ -227,7 +227,7 @@ fn a_file_switched_off_by_the_administrator_says_nothing() {
     .unwrap();
 
     assert_eq!(
-        computer.sysctl.stance(Hardening::Tracing).unwrap().set_by,
+        computer.guards.stance(Hardening::Tracing).unwrap().set_by,
         None
     );
 }
@@ -252,8 +252,8 @@ fn only_known_values_of_what_the_kernel_has_are_taken() {
             hardening: Hardening::UserNamespaces
         })
     );
-    assert_eq!(computer.sysctl.stance(Hardening::UserNamespaces), None);
-    assert!(!computer.sysctl.has_changes());
+    assert_eq!(computer.guards.stance(Hardening::UserNamespaces), None);
+    assert!(!computer.guards.has_changes());
 }
 
 #[test]
@@ -268,15 +268,15 @@ fn what_the_kernel_holds_until_a_restart_is_given_back_after_it() {
 
     computer.sets(Hardening::Kexec, 0).unwrap();
 
-    let stance = computer.sysctl.stance(Hardening::Kexec).unwrap();
+    let stance = computer.guards.stance(Hardening::Kexec).unwrap();
 
     assert_eq!((stance.now, stance.after_a_restart), (Some(1), Some(0)));
     assert!(stance.holds_until_a_restart);
 
-    computer.sysctl.does(HardeningErrand::ResetAll).unwrap();
+    computer.guards.does(HardeningErrand::ResetAll).unwrap();
 
     assert_eq!(computer.says(KEXEC), "1");
-    assert!(!computer.sysctl.has_changes());
+    assert!(!computer.guards.has_changes());
 }
 
 #[test]
@@ -293,7 +293,7 @@ fn each_network_gets_the_value_and_its_own_back_and_the_weakest_counts() {
 
     computer.of_interfaces("ipv4", "rp_filter", before);
 
-    let now = || computer.sysctl.stance(Hardening::ReversePath).unwrap().now;
+    let now = || computer.guards.stance(Hardening::ReversePath).unwrap().now;
 
     assert_eq!(now(), Some(0));
 
@@ -307,7 +307,7 @@ fn each_network_gets_the_value_and_its_own_back_and_the_weakest_counts() {
             .ends_with("net.ipv4.conf.*.rp_filter = 1")
     );
 
-    computer.sysctl.does(HardeningErrand::ResetAll).unwrap();
+    computer.guards.does(HardeningErrand::ResetAll).unwrap();
 
     assert_eq!(
         computer.of_each_interface("ipv4", "rp_filter"),
@@ -323,13 +323,13 @@ fn a_network_that_came_later_gets_what_new_ones_had() {
     computer.of_interfaces("ipv6", "accept_redirects", ["1", "1", "1", "0", "1"]);
 
     assert_eq!(
-        computer.sysctl.stance(Hardening::Redirects).unwrap().now,
+        computer.guards.stance(Hardening::Redirects).unwrap().now,
         Some(1)
     );
 
     computer.sets(Hardening::Redirects, 0).unwrap();
     computer.write(of_the_new, "0");
-    computer.sysctl.does(HardeningErrand::ResetAll).unwrap();
+    computer.guards.does(HardeningErrand::ResetAll).unwrap();
 
     assert_eq!(
         computer.of_each_interface("ipv6", "accept_redirects"),
@@ -366,7 +366,7 @@ fn perf_for_administrators_alone_is_offered_only_where_the_kernel_knows_it() {
     let of_debian = Computer::with("perf-debian", &[(PERF, "3")]);
     let offered = |computer: &Computer| {
         computer
-            .sysctl
+            .guards
             .stance(Hardening::Performance)
             .unwrap()
             .offered
@@ -397,7 +397,7 @@ fn an_errand_goes_over_the_pipe_and_what_came_of_it_comes_back() {
         ),
     ] {
         say_secret(&mut asks, &HardeningErrand::Set(Hardening::Tracing, value)).unwrap();
-        serves(&computer.sysctl, &mut asked, &tells).unwrap();
+        serves(&computer.guards, &mut asked, &tells).unwrap();
 
         assert_eq!(
             hear_secret::<Result<(), HardeningTrouble>>(&mut heard).unwrap(),

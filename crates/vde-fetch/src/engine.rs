@@ -8,13 +8,15 @@ use std::{
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use parking_lot::Mutex;
+use sha1::{Digest, Sha1};
+use vde_core::without_percents;
 use vde_fetching::{
-    ChecksumState, ConnectionState, Fetcher, Id, Inquiry, Leftover, Priority, Setup, Source, State,
-    Waiting,
+    ChecksumState, ConnectionState, DownloadLimits, Fetcher, Id, Inquiry, Leftover, NotASource,
+    Priority, Setup, Source, State, Via, Waiting,
 };
 use vde_toolkit::config::state_file;
 
@@ -23,10 +25,13 @@ use crate::{
     error::{Error, Result},
     fetches::{
         Checksum, DAYS, Details, Download, Event, Fetches, Found, HOURS, Held, Hour, Limits,
-        NotFound, Number, Order, Server, SignIn, Stand, Tells, Told, Why, Wish, is_a_list_of_files,
+        NotFound, Number, Order, Server, SignIn, Speeds, Stand, Tells, Told, Why, Wish,
+        is_a_list_of_files,
     },
     prefs::Prefs,
-    remembered, words,
+    remembered,
+    rpc::{Inside, Link, Part, Row, Served, Wanted},
+    words,
 };
 
 const MEGABYTE: u64 = 1_000_000;
@@ -223,6 +228,7 @@ impl Engine {
             parts: details.map_or_else(|| Arc::from([]), |details| parts_of(details, seen.size)),
             is_torrent: seen.is_torrent,
             has_files,
+            limits: speeds_of(seen.limits),
         }
     }
 
@@ -441,7 +447,9 @@ impl Engine {
             return;
         };
         let host = host_of(&source);
-        let mut wanted = vde_fetching::Order::new(source, order.folder);
+        let folder = self.made_or_instead(order.folder, order.instead);
+
+        let mut wanted = vde_fetching::Order::new(source, folder);
 
         wanted.sign_in = order
             .sign_in
@@ -455,6 +463,36 @@ impl Engine {
 
         if let Err(error) = self.fetcher.add(wanted) {
             eprintln!("vde-fetch: {} was not added: {error}", order.link);
+        }
+    }
+
+    fn made_or_instead(&self, folder: PathBuf, instead: Option<PathBuf>) -> PathBuf {
+        match instead {
+            Some(instead) if fs::create_dir_all(&folder).is_err() => {
+                (self.tells)(Event::FolderNotMade {
+                    folder,
+                    instead: instead.clone(),
+                });
+                instead
+            }
+
+            _ => folder,
+        }
+    }
+
+    fn limits_each(&self, all: &[(Number, Speeds)]) {
+        for (number, speeds) in all {
+            let id = self.book.lock().ids.get(number).copied();
+
+            if let Some(id) = id {
+                self.fetcher.limit(
+                    id,
+                    vde_fetching::DownloadLimits {
+                        down: bytes_of(speeds.down),
+                        up: bytes_of(speeds.up),
+                    },
+                );
+            }
         }
     }
 
@@ -549,6 +587,7 @@ impl Engine {
             }
 
             Wish::Limit(limits) => self.fetcher.set_limits(limits_of(&limits)),
+            Wish::LimitEach(all) => self.limits_each(&all),
         }
     }
 
@@ -571,6 +610,67 @@ impl Engine {
 
     fn ids_of(&self, numbers: &[Number]) -> Vec<Id> {
         self.book.lock().ids_of(numbers)
+    }
+}
+
+impl Served for Running {
+    fn rows(&self) -> Vec<Row> {
+        let snapshot = self.engine.fetcher.snapshot();
+        let mut book = self.engine.book.lock();
+
+        snapshot
+            .downloads
+            .iter()
+            .map(|seen| served_row(book.number_of(seen.id), seen))
+            .collect()
+    }
+
+    fn inside(&self, number: Number) -> Option<Inside> {
+        let id = self.engine.book.lock().ids.get(&number).copied()?;
+
+        Some(inside_of(&self.engine.fetcher.details(id)?))
+    }
+
+    fn adds(&self, wanted: Wanted) -> Option<Number> {
+        const APPEARS_WITHIN: Duration = Duration::from_secs(2);
+        const BETWEEN: Duration = Duration::from_millis(5);
+
+        let folder = self.engine.made_or_instead(wanted.folder, wanted.instead);
+        let mut order = vde_fetching::Order::new(wanted.source, folder);
+
+        order.name = wanted.name;
+        order.checksum = wanted.checksum;
+        order.sign_in = wanted.sign_in;
+        order.referrer = wanted.referrer;
+        order.limits = wanted.limits;
+        order.files = wanted.files;
+
+        if wanted.is_paused {
+            order.start = vde_fetching::Start::Paused;
+        }
+
+        let id = match self.engine.fetcher.add(order) {
+            Ok(id) => id,
+
+            Err(error) => {
+                eprintln!("vde-fetch: what another program asked for was not added: {error}");
+                return None;
+            }
+        };
+        let number = self.engine.book.lock().number_of(id);
+        let until = Instant::now() + APPEARS_WITHIN;
+
+        while self.engine.fetcher.snapshot().get(id).is_none() && Instant::now() < until {
+            thread::sleep(BETWEEN);
+        }
+
+        Some(number)
+    }
+
+    fn limits(&self, number: Number, limits: DownloadLimits) {
+        if let Some(id) = self.engine.book.lock().ids.get(&number).copied() {
+            self.engine.fetcher.limit(id, limits);
+        }
     }
 }
 
@@ -640,21 +740,15 @@ pub fn begun_with(mut setup: Setup, prefs: &Prefs, tells: Tells) -> Result<Arc<d
 }
 
 fn sources_of(link: &str) -> std::result::Result<Vec<Source>, Why> {
-    let not_a_link = || {
-        why(
-            words::why_not_a_link(),
-            words::why_not_a_link_about().to_owned(),
-        )
-    };
     let path = Path::new(link);
 
     if !is_a_list_of_files(path) || !path.is_absolute() {
         return Source::read(link)
             .map(|source| vec![source])
-            .map_err(|_| not_a_link());
+            .map_err(|refused| why_not(&refused));
     }
 
-    let bytes = fs::read(path).map_err(|_| not_a_link())?;
+    let bytes = fs::read(path).map_err(|_| why_not(&NotASource::Unknown))?;
     let is_a_torrent = path
         .extension()
         .is_some_and(|ending| ending.eq_ignore_ascii_case("torrent"));
@@ -664,7 +758,44 @@ fn sources_of(link: &str) -> std::result::Result<Vec<Source>, Why> {
     } else {
         Source::metalink(&bytes)
     }
-    .map_err(|_| not_a_link())
+    .map_err(|refused| why_not(&refused))
+}
+
+fn why_not(refused: &NotASource) -> Why {
+    match refused {
+        NotASource::Torrent | NotASource::TorrentSumsDiffer => why_damaged(),
+        NotASource::TorrentHalvesDiffer => why_contradictory(),
+        NotASource::TorrentTooNew { .. } => why_too_new(),
+
+        NotASource::Unknown
+        | NotASource::Address(_)
+        | NotASource::Magnet
+        | NotASource::Metalink => why(
+            words::why_not_a_link(),
+            words::why_not_a_link_about().to_owned(),
+        ),
+    }
+}
+
+fn why_damaged() -> Why {
+    why(
+        words::why_torrent_damaged(),
+        words::why_torrent_damaged_about().to_owned(),
+    )
+}
+
+fn why_contradictory() -> Why {
+    why(
+        words::why_torrent_damaged(),
+        words::why_torrent_contradicts_itself_about().to_owned(),
+    )
+}
+
+fn why_too_new() -> Why {
+    why(
+        words::why_torrent_too_new(),
+        words::why_torrent_too_new_about().to_owned(),
+    )
 }
 
 fn host_of(source: &Source) -> String {
@@ -705,8 +836,24 @@ fn priorities(wanted: &[bool]) -> Vec<Priority> {
         .collect()
 }
 
+fn bytes_of(megabytes: u32) -> Option<u64> {
+    (megabytes > 0).then(|| u64::from(megabytes) * MEGABYTE)
+}
+
+fn speeds_of(limits: vde_fetching::DownloadLimits) -> Speeds {
+    let megabytes = |bytes: Option<u64>| {
+        bytes.map_or(0, |bytes| {
+            u32::try_from(bytes.div_ceil(MEGABYTE)).unwrap_or(u32::MAX)
+        })
+    };
+
+    Speeds {
+        down: megabytes(limits.down),
+        up: megabytes(limits.up),
+    }
+}
+
 fn limits_of(limits: &Limits) -> vde_fetching::Limits {
-    let fast = |megabytes: u32| (megabytes > 0).then(|| u64::from(megabytes) * MEGABYTE);
     let schedule = limits.has_schedule.then(|| {
         let mut week = vde_fetching::Week::default();
 
@@ -726,12 +873,151 @@ fn limits_of(limits: &Limits) -> vde_fetching::Limits {
     });
 
     vde_fetching::Limits {
-        down: fast(limits.down),
-        up: fast(limits.up),
+        down: bytes_of(limits.down),
+        up: bytes_of(limits.up),
         downloads_at_once: limits.at_once.max(1),
         connections_by_server: limits.by_server.max(1),
         schedule,
         ..vde_fetching::Limits::default()
+    }
+}
+
+fn served_row(number: Number, seen: &Seen) -> Row {
+    Row {
+        number,
+        key: key_of(seen),
+        name: seen.name.clone(),
+        folder: Arc::clone(&seen.folder),
+        stand: stand_of(&seen.state),
+        size: seen.size,
+        done: seen.done,
+        down: seen.down,
+        up: seen.up,
+        is_torrent: seen.is_torrent,
+        limits: seen.limits,
+        error_code: match &seen.state {
+            State::Failed(reason) => code_of(reason),
+            State::NeedsSignIn { .. } => 24,
+            State::NameTaken { .. } => 13,
+            _ => 0,
+        },
+    }
+}
+
+fn key_of(seen: &Seen) -> u64 {
+    let added = seen
+        .added
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let mut hasher = Sha1::new();
+
+    hasher.update(serde_json::to_vec(&seen.id).unwrap_or_default());
+    hasher.update(added.to_le_bytes());
+
+    let mut key = [0; 8];
+
+    key.copy_from_slice(&hasher.finalize()[..8]);
+    u64::from_be_bytes(key)
+}
+
+fn code_of(reason: &vde_fetching::Reason) -> u8 {
+    use vde_fetching::Reason;
+
+    match reason {
+        Reason::Silent { .. } => 2,
+        Reason::NotThere { .. } => 3,
+        Reason::HostUnreachable { .. }
+        | Reason::ConnectionRefused { .. }
+        | Reason::ConnectionLost { .. }
+        | Reason::NotTrusted { .. }
+        | Reason::ProxyRefused { .. }
+        | Reason::ProxyUnreadable { .. } => 6,
+        Reason::DiskFull { .. } => 9,
+        Reason::NotWritable { .. } | Reason::DiskTrouble { .. } => 17,
+        Reason::FolderMissing { .. } => 18,
+        Reason::HostNotFound { .. } => 19,
+
+        Reason::UnexpectedStatus { .. } | Reason::ServerTrouble { .. } | Reason::Garbled { .. } => {
+            22
+        }
+
+        Reason::TooManyRedirects { .. } | Reason::RedirectUnreadable => 23,
+        Reason::NotAllowed { .. } => 24,
+        Reason::ChecksumDiffers { .. } | Reason::PieceChecksumDiffers { .. } => 32,
+        Reason::ServerBusy { .. } => 29,
+        _ => 1,
+    }
+}
+
+fn said_in(magnet: &str, key: &str) -> Vec<String> {
+    magnet
+        .split(['?', '&'])
+        .filter_map(|pair| pair.strip_prefix(key))
+        .map(|value| String::from_utf8_lossy(&without_percents(value)).into_owned())
+        .collect()
+}
+
+fn info_hash_in(magnet: &str) -> Option<String> {
+    const SHORTENED_NAME: usize = 40;
+
+    said_in(magnet, "xt=urn:btih:").pop().or_else(|| {
+        let second = said_in(magnet, "xt=urn:btmh:1220").pop()?;
+
+        second.get(..SHORTENED_NAME).map(str::to_owned)
+    })
+}
+
+fn inside_of(details: &vde_fetching::Details) -> Inside {
+    let (uris, info_hash, trackers) = match &details.source {
+        Source::Link(link) => (
+            std::iter::once(&link.address)
+                .chain(&link.mirrors)
+                .map(ToString::to_string)
+                .collect(),
+            None,
+            Vec::new(),
+        ),
+
+        source @ (Source::Magnet(_) | Source::Torrent(_)) => {
+            let magnet = source.to_string();
+
+            (Vec::new(), info_hash_in(&magnet), said_in(&magnet, "tr="))
+        }
+    };
+
+    Inside {
+        uris,
+        info_hash,
+        trackers,
+        files: details
+            .files
+            .iter()
+            .map(|file| Part {
+                path: file.path.clone(),
+                size: file.size,
+                done: file.done,
+                is_wanted: file.priority != Priority::Skip,
+            })
+            .collect(),
+        links: details
+            .connections
+            .iter()
+            .filter(|connection| connection.state != ConnectionState::Connecting)
+            .map(|connection| Link {
+                host: connection.host.clone(),
+                address: connection.address,
+                is_peer: connection.via == Via::Torrent,
+                down: connection.down,
+                up: connection.up,
+            })
+            .collect(),
+        finished: details.finished_parts.clone(),
+        sent: details.swarm.as_ref().map_or(0, |swarm| swarm.sent),
+        seeders: details
+            .swarm
+            .as_ref()
+            .map_or(0, |swarm| swarm.people_with_everything),
     }
 }
 
@@ -938,6 +1224,11 @@ fn why_of(reason: &vde_fetching::Reason) -> Why {
         Reason::KeepsChanging => fixed(words::why_changing(), words::why_changing_about()),
         Reason::LengthDiffers { .. } => fixed(words::why_length(), words::why_length_about()),
         Reason::ChecksumDiffers { .. } => fixed(words::why_checksum(), words::why_checksum_about()),
+
+        Reason::PieceChecksumDiffers { .. } => {
+            fixed(words::why_checksum(), words::why_piece_checksum_about())
+        }
+
         Reason::DiskFull { .. } => fixed(words::why_disk_full(), words::why_disk_full_about()),
 
         Reason::FolderMissing { folder } => {
@@ -950,12 +1241,17 @@ fn why_of(reason: &vde_fetching::Reason) -> Why {
         ),
         Reason::DiskTrouble { path, .. } => why(words::why_disk(), words::why_disk_about(at(path))),
         Reason::NobodyHasTheList => fixed(words::why_nobody(), words::why_nobody_about()),
+        Reason::TorrentHalvesDiffer => why_contradictory(),
+        Reason::TorrentTooNew { .. } => why_too_new(),
+        Reason::TorrentUnreadable => why_damaged(),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::joined_to;
+    use vde_fetching::{NotASource, Reason};
+
+    use super::{joined_to, why_not, why_of};
 
     #[test]
     fn many_finished_parts_are_told_as_a_few_that_cover_as_much() {
@@ -969,5 +1265,46 @@ mod tests {
         assert!((covered - 0.25).abs() < 0.01);
         assert!(joined.iter().all(|(_, until)| *until <= 0.53));
         assert_eq!(joined_to(&spans[..3], 48), &spans[..3]);
+    }
+
+    #[test]
+    fn a_torrent_of_version_two_alone_is_told_by_its_shortened_name() {
+        let first = "0123456789abcdef0123456789abcdef01234567";
+        let second = "caf1e1c30e81cb361b9ee167c4aa64228a7fa4fa9f6105232b28ad099f3a302e";
+
+        assert_eq!(
+            super::info_hash_in(&format!("magnet:?xt=urn:btmh:1220{second}&dn=Atlas")).as_deref(),
+            Some(&second[..40])
+        );
+        assert_eq!(
+            super::info_hash_in(&format!(
+                "magnet:?xt=urn:btih:{first}&xt=urn:btmh:1220{second}"
+            ))
+            .as_deref(),
+            Some(first)
+        );
+        assert_eq!(super::info_hash_in("magnet:?dn=Atlas"), None);
+    }
+
+    #[test]
+    fn a_broken_torrent_is_told_apart_from_what_is_no_torrent() {
+        let about = |refused: NotASource| why_not(&refused).about;
+
+        assert_eq!(
+            about(NotASource::Unknown),
+            "This is neither a link nor a torrent."
+        );
+        assert_eq!(
+            about(NotASource::TorrentSumsDiffer),
+            "The torrent is damaged and cannot be read."
+        );
+        assert_eq!(
+            about(NotASource::TorrentHalvesDiffer),
+            why_of(&Reason::TorrentHalvesDiffer).about
+        );
+        assert_eq!(
+            about(NotASource::TorrentTooNew { version: 3 }),
+            "This torrent is of a newer kind that cannot be opened yet."
+        );
     }
 }

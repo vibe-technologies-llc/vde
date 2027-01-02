@@ -10,6 +10,7 @@ use parking_lot::Mutex;
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     net::{AddressFamily, sockopt},
+    process::Pid,
 };
 use vde_config::Power;
 use vde_kin::{FLATPAK, Kin};
@@ -37,6 +38,7 @@ pub enum Guest {
 pub struct Visitor {
     pub guest: Guest,
     pub program: Option<String>,
+    pub process: Option<Pid>,
     pub is_ours: bool,
     pub kept_from: Vec<Power>,
     pub tally: Arc<Tally>,
@@ -83,6 +85,7 @@ impl From<Guest> for Visitor {
         Self {
             guest,
             program: None,
+            process: None,
             is_ours: matches!(guest, Guest::Part | Guest::Helper),
             kept_from: Vec::new(),
             tally: Arc::new(Tally::of(guest)),

@@ -3,13 +3,16 @@ mod begins;
 mod deed;
 mod disk;
 mod drives;
+mod erasing;
 mod error;
 mod health;
 mod image;
 #[cfg(any(test, feature = "imagined-drives"))]
 mod imagined;
 mod job;
+mod layout;
 mod machine;
+mod moving;
 mod objects;
 mod speed;
 mod starting;
@@ -26,10 +29,12 @@ pub use crate::{
     deed::{Deed, Done, Fill},
     disk::{Disk, Free, Holds, Kind, Part, Piece, Table},
     drives::{Drives, Told},
+    erasing::{OwnErase, OwnErases},
     error::{Error, Result},
     health::{Health, Reading, Readings, Test, Unit, Verdict},
     image::Saved,
     job::{Job, Task},
-    speed::{Read, Speed},
+    moving::Move,
+    speed::{Speed, Spot},
     starting::Image,
 };

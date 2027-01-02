@@ -59,8 +59,8 @@ impl History {
         let look = self.look.as_ref()?;
         let row = self.row_of(&look.copied)?;
         let kept = self.at(row)?;
-        let across = of(WIDE - 2.0 * AROUND);
-        let lines_tall = |count: usize| count as f32 * LINE + 2.0 * AROUND;
+        let across = of(WIDE * self.grows - 2.0 * AROUND);
+        let lines_tall = |count: usize| count as f32 * LINE * self.grows + 2.0 * AROUND;
         let pictured = |picture: &Picture| {
             let (width, height) = (
                 picture.size.width.max(1) as f32,
@@ -120,7 +120,13 @@ impl History {
                 row.rect.y + row.rect.height / 2.0
             });
 
-        let panel = beside_the_card(card, middle, preview_tall(shown), whole, measure);
+        let panel = beside_the_card(
+            card,
+            middle,
+            (WIDE * self.grows, preview_tall(shown)),
+            whole,
+            measure,
+        );
         let head = Rect::new(panel.x, panel.y, panel.width, of(HEAD));
 
         let body = Rect::new(panel.x, head.bottom() + of(1.0), panel.width, of(shown));
@@ -165,11 +171,17 @@ fn preview_tall(body: f32) -> f32 {
     HEAD + body + FOOT + 2.0
 }
 
-fn beside_the_card(card: Rect, middle: f32, tall: f32, whole: Rect, measure: &Measure) -> Rect {
+fn beside_the_card(
+    card: Rect,
+    middle: f32,
+    (wide, tall): (f32, f32),
+    whole: Rect,
+    measure: &Measure,
+) -> Rect {
     let of = |length: f32| measure.of(length).round();
 
     let edge = of(EDGE);
-    let wide = of(WIDE).min(whole.width - 2.0 * edge);
+    let wide = of(wide).min(whole.width - 2.0 * edge);
     let tall = of(tall);
 
     let x = if card.right() + of(BETWEEN) + wide <= whole.right() - edge {
@@ -209,7 +221,7 @@ fn wrapped_lines(text: &str, across: f32, measure: &Measure) -> Vec<String> {
         if wrapped.is_empty() {
             lines.push(String::new());
         } else {
-            lines.extend(wrapped);
+            lines.extend_from_slice(&wrapped);
         }
     }
 

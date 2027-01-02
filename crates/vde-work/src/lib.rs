@@ -32,9 +32,11 @@ mod sharing;
 mod sought;
 mod state;
 mod system;
+mod traffic;
 mod trouble;
 mod wanting;
 mod watch;
+mod whole;
 mod words;
 mod work;
 
@@ -55,8 +57,9 @@ pub use crate::{
     finding::{Finding, Found, MOST_FOUND, MOST_LOOKED_INSIDE, Stop, find},
     folder::{Entry, Folder, Space, UNKNOWN, is_far_away, name_of, title_of},
     guarding::{
-        Hardening, HardeningErrand, HardeningTrouble, Iommu, Lockdown, Machine, SecureBoot, Stance,
-        Standing, Sysctl, Weakness, hardening_does, serve_hardening,
+        Guards, Hardening, HardeningErrand, HardeningTrouble, Iommu, Lockdown, LockdownStance,
+        LockedBy, Machine, NotHeld, SKIPPED_BY, SecureBoot, Stance, Standing, Weakness,
+        hardening_does, serve_hardening,
     },
     helper::{Answer, Helper, answer_in, join, part_with, serve, serve_shares},
     keyring::{Doing, Given, KeptSecret, WantsSecrets, WantsTheKeyring},
@@ -64,16 +67,21 @@ pub use crate::{
     leave::{Granted, Leave},
     mounts::{Filesystem, MOUNTED, Mounts, unescaped},
     orders::{Orders, Sorting},
+    packed::{Made, packed},
     question::{Answered, Asker, Missed, Question, WantsAnAnswer},
     saving::{Stamp, Unsaved, saved},
     seeing::WantsToSee,
     setting::OneSetting,
     share::{ToJoin, is_a_joined_share},
-    sharing::{Seen, Shared, Sharing, ToShare},
+    sharing::{Seen, Shared, SharedRegion, Sharing, ToShare},
     sought::{Sought, folded},
     system::{
         MOST_AT_ONCE, Reached, Signal, SystemDone, SystemErrand, SystemTrouble, Target, Verb,
         is_a_service, is_needed, serve_system, system_does,
+    },
+    traffic::{
+        Traffic, TrafficTrouble, allows_traffic, may_count_traffic, serve_traffic,
+        serve_traffic_access,
     },
     trouble::{Trouble, Why},
     wanting::{Lasting, WantsPowers},

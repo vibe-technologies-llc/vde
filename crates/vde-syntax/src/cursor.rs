@@ -7,7 +7,70 @@ use crate::{
 pub(crate) struct Carried {
     pub line: code::Line,
     pub is_in_a_value: bool,
-    pub rest: Option<Kind>,
+    pub is_at_a_command: bool,
+    pub is_a_comment_line: bool,
+    pub column: Option<usize>,
+    pub run: Option<Run>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Run {
+    Rest(Option<Kind>),
+    ClosedBy { mark: u8, kind: Kind },
+    Quoted { quote: u8 },
+    Expansion { opener: u8, closer: u8, depth: u32 },
+    Word { of: Word, kind: Option<Kind> },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Word {
+    Name,
+    Heading,
+    Anchor,
+    Scalar { is_in_a_flow: bool },
+    Bare,
+    Value,
+    Argument,
+}
+
+impl Word {
+    fn is_over_before(self, rest: &str) -> bool {
+        let Some(letter) = rest.chars().next() else {
+            return true;
+        };
+
+        match self {
+            Self::Name => !is_of_a_word(letter),
+
+            Self::Heading => {
+                const BLANKS_BEFORE_A_COMMENT: usize = 64;
+
+                let after_the_blanks = rest
+                    .bytes()
+                    .take(BLANKS_BEFORE_A_COMMENT)
+                    .find(|byte| !byte.is_ascii_whitespace());
+
+                after_the_blanks == Some(b'#')
+            }
+
+            Self::Anchor => letter.is_whitespace() || ",[]{}".contains(letter),
+
+            Self::Scalar { is_in_a_flow } => {
+                rest.starts_with(" #")
+                    || is_in_a_flow && (",[]{}".contains(letter) || rest.starts_with(": "))
+            }
+
+            Self::Bare => !(is_of_a_word(letter) || "+-.:".contains(letter)),
+            Self::Value => letter.is_whitespace() || "\"'%$".contains(letter),
+            Self::Argument => letter.is_whitespace() || "'\"`$;&|()<>\\=".contains(letter),
+        }
+    }
+
+    pub fn length_in(self, text: &str) -> usize {
+        text.char_indices()
+            .find(|(at, _)| self.is_over_before(&text[*at..]))
+            .map_or(text.len(), |(at, _)| at)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -172,10 +235,111 @@ impl<'a> Cursor<'a> {
 
     pub fn paint_rest(&mut self, kind: Kind) {
         if self.is_cut() && kind != Kind::String {
-            self.carried.rest = Some(kind);
+            self.run(Run::Rest(Some(kind)));
+        } else {
+            self.paint_onward(kind);
+        }
+    }
+
+    pub fn eats_quoted(&mut self, quote: u8) -> bool {
+        match self.byte() {
+            Some(b'\\') if quote == b'"' => {
+                self.at += 1;
+                self.skip_letter();
+            }
+
+            Some(byte) if byte == quote => {
+                let is_doubled = quote == b'\'' && self.ahead(1) == Some(quote);
+
+                self.at += 1 + usize::from(is_doubled);
+                return !is_doubled;
+            }
+
+            _ => self.skip_letter(),
         }
 
-        self.paint_onward(kind);
+        false
+    }
+
+    pub fn run(&mut self, mut run: Run) {
+        let from = self.at;
+        let mut is_over = false;
+
+        let kind = match &mut run {
+            Run::Rest(kind) => {
+                let border = self
+                    .line
+                    .ceil_char_boundary(self.reach.until.min(self.line.len()));
+
+                self.at = self.at.max(border);
+                *kind
+            }
+
+            Run::ClosedBy { mark, kind } => {
+                while !is_over && !self.is_far_enough() {
+                    is_over = self.byte() == Some(*mark);
+                    self.skip_letter();
+                }
+
+                Some(*kind)
+            }
+
+            Run::Quoted { quote } => {
+                while !is_over && !self.is_far_enough() {
+                    is_over = self.eats_quoted(*quote);
+                }
+
+                Some(Kind::String)
+            }
+
+            Run::Expansion {
+                opener,
+                closer,
+                depth,
+            } => {
+                while !is_over && !self.is_far_enough() {
+                    let byte = self.byte();
+
+                    if byte == Some(*opener) {
+                        *depth += 1;
+                    } else if byte == Some(*closer) {
+                        is_over = *depth == 0;
+                        *depth = depth.saturating_sub(1);
+                    }
+
+                    self.skip_letter();
+                }
+
+                Some(Kind::Constant)
+            }
+
+            Run::Word { of, kind } => {
+                while !is_over && !self.is_far_enough() {
+                    is_over = of.is_over_before(self.rest());
+
+                    if !is_over {
+                        self.skip_letter();
+                    }
+                }
+
+                *kind
+            }
+        };
+
+        if let Some(kind) = kind {
+            self.paint(from, kind);
+        }
+
+        if !is_over && !self.is_at_the_end_of_the_line() {
+            self.carried.run = Some(run);
+        }
+    }
+
+    pub fn without_a_border(&mut self, does: impl FnOnce(&mut Self)) {
+        let until = std::mem::replace(&mut self.reach.until, usize::MAX);
+
+        does(self);
+        self.reach.until = until;
     }
 
     pub fn paint_onward(&mut self, kind: Kind) {

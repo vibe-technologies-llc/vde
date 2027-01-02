@@ -2,6 +2,7 @@ mod accounts;
 mod address;
 mod around;
 mod battery;
+mod blocking;
 mod bluetooth;
 mod brightness;
 mod buds;
@@ -14,8 +15,11 @@ mod emblems;
 mod fingers;
 mod guard;
 mod joining;
+mod keeper;
 mod kept_openvpn;
 mod kept_tunnel;
+#[cfg(test)]
+mod leaks;
 mod leaving;
 mod listening;
 mod missed;
@@ -25,12 +29,14 @@ mod ongoing;
 mod openvpn;
 mod patience;
 mod permissions;
+mod pins;
 mod playing;
 #[cfg(any(test, feature = "stand-in"))]
 mod private_bus;
 mod profile;
 mod profiles;
 mod progress;
+mod pulse;
 mod radio;
 mod region;
 mod said;
@@ -39,6 +45,7 @@ mod security_keys;
 mod served;
 mod signals;
 mod signing_in;
+mod since;
 mod sound;
 mod tallies;
 mod tidings;
@@ -57,8 +64,9 @@ pub use vde_fido::stand_in::{Asked as SoftKeyAsked, Make as SoftKeyMake, SoftKey
 pub use crate::{
     accounts::{Account, AccountDeed, accounts},
     address::{Address, Domain, longest_prefix},
-    around::{Around, Band, InUse, Lock, Nearby, NotJoined, Security, Through, Tunnel},
+    around::{Around, Band, InUse, LeftOver, Lock, Nearby, NotJoined, Security, Through, Tunnel},
     battery::{Battery, Power, has_a_lid},
+    blocking::{Aside, Block},
     bluetooth::{Answer, Asking, Bluetooth, Peer, Question, Radio, Sort, Told},
     brightness::{Light, Lights, LightsShown, is_built_in},
     chime::{Clip, play},
@@ -72,8 +80,9 @@ pub use crate::{
     },
     guard::{Guard, Guarded, Held},
     joining::{Joining, Login, Protection, Server, Way as EapWay},
+    keeper::keep_the_tunnels,
     kept_openvpn::{KeptOpenVpn, OpenVpnChange, PasswordChange},
-    kept_tunnel::{KeptPeer, KeptTunnel, PeerChange, Preshared, TunnelChange},
+    kept_tunnel::{KeptPeer, KeptTunnel, NotKept, PeerChange, Preshared, TunnelChange, Ways},
     leaving::Leaving,
     listening::{Ear, Measured, Meter},
     missed::{Image, Missed, Notice, Notices, Said},
@@ -86,6 +95,7 @@ pub use crate::{
     profile::{Family, Medium, Metered, Method, Profile, Proxy, Saved, Values, is_a_server},
     profiles::{PowerProfiles, Profiles},
     progress::Progress,
+    pulse::{Answer as TunnelAnswer, Counts, Pulse, Pulses},
     region::{Region, RegionDeed, region},
     secret_agent::{KeepsVpnSecrets, KeyringStayedClosed, VpnReply, VpnSecret, VpnSignIn, Wanted},
     security_keys::{

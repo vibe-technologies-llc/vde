@@ -150,7 +150,8 @@ cargo run -p vde-toolkit --example gallery
 ## Check
 
 `cargo xtask check` is the gate before a push. It needs `rust-formatter`, `cargo-nextest` and
-`cargo-audit`. GitHub Actions runs the same steps on every push to `master` and every pull request
+`cargo-audit`. `phones/`, which the apps for phones are built on, is a workspace of its own that it checks too, and
+`cargo xtask phones-android` builds that for Android. GitHub Actions runs the same steps on every push to `master` and every pull request
 (`.github/workflows/ci.yml`). The tests that need a Vulkan driver or a GPU are left out of it. Those that only draw and
 read pixels back run on any Vulkan 1.3 driver, lavapipe among them:
 
@@ -191,7 +192,11 @@ Without such a card that part does nothing.
 part in turn, opens windows and kills their programs, types and clicks in one, switches the console and
 leaves by the keyboard. Before that it holds the colours a card's planes show to those that are drawn. It is no part of the gate either.
 
+`cargo xtask vm-try steps.txt pictures` uses the desktop in that machine without a window: it presses, points, types and keeps pictures as the lines of
+`steps.txt` say (`hold alt`, `tap tab 2`, `picture list`, `release alt`), or as they are written to it where the file is `-`.
+
 `cargo xtask drives-test` does the same for what changes drives, on drives that are made up. No drive of this machine is touched.
+`cargo xtask traffic-test` does the same for what counts the network of apps, over a network that is made up.
 
 ## Licence
 

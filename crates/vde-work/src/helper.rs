@@ -230,7 +230,7 @@ fn asked_as(part: &str) -> [&str; 2] {
     [part, vde_words::spoken().code()]
 }
 
-fn started_with(part: &str) -> Result<(Child, ChildStdin, ChildStdout)> {
+pub(crate) fn started_with(part: &str) -> Result<(Child, ChildStdin, ChildStdout)> {
     let refused = |source| Error::NotHelped { source };
 
     set_dumpable_behavior(DumpableBehavior::NotDumpable).map_err(|errno| refused(errno.into()))?;
@@ -299,7 +299,7 @@ pub(crate) fn say(into: &mut impl Write, said: &impl Serialize) -> Result<()> {
         .map_err(|source| Error::NotHelped { source })
 }
 
-fn hear<T: DeserializeOwned>(from: &mut impl Read) -> Result<T> {
+pub(crate) fn hear<T: DeserializeOwned>(from: &mut impl Read) -> Result<T> {
     const MOST: u64 = 1 << 30;
     const HELD_AT_FIRST: u64 = 1 << 20;
 

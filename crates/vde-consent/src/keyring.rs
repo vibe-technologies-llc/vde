@@ -97,6 +97,12 @@ impl Known {
     pub fn called(&self) -> &str {
         self.name.as_deref().unwrap_or_else(|| words::a_program())
     }
+
+    fn called_within_a_sentence(&self) -> &str {
+        self.name
+            .as_deref()
+            .unwrap_or_else(|| words::a_program_within_a_sentence())
+    }
 }
 
 impl Reading {
@@ -121,19 +127,19 @@ impl Reading {
         let owner = known(self.wants.kept.first().map_or("", |kept| kept.by.as_str()));
         match (self.wants.doing, self.wants.kept.as_slice()) {
             (Doing::Changes, _) => (
-                words::change_one(owner.called(), asker.called()),
+                words::change_one(owner.called_within_a_sentence(), asker.called()),
                 words::would_replace_the_secret(),
                 words::allow_once(),
             ),
 
             (Doing::Deletes, _) => (
-                words::delete_one(owner.called(), asker.called()),
+                words::delete_one(owner.called_within_a_sentence(), asker.called()),
                 words::would_delete_the_secret(),
                 common::delete(),
             ),
 
             (Doing::Reads, [_]) => (
-                words::read_one(owner.called(), asker.called()),
+                words::read_one(owner.called_within_a_sentence(), asker.called()),
                 words::would_see_the_secret(),
                 words::allow_once(),
             ),
@@ -163,7 +169,7 @@ impl Reading {
 
             Element::Item(Item {
                 icon: owner.picture.is_none().then_some(Icon::Lock),
-                about: words::kept_by(owner.called()),
+                about: words::kept_by(owner.called_within_a_sentence()),
                 picture: owner.picture,
                 text: kept.label.clone(),
                 tone: Tone::Plain,

@@ -107,8 +107,8 @@ use vde_protocol::{
     server::{
         vde_asking_v1::VdeAskingV1, vde_film_colours_v1::VdeFilmColoursV1,
         vde_film_frames_v1::VdeFilmFramesV1, vde_knobs_v1::VdeKnobsV1,
-        vde_lookout_v1::VdeLookoutV1, vde_passes_v1::VdePassesV1, vde_shell_v1::VdeShellV1,
-        vde_switching_v1::VdeSwitchingV1,
+        vde_lookout_v1::VdeLookoutV1, vde_passes_v1::VdePassesV1, vde_regions_v1::VdeRegionsV1,
+        vde_shell_v1::VdeShellV1, vde_switching_v1::VdeSwitchingV1,
     },
     session_management::server::xdg_session_manager_v1::XdgSessionManagerV1,
     x11::server::vde_x11_v1::VdeX11V1,
@@ -286,6 +286,7 @@ pub use self::{
     shaken::Shaken,
     shm::Buffer as Written,
     surface::{Rows, SurfaceId, Unread},
+    switching::Stride,
     voiced::Voiced,
 };
 
@@ -522,6 +523,7 @@ impl Shell {
         const SCALES: u32 = 1;
         const PARTS: u32 = 1;
         const ASKING: u32 = 2;
+        const PASSES: u32 = 2;
         const SHELL: u32 = 2;
         const IDLE: u32 = 2;
         const INHIBITS: u32 = 1;
@@ -581,7 +583,8 @@ impl Shell {
         offering.offer::<VdeAskingV1>(&handle, ASKING);
         offering.offer::<VdeFilmFramesV1>(&handle, PARTS);
         offering.offer::<VdeLookoutV1>(&handle, PARTS);
-        offering.offer::<VdePassesV1>(&handle, PARTS);
+        offering.offer::<VdePassesV1>(&handle, PASSES);
+        offering.offer::<VdeRegionsV1>(&handle, PARTS);
         offering.offer::<VdeFilmColoursV1>(&handle, PARTS);
         offering.offer::<VdeX11V1>(&handle, PARTS);
         offering.offer::<XwaylandShellV1>(&handle, PARTS);

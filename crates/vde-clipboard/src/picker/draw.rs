@@ -119,6 +119,16 @@ impl Picker {
 
         on.fill(laid.parting, colours.edge, 0.0);
 
+        if let Some(chosen) = now.and_then(|now| laid.tabs.get(now)) {
+            on.gliding(
+                Glider::Of(named("tab of the picker")),
+                Along::Across,
+                *chosen,
+                colours.chosen,
+                radius,
+            );
+        }
+
         for (place, (tab, rect)) in Tab::ALL.into_iter().zip(&laid.tabs).enumerate() {
             let is_now = now == Some(place);
             let is_pointed = self.pointed == Some(Part::Tab(place));
@@ -138,7 +148,7 @@ impl Picker {
                 colours.soft
             };
 
-            if behind != colours.card {
+            if is_pointed && !is_now {
                 on.fill(*rect, behind, radius);
             }
 
@@ -153,7 +163,7 @@ impl Picker {
     fn draw_the_grid(&self, laid: &Laid, colours: Colours, on: &mut Sketch<'_>) {
         let outer = on.clip_within(laid.view);
         let shown = self.shown();
-        let at = (0.0, -on.of(laid.scrolled));
+        let at = (0.0, -on.of(laid.scrolled * self.grows));
         let who = named(("emoji", self.found.is_some()));
 
         on.come(Coming {
@@ -196,7 +206,10 @@ impl Picker {
 
         on.entered();
 
-        let (scrolled, most) = (on.of(laid.scrolled), on.of(laid.most));
+        let (scrolled, most) = (
+            on.of(laid.scrolled * self.grows),
+            on.of(laid.most * self.grows),
+        );
 
         on.scrolled(
             "emoji",
@@ -232,7 +245,7 @@ impl Picker {
             on.fill(rect, behind, radius);
         }
 
-        let below = numbered.map_or(0.0, |_| on.of(TALL_OF_A_NUMBER));
+        let below = numbered.map_or(0.0, |_| on.of(TALL_OF_A_NUMBER * self.grows));
         let glyph = Rect {
             height: rect.height - below,
             ..rect

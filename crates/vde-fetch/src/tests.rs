@@ -9,8 +9,11 @@ use vde_toolkit::{
 
 use crate::{
     app::{FetchApp, LookedUp, Message, Part, Place},
-    fetches::{Event, Hour, NotFound, Order, SignIn, Stand, Told, Wish},
+    behind::Listening,
+    fetches::{Event, Found, Hour, Limits, NotFound, Order, SignIn, Speeds, Stand, Told, Wish},
+    kinds::Sort,
     made_up::{MadeUp, app_with, atlas, details, download, found, many, says, told, usual},
+    rpc::SecretFile,
 };
 
 fn begun(told: Told) -> (FetchApp, Arc<MadeUp>, Desk<Message>) {
@@ -401,4 +404,311 @@ fn ten_thousand_downloads_are_told_and_drawn_in_no_time() {
 
     assert!(begun.elapsed() < Duration::from_secs(4));
     assert_eq!(app.only_chosen().unwrap().number, 5_000);
+}
+
+fn with_folders(app: &mut FetchApp) {
+    for (sort, folder) in [(Sort::Music, "Music"), (Sort::Pictures, "Pictures")] {
+        app.prefs
+            .folders
+            .insert(sort, PathBuf::from("/home/ines").join(folder));
+    }
+}
+
+fn adds_what_is_found(found_of: Option<Found>, link: &str) -> Order {
+    let (mut app, engine, mut desk) = begun(Told::default());
+
+    with_folders(&mut app);
+    app.update(Message::Brings(vec![link.to_owned()]), &mut desk);
+
+    if let Some(found_of) = found_of {
+        app.update(says(link, found_of), &mut desk);
+    }
+
+    engine.takes();
+    app.update(Message::AddsNow, &mut desk);
+    added(&engine).remove(0)
+}
+
+fn usual_folder() -> PathBuf {
+    PathBuf::from("/home/ines/Downloads")
+}
+
+#[test]
+fn a_download_goes_to_the_folder_of_its_kind_by_the_name_the_server_told() {
+    let order = adds_what_is_found(
+        Some(found("Seagulls.mp3", 5, Arc::from([]))),
+        "https://one.example/download?id=7",
+    );
+
+    assert_eq!(order.folder, PathBuf::from("/home/ines/Music"));
+    assert_eq!(order.instead, Some(usual_folder()));
+}
+
+#[test]
+fn what_is_of_no_kind_or_of_a_kind_without_a_folder_goes_to_the_usual_one() {
+    for name in ["notes.xyz", "Storm.mkv", "README"] {
+        let order =
+            adds_what_is_found(Some(found(name, 5, Arc::from([]))), "https://one.example/a");
+
+        assert_eq!((order.folder, order.instead), (usual_folder(), None));
+    }
+}
+
+#[test]
+fn what_nobody_has_told_a_name_of_yet_goes_to_the_usual_folder() {
+    let order = adds_what_is_found(None, "https://one.example/Seagulls.mp3");
+
+    assert_eq!((order.folder, order.instead), (usual_folder(), None));
+}
+
+#[test]
+fn a_torrent_of_several_files_goes_to_the_usual_folder_and_one_of_one_by_its_kind() {
+    let several = adds_what_is_found(
+        Some(found("Harbour.mp3", 5, atlas())),
+        "magnet:?xt=urn:btih:01",
+    );
+
+    assert_eq!((several.folder, several.instead), (usual_folder(), None));
+
+    let one: Arc<[_]> = Arc::from(&atlas()[..1]);
+    let one = adds_what_is_found(
+        Some(found("Seagulls.mp3", 5, one)),
+        "magnet:?xt=urn:btih:02",
+    );
+
+    assert_eq!(one.folder, PathBuf::from("/home/ines/Music"));
+}
+
+#[test]
+fn a_folder_chosen_by_hand_wins_over_the_kind_and_the_dialog_shows_where_it_goes() {
+    let (mut app, engine, mut desk) = begun(Told::default());
+    let link = "https://one.example/a";
+
+    with_folders(&mut app);
+    app.update(Message::Brings(vec![link.to_owned()]), &mut desk);
+
+    assert_eq!(app.shown_folder(), usual_folder());
+
+    app.update(
+        says(link, found("Seagulls.mp3", 5, Arc::from([]))),
+        &mut desk,
+    );
+
+    assert_eq!(app.shown_folder(), PathBuf::from("/home/ines/Music"));
+
+    app.update(Message::SavesTo(PathBuf::from("/mnt/boat")), &mut desk);
+
+    assert_eq!(app.shown_folder(), PathBuf::from("/mnt/boat"));
+
+    engine.takes();
+    app.update(Message::AddsNow, &mut desk);
+
+    let order = added(&engine).remove(0);
+
+    assert_eq!(
+        (order.folder, order.instead),
+        (PathBuf::from("/mnt/boat"), None)
+    );
+}
+
+#[test]
+fn several_links_of_different_kinds_each_go_to_their_own_folder() {
+    let (mut app, engine, mut desk) = begun(Told::default());
+    let (one, two) = ("https://one.example/a", "https://two.example/b");
+
+    with_folders(&mut app);
+    app.update(
+        Message::Brings(vec![one.to_owned(), two.to_owned()]),
+        &mut desk,
+    );
+    app.update(
+        says(one, found("Seagulls.mp3", 5, Arc::from([]))),
+        &mut desk,
+    );
+    app.update(says(two, found("Pier.jpg", 5, Arc::from([]))), &mut desk);
+    engine.takes();
+    app.update(Message::AddsNow, &mut desk);
+
+    let folders: Vec<PathBuf> = added(&engine)
+        .into_iter()
+        .map(|order| order.folder)
+        .collect();
+
+    assert_eq!(
+        folders,
+        [
+            PathBuf::from("/home/ines/Music"),
+            PathBuf::from("/home/ines/Pictures")
+        ]
+    );
+}
+
+#[test]
+fn a_folder_of_a_kind_is_chosen_and_put_back_in_the_settings() {
+    let (mut app, _, mut desk) = begun(Told::default());
+
+    app.update(
+        Message::FolderOf(Sort::Videos, PathBuf::from("/mnt/films")),
+        &mut desk,
+    );
+
+    assert_eq!(
+        app.prefs.folder_for("a.mkv"),
+        Some(std::path::Path::new("/mnt/films"))
+    );
+
+    app.update(Message::UsualFolderFor(Sort::Videos), &mut desk);
+
+    assert!(app.prefs.folders.is_empty());
+}
+
+#[test]
+fn a_limit_is_set_for_all_that_are_selected_and_taken_away_in_one_step() {
+    let mut downloads = usual();
+
+    downloads[0].limits = Speeds { down: 2, up: 0 };
+
+    let (mut app, engine, mut desk) = begun(told(downloads));
+
+    app.update(Message::Picked(Pick::Only(0)), &mut desk);
+    app.update(Message::Picked(Pick::UpTo(2)), &mut desk);
+    engine.takes();
+    app.update(Message::AsksForALimit, &mut desk);
+
+    let limiting = app.limiting.clone().unwrap();
+
+    assert_eq!(limiting.down(), None);
+    assert!(limiting.sends);
+    assert!(app.dialog().is_some());
+
+    app.update(Message::LimitsDownload(5), &mut desk);
+
+    assert_eq!(
+        wishes(&engine),
+        [Wish::LimitEach(vec![
+            (1, Speeds { down: 5, up: 0 }),
+            (2, Speeds { down: 5, up: 0 }),
+            (3, Speeds { down: 5, up: 0 }),
+        ])]
+    );
+
+    app.update(Message::LimitsUpload(1), &mut desk);
+    wishes(&engine);
+    app.update(Message::RemovesTheLimits, &mut desk);
+
+    assert_eq!(
+        wishes(&engine),
+        [Wish::LimitEach(vec![
+            (1, Speeds::default()),
+            (2, Speeds::default()),
+            (3, Speeds::default()),
+        ])]
+    );
+    assert_eq!(app.limiting.as_ref().unwrap().down(), Some(0));
+
+    app.update(Message::PutsAway, &mut desk);
+
+    assert!(app.limiting.is_none());
+}
+
+#[test]
+fn what_is_done_has_no_limit_and_what_is_not_torrent_has_none_for_sending() {
+    let (mut app, engine, mut desk) = begun(told(usual()));
+
+    app.update(Message::Picked(Pick::Only(6)), &mut desk);
+    engine.takes();
+    app.update(Message::AsksForALimit, &mut desk);
+
+    assert!(app.limiting.is_none() && !app.can_be_limited());
+
+    app.update(Message::Picked(Pick::Only(0)), &mut desk);
+    app.update(Message::AsksForALimit, &mut desk);
+
+    assert!(!app.limiting.as_ref().unwrap().sends);
+}
+
+#[test]
+fn with_no_folder_for_any_kind_everything_goes_to_the_usual_one_as_ever() {
+    let (mut app, engine, mut desk) = begun(Told::default());
+    let link = "https://one.example/a";
+
+    app.update(Message::Brings(vec![link.to_owned()]), &mut desk);
+    app.update(
+        says(link, found("Seagulls.mp3", 5, Arc::from([]))),
+        &mut desk,
+    );
+    engine.takes();
+    app.update(Message::AddsNow, &mut desk);
+
+    let order = added(&engine).remove(0);
+
+    assert_eq!((order.folder, order.instead), (usual_folder(), None));
+}
+
+#[test]
+fn other_programs_are_let_in_from_the_settings_and_kept_out_again() {
+    let folder = std::env::temp_dir().join(format!("vde-fetch-settings-{}", std::process::id()));
+    let (mut app, _, mut desk) = begun(Told::default());
+
+    app.behind
+        .lives_in(SecretFile::at(folder.join("secret")), folder.clone());
+    app.prefs.other_programs.port = 0;
+
+    app.update(Message::TogglesOtherPrograms, &mut desk);
+
+    assert!(app.prefs.other_programs.may_add);
+    assert!(matches!(app.behind.listening(), Listening::On(_)));
+
+    let first = app.behind.secret().unwrap();
+
+    desk.take_wishes();
+    app.update(Message::CopiesTheSecret, &mut desk);
+
+    assert!(
+        desk.take_wishes()
+            .contains(&Asked::Copy(first.reveal().to_owned()))
+    );
+
+    app.update(Message::MakesANewSecret, &mut desk);
+
+    assert_ne!(app.behind.secret().unwrap(), first);
+
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+
+    app.update(Message::PortTyped(port.to_string()), &mut desk);
+
+    assert_eq!(app.prefs.other_programs.port, 0);
+
+    app.update(Message::UsesThePort, &mut desk);
+
+    assert_eq!(app.prefs.other_programs.port, port);
+    assert_eq!(app.behind.listening(), Listening::PortTaken(port));
+
+    for rubbish in ["0", "65536", "a port", ""] {
+        app.update(Message::PortTyped(rubbish.to_owned()), &mut desk);
+        app.update(Message::UsesThePort, &mut desk);
+
+        assert_eq!(app.prefs.other_programs.port, port, "{rubbish:?}");
+    }
+
+    app.update(Message::TogglesOtherPrograms, &mut desk);
+
+    assert_eq!(app.behind.listening(), Listening::Off);
+    assert!(app.behind.secret().is_none());
+
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn a_limit_set_by_another_program_is_shown_by_the_window() {
+    let (mut app, _, mut desk) = begun(Told::default());
+    let limits = Limits {
+        down: 7,
+        ..Limits::default()
+    };
+
+    app.update(Message::LimitsAre(limits.clone()), &mut desk);
+
+    assert_eq!(app.prefs.limits, limits);
 }

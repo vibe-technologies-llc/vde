@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
 };
@@ -9,7 +9,7 @@ use vde_document::{Action, Document};
 
 use super::{FetchApp, Of, Signing};
 use crate::{
-    fetches::{Found, Held, NotFound, Order, SignIn, Wish, links_in},
+    fetches::{Found, Held, NotFound, Order, SignIn, Wish, links_in, links_typed},
     tree::Tree,
 };
 
@@ -29,11 +29,26 @@ pub struct Looked {
     pub sign_in: Option<SignIn>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Destination {
+    pub folder: PathBuf,
+    pub instead: Option<PathBuf>,
+}
+
+impl Destination {
+    fn only(folder: PathBuf) -> Self {
+        Self {
+            folder,
+            instead: None,
+        }
+    }
+}
+
 pub struct Adding {
     pub text: String,
     pub written: Option<Document>,
     pub looked: Rc<Vec<Looked>>,
-    pub folder: PathBuf,
+    pub chosen: Option<PathBuf>,
     pub tree: Arc<Tree>,
 }
 
@@ -55,12 +70,12 @@ impl Looked {
 }
 
 impl Adding {
-    pub fn new(folder: PathBuf) -> Self {
+    pub fn new() -> Self {
         Self {
             text: String::new(),
             written: None,
             looked: Rc::default(),
-            folder,
+            chosen: None,
             tree: Arc::default(),
         }
     }
@@ -118,8 +133,7 @@ impl FetchApp {
             return;
         }
 
-        let folder = self.prefs.folder();
-        let adding = self.adding.get_or_insert_with(|| Adding::new(folder));
+        let adding = self.adding.get_or_insert_with(Adding::new);
         let mut all: Vec<String> = adding
             .looked
             .iter()
@@ -139,7 +153,7 @@ impl FetchApp {
     }
 
     pub(super) fn link_typed(&mut self, text: String) {
-        let links = links_in(&text);
+        let links = links_typed(&text);
 
         let Some(adding) = &mut self.adding else {
             return;
@@ -270,13 +284,15 @@ impl FetchApp {
             return;
         };
         let is_paused = !self.prefs.begins_at_once;
-        let folder = &adding.folder;
+        let usual = self.prefs.folder();
 
         let orders: Vec<Order> = adding
             .to_add()
-            .map(|looked| Order {
+            .map(|looked| (looked, self.goes_to_folder(&adding, looked, &usual)))
+            .map(|(looked, to)| Order {
                 link: looked.link.clone(),
-                folder: folder.clone(),
+                folder: to.folder,
+                instead: to.instead,
                 wanted: (!looked.files.is_empty())
                     .then(|| looked.files.iter().map(|file| file.is_wanted).collect()),
                 sign_in: looked.sign_in.clone(),
@@ -292,7 +308,30 @@ impl FetchApp {
         }
     }
 
+    pub fn goes_to_folder(&self, adding: &Adding, looked: &Looked, usual: &Path) -> Destination {
+        if let Some(folder) = &adding.chosen {
+            return Destination::only(folder.clone());
+        }
+
+        let by_kind = match &looked.stand {
+            LookedUp::Found(found) if found.files.len() <= 1 => self.prefs.folder_for(&found.name),
+            _ => None,
+        };
+
+        by_kind.map_or_else(
+            || Destination::only(usual.to_owned()),
+            |folder| Destination {
+                folder: folder.to_owned(),
+                instead: Some(usual.to_owned()),
+            },
+        )
+    }
+
     pub(super) fn puts_away(&mut self) {
+        if self.limiting.take().is_some() {
+            return;
+        }
+
         if let Some(Signing {
             of: Of::Download(_),
             ..

@@ -12,14 +12,14 @@ use std::{
 
 use parking_lot::Mutex;
 use vde_drives::{
-    Abilities, Deed, Disk, Done, Drives, Error, Holds, Image, Job, Part, Saved, Speed, Told,
+    Abilities, Deed, Disk, Done, Drives, Error, Holds, Image, Job, Move, Part, Saved, Speed, Told,
     Watching,
 };
 use vde_status::{AskedOfOngoing, Heeded, Ongoing, TellsOngoing, Tidings};
 use vde_toolkit::{Door, Post, Stay};
 use vde_words::sized;
 
-use crate::{app::Message, naming, words};
+use crate::{app::Message, moves, naming, words};
 
 const ITSELF: &str = "vde-disks";
 const WORTH_SHOWING: Duration = Duration::from_millis(350);
@@ -43,6 +43,11 @@ pub enum Errand {
     SavesAPart(Box<Part>, PathBuf),
     Writes(Box<Disk>, PathBuf, Image),
     Measures(Box<Disk>),
+    Moves {
+        disk: Box<Disk>,
+        name: String,
+        moving: Move,
+    },
 }
 
 #[derive(Debug)]
@@ -51,6 +56,7 @@ pub enum Outcome {
     Saved(Saved, PathBuf),
     Written,
     Measured(Speed),
+    Moved { unreadable: u64 },
     Failed(Error),
 }
 
@@ -105,7 +111,10 @@ struct Meter {
 impl Errand {
     fn disk<'a>(&'a self, seen: &'a Seen) -> Option<&'a Disk> {
         match self {
-            Self::SavesADisk(disk, _) | Self::Writes(disk, ..) | Self::Measures(disk) => Some(disk),
+            Self::SavesADisk(disk, _)
+            | Self::Writes(disk, ..)
+            | Self::Measures(disk)
+            | Self::Moves { disk, .. } => Some(disk),
             Self::SavesAPart(part, _) => seen.disk_of(part),
             Self::Does(deed) => seen.disk_touched_by(deed),
         }
@@ -115,16 +124,34 @@ impl Errand {
         !matches!(self, Self::Does(_))
     }
 
+    const fn can_be_stopped(&self) -> bool {
+        match self {
+            Self::Does(_) => false,
+            Self::Moves { moving, .. } => moving.keeps_the_old_place_whole(),
+            _ => true,
+        }
+    }
+
+    const fn disk_it_empties(&self) -> Option<&Disk> {
+        match self {
+            Self::Writes(disk, ..)
+            | Self::Does(Deed::Clear { disk, .. } | Deed::EraseItself(disk, _)) => Some(disk),
+            _ => None,
+        }
+    }
+
     const fn is_told_of_without_a_window(&self) -> bool {
         matches!(
             self,
             Self::SavesADisk(..)
                 | Self::SavesAPart(..)
                 | Self::Writes(..)
+                | Self::Moves { .. }
                 | Self::Does(
                     Deed::Format(..)
                         | Deed::Make { .. }
                         | Deed::Clear { .. }
+                        | Deed::EraseItself(..)
                         | Deed::Resize { .. }
                         | Deed::Check(_)
                         | Deed::Mend(_)
@@ -158,6 +185,10 @@ impl Errand {
                     !watching.is_stopped()
                 })
                 .map(Outcome::Measured),
+
+            Self::Moves { disk, moving, .. } => disk
+                .moves(moving, &|now| moves::notes(moving, now), watching)
+                .map(|unreadable| Outcome::Moved { unreadable }),
         };
 
         done.unwrap_or_else(Outcome::Failed)
@@ -180,6 +211,7 @@ impl Seen {
             Deed::Make { disk, .. } | Deed::Clear { disk, .. } => self.disk(disk.id()),
 
             Deed::TakeOut(disk)
+            | Deed::EraseItself(disk, _)
             | Deed::LookAtTheHealth(disk)
             | Deed::Test { disk, .. }
             | Deed::StopTheTest(disk)
@@ -309,7 +341,7 @@ impl Bench {
             share: None,
             told: None,
             left: None,
-            can_be_stopped: meter.is_some(),
+            can_be_stopped: errand.can_be_stopped(),
         };
         let stay = held.door.as_ref().and_then(Door::stays_without_a_window);
 
@@ -485,6 +517,14 @@ impl Bench {
         let door = held.door.clone();
 
         drop(held);
+
+        if let Some(disk) = ended.errand.disk_it_empties()
+            && !matches!(outcome, Outcome::Failed(_))
+            && let Err(error) = moves::forgets_those_on(disk)
+        {
+            eprintln!("vde-disks: a move that no longer matters is still noted: {error}");
+        }
+
         self.tells_what_goes_on();
 
         let finished = Finished {

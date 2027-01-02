@@ -6,19 +6,14 @@ use std::{
 
 use vde_packing::unzipped;
 
+use crate::guarding::lockdown::Lockdown;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SecureBoot {
     On,
     Off,
     StartedByABios,
     NotSupported,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Lockdown {
-    Off,
-    Integrity,
-    Confidentiality,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,7 +40,6 @@ pub struct Weakness {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Machine {
     pub secure_boot: SecureBoot,
-    pub lockdown: Option<Lockdown>,
     pub needs_signed_modules: Option<bool>,
     pub security_modules: Option<Vec<String>>,
     pub weaknesses: Option<Vec<Weakness>>,
@@ -56,7 +50,7 @@ pub struct Machine {
     pub empties_what_is_freed: Option<bool>,
 }
 
-struct Root<'a>(&'a Path);
+pub(super) struct Root<'a>(pub(super) &'a Path);
 
 impl Machine {
     pub fn of_this_computer() -> Self {
@@ -65,15 +59,13 @@ impl Machine {
 
     pub fn below(root: &Path) -> Self {
         let root = Root(root);
-        let lockdown = root.lockdown();
         let abilities = root.abilities();
         let has = |names: [&str; 2]| abilities.iter().any(|ability| names.contains(&&**ability));
         let (given, freed) = root.emptied();
 
         Self {
             secure_boot: root.secure_boot(),
-            lockdown,
-            needs_signed_modules: root.needs_signed_modules(lockdown),
+            needs_signed_modules: root.needs_signed_modules(),
             security_modules: root.security_modules(),
             weaknesses: root.weaknesses(),
             iommu: root.iommu(),
@@ -103,7 +95,7 @@ impl Root<'_> {
         Some(names)
     }
 
-    fn secure_boot(&self) -> SecureBoot {
+    pub(super) fn secure_boot(&self) -> SecureBoot {
         const FIRMWARE: &str = "sys/firmware/efi";
         const SAID_IN: &str = "efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
 
@@ -120,23 +112,95 @@ impl Root<'_> {
         }
     }
 
-    fn lockdown(&self) -> Option<Lockdown> {
-        let said = self.says("sys/kernel/security/lockdown")?;
+    pub(super) fn lockdown(&self) -> Option<Lockdown> {
+        const NAME: &str = "lockdown";
 
+        let is_left_out = self
+            .says("sys/kernel/security/lsm")
+            .is_some_and(|all| all.split(',').all(|name| name != NAME));
+
+        if is_left_out {
+            return None;
+        }
+
+        let said = self.says("sys/kernel/security/lockdown")?;
         let (_, chosen) = said.split_once('[')?;
 
-        match chosen.split_once(']')?.0 {
-            "none" => Some(Lockdown::Off),
-            "integrity" => Some(Lockdown::Integrity),
-            "confidentiality" => Some(Lockdown::Confidentiality),
-            _ => None,
-        }
+        Lockdown::of_the_word(chosen.split_once(']')?.0)
     }
 
-    fn needs_signed_modules(&self, lockdown: Option<Lockdown>) -> Option<bool> {
+    pub(super) fn lockdown_it_was_told(&self) -> Option<Lockdown> {
+        words_told(&self.told())
+            .filter_map(|said| said.strip_prefix("lockdown="))
+            .filter_map(|level| Lockdown::of_the_word(level.trim_matches('"')))
+            .max()
+    }
+
+    pub(super) fn is_told(&self, word: &str) -> bool {
+        self.told().split_whitespace().any(|said| said == word)
+    }
+
+    pub(super) fn unsigned_modules(&self) -> Vec<String> {
+        const MODULES: &str = "sys/module";
+        const WITHOUT_A_TRUSTED_SIGNATURE: char = 'E';
+
+        self.names_in(MODULES)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|name| {
+                self.says(&format!("{MODULES}/{name}/taint"))
+                    .is_some_and(|taint| taint.contains(WITHOUT_A_TRUSTED_SIGNATURE))
+            })
+            .collect()
+    }
+
+    pub(super) fn modules_that_draw(&self) -> Vec<String> {
+        const CARDS: &str = "sys/class/drm";
+        const DEVICES: &str = "sys/bus/pci/devices";
+        const DRAWS: &str = "0x03";
+
+        let cards = self
+            .names_in(CARDS)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|card| format!("{CARDS}/{card}/device"));
+        let devices = self
+            .names_in(DEVICES)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|device| format!("{DEVICES}/{device}"))
+            .filter(|device| {
+                self.says(&format!("{device}/class"))
+                    .is_some_and(|class| class.starts_with(DRAWS))
+            });
+
+        let mut modules: Vec<String> = cards
+            .chain(devices)
+            .filter_map(|device| {
+                let module = fs::read_link(self.0.join(device).join("driver/module")).ok()?;
+
+                Some(module.file_name()?.to_str()?.to_owned())
+            })
+            .collect();
+
+        modules.sort();
+        modules.dedup();
+        modules
+    }
+
+    fn told(&self) -> String {
+        self.says("proc/cmdline").unwrap_or_default()
+    }
+
+    fn needs_signed_modules(&self) -> Option<bool> {
         let is_said = self.says("sys/module/module/parameters/sig_enforce")? == "Y";
 
-        Some(is_said || lockdown.is_some_and(|lockdown| lockdown != Lockdown::Off))
+        Some(
+            is_said
+                || self
+                    .lockdown()
+                    .is_some_and(|lockdown| lockdown != Lockdown::Off),
+        )
     }
 
     fn security_modules(&self) -> Option<Vec<String>> {
@@ -202,7 +266,7 @@ impl Root<'_> {
     }
 
     fn emptied(&self) -> (Option<bool>, Option<bool>) {
-        let told = self.says("proc/cmdline").unwrap_or_default();
+        let told = self.told();
         let built = self.how_the_kernel_was_built();
 
         let holds = |word: &str, built_with: &str| {
@@ -219,7 +283,7 @@ impl Root<'_> {
         )
     }
 
-    fn how_the_kernel_was_built(&self) -> Option<String> {
+    pub(super) fn how_the_kernel_was_built(&self) -> Option<String> {
         const MOST: u64 = 1 << 22;
 
         let release = self.says("proc/sys/kernel/osrelease").unwrap_or_default();
@@ -244,9 +308,12 @@ fn unzipped_text(path: &Path, most: u64) -> io::Result<String> {
     Ok(text)
 }
 
+fn words_told(told: &str) -> impl Iterator<Item = &str> {
+    told.split_whitespace().take_while(|said| *said != "--")
+}
+
 fn told_to(told: &str, word: &str) -> Option<bool> {
-    told.split_whitespace()
-        .take_while(|said| *said != "--")
+    words_told(told)
         .filter_map(|said| said.split_once('='))
         .filter(|(name, _)| *name == word)
         .filter_map(|(_, value)| match value {
@@ -316,7 +383,7 @@ fn named(file: &str) -> String {
 mod tests {
     use std::fs;
 
-    use super::{Iommu, Lockdown, Machine, SecureBoot, Standing, Weakness};
+    use super::{Iommu, Machine, SecureBoot, Standing, Weakness};
     use crate::scratch::Scratch;
 
     const ZIPPED_TO_EMPTY_WHAT_IS_GIVEN: [u8; 52] = [
@@ -352,7 +419,10 @@ mod tests {
                     "sys/kernel/security/lockdown",
                     b"none [integrity] confidentiality\n",
                 ),
-                ("sys/kernel/security/lsm", b"capability,landlock,yama"),
+                (
+                    "sys/kernel/security/lsm",
+                    b"lockdown,capability,landlock,yama",
+                ),
                 ("sys/module/module/parameters/sig_enforce", b"N\n"),
                 (
                     "sys/devices/system/cpu/vulnerabilities/meltdown",
@@ -393,9 +463,12 @@ mod tests {
             machine,
             Machine {
                 secure_boot: SecureBoot::On,
-                lockdown: Some(Lockdown::Integrity),
                 needs_signed_modules: Some(true),
-                security_modules: Some(vec!["landlock".to_owned(), "yama".to_owned()]),
+                security_modules: Some(vec![
+                    "lockdown".to_owned(),
+                    "landlock".to_owned(),
+                    "yama".to_owned(),
+                ]),
                 weaknesses: Some(vec![
                     weakness(
                         "Microarchitectural Data Sampling",
@@ -424,7 +497,6 @@ mod tests {
             machine("nothing", &[("proc/version", b"Linux\n")]),
             Machine {
                 secure_boot: SecureBoot::StartedByABios,
-                lockdown: None,
                 needs_signed_modules: None,
                 security_modules: None,
                 weaknesses: None,

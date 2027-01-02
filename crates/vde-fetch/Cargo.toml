@@ -5,9 +5,13 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+base64.workspace = true
+getrandom.workspace = true
 jiff.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
 thiserror.workspace = true
 toml = { workspace = true, features = ["display"] }
 vde-core.workspace = true
@@ -22,9 +26,10 @@ vde-status.workspace = true
 vde-toolkit.workspace = true
 vde-words.workspace = true
 vde-work.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
-sha1.workspace = true
+zbus = { workspace = true, features = ["service"] }
 
 [build-dependencies]
 vde-words-build.workspace = true

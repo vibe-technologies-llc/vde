@@ -1,0 +1,12 @@
+[bindings.kotlin]
+package_name = "vde.bridge"
+cdylib_name = "vde_bridge"
+android = true
+generate_immutable_records = true
+
+[bindings.swift]
+module_name = "VdeBridge"
+ffi_module_name = "VdeBridgeFFI"
+ffi_module_filename = "VdeBridgeFFI"
+generate_immutable_records = true
+experimental_sendable_value_types = true

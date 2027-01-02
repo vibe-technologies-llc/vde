@@ -1,0 +1,23 @@
+[package]
+name = "a-computer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+[dependencies]
+parking_lot.workspace = true
+thiserror.workspace = true
+vde-tether.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+bridge.workspace = true
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
+
+[lints]
+workspace = true

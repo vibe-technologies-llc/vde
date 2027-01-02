@@ -194,7 +194,7 @@ impl History {
         on.fill(asked.rect, ground, radius);
         on.border(asked.rect, edge, radius, thin);
 
-        let line = on.of(17.0).round();
+        let line = on.of(17.0).max(on.measure.plain.height).round();
         let words = Rect::new(
             asked.rect.x + on.of(12.0),
             (asked.rect.y + asked.rect.height / 2.0 - line).round(),
@@ -382,7 +382,7 @@ impl History {
             .after(ONCE_THE_LISTS_MADE_ROOM),
         );
         on.icon_within(sign, 22.0, icon, colours.mute, colours.card);
-        on.middle(name, words, Ink::of(colours.mute, colours.card));
+        on.middle(name, words, Ink::of(colours.ink, colours.card).bold());
         on.entered();
     }
 
@@ -725,9 +725,9 @@ impl History {
         );
         on.moving(Moving::Drain {
             rect: Rect::new(
-                strip.x + radius / 2.0,
+                strip.x + radius,
                 strip.bottom() - on.of(2.0),
-                strip.width - radius,
+                strip.width - 2.0 * radius,
                 on.of(2.0).max(1.0),
             ),
             tint: Tint::solid(accent),

@@ -102,7 +102,16 @@ impl Moved {
         }
     }
 
-    fn joined(self, other: Self) -> Self {
+    pub fn beyond(self, before: Self) -> Self {
+        let beyond = |now: u64, before: u64| now.checked_sub(before).unwrap_or(now);
+
+        Self {
+            inward: beyond(self.inward, before.inward),
+            outward: beyond(self.outward, before.outward),
+        }
+    }
+
+    pub fn joined(self, other: Self) -> Self {
         Self {
             inward: self.inward.saturating_add(other.inward),
             outward: self.outward.saturating_add(other.outward),

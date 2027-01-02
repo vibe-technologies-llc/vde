@@ -62,6 +62,14 @@ impl FetchApp {
             all.push(Command::new(icon, name, Message::PausesOrGoesOn).on(PAUSE));
         }
 
+        if self.can_be_limited() {
+            all.push(Command::new(
+                Icon::Gauge,
+                words::speed_limit_of(),
+                Message::AsksForALimit,
+            ));
+        }
+
         all.extend([
             Command::new(Icon::Copy, words::copy_link(), Message::CopiesTheLink).on(COPY_LINK),
             Command::new(Icon::Trash, words::remove(), Message::Removes).on(REMOVE),

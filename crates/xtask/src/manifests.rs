@@ -10,6 +10,7 @@ use crate::{Error, Result, source};
 
 pub const MANIFEST: &str = "Cargo.toml";
 pub const MEMBERS_FOLDER: &str = "crates";
+pub const PHONES: &str = "phones";
 
 const LIBRARY: &str = "src/lib.rs";
 const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
@@ -68,6 +69,7 @@ impl Manifest {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workspace {
+    pub members_lie_in: &'static str,
     pub root: Manifest,
     pub members: Vec<Manifest>,
     pub folders: BTreeSet<String>,
@@ -75,7 +77,21 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn read(root: &Path) -> Result<Self> {
-        let crates = root.join(MEMBERS_FOLDER);
+        Self::of(root, MEMBERS_FOLDER, |_| true)
+    }
+
+    pub fn of_the_phones(root: &Path) -> Result<Self> {
+        Self::of(&root.join(PHONES), "", |folder| {
+            folder.join(MANIFEST).is_file()
+        })
+    }
+
+    fn of(
+        root: &Path,
+        members_lie_in: &'static str,
+        is_a_member: impl Fn(&Path) -> bool,
+    ) -> Result<Self> {
+        let crates = root.join(members_lie_in);
         let read_error = |source| Error::Read {
             path: crates.clone(),
             source,
@@ -86,7 +102,7 @@ impl Workspace {
         for entry in fs::read_dir(&crates).map_err(read_error)? {
             let entry = entry.map_err(read_error)?;
 
-            if entry.path().is_dir() {
+            if entry.path().is_dir() && is_a_member(&entry.path()) {
                 folders.insert(entry.file_name().to_string_lossy().into_owned());
             }
         }
@@ -104,6 +120,7 @@ impl Workspace {
             .collect::<Result<Vec<_>>>()?;
 
         Ok(Self {
+            members_lie_in,
             root: Manifest::parsed(MANIFEST, &source::read(&root.join(MANIFEST))?, false)?,
             members,
             folders,
@@ -214,14 +231,14 @@ impl fmt::Display for Fault {
             Self::MemberWithoutAFolder { member } => {
                 write!(
                     formatter,
-                    "workspace.members lists {member}, which is no folder of crates/"
+                    "workspace.members lists {member}, which is no folder of a crate"
                 )
             }
 
             Self::FolderNotAMember { folder } => {
                 write!(
                     formatter,
-                    "crates/{folder} is not listed in workspace.members"
+                    "the folder {folder} is not listed in workspace.members"
                 )
             }
 
@@ -369,8 +386,8 @@ fn membership(workspace: &Workspace, found: &mut Vec<Fault>) {
     let listed = workspace.listed();
     let folder_of = |member: &str| {
         member
-            .strip_prefix(MEMBERS_FOLDER)
-            .and_then(|rest| rest.strip_prefix('/'))
+            .strip_prefix(workspace.members_lie_in)
+            .map(|rest| rest.trim_start_matches('/'))
             .filter(|folder| workspace.folders.contains(*folder))
             .map(str::to_owned)
     };

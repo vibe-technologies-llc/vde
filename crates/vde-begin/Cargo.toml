@@ -5,8 +5,16 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+rustix.workspace = true
 vde-kin.workspace = true
+vde-words.workspace = true
 zbus.workspace = true
+
+[build-dependencies]
+vde-words-build.workspace = true
+
+[dev-dependencies]
+zbus = { workspace = true, features = ["service"] }
 
 [lints]
 workspace = true

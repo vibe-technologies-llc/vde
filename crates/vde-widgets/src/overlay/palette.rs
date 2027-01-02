@@ -949,7 +949,7 @@ impl<T> Entry<T> {
             ..within
         };
 
-        for text in &lines {
+        for text in &*lines {
             on.left(line, text, Ink::of(wear.text, behind));
             line.y += plain;
         }

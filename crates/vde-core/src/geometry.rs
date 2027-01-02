@@ -74,6 +74,21 @@ impl Rect {
             && other.origin.y < self.bottom()
     }
 
+    pub fn joined_with(&self, other: &Self) -> Self {
+        let origin = Point {
+            x: self.origin.x.min(other.origin.x),
+            y: self.origin.y.min(other.origin.y),
+        };
+
+        Self {
+            origin,
+            size: Size {
+                width: self.right().max(other.right()) - origin.x,
+                height: self.bottom().max(other.bottom()) - origin.y,
+            },
+        }
+    }
+
     pub fn shared_with(&self, other: &Self) -> Option<Self> {
         let left = self.origin.x.max(other.origin.x);
         let top = self.origin.y.max(other.origin.y);

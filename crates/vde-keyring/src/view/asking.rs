@@ -2,7 +2,8 @@ use std::rc::Rc;
 
 use vde_core::Secret;
 use vde_toolkit::{
-    Answer, Dialog, Drops, Element, Menus, SecretTyping, Setting, Tone, Typing,
+    Answer, Dialog, Drops, Element, Emblem, Menus, Password, Quick, SecretTyping, Setting, Tone,
+    Typing,
     widgets::{Icon, Size},
 };
 use vde_wallets::Wallet;
@@ -32,24 +33,29 @@ fn dialog_of(title: &str, icon: Icon, view: Vec<View>) -> Dialog<Message> {
 }
 
 fn secret_field(
-    key: &str,
+    app: &Keyring,
+    (key, unless_typed): (&str, &str),
     text: Secret,
-    unless_typed: &str,
-    takes_the_keys: bool,
+    (takes_the_keys, is_wrong): (bool, bool),
     typed: fn(Secret) -> Message,
     entered: Option<Message>,
 ) -> View {
-    Element::Secret(SecretTyping {
-        key: key.to_owned(),
-        text,
-        unless_typed: unless_typed.to_owned(),
-        icon: Some(Icon::Lock),
-        takes_the_keys,
-        is_wide: true,
-        is_hidden: true,
-        typed: Rc::new(typed),
-        entered,
-    })
+    Element::Quick(Box::new(Quick::Password(Password {
+        typing: SecretTyping {
+            key: key.to_owned(),
+            text,
+            unless_typed: unless_typed.to_owned(),
+            icon: None,
+            takes_the_keys,
+            is_wide: true,
+            is_hidden: !app.shows_what_is_typed,
+            typed: Rc::new(typed),
+            entered,
+        },
+        is_wrong,
+        is_busy: false,
+        show: Some(Message::ShowsWhatIsTyped),
+    })))
 }
 
 fn said(text: impl Into<String>) -> View {
@@ -112,12 +118,11 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
                 words::remove_keyring_title(),
                 Icon::Trash,
                 vec![
-                    prose(
+                    Element::asked(
+                        Emblem::Danger(Icon::Trash),
                         words::remove_the_keyring(app.called_ring(ring)),
-                        Size::Plain,
-                        Tone::Plain,
+                        vec![about],
                     ),
-                    said(about),
                     Element::answers(vec![
                         cancel(),
                         Answer::deletes(words::remove_for_good(), Message::RemovesTheRing).into(),
@@ -131,33 +136,29 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
             second,
             do_differ,
         } => {
-            let can_be_saved = !first.is_empty() && !second.is_empty();
+            let can_be_saved = !first.is_empty() && !second.is_empty() && !do_differ;
             let mut all = vec![
                 said(words::save_a_copy_about()),
                 secret_field(
-                    COPY_PASSWORD,
+                    app,
+                    (COPY_PASSWORD, words::copy_password()),
                     first.clone(),
-                    words::copy_password(),
-                    true,
+                    (true, false),
                     Message::TypedTheFirst,
                     Some(Message::SavesTheCopy),
                 ),
                 secret_field(
-                    COPY_PASSWORD_AGAIN,
+                    app,
+                    (COPY_PASSWORD_AGAIN, words::once_more()),
                     second.clone(),
-                    words::once_more(),
-                    false,
+                    (false, *do_differ),
                     Message::TypedTheSecond,
                     Some(Message::SavesTheCopy),
                 ),
             ];
 
             if *do_differ {
-                all.push(prose(
-                    words::the_passwords_differ(),
-                    Size::Small,
-                    Tone::Danger,
-                ));
+                all.push(Element::went_wrong(words::the_passwords_differ()));
             }
 
             all.push(Element::answers(vec![
@@ -186,10 +187,10 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
             let mut all = vec![
                 said(words::bring_back_about(file)),
                 secret_field(
-                    COPY_PASSWORD,
+                    app,
+                    (COPY_PASSWORD, words::copy_password()),
                     password.clone(),
-                    words::copy_password(),
-                    true,
+                    (true, problem.is_some()),
                     Message::TypedTheCopyPassword,
                     Some(Message::BringsTheCopyBack),
                 ),
@@ -197,10 +198,10 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
 
             if let Some(login) = login {
                 all.push(secret_field(
-                    LOGIN_PASSWORD,
+                    app,
+                    (LOGIN_PASSWORD, words::login_password()),
                     login.clone(),
-                    words::login_password(),
-                    false,
+                    (false, false),
                     Message::TypedTheLoginPassword,
                     Some(Message::BringsTheCopyBack),
                 ));
@@ -208,7 +209,7 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
             }
 
             if let Some(problem) = problem {
-                all.push(prose(problem.to_string(), Size::Small, Tone::Danger));
+                all.push(Element::went_wrong(problem.to_string()));
             }
 
             all.push(Element::answers(vec![
@@ -225,12 +226,11 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
             words::forget_the_own_title(),
             Icon::Trash,
             vec![
-                prose(
+                Element::asked(
+                    Emblem::Danger(Icon::Trash),
                     words::forget_the_own(app.faces.called(program)),
-                    Size::Plain,
-                    Tone::Plain,
+                    vec![words::forget_the_own_about().to_owned()],
                 ),
-                said(words::forget_the_own_about()),
                 Element::answers(vec![
                     cancel(),
                     Answer::deletes(words::remove_for_good(), Message::ForgetsTheOwn).into(),
@@ -242,13 +242,14 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
             words::move_the_app_title(),
             Icon::Exchange,
             vec![
-                prose(
+                Element::asked(
+                    Emblem::Sign(Icon::Exchange),
                     words::move_the_app(app.faces.called(program), app.faces.called(to)),
-                    Size::Plain,
-                    Tone::Plain,
+                    vec![
+                        words::was_at(place_of(program)),
+                        words::is_now_at(place_of(to)),
+                    ],
                 ),
-                said(words::was_at(place_of(program))),
-                said(words::is_now_at(place_of(to))),
                 Element::answers(vec![
                     cancel(),
                     main_button(words::move_it(), Some(Message::MovesTheProgram)),
@@ -308,17 +309,17 @@ fn asks_for_the_wallet(
 
     if !wallet.is_open_to_all {
         all.push(secret_field(
-            COPY_PASSWORD,
+            app,
+            (COPY_PASSWORD, words::password()),
             password.clone(),
-            words::password(),
-            true,
+            (true, matches!(stage, BroughtOver::Refused(_))),
             Message::TypedTheWalletPassword,
             Some(Message::OpensTheWallet),
         ));
     }
 
     if let BroughtOver::Refused(why) = stage {
-        all.push(prose(why.to_string(), Size::Small, Tone::Danger));
+        all.push(Element::went_wrong(why.to_string()));
     }
 
     all.push(Element::answers(vec![

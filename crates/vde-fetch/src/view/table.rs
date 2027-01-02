@@ -326,6 +326,11 @@ fn draw_the_progress(
     const SHARE: f32 = 34.0;
     const BEFORE_THE_SHARE: f32 = 10.0;
 
+    if download.stand.is_finished() {
+        on.left(cell, words::finished(), ink);
+        return;
+    }
+
     let has_any = match download.stand {
         Stand::Starting | Stand::Downloading | Stand::Checking => true,
         Stand::Paused | Stand::TriesAgain => download.done > 0,

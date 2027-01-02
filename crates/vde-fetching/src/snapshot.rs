@@ -6,7 +6,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Reason, Source, TorrentFile};
+use crate::{DownloadLimits, Reason, Source, TorrentFile};
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 pub struct Id(pub(crate) u64);
@@ -59,6 +59,7 @@ pub struct Download {
     pub added: SystemTime,
     pub is_torrent: bool,
     pub can_go_on: bool,
+    pub limits: DownloadLimits,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

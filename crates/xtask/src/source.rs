@@ -20,6 +20,8 @@ const SHELL_WORD_BREAKS: [char; 5] = [';', '&', '|', '(', ')'];
 pub enum Tongue {
     Rust,
     Slang,
+    Kotlin,
+    Swift,
     Toml,
     Shell,
     Yaml,
@@ -30,6 +32,8 @@ impl Tongue {
         match path.extension()?.to_str()? {
             "rs" => Some(Self::Rust),
             "slang" => Some(Self::Slang),
+            "kt" | "kts" => Some(Self::Kotlin),
+            "swift" => Some(Self::Swift),
             "toml" => Some(Self::Toml),
             "sh" => Some(Self::Shell),
             "yml" | "yaml" => Some(Self::Yaml),
@@ -46,21 +50,10 @@ pub struct Comment {
 
 pub fn comments_of(source: &str, tongue: Tongue) -> Vec<Comment> {
     match tongue {
-        Tongue::Rust => {
-            if !source.contains(LINE) && !source.contains(BLOCK_OPEN) {
-                return Vec::new();
-            }
-
-            slashed(source, Slashed::RUST)
-        }
-
-        Tongue::Slang => {
-            if !source.contains(LINE) && !source.contains(BLOCK_OPEN) {
-                return Vec::new();
-            }
-
-            slashed(source, Slashed::SLANG)
-        }
+        Tongue::Rust => slashed(source, Slashed::RUST),
+        Tongue::Slang => slashed(source, Slashed::SLANG),
+        Tongue::Kotlin => slashed(source, Slashed::KOTLIN),
+        Tongue::Swift => slashed(source, Slashed::SWIFT),
 
         Tongue::Toml => {
             if !source.contains('#') {
@@ -208,16 +201,42 @@ fn gathered(path: &Path, skipped: &[&str], found: &mut Vec<PathBuf>) -> Result<(
 struct Slashed {
     blocks_nest: bool,
     raw_strings: bool,
+    strings: Strings,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Strings {
+    Plain,
+    Kotlin,
+    Swift,
+}
+
+#[derive(Clone, Copy)]
+struct Fence {
+    quotes: usize,
+    hashes: usize,
 }
 
 impl Slashed {
     const RUST: Self = Self {
         blocks_nest: true,
         raw_strings: true,
+        strings: Strings::Plain,
     };
     const SLANG: Self = Self {
         blocks_nest: false,
         raw_strings: false,
+        strings: Strings::Plain,
+    };
+    const KOTLIN: Self = Self {
+        blocks_nest: true,
+        raw_strings: false,
+        strings: Strings::Kotlin,
+    };
+    const SWIFT: Self = Self {
+        blocks_nest: true,
+        raw_strings: false,
+        strings: Strings::Swift,
     };
 }
 
@@ -434,6 +453,24 @@ impl<'a> Reader<'a> {
         }
     }
 
+    fn fence(&self, strings: Strings) -> Option<Fence> {
+        let rest = self.rest();
+        let hashes = match strings {
+            Strings::Swift => rest.len() - rest.trim_start_matches('#').len(),
+            _ => 0,
+        };
+
+        let opened = &rest[hashes..];
+
+        if !opened.starts_with('"') {
+            return None;
+        }
+
+        let quotes = if opened.starts_with("\"\"\"") { 3 } else { 1 };
+
+        Some(Fence { quotes, hashes })
+    }
+
     fn raw_opening(&self) -> Option<(usize, usize)> {
         let bytes = self.rest().as_bytes();
         let first = *bytes.first()?;
@@ -504,14 +541,32 @@ fn continues_a_word(letter: char) -> bool {
 }
 
 fn slashed(source: &str, dialect: Slashed) -> Vec<Comment> {
-    let mut reader = Reader::new(source);
     let mut found = Vec::new();
+
+    if source.contains(LINE) || source.contains(BLOCK_OPEN) {
+        slashed_code(&mut Reader::new(source), dialect, None, &mut found);
+    }
+
+    found
+}
+
+fn slashed_code(
+    reader: &mut Reader<'_>,
+    dialect: Slashed,
+    within: Option<(char, char)>,
+    found: &mut Vec<Comment>,
+) {
+    let mut depth = 0_usize;
 
     while let Some(letter) = reader.ahead(0) {
         if reader.begins(LINE) {
             found.push(reader.rest_of_line());
         } else if reader.begins(BLOCK_OPEN) {
             found.push(reader.block(dialect.blocks_nest));
+        } else if dialect.strings != Strings::Plain
+            && let Some(fence) = reader.fence(dialect.strings)
+        {
+            templated(reader, dialect, fence, found);
         } else if letter == '"' {
             reader.step();
             reader.quoted('"', true, false);
@@ -521,10 +576,57 @@ fn slashed(source: &str, dialect: Slashed) -> Vec<Comment> {
             reader.word(dialect.raw_strings);
         } else {
             reader.step();
+
+            match within {
+                Some((open, _)) if letter == open => depth += 1,
+                Some((_, close)) if letter == close && depth == 0 => return,
+                Some((_, close)) if letter == close => depth -= 1,
+                _ => {}
+            }
         }
     }
+}
 
-    found
+fn templated(reader: &mut Reader<'_>, dialect: Slashed, fence: Fence, found: &mut Vec<Comment>) {
+    let hashes = "#".repeat(fence.hashes);
+    let close = format!("{}{hashes}", "\"".repeat(fence.quotes));
+    let escape = match dialect.strings {
+        Strings::Kotlin if fence.quotes == 3 => None,
+        _ => Some(format!("\\{hashes}")),
+    };
+    let (template, within) = match dialect.strings {
+        Strings::Swift => (format!("\\{hashes}("), ('(', ')')),
+        _ => ("${".to_owned(), ('{', '}')),
+    };
+
+    reader.skip(fence.hashes + fence.quotes);
+
+    while let Some(letter) = reader.ahead(0) {
+        if reader.begins(&close) {
+            reader.skip(close.len());
+
+            while fence.quotes == 3 && fence.hashes == 0 && reader.begins("\"") {
+                reader.step();
+            }
+
+            return;
+        }
+
+        if letter == '\n' && fence.quotes == 1 {
+            return;
+        }
+
+        if reader.begins(&template) {
+            reader.skip(template.len());
+            slashed_code(reader, dialect, Some(within), found);
+        } else if let Some(escape) = &escape
+            && reader.begins(escape)
+        {
+            reader.skip(escape.len() + 1);
+        } else {
+            reader.step();
+        }
+    }
 }
 
 fn hashed(source: &str, dialect: Hashed) -> Vec<Comment> {

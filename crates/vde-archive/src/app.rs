@@ -17,18 +17,19 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use vde_compress::{Compress, Said};
 use vde_core::{Picture, Secret, Size};
 use vde_dates::Dates;
-use vde_packing::{Format, Kind, Level};
+use vde_packing::Kind;
 use vde_programs::{DrawnIcons, Dress, Kinds, Mimes, WantedIcon, own_icons};
 use vde_toolkit::{
-    About, App, Command, Desk, Dialog, Element, Leaf, Neighbour, OwnAsked, OwnSettings, Pick,
-    Setting, SettingsTab, Stepping, TabAsked,
+    About, App, Command, Desk, Dialog, Element, Heading, Heeded, Input, Leaf, Neighbour, OwnAsked,
+    OwnSettings, Pick, Setting, SettingsTab, Stepping, TabAsked,
     config::Settings,
     sheet::{Body, Change as SheetChange, Group, Lies, Row as SheetRow},
     theme::Appearance,
     wayland::Files,
-    widgets::{Icon, Pane, Tab, TabId, TabSign, Tabs},
+    widgets::{Icon, Measure, Pane, Rect, Tab, TabId, TabSign, Tabs},
 };
 use vde_work::{Bin, name_of};
 
@@ -38,16 +39,12 @@ pub use self::{
         PreviewState, WorkingState,
     },
     changing::can_be_a_name,
-    making::NewArchiveState,
 };
 use crate::{
     prefs::{AtTheStart, Prefs},
     tree::{Kinded, SortBy},
     view, words,
-    worker::{
-        self, ArchiveMeta, PreviewContent, Recent, ScanOutcome, SourceProbe, WorkOutcome,
-        WorkProgress,
-    },
+    worker::{self, ArchiveMeta, PreviewContent, Recent, ScanOutcome, WorkOutcome, WorkProgress},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,17 +125,8 @@ pub enum Message {
     OpenArchiveChooser,
     Open(PathBuf),
     StartNewArchiveChooser,
-    NewArchiveSourcesChosen(Vec<PathBuf>),
-    SourcesProbed(SourceProbe),
-    NewNameTyped(String),
-    NewFormat(Format),
-    NewLevel(Level),
-    NewChooseFolder,
-    NewFolderChosen(PathBuf),
-    NewPasswordTyped(Secret),
-    NewTogglePassword,
-    ConfirmPack,
-    CancelNewArchive,
+    Compresses(Vec<PathBuf>, bool),
+    Compress(Said),
     TestArchive,
     TellAbout,
     TellAboutTheArchive,
@@ -167,7 +155,7 @@ pub enum Message {
 pub struct ArchiveApp {
     pub tabs: Tabs,
     pub open: HashMap<TabId, Archive>,
-    pub new_archive: Option<NewArchiveState>,
+    pub compress: Option<Compress>,
     pub recent: Vec<Recent>,
     pub dialog: Option<ActiveDialog>,
     pub prefs: Prefs,
@@ -202,7 +190,7 @@ impl ArchiveApp {
         Self {
             open: HashMap::from([(tabs.focused().id, Archive::default())]),
             tabs,
-            new_archive: None,
+            compress: None,
             recent: Vec::new(),
             dialog: None,
             prefs: Prefs::default(),
@@ -258,10 +246,6 @@ impl ArchiveApp {
     }
 
     fn step_back(&mut self, desk: &Desk<Message>) {
-        if self.new_archive.take().is_some() {
-            return;
-        }
-
         let archive = self.shown_mut();
 
         if archive.naming.take().is_some() || archive.close_preview() {
@@ -376,10 +360,6 @@ impl App for ArchiveApp {
     type Message = Message;
 
     fn title(&self) -> String {
-        if self.new_archive.is_some() {
-            return words::new_archive().to_owned();
-        }
-
         self.shown()
             .path
             .as_deref()
@@ -417,7 +397,7 @@ impl App for ArchiveApp {
     fn tabs(&self) -> Option<&Tabs> {
         let has_one = self.tabs.open().len() > 1 || !self.shown().is_empty();
 
-        (has_one && self.new_archive.is_none()).then_some(&self.tabs)
+        has_one.then_some(&self.tabs)
     }
 
     fn sign_of_tab(&self, tab: TabId) -> Option<TabSign> {
@@ -546,9 +526,35 @@ impl App for ArchiveApp {
     }
 
     fn dialog(&self) -> Option<Dialog<Self::Message>> {
-        self.dialog
-            .as_ref()
-            .map(|dialog| view::dialog(self, dialog))
+        self.dialog_to_compress().or_else(|| {
+            self.dialog
+                .as_ref()
+                .map(|dialog| view::dialog(self, dialog))
+        })
+    }
+
+    fn heading_of_the_dialog(&self) -> Option<Heading> {
+        self.heading_to_compress()
+    }
+
+    fn hears(
+        &mut self,
+        input: Input<'_>,
+        _: Rect,
+        _: &Measure,
+        desk: &mut Desk<Message>,
+    ) -> Heeded {
+        let said = match (input, &self.compress) {
+            (Input::Key(event), Some(compress)) => compress.typed(event),
+            _ => None,
+        };
+
+        let Some(said) = said else {
+            return Heeded::Not;
+        };
+
+        self.compresses(said, desk);
+        Heeded::Anew
     }
 
     fn view(&self) -> Element<Self::Message> {
@@ -696,12 +702,14 @@ impl App for ArchiveApp {
                         if Kind::of(&only).ok().flatten().is_some() {
                             post.send(Message::Open(only));
                         } else {
-                            post.send(Message::NewArchiveSourcesChosen(vec![only]));
+                            let is_one_file = only.is_file();
+
+                            post.send(Message::Compresses(vec![only], is_one_file));
                         }
                     });
                 }
 
-                Err(paths) => self.begin_new_archive(paths, desk),
+                Err(paths) => self.begins_to_compress(paths, false, desk),
             },
 
             Message::OpenArchiveChooser => self.open_archive_file_chooser(desk),
@@ -711,24 +719,11 @@ impl App for ArchiveApp {
                 self.open_files_chooser(words::new_archive().to_owned(), true, desk);
             }
 
-            Message::NewArchiveSourcesChosen(sources) => self.begin_new_archive(sources, desk),
-
-            Message::SourcesProbed(_)
-            | Message::NewNameTyped(_)
-            | Message::NewFormat(_)
-            | Message::NewLevel(_)
-            | Message::NewFolderChosen(_)
-            | Message::NewPasswordTyped(_)
-            | Message::NewTogglePassword => self.shape_new_archive(message),
-
-            Message::NewChooseFolder => {
-                if let Some(state) = &self.new_archive {
-                    self.choose_a_folder(&state.save_in, Message::NewFolderChosen, desk);
-                }
+            Message::Compresses(sources, is_one_file) => {
+                self.begins_to_compress(sources, is_one_file, desk);
             }
 
-            Message::ConfirmPack => self.start_pack_work(desk),
-            Message::CancelNewArchive => self.new_archive = None,
+            Message::Compress(said) => self.compresses(said, desk),
             Message::TestArchive => self.test_archive(desk),
             Message::TellAbout => self.tell_about_what_is_chosen(desk),
             Message::TellAboutTheArchive => self.tell_about_the_archive(),

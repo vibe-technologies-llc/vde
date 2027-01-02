@@ -44,7 +44,7 @@ pub const PROGRAMS: [&str; 34] = [
     "vde-wallpaper",
     "vde-x11",
 ];
-const PLACES: [(&str, &str); 25] = [
+const PLACES: [(&str, &str); 26] = [
     ("LICENSE", "usr/share/licenses/vde"),
     (
         "crates/vde-widgets/assets/phosphor/LICENSE",
@@ -82,6 +82,7 @@ const PLACES: [(&str, &str); 25] = [
     ("packaging/vde.policy", "usr/share/polkit-1/actions"),
     ("packaging/vde-session.target", "usr/lib/systemd/user"),
     ("packaging/vde-dm.service", "usr/lib/systemd/system"),
+    ("packaging/vde-dm-failed.service", "usr/lib/systemd/system"),
 ];
 const RENAMED: [(&str, &str, &str); 6] = [
     ("packaging/vde-login.pam", "etc/pam.d", "vde-login"),

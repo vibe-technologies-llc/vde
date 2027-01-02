@@ -71,11 +71,10 @@ impl<M: Clone> Front<M> {
     fn asking(question: &Question<M>, title: String) -> Self {
         const WIDE: f32 = 460.0;
 
-        let deletes = question.deletes_something();
-        let (icon, emblem) = if deletes {
-            (Icon::Trash, Emblem::Danger(Icon::Trash))
-        } else {
-            (Icon::Info, Emblem::Sign(Icon::Info))
+        let destroyed = question.sign_of_what_it_destroys();
+        let (icon, emblem) = match destroyed {
+            Some(sign) => (sign, Emblem::Danger(sign)),
+            None => (Icon::Info, Emblem::Sign(Icon::Info)),
         };
         let head = Element::asked(emblem, question.asked.clone(), vec![question.about.clone()]);
         let lines = (!question.lines().is_empty()).then(|| Element::quoted(question.lines()));
@@ -86,7 +85,7 @@ impl<M: Clone> Front<M> {
                 let means = question.means.clone();
 
                 match answer {
-                    Answering::Yes if deletes => Answer::deletes(name, means),
+                    Answering::Yes if destroyed.is_some() => Answer::deletes(name, means),
                     Answering::Yes => Answer::main(name, Some(means)),
                     Answering::Other | Answering::No => Answer::quiet(name, means),
                 }
@@ -266,7 +265,7 @@ impl<A: App> Face<A> {
                 self.focused = None;
                 self.rests();
                 self.hint = None;
-                self.was_there.clear();
+                self.forgets_what_was_there();
             }
 
             (true, false) => {
@@ -275,7 +274,7 @@ impl<A: App> Face<A> {
                 self.rests();
                 self.hint = None;
                 self.dialog_card = None;
-                self.was_there.clear();
+                self.forgets_what_was_there();
                 self.leave_what_is_raised();
             }
 
@@ -284,7 +283,7 @@ impl<A: App> Face<A> {
                 self.focused = None;
                 self.rests();
                 self.hint = None;
-                self.was_there.clear();
+                self.forgets_what_was_there();
                 self.leave_what_is_raised();
             }
 

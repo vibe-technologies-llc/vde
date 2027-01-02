@@ -238,6 +238,7 @@ pub struct Keyring {
     pub removal: Option<Removal>,
     pub gone: Vec<Place>,
     pub shows_only_the_refused: bool,
+    pub shows_what_is_typed: bool,
     pub settings: config::Keyring,
     pub faces: Faces,
     pub small_icon: Option<Picture>,
@@ -1368,7 +1369,7 @@ impl Keyring {
 
         if ring != self.usual_ring() {
             first.push(entry(
-                Icon::Check,
+                Icon::Pin,
                 words::make_it_the_usual_one(),
                 Message::MakesUsual(ring.to_owned()),
             ));
@@ -1548,7 +1549,9 @@ impl Keyring {
             }
 
             Message::ShowsWhatIsTyped => {
-                if let Some(Editing::Value { is_hidden, .. }) = &mut self.editing {
+                if self.asking.is_some() {
+                    self.shows_what_is_typed = !self.shows_what_is_typed;
+                } else if let Some(Editing::Value { is_hidden, .. }) = &mut self.editing {
                     *is_hidden = !*is_hidden;
                 }
             }
@@ -2063,6 +2066,7 @@ impl App for Keyring {
         }
 
         self.does(message, desk);
+        self.shows_what_is_typed &= self.asking.is_some();
         self.runs_the_errands();
     }
 

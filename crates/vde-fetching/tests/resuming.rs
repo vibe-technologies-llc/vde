@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use vde_fetching::{Reason, State};
+use vde_fetching::{Reason, Source, State};
 
 use crate::world::{Reply, Site, World, assert_same, noise};
 
@@ -280,4 +280,111 @@ fn a_file_without_ranges_begins_again_when_the_line_breaks() {
     assert_same(&path, &body);
 
     assert_eq!(world.names(), ["x.iso"]);
+}
+
+#[test]
+fn a_download_cut_off_after_a_wrong_piece_loads_that_piece_again() {
+    use sha2::{Digest, Sha256};
+
+    let sha256 = |bytes: &[u8]| -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    let piece = 512 * 1024;
+    let body = noise(4 * piece, 35);
+    let mut broken = body.to_vec();
+
+    broken[piece + 11] ^= 0xff;
+
+    let broken = Arc::new(broken);
+    let fixed = Arc::new(AtomicBool::new(false));
+    let retry_started = Arc::new(AtomicBool::new(false));
+    let site = Site::start({
+        let (body, broken, fixed, retry_started) = (
+            body.clone(),
+            broken.clone(),
+            fixed.clone(),
+            retry_started.clone(),
+        );
+
+        move |request| {
+            let is_retry = request.range() == Some((piece, Some(2 * piece)));
+
+            if is_retry && !fixed.load(Ordering::Relaxed) {
+                retry_started.store(true, Ordering::Relaxed);
+
+                return Reply {
+                    waits: Duration::from_secs(3),
+                    cut_after: Some(0),
+                    ..Reply::of(request, &broken, "\"a\"")
+                };
+            }
+
+            let give = if fixed.load(Ordering::Relaxed) {
+                &body
+            } else {
+                &broken
+            };
+
+            Reply::of(request, give, "\"a\"")
+        }
+    });
+
+    let mut metalink = format!(
+        r#"<metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="cut.iso"><size>{}</size><hash type="sha-256">{}</hash><pieces length="{piece}" type="sha-256">"#,
+        body.len(),
+        sha256(&body),
+    );
+
+    for chunk in body.chunks(piece) {
+        metalink.push_str(&format!("<hash>{}</hash>", sha256(chunk)));
+    }
+
+    metalink.push_str(&format!(
+        r#"</pieces><url>http://{}/x</url></file></metalink>"#,
+        site.address
+    ));
+
+    let source = Source::metalink(metalink.as_bytes())
+        .expect("a metalink")
+        .remove(0);
+    let mut world = World::new();
+
+    let id = world.add(source);
+
+    as_after_a_power_cut(&mut world, |world| {
+        let until = std::time::Instant::now() + Duration::from_secs(15);
+
+        while !retry_started.load(Ordering::Relaxed)
+            || !world.folder.join("state/downloads").exists()
+        {
+            assert!(
+                std::time::Instant::now() < until,
+                "the wrong piece was never asked for again"
+            );
+
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+
+    let before_restart = site.requests().len();
+
+    fixed.store(true, Ordering::Relaxed);
+    world.start_again();
+
+    let path = world.finished(id);
+
+    assert_same(&path, &body);
+
+    let after_restart: Vec<_> = site.requests().into_iter().skip(before_restart).collect();
+
+    assert!(!after_restart.is_empty());
+    assert!(
+        after_restart
+            .iter()
+            .all(|request| request.range() == Some((piece, Some(2 * piece)))),
+        "after restart: {after_restart:?}"
+    );
 }

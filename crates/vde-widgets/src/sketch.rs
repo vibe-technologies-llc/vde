@@ -163,7 +163,7 @@ impl<'a> Sketch<'a> {
     }
 
     pub fn card(&mut self, rect: Rect, colour: Rgb, radius: f32) {
-        self.shade(rect, self.of(22.0), 0.4);
+        self.shade(rect, self.of(22.0), 0.26);
         self.fill(rect, colour, radius);
         self.border(rect, self.wear.line, radius, self.thin());
     }
@@ -173,16 +173,16 @@ impl<'a> Sketch<'a> {
     }
 
     pub fn left(&mut self, rect: Rect, text: &str, ink: Ink) -> f32 {
-        let fitted = self
-            .measure
-            .fitted_as(ink.size, ink.is_bold, text, rect.width);
+        let (fitted, width) =
+            self.measure
+                .fitted_with_its_width(ink.size, ink.is_bold, text, rect.width);
         let y = self
             .measure
             .letters(ink.size)
             .top_within(rect.y, rect.height);
 
         self.write(rect.x, y, &fitted, ink);
-        self.width_of(&fitted, ink)
+        width
     }
 
     pub fn middle(&mut self, rect: Rect, text: &str, ink: Ink) {
@@ -380,7 +380,7 @@ impl<'a> Sketch<'a> {
         self.shapes.push(Shape::Text {
             x: x.round(),
             y: y.round(),
-            text: text.to_owned(),
+            text: text.into(),
             size: ink.size,
             tint: Tint::solid(ink.colour),
             behind: ink.behind,

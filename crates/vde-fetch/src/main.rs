@@ -1,9 +1,11 @@
 mod app;
+mod awake;
 mod behind;
 mod cookies;
 mod engine;
 mod error;
 mod fetches;
+mod kinds;
 #[cfg(test)]
 mod made_up;
 mod offering;
@@ -14,6 +16,7 @@ mod prefs;
 #[cfg(test)]
 mod real;
 mod remembered;
+mod rpc;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -22,15 +25,19 @@ mod words;
 
 use std::{env, ffi::OsString, path, process::ExitCode, sync::Arc};
 
-use vde_toolkit::{Arrival, Started};
+use vde_toolkit::{Arrival, Started, config::state_file};
 
 use crate::{
     app::FetchApp,
+    awake::Awake,
     behind::{Behind, PROGRAM},
     error::{Error, Result},
     fetches::{is_a_link, links_in},
     prefs::Prefs,
+    rpc::SecretFile,
 };
+
+const SECRET: &str = "vde/downloads.secret";
 
 fn main() -> ExitCode {
     if let Some(made) = vde_picture::makes_pictures(&vde_toolkit::render::Pages) {
@@ -69,6 +76,16 @@ fn done() -> Result<()> {
 
     let prefs = Prefs::load();
     let behind = Behind::begun(|tells| engine::begun(&prefs, tells))?;
+
+    behind.stays_awake(prefs.stays_awake);
+    behind.keeps_awake_by(Awake::on_the_session_bus());
+    behind.knows(&prefs);
+
+    if let (Some(secret), Some(home)) = (state_file(SECRET), env::home_dir()) {
+        behind.lives_in(SecretFile::at(secret), home);
+    }
+
+    behind.serves();
 
     if let Some(alone) = alone {
         let asked = Arc::downgrade(&behind);

@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use xtask::manifests::{Fault, Workspace, faults};
+use xtask::{
+    manifests::{Fault, PHONES, Workspace, faults},
+    source::{Token, files_under, read, tokens_of},
+};
 
 use crate::{CORE_MANIFEST, ROOT_MANIFEST, VK_MANIFEST, sound, workspace};
 
@@ -19,19 +22,43 @@ fn found_in(root: &str, core: &str, vk: &str) -> Vec<Fault> {
 }
 
 #[test]
-fn every_manifest_of_the_workspace_keeps_the_rules() {
+fn every_manifest_of_both_workspaces_keeps_the_rules() {
     let workspace = Workspace::read(&crate::root()).expect("the workspace's manifests");
+    let phones = Workspace::of_the_phones(&crate::root()).expect("the manifests of the phones");
 
     let found: Vec<String> = faults(&workspace, &UNSAFE_EXCEPTIONS)
         .iter()
+        .chain(&faults(&phones, &[]))
         .map(ToString::to_string)
         .collect();
+
+    assert!(phones.member_names().contains("bridge"));
 
     assert!(
         found.is_empty(),
         "manifests breaking the rules:\n{}",
         found.join("\n")
     );
+}
+
+#[test]
+fn nobody_writes_unsafe_code_for_the_phones_but_the_maker_of_the_bindings() {
+    let phones = crate::root().join(PHONES);
+
+    let written: Vec<PathBuf> = files_under(&[phones], &["target", "build"])
+        .expect("the sources of the phones")
+        .into_iter()
+        .filter(|path| path.extension().is_some_and(|ending| ending == "rs"))
+        .filter(|path| {
+            let source = read(path).expect("a readable source");
+
+            tokens_of(&source).iter().any(|token| {
+                matches!(token, Token::Word(word) if word == "unsafe" || word == "unsafe_code")
+            })
+        })
+        .collect();
+
+    assert_eq!(written, [] as [PathBuf; 0]);
 }
 
 #[test]

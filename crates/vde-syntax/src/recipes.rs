@@ -1,6 +1,7 @@
 use crate::{
     code::variable,
-    cursor::{Cursor, is_of_a_word},
+    cursor::{Cursor, Run, is_of_a_word},
+    data::string_of_one_line,
     language::Language,
     scan::{Frame, Kind, push},
     shell,
@@ -40,37 +41,47 @@ pub(crate) fn dockerfile(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base:
         "WORKDIR",
     ];
 
-    let is_continued = goes_on(frames, base);
-    let mut runs = is_continued;
+    let mut runs = false;
 
-    if frames.len() == base {
-        cursor.skip_blanks();
+    if !cursor.is_resumed() {
+        let is_continued = goes_on(frames, base);
 
-        if cursor.byte() == Some(b'#') {
-            cursor.paint_rest(Kind::Comment);
+        runs = is_continued;
 
-            if is_continued {
-                push(frames, CONTINUED);
+        if frames.len() == base {
+            cursor.skip_blanks();
+
+            if cursor.byte() == Some(b'#') {
+                cursor.carried.is_a_comment_line = true;
+                cursor.paint_rest(Kind::Comment);
+
+                if is_continued {
+                    push(frames, CONTINUED);
+                }
+
+                return;
             }
 
-            return;
-        }
+            if !is_continued {
+                let from = cursor.at;
+                let word = cursor.skip_while(is_of_a_word).to_ascii_uppercase();
 
-        if !is_continued {
-            let from = cursor.at;
-            let word = cursor.skip_while(is_of_a_word).to_ascii_uppercase();
+                if INSTRUCTIONS.binary_search(&word.as_str()).is_ok() {
+                    cursor.paint(from, Kind::Keyword);
+                }
 
-            if INSTRUCTIONS.binary_search(&word.as_str()).is_ok() {
-                cursor.paint(from, Kind::Keyword);
+                runs = matches!(word.as_str(), "RUN" | "CMD" | "ENTRYPOINT" | "HEALTHCHECK");
             }
-
-            runs = matches!(word.as_str(), "RUN" | "CMD" | "ENTRYPOINT" | "HEALTHCHECK");
         }
+    }
+
+    if cursor.carried.is_a_comment_line {
+        return;
     }
 
     shell::scan_from(Language::Shell, cursor, frames, base, runs);
 
-    if cursor.line.ends_with('\\') {
+    if cursor.is_at_the_end_of_the_line() && cursor.line.ends_with('\\') {
         push(frames, CONTINUED);
     }
 }
@@ -87,26 +98,13 @@ fn expansion(cursor: &mut Cursor<'_>) {
 
         _ => return variable(cursor),
     };
-    let mut depth = 0;
 
-    let end = cursor.rest().bytes().skip(2).position(|byte| {
-        if byte == opener {
-            depth += 1;
-        } else if byte == closer {
-            if depth == 0 {
-                return true;
-            }
-
-            depth -= 1;
-        }
-
-        false
+    cursor.paint_next(2, Kind::Constant);
+    cursor.run(Run::Expansion {
+        opener,
+        closer,
+        depth: 0,
     });
-
-    match end {
-        Some(end) => cursor.paint_next(end + 3, Kind::Constant),
-        None => cursor.paint_rest(Kind::Constant),
-    }
 }
 
 fn head(cursor: &mut Cursor<'_>) {
@@ -146,7 +144,7 @@ fn head(cursor: &mut Cursor<'_>) {
     while cursor.at < end {
         if cursor.byte() == Some(b'$') {
             cursor.paint(painted, kind);
-            expansion(cursor);
+            cursor.without_a_border(expansion);
             painted = cursor.at;
         } else {
             cursor.skip_letter();
@@ -156,7 +154,7 @@ fn head(cursor: &mut Cursor<'_>) {
     cursor.paint(painted, kind);
 }
 
-pub(crate) fn makefile(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize) {
+fn start_of_a_make_line(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize) {
     let is_continued = goes_on(frames, base);
     let is_of_a_recipe = cursor.line.starts_with('\t');
 
@@ -170,27 +168,28 @@ pub(crate) fn makefile(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: u
     } else if !is_continued {
         head(cursor);
     }
+}
 
-    while let Some(byte) = cursor.byte() {
+pub(crate) fn makefile(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize) {
+    if !cursor.is_resumed() {
+        start_of_a_make_line(cursor, frames, base);
+    }
+
+    while !cursor.is_far_enough() {
+        let Some(byte) = cursor.byte() else {
+            break;
+        };
+
         match byte {
             b'#' if cursor.before() != Some(b'\\') => cursor.paint_rest(Kind::Comment),
             b'$' => expansion(cursor),
-
-            b'"' | b'\'' => {
-                let end = cursor.rest()[1..].find(char::from(byte));
-
-                match end {
-                    Some(end) => cursor.paint_next(end + 2, Kind::String),
-                    None => cursor.at += 1,
-                }
-            }
-
+            b'"' | b'\'' => string_of_one_line(cursor, byte),
             b':' | b'=' | b'|' | b'&' | b';' | b'<' | b'>' => cursor.paint_next(1, Kind::Operator),
             _ => cursor.skip_letter(),
         }
     }
 
-    if cursor.line.ends_with('\\') {
+    if cursor.is_at_the_end_of_the_line() && cursor.line.ends_with('\\') {
         push(frames, CONTINUED);
     }
 }

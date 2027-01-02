@@ -1,5 +1,6 @@
 mod finger;
 mod login;
+mod network;
 mod security_key;
 
 use std::{env, io, process::ExitCode};
@@ -21,6 +22,9 @@ fn main() -> ExitCode {
         "system" => vde_work::serve_system(io::stdin(), io::stdout()),
         "system-security" => vde_work::serve_hardening(io::stdin(), io::stdout()),
 
+        "network" => network::told(),
+        "network-access" => vde_work::serve_traffic_access(io::stdin(), io::stdout()),
+
         "login" => {
             return vde_core::outcome("vde-helper", login::by_itself(env::args().nth(2)));
         }
@@ -39,8 +43,8 @@ fn main() -> ExitCode {
 
         _ => {
             eprintln!(
-                "vde-helper: it helps with files, shares, the system, system security, who logs \
-                 in, a finger or a security key"
+                "vde-helper: it helps with files, shares, the system, system security, the \
+                 network of apps, who logs in, a finger or a security key"
             );
             return ExitCode::FAILURE;
         }

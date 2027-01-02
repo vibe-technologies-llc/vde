@@ -4,7 +4,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("it takes a screen or a window, and its name")]
+    #[error("it takes a screen or a window, and its name, or a region of a screen")]
     NotAsked,
     #[error("what is to be shown is not there")]
     NotThere,

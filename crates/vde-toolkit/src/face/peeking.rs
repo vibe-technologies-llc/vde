@@ -199,7 +199,7 @@ impl<A: App> Face<A> {
         open.turns_to(who, beside);
         self.peeking.waits = None;
         self.scrolled = 0.0;
-        self.was_there.clear();
+        self.forgets_what_was_there();
         self.say(chosen, now);
 
         if self.holds_the_keys_for_the_windows() {

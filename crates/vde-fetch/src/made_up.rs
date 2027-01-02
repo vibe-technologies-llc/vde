@@ -1,19 +1,22 @@
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime},
 };
 
 use parking_lot::Mutex;
+use vde_fetching::DownloadLimits;
 
 use crate::{
     app::{FetchApp, Message},
     behind::Behind,
     fetches::{
-        Checksum, Details, Download, Event, Fetches, Found, Held, Number, Server, Stand, Told, Why,
-        Wish,
+        Checksum, Details, Download, Event, Fetches, Found, Held, Number, Server, Speeds, Stand,
+        Told, Why, Wish,
     },
     prefs::Prefs,
+    rpc::{Inside, Row, Served, Wanted},
 };
 
 const ISO: [(f32, f32); 8] = [
@@ -68,10 +71,14 @@ const MEGA: u64 = 1_000_000;
 #[derive(Default)]
 pub struct MadeUp {
     pub wished: Mutex<Vec<Wish>>,
+    pub served: Mutex<Vec<Row>>,
+    pub insides: Mutex<HashMap<Number, Inside>>,
+    pub added: Mutex<Vec<Wanted>>,
 }
 
 impl Fetches for MadeUp {
     fn wishes(&self, wish: Wish) {
+        does(&mut self.served.lock(), &wish);
         self.wished.lock().push(wish);
     }
 
@@ -81,6 +88,94 @@ impl Fetches for MadeUp {
 
     fn browsers(&self) -> Vec<String> {
         vec!["Firefox".to_owned()]
+    }
+}
+
+impl Served for MadeUp {
+    fn rows(&self) -> Vec<Row> {
+        self.served.lock().clone()
+    }
+
+    fn inside(&self, number: Number) -> Option<Inside> {
+        self.insides.lock().get(&number).cloned()
+    }
+
+    fn adds(&self, wanted: Wanted) -> Option<Number> {
+        let mut served = self.served.lock();
+
+        let number = served.iter().map(|row| row.number).max().unwrap_or(0) + 1;
+        let name = wanted.name.clone().unwrap_or_else(|| wanted.source.name());
+        let stand = if wanted.is_paused {
+            Stand::Paused
+        } else {
+            Stand::Waiting
+        };
+
+        served.push(Row {
+            limits: wanted.limits,
+            is_torrent: wanted.source.is_torrent(),
+            folder: Arc::from(wanted.folder.as_path()),
+            ..row(number, &name, stand)
+        });
+        self.added.lock().push(wanted);
+        Some(number)
+    }
+
+    fn limits(&self, number: Number, limits: DownloadLimits) {
+        for row in self
+            .served
+            .lock()
+            .iter_mut()
+            .filter(|row| row.number == number)
+        {
+            row.limits = limits;
+        }
+    }
+}
+
+pub fn row(number: Number, name: &str, stand: Stand) -> Row {
+    Row {
+        number,
+        key: 0x2089_b05e_0000_0000 + number * 0x0101,
+        name: name.to_owned(),
+        folder: Arc::from(Path::new("/home/ines/Downloads")),
+        stand,
+        size: Some(34_896_138),
+        done: 901_120,
+        down: 15_158,
+        up: 0,
+        is_torrent: false,
+        limits: DownloadLimits::default(),
+        error_code: 0,
+    }
+}
+
+fn does(rows: &mut Vec<Row>, wish: &Wish) {
+    match wish {
+        Wish::Pause(numbers) => {
+            for row in rows.iter_mut().filter(|row| numbers.contains(&row.number)) {
+                row.stand = Stand::Paused;
+                row.down = 0;
+            }
+        }
+
+        Wish::GoOn(numbers) => {
+            for row in rows.iter_mut().filter(|row| numbers.contains(&row.number)) {
+                row.stand = Stand::Downloading;
+            }
+        }
+
+        Wish::Remove { numbers, .. } => rows.retain(|row| !numbers.contains(&row.number)),
+
+        Wish::Move(number, to) => {
+            if let Some(at) = rows.iter().position(|row| row.number == *number) {
+                let moved = rows.remove(at);
+
+                rows.insert((*to).min(rows.len()), moved);
+            }
+        }
+
+        _ => {}
     }
 }
 
@@ -118,6 +213,7 @@ pub fn download(number: Number, name: &str, size: u64, stand: Stand) -> Download
         parts: Arc::from([]),
         is_torrent: false,
         has_files: false,
+        limits: Speeds::default(),
     }
 }
 

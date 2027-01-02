@@ -533,6 +533,10 @@ fn padded(rect: Rect, aside: f32) -> Rect {
     }
 }
 
+pub fn wide_while_waiting(measure: &Measure) -> f32 {
+    measure.width_of(words::press_the_keys()) + measure.of(18.0)
+}
+
 pub fn draw_bound(
     chords: &[String],
     is_waiting: bool,
@@ -545,7 +549,7 @@ pub fn draw_bound(
 
     if is_waiting {
         let press = words::press_the_keys();
-        let width = on.measure.width_of(press) + on.of(18.0);
+        let width = wide_while_waiting(on.measure);
         let asked = Rect {
             x: rect.right() - width,
             width,

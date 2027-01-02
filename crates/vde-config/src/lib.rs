@@ -74,7 +74,7 @@ pub use crate::{
         Lid, Notifications, Opens, OwnSign, OwnText, Pace, Painted, Panel, Part, Pointer,
         Preferences, RemoteControl, Rest, ScreenWallpaper, Settings, Shows, SideBySide, SidePart,
         Sorted, Start, Switcher, Tasks, Terminal, TerminalCursor, TerminalRightClick, Text, Tiles,
-        Time, TitleBars, TitleButtons, Touchpad, Turns, Typing, VERSION, Wall, Wallpaper,
+        Time, TitleBars, TitleButtons, Touchpad, Turns, Typing, VERSION, Vpn, Wall, Wallpaper,
         WhenEmpty, Windows, X11Scale, speak,
     },
     sound::{Codec, Depth, DeviceSound, ProgramSound, Resampling, Sound},

@@ -4,6 +4,8 @@ mod app;
 mod awaited;
 mod calendar;
 mod card;
+#[cfg(test)]
+mod cost;
 mod crew;
 mod desk;
 mod desktop;
@@ -13,6 +15,7 @@ mod element;
 mod error;
 mod extent;
 mod face;
+mod framing;
 mod glazing;
 mod greeting;
 mod grid;
@@ -72,14 +75,15 @@ pub use crate::{
         Afloat, Area, Aside, BarButton, Before, Branch, Brought, Button, Calendar, Canvas, Cell,
         Choice, Closer, Column, Crumb, Dialog, Drawn, DropDown, Drops, Editor, Element, End,
         FieldEnd, Fold, Folded, Footed, Frame, Gathered, Ground, Halves, Hand, Head, Heading, Item,
-        Keyword, Leads, Leaf, Lettered, Line, Look, Many, Menus, Offer, Offers, Pad, Parted, Pen,
-        Piece, Placing, Plate, Room, Ruled, Said, SecretTyping, Setting, Shown, Shuffle, Sight,
-        Sign, Spot, Steer, Steered, Stepper, Stretches, Stroke, Swatch, Takes, Text, Tick, Ticked,
-        Toggle, Tone, Tool, Tools, Towards, Turned, TypedBy, Typing, Way, Wide, Words, Written,
-        Zoom,
+        Keyword, Leads, Leaf, Lettered, Line, Look, Many, Menus, Offer, Offers, Pad, Paged,
+        PagesLie, Parted, Pen, Piece, Placing, Plate, Room, Ruled, Said, SecretTyping, Setting,
+        Shown, Shuffle, Sight, Sign, Spot, Steer, Steered, Stepper, Stretches, Stroke, Swatch,
+        Takes, Text, Tick, Ticked, Toggle, Tone, Tool, Tools, Towards, Turned, TypedBy, Typing,
+        Way, Wide, Words, Written, Zoom,
     },
     error::{Error, Result},
     extent::Extent,
+    framing::draw_a_frame_over,
     greeting::{Face, Greeting, Guest, Hangs, Hung, PasswordPill, Tag, Tried, Word},
     grid::{Grid, GridAt, GridFit, GridSaid, GridScroll},
     house::{Arrival, Door, Parcel, Stay, paths_as_said, paths_heard, run_in_a_house},

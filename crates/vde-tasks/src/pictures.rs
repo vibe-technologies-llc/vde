@@ -7,7 +7,12 @@ use std::{
 use vde_load::{State, Thread, Who};
 use vde_picture::write_a_png;
 use vde_programs::own_icons;
-use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearance};
+use vde_toolkit::{
+    Film, Offscreen,
+    config::{Motion, Settings},
+    render::Renderer,
+    theme::Appearance,
+};
 use vde_words::Language;
 
 use crate::{
@@ -46,6 +51,8 @@ impl Stage<'_> {
         let measure = Offscreen::<Tasks>::measure_of(self.renderer, &settings);
         let sign = |side| own_icons::drawn(own_icons::TASKS, side, None);
         let mut window = Offscreen::of(Tasks::default(), &settings, measure);
+
+        window.app_mut().traffic.is_allowed = true;
 
         window.says(Message::Icons(sign(18), sign(128)));
         window.says(Message::Services(Whose::Yours, services().into()));
@@ -358,8 +365,37 @@ impl Stage<'_> {
         window.says(Message::Lasts(Span::Minute));
         self.takes("3-grown", &mut window);
 
+        self.after(
+            "27-by-network",
+            vec![
+                Message::Goes(Page::Processes),
+                Message::SortsBy(Resource::Network),
+            ],
+        );
+        self.after(
+            "28-network-of-a-program",
+            vec![task("heron"), Message::SortsBy(Resource::Network)],
+        );
+
+        let mut window = self.open(|mut seen| {
+            for task in &mut seen.tasks {
+                task.numbers.network = 0.0;
+
+                for process in &mut task.processes {
+                    process.network = None;
+                }
+            }
+
+            seen
+        });
+
+        window.app_mut().traffic.is_allowed = false;
+        window.says(Message::Grows(Some(Resource::Network)));
+        self.takes("29-network-off", &mut window);
+
         for (name, resource) in [
             ("10-processor", Resource::Processor),
+            ("13-network", Resource::Network),
             ("12-graphics", Resource::Graphics),
         ] {
             self.after(name, vec![Message::Grows(Some(resource))]);
@@ -481,5 +517,50 @@ fn every_page_is_drawn_to_look_at() {
             look,
         }
         .takes_all();
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn another_page_and_other_services_are_filmed_to_look_at() {
+    const MOMENTS: [u64; 8] = [0, 8, 24, 40, 64, 96, 136, 200];
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let moments = MOMENTS.map(Duration::from_millis);
+
+    fs::create_dir_all(INTO).unwrap();
+
+    for (name, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let stage = Stage {
+            renderer: &renderer,
+            look: Look {
+                name,
+                appearance,
+                text: 1.0,
+                language: Language::English,
+            },
+        };
+
+        for (film, before, pressed) in [
+            ("services", Page::Machine, Message::Goes(Page::Services)),
+            ("machine", Page::Processes, Message::Goes(Page::Machine)),
+            (
+                "the-systems",
+                Page::Services,
+                Message::ShowsTheServices(Shown::Of(Whose::TheSystems)),
+            ),
+        ] {
+            let mut window = stage.open(|seen| seen);
+            let mut reel = Film::of(&Motion::default());
+
+            window.says(Message::Goes(before));
+            window.rests(&mut reel);
+            window.says(pressed);
+
+            let pictures = window.filmed(&renderer, &mut reel, &moments, 4).unwrap();
+            let path = Path::new(INTO).join(format!("film-{film}-{name}.png"));
+
+            write_a_png(&pictures, File::create(path).unwrap()).unwrap();
+        }
     }
 }

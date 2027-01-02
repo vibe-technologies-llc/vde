@@ -258,12 +258,12 @@ impl<A: App> Face<A> {
             if let Over::Leaf(open) = over {
                 self.focused = open.focused;
                 self.scrolled = open.scrolled;
-                self.was_there.clear();
+                self.forgets_what_was_there();
                 self.forget_the_regions_of_the_leaf();
                 self.fields.retain(|_, field| !field.is_secret());
                 self.composing.clear();
                 self.app.leaf_turned(open.name, false, &mut self.desk);
-                self.view = self.app.view();
+                self.view = super::view_of(&self.app);
             }
 
             self.menu_of = None;
@@ -332,11 +332,11 @@ impl<A: App> Face<A> {
         self.leave_what_is_raised();
 
         self.app.leaf_turned(name, true, &mut self.desk);
-        self.view = self.app.view();
+        self.view = super::view_of(&self.app);
 
         let Some(leaf) = self.app.leaf(name) else {
             self.app.leaf_turned(name, false, &mut self.desk);
-            self.view = self.app.view();
+            self.view = super::view_of(&self.app);
             self.is_stale = true;
             return;
         };
@@ -354,7 +354,7 @@ impl<A: App> Face<A> {
             menu: None,
             called,
         })));
-        self.was_there.clear();
+        self.forgets_what_was_there();
         self.rests();
     }
 

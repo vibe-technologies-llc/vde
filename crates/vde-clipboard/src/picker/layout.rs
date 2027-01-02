@@ -59,18 +59,19 @@ impl OpensAt {
             .unwrap_or(Self::Pointer(pointed))
     }
 
-    fn card(self, whole: Rect, measure: &Measure) -> Rect {
+    fn card(self, whole: Rect, grows: f32, measure: &Measure) -> Rect {
         const BEFORE_THE_CARET: f32 = 30.0;
         const FROM_THE_LINE: f32 = 6.0;
 
         let of = |length: f32| measure.of(length).round();
+        let (wide, tall) = (WIDE * grows, TALL * grows);
 
         match self {
-            Self::Pointer(at) => hung(at, TALL, (WIDE, TALL), whole, measure),
+            Self::Pointer(at) => hung(at, tall, (wide, tall), whole, measure),
 
             Self::Window(Lies { origin, size }) => {
                 let edge = of(EDGE);
-                let (wide, tall) = (of(WIDE), of(TALL));
+                let (wide, tall) = (of(wide), of(tall));
                 let across = whole.x + of(origin.x as f32 + size.width as f32 / 2.0);
                 let down = whole.y + of(origin.y as f32 + size.height as f32 / 2.0);
                 let middle = from_the_start(across, whole, vde_words::spoken().is_leftward());
@@ -91,7 +92,7 @@ impl OpensAt {
 
             Self::Caret(Caret { x, y, height, .. }) => {
                 let edge = of(EDGE);
-                let (wide, tall) = (of(WIDE), of(TALL));
+                let (wide, tall) = (of(wide), of(tall));
                 let (above, below) = (
                     whole.y + of(y as f32 - FROM_THE_LINE) - tall,
                     whole.y + of((y + height) as f32 + FROM_THE_LINE),
@@ -123,9 +124,9 @@ impl Picker {
         const PARTING: f32 = 10.0;
         const LANE: f32 = 10.0;
 
-        let of = |length: f32| measure.of(length).round();
+        let of = |length: f32| measure.of(length * self.grows).round();
 
-        let card = self.opens_at.card(whole, measure);
+        let card = self.opens_at.card(whole, self.grows, measure);
         let side = of(AT_THE_SIDES);
 
         let field = Rect::new(
@@ -224,7 +225,7 @@ impl Picker {
 
             let takes = self.cell(toning.cell)?.takes;
 
-            Some(tones_beside(*cell, &choices(takes), &laid, measure))
+            Some(tones_beside(*cell, &choices(takes), &laid, of))
         });
         laid
     }
@@ -275,13 +276,11 @@ impl Laid {
     }
 }
 
-fn tones_beside(cell: Rect, choices: &[Choice], laid: &Laid, measure: &Measure) -> TonesLaid {
+fn tones_beside(cell: Rect, choices: &[Choice], laid: &Laid, of: impl Fn(f32) -> f32) -> TonesLaid {
     const ABOVE_THE_TONES: f32 = 4.0;
     const UNDER_THE_TONES: f32 = 36.0;
     const TONE: f32 = 52.0;
     const INSIDE: f32 = 5.0;
-
-    let of = |length: f32| measure.of(length).round();
 
     let rows = choices
         .iter()

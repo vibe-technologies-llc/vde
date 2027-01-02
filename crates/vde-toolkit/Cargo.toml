@@ -31,6 +31,7 @@ zbus.workspace = true
 vde-words-build.workspace = true
 
 [dev-dependencies]
+allocation-counter.workspace = true
 png.workspace = true
 wayland-protocols = { workspace = true, features = ["client", "server", "staging", "unstable"] }
 wayland-server.workspace = true

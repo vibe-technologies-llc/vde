@@ -1,4 +1,5 @@
 mod address;
+mod ask;
 mod checksum;
 mod details;
 mod disk;
@@ -21,6 +22,7 @@ mod trouble;
 
 pub use crate::{
     address::{Address, NotAnAddress},
+    ask::{Answer, AskError, Request, Requests, Stop},
     checksum::{Algorithm, Checksum, NotAChecksum},
     details::{
         ChecksumState, Connection, ConnectionState, Details, SharedFile, SpeedOverTime, Swarm, Via,
@@ -31,6 +33,6 @@ pub use crate::{
     order::{Clash, ClashAnswer, Cookie, Leftover, Order, Priority, Secret, SignIn, Start},
     setup::{CannotStart, Proxies, Setup, Trust},
     snapshot::{Download, Event, Found, Id, Inquiry, Snapshot, State, Waiting},
-    source::{Link, Magnet, NotASource, Source, Torrent, TorrentFile},
+    source::{Link, Magnet, NotASource, Pieces, Source, Torrent, TorrentFile},
     trouble::{Distrust, Garbled, Reason},
 };

@@ -519,6 +519,7 @@ impl Shell {
         let ruled = self.place_by_its_rule(window, size, free);
         let desk = self.desk_by_its_rule(window);
         let had_the_keys = self.desktop.focused().map(|focused| focused.id);
+        let typed_into = self.window_it_would_interrupt(window);
         let mut opened = Window {
             id: window,
             floating: stood.as_ref().map_or(floating, |stood| Rect {
@@ -566,6 +567,12 @@ impl Shell {
 
         self.lies_below_those_it_lay_below(window);
         self.lies_as_it_did();
+
+        if let Some(typed_into) = typed_into.filter(|_| opened.parent.is_none()) {
+            self.desktop.goes_below(window, &[typed_into]);
+            self.asks_for_a_look(window);
+        }
+
         self.move_the_dragged_window();
         self.lands_where_it_was_let_go(window);
 
@@ -585,6 +592,31 @@ impl Shell {
         }
 
         self.has_opened_by_its_rule(window, had_the_keys);
+    }
+
+    fn window_it_would_interrupt(&self, window: WindowId) -> Option<WindowId> {
+        const AS_LONG_AS_A_THOUGHT: Duration = Duration::from_secs(1);
+
+        let is_typing = self
+            .seat
+            .wrote_at
+            .is_some_and(|wrote_at| self.now.saturating_sub(wrote_at) < AS_LONG_AS_A_THOUGHT);
+
+        if !is_typing || self.has_just_begun_a_program() {
+            return None;
+        }
+
+        let typed_into = self.desktop.focused()?.id;
+        let (own, opened) = (
+            self.toplevels.get(&typed_into)?,
+            self.toplevels.get(&window)?,
+        );
+        let client = |surface| Some(self.surfaces.get(&surface)?.raw.client()?.id());
+
+        let is_of_the_same_program =
+            own.app_id == opened.app_id || client(own.surface) == client(opened.surface);
+
+        (self.seat.typed_into == Some(own.surface) && !is_of_the_same_program).then_some(typed_into)
     }
 
     fn stays_about_its_middle(&mut self, window: WindowId, size: Size) -> Option<Point> {
@@ -620,6 +652,7 @@ impl Shell {
     pub(super) fn tell_windows(&mut self) {
         self.keep_the_trees();
         self.decide_who_is_seen();
+        self.keep_the_switched_true();
 
         let known: Vec<WindowId> = self
             .toplevels
@@ -637,14 +670,15 @@ impl Shell {
     }
 
     pub(super) fn put_away_or_bring(&mut self, window: WindowId) {
-        let has_the_keys = self.desktop.focused().map(|focused| focused.id) == Some(window);
+        let has_the_keys = self.desktop.focused().map(|focused| focused.id) == Some(window)
+            && self.prompt_that_has_the_keys().is_none();
 
         if has_the_keys && !self.would_come_out_from_below_another(window) {
             self.minimize(window);
         } else {
             self.close_the_overlay();
-            self.turns_away_from_what_waits();
             self.bring(window);
+            self.turns_away_from_what_waits();
         }
     }
 
@@ -707,6 +741,24 @@ impl Shell {
         if let Some(window) = self.desktop.focused().map(|window| window.id) {
             self.minimize(window);
         }
+    }
+
+    pub fn send_the_focused_behind(&mut self) {
+        let Some(head) = self.head_that_is_used() else {
+            return;
+        };
+        let (family, others): (Vec<WindowId>, Vec<WindowId>) = self
+            .desktop
+            .all_here()
+            .map(|window| window.id)
+            .partition(|window| self.desktop.head_of(*window) == head);
+
+        for window in family {
+            self.desktop.goes_below(window, &others);
+        }
+
+        self.is_stale = true;
+        self.tell_windows();
     }
 
     pub fn turn_the_focused(&mut self, placement: Placement) {

@@ -345,6 +345,8 @@ impl Changing {
     }
 
     fn account(&self, read: &KeptOpenVpn) -> Vec<Element<Message>> {
+        const ABOVE_THE_BUTTON: f32 = 8.0;
+
         let typed = &self.typed;
         let unless_typed = if read.keeps_the_password && !typed.is_asked_each_time {
             words::vpn_password_kept()
@@ -366,12 +368,13 @@ impl Changing {
                 (words::vpn_ask_each_time(), true)
             };
 
+            password.push(Element::gap(ABOVE_THE_BUTTON));
             password.push(at_the_start(text, told(Asked::AskEachTime(asks))));
         }
 
         vec![
             self.field(words::vpn_username(), Line::Username, &typed.username, ""),
-            labelled(words::vpn_password(), Element::close(password)),
+            labelled(words::vpn_password(), Element::stacked(password)),
         ]
     }
 

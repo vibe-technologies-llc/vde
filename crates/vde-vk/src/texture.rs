@@ -479,6 +479,10 @@ impl Texture {
         self.first.fill(stride, rows, read)
     }
 
+    pub const fn width(&self) -> u32 {
+        self.extent().width
+    }
+
     pub const fn height(&self) -> u32 {
         self.extent().height
     }

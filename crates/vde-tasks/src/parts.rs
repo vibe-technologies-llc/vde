@@ -12,6 +12,8 @@ use crate::{
     roster::{Key, Task},
 };
 
+pub const AS_TALL_AS_A_CELL: f32 = 20.0;
+
 pub type View = Element<Message>;
 
 pub fn text(text: impl Into<String>, size: Size, tone: Tone, is_bold: bool) -> View {
@@ -280,7 +282,6 @@ pub fn cell_with_a_sign(
     is_bold: bool,
     sign: Option<Icon>,
 ) -> View {
-    const TALL: f32 = 20.0;
     const SIGN: f32 = 12.0;
     const BETWEEN: f32 = 4.0;
 
@@ -288,7 +289,7 @@ pub fn cell_with_a_sign(
 
     Element::Drawn(Drawn {
         wide: Some(wide),
-        tall: TALL,
+        tall: AS_TALL_AS_A_CELL,
         draw: Rc::new(move |rect, on| {
             let (colour, behind) = (colour_of(tone, on.wear), on.wear.raised);
 

@@ -3,7 +3,7 @@ use std::{env, path::PathBuf, rc::Rc};
 use vde_core::Picture;
 use vde_programs::{Dress, Entry as Program, Group, Mimes, Shelf, Used, own_folder};
 use vde_search::{Does, Ending, Finding, Learned, OwnFile, Search, away_from};
-use vde_status::Ongoing;
+use vde_status::{Leaving, Ongoing};
 use vde_toolkit::{
     BarButton, Drawn, Element, End, Item, Leads, Leaf, Many, Menus, Parted, Plate, Quick, Room,
     Text, Tone, Typing,
@@ -238,7 +238,12 @@ impl Start {
     }
 
     pub fn backs_out(&self) -> Option<Message> {
-        self.ending.map(|_| Message::Start(Asked::End(None)))
+        let is_typed_into = !self.search.typed().is_empty();
+
+        self.ending
+            .map(|_| Asked::End(None))
+            .or_else(|| is_typed_into.then(|| Asked::Typed(String::new())))
+            .map(Message::Start)
     }
 
     fn entered(&self, going_on: &[Ongoing]) -> Message {
@@ -297,7 +302,10 @@ impl Start {
                 above: 10.0,
                 below: 2.0,
             },
-            Element::close(vec![Element::row(panes)]),
+            Element::with_one_mark(
+                "lists of programs",
+                Element::close(vec![Element::row(panes)]),
+            ),
         );
 
         let content = match shown {
@@ -443,10 +451,10 @@ impl Start {
         }
 
         if left.is_empty() {
-            left.push(Element::around(
-                ASIDE,
-                8.0,
-                Element::toned(words::nothing_called_that(), Tone::Faint),
+            left.push(Element::Hollow(
+                Icon::Search,
+                words::nothing_called_that().to_owned(),
+                String::new(),
             ));
         }
 
@@ -499,28 +507,28 @@ impl Start {
         })
     }
 
-    fn power(&self) -> Option<Menus<Message>> {
+    fn power(&self) -> Menus<Message> {
+        const UNTIL_MORE_IS_KNOWN: [Leaving; 2] = [Leaving::Restart, Leaving::TurnOff];
+
+        let possible = match self.search.ends() {
+            [] => &UNTIL_MORE_IS_KNOWN,
+            possible => possible,
+        };
         let switches = self
             .search
             .may_switch_person()
             .then(|| entry(Icon::Person, common::switch_person(), Message::SwitchPerson));
 
-        let ends = self
-            .search
-            .ends()
-            .iter()
-            .copied()
-            .map(Ending::Machine)
-            .map(|ending| {
-                entry(
-                    ending.icon(),
-                    ending.name(),
-                    Message::Start(Asked::End(Some(ending))),
-                )
-            });
+        let ends = possible.iter().copied().map(Ending::Machine).map(|ending| {
+            entry(
+                ending.icon(),
+                ending.name(),
+                Message::Start(Asked::End(Some(ending))),
+            )
+        });
         let all: Vec<Entry<Message>> = switches.into_iter().chain(ends).collect();
 
-        (!all.is_empty()).then(|| -> Menus<Message> { Rc::new(move || vec![all.clone()]) })
+        Rc::new(move || vec![all.clone()])
     }
 
     fn question(&self, going_on: &[Ongoing]) -> Option<Element<Message>> {
@@ -530,7 +538,7 @@ impl Start {
         let about =
             (!question.about.is_empty()).then(|| Element::prose(question.about, Tone::Faint));
         let refuses = if question.can_be_done {
-            words::no()
+            common::cancel()
         } else {
             common::close()
         };
@@ -538,20 +546,20 @@ impl Start {
             .can_be_done
             .then(|| Element::main_button(ending.name(), Message::End(ending)));
 
-        let answers = [
-            Element::Spread,
-            Element::button(refuses, Message::Start(Asked::End(None))),
-        ]
-        .into_iter()
-        .chain(ends)
-        .collect();
-
-        let parts = about
+        let answers = [Element::button(refuses, Message::Start(Asked::End(None)))]
             .into_iter()
-            .chain([
-                Element::prose(question.asks, Tone::Plain),
-                Element::row(answers),
-            ])
+            .chain(ends)
+            .collect();
+
+        let asks = Element::Prose(Text {
+            text: question.asks,
+            is_bold: true,
+            ..Text::default()
+        });
+        let parts = [asks]
+            .into_iter()
+            .chain(about)
+            .chain([Element::answers(answers)])
             .collect();
 
         Some(Element::scrolled(
@@ -569,19 +577,16 @@ impl Start {
         };
 
         let has = |button| settings.start.buttons.contains(&button);
-        let power = self.power().filter(|_| has(StartButton::Power));
-        let power = power.map(|menu| {
-            Element::BarButton(BarButton {
-                icon: Some(Icon::Power),
-                swatch: None,
-                text: words::power().to_owned(),
-                is_chosen: false,
-                is_main: false,
-                is_small: true,
-                leads: Leads::ToAList,
-                means: None,
-                menu: Some(menu),
-            })
+        let power = Element::BarButton(BarButton {
+            icon: Some(Icon::Power),
+            swatch: None,
+            text: words::power().to_owned(),
+            is_chosen: false,
+            is_main: false,
+            is_small: true,
+            leads: Leads::ToAList,
+            means: None,
+            menu: Some(self.power()),
         });
         let leaves = Message::Start(Asked::End(Some(Ending::LogOut)));
 
@@ -606,13 +611,7 @@ impl Start {
 
         Element::with_room(
             AROUND,
-            Element::row(
-                power
-                    .into_iter()
-                    .chain([Element::Spread])
-                    .chain(others)
-                    .collect(),
-            ),
+            Element::row([power, Element::Spread].into_iter().chain(others).collect()),
         )
     }
 }
@@ -814,12 +813,18 @@ fn entry(icon: Icon, text: &str, means: Message) -> Entry<Message> {
 }
 
 fn told_of(finding: Finding, is_chosen: bool) -> Element<Message> {
+    let says_its_heading = finding.about == common::settings();
+
     Element::Item(Item {
         icon: Some(finding.icon),
         picture: None,
         text: finding.text,
         tone: Tone::Plain,
-        about: finding.about,
+        about: if says_its_heading {
+            String::new()
+        } else {
+            finding.about
+        },
         is_chosen,
         means: Some(meant_by(finding.does)),
         menu: None,
@@ -918,14 +923,19 @@ fn menu_of(program: &Program, settings: &Settings) -> Menus<Message> {
 
 #[cfg(test)]
 mod tests {
+    use vde_core::{Key, KeyEvent, Modifiers};
     use vde_programs::{Action, Entry, Group, Kind};
-    use vde_search::{Ending, Learned, OwnFile};
+    use vde_search::{Does, Ending, Finding, Learned, OwnFile};
     use vde_status::Leaving;
-    use vde_toolkit::{config::Settings, widgets::Icon};
+    use vde_toolkit::{
+        Crew, Element, Offscreen,
+        config::{Settings, StartButton},
+        widgets::{Icon, Measure},
+    };
     use vde_words::common;
 
-    use super::{Asked, Pane, Start, menu_of};
-    use crate::{Message, faces::Known};
+    use super::{Asked, NAME, Pane, Start, menu_of, told_of};
+    use crate::{Message, Panel, faces::Known, words};
 
     fn entry(name: &str, about: &str, group: Group) -> Entry {
         Entry {
@@ -984,12 +994,10 @@ mod tests {
     fn another_person_is_offered_among_the_ways_of_leaving_only_where_there_may_be_one() {
         let mut start = Start::default();
         let is_offered = |start: &Start| {
-            start.power().is_some_and(|menu| {
-                menu()
-                    .iter()
-                    .flatten()
-                    .any(|entry| entry.text == common::switch_person())
-            })
+            start.power()()
+                .iter()
+                .flatten()
+                .any(|entry| entry.text == common::switch_person())
         };
 
         assert!(!is_offered(&start));
@@ -997,6 +1005,44 @@ mod tests {
         start.take(Asked::Learned(Learned::MaySwitchPerson(true)));
 
         assert!(is_offered(&start));
+    }
+
+    #[test]
+    fn power_is_at_the_foot_whatever_the_settings_say_and_before_more_is_known() {
+        let mut start = Start::default();
+        let mut settings = Settings::default();
+
+        let is_there = |start: &Start, settings: &Settings| {
+            format!("{:?}", start.foot(settings)).contains(words::power())
+        };
+        let ends = |start: &Start| -> Vec<String> {
+            start.power()()
+                .into_iter()
+                .flatten()
+                .map(|entry| entry.text)
+                .collect()
+        };
+        let named = |ends: &[Leaving]| -> Vec<String> {
+            ends.iter()
+                .map(|end| Ending::Machine(*end).name().to_owned())
+                .collect()
+        };
+
+        for buttons in [
+            vec![],
+            vec![StartButton::Lock, StartButton::LogOut],
+            vec![StartButton::Power],
+        ] {
+            settings.start.buttons = buttons;
+
+            assert!(is_there(&start, &settings), "{:?}", settings.start.buttons);
+        }
+
+        assert_eq!(ends(&start), named(&[Leaving::Restart, Leaving::TurnOff]));
+
+        start.take(Asked::Learned(Learned::Ends(Leaving::ALL.to_vec())));
+
+        assert_eq!(ends(&start), named(&Leaving::ALL));
     }
 
     #[test]
@@ -1095,14 +1141,14 @@ mod tests {
         let found = format!("{found:?}");
 
         assert!(found.contains("Bluetooth"));
-        assert!(!found.contains(crate::words::nothing_called_that()));
+        assert!(!found.contains(words::nothing_called_that()));
         assert!(beside.is_none());
 
         typed(&mut start, "zzzz");
 
         let (found, beside) = start.found(&Settings::default());
 
-        assert!(format!("{found:?}").contains(crate::words::nothing_called_that()));
+        assert!(format!("{found:?}").contains(words::nothing_called_that()));
         assert!(beside.is_none());
     }
 
@@ -1181,6 +1227,60 @@ mod tests {
             start.backs_out(),
             Some(Message::Start(Asked::End(None)))
         ));
+    }
+
+    #[test]
+    fn escape_clears_what_was_typed_before_it_closes_the_menu() {
+        let settings = Settings::default();
+        let panel = Panel::new(settings.clone(), Crew::default(), None, None, None);
+        let measure = Measure::like(1.0, 8.0, 17.0);
+        let escape = KeyEvent::pressed(Key::Escape, Modifiers::NONE);
+
+        let mut bar = Offscreen::of(panel, &settings, measure);
+
+        bar.is_sized(900, 48);
+        bar.raises_what_opens();
+        bar.raises(NAME);
+        bar.types(&KeyEvent {
+            text: "q".to_owned(),
+            ..KeyEvent::pressed(Key::Letter('q'), Modifiers::NONE)
+        });
+
+        assert_eq!(bar.app().start.search.typed(), "q");
+
+        bar.types(&escape);
+
+        assert_eq!(bar.app().start.search.typed(), "");
+        assert!(bar.raised().is_some());
+
+        bar.types(&KeyEvent {
+            text: "w".to_owned(),
+            ..KeyEvent::pressed(Key::Letter('w'), Modifiers::NONE)
+        });
+
+        assert_eq!(bar.app().start.search.typed(), "w");
+
+        bar.types(&escape);
+        bar.types(&escape);
+
+        assert!(bar.raised().is_none());
+    }
+
+    #[test]
+    fn a_page_of_the_settings_that_is_found_does_not_say_settings_twice() {
+        let finding = |about: &str| Finding {
+            icon: Icon::Settings,
+            text: "Network".to_owned(),
+            about: about.to_owned(),
+            does: Does::Locks,
+        };
+        let about = |element| match element {
+            Element::Item(item) => item.about,
+            other => panic!("no row: {other:?}"),
+        };
+
+        assert_eq!(about(told_of(finding(common::settings()), false)), "");
+        assert_eq!(about(told_of(finding("Wi-Fi"), false)), "Wi-Fi");
     }
 
     #[test]

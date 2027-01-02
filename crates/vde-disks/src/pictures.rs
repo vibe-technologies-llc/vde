@@ -8,12 +8,17 @@ use std::{
 use vde_drives::Readings;
 use vde_picture::write_a_png;
 use vde_programs::own_icons;
-use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearance};
+use vde_toolkit::{
+    Film, Offscreen,
+    config::{Motion, Settings},
+    render::Renderer,
+    theme::Appearance,
+};
 use vde_words::Language;
 
 use crate::{
     app::{Disks, Message, Page},
-    asking::{Asks, Filling, Place, Resizing},
+    asking::{Asks, Filling, Moving, OwnErasing, Place, Resizing},
     bench::{Seen, Underway},
     history::History,
     tests::{GIGABYTE, closed, disk, part_of, readings, seen, speed, writing},
@@ -141,6 +146,34 @@ impl Stage<'_> {
                 asks(Asks::Resizes(Resizing::of(&archive, &seen()).unwrap())),
             ],
         );
+
+        let boreal = disk("Boreal");
+        let vault = part_of("Boreal", 1);
+
+        let moving = Moving::of(&boreal, &vault, None).unwrap();
+        let moved = |gigabytes: &str| {
+            asks(Asks::Moves(Moving {
+                before: moving.before.typed(gigabytes.to_owned()),
+                ..moving.clone()
+            }))
+        };
+
+        self.after("16-moves", vec![chooses("Boreal"), moved("100")]);
+        self.after(
+            "17-half-moved",
+            vec![
+                chooses("Boreal"),
+                Message::ChoosesPiece(vault.start),
+                Message::MovesLeft(vec![boreal.move_of(&vault, 3101 * GIGABYTE).unwrap()]),
+            ],
+        );
+        self.after(
+            "18-erases-itself",
+            vec![
+                chooses("Boreal"),
+                asks(Asks::ErasesItself(OwnErasing::of(&boreal).unwrap())),
+            ],
+        );
         self.after(
             "09-unlocks",
             vec![
@@ -217,5 +250,52 @@ fn every_page_and_question_is_drawn_to_look_at() {
             look,
         }
         .takes_all();
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn another_disk_and_its_health_are_filmed_to_look_at() {
+    const MOMENTS: [u64; 8] = [0, 8, 24, 40, 64, 96, 136, 200];
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let moments = MOMENTS.map(Duration::from_millis);
+    let chosen = |name: &str| Message::Chooses(disk(name).id().to_owned());
+
+    fs::create_dir_all(INTO).unwrap();
+
+    for (name, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let stage = Stage {
+            renderer: &renderer,
+            look: Look {
+                name,
+                appearance,
+                text: 1.0,
+                language: Language::English,
+            },
+        };
+
+        for (film, before, pressed) in [
+            ("disk-below", vec![], chosen("Boreal")),
+            ("disk-above", vec![chosen("Boreal")], chosen("Norden")),
+            ("health", vec![], Message::Goes(Page::Health)),
+            (
+                "back-from-health",
+                vec![Message::Goes(Page::Health)],
+                Message::Goes(Page::Drive),
+            ),
+        ] {
+            let mut window = stage.open();
+            let mut reel = Film::of(&Motion::default());
+
+            before.into_iter().for_each(|message| window.says(message));
+            window.rests(&mut reel);
+            window.says(pressed);
+
+            let pictures = window.filmed(&renderer, &mut reel, &moments, 4).unwrap();
+            let path = Path::new(INTO).join(format!("film-{film}-{name}.png"));
+
+            write_a_png(&pictures, File::create(path).unwrap()).unwrap();
+        }
     }
 }

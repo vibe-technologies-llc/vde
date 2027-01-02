@@ -337,9 +337,15 @@ impl<A: App> Face<A> {
             words::maximize()
         };
 
+        let mut new_tab = part_button(Part::OpenTab, words::new_tab());
+
+        if let Some(built) = &mut new_tab {
+            built.offers_a_menu(!self.app.menu_of_new_tab().is_empty());
+        }
+
         all.extend(
             [
-                part_button(Part::OpenTab, words::new_tab()),
+                new_tab,
                 part_button(Part::AllTabs, words::all_tabs()),
                 part_button(Part::Settings, common::settings()),
                 part_button(Part::SettingsTab, common::settings()),
@@ -375,6 +381,7 @@ impl<A: App> Face<A> {
 
         node.place = Some((place, of));
         node.acts.press = true;
+        node.acts.menu = !self.menu_about_a_tab(id).is_empty();
         node.states = node
             .states
             .with(State::Selectable)
@@ -619,6 +626,20 @@ impl<A: App> Face<A> {
 
             Does::Tab(tab) if act == Act::Press && !self.is_covered() => {
                 self.ask_for_a_tab(TabAsked::Focus(tab), now);
+            }
+
+            Does::Tab(tab) if act == Act::Menu && !self.is_covered() => {
+                self.open_the_menu_of_a_tab_by_keys(tab);
+            }
+
+            Does::Part(Part::OpenTab) if act == Act::Menu && !self.is_covered() => {
+                if let Some(rect) = self
+                    .chrome
+                    .as_ref()
+                    .and_then(|chrome| chrome.part_rect(Part::OpenTab))
+                {
+                    self.offer_about_a_new_tab((rect.x, rect.bottom()), true);
+                }
             }
 
             Does::Line(level, place) if act == Act::Press => {

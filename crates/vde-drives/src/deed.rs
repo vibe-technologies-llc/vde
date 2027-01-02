@@ -9,6 +9,7 @@ use zbus::{Connection, Fd, OwnedObjectPath, Variant};
 use crate::{
     begins::{Change, change_of, is_taken_on_this_machine},
     disk::{Disk, Free, Holds, Kind, Part, Table},
+    erasing::{OwnErase, erases_itself},
     error::{Error, Result},
     job::Job,
     objects::{
@@ -48,6 +49,7 @@ pub enum Deed {
         table: Option<Table>,
         erases: bool,
     },
+    EraseItself(Box<Disk>, OwnErase),
     Check(Box<Part>),
     Mend(Box<Part>),
     TakeOut(Box<Disk>),
@@ -82,7 +84,7 @@ impl Deed {
     pub fn is_destructive(&self) -> bool {
         matches!(
             self,
-            Self::Format(..) | Self::Remove(_) | Self::Clear { .. }
+            Self::Format(..) | Self::Remove(_) | Self::Clear { .. } | Self::EraseItself(..)
         )
     }
 
@@ -96,7 +98,7 @@ impl Deed {
             | Self::BeginsAtStart(part, _)
             | Self::Mend(part) => part.is_of_the_machine().then(|| part.device.clone()),
 
-            Self::Clear { disk, .. } | Self::TakeOut(disk) => {
+            Self::Clear { disk, .. } | Self::TakeOut(disk) | Self::EraseItself(disk, _) => {
                 disk.is_of_the_machine().then(|| disk.device.clone())
             }
 
@@ -232,6 +234,14 @@ impl Deed {
                 asked_of(bus, &disk.block, (BLOCK, "Format"), &(into, options)).await?;
             }
 
+            Self::EraseItself(disk, way) => {
+                for part in disk.parts() {
+                    shut(bus, part).await?;
+                }
+
+                erases_itself(bus, &disk, way).await?;
+            }
+
             Self::Check(part) => return looked_through(bus, &part, "Check").await,
             Self::Mend(part) => return looked_through(bus, &part, "Repair").await,
 
@@ -332,7 +342,7 @@ async fn emptied(bus: &Connection, part: &Part) -> Result<Options<'static>> {
     Ok(Options::new())
 }
 
-async fn shut(bus: &Connection, part: &Part) -> Result<()> {
+pub async fn shut(bus: &Connection, part: &Part) -> Result<()> {
     closed(bus, part).await?;
 
     if part.opened.is_some() {

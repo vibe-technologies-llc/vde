@@ -4,7 +4,7 @@ pkgrel=1
 pkgdesc='A desktop environment: Wayland compositor, shell and applications, drawn with Vulkan'
 arch=('x86_64')
 license=('AGPL-3.0-or-later')
-depends=('gcc-libs' 'glibc' 'libcap' 'pam' 'papirus-icon-theme' 'systemd' 'util-linux' 'vulkan-driver' 'xkeyboard-config')
+depends=('gcc-libs' 'glibc' 'kbd' 'libcap' 'pam' 'papirus-icon-theme' 'systemd' 'util-linux' 'vulkan-driver' 'xkeyboard-config')
 makedepends=('cargo' 'shader-slang')
 optdepends=(
   'pipewire: sound and the sharing of screens'

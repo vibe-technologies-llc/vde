@@ -8,7 +8,8 @@ use crate::{
 };
 
 const FACT: f32 = 36.0;
-const BESIDE_A_FACT: f32 = 12.0;
+const BESIDE_A_FACT: f32 = 16.0;
+const AFTER_THE_NAME_OF_A_FACT: f32 = 12.0;
 const ROUND_THE_FACTS: f32 = 10.0;
 const ROUND_A_CARD: f32 = 9.0;
 pub const AROUND_A_CARD: f32 = 4.0;
@@ -95,12 +96,17 @@ impl<M: Clone> Pen<'_, '_, M> {
     pub(super) fn draw_the_facts(&mut self, facts: &[(String, String)], rect: Rect) {
         let wear = *self.on.wear;
         let radius = self.on.of(ROUND_THE_FACTS);
-        let thin = self.on.thin();
         let beside = self.on.of(BESIDE_A_FACT);
+        let apart = self.on.of(AFTER_THE_NAME_OF_A_FACT);
         let tall = tall_of_a_fact(self.on.measure);
 
-        self.on.fill(rect, wear.bar, radius);
-        self.on.border(rect, wear.line, radius, thin);
+        let ground = if self.behind == wear.raised {
+            wear.ground
+        } else {
+            wear.raised
+        };
+
+        self.on.fill(rect, ground, radius);
 
         for (place, (name, value)) in facts.iter().enumerate() {
             let row = Rect {
@@ -114,19 +120,8 @@ impl<M: Clone> Pen<'_, '_, M> {
                 ..row
             };
 
-            if place > 0 {
-                self.on.fill(
-                    Rect {
-                        height: thin,
-                        ..row
-                    },
-                    wear.line,
-                    0.0,
-                );
-            }
-
-            let taken = self.on.left(within, name, Ink::of(wear.text, wear.bar));
-            let left = within.x + taken + beside;
+            let taken = self.on.left(within, name, Ink::of(wear.faint, ground));
+            let left = within.x + taken + apart;
             let room = (within.right() - left).max(0.0);
             let shown = self.on.measure.fitted_at_both_ends(value, room, false);
 
@@ -137,7 +132,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                     ..within
                 },
                 &shown,
-                Ink::of(wear.faint, wear.bar),
+                Ink::of(wear.text, ground),
             );
         }
     }

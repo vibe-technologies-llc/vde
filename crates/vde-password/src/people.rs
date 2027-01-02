@@ -10,6 +10,7 @@ use crate::{
 };
 
 const PATIENCE: Duration = Duration::from_secs(10);
+const OF_ADMINISTRATORS: [&str; 2] = ["wheel", "sudo"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Person {
@@ -23,19 +24,55 @@ pub struct Person {
 #[derive(Clone, Debug, Default)]
 pub struct People(Vec<Person>);
 
+pub(crate) fn is_unsafe_letter(letter: char) -> bool {
+    letter.is_control()
+        || matches!(
+            letter,
+            '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+}
+
+pub fn clean_called(text: &str) -> String {
+    const LONGEST: usize = 128;
+
+    let cleaned: String = text
+        .chars()
+        .filter(|letter| !is_unsafe_letter(*letter))
+        .skip_while(|letter| letter.is_whitespace())
+        .take(LONGEST)
+        .collect();
+
+    cleaned.trim_end().to_owned()
+}
+
 impl Person {
-    fn read(line: &str) -> Option<Self> {
+    pub(crate) fn read(line: &str) -> Option<Self> {
+        const LONGEST_NAME: usize = 256;
+
         let mut parts = line.split(':');
 
-        let name = parts.next().filter(|name| !name.is_empty())?;
+        let name = parts.next().filter(|name| {
+            !name.is_empty()
+                && name.len() <= LONGEST_NAME
+                && name.trim() == *name
+                && !name.chars().any(is_unsafe_letter)
+        })?;
         let kept = parts.next()?;
         let number = parts.next()?.parse().ok()?;
-        let called = parts.nth(1)?.split(',').next()?.trim();
+        let called = clean_called(parts.nth(1)?.split(',').next()?);
         let shell = parts.nth(1)?.trim();
+
+        if shell.chars().any(is_unsafe_letter) {
+            return None;
+        }
 
         Some(Self {
             name: name.to_owned(),
-            called: if called.is_empty() { name } else { called }.to_owned(),
+            called: if called.is_empty() {
+                name.to_owned()
+            } else {
+                called
+            },
             shell: PathBuf::from(if shell.is_empty() { "/bin/sh" } else { shell }),
             number,
             is_checkable: kept == "x" || kept.starts_with('$'),
@@ -102,8 +139,6 @@ pub fn picture_of(name: &str) -> Option<PathBuf> {
 }
 
 pub fn administrators(groups: &str) -> impl Iterator<Item = &str> {
-    const OF_ADMINISTRATORS: [&str; 2] = ["wheel", "sudo"];
-
     groups.lines().flat_map(|line| {
         let mut parts = line.split(':');
 
@@ -115,7 +150,21 @@ pub fn administrators(groups: &str) -> impl Iterator<Item = &str> {
         members
             .split(',')
             .map(str::trim)
-            .filter(|name| !name.is_empty())
+            .filter(|name| !name.is_empty() && !name.chars().any(is_unsafe_letter))
+    })
+}
+
+pub fn administrator_groups(groups: &str) -> impl Iterator<Item = u32> + '_ {
+    groups.lines().filter_map(|line| {
+        let mut parts = line.split(':');
+
+        let is_of_them = parts
+            .next()
+            .is_some_and(|group| OF_ADMINISTRATORS.contains(&group));
+
+        is_of_them
+            .then(|| parts.nth(1)?.trim().parse().ok())
+            .flatten()
     })
 }
 
@@ -139,8 +188,12 @@ impl People {
         Self(known.lines().filter_map(Person::read).collect())
     }
 
+    pub fn own_number() -> u32 {
+        rustix::process::getuid().as_raw()
+    }
+
     pub fn who_runs_this() -> Result<Person> {
-        let person = rustix::process::getuid().as_raw();
+        let person = Self::own_number();
 
         if let Some(known) = Self::here()?.numbered(person) {
             return Ok(known.clone());
@@ -157,7 +210,11 @@ impl People {
         self.0.first()
     }
 
-    fn numbered(&self, number: u32) -> Option<&Person> {
+    pub fn all(&self) -> &[Person] {
+        &self.0
+    }
+
+    pub fn numbered(&self, number: u32) -> Option<&Person> {
         self.0.iter().find(|person| person.number == number)
     }
 
@@ -172,7 +229,7 @@ impl People {
 
 #[cfg(test)]
 mod tests {
-    use super::{People, administrators, picture_of};
+    use super::{People, administrator_groups, administrators, clean_called, picture_of};
 
     #[test]
     fn administrators_are_those_of_the_groups_that_may_do_anything() {
@@ -182,6 +239,28 @@ mod tests {
             administrators(groups).collect::<Vec<_>>(),
             ["someone", "other", "third"]
         );
+        assert_eq!(administrator_groups(groups).collect::<Vec<_>>(), [998, 27]);
+    }
+
+    #[test]
+    fn names_and_descriptions_with_control_characters_or_too_long_are_cleaned_or_refused() {
+        let long_name = "a".repeat(257);
+        let long_called = "N".repeat(200);
+        let lines = format!(
+            "bad\x1bname:x:60123:60123:Bad:/home/bad:/bin/sh\n\
+             {long_name}:x:60124:60124:Too Long:/home/long:/bin/sh\n\
+             nora:x:60125:60125:Nora\x07\x1b\u{202e} Lind:/home/nora:/bin/bash\n\
+             carl:x:60126:60126:{long_called}:/home/carl:/bin/sh\n\
+             only_controls:x:60127:60127:\x07\x1b\u{202e}:/home/only:/bin/sh\n"
+        );
+        let people = People::read(&lines);
+
+        assert_eq!(people.numbered(60123), None);
+        assert_eq!(people.numbered(60124), None);
+        assert_eq!(people.numbered(60125).unwrap().called, "Nora Lind");
+        assert_eq!(people.numbered(60126).unwrap().called.chars().count(), 128);
+        assert_eq!(people.numbered(60127).unwrap().called, "only_controls");
+        assert_eq!(clean_called("  \x1b\u{202e}Ada\x07  "), "Ada");
     }
 
     #[test]

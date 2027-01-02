@@ -5,10 +5,14 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+flate2.workspace = true
 jiff.workspace = true
+lz4_flex.workspace = true
+lzma-rust2.workspace = true
 parking_lot.workspace = true
 postcard.workspace = true
 rustix.workspace = true
+ruzstd.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 vde-apart.workspace = true

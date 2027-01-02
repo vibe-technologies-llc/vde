@@ -5,6 +5,7 @@ use vde_core::{Key, KeyEvent, Modifiers};
 use vde_emoji::{Book, Tone, Tones};
 use vde_toolkit::{
     App, Desk, Input, Wish,
+    config::Settings,
     wayland::{Caret, Copied, Pasting, PointerButton},
     widgets::{Measure, Rect},
 };
@@ -599,4 +600,36 @@ fn the_bar_beside_the_grid_is_dragged_to_any_place() {
 
     assert!(middle > 1000.0);
     assert_eq!(trial.picker.scrolled, middle);
+}
+
+#[test]
+fn the_emoji_grow_with_the_text_and_stay_clear_of_one_another_and_of_the_edge() {
+    const GROWS: f32 = 1.5;
+
+    let mut settings = Settings::default();
+
+    settings.text.size = f64::from(GROWS);
+
+    let mut trial = Trial::having_used(&["🎉", "🔥"]);
+
+    let usual = trial.picker.laid(WHOLE, &measure());
+
+    trial.picker.settled(&settings, &mut Desk::default());
+
+    let large = trial.picker.laid(WHOLE, &measure());
+
+    assert_eq!(large.card.width, usual.card.width * GROWS);
+    assert_eq!(large.view.height, usual.view.height * GROWS);
+    assert!(large.card.right() <= WHOLE.right() && large.card.bottom() <= WHOLE.bottom());
+
+    for ((_, small), (_, grown)) in usual.cells.iter().zip(&large.cells) {
+        assert_eq!(
+            (grown.width, grown.height),
+            (small.width * GROWS, small.height * GROWS)
+        );
+    }
+
+    for beside in large.cells[..2].windows(2) {
+        assert_eq!(beside[0].1.right(), beside[1].1.x);
+    }
 }

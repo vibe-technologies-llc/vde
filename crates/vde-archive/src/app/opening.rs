@@ -23,7 +23,7 @@ impl ArchiveApp {
         match launch {
             Launch::Empty => {}
             Launch::Open(path) => self.open_archive(path, desk),
-            Launch::Pack(sources) => self.begin_new_archive(sources, desk),
+            Launch::Pack(sources) => worker::look_at_sources(sources, desk.post()),
 
             #[cfg(test)]
             Launch::MadeUp => {}

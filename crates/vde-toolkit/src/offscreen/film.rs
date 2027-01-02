@@ -52,7 +52,7 @@ impl<A: App> Offscreen<A> {
         let window = self.face.extent.window();
         let stand = Stand {
             size: (window.width as u32, window.height as u32),
-            scale: 1.0,
+            scale: self.face.extent.factor(),
         };
         let is_still = !film.motion.is_on;
         let until = film.at + by;
@@ -91,7 +91,7 @@ impl<A: App> Offscreen<A> {
                 (shapes, &self.face.cells),
                 (0.0, 0.0),
                 size,
-                1.0,
+                self.face.extent.factor(),
             )?);
         }
 
@@ -135,3 +135,6 @@ fn beside_one_another(pictures: &[Pixels], across: usize) -> Pixels {
         bytes,
     }
 }
+
+#[cfg(test)]
+mod tests;

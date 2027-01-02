@@ -297,6 +297,7 @@ pub struct Face<A: App> {
     pub awaits_its_size: bool,
     pointed_cells: Option<u64>,
     pub cells: Vec<PlacedCells>,
+    cells_here: usize,
     clicked: Option<Clicked>,
     drags_at: Option<Instant>,
     holds_at: Option<(Instant, u64)>,
@@ -317,6 +318,7 @@ pub struct Face<A: App> {
     surface: Option<(f64, f64)>,
     pointed: Option<(f32, f32)>,
     focused: Option<u64>,
+    goes_on_from: Option<u64>,
     is_led_by_keys: bool,
     is_telling_of_a_key: bool,
     holding: Option<Holding>,
@@ -401,7 +403,7 @@ impl<A: App> Face<A> {
 
         let settled = Settled::by(settings);
         let mut face = Self {
-            view: app.view(),
+            view: view_of(&app),
             dialog: None,
             about: None,
             title_buttons: app.title_buttons(),
@@ -475,6 +477,7 @@ impl<A: App> Face<A> {
             awaits_its_size: false,
             pointed_cells: None,
             cells: Vec::new(),
+            cells_here: 0,
             clicked: None,
             drags_at: None,
             holds_at: None,
@@ -494,6 +497,7 @@ impl<A: App> Face<A> {
             surface: None,
             pointed: None,
             focused: None,
+            goes_on_from: None,
             is_led_by_keys: false,
             is_telling_of_a_key: false,
             holding: None,
@@ -716,7 +720,7 @@ impl<A: App> Face<A> {
         self.is_stale = true;
         self.is_unseen = true;
 
-        let (window, one) = (extent.window(), self.measure.of(1.0));
+        let (window, one) = (extent.window(), self.measure.scale);
 
         if is_seen_anew {
             self.app.comes_into_sight(is_seen, &mut self.desk);
@@ -1112,13 +1116,18 @@ impl<A: App> Face<A> {
 
         self.dress(now);
         self.turn_to(self.app.page());
-        self.view = self.app.view();
+        self.view = view_of(&self.app);
         self.title_buttons = self.app.title_buttons();
         self.take_the_dialog();
         self.hand_the_keys_over();
         self.is_stale = true;
         self.do_the_looks(now);
         self.write_what_is_wished(now);
+    }
+
+    fn forgets_what_was_there(&mut self) {
+        self.was_there.clear();
+        self.goes_on_from = None;
     }
 
     fn turn_to(&mut self, page: String) {
@@ -1138,7 +1147,7 @@ impl<A: App> Face<A> {
         self.rests();
         self.focused = None;
         self.laid.clear();
-        self.was_there.clear();
+        self.forgets_what_was_there();
     }
 
     pub fn card(&self) -> Option<vde_core::Rect> {
@@ -1990,16 +1999,33 @@ impl<A: App> Face<A> {
         }
     }
 
-    fn shows(&mut self, mut on: Sketch<'_>, cells: Vec<PlacedCells>) {
+    fn shows(&mut self, mut on: Sketch<'_>, mut cells: Vec<PlacedCells>) {
         if self.extent.has_an_edge() {
             let thin = on.thin();
 
             on.border(self.room.window, on.wear.line, self.extent.radius(), thin);
         }
 
+        let here = cells.len();
+
+        cells.extend(self.cells_of_the_page_before(&cells));
+        self.cells_here = here;
         self.is_unseen |= on.shapes != self.shapes || cells != self.cells;
         self.shapes = on.shapes;
         self.cells = cells;
+    }
+
+    fn cells_of_the_page_before(&self, now: &[PlacedCells]) -> Vec<PlacedCells> {
+        let number = |placed: &PlacedCells| placed.place.picture().number();
+        let (here, before) = self.cells.split_at(self.cells_here.min(self.cells.len()));
+
+        let is_the_same_page = here.iter().map(number).eq(now.iter().map(number));
+
+        if is_the_same_page { before } else { here }
+            .iter()
+            .filter(|placed| now.iter().all(|now| number(now) != number(placed)))
+            .cloned()
+            .collect()
     }
 
     fn sketch_what_is_raised(&mut self, wear: &Wear) {
@@ -2049,6 +2075,11 @@ impl<A: App> Face<A> {
             return;
         }
 
+        if let Some(card) = self.card_of_a_prompt_that_waits() {
+            self.takes = vec![self.extent.on_the_surface(card)];
+            return;
+        }
+
         if !self.app.place().shows_cards() {
             return;
         }
@@ -2064,8 +2095,18 @@ impl<A: App> Face<A> {
             .collect();
     }
 
+    fn card_of_a_prompt_that_waits(&self) -> Option<Rect> {
+        self.page
+            .prompt
+            .filter(|_| self.app.waits_for_an_answer() && self.over.is_none())
+    }
+
     pub fn takes_input_at(&self) -> Option<&[vde_core::Rect]> {
-        (self.app.place().shows_cards() || self.is_afloat()).then_some(&self.takes)
+        let is_taken_in_parts = self.app.place().shows_cards()
+            || self.is_afloat()
+            || self.card_of_a_prompt_that_waits().is_some();
+
+        is_taken_in_parts.then_some(&self.takes)
     }
 
     pub fn took_the_keys(&mut self, now: Instant) {
@@ -2139,6 +2180,21 @@ impl<A: App> Face<A> {
     pub fn is_a_book(&self) -> bool {
         self.app.book().is_some()
     }
+}
+
+fn view_of<A: App>(app: &A) -> Element<A::Message> {
+    let view = app.view();
+
+    if app.place() != Place::Window || !app.has_settings() {
+        return view;
+    }
+
+    let shown = match app.settings_tab() {
+        SettingsTab::InFront => (1, "settings"),
+        SettingsTab::Behind | SettingsTab::Closed => (0, "app"),
+    };
+
+    Element::tab_of("the app and its settings", shown, view)
 }
 
 fn nobody_looks_into_this_process() {

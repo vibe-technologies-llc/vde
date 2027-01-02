@@ -19,6 +19,7 @@ use crate::safe::Asker;
 struct Behind {
     process: Option<Process>,
     program: String,
+    runtime: Option<String>,
     is_ours: bool,
 }
 
@@ -42,6 +43,7 @@ impl Behind {
             name: name.to_owned(),
             process: self.process,
             program: self.program.clone(),
+            runtime: self.runtime.clone(),
             is_ours: self.is_ours,
         }
     }
@@ -55,6 +57,7 @@ impl Askers {
             let near = Behind {
                 process: None,
                 program: NEAR.to_owned(),
+                runtime: None,
                 is_ours: false,
             };
 
@@ -112,6 +115,7 @@ async fn who_is_behind(name: &str, bus: &Connection, session: &Arc<Mutex<Session
 
     Behind {
         process: known.as_ref().map(|known| known.process),
+        runtime: known.as_ref().and_then(|known| known.runtime.clone()),
         program: known
             .and_then(|known| known.program)
             .unwrap_or_else(|| UNKNOWN_PROGRAM.to_owned()),

@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::naming::whole;
+use crate::naming::{RUNS_AS_NODE, whole};
 
 const ARGUMENTS: [&str; 3] = ["@", "*", "argv"];
 
@@ -13,6 +13,7 @@ pub struct Word {
     pub text: String,
     pub is_known: bool,
     hands_the_arguments_on: bool,
+    is_a_list: bool,
     is_quoted: bool,
 }
 
@@ -39,8 +40,17 @@ impl Word {
             text: text.to_owned(),
             is_known: true,
             hands_the_arguments_on: false,
+            is_a_list: false,
             is_quoted: false,
         }
+    }
+
+    pub fn hands_the_arguments_on(&self) -> bool {
+        self.hands_the_arguments_on
+    }
+
+    pub fn is_a_whole_list(&self) -> bool {
+        self.is_a_list && self.text.is_empty()
     }
 
     fn takes(&mut self, value: Option<String>) {
@@ -54,6 +64,10 @@ impl Word {
         self.text
             .split_once('=')
             .is_some_and(|(name, _)| is_a_name(name))
+    }
+
+    pub fn is_all_the_arguments(&self) -> bool {
+        self.hands_the_arguments_on && self.text.is_empty()
     }
 
     fn is_plainly(&self, said: &str) -> bool {
@@ -354,6 +368,9 @@ impl<'a> Script<'a> {
         if ARGUMENTS.contains(&asked) || asked.contains("$@") || asked.contains("$*") {
             word.hands_the_arguments_on = true;
             word.is_known = false;
+        } else if asked.ends_with("[@]") {
+            word.is_a_list = true;
+            word.is_known = false;
         } else {
             word.takes(self.value_of(asked));
         }
@@ -527,17 +544,30 @@ pub fn handed_on_by(text: &str, at: &Path) -> HandsOn {
             .iter()
             .position(|word| !word.is_an_assignment())
             .unwrap_or_default();
-        let words = &words[begun..];
+        let (environment, words) = words.split_at(begun);
+        let told_it_is_node = environment
+            .iter()
+            .any(|word| word.text.starts_with(RUNS_AS_NODE))
+            || script
+                .known
+                .contains_key(RUNS_AS_NODE.trim_end_matches('='));
+        let begun_so = |words: &[Word]| {
+            told_it_is_node
+                .then(|| Word::said(&format!("{RUNS_AS_NODE}1")))
+                .into_iter()
+                .chain(words.iter().cloned())
+                .collect::<Vec<_>>()
+        };
 
         if words.first().is_some_and(|first| first.is_plainly("exec")) {
             let taken_over = without_the_options_of_exec(&words[1..]);
 
             if !taken_over.is_empty() {
-                on_the_way.push(taken_over.to_vec());
-                at_its_end = Some(taken_over.to_vec());
+                on_the_way.push(begun_so(taken_over));
+                at_its_end = Some(begun_so(taken_over));
             }
         } else if words.iter().any(|word| word.hands_the_arguments_on) {
-            at_its_end = Some(words.to_vec());
+            at_its_end = Some(begun_so(words));
         }
     }
 

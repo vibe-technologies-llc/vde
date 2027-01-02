@@ -1,3 +1,4 @@
+mod locking;
 mod said;
 
 use std::{collections::BTreeMap, rc::Rc, thread};
@@ -8,8 +9,8 @@ use vde_toolkit::{
 };
 use vde_words::common;
 use vde_work::{
-    Hardening, HardeningErrand, HardeningTrouble, Iommu, Lockdown, Machine, SecureBoot, Stance,
-    Standing, Sysctl, Weakness, hardening_does,
+    Guards, Hardening, HardeningErrand, HardeningTrouble, Iommu, Lockdown, LockdownStance, Machine,
+    SecureBoot, Stance, Standing, Weakness, hardening_does,
 };
 
 use crate::{
@@ -25,6 +26,7 @@ pub enum Asked {
     Looked(Box<Found>),
     Unfold,
     Choose(Hardening, i64),
+    Lock(Lockdown),
     Do(HardeningErrand),
     Done(Result<(), HardeningTrouble>),
 }
@@ -32,27 +34,29 @@ pub enum Asked {
 #[derive(Clone, Debug)]
 pub struct Found {
     pub machine: Machine,
+    pub lockdown: LockdownStance,
     pub stances: BTreeMap<Hardening, Stance>,
     pub has_changes: bool,
 }
 
 #[derive(Default)]
 pub struct SystemSecurity {
-    door: Option<(Sysctl, Does)>,
+    door: Option<(Guards, Does)>,
     found: Option<Box<Found>>,
     awaited: Option<HardeningErrand>,
     is_unfolded: bool,
 }
 
 impl Found {
-    fn read(sysctl: &Sysctl) -> Self {
+    fn read(guards: &Guards) -> Self {
         Self {
             machine: Machine::of_this_computer(),
+            lockdown: guards.lockdown(),
             stances: Hardening::ALL
                 .into_iter()
-                .filter_map(|hardening| Some((hardening, sysctl.stance(hardening)?)))
+                .filter_map(|hardening| Some((hardening, guards.stance(hardening)?)))
                 .collect(),
-            has_changes: sysctl.has_changes(),
+            has_changes: guards.has_changes(),
         }
     }
 }
@@ -60,32 +64,32 @@ impl Found {
 impl SystemSecurity {
     pub fn of_the_machine() -> Self {
         Self {
-            door: Some((Sysctl::of_the_system(), hardening_does)),
+            door: Some((Guards::of_the_system(), hardening_does)),
             ..Self::default()
         }
     }
 
     pub fn seen_at_once() -> Self {
         Self {
-            found: Some(Box::new(Found::read(&Sysctl::of_the_system()))),
+            found: Some(Box::new(Found::read(&Guards::of_the_system()))),
             ..Self::default()
         }
     }
 
     pub fn look(&self, post: &Post<Message>) {
-        let Some((sysctl, _)) = self.door.clone() else {
+        let Some((guards, _)) = self.door.clone() else {
             return;
         };
         let post = post.clone();
 
         thread::spawn(move || {
-            let found = Box::new(Found::read(&sysctl));
+            let found = Box::new(Found::read(&guards));
 
             post.send(Message::SystemSecurity(Asked::Looked(found)))
         });
     }
 
-    pub fn take(&mut self, asked: Asked, desk: &mut Desk<Message>) {
+    pub fn take(&mut self, asked: Asked, can_hibernate: bool, desk: &mut Desk<Message>) {
         match asked {
             Asked::Looked(found) => self.found = Some(found),
             Asked::Unfold => self.is_unfolded = !self.is_unfolded,
@@ -94,6 +98,17 @@ impl SystemSecurity {
                 Some(question) => desk.ask(question),
                 None => self.asks(HardeningErrand::Set(hardening, value), desk),
             },
+
+            Asked::Lock(level) => {
+                let question = self.found.as_ref().and_then(|found| {
+                    locking::question_before(level, &found.lockdown, can_hibernate)
+                });
+
+                match question {
+                    Some(question) => desk.ask(question),
+                    None => self.asks(HardeningErrand::Lockdown(level), desk),
+                }
+            }
 
             Asked::Do(errand) => self.asks(errand, desk),
 
@@ -187,9 +202,11 @@ fn told_of(trouble: &HardeningTrouble) -> Option<String> {
             Some(words::hardening_failed_not_ours(file.display().to_string()))
         }
 
-        HardeningTrouble::NotSupported { .. } => {
+        HardeningTrouble::NotSupported { .. } | HardeningTrouble::NoLockdown => {
             Some(words::hardening_not_in_this_kernel().to_owned())
         }
+
+        HardeningTrouble::NoSystemd => Some(words::hardening_lockdown_no_systemd().to_owned()),
 
         HardeningTrouble::NoHelper
         | HardeningTrouble::NotKnown { .. }
@@ -209,7 +226,7 @@ pub fn fill(sheet: &mut Sheet, page: &SystemSecurity) {
             .collect()
     };
 
-    sheet.group(words::hardening_group_startup(), of_the_start(machine));
+    sheet.group(words::hardening_group_startup(), of_the_start(page, found));
     sheet.group(
         words::hardening_group_processor(),
         of_the_processor(machine, page.is_unfolded),
@@ -272,7 +289,8 @@ pub fn fill(sheet: &mut Sheet, page: &SystemSecurity) {
     }
 }
 
-fn of_the_start(machine: &Machine) -> Vec<Row> {
+fn of_the_start(page: &SystemSecurity, found: &Found) -> Vec<Row> {
+    let machine = &found.machine;
     let (boots, boots_about) = match machine.secure_boot {
         SecureBoot::On => (common::on(), words::hardening_secure_boot_about()),
         SecureBoot::Off => (common::off(), words::hardening_secure_boot_off_about()),
@@ -285,24 +303,6 @@ fn of_the_start(machine: &Machine) -> Vec<Row> {
         SecureBoot::NotSupported => (
             words::hardening_not_supported(),
             words::hardening_secure_boot_none(),
-        ),
-    };
-    let (lockdown, lockdown_about) = match machine.lockdown {
-        Some(Lockdown::Off) => (common::off(), words::hardening_lockdown_off_about()),
-
-        Some(Lockdown::Integrity) => (
-            words::hardening_lockdown_integrity(),
-            words::hardening_lockdown_integrity_about(),
-        ),
-
-        Some(Lockdown::Confidentiality) => (
-            words::hardening_lockdown_confidentiality(),
-            words::hardening_lockdown_confidentiality_about(),
-        ),
-
-        None => (
-            words::hardening_not_supported(),
-            words::hardening_not_in_this_kernel(),
         ),
     };
     let (signed, signed_about) = match machine.needs_signed_modules {
@@ -341,7 +341,7 @@ fn of_the_start(machine: &Machine) -> Vec<Row> {
 
     vec![
         told(words::hardening_secure_boot(), boots_about, boots),
-        told(words::hardening_lockdown(), lockdown_about, lockdown),
+        locking::row_of(&found.lockdown, page.awaited),
         told(words::hardening_signed_modules(), signed_about, signed),
         told(words::hardening_security_modules(), &checks_about, checks),
     ]
@@ -543,18 +543,28 @@ fn control(
         };
     }
 
-    let offered = stance.offered.clone();
+    let offered = stance
+        .offered
+        .iter()
+        .map(|&value| (said::value(hardening, value), chooses(value)))
+        .collect();
+
+    drops(text, offered)
+}
+
+fn drops(text: String, offered: Vec<(String, Message)>) -> Setting<Message> {
+    let chosen = text.clone();
     let menu = Rc::new(move || {
         let entries = offered
             .iter()
-            .map(|&value| Entry {
-                means: chooses(value),
-                icon: if Some(value) == shown {
+            .map(|(name, means)| Entry {
+                means: means.clone(),
+                icon: if *name == chosen {
                     Icon::Check
                 } else {
                     Icon::Blank
                 },
-                text: said::value(hardening, value),
+                text: name.clone(),
                 about: String::new(),
                 chords: Vec::new(),
                 marked: None,

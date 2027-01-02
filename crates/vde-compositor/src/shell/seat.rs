@@ -44,6 +44,7 @@ use super::{
 pub const LEFT: u16 = 0x110;
 
 const ESCAPE: u16 = 1;
+const SHIFT: u32 = 1;
 const NAMED_SINCE: u32 = 2;
 const REPEATS_SINCE: u32 = 4;
 const UNTIL_THE_X_SERVER_HAS_HEARD: Duration = Duration::from_millis(20);
@@ -180,6 +181,7 @@ pub struct Seat {
     looks_again_at: Option<Duration>,
     repeats: (u32, u32),
     pub typed_into: Option<SurfaceId>,
+    pub(super) wrote_at: Option<Duration>,
     pub pointed_at: Option<SurfaceId>,
 }
 
@@ -222,6 +224,33 @@ impl Seat {
         self.keys.modifiers().pressed
     }
 
+    pub(super) fn is_shift_held(&self) -> bool {
+        self.modifiers() & SHIFT != 0
+    }
+
+    pub(super) fn writes_a_letter(&self, code: u16) -> bool {
+        self.written_by(code).is_some_and(char::is_alphanumeric)
+    }
+
+    fn written_by(&self, code: u16) -> Option<char> {
+        let held = self.held_modifiers();
+        let (_, letter) = self.keys.symbol_of(code, held.pressed | held.locked);
+
+        char::from_u32(letter).filter(|letter| held.pressed & !SHIFT == 0 && *letter != '\0')
+    }
+
+    fn keeps_writing(&self, code: u16) -> Option<bool> {
+        const SHIFTS: [u16; 2] = [42, 54];
+        const BACKSPACE: u16 = 14;
+
+        (!SHIFTS.contains(&code)).then(|| {
+            code == BACKSPACE
+                || self
+                    .written_by(code)
+                    .is_some_and(|letter| !letter.is_control())
+        })
+    }
+
     pub(super) const fn held_modifiers(&self) -> Modifiers {
         self.keys.modifiers()
     }
@@ -259,6 +288,7 @@ impl Seat {
             looks_again_at: None,
             repeats: (25, 600),
             typed_into: None,
+            wrote_at: None,
             pointed_at: None,
         })
     }
@@ -371,6 +401,9 @@ impl Shell {
     }
 
     pub fn hear(&mut self, input: Input, at: Duration) {
+        const A_NOTCH: f64 = 120.0;
+        const AS_FAR_AS_A_NOTCH: f64 = 40.0;
+
         let time = at.as_millis() as u32;
 
         if let Input::MovedInAWindow(movement) = input {
@@ -387,12 +420,21 @@ impl Shell {
         } = input
         {
             self.lets_go_of_the_walk(code);
+            self.strides_no_further();
         }
 
         self.the_person_acts();
 
         if self.goes_elsewhere(input, at) {
             return;
+        }
+
+        if let Input::Key {
+            code,
+            is_pressed: true,
+        } = input
+        {
+            self.searches_from_above(code);
         }
 
         if self.is_typed_ahead(input, at) {
@@ -450,14 +492,29 @@ impl Shell {
                 right,
                 down,
                 is_inverted,
-            } => self.scroll((right, down), is_inverted, time),
+            } => {
+                if self.is_switching() {
+                    self.scroll_the_switched(f64::from(down) / A_NOTCH);
+                } else if self.is_seen_from_above() && self.seat.pointed_at.is_none() {
+                    self.scroll_the_desks(f64::from(down) / A_NOTCH);
+                } else {
+                    self.scroll((right, down), is_inverted, time);
+                }
+            }
 
             Input::Glided {
                 right,
                 down,
                 by,
                 is_inverted,
-            } => self.glide((right, down), by, is_inverted, time),
+            } => {
+                if self.is_switching() {
+                    self.scroll_the_switched(down / AS_FAR_AS_A_NOTCH);
+                } else {
+                    self.glide((right, down), by, is_inverted, time);
+                }
+            }
+
             Input::GlideEnds(by) => self.stop_gliding(by, time),
             Input::MovedInAWindow(_) => {}
             Input::Gesture(gesture) => self.gestured(gesture, time),
@@ -480,9 +537,17 @@ impl Shell {
             self.feel_the_pulse_of(surface);
         }
 
-        let changes = self.seat.keys.heard(code, is_pressed);
+        if let Some(keeps_writing) = self.seat.keeps_writing(code).filter(|_| is_pressed) {
+            self.seat.wrote_at = keeps_writing.then_some(self.now);
+        }
+
+        let mut changes = self.seat.keys.heard(code, is_pressed);
 
         if is_pressed && self.is_seen_from_above() {
+            if self.seat.typed_into.is_none() {
+                changes.retain(|change| *change == Change::Modifiers);
+            }
+
             self.type_from_above(code);
         }
 
@@ -1210,7 +1275,16 @@ impl Shell {
 
         if is_pressed {
             self.ask_the_x_server_no_longer();
-            self.stop_switching(true);
+
+            if self.is_switching() {
+                self.look_below_the_pointer(time);
+            }
+
+            if self.click_the_switched(code) {
+                self.seat.closes_a_menu_by = Some(code);
+                self.look_below_the_pointer(time);
+                return;
+            }
 
             if self.seat.buttons.is_empty()
                 && let Some(place) = self.seat.place
@@ -1237,10 +1311,6 @@ impl Shell {
 
             self.click_a_part(self.seat.pointed_at);
 
-            if let Some(below) = self.seat.pointed_at {
-                self.turns_by_a_press(below);
-            }
-
             self.dragging.order_before_the_press = Some(self.desktop.order());
 
             if let Some(window) = self.seat.pointed_at.and_then(|id| self.window_of(id)) {
@@ -1249,6 +1319,7 @@ impl Shell {
             }
 
             if let Some(surface) = self.seat.pointed_at {
+                self.turns_by_a_press(surface);
                 self.feel_the_pulse_of(surface);
             }
 

@@ -5,7 +5,7 @@ use vde_widgets::{
 };
 use vde_words::common;
 
-use super::{AROUND, Deed, OVER_THE_MAIN_ONE, Pen, WORKING, stretches, tall, ticks};
+use super::{AROUND, Deed, OFF, OVER_THE_MAIN_ONE, Pen, WORKING, stretches, tall, ticks};
 use crate::{
     element::Element,
     heard::Label,
@@ -86,6 +86,9 @@ impl<M: Clone> Pen<'_, '_, M> {
             ..card
         };
         let grows = Glider::Of(named((who, "card of a prompt")));
+
+        self.prompt = Some(card);
+
         let closer = named((who, "close the prompt"));
 
         self.on.come(Coming {
@@ -252,7 +255,6 @@ impl<M: Clone> Pen<'_, '_, M> {
     }
 
     pub(super) fn draw_an_answer(&mut self, answer: &Answer<M>, rect: Rect, who: u64) {
-        const CANNOT: f32 = 0.55;
         const DANGER: (f32, f32) = (0.15, 0.26);
 
         let wear = *self.on.wear;
@@ -276,10 +278,13 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
         let cannot = !can_be_pressed && !answer.is_busy;
 
-        let rest = if cannot {
-            mixed(rest, self.behind, CANNOT)
-        } else {
-            rest
+        let (rest, ink) = match answer.kind {
+            _ if !cannot => (rest, ink),
+            AnswerKind::Main => (mixed(rest, self.behind, OFF), ink),
+
+            AnswerKind::Quiet | AnswerKind::Deletes => {
+                (mixed(rest, self.behind, OFF), mixed(ink, self.behind, OFF))
+            }
         };
 
         self.on.fill(rect, rest, radius);
@@ -459,7 +464,10 @@ pub fn tall_of_the_parts(measure: &Measure) -> f32 {
 }
 
 pub fn keeps_within_its_view<M>(root: &Element<M>) -> bool {
-    matches!(root, Element::Prompt(_) | Element::Answered(_))
+    matches!(
+        root.within_its_strip(),
+        Element::Prompt(_) | Element::Answered(_)
+    )
 }
 
 fn place_of_a_prompt<M>(prompt: &Prompt<M>, rect: Rect, measure: &Measure) -> Rect {

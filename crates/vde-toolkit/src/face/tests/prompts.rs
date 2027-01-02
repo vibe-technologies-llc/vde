@@ -1,12 +1,13 @@
 use std::time::Instant;
 
 use vde_core::{Key, KeyEvent, Modifiers};
+use vde_wayland::PointerButton;
 use vde_widgets::{Entrance, Icon, Moving, Shape};
 
-use super::face;
+use super::{face, point};
 use crate::{
     app::{App, Place},
-    desk::Desk,
+    desk::{Desk, Wish},
     element::Element,
     face::Face,
     plea::Plea,
@@ -35,6 +36,10 @@ impl App for Asks {
 
     fn place(&self) -> Place {
         Place::Overlay
+    }
+
+    fn waits_for_an_answer(&self) -> bool {
+        true
     }
 
     fn view(&self) -> Element<Said> {
@@ -144,4 +149,20 @@ fn a_prompt_grows_downwards_and_its_answers_go_with_its_lower_edge() {
 
     assert_eq!(top_of_the_card(&face), top);
     assert!(feet(&face).iter().any(|down| *down > foot));
+}
+
+#[test]
+fn a_prompt_takes_presses_on_its_card_alone_and_is_carried_by_its_empty_space() {
+    let mut face = asking(AnswerKind::Main);
+
+    let card = face.page.prompt.unwrap();
+    let taken = face.takes_input_at().unwrap();
+
+    assert_eq!(taken, [face.extent.on_the_surface(card)]);
+    assert!(taken[0].size.width < face.extent.width as i32);
+
+    point(&mut face, (card.x + card.width / 2.0, card.y + 10.0));
+    face.press(PointerButton::Left, 0, Instant::now());
+
+    assert_eq!(face.wishes(), [Wish::Move]);
 }

@@ -1,4 +1,9 @@
-use std::{ops::Range, sync::Arc, time::Instant};
+use std::{
+    fmt,
+    ops::{Deref, Range},
+    sync::Arc,
+    time::Instant,
+};
 
 use vde_core::{Columns, Picture, Rgb};
 
@@ -306,6 +311,9 @@ impl Coming {
     }
 }
 
+#[derive(Clone, Eq)]
+pub struct SharedText(Arc<str>);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lettered {
     pub family: Arc<str>,
@@ -485,7 +493,7 @@ pub enum Shape {
     Text {
         x: f32,
         y: f32,
-        text: String,
+        text: SharedText,
         size: Size,
         tint: Tint,
         behind: Rgb,
@@ -520,6 +528,62 @@ pub enum Shape {
     Island(Option<Rect>),
     Mainland(Rect),
     Moving(Moving),
+}
+
+impl SharedText {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<T: Into<Arc<str>>> From<T> for SharedText {
+    fn from(text: T) -> Self {
+        Self(text.into())
+    }
+}
+
+impl Deref for SharedText {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SharedText {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.0, formatter)
+    }
+}
+
+impl PartialEq for SharedText {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
+
+impl fmt::Display for SharedText {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.pad(&self.0)
+    }
+}
+
+impl PartialEq<&str> for SharedText {
+    fn eq(&self, other: &&str) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl PartialEq<str> for SharedText {
+    fn eq(&self, other: &str) -> bool {
+        &*self.0 == other
+    }
+}
+
+impl PartialEq<String> for SharedText {
+    fn eq(&self, other: &String) -> bool {
+        *self.0 == **other
+    }
 }
 
 impl Shape {

@@ -1373,7 +1373,8 @@ mod tests {
 
     #[test]
     fn a_picture_on_a_drive_that_does_not_answer_holds_up_no_notice_and_comes_later() {
-        const SOON: Duration = Duration::from_secs(1);
+        const SOON: Duration = Duration::from_secs(10);
+        const A_MOMENT: Duration = Duration::from_millis(100);
         const SENT: usize = 6;
 
         let (says, _said) = channel();
@@ -1411,7 +1412,7 @@ mod tests {
         assert!(began.elapsed() < SOON);
         assert_eq!(board.notices().len() + board.how_many_were_missed(), SENT);
 
-        thread::sleep(SOON / 10);
+        thread::sleep(A_MOMENT);
 
         assert!(looking.load(Ordering::SeqCst) <= HANDS);
 

@@ -1,4 +1,7 @@
+use std::sync::Arc;
+
 use vde_core::{Key, KeyEvent, Modifiers, Stroke};
+use vde_words::common;
 
 use super::{Room, Weight, draw_choice};
 use crate::{Entrance, Icon, Ink, Measure, Rect, Size, Sketch, mixed, words};
@@ -26,7 +29,7 @@ pub struct Question<T> {
     pub(crate) lines: Vec<String>,
     other: Option<(String, T)>,
     chosen: Answer,
-    is_a_deletion: bool,
+    destroys: Option<Icon>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,11 +60,11 @@ impl<T> Question<T> {
             about,
             yes: yes.to_owned(),
             means,
-            no: words::keep().to_owned(),
+            no: common::cancel().to_owned(),
             lines: Vec::new(),
             other: None,
             chosen: Answer::Yes,
-            is_a_deletion: false,
+            destroys: None,
         }
     }
 
@@ -109,9 +112,13 @@ impl<T> Question<T> {
     }
 
     pub fn deletes(self) -> Self {
+        self.destroys(Icon::Trash)
+    }
+
+    pub fn destroys(self, sign: Icon) -> Self {
         Self {
             chosen: Answer::No,
-            is_a_deletion: true,
+            destroys: Some(sign),
             ..self
         }
     }
@@ -120,8 +127,8 @@ impl<T> Question<T> {
         matches!(self.chosen, Answer::No)
     }
 
-    pub const fn deletes_something(&self) -> bool {
-        self.is_a_deletion
+    pub const fn sign_of_what_it_destroys(&self) -> Option<Icon> {
+        self.destroys
     }
 
     pub(crate) fn answer_to_be_given(&self) -> &str {
@@ -257,7 +264,7 @@ impl<T> Question<T> {
         on.clip_to(outer);
         on.border(laid.card, wear.line, round, thin);
 
-        let (circle, ink) = if self.is_a_deletion {
+        let (circle, ink) = if self.destroys.is_some() {
             (mixed(wear.ground, wear.danger, 0.13), wear.danger)
         } else {
             (mixed(wear.ground, wear.accent, 0.2), wear.accent_ink)
@@ -290,7 +297,7 @@ impl<T> Question<T> {
 
         for (answer, name, rect, is_chosen) in self.answers(room, on.measure) {
             let weight = match answer {
-                Answer::Yes if self.is_a_deletion => Weight::Deletes,
+                Answer::Yes if self.destroys.is_some() => Weight::Deletes,
                 Answer::Yes => Weight::Main,
                 Answer::Other | Answer::No => Weight::Quiet,
             };
@@ -301,12 +308,8 @@ impl<T> Question<T> {
         on.entered();
     }
 
-    const fn sign(&self) -> Icon {
-        if self.is_a_deletion {
-            Icon::Trash
-        } else {
-            Icon::Info
-        }
+    fn sign(&self) -> Icon {
+        self.destroys.unwrap_or(Icon::Info)
     }
 
     fn draw_the_bar(&self, laid: &Laid, round: f32, on: &mut Sketch<'_>) {
@@ -346,9 +349,9 @@ impl<T> Question<T> {
         );
     }
 
-    fn lines_about(&self, width: f32, measure: &Measure) -> Vec<String> {
+    fn lines_about(&self, width: f32, measure: &Measure) -> Arc<[String]> {
         if self.about.is_empty() {
-            return Vec::new();
+            return Arc::default();
         }
 
         measure.wrapped(Size::Plain, &self.about, width, MOST_LINES_ABOUT)
@@ -501,7 +504,7 @@ mod tests {
 
     use super::{Answer, Question};
     use crate::{
-        Pane, Sketch, Tab, Tabs, Wear,
+        Icon, Pane, Sketch, Tab, Tabs, Wear,
         overlay::tests::{WINDOW, measure, room},
     };
 
@@ -587,6 +590,22 @@ mod tests {
             assert_eq!(question.typed(&press(Key::Enter)), Some(Answer::Yes));
             assert_eq!(question.typed(&press(Key::Escape)), Some(Answer::No));
         }
+    }
+
+    #[test]
+    fn what_destroys_something_rests_on_cancel_and_enter_does_nothing() {
+        let mut question = Question::new("End cargo?".to_owned(), String::new(), "End task", ())
+            .destroys(Icon::Warning);
+
+        let names: Vec<&str> = question
+            .names_of_its_answers()
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect();
+
+        assert_eq!(names, ["Cancel", "End task"]);
+        assert_eq!(question.sign_of_what_it_destroys(), Some(Icon::Warning));
+        assert_eq!(question.typed(&press(Key::Enter)), Some(Answer::No));
     }
 
     #[test]

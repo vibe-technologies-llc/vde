@@ -318,7 +318,9 @@ fn tunnels() -> Vec<OfATunnel> {
 }
 
 fn sheet(pictures: &[Pixels]) -> Pixels {
-    let cell = (CELL.width as usize, CELL.height as usize);
+    let cell = pictures.first().map_or((0, 0), |first| {
+        (first.size.width as usize, first.size.height as usize)
+    });
     let rows = pictures.len().div_ceil(ACROSS);
     let wide = ACROSS * cell.0;
 
@@ -426,6 +428,88 @@ fn the_administrator_password_is_drawn_in_every_state_to_look_at() {
     }
 }
 
+#[test]
+#[ignore = "needs a GPU"]
+fn the_administrator_password_with_directory_people_is_drawn_to_look_at() {
+    const SIDE: u32 = 76;
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    fs::create_dir_all(INTO).unwrap();
+    vde_words::settle(Some(Language::English));
+
+    let people = vec![
+        Person::called("nora".to_owned(), "Nora Lind".to_owned(), 60_123),
+        Person::called(
+            "carl@nordlicht.example".to_owned(),
+            "Carl Meyer".to_owned(),
+            1_234_567_890,
+        ),
+        Person::of("root".to_owned(), 0),
+    ];
+
+    for (name, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        let settings = settings_of(Look {
+            name,
+            appearance,
+            text,
+            language: Language::English,
+        });
+        let render = |people: Vec<Person>, waiting_for: Option<u32>, says: Vec<OfPolkit>| {
+            let measure = Offscreen::<Asking>::measure_of(&renderer, &settings);
+            let app = Asking::new(
+                Consent {
+                    about: "Authentication is required to format a drive".to_owned(),
+                    action: "org.example.format".to_owned(),
+                    program: None,
+                    people,
+                    waiting_for,
+                    heard: channel().1,
+                    reply: Reply::to_nobody(),
+                },
+                false,
+            );
+
+            let mut window = Offscreen::of(app, &settings, measure);
+
+            window.is_sized(CELL.width as u32, CELL.height as u32);
+            window.says(OfPolkit::Known(
+                "Disks".to_owned(),
+                vde_programs::icon_of("vde-disks", &dress_of(&settings), SIDE),
+            ));
+
+            for message in says {
+                window.says(message);
+            }
+
+            taken(&renderer, window)
+        };
+        let asks = || {
+            OfPolkit::Heard(Heard::Wants {
+                asked: "Password:".to_owned(),
+                is_secret: true,
+            })
+        };
+
+        let pictures = vec![
+            render(people.clone(), None, vec![asks()]),
+            render(people.clone(), None, vec![OfPolkit::As(1), asks()]),
+            render(
+                Vec::new(),
+                Some(99_999),
+                vec![OfPolkit::Heard(Heard::AccountNotFound)],
+            ),
+        ];
+        let path = Path::new(INTO).join(format!("{name}-polkit-directory.png"));
+
+        write_a_png(&sheet(&pictures), File::create(path).unwrap()).unwrap();
+    }
+}
+
 fn drawn_of<A: App>(renderer: &Renderer, settings: &Settings, app: A) -> Pixels {
     let measure = Offscreen::<A>::measure_of(renderer, settings);
 
@@ -453,6 +537,7 @@ fn polkit(
                 .zip(people)
                 .map(|(number, name)| Person::of((*name).to_owned(), number))
                 .collect(),
+            waiting_for: None,
             heard: channel().1,
             reply: Reply::to_nobody(),
         },

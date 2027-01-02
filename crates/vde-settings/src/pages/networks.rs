@@ -1,8 +1,10 @@
 mod details;
 mod kept;
 pub mod openvpn;
+pub mod qr;
 mod top;
 pub mod tunnel;
+pub mod vpn;
 
 use std::{
     env,
@@ -13,10 +15,10 @@ use std::{
 };
 
 use vde_connections::network;
-use vde_core::Secret;
+use vde_core::{Picture, Secret};
 use vde_status::{
-    Address, Domain, Family, Metered, Method, OpenVpn, Profile, Proxy, Routes, Saved, Tunnel,
-    Values, WireGuard, WireGuardKey, WireGuardPeer, endpoint, is_a_server, longest_prefix,
+    Address, Domain, Family, LeftOver, Metered, Method, OpenVpn, Profile, Proxy, Routes, Saved,
+    Tunnel, Values, WireGuard, WireGuardKey, WireGuardPeer, endpoint, is_a_server, longest_prefix,
 };
 use vde_toolkit::{
     Awaited, Button, Desk, Dialog, Element, Post, SecretTyping, Tone, Typing, in_a_card,
@@ -32,7 +34,6 @@ pub enum Place {
     #[default]
     Top,
     Saved,
-    Vpn,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +95,10 @@ pub enum Asked {
     Tunnel(tunnel::Asked),
     OpenVpnTunnel(openvpn::Asked),
     ChooseAVpnFile(bool),
+    ChooseAPicture,
+    RemoveTheLeftOver(Box<LeftOver>),
+    LeftOverRemoved(u64, Result<(), String>),
+    Shown(u64, Result<Option<Picture>, String>),
     ReadVpn(Box<Result<VpnFile, String>>),
     VpnPassword(Secret),
     AddByHand,
@@ -191,6 +196,7 @@ pub struct Networks {
     open: Option<Open>,
     changing: Option<Changed>,
     adding: Option<Adding>,
+    shown: Option<Picture>,
     removed: Vec<String>,
     failed: Option<String>,
     turn: u64,
@@ -631,7 +637,6 @@ impl Networks {
             (Some(_), ..) => "tunnel",
             (None, Some(_), _) => "details",
             (None, None, Place::Saved) => "saved networks",
-            (None, None, Place::Vpn) => "tunnels",
             (None, None, Place::Top) => "",
         }
     }
@@ -641,6 +646,7 @@ impl Networks {
         self.open = None;
         self.changing = None;
         self.adding = None;
+        self.shown = None;
         self.failed = None;
         self.turn += 1;
     }
@@ -852,6 +858,41 @@ impl Networks {
                 choose_a_vpn_file(takes_openvpn, desk.post());
             }
 
+            Asked::ChooseAPicture => choose_a_picture(desk.post()),
+
+            Asked::RemoveTheLeftOver(left) => {
+                let (turn, post) = (self.turn, desk.post());
+
+                self.failed = None;
+                left.remove(move |done| {
+                    let done = done.map_err(|why| why.to_string());
+
+                    post.send(Message::Networks(Asked::LeftOverRemoved(turn, done)));
+                });
+            }
+
+            Asked::LeftOverRemoved(turn, done) => match done {
+                Err(why) if turn == self.turn => self.failed = Some(why),
+                Err(why) => desk.say(why),
+                Ok(()) => {}
+            },
+
+            Asked::Shown(turn, picture) => {
+                let Some(Changed::WireGuard(changing)) =
+                    self.changing.as_mut().filter(|_| self.turn == turn)
+                else {
+                    return;
+                };
+
+                changing.is_pictured();
+
+                match picture {
+                    Ok(Some(picture)) => self.shown = Some(picture),
+                    Ok(None) => changing.fail(words::vpn_not_as_a_code().to_owned()),
+                    Err(why) => changing.fail(why),
+                }
+            }
+
             Asked::ReadVpn(read) => match *read {
                 Ok(VpnFile::WireGuard(read)) => self.begin_to_add(What::OfAFile(Box::new(read))),
 
@@ -911,6 +952,8 @@ impl Networks {
                     None => self.failed = Some(why),
                 },
             },
+
+            Asked::Close if self.shown.is_some() => self.shown = None,
 
             Asked::Close => {
                 self.adding = None;
@@ -1171,6 +1214,10 @@ impl Networks {
         const WIDE: f32 = 420.0;
         const TALLEST: f32 = 720.0;
 
+        if let Some(picture) = &self.shown {
+            return Some(shown_for_a_phone(picture, WIDE));
+        }
+
         let adding = self.adding.as_ref()?;
         let mut parts = match &adding.what {
             What::OfAFile(read) => of_a_file(read),
@@ -1211,6 +1258,29 @@ impl Networks {
     }
 }
 
+fn shown_for_a_phone(picture: &Picture, wide: f32) -> Dialog<Message> {
+    const SIDE: f32 = 320.0;
+
+    Dialog {
+        title: words::vpn_code_title().to_owned(),
+        icon: Icon::Shield,
+        view: Element::column(vec![
+            Element::middle(
+                Element::Picture(picture.clone(), SIDE).spoken(words::vpn_code_title()),
+            ),
+            Element::prose(words::vpn_code_how(), Tone::Plain),
+            Element::prose(words::vpn_code_about(), Tone::Warning),
+            Element::answers(vec![Element::button(
+                common::close(),
+                Message::Networks(Asked::Close),
+            )]),
+        ]),
+        wide,
+        tall: 0.0,
+        closed: Message::Networks(Asked::Close),
+    }
+}
+
 fn removal(tunnel: Tunnel) -> Question<Message> {
     Question::new(
         words::vpn_remove_title(&tunnel.name),
@@ -1225,11 +1295,6 @@ fn removal(tunnel: Tunnel) -> Question<Message> {
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     let page = &app.networks;
 
-    if let Some(changing) = &page.changing {
-        sheet.free("", changing.view(page.removes(changing.name())));
-        return;
-    }
-
     if let Some(open) = &page.open {
         let in_use = app
             .connections
@@ -1243,7 +1308,6 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     match page.place {
         Place::Top => top::fill(sheet, app),
         Place::Saved => kept::fill_the_saved(sheet, app),
-        Place::Vpn => kept::fill_the_tunnels(sheet, app),
     }
 }
 
@@ -1279,7 +1343,6 @@ pub fn head(page: &Networks) -> Option<Element<Message>> {
     match page.place {
         Place::Top => None,
         Place::Saved => Some(back(words::network_saved(), None)),
-        Place::Vpn => Some(back("VPN", None)),
     }
 }
 
@@ -1597,6 +1660,41 @@ fn choose_a_vpn_file(takes_openvpn: bool, post: Post<Message>) {
         match chosen {
             Ok(Some(path)) => {
                 let read = read_a_vpn_file(&path, takes_openvpn);
+
+                post.send(Message::Networks(Asked::ReadVpn(Box::new(read))));
+            }
+
+            Ok(None) => {}
+
+            Err(error) => {
+                post.send(Message::Failed(words::no_file_chosen(error)));
+            }
+        }
+    });
+}
+
+fn choose_a_picture(post: Post<Message>) {
+    thread::spawn(move || {
+        let patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.avif", "*.heic"];
+        let chosen = chosen_by(&Choosing {
+            title: words::vpn_choose_a_picture().to_owned(),
+            accept: Some(words::use_it().to_owned()),
+            folder: env::home_dir(),
+            sorts: vec![Sort {
+                name: words::vpn_pictures().to_owned(),
+                rules: patterns
+                    .into_iter()
+                    .map(|pattern| Rule::Named(pattern.to_owned()))
+                    .collect(),
+            }],
+            ..Choosing::default()
+        });
+
+        match chosen {
+            Ok(Some(path)) => {
+                let read = qr::read(&path)
+                    .map(VpnFile::WireGuard)
+                    .map_err(|why| why.to_string());
 
                 post.send(Message::Networks(Asked::ReadVpn(Box::new(read))));
             }

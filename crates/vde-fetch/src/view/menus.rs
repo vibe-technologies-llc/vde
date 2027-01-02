@@ -58,6 +58,22 @@ pub fn of_what_is_chosen(app: &FetchApp) -> Menus<Message> {
         first.push(entry(Icon::Above, words::move_to_top(), Message::ToTheTop));
     }
 
+    if app.can_be_limited() {
+        first.push(entry(
+            Icon::Gauge,
+            words::speed_limit_of(),
+            Message::AsksForALimit,
+        ));
+    }
+
+    if app.is_any_limited() {
+        first.push(entry(
+            Icon::Undo,
+            words::remove_speed_limit(),
+            Message::RemovesTheLimits,
+        ));
+    }
+
     let mut second = vec![on(
         Icon::Copy,
         words::copy_link(),
@@ -120,4 +136,48 @@ pub fn of_the_list(app: &FetchApp) -> Menus<Message> {
     }
 
     menu_of(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use vde_toolkit::{App, Desk, Pick};
+
+    use super::of_what_is_chosen;
+    use crate::{
+        app::{FetchApp, Message},
+        fetches::Speeds,
+        made_up::{app_with, told, usual},
+    };
+
+    fn offered(app: &FetchApp) -> Vec<String> {
+        of_what_is_chosen(app)()
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.text)
+            .collect()
+    }
+
+    #[test]
+    fn the_menu_of_rows_offers_a_limit_and_to_remove_it_only_where_one_is() {
+        let mut downloads = usual();
+
+        downloads[1].limits = Speeds { down: 2, up: 0 };
+
+        let (mut app, _) = app_with(told(downloads));
+        let mut desk = Desk::default();
+
+        app.begin(&mut desk);
+        app.update(Message::Picked(Pick::Only(0)), &mut desk);
+
+        assert!(offered(&app).contains(&"Speed limit…".to_owned()));
+        assert!(!offered(&app).contains(&"Remove limit".to_owned()));
+
+        app.update(Message::Picked(Pick::UpTo(1)), &mut desk);
+
+        assert!(offered(&app).contains(&"Remove limit".to_owned()));
+
+        app.update(Message::Picked(Pick::Only(6)), &mut desk);
+
+        assert!(!offered(&app).contains(&"Speed limit…".to_owned()));
+    }
 }

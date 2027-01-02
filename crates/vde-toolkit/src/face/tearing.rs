@@ -3,7 +3,7 @@ use std::{borrow::Cow, collections::HashMap, time::Instant};
 use vde_core::{Chord, Key, KeyEvent, Modifiers};
 use vde_widgets::{Chrome, Entry, Icon, Menu, Pane, Rect, Tab, TabId, Tabs};
 
-use super::{Face, Meant, Over};
+use super::{Face, Meant, Over, all_by_the_app, titlebar::who_of_the_new_tab};
 use crate::{
     app::{App, TabAsked},
     card::Card,
@@ -589,12 +589,31 @@ impl<A: App> Face<A> {
         entries
     }
 
-    pub(super) fn offer_about_a_tab(&mut self, tab: TabId, at: (f32, f32)) {
-        let entries = self.tab_entries(tab);
+    pub(super) fn menu_about_a_tab(&self, tab: TabId) -> Vec<Vec<Entry<Meant<A::Message>>>> {
+        let mut groups = all_by_the_app(self.app.menu_of_tab(tab));
 
-        if !entries.is_empty() {
-            self.open_at(vec![entries], at);
+        groups.push(self.tab_entries(tab));
+        groups.retain(|group| !group.is_empty());
+        groups
+    }
+
+    pub(super) fn offer_about_a_tab(&mut self, tab: TabId, at: (f32, f32), is_led_by_keys: bool) {
+        let groups = self.menu_about_a_tab(tab);
+
+        if !groups.is_empty() {
+            self.open_at(groups, at, is_led_by_keys);
             self.menu_of_the_tab = Some(tab);
+        }
+    }
+
+    pub(super) fn offer_about_a_new_tab(&mut self, at: (f32, f32), is_led_by_keys: bool) {
+        let mut groups = all_by_the_app(self.app.menu_of_new_tab());
+
+        groups.retain(|group| !group.is_empty());
+
+        if !groups.is_empty() {
+            self.open_at(groups, at, is_led_by_keys);
+            self.menu_of = (!self.has_a_leaf()).then(who_of_the_new_tab);
         }
     }
 
@@ -612,8 +631,19 @@ impl<A: App> Face<A> {
             .collect()
     }
 
-    pub(super) fn open_at(&mut self, menu: Vec<Vec<Entry<Meant<A::Message>>>>, at: (f32, f32)) {
-        let menu = Menu::of(menu, at);
+    pub(super) fn open_at(
+        &mut self,
+        menu: Vec<Vec<Entry<Meant<A::Message>>>>,
+        at: (f32, f32),
+        is_led_by_keys: bool,
+    ) {
+        let menu = Menu::of(menu, at).map(|menu| {
+            if is_led_by_keys {
+                menu.led_by_keys()
+            } else {
+                menu
+            }
+        });
 
         if self.has_a_leaf() {
             if let Some(menu) = menu {

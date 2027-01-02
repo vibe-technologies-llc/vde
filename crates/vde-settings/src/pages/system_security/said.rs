@@ -1,5 +1,5 @@
 use vde_words::common;
-use vde_work::Hardening;
+use vde_work::{Hardening, Lockdown};
 
 use crate::words;
 
@@ -114,6 +114,34 @@ pub fn value(hardening: Hardening, value: i64) -> String {
     };
 
     known.to_owned()
+}
+
+pub fn lockdown(level: Lockdown) -> &'static str {
+    match level {
+        Lockdown::Off => common::off(),
+        Lockdown::Integrity => words::hardening_lockdown_integrity(),
+        Lockdown::Confidentiality => words::hardening_lockdown_confidentiality(),
+    }
+}
+
+pub fn drivers(modules: &[String]) -> String {
+    let mut names: Vec<&str> = Vec::new();
+
+    for module in modules {
+        let name = match module.as_str() {
+            "vmmon" | "vmnet" => "VMware",
+            "zfs" | "spl" => "ZFS",
+            name if name.starts_with("nvidia") => "NVIDIA",
+            name if name.starts_with("vbox") => "VirtualBox",
+            name => name,
+        };
+
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+
+    names.join(", ")
 }
 
 pub fn security_module(name: &str) -> &str {

@@ -631,7 +631,10 @@ fn how_texts_are_shown_is_chosen_and_stays_within_bounds() {
     trial.say(Message::Numbers(true));
     trial.say(Message::New);
 
-    let shown = match trial.editor.view() {
+    let Element::Paged(tab) = trial.editor.view() else {
+        panic!("a tab is a page of the window");
+    };
+    let shown = match tab.inner {
         Element::Several(_, parts) => parts.into_iter().find_map(|part| match part {
             Element::Takes(_, inner) => match *inner {
                 Element::Editor(editor) => Some(editor),

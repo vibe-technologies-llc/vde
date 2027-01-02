@@ -114,7 +114,7 @@ fn asked_by(own_key: Option<&str>) -> Vec<Asked> {
     });
 
     let connection = wayland_client::Connection::from_socket(ours).unwrap();
-    let pass = Pass::over(connection, own_key.map(str::to_owned), |pass| {
+    let pass = Pass::over(connection, (1, own_key.map(str::to_owned)), |pass| {
         pass.allow_screen("DP-1".to_owned());
     })
     .unwrap();

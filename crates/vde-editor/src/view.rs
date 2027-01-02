@@ -27,6 +27,15 @@ pub fn of(editor: &Editor) -> Element<Message> {
         return editor.own.view(words::text_editor(), settings);
     }
 
+    let tab = (
+        editor.tabs.focused_place(),
+        format!("{:?}", editor.tabs.focused().id),
+    );
+
+    Element::tab_of("tabs of the window", tab, page_of_the_tab(editor))
+}
+
+fn page_of_the_tab(editor: &Editor) -> Element<Message> {
     if editor.is_at_the_start() {
         return start(editor);
     }

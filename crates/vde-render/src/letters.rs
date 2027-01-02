@@ -1,7 +1,8 @@
 use std::{
     cell::{OnceCell, RefCell},
     collections::HashMap,
-    fmt,
+    fmt, mem,
+    ops::Range,
     rc::Rc,
     sync::{
         Arc,
@@ -15,16 +16,18 @@ use vde_text::{Family, Fonts, GlyphId, Shape, Voice, Writing};
 use vde_vk::{Pipelines, Texture};
 use vde_widgets::{
     HUGE_BY_LARGE, Icon, Lettered, Letters as Metrics, Measure, POINTS_OF_A_CELL, RowFont, Ruler,
-    Size as Written,
+    Size as Written, Wrapping,
 };
 
 use crate::{
     cells::{
         KeptCells, letters_of,
-        set::Spot as Found,
+        set::Spot,
         signs::{Drawn, SignRoom, drawn, height_of_a_line, line_below},
     },
     error::Result,
+    lines::KeptLines,
+    widths::Widths,
 };
 
 const BYTES_OF_A_PIXEL: usize = 4;
@@ -37,17 +40,13 @@ pub(crate) enum Mark {
     Drawn(Drawn, SignRoom),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Spot {
-    within: Rect,
-    offset: Point,
-    is_coloured: bool,
-}
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub(crate) struct MarkId(u32);
 
-pub(crate) struct Letter {
-    pub area: Rect,
-    pub seen: Seen,
-    pub is_coloured: bool,
+#[derive(Debug, Default)]
+pub(crate) struct Marks {
+    known: HashMap<Mark, MarkId>,
+    all: Vec<Mark>,
 }
 
 pub(crate) struct Sheet {
@@ -55,22 +54,49 @@ pub(crate) struct Sheet {
     side: i32,
     texture: Rc<Texture>,
     pixels: Vec<u8>,
-    spots: HashMap<Mark, Option<Spot>>,
+    spots: Vec<Option<Option<Spot>>>,
     next: Point,
     row: i32,
-    has_changed: bool,
+    unsent: Range<i32>,
+    was_sent: bool,
 }
 
 pub struct Letters {
     fonts: OnceCell<Arc<Mutex<Fonts>>>,
     sheet: RefCell<Option<Sheet>>,
     pub(crate) cells: RefCell<HashMap<usize, KeptCells>>,
+    pub(crate) lines: RefCell<KeptLines>,
+    pub(crate) marks: RefCell<Marks>,
+    rulings: RefCell<HashMap<u32, Arc<Ruling>>>,
     pipelines: Rc<Pipelines>,
 }
 
 struct Ruling {
     fonts: Arc<Mutex<Fonts>>,
+    written_anew: Arc<AtomicU64>,
     scale: f32,
+    widths: Mutex<Widths>,
+}
+
+impl MarkId {
+    const fn place(self) -> usize {
+        self.0 as usize
+    }
+}
+
+impl Marks {
+    pub fn id_of(&mut self, mark: Mark) -> MarkId {
+        *self.known.entry(mark).or_insert_with(|| {
+            let id = MarkId(self.all.len() as u32);
+
+            self.all.push(mark);
+            id
+        })
+    }
+
+    fn of(&self, id: MarkId) -> Mark {
+        self.all[id.place()]
+    }
 }
 
 impl Sheet {
@@ -90,10 +116,11 @@ impl Sheet {
             side,
             texture: Rc::new(Texture::new(pipelines, size, true)?),
             pixels: vec![0; side as usize * side as usize * BYTES_OF_A_PIXEL],
-            spots: HashMap::new(),
+            spots: Vec::new(),
             next: Point::default(),
             row: 0,
-            has_changed: false,
+            unsent: 0..0,
+            was_sent: false,
         })
     }
 
@@ -101,11 +128,25 @@ impl Sheet {
         &self.texture
     }
 
-    fn put(&mut self, mark: Mark, shape: Option<Shape>) -> bool {
+    fn has(&self, mark: MarkId) -> bool {
+        matches!(self.spots.get(mark.place()), Some(Some(_)))
+    }
+
+    fn knows(&mut self, mark: MarkId, spot: Option<Spot>) {
+        let place = mark.place();
+
+        if self.spots.len() <= place {
+            self.spots.resize(place + 1, None);
+        }
+
+        self.spots[place] = Some(spot);
+    }
+
+    fn put(&mut self, mark: MarkId, shape: Option<Shape>) -> bool {
         const GAP: i32 = 1;
 
         let Some(shape) = shape else {
-            self.spots.insert(mark, None);
+            self.knows(mark, None);
             return true;
         };
         let Size { width, height } = shape.area.size;
@@ -136,12 +177,25 @@ impl Sheet {
 
         self.next.x += width + GAP;
         self.row = self.row.max(height + GAP);
-        self.has_changed = true;
-        self.spots.insert(
+        self.unsent = if self.unsent.is_empty() {
+            within.origin.y..within.bottom()
+        } else {
+            self.unsent.start.min(within.origin.y)..self.unsent.end.max(within.bottom())
+        };
+
+        let part = [
+            within.origin.x,
+            within.origin.y,
+            within.size.width,
+            within.size.height,
+        ]
+        .map(|length| f64::from(length) / f64::from(self.side));
+
+        self.knows(
             mark,
             Some(Spot {
-                within,
-                offset: shape.area.origin,
+                area: shape.area,
+                seen: Seen::part(Turned::default(), part),
                 is_coloured: shape.is_coloured,
             }),
         );
@@ -149,47 +203,31 @@ impl Sheet {
     }
 
     fn send(&mut self) -> Result<()> {
-        if self.has_changed {
-            self.texture
-                .fill(self.side as u32 * BYTES_OF_A_PIXEL as u32, |bytes| {
-                    bytes.copy_from_slice(&self.pixels);
-                    Ok(())
-                })?;
-            self.has_changed = false;
+        let unsent = mem::take(&mut self.unsent);
+
+        if unsent.is_empty() {
+            return Ok(());
         }
 
+        let rows = if mem::replace(&mut self.was_sent, true) {
+            unsent.start as u32..unsent.end as u32
+        } else {
+            0..self.side as u32
+        };
+        let stride = self.side as usize * BYTES_OF_A_PIXEL;
+        let pixels = &self.pixels;
+
+        self.texture.fill_rows(stride as u32, rows, |rows, into| {
+            let from = rows.start as usize * stride;
+
+            into.copy_from_slice(&pixels[from..from + into.len()]);
+            Ok(())
+        })?;
         Ok(())
     }
 
-    pub fn spot_of(&self, mark: Mark) -> Option<Found> {
-        self.letter(mark, Point::default()).map(|letter| Found {
-            area: letter.area,
-            seen: letter.seen,
-            is_coloured: letter.is_coloured,
-        })
-    }
-
-    pub fn letter(&self, mark: Mark, at: Point) -> Option<Letter> {
-        let spot = self.spots.get(&mark).copied().flatten()?;
-        let part = [
-            spot.within.origin.x,
-            spot.within.origin.y,
-            spot.within.size.width,
-            spot.within.size.height,
-        ]
-        .map(|length| f64::from(length) / f64::from(self.side));
-
-        Some(Letter {
-            area: Rect {
-                origin: Point {
-                    x: at.x.saturating_add(spot.offset.x),
-                    y: at.y.saturating_add(spot.offset.y),
-                },
-                size: spot.within.size,
-            },
-            seen: Seen::part(Turned::default(), part),
-            is_coloured: spot.is_coloured,
-        })
+    pub fn spot_of(&self, mark: MarkId) -> Option<&Spot> {
+        self.spots.get(mark.place())?.as_ref()?.as_ref()
     }
 }
 
@@ -212,9 +250,45 @@ impl fmt::Debug for Ruling {
 
 impl Ruler for Ruling {
     fn width_of(&self, text: &str, size: Written, is_bold: bool) -> f32 {
-        let voice = voice_of(size, is_bold, self.scale);
+        let known = self
+            .widths
+            .lock()
+            .written_with(self.written_anew.load(Ordering::Acquire))
+            .width_of(text, size, is_bold);
 
-        self.fonts.lock().line(text, &voice).width
+        known.unwrap_or_else(|| {
+            let mut fonts = self.fonts.lock();
+
+            let width = fonts.line(text, &voice_of(size, is_bold, self.scale)).width;
+
+            self.widths
+                .lock()
+                .written_with(fonts.times_written_anew())
+                .keep_the_width(text, size, is_bold, width);
+            width
+        })
+    }
+
+    fn lines_of(&self, wrapping: Wrapping<'_>, wrapped: &dyn Fn() -> Vec<String>) -> Arc<[String]> {
+        let written_anew = self.written_anew.load(Ordering::Acquire);
+        let known = self
+            .widths
+            .lock()
+            .written_with(written_anew)
+            .lines_of(&wrapping);
+
+        known.unwrap_or_else(|| {
+            let lines: Arc<[String]> = wrapped().into();
+
+            if self.written_anew.load(Ordering::Acquire) == written_anew {
+                self.widths
+                    .lock()
+                    .written_with(written_anew)
+                    .keep_the_lines(&wrapping, Arc::clone(&lines));
+            }
+
+            lines
+        })
     }
 
     fn letter_spans(&self, text: &str, size: Written, is_bold: bool) -> Option<Arc<[LetterSpan]>> {
@@ -267,6 +341,9 @@ impl Letters {
             fonts: OnceCell::new(),
             sheet: RefCell::new(None),
             cells: RefCell::default(),
+            lines: RefCell::default(),
+            marks: RefCell::default(),
+            rulings: RefCell::default(),
             pipelines,
         }
     }
@@ -293,6 +370,7 @@ impl Letters {
     }
 
     pub fn measure(&self, scale: f32) -> Measure {
+        let ruler = self.ruling_at(scale);
         let mut fonts = self.fonts().lock();
 
         let mut letters = |size| {
@@ -313,11 +391,45 @@ impl Letters {
             large: letters(Written::Large),
             fixed: letters(Written::Fixed),
             code: letters(Written::Code),
-            ruler: Some(Arc::new(Ruling {
+            ruler: Some(ruler),
+        }
+    }
+
+    fn ruling_at(&self, scale: f32) -> Arc<Ruling> {
+        const MOST_SCALES: usize = 8;
+
+        let written_anew = self.fonts().lock().watched();
+        let mut rulings = self.rulings.borrow_mut();
+
+        if rulings.len() >= MOST_SCALES && !rulings.contains_key(&scale.to_bits()) {
+            rulings.clear();
+        }
+
+        let ruling = rulings.entry(scale.to_bits()).or_insert_with(|| {
+            Arc::new(Ruling {
+                written_anew,
                 fonts: Arc::clone(self.fonts()),
                 scale,
-            })),
+                widths: Mutex::default(),
+            })
+        });
+
+        Arc::clone(ruling)
+    }
+
+    pub(crate) fn forget_what_is_old(&self) {
+        const MOST_MARKS: usize = 64 * 1024;
+
+        let times = self.fonts().lock().times_written_anew();
+
+        if self.marks.borrow().all.len() > MOST_MARKS {
+            self.cells.borrow_mut().clear();
+            self.lines.take();
+            self.marks.take();
+            self.sheet.take();
         }
+
+        self.lines.borrow_mut().are_written_as(times);
     }
 
     pub(crate) fn era_of_the_sheet(&self) -> Option<u64> {
@@ -326,12 +438,13 @@ impl Letters {
 
     pub(crate) fn sheet_with<R>(
         &self,
-        mut marks: Vec<Mark>,
-        all: impl Fn() -> Vec<Mark>,
+        mut marks: Vec<MarkId>,
+        all: impl Fn() -> Vec<MarkId>,
         done: impl FnOnce(&Sheet) -> R,
     ) -> Result<R> {
         let mut fonts = self.fonts().lock();
         let mut kept = self.sheet.borrow_mut();
+        let known = self.marks.borrow();
 
         let mut sheet = match kept.take() {
             Some(sheet) => sheet,
@@ -341,7 +454,7 @@ impl Letters {
 
         loop {
             let is_full = marks.iter().any(|mark| {
-                !sheet.spots.contains_key(mark) && !sheet.put(*mark, shape_of(*mark, &mut fonts))
+                !sheet.has(*mark) && !sheet.put(*mark, shape_of(known.of(*mark), &mut fonts))
             });
             let is_at_its_most = is_fresh && sheet.side == Sheet::LONGEST_SIDE;
 
@@ -447,9 +560,9 @@ fn shape_of_an_icon(side: u32, covered: Vec<u8>) -> Option<Shape> {
 
 #[cfg(test)]
 mod tests {
-    use vde_widgets::Icon;
+    use std::cell::Cell;
 
-    use super::turned_round;
+    use super::*;
 
     #[test]
     fn a_sign_that_is_turned_round_is_the_same_seen_in_a_mirror() {
@@ -465,5 +578,48 @@ mod tests {
             (0..SIDE * SIDE).all(|at| plain[at] == turned[at / SIDE * SIDE + SIDE - 1 - at % SIDE])
         );
         assert!(turned_round(Icon::Send, 0).is_empty());
+    }
+
+    #[test]
+    fn what_was_measured_is_known_again_until_the_person_chooses_other_letters() {
+        let fonts = Arc::new(Mutex::new(Fonts::default()));
+        let ruling = Ruling {
+            written_anew: fonts.lock().watched(),
+            fonts: Arc::clone(&fonts),
+            scale: 1.0,
+            widths: Mutex::default(),
+        };
+
+        let wraps = Cell::new(0);
+        let wrapping = Wrapping {
+            text: "one line",
+            size: Written::Plain,
+            is_bold: false,
+            across: 100.0,
+            most: 9,
+        };
+
+        let looked_at = || {
+            ruling.lines_of(wrapping, &|| {
+                wraps.set(wraps.get() + 1);
+                vec![wrapping.text.to_owned()]
+            });
+            ruling.width_of(wrapping.text, Written::Plain, false)
+        };
+
+        let first = looked_at();
+
+        assert_eq!(looked_at(), first);
+        assert_eq!(wraps.get(), 1);
+
+        fonts.lock().write_with(&Writing {
+            share: 2.0,
+            ..Writing::default()
+        });
+
+        let larger = looked_at();
+
+        assert!(larger > 1.5 * first, "{larger} {first}");
+        assert_eq!(wraps.get(), 2);
     }
 }

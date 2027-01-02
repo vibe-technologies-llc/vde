@@ -1,18 +1,18 @@
 use std::{collections::HashMap, os::unix::net::UnixStream, process::Child, sync::Arc};
 
 use vde_config::{RemoteControl, Settings};
-use vde_wayland::{Pass, RemoteInput, screens_here, windows_here};
-use vde_work::{Asked, Seen, Shared, Sharing, ToShare};
+use vde_wayland::{Pass, RemoteInput, RemoteScreen, SharedClipboard, screens_here, windows_here};
+use vde_work::{Asked, Shared, Sharing};
 use zbus::{Connection, ObjectServer, OwnedObjectPath, Variant, fdo, interface, message::Header};
 
 use crate::{
     asker::is_the_portal,
     files::{self, Options, Results},
-    remote::{Desk, Ending, Meant, Relay, Stopped},
+    remote::{Desk, Ending, Meant, Reached, Relay, Stopped},
     service::{Answered, answered, done_in_turn},
     sharing::{
-        Restored, Session, Sessions, Unshared, VENDOR, Wanted, filmed_each, name_of, pass_for,
-        stopped,
+        Chosen, Node, Offered, Restored, Session, Sessions, Unshared, VENDOR, Wanted, What,
+        filmed_each, known_by, name_of, pass_for, stopped,
     },
     words,
 };
@@ -50,6 +50,7 @@ enum Aim {
         identifier: String,
         size: (u32, u32),
     },
+    Region(Arc<Reached>),
 }
 
 struct Granted {
@@ -58,6 +59,7 @@ struct Granted {
     devices: u32,
     aims: HashMap<u32, Aim>,
     kept_for: Option<String>,
+    clipboard: Option<SharedClipboard>,
     results: Results,
 }
 
@@ -99,7 +101,7 @@ impl Asking {
         program: &str,
         may: &RemoteControl,
         wanted: &Wanted,
-        all: &[(ToShare, String)],
+        (offered, wants_the_clipboard): (&Offered, bool),
     ) -> Option<Shared> {
         let (devices, sources) = self.restored.clone().filter(|_| !program.is_empty())?;
         let is_controlled = devices != 0;
@@ -108,31 +110,53 @@ impl Asking {
         let asks_for_no_more =
             !is_controlled || (self.devices != 0 && self.devices & !devices == 0);
 
-        if !is_still_allowed || !asks_for_no_more {
+        let said_of_the_clipboard = may.clipboard.get(program).copied();
+        let was_asked_about_the_clipboard =
+            !is_controlled || !wants_the_clipboard || said_of_the_clipboard.is_some();
+
+        if !is_still_allowed || !asks_for_no_more || !was_asked_about_the_clipboard {
             return None;
         }
 
-        let chosen = if wanted.kinds == 0 {
-            sources.is_empty().then(Vec::new)?
+        let seen = if wanted.kinds == 0 {
+            sources.is_empty().then(Shared::default)?
         } else {
             let wanted = Wanted {
                 restored: sources,
                 ..wanted.clone()
             };
 
-            wanted.restored_from(all)?
+            wanted.restored_from(offered)?
         };
 
         Some(Shared {
-            chosen,
             is_remembered: true,
             is_controlled,
+            has_the_clipboard: is_controlled
+                && wants_the_clipboard
+                && said_of_the_clipboard == Some(true),
+            ..seen
         })
     }
 
-    fn is_kept(&self, program: &str, answer: &Shared, may: &mut RemoteControl) {
+    fn is_kept(
+        &self,
+        program: &str,
+        wants_the_clipboard: bool,
+        answer: &Shared,
+        may: &mut RemoteControl,
+    ) {
         if program.is_empty() {
             return;
+        }
+
+        if self.devices != 0 {
+            may.clipboard.remove(program);
+        }
+
+        if answer.is_remembered && answer.is_controlled && wants_the_clipboard {
+            may.clipboard
+                .insert(program.to_owned(), answer.has_the_clipboard);
         }
 
         if answer.is_remembered && self.devices != 0 {
@@ -157,6 +181,12 @@ impl Asking {
             (false, _, true) => words::program_wants_the_screen().to_owned(),
             (false, _, false) => words::named_wants_the_screen(name),
         }
+    }
+}
+
+impl Remoting {
+    pub const fn is_started(&self) -> bool {
+        self.is_started
     }
 }
 
@@ -207,7 +237,7 @@ impl Sessions {
         }
     }
 
-    fn begins_controlling(&self, session: &str) -> Option<(Wanted, Asking)> {
+    fn begins_controlling(&self, session: &str) -> Option<(Wanted, Asking, bool)> {
         let mut sessions = self.0.lock();
 
         let session = sessions.get_mut(session)?;
@@ -217,7 +247,11 @@ impl Sessions {
             .filter(|remoting| !remoting.is_started)?;
 
         remoting.is_started = true;
-        Some((session.wanted.clone(), remoting.asking.clone()))
+        Some((
+            session.wanted.clone(),
+            remoting.asking.clone(),
+            session.clipboard.is_asked_for(),
+        ))
     }
 
     fn takes_up(
@@ -232,8 +266,14 @@ impl Sessions {
             devices,
             aims,
             kept_for,
-            results,
+            clipboard,
+            mut results,
         } = granted;
+        let carried =
+            clipboard.and_then(|clipboard| self.carries_the_clipboard(&session, clipboard, &bus));
+
+        results.insert("clipboard_enabled", Variant::from(carried.is_some()));
+
         let relay = match remote {
             Some((remote, desk)) => {
                 let (sessions, session, bus) = (Arc::clone(self), session.clone(), bus.clone());
@@ -263,18 +303,21 @@ impl Sessions {
             kept_for,
         });
 
-        match self
-            .0
-            .lock()
-            .get_mut(&session)
-            .and_then(|session| session.remoting.as_mut())
-        {
-            Some(remoting) => remoting.control = control,
+        let is_taken = self.0.lock().get_mut(&session).is_some_and(|session| {
+            let remoting = session.remoting.as_mut();
+            let is_there = remoting.is_some();
 
-            None => {
-                stopped(running);
-                return Ok(None);
+            if let Some(remoting) = remoting {
+                remoting.control = control;
+                session.clipboard.carries(carried);
             }
+
+            is_there
+        });
+
+        if !is_taken {
+            stopped(running);
+            return Ok(None);
         }
 
         let is_filmed = !running.is_empty();
@@ -347,7 +390,12 @@ impl Sessions {
         let (ours, theirs) =
             UnixStream::pair().map_err(|error| fdo::Error::Failed(error.to_string()))?;
 
-        control.relay.speaks_ei(ours, control.devices);
+        let only = control.aims.values().find_map(|aim| match aim {
+            Aim::Region(region) => Some(Arc::clone(region)),
+            Aim::Screen(_) | Aim::Window { .. } => None,
+        });
+
+        control.relay.speaks_ei(ours, control.devices, only);
         control.is_handed_over = true;
         Ok(theirs)
     }
@@ -416,12 +464,13 @@ impl RemoteDesktop {
         }
 
         let session = session_handle.to_string();
-        let Some((wanted, asking)) = self.0.begins_controlling(&session) else {
+        let Some((wanted, asking, wants_the_clipboard)) = self.0.begins_controlling(&session)
+        else {
             return (Answered::Failed as u32, Results::new());
         };
 
         let done = done_in_turn(server, handle, move |asked| {
-            controlled(&app_id, &wanted, &asking, asked)
+            controlled(&app_id, &wanted, (&asking, wants_the_clipboard), asked)
         });
         let done = match done.await {
             Ok(Some(granted)) => self.0.takes_up(session, bus.clone(), granted),
@@ -688,6 +737,14 @@ impl Aim {
                 y,
                 of: *size,
             }),
+
+            Self::Region(region) => Meant::TouchInRegion {
+                region: Arc::clone(region),
+                finger,
+                is_new,
+                x,
+                y,
+            },
         }
     }
 
@@ -705,6 +762,12 @@ impl Aim {
                 y,
                 of: *size,
             }),
+
+            Self::Region(region) => Meant::PointInRegion {
+                region: Arc::clone(region),
+                x,
+                y,
+            },
         }
     }
 }
@@ -728,40 +791,42 @@ fn finite(x: f64, y: f64) -> Option<(f64, f64)> {
 fn controlled(
     program: &str,
     wanted: &Wanted,
-    asking: &Asking,
+    (asking, wants_the_clipboard): (&Asking, bool),
     asked: &Asked,
 ) -> Result<Option<Granted>, Uncontrolled> {
-    let all = if wanted.kinds == 0 {
-        Vec::new()
+    let offered = if wanted.kinds == 0 {
+        wanted.offered(Vec::new(), Vec::new())
     } else {
-        wanted.all(
+        wanted.offered(
             screens_here().map_err(Unshared::from)?,
             windows_here().map_err(Unshared::from)?,
         )
     };
 
-    if all.is_empty() && asking.devices == 0 {
+    if offered.is_empty() && asking.devices == 0 {
         return Ok(None);
     }
 
     let may = Settings::load().unwrap_or_default().remote_control;
-    let restored = asking.restores(program, &may, wanted, &all);
+    let restored = asking.restores(program, &may, wanted, (&offered, wants_the_clipboard));
     let is_restored = restored.is_some();
 
     let answer = match restored {
         Some(answer) => Some(answer),
 
         None => Sharing {
-            title: asking.title(program, !all.is_empty()),
+            title: asking.title(program, !offered.is_empty()),
             program: program.to_owned(),
-            all: all.iter().map(|(shown, _)| shown.clone()).collect(),
+            all: offered.shown(),
             takes_several: wanted.takes_several,
             can_be_remembered: asking.can_be_remembered(program),
             controls: asking.devices,
             sends: 0,
+            offers_a_region: offered.offers_a_region(),
+            wants_the_clipboard: wants_the_clipboard && asking.devices != 0,
         }
         .put_to_one_who_has(
-            pass_for(all.iter().map(|(shown, _)| shown))
+            pass_for(offered.all.iter().map(|(shown, _)| shown))
                 .as_ref()
                 .map(Pass::handed_over),
             asked,
@@ -776,13 +841,9 @@ fn controlled(
     } else {
         0
     };
-    let chosen: Vec<&(ToShare, String)> = answer
-        .chosen
-        .iter()
-        .filter_map(|chosen| all.get(*chosen))
-        .collect();
+    let chosen = offered.chosen(&answer);
 
-    let has_nothing = if all.is_empty() {
+    let has_nothing = if offered.is_empty() {
         devices == 0
     } else {
         chosen.is_empty()
@@ -802,48 +863,26 @@ fn controlled(
         Some((remote, desk))
     };
     let (running, nodes) = filmed_each(&chosen, wanted.has_the_pointer)?;
+    let gives_the_clipboard = answer.has_the_clipboard && devices != 0 && wants_the_clipboard;
+    let clipboard = gives_the_clipboard.then(reached_clipboard).flatten();
+    let screens = remote.as_ref().map_or(&[][..], |(_, desk)| &desk.screens);
     let (mut streams, mut aims) = (Vec::new(), HashMap::new());
 
     for (node, one) in nodes.into_iter().zip(&chosen) {
-        let (id, mut told) = node.told(one);
+        let (stream, aim) = streamed(node, one, screens);
 
-        match one.0.seen {
-            Seen::Screen => {
-                let screen = remote
-                    .iter()
-                    .flat_map(|(_, desk)| &desk.screens)
-                    .find(|screen| screen.name == one.0.id);
-
-                if let Some(screen) = screen {
-                    let (at, size) = (screen.area.origin, screen.area.size);
-
-                    told.insert("position", Variant::from((at.x, at.y)));
-                    told.insert("size", Variant::from((size.width, size.height)));
-                }
-
-                told.insert("mapping_id", Variant::from(one.0.id.clone()));
-                aims.insert(id, Aim::Screen(one.0.id.clone()));
-            }
-
-            Seen::Window => {
-                let (width, height) = node.size;
-
-                aims.insert(
-                    id,
-                    Aim::Window {
-                        identifier: one.0.id.clone(),
-                        size: (width.max(0).cast_unsigned(), height.max(0).cast_unsigned()),
-                    },
-                );
-            }
-        }
-
-        streams.push((id, told));
+        aims.extend(aim.map(|aim| (stream.0, aim)));
+        streams.push(stream);
     }
 
     if !is_restored {
         let kept = Settings::change(|settings| {
-            asking.is_kept(program, &answer, &mut settings.remote_control);
+            asking.is_kept(
+                program,
+                wants_the_clipboard,
+                &answer,
+                &mut settings.remote_control,
+            );
         });
 
         if let Err(error) = kept {
@@ -853,12 +892,11 @@ fn controlled(
 
     let mut results = HashMap::from([
         ("devices", Variant::from(devices)),
-        ("clipboard_enabled", Variant::from(false)),
         ("streams", Variant::from(streams)),
     ]);
 
     if answer.is_remembered && asking.can_be_remembered(program) {
-        let known: Vec<String> = chosen.iter().map(|(_, known)| known.clone()).collect();
+        let known = known_by(&chosen);
 
         results.insert("persist_mode", Variant::from(asking.lasts));
         results.insert(
@@ -878,8 +916,56 @@ fn controlled(
         devices,
         aims,
         kept_for,
+        clipboard,
         results,
     }))
+}
+
+pub fn reached_clipboard() -> Option<SharedClipboard> {
+    SharedClipboard::taken()
+        .inspect_err(|error| eprintln!("vde-portal: the clipboard is not shared: {error}"))
+        .ok()
+}
+
+fn streamed(
+    node: Node,
+    of: &Chosen,
+    screens: &[RemoteScreen],
+) -> ((u32, HashMap<&'static str, Variant<'static>>), Option<Aim>) {
+    let (id, mut told) = node.told(of);
+
+    let aim = match &of.what {
+        What::Screen(name) => {
+            if let Some(screen) = screens.iter().find(|screen| screen.name == *name) {
+                let (at, size) = (screen.area.origin, screen.area.size);
+
+                told.insert("position", Variant::from((at.x, at.y)));
+                told.insert("size", Variant::from((size.width, size.height)));
+            }
+
+            told.insert("mapping_id", Variant::from(name.clone()));
+            Some(Aim::Screen(name.clone()))
+        }
+
+        What::Window(identifier) => {
+            let (width, height) = node.size;
+
+            Some(Aim::Window {
+                identifier: identifier.clone(),
+                size: (width.max(0).cast_unsigned(), height.max(0).cast_unsigned()),
+            })
+        }
+
+        What::Region(region) => Reached::on(region.clone(), screens).map(|reached| {
+            let told_size = (reached.told.width, reached.told.height);
+
+            told.insert("size", Variant::from(told_size));
+            told.insert("mapping_id", Variant::from(of.what.id()));
+            Aim::Region(Arc::new(reached))
+        }),
+    };
+
+    ((id, told), aim)
 }
 
 #[cfg(test)]

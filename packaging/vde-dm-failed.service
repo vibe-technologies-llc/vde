@@ -1,0 +1,9 @@
+[Unit]
+Description=Logging in on a text console after the login screen could not begin
+DefaultDependencies=no
+After=getty.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl start --no-block getty@tty1.service
+ExecStart=-/usr/bin/chvt 1

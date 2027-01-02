@@ -12,8 +12,9 @@ use vde_packing::Watching;
 use zbus::{Connection, OwnedObjectPath, block_on};
 
 use crate::{
+    abilities::Abilities,
     deed::{Deed, Done, Fill, image_opened, mounted},
-    disk::{Disk, Free, Piece, Table},
+    disk::{Disk, Free, MEBIBYTE, Piece, Table},
     error::{Error, Result},
     objects::{FILESYSTEM, LOOP, Options, asked_of, read},
     wim::{Wim, WimPart},
@@ -30,13 +31,23 @@ pub enum Image {
 
 struct Disc<'a> {
     bus: &'a Connection,
+    longest: u64,
     block: OwnedObjectPath,
     at: PathBuf,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Listed {
     name: PathBuf,
     size: u64,
+}
+
+struct Laid {
+    name: &'static str,
+    format: &'static str,
+    room: Option<u64>,
+    files: Vec<Listed>,
+    splits: bool,
 }
 
 enum Source {
@@ -78,6 +89,15 @@ impl Image {
 
 impl Disk {
     pub fn fill_from_a_disc(&self, from: &Path, watching: &dyn Watching) -> Result<()> {
+        self.fill_from_a_disc_where(LONGEST_FILE, from, watching)
+    }
+
+    pub(crate) fn fill_from_a_disc_where(
+        &self,
+        longest: u64,
+        from: &Path,
+        watching: &dyn Watching,
+    ) -> Result<()> {
         if self.is_of_the_machine() {
             return Err(Error::OfTheMachine {
                 device: self.device.clone(),
@@ -85,16 +105,17 @@ impl Disk {
         }
 
         let bus = block_on(Connection::system())?;
-        let disc = Disc::opened(&bus, from)?;
-
+        let disc = Disc::opened(&bus, from, longest)?;
         let listed = disc.listed()?;
-        let sum: u64 = listed.iter().map(|file| file.size).sum();
 
         if !listed.iter().any(Listed::starts_a_computer) {
             return Err(Error::StartsNothing {
                 path: from.to_path_buf(),
             });
         }
+
+        let laid = disc.laid_out(listed)?;
+        let sum: u64 = laid.iter().map(Laid::weighs).sum();
 
         if !fits(sum, self.size) {
             return Err(Error::TooLarge {
@@ -103,20 +124,20 @@ impl Disk {
             });
         }
 
-        for file in listed.iter().filter(|file| file.is_split()) {
-            disc.parts_of(file)?;
-        }
-
         watching.expect(sum.saturating_mul(2));
+        self.made_ready(&bus)?;
 
-        let into = self.made_ready(&bus)?;
-        let copied = disc.copy(&listed, &into, watching);
+        let copied = laid.iter().try_for_each(|laid| {
+            let into = self.made_for(laid, &bus)?;
+
+            disc.copy(laid, &into, watching)
+        });
         let closed = self.close_every_part(&bus);
 
         copied.and(closed)
     }
 
-    fn now(&self, bus: &Connection) -> Result<Self> {
+    pub(crate) fn now(&self, bus: &Connection) -> Result<Self> {
         Self::all_in(&block_on(read(bus))?)
             .into_iter()
             .find(|disk| disk.block == self.block)
@@ -125,16 +146,19 @@ impl Disk {
             })
     }
 
-    fn made_ready(&self, bus: &Connection) -> Result<PathBuf> {
-        const NAME: &str = "START";
-
-        let does = |deed: Deed| block_on(deed.done(bus));
-
-        does(Deed::Clear {
+    fn made_ready(&self, bus: &Connection) -> Result<()> {
+        let clears = Deed::Clear {
             disk: Box::new(self.clone()),
             table: Some(Table::Gpt),
             erases: false,
-        })?;
+        };
+
+        block_on(clears.done(bus))?;
+        Ok(())
+    }
+
+    fn made_for(&self, laid: &Laid, bus: &Connection) -> Result<PathBuf> {
+        let does = |deed: Deed| block_on(deed.done(bus));
 
         let (disk, free) = once(|| {
             let disk = self.now(bus)?;
@@ -147,12 +171,12 @@ impl Disk {
         })?;
 
         does(Deed::Make {
-            size: free.size,
+            size: laid.room.unwrap_or(free.size).min(free.size),
             disk: Box::new(disk),
             free,
             fill: Fill {
-                format: "vfat".to_owned(),
-                name: NAME.to_owned(),
+                format: laid.format.to_owned(),
+                name: laid.name.to_owned(),
                 passphrase: None,
                 erases: false,
             },
@@ -164,7 +188,7 @@ impl Disk {
             Ok(disk
                 .parts()
                 .into_iter()
-                .find(|part| part.label == NAME)
+                .find(|part| part.label == laid.name)
                 .cloned())
         })?
         .ok_or_else(|| Error::Gone {
@@ -196,10 +220,11 @@ impl Disk {
 }
 
 impl<'a> Disc<'a> {
-    fn opened(bus: &'a Connection, image: &Path) -> Result<Self> {
+    fn opened(bus: &'a Connection, image: &Path, longest: u64) -> Result<Self> {
         let block = block_on(image_opened(bus, image))?;
         let mut disc = Self {
             bus,
+            longest,
             block,
             at: PathBuf::new(),
         };
@@ -247,8 +272,51 @@ impl<'a> Disc<'a> {
         Ok(listed)
     }
 
-    fn copy(&self, listed: &[Listed], into: &Path, watching: &dyn Watching) -> Result<()> {
-        for file in listed {
+    fn laid_out(&self, listed: Vec<Listed>) -> Result<Vec<Laid>> {
+        let solid = listed
+            .iter()
+            .filter(|file| file.size > self.longest)
+            .map(|file| self.parts_of(file))
+            .find_map(Result::err);
+
+        match solid {
+            None => Ok(vec![Laid::as_one(listed)]),
+
+            Some(Error::CannotBeSplit { path }) => {
+                let starts: Vec<Listed> = listed
+                    .iter()
+                    .filter(|file| file.is_needed_to_start())
+                    .cloned()
+                    .collect();
+
+                if starts.iter().any(|file| file.size > self.longest) {
+                    return Err(Error::CannotBeSplit { path });
+                }
+
+                let format = block_on(self.format_for_large_files())?
+                    .ok_or(Error::CannotBeSplit { path })?;
+
+                Ok(Laid::apart(starts, listed, format))
+            }
+
+            Some(error) => Err(error),
+        }
+    }
+
+    async fn format_for_large_files(&self) -> Result<Option<&'static str>> {
+        const READ_BY_SETUP: [&str; 2] = ["ntfs", "exfat"];
+
+        let abilities = Abilities::read(self.bus).await?;
+
+        Ok(READ_BY_SETUP.into_iter().find(|format| {
+            abilities
+                .of(format)
+                .is_some_and(|format| format.is_missing.is_none())
+        }))
+    }
+
+    fn copy(&self, laid: &Laid, into: &Path, watching: &dyn Watching) -> Result<()> {
+        for file in &laid.files {
             let to = into.join(&file.name);
 
             if let Some(folder) = to.parent() {
@@ -258,7 +326,7 @@ impl<'a> Disc<'a> {
                 })?;
             }
 
-            for (mut source, to) in self.sources_of(file, &to)? {
+            for (mut source, to) in self.sources_of(file, &to, laid.splits)? {
                 poured(&mut source, &to, watching)?;
                 source.begins_again()?;
                 is_the_same(&mut source, &to, watching)?;
@@ -274,8 +342,8 @@ impl<'a> Disc<'a> {
         Wim::open(&self.at.join(&file.name))?.split(LARGEST_PART)
     }
 
-    fn sources_of(&self, file: &Listed, to: &Path) -> Result<Vec<(Source, PathBuf)>> {
-        if file.is_split() {
+    fn sources_of(&self, file: &Listed, to: &Path, splits: bool) -> Result<Vec<(Source, PathBuf)>> {
+        if splits && file.size > self.longest {
             return Ok(self
                 .parts_of(file)?
                 .into_iter()
@@ -305,14 +373,58 @@ impl Drop for Disc<'_> {
 }
 
 impl Listed {
-    const fn is_split(&self) -> bool {
-        self.size > LONGEST_FILE
+    fn is_needed_to_start(&self) -> bool {
+        const OF_SETUP: &str = "sources/";
+        const WHAT_STARTS: &str = "sources/boot.wim";
+
+        let name = self.name.to_string_lossy().to_lowercase();
+
+        !name.starts_with(OF_SETUP) || name == WHAT_STARTS
     }
 
     fn starts_a_computer(&self) -> bool {
         let name = self.name.to_string_lossy().to_lowercase();
 
         name.starts_with("efi/boot/boot") && name.ends_with(".efi")
+    }
+}
+
+impl Laid {
+    const STARTS: &str = "START";
+
+    fn as_one(files: Vec<Listed>) -> Self {
+        Self {
+            name: Self::STARTS,
+            format: "vfat",
+            room: None,
+            splits: true,
+            files,
+        }
+    }
+
+    fn apart(starts: Vec<Listed>, all: Vec<Listed>, format: &'static str) -> Vec<Self> {
+        const SPARE: u64 = 64 * MEBIBYTE;
+
+        let mut first = Self::as_one(starts);
+
+        let weighs = first.weighs();
+
+        first.room = Some((weighs + weighs / 50 + SPARE).next_multiple_of(MEBIBYTE));
+
+        vec![
+            first,
+            Self {
+                name: "SETUP",
+                room: None,
+                splits: false,
+                files: all,
+                format,
+            },
+        ]
+    }
+
+    fn weighs(&self) -> u64 {
+        self.files.iter().map(|file| file.size).sum()
     }
 }
 
@@ -440,9 +552,9 @@ fn is_the_same(source: &mut Source, to: &Path, watching: &dyn Watching) -> Resul
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
-    use super::{fits, named_as_a_part};
+    use super::{Laid, Listed, fits, named_as_a_part};
 
     #[test]
     fn the_parts_of_a_large_file_are_named_as_setup_looks_for_them() {
@@ -453,6 +565,37 @@ mod tests {
             ["install.swm", "install2.swm", "install3.swm"]
                 .map(|name| Path::new("/run/START/sources").join(name))
         );
+    }
+
+    #[test]
+    fn a_setup_that_cannot_be_split_lies_whole_beside_what_starts_it() {
+        let listed = |name: &str, size| Listed {
+            name: PathBuf::from(name),
+            size,
+        };
+        let all = vec![
+            listed("EFI/BOOT/bootx64.efi", 2_000_000),
+            listed("setup.exe", 90_000),
+            listed("sources/boot.wim", 500_000_000),
+            listed("Sources/install.esd", 5_000_000_000),
+            listed("sources/setup.exe", 300_000),
+        ];
+        let starts: Vec<Listed> = all
+            .iter()
+            .filter(|file| file.is_needed_to_start())
+            .cloned()
+            .collect();
+
+        let [first, second] = Laid::apart(starts, all.clone(), "ntfs")
+            .try_into()
+            .unwrap_or_else(|laid: Vec<Laid>| panic!("{} parts", laid.len()));
+
+        assert_eq!(first.files, all[..3]);
+        assert_eq!((first.format, first.splits), ("vfat", true));
+        assert!(first.room.unwrap() > first.weighs() + (60 << 20));
+        assert_eq!(second.files, all);
+        assert_eq!((second.format, second.room), ("ntfs", None));
+        assert!(!second.splits);
     }
 
     #[test]

@@ -3,7 +3,7 @@ use std::{collections::HashMap, env, os::unix::net::UnixStream, path::PathBuf};
 use zbus::{Connection, OwnedVariant};
 
 const DISPLAY: &str = "WAYLAND_DISPLAY";
-const TOLD: [&str; 14] = [
+const TOLD: [&str; 15] = [
     DISPLAY,
     "DISPLAY",
     "GTK_USE_PORTAL",
@@ -11,6 +11,7 @@ const TOLD: [&str; 14] = [
     "QT_WAYLAND_RECONNECT",
     "SSH_ASKPASS",
     "SSH_ASKPASS_REQUIRE",
+    "SSH_AUTH_SOCK",
     "SUDO_ASKPASS",
     "XCURSOR_PATH",
     "XDG_CONFIG_DIRS",

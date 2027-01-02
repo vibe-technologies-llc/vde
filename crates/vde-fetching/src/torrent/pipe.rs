@@ -14,7 +14,7 @@ use smol::{
     io::{AsyncReadExt, AsyncWriteExt},
 };
 
-use super::metainfo::InfoHash;
+use super::metainfo::{InfoHash, Name};
 
 const PRIME: U768 = U768::from_be_hex(
     "ffffffffffffffffc90fdaa22168c234c4c6628b80dc1cd129024e088a67cc74020bbea63b139b22514a08798e3404ddef9519b3cd3a431b302b0a6df25f14374fe1356d6d51c245e485b576625e7ec6f44c42e9a63a36210000000000090563",
@@ -24,6 +24,10 @@ const SECRET_BITS: u32 = 160;
 const LONGEST_PADDING: usize = 512;
 const PROTOCOL: &[u8; 20] = b"\x13BitTorrent protocol";
 const HELLO: usize = 68;
+const EXTENSIONS: usize = 25;
+const VERSIONS: usize = 27;
+const KNOWS_EXTENSIONS: u8 = 0x10;
+const KNOWS_THE_NEWER_NAME: u8 = 0x10;
 const ROOM: usize = 128 * 1024;
 const PLAIN: u32 = 1;
 const RC4: u32 = 2;
@@ -54,6 +58,7 @@ pub(crate) struct Met {
     pub(crate) their_id: [u8; 20],
     pub(crate) speaks_extensions: bool,
     pub(crate) is_encrypted: bool,
+    knows_the_newer_name: bool,
 }
 
 struct Keys {
@@ -201,24 +206,28 @@ impl Writer {
     }
 }
 
+pub(crate) async fn connect(address: SocketAddr) -> io::Result<Async<TcpStream>> {
+    Async::<TcpStream>::connect(address).await
+}
+
 pub(crate) async fn meet(
-    address: SocketAddr,
-    info_hash: &InfoHash,
+    socket: Async<TcpStream>,
+    name: &Name,
     own_id: &[u8; 20],
     encrypted: bool,
 ) -> io::Result<Met> {
-    let (mut reader, mut writer) = halves(Async::<TcpStream>::connect(address).await?);
-    let mut own = hello(info_hash, own_id);
+    let (mut reader, mut writer) = halves(socket);
+    let mut own = hello(name, own_id);
 
     if encrypted {
-        greet(&mut reader, &mut writer, info_hash, &own).await?;
+        greet(&mut reader, &mut writer, &name.hash, &own).await?;
     } else {
         writer.write(&mut own).await?;
     }
 
     let met = known(reader, writer).await?;
 
-    if met.info_hash == *info_hash {
+    if met.info_hash == name.hash || Some(met.info_hash) == name.newer {
         Ok(met)
     } else {
         Err(io::ErrorKind::InvalidData.into())
@@ -227,7 +236,7 @@ pub(crate) async fn meet(
 
 pub(crate) async fn welcome(
     socket: Async<TcpStream>,
-    shared: &[InfoHash],
+    shared: &[Name],
     own_id: &[u8; 20],
 ) -> io::Result<Met> {
     let (mut reader, mut writer) = halves(socket);
@@ -238,23 +247,32 @@ pub(crate) async fn welcome(
 
     let mut met = known(reader, writer).await?;
 
-    if !shared.contains(&met.info_hash) {
-        return Err(io::ErrorKind::NotFound.into());
-    }
+    let name = shared
+        .iter()
+        .find(|name| name.hash == met.info_hash)
+        .ok_or(io::ErrorKind::NotFound)?;
+    let agreed = match name.newer {
+        Some(hash) if met.knows_the_newer_name => Name { hash, newer: None },
+        _ => *name,
+    };
 
-    met.writer.write(&mut hello(&met.info_hash, own_id)).await?;
+    met.info_hash = agreed.hash;
+    met.writer.write(&mut hello(&agreed, own_id)).await?;
 
     Ok(met)
 }
 
-fn hello(info_hash: &InfoHash, own_id: &[u8; 20]) -> [u8; HELLO] {
-    const EXTENSIONS: usize = 25;
-
+fn hello(name: &Name, own_id: &[u8; 20]) -> [u8; HELLO] {
     let mut hello = [0; HELLO];
 
     hello[..20].copy_from_slice(PROTOCOL);
-    hello[EXTENSIONS] = 0x10;
-    hello[28..48].copy_from_slice(info_hash);
+    hello[EXTENSIONS] = KNOWS_EXTENSIONS;
+
+    if name.newer.is_some() {
+        hello[VERSIONS] = KNOWS_THE_NEWER_NAME;
+    }
+
+    hello[28..48].copy_from_slice(&name.hash);
     hello[48..].copy_from_slice(own_id);
     hello
 }
@@ -291,7 +309,8 @@ async fn known(mut reader: Reader, writer: Writer) -> io::Result<Met> {
         is_encrypted: writer.cipher.is_some(),
         info_hash: twenty(28),
         their_id: twenty(48),
-        speaks_extensions: hello[25] & 0x10 != 0,
+        speaks_extensions: hello[EXTENSIONS] & KNOWS_EXTENSIONS != 0,
+        knows_the_newer_name: hello[VERSIONS] & KNOWS_THE_NEWER_NAME != 0,
         reader,
         writer,
     })
@@ -358,7 +377,7 @@ async fn greet(
     Ok(())
 }
 
-async fn answer(reader: &mut Reader, writer: &mut Writer, shared: &[InfoHash]) -> io::Result<()> {
+async fn answer(reader: &mut Reader, writer: &mut Writer, shared: &[Name]) -> io::Result<()> {
     let theirs = reader.take::<KEY>().await?;
     let keys = Keys::new().ok_or_else(broken)?;
 
@@ -372,6 +391,7 @@ async fn answer(reader: &mut Reader, writer: &mut Writer, shared: &[InfoHash]) -
     let asked = reader.take::<20>().await?;
     let info_hash = shared
         .iter()
+        .map(|name| &name.hash)
         .find(|info_hash| masked(&secret, info_hash) == asked)
         .ok_or_else(broken)?;
 
@@ -479,8 +499,20 @@ mod tests {
         );
     }
 
-    #[test]
-    fn two_people_meet_encrypted_or_open_and_only_for_what_both_share() {
+    const OLD: Name = Name {
+        hash: [1; 20],
+        newer: None,
+    };
+    const BOTH: Name = Name {
+        hash: [2; 20],
+        newer: Some([3; 20]),
+    };
+    const NEW: Name = Name {
+        hash: [3; 20],
+        newer: None,
+    };
+
+    fn listening(shared: &'static [Name]) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
         let address = listener.local_addr().expect("an address");
 
@@ -489,20 +521,29 @@ mod tests {
                 smol::block_on(async {
                     let socket = Async::new(stream).expect("a socket");
 
-                    if let Ok(mut met) = welcome(socket, &[[1; 20], [2; 20]], &[9; 20]).await {
-                        let mut said = met.reader.take::<5>().await.expect("a word");
-
+                    if let Ok(mut met) = welcome(socket, shared, &[9; 20]).await
+                        && let Ok(mut said) = met.reader.take::<5>().await
+                    {
                         met.writer.write(&mut said).await.expect("sent");
                     }
                 });
             }
         });
 
+        address
+    }
+
+    async fn met_as(address: SocketAddr, name: Name, encrypted: bool) -> io::Result<Met> {
+        meet(connect(address).await?, &name, &[8; 20], encrypted).await
+    }
+
+    #[test]
+    fn two_people_meet_encrypted_or_open_and_only_for_what_both_share() {
+        let address = listening(&[OLD, NEW]);
+
         for encrypted in [true, false] {
             smol::block_on(async {
-                let mut met = meet(address, &[2; 20], &[8; 20], encrypted)
-                    .await
-                    .expect("a meeting");
+                let mut met = met_as(address, NEW, encrypted).await.expect("a meeting");
 
                 assert_eq!(met.is_encrypted, encrypted);
                 assert_eq!(met.their_id, [9; 20]);
@@ -513,7 +554,40 @@ mod tests {
                     .expect("sent");
 
                 assert_eq!(&met.reader.take::<5>().await.expect("an echo"), b"hello");
-                assert!(meet(address, &[3; 20], &[8; 20], encrypted).await.is_err());
+
+                let unknown = Name {
+                    hash: [4; 20],
+                    newer: None,
+                };
+
+                assert!(met_as(address, unknown, encrypted).await.is_err());
+            });
+        }
+    }
+
+    #[test]
+    fn who_knows_both_names_of_a_torrent_goes_over_to_the_newer_one() {
+        const ONLY_THE_OLDER: Name = Name {
+            hash: BOTH.hash,
+            newer: None,
+        };
+
+        let knows_both = listening(&[BOTH, NEW]);
+        let knows_the_older = listening(&[ONLY_THE_OLDER]);
+
+        for encrypted in [true, false] {
+            smol::block_on(async {
+                let agreed = |address, name| async move {
+                    met_as(address, name, encrypted)
+                        .await
+                        .expect("a meeting")
+                        .info_hash
+                };
+
+                assert_eq!(agreed(knows_both, BOTH).await, NEW.hash);
+                assert_eq!(agreed(knows_both, ONLY_THE_OLDER).await, BOTH.hash);
+                assert_eq!(agreed(knows_both, NEW).await, NEW.hash);
+                assert_eq!(agreed(knows_the_older, BOTH).await, BOTH.hash);
             });
         }
     }

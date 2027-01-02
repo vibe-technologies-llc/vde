@@ -18,6 +18,7 @@ use crate::{
 const MOST_IDLE: usize = 4;
 
 struct Easel {
+    is_of_a_region: bool,
     canvas: Canvas,
     onto: Onto,
     display: Display,
@@ -41,7 +42,22 @@ pub struct Captures {
 }
 
 impl Captures {
-    pub fn take(&mut self, capture: Capture, scene: &Scene, shown: Duration, renderer: &Renderer) {
+    pub fn keep_the_easels_of(&mut self, is_captured: impl Fn(u64) -> bool) {
+        self.idle
+            .retain(|easel| !easel.is_of_a_region || easel.drew_for.is_some_and(&is_captured));
+    }
+
+    pub fn take(
+        &mut self,
+        capture: Capture,
+        scene: &Scene,
+        shown: Duration,
+        renderer: &Renderer,
+    ) -> Option<Capture> {
+        if capture.may_wait_for_a_change() && self.would_look_the_same(&capture, scene) {
+            return Some(capture);
+        }
+
         match self.begun(&capture, scene, renderer) {
             Ok((easel, done)) => self.taking.push(Taking {
                 changed: easel.canvas.changed().to_vec(),
@@ -58,6 +74,31 @@ impl Captures {
                 );
                 capture.has_failed();
             }
+        }
+
+        None
+    }
+
+    fn would_look_the_same(&mut self, capture: &Capture, scene: &Scene) -> bool {
+        let onto = onto_of(capture);
+
+        self.idle
+            .iter_mut()
+            .find(|easel| {
+                easel.drew_for == capture.session()
+                    && Some(easel.onto) == onto
+                    && easel.display == capture.colours
+            })
+            .is_some_and(|easel| easel.canvas.stays_as_it_was(scene).unwrap_or(false))
+    }
+
+    fn make_room(&mut self) {
+        let spare = |easel: &Easel| !easel.is_of_a_region;
+
+        if self.idle.iter().filter(|easel| spare(easel)).count() >= MOST_IDLE
+            && let Some(oldest) = self.idle.iter().position(spare)
+        {
+            self.idle.remove(oldest);
         }
     }
 
@@ -80,7 +121,8 @@ impl Captures {
     pub fn hand_over(&mut self) {
         let done = self
             .taking
-            .extract_if(.., |taking| taking.done.as_ref().is_none_or(is_reached));
+            .extract_if(.., |taking| taking.done.as_ref().is_none_or(is_reached))
+            .collect::<Vec<_>>();
 
         for Taking {
             capture,
@@ -118,10 +160,7 @@ impl Captures {
                 capture.has_failed();
             }
 
-            if self.idle.len() == MOST_IDLE {
-                self.idle.remove(0);
-            }
-
+            self.make_room();
             self.idle.push(easel);
         }
     }
@@ -157,29 +196,31 @@ impl Captures {
     }
 
     fn easel(&mut self, capture: &Capture, renderer: &Renderer) -> Result<Easel> {
-        let depth = capture.buffer.depth().ok_or_else(|| {
+        let onto = onto_of(capture).ok_or_else(|| {
             Error::Render(vde_render::Error::Vulkan(vde_vk::Error::Format {
                 format: capture.buffer.format_code(),
             }))
         })?;
-        let onto = Onto {
-            size: capture.size(),
-            depth,
-            turn: capture.turn,
-        };
         let display = capture.colours.clone();
         let reads_back = matches!(capture.buffer, Buffer::Written(_));
 
         let fits = |easel: &Easel| {
-            (easel.onto, &easel.display, easel.reads_back) == (onto, &display, reads_back)
+            (
+                easel.onto,
+                &easel.display,
+                easel.reads_back,
+                easel.is_of_a_region,
+            ) == (onto, &display, reads_back, capture.is_of_a_region())
         };
         let is_its_own = |easel: &Easel| easel.drew_for == capture.session();
+
+        let may_be_lent = |easel: &Easel| fits(easel) && !easel.is_of_a_region;
 
         let known = self
             .idle
             .iter()
             .position(|easel| fits(easel) && is_its_own(easel))
-            .or_else(|| self.idle.iter().position(fits));
+            .or_else(|| self.idle.iter().position(may_be_lent));
 
         if let Some(at) = known {
             return Ok(self.idle.swap_remove(at));
@@ -192,6 +233,7 @@ impl Captures {
         };
 
         Ok(Easel {
+            is_of_a_region: capture.is_of_a_region(),
             canvas,
             onto,
             display,
@@ -216,6 +258,14 @@ fn paper_over(memory: &DmaBuf, renderer: &Renderer) -> Result<Rc<Paper>> {
     }
 
     Ok(renderer.paper(memory)?)
+}
+
+fn onto_of(capture: &Capture) -> Option<Onto> {
+    Some(Onto {
+        size: capture.size(),
+        depth: capture.buffer.depth()?,
+        turn: capture.turn,
+    })
 }
 
 fn is_reached(fence: &OwnedFd) -> bool {

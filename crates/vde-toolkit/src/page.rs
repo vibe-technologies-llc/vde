@@ -26,6 +26,7 @@ mod prompts;
 mod quick;
 mod sights;
 mod stepped;
+mod strips;
 mod swatches;
 mod table;
 mod ticks;
@@ -35,6 +36,7 @@ mod trees;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
+    sync::Arc,
 };
 
 use jiff::civil::Date;
@@ -44,15 +46,16 @@ use vde_render::PlacedCells;
 use vde_theme::Wear;
 use vde_widgets::{
     Answer, Coming, Entrance, Entry, Glider, GrowsFrom, Icon, Ink, Measure, Moving, Number, Rect,
-    SecretField, Size, Sketch, Style, TextField, Tint, Touch, draw_a_touched_choice,
+    SecretField, Size, Sketch, Style, TextField, Tint, Touch, Wrapping, draw_a_touched_choice,
     draw_a_touched_sign_before, draw_a_touched_slider, draw_a_touched_switch, draw_bound,
-    draw_field, draw_secret_field, mixed, named, options_in, track_of, width_of_chords, wrapped,
+    draw_field, draw_secret_field, mixed, named, options_in, track_of, wide_while_waiting,
+    width_of_chords,
 };
 
 use self::{
     afloat::Dropped,
     bars::{LANE, room_left_for_a_bar},
-    framed::{FACTS, Lead, ROOMY, SNUG},
+    framed::{FACTS, Lead, ROOMY, SNUG, SidePane},
     prompts::keeps_within_its_view,
 };
 pub use self::{
@@ -114,8 +117,11 @@ const LEAD: f32 = 16.0;
 const AFTER_THE_LEAD: f32 = 8.0;
 const WIDEST_DROP: f32 = 300.0;
 const NARROWEST_CHORDS: f32 = 60.0;
+const AROUND_THE_KEYS: f32 = 4.0;
 const MOST_LINES: usize = 400;
+const CHOSEN_SHARE: f32 = 0.2;
 const OVER_THE_MAIN_ONE: f32 = 0.12;
+const OFF: f32 = 0.55;
 
 #[derive(Clone, Debug)]
 pub enum Field {
@@ -156,8 +162,26 @@ pub type Turns = HashMap<u64, Turn>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Turn {
+    pub page: u64,
     pub place: usize,
-    pub is_back: bool,
+    pub side: Side,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Before,
+    There,
+    After,
+}
+
+impl Side {
+    const fn share(self) -> f32 {
+        match self {
+            Self::Before => -1.0,
+            Self::There => 0.0,
+            Self::After => 1.0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -328,6 +352,7 @@ pub enum Deed<M> {
     },
     Nothing,
     GoAlongTheTabs,
+    OpenATab,
 }
 
 impl<M> Deed<M> {
@@ -364,6 +389,7 @@ pub struct Target<M> {
     pub takes: Option<Takes<M>>,
     pub keeps: Option<Keeps<M>>,
     pub opens: Option<M>,
+    pub another: Option<M>,
     pub shuffled: Option<Turned<M, Shuffle>>,
     pub among: Option<Among>,
     pub is_a_link: bool,
@@ -429,6 +455,7 @@ pub struct Page<M> {
     pub bar: Option<Bar>,
     pub heard: Option<Hearing>,
     pub main: Option<u64>,
+    pub prompt: Option<Rect>,
 }
 
 #[derive(Clone, Copy)]
@@ -471,6 +498,7 @@ struct Pen<'a, 'b, M> {
     is_in_a_block: bool,
     lies_on: LiesOn,
     is_in_the_side_bar: bool,
+    side: Option<SidePane>,
     holds: Vec<u64>,
     ticks: Vec<u64>,
     chosen_spots: Vec<u64>,
@@ -481,6 +509,9 @@ struct Pen<'a, 'b, M> {
     dropped: Option<Dropped<M>>,
     is_one_with: Option<Rect>,
     main: Option<u64>,
+    prompt: Option<Rect>,
+    mark: Option<strips::Mark>,
+    card: Option<Rect>,
 }
 
 pub fn pressed(over: Rgb, wear: &Wear) -> Rgb {
@@ -612,6 +643,7 @@ impl<M> Default for Page<M> {
             bar: None,
             heard: None,
             main: None,
+            prompt: None,
         }
     }
 }
@@ -679,7 +711,15 @@ impl<M: Clone> Page<M> {
                 tall.max(view.height - 2.0 * above),
             )
         };
-        let outer = on.clip_within(view);
+        let outer = on.clip_within(if look.is_a_list && most > 0.0 {
+            Rect {
+                y: view.y + above,
+                height: (view.height - 2.0 * above).max(0.0),
+                ..view
+            }
+        } else {
+            view
+        });
         let behind = if look.is_a_list {
             on.wear.raised
         } else {
@@ -719,6 +759,7 @@ impl<M: Clone> Page<M> {
             is_in_a_block: false,
             lies_on: LiesOn::Anything,
             is_in_the_side_bar: false,
+            side: None,
             holds: Vec::new(),
             ticks: Vec::new(),
             chosen_spots: Vec::new(),
@@ -729,9 +770,17 @@ impl<M: Clone> Page<M> {
             dropped: None,
             is_one_with: None,
             main: None,
+            prompt: None,
+            mark: None,
+            card: None,
         };
 
         pen.draw(root, whole, 0);
+
+        if let Some(side) = pen.side.take() {
+            pen.draw_the_edge_of_a_side(side, view);
+        }
+
         pen.draw_what_is_dropped();
 
         let mut heard = pen.hearing.take();
@@ -745,7 +794,7 @@ impl<M: Clone> Page<M> {
         let (cards, begins, ticks) = (pen.cards, pen.begins, pen.ticks);
         let (areas, miniatures, turned) = (pen.areas, pen.miniatures, pen.turned);
         let (chosen_spots, grids) = (pen.chosen_spots, pen.grids);
-        let main = pen.main;
+        let (main, prompt) = (pen.main, pen.prompt);
 
         on.clip_to(outer);
 
@@ -778,6 +827,7 @@ impl<M: Clone> Page<M> {
             bar,
             heard,
             main,
+            prompt,
         }
     }
 
@@ -916,6 +966,7 @@ impl<M: Clone> Page<M> {
             takes: None,
             keeps: None,
             opens: None,
+            another: None,
             shuffled: None,
             among: None,
             is_a_link: false,
@@ -1193,6 +1244,8 @@ impl<M: Clone> Page<M> {
             Some(region) => (region.view, region.scrolled, region.most),
             None => (self.view, self.scrolled, self.most),
         };
+        let margin = margin.min(((view.height - rect.height) / 2.0).max(0.0));
+
         let above = view.y + margin - rect.y;
         let below = rect.bottom() + margin - view.bottom();
 
@@ -1411,7 +1464,11 @@ impl<M: Clone> Pen<'_, '_, M> {
 
                 self.on.fill(rect, raised, radius);
                 self.on.border(rect, line, radius, thin);
+
+                let outer = self.card.replace(rect.inset(thin));
+
                 self.draw(inner, rect.inset(self.on.of(AROUND)), named((who, "card")));
+                self.card = outer;
                 self.behind = behind;
             }
 
@@ -1674,6 +1731,9 @@ impl<M: Clone> Pen<'_, '_, M> {
                 self.draw(inner, rect, who);
                 self.on.entered();
             }
+
+            Element::Paged(paged) => self.draw_a_page_of_a_strip(paged, rect, who),
+            Element::OneMark(list, inner) => self.draw_with_one_mark(list, inner, rect, who),
 
             Element::AboutBeside(inner) => {
                 let outer = std::mem::replace(&mut self.is_told_beside, true);
@@ -1989,6 +2049,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             takes: None,
             keeps: None,
             opens: None,
+            another: None,
             shuffled: None,
             among: None,
             is_a_link: false,
@@ -2097,6 +2158,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         let place = self.regions.len() - 1;
         let region = self.region.replace(place);
         let view = std::mem::replace(&mut self.view, rect);
+        let card = self.card.take();
         let outer = self.on.clip_within(rect);
 
         let lies_from = std::mem::replace(&mut self.lies_from, whole.y);
@@ -2110,6 +2172,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on.entered();
         self.lies_from = lies_from;
         self.on.clip_to(outer);
+        self.card = card;
         self.regions[place].bar = Bar::drawn(
             BarOf::Region(place),
             rect,
@@ -2676,6 +2739,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             takes: None,
             keeps: None,
             opens: None,
+            another: None,
             shuffled: None,
             among: None,
             is_a_link: false,
@@ -2734,7 +2798,13 @@ impl<M: Clone> Pen<'_, '_, M> {
         let is_on_what_is_raised = self.behind == wear.raised || is_opened;
         let stands_out = is_on_what_is_raised || self.behind == ground_of_a_card(&wear);
 
-        let (rest, over, ink) = match (button.is_main && can_be_pressed, is_an_icon) {
+        let (rest, over, ink) = match (button.is_main, is_an_icon) {
+            (true, _) if !can_be_pressed => {
+                let gone = mixed(wear.accent, self.behind, OFF);
+
+                (gone, gone, wear.on_accent)
+            }
+
             (true, _) => (
                 wear.accent,
                 mixed(wear.accent, wear.on_accent, OVER_THE_MAIN_ONE),
@@ -2756,7 +2826,11 @@ impl<M: Clone> Pen<'_, '_, M> {
             (false, false) => (wear.raised, wear.lifted, wear.text),
         };
 
-        let ink = if can_be_pressed { ink } else { wear.dim };
+        let ink = if can_be_pressed || button.is_main {
+            ink
+        } else {
+            wear.dim
+        };
 
         if rest != self.behind {
             self.on.fill(rect, rest, radius);
@@ -2980,7 +3054,8 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             (told, at, rect.right())
         } else {
-            let at = self.room_of_the_control(control, (name, about), before.is_some(), rect);
+            let at =
+                self.room_of_the_control((who, control), (name, about), before.is_some(), rect);
 
             (rect, at, at.x)
         };
@@ -3003,8 +3078,16 @@ impl<M: Clone> Pen<'_, '_, M> {
             (sign, pressed)
         });
 
+        let lines = lines_of_an_about(
+            about,
+            control,
+            before.is_some(),
+            rect.width,
+            self.on.measure,
+        );
+
         self.draw_told(
-            (name, about),
+            (name, about, &lines),
             told,
             before_at.map_or(ends, |(_, pressed)| pressed.x),
         );
@@ -3029,13 +3112,17 @@ impl<M: Clone> Pen<'_, '_, M> {
 
     fn room_of_the_control(
         &self,
-        control: &Setting<M>,
+        (who, control): (u64, &Setting<M>),
         (name, about): (&str, &str),
         has_a_sign_before: bool,
         rect: Rect,
     ) -> Rect {
         let measure = self.on.measure;
         let (mut wanted, tall) = size_of(control, measure);
+
+        if matches!(control, Setting::Chords { .. }) && self.look.striking == Some(who) {
+            wanted = wanted.max(wide_while_waiting(measure));
+        }
 
         if let Setting::Choice { options, .. } = control {
             let names = options.iter().map(|(name, _)| name.as_str());
@@ -3234,6 +3321,11 @@ impl<M: Clone> Pen<'_, '_, M> {
             Setting::Chords { chords, struck } => {
                 let chords: Vec<String> = chords.iter().map(ToString::to_string).collect();
                 let is_waiting = self.look.striking == Some(who);
+                let at = if is_waiting {
+                    at
+                } else {
+                    at.moved(self.on.of(AROUND_THE_KEYS), 0.0)
+                };
                 let radius = self.on.of(RADIUS);
 
                 let behind = self.light(who, at, (self.behind, self.behind), radius, !is_waiting);
@@ -3469,8 +3561,8 @@ impl<M: Clone> Pen<'_, '_, M> {
 
     fn draw_choices(&mut self, choices: &[Choice<M>], chosen: Option<usize>, rect: Rect, who: u64) {
         let radius = self.on.of(RADIUS);
-        let (raised, accent) = (self.on.wear.raised, self.on.wear.accent);
-        let on_accent = self.on.wear.on_accent;
+        let wear = *self.on.wear;
+        let tint = mixed(self.behind, wear.accent, CHOSEN_SHARE);
         let apart = self.on.of(1.0);
 
         for (place, (choice, part)) in choices
@@ -3483,20 +3575,18 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             let part = part.inset(apart);
 
-            if is_chosen {
-                self.on.fill(part, accent, radius);
-            }
-
             self.light_a_part(
                 (who, place),
                 part,
-                (self.behind, raised),
+                (self.behind, wear.raised),
                 radius,
                 if is_chosen { Touch::Rest } else { touch },
             );
+            self.on
+                .glow(("chosen option", who, place), part, tint, radius, is_chosen);
 
             let ink = if is_chosen {
-                Ink::of(on_accent, accent).bold()
+                Ink::of(wear.accent_ink, tint).bold()
             } else {
                 Ink::of(self.colour_of(choice.tone), self.behind)
             };
@@ -3518,7 +3608,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.ring(who, rect);
     }
 
-    fn draw_told(&mut self, (name, about): (&str, &str), rect: Rect, until: f32) {
+    fn draw_told(&mut self, (name, about, lines): (&str, &str, &[String]), rect: Rect, until: f32) {
         let wear = *self.on.wear;
         let width = (until - rect.x - self.on.of(ASIDE)).max(0.0);
         let row = Rect { width, ..rect };
@@ -3534,7 +3624,9 @@ impl<M: Clone> Pen<'_, '_, M> {
             return;
         }
 
-        let half = (rect.height / 2.0).round();
+        let further = tall_of_a_further_line(self.on.measure);
+        let more = lines.len().saturating_sub(1) as f32 * further;
+        let half = ((rect.height - more) / 2.0).round();
         let letters = (self.on.measure.plain.height + self.on.measure.small.height) / 2.0;
 
         let nearer = self
@@ -3551,15 +3643,26 @@ impl<M: Clone> Pen<'_, '_, M> {
             name,
             Ink::of(wear.text, self.behind),
         );
-        self.on.left(
-            Rect {
-                y: row.y + half - nearer,
-                height: half,
-                ..row
-            },
-            about,
-            Ink::of(wear.faint, self.behind).small(),
-        );
+
+        let first = Rect {
+            y: row.y + half - nearer,
+            height: half,
+            ..row
+        };
+        let ink = Ink::of(wear.faint, self.behind).small();
+
+        if lines.is_empty() {
+            self.on.left(first, about, ink);
+        }
+
+        for (place, line) in lines.iter().enumerate() {
+            let at = Rect {
+                y: first.y + place as f32 * further,
+                ..first
+            };
+
+            self.on.left(at, line, ink);
+        }
     }
 
     fn draw_typing(&mut self, typing: &Typing<M>, rect: Rect) {
@@ -3852,7 +3955,7 @@ impl<M: Clone> Pen<'_, '_, M> {
 
 pub fn around_of<M>(root: &Element<M>, around: (f32, f32)) -> (f32, f32) {
     if matches!(
-        root,
+        root.within_its_strip(),
         Element::Framed(_)
             | Element::Previews(_)
             | Element::Parted(_)
@@ -3992,9 +4095,13 @@ fn push_to_the_end(line: &mut [Rect], from: Option<usize>, within: Rect) {
     }
 }
 
-fn lines_of_prose(text: &Text, width: f32, measure: &Measure) -> Vec<String> {
-    wrapped(&text.text, width, MOST_LINES, |line| {
-        measure.width_as(text.size, text.is_bold, line)
+fn lines_of_prose(text: &Text, width: f32, measure: &Measure) -> Arc<[String]> {
+    measure.wrapped_as(Wrapping {
+        text: &text.text,
+        size: text.size,
+        is_bold: text.is_bold,
+        across: width,
+        most: MOST_LINES,
     })
 }
 
@@ -4121,6 +4228,62 @@ fn is_below_its_name<M>(
     least + beside > width
 }
 
+fn lines_of_an_about<M>(
+    about: &str,
+    control: &Setting<M>,
+    has_a_sign_before: bool,
+    width: f32,
+    measure: &Measure,
+) -> Arc<[String]> {
+    const MOST_LINES: usize = 3;
+
+    let keeps_its_size = matches!(
+        control,
+        Setting::Switch { .. }
+            | Setting::Turning { .. }
+            | Setting::Told(_)
+            | Setting::Slider { .. }
+            | Setting::Drops { .. }
+    );
+
+    if about.is_empty() || !keeps_its_size {
+        return Arc::default();
+    }
+
+    let before = if has_a_sign_before {
+        measure.of(UNDO + BEFORE_THE_TEXT)
+    } else {
+        0.0
+    };
+    let room = width - size_of(control, measure).0 - before - measure.of(ASIDE);
+
+    if measure.width_in(Size::Small, about) <= room {
+        return Arc::default();
+    }
+
+    measure.wrapped(Size::Small, about, room.max(1.0), MOST_LINES)
+}
+
+fn tall_of_a_further_line(measure: &Measure) -> f32 {
+    line_height(Size::Small, measure).round()
+}
+
+fn taller_for_an_about<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
+    let Element::Setting {
+        about,
+        control,
+        before,
+        ..
+    } = element.bare()
+    else {
+        return 0.0;
+    };
+
+    let lines = lines_of_an_about(about, control, before.is_some(), width, measure).len();
+
+    lines.saturating_sub(1) as f32 * tall_of_a_further_line(measure)
+}
+
 fn size_below<M>(control: &Setting<M>, width: f32, measure: &Measure) -> (f32, f32) {
     match control {
         Setting::Colours { options, more, .. } => {
@@ -4189,7 +4352,7 @@ fn size_of<M>(control: &Setting<M>, measure: &Measure) -> (f32, f32) {
 
         Setting::Chords { chords, .. } => {
             let chords: Vec<String> = chords.iter().map(ToString::to_string).collect();
-            let wanted = width_of_chords(&chords, measure) + measure.of(8.0);
+            let wanted = width_of_chords(&chords, measure) + measure.of(2.0 * AROUND_THE_KEYS);
 
             (wanted.max(measure.of(NARROWEST_CHORDS)), tall)
         }
@@ -4220,6 +4383,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Gliding(_, inner)
         | Element::Bare(inner)
         | Element::Turning(.., inner)
+        | Element::OneMark(_, inner)
         | Element::Stroked(_, inner)
         | Element::Steered(_, inner)
         | Element::Afloat(inner, _)
@@ -4231,6 +4395,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Ended(_, inner)
         | Element::Off(inner)
         | Element::Shuffled(.., inner) => wide(inner, measure),
+        Element::Paged(_) => f32::MAX,
 
         Element::Keyed(key, inner) => {
             let inner = wide(inner, measure);
@@ -4454,6 +4619,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         | Element::Bare(inner)
         | Element::Ruled(_, inner)
         | Element::Turning(.., inner)
+        | Element::OneMark(_, inner)
         | Element::Stroked(_, inner)
         | Element::Steered(_, inner)
         | Element::Afloat(inner, _)
@@ -4464,6 +4630,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         | Element::LookedAt(_, inner)
         | Element::Off(inner)
         | Element::Shuffled(.., inner) => tall(inner, width, measure),
+        Element::Paged(paged) => tall(&paged.inner, width, measure),
 
         Element::Ended(..) => row(forms::FIELD),
         Element::Tiles(..) => row(forms::TILE),
@@ -4550,9 +4717,14 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         }
 
         Element::Text(text) => line_height(text.size, measure),
-        Element::AsTallAs(as_tall, inner) => measure
-            .of(*as_tall)
-            .max(tall_of_its_letters(inner, measure)),
+
+        Element::AsTallAs(as_tall, inner) => {
+            let usual = measure
+                .of(*as_tall)
+                .max(tall_of_its_letters(inner, measure));
+
+            usual + taller_for_an_about(inner, width, measure)
+        }
 
         Element::Words(words) => {
             let (first, second) = lines_of_words(words, measure);
@@ -4596,7 +4768,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
             row(ROW)
         }
 
-        Element::Setting { .. } => row(TOLD_ROW),
+        Element::Setting { .. } => row(TOLD_ROW) + taller_for_an_about(element, width, measure),
         Element::Filling(_) => 0.0,
         Element::Drawn(Drawn { tall, .. }) => measure.of(*tall),
         Element::Picture(_, side) => measure.of(*side),
@@ -4845,6 +5017,10 @@ fn tall_unscrolled<M>(element: &Element<M>, width: f32, measure: &Measure) -> Op
 }
 
 pub fn stretches<M>(element: &Element<M>) -> bool {
+    if let Element::Paged(paged) = element {
+        return stretches(&paged.inner) || ends_with_free_room(&paged.inner);
+    }
+
     match element.bare() {
         Element::Scrolled(..)
         | Element::Framed(_)
@@ -4872,6 +5048,10 @@ pub fn stretches<M>(element: &Element<M>) -> bool {
 
         _ => false,
     }
+}
+
+fn ends_with_free_room<M>(element: &Element<M>) -> bool {
+    matches!(element.bare(), Element::Several(_, all) if matches!(all.last(), Some(Element::Spread)))
 }
 
 fn takes_what_is_left<M>(element: &Element<M>) -> bool {
@@ -5128,9 +5308,9 @@ mod tests {
     use std::{collections::HashMap, rc::Rc};
 
     use vde_theme::{Appearance, Theme, Wear};
-    use vde_widgets::{Icon, Measure, Moving, Rect, Ruler, Shape, Size, Sketch};
+    use vde_widgets::{Icon, Measure, Moving, Rect, Ruler, Shape, Size, Sketch, Tint};
 
-    use super::{Deed, Look, Page, in_two_lines, lines_of_prose, who_of_an_area};
+    use super::{Deed, Look, Page, Target, in_two_lines, lines_of_prose, who_of_an_area};
     use crate::{
         element::{
             Afloat, Area, Choice, Drawn, Element, Fold, Folded, Gathered, Ground, Item, Parted,
@@ -5306,11 +5486,46 @@ mod tests {
         assert_eq!((card.x - VIEW.x, VIEW.right() - card.right()), (8.0, 8.0));
     }
 
+    #[test]
+    fn a_shortcut_that_is_waited_for_leaves_the_sign_before_it_alone() {
+        let root = Element::setting(
+            "Copy",
+            "",
+            Setting::Chords {
+                chords: Vec::new(),
+                struck: Rc::new(|_| 1),
+            },
+            Some(2),
+        );
+        let (page, _) = drawn_within(&root, VIEW, 0.0);
+        let strikes = |target: &&Target<u8>| matches!(target.deed, Deed::Strike(_));
+
+        let who = page.targets.iter().find(strikes).unwrap().who;
+
+        let (page, shapes) = drawn_while((&root, VIEW, 0.0), Some(who));
+        let undo = page.targets.iter().find(|target| !strikes(target)).unwrap();
+        let accent = Tint::solid(Wear::of(Theme::of(Appearance::Dark)).accent);
+
+        let waited = shapes.iter().find_map(|shape| match shape {
+            Shape::Fill { rect, tint, .. } if *tint == accent => Some(*rect),
+            _ => None,
+        });
+
+        assert!(undo.rect.right() <= waited.unwrap().x);
+    }
+
     fn shapes_of(root: &Element<u8>) -> Vec<Shape> {
         drawn_within(root, VIEW, 0.0).1
     }
 
     fn drawn_within(root: &Element<u8>, view: Rect, scrolled: f32) -> (Page<u8>, Vec<Shape>) {
+        drawn_while((root, view, scrolled), None)
+    }
+
+    fn drawn_while(
+        (root, view, scrolled): (&Element<u8>, Rect, f32),
+        striking: Option<u64>,
+    ) -> (Page<u8>, Vec<Shape>) {
         let wear = Wear::of(Theme::of(Appearance::Dark));
         let measure = Measure::like(1.0, 8.0, 17.0);
 
@@ -5328,7 +5543,7 @@ mod tests {
                 focused: None,
                 is_led_by_keys: false,
                 held: None,
-                striking: None,
+                striking,
                 fields: &HashMap::new(),
                 editors: &HashMap::new(),
                 rows: &crate::editor::KeptRows::default(),
@@ -5613,6 +5828,28 @@ mod tests {
     }
 
     #[test]
+    fn what_a_switch_does_is_told_in_full_on_as_many_lines_as_it_needs() {
+        let about = "Takes longer, but old files cannot be recovered afterwards by anybody";
+        let root = Element::column(vec![
+            Element::setting(
+                "Overwrite existing data",
+                about,
+                Setting::Switch {
+                    is_on: false,
+                    turned: 1,
+                },
+                None,
+            ),
+            Element::button("Next", 2),
+        ]);
+        let next_at = |width| page_as_wide_as(&root, width).targets[1].rect.y;
+        let (wide, narrow) = (next_at(900.0), next_at(300.0));
+
+        assert!(narrow > wide, "{narrow} {wide}");
+        assert_eq!(wide, next_at(700.0));
+    }
+
+    #[test]
     fn choices_too_many_for_one_line_stand_in_even_lines_with_nothing_cut_off() {
         let rates = [
             "44.1", "48", "88.2", "96", "176.4", "192", "352.8", "384", "705.6", "768",
@@ -5650,6 +5887,22 @@ mod tests {
         };
 
         assert_eq!(page.scrolled_to(who, tall, 0.0), tall.y - VIEW.y);
+    }
+
+    #[test]
+    fn a_target_nearly_as_tall_as_its_view_is_shown_whole_with_less_room_around_it() {
+        let list = Element::column((0..40).map(item).collect());
+        let page = page(&list, 0.0);
+        let target = &page.targets[30];
+        let nearly = Rect {
+            height: VIEW.height - 6.0,
+            ..target.rect
+        };
+
+        let scrolled = page.scrolled_to(target.who, nearly, 16.0);
+
+        assert!(nearly.y - scrolled >= VIEW.y);
+        assert!(nearly.bottom() - scrolled <= VIEW.bottom());
     }
 
     #[test]
@@ -5889,8 +6142,8 @@ mod tests {
             lines_of_prose(&text, 240.0, &measure)
         };
 
-        assert_eq!(lines(false), ["the password for git.example"]);
-        assert_eq!(lines(true), ["the password for", "git.example"]);
+        assert_eq!(*lines(false), ["the password for git.example"]);
+        assert_eq!(*lines(true), ["the password for", "git.example"]);
     }
 
     #[test]

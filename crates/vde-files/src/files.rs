@@ -119,6 +119,7 @@ pub enum Message {
     Admin(Asking),
     Choose(Choice),
     Own(OwnAsked),
+    ShowsPasswords,
     Side(Siding),
     In(TabId, Box<Self>),
     NewTab,
@@ -156,6 +157,7 @@ pub struct Files {
     pub places: Rc<Places>,
     pub is_the_bin_full: bool,
     pub typed: Option<String>,
+    pub shows_passwords: bool,
     pub marked_below: Option<usize>,
     pub below: Arc<Below>,
     pub opening: Opening,
@@ -223,6 +225,7 @@ impl Files {
             places: Rc::default(),
             is_the_bin_full: false,
             typed: None,
+            shows_passwords: false,
             marked_below: None,
             below: Arc::default(),
             opening: Opening::default(),
@@ -1133,8 +1136,7 @@ impl Files {
             does(Icon::Copy, common::copy(), Deed::Take(false)).on(keys::COPY),
             does(Icon::Scissors, common::cut(), Deed::Take(true)).on(keys::CUT),
             does(Icon::Trash, words::menu_move_to_bin(), Deed::ThrowAway).on(keys::THROW_AWAY),
-            does(Icon::Trash, words::command_delete_for_good(), Deed::Delete)
-                .on(Chord::new(Modifiers::SHIFT, Key::Delete)),
+            does(Icon::Trash, words::command_delete_for_good(), Deed::Delete).on(keys::DELETE),
         ]);
         commands
     }
@@ -1420,6 +1422,7 @@ impl App for Files {
 
     fn leaf_turned(&mut self, name: &'static str, is_open: bool, desk: &mut Desk<Message>) {
         self.own.leaf_turned();
+        self.shows_passwords = false;
 
         match name {
             _ if is_open => {}
@@ -1565,6 +1568,7 @@ impl App for Files {
             Message::Do(deed) => self.does(deed, desk),
             Message::Packs(said) => self.packs(said, desk),
             Message::Own(asked) => self.own.update(asked, desk),
+            Message::ShowsPasswords => self.shows_passwords = !self.shows_passwords,
             Message::Side(siding) => self.side(siding, desk),
 
             Message::In(side, message) => {

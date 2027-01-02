@@ -14,6 +14,8 @@ use crate::{patience::Patience, signals::heard};
 pub(crate) const MANAGER: &str = "org.freedesktop.NetworkManager";
 pub(crate) const MANAGER_AT: &str = "/org/freedesktop/NetworkManager";
 
+const ALL_OF_IT: u32 = 4;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Link {
     #[default]
@@ -71,6 +73,12 @@ trait Manager {
 trait Device {
     #[zbus(property)]
     fn device_type(&self) -> zbus::Result<u32>;
+
+    #[zbus(property)]
+    fn ip4_connectivity(&self) -> zbus::Result<u32>;
+
+    #[zbus(property)]
+    fn ip6_connectivity(&self) -> zbus::Result<u32>;
 }
 
 #[proxy(
@@ -114,7 +122,6 @@ impl Network {
 
     async fn read(connection: &Connection) -> zbus::Result<Self> {
         const JOINING: u32 = 40;
-        const ALL_OF_IT: u32 = 4;
         const NOT_LOOKED: u32 = 0;
         const WIRELESS: &str = "802-11-wireless";
 
@@ -161,7 +168,8 @@ impl Network {
         Ok(Self {
             link,
             name: active.id().await?,
-            reaches_the_internet: matches!(manager.connectivity().await?, ALL_OF_IT | NOT_LOOKED),
+            reaches_the_internet: matches!(manager.connectivity().await?, ALL_OF_IT | NOT_LOOKED)
+                || a_tunnel_reaches_the_internet(connection, &manager).await,
             radios,
         })
     }
@@ -196,6 +204,31 @@ impl Radios {
             },
         }
     }
+}
+
+async fn a_tunnel_reaches_the_internet(
+    connection: &Connection,
+    manager: &ManagerProxy<'_>,
+) -> bool {
+    const A_WIREGUARD: u32 = 29;
+
+    for device in manager.devices().await.unwrap_or_default() {
+        let builder = DeviceProxy::builder(connection)
+            .path(device)
+            .cache_properties(CacheProperties::No);
+        let Ok(device) = builder.build().await else {
+            continue;
+        };
+
+        if device.device_type().await == Ok(A_WIREGUARD)
+            && (device.ip4_connectivity().await == Ok(ALL_OF_IT)
+                || device.ip6_connectivity().await == Ok(ALL_OF_IT))
+        {
+            return true;
+        }
+    }
+
+    false
 }
 
 fn follow(told: &impl Fn(Option<Network>) -> bool, patience: &mut Patience) -> ControlFlow<()> {

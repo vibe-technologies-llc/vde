@@ -11,6 +11,7 @@ use super::{
     springs::{By, Run},
     styles,
     surface::SurfaceId,
+    switching::whole_notches,
 };
 
 pub const CORNER_OF_A_DESK: i32 = 8;
@@ -23,6 +24,8 @@ const MIDDLE: u16 = 0x112;
 const ESCAPE: u16 = 1;
 const ENTER: u16 = 28;
 const SPACE: u16 = 57;
+const TAB: u16 = 15;
+const DELETE: u16 = 111;
 const ARROWS: [(u16, Edge); 4] = [
     (105, Edge::Left),
     (106, Edge::Right),
@@ -63,8 +66,9 @@ pub struct Overview {
     pace: f64,
     is_closing: bool,
     was_moving: bool,
-    chosen: Option<WindowId>,
+    pub(super) chosen: Option<WindowId>,
     is_close_pointed: bool,
+    scrolled_by: f64,
     pressed: Option<Pressed>,
     went: HashMap<WindowId, Rect>,
     glides: HashMap<WindowId, Glide>,
@@ -108,6 +112,7 @@ impl Overview {
             was_moving: true,
             chosen: None,
             is_close_pointed: false,
+            scrolled_by: 0.0,
             pressed: None,
             went: HashMap::new(),
             glides: HashMap::new(),
@@ -700,8 +705,8 @@ impl Shell {
     }
 
     pub(super) fn take_from_above(&mut self, window: WindowId) {
-        self.turns_away_from_what_waits();
         self.bring(window);
+        self.turns_away_from_what_waits();
         self.leave_the_overview();
     }
 
@@ -715,6 +720,9 @@ impl Shell {
         match (code, chosen) {
             (ESCAPE, _) => self.leave_the_overview(),
             (ENTER | SPACE, Some(window)) => self.take_from_above(window),
+            (ENTER, None) => self.leave_the_overview(),
+            (DELETE, Some(window)) => self.ask_to_close(window),
+            (TAB, _) => self.choose_after(chosen, self.seat.is_shift_held()),
 
             _ => {
                 let toward = ARROWS.into_iter().find(|(arrow, _)| *arrow == code);
@@ -723,6 +731,27 @@ impl Shell {
                     self.choose_beside(chosen, toward);
                 }
             }
+        }
+    }
+
+    fn choose_after(&mut self, chosen: Option<WindowId>, is_backwards: bool) {
+        let spots: Vec<Spot> = self.all_spots().collect();
+        let count = spots.len();
+
+        let at = spots
+            .iter()
+            .position(|spot| Some(spot.window) == chosen)
+            .map(|at| if is_backwards { at + count - 1 } else { at + 1 } % count)
+            .unwrap_or_else(|| {
+                if is_backwards {
+                    count.saturating_sub(1)
+                } else {
+                    0
+                }
+            });
+
+        if let Some(spot) = spots.get(at) {
+            self.choose_from_above(spot.window);
         }
     }
 
@@ -739,10 +768,33 @@ impl Shell {
                 .map(|(_, spot)| spot),
         };
 
-        if let (Some(next), Some(overview)) = (next, &mut self.overview) {
-            overview.chosen = Some(next.window);
+        if let Some(next) = next {
+            self.choose_from_above(next.window);
+        }
+    }
+
+    fn choose_from_above(&mut self, window: WindowId) {
+        if let Some(overview) = &mut self.overview {
+            overview.chosen = Some(window);
             overview.is_close_pointed = false;
             self.is_stale = true;
+        }
+    }
+
+    pub(super) fn scroll_the_desks(&mut self, notches: f64) {
+        let Some(overview) = &mut self.overview else {
+            return;
+        };
+        let whole = whole_notches(&mut overview.scrolled_by, notches);
+
+        for _ in 0..whole.unsigned_abs() {
+            self.step_the_desk(whole < 0, false);
+        }
+    }
+
+    pub(super) fn searches_from_above(&mut self, code: u16) {
+        if self.is_seen_from_above() && self.seat.writes_a_letter(code) {
+            self.search();
         }
     }
 }

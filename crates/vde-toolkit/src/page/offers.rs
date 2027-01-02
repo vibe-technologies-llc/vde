@@ -1,7 +1,7 @@
 use vde_core::Rgb;
 use vde_widgets::{Along, Glider, Icon, Ink, Measure, Rect, Size, Touch, mixed, named, options_in};
 
-use super::{ASIDE, Deed, LANE, Pen, RADIUS, line_height};
+use super::{ASIDE, CHOSEN_SHARE, Deed, LANE, Pen, RADIUS, line_height};
 use crate::{
     element::{Choice, DropDown, Offers, Said, Setting},
     heard::Label,
@@ -16,7 +16,6 @@ const SEEN_BY: f32 = 0.45;
 const BETWEEN_TABS: f32 = 2.0;
 const ROUND_A_TAB: f32 = 6.0;
 const ROUND_THE_TABS: f32 = 8.0;
-const CHOSEN_SHARE: f32 = 0.2;
 const PICTURE: f32 = 18.0;
 const AFTER_THE_PICTURE: f32 = 8.0;
 const CHEVRON: f32 = 13.0;
@@ -356,7 +355,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         let wear = *self.on.wear;
         let half = (rect.height / 2.0).round();
         let nearer = self.on.of(3.0);
-        let at = self.room_of_the_control(control, ("", ""), false, rect);
+        let at = self.room_of_the_control((who, control), ("", ""), false, rect);
 
         self.on.left(
             Rect {

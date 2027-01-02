@@ -8,7 +8,7 @@ use std::{
 };
 
 use vde_fetching::{
-    Checksum, ChecksumState, Clash, ClashAnswer, Event, Limits, Reason, Source, State,
+    Algorithm, Checksum, ChecksumState, Clash, ClashAnswer, Event, Limits, Reason, Source, State,
 };
 
 use crate::world::{Reply, Site, World, assert_same, noise};
@@ -22,6 +22,53 @@ fn sha256(bytes: &[u8]) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+fn metalink_with_pieces(
+    name: &str,
+    size: Option<usize>,
+    whole: bool,
+    piece_length: usize,
+    body: &[u8],
+    urls: &[String],
+) -> Source {
+    let mut text =
+        format!(r#"<metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="{name}">"#);
+
+    if let Some(size) = size {
+        text.push_str(&format!("<size>{size}</size>"));
+    }
+
+    if whole {
+        text.push_str(&format!(r#"<hash type="sha-256">{}</hash>"#, sha256(body)));
+    }
+
+    text.push_str(&format!(
+        r#"<pieces length="{piece_length}" type="sha-256">"#
+    ));
+
+    for chunk in body.chunks(piece_length) {
+        text.push_str(&format!("<hash>{}</hash>", sha256(chunk)));
+    }
+
+    text.push_str("</pieces>");
+
+    for (order, url) in urls.iter().enumerate() {
+        text.push_str(&format!(r#"<url priority="{}">{url}</url>"#, order + 1));
+    }
+
+    text.push_str("</file></metalink>");
+
+    Source::metalink(text.as_bytes())
+        .expect("a metalink")
+        .remove(0)
+}
+
+fn spoiled(body: &[u8], at: usize) -> Arc<Vec<u8>> {
+    let mut bytes = body.to_vec();
+
+    bytes[at] ^= 0xff;
+    Arc::new(bytes)
 }
 
 #[test]
@@ -475,4 +522,301 @@ fn details_show_the_parts_and_the_servers_while_it_loads() {
     );
     assert_eq!(details.finished_parts.len(), 3);
     assert_eq!(details.worked_parts.len(), 3);
+}
+
+#[test]
+fn a_spoiled_metalink_piece_is_loaded_again_alone() {
+    let piece = 512 * 1024;
+    let body = noise(4 * piece, 31);
+
+    let broken = spoiled(&body, piece + 17);
+    let spoiled_once = Arc::new(AtomicU32::new(0));
+    let site = Site::start({
+        let (body, broken, spoiled_once) = (body.clone(), broken.clone(), spoiled_once.clone());
+
+        move |request| {
+            let (start, end) = request.range().unwrap_or((0, Some(body.len())));
+            let end = end.unwrap_or(body.len());
+
+            let touches_piece = start < 2 * piece && end > piece;
+            let give = if touches_piece && spoiled_once.fetch_add(1, Ordering::Relaxed) == 0 {
+                &broken
+            } else {
+                &body
+            };
+
+            Reply::of(request, give, "\"a\"")
+        }
+    });
+    let source = metalink_with_pieces(
+        "atlas.bin",
+        Some(body.len()),
+        true,
+        piece,
+        &body,
+        &[format!("http://{}/x", site.address)],
+    );
+    let mut world = World::with(
+        Limits {
+            connections_by_server: 1,
+            ..Limits::default()
+        },
+        |_| {},
+    );
+
+    let id = world.add(source);
+    let path = world.finished(id);
+
+    assert_same(&path, &body);
+
+    assert!(matches!(
+        world.fetcher().details(id).expect("details").checksum,
+        ChecksumState::Matches(_)
+    ));
+
+    let requests = site.requests();
+    let ranges: Vec<_> = requests.iter().map(crate::world::Request::range).collect();
+
+    assert_eq!(
+        ranges,
+        [Some((0, None)), Some((piece, Some(2 * piece)))],
+        "{requests:?}"
+    );
+    assert_eq!(
+        site.sent.load(Ordering::Relaxed),
+        (body.len() + piece) as u64
+    );
+}
+
+#[test]
+fn a_metalink_without_a_size_or_whole_checksum_still_checks_pieces() {
+    let piece = 512 * 1024;
+    let body = noise(4 * piece, 32);
+
+    let broken = spoiled(&body, 2 * piece + 5);
+    let spoiled_once = Arc::new(AtomicU32::new(0));
+    let site = Site::start({
+        let (body, broken, spoiled_once) = (body.clone(), broken.clone(), spoiled_once.clone());
+
+        move |request| {
+            let (start, end) = request.range().unwrap_or((0, Some(body.len())));
+            let end = end.unwrap_or(body.len());
+
+            let touches_piece = start < 3 * piece && end > 2 * piece;
+            let give = if touches_piece && spoiled_once.fetch_add(1, Ordering::Relaxed) == 0 {
+                &broken
+            } else {
+                &body
+            };
+
+            Reply::of(request, give, "\"a\"")
+        }
+    });
+    let source = metalink_with_pieces(
+        "unsized.bin",
+        None,
+        false,
+        piece,
+        &body,
+        &[format!("http://{}/x", site.address)],
+    );
+    let mut world = World::new();
+
+    let id = world.add(source);
+    let path = world.finished(id);
+
+    assert_same(&path, &body);
+}
+
+#[test]
+fn a_mirror_that_always_spoils_a_piece_is_passed_over_for_another() {
+    let piece = 512 * 1024;
+    let body = noise(4 * piece, 33);
+
+    let broken = spoiled(&body, piece + 9);
+    let bad = Site::start({
+        let broken = broken.clone();
+
+        move |request| Reply::of(request, &broken, "\"bad\"")
+    });
+    let good = Site::start({
+        let body = body.clone();
+
+        move |request| Reply::of(request, &body, "\"good\"")
+    });
+
+    let source = metalink_with_pieces(
+        "mirrored.bin",
+        Some(body.len()),
+        true,
+        piece,
+        &body,
+        &[
+            format!("http://{}/x", bad.address),
+            format!("http://{}/x", good.address),
+        ],
+    );
+    let mut world = World::new();
+
+    let id = world.add(source);
+    let path = world.finished(id);
+
+    assert_same(&path, &body);
+
+    assert!(
+        good.requests()
+            .iter()
+            .any(|request| request.range() == Some((piece, Some(2 * piece)))),
+        "good mirror requests: {:?}",
+        good.requests()
+    );
+}
+
+#[test]
+fn a_piece_that_stays_wrong_ends_the_download_without_leaving_the_file() {
+    let piece = 512 * 1024;
+    let body = noise(4 * piece, 34);
+
+    let broken = spoiled(&body, 2 * piece + 3);
+    let site = Site::start({
+        let broken = broken.clone();
+
+        move |request| Reply::of(request, &broken, "\"bad\"")
+    });
+    let source = metalink_with_pieces(
+        "broken.bin",
+        Some(body.len()),
+        true,
+        piece,
+        &body,
+        &[format!("http://{}/x", site.address)],
+    );
+    let mut world = World::new();
+
+    let id = world.add(source);
+    let reason = world.failed(id);
+
+    assert_eq!(
+        reason,
+        Reason::PieceChecksumDiffers {
+            piece: 2,
+            algorithm: Algorithm::Sha256,
+        }
+    );
+    assert!(world.names().is_empty());
+}
+
+#[test]
+fn a_server_without_ranges_that_spoils_a_piece_once_reloads_whole_and_finishes() {
+    let piece = 512 * 1024;
+    let body = noise(4 * piece, 36);
+
+    let broken = spoiled(&body, piece + 7);
+    let site = Site::start({
+        let (body, broken) = (body.clone(), broken.clone());
+
+        move |request| {
+            let give = if request.number == 0 { &broken } else { &body };
+
+            Reply::whole(give.clone()).with("accept-ranges", "none")
+        }
+    });
+    let source = metalink_with_pieces(
+        "whole-once.bin",
+        Some(body.len()),
+        true,
+        piece,
+        &body,
+        &[format!("http://{}/whole", site.address)],
+    );
+    let mut world = World::new();
+
+    let id = world.add(source);
+    let path = world.finished(id);
+
+    assert_same(&path, &body);
+
+    assert_eq!(site.requests().len(), 2, "{:?}", site.requests());
+}
+
+#[test]
+fn a_server_without_ranges_that_always_spoils_a_piece_fails_with_piece_checksum() {
+    let piece = 512 * 1024;
+    let body = noise(4 * piece, 37);
+
+    let broken = spoiled(&body, 2 * piece + 11);
+    let site = Site::start({
+        let broken = broken.clone();
+
+        move |_| Reply::whole(broken.clone()).with("accept-ranges", "none")
+    });
+    let source = metalink_with_pieces(
+        "whole-broken.bin",
+        Some(body.len()),
+        true,
+        piece,
+        &body,
+        &[format!("http://{}/whole", site.address)],
+    );
+    let mut world = World::new();
+
+    let id = world.add(source);
+    let reason = world.failed(id);
+
+    assert_eq!(
+        reason,
+        Reason::PieceChecksumDiffers {
+            piece: 2,
+            algorithm: Algorithm::Sha256,
+        }
+    );
+    assert_eq!(site.requests().len(), 3, "{:?}", site.requests());
+    assert!(world.names().is_empty());
+}
+
+#[test]
+fn a_no_range_mirror_that_always_spoils_a_piece_falls_back_to_a_good_range_mirror() {
+    let piece = 512 * 1024;
+    let body = noise(4 * piece, 38);
+
+    let broken = spoiled(&body, piece + 13);
+    let bad = Site::start({
+        let broken = broken.clone();
+
+        move |_| Reply::whole(broken.clone()).with("accept-ranges", "none")
+    });
+    let good = Site::start({
+        let body = body.clone();
+
+        move |request| Reply::of(request, &body, "\"good\"")
+    });
+
+    let source = metalink_with_pieces(
+        "mixed-mirrors.bin",
+        Some(body.len()),
+        true,
+        piece,
+        &body,
+        &[
+            format!("http://{}/whole", bad.address),
+            format!("http://{}/x", good.address),
+        ],
+    );
+    let mut world = World::new();
+
+    let id = world.add(source);
+    let path = world.finished(id);
+
+    assert_same(&path, &body);
+
+    assert_eq!(bad.requests().len(), 1, "{:?}", bad.requests());
+    assert_eq!(
+        good.requests()
+            .iter()
+            .map(crate::world::Request::range)
+            .collect::<Vec<_>>(),
+        [Some((piece, Some(2 * piece)))],
+        "{:?}",
+        good.requests()
+    );
 }

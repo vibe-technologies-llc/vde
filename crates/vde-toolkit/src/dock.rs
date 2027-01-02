@@ -73,6 +73,7 @@ pub struct Tile<M> {
     pub count: Option<u32>,
     pub percent: Option<u8>,
     pub means: Option<M>,
+    pub another: Option<M>,
     pub menu: Option<Menus<M>>,
     pub shuffled: Option<Turned<M, Shuffle>>,
     pub peek: Option<Peek<M>>,

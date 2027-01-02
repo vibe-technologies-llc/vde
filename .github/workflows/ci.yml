@@ -43,8 +43,10 @@ jobs:
       - uses: taiki-e/install-action@v2.91.14
         with:
           tool: cargo-audit
-      - name: The lock file is up to date
-        run: cargo metadata --locked --format-version 1 > /dev/null
+      - name: The lock files are up to date
+        run: |
+          cargo metadata --locked --format-version 1 > /dev/null
+          cargo metadata --locked --format-version 1 --manifest-path phones/Cargo.toml > /dev/null
       - name: Advisories
         run: cargo xtask audit
 
@@ -84,3 +86,29 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
       - name: Test
         run: cargo xtask test
+
+  phones-bridge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Current stable Rust, for Android too
+        run: |
+          rustup update stable --no-self-update
+          rustup target add aarch64-linux-android x86_64-linux-android
+      - name: Nightly rustfmt
+        run: rustup toolchain install nightly --profile minimal --component rustfmt
+      - uses: taiki-e/install-action@v2.91.14
+        with:
+          tool: cargo-nextest
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: |
+            .
+            phones
+      - name: rust-formatter
+        run: cargo install --locked --git https://github.com/vibe-technologies-llc/rust-formatter rust-formatter
+      - name: Format, lint and test
+        run: cargo xtask phones
+      - name: The library for Android, with its Kotlin
+        run: cargo xtask phones-android

@@ -40,7 +40,12 @@ use wayland_server::{
     },
 };
 
-use super::{Shell, dragging::Offered, sandbox::Guest, surface::SurfaceId};
+use super::{
+    Shell,
+    dragging::Offered,
+    sandbox::{Guest, Visitor},
+    surface::SurfaceId,
+};
 
 const PRIMARY_SINCE: u32 = 2;
 const NOT_TO_BE_KEPT: &str = "x-kde-passwordManagerHint";
@@ -59,6 +64,8 @@ pub enum Shelf {
     Copied,
     Selected,
 }
+
+const SHELVES: [Shelf; 2] = [Shelf::Copied, Shelf::Selected];
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub enum Source {
@@ -278,12 +285,8 @@ impl Shell {
     }
 
     pub(super) fn offer_what_was_copied(&self) {
-        let Some(focused) = self.seat.typed_into.and_then(|id| self.surfaces.get(&id)) else {
-            return;
-        };
-
         for Known { device, reach } in &self.clipboard.devices {
-            if device.is_of(&focused.raw) && *reach == Reach::WithTheKeys {
+            if *reach == Reach::WithTheKeys && self.has_the_keys(device) {
                 self.offer_to(device, Shelf::Copied);
                 self.offer_to(device, Shelf::Selected);
             }
@@ -551,19 +554,29 @@ impl Shell {
 
     fn tell_of(&self, shelf: Shelf) {
         for Known { device, reach } in &self.clipboard.devices {
-            if self.is_told(device, *reach) {
+            if self.is_told(device, *reach, shelf) {
                 self.offer_to(device, shelf);
             }
         }
     }
 
-    fn is_told(&self, device: &Device, reach: Reach) -> bool {
-        reach == Reach::Always
-            || self
-                .seat
-                .typed_into
-                .and_then(|id| self.surfaces.get(&id))
-                .is_some_and(|surface| device.is_of(&surface.raw))
+    fn is_told(&self, device: &Device, reach: Reach, shelf: Shelf) -> bool {
+        let shows_its_own = || match device {
+            Device::Data(_) | Device::Primary(_) => false,
+            Device::Control(raw) => self.holds_what_it_copied(raw, shelf),
+            Device::OlderControl(raw) => self.holds_what_it_copied(raw, shelf),
+        };
+
+        reach == Reach::Always || self.has_the_keys(device) || shows_its_own()
+    }
+
+    fn has_the_keys(&self, device: &Device) -> bool {
+        match device {
+            Device::Data(raw) => self.is_typed_into(raw),
+            Device::Primary(raw) => self.is_typed_into(raw),
+            Device::Control(raw) => self.is_typed_into_elsewhere_too(raw),
+            Device::OlderControl(raw) => self.is_typed_into_elsewhere_too(raw),
+        }
     }
 
     fn is_handed_a_device(&mut self, device: Device, may: bool) {
@@ -573,7 +586,10 @@ impl Shell {
             Reach::WithTheKeys
         };
 
-        if !self.is_told(&device, reach) {
+        if !SHELVES
+            .into_iter()
+            .all(|shelf| self.is_told(&device, reach, shelf))
+        {
             device.shows_nothing();
         }
 
@@ -581,9 +597,10 @@ impl Shell {
     }
 
     fn is_known_now(&mut self, device: Device, reach: Reach) {
-        if self.is_told(&device, reach) {
-            self.offer_to(&device, Shelf::Copied);
-            self.offer_to(&device, Shelf::Selected);
+        for shelf in SHELVES {
+            if self.is_told(&device, reach, shelf) {
+                self.offer_to(&device, shelf);
+            }
         }
 
         self.clipboard.devices.push(Known { device, reach });
@@ -594,6 +611,28 @@ impl Shell {
             .typed_into
             .and_then(|id| self.surfaces.get(&id))
             .is_some_and(|surface| surface.raw.id().same_client_as(&device.id()))
+    }
+
+    fn is_typed_into_elsewhere_too(&self, control: &impl Resource) -> bool {
+        self.seat
+            .typed_into
+            .and_then(|id| self.surfaces.get(&id))
+            .is_some_and(|surface| are_of_one_process(control.client(), surface.raw.client()))
+    }
+
+    fn holds_what_it_copied(&self, control: &impl Resource, shelf: Shelf) -> bool {
+        self.clipboard
+            .shown_on(shelf)
+            .is_some_and(|source| are_of_one_process(control.client(), source.client()))
+    }
+
+    fn may_put_without_leave(&self, control: &impl Resource, shelf: Shelf) -> bool {
+        self.is_typed_into_elsewhere_too(control) || self.holds_what_it_copied(control, shelf)
+    }
+
+    fn may_read_without_leave(&self, offer: &impl Resource, source: &Source) -> bool {
+        self.is_typed_into_elsewhere_too(offer)
+            || are_of_one_process(offer.client(), source.client())
     }
 
     fn put_if_typed_into(&mut self, device: &impl Resource, shelf: Shelf, source: Option<Source>) {
@@ -611,7 +650,7 @@ impl Shell {
     fn is_given_no_more(&mut self, source: &Source) {
         self.clipboard.given.remove(source);
 
-        for shelf in [Shelf::Copied, Shelf::Selected] {
+        for shelf in SHELVES {
             if self.clipboard.on(shelf).as_ref() == Some(source) {
                 *self.clipboard.on(shelf) = None;
                 self.tell_of(shelf);
@@ -638,7 +677,7 @@ impl Shell {
     fn set_from_control(&mut self, shelf: Shelf, source: Option<Source>) -> bool {
         let is_gone = source.as_ref().is_some_and(|source| !source.is_there());
 
-        if self.is_locked() || is_gone {
+        if is_gone {
             return true;
         }
 
@@ -647,6 +686,14 @@ impl Shell {
             .is_some_and(|source| self.is_put_already(source))
         {
             return false;
+        }
+
+        if self.is_locked() {
+            if let Some(source) = source {
+                source.cancelled();
+            }
+
+            return true;
         }
 
         self.put_on(shelf, source);
@@ -659,6 +706,14 @@ impl Shell {
             source.send(mime_type, fd.as_fd());
         }
     }
+}
+
+fn are_of_one_process(one: Option<Client>, other: Option<Client>) -> bool {
+    let process = |client: &Client| client.get_data::<Visitor>()?.process;
+
+    one.zip(other).is_some_and(|(one, other)| {
+        one.id() == other.id() || process(&one).is_some_and(|known| process(&other) == Some(known))
+    })
 }
 
 fn written_down(text: &str, kind: &str, to: BorrowedFd<'_>) {
@@ -1004,7 +1059,7 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for Shell {
         let device = device.clone();
 
         shell.after_the_question::<ExtDataControlManagerV1>(client, move |shell, may| {
-            if !may && !shell.is_typed_into(&device) {
+            if !may && !shell.may_put_without_leave(&device, shelf) {
                 if let Some(source) = source {
                     source.cancelled();
                 }
@@ -1047,7 +1102,7 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for Shell {
         let device = device.clone();
 
         shell.after_the_question::<ZwlrDataControlManagerV1>(client, move |shell, may| {
-            if !may && !shell.is_typed_into(&device) {
+            if !may && !shell.may_put_without_leave(&device, shelf) {
                 if let Some(source) = source {
                     source.cancelled();
                 }
@@ -1094,7 +1149,8 @@ impl Dispatch<ExtDataControlOfferV1, Source> for Shell {
         _: &mut DataInit<'_, Self>,
     ) {
         if let ext_data_control_offer_v1::Request::Receive { mime_type, fd } = request
-            && (shell.lets::<ExtDataControlManagerV1>(client) || shell.is_typed_into(offer))
+            && (shell.lets::<ExtDataControlManagerV1>(client)
+                || shell.may_read_without_leave(offer, source))
         {
             shell.receive_from_control(source, mime_type, fd);
         }
@@ -1112,7 +1168,8 @@ impl Dispatch<ZwlrDataControlOfferV1, Source> for Shell {
         _: &mut DataInit<'_, Self>,
     ) {
         if let zwlr_data_control_offer_v1::Request::Receive { mime_type, fd } = request
-            && (shell.lets::<ZwlrDataControlManagerV1>(client) || shell.is_typed_into(offer))
+            && (shell.lets::<ZwlrDataControlManagerV1>(client)
+                || shell.may_read_without_leave(offer, source))
         {
             shell.receive_from_control(source, mime_type, fd);
         }

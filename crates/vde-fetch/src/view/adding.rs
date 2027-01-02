@@ -1,4 +1,4 @@
-use std::{rc::Rc, sync::Arc};
+use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 use vde_programs::{DrawnIcons, Kinds, WantedIcon};
 use vde_toolkit::{
@@ -56,7 +56,7 @@ pub fn dialog(app: &FetchApp, adding: &Adding) -> Dialog<Message> {
     Dialog {
         title: title.to_owned(),
         icon: Icon::Fetch,
-        view: Element::column(vec![body, saved_to(adding), answers(adding)]),
+        view: Element::column(vec![body, saved_to(app, adding), answers(adding)]),
         wide: wide * app.grown(),
         tall: AS_TALL_AS_WHAT_IT_HOLDS,
         closed: Message::PutsAway,
@@ -81,7 +81,7 @@ fn of_one(app: &FetchApp, adding: &Adding) -> View {
         adding
             .looked
             .first()
-            .map(|looked| found(&Pictures::of(app), looked, None)),
+            .map(|looked| found(&Pictures::of(app), looked, None, None)),
     );
     Element::column(all)
 }
@@ -110,14 +110,22 @@ fn of_several(app: &FetchApp, adding: &Adding) -> View {
     let pictures = Pictures::of(app);
     let (made, known) = (Rc::clone(&adding.looked), Rc::clone(&adding.looked));
 
+    let folders = Rc::new(
+        folders_of_each(app, adding)
+            .iter()
+            .map(|folder| name_of(folder))
+            .collect::<Vec<_>>(),
+    );
+
     let all = Element::Many(Many {
         count: adding.looked.len(),
         wide: None,
         tall: TALL,
         is_a_table: false,
         made: Rc::new(move |at| {
-            made.get(at)
-                .map_or(Element::Spread, |looked| found(&pictures, looked, Some(at)))
+            made.get(at).map_or(Element::Spread, |looked| {
+                found(&pictures, looked, Some(at), folders.get(at).cloned())
+            })
         }),
         picks: None,
         naming: None,
@@ -192,7 +200,7 @@ fn of_a_torrent(app: &FetchApp, adding: &Adding, torrent: &Looked) -> View {
     )
 }
 
-fn found(pictures: &Pictures, looked: &Looked, at: Option<usize>) -> View {
+fn found(pictures: &Pictures, looked: &Looked, at: Option<usize>, folder: Option<String>) -> View {
     let ending = name_in(&looked.link);
 
     let (name, told, tone, has_files) = match &looked.stand {
@@ -243,6 +251,7 @@ fn found(pictures: &Pictures, looked: &Looked, at: Option<usize>) -> View {
         fill(format!("found {}", looked.link), Element::text(name)),
         small(told, tone),
     ]);
+    row.extend(folder.map(|folder| small(folder, Tone::Faint)));
 
     Area {
         least: TALL,
@@ -252,9 +261,35 @@ fn found(pictures: &Pictures, looked: &Looked, at: Option<usize>) -> View {
     .into()
 }
 
-fn saved_to(adding: &Adding) -> View {
+fn folders_of_each(app: &FetchApp, adding: &Adding) -> Vec<PathBuf> {
+    if app.prefs.folders.is_empty() || adding.chosen.is_some() {
+        return Vec::new();
+    }
+
+    let usual = app.prefs.folder();
+    let all: Vec<PathBuf> = adding
+        .looked
+        .iter()
+        .map(|looked| app.goes_to_folder(adding, looked, &usual).folder)
+        .collect();
+
+    if all.windows(2).all(|pair| pair[0] == pair[1]) {
+        Vec::new()
+    } else {
+        all
+    }
+}
+
+fn saved_to(app: &FetchApp, adding: &Adding) -> View {
+    let (name, told) = if !folders_of_each(app, adding).is_empty() {
+        (words::by_kind().to_owned(), words::by_kind().to_owned())
+    } else {
+        let folder = app.shown_folder();
+
+        (name_of(&folder), folder.display().to_string())
+    };
     let folder = Element::Button(Button {
-        text: name_of(&adding.folder),
+        text: name,
         icon: Some(Icon::Folder),
         is_main: false,
         means: Some(Message::ChoosesWhereTo),
@@ -262,7 +297,7 @@ fn saved_to(adding: &Adding) -> View {
 
     Element::row(vec![
         small(words::save_to(), Tone::Faint),
-        folder.told(adding.folder.display().to_string()),
+        folder.told(told),
     ])
 }
 

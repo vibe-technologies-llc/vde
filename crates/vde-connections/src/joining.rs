@@ -653,7 +653,7 @@ impl Form {
         field: Field,
         takes_the_keys: bool,
     ) -> Element<M> {
-        let typing = Element::Typing(self.typing(field, takes_the_keys));
+        let typing = as_tall_as_a_password(Element::Typing(self.typing(field, takes_the_keys)));
 
         with_trouble(labelled(name, typing), self.trouble(field))
     }
@@ -661,7 +661,8 @@ impl Form {
     fn path<M: Clone + From<Asked> + 'static>(&self, name: &str, field: Field) -> Element<M> {
         let choose = Element::button(words::choose_a_file(), M::from(Asked::Choose(field)));
 
-        let typed = Element::row(vec![Element::Typing(self.typing(field, false)), choose]);
+        let typing = as_tall_as_a_password(Element::Typing(self.typing(field, false)));
+        let typed = Element::row(vec![typing, choose]);
 
         with_trouble(labelled(name, typed), self.trouble(field))
     }
@@ -767,6 +768,12 @@ fn drop_down<M: Clone + From<Asked> + 'static, T: Copy + PartialEq + 'static>(
         Element::as_tall_as(FIELD, drop),
     )
     .into()
+}
+
+fn as_tall_as_a_password<M>(typing: Element<M>) -> Element<M> {
+    const PASSWORD: f32 = 34.0;
+
+    Element::as_tall_as(PASSWORD, typing)
 }
 
 fn labelled<M>(name: &str, control: Element<M>) -> Element<M> {

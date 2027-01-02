@@ -44,12 +44,18 @@ impl<M> CardRow<M> {
 
     pub fn view(self) -> Element<M> {
         const BETWEEN: u16 = 12;
+        const AROUND_TWO_LINES: f32 = 5.0;
 
+        let around = if self.least < Self::TWO_LINES {
+            0.0
+        } else {
+            AROUND_TWO_LINES
+        };
         let room = Room {
             before: BEFORE,
             after: self.after,
-            above: 0.0,
-            below: 0.0,
+            above: around,
+            below: around,
         };
         let row = Element::from(Area {
             least: self.least,
@@ -222,11 +228,15 @@ pub fn fact<M>(name: &str, lead: Option<Element<M>>, value: impl Into<String>) -
 
     let value = bold_words(value, "");
     let line = lead.into_iter().chain([value]).collect();
+    let value = Element::from(Area {
+        least: LINE,
+        ..Area::of(
+            format!("value of {name}"),
+            Element::apart(AFTER_THE_LEAD, line),
+        )
+    });
 
-    Element::stacked(vec![
-        small(name, Tone::Faint),
-        Element::as_tall_as(LINE, Element::apart(AFTER_THE_LEAD, line)),
-    ])
+    Element::stacked(vec![small(name, Tone::Faint), value])
 }
 
 pub fn facts<M>(all: Vec<Element<M>>) -> Element<M> {

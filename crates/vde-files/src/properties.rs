@@ -155,6 +155,8 @@ pub fn dialog(files: &Files) -> Option<Dialog<Message>> {
         (words::properties_tab_permissions(), Tab::Permissions),
         (words::properties_tab_details(), Tab::Details),
     ];
+    let chosen = tabs.iter().position(|(_, tab)| *tab == shown.tab);
+
     let switcher = Element::Switcher(
         tabs.iter()
             .map(|(text, tab)| Choice {
@@ -163,7 +165,7 @@ pub fn dialog(files: &Files) -> Option<Dialog<Message>> {
                 means: Message::Do(Deed::Properties(Asked::Show(*tab))),
             })
             .collect(),
-        tabs.iter().position(|(_, tab)| *tab == shown.tab),
+        chosen,
     );
     let parts = match shown.tab {
         Tab::General => told.general(),
@@ -180,7 +182,11 @@ pub fn dialog(files: &Files) -> Option<Dialog<Message>> {
             Element::gap(10.0),
             switcher,
             Element::gap(10.0),
-            Element::scrolled(key, Element::close(parts)),
+            Element::tab_of(
+                format!("properties {}", files.doing.about.number),
+                (chosen.unwrap_or_default(), key.clone()),
+                Element::scrolled(key, Element::close(parts)),
+            ),
         ]),
         wide: WIDE,
         tall: 0.0,
@@ -1206,6 +1212,7 @@ mod tests {
             }
 
             Element::Scrolled(_, inner) => words(inner, into),
+            Element::Paged(paged) => words(&paged.inner, into),
             Element::Text(text) => into.push(text.text.clone()),
 
             Element::Setting {
@@ -1257,6 +1264,7 @@ mod tests {
             }
 
             Element::Scrolled(_, inner) => offers_of(inner, row),
+            Element::Paged(paged) => offers_of(&paged.inner, row),
 
             Element::Setting {
                 name,
@@ -1493,6 +1501,49 @@ mod tests {
     }
 
     #[test]
+    fn a_type_2_app_image_shows_its_source_and_version_in_properties() {
+        let scratch = Scratch::new("appimage");
+        let with_version = scratch.file(
+            "Draw.AppImage",
+            crate::squashfs::tests::Builder::new(crate::squashfs::tests::Kind::Gzip)
+                .file_in_fragment(
+                    "draw.desktop",
+                    "[Desktop Entry]\nType=Application\nName=Draw\nX-AppImage-Version=4.2.1\n",
+                )
+                .build(),
+            0o755,
+        );
+        let without_version = scratch.file(
+            "Plain.AppImage",
+            crate::squashfs::tests::Builder::new(crate::squashfs::tests::Kind::Zstd)
+                .file_in_fragment(
+                    "draw.desktop",
+                    "[Desktop Entry]\nType=Application\nVersion=1.5\nName=Draw\n",
+                )
+                .build(),
+            0o755,
+        );
+
+        let mut files = told_about(&scratch.0, &[with_version], &["application/x-executable"]);
+
+        let details = tab(&mut files, Tab::Details);
+
+        assert_eq!(row(&details, "Source"), Some("Source: AppImage"));
+        assert_eq!(row(&details, "Version"), Some("Version: 4.2.1"));
+
+        let mut files = told_about(
+            &scratch.0,
+            &[without_version],
+            &["application/x-executable"],
+        );
+
+        let details = tab(&mut files, Tab::Details);
+
+        assert_eq!(row(&details, "Source"), Some("Source: AppImage"));
+        assert_eq!(row(&details, "Version"), None);
+    }
+
+    #[test]
     fn a_link_says_where_it_points() {
         let scratch = Scratch::new("link");
         let file = scratch.file("real", "", 0o644);
@@ -1655,6 +1706,7 @@ mod tests {
         match element {
             Element::Several(_, all) | Element::Properties(all) => all.iter().find_map(group_list),
             Element::Scrolled(_, inner) => group_list(inner),
+            Element::Paged(paged) => group_list(&paged.inner),
             Element::Offering { name, about, .. } if name == "Group" => Some(about),
             _ => None,
         }

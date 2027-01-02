@@ -43,6 +43,7 @@ pub struct Start {
     pub command: Vec<OsString>,
     pub environment: Option<Vec<(OsString, OsString)>>,
     pub ticket: Option<u64>,
+    pub reaches: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -254,10 +255,13 @@ impl Start {
         });
         let ticket = self.ticket.map(|ticket| ticket.to_string());
 
+        let reaches = self.reaches.as_ref().map(|name| in_hex(OsStr::new(name)));
+
         format!(
-            "{words};{};{}",
+            "{words};{};{};{}",
             environment.unwrap_or_default(),
-            ticket.unwrap_or_default()
+            ticket.unwrap_or_default(),
+            reaches.unwrap_or_default()
         )
     }
 
@@ -287,6 +291,11 @@ impl Start {
             command: parts.collect(),
             environment,
             ticket: sections.next().and_then(|ticket| ticket.parse().ok()),
+            reaches: sections
+                .next()
+                .filter(|name| !name.is_empty())
+                .and_then(out_of_hex)
+                .and_then(|name| name.into_string().ok()),
         }
     }
 }
@@ -453,6 +462,7 @@ mod tests {
                 (OsString::from("LANG"), OsString::from("C; a=b")),
             ]),
             ticket: Some(9),
+            reaches: Some("lakehouse; 湖".to_owned()),
         };
 
         for asked in [Start::default(), start(None, &["htop"]), odd] {

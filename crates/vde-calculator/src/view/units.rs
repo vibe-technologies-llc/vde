@@ -18,20 +18,28 @@ const APART: f32 = 4.0;
 pub fn page(app: &Calculator) -> View {
     let (category, from, to) = app.category();
 
-    let mut parts = categories(app);
-
-    parts.extend([
-        Element::gap(APART),
+    let mut parts = vec![
         source(app, category, from),
         swap(),
         target(app, category, to),
-    ]);
+    ];
 
     parts.extend(others(app, category, from, to));
 
+    let mut all = categories(app);
+
+    all.extend([
+        Element::gap(APART),
+        Element::tab_of(
+            "categories",
+            (app.choices.category, app.choices.category.to_string()),
+            Element::Several(Way::Close, parts),
+        ),
+    ]);
+
     Element::scrolled(
         "units",
-        Element::around(10.0, 10.0, Element::Several(Way::Close, parts)),
+        Element::around(10.0, 10.0, Element::Several(Way::Close, all)),
     )
 }
 

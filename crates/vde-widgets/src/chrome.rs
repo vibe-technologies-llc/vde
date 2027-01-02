@@ -1471,10 +1471,10 @@ mod tests {
                 .filter_map(|shape| match shape {
                     Shape::Text { text, behind, .. } if text == "box" => {
                         assert_eq!(*behind, wear.colour_of(Hue::of_a_name("box")));
-                        Some(text.clone())
+                        Some(text.to_string())
                     }
 
-                    Shape::Text { text, .. } if text.contains("ssh") => Some(text.clone()),
+                    Shape::Text { text, .. } if text.contains("ssh") => Some(text.to_string()),
                     _ => None,
                 })
                 .collect()

@@ -18,8 +18,8 @@ Nothing decorates. Colour means something, movement says where a thing came from
 2. **Use what exists.** An element of `vde-toolkit` before a new one, a part it already has before a second one of the same kind. Two things
    that do the same look the same everywhere.
 3. **One accent, used little.** For what is chosen, what is on, the one main button and where the keys go. Never for decoration.
-4. **Depth is a shade, not a line.** Blocks are told apart by their ground. A line is drawn only between a head or foot and what scrolls, between a
-   sidebar and its page, and round what floats.
+4. **Depth is a shade, not a line.** Blocks are told apart by their ground. A line is drawn only between a head or foot and what scrolls, round the
+   page that lies beside a sidebar, and round what floats.
 5. **Compact, never cramped.** Rows are 34 high, bars are slim, and what is empty is left out, not shown greyed or with a dash.
 6. **Everything fits.** Long names end in "…", long lists scroll inside their card, and nothing is cut off, laid over something else or
    pushed out of its card. Try it with a very long name, a name in another script and text at 1.5 times its size.
@@ -66,7 +66,7 @@ States are mixed from these too:
   can be chosen from it is chosen instead. A button whose own list hangs below it only stays lit.
 - **Chosen or on:** the ground with 18 to 20 % of the accent, icon and text in `accent_ink`. A tile that is on has its icon on a filled dot.
 - **Has the keys:** a ring of 2 in `accent_ink`, 3 away from the thing. Only once the keyboard is used.
-- **Cannot be used now:** half way to the ground. Not shown at all if it can never be used on this computer.
+- **Cannot be used now:** half way to the ground, the main button as well: its ground and its words. Not shown at all if it can never be used on this computer.
 - **Needs heed:** a strip of the ground with 13 % of `warning`, its text in `warning`, and the button that settles it at the end.
 - **Dangerous:** `danger` on the text or icon of the last action, away from the others. The main button is never the one that destroys: the answer that deletes has the ground with 15 % of `danger`, 26 % when pointed at.
 
@@ -128,12 +128,19 @@ Lengths are in logical pixels at a scale of 1.
 | 7 to 8 | a row, a button, a field |
 | 5 to 6 | the smallest things: a chip, a key, a button inside a field |
 
-A corner within a corner is smaller by about the space between them. The line along the taskbar is half as strong as `line`. What floats has an outline of 1 in `line` and one soft shadow, both from
-`Sketch::card`. What does not float has neither.
+A corner within a corner is smaller by about the space between them. The line along the taskbar is half as strong as `line`. What floats has an outline of 1 in `line` and one soft shadow of 26 %, both from
+`Sketch::card`; a window casts the same. What does not float has neither.
 
 Arranged windows cast no shadow, as none lies over another. The one that is typed into is marked in `accent`: by a line of 2 around it, by a bar of
 3 along its top where there are no gaps, or by its name on 19 % of `accent`. The others are seen by 86 %, or 80 % without gaps. One alone has
 no gap, corner, line or mark. The line between two that is pointed at or held is 4 wide, in `accent`.
+
+A line is as high as its letters need, never less than the number given for it: `Measure::of` follows the scale of the window, not the size of the text, so what
+holds words takes its height from `Measure::letters` or is a least height (`Area::least`). The clipboard history and the emoji grow with the text
+up to 1.5, quick settings and a sidebar nobody resized up to 1.3. What scrolls is cut off inside the round corners of its card, never over them.
+
+Nothing is pushed off the taskbar. Names of apps make room first, then their tiles, then their icons go from 40 down to 16. On an upright one a clock that is too wide
+goes on in the next line, on a slim one with large text the date stands beside it.
 
 Scrollbars are thin (4, and 7 when pointed at), keep clear of what they scroll and are gone once left alone. Sliders and progress are
 thin rails, and lie flat.
@@ -187,6 +194,8 @@ thin rails, and lie flat.
   too small for a tone alone. The track of a switch turns 14 % towards its ink (6 % where the ink is the lighter one, as light is seen sooner), and its knob is 3 longer while it is held. Where the whole row turns a
   switch, the switch is lit from anywhere in the row.
 - **A switch** acts at once. There is no "Apply" where a change can simply be taken back.
+- **The picture of the displays** is changed as a draft: Reset and Apply stand at the end of the line below it only while it differs from what is set. What is dragged is drawn to
+  what is within 9 of it, casts a shadow and shows its landing place as an outline in the accent, with a line of 2 along the edge it shares with another. Let go, it glides there.
 - **A switch that asks a service first** (`Awaited`) stands where it is wished at once, with a busy sign before it (in the dot of a tile) and a word: "Turning on…". Then
   the truth takes its place. Where it fails, or nothing comes for 10 seconds (60 for a VPN), it goes back and the reason is said on its page or in its row. A tile says "Not turned on", with
   the reason in its hint. No page keeps such a state by hand.
@@ -195,15 +204,20 @@ thin rails, and lie flat.
 - **A box to tick** (`Element::Tick`) is for what is chosen now and done later, such as the files to unpack. It is ticked, not, or partly where only
   some of what it stands for is. In a row of a list it is pressed on its own and the row stays unchosen.
 - **What can be pressed or typed into is seen without looking for it.** On a card a button is `lifted`, and a field is `raised` with a thin `line` round it.
+- **The size of a window is told to its app in the lengths of this page**, the same at every scale of the screen, so that its layout does not hang on it.
 - **A page stays as wide as it is read with ease**, in the middle of a larger window (`Element::page`), so that a name and its switch stand together. Lists
   and tables of many columns take the whole width.
 - **A row says its whole sentence.** Options that lie side by side are as wide as their words, on a bar of 26 that is hardly seen, and the chosen one has the tint of what is chosen.
+- **Title bar and sidebar are one surface, and the page lies in it.** Both have the ground `bar`. The page is `ground` with a corner of 10 where the two meet, and its `line` runs along the top, round that
+  corner and down, never broken off. `Element::framed` draws it, and so does an `Area` of `Ground::Bar` that stands at
+  the left from the title bar to the foot, or at the right from a toolbar to the foot: then the corner is at the right. An app draws no line of its own there.
 - **A sidebar begins right below the title bar.** The name of each part of it (`Element::heading_of_a_side`) stands in the middle of a band that is as high as the toolbar beside it, the first as
   well as those further down, and its rows begin at the end of that band. So the first name is in line with the toolbar and the first row with the heads of the list, and nothing is empty above
   them. Where a field or a row is the first thing, it stands as far from the top as from the side.
 - **What is chosen in a sidebar is in sight**, however the page was reached. The toolkit scrolls to it as it changes.
 - **Buttons**: one main button at most, last in the row, named after what it does ("Connect"). The way out stands before it and is quiet ("Not now").
   The answers to a question stand together at the end of their row, on the right (`Element::answers`), in every dialog, popup and question.
+- **A foot that ends with a button** and begins with a field or a button is as far from the edge at both ends.
 - **Everything that asks looks the same** (`Prompt`, `Answered`, `Plea` of `vde-toolkit`): an administrator password, a permission, sharing the screen, the keyring, SSH and git, a file that
   exists, saving changes. From the top: a bar of 34 with a faint sign and what kind of question it is, and a cross; then who asks, its icon at 32 and 14 beside it the question in bold with a faint
   line below; then what belongs to it, 12 apart; and a foot on `bar`, with a line of `raised` above it. On the foot the answers lie at the right, 30 high, 8 apart and 10 from the edge, and a box to
@@ -212,6 +226,7 @@ thin rails, and lie flat.
   - While an answer is looked at, the main button shows that it works and the field keeps its dots. What went wrong is one line with a sign below the field, which has an edge of 2 in `danger`.
   - A password has an eye that shows it. "Caps Lock is on" is said before anything is wrong.
   - Enter gives the main answer and Escape the quiet one. Where an answer deletes, or cannot be taken back, the keys rest on Cancel from the start, with the ring seen.
+    The sign of what is destroyed stands beside the question (`Question::deletes`, and `Question::destroys` with a sign of its own), and its way out is always "Cancel".
   - Who asks is what the system knows of it, never what the app says of itself. Where nothing is known it is "An app".
 - **A menu** is for actions on the one thing it was opened on. Groups lie apart, keys stand at the end, dangerous ones come last. What ends something is
   in `danger`, what halts it in `warning`. Where no entry has an icon there is no room for one.
@@ -241,6 +256,8 @@ thin rails, and lie flat.
   the keys. Where a whole part cannot be had it says so in its middle, and offers what can.
 - **The end of a field** (`Element::ended`) is for what belongs to its text and is not typed: an ending, an eye that shows a password, a tick once it is repeated.
 - **Words that are collected** are keywords of 24, 6 apart (`Element::Keyword`), each pressed to be taken away. The hollow one at their end adds another.
+- **Facts** (`Element::Facts`) are names and what they are, on a raised ground without lines: the names faint, 16 beside them what they are.
+- **The line below the name of a setting** is told in full, on as many as three lines, and its row grows with it. It is never cut.
 - **Settings** of a program are a page of its own (`OwnSettings`), which follows the system until something in it is changed. A changed row has an arrow back.
 - **Panes** (`Element::halves`) part what is left by a thin line that is dragged, side by side or one above the other. With the keys the line shows a
   grip: the arrows move it, Home and End take it as far as it goes, and Enter gives it back its usual place, as a double click does.
@@ -268,6 +285,8 @@ thin rails, and lie flat.
   and a notice says when it is done. Leaving says what is not finished by its name.
 - **What is made in a folder in sight** tells how far it is on a card at the foot of that folder (`vde_compress::card`): its picture, its name, the percent and the time that is left, and "Cancel".
 - **What went wrong** is said where it happened, in one sentence and with what to do, and leaves what was typed as it was.
+- **An app that cannot start** is one notification with its name and icon: "FileZilla could not start", and below it what is missing. Nothing is said where the reason is not known.
+- **Power is always at the foot of the start menu.** The other buttons there are chosen in the settings.
 
 A right click opens a menu wherever something can be done. What a right click offers can be reached in another way as well.
 
@@ -278,10 +297,20 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 
 - Inside a window the toolkit moves things by springs (`Mover`): give a thing a lasting name and it glides, comes and goes by itself. There
   are no timers and no curves of one's own.
-- **Another page is there at once.** Another folder, place, tab, page of the settings or view takes the place of the former one in one picture (`Element::turning`): whole, in full strength and
-  where it belongs. It does not slide, rise or fade, and no row moves on its own. The sidebar, the toolbar, the heads of the columns and the foot stand still, also while a folder is empty or
-  still being read, and what was shown stays until the next is there. Only the control that was pressed glides to its new state. What arrives on its own, such as a picture that was just taken,
-  may come from somewhere (`Element::arriving`), a page never does.
+- **Another folder is there at once.** Another folder, place or view of the same list takes the place of the former one in one picture (`Element::turning`): whole, in full strength and
+  where it belongs. It does not slide, rise or fade, and no row moves on its own. This holds for Files, for Archives and for the dialogs that choose a file. The sidebar, the toolbar, the heads
+  of the columns and the foot stand still, also while a folder is empty or still being read, and what was shown stays until the next is there. What arrives on its own, such as a picture that
+  was just taken, may come from somewhere (`Element::arriving`).
+- **The parts of an app lie on a strip** (`Element::tab_of`). Tabs, what lies deeper behind a link and comes back with "Back", the steps of a guide, the settings of an app and the tabs of a
+  window lie side by side. The old and the new page move together as one strip, in the direction of what was pressed, for about 180 ms, and end softly. They are cut off at the edge of the page and
+  never seen through one another, and nothing is pale. A tab far away is as near as the next one. Meanwhile the mark of the chosen tab glides along (`Element::with_one_mark` where it is not one
+  control).
+- **Another entry of a sidebar comes a short way** (`Element::entry_of`): the old page is gone in the first picture, and the new one glides the last 24 into place, from below when it is further down
+  the list and from above when it is further up, in full strength from the first picture. A whole page height would rush every line past the eye for what is one step in a list. The
+  mark in the sidebar glides to the entry (`Element::with_one_mark` around what lies on the ground of the sidebar). An entry that is moved takes its mark along at once.
+- **What both pages have stands still.** A head that is the same on both, such as the name of a drive above its parts, lies outside of the strip, and so do the tabs themselves.
+- **Pressed in the middle, a strip goes on from where it is**, without a jump and without waiting for the first movement. What is pressed on the new page counts from the first picture. In Calm
+  and with less movement the page is simply there.
 - **What is behind a question holds still.** When a dialog or a prompt of the system opens, the window behind it does not move, fade, grow, darken or lose its
   colours. Only the question comes forward, in 170 ms, and goes back in 120 ms, in every style.
 - **What leaves never stands still.** It shrinks and fades by one curve, from the first refresh after it was closed to the last, and is never shown
@@ -300,9 +329,7 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
   turned off.
 - A window that gets another size is seen as it was until that has faded, which takes three pictures: Flow stretches both to where the window is by then, Depth and Hinge
   show each at its own size, so that no letter is ever squeezed. It is not moved before its program drew it anew, for a tenth of a second at most.
-- **What takes the place of another** (a page, a part, a folder, what was found) is there at once: the old one is gone in the same picture, and the new one can be read from
-  the first, a little pale, and glides the last 14 or 24 into place (`Element::turning`). It comes from the side it lies on: from below what is further down the list, from the
-  right what is deeper or the next part. Two pages are never seen through one another. While words are typed to search for, what is found is simply there.
+- While words are typed to search for, what is found is simply there.
 - **The pages of a card push one another** (`Quick::Arriving`), in a leaf of the panel and wherever else it is used: what is deeper or further along comes in from the right and what was
   there leaves to the left, and back the other way, side by side and never over one another. Meanwhile the card glides to its new height from the side that holds it to the panel.
   What is pressed on the new page counts from the first picture. In Calm the one is there in place of the other.
@@ -354,13 +381,17 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - Say what is and what it does for the person: "Turn on Wi-Fi to see networks."
 - Buttons are verbs. A question can be answered by the words on its buttons.
 - No sentence is written in the code. It lies in the catalogue of its crate, in English: [LANGUAGES.md](LANGUAGES.md) says how.
+- A number and its unit stay on one line ("43 °C", "47 MB/s"), wherever a text breaks.
+- A count on a badge ends at "99+". Where there is no room for it, it is "99", and a dot on what is narrower still.
 - Numbers as people write them: "68 %", "3 h 40 min", "From 20:00", in the person's own hours and dates.
 - Real names of programs, devices and fonts. Never a number, path or bus name where a name is known.
 
 ## Keys and reach
 
 - Everything is reached with the keyboard: Tab goes on, arrows move within, Enter does, Esc goes one step back and then closes.
-- What is opened to be typed in has the keys at once.
+- What is opened to be typed in has the keys at once. Where something was typed, Esc clears it first.
+- A second press that follows within a double click is taken as the same one where it would undo the first, as with an app that begins.
+- A search that has the keys keeps them, with its edge and its caret, while what lies beside it is pressed. Letters go on to it, and the arrows, Tab, Enter and Space go on from what was pressed.
 - Everything that is pressed is at least 28 high and as wide as it looks, up to the edge of the screen where it lies there.
 - Contrast is held by `Wear` (7 for text, 4.6 for quiet text). Mixing a tone by hand gives that up, so try it in light as well.
 
@@ -368,7 +399,7 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 
 - [ ] Built from elements of the toolkit; a new one is in the gallery too.
 - [ ] No colour, length or font of its own that is not from `Wear` and `Measure`.
-- [ ] Looked at in dark and light, with another accent, at 1, 1.25 and 2, and with text at 1.5.
+- [ ] Looked at in dark and light, with another accent, at 1, 1.25 and 2, and with text at 1.5. `VDE_PICTURED_AT=1.25` draws the pictures of the tests at that scale.
 - [ ] Looked at with nothing in it, with one thing, with very many, with very long names, while it works and after it failed.
 - [ ] Pointed at, held down, chosen, used with the keyboard alone.
 - [ ] Opened and closed while the pointer moved elsewhere.

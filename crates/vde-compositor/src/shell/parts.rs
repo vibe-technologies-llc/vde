@@ -451,8 +451,12 @@ impl Shell {
     }
 
     fn gets_the_keys(&self, part: &ShellPart) -> bool {
+        if self.is_turned_away_from(part.surface) {
+            return false;
+        }
+
         match part.station {
-            Station::Overlay => !self.is_turned_away_from(part.surface),
+            Station::Overlay => true,
             Station::Wallpaper
             | Station::Panel { .. }
             | Station::Level
@@ -882,7 +886,11 @@ impl Shell {
                 let screen = self.screen_named(&part.screen)?.area;
                 let room = layered.room(screen, self.free_for(part)?);
 
-                layered.area(room, Some(size)).origin
+                if self.asking.waits(id) {
+                    self.where_a_prompt_lies(id, size, room)
+                } else {
+                    layered.area(room, Some(size)).origin
+                }
             }
         })
     }

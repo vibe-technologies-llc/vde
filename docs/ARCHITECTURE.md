@@ -167,7 +167,8 @@ a window is told as the compositor tells it. Stopping one that runs without a wi
 what Escape says. Autostart is a file named after the program, and one that the person wrote is left as it is.
 
 **What was copied outlives its program**, and the compositor too: `vde-clipboard` reads it as soon as it is copied, gives it
-again once nobody else does, and shows what was copied before for Super+V. Older clipboard tools speak `wlr-data-control-v1` beside `ext-data-control-v1`, both kept from sandboxes and silent while the session is locked. A program that was not given the clipboard at any time, such as IntelliJ, which takes this way wherever it sees it, has it while it is typed into, as it would have the usual one. What a password manager marks as a secret is
+again once nobody else does, and shows what was copied before for Super+V. Older clipboard tools speak `wlr-data-control-v1` beside `ext-data-control-v1`, both kept from sandboxes and silent while the session is locked. A program that was not given the clipboard at any time, such as IntelliJ, which takes this way wherever it sees it, has it while it is typed into, as it would have the usual one,
+also where it copies over another connection than that of its window, as 1Password does: the process is what counts (`are_of_one_process`). What it copied itself it may see, replace and take back at any time, so that a password is gone from the clipboard when its manager says so. What a password manager marks as a secret is
 never read, and files that were cut are not offered twice. All of it is held in memory alone but what is pinned, which lies
 unencrypted in the state folder of the person, where nobody else can read it. A copied file is in the list at once; a few threads make its
 small picture and put it in afterwards, so that one on a slow drive holds up nothing that is copied after it. What is chosen is pasted by the compositor:
@@ -274,9 +275,14 @@ else waits for it, and what it showed last stays on the screen.
 
 **There is always a way out.** With logind in control the kernel no longer switches consoles, so the compositor
 hears Ctrl+Alt+F1 to F12 itself, and Ctrl+Alt+Backspace ends the session. Alt+Tab and the Super key are heard
-there too. While windows are switched nobody is typed into. The windows change at once with each
-press, and `vde-launcher` lays a list of them over the screen once Alt is held for longer than a moment.
-It only leaves room for their pictures and says where: the compositor draws the windows there itself, as they are at that
+there too.
+
+**Alt+Tab is led by the compositor and drawn by `vde-launcher`** (`shell/switching.rs`, `vde_switching_v1`). The list is there with the first
+press and the windows change only as the keys are let go, so a quick press never waits for the list to be drawn. Meanwhile nobody is typed into: Tab held down goes on
+and round, the arrows and the wheel lead through it, a click takes a window, Delete or the middle button closes one, Escape leaves. Alt+\` lists
+only the windows of the program in front, and Alt+Escape sends the window in front behind all others without a list. A window that
+closes leaves the list and the next one is chosen, one that opens joins it at its end. A window that waits for an answer to
+its dialog is not in it, as the dialog stands for both (`Desktop::is_kept_waiting`). The launcher only leaves room for the pictures and says where: the compositor draws the windows there itself, as they are at that
 moment, so none is copied and none is late.
 
 **It can be tried in a window.** `cargo xtask nested` builds the compositor with its feature `nested`. Then `vde-nested` stands in for
@@ -290,6 +296,11 @@ of it stands where the one inside does. That movement is told in pixels of the w
 came from, and the compositor turns and scales it as it does a place; what is not accelerated is only turned. All else is the compositor as it is. It is one more way to look, not a test of what only real screens do:
 planes, tearing, HDR, consoles and the machine's own login stay with `vm-test`, which is run before a merge.
 
+**It is used without a window.** `cargo xtask vm-try [scenario] [folder]` starts the same virtual machine without a window, reads lines such as `open vde-files`, `hold alt`,
+`tap tab 1`, `move 960 540 200`, `click left 1`, `plug 1280x800`, `picture name` and `film name 20` from a file or from `-`, and keeps the pictures as PNG in the folder. The pointer is drawn into
+them as a red cross, as it lies on a plane of its own. What the session says of its pace is in `/tmp/measures` there. So anything seen can be walked through by hand or by a script, without the desktop of the
+machine it runs on.
+
 **It is tried, not trusted.** `cargo xtask vm-test` runs a session in a virtual machine and kills every part in
 turn. Parts of the shell and programs die alone. A dead compositor is replaced, the shell's parts are started
 again and programs of the toolkit live on, but those that cannot connect anew are lost with it.
@@ -301,10 +312,15 @@ ask polkit, and `vde-consent` is where polkit asks the person: it shows what is 
 password to polkit's own helper. It is a process of its own that opens nothing until it is asked. A question that does not come from polkit
 itself is turned away unseen.
 
+**The login screen asks the settings of the machine for no path.** `/etc/environment` may say `PATH=$PATH:…`, which nothing expands, so both the login screen and
+a session are begun with the folders of the system in `PATH`, and the login screen with no others. Where `vde-dm` gives up all the same, `vde-dm-failed.service`
+brings the text console to the front, and a restart of `vde-dm` by itself (`RestartMode=direct`) does not.
+
 **A prompt leaves the rest of the desktop usable** (`vde_asking_v1.wait`, `App::waits_for_an_answer`, `shell/asking.rs`). It has the keys as it appears and
 keeps them from windows that open by themselves, so that no password is typed into one. A press on a window, the taskbar, Alt+Tab or the overview turns the
 keys to that window while the prompt stays above it; a press on the prompt takes them back, and it has them while no window is there to take them. What closes
-a launcher leaves a prompt alone; only the lock closes it. What is chosen in the clipboard history is pasted into the prompt when that has the keys.
+a launcher leaves a prompt alone; only the lock closes it. That goes for a prompt of any program that covers the screen to ask, such as the one about a program that hangs: its surface is as large as the
+screen, but takes the pointer only where its card lies (`Face::takes_input_at_its_cards`), by which the compositor also knows what is dragged by the bar and keeps it within the screen. What is chosen in the clipboard history is pasted into the prompt when that has the keys.
 Files of the machine itself are read and changed by `vde-helper`, which `pkexec` starts once the person agreed and which
 ends with the window that asked. It does what `vde-work` does for the window otherwise, and nothing else. It is started by
 root without the settings of anybody, so the one who asks names their language as it starts, and what it says of a failure is in that one. A path is
@@ -330,6 +346,27 @@ back. Files are weighed as `systemd-sysctl` does it: by name over all folders, t
 distributions ship, and where a later file says otherwise the page names it and nothing is written. What held before is noted in our file, and is given back where no other file
 says a value. Settings of each network are written for `all`, `default` and every one there is, and the weakest of them is what the page shows. `kexec` and BPF cannot be opened
 again before a restart, which the page says. Who else may trace, user namespaces and `kexec` are asked about first, as they stop programs or cannot be taken back.
+
+**Lockdown of the kernel is turned on by a unit of systemd, so neither the initramfs nor a boot loader is touched** (`guarding/lockdown.rs`, `guarding/unit.rs`). The errand
+carries one of three levels and nothing else. The helper writes `/etc/systemd/system/vde-lockdown.service`, whose text is fixed for each level and whose first line says that it
+is ours, hangs it into `sysinit.target.wants` and then tells the kernel, in that order: the kernel can be raised but never lowered, so what can fail and be taken back comes first. If the kernel
+refuses, the unit is put back as it was. The symlink is made by hand, the same one `systemctl enable` makes, so that it is taken back together with the file and needs no systemd that
+answers; the unit has an `[Install]` all the same, so that `systemctl disable` works. A file or symlink of that name that is not ours, a masked unit too, is never written over.
+Lowering takes the unit away or writes the lower level, and holds from the next start. `/run/vde/lockdown-lowered` remembers until then that the level in force came from us.
+
+- **Where it stands.** `DefaultDependencies=no`, before `systemd-modules-load`, `systemd-udevd`, its trigger and `local-fs-pre.target`, and after nothing, so it can close no circle. systemd
+  mounts securityfs itself before the first unit. `tee` writes the level from `StandardInputText=`, so there is no shell, and `grep` in `ExecCondition=` skips the unit where the kernel holds that
+  level or a higher one. It is wanted and not required, a failed write counts as none, and after ten seconds it is given up: it never holds up the start.
+- **What it does not hold.** The initramfs, and what systemd begins in the same moment. Lockdown looks at a module only while it is loaded, so those loaded before stay. Raised at once, it leaves
+  an unsigned driver working until the restart. At the next start the unit comes before modules of DKMS that lie on the disk, and they are refused, while those in the initramfs still load.
+  Which of the two a driver is cannot be told from outside, so the question says "probably".
+- **What is asked first.** Modules the kernel marks with `E` in `/sys/module/*/taint` bear no signature or one it does not trust, and are named. Hibernation is named where logind offers it. A
+  graphics driver among them, found by the cards of DRM and the PCI devices that draw, has a question of its own. It is asked about and not refused, as it may lie in the initramfs or drive
+  only the second card, and the way back is in the question.
+- **Who set it.** `lockdown=` on the command line, the kernel's build, or Secure Boot where the kernel was built to follow it. Nothing below that level is offered. A level nobody explains is told as
+  set by something else. Kernels may show the file although `lsm=` leaves lockdown out; then nothing is enforced, and the page calls it not supported.
+- **The way back.** If the computer no longer starts as wished, add `vde.lockdown=off` to the kernel's command line in the boot menu (in GRUB: `e`, the line that begins with `linux`, Ctrl+X). It skips
+  the unit for that start, the page says so, and Off takes it away for good. Where there is no boot menu, delete `/etc/systemd/system/sysinit.target.wants/vde-lockdown.service` from another system.
 
 **A program that holds a secret is closed to the others.** Once a password is typed into a program of the toolkit, or it
 holds the line to `vde-helper`, the kernel lets no other program of the same person read its memory or take its files.
@@ -460,7 +497,8 @@ ends with its screen, and one is there for every screen that comes.
 **The panel is told of windows, not shown them**: over `vde-shell-v1` it hears their titles, their programs and which
 is typed into, and may bring one up or put it away. A minimized window is kept as it was, and its program is asked
 for no more pictures until it is back.
-A window that wants to the front and has no token for it, or rings the bell, is marked there until it is looked at. The panel
+A window that wants to the front and has no token for it, or rings the bell, is marked there until it is looked at. So is one that
+opens by itself, without a token and from another program, while somebody types: it waits behind the window that is typed into (`window_it_would_interrupt`). The panel
 also hears which program keeps the screens lit.
 
 **Small pictures of windows are drawn by the compositor, never handed over.** A surface of the shell says where on itself each window
@@ -637,7 +675,10 @@ of `vde-files`), so that no package manager is started. That of RPM is SQLite an
 `vde-sqlite` reads only the pages that are asked for: the index of file names, and of each package that has one of that name its
 header, in which the whole path is compared (`rpm.rs`). The older forms of it, ndb and Berkeley DB, are not read. A program of a
 Snap is known by its entry or by the folder it lies in, before any package is asked, since `/snap/bin` only leads to `snap`
-itself; its version is what the snap says of itself.
+itself; its version is what the snap says of itself. A type 2 AppImage is never started or mounted to ask what it carries;
+instead, `squashfs.rs` works out where its ELF ends from its own headers and reads the `.desktop` entry inside the SquashFS
+behind it within fixed bounds on bytes read, links followed, and what each decompressor may yield, while a type 1 AppImage is
+told as AppImage without a version.
 
 **An archive is taken to be hostile** (`vde-packing`). Its names are cut into parts and any that would leave the folder refuse
 the whole archive. Everything is written below a descriptor of a new folder, with `openat2` that follows no link and goes no
@@ -691,6 +732,51 @@ asked and only when they are chosen. It opens `magnet:` links, torrents and Meta
 which the settings let them do under the default apps. Who turns it on is offered what they copy as well: `vde-clipboard`, which hears of every copy anyway,
 begins `vde-fetch --offer` for a link that ends like a file, and that process shows the notification and lives as long as it is there. `real.rs` tries the window with the real engine against a
 server and a second engine on this computer.
+
+- **One download can have a limit of its own**, set from its menu or its pane with the control of the limits of all, for several rows at once. It is the
+  engine's `Fetcher::limit`, kept in its list and told back in each row of the snapshot, so the window keeps no copy. Both limits hold, and the lower one rules.
+- **A kind of file can have a folder of its own** (`kinds.rs`, by the ending of the name). The folder is chosen when a download is added, by the name the looking
+  up told. One that is chosen by hand wins, a torrent of several files and what nobody has told a name of go to the usual folder. The engine's side makes the
+  folder, and where that fails saves to the usual one and says so.
+- **While something loads the computer does not sleep by itself** (`awake.rs`): `Inhibit` of `org.freedesktop.PowerManagement` on the session bus, which
+  vde-portal serves and which keeps no screen lit. A thread of its own asks, so a slow bus never holds up the window. It lets go a moment after the last one
+  that loads ends, so that a queue does not flicker, and the portal lets go by itself once the program has left the bus. Sharing, paused and failed downloads,
+  and those waiting for their turn or an hour, do not count.
+
+**Programs that speak aria2's JSON-RPC can hand their downloads to `vde-fetch`** (`rpc/`): browser extensions, scripts and front ends, by
+HTTP POST and by WebSocket with aria2's notifications, both at `/jsonrpc`. It is off until it is turned on in the settings, on port 6800
+unless another is chosen, and listens only while `vde-fetch` runs, with or without a window. It listens on 127.0.0.1 and ::1 and on nothing
+else, and there is no setting for that. The HTTP and the WebSocket are read by two small modules of its own, as little of either is needed.
+What is asked goes to the engine through `Served`, which `Fetches` requires, so the made-up engine answers the same calls. What is added
+stands in the list like any other download, with no dialog before it, and is answered with the shapes of aria2's manual.
+
+**Any web page can send a request to a port on this computer**, and that decides how it is guarded:
+
+- **The secret.** 128 random bits, made when it is first turned on, kept apart from the preferences in `vde/downloads.secret` in the state
+  folder, for its owner's eyes alone (0600), never logged, copied and made anew from the settings. Every `aria2.*` call needs it, each one
+  inside a `system.multicall` too, and it is compared in constant time. A wrong one is answered after a pause, only so many wait at once,
+  and the rest of that request is refused without being compared.
+- **Who asks.** `Host` must name the loopback with our port, so that a name rebound to 127.0.0.1 gets nowhere. A request with an `Origin`
+  is answered only if the origin is an extension of a browser. A web page and `null` are refused, WebSocket included, and so a front end
+  that is served as a web page does not work while the same one as an extension does. There is no GET with JSONP.
+- **How much.** The head, the body, a message in pieces, the depth and the length of a batch, the connections at once and the time of a
+  slow sender all have limits. What cannot be read is answered with an error and ends nothing.
+- **What a caller may choose** is not trusted further than its secret. `dir` is a folder the person has chosen in the settings, or lies in
+  the home folder, reached neither by `..` nor by a link that leads out of it, with no hidden part. `out` is a plain name that is not hidden
+  and that nothing has yet, and no file is ever written over. Only the links the window takes are taken, so no `file:` and no path. Cookies
+  of a `Cookie` header go to the host of the link alone. Options that run a program or change where logs, cookies or certificates are read
+  are not obeyed, as nothing is that is not named here. `changeGlobalOption` changes the limits of all and how many load at once.
+
+A gid is made from the number the engine knows a download by and the time it was added, so it stays across a restart. What a program
+removes is still told as `removed` until the program ends, and `purgeDownloadResult` takes what is finished or has failed off the person's
+list, with the files left where they are.
+
+**What is left out**, for the most part because the engine has no door for it: `user-agent` and every header but `Cookie` and `Referer`,
+`split` and `max-connection-per-server` for one download, web seeds given with `addTorrent`, `changeUri`, `dir` and `out` in
+`changeOption`, and the peer id, bitfield and choking of peers. `shutdown`, `forceShutdown` and `saveSession` are answered with an error.
+A limit for all is rounded up to whole megabytes a second, as the settings have no finer one. The options of a download that are honoured
+are `header`, `referer`, `dir`, `out`, `checksum`, `pause`, `select-file`, `http-user`, `http-passwd`, `max-download-limit` and
+`max-upload-limit`, beside the `position` of the call.
 
 **A picture is read the way it is meant** (`vde-picture`). It stands as the camera was held, and what a matrix profile,
 `cICP`, `gAMA` or `cHRM` says of its colours is brought into sRGB, clipped where sRGB ends; a profile of another kind is left
@@ -822,11 +908,40 @@ there. Nothing says beforehand that a hidden one is of that kind, so the person 
 only that is changed in what is kept. A wired connection with an account has no point in the air to be listed by, so it has a row of its own
 while a cable is in a port that nothing is joined on, and pressing it goes the same way. In the panel the row is on the page of the network, not on
 that of Wi-Fi, and a tile leads there while one waits. A WireGuard file is read as a file of a stranger: bounded in size and in what it may list, and its `PostUp`
-and like lines are never run. A new key and its public one are made by X25519 on `crypto-bigint` (`x25519.rs`). A saved tunnel is opened without its private key, which is
+and like lines are never run. One in a QR code is read from a picture, which is opened by the process that opens all pictures of strangers, and goes the same way. Shown as a
+code for a phone it holds the private key, which is asked of NetworkManager for that alone. A new key and its public one are made by X25519 on `crypto-bigint` (`x25519.rs`). A saved tunnel is opened without its private key, which is
 asked of NetworkManager only when the person asks to see it. A save asks for the kept keys and sends them all back, as NetworkManager keeps the old ones
 only where it is sent none at all (`kept_tunnel.rs`). Of a saved OpenVPN tunnel the settings change its name, servers, port, protocol, user name and
 password (`kept_openvpn.rs`). All else the plugin keeps of it, its certificates among it, goes back as it was read. A server written with a port or
 protocol of its own, as `host:443:tcp`, is shown and kept as it is written.
+
+**Whether a tunnel of WireGuard works is told by what came from its server** (`pulse.rs` of `vde-status`), as the kernel tells the last handshake to root alone and NetworkManager not at
+all. What the interface received is read from `/sys`, which takes no rights. While somebody looks, at the page of Settings or the quick settings, a packet for an address
+nobody has goes into the tunnel every 5 seconds, and a server that lives answers what it was sent within 10 even where it has nothing to say. Nothing for 15 seconds and it
+is told as silent. Since when a tunnel is on is the age of its address, which the kernel tells everybody. `Standing` in `vde-connections` makes one sentence of it, for the
+page, the panel and its tile. The address the world sees is not told: no one can say it but a stranger on the network, and VDE has none it would ask.
+
+**Nothing goes past a tunnel that blocks, because the kernel has no way for it** (`blocking.rs`). There is no firewall of VDE: a second profile beside the tunnel, a device of
+the kind `dummy` named `vde-guard`, holds rules of routing for IPv4 and IPv6, and NetworkManager puts them there as it puts any. They are, in this order: what WireGuard itself
+sealed, known by its mark, goes out as ever; what belongs inside and every question for a name go into the tunnel's own table or nowhere; the house, where it is let through,
+goes by the usual table without its way to the world; all else goes into the tunnel's table or is unreachable. A tunnel that drops only empties that table. The profile is kept by NetworkManager and is its own to turn on, so a tunnel that
+turns on by itself is blocked for as the computer starts, before any network is there and before anybody logged in. As it also brings a server of names that nobody has,
+behind the tunnel's own, a resolver is never left with that of the network alone.
+Being there is what says that a tunnel blocks. Where its tunnel is gone, the page offers to take it away, and turning the tunnel off always turns it off too.
+
+- A name cannot be asked while names go only through the tunnel, so that of the server is looked up as the block is switched on and its address is kept in the tunnel
+  (`pins.rs`), and looked up anew by "Connect again". What was changed in a tunnel for it is marked there and undone with it, and nothing else is.
+- **A program that ties itself to one network card goes past it where that card has a way**, which takes no rights on Linux since 5.7. This holds back what a program does without
+  thinking of it, and is no wall against one that means to get out.
+- Other tunnels may be on beside it, and only what they list goes into them. Names are then asked of the tunnel for everything alone.
+
+**`vde-consent` turns tunnels on and off as the networks change** (`keeper.rs`), since it is there for as long as the session. A network is trusted by its profile, and of those in the air only one with a password can be,
+as anybody can call an open one by the same name. Trust in a cable is trust in every cable that goes by the same profile. A place is trusted once every network in use there is. Where it is, a tunnel that turns on by itself steps aside, and its block with it, by a profile
+of NetworkManager that is never written down and ends with the program that asked for it. What the person switched by hand stays so until the next network. A page that wants a sign-in first is reached the same way: for
+five minutes, asked for in Settings, and no longer than Settings is open.
+
+Its leaks are looked for with a NetworkManager and a WireGuard peer of their own in namespaces of the kernel, which touch nothing of the machine:
+`cargo nextest run -p vde-status --run-ignored all -E 'test(/^leaks::(nothing|a_tunnel_follows)/)'`.
 
 **What a VPN asks for as it is turned on is asked by `vde-consent`**, which is NetworkManager's secret agent (`secret_agent.rs` of `vde-status`). It hears
 NetworkManager alone, by who owns its name, asks only where it may and only for what is missing, and a code with the words the server sent. What is
@@ -908,8 +1023,15 @@ each time it connects, ever less often. A mode stands where it was wished until 
 answer. A mode is offered only where the device tells of one: adaptive where it tells how strong that is, and off where it does not forbid it. Ears are told as the leading bud and the other one, and the
 bud that comes first among the batteries is taken for the one that leads.
 
-**Screens are arranged by dragging them.** One that is let go of lies against the nearest edge of another, so there is never a
-gap a pointer cannot cross or a part shown twice, and from then on all of them are written down by where they stand.
+**Screens are arranged in a draft.** What is dragged, or moved with the arrows, in the picture of the settings changes that draft alone, one screen after
+another, until Apply writes all places in one change. Then the same question is asked as after a new resolution, and what nobody says yes to goes back
+(`Screen::may_not_be_seen_as`, `Trial`). The draft is dropped where a screen comes, goes or gets another size, and as the page is left. A screen in the hand
+is where the hand is and is drawn to edges and lines that are near (`arranging.rs`); where it will land is marked.
+
+**Screens always hang together.** `mended` of `vde-core` takes the places that were wished and gives the nearest ones without an overlap and without a gap a pointer cannot
+cross: one that grew pushes the others on to the side they were, and those apart are moved up, all that touch as one. A corner alone is no way across. The
+picture in the settings and the compositor (`stood`) ask the same function, so what is shown is what comes. What is written stays as it was wished, so a screen that was unplugged or turned
+off between two others stands between them again once it is back.
 
 **A screen can show the same as another**, for talks or a television, and is then no part of the desktop: the shell does not know it,
 so no window, bar or `wl_output` is on it. Each `Monitor` has a `Stage` that says whose desktop it shows, at which scale and where on
@@ -1033,7 +1155,11 @@ lie does not change. How they are spread is worked out anew for every picture, w
 meanwhile, and those that stay glide to where they lie next. Each has its icon and title below it, which the compositor writes as it
 writes title bars, and those put away are among them, paler. A click or the keys take one, the cross on its corner or the middle
 button asks it to close, and one dragged onto a desktop goes there. Four fingers up open it and once more the
-menu, four fingers down leave.
+menu, four fingers down leave. Enter takes the window that is chosen, Tab goes through them, Delete closes one, the wheel goes through the desktops, and
+what is typed goes on in the search of the launcher. No key that leaves it reaches the window below.
+
+**A new window opens in the middle**, and where another of the same desktop begins there already, a title bar further down and to the
+right, until the screen ends; then from its top left corner on (`Desktop::place_for`).
 
 **The signs of the panel are one half of a plate**, the bell and the clock the other. It opens one surface with what plays, a tile for each radio, the night light and do not disturb,
 the loudness, the brightness, who is using the microphone and the battery. A tile is there only for what the computer has, and
@@ -1098,7 +1224,8 @@ one that turns back starts where it is, as fast as it is. `styles.rs` holds noth
 comes from and by which springs. What is cut is measured from outside its shadow, so that a card shows its shadow as soon as its edge is there, and a leaf
 of the panel knows the button it hangs on (`Hinge`) from the rectangle its popup was placed by. A program that is gone keeps
 its last picture until it has faded. So does a window that gets another size: its pieces from before (`Placed::is_former`) leave above it like those of a window
-that closed, drawn with the picture that `Graphics` kept back when one of another size came in its place. Under the hand nothing moves by itself, a screen is not lent to a game while
+that closed, drawn with the picture that `Graphics` kept back when one of another size came in its place. A window that grows or shrinks on its screen
+is seen on no other meanwhile (`Course::within`), until a hand carries it: then it is seen wherever it is carried. Under the hand nothing moves by itself, a screen is not lent to a game while
 something moves on it, and a locked screen shows nothing that was still leaving. The first and the last eighth of a fade are left out (`Look::is_seen_by`), as a
 spring creeps towards its end and what lies below would shine through for as long.
 
@@ -1143,10 +1270,17 @@ applications through `setsid --fork`, so it loses its parent at once. It is no p
 VDE stands above it that could make a helper of it.
 
 Between the two stands `vde-begin`, which asks the systemd of the person for a scope named after the application
-(`app-VDE-<application>-….scope`) and then becomes the program, so nothing of it stays. By that scope portals know who asks, lists of
+(`app-VDE-<application>-….scope`) and lets the program go on in it. By that scope portals know who asks, lists of
 processes put together what belongs together, and what the kernel or systemd ends for want of memory is that application alone. The scope
 ends with the session. Without systemd, or if it does not answer within half a second, the program starts all the same.
 Where a script is begun, its name is noted on the scope as an attribute the kernel keeps (`user.vde.script`), before the program runs (`begun.rs` in `vde-kin`).
+
+**An app that cannot start says so.** `vde-begin` runs the program as its child and sleeps until it ends, for five seconds at most. Then it leaves, and the program is nobody's
+child from there on. It asks for the bus while the child is made, so this costs no time. If the program ended with 126 or 127 in that time, the reason is looked for in the files and not in what the program
+wrote, which still goes to the journal untouched: the program behind a wrapper (`behind.rs` in `vde-kin`), whether it is for this processor, whether its loader and
+its interpreter are there, and what the loader of glibc lists as missing (as `ldd` asks it, which never runs the program). Only a reason that is found is told, in one notification, as
+`pkexec` and others end with the same numbers when somebody says no. The package of a library is named where the files of `pacman -F` or `pkgfile` are on the disk already.
+What is known before anything runs (no such program, not marked as executable) is an error of `vde-programs` and is said where the app was opened.
 
 **Keys go to one program**, that of the highest window, and to nobody while another console is shown. What was
 copied is offered to that program alone, and only it can copy. Its text goes from one program to the other
@@ -1251,6 +1385,18 @@ there is a change to see, no sooner than the other wants one, and a still screen
 are shared memory, read and written as a file, which needs no `unsafe`. What is filmed is told to the panel, where a click
 ends it.
 
+**A region of a screen is a source of its own, and nothing beside it reaches who looks.** `vde_regions_v1`, offered to VDE's own programs alone, makes a source
+for `ext-image-copy-capture-v1` of a screen, the size it had when the region was chosen and the part. The compositor draws that part into a buffer no larger than it, so
+the rest is never cut off but never there, and a region costs its share of the screen. Nor is the rest told of: the size is that of the region, the pointer is drawn into
+the picture and cannot be captured apart, as it would be told where it is, and a region of a screen that got another size or went is over rather than moved. What lies outside the
+picture counts for no change (`Areas` of `vde-vk`), and a request in which nothing changed is given back and goes on waiting (`goes_on_waiting`), so neither a
+picture nor the damage nor the moment says that something happened beside it. A program that says its whole window is new while only a part of it lies in the region is the
+exception: that counts as a change. The canvas of a region is lent to no other session, as it is known by what was drawn last.
+`vde-cast` shows the frame of a film around the region (`vde_film_frames_v1`) for as long as it is shared. "Allow without asking again" keeps the screen, its model, its size and
+the part, and asks anew once any of them is another. A pointer or a finger from afar is told places in the region and reaches no other, over D-Bus and over `ei`, whose one
+area is as large as the region (`Reached` in `remote.rs`). `vde-film` cuts its part out of the picture of the whole screen in the shader that makes the film, so
+no copy is saved there by a region, and glass at the edge keeps the blur it has on the screen.
+
 **Control from afar is worked by the compositor and parsed outside it.** A program asks `vde-portal` for it by the
 RemoteDesktop portal, and one question of `vde-consent` asks about the screen and the control together. What the program
 then says, over D-Bus or `ei`, is read by the portal, which speaks the server side of `ei` itself: `reis` reads a socket
@@ -1277,6 +1423,13 @@ has the keys. What the program was told as held is let go of there before it sto
 off. The panel says that the keys go elsewhere and stays over what fills a screen. A password field that an ordinary
 window brings up meanwhile is not noticed, as no window has the keys. With nothing captured each event of input costs
 one look at an empty list; a barrier that waits costs a few comparisons, and the way through the portal about 30 µs.
+
+**What is copied goes along only where the person ticked it.** A program asks by the Clipboard portal (`clipboard.rs` of `vde-portal`) before its session begins, and the question about
+the control or the input has a switch for it, which is off. What was ticked is kept beside what was allowed for good, and who was never asked is asked. A thread for each session
+holds the clipboard as any manager of it does (`ext_data_control_v1`, `SharedClipboard` of `vde-wayland`). The program hears which kinds there are, and the words themselves
+go over only as they are pasted, through pipes of the portal's, so that none of them outlives the session: ending it closes them, gives up what was copied from afar and leaves the compositor.
+What a password manager marked (`x-kde-passwordManagerHint`) looks like an empty clipboard to the program and cannot be read. Who pastes something from afar waits ten seconds for it at most, 32 may
+wait and 16 flow at once, and nothing that was silent for half a minute goes on.
 
 **A camera is read by a thread of its own, and let go of as soon as nobody looks.** `vde-camera` asks the camera portal, which hands it a
 PipeWire that shows cameras alone. One connection lists them with their sizes, rates and controls, another takes the pictures of the one in
@@ -1484,6 +1637,17 @@ A desktop begun by another display manager locks for such a person only if their
 back in; `vde-dm` tells the session whose password it checked.
 A home of homed is unlocked by `homectl` with the password before its session begins.
 
+**The same `getent` path serves polkit and Settings → People, without ever waiting on a silent directory.** Polkit expands `unix-group` itself and sends
+only `unix-user` numbers to `vde-consent` (`consent.rs` of `vde-status`); `vde-consent` ignores any other kind and offers nobody polkit did not name.
+The prompt opens at once with whoever is in `/etc/passwd` (and one's own valid `$USER`), or with the first number in words when none is, while a thread
+asks `getent` for the remaining numbers all at once within 2 s and merges them in order (oneself first, root last), switching from the initial choice only
+before the person has typed or picked. Settings → People opens with `/etc/passwd` and `/etc/group` at once, then fills in `systemd-homed` accounts from
+`getent -s systemd passwd` (even if they never logged in) and, where `nsswitch.conf` names another source, a bounded stream of `getent passwd` capped at
+100 login accounts within 2 s; system, dynamic and `nobody` accounts are never shown. Administrator membership comes from `/etc/group`, `getent group` for
+`wheel` and `sudo`, and `getent initgroups` for non-local accounts not already named there. Accounts outside `/etc/passwd` say where they come from and do
+not offer changes that AccountsService can only make to local files. Names and descriptions read from a directory are bounded and carry no control or
+direction characters.
+
 **A password that has run out is changed by the system's `passwd`**, which `vde-dm` has systemd run as its person, over pipes, once
 `unix_chkpwd` has said that the password is right and has run out. Each thing PAM asks is shown at the login screen in its own words and answered
 there, so PAM's rules hold and nothing of ours writes a password. The change lets nobody in: the person signs in with the new one, and the
@@ -1583,8 +1747,9 @@ vde-x11               bin: the window manager of programs that speak X11
 vde-lock, vde-settings  bins
   └── vde-status
         ├── vde-buds          what AirPods and headphones like them say and are told, as packets; no socket
-        └── vde-fido          security keys spoken with, and what they sign checked
-              └── vde-password      which of them open whose lock, as only root writes it
+        ├── vde-fido          security keys spoken with, and what they sign checked
+        │     └── vde-password      which of them open whose lock, as only root writes it
+        └── vde-password      (below)
 vde-dm, vde-greeter   bins
   ├── vde-greet           what they, and a session and `vde-dm`, say to each other, and the order it goes in
   └── vde-password        a password checked by PAM's helper, how long a guess must wait, who may log in
@@ -1616,13 +1781,21 @@ vde-compress          the dialog that asks how to compress, for vde-files and vd
   ├── vde-toolkit         (above)
   └── vde-work            what is done with files, and how far it is; no drawing
 vde-load              what runs and what it uses, from /proc and /sys, as programs
+  └── vde-traffic         what each socket of a person sends and receives, counted in the kernel; only vde-helper uses it
 vde-drives            drives and their parts through UDisks: made, resized, locked, written to and measured
 vde-status            sound and how it is played, network, Bluetooth, battery and missed notifications, as they change
 vde-search            what the start menu and the search find beside programs: sums, settings, files, commands, ways to leave
+vde-holds             containers, images, volumes and networks of Podman and Docker, seen and steered over their sockets; no window
+vde-faces             installed fonts understood, cached, inspected apart, installed, disabled via fontconfig and removed; no window
+vde-printing          printers, their jobs and their usual choices, seen and steered through CUPS over its socket; no window
 vde-sums              a sum as a person types it, with units, reckoned exactly where it can be; no drawing
 vde-sqlite            SQLite databases of other programs read, never written: a table whole, or a row and what an index has of a text;
                       for the cookies of Firefox in vde-fetch and the packages of RPM in vde-files
+vde-seeing            how far a coded film looks from its original, by XPSNR; no window, no decoding
 vde-fetching          downloads over HTTP and BitTorrent: queued, split over connections and mirrors, gone on with after a crash; no window
+vde-sky               places found, Open-Meteo forecasts, air quality and pollen fetched and cached, moon reckoned, and a day told in a sentence; no window
+  ├── vde-fetching        (above)
+  └── vde-words           (below)
 vde-words             the language that is spoken, its numbers and plurals, and the words crates share
   └── vde-words-build     Fluent catalogues turned into functions while a crate is built
 vde-dates             days and times in the words of the person's language, and when a night is warm
@@ -1633,6 +1806,7 @@ vde-programs          desktop entries, icon themes, starting programs
 vde-stream            PipeWire's own protocol: pictures handed to other programs and taken from cameras, and the sound graph heard and tuned
 vde-filming           a film written as it is made, for vde-film and vde-camera: what is heard coded in Opus beside the pictures
   └── vde-reel              MP4 written in parts, so that a film cut off still plays
+vde-tether            the sealed line between a phone and this computer: paired by a code, found again after every break; no window, no D-Bus
 vde-core              geometry, scale, colour, shared memory, secrets, how a program ends
   └── vde-color           the colours a picture says it is written in
 xtask                 the checks
@@ -1673,8 +1847,118 @@ the list, and a few more load. `vde-fetch` is its window.
   Sign-ins and cookies go to the server they were given for and to no other one after a redirect, and nobody is led from HTTPS to HTTP without being asked.
   Sign-ins are never written down.
 - **HTTP/1.1 and SOCKS are its own**, and so are magnet links, peers, trackers and the DHT. `examples/measure.rs` measures it against `aria2c` over loopback.
+- **A Metalink's pieces are checked one by one before the whole checksum.** Both RFC 5854 and Metalink 3 forms are read, taking the strongest known algorithm
+  and leaving out spoilt lists or those above `MOST_PIECES`. Wrong pieces are taken out of the journal and loaded again alone, from another mirror where there
+  is one; the same piece wrong three times ends the download.
 - **A torrent's pieces are checked before they count**, and a peer that gave a wrong one alone is not asked again. Peers are met encrypted first and openly if
   they know no encryption. Trackers of a private torrent are the only ones asked about it.
+- **Torrents of version 2 and of both versions (BEP 52)** go through the same board, files and swarm as the older ones. `file_tree.rs` reads the files, and
+  where a file does not fill its last piece, `Metainfo` lays padding behind it, so that a place in the torrent means the same in every version. Padding is never
+  asked for, written or counted in what a person sees. `merkle.rs` holds the trees of SHA-256 over blocks of 16 KiB, and `Sums` alone says whether a piece is
+  right: by SHA-1, by its tree, or by both where the torrent has both.
+  - *Two names.* `Identity` holds the SHA-1 name, the SHA-256 name or both. The second is cut to 20 bytes for handshakes, trackers and the DHT. A torrent of
+    both versions is looked for and met under either, and whoever is greeted by the older one and sets the bit for version 2 is answered by the newer one. The
+    journal and the list go by the older one where there is one, so that what was begun before version 2 was known goes on.
+  - *Layers.* The sums of the pieces lie outside the part that is hashed, so a magnet does not bring them. They are asked from peers in runs of 512, each with its
+    proof, and nothing is taken that does not lead to the root in the torrent. Who lies there is left. A piece that cannot be proven yet is not asked for, unless
+    the torrent has SHA-1 sums as well: then it loads by those, and the whole file must lead to its root in the end, or the download fails with
+    `TorrentHalvesDiffer`. What was learned is kept in the list with the torrent.
+  - *Asks of others* are answered up to 8192 sums at a time and 64 asks waiting, from the layers or, for blocks, from pieces that are had. What needs the disk
+    is told only to those who may load.
+  - *What is refused.* Halves that describe different files, sums that do not lead to their root, one root for two sizes, trees deeper than 32 folders, more than
+    a million files, and a tree that is not written in the one way bencode allows. Names follow `safe_name`, and those that fall together are kept apart. In
+    the list of downloads a torrent whose halves differ is read by its first half alone, as it was before.
+  - *The list of downloads* is marked `fetched4`. `tests/lists` holds a `fetched3` and a journal written by the code before it, `tests/torrents` the torrents
+    libtorrent tests itself with.
+  - *What is left.* A wrong piece is loaded again whole, although the sums of its blocks could tell which block was wrong. Others get the layer of a file only once
+    all of it is known. Links in a tree become empty files. `so=` in a magnet (BEP 53) is not read.
+- **Web seeds (`url-list` and `ws=`)** load whole pieces over the crate's own HTTP in byte ranges across file borders, through the same board and the same check as
+  peers, taking unbegun pieces until the end. A piece is summed in memory before
+  it is written, so that a lying seed never writes over what a peer gave. Only `http` and `https` addresses are kept, up to `MOST_WEB_SEEDS`, following the crate's redirect rules (no
+  downgrade from HTTPS, no other scheme, at most twenty hops, and local addresses handled the same way as any other HTTP download in the crate). A seed that
+  answers without ranges, with another size, 404 or a wrong piece is left aside for good; line trouble, 429 or 503 pauses it, honouring `Retry-After`, and it
+  never fails the torrent. What it loads counts under the download and global throttles, and as loaded but not as shared.
+- **Local service discovery (BEP 14)** announces non-private torrents over `239.192.152.143:6771` and, where a local interface carries IPv6,
+  `[ff15::efc0:988f]:6771`, with address reuse so several engines may listen on one computer and a random cookie so each passes over its own words. Announcements
+  go out only on non-loopback multicast interfaces when a torrent begins and then at most every five minutes, never more than once a minute, and stay off for
+  private torrents or when `share_with_strangers` or `find_local_peers` is false. Heard packets are bounded in length, checked for form, non-zero port and a
+  loaded info hash, rate-limited by the minute, and taken only at the sender's own address, which over IPv4 must be a private one.
+- **The DHT speaks both IPv4 and IPv6 (BEP 32)** through separate routing tables, peer stores and UDP sockets (the IPv6 one `IPV6_V6ONLY`, sharing the IPv4
+  port when free), and the incoming peer listener answers on both families on that same port. Meeting points are resolved for both families; lookups and
+  announcements run in both at once, honouring `want` (`n4`, `n6`, both or default by sender family) with 38-byte `nodes6` entries and 18-byte `values` over
+  IPv6. Replies carry the requester's packed address in `ip` (BEP 42), read-only senders (`ro: 1`, BEP 43) are kept out of the tables, tokens rotate and are
+  bound to the sender's address, unusable addresses (mapped IPv4, link-local, multicast, unspecified, port 0) are dropped, and table slots, peer-store slots and
+  query rate limits are capped per IPv4 host and per IPv6 `/64`. When IPv6 is unavailable or unreachable, IPv4 carries on silently without failing or logging;
+  because `[::]` binds on Linux even before a global address is configured, IPv6 that arrives later is used on the next lookup without a restart. Private
+  torrents never touch the DHT.
+
+## Containers
+
+`vde-holds` sees and steers containers, and knows no window. It is named for what a ship carries containers in, so that `vde-containers` stays free for the
+program that shows them. It speaks the HTTP interface that Docker defined and Podman serves too, over a Unix socket and never over TCP, with a small HTTP/1.1
+client of its own: no crate of Docker's and no async runtime. Calls block; whatever goes on is listened to on a thread of its own, and dropping the `Listening`
+closes its connection.
+
+- **`Places` offers the sockets that are there**, in this order: the person's Podman, what `DOCKER_HOST` names by `unix://`, the person's Docker, then the
+  system's Docker and Podman. An offer says before anyone connects whether the socket is root in all but name (`Reach`). A Podman that is installed with its
+  socket off is an offer too, and `podman.socket` is started only when asked.
+- **One connection per request**, and the lower of the daemon's version and ours, asked first. Fields that are unknown are passed over and missing ones are
+  `None`.
+- **Nothing from a socket is taken without a bound**: the head, a body, the depth and width of JSON, a line of a stream or of a log, and the time an answer
+  takes. Text for people passes no control characters on.
+- **Podman says some things its own way**, and both are read as one: a state that forbids a deed comes as 500, the numbers of a stopped container are refused,
+  an event of a volume has no id, and a log of a terminal is not framed.
+- **A container is made anew beside the old one**, which is renamed, stopped, and removed only once the new one runs; on any failure it is put back. What to
+  create is a pure function, `remade`, of the old container and its old image as inspected: everything is handed back, known or not, except what came of the
+  old image or was added by Podman itself. Podman's inspect in Docker's shape does not tell everything, so a container of a pod, one that maps its users in a
+  way of its own, or one with secrets is refused rather than quietly changed. It also leaves out that a health check's interval was switched off, which comes
+  back as the usual one.
+- **Events begin again after a break** from the last one that was heard. A daemon keeps only so many, so `Resumed` tells that what is shown should be listed
+  again.
+- **A shell inside is opened by `podman` or `docker` themselves** in `vde-terminal`, handed the socket; `vde-holds` finds out which shell is there.
+
+The stand-in daemon of its tests answers over a real socket. The ignored test in `tests/real_podman.rs` runs a Podman of its own, in a folder that it removes
+again, and never the person's.
+
+## Printers
+
+`vde-printing` sees and steers printers through CUPS, and knows no window. It speaks IPP 2.0 inside a small HTTP/1.1 client of its own, over the Unix socket
+`/run/cups/cups.sock` or another absolute path that `CUPS_SERVER` names, and never to a print service on another computer. Calls block; whatever goes on is
+listened to on a thread of its own and ends when its `Listening` is dropped. There is no async runtime beside the one `zbus` brings.
+
+- **IPP is encoded and read here**, not by the crate `ipp`. Of a collection with several values in one member, 8.0 of that crate loses what follows; it knows no
+  bound on depth or number, and dropping 100 000 nested collections overflows its stack. Here the body (16 MiB), the values, the depth (16), every text and the
+  time of an answer are bounded, control characters and those that turn a line around are taken out, and a value of the wrong kind costs only itself.
+- **Nothing fails where there is no CUPS**: lists are empty, and `service` tells one that is not installed from one that does not run. A socket that wakes it
+  counts as running. Starting or installing it is left out.
+- **Who may is decided by CUPS.** Every request names the person by `PeerCred`, which CUPS checks against the socket, so a member of its `SystemGroup` is never
+  asked for a password. Where that way is switched off, the certificate CUPS lays out for that group is shown instead. Any other refusal is `SignInNeeded`; the
+  crate neither asks for a password nor knows one. A person's own jobs, choices and default need no rights.
+- **What is usual has two owners.** `For::Me` writes `~/.cups/lpoptions`, which every program that prints through the library of CUPS reads. Only the words that
+  are replaced change there, also where they were written as options of a PPD; each other line, option and remark stays byte for byte, and the file is replaced
+  at once with its rights kept. `For::Everyone` asks CUPS. One's own goes before `/etc/cups/lpoptions`, which is read and never written, and that before the
+  service. `LPDEST` and `PRINTER` are not looked at.
+- **A choice of everyone is set twice**, as `lpadmin` does it: as an attribute, and as the default in the printer's PPD. CUPS answers with both, and its library
+  believes the last one for the sides, which is that of the PPD.
+- **A printer is added without a driver** (IPP Everywhere), never shared, by an address of `ipp`, `ipps` or `dnssd`. CUPS asks the printer itself meanwhile and
+  takes back one that it could not reach. A name that is taken is refused here first, because CUPS would change that printer and, on failure, remove it.
+- **CUPS cannot rename a printer.** `rename` changes what people call it. The name of the queue stays, and with it jobs, choices and what programs remember; a
+  program that shows the name of the queue goes on showing the old one.
+- **Printers around are found by Avahi, without rights.** CUPS looks only for an administrator and passes over what this computer itself announces, which is
+  where a USB printer behind `ipp-usb` stands. `look_as_cups_does` asks CUPS nevertheless, for printers that are plugged in and need a driver. Those are told
+  and not added. What Avahi told is added by its name, so that a new address of the printer breaks nothing; CUPS looks that name up by `nss-mdns`.
+- **News are asked for and not waited for**: CUPS answers `Get-Notifications` at once, whatever is asked. So a subscription is asked every 2 seconds while
+  things happen and every 5 at rest, which in a minute cost neither side 10 ms of processor time. The notifier over D-Bus would save that and tells everybody
+  on the system bus the names of all documents. Each time the last event already seen is asked for too, so that its absence tells of events lost or of a CUPS
+  that began again. As long as somebody listens, a CUPS that would end itself when idle stays awake.
+- **The job of another person** has no name and no owner where CUPS hides them, and is `Hidden`, not guessed at.
+- **Nothing of the person leaves the computer** but what CUPS sends to the printer. CUPS is told the name of their account and, for a test page, a title that the
+  caller words; the page itself has no words on it.
+
+The made-up CUPS of its tests answers over a real socket, from attributes written out in the tests and from `tests/bytes`, which CUPS 2.4.21 of Fedora 44 sent in
+a container; only the names of the account and of the computer were replaced. The ignored test in `tests/real_cups.rs` builds such a container from packages of
+the net, without a network of its own, and prints to the pretended printer that CUPS ships. It touches neither the print service nor the Podman of the person.
+Levels of ink and a printer on a USB cable were only tried against made-up answers.
 
 ## Sums
 
@@ -1710,6 +1994,38 @@ writes where its cursor is (`Desk::write_into`), and a digit or a bracket goes b
 person alone, written whole by a thread of its own. Only what was typed and how it was read are written down: the answers
 are reckoned again when it is read, on another thread, after the window is there.
 
+## Seeing
+
+`vde-seeing` measures how close a coded film looks to its original in planar YUV (4:2:0, 4:2:2 and 4:4:4, in 8, 10 and 12 bits), without opening a window, a
+file or a decoder. It takes pairs of pictures in order and reports a score by picture, over the whole film, as a single weighted number (luma weighted six to
+one against each colour plane), and for the lowest sliding seconds. Pictures that do not differ are told as `Equal` rather than an infinite number.
+
+XPSNR weights each block's squared error by how busy that block is in space and in time, so noise in flat or still parts counts far more than the same error in
+fine texture or fast motion, and scales its block size and high-pass filter with the picture's resolution and frame rate (held within 0.01 dB of FFmpeg's
+`xpsnr` filter). The whole-film number averages the root weighted error across pictures before taking decibels, never the decibels themselves. A higher number
+means less visible loss on the same film at the same resolution; it is not a scale across unrelated films, does not catch dropped or shifted frames, and does
+not account for HDR transfer curves or wide-gamut display tone mapping.
+
+## Weather
+
+`vde-sky` finds places, fetches and keeps forecasts from Open-Meteo, reckons the moon locally, converts units and turns a forecast into short sentences,
+without opening a window. It uses `vde-fetching`'s small `Requests` door (TLS, proxies, trust, size cap, timeout and cancellation) rather than an HTTP client
+of its own.
+
+- **What is sent to whom.** Nothing is sent automatically and no location is ever queried from the machine. Searching for a town waits for a pause in typing
+  (`SearchDebounce`, 300 ms) and sends only the typed text, the language code and `User-Agent: vde-sky/<version>` to `geocoding-api.open-meteo.com`. Fetching
+  a forecast or air quality rounds latitude and longitude to 0.1° (~11 km) before they leave the computer and sends only those rounded coordinates, the fixed
+  metric variable list and `User-Agent: vde-sky/<version>` to `api.open-meteo.com` and `air-quality-api.open-meteo.com`.
+- **Units and time.** Open-Meteo is always asked in one fixed metric set (°C, km/h, mm/cm), and `Units` converts for display (°C/°F, km/h, mph, m/s, kn;
+  mm/cm/in) with a default from `LC_MEASUREMENT` as `vde-words` knows the region. Local timestamps are resolved in the place's IANA time zone so fall-back
+  ambiguous hours stay distinct, spring-forward gaps do not fail, and polar days without sunrise or sunset yield `None`.
+- **Cache and pace.** The last answer for each rounded place lies in `$XDG_CACHE_HOME/vde/sky` in a versioned, CRC32-checked `postcard` file (at most 512 KiB
+  each, 64 places kept), written to a temporary file, synced and renamed so a crash never leaves half a file, and validated on read as if a stranger wrote it.
+  `RefreshPolicy` waits at least 30 minutes between automatic fetches (sooner only when asked), backs off exponentially after failures (1 minute up to 30 minutes,
+  honouring `Retry-After`), and asks nothing while offline.
+- **Sentences and moon.** `describe_now`, `describe_part`, `day_parts` and `describe_day` are pure functions over named thresholds using `vde-sky`'s Fluent
+  catalogue. `moon_at` computes moon phase and illumination locally from the timestamp.
+
 ## Drives
 
 `vde-drives` does what `vde-disks` shows. UDisks does the work and asks for permission. Nothing in it is run as root by VDE.
@@ -1726,6 +2042,19 @@ followed through `holders` in `/sys/class/block` (`machine.rs`).
   told of it is true for slow sticks as well. An image that is saved leaves out what is empty, and says how much could not be read.
 - **A disc that starts nothing as it is**, such as that of Windows, is put onto a stick file by file (`starting.rs`): one FAT32 part, from which UEFI starts. What is larger than 4 GiB
   is split into `install.swm`, `install2.swm` and so on (`wim.rs`), which setup reads by itself. Computers without UEFI do not start from it.
+- **A setup that is packed as one piece** larger than 4 GiB (`install.esd`) cannot be split. The stick then gets two parts: a FAT32 one with what starts (all but `sources`, and `sources/boot.wim`), and
+  one of NTFS, or exFAT where NTFS cannot be made, with the whole disc, where setup looks for its files. Windows sees the second part of a stick since 10 (1703).
+- **A part is moved** (`moving.rs`) by carrying its bytes and then changing where its entry in the table begins (`layout.rs`: GPT with both its copies, and the four parts of an MBR), as UDisks would make it
+  anew and wipe it. Identity, name and kind stay. It goes in pieces no longer than the way it moves, each written out, read back and then noted, so a piece that was cut off can be done once
+  more. So a move over itself that is cut off goes on from the note in `~/.local/state/vde/drives/moves`, and the page of the drive offers that and nothing else with its parts. While
+  the old place is still whole it begins again instead, as another program may have written there since. Such a move cannot be stopped. One to a place wholly
+  beside the old one leaves the old one as it was until the table is changed, and can. Meanwhile the table never names a place that looks whole and is not: onwards it is changed first, back last. A move is done only
+  once the kernel and UDisks both say that the part lies at its new place, as what is written at the old one would be lost. Files of Windows are told where they begin now. Every part of the drive is closed for it, so a drive the system runs from offers no move, nor does a part within a part.
+- **A drive erases itself** by its own command (`erasing.rs`): ATA Secure Erase, NVMe Format and NVMe Sanitize, through UDisks. Only what the drive says it can is offered, never for a drive
+  that is plugged in from outside, as what lies between may not pass it on, and never where other drives of the list are in the same device, as it would take them along. Its name is typed each time, also when it
+  is empty. What the drive says of how long it takes is told, and what a power cut does: ATA may leave it locked, Format has to be done again, Sanitize goes on by itself.
+- **How fast a drive writes** is measured after reading, in a file without a name (`O_TMPFILE`, or one whose name is taken away at once) on a part that is mounted and may be written to, past the
+  memory (`O_DIRECT`), with bytes that cannot be squeezed: a quarter of what is free, 1 GiB and eight seconds at most. Where nothing is mounted only reading is measured.
 - **Permission is asked once.** Entries in `fstab` and `crypttab` are only touched, which UDisks asks for separately, when a part has one there. Otherwise a part
   is closed and locked first and then emptied.
 - **What was begun belongs to the process and not to the window** (`bench.rs` of `vde-disks`). It holds the process open once the window is closed, is told to the
@@ -1757,6 +2086,22 @@ is told by its driver, and where it tells nothing, by adding up what each progra
   own processes alone, as the kernel keeps the rest to itself.
 - **Graphics** come from the `drm-` lines of `fdinfo`: the busiest engine of a card counts. Which files of a process are a card is looked up a moment after it is first
   seen and every 16th time after, as that is the slow part. NVIDIA's own driver tells nothing there.
+- **The network of each app** is counted in the kernel (`vde-traffic`), as nothing that may be read without root is honest: `tcp_info` knows no UDP, so no QUIC, calls or
+  games, and forgets a connection as it closes. Two programs of 40 steps (eBPF, `cgroup_skb`) hang at the slice of the one who asks and add the length of each packet to a table, by the
+  group and the cookie of its socket. They are written step by step in `program.rs` and loaded by `aya`, so neither C nor a compiler for BPF is needed. They read no packet, change none, and see
+  nothing of other people or of services of the system, as those are in other slices. TCP and UDP, both kinds of addresses and connections of milliseconds are counted, as IP packets are long
+  (so with their headers, a few in a hundred more than what was in them). What stays within the computer is left out. Through a VPN an app counts once, as what it gave to it.
+  - **Who may** is a line in `/etc/vde/network-of-apps`, which `vde-helper network-access` writes once an administrator agreed (the switch on the page of the network). `vde-helper network` then needs no
+    password: it is told who asks by `pkexec`, looks them up there, takes no word from them, and ends on any. Once it counts it holds one right alone, `CAP_BPF`.
+  - **It counts only while it is looked at**: on the page of all processes or of an app, on that of the network, or with the list sorted by it. Ten seconds after that, and at once as
+    the window is put away, its pipe closes, the helper ends, and the kernel lets go of the two programs with it. At rest there is nothing.
+  - **A socket is given to its process** by `vde-load`: the only one of its group, else the one that holds it (`sock_diag` tells cookie and number, `/proc/<pid>/fd` who has it), looked for
+    once as a socket is first seen and only among the processes of that group. What was closed before anybody looked goes to the process of that group that moves most, so the sum of an
+    app is exact and only its split over its processes can be off. Processes of others show "–", as with disks.
+  - **What it costs**, measured in a virtual machine: 0.16 to 0.4 µs for each packet the card hands up. At 125 MB/s over TCP, whose packets come merged, that is 2.3 ms of a second, and 0.1 ms more for the
+    helper (1 ms with 300 sockets). Datagrams of 1.5 kB that nothing merges take 14 ms at that speed, and less than 10 below 85 MB/s. A packet socket took 22 to 72 ms for the
+    same TCP, and would have had to read the heads of everybody's packets.
+  - `cargo xtask traffic-test` tries it in a virtual machine with a network that is made up, and refuses to run elsewhere.
 - **A process is a number and when it began.** It is ended, paused and given a priority through a pidfd that was opened and then compared with that, so a number
   that was given to another process is never hit.
 - **What is another person's is changed by `vde-helper`**, which asks for the password: processes are ended, paused and given a priority, and services are turned. Which services
@@ -1901,6 +2246,23 @@ screen, and less so for one that is looked at from closer by.
 of text is drawn from. Text is mixed with what is below it in light, as all else is, which alone would make it thin
 on a bright ground and heavy on a dark one, so its edges are weighed by how bright its ink is.
 
+**A text is one stroke and not one for each letter** (`Text` of `vde-vk`). Where its letters lie is kept from picture to picture (`KeptLines` in
+`lines.rs` of `vde-render`) by what it is made of: the words, the voice, how they are set, where they begin across the screen and, where their colours are
+worked out with them, those colours. A glyph is drawn at a quarter of a pixel, so a text that is moved by whole pixels keeps its marks: how far down it stands
+is no part of the key unless a mark of it leaves the baseline, and how far across none unless a glyph lies within a hair of the next quarter. Nor is the one colour of an
+ordinary text, so what is scrolled, slides or fades is only moved and coloured. All of it goes once the person chooses other fonts, and the places on the sheet once
+there is another sheet. Kept is what was drawn of late and 16 000 letters beside it, some 2 MB. A mark is known by a number, given
+when it is first met, and past 64 000 marks all of them, the texts and the sheet begin anew together. Of the sheet only the rows are sent
+to the card that new marks were put into. A text that lies wholly outside of what it is cut to is left out. One that
+is where it was is neither looked through nor sent to the card again (`Held`), and two that differ are compared letter by letter, so that a key tells no more of the screen than it changed.
+
+**What words measure is kept, the page itself is not.** Laying out a page again is hardly more than asking how wide its words are, a paragraph once for each word and each
+container around it. So every renderer keeps the widths and the lines a paragraph was wrapped into (`Widths` of `vde-render`), for each scale, by the text, its size and
+weight and, of lines, by the width and how many there may be at most, for the last four widths. All of it goes when the person chooses other fonts, which a count in `Fonts` tells
+without its lock, and at 4096 texts or 256 KiB. With that the page of settings of `cost.rs` is laid out in 5 µs and drawn to shapes in 0.1 ms on a Ryzen 7 7700, so nothing
+of a page is kept from one picture to the next, and none can be out of date. `what_a_window_costs` in `cost.rs` of the toolkit times every kind of page (`cargo test --release -p
+vde-toolkit --lib -- --ignored --nocapture what_a_window_costs`, and `COST_OF=terminal` before it for some of them).
+
 **A window of the toolkit draws its own bar, edges and shadow**, and hands a picture over only once the GPU is done
 with it, so no compositor waits for it.
 
@@ -1928,8 +2290,7 @@ went or shows something else makes up at most four areas, and only those are cle
 in the image that is shown, which also catches up with what it missed while the others were, each keeping its own account of that. That is one place for all: a screen and
 a window of the toolkit go through it alike, of a client the rows are known that it damaged in each of its last eight commits
 (`Content`), and the toolkit tells the compositor its areas. A picture drawn in part is the same, to the bit, as one drawn as a
-whole, which a test does with 160 made up ones. At 3840 by 2160 a line that changes takes a ninth of the time of the whole. Laying
-out a window is not worth saving: it takes 0.1 to 0.3 ms. The same parts are told to
+whole, which a test does with 160 made up ones. At 3840 by 2160 a line that changes takes a ninth of the time of the whole. The same parts are told to
 the screen (`FB_DAMAGE_CLIPS`), so that a panel that refreshes itself reads no more, and to who films it by `ext-image-copy-capture`.
 What a program says again as it already was is no change (`stale_once_applied`): a game whose window is committed after each of its
 pictures is shown once for each, and only on its own screen. So it is with a parent said again (`belongs_to`), which Wine does after each
@@ -1999,8 +2360,8 @@ Its look is vibeterm's, and its parts can be taken one by one.
 - **`Element::Grid` is a screen of letters in cells**, as a terminal has. The application hands over `Cells` of `vde-render`: rows behind an
   `Arc`, the cursor, and pictures with their places. A row that has not changed is the same `Arc`, and that is all the damage there is to
   tell: what was worked out for a row is kept by its pointer for as long as the `CellPlace` of the grid lives, which the application owns.
-  A letter in it is a number (`Marks`), and where that letter lies on the sheet is looked up once for the grid, not once for each row. A row reaches
-  the painter as one piece (`Letters` of `vde-vk`): one that is where it was is neither compared letter by letter nor sent to the card again.
+  A row reaches the painter as one text (see "A text is one stroke") with room for as many letters as the next 32 make whole, so that the rows after one that
+  changed stay where they are in the memory of the card.
   Box, block, Braille and Powerline signs are drawn to the edges of their cells (`cells/signs.rs`), so that they meet whatever the font. A
   grid takes every key but the application's own shortcuts, with its release, and says what happens in letters (`GridSaid`): how many fit, a
   key, a paste, the pointer, the wheel and the bar.
@@ -2023,9 +2384,16 @@ Its look is vibeterm's, and its parts can be taken one by one.
   known from then on, and a change sets the piece it is in again.
 - **A heading of Markdown is measured in bold where it is set**, as `Colouring` of `vde-syntax` says which lines are headings, so that the cursor and where
   it breaks go by the bold letters.
-- **A line of more than 16 KiB is coloured from the last place it stopped at** (`long.rs` of `vde-syntax`). Reading stops every 2 KiB between two
-  tokens and keeps what is open there. After a change it goes on from the stop before it until it meets one it knew with the
+- **A line of more than 16 KiB is coloured from the last place it stopped at** (`long.rs` of `vde-syntax`), in every language. Reading stops
+  every 2 KiB and keeps what is open there. After a change it goes on from the stop before it until it meets one it knew with the
   same things open, and what is open at the end of the line goes on below. One drawing reads 256 KiB at most, and the next goes on.
+  What runs on further than a stride (a comment, a string of one line, a word, the parentheses of Make) is a `Run` of `cursor.rs`, which
+  stops at the stride and goes on from the next stop, so that the stops fall where they fell before a change. A loop of a language
+  stops there too, and reads the beginning of a line only where it is not resumed. A part looks 1 KiB ahead, so past that the colours
+  can differ from those of the line read at once: a key of YAML, TOML or INI, a target of Make, a number or a heading of TOML or INI
+  longer than it may stay plain or take the whole rest, a here-document whose quoted end is longer is not seen, and a quote of INI or
+  Make that no other closes within it is taken for a string where it begins a value and for a letter elsewhere. At most 32 things are
+  held open, what a line of a shell has queued among them, and what is opened beyond that is not remembered.
 - **A field goes by letters as they are seen**, grapheme clusters, and its cursor, a click and what is marked go by where each of
   them stands in the shaped line (`LetterSpan`, worked out once for a line), so that they land right in Arabic mixed with Latin and
   numbers. The arrows go to the side that is pressed. A `TextField` keeps the steps back of what was typed, a run of typing as one and a
@@ -2098,6 +2466,11 @@ Its look is vibeterm's, and its parts can be taken one by one.
 - **Tabs of programs fold** (`chrome/folded.rs` of `vde-widgets`). Where each one goes is laid out at once and clicks are read against that; `Mover` lets
   the edges follow, and `Moving::Unfolding` is a ground as wide as its tab is by now. What has to be known from one layout to the next, how
   far the bar is scrolled and which widths are kept after a close, is in `Folds`. `App::sign_of_tab` gives the picture of a file or folder.
+- **A program adds to the menu of a tab with `App::menu_of_tab`** and to that of the "+" with `App::menu_of_new_tab`, both empty unless it says otherwise.
+  What they give stands in groups of its own before what the toolkit offers (moving to another window). The "+" has a menu only where a program gives one, by
+  a right click, and a left click still opens a tab at once. Such a "+" is also reached by Tab, opens by Enter and offers its menu by the Menu key or
+  Shift+F10, as the tab in front does, and screen readers are told of both menus. The menus are asked for when the title bar is laid out and heard, so they are
+  cheap to make. A chosen entry can come back after its tab has gone, so it names what it acts on and is checked when it arrives.
 - **The picture of a carried tab is drawn again while it changes** (`Growing` in `card.rs`), into a buffer of its own each time, on the surface the drag
   began with. The data source is told whether a bar would take the tab, and that decides whether it goes toward a window or a tab.
 - **A program puts its own buttons in the title bar** with `App::title_buttons`, before the window buttons. Tabs make way
@@ -2163,7 +2536,7 @@ and only the pieces looked at are wrapped.
 **Only what is seen is coloured.** `vde-syntax` reads a text line by line: from how a line begins, such as inside a comment
 or a script of a page, and the line itself it tells what is what and how the next one begins. It keeps how every 256th line
 begins, and after a change forgets only what comes after it, which it finds by comparing the two trees. A jump far past what
-is known is shown plain while another thread catches up. Of a line only the first 16 KiB are read. The language is that of the
+is known is shown plain while another thread catches up. A line of more than 16 KiB is read in parts. The language is that of the
 name or the first line, unless one was chosen for the file, which is remembered in `$XDG_STATE_HOME/vde/languages`, the
 oldest of 500 forgotten first. The colours are made of the ready accents, for dark and for light (`CodeColours` in
 `vde-theme`), and each is read on the ground.
@@ -2174,6 +2547,18 @@ saved by writing beside it and renaming, with its rights and attributes, or writ
 from its owner or from its other names; what somebody else changed meanwhile is never written over unasked. The ten
 texts opened last are kept in `$XDG_STATE_HOME/vde/recent-texts`, for the person alone to read, and another thread looks
 up which are still there, their icons and their dates for the start screen and "Open recent".
+
+**`vde-faces` knows every installed font without a window.** It shares fontconfig discovery with `vde-text`, reads font
+tables with `skrifa` and `read-fonts`, classifies kinds from PANOSE, `OS/2.sFamilyClass` and `post.isFixedPitch` (with a
+small named table as last resort and `Other` where nothing says it), detects scripts against in-use letter sets, lists
+variable axes (including hidden ones), named styles and user-selectable OpenType features, and resolves Unicode letter
+names and blocks (`unicode_names2`, `unicode-blocks`). Results are kept in a versioned snapshot validated as untrusted
+input, targeting under 5 ms for text coverage across 500 families. Untrusted font files and ZIP archives are inspected
+inside a confined `vde-apart` process (`vde-packing` for ZIPs) with bounded sizes and overlapping-table rejection; user
+installs write atomically into `$XDG_DATA_HOME/fonts/<family>/` with per-file outcomes, trash replaced or removed user
+files via `vde-work::Bin`, and turning fonts off writes `$XDG_CONFIG_HOME/fontconfig/conf.d/90-vde-disabled.conf` with
+`<selectfont><rejectfont>` (which `vde-text` also heeds while keeping a fallback so VDE is never left without letters,
+and `vde-faces` tells our own rule apart from another's via `Off::ByUs` and `Off::ByOtherRule`).
 
 ## The terminal
 
@@ -2208,6 +2593,27 @@ up which are still there, their icons and their dates for the start screen and "
   that nobody saw. A pane that is hidden or not in use keeps its mark until it is used. Notifications and the progress on the taskbar go through `Outside`, which tests put themselves in the place of. One thread
   for all windows talks to the service (`Notifier` of `vde-status`), a later notification of the same name takes the place of the first, and what is
   answered goes to the `Shell`, which knows the window its tab is in by now.
+- **A tab says which computer it is on** (`elsewhere.rs`). It is read from the arguments of the program that leads elsewhere and is typed into: ssh, sftp,
+  mosh-client, et, telnet, docker, podman, lxc, incus, kubectl, machinectl. An option that is not in the table of its program names nothing, as its value
+  could be taken for the computer. The name is shown without user and port, cut to 64 letters, and keeps only letters, digits and `._-:%+/`. The thread
+  that reads the program looks, as output arrives: when the program in front is another, or 500 ms have passed, and never on a timer. The `Shell` holds the
+  name and the last title, so a tab that moves to another window says it there too. The name stands before the title, alone where the title says no more
+  than the program, and not at all where the title names it. It is part of the text of the tab, not the chip of `vde-widgets`, which the toolkit does
+  not draw.
+- **The menu of a tab on another computer offers a new tab and a new window on it**, and that of the "+" a new tab on each computer the panes of the window are
+  on, five at most, each name once. Splits are left to the menu of the pane, where what is split is seen. The entry holds the pane and the name, and where that
+  pane is gone or no longer reaches that name when it is chosen, it opens here and says so, never elsewhere.
+- **Going there again is asked for, and for `ssh` only** (`again.rs`). "New tab" opens here. "New tab on …", and the same for a window and a split, start
+  `ssh` again with the destination, port, user, jump host, identity, config file and the few settings of that kind it was started with. A remote command,
+  forwardings, `-N`, `-f`, `-M`, `-S` and connection sharing are left out, and an option that is not known refuses, so that it opens here and says so.
+  The arguments go as a list, never through a shell. It is only done where the file the running process was started from is the `ssh` on the path. Such
+  a pane is a command, so no window that comes back connects by itself.
+- **It starts in the folder the running `ssh` was started in** (`/proc/<pid>/cwd`), as `-i`, `-F` and `IdentityFile` may be said from there. Where that
+  folder is gone and such a path was kept, it opens here.
+- **A pane that was gone there with outlives a failed connection.** `Start::reaches` holds the name of the computer, is handed to a new window by `said()`, and
+  the `Shell` keeps the whole `Start`. Only such a pane stays when its `ssh` ends with 255 or by a signal: its grid is read, scrolled, selected and copied,
+  a sentence stands below it, Enter starts the same command in the same pane and Ctrl+D closes it. Whatever else is typed or pasted is dropped, and nothing
+  is written to the ended session. Any other code is the far shell's own `exit`, and closes it. A `-e ssh …` is not marked, whatever it ends with.
 - **A tab that moves to another window takes its `Shell` along.** The shell is told whom to speak to from then on, and the new window makes a
   view of its own, so nothing is stopped or lost.
 - **Started from the desktop, all windows are one process**; from another terminal it is a process of its own, as the editor is. What is asked of
@@ -2227,6 +2633,7 @@ up which are still there, their icons and their dates for the start screen and "
   before a file. What may run is never started: its folder is shown instead.
 - **The letters over links are cells** (`cells/labelled.rs`), so they stand where the text does. While they are shown, keys go to them and not to the program.
 - **Prompts are known by the marks of the shell** (`vde-pty/shells`). By them prompts are gone to, and the output of a command is selected and copied.
+- **Shortcuts of the terminal come from one list** (`keybinds.rs`) that holds each file name, group, label, command and usual chord together, and is shown under Keyboard shortcuts in the terminal's own settings. Keys without a modifier (save F-keys and usual non-letter chords), Ctrl with a letter alone, and keys held by the desktop are refused; a chord another terminal command holds asks before taking it over.
 
 ## Input
 
@@ -2249,7 +2656,7 @@ up which are still there, their icons and their dates for the start screen and "
   is not heard. It holds no clock: `due` says when it wants to be asked again. Fingers that came and stay where they are for 40 ms rest, which is told as a
   hold, so that a page that coasts stops. One that is left behind after scrolling does not rest.
 - **Three fingers belong to the program below the pointer**, over `pointer-gestures-v1`. Four belong to the desktop: up shows all windows,
-  and to the side goes through the windows.
+  and to the side goes through the desktops, or through the windows where there is only one desktop.
 - **A finger on a screen is a finger** to a program that knows them, and the pointer to one that does not. One
   that moves a window or drags something is taken from its program and steers the pointer, so that there is one way
   to move and to drag. The pointer is not shown meanwhile.
@@ -2744,6 +3151,20 @@ those in a sandbox. No keyring of another desktop is started or asked.
 - **A no lasts until the program ends**, however often it connects and even where the keyring locks meanwhile. The program is told by its process and when that began, and where that is not
   known by its connection. "Once" lasts for the connection, or until the keyring locks. "Not now" to opening the keyring lets a program ask once more at once, then makes it wait 1, 5 and 30 minutes, counted by program with unknown programs as one; while it waits, its prompt ends at once as dismissed without opening a window. Opening the keyring by any way forgets the wait, and VDE's own programs never wait.
 - **When another program already answers for `org.freedesktop.secrets`**, `vde-secrets` waits in the queue and shows one notice per session naming that program (or without a name where it cannot be told) and saying that VDE's keyring takes over once it is closed. The notice waits for `org.freedesktop.Notifications` on the bus without holding up start or answers, and is taken back once `NameAcquired` arrives. The portal's name alone in other hands stays a line in the log.
+- **A runtime that runs the apps of others is told apart by what it was given** (`runtime.rs` in `vde-kin`), or every app on it would read what
+  another kept. A file called `electron`, with or without a version, that has no `resources/app.asar` or `resources/app` beside it is named
+  `script:<path of the app>` after the first word that is no option, or `--app=`; with its app beside it, it is a program of its own. With
+  `ELECTRON_RUN_AS_NODE` it is `node`. Chromium writes its words over as one title, switches first, so the title is read back, and the app is the first word
+  in it that is a file or folder there is. `dotnet` is named by the `.dll` it runs, and `ld-linux` and `ld-musl` by the program they were given,
+  which is then named as if it ran itself. What loads code in (`-r`, `-e`, `-i`, `-p` and their long forms for Electron, `--additional-deps`,
+  `--additionalprobingpath` and `--depsfile` for `dotnet`, `--preload` and `--audit` for the loader) leaves it nobody. Where nothing is named, as in
+  Electron's helper processes or `dotnet run`, the name is the runtime's own file, which nothing of the keyring goes by.
+  `of_a_command` gives the same name for the same command, through wrappers too, handing on the words a wrapper was given and passing
+  over a list of options it put together itself, as the launcher of Arch does with `"${flags[@]}"`.
+- **What was kept under a runtime's own name goes over one entry at a time.** The app is another program than the runtime, so it is asked about like
+  anyone, and "Always allow" makes the entry its own where the file that kept it is the very one it runs on. The runtime keeps no leave by it, and
+  neither "once" nor a no moves anything. Rules for the runtime as a whole stay written and count for no app on it. Powers given or refused to
+  `electron` are asked anew for each app.
 - **A program that cannot be told is nobody** (`?`, such as `python -c`, or one that closed itself to inspection). It is asked about each time it comes,
   even for what one like it kept, and nothing is offered to it or kept for it for good. Only the connection that kept an entry reads it back unasked.
   So is one in mounts of its own that is no Flatpak, as there any file can have any name, and one that says it is a Flatpak where Flatpak itself keeps nothing of it under that number in the runtime directory.
@@ -2780,7 +3201,12 @@ those in a sandbox. No keyring of another desktop is started or asked.
 The session names `vde-askpass` in `SSH_ASKPASS` and `SUDO_ASKPASS`, with `SSH_ASKPASS_REQUIRE=prefer`, where the person has set none, and
 unsets in systemd what it set once it ends. `git` asks by `SSH_ASKPASS` too, so `GIT_ASKPASS` is left to the person. The question is read,
 `vde-consent` puts it to the person, and what is to be remembered is kept in the keyring over `org.freedesktop.secrets`, the passphrase of a
-key under the names `gcr` looks for. So VDE writes no cryptography of its own for this, and begins no agent.
+key under the names `gcr` looks for. So VDE writes no cryptography of its own for this. Where no agent is already named in `SSH_AUTH_SOCK`,
+no socket of another agent (`ssh-agent.socket`, `openssh_agent`, `gcr/ssh`, `keyring/ssh`, `gnupg/S.gpg-agent.ssh`) lies in the runtime
+directory, and OpenSSH's own `ssh-agent` is on the path, the session begins that system agent in the foreground on a socket under its own
+private folder in the runtime directory, names it in `SSH_AUTH_SOCK` to the shell, the bus and systemd, and unsets the variable once the
+session ends. OpenSSH does not take over the socket of an agent that crashed, so `vde-supervisor` clears it before each start. It runs the system's own `ssh-agent` rather than writing one so key handling stays with OpenSSH, adds no key by itself, and
+stays away at the login screen or where the socket path would reach the 108-byte limit of a Unix socket.
 
 - **`ssh-keygen` is answered from memory only while it signs** (`-Y sign`, as `git` begins it for a commit), as with the same passphrase it would also take it off a key or show the key. It asks
   once and ends, so a wrong answer would never come back to be told of: what is typed or remembered is tried first by the same program, which hears it over a pipe (`trial.rs`), and one that does
@@ -2847,16 +3273,163 @@ without `libfido2`: the framing of USB, the few commands, the two protocols of P
   lock in the person's state folder.
 - **A PIN goes to a key only once the person chose the key.** The field stays that of the password, so that a password is never sent to a key,
   where it would use up one of eight tries. "Use the security key" turns it into the field of the PIN, and it is emptied at every turn. A key
-  that needs nothing typed is asked at once.
-- **Nothing waits for a key and nothing asks in a loop.** One thread of the lock waits on the key, on udev's word of what was plugged in and on
-  its orders at once. Only `hidraw` devices that describe themselves as security keys are opened, which is read from `/sys` without opening
-  any. It looks once the session is covered. While the screens rest or the computer sleeps it calls the key off, listens to nothing and looks
-  for nothing. A key that is not touched is asked again at most eight times, one that keeps failing three times.
+  that needs nothing typed is asked at once. Where a key that wants a PIN is plugged in beside one that needs a touch or a finger, both are
+  offered at once; where several keys want a PIN, a PIN goes only to the one plugged in last (or the finger key that last fell back to its
+  PIN), and is never retried on another.
+- **Nothing waits for a key and nothing asks in a loop.** Every plugged in key that was added is found, not only the first. One watcher thread
+  waits on its orders, on udev's word of what was plugged in, on idle PIN keys going away and on replies from workers at once, and each key
+  that is asked runs on a worker of its own. All keys that need a touch or a finger are asked together; whichever is touched first opens the
+  lock once, and the watcher calls every other off and joins every worker before opening, resting, sleeping or leaving so that none keeps
+  blinking, signs later or outlives it. What goes wrong with one key leaves the others asked, and only a suspected copy (`MayBeACopy`) is still
+  shown over a working key. Only `hidraw` devices that describe themselves as security keys are opened, which is read from `/sys` without
+  opening any. It looks once the session is covered. While the screens rest or the computer sleeps it calls every key off, listens to nothing
+  and looks for nothing. The limits are kept per key: a key that is not touched is asked again at most eight times, one that keeps failing
+  three times, and a finger key falls back to its PIN after three wrong fingers.
 - A key gives no password, so the keyring stays as the lock left it, as with a finger.
 - What a program that runs as the person can do anyway: talk to a plugged in key so that the lock cannot, use up its PIN tries until it is
   blocked, set the kept counts back, which leaves a copy to be told only by the count the key had when it was added, or end `vde-lock`, which
   leaves the session locked. It cannot add a key, as that takes the password. It may have a key sign for `vde-lock`, which is worth nothing, as
   the lock takes only an answer to its own challenge, from a device it opened itself.
+
+## Phones
+
+`vde-tether` is the line between a phone and the computer. Both ends of it are in the one crate, so each is tested against the other. `Phone` calls and `Computer` answers. It has
+two layers:
+
+- **What is said** (`shake`, `sealed`, `frames`, `words`, `talk`, `carry`, `dns`, `kept`) knows neither socket nor clock: bytes and a time go in, bytes come out.
+- **The engine** (`engine/`) owns the sockets. One thread runs all lines of words, one more tells what happened, and each file that is carried has a thread of its own. No call
+  waits for the network. `stop` alone may take up to 0.6 s, as it says goodbye.
+
+**Being paired.** The code is the text `VDE-PHONE:` and letters of base32: the computer's key, a secret of 128 bits for this one time, a port, up to four addresses and the name
+where there is room. Capitals and digits alone make a QR code of 41 squares a side, which a camera reads off a laptop at arm's length. An app registers the scheme in small letters too. It
+lives for `Settings::code_lives`, is good for one phone, and one wrong secret ends it. A line that breaks halfway costs nothing: the same phone may come again with the same code
+until its time is over. Should nobody come, `CodeEnded` says why.
+
+**Noise XK, and XKpsk3 to pair.** In both the phone sends its own key only after the computer proved that it holds the one from the code, so who poses as the computer learns nothing of the phone,
+and nobody who listens can tell which phone calls. IK would save half a round trip and give that away to whoever gets the computer's key later. The secret is mixed in at the
+third message, so the computer knows there and then whether it was right. The version and the features of both sides are told inside sealed messages, and what comes before them, a mark and a
+generation, is bound to the handshake: nobody in between can talk a side down. A record is at most 65535 bytes, records are counted, so none can be left out, repeated or swapped, and the
+key changes every 65536 of them.
+
+**A word arrives once, and in order, however often the line breaks.** Each side numbers what it says and confirms what it heard. After a break both say how far they got and only the
+rest is said again (`talk.rs`). A word lasts as its kind asks for (`Lasts`): a link or a notice always, the battery and the clipboard until there is a newer one, a press on a button for 10 s, and a
+move of the pointer for this moment alone, unconfirmed. At most 2048 words or 8 MiB wait for a side that is away. They wait in memory: what has to outlive the process is
+kept by the program and told again. A long word goes in pieces, and short ones pass it by.
+
+**Coming back.** The addresses it was reached at, those found, those typed and those the computer told are called 60 ms after one another, and the first that proves the key wins. In front
+it waits at most 0.5 s between tries, and behind at most 5 min. `look_up` tries at once and doubts the line there is: one that does not answer
+within 0.5 s is given up. The program calls it when the network changed or the phone woke up. A second line of the same phone takes the place of the first without a word lost. A gap shorter
+than 1.5 s is told to nobody (`Settings::grace`).
+
+**Found by a sign that changes every day.** The computer announces `_vde-phone._tcp` over mDNS under a name made of its key and the date in UTC, so only who knows the key can tell whose it is; yesterday's and
+tomorrow's count too, for clocks that are wrong. It announces nothing while it knows no phone and shows no code. The phone asks from a port of its own, without joining the group, which needs no permission for multicast on
+Android. On iOS only Bonjour may look: there the app hands over what it found (`found`), and the same door serves Android's `NsdManager`.
+
+**The port is 23833**, which IANA has given to nobody. If it is taken the computer listens at the one it had last, then at any, as it is announced anyway.
+
+**Files have lines of their own**, always called by the phone, whichever side gives. One transfer is any number of files and folders. The side that takes says from where it goes on. Every file is
+checked as a whole by BLAKE3, and one that was spoilt is asked for again, three times at most. `IntoFolder` writes into a hidden folder beside the place it goes to, and only what is whole
+is moved out, by a name that is free: nothing is ever overwritten. What was half there is found again even after the program began anew, if the transfer has the same id. Names from the
+other side go through `safe_name`. Words are marked as more urgent than files (DSCP AF41) and keep a small send buffer, so they pass a file by.
+
+**Two processes may be the same phone.** iOS runs the share sheet as a process of its own. It opens an *errand* (`Phone::on_an_errand`): the same key, a line beside the main one that replaces nothing, and
+nothing it learns is kept, so the two never write the same file. If it has to end before its file is over, the app offers the same transfer again under the same id.
+
+**Each side enforces what it allows.** `Known::may` is what the other may do here, `Known::allows` what it lets this side do. A word that is not allowed is refused where it is told and
+dropped where it is heard. Who is forgotten is told so, at once or as it next calls; the computer remembers the keys of the last 32 for that.
+
+**What is kept** is one value of bytes with its version in front (`Kept`), given to a `Store`. It holds the private key, so it belongs into the Keychain, or sealed by a key of Android's Keystore.
+
+**When somebody is near.** `Near` comes once both sides have said who they are, so what is allowed is known by then and an app may tell its state there and then. Its `is_fresh` says that one side had
+forgotten what was told before, such as after a start: then everything that lasts, the battery, the notices and what plays, is told anew.
+
+Measured on a Ryzen desktop, both sides in one process over the loopback, by the ignored tests of `tests/suite/measures.rs` in a release build:
+
+| What | Measured |
+| --- | --- |
+| A file of 2 GiB, sealed, checked and written to memory | 0.8 to 1.2 GB/s, and 1.6 to 2.1 s of a core for each GB, both sides together |
+| From "the network is back" to a line that speaks | half within 2 ms, the longest of 20 took 13 ms |
+| The same in front, if nobody says that it is back | half within 0.2 s, the longest 0.44 s |
+| A word on a line of 100 Mbit/s that a file fills | half within 0.2 ms, nine of ten within 0.9 ms, the longest 2.5 ms |
+| A move of the pointer | half within 21 µs |
+| An idle line | 40 bytes a beat with its answer: 29 kB an hour in front, 0.3 kB behind, before the headers of TCP and IP |
+
+### The bridge to Kotlin and Swift
+
+`phones/` is a Cargo workspace of its own with its own lock file, as the code UniFFI writes between the languages needs `unsafe`, which VDE forbids. Nobody writes any there by hand, and a test
+holds that. It has three crates: `bridge`, which the apps are built on, `uniffi-bindgen`, which writes the Kotlin and the Swift, and [`a-computer`](#a-computer-to-try-an-app-against). `cargo xtask check`
+checks it with the rest, and `cargo xtask phones` checks it alone.
+
+| Command | What it lays, and where |
+| --- | --- |
+| `cargo xtask phones-android` | `phones/target/android`: `jniLibs/<abi>/libvde_bridge.so` for `arm64-v8a` and `x86_64`, and `kotlin/`, for Android 10 and later. It takes the newest NDK of the SDK that `ANDROID_HOME` names, or of `~/Android/Sdk` |
+| `cargo xtask phones-ios` | `phones/target/ios`: `VdeBridgeFFI.xcframework` for iPhones and the simulator of a Mac with Apple's chip, and `swift/VdeBridge.swift`, for iOS 17 and later. It needs a Mac with Xcode |
+
+None of it is committed: the build of each app runs its command first. Both set the flags of the compiler themselves, as those of this repository name the processor of a PC. The bindings are read from
+a debug build for the machine at hand, as what is handed on is stripped of what UniFFI reads. The package in Kotlin is `vde.bridge`, and its app needs `net.java.dev.jna:jna` as an `aar` and
+`androidx.annotation`. The module in Swift is `VdeBridge`.
+
+**Files go by descriptors, not by paths.** Android hands an app a descriptor of a document and no path, so `Basket.add_open` takes one, and so does `Hand.put` for a file that arrives. The bridge
+makes a copy of it, so the app closes its own as soon as the call is over. It has to be a plain file that can be gone back in, opened for reading and writing where a file arrives. Where there are paths, as on iOS,
+`add_path` and `accept_into` do all of it.
+
+**Errors are kinds, never sentences.** Each app says them in its own words and languages. `NotAllowed` names the `Power` that is missing and `NoRoom` the bytes.
+
+**Nothing waits for the network, but some of it for the disk.** `start`, `on_an_errand`, `stop`, `add_path` and `accept_into` belong on a thread behind the window. `PhoneListener.happened`,
+the store and `FileTaker` are called on threads of the engine, one event after another: hand on to the window what it has to show and return.
+
+| `Phone` | What it is for |
+| --- | --- |
+| `start(settings, store, listener)` | the phone begins, with the key it has or a new one. One at a time for each store |
+| `on_an_errand(settings, store, listener)` | the same phone in a second process, for a share sheet. It saves nothing and needs a phone that began once |
+| `stop()` | says goodbye and ends; it cannot be begun again, a new one is started |
+| `pair(code)`, `call_pairing_off()` | with the text of the code. The answer is `Paired` or `NotPaired` |
+| `computers()`, `is_near(computer)`, `forget(computer)` | who is known |
+| `allow(computer, powers)`, `rename(name)` | what the computer may do here, and what the phone is called |
+| `attend(Front, Behind or Resting)` | how quickly it comes back and how often it asks whether the line still holds. `Resting` hangs up, for an iPhone about to be frozen |
+| `look_up()` | the network changed or the phone woke up: try at once |
+| `reach(computer)` | call this one now, for an errand that has nothing to tell yet |
+| `found(service, addresses)`, `lost(service)` | what Bonjour or `NsdManager` found under `service_type()`: the name of the service, and each address as `192.168.1.4:23833` or `[fe80::1%3]:23833` |
+| `add_place(computer, typed)` | an address that was typed, such as one in a VPN |
+| `tell(computer, word)` | says a `Word`. `Away` is refused only for what makes no sense later, such as the pointer and a press on a button |
+| `send(computer, basket, as, again)` | offers files and returns the id of the transfer. `again` is the id of one that broke off, which then goes on |
+| `accept_into(transfer, folder)`, `accept_with(transfer, taker)`, `refuse(transfer, why)` | the answers to `Offered` |
+| `call_off(transfer)` | ends one, whoever began it |
+| `keep_picture(bytes)`, `picture(id)` | a picture is kept under its hash, named in a notice or a song, and fetched by the other side if it has none of that hash |
+
+| `PhoneEvent` | What an app does |
+| --- | --- |
+| `Paired`, `NotPaired { why }` | shows it. `why` tells a code that is over from a computer that cannot be reached |
+| `Near { is_fresh }`, `Away` | if fresh, tells its state anew. `Away` comes 1.5 s after the line broke, and not at all if it is back by then |
+| `Changed { computer }` | the computer has another name, or allows something else |
+| `ForgottenBy` | the computer forgot this phone, and it is known no more |
+| `Told { word }` | does what the word says; only what the person allowed comes this far |
+| `Offered { offer }` | takes or refuses it. Nothing is carried before |
+| `Carried { bytes, of_bytes }`, `TransferEnded { how }` | shows how far it is, a few times a second, and how it ended |
+| `PictureArrived`, `PictureMissed` | draws it; or keeps it again with `keep_picture` and says the notice once more |
+| `NotSaved` | the store failed, so what was learnt is lost with the process |
+
+- **On Android** a service in front keeps the `Phone`. Where the Wi-Fi has no way to the Internet, the process has to be bound to it (`bindProcessToNetwork`), or Android sends the calls
+  over the mobile network. `searches_by_itself` lets the engine look over mDNS; where a maker's phone hears nothing so, `NsdManager` and `found` do. The store is a file sealed by a key of the Keystore.
+  `FileTaker` opens one document after another and goes on with a file after a break as long as the process lives.
+- **On iOS** `searches_by_itself` stays off, `Info.plist` names `_vde-phone._tcp` under `NSBonjourServices` and says what the local network is for. The app calls `attend(Resting)` as it is
+  put behind, and `attend(Front)` and `look_up()` as it is back. The store is an item of the Keychain in a group that the share sheet shares; the sheet opens an errand, and a file that it had no time
+  for is laid into the folder both share and offered by the app under the same id.
+- **Both** register the scheme `vde-phone`, so a camera opens the app, and give the whole text to `pair`. `read_code` says whose code it is before.
+
+### A computer to try an app against
+
+`a-computer` is the computer's side of the line as a program without a window. It reads an order a line and says one thing a line, so the tests of an app can work it:
+
+```sh
+cargo run --manifest-path phones/Cargo.toml -p a-computer -- --place 10.0.2.2 --place 127.0.0.1
+```
+
+`--place` is where the code sends the phone: `10.0.2.2` is this machine for an Android emulator, and the simulator of a Mac shares the machine's own addresses. `invite` answers `code VDE-PHONE:…`, which the
+test gives to `pair`. Then `clipboard hello` copies something here, `notice mail-1 Ada|See you at eight?` shows a notice, `playing A song|A band` plays, `send /some/file` sends, and files that arrive are laid into
+the folder named by `--into`. `echo yes` copies back what the phone copied. `go-away` hangs up and stops listening and `come-back` is the same computer again; killing it and starting it
+with the same `--keep` and `--port` is a computer that lost its power. What the phone says comes out as lines such as `near`, `clipboard …`, `answered mail-1 2 Yes` and `arrived …`, and an order
+that could not be done as `failed …`. `--help` lists all of both ([usage.txt](../phones/a-computer/src/usage.txt)). The tests in `phones/a-computer/tests` work it in the same way, with the bridge as the phone.
 
 ## Installed
 
@@ -2880,6 +3453,7 @@ Pure Rust, and few. What was chosen:
 - **`drm`** and **`evdev`**: the kernel's own interfaces, without libdrm or libinput.
 - **`kbvm`** reads the machine's XKB layouts and says what a key does, without libxkbcommon.
 - **`png`**, **`zune-jpeg`**, **`gif`**, **`image-webp`** and **`resvg`** read pictures. An SVG reaches no other file.
+- **`rqrr`** finds and reads a QR code in a picture, and **`qrcodegen`** makes one. Both are pure Rust.
 - **`pulseaudio`** speaks the sound server's protocol, which PipeWire speaks too, without libpulse.
 - **`lewton`** decodes the Ogg Vorbis of sound themes, without libvorbis. It is small and has no `unsafe`. The Opus that a program hands over is decoded by
   `opus-pure`, which films are written with too, and what has more than two channels is mixed for two ears.
@@ -2889,6 +3463,10 @@ Pure Rust, and few. What was chosen:
 - **`argon2`**, **`chacha20poly1305`**, **`sha2`** and **`hmac`** seal the keyring; **`aes`**, **`cbc`** and **`crypto-bigint`** speak the sealed line that
   `libsecret` asks for.
 - **`p256`** checks the signatures of security keys and agrees on the secret their PINs are sent under. It is RustCrypto's and pure Rust.
+- **`snow`** speaks Noise on the line to phones. Its own resolver stays unused: keys and ciphers come from **`curve25519-dalek`** and `chacha20poly1305` in
+  `noise.rs` of `vde-tether`, which wipe what they hold. **`blake3`** checks the files, and **`smol`** carries the sockets.
+- **`uniffi`**, in `phones/` alone, writes the Kotlin and the Swift over the Rust from the types themselves, without an interface kept by hand. **`filedescriptor`** makes the copy of a
+  descriptor that an app hands over, as that takes `unsafe`.
 - **`kwallet-parser`** reads KDE's wallets. It is of the authors of `oo7`, only reads, and has no `unsafe`.
 - **`rustls`** encrypts downloads, with **`rustls-graviola`**: Rust and assembly in it, without a C compiler. It needs a processor with AVX2 and ADX, which x86 has
   since about 2014; on an older one HTTPS is refused with its own reason.
@@ -2907,7 +3485,7 @@ Pure Rust, and few. What was chosen:
 
 The EDID, the colour conversions and the frame clock are VDE's own.
 
-**`unsafe_code` is forbidden** in every crate but `vde-vk`.
+**`unsafe_code` is forbidden** in every crate but `vde-vk`. In `phones/` it is denied, and only what UniFFI generates lifts that for itself.
 
 ## Security
 
@@ -2948,6 +3526,13 @@ The EDID, the colour conversions and the frame clock are VDE's own.
 - **What a program says of its planes is checked before Vulkan hears of it**: how many there are, that they are of one
   layout and lie within their file, and for a film that no side is odd, that every row holds its pixels, that a linear luma
   and colour do not overlap, and that only its colour lies in another file. A program that lies is refused or cut off alone.
+
+- **The port for phones answers nobody who does not know the computer's key.** That key lies in the code that is scanned and on the phones that scanned one, and the very first message is
+  sealed to it, so to a stranger the port says nothing and hangs up. Before a caller proved who it is, it has 5 s, a kilobyte and one of 16 places, at most six of them
+  for one address, and the oldest goes as another comes. After 100 failures in 10 s an address is not listened to for the rest of them. What a paired phone sends is
+  bounded and checked as if it came from a stranger, as a phone can be lost; see [Phones](#phones).
+- **The bridge keeps nothing itself.** The key of the phone goes to the store of the app in one piece, and no error or event carries it. Between the languages it is copied by the garbage collector of
+  Kotlin and by `Data` of Swift, which wipe nothing; so the app seals it at once and keeps no copy.
 
 ### Who is offered what
 
@@ -2994,7 +3579,7 @@ control-windows = false
   sandbox by what `security-context-v1` told of it, an AppImage by its file, a script by its own path and not by what runs
   it, everything else by `/proc/<pid>/exe`. The path of a script is what `vde-begin` noted on its scope, and only for the first process in it, whose number the
   scope bears in its name. So a script that gives itself another title keeps its name. What was noted counts only for a program in the mounts of who asks, and never for one
-  whose words hold code. The name the keyring keeps by (`lasting_name_of`) is stricter: what was noted and what the script says must be the same, or it has none. One begun elsewhere, as from a terminal, is named by its own words, as the
+  whose words hold code. A runtime that runs the apps of others is no name for any of them (below). The name the keyring keeps by (`lasting_name_of`) is stricter: what was noted and what the script says must be the same, or it has none. One begun elsewhere, as from a terminal, is named by its own words, as the
   kernel keeps nothing else of it. A command given to an interpreter in words has no name and cannot be allowed.
 - *What it was refused by name it never sees*: the global is hidden from it for as long as it is connected, so that it does
   without, as it would on a desktop that has none. What nobody decided yet is shown, answered with nothing, and told
@@ -3054,7 +3639,7 @@ kept from everybody but VDE's own, and the log and the settings say so. Where it
 environment.
 
 **VDE's own keep everything** but sight of the screens: the parts of the shell, and the programs they start, such as `vde-cast`, `vde-shot` and
-the windows of `vde-settings` that ask over the screens; `vde_film_frames_v1` and `vde_film_colours_v1` are offered to
+the windows of `vde-settings` that ask over the screens; `vde_film_frames_v1`, `vde_regions_v1` and `vde_film_colours_v1` are offered to
 them alone. The compositor knows such a helper by the kernel's word alone
 (`session.rs`). Every process from it up to the session must run a program from the folder the compositor runs from
 (`/proc/<pid>/exe`), in the compositor's mounts, so that no other file can be put in that place. Each is held by a pidfd
@@ -3065,7 +3650,8 @@ counts only if it was seen to be ours before.
 **A helper sees a screen or a window only with a pass** (`shell/passes.rs`, `vde_passes_v1`). The part that starts it makes the pass, for all there is or
 for what was chosen, and hands its key over in `VDE_PASS`. The first process that enters with the key is the only one, and the pass ends once it is gone. Who entered may make
 passes of its own for no more than it was let in to: `vde-shot` sees everything while one chooses, and `vde-film` only what is filmed. The preview of
-`vde-consent` is let in to what is offered and `vde-cast` to what was shared. A helper without a pass is refused at once and nobody is asked.
+`vde-consent` is let in to what is offered and `vde-cast` to what was shared. A pass for a region holds for it and for what lies in it, never for its screen or for more; one for
+a screen holds for its regions. A helper without a pass is refused at once and nobody is asked.
 
 **Nothing that lost its parent becomes a part or a helper.** `vde-session` takes no orphans in, even where what started
 it did, and what is started for the person is made an orphan on purpose. `vde-shot` therefore becomes the keeper of

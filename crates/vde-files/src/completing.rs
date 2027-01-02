@@ -195,7 +195,7 @@ fn row(
 
     Element::from(Area {
         least: ROW,
-        around: (6.0, 4.0),
+        around: (6.0, 0.0),
         is_chosen: is_marked,
         means: Some(Message::Go(files.below.folder.join(name))),
         ..Area::of(key_of(name), Element::row(inner))
@@ -204,11 +204,9 @@ fn row(
 }
 
 fn with_what_is_begun(name: String, begun: usize) -> Element<Message> {
-    const TALL: f32 = 20.0;
-
     Element::Drawn(Drawn {
         wide: None,
-        tall: TALL,
+        tall: ROW,
         draw: Rc::new(move |rect, on| {
             let end = name
                 .char_indices()

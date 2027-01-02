@@ -5,9 +5,10 @@ use std::{
 };
 
 use vde_core::Picture;
-use vde_load::{Belongs, Machine, Moment, Process, Program, Who};
+use vde_load::{Belongs, Flow, Machine, Moment, Process, Program, Who};
 use vde_programs::{Entry, is_the_window_of, of_a_window};
 use vde_toolkit::wayland::OpenWindow;
+use vde_work::TrafficTrouble;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Key {
@@ -53,6 +54,7 @@ pub struct Seen {
     pub free: Option<u64>,
     pub person: u32,
     pub people: Arc<HashMap<u32, String>>,
+    pub traffic_trouble: Option<TrafficTrouble>,
 }
 
 impl Default for Seen {
@@ -66,6 +68,7 @@ impl Default for Seen {
             free: None,
             person: 0,
             people: Arc::default(),
+            traffic_trouble: None,
         }
     }
 }
@@ -84,6 +87,10 @@ impl Seen {
 
     pub fn processes(&self) -> impl Iterator<Item = &Process> {
         self.tasks.iter().flat_map(|task| &task.processes)
+    }
+
+    pub fn knows_the_network_of_apps(&self) -> bool {
+        self.processes().any(|process| process.network.is_some())
     }
 
     pub fn process(&self, who: Who) -> Option<&Process> {
@@ -119,6 +126,16 @@ impl Task {
         matches!(self.key, Key::Program(_)) && !self.processes.is_empty()
     }
 
+    pub fn network(&self) -> Option<Flow> {
+        self.processes
+            .iter()
+            .filter_map(|process| process.network)
+            .reduce(|one, other| Flow {
+                inward: one.inward + other.inward,
+                outward: one.outward + other.outward,
+            })
+    }
+
     pub fn began(&self) -> Option<u64> {
         self.processes.iter().map(|process| process.who.began).min()
     }
@@ -149,9 +166,13 @@ pub fn numbers_of(processes: &[Process]) -> Moment {
                 .map_or(0.0, |graphics| graphics.busy.into())
         })
         .min(1.0),
-        disk: sum(|process| process.disk.map_or(0.0, |disk| disk.inward + disk.outward)),
-        network: 0.0,
+        disk: sum(|process| moved(process.disk)),
+        network: sum(|process| moved(process.network)),
     }
+}
+
+fn moved(flow: Option<Flow>) -> f64 {
+    flow.map_or(0.0, |flow| flow.inward + flow.outward)
 }
 
 pub fn grouped(programs: Vec<Program>, panes: &[Pane], entries: &[Entry]) -> Vec<Group> {

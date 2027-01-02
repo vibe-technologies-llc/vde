@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = ["a-computer", "bridge", "uniffi-bindgen"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+result_large_err = "deny"
+disallowed_types = "deny"
+
+[workspace.dependencies]
+bridge = { version = "0.1.0", path = "bridge" }
+filedescriptor = { version = "0.8.3", default-features = false }
+parking_lot = { version = "0.13.0", default-features = false }
+thiserror = { version = "2.0.30", default-features = false, features = ["std"] }
+uniffi = { version = "0.33.0", default-features = false, features = ["macro-scaffolding"] }
+vde-tether = { version = "0.1.0", path = "../crates/vde-tether" }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "fat"
+strip = "symbols"
+trim-paths = "all"

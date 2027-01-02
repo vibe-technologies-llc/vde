@@ -1669,7 +1669,13 @@ impl<A: App> Face<A> {
             (Part::Tab(tab) | Part::CloseTab(tab), PointerButton::Right) => {
                 let at = self.pointed.unwrap_or((x, 0.0));
 
-                self.offer_about_a_tab(tab, at);
+                self.offer_about_a_tab(tab, at, false);
+            }
+
+            (Part::OpenTab, PointerButton::Right) => {
+                let at = self.pointed.unwrap_or((x, 0.0));
+
+                self.offer_about_a_new_tab(at, false);
             }
 
             (Part::Tab(tab) | Part::CloseTab(tab), PointerButton::Middle) => {
@@ -1724,6 +1730,7 @@ impl<A: App> Face<A> {
         now: Instant,
     ) {
         self.is_led_by_keys = false;
+        self.goes_on_from = None;
 
         if self.is_outside_the_dialog((x, y)) {
             if button == PointerButton::Left {
@@ -1805,6 +1812,13 @@ impl<A: App> Face<A> {
         let Some(target) = self.page.of(who) else {
             return;
         };
+
+        if button == PointerButton::Middle
+            && let Some(another) = target.another.clone()
+        {
+            self.say(another, now);
+            return;
+        }
 
         match (button, &target.deed) {
             (
@@ -1977,7 +1991,9 @@ impl<A: App> Face<A> {
             }
 
             (PointerButton::Left, _) => {
-                if !self.keeps_the_keys_where_they_are() {
+                if self.is_typing_in_a_search() {
+                    self.goes_on_from = Some(who);
+                } else if !self.keeps_the_keys_where_they_are() {
                     self.focused = Some(who);
                 }
 
@@ -2308,6 +2324,7 @@ impl<A: App> Face<A> {
             Some(Deed::Peek) => self.show_the_windows_of(who, true, now),
 
             Some(Deed::OpenTheMenu) => self.open_the_menu_beside(who, self.is_led_by_keys),
+            Some(Deed::OpenATab) => self.ask_for_a_tab(TabAsked::Open, now),
             Some(Deed::Zoom { key, notches }) => self.zoom_a_canvas(&key, notches, now),
 
             Some(Deed::Offer(offers)) => self.open_the_list(who, &offers),

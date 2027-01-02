@@ -14,27 +14,29 @@ use vde_connections::{
     joining::{Field, Kind as Secured, Told},
     network::{Asked, Ending},
 };
-use vde_core::{Picture, Pixels, Secret, Size};
+use vde_core::{Picture, Pixels, Point, Secret, Size};
 use vde_dates::Place;
 use vde_input::{Kind as InputKind, PluggedIn};
 use vde_password::{FingerForPolkit, People, SecurityKey};
 use vde_picture::write_a_png;
 use vde_programs::{Entry, Group, Kind};
 use vde_status::{
-    Address, Around, Band, Bluetooth, BudPart, BudPlace, Buds, Card, Charge, Decided, Device,
-    Enrolled, Family, Finger, InUse, Jack, KeptOpenVpn, KeptPeer, KeptTunnel, KeyRack, Link,
-    ListeningMode, Lock, Medium, Method, Nearby, Network, NotJoined, OpenVpn, Peer, Permission,
-    Player, Profile, Proxy, Radios, Saved, Scan, Security, Shape, SoftKey, SoftKeyMake,
-    Sort::Headphones, Sound, Sounding, Taken, Through, Tuned, Tunnel, Values, Way, WireGuard,
-    Wireless,
+    Address, Around, Band, Block, Bluetooth, BudPart, BudPlace, Buds, Card, Charge, Counts,
+    Decided, Device, Enrolled, Family, Finger, InUse, Jack, KeptOpenVpn, KeptPeer, KeptTunnel,
+    KeyRack, LeftOver, Link, ListeningMode, Lock, Medium, Method, Nearby, Network, NotJoined,
+    OpenVpn, Peer, Permission, Player, Profile, Proxy, Pulse, Radios, Saved, Scan, Security, Shape,
+    SoftKey, SoftKeyMake, Sort::Headphones, Sound, Sounding, Taken, Through, Tuned, Tunnel,
+    TunnelAnswer, Values, Way, Ways, WireGuard, Wireless,
 };
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
     App, Desk, Dialog, Element, Film, Offscreen,
     render::Renderer,
-    wayland::{ModeHere, ScreenHere},
+    wayland::{ModeHere, Pointed, PointerButton, ScreenHere},
+    widgets::{Measure, Rect, Shape as Laid},
 };
 use vde_words::Language;
+use vde_work::{Lockdown, LockdownStance, LockedBy};
 
 use crate::{
     Message, SettingsApp,
@@ -48,6 +50,7 @@ use crate::{
             tunnel::{self, Changing},
         },
         panel::Remembered,
+        people::{Local as LocalPeople, Origin as PersonOrigin, People as PeoplePage},
         permitting::{Nameable, Permitting},
         screens::{Known, Screens},
         security_keys,
@@ -417,6 +420,7 @@ fn around() -> Around {
             Saved::unknown("Station", Medium::Wireless, false),
         ],
         in_use: vec![over_the_air(), cable],
+        ..Around::default()
     }
 }
 
@@ -436,6 +440,78 @@ fn a_tunnel(name: &str) -> Tunnel {
 
     tunnel.is_wireguard = true;
     tunnel
+}
+
+fn used(name: &str, change: impl FnOnce(&mut Tunnel)) -> Tunnel {
+    let mut tunnel = a_tunnel(name);
+
+    tunnel.takes_everything = true;
+    change(&mut tunnel);
+    tunnel
+}
+
+fn felt(name: &str, answer: TunnelAnswer) -> Message {
+    let pulse = Pulse {
+        answer,
+        all: match answer {
+            TunnelAnswer::NeverAnswered => Counts {
+                received: 0,
+                sent: 1_480,
+            },
+            _ => Counts {
+                received: 1_284_000_000,
+                sent: 96_300_000,
+            },
+        },
+        a_second: match answer {
+            TunnelAnswer::Works => Counts {
+                received: 2_400_000,
+                sent: 118_000,
+            },
+            _ => Counts::default(),
+        },
+        open_for: Some(Duration::from_secs(9_240)),
+    };
+
+    Message::Network(Asked::Felt([(name.to_owned(), pulse)].into()))
+}
+
+fn stands(answer: TunnelAnswer, blocks: bool) -> Vec<Message> {
+    let office = used("Office", |tunnel| {
+        tunnel.is_open = true;
+        tunnel.by_itself = true;
+        tunnel.block = blocks.then(|| Block::unknown(true, true));
+    });
+    let mut said = hears(Around {
+        tunnels: vec![office],
+        ..around()
+    });
+
+    said.push(felt("Office", answer));
+    said
+}
+
+fn blocking_tunnel(blocks: bool) -> Networks {
+    let mut read = KeptTunnel::unknown(
+        "Office",
+        Address::read("10.8.0.2/32").into_iter().collect(),
+        vec!["10.8.0.1".parse().unwrap()],
+        vec![KeptPeer {
+            public_key: "3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=".to_owned(),
+            endpoint: "vpn.example.com:51820".to_owned(),
+            allowed: vec!["0.0.0.0/0".to_owned(), "::/0".to_owned()],
+            keepalive: 0,
+            has_a_preshared_key: false,
+        }],
+    );
+
+    read.takes_everything = true;
+    read.ways = Ways {
+        by_itself: blocks,
+        blocks,
+        lets_the_house_through: true,
+    };
+    Networks::changing(Changing::showing(a_tunnel("Office"), read))
 }
 
 fn kept_tunnel() -> Networks {
@@ -1048,21 +1124,6 @@ fn scenes() -> Vec<Scene> {
             None,
         ),
         (
-            "wished-tunnel",
-            || vec![Message::Networks(networks::Asked::Go(networks::Place::Vpn))],
-            None,
-        ),
-        (
-            "wished-tunnel-failed",
-            || {
-                vec![
-                    Message::Networks(networks::Asked::Go(networks::Place::Vpn)),
-                    Message::Network(Asked::TunnelNotTurned("Office".to_owned(), 1)),
-                ]
-            },
-            None,
-        ),
-        (
             "no-adapter",
             || {
                 hears(Around {
@@ -1126,24 +1187,6 @@ fn scenes() -> Vec<Scene> {
             None,
         ),
         (
-            "tunnels",
-            || vec![Message::Networks(networks::Asked::Go(networks::Place::Vpn))],
-            None,
-        ),
-        (
-            "no-tunnels",
-            || {
-                let mut said = hears(Around {
-                    tunnels: Vec::new(),
-                    ..around()
-                });
-
-                said.push(Message::Networks(networks::Asked::Go(networks::Place::Vpn)));
-                said
-            },
-            None,
-        ),
-        (
             "details",
             Vec::new,
             Some(|| Networks::showing(as_it_comes(), false)),
@@ -1191,24 +1234,6 @@ fn scenes() -> Vec<Scene> {
                     networks: vec![birch],
                     ..by_cable_only()
                 })
-            },
-            None,
-        ),
-        (
-            "tunnel-waits",
-            || {
-                let mut office = Tunnel::unknown("Office");
-
-                office.is_opening = true;
-                office.waits_for_the_person = true;
-
-                let mut said = hears(Around {
-                    tunnels: vec![office],
-                    ..around()
-                });
-
-                said.push(Message::Networks(networks::Asked::Go(networks::Place::Vpn)));
-                said
             },
             None,
         ),
@@ -1280,6 +1305,48 @@ fn scenes() -> Vec<Scene> {
             },
             Some(|| Networks::showing(profile(), false)),
         ),
+    ]
+}
+
+fn scenes_of_the_vpn() -> Vec<Scene> {
+    vec![
+        ("wished-tunnel", Vec::new, None),
+        (
+            "wished-tunnel-failed",
+            || {
+                vec![Message::Network(Asked::TunnelNotTurned(
+                    "Office".to_owned(),
+                    1,
+                ))]
+            },
+            None,
+        ),
+        ("tunnels", Vec::new, None),
+        (
+            "no-tunnels",
+            || {
+                hears(Around {
+                    tunnels: Vec::new(),
+                    ..around()
+                })
+            },
+            None,
+        ),
+        (
+            "tunnel-waits",
+            || {
+                let mut office = Tunnel::unknown("Office");
+
+                office.is_opening = true;
+                office.waits_for_the_person = true;
+
+                hears(Around {
+                    tunnels: vec![office],
+                    ..around()
+                })
+            },
+            None,
+        ),
         ("tunnel", Vec::new, Some(kept_tunnel)),
         ("openvpn", Vec::new, Some(kept_open_vpn)),
         (
@@ -1346,12 +1413,90 @@ fn scenes() -> Vec<Scene> {
             },
             None,
         ),
+        (
+            "many",
+            || {
+                let (name, in_arabic) = (
+                    "Regional office of the harbour authority, warehouse 14",
+                    "مكتب الميناء",
+                );
+                let mut all = vec![
+                    used(name, |_| {}),
+                    used("Home server", |tunnel| tunnel.by_itself = true),
+                    used(in_arabic, |_| {}),
+                    used("Lab", |_| {}),
+                    used("Cabin", |_| {}),
+                ];
+
+                all[1].is_open = true;
+                all[1].block = Some(Block::unknown(true, true));
+
+                let mut studio = Tunnel::unknown("Studio Nordlicht, files and printers only");
+
+                studio.is_openvpn = true;
+                all.push(studio);
+
+                let mut said = hears(Around {
+                    tunnels: all,
+                    ..around()
+                });
+
+                said.push(felt("Home server", TunnelAnswer::Works));
+                said
+            },
+            None,
+        ),
+        (
+            "silent",
+            || stands(TunnelAnswer::StoppedAnswering, false),
+            None,
+        ),
+        (
+            "left-over",
+            || {
+                hears(Around {
+                    left_over: vec![LeftOver::unknown("Office")],
+                    ..around()
+                })
+            },
+            None,
+        ),
+        (
+            "open",
+            || stands(TunnelAnswer::Works, true),
+            Some(|| blocking_tunnel(true)),
+        ),
+        (
+            "open-silent",
+            || stands(TunnelAnswer::NeverAnswered, true),
+            Some(|| blocking_tunnel(true)),
+        ),
+        (
+            "open-off",
+            || {
+                hears(Around {
+                    tunnels: vec![used("Office", |_| {})],
+                    ..around()
+                })
+            },
+            Some(|| blocking_tunnel(false)),
+        ),
+        (
+            "open-code",
+            || {
+                let picture = vde_core::Secret::of(wireguard().written().reveal());
+
+                vec![Message::Networks(networks::Asked::Shown(
+                    0,
+                    Ok(networks::qr::drawn(&picture)),
+                ))]
+            },
+            Some(|| blocking_tunnel(true)),
+        ),
     ]
 }
 
-#[test]
-#[ignore = "draws with a graphics card and is looked at by a person"]
-fn the_page_of_the_network_is_drawn_in_every_look() {
+fn is_drawn_in_every_look((page, called): (Page, &str), scenes: fn() -> Vec<Scene>) {
     fs::create_dir_all(INTO).unwrap();
 
     let renderer = Renderer::open_to_draw().unwrap();
@@ -1372,7 +1517,7 @@ fn the_page_of_the_network_is_drawn_in_every_look() {
 
         for (scene, messages, networks) in scenes() {
             let mut app = SettingsApp {
-                page: Page::Network,
+                page,
                 settings: settings.clone(),
                 networks: networks.map(|made| made()).unwrap_or_default(),
                 ..SettingsApp::default()
@@ -1388,7 +1533,7 @@ fn the_page_of_the_network_is_drawn_in_every_look() {
             let mut window = Offscreen::of(Drawing(app), &settings, measure);
             let height = match scene {
                 _ if scene.starts_with("vpn") => 900,
-                _ if scene.starts_with("tunnel") => 2000,
+                _ if scene.starts_with("tunnel") || scene.starts_with("open") => 2000,
                 _ => 1500,
             };
 
@@ -1411,14 +1556,26 @@ fn the_page_of_the_network_is_drawn_in_every_look() {
                 window.says(message);
             }
 
-            window.waits(std::time::Duration::from_secs(2));
+            window.waits(Duration::from_secs(2));
 
             let pixels = window.pictured(&renderer).unwrap();
-            let path = Path::new(INTO).join(format!("{look}-network-{scene}.png"));
+            let path = Path::new(INTO).join(format!("{look}-{called}-{scene}.png"));
 
             write_a_png(&pixels, File::create(path).unwrap()).unwrap();
         }
     }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_the_network_is_drawn_in_every_look() {
+    is_drawn_in_every_look((Page::Network, "network"), scenes);
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_the_vpn_is_drawn_in_every_look() {
+    is_drawn_in_every_look((Page::Vpn, "vpn"), scenes_of_the_vpn);
 }
 
 fn a_city() -> Option<Place> {
@@ -1701,6 +1858,243 @@ fn the_page_of_the_screens_is_drawn_with_colour_range() {
     }
 }
 
+fn display(
+    name: &str,
+    model: &str,
+    (x, y): (i32, i32),
+    (width, height): (i32, i32),
+    scale: f64,
+) -> Known {
+    let mode = ModeHere {
+        width,
+        height,
+        millihertz: 60_000,
+    };
+
+    Known {
+        here: ScreenHere {
+            name: name.to_owned(),
+            model: model.to_owned(),
+            modes: vec![mode],
+            current: Some(mode),
+            is_on: true,
+            at: Point { x, y },
+            scale,
+            ..ScreenHere::default()
+        },
+        takes_hdr: false,
+    }
+}
+
+fn two_displays() -> Vec<Known> {
+    vec![
+        display("DP-1", "Desk display", (0, 0), (2560, 1440), 1.0),
+        display("DP-2", "Side display", (2560, 360), (1920, 1080), 1.0),
+    ]
+}
+
+fn three_displays() -> Vec<Known> {
+    vec![
+        display("eDP-1", "Built-in display", (0, 400), (2560, 1600), 1.5),
+        display("DP-1", "Desk display", (1707, 0), (3840, 2160), 1.25),
+        display("DP-2", "Side display", (4779, 648), (1920, 1080), 1.0),
+    ]
+}
+
+fn with_displays(here: Vec<Known>, settings: &Settings, measure: Measure) -> Offscreen<Drawing> {
+    let app = SettingsApp {
+        page: Page::Screens,
+        settings: settings.clone(),
+        screens: Screens::showing(here),
+        ..SettingsApp::default()
+    };
+    let mut window = Offscreen::of(Drawing(app), settings, measure);
+
+    window.is_sized(1060, 900);
+    window
+}
+
+fn number_at(shapes: &[Laid], number: &str) -> (f32, f32) {
+    shapes
+        .iter()
+        .find_map(|shape| match shape {
+            Laid::Text { x, y, text, .. } if text == number => Some((*x, *y)),
+            _ => None,
+        })
+        .expect("a display of that number")
+}
+
+fn body_around(shapes: &[Laid], (x, y): (f32, f32)) -> Rect {
+    shapes
+        .iter()
+        .rev()
+        .find_map(|shape| match shape {
+            Laid::Fill { rect, .. } if rect.holds(x, y) => Some(*rect),
+            _ => None,
+        })
+        .expect("a display around its number")
+}
+
+fn point_to(window: &mut Offscreen<Drawing>, at: (f32, f32)) {
+    let (x, y) = window.on_the_surface(at);
+
+    window.points(Pointed::Moved { x, y });
+}
+
+fn press(window: &mut Offscreen<Drawing>) {
+    window.points(Pointed::Pressed {
+        button: PointerButton::Left,
+        at: 0,
+    });
+}
+
+fn let_go(window: &mut Offscreen<Drawing>) {
+    window.points(Pointed::Released {
+        button: PointerButton::Left,
+    });
+}
+
+#[test]
+fn a_dragged_display_is_under_the_hand_at_once_and_glides_to_its_place_as_one() {
+    const A_FRAME: Duration = Duration::from_millis(8);
+    const HAND: (f32, f32) = (-30.0, 130.0);
+
+    vde_words::settle(Some(Language::English));
+
+    let settings = Settings::default();
+    let mut film = Film::of(&settings.motion);
+    let mut window = with_displays(three_displays(), &settings, Measure::like(1.0, 8.0, 17.0));
+
+    window.rests(&mut film);
+
+    let from = number_at(&window.shapes(), "2");
+    let others = ["1", "3"].map(|number| number_at(&window.shapes(), number));
+
+    point_to(&mut window, from);
+    press(&mut window);
+    point_to(&mut window, (from.0 + HAND.0, from.1 + HAND.1));
+
+    let (shapes, _) = window.goes_on(&mut film, Duration::ZERO);
+    let held = number_at(&shapes, "2");
+
+    assert!((held.0 - from.0 - HAND.0).abs() <= 1.0, "{from:?} {held:?}");
+    assert!((held.1 - from.1 - HAND.1).abs() <= 1.0, "{from:?} {held:?}");
+    assert_eq!(["1", "3"].map(|number| number_at(&shapes, number)), others);
+
+    let_go(&mut window);
+
+    let lands = number_at(&window.shapes(), "2");
+    let away = |at: (f32, f32)| (at.0 - lands.0).hypot(at.1 - lands.1);
+    let mut before = away(held);
+    let mut frames = 0;
+
+    assert!(before > 20.0, "{held:?} {lands:?}");
+
+    loop {
+        let (shapes, is_moving) = window.goes_on(&mut film, A_FRAME);
+        let number = number_at(&shapes, "2");
+
+        let body = body_around(&shapes, number);
+        let middle = body.x + body.width / 2.0;
+
+        assert!(away(number) <= before + 1.0, "{number:?}");
+        assert!((number.0 - middle).abs() < 12.0, "{number:?} {body:?}");
+
+        before = away(number);
+        frames += 1;
+
+        if !is_moving {
+            break;
+        }
+
+        assert!(frames < 100);
+    }
+
+    assert!(frames > 8, "{frames}");
+    assert!(before < 1.0, "{before}");
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn displays_are_drawn_at_rest_while_dragged_and_before_they_are_applied() {
+    const GLIDES: [Duration; 4] = [
+        Duration::from_millis(8),
+        Duration::from_millis(48),
+        Duration::from_millis(96),
+        Duration::from_millis(400),
+    ];
+
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let kept = |name: String, pixels: &Pixels| {
+        let path = Path::new(INTO).join(format!("displays-{name}.png"));
+
+        write_a_png(pixels, File::create(path).unwrap()).unwrap();
+    };
+
+    vde_words::settle(Some(Language::English));
+
+    for (look, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size *= text;
+
+        for (count, here, strokes) in [
+            ("two", two_displays(), [(-90.0, -75.0), (-235.0, 8.0)]),
+            ("three", three_displays(), [(-50.0, -85.0), (245.0, 8.0)]),
+        ] {
+            let measure = Offscreen::<SettingsApp>::measure_of(&renderer, &settings);
+            let mut window = with_displays(here, &settings, measure);
+            let mut film = Film::of(&settings.motion);
+
+            let from = number_at(&window.shapes(), "2");
+
+            kept(
+                format!("{count}-{look}-1-rest"),
+                &window.pictured(&renderer).unwrap(),
+            );
+            point_to(&mut window, from);
+            press(&mut window);
+
+            for (place, by) in (2..).zip(strokes) {
+                point_to(
+                    &mut window,
+                    (from.0 + by.0 * text as f32, from.1 + by.1 * text as f32),
+                );
+                kept(
+                    format!("{count}-{look}-{place}-dragged"),
+                    &window.pictured(&renderer).unwrap(),
+                );
+            }
+
+            window.rests(&mut film);
+            let_go(&mut window);
+
+            if look == "dark" {
+                kept(
+                    format!("{count}-{look}-4-gliding"),
+                    &window
+                        .filmed(&renderer, &mut film, &GLIDES, GLIDES.len() / 2)
+                        .unwrap(),
+                );
+            }
+
+            kept(
+                format!("{count}-{look}-5-to-apply"),
+                &window.pictured(&renderer).unwrap(),
+            );
+        }
+    }
+}
+
 #[test]
 #[ignore = "draws with a graphics card and is looked at by a person"]
 fn the_pages_of_windows_and_keys_are_drawn_while_windows_are_arranged() {
@@ -1878,6 +2272,193 @@ fn the_page_of_system_security_is_drawn_in_every_look() {
 
 #[test]
 #[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_people_with_directory_accounts_is_drawn_in_every_look() {
+    use std::collections::HashMap;
+
+    use vde_status::Account;
+
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let account = |number: u32, name: &str, called: &str, is_administrator: bool| Account {
+        number,
+        name: name.to_owned(),
+        called: called.to_owned(),
+        is_administrator,
+    };
+
+    for (look, appearance, grown) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size *= grown;
+
+        let local = LocalPeople {
+            me: Some(1000),
+            people: vec![
+                account(1000, "ada", "Ada Lovelace", true),
+                account(1001, "zoe", "Zoe Adams", false),
+                account(60_123, "nora", "Nora Lind", true),
+                account(60_124, "finn", "Finn Holm", false),
+                account(1_234_567_890, "carl@nordlicht.example", "Carl Meyer", false),
+                account(1_234_567_891, "dana@nordlicht.example", "Dana Novak", true),
+            ],
+            origins: HashMap::from([
+                (1000, PersonOrigin::Local),
+                (1001, PersonOrigin::Local),
+                (60_123, PersonOrigin::Homed),
+                (60_124, PersonOrigin::Homed),
+                (1_234_567_890, PersonOrigin::Directory),
+                (1_234_567_891, PersonOrigin::Directory),
+            ]),
+            is_loaded: true,
+            directory_cut_short: Some(100),
+            by_itself: None,
+        };
+        let service = vec![
+            account(1000, "ada", "Ada Lovelace", true),
+            account(1001, "zoe", "Zoe Adams", false),
+        ];
+
+        let app = SettingsApp {
+            page: Page::People,
+            settings: settings.clone(),
+            people: PeoplePage::for_picture(local, Some(service), Some(1001)),
+            ..SettingsApp::default()
+        };
+        let measure = Offscreen::<SettingsApp>::measure_of(&renderer, &settings);
+
+        let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+        window.is_sized(1060, 1200);
+
+        let pixels = window.pictured(&renderer).unwrap();
+        let path = Path::new(INTO).join(format!("{look}-people-directory.png"));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+
+        let own_homed = LocalPeople {
+            me: Some(60_123),
+            people: vec![
+                account(60_123, "nora", "Nora Lind", true),
+                account(1000, "ada", "Ada Lovelace", true),
+            ],
+            origins: HashMap::from([(60_123, PersonOrigin::Homed), (1000, PersonOrigin::Local)]),
+            is_loaded: true,
+            directory_cut_short: None,
+            by_itself: None,
+        };
+        let app = SettingsApp {
+            page: Page::People,
+            settings: settings.clone(),
+            people: PeoplePage::for_picture(
+                own_homed,
+                Some(vec![account(1000, "ada", "Ada Lovelace", true)]),
+                None,
+            ),
+            ..SettingsApp::default()
+        };
+        let measure = Offscreen::<SettingsApp>::measure_of(&renderer, &settings);
+
+        let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+        window.is_sized(1060, 800);
+
+        let pixels = window.pictured(&renderer).unwrap();
+        let path = Path::new(INTO).join(format!("{look}-people-own-homed.png"));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn lockdown_is_drawn_in_each_state_with_what_is_asked_before_it() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let off = system_security::tests::without_signatures(Lockdown::Off, &[]);
+    let with_graphics = system_security::tests::without_signatures(
+        Lockdown::Off,
+        &["nvidia", "nvidia_modeset", "nvidia_drm"],
+    );
+    let on = system_security::tests::locked(Lockdown::Integrity);
+    let lowered = LockdownStance {
+        after_a_restart: Some(Lockdown::Off),
+        is_changed: false,
+        ..on.clone()
+    };
+    let told = LockdownStance {
+        locked_by: Some(LockedBy::CommandLine),
+        offered: vec![Lockdown::Integrity, Lockdown::Confidentiality],
+        is_changed: false,
+        ..on.clone()
+    };
+
+    let states = [
+        ("off", off.clone(), None),
+        ("on", on, None),
+        ("lowered", lowered, None),
+        ("command-line", told, None),
+        ("question", off, Some(Lockdown::Confidentiality)),
+        ("graphics", with_graphics, Some(Lockdown::Confidentiality)),
+    ];
+
+    for (look, appearance, grown, width) in [
+        ("dark", Appearance::Dark, 1.0, 1060),
+        ("light", Appearance::Light, 1.0, 1060),
+        ("large", Appearance::Dark, 1.5, 1060),
+        ("narrow", Appearance::Light, 1.0, 640),
+    ] {
+        for (state, stance, chosen) in &states {
+            let mut settings = Settings {
+                appearance,
+                ..Settings::default()
+            };
+
+            settings.text.size *= grown;
+
+            let found = system_security::Found {
+                lockdown: stance.clone(),
+                ..system_security::tests::found()
+            };
+            let app = SettingsApp {
+                page: Page::SystemSecurity,
+                settings: settings.clone(),
+                can_hibernate: true,
+                system_security: SystemSecurity::having(found),
+                ..SettingsApp::default()
+            };
+            let measure = Offscreen::<SettingsApp>::measure_of(&renderer, &settings);
+
+            let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+            window.is_sized(width, 620);
+            window.pictured(&renderer).unwrap();
+
+            if let Some(level) = chosen {
+                let chooses = system_security::Asked::Lock(*level);
+
+                window.says(Message::SystemSecurity(chooses));
+                window.waits(Duration::from_millis(400));
+            }
+
+            let pixels = window.pictured(&renderer).unwrap();
+            let path = Path::new(INTO).join(format!("{look}-lockdown-{state}.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
 fn a_change_of_page_is_filmed_and_the_top_of_the_sidebar_is_drawn_under_every_title_bar() {
     const MOMENTS: [u64; 6] = [0, 24, 64, 96, 128, 240];
     const PAGING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/paging");
@@ -1921,6 +2502,7 @@ fn a_change_of_page_is_filmed_and_the_top_of_the_sidebar_is_drawn_under_every_ti
         for (name, said) in [
             ("page", Message::Turn(Page::Keyboard)),
             ("page-far", Message::Turn(Page::Appearance)),
+            ("part", Message::Part(Part::Windows)),
         ] {
             window.says(said);
             kept(
@@ -1928,6 +2510,48 @@ fn a_change_of_page_is_filmed_and_the_top_of_the_sidebar_is_drawn_under_every_ti
                 &window.filmed(&renderer, &mut film, &moments, 3).unwrap(),
             );
             window.rests(&mut film);
+        }
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn every_page_is_drawn_to_look_at() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (look, appearance, width) in [
+        ("dark", Appearance::Dark, 1060),
+        ("light", Appearance::Light, 1060),
+        ("narrow", Appearance::Dark, 640),
+    ] {
+        for page in Page::all() {
+            let mut settings = Settings {
+                appearance,
+                ..Settings::default()
+            };
+
+            settings.day.follows = true;
+
+            let app = SettingsApp {
+                page,
+                place: a_city(),
+                settings: settings.clone(),
+                remembered: remembered(),
+                ..SettingsApp::default()
+            };
+            let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+
+            let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+            window.is_sized(width, 1500);
+            window.waits(Duration::from_secs(1));
+
+            let pixels = window.pictured(&renderer).unwrap();
+            let path = Path::new(INTO).join(format!("{look}-page-{}.png", page.id()));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
         }
     }
 }

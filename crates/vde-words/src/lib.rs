@@ -48,6 +48,23 @@ pub fn mid_sentence(name: &str) -> String {
     }
 }
 
+pub fn as_a_sentence(text: String) -> String {
+    let first = text.split_whitespace().next().unwrap_or_default();
+    let is_a_word = first
+        .trim_end_matches([',', ':', ';', '.'])
+        .chars()
+        .all(char::is_alphabetic);
+    let mut letters = text.chars();
+
+    match letters.next() {
+        Some(letter) if is_a_word && letter.is_lowercase() => {
+            letter.to_uppercase().chain(letters).collect()
+        }
+
+        _ => text,
+    }
+}
+
 #[macro_export]
 macro_rules! catalogue {
     () => {
@@ -57,7 +74,7 @@ macro_rules! catalogue {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Language, mid_sentence, settle, sized};
+    use crate::{Language, as_a_sentence, mid_sentence, settle, sized};
 
     #[test]
     fn a_size_is_told_with_two_or_three_digits() {
@@ -88,5 +105,17 @@ mod tests {
         settle(Some(Language::German));
 
         assert_eq!(mid_sentence("Nachtlicht"), "Nachtlicht");
+    }
+
+    #[test]
+    fn a_message_begins_as_a_sentence_and_leaves_the_name_of_a_file_as_it_is() {
+        let said = |text: &str| as_a_sentence(text.to_owned());
+
+        assert_eq!(said("could not read /tmp/a"), "Could not read /tmp/a");
+        assert_eq!(said("öffnen, bitte"), "Öffnen, bitte");
+        assert_eq!(said("notes.txt is no file"), "notes.txt is no file");
+        assert_eq!(said("/tmp/a is gone"), "/tmp/a is gone");
+        assert_eq!(said("لم يعد موجودًا"), "لم يعد موجودًا");
+        assert_eq!(said(""), "");
     }
 }

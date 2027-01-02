@@ -3,17 +3,22 @@ mod bits;
 mod board;
 mod crowd;
 mod dht;
+mod file_tree;
 mod files;
 mod info;
+mod local;
+mod merkle;
 pub(crate) mod metainfo;
 mod pipe;
+mod sums;
 mod swarm;
 mod tracker;
+mod web_seed;
 mod words;
 
 use std::{
     collections::HashMap,
-    net::{SocketAddr, TcpListener},
+    net::{Ipv6Addr, SocketAddr, SocketAddrV6, TcpListener},
     path::{Path, PathBuf},
     sync::{
         Arc, OnceLock,
@@ -23,7 +28,15 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use smol::{Async, Task, Timer, channel::Receiver, future::FutureExt};
+use rustix::net::{
+    AddressFamily, SocketFlags, SocketType, bind, listen, socket_with,
+    sockopt::{set_ipv6_v6only, set_socket_reuseaddr},
+};
+use smol::{
+    Async, Task, Timer,
+    channel::{Receiver, Sender},
+    future::FutureExt,
+};
 
 use self::{
     bits::Bits,
@@ -32,9 +45,12 @@ use self::{
     dht::Dht,
     files::{Files, keep_bits, kept_bits},
     info::{ask_around, reach},
-    metainfo::{InfoHash, Metainfo},
+    local::{LocalDiscovery, LocalRegistration},
+    metainfo::{Identity, InfoHash, Metainfo, Name, NotATorrent},
+    sums::{Sums, Verdict},
     swarm::Swarm,
     tracker::{Announcer, Occasion},
+    web_seed::WebSeeds,
 };
 use crate::{
     Clash, Found, Id, Leftover, Magnet, Priority, Reason, Setup, SharedFile, Source, Torrent,
@@ -72,6 +88,7 @@ pub(crate) struct Share {
     pub(crate) facts: Arc<Mutex<Facts>>,
     pub(crate) down: [Arc<Throttle>; 2],
     pub(crate) up: [Arc<Throttle>; 2],
+    pub(crate) by_server: u32,
     pub(crate) people: u32,
     pub(crate) share_until: Option<f32>,
     pub(crate) tell_whole: Box<dyn Fn(PathBuf) + Send + Sync>,
@@ -83,8 +100,11 @@ pub(crate) struct Swarms {
     client: Arc<Client>,
     own_id: [u8; 20],
     shares: bool,
+    finds_local: bool,
     meeting_points: Vec<String>,
     wanted_port: u16,
+    local_loopback: Option<u16>,
+    disable_ipv6: bool,
     open: OnceLock<Open>,
     running: Arc<Mutex<Running>>,
 }
@@ -93,6 +113,7 @@ pub(crate) struct Swarms {
 struct Open {
     port: Option<u16>,
     dht: Option<Arc<Dht>>,
+    local: Option<Arc<LocalDiscovery>>,
 }
 
 struct Begun {
@@ -112,8 +133,11 @@ impl Swarms {
             client,
             own_id,
             shares: setup.share_with_strangers,
+            finds_local: setup.find_local_peers,
             meeting_points: setup.meeting_points.clone(),
             wanted_port: setup.port.unwrap_or(0),
+            local_loopback: setup.local_peers_loopback,
+            disable_ipv6: setup.disable_ipv6,
             open: OnceLock::new(),
             running: Arc::default(),
         })
@@ -175,6 +199,14 @@ impl Swarms {
             }
 
             let port = self.welcome_everybody();
+            let local = self
+                .finds_local
+                .then(|| {
+                    port.and_then(|port| {
+                        LocalDiscovery::start(&self.crew, port, self.local_loopback)
+                    })
+                })
+                .flatten();
 
             Open {
                 port,
@@ -183,17 +215,62 @@ impl Swarms {
                     self.client.clone(),
                     port.unwrap_or(0),
                     self.meeting_points.clone(),
+                    !self.disable_ipv6,
                 ),
+                local,
             }
         })
     }
 
     fn welcome_everybody(&self) -> Option<u16> {
-        let any = |port| SocketAddr::from(([0, 0, 0, 0], port));
-        let listener = Async::<TcpListener>::bind(any(self.wanted_port))
-            .or_else(|_| Async::<TcpListener>::bind(any(0)))
-            .ok()?;
-        let port = listener.get_ref().local_addr().ok()?.port();
+        let (listeners, port) = self.open_listeners()?;
+
+        for listener in listeners {
+            self.accept_on(listener);
+        }
+
+        Some(port)
+    }
+
+    fn open_listeners(&self) -> Option<(Vec<Async<TcpListener>>, u16)> {
+        let any_v4 = |port| SocketAddr::from(([0, 0, 0, 0], port));
+        let allow_v6 = !self.disable_ipv6;
+
+        if self.wanted_port == 0 && allow_v6 {
+            for _ in 0..3 {
+                if let Ok(v4) = Async::<TcpListener>::bind(any_v4(0))
+                    && let Ok(port) = v4.get_ref().local_addr().map(|address| address.port())
+                    && let Some(v6) = open_v6_listener(port)
+                {
+                    return Some((vec![v4, v6], port));
+                }
+            }
+        }
+
+        if let Ok(v4) = Async::<TcpListener>::bind(any_v4(self.wanted_port))
+            .or_else(|_| Async::<TcpListener>::bind(any_v4(0)))
+            && let Ok(port) = v4.get_ref().local_addr().map(|address| address.port())
+        {
+            let mut listeners = vec![v4];
+
+            if allow_v6 && let Some(v6) = open_v6_listener(port) {
+                listeners.push(v6);
+            }
+
+            return Some((listeners, port));
+        }
+
+        if allow_v6
+            && let Some(v6) = open_v6_listener(self.wanted_port).or_else(|| open_v6_listener(0))
+            && let Ok(port) = v6.get_ref().local_addr().map(|address| address.port())
+        {
+            return Some((vec![v6], port));
+        }
+
+        None
+    }
+
+    fn accept_on(&self, listener: Async<TcpListener>) {
         let running = self.running.clone();
         let crew = self.crew.clone();
         let own_id = self.own_id;
@@ -207,7 +284,11 @@ impl Swarms {
                         Timer::after(Duration::from_secs(1)).await;
                         continue;
                     };
-                    let shared: Vec<InfoHash> = running.lock().keys().copied().collect();
+                    let shared: Vec<Name> = running
+                        .lock()
+                        .iter()
+                        .filter_map(|(hash, (_, swarm))| swarm.metainfo.identity.name(hash))
+                        .collect();
 
                     if shared.is_empty() || Arc::strong_count(&waiting) > MOST_WAITING {
                         continue;
@@ -246,24 +327,44 @@ impl Swarms {
                 }
             })
             .detach();
-
-        Some(port)
     }
 
-    fn announcer(
+    fn announcers(
         &self,
-        info_hash: InfoHash,
+        identity: &Identity,
         crowd: &Arc<Crowd>,
         progress: &Arc<Progress>,
-    ) -> Announcer {
-        Announcer {
-            client: self.client.clone(),
-            crowd: crowd.clone(),
-            progress: progress.clone(),
-            info_hash,
-            own_id: self.own_id,
-            port: self.open().port.unwrap_or(1),
-        }
+    ) -> Vec<Announcer> {
+        identity
+            .names()
+            .into_iter()
+            .map(|name| Announcer {
+                client: self.client.clone(),
+                crowd: crowd.clone(),
+                progress: progress.clone(),
+                info_hash: name.hash,
+                own_id: self.own_id,
+                port: self.open().port.unwrap_or(1),
+            })
+            .collect()
+    }
+
+    fn listen_nearby(
+        &self,
+        identity: &Identity,
+        crowd: &Arc<Crowd>,
+        wake: Option<&Sender<()>>,
+    ) -> Vec<LocalRegistration> {
+        identity
+            .names()
+            .iter()
+            .filter_map(|name| {
+                self.open()
+                    .local
+                    .as_ref()
+                    .map(|local| local.register(name.hash, crowd.clone(), wake.cloned()))
+            })
+            .collect()
     }
 
     fn search(
@@ -319,10 +420,17 @@ impl Swarms {
             }
         }
 
-        let announcer = self.announcer(magnet.info_hash, crowd, progress);
-        let _searching = self.search(&announcer, &magnet.trackers, false);
-        let asked =
-            async { Ok(ask_around(&self.crew, crowd, magnet.info_hash, self.own_id).await) };
+        let announcers = self.announcers(&magnet.identity, crowd, progress);
+        let _searching: Vec<Task<()>> = announcers
+            .iter()
+            .flat_map(|announcer| self.search(announcer, &magnet.trackers, false))
+            .collect();
+        let _nearby = self.listen_nearby(&magnet.identity, crowd, None);
+        let asked = async {
+            ask_around(&self.crew, crowd, magnet.identity, self.own_id)
+                .await
+                .map_err(reason_of)
+        };
         let mut metainfo = asked
             .or(async {
                 Timer::after(TO_FIND_ANYBODY).await;
@@ -336,6 +444,7 @@ impl Swarms {
             .iter()
             .map(|tracker| vec![tracker.clone()])
             .collect();
+        metainfo.web_seeds = magnet.web_seeds.clone();
 
         Ok(Torrent(Arc::new(metainfo)))
     }
@@ -348,17 +457,25 @@ impl Swarms {
     ) -> Result<Outcome, Reason> {
         let metainfo = torrent.0;
         let progress = share.progress.clone();
-        let begun = match begin(&share, &metainfo).await {
+        let described = metainfo.clone();
+        let sums = Arc::new(smol::unblock(move || Sums::new(described)).await);
+
+        let begun = match begin(&share, &metainfo, &sums).await {
             Ok(begun) => begun,
             Err(CannotOpen::Taken(path)) => return Ok(Outcome::NameTaken(path)),
             Err(CannotOpen::Reason(reason)) => return Err(reason),
         };
         let (changed, heard) = smol::channel::bounded(1);
+        let mut board = Board::new(&metainfo, begun.have, &share.files);
+
+        board.asks_only_for(sums.provable());
 
         let swarm = Arc::new(Swarm {
             crew: self.crew.clone(),
-            files: Files::new(metainfo.clone(), begun.root),
-            board: Mutex::new(Board::new(&metainfo, begun.have, &share.files)),
+            files: Arc::new(Files::new(metainfo.clone(), begun.root)),
+            sums,
+            hashes_on_their_way: Mutex::default(),
+            board: Mutex::new(board),
             priorities: Mutex::new(share.files.clone()),
             peers: Mutex::default(),
             crowd: crowd.clone(),
@@ -370,6 +487,7 @@ impl Swarms {
             own_port: self.open().port,
             shares_people: self.shares && !metainfo.private,
             most_people: share.people as usize,
+            web_seeds: WebSeeds::new(&metainfo, share.by_server),
             metainfo: metainfo.clone(),
         });
 
@@ -379,30 +497,48 @@ impl Swarms {
         progress.can_go_on.store(true, Ordering::Relaxed);
         progress.is_checking.store(false, Ordering::Relaxed);
         progress.is_loading.store(true, Ordering::Relaxed);
-        self.running
-            .lock()
-            .insert(metainfo.info_hash, (share.id, swarm.clone()));
+        self.running.lock().extend(
+            metainfo
+                .identity
+                .names()
+                .iter()
+                .map(|name| (name.hash, (share.id, swarm.clone()))),
+        );
 
         let trackers: Vec<String> = metainfo.trackers.iter().flatten().cloned().collect();
-        let announcer = self.announcer(metainfo.info_hash, &crowd, &progress);
+        let announcers = self.announcers(&metainfo.identity, &crowd, &progress);
 
-        let searching = self.search(&announcer, &trackers, metainfo.private);
+        let searching: Vec<Task<()>> = announcers
+            .iter()
+            .flat_map(|announcer| self.search(announcer, &trackers, metainfo.private))
+            .collect();
+        let nearby = if metainfo.private {
+            Vec::new()
+        } else {
+            self.listen_nearby(&metainfo.identity, &crowd, Some(&swarm.changed))
+        };
         let tell_trackers = |occasion| {
-            for tracker in trackers.iter().take(MOST_TRACKERS) {
-                let (announcer, tracker) = (announcer.clone(), tracker.clone());
+            for announcer in &announcers {
+                for tracker in trackers.iter().take(MOST_TRACKERS) {
+                    let (announcer, tracker) = (announcer.clone(), tracker.clone());
 
-                self.crew
-                    .spawn(async move {
-                        announcer.announce(&tracker, occasion).await;
-                    })
-                    .detach();
+                    self.crew
+                        .spawn(async move {
+                            announcer.announce(&tracker, occasion).await;
+                        })
+                        .detach();
+                }
             }
         };
         let outcome = self
             .lead(&share, &swarm, &begun.path, &heard, &tell_trackers)
             .await;
 
-        self.running.lock().remove(&metainfo.info_hash);
+        for name in metainfo.identity.names() {
+            self.running.lock().remove(&name.hash);
+        }
+
+        drop(nearby);
         drop(searching);
         swarm.let_all_go();
         tell_trackers(Occasion::Ends);
@@ -422,9 +558,11 @@ impl Swarms {
         let journal = journal_of(path);
         let mut whole: Option<PathBuf> = None;
         let mut meeting: Vec<Task<()>> = Vec::new();
+        let mut web_tasks: Vec<Task<()>> = Vec::new();
         let mut round = 0;
         let (mut noted_at, mut served_at, mut passed_at) = (began, began, began);
         let mut noted = swarm.board.lock().have.ones();
+        let mut lacks_sums = true;
 
         loop {
             let now = Instant::now();
@@ -432,6 +570,14 @@ impl Swarms {
 
             if let Some(reason) = swarm.broken.lock().take() {
                 return Err(reason);
+            }
+
+            if lacks_sums && !swarm.sums.lacks_some() {
+                lacks_sums = false;
+
+                if let Some(metainfo) = swarm.sums.metainfo_with_layers() {
+                    share.facts.lock().torrent = Some(Torrent(Arc::new(metainfo)));
+                }
             }
 
             let (done, size) = swarm.amounts();
@@ -464,6 +610,14 @@ impl Swarms {
                 && let Some(address) = swarm.crowd.next(now)
             {
                 meeting.push(self.meet(swarm, address));
+            }
+
+            if whole.is_none() {
+                swarm
+                    .web_seeds
+                    .start_more(swarm, &self.client, now, &mut web_tasks);
+            } else {
+                web_tasks.clear();
             }
 
             swarm.look_after(now, whole.is_some());
@@ -530,7 +684,7 @@ impl Swarms {
                 return;
             }
 
-            match reach(address, &swarm.metainfo.info_hash, &own_id).await {
+            match reach(address, &swarm.metainfo.identity.names(), &own_id).await {
                 Some(met) => crew
                     .spawn(swarm.clone().attend(met, address, true))
                     .detach(),
@@ -582,14 +736,18 @@ const fn finished(path: PathBuf) -> Outcome {
     }
 }
 
-async fn begin(share: &Share, metainfo: &Arc<Metainfo>) -> Result<Begun, CannotOpen> {
+async fn begin(
+    share: &Share,
+    metainfo: &Arc<Metainfo>,
+    sums: &Arc<Sums>,
+) -> Result<Begun, CannotOpen> {
     if let Some(path) = &share.kept {
         let part = unfinished(path);
 
         if part.symlink_metadata().is_ok() {
             let have = match kept_bits(&journal_of(path), metainfo) {
                 Some(have) => have,
-                None => look_through(share, metainfo, &part).await,
+                None => look_through(share, metainfo, sums, &part).await,
             };
 
             return Ok(Begun {
@@ -603,7 +761,7 @@ async fn begin(share: &Share, metainfo: &Arc<Metainfo>) -> Result<Begun, CannotO
             return Ok(Begun {
                 path: path.clone(),
                 root: path.clone(),
-                have: look_through(share, metainfo, path).await,
+                have: look_through(share, metainfo, sums, path).await,
             });
         }
     }
@@ -617,7 +775,9 @@ async fn begin(share: &Share, metainfo: &Arc<Metainfo>) -> Result<Begun, CannotO
         .files
         .iter()
         .enumerate()
-        .filter(|(place, _)| share.files.get(*place) != Some(&Priority::Skip))
+        .filter(|(place, file)| {
+            !file.is_padding && share.files.get(*place) != Some(&Priority::Skip)
+        })
         .map(|(_, file)| file.size)
         .sum();
     let path = reserve(&wanted, share.clash, metainfo.in_a_folder)?;
@@ -638,9 +798,14 @@ async fn begin(share: &Share, metainfo: &Arc<Metainfo>) -> Result<Begun, CannotO
     })
 }
 
-async fn look_through(share: &Share, metainfo: &Arc<Metainfo>, root: &Path) -> Bits {
+async fn look_through(
+    share: &Share,
+    metainfo: &Arc<Metainfo>,
+    sums: &Arc<Sums>,
+    root: &Path,
+) -> Bits {
     let files = Files::new(metainfo.clone(), root.to_owned());
-    let metainfo = metainfo.clone();
+    let (metainfo, sums) = (metainfo.clone(), sums.clone());
     let progress = share.progress.clone();
     let is_stopped = Arc::new(AtomicBool::new(false));
     let stops = is_stopped.clone();
@@ -656,13 +821,17 @@ async fn look_through(share: &Share, metainfo: &Arc<Metainfo>, root: &Path) -> B
                 break;
             }
 
-            if files.is_right(piece) {
+            if files.judged(piece, &sums) == Verdict::Right {
                 have.set(piece);
             }
 
             progress
                 .checked
                 .fetch_add(metainfo.piece_size(piece).into(), Ordering::Relaxed);
+        }
+
+        for piece in sums.prove_by_what_was_found().right {
+            have.set(piece);
         }
 
         have
@@ -698,6 +867,7 @@ async fn make_whole(share: &Share, swarm: &Arc<Swarm>, path: &Path) -> Result<Pa
     let path = path.to_owned();
 
     let finished = smol::unblock(move || {
+        whole.prove_what_is_whole()?;
         whole.files.settle()?;
 
         if unfinished(&path).symlink_metadata().is_err() {
@@ -717,6 +887,34 @@ async fn make_whole(share: &Share, swarm: &Arc<Swarm>, path: &Path) -> Result<Pa
     share.facts.lock().path = Some(finished.clone());
 
     Ok(finished)
+}
+
+fn open_v6_listener(port: u16) -> Option<Async<TcpListener>> {
+    let fd = socket_with(
+        AddressFamily::INET6,
+        SocketType::STREAM,
+        SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
+        None,
+    )
+    .ok()?;
+
+    set_socket_reuseaddr(&fd, true).ok()?;
+    set_ipv6_v6only(&fd, true).ok()?;
+    bind(&fd, &SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, port, 0, 0)).ok()?;
+    listen(&fd, 128).ok()?;
+
+    Async::new(TcpListener::from(fd)).ok()
+}
+
+const fn reason_of(why: NotATorrent) -> Reason {
+    match why {
+        NotATorrent::HalvesDiffer => Reason::TorrentHalvesDiffer,
+        NotATorrent::TooNew { version } => Reason::TorrentTooNew { version },
+
+        NotATorrent::Unreadable | NotATorrent::OneRootForTwoSizes | NotATorrent::LayersDiffer => {
+            Reason::TorrentUnreadable
+        }
+    }
 }
 
 fn remove_all(path: &Path) {

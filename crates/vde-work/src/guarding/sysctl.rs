@@ -1,15 +1,17 @@
 use std::{
-    fs::{self, DirBuilder, File, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{self, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
-use crate::guarding::{
-    HardeningErrand, HardeningTrouble,
-    hardening::{Hardening, Joined, Key},
-    own::Own,
-    plan::{OWN_NAME, Plan},
+use crate::{
+    guarding::{
+        HardeningTrouble,
+        hardening::{Hardening, Joined, Key},
+        own::Own,
+        plan::{OWN_NAME, Plan},
+    },
+    whole::{gone, held, written_whole},
 };
 
 const KEPT_IN: &str = "etc/sysctl.d";
@@ -41,10 +43,6 @@ struct Turning {
 }
 
 impl Sysctl {
-    pub fn of_the_system() -> Self {
-        Self::below(PathBuf::from("/"))
-    }
-
     pub const fn below(root: PathBuf) -> Self {
         Self { root }
     }
@@ -84,17 +82,9 @@ impl Sysctl {
         })
     }
 
-    pub fn does(&self, errand: HardeningErrand) -> Result<()> {
+    pub fn sets(&self, hardening: Hardening, value: i64) -> Result<()> {
         let _held = self.held()?;
 
-        match errand {
-            HardeningErrand::Set(hardening, value) => self.sets(hardening, value),
-            HardeningErrand::Reset(hardening) => self.gives_back(&[hardening]),
-            HardeningErrand::ResetAll => self.gives_back(&Hardening::ALL),
-        }
-    }
-
-    fn sets(&self, hardening: Hardening, value: i64) -> Result<()> {
         if hardening.strength_of(value).is_none() {
             return Err(HardeningTrouble::NotKnown { hardening, value });
         }
@@ -132,7 +122,8 @@ impl Sysctl {
         self.keeps(&before, &own, turned)
     }
 
-    fn gives_back(&self, all: &[Hardening]) -> Result<()> {
+    pub fn gives_back(&self, all: &[Hardening]) -> Result<()> {
+        let _held = self.held()?;
         let before = self.own()?;
         let mut own = before.clone();
 
@@ -370,47 +361,17 @@ impl Sysctl {
     }
 
     fn write(&self, own: &Own) -> io::Result<()> {
-        const READ_BY_ALL: u32 = 0o644;
-
         let path = self.kept_in().join(OWN_NAME);
 
         if own.values.is_empty() {
-            return gone(&path);
+            gone(&path)
+        } else {
+            written_whole(&path, &self.text_of(own))
         }
-
-        let beside = path.with_added_extension("new");
-
-        gone(&beside)?;
-
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(READ_BY_ALL)
-            .open(&beside)?;
-
-        file.set_permissions(fs::Permissions::from_mode(READ_BY_ALL))?;
-        file.write_all(self.text_of(own).as_bytes())?;
-        file.sync_all()?;
-        fs::rename(&beside, &path)?;
-        File::open(self.kept_in())?.sync_all()
     }
 
     fn held(&self) -> Result<File> {
-        const ENTERED_BY_ALL: u32 = 0o755;
-
-        let held = || {
-            DirBuilder::new()
-                .recursive(true)
-                .mode(ENTERED_BY_ALL)
-                .create(self.kept_in())?;
-
-            let folder = File::open(self.kept_in())?;
-
-            folder.lock()?;
-            Ok::<_, io::Error>(folder)
-        };
-
-        held().map_err(|_| HardeningTrouble::NotKept {
+        held(&self.kept_in()).map_err(|_| HardeningTrouble::NotKept {
             file: Self::own_file(),
         })
     }
@@ -440,11 +401,4 @@ fn for_new_ones(path: &str) -> Option<String> {
     folder
         .ends_with("/conf")
         .then(|| format!("{folder}/{FOR_NEW_ONES}/{name}"))
-}
-
-fn gone(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
 }

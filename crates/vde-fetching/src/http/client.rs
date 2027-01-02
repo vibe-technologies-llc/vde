@@ -550,7 +550,7 @@ impl Client {
 
 fn fields(ask: &Ask, manners: &Manners) -> Vec<(&'static str, String)> {
     let mut fields = vec![
-        ("user-agent", AGENT.to_owned()),
+        ("user-agent", manners.agent().unwrap_or(AGENT).to_owned()),
         ("accept", "*/*".to_owned()),
         ("accept-encoding", "identity".to_owned()),
     ];

@@ -13,6 +13,7 @@ pub use controls::{
     ChoiceBar, Style, Touch, draw_a_sign_before, draw_a_touched_choice, draw_a_touched_sign_before,
     draw_a_touched_slider, draw_a_touched_switch, draw_bound, draw_choice, draw_choice_in,
     draw_slider, draw_switch, draw_undo, light_around_a_knob, options_in, track_of,
+    wide_while_waiting,
 };
 use controls::{copy_in, steps};
 use face::Face;

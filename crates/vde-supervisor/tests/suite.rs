@@ -31,6 +31,7 @@ fn part(name: &'static str, importance: Importance, folder: &Path, script: &str)
         environment: vec![("FOLDER", folder.into())],
         importance,
         stdin: None,
+        own_socket: None,
     }
 }
 
@@ -155,6 +156,7 @@ fn a_client_that_connects_while_the_compositor_is_down_is_served_by_the_next_one
         environment: vec![(CRASHED_ONCE, folder.join("crashed").into())],
         importance: Importance::Vital,
         stdin: Some(OwnedFd::from(listener)),
+        own_socket: None,
     };
 
     let ended = Supervisor::new(vec![compositor])
@@ -225,4 +227,47 @@ fn what_a_part_leaves_behind_never_becomes_a_child_of_the_session() {
 
     assert_eq!(ended, Ended::LoggedOut);
     assert_ne!(taken_in_by, process::id());
+}
+
+#[test]
+fn a_parts_own_socket_is_cleared_before_starting_and_a_plain_file_is_left_alone() {
+    let folder = scratch_folder("own-socket");
+    let socket = folder.join("service.sock");
+    let plain = folder.join("plain");
+
+    let _stale = UnixListener::bind(&socket).expect("a stale socket");
+
+    drop(_stale);
+    fs::write(&plain, "keep").expect("a plain file");
+
+    let compositor = part("compositor", Importance::Vital, &folder, "sleep 0.25");
+    let service = Part {
+        own_socket: Some(socket.clone()),
+        ..part(
+            "service",
+            Importance::Replaceable,
+            &folder,
+            r#"test ! -e "$FOLDER/service.sock" && echo started > "$FOLDER/ran""#,
+        )
+    };
+    let refuses = Part {
+        own_socket: Some(plain.clone()),
+        ..part(
+            "refuses",
+            Importance::Replaceable,
+            &folder,
+            r#"echo ran > "$FOLDER/refused""#,
+        )
+    };
+
+    let ended = Supervisor::new(vec![compositor, service, refuses])
+        .expect("a supervisor")
+        .run()
+        .expect("a supervised session");
+
+    assert_eq!(ended, Ended::LoggedOut);
+    assert!(!socket.exists());
+    assert_eq!(fs::read_to_string(folder.join("ran")).unwrap(), "started\n");
+    assert_eq!(fs::read_to_string(&plain).unwrap(), "keep");
+    assert!(!folder.join("refused").exists());
 }

@@ -619,8 +619,9 @@ impl App for Welcome {
             ..Area::of(format!("body:{:?}", self.step), self.body())
         });
 
-        let page = Element::turning(
-            format!("page:{:?}", self.step),
+        let page = Element::tab_of(
+            "steps",
+            (self.step as usize, format!("{:?}", self.step)),
             Element::column(vec![Element::around(BESIDE_A_ROW, 8.0, head), body]),
         );
         let card = Element::card(Element::column(vec![page, self.foot()]));
@@ -681,10 +682,17 @@ pub fn begin() -> io::Result<Child> {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        fs::{self, File},
+        path::Path,
+        time::Duration,
+    };
+
     use vde_config::Settings;
     use vde_core::Edge;
+    use vde_picture::write_a_png;
     use vde_theme::Appearance;
-    use vde_toolkit::{App, Desk, Wish};
+    use vde_toolkit::{App, Desk, Offscreen, Wish, render::Renderer};
     use vde_words::Language;
 
     use super::{Asked, Step, Welcome};
@@ -816,5 +824,39 @@ mod tests {
         welcome.turn(Some(Step::Network));
 
         assert!(!welcome.can_be_gone_on_from());
+    }
+
+    #[test]
+    #[ignore = "draws with a graphics card and is looked at by a person"]
+    fn every_step_is_drawn_to_look_at() {
+        const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/pictures");
+
+        fs::create_dir_all(INTO).unwrap();
+
+        let renderer = Renderer::open_to_draw().unwrap();
+
+        for (look, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+            for step in Step::ALL {
+                let settings = Settings {
+                    appearance,
+                    ..Settings::default()
+                };
+                let app = Welcome {
+                    step,
+                    asks_for_a_network: true,
+                    ..Welcome::of(settings.clone())
+                };
+                let measure = Offscreen::<Welcome>::measure_of(&renderer, &settings);
+
+                let mut window = Offscreen::of(app, &settings, measure);
+
+                window.waits(Duration::from_secs(1));
+
+                let pixels = window.pictured(&renderer).unwrap();
+                let path = Path::new(INTO).join(format!("{look}-first-start-{step:?}.png"));
+
+                write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+            }
+        }
     }
 }

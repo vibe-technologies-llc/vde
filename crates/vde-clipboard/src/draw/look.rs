@@ -132,7 +132,7 @@ impl History {
     ) {
         let ground = colours.card;
         let around = on.of(AROUND);
-        let line = on.of(LINE_OF_A_LOOK);
+        let line = on.of(LINE_OF_A_LOOK * self.grows);
         let within = Rect {
             x: preview.body.x + around,
             width: preview.body.width - 2.0 * around,

@@ -7,8 +7,12 @@ use vde_widgets::{
 
 use super::{
     ASIDE, BEFORE_THE_TEXT, Deed, ICON, Pen, RADIUS, ROW, Widened, Widening,
-    areas::ends_with_a_button, ground_of_a_card, heard::name_of_a_sign, line_height,
-    lines_of_several, table::GRIP, tall,
+    areas::{begins_with_a_field_or_button, ends_with_a_button},
+    ground_of_a_card,
+    heard::name_of_a_sign,
+    line_height, lines_of_several,
+    table::GRIP,
+    tall,
 };
 use crate::{
     element::{Element, Frame, Setting, Shown, Spot},
@@ -18,6 +22,7 @@ use crate::{
 
 const ASIDE_OF_THE_FRAME: f32 = 236.0;
 const BESIDE_THE_SPOTS: f32 = 10.0;
+const CORNER_OF_THE_PAGE: f32 = 10.0;
 const BESIDE_A_HEADING: f32 = 11.0;
 const AROUND_THE_HEAD: (f32, f32) = (14.0, 6.0);
 const AROUND_THE_FOOT: (f32, f32) = (14.0, 6.0);
@@ -34,6 +39,18 @@ pub struct Spacing {
     least: f32,
     above: f32,
     is_ruled: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stands {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SidePane {
+    pub lies: Rect,
+    pub stands: Stands,
 }
 
 pub enum Lead<'a> {
@@ -71,19 +88,9 @@ impl<M: Clone> Pen<'_, '_, M> {
                 width: wide,
                 ..rect
             };
-            let ground = mixed(wear.ground, wear.bar, 0.5);
-            let behind = std::mem::replace(&mut self.behind, ground);
+            let behind = std::mem::replace(&mut self.behind, wear.bar);
 
-            self.on.fill(side, ground, 0.0);
-            self.on.fill(
-                Rect {
-                    x: side.right() - thin,
-                    width: thin,
-                    ..side
-                },
-                wear.line,
-                0.0,
-            );
+            self.on.fill(side, wear.bar, 0.0);
 
             let beside = self.on.of(BESIDE_THE_SPOTS);
             let above = if begins_with_a_heading(&aside.view) {
@@ -144,8 +151,73 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.view = view;
 
         if let Some((side, widening)) = grip {
+            self.draw_the_edge_of_a_side(
+                SidePane {
+                    lies: side,
+                    stands: Stands::Left,
+                },
+                rect,
+            );
             self.draw_the_grip(side, widening, named((who, "grip")));
         }
+    }
+
+    pub(super) fn draw_the_edge_of_a_side(&mut self, side: SidePane, across: Rect) {
+        let (bar, line) = (self.on.wear.bar, self.on.wear.line);
+        let thin = self.on.thin();
+        let round = self.on.of(CORNER_OF_THE_PAGE).round();
+        let lies = side.lies;
+        let shape = 3.0 * round;
+
+        let (left, line_at, shape_at, top_from, top_to) = match side.stands {
+            Stands::Left => {
+                let left = lies.right() - thin;
+
+                (left, left, left, left + round, across.right())
+            }
+
+            Stands::Right => {
+                let right = lies.x + thin;
+
+                (
+                    right - round,
+                    lies.x,
+                    right - shape,
+                    across.x,
+                    right - round,
+                )
+            }
+        };
+        let corner = Rect::new(left, lies.y, round, round);
+        let page = Rect::new(shape_at, lies.y, shape, shape);
+        let outside = Rect::new(
+            page.x - round,
+            page.y - round,
+            shape + 2.0 * round,
+            shape + 2.0 * round,
+        );
+
+        let outer = self.on.clip_within(corner);
+
+        self.on.border(outside, bar, 2.0 * round, round);
+        self.on.border(page, line, round, thin);
+        self.on.clip_to(outer);
+
+        self.on.fill(
+            Rect::new(top_from, lies.y, (top_to - top_from).max(0.0), thin),
+            line,
+            0.0,
+        );
+        self.on.fill(
+            Rect::new(
+                line_at,
+                corner.bottom(),
+                thin,
+                (lies.bottom() - corner.bottom()).max(0.0),
+            ),
+            line,
+            0.0,
+        );
     }
 
     fn draw_the_side_bar(&mut self, element: &Element<M>, rect: Rect, who: u64) {
@@ -170,10 +242,13 @@ impl<M: Clone> Pen<'_, '_, M> {
     fn widths_of_the_aside(&self, chosen: Option<f32>, width: f32) -> (f32, f32, f32) {
         const NARROWEST_ASIDE: f32 = 160.0;
         const WIDEST_ASIDE: f32 = 420.0;
+        const USUAL_LETTERS: f32 = 17.0;
+        const GROWS_TO: f32 = 1.3;
         const USUAL_SHARE: f32 = 0.36;
         const WIDEST_SHARE: f32 = 0.5;
 
-        let usual = self.on.of(ASIDE_OF_THE_FRAME).min(width * USUAL_SHARE);
+        let grows = (self.on.measure.plain.height / self.on.of(USUAL_LETTERS)).clamp(1.0, GROWS_TO);
+        let usual = (self.on.of(ASIDE_OF_THE_FRAME) * grows).min(width * USUAL_SHARE);
         let least = self.on.of(NARROWEST_ASIDE).min(usual).round();
         let most = self
             .on
@@ -205,11 +280,14 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         let is_lit = is_held || self.look.widened.is_none() && self.is_pointed(around);
         let lit = self.on.of(LIT).max(thin);
-        let bright = Rect {
-            x: side.right() - lit,
-            width: lit,
-            ..side
-        };
+        let below = self.on.of(CORNER_OF_THE_PAGE).round();
+
+        let bright = Rect::new(
+            side.right() - lit,
+            side.y + below,
+            lit,
+            (side.height - below).max(0.0),
+        );
 
         self.on.glow(
             ("grip", who),
@@ -238,7 +316,13 @@ impl<M: Clone> Pen<'_, '_, M> {
         } else {
             across
         };
-        let width = (within.width - across - after).max(1.0);
+        let before = if !is_above && after == down && begins_with_a_field_or_button(element) {
+            down
+        } else {
+            across
+        };
+
+        let width = (within.width - before - after).max(1.0);
         let inner = tall(element, width, self.on.measure);
 
         let height = tall_within(inner, down);
@@ -262,7 +346,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         );
         self.draw(
             element,
-            Rect::new(within.x + across, top + down, width, inner),
+            Rect::new(within.x + before, top + down, width, inner),
             who,
         );
         height
@@ -405,11 +489,20 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             let rest = if spot.is_chosen { chosen } else { self.behind };
 
-            if spot.is_chosen {
-                self.on.fill(whole, chosen, radius);
-            }
+            let behind = if spot.is_chosen && self.has_one_mark() {
+                let ground = self.behind;
 
-            let behind = self.light(who, whole, (rest, rest), radius, can_be_pressed);
+                self.lay_the_mark(named(&spot.text), (whole, chosen, radius), |pen| {
+                    pen.light(who, whole, (ground, ground), radius, can_be_pressed);
+                });
+                chosen
+            } else {
+                if spot.is_chosen {
+                    self.on.fill(whole, chosen, radius);
+                }
+
+                self.light(who, whole, (rest, rest), radius, can_be_pressed)
+            };
 
             let aside = self.on.of(ASIDE);
             let side = self.on.of(SIGN);

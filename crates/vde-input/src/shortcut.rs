@@ -83,6 +83,14 @@ pub enum Command {
     SwitchWindows {
         is_backwards: bool,
     },
+    SwitchWindowsOfTheProgram {
+        is_backwards: bool,
+    },
+    StrideToward {
+        edge: Edge,
+    },
+    CloseTheChosen,
+    SendTheWindowBehind,
     TakeTheWindow,
     KeepTheWindow,
 }
@@ -173,6 +181,18 @@ impl Switching {
             !held.has(self.held)
         }
     }
+}
+
+const fn while_switching(key: KeyCode) -> Option<Command> {
+    Some(match key {
+        KeyCode::KEY_LEFT => Command::StrideToward { edge: Edge::Left },
+        KeyCode::KEY_RIGHT => Command::StrideToward { edge: Edge::Right },
+        KeyCode::KEY_UP => Command::StrideToward { edge: Edge::Top },
+        KeyCode::KEY_DOWN => Command::StrideToward { edge: Edge::Bottom },
+        KeyCode::KEY_DELETE => Command::CloseTheChosen,
+        KeyCode::KEY_ENTER | KeyCode::KEY_KPENTER | KeyCode::KEY_SPACE => Command::TakeTheWindow,
+        _ => return None,
+    })
 }
 
 impl Shortcuts {
@@ -368,6 +388,12 @@ impl Shortcuts {
             return Some(Command::KeepTheWindow);
         }
 
+        if self.switching.is_some()
+            && let Some(command) = while_switching(key)
+        {
+            return Some(command);
+        }
+
         let command = self.whatever_was_chosen(key).or_else(|| self.does(code))?;
 
         match command {
@@ -375,7 +401,7 @@ impl Shortcuts {
                 self.held.push((code, command));
             }
 
-            Command::SwitchWindows { .. } => {
+            Command::SwitchWindows { .. } | Command::SwitchWindowsOfTheProgram { .. } => {
                 self.switching = Some(Switching {
                     held: held & !Modifiers::SHIFT,
                     code,
@@ -756,6 +782,41 @@ mod tests {
                 held.heard(KeyCode::KEY_KPPLUS.0, true),
                 Some(Command::Enlarge)
             );
+        }
+    }
+
+    #[test]
+    fn while_windows_are_switched_the_arrows_choose_delete_closes_and_enter_takes() {
+        let mut held = Shortcuts::default();
+        let toward = |edge| Some(Command::StrideToward { edge });
+
+        held.bound(
+            Chords {
+                struck: vec![(
+                    "alt+tab".parse().unwrap(),
+                    Command::SwitchWindows {
+                        is_backwards: false,
+                    },
+                )],
+                ..Chords::default()
+            },
+            &Keys::of(Some("us"), "", &[]),
+        );
+        held.heard(KeyCode::KEY_LEFTALT.0, true);
+
+        assert_eq!(held.heard(KeyCode::KEY_RIGHT.0, true), None);
+
+        held.heard(KeyCode::KEY_TAB.0, true);
+
+        for (key, does) in [
+            (KeyCode::KEY_LEFT, toward(Edge::Left)),
+            (KeyCode::KEY_RIGHT, toward(Edge::Right)),
+            (KeyCode::KEY_UP, toward(Edge::Top)),
+            (KeyCode::KEY_DOWN, toward(Edge::Bottom)),
+            (KeyCode::KEY_DELETE, Some(Command::CloseTheChosen)),
+            (KeyCode::KEY_ENTER, Some(Command::TakeTheWindow)),
+        ] {
+            assert_eq!(held.heard(key.0, true), does);
         }
     }
 }

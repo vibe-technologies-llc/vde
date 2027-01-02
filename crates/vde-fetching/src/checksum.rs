@@ -59,7 +59,7 @@ impl Algorithm {
         }
     }
 
-    const fn length(self) -> usize {
+    pub(crate) const fn length(self) -> usize {
         match self {
             Self::Md5 => 16,
             Self::Sha1 => 20,
@@ -162,7 +162,7 @@ pub(crate) fn to_hex(bytes: &[u8]) -> String {
     })
 }
 
-fn from_hex(text: &str) -> Result<Vec<u8>, NotAChecksum> {
+pub(crate) fn from_hex(text: &str) -> Result<Vec<u8>, NotAChecksum> {
     let digits = text
         .chars()
         .map(|letter| letter.to_digit(16).ok_or(NotAChecksum::Letter { letter }))

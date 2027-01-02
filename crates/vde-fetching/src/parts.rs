@@ -70,6 +70,30 @@ impl Spans {
         self.0.splice(first..last, [joined]);
     }
 
+    pub(crate) fn remove(&mut self, cut: Range<u64>) {
+        if cut.is_empty() {
+            return;
+        }
+
+        let mut next = Vec::with_capacity(self.0.len() + 1);
+
+        for span in self.0.drain(..) {
+            if span.end <= cut.start || span.start >= cut.end {
+                next.push(span);
+            } else {
+                if span.start < cut.start {
+                    next.push(span.start..cut.start);
+                }
+
+                if span.end > cut.end {
+                    next.push(cut.end..span.end);
+                }
+            }
+        }
+
+        self.0 = next;
+    }
+
     pub(crate) fn total(&self) -> u64 {
         self.0.iter().map(|span| span.end - span.start).sum()
     }
@@ -139,6 +163,23 @@ impl Parts {
 
     pub(crate) fn first_gap(&self) -> Option<Range<u64>> {
         self.done.gaps(self.size?).into_iter().next()
+    }
+
+    pub(crate) fn remove(&mut self, cut: Range<u64>) {
+        self.done.remove(cut);
+    }
+
+    pub(crate) fn next_gap(&self) -> Option<Range<u64>> {
+        let mut covered = self.done.clone();
+
+        for taken in &self.taken {
+            covered.add(taken.start..taken.end);
+        }
+
+        covered
+            .gaps(self.size?)
+            .into_iter()
+            .max_by_key(|gap| gap.end - gap.start)
     }
 
     pub(crate) fn ends_at(&mut self, size: u64) {
@@ -303,6 +344,18 @@ mod tests {
         assert_eq!(spans.unbroken_length(), 5);
         assert_eq!(spans.gaps(45), [5..10, 40..45]);
         assert_eq!(Spans::from_pairs(&spans.pairs()), spans);
+
+        spans.remove(15..25);
+
+        assert_eq!(spans.ranges(), [0..5, 10..15, 25..40]);
+
+        spans.remove(0..12);
+
+        assert_eq!(spans.ranges(), [12..15, 25..40]);
+
+        spans.remove(30..50);
+
+        assert_eq!(spans.ranges(), [12..15, 25..30]);
     }
 
     #[test]

@@ -1,3 +1,5 @@
+use std::iter;
+
 use vde_core::{Point, Rect, Size};
 
 use crate::{
@@ -299,33 +301,44 @@ impl Desktop {
 
     pub fn place_for(&self, size: Size, free: Rect) -> Rect {
         const STEP: i32 = 32;
+        const TOO_NEAR: i32 = STEP / 2;
 
-        let middle = |start: i32, whole: i32, length: i32| start + (whole - length).max(0) / 2;
-        let mut origin = Point {
-            x: middle(free.origin.x, free.size.width, size.width),
-            y: middle(free.origin.y, free.size.height, size.height),
+        let last = Point {
+            x: (free.right() - size.width).max(free.origin.x),
+            y: (free.bottom() - size.height).max(free.origin.y),
+        };
+        let is_taken = |place: Point| {
+            self.lowest_first.iter().any(|window| {
+                let Point { x, y } = window.floating.origin;
+
+                (x - place.x).abs() < TOO_NEAR
+                    && (y - place.y).abs() < TOO_NEAR
+                    && self.is_here(window.id)
+            })
         };
 
-        for _ in &self.lowest_first {
-            let is_taken = self
-                .lowest_first
-                .iter()
-                .any(|window| window.floating.origin == origin);
+        let from_the_middle = Point {
+            x: free.origin.x + (last.x - free.origin.x) / 2,
+            y: free.origin.y + (last.y - free.origin.y) / 2,
+        };
+        let from_the_corner = (0..self.lowest_first.len() as i32).map(|column| Point {
+            x: free.origin.x + column * STEP,
+            y: free.origin.y,
+        });
 
-            if !is_taken {
-                break;
-            }
-
-            origin.x += STEP;
-            origin.y += STEP;
-        }
-
-        if !free.holds(origin) {
-            origin = free.origin;
-        }
-
-        origin.x = origin.x.min(free.right() - size.width).max(free.origin.x);
-        origin.y = origin.y.min(free.bottom() - size.height).max(free.origin.y);
+        let origin = iter::once(from_the_middle)
+            .chain(from_the_corner)
+            .flat_map(|first| {
+                iter::successors(Some(first), |before| {
+                    Some(Point {
+                        x: before.x + STEP,
+                        y: before.y + STEP,
+                    })
+                })
+                .take_while(|place| place.x <= last.x && place.y <= last.y)
+            })
+            .find(|place| !is_taken(*place))
+            .unwrap_or(from_the_middle);
 
         Rect { origin, size }
     }
@@ -368,6 +381,10 @@ impl Desktop {
         if self.at(id).is_some() {
             self.was_used(self.asks_first(id));
         }
+    }
+
+    pub fn is_kept_waiting(&self, id: WindowId) -> bool {
+        self.asks_first(id) != id
     }
 
     fn asks_first(&self, id: WindowId) -> WindowId {
@@ -496,7 +513,7 @@ impl Desktop {
     }
 
     fn elders(&self, id: WindowId) -> impl Iterator<Item = WindowId> {
-        std::iter::successors(Some(id), |id| self.window(*id)?.parent)
+        iter::successors(Some(id), |id| self.window(*id)?.parent)
     }
 
     fn put_on_top(&mut self, id: WindowId, is_minimized: bool) {
@@ -1073,6 +1090,10 @@ mod tests {
 
         assert_eq!(focused(&desktop), Some(WindowId(2)));
         assert_eq!(seen(&desktop), [3, 1, 2]);
+        assert_eq!(
+            [1, 2, 3].map(|id| desktop.is_kept_waiting(WindowId(id))),
+            [true, false, false]
+        );
     }
 
     #[test]
@@ -1137,6 +1158,54 @@ mod tests {
         }
 
         assert_eq!(Desktop::default().place_for(vast, free).origin, free.origin);
+    }
+
+    #[test]
+    fn many_windows_each_open_at_a_place_of_their_own_and_within_the_screen() {
+        let free = Rect::new(0, 0, 1920, 1032);
+        let size = Size {
+            width: 1350,
+            height: 720,
+        };
+        let mut desktop = Desktop::default();
+
+        for id in 1..=40 {
+            let floating = desktop.place_for(size, free);
+
+            assert!(free.contains(&floating), "{floating:?}");
+            assert!(
+                desktop
+                    .lowest_first()
+                    .all(|window| window.floating.origin != floating.origin)
+            );
+
+            desktop.open(Window {
+                id: WindowId(id),
+                floating,
+                ..Window::default()
+            });
+        }
+    }
+
+    #[test]
+    fn a_window_opens_in_the_middle_of_an_empty_desktop_whatever_lies_on_the_others() {
+        let free = Rect::new(0, 0, 1000, 800);
+        let size = Size {
+            width: 400,
+            height: 400,
+        };
+        let mut desktop = Desktop::default();
+
+        let middle = desktop.place_for(size, free);
+
+        desktop.open(Window {
+            id: WindowId(1),
+            floating: middle,
+            desk: Some(1),
+            ..Window::default()
+        });
+
+        assert_eq!(desktop.place_for(size, free), middle);
     }
 
     #[test]

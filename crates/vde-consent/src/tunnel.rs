@@ -62,18 +62,16 @@ impl SigningIn {
             } else {
                 String::new()
             },
-            icon: Some(Icon::Lock),
+            icon: None,
             takes_the_keys: at == 0,
             is_wide: true,
             is_hidden: !wanted.is_shown() && !self.is_revealed,
             typed: Rc::new(move |typed| Message::Typed(at, typed)),
             entered: self.may_answer().then_some(Message::Answer),
         };
-        let field = if wanted.is_shown() {
-            Element::Secret(typing)
-        } else {
-            parts::password(typing, (self.is_again, false), Message::Reveal(at))
-        };
+        let reveals = (!wanted.is_shown()).then_some(Message::Reveal(at));
+
+        let field = parts::password(typing, (self.is_again, false), reveals);
 
         if is_alone {
             field

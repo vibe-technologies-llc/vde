@@ -39,6 +39,8 @@ pub struct Saved {
     pub name: String,
     pub medium: Medium,
     pub is_active: bool,
+    pub uuid: String,
+    pub can_be_trusted: bool,
     pub(crate) kept: OwnedObjectPath,
 }
 
@@ -97,6 +99,8 @@ impl Saved {
             name: name.into(),
             medium,
             is_active,
+            uuid: String::new(),
+            can_be_trusted: true,
             kept: OwnedObjectPath::default(),
         }
     }
@@ -663,6 +667,8 @@ mod tests {
             name: "x".to_owned(),
             medium,
             is_active: false,
+            uuid: String::new(),
+            can_be_trusted: false,
             kept: OwnedObjectPath::try_from(path).unwrap(),
         }
     }

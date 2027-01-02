@@ -15,9 +15,14 @@ use vde_core::Secret;
 use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Variant, block_on};
 
 use crate::{
+    address::Address,
+    blocking::{self, Aside, Block},
+    keeper::trusted_networks,
     network::{MANAGER, MANAGER_AT, is_nothing, listen},
     openvpn::{self, OpenVpn, certificates_folder, forget_the_files},
-    profile::{Addresses, Medium, Saved},
+    pins,
+    profile::{Addresses, Medium, Saved, address_in, addresses_of, servers_of},
+    pulse::Inside,
     said::{Said, taken},
     served::{NotDone, answered, called},
     words,
@@ -26,10 +31,10 @@ use crate::{
 pub(crate) const SETTINGS_AT: &str = "/org/freedesktop/NetworkManager/Settings";
 pub(crate) const SETTINGS: &str = "org.freedesktop.NetworkManager.Settings";
 pub(crate) const KEPT: &str = "org.freedesktop.NetworkManager.Settings.Connection";
-const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
+pub(crate) const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
-const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
+pub(crate) const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const VPN_ACTIVE: &str = "org.freedesktop.NetworkManager.VPN.Connection";
 const WIRED: &str = "org.freedesktop.NetworkManager.Device.Wired";
 const IP4: &str = "org.freedesktop.NetworkManager.IP4Config";
@@ -40,7 +45,9 @@ const AUTOCONNECT: &str = "autoconnect";
 pub(crate) const SECURITY: &str = "802-11-wireless-security";
 pub(crate) const ACCOUNT: &str = "802-1x";
 const BY_CABLE: &str = "802-3-ethernet";
+const ACTIVATING: u32 = 1;
 const ACTIVATED: u32 = 2;
+const WIREGUARD: &str = "wireguard";
 
 pub(crate) type Settings = HashMap<String, Said>;
 
@@ -120,6 +127,13 @@ pub struct Tunnel {
     pub waits_for_the_person: bool,
     pub is_wireguard: bool,
     pub is_openvpn: bool,
+    pub by_itself: bool,
+    pub takes_everything: bool,
+    pub block: Option<Block>,
+    pub last_used: u64,
+    pub(crate) uuid: String,
+    pub(crate) interface: String,
+    pub(crate) inside: Inside,
     kept: OwnedObjectPath,
     active: Option<OwnedObjectPath>,
 }
@@ -134,6 +148,15 @@ pub struct Around {
     pub tunnels: Vec<Tunnel>,
     pub saved: Vec<Saved>,
     pub takes_openvpn: bool,
+    pub left_over: Vec<LeftOver>,
+    pub is_trusted: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOver {
+    pub name: String,
+    pub is_up: bool,
+    kept: OwnedObjectPath,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -172,6 +195,12 @@ pub enum NotJoined {
     NotForgotten { name: String },
 }
 
+struct Used {
+    kept: OwnedObjectPath,
+    active: OwnedObjectPath,
+    said: Said,
+}
+
 pub(crate) struct Kept {
     pub(crate) path: OwnedObjectPath,
     pub(crate) name: String,
@@ -179,8 +208,14 @@ pub(crate) struct Kept {
     pub(crate) ssid: Vec<u8>,
     pub(crate) interface: String,
     account: Option<String>,
+    pub(crate) uuid: String,
+    pub(crate) data: HashMap<String, String>,
+    pub(crate) takes_everything: bool,
+    inside: Inside,
+    last_used: u64,
+    has_a_password: bool,
     is_openvpn: bool,
-    joins_by_itself: bool,
+    pub(crate) joins_by_itself: bool,
 }
 
 impl Lock {
@@ -603,6 +638,13 @@ impl Tunnel {
             waits_for_the_person: false,
             is_wireguard: false,
             is_openvpn: false,
+            by_itself: false,
+            takes_everything: false,
+            block: None,
+            last_used: 0,
+            uuid: String::new(),
+            interface: String::new(),
+            inside: Inside::default(),
             kept,
             active: None,
         }
@@ -612,8 +654,21 @@ impl Tunnel {
         &self.kept
     }
 
-    pub const fn is_turned_on(&self) -> bool {
-        self.active.is_some()
+    pub fn is_the_same(&self, other: &Self) -> bool {
+        self.kept == other.kept
+            && (self.name == other.name || self.kept != OwnedObjectPath::default())
+    }
+
+    pub fn is_turned_on(&self) -> bool {
+        self.active.is_some() || self.is_blocking()
+    }
+
+    pub fn is_blocking(&self) -> bool {
+        self.block.as_ref().is_some_and(|block| block.is_up)
+    }
+
+    pub fn stands_aside(&self) -> Option<Aside> {
+        self.block.as_ref()?.stands_aside
     }
 
     pub fn is_heard_to_be(&mut self, is_open: bool) {
@@ -623,6 +678,11 @@ impl Tunnel {
 
         if !is_open {
             self.active = None;
+        }
+
+        if let Some(block) = &mut self.block {
+            block.is_up = is_open;
+            block.stands_aside = None;
         }
     }
 
@@ -646,42 +706,148 @@ impl Tunnel {
         });
     }
 
+    pub fn turn_on(self, ended: impl FnOnce(Result<(), NotJoined>) + Send + 'static) {
+        thread::spawn(move || {
+            ended(block_on(async {
+                let connection = Connection::system().await?;
+
+                self.opened_over(&connection).await
+            }));
+        });
+    }
+
+    pub fn look_up_the_server_again(
+        self,
+        ended: impl FnOnce(Result<(), NotJoined>) + Send + 'static,
+    ) {
+        thread::spawn(move || {
+            ended(block_on(async {
+                let connection = Connection::system().await?;
+
+                self.closed_over(&connection).await?;
+
+                let closed = Self {
+                    active: None,
+                    block: self.block.clone().map(|block| Block {
+                        is_up: false,
+                        ..block
+                    }),
+                    ..self
+                };
+
+                closed.opened_over(&connection).await
+            }));
+        });
+    }
+
+    pub const fn is_on(&self) -> bool {
+        self.is_open || matches!(&self.block, Some(block) if block.is_up)
+    }
+
     async fn turned_over(&self, connection: &Connection) -> Result<(), NotJoined> {
-        let turned_on = match &self.active {
-            Some(active) => {
-                return called(
-                    connection,
-                    (MANAGER, MANAGER_AT, MANAGER),
-                    "DeactivateConnection",
-                    &(active,),
-                )
-                .await
-                .map_err(|why| {
-                    refused(why, |_| NotJoined::NotLeft {
-                        name: self.name.clone(),
-                    })
-                });
+        if self.is_turned_on() {
+            self.closed_over(connection).await
+        } else {
+            self.opened_over(connection).await
+        }
+    }
+
+    pub(crate) async fn opened_over(&self, connection: &Connection) -> Result<(), NotJoined> {
+        if self.takes_everything {
+            let others = tunnels(connection).await?;
+            let in_the_way = others.iter().filter(|other| {
+                other.takes_everything && other.is_turned_on() && other.kept != self.kept
+            });
+
+            for other in in_the_way {
+                other.closed_over(connection).await?;
+            }
+        }
+
+        let raised = match self.block.as_ref().filter(|block| !block.is_up) {
+            Some(block) => {
+                pins::renewed(connection, &self.kept).await;
+                Some(self.activated(connection, &block.kept).await?)
             }
 
-            None => {
-                let nowhere = ObjectPath::try_from("/")?;
-
-                answered::<_, OwnedObjectPath>(
-                    connection,
-                    (MANAGER, MANAGER_AT, MANAGER),
-                    "ActivateConnection",
-                    &(&self.kept, &nowhere, &nowhere),
-                )
-                .await
-                .map_err(|why| {
-                    refused(why, |_| NotJoined::NotTurnedOn {
-                        name: self.name.clone(),
-                    })
-                })?
-            }
+            None => None,
         };
+        let opened = self.activated(connection, &self.kept).await;
+
+        if let (Err(_), Some(Some(guard))) = (&opened, &raised) {
+            let _ = self.deactivated(connection, guard).await;
+        }
+
+        opened.map(|_| ())
+    }
+
+    pub(crate) async fn closed_over(&self, connection: &Connection) -> Result<(), NotJoined> {
+        let guard = self
+            .block
+            .iter()
+            .filter(|block| block.is_up)
+            .filter_map(|block| block.active.as_ref());
+        let mut closed = Ok(());
+
+        for active in guard.chain(&self.active) {
+            closed = closed.and(self.deactivated(connection, active).await);
+        }
+
+        closed
+    }
+
+    pub(crate) async fn left_alone_over(&self, connection: &Connection) -> Result<(), NotJoined> {
+        match &self.active {
+            Some(active) => self.deactivated(connection, active).await,
+            None => Ok(()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_turned(&mut self, is_open: bool) {
+        self.is_open = is_open;
+        self.active = is_open.then(OwnedObjectPath::default);
+    }
+
+    async fn deactivated(
+        &self,
+        connection: &Connection,
+        active: &OwnedObjectPath,
+    ) -> Result<(), NotJoined> {
+        called(
+            connection,
+            (MANAGER, MANAGER_AT, MANAGER),
+            "DeactivateConnection",
+            &(active,),
+        )
+        .await
+        .map_err(|why| {
+            refused(why, |_| NotJoined::NotLeft {
+                name: self.name.clone(),
+            })
+        })
+    }
+
+    async fn activated(
+        &self,
+        connection: &Connection,
+        kept: &OwnedObjectPath,
+    ) -> Result<Option<OwnedObjectPath>, NotJoined> {
+        let nowhere = ObjectPath::try_from("/")?;
+        let turned_on = answered::<_, OwnedObjectPath>(
+            connection,
+            (MANAGER, MANAGER_AT, MANAGER),
+            "ActivateConnection",
+            &(kept, &nowhere, &nowhere),
+        )
+        .await
+        .map_err(|why| {
+            refused(why, |_| NotJoined::NotTurnedOn {
+                name: self.name.clone(),
+            })
+        })?;
         let Some(active) = turned_on else {
-            return Ok(());
+            return Ok(None);
         };
 
         awaited(connection, &active, &self.name)
@@ -692,10 +858,12 @@ impl Tunnel {
                 }
 
                 why => why,
-            })
+            })?;
+
+        Ok(Some(active))
     }
 
-    async fn removed_over(&self, connection: &Connection) -> Result<(), NotDone> {
+    pub(crate) async fn removed_over(&self, connection: &Connection) -> Result<(), NotDone> {
         self.removed_with(connection, certificates_folder().as_deref())
             .await
     }
@@ -706,6 +874,16 @@ impl Tunnel {
         folder: Option<&Path>,
     ) -> Result<(), NotDone> {
         let named = certificates_named(connection, &self.kept).await;
+
+        if let Some(block) = &self.block {
+            called(
+                connection,
+                (MANAGER, block.kept.as_str(), KEPT),
+                "Delete",
+                &(),
+            )
+            .await?;
+        }
 
         called(
             connection,
@@ -739,7 +917,10 @@ impl Around {
             thread::spawn(move || block_on(listen(&says)));
 
             loop {
-                let around = block_on(Self::read(&connection)).ok();
+                let around = block_on(Self::read(&connection)).ok().map(|around| Self {
+                    is_trusted: around.is_where_it_is_trusted(&trusted_networks()),
+                    ..around
+                });
 
                 if !told(around) {
                     return;
@@ -778,30 +959,10 @@ impl Around {
 
         let manager = said_of(connection, MANAGER_AT, MANAGER).await?;
         let kept = kept(connection).await?;
-        let mut active = HashMap::new();
-        let mut used = Vec::new();
+        let used = used(connection, &manager).await;
 
-        for path in paths(&manager, "ActiveConnections") {
-            let said = said_of(connection, &path, ACTIVE).await.unwrap_or_default();
-
-            if let Some(kept) = taken::<OwnedObjectPath>(&said, "Connection") {
-                active.insert(kept.clone(), path);
-                used.push((kept, said));
-            }
-        }
-
-        let mut tunnels = Vec::new();
-
-        for kept in &kept {
-            if matches!(kept.kind.as_str(), "vpn" | "wireguard") {
-                let said = used
-                    .iter()
-                    .find(|(path, _)| *path == kept.path)
-                    .map(|(_, said)| said);
-
-                tunnels.push(tunnel(connection, kept, active.get(&kept.path), said).await);
-            }
-        }
+        let tunnels = tunnels_of(connection, &kept, &used).await;
+        let is_blocking = tunnels.iter().any(Tunnel::is_blocking);
 
         let mut saved: Vec<Saved> = kept
             .iter()
@@ -815,9 +976,11 @@ impl Around {
                 Some(Saved {
                     name: kept.name.clone(),
                     medium,
-                    is_active: used.iter().any(|(path, said)| {
-                        *path == kept.path && state_of(said) == Some(ACTIVATED)
-                    }),
+                    is_active: used
+                        .iter()
+                        .any(|used| used.kept == kept.path && used.state() == Some(ACTIVATED)),
+                    uuid: kept.uuid.clone(),
+                    can_be_trusted: kept.kind == BY_CABLE || kept.has_a_password,
                     kept: kept.path.clone(),
                 })
             })
@@ -827,10 +990,14 @@ impl Around {
 
         let mut in_use = Vec::new();
 
-        for (kept, active) in &used {
-            if let Some(saved) = saved.iter().find(|saved| saved.kept == *kept) {
-                in_use.extend(InUse::read(connection, active, saved).await);
+        for used in &used {
+            if let Some(saved) = saved.iter().find(|saved| saved.kept == used.kept) {
+                in_use.extend(InUse::read(connection, &used.said, saved).await);
             }
+        }
+
+        for used in &mut in_use {
+            used.reaches_the_internet |= is_blocking;
         }
 
         in_use.sort_by_key(|used| !used.goes_first);
@@ -865,16 +1032,149 @@ impl Around {
         }
 
         Ok(Self {
+            is_trusted: false,
             has_an_antenna: !antennas.is_empty(),
             is_on: taken(&manager, "WirelessEnabled").unwrap_or(false),
             in_use,
             networks: strongest_of_each(networks),
             cabled: cabled(connection, &manager, &kept).await,
+            left_over: guards_without_a_tunnel(&kept, &used),
             tunnels,
             saved,
             takes_openvpn: OpenVpn::is_installed(),
         })
     }
+
+    pub fn is_where_it_is_trusted(&self, trusted: &[String]) -> bool {
+        !self.in_use.is_empty()
+            && self
+                .in_use
+                .iter()
+                .all(|used| trusted.contains(&used.saved.uuid))
+    }
+}
+
+impl LeftOver {
+    pub fn unknown(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            is_up: true,
+            kept: OwnedObjectPath::default(),
+        }
+    }
+
+    pub fn remove(self, told: impl FnOnce(Result<(), NotDone>) + Send + 'static) {
+        thread::spawn(move || {
+            told(block_on(async {
+                let connection = Connection::system().await?;
+
+                called(
+                    &connection,
+                    (MANAGER, self.kept.as_str(), KEPT),
+                    "Delete",
+                    &(),
+                )
+                .await
+            }));
+        });
+    }
+}
+
+impl Used {
+    fn state(&self) -> Option<u32> {
+        state_of(&self.said)
+    }
+
+    fn is_on_its_way_or_there(&self) -> bool {
+        matches!(self.state(), Some(ACTIVATING | ACTIVATED))
+    }
+}
+
+async fn used(connection: &Connection, manager: &Said) -> Vec<Used> {
+    let mut used = Vec::new();
+
+    for active in paths(manager, "ActiveConnections") {
+        let said = said_of(connection, &active, ACTIVE)
+            .await
+            .unwrap_or_default();
+
+        if let Some(kept) = taken::<OwnedObjectPath>(&said, "Connection") {
+            used.push(Used { kept, active, said });
+        }
+    }
+
+    used
+}
+
+pub(crate) async fn tunnels(connection: &Connection) -> zbus::Result<Vec<Tunnel>> {
+    let manager = said_of(connection, MANAGER_AT, MANAGER).await?;
+    let kept = kept(connection).await?;
+    let used = used(connection, &manager).await;
+
+    Ok(tunnels_of(connection, &kept, &used).await)
+}
+
+async fn tunnels_of(connection: &Connection, kept: &[Kept], used: &[Used]) -> Vec<Tunnel> {
+    let mut tunnels = Vec::new();
+
+    for of in kept {
+        if matches!(of.kind.as_str(), "vpn" | WIREGUARD) {
+            let used_now = used.iter().find(|used| used.kept == of.path);
+            let tunnel = tunnel(connection, of, used_now).await;
+
+            tunnels.push(Tunnel {
+                block: block(&of.uuid, kept, used),
+                ..tunnel
+            });
+        }
+    }
+
+    tunnels
+}
+
+fn block(tunnel: &str, kept: &[Kept], used: &[Used]) -> Option<Block> {
+    let of_it = |key: &str| {
+        kept.iter().find(|kept| {
+            !tunnel.is_empty() && kept.data.get(key).is_some_and(|uuid| uuid == tunnel)
+        })
+    };
+    let now = |kept: &Kept| {
+        used.iter()
+            .find(|used| used.kept == kept.path && used.is_on_its_way_or_there())
+    };
+
+    let guard = of_it(blocking::BLOCKS_FOR)?;
+    let active = now(guard).map(|used| used.active.clone());
+    let stands_aside = of_it(blocking::STANDS_ASIDE_FOR)
+        .filter(|aside| now(aside).is_some())
+        .and_then(|aside| aside.data.get(blocking::WHY))
+        .and_then(|why| Aside::named(why));
+
+    Some(Block {
+        is_up: active.is_some(),
+        lets_the_house_through: blocking::lets_the_house_through(&guard.data),
+        stands_aside,
+        kept: guard.path.clone(),
+        active,
+    })
+}
+
+fn guards_without_a_tunnel(kept: &[Kept], used: &[Used]) -> Vec<LeftOver> {
+    kept.iter()
+        .filter(|guard| {
+            guard
+                .data
+                .get(blocking::BLOCKS_FOR)
+                .is_some_and(|tunnel| kept.iter().all(|kept| kept.uuid != *tunnel))
+        })
+        .map(|guard| LeftOver {
+            name: guard.name.clone(),
+            is_up: used
+                .iter()
+                .any(|used| used.kept == guard.path && used.is_on_its_way_or_there()),
+            kept: guard.path.clone(),
+        })
+        .collect()
 }
 
 fn leave(
@@ -914,18 +1214,11 @@ fn state_of(active: &Said) -> Option<u32> {
     taken(active, "State")
 }
 
-async fn tunnel(
-    connection: &Connection,
-    kept: &Kept,
-    active: Option<&OwnedObjectPath>,
-    said: Option<&Said>,
-) -> Tunnel {
-    const ACTIVATING: u32 = 1;
-
-    let state = said.and_then(state_of);
-    let waits_for_the_person = match (active, said) {
-        (Some(active), Some(said)) if state == Some(ACTIVATING) => {
-            waits_for_the_person(connection, active, said).await
+async fn tunnel(connection: &Connection, kept: &Kept, used: Option<&Used>) -> Tunnel {
+    let state = used.and_then(Used::state);
+    let waits_for_the_person = match used {
+        Some(used) if state == Some(ACTIVATING) => {
+            waits_for_the_person(connection, &used.active, &used.said).await
         }
 
         _ => false,
@@ -936,12 +1229,19 @@ async fn tunnel(
         is_open: state == Some(ACTIVATED),
         is_opening: state == Some(ACTIVATING),
         waits_for_the_person,
-        is_wireguard: kept.kind == "wireguard",
+        is_wireguard: kept.kind == WIREGUARD,
         is_openvpn: kept.is_openvpn,
+        by_itself: kept.joins_by_itself,
+        takes_everything: kept.takes_everything,
+        block: None,
+        last_used: kept.last_used,
+        uuid: kept.uuid.clone(),
+        interface: kept.interface.clone(),
+        inside: kept.inside.clone(),
         kept: kept.path.clone(),
-        active: active
-            .filter(|_| matches!(state, Some(ACTIVATING | ACTIVATED)))
-            .cloned(),
+        active: used
+            .filter(|used| used.is_on_its_way_or_there())
+            .map(|used| used.active.clone()),
     }
 }
 
@@ -1209,8 +1509,20 @@ pub(crate) async fn kept(connection: &Connection) -> zbus::Result<Vec<Kept>> {
             continue;
         };
 
+        let (own, dns) = own_and_dns(&settings);
+        let allowed = allowed_in(&settings);
+
         all.push(Kept {
             path,
+            uuid: taken(about, "uuid").unwrap_or_default(),
+            last_used: taken(about, "timestamp").unwrap_or(0),
+            data: settings
+                .get("user")
+                .and_then(|user| taken(user, "data"))
+                .unwrap_or_default(),
+            takes_everything: takes_everything(&settings),
+            inside: Inside::of(own, &dns, &allowed),
+            has_a_password: is_of_a_password(&settings),
             name: taken(about, "id").unwrap_or_default(),
             kind: taken(about, "type").unwrap_or_default(),
             ssid: settings
@@ -1228,6 +1540,70 @@ pub(crate) async fn kept(connection: &Connection) -> zbus::Result<Vec<Kept>> {
     }
 
     Ok(all)
+}
+
+fn is_of_a_password(settings: &Settings) -> bool {
+    settings
+        .get(SECURITY)
+        .and_then(|security| taken::<String>(security, "key-mgmt"))
+        .is_some_and(|way| {
+            matches!(
+                way.as_str(),
+                "wpa-psk" | "sae" | "wpa-eap" | "wpa-eap-suite-b-192"
+            )
+        })
+}
+
+pub(crate) fn allowed_in(settings: &Settings) -> Vec<Address> {
+    settings
+        .get(WIREGUARD)
+        .and_then(|tunnel| taken::<Vec<Said>>(tunnel, "peers"))
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|peer| taken::<Vec<String>>(peer, "allowed-ips").unwrap_or_default())
+        .filter_map(|allowed| Address::read(&allowed))
+        .collect()
+}
+
+pub(crate) fn own_and_dns(settings: &Settings) -> (Vec<Address>, Vec<IpAddr>) {
+    let families = || {
+        [("ipv4", true), ("ipv6", false)]
+            .into_iter()
+            .filter_map(|(name, is_v4)| Some((settings.get(name)?, is_v4)))
+    };
+    let own = families()
+        .flat_map(|(family, is_v4)| addresses_of(family, is_v4))
+        .filter_map(|entry| address_in(&entry))
+        .collect();
+    let dns = families()
+        .flat_map(|(family, is_v4)| servers_of(family, is_v4))
+        .filter_map(|server| server.parse().ok())
+        .collect();
+
+    (own, dns)
+}
+
+pub(crate) fn takes_everything(settings: &Settings) -> bool {
+    const LEFT_ALONE: i32 = 0;
+
+    let says =
+        |group: &str, key: &str| settings.get(group).is_some_and(|all| all.contains_key(key));
+    let Some(tunnel) = settings.get(WIREGUARD) else {
+        return false;
+    };
+
+    let has_ways_of_its_own = taken::<bool>(tunnel, "peer-routes") == Some(false)
+        || ["ip4-auto-default-route", "ip6-auto-default-route"]
+            .into_iter()
+            .any(|key| taken::<i32>(tunnel, key) == Some(LEFT_ALONE))
+        || ["ipv4", "ipv6"]
+            .into_iter()
+            .any(|family| says(family, "route-table") || says(family, "gateway"));
+
+    !has_ways_of_its_own
+        && allowed_in(settings)
+            .iter()
+            .any(|address| address.prefix == 0)
 }
 
 pub(crate) async fn said_of(connection: &Connection, path: &str, of: &str) -> zbus::Result<Said> {

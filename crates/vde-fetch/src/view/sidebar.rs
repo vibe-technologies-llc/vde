@@ -27,7 +27,10 @@ pub fn view(app: &FetchApp) -> View {
         ground: Ground::Bar,
         wide: Wide::Fixed(WIDE),
         around: AROUND,
-        ..Area::of("sidebar", Element::stacked(all))
+        ..Area::of(
+            "sidebar",
+            Element::with_one_mark("places", Element::stacked(all)),
+        )
     }
     .into()
 }

@@ -4,7 +4,11 @@ use vde_core::{Point, Rect, Size};
 use vde_protocol::server::vde_asking_v1::{self, VdeAskingV1};
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
-use super::{Audience, Shell, parts::centred, surface::SurfaceId};
+use super::{
+    Audience, Shell,
+    parts::centred,
+    surface::{Surface, SurfaceId},
+};
 
 #[derive(Clone, Copy, Debug)]
 struct Appeared {
@@ -117,9 +121,15 @@ impl Shell {
     }
 
     pub(super) fn turns_away_from_what_waits(&mut self) {
+        if self.asking.waiting.is_empty() {
+            return;
+        }
+
         for waiting in self.asking.waiting.values_mut() {
             waiting.turned = Turned::Away;
         }
+
+        self.focus();
     }
 
     pub(super) fn turns_by_a_press(&mut self, below: SurfaceId) {
@@ -213,22 +223,25 @@ impl Shell {
         let Some(Waiting { moved_by, .. }) = self.asking.waiting.get(&surface) else {
             return usual;
         };
-        let kept = |at: i32, from: i32, room: i32, length: i32| {
-            at.clamp(from, from + (room - length).max(0))
+        let card = self
+            .surfaces
+            .get(&surface)
+            .and_then(Surface::touched_within)
+            .unwrap_or(Rect::new(0, 0, size.width, size.height));
+        let kept = |at: i32, (card, length): (i32, i32), (from, room): (i32, i32)| {
+            at.clamp(from - card, from - card + (room - length).max(0))
         };
 
         Point {
             x: kept(
                 usual.x + moved_by.x,
-                area.origin.x,
-                area.size.width,
-                size.width,
+                (card.origin.x, card.size.width),
+                (area.origin.x, area.size.width),
             ),
             y: kept(
                 usual.y + moved_by.y,
-                area.origin.y,
-                area.size.height,
-                size.height,
+                (card.origin.y, card.size.height),
+                (area.origin.y, area.size.height),
             ),
         }
     }

@@ -1,5 +1,5 @@
 use std::{
-    sync::mpsc::{Receiver, channel},
+    sync::mpsc::{Receiver, RecvTimeoutError, channel},
     thread,
     time::Duration,
 };
@@ -26,9 +26,13 @@ struct Watched {
 
 impl Watched {
     fn of(rack: KeyRack, kept: &SecurityKey) -> Self {
+        Self::of_many(rack, std::slice::from_ref(kept))
+    }
+
+    fn of_many(rack: KeyRack, kept: &[SecurityKey]) -> Self {
         let (tells, heard) = channel();
 
-        let wanted = vec![kept.clone()];
+        let wanted = kept.to_vec();
         let watching = rack
             .keyholes()
             .watched(
@@ -69,6 +73,15 @@ impl Watched {
 
     fn hears_nothing(&self) {
         assert!(self.heard.recv_timeout(A_WHILE).is_err());
+    }
+
+    fn closes_silently(self) {
+        drop(self.watching);
+
+        assert_eq!(
+            self.heard.recv_timeout(SOON),
+            Err(RecvTimeoutError::Disconnected)
+        );
     }
 }
 
@@ -156,11 +169,11 @@ fn a_key_with_a_pin_waits_for_it_and_wrong_ones_are_counted_down() {
     assert!(!soft.asked().contains(&TOUCH));
 
     watched.watching.tries_pin(Secret::of("0000"));
-    watched.sees(KeyStands::Awaits(Proves::Touch));
+    watched.sees(KeyStands::TriesPin);
     watched.sees(KeyStands::WrongPin { left: 7 });
 
     watched.watching.tries_pin(Secret::of("1234"));
-    watched.sees(KeyStands::Awaits(Proves::Touch));
+    watched.sees(KeyStands::TriesPin);
     soft.is_touched();
 
     watched.is_opened_by(&kept);
@@ -183,12 +196,12 @@ fn a_blocked_pin_is_told_and_a_key_plugged_in_anew_asks_again() {
 
     for left in [7, 6] {
         watched.watching.tries_pin(Secret::of("0000"));
-        watched.sees(KeyStands::Awaits(Proves::Touch));
+        watched.sees(KeyStands::TriesPin);
         watched.sees(KeyStands::WrongPin { left });
     }
 
     watched.watching.tries_pin(Secret::of("0000"));
-    watched.sees(KeyStands::Awaits(Proves::Touch));
+    watched.sees(KeyStands::TriesPin);
     watched.sees(KeyStands::BlockedUntilReplugged);
 
     watched.rack.pulls_out("Soft Key");
@@ -234,6 +247,7 @@ fn a_screen_that_rests_calls_the_key_off_and_looks_for_none_until_it_wakes() {
     let watched = Watched::of(rack, &kept);
 
     watched.sees(KeyStands::Awaits(Proves::Touch));
+    soft.waits_to_be_asked(TOUCH, 1);
     watched.watching.rests(true);
     watched.sees(KeyStands::Silent);
     soft.waits_to_be_asked(Asked::ToStop, 1);
@@ -265,6 +279,7 @@ fn what_is_let_go_of_calls_the_key_off() {
     let watched = Watched::of(rack, &kept);
 
     watched.sees(KeyStands::Awaits(Proves::Touch));
+    soft.waits_to_be_asked(TOUCH, 1);
 
     drop(watched.watching);
 
@@ -430,4 +445,475 @@ fn leaving_while_a_key_is_taken_in_calls_it_off_and_says_nothing_more() {
     soft.waits_to_be_asked(Asked::ToStop, 1);
 
     assert!(heard.recv_timeout(SOON).is_err());
+}
+
+#[test]
+fn either_of_two_touch_keys_opens_the_lock_and_calls_the_other_off() {
+    for touches_the_second in [false, true] {
+        let (first, kept_first) = known(Make::default(), None);
+        let (second, kept_second) = known(Make::default(), None);
+        let rack = KeyRack::default();
+
+        rack.plugs_in("First Key", &first);
+        rack.plugs_in("Second Key", &second);
+
+        let watched = Watched::of_many(rack, &[kept_first.clone(), kept_second.clone()]);
+
+        watched.sees(KeyStands::Awaits(Proves::Touch));
+        first.waits_to_be_asked(TOUCH, 1);
+        second.waits_to_be_asked(TOUCH, 1);
+
+        let (chosen, kept_chosen, other, kept_other) = if touches_the_second {
+            (&second, &kept_second, &first, &kept_first)
+        } else {
+            (&first, &kept_first, &second, &kept_second)
+        };
+
+        chosen.is_touched();
+        watched.is_opened_by(kept_chosen);
+        other.waits_to_be_asked(Asked::ToStop, 1);
+        other.is_touched();
+        watched.closes_silently();
+
+        assert_eq!(chosen.count(&kept_chosen.credential), Some(1));
+        assert_eq!(other.count(&kept_other.credential), Some(0));
+    }
+}
+
+#[test]
+fn both_touch_keys_touched_at_once_open_the_lock_once() {
+    let (first, kept_first) = known(Make::default(), None);
+    let (second, kept_second) = known(Make::default(), None);
+    let rack = KeyRack::default();
+
+    rack.plugs_in("First Key", &first);
+    rack.plugs_in("Second Key", &second);
+
+    let watched = Watched::of_many(rack, &[kept_first.clone(), kept_second.clone()]);
+
+    watched.sees(KeyStands::Awaits(Proves::Touch));
+    first.waits_to_be_asked(TOUCH, 1);
+    second.waits_to_be_asked(TOUCH, 1);
+
+    first.is_touched();
+    second.is_touched();
+    watched.sees(KeyStands::Matched);
+
+    match watched.next() {
+        KeyWink::Opens { credential, count } => {
+            assert!(credential == kept_first.credential || credential == kept_second.credential);
+            assert_eq!(count, 1);
+        }
+
+        other => panic!("{other:?}"),
+    }
+
+    watched.closes_silently();
+}
+
+#[test]
+fn a_pin_key_beside_a_touch_key_can_each_open_the_lock() {
+    let pin_make = Make {
+        pin: Some("1234"),
+        ..Make::default()
+    };
+    let (touch, kept_touch) = known(Make::default(), None);
+    let (pin, kept_pin) = known(pin_make, Some("1234"));
+    let rack = KeyRack::default();
+
+    rack.plugs_in("Touch Key", &touch);
+    rack.plugs_in("Pin Key", &pin);
+
+    let watched = Watched::of_many(rack, &[kept_touch.clone(), kept_pin.clone()]);
+
+    watched.sees(KeyStands::AwaitsOrWantsPin(Proves::Touch));
+    touch.waits_to_be_asked(TOUCH, 1);
+
+    assert!(!pin.asked().contains(&TOUCH));
+
+    touch.is_touched();
+    watched.is_opened_by(&kept_touch);
+    watched.closes_silently();
+
+    assert_eq!(pin.tries_left(), 8);
+    assert_eq!(pin.count(&kept_pin.credential), Some(0));
+
+    let (touch, kept_touch) = known(Make::default(), None);
+    let (pin, kept_pin) = known(pin_make, Some("1234"));
+    let rack = KeyRack::default();
+
+    rack.plugs_in("Touch Key", &touch);
+    rack.plugs_in("Pin Key", &pin);
+
+    let watched = Watched::of_many(rack, &[kept_touch.clone(), kept_pin.clone()]);
+
+    watched.sees(KeyStands::AwaitsOrWantsPin(Proves::Touch));
+    touch.waits_to_be_asked(TOUCH, 1);
+
+    watched.watching.tries_pin(Secret::of("1234"));
+    watched.sees(KeyStands::TriesPin);
+    pin.waits_to_be_asked(TOUCH, 1);
+    pin.is_touched();
+    watched.is_opened_by(&kept_pin);
+    touch.waits_to_be_asked(Asked::ToStop, 1);
+    watched.closes_silently();
+
+    assert_eq!(touch.count(&kept_touch.credential), Some(0));
+    assert_eq!(pin.count(&kept_pin.credential), Some(1));
+}
+
+#[test]
+fn two_pin_keys_send_a_pin_to_the_last_plugged_in_alone() {
+    let (first, kept_first) = known(
+        Make {
+            pin: Some("1111"),
+            ..Make::default()
+        },
+        Some("1111"),
+    );
+    let (second, kept_second) = known(
+        Make {
+            pin: Some("2222"),
+            ..Make::default()
+        },
+        Some("2222"),
+    );
+    let rack = KeyRack::default();
+
+    rack.plugs_in("First Key", &first);
+    rack.plugs_in("Second Key", &second);
+
+    let watched = Watched::of_many(rack, &[kept_first.clone(), kept_second.clone()]);
+
+    watched.sees(KeyStands::WantsPin);
+
+    let first_tokens = first
+        .asked()
+        .iter()
+        .filter(|asked| **asked == Asked::Token)
+        .count();
+
+    watched.watching.tries_pin(Secret::of("9999"));
+    watched.sees(KeyStands::TriesPin);
+    watched.sees(KeyStands::WrongPin { left: 7 });
+
+    assert_eq!(second.tries_left(), 7);
+    assert_eq!(first.tries_left(), 8);
+    assert_eq!(
+        first
+            .asked()
+            .iter()
+            .filter(|asked| **asked == Asked::Token)
+            .count(),
+        first_tokens
+    );
+
+    watched.watching.tries_pin(Secret::of("1111"));
+    watched.sees(KeyStands::TriesPin);
+    watched.sees(KeyStands::WrongPin { left: 6 });
+
+    assert_eq!(second.tries_left(), 6);
+    assert_eq!(first.tries_left(), 8);
+    assert_eq!(
+        first
+            .asked()
+            .iter()
+            .filter(|asked| **asked == Asked::Token)
+            .count(),
+        first_tokens
+    );
+
+    watched.rack.pulls_out("Second Key");
+    watched.sees(KeyStands::WantsPin);
+
+    watched.watching.tries_pin(Secret::of("1111"));
+    watched.sees(KeyStands::TriesPin);
+    first.waits_to_be_asked(TOUCH, 1);
+    first.is_touched();
+    watched.is_opened_by(&kept_first);
+    watched.closes_silently();
+}
+
+#[test]
+fn pulling_out_one_key_leaves_the_other_asked() {
+    let (first, kept_first) = known(Make::default(), None);
+    let (second, kept_second) = known(Make::default(), None);
+    let rack = KeyRack::default();
+
+    rack.plugs_in("First Key", &first);
+    rack.plugs_in("Second Key", &second);
+
+    let watched = Watched::of_many(rack, &[kept_first, kept_second.clone()]);
+
+    watched.sees(KeyStands::Awaits(Proves::Touch));
+    first.waits_to_be_asked(TOUCH, 1);
+    second.waits_to_be_asked(TOUCH, 1);
+
+    watched.rack.pulls_out("First Key");
+    second.is_touched();
+    watched.is_opened_by(&kept_second);
+    watched.closes_silently();
+
+    assert!(!second.asked().contains(&Asked::ToStop));
+    assert_eq!(
+        second
+            .asked()
+            .iter()
+            .filter(|asked| **asked == TOUCH)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_blocked_key_beside_a_good_one_leaves_the_good_one_asked() {
+    let pin_make = Make {
+        pin: Some("1234"),
+        ..Make::default()
+    };
+    let (pin, kept_pin) = known(pin_make, Some("1234"));
+    let (good, kept_good) = known(Make::default(), None);
+    let rack = KeyRack::default();
+
+    rack.plugs_in("Pin Key", &pin);
+    rack.plugs_in("Good Key", &good);
+
+    let watched = Watched::of_many(rack, &[kept_pin, kept_good.clone()]);
+
+    watched.sees(KeyStands::AwaitsOrWantsPin(Proves::Touch));
+    good.waits_to_be_asked(TOUCH, 1);
+
+    for left in [7, 6] {
+        watched.watching.tries_pin(Secret::of("0000"));
+        watched.sees(KeyStands::TriesPin);
+        watched.sees(KeyStands::WrongPin { left });
+    }
+
+    watched.watching.tries_pin(Secret::of("0000"));
+    watched.sees(KeyStands::TriesPin);
+    watched.sees(KeyStands::Awaits(Proves::Touch));
+
+    assert!(!good.asked().contains(&Asked::ToStop));
+
+    good.is_touched();
+    watched.is_opened_by(&kept_good);
+    watched.closes_silently();
+}
+
+#[test]
+fn a_not_believed_key_or_copy_beside_a_good_one_leaves_the_good_one_asked() {
+    let (bad, kept_bad) = known(Make::default(), None);
+    let (good, kept_good) = known(Make::default(), None);
+    let rack = KeyRack::default();
+
+    bad.lies(Some(Lie::SignsWithAnotherKey));
+    rack.plugs_in("Bad Key", &bad);
+
+    let watched = Watched::of_many(rack, &[kept_bad, kept_good.clone()]);
+
+    watched.sees(KeyStands::Awaits(Proves::Touch));
+    bad.waits_to_be_asked(TOUCH, 1);
+    bad.is_touched();
+    watched.sees(KeyStands::NotBelieved);
+
+    watched.rack.plugs_in("Good Key", &good);
+    watched.sees(KeyStands::Awaits(Proves::Touch));
+    good.waits_to_be_asked(TOUCH, 1);
+    good.is_touched();
+    watched.is_opened_by(&kept_good);
+    watched.closes_silently();
+
+    let (copy, mut kept_copy) = known(Make::default(), None);
+    let (good, kept_good) = known(Make::default(), None);
+    let rack = KeyRack::default();
+
+    kept_copy.count = 1;
+    copy.lies(Some(Lie::CountsNoFurther));
+    rack.plugs_in("Copy Key", &copy);
+    rack.plugs_in("Good Key", &good);
+
+    let watched = Watched::of_many(rack, &[kept_copy, kept_good.clone()]);
+
+    watched.sees(KeyStands::Awaits(Proves::Touch));
+    copy.waits_to_be_asked(TOUCH, 1);
+    good.waits_to_be_asked(TOUCH, 1);
+
+    copy.is_touched();
+    watched.sees(KeyStands::MayBeACopy);
+
+    assert!(!good.asked().contains(&Asked::ToStop));
+
+    good.is_touched();
+    watched.is_opened_by(&kept_good);
+    watched.closes_silently();
+}
+
+#[test]
+fn a_wrong_finger_beside_a_good_key_says_so_and_leaves_both_asked() {
+    let finger_make = Make {
+        has_finger: true,
+        ..Make::default()
+    };
+    let (finger, kept_finger) = known(finger_make, None);
+    let (good, kept_good) = known(Make::default(), None);
+    let rack = KeyRack::default();
+
+    finger.reads_the_next_fingers_wrong(1);
+    rack.plugs_in("Finger Key", &finger);
+    rack.plugs_in("Good Key", &good);
+
+    let watched = Watched::of_many(rack, &[kept_finger, kept_good.clone()]);
+
+    watched.sees(KeyStands::Awaits(Proves::Touch));
+    finger.waits_to_be_asked(TOUCH, 1);
+    good.waits_to_be_asked(TOUCH, 1);
+
+    finger.is_touched();
+    watched.sees(KeyStands::WrongFinger);
+    finger.waits_to_be_asked(TOUCH, 2);
+
+    assert!(!good.asked().contains(&Asked::ToStop));
+
+    good.is_touched();
+    watched.is_opened_by(&kept_good);
+    finger.waits_to_be_asked(Asked::ToStop, 1);
+    watched.closes_silently();
+}
+
+#[test]
+fn resting_and_waking_with_two_keys_calls_both_off_and_asks_both_again() {
+    let (first, kept_first) = known(Make::default(), None);
+    let (second, kept_second) = known(Make::default(), None);
+    let rack = KeyRack::default();
+
+    rack.plugs_in("First Key", &first);
+    rack.plugs_in("Second Key", &second);
+
+    let watched = Watched::of_many(rack, &[kept_first.clone(), kept_second.clone()]);
+
+    watched.sees(KeyStands::Awaits(Proves::Touch));
+    first.waits_to_be_asked(TOUCH, 1);
+    second.waits_to_be_asked(TOUCH, 1);
+
+    watched.watching.rests(true);
+    watched.sees(KeyStands::Silent);
+    first.waits_to_be_asked(Asked::ToStop, 1);
+    second.waits_to_be_asked(Asked::ToStop, 1);
+
+    watched.watching.rests(false);
+    watched.sees(KeyStands::Awaits(Proves::Touch));
+    first.waits_to_be_asked(TOUCH, 2);
+    second.waits_to_be_asked(TOUCH, 2);
+
+    watched.watching.sleeps(true);
+    watched.sees(KeyStands::Silent);
+    first.waits_to_be_asked(Asked::ToStop, 2);
+    second.waits_to_be_asked(Asked::ToStop, 2);
+
+    watched.watching.sleeps(false);
+    watched.sees(KeyStands::Awaits(Proves::Touch));
+    first.waits_to_be_asked(TOUCH, 3);
+    second.waits_to_be_asked(TOUCH, 3);
+
+    second.is_touched();
+    watched.is_opened_by(&kept_second);
+    first.waits_to_be_asked(Asked::ToStop, 3);
+    watched.closes_silently();
+
+    assert_eq!(first.count(&kept_first.credential), Some(0));
+}
+
+#[test]
+fn a_third_key_plugged_in_while_two_are_asked_joins_them() {
+    let (first, kept_first) = known(Make::default(), None);
+    let (second, kept_second) = known(Make::default(), None);
+    let (third, kept_third) = known(Make::default(), None);
+    let rack = KeyRack::default();
+
+    rack.plugs_in("First Key", &first);
+    rack.plugs_in("Second Key", &second);
+
+    let watched = Watched::of_many(
+        rack,
+        &[kept_first.clone(), kept_second.clone(), kept_third.clone()],
+    );
+
+    watched.sees(KeyStands::Awaits(Proves::Touch));
+    first.waits_to_be_asked(TOUCH, 1);
+    second.waits_to_be_asked(TOUCH, 1);
+
+    watched.rack.plugs_in("Third Key", &third);
+    third.waits_to_be_asked(TOUCH, 1);
+
+    assert!(!first.asked().contains(&Asked::ToStop));
+    assert!(!second.asked().contains(&Asked::ToStop));
+
+    third.is_touched();
+    watched.is_opened_by(&kept_third);
+    first.waits_to_be_asked(Asked::ToStop, 1);
+    second.waits_to_be_asked(Asked::ToStop, 1);
+    watched.closes_silently();
+
+    assert_eq!(first.count(&kept_first.credential), Some(0));
+    assert_eq!(second.count(&kept_second.credential), Some(0));
+}
+
+#[test]
+fn dropping_a_watcher_with_two_keys_calls_both_off() {
+    let (first, kept_first) = known(Make::default(), None);
+    let (second, kept_second) = known(Make::default(), None);
+    let rack = KeyRack::default();
+
+    rack.plugs_in("First Key", &first);
+    rack.plugs_in("Second Key", &second);
+
+    let watched = Watched::of_many(rack, &[kept_first.clone(), kept_second.clone()]);
+
+    watched.sees(KeyStands::Awaits(Proves::Touch));
+    first.waits_to_be_asked(TOUCH, 1);
+    second.waits_to_be_asked(TOUCH, 1);
+
+    watched.closes_silently();
+    first.waits_to_be_asked(Asked::ToStop, 1);
+    second.waits_to_be_asked(Asked::ToStop, 1);
+
+    assert_eq!(first.count(&kept_first.credential), Some(0));
+    assert_eq!(second.count(&kept_second.credential), Some(0));
+}
+
+#[test]
+fn unanswered_limits_are_kept_per_key() {
+    let impatient_make = Make {
+        patience: Duration::from_millis(1),
+        ..Make::default()
+    };
+    let (impatient, kept_impatient) = known(impatient_make, None);
+    let (good, kept_good) = known(Make::default(), None);
+    let rack = KeyRack::default();
+
+    rack.plugs_in("Impatient Key", &impatient);
+    rack.plugs_in("Good Key", &good);
+
+    let watched = Watched::of_many(rack, &[kept_impatient, kept_good]);
+
+    watched.sees(KeyStands::Awaits(Proves::Touch));
+    good.waits_to_be_asked(TOUCH, 1);
+    impatient.waits_to_be_asked(TOUCH, 8);
+
+    watched.rack.pulls_out("Good Key");
+    watched.sees(KeyStands::Silent);
+    watched.closes_silently();
+
+    assert_eq!(
+        impatient
+            .asked()
+            .iter()
+            .filter(|asked| **asked == TOUCH)
+            .count(),
+        8
+    );
+    assert_eq!(
+        good.asked().iter().filter(|asked| **asked == TOUCH).count(),
+        1
+    );
 }

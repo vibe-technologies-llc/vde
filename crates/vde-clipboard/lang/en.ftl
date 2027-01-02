@@ -12,7 +12,11 @@ type-to-search = Search
 clear-all = Clear all
 nothing-found = No results
 pinned = Pinned
-cleared = { $count } items cleared. Pinned items were kept.
+cleared =
+    { $count ->
+        [one] { $count } item cleared
+       *[other] { $count } items cleared
+    }
 lines =
     { $count ->
         [one] { $count } line

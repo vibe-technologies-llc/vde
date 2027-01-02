@@ -1,6 +1,6 @@
 use std::{collections::HashMap, rc::Rc};
 
-use vde_load::{Process, State, Thread, Who};
+use vde_load::{Flow, Process, State, Thread, Who};
 use vde_toolkit::{
     Area, BarButton, Element, Ground, Leads, Many, Menus, Room, Tone, Typing, Way, Wide,
     widgets::{Icon, Size},
@@ -14,8 +14,9 @@ use crate::{
     listing::listed,
     naming::{Resource, called, priority_told},
     parts::{
-        View, at_the_end, button, cell, cell_with_a_sign, dangerous, dangerous_with_the_password,
-        drops, entry, fill, fixed, icon, line, picture_of, small, text, title, wrapping,
+        AS_TALL_AS_A_CELL, View, at_the_end, button, cell, cell_with_a_sign, dangerous,
+        dangerous_with_the_password, drops, entry, fill, fixed, icon, line, picture_of, small,
+        text, title, wrapping,
     },
     roster::Task,
     threads::Watched,
@@ -58,7 +59,7 @@ impl Table {
     }
 
     fn columns(self, app: &Tasks) -> Vec<Column> {
-        const LEFT_FOR_THE_NAME: f32 = 180.0;
+        const LEFT_FOR_THE_NAME: f32 = 170.0;
 
         let sorted = match app.sort {
             Sort::By => Some(Column::Of(app.resource)),
@@ -70,12 +71,13 @@ impl Table {
             Column::Of(Resource::Graphics),
             Column::Number,
             Column::Of(Resource::Disk),
+            Column::Of(Resource::Network),
             Column::Person,
         ];
         let can_be_shown = |column: &Column| match column {
             Column::Person => self == Self::OfAll,
             Column::Of(Resource::Graphics) => app.has_graphics(),
-            Column::Of(Resource::Network) => false,
+            Column::Of(Resource::Network) => app.traffic.is_shown(),
             _ => true,
         };
 
@@ -118,10 +120,16 @@ impl Column {
             Self::Number => 60.0,
             Self::Person => 90.0,
             Self::Of(Resource::Processor) => 92.0,
-            Self::Of(Resource::Disk) => 88.0,
+            Self::Of(Resource::Disk | Resource::Network) => 88.0,
             Self::Of(_) => 82.0,
         }
     }
+}
+
+pub fn shows_the_network(app: &Tasks) -> bool {
+    Table::OfAll
+        .columns(app)
+        .contains(&Column::Of(Resource::Network))
 }
 
 pub fn view(app: &Tasks) -> View {
@@ -218,7 +226,7 @@ pub fn heads(app: &Tasks, table: Table) -> View {
         ));
         row.push(fill(
             "head:command",
-            text(words::command(), Size::Small, Tone::Faint, true),
+            text(words::command(), Size::Small, Tone::Faint, true).as_tall(AS_TALL_AS_A_CELL),
         ));
     } else {
         row.push(name_of_the_names(app));
@@ -240,7 +248,8 @@ pub fn heads(app: &Tasks, table: Table) -> View {
                 Element::around(
                     12.0,
                     0.0,
-                    text(words::person(), Size::Small, Tone::Faint, true),
+                    text(words::person(), Size::Small, Tone::Faint, true)
+                        .as_tall(AS_TALL_AS_A_CELL),
                 ),
             ),
 
@@ -278,7 +287,8 @@ fn name_of_the_names(app: &Tasks) -> View {
     let is_chosen = app.sort == Sort::Named;
     let tone = if is_chosen { Tone::Accent } else { Tone::Faint };
 
-    let mut inner = vec![text(words::process(), Size::Small, tone, true)];
+    let mut inner =
+        vec![text(words::process(), Size::Small, tone, true).as_tall(AS_TALL_AS_A_CELL)];
 
     if is_chosen {
         inner.push(icon(Icon::Up, 12.0, tone));
@@ -304,7 +314,7 @@ pub fn row(app: &Tasks, process: &Process, table: Table, task: Option<&Task>) ->
     inner.extend(task.map(|task| picture_of(task, FACE)));
     inner.push(fill(
         format!("process-name:{who:?}"),
-        text(named(process), Size::Plain, tone, false),
+        text(named(process), Size::Plain, tone, false).as_tall(AS_TALL_AS_A_CELL),
     ));
 
     if table.tells_the_command(app) {
@@ -316,7 +326,7 @@ pub fn row(app: &Tasks, process: &Process, table: Table, task: Option<&Task>) ->
             ),
             fill(
                 format!("process-command:{who:?}"),
-                small(command_of(process), quiet),
+                small(command_of(process), quiet).as_tall(AS_TALL_AS_A_CELL),
             ),
         ];
     }
@@ -330,7 +340,11 @@ pub fn row(app: &Tasks, process: &Process, table: Table, task: Option<&Task>) ->
             Column::Person => fixed(
                 format!("person:{who:?}"),
                 wide,
-                Element::around(12.0, 0.0, small(person_told(app, process), quiet)),
+                Element::around(
+                    12.0,
+                    0.0,
+                    small(person_told(app, process), quiet).as_tall(AS_TALL_AS_A_CELL),
+                ),
             ),
 
             Column::Of(resource) => {
@@ -356,16 +370,14 @@ pub fn row(app: &Tasks, process: &Process, table: Table, task: Option<&Task>) ->
 fn amount_told(process: &Process, resource: Resource) -> (String, bool) {
     const UNKNOWN: &str = "\u{2013}";
 
+    let moved = |flow: Option<Flow>| flow.map(|flow| (flow.inward + flow.outward) as f32);
+
     let amount = match resource {
         Resource::Processor => Some(process.processor),
         Resource::Memory => Some(process.memory as f32),
         Resource::Graphics => process.graphics.map(|drawn| drawn.busy),
-
-        Resource::Disk => process
-            .disk
-            .map(|moved| (moved.inward + moved.outward) as f32),
-
-        Resource::Network => None,
+        Resource::Disk => moved(process.disk),
+        Resource::Network => moved(process.network),
     };
 
     match amount {

@@ -32,7 +32,6 @@ const AROUND_WHAT_IS_TOLD: f32 = 8.0;
 const COVER: f32 = 20.0;
 const BUTTON: f32 = 24.0;
 const TALL_DESK: f32 = 20.0;
-const DESKS_BESIDE_ONE_ANOTHER: usize = 2;
 const AFTER_A_SMALL_TEXT: f32 = 6.0;
 const HOVER: f32 = 0.07;
 const PRESS: f32 = 0.13;
@@ -40,6 +39,9 @@ const CHOSEN: f32 = 0.2;
 const HEEDED: f32 = 0.13;
 const OVER_THE_MUSIC: f32 = 0.09;
 const AROUND_A_BLOCK: f32 = 8.0;
+const BESIDE_AN_ICON: f32 = 1.0;
+const SMALLEST_ICON: f32 = 16.0;
+const BETWEEN_LINES_IN_A_ROW: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Fit {
@@ -126,6 +128,20 @@ impl Fit {
             },
             desk: if is_large { 28.0 } else { 24.0 },
         }
+    }
+
+    fn icon_in(&self, length: f32) -> f32 {
+        const SIDES: [f32; 5] = [40.0, 32.0, 24.0, 20.0, SMALLEST_ICON];
+
+        if length >= self.icon + 2.0 * BESIDE_AN_ICON {
+            return self.icon;
+        }
+
+        SIDES
+            .into_iter()
+            .find(|side| side + 2.0 * BESIDE_AN_ICON <= length)
+            .unwrap_or(SMALLEST_ICON)
+            .min(self.icon)
     }
 }
 
@@ -768,7 +784,9 @@ impl<M: Clone> Pen<'_, '_, M> {
         if has_its_name {
             self.write_the_name(tile, slot, behind, is_held);
         } else {
-            self.draw_the_icon(tile, slot, fit.icon, behind, is_held);
+            let side = fit.icon_in(segment.length / self.on.measure.scale);
+
+            self.draw_the_icon(tile, slot, side, behind, is_held);
         }
 
         match tile.percent {
@@ -777,7 +795,9 @@ impl<M: Clone> Pen<'_, '_, M> {
         }
 
         if let Some(count) = tile.count {
-            self.draw_how_much_waits(count, slot);
+            let around = self.around_the_icon(tile, segment, run, fit);
+
+            self.draw_how_much_waits(count, around, behind);
         }
 
         self.call(who, || {
@@ -794,6 +814,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.told(&tile.name);
 
         if let Some(target) = self.targets.last_mut() {
+            target.another.clone_from(&tile.another);
             target.shuffled.clone_from(&tile.shuffled);
             target.peek.clone_from(&tile.peek);
         }
@@ -897,10 +918,13 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on.fill(done, wear.accent, round);
     }
 
-    fn draw_how_much_waits(&mut self, count: u32, slot: Rect) {
+    fn draw_how_much_waits(&mut self, count: u32, slot: Rect, behind: Rgb) {
         const MOST: u32 = 99;
         const AWAY: f32 = 1.0;
         const EDGE: f32 = 2.0;
+        const DOT: f32 = 8.0;
+        const LEAST_FOR_A_COUNT: f32 = 24.0;
+        const MOST_OF_A_TILE: f32 = 0.6;
 
         let wear = *self.on.wear;
         let text = if count > MOST {
@@ -909,10 +933,22 @@ impl<M: Clone> Pen<'_, '_, M> {
             count.to_string()
         };
         let (away, edge) = (self.on.of(AWAY), self.on.of(EDGE));
-        let (wide, tall) = (wide_of_a_count(&text, self.on.measure), self.on.of(COUNT));
+
+        let (text, wide) = count_within(&text, slot.width - 2.0 * away, self.on.measure);
+        let tall = tall_of_a_count(self.on.measure);
+
+        let side = slot.width.min(slot.height);
+
+        if side < self.on.of(LEAST_FOR_A_COUNT) || tall > side * MOST_OF_A_TILE {
+            let side = self.on.of(DOT);
+            let dot = Rect::new(slot.right() - away - side, slot.y + away, side, side);
+
+            self.on.fill(dot.inset(-edge), behind, side / 2.0 + edge);
+            self.on.fill(dot, wear.accent, side / 2.0);
+            return;
+        }
 
         let pill = Rect::new(slot.right() - away - wide, slot.y + away, wide, tall);
-        let behind = self.behind;
 
         self.on.fill(pill.inset(-edge), behind, tall / 2.0 + edge);
         self.on.fill(pill, wear.accent, tall / 2.0);
@@ -1276,11 +1312,12 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
 
         let outer = self.on.clip_within(slot);
+        let lit = if is_offered { slot } else { whole };
 
         self.on
             .glow(("half", who), whole, wear.lifted, radius, is_pointed);
         self.on
-            .glow(("open half", who), whole, chosen, radius, is_open);
+            .glow(("open half", who), lit, chosen, radius, is_open);
         self.press(
             who,
             whole,
@@ -1419,8 +1456,8 @@ impl<M: Clone> Pen<'_, '_, M> {
             }
 
             Told::Count { text, is_quiet } => {
-                let tall = self.on.of(COUNT);
-                let wide = wide_of_a_count(text, self.on.measure);
+                let tall = tall_of_a_count(self.on.measure);
+                let (text, wide) = count_within(text, slot.width, self.on.measure);
 
                 let pill = slot.centered(wide, tall);
                 let (ground, ink) = if *is_quiet {
@@ -1431,11 +1468,35 @@ impl<M: Clone> Pen<'_, '_, M> {
 
                 self.on.fill(pill, ground, tall / 2.0);
                 self.on
-                    .middle(pill, text, Ink::of(ink, ground).small().bold());
+                    .middle(pill, &text, Ink::of(ink, ground).small().bold());
+            }
+
+            Told::Lines(lines, _)
+                if stand_in_a_row(lines, run.is_upright, fit, self.on.measure) =>
+            {
+                let mut right = slot.right();
+
+                for ((line, tone), size) in lines.iter().zip(sizes_of(lines)) {
+                    let is_bold = *tone == Tone::Plain;
+                    let wide = steady_width(line, size, is_bold, self.on.measure);
+                    let at = Rect {
+                        x: right - wide,
+                        width: wide,
+                        ..slot
+                    };
+                    let ink = Ink {
+                        size,
+                        ..Ink::of(self.colour_of(*tone), behind)
+                    };
+
+                    self.on.right(at, line, ink.bold_if(is_bold));
+                    right = at.x - self.on.of(BETWEEN_LINES_IN_A_ROW);
+                }
             }
 
             Told::Lines(lines, _) => {
-                let sizes = sizes_of(lines);
+                let lines = lines_within(lines, run.is_upright, fit, self.on.measure);
+                let sizes = sizes_of(&lines);
                 let whole: f32 = sizes
                     .iter()
                     .map(|size| tall_of_a_line(*size, self.on.measure))
@@ -1515,7 +1576,7 @@ fn laid<M>(dock: &Dock<M>, fit: &Fit, run: Run, measure: &Measure) -> Vec<Segmen
             .filter(|place| matches!(dock.parts[*place], Docked::Program(_)))
             .collect();
         let of_programs: f32 = programs.iter().map(|place| lengths[*place]).sum();
-        let least = measure.of(fit.icon + 2.0);
+        let least = measure.of(SMALLEST_ICON.min(fit.icon) + 2.0 * BESIDE_AN_ICON);
 
         let most = longest_that_fits(
             programs.iter().map(|place| lengths[*place]).collect(),
@@ -1673,14 +1734,19 @@ fn length_of_a_program<M>(tile: &Tile<M>, is_upright: bool, fit: &Fit, measure: 
 
 fn has_its_name<M>(tile: &Tile<M>, length: f32, run: Run, fit: &Fit, measure: &Measure) -> bool {
     const ROOM_FOR_LETTERS: f32 = 24.0;
+    const LETTERS: f32 = 3.0;
 
-    !run.is_upright && tile.shows_its_name && length >= measure.of(fit.tile + ROOM_FOR_LETTERS)
+    let letters = measure
+        .of(ROOM_FOR_LETTERS)
+        .max(measure.plain.width * LETTERS);
+
+    !run.is_upright && tile.shows_its_name && length >= measure.of(fit.tile) + letters
 }
 
 fn length_of_the_desks(count: usize, is_upright: bool, fit: &Fit, measure: &Measure) -> f32 {
     let (around, between) = around_the_desks(is_upright, fit);
     let (along, beside_one_another) = if is_upright {
-        (TALL_DESK, DESKS_BESIDE_ONE_ANOTHER)
+        (TALL_DESK, desks_beside_one_another(fit, measure))
     } else {
         (fit.desk, 1)
     };
@@ -1689,6 +1755,22 @@ fn length_of_the_desks(count: usize, is_upright: bool, fit: &Fit, measure: &Meas
     measure.of(along) * rows as f32
         + measure.of(between) * rows.saturating_sub(1) as f32
         + 2.0 * measure.of(around)
+}
+
+fn desks_beside_one_another(fit: &Fit, measure: &Measure) -> usize {
+    const MOST: usize = 2;
+
+    let (around, between) = around_the_desks(true, fit);
+
+    let cell = measure
+        .of((fit.tile - 2.0 * around - between) / 2.0)
+        .floor();
+
+    if measure.width_as(Size::Small, true, "0") < cell {
+        MOST
+    } else {
+        1
+    }
 }
 
 const fn around_the_desks(is_upright: bool, fit: &Fit) -> (f32, f32) {
@@ -1716,15 +1798,15 @@ fn desks_in(pill: Rect, count: usize, run: Run, fit: &Fit, measure: &Measure) ->
             .collect();
     }
 
-    let wide = ((pill.width - 2.0 * around - between) / 2.0).floor();
+    let beside_one_another = desks_beside_one_another(fit, measure);
+    let taken = 2.0 * around + between * (beside_one_another - 1) as f32;
+
+    let wide = ((pill.width - taken) / beside_one_another as f32).floor();
     let tall = measure.of(TALL_DESK);
 
     (0..count)
         .map(|place| {
-            let (row, column) = (
-                place / DESKS_BESIDE_ONE_ANOTHER,
-                place % DESKS_BESIDE_ONE_ANOTHER,
-            );
+            let (row, column) = (place / beside_one_another, place % beside_one_another);
 
             Rect::new(
                 pill.x + around + (wide + between) * column as f32,
@@ -1800,19 +1882,32 @@ fn length_of<M>(told: &Told<M>, is_upright: bool, fit: &Fit, measure: &Measure) 
                 + steady_width(&sign.text, Size::Plain, false, measure)
         }
 
-        Told::Count { .. } if is_upright => measure.of(COUNT),
+        Told::Count { .. } if is_upright => tall_of_a_count(measure),
         Told::Count { text, .. } => wide_of_a_count(text, measure),
 
-        Told::Lines(lines, _) if is_upright => sizes_of(lines)
-            .into_iter()
-            .map(|size| tall_of_a_line(size, measure))
-            .sum(),
+        Told::Lines(lines, _) if is_upright => {
+            sizes_of(&lines_within(lines, is_upright, fit, measure))
+                .into_iter()
+                .map(|size| tall_of_a_line(size, measure))
+                .sum()
+        }
 
-        Told::Lines(lines, _) => lines
-            .iter()
-            .zip(sizes_of(lines))
-            .map(|((line, tone), size)| steady_width(line, size, *tone == Tone::Plain, measure))
-            .fold(0.0, f32::max),
+        Told::Lines(lines, _) => {
+            let widths = lines
+                .iter()
+                .zip(sizes_of(lines))
+                .map(|((line, tone), size)| {
+                    steady_width(line, size, *tone == Tone::Plain, measure)
+                });
+
+            if stand_in_a_row(lines, is_upright, fit, measure) {
+                let between = measure.of(BETWEEN_LINES_IN_A_ROW);
+
+                widths.sum::<f32>() + between * lines.len().saturating_sub(1) as f32
+            } else {
+                widths.fold(0.0, f32::max)
+            }
+        }
     }
 }
 
@@ -1823,6 +1918,71 @@ fn hint_of<M>(told: &Told<M>) -> Option<(&str, Option<Turned<M, i32>>)> {
         Told::Lines(_, hint) => Some((hint, None)),
         Told::Count { .. } => None,
     }
+}
+
+fn stand_in_a_row(
+    lines: &[(String, Tone)],
+    is_upright: bool,
+    fit: &Fit,
+    measure: &Measure,
+) -> bool {
+    let tall: f32 = sizes_of(lines)
+        .into_iter()
+        .map(|size| tall_of_a_line(size, measure))
+        .sum();
+
+    !is_upright && lines.len() > 1 && tall > measure.of(fit.tile + 2.0 * AROUND)
+}
+
+fn lines_within(
+    lines: &[(String, Tone)],
+    is_upright: bool,
+    fit: &Fit,
+    measure: &Measure,
+) -> Vec<(String, Tone)> {
+    if !is_upright {
+        return lines.to_vec();
+    }
+
+    lines
+        .iter()
+        .zip(sizes_of(lines))
+        .enumerate()
+        .flat_map(|(place, ((line, tone), size))| {
+            let fits = |line: &str| {
+                steady_width(line, size, *tone == Tone::Plain, measure) <= measure.of(fit.tile)
+            };
+
+            let parted = parted_to_fit(line, fits);
+            let is_shown = place == 0 || parted.iter().all(|line| fits(line));
+
+            parted
+                .into_iter()
+                .filter(move |_| is_shown)
+                .map(|line| (line, *tone))
+        })
+        .collect()
+}
+
+fn parted_to_fit(line: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
+    const PARTS_AT: [char; 2] = [':', ' '];
+
+    let mut parted: Vec<String> = Vec::new();
+    let mut row = String::new();
+
+    for part in line.split_inclusive(PARTS_AT) {
+        let longer = format!("{row}{part}");
+
+        if row.is_empty() || fits(longer.trim_end_matches(PARTS_AT)) {
+            row = longer;
+        } else {
+            parted.push(row.trim_end_matches(PARTS_AT).to_owned());
+            row = part.to_owned();
+        }
+    }
+
+    parted.push(row.trim_end_matches(PARTS_AT).to_owned());
+    parted
 }
 
 fn sizes_of(lines: &[(String, Tone)]) -> Vec<Size> {
@@ -1858,7 +2018,30 @@ fn wide_of_a_chip(count: &str, measure: &Measure) -> f32 {
 fn wide_of_a_count(count: &str, measure: &Measure) -> f32 {
     let text = measure.width_as(Size::Small, true, count).ceil();
 
-    (text + 2.0 * measure.of(BESIDE_A_COUNT)).max(measure.of(COUNT))
+    (text + 2.0 * measure.of(BESIDE_A_COUNT)).max(tall_of_a_count(measure))
+}
+
+fn tall_of_a_count(measure: &Measure) -> f32 {
+    const AROUND_THE_FIGURES: f32 = 7.0;
+
+    let figures = measure.letters(Size::Small).capital.round();
+
+    measure
+        .of(COUNT)
+        .max(figures + measure.of(AROUND_THE_FIGURES).round())
+}
+
+fn count_within(count: &str, room: f32, measure: &Measure) -> (String, f32) {
+    const LEAST_BESIDE: f32 = 2.0;
+
+    let wide = wide_of_a_count(count, measure).min(room);
+    let text = measure.width_as(Size::Small, true, count);
+
+    if text + 2.0 * measure.of(LEAST_BESIDE) <= room {
+        return (count.to_owned(), wide);
+    }
+
+    (count.trim_end_matches('+').to_owned(), wide)
 }
 
 fn who_of<M>(tile: &Tile<M>) -> u64 {
@@ -1900,7 +2083,7 @@ mod tests {
     use vde_core::Edge;
     use vde_widgets::{Icon, Measure, Rect};
 
-    use super::{AROUND, Fit, Run, Segment, laid, round_of_a_bar};
+    use super::{AROUND, Fit, Run, Segment, laid, parted_to_fit, round_of_a_bar};
     use crate::dock::{Dock, Docked, Knob, Tile};
 
     fn program(name: &str, shows_its_name: bool) -> Docked<()> {
@@ -1918,6 +2101,7 @@ mod tests {
             count: None,
             percent: None,
             means: None,
+            another: None,
             menu: None,
             shuffled: None,
             peek: None,
@@ -1961,6 +2145,44 @@ mod tests {
 
             assert!((fit.round + AROUND - round_of_a_bar(thick)).abs() < f32::EPSILON);
         }
+    }
+
+    #[test]
+    fn a_clock_too_wide_for_an_upright_bar_goes_on_in_the_next_line() {
+        let within = |most: usize| move |line: &str| line.len() <= most;
+
+        assert_eq!(parted_to_fit("10:42", within(5)), ["10:42"]);
+        assert_eq!(parted_to_fit("10:42", within(4)), ["10", "42"]);
+        assert_eq!(parted_to_fit("10:42 PM", within(5)), ["10:42", "PM"]);
+        assert_eq!(parted_to_fit("Wed 14 Mar", within(6)), ["Wed 14", "Mar"]);
+        assert_eq!(parted_to_fit("September", within(4)), ["September"]);
+    }
+
+    #[test]
+    fn very_many_programs_get_smaller_so_that_the_clock_stays_on_the_bar() {
+        let knob = || {
+            Docked::Knob(Knob {
+                icon: Icon::Start,
+                told: String::new(),
+                leaf: "one",
+            })
+        };
+        let parts = (0..22)
+            .map(|place| program(&place.to_string(), false))
+            .chain([Docked::Space, knob()])
+            .collect();
+        let all = laid_in(&dock(parts), 560.0);
+        let fit = Fit::of(48.0);
+
+        assert!(all.last().unwrap().end() <= 564.0);
+        assert!(
+            all[..22]
+                .iter()
+                .all(|segment| fit.icon_in(segment.length) < segment.length)
+        );
+        assert_eq!(fit.icon_in(fit.tile), fit.icon);
+        assert_eq!(fit.icon_in(23.0), 20.0);
+        assert_eq!(fit.icon_in(18.0), 16.0);
     }
 
     #[test]

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use vde_core::Picture;
 use vde_status::{Device, Listener, Mixer, Of, Player, Sound};
 use vde_toolkit::{
-    Beside, Element, Lead, Quick, Row, RowEnd, Slider, Title, Tone,
+    Beside, Element, Lead, Quick, Room, Row, RowEnd, Slider, Title, Tone,
     widgets::{Icon, Number},
 };
 use vde_words::common;
@@ -285,13 +285,15 @@ fn level_of_a_device<M: Clone + From<Asked> + 'static>(
     of: Of,
     icon: Icon,
 ) -> Element<M> {
+    const BEFORE_A_SIGN: f32 = 2.0;
+
     let told = if device.is_muted {
         words::make_it_heard()
     } else {
         words::mute()
     };
 
-    Quick::Slider(Slider {
+    let level = Quick::Slider(Slider {
         key: key.to_owned(),
         lead: Lead::Press {
             icon,
@@ -304,8 +306,9 @@ fn level_of_a_device<M: Clone + From<Asked> + 'static>(
         slid: Rc::new(move |share| M::from(Asked::Put(of, share as f32))),
         end: None,
         keeps_room: false,
-    })
-    .into()
+    });
+
+    in_line_with_the_rows(BEFORE_A_SIGN, level)
 }
 
 fn level_of_a_program<M: Clone + From<Asked> + 'static>(
@@ -325,7 +328,7 @@ fn level_of_a_program<M: Clone + From<Asked> + 'static>(
         percent(player.share)
     };
 
-    Quick::Slider(Slider {
+    let level = Quick::Slider(Slider {
         key: format!("program {}", player.index),
         lead: Lead::Named {
             icon: Icon::Music,
@@ -339,8 +342,21 @@ fn level_of_a_program<M: Clone + From<Asked> + 'static>(
         slid: Rc::new(move |share| M::from(Asked::Put(of, share as f32))),
         end: None,
         keeps_room: false,
-    })
-    .into()
+    });
+
+    in_line_with_the_rows(0.0, level)
+}
+
+fn in_line_with_the_rows<M>(before: f32, level: Quick<M>) -> Element<M> {
+    const AFTER_THE_NUMBER: f32 = 8.0;
+
+    let room = Room {
+        before,
+        after: AFTER_THE_NUMBER,
+        ..Room::default()
+    };
+
+    Element::with_room(room, level.into())
 }
 
 pub fn icon_of(share: f32, is_muted: bool) -> Icon {

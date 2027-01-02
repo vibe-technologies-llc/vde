@@ -292,7 +292,7 @@ fn name_of(part: Part) -> &'static str {
     match part {
         Part::Start => words::panel_part_start(),
         Part::Desks => words::group_desktops(),
-        Part::Windows => words::group_windows(),
+        Part::Windows => words::programs(),
         Part::Space => words::panel_part_space(),
         Part::SecondSpace => words::panel_part_second_space(),
         Part::Line => words::panel_part_line(),
@@ -301,7 +301,7 @@ fn name_of(part: Part) -> &'static str {
         Part::AllWindows => words::panel_part_all_windows(),
         Part::StaysLit => words::panel_part_stays_lit(),
         Part::Clipboard => words::clipboard(),
-        Part::Keyboard => Page::Keyboard.name(),
+        Part::Keyboard => words::first_keyboard(),
         Part::Signs => words::panel_part_signs(),
         Part::Day => words::panel_part_day(),
         Part::Time => words::panel_part_time(),

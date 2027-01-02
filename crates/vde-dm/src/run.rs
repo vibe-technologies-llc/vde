@@ -52,11 +52,13 @@ impl Asked {
     fn screen(person: &'static str, session: &Path, last: Option<&str>, console: u32) -> Self {
         const WHAT_THE_COMPOSITOR_AND_THE_LOGIN_HAVE: &str =
             "CapabilityBoundingSet=CAP_SYS_NICE CAP_WAKE_ALARM";
+        const WITH_NO_PROGRAMS_BUT_THE_SYSTEMS: &str =
+            "export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin";
 
         let begins = [
             "/bin/sh",
             "-c",
-            &format!(r#"{BLANKS_ITS_CONSOLE}; exec "$0" "$@""#),
+            &format!(r#"{BLANKS_ITS_CONSOLE}; {WITH_NO_PROGRAMS_BUT_THE_SYSTEMS}; exec "$0" "$@""#),
         ]
         .into_iter()
         .chain(WITHOUT_THE_POWERS_OF_THE_LOGIN)
@@ -522,6 +524,27 @@ mod tests {
             assert!(
                 path.split(':')
                     .all(|own| own.is_empty() || folders.contains(&own)),
+                "{told}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_login_screen_finds_the_programs_of_the_system_and_no_others() {
+        let says_its_path = Path::new("/bin/sh");
+        let asked = Asked::screen("vde-greeter", says_its_path, None, 7);
+
+        for path in ["$PATH:/home/ada/bin", "", "/opt/bin:/usr/bin"] {
+            let told = Command::new(&asked.command[0])
+                .args(&asked.command[1..6])
+                .args(["/bin/sh", "-c", "echo $PATH"])
+                .env("PATH", path)
+                .output()
+                .unwrap();
+            let told = String::from_utf8(told.stdout).unwrap();
+
+            assert!(
+                told.ends_with("/usr/local/sbin:/usr/local/bin:/usr/bin\n"),
                 "{told}"
             );
         }

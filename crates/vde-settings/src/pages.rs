@@ -55,6 +55,7 @@ pub const fn icon_of(page: Page) -> Icon {
         Page::Pointing => Icon::Mouse,
         Page::Bluetooth => Icon::Bluetooth,
         Page::Network => Icon::Strong,
+        Page::Vpn => Icon::Unshielded,
         Page::Security => Icon::Shield,
         Page::SystemSecurity => Icon::Sliders,
         Page::Rest => Icon::Lock,
@@ -72,7 +73,7 @@ pub const fn icon_of(page: Page) -> Icon {
 pub const fn connection_of(page: Page) -> Option<Connection> {
     match page {
         Page::Sound => Some(Connection::Sound),
-        Page::Network => Some(Connection::Network),
+        Page::Network | Page::Vpn => Some(Connection::Network),
         Page::Bluetooth => Some(Connection::Bluetooth),
         _ => None,
     }
@@ -133,6 +134,7 @@ pub fn sheet_of(page: Page, app: &SettingsApp) -> Sheet {
         }
 
         Page::Network => networks::fill(&mut sheet, app),
+        Page::Vpn => networks::vpn::fill(&mut sheet, app),
 
         Page::Sound => sound::fill(&mut sheet, app),
 
@@ -148,7 +150,7 @@ pub fn sheet_of(page: Page, app: &SettingsApp) -> Sheet {
 
 pub fn depth_of(page: Page, app: &SettingsApp) -> Option<&'static str> {
     match page {
-        Page::Network => Some(app.networks.depth()),
+        Page::Network | Page::Vpn => Some(app.networks.depth()),
         Page::Sound => Some(app.quality.depth()),
         _ => None,
     }
@@ -160,7 +162,7 @@ pub fn head_of(page: Page, app: &SettingsApp) -> Element<Message> {
     const ABOVE_A_GROUP: f32 = 12.0;
 
     let deeper = match page {
-        Page::Network => networks::head(&app.networks),
+        Page::Network | Page::Vpn => networks::head(&app.networks),
         Page::Sound => app.quality.is_deeper().then(sound_quality::head),
         _ => None,
     };

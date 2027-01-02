@@ -15,6 +15,7 @@ use crate::{
         self, Inhibit, Keeper, POWER, POWER_AT, PowerManagement, SAVER, SAVER_AT, ScreenSaver,
     },
     background::{Background, Windows},
+    clipboard::Clipboard,
     controlling::RemoteDesktop,
     error::{Error, Result},
     files::{self, How, Options, Results},
@@ -423,7 +424,8 @@ fn served<'a>(
         .serve_at(PLACE, Wallpaper)
         .serve_at(PLACE, ScreenCast(Arc::clone(&sessions)))
         .serve_at(PLACE, RemoteDesktop(Arc::clone(&sessions)))
-        .serve_at(PLACE, InputCapture(sessions))
+        .serve_at(PLACE, InputCapture(Arc::clone(&sessions)))
+        .serve_at(PLACE, Clipboard(sessions))
         .serve_at(PLACE, GlobalShortcuts(Arc::clone(keys)))
         .serve_at(PLACE, Notification(Arc::clone(posted)))
         .serve_at(PLACE, background)

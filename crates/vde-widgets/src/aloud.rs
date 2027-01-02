@@ -172,7 +172,7 @@ mod tests {
 
         let aloud = question.aloud();
 
-        assert_eq!((aloud.kind, aloud.name.as_str()), (Kind::Button, "Keep"));
+        assert_eq!((aloud.kind, aloud.name.as_str()), (Kind::Button, "Cancel"));
         assert_eq!(
             (aloud.within.as_str(), aloud.about.as_str()),
             ("Close?", "vim runs")

@@ -1,9 +1,10 @@
 use std::{
-    io,
+    fs, io,
     os::{
         fd::{AsFd, OwnedFd},
-        unix::{net::UnixStream, process::CommandExt},
+        unix::{fs::FileTypeExt, net::UnixStream, process::CommandExt},
     },
+    path::Path,
     process::{Child, Command, ExitStatus, Stdio},
     sync::Arc,
     thread,
@@ -243,6 +244,10 @@ impl Watched {
 }
 
 fn spawned(part: &Part) -> io::Result<(Child, OwnedFd)> {
+    if let Some(socket) = &part.own_socket {
+        clear_socket(socket)?;
+    }
+
     let stdin = match &part.stdin {
         Some(held) => Stdio::from(held.as_fd().try_clone_to_owned()?),
         None => Stdio::null(),
@@ -263,6 +268,19 @@ fn spawned(part: &Part) -> io::Result<(Child, OwnedFd)> {
             child.wait()?;
             Err(errno.into())
         }
+    }
+}
+
+fn clear_socket(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(about) if about.file_type().is_socket() => match fs::remove_file(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        },
+
+        Ok(_) => Err(io::Error::from(io::ErrorKind::AlreadyExists)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
     }
 }
 

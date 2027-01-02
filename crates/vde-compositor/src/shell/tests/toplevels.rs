@@ -7,7 +7,7 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{
     zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
 };
 
-use super::{Desk, Guest, Heard, Program, locking::Locker, screen};
+use super::{Desk, Guest, Heard, LETTER, Program, locking::Locker, screen};
 
 pub struct Managed {
     pub raw: ZwlrForeignToplevelHandleV1,
@@ -355,4 +355,56 @@ fn foreign_toplevel_management_refuses_bad_rectangles_sandboxes_and_locked_sessi
         late.heard.foreign_toplevels[0].states,
         [State::Maximized, State::Activated]
     );
+}
+
+#[test]
+fn a_window_that_opens_while_another_is_typed_into_waits_behind_it() {
+    const ENTER: u16 = 28;
+
+    let mut desk = Desk::new();
+
+    let mut writer = desk.enter();
+    let mut other = desk.enter();
+
+    let _keys = writer.seat();
+    let _page = writer.named(&mut desk, "Page");
+    let opens = |desk: &mut Desk, other: &mut Program, name: &str| {
+        let pane = other.pane();
+
+        pane.toplevel.set_title(name.to_owned());
+        pane.toplevel.set_app_id("other".to_owned());
+        desk.talk(other);
+        other.show(&pane, 100, 100);
+        desk.talk(other);
+        pane
+    };
+
+    desk.strike(LETTER);
+
+    let _early = opens(&mut desk, &mut other, "Early");
+
+    assert_eq!(desk.focused(), "Page");
+
+    desk.shell.switch_windows(false);
+    desk.shell.stop_switching(true);
+
+    assert_eq!(desk.focused(), "Early");
+
+    desk.shell.switch_windows(false);
+    desk.shell.stop_switching(true);
+    desk.strike(LETTER);
+    desk.after(1500);
+
+    let _late = opens(&mut desk, &mut other, "Late");
+
+    assert_eq!(desk.focused(), "Late");
+
+    desk.shell.switch_windows(false);
+    desk.shell.stop_switching(true);
+    desk.strike(LETTER);
+    desk.strike(ENTER);
+
+    let _asked_for = opens(&mut desk, &mut other, "Asked for");
+
+    assert_eq!(desk.focused(), "Asked for");
 }

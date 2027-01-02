@@ -412,15 +412,6 @@ pub fn is_photo_previewable(name: &str) -> bool {
     extension_of(name).is_some_and(|ext| IMAGE_EXTS.contains(&ext.as_str()))
 }
 
-pub fn is_hardly_packed(name: &str) -> bool {
-    const PACKED_ALREADY: [&str; 25] = [
-        "jpg", "jpeg", "png", "webp", "gif", "avif", "heic", "mp4", "mkv", "webm", "mov", "avi",
-        "m4v", "ogv", "wmv", "zip", "7z", "gz", "xz", "zst", "bz2", "tgz", "rar", "mp3", "flac",
-    ];
-
-    extension_of(name).is_some_and(|ext| PACKED_ALREADY.contains(&ext.as_str()))
-}
-
 fn extension_of(name: &str) -> Option<String> {
     Path::new(name)
         .extension()

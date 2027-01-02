@@ -1,0 +1,26 @@
+[package]
+name = "vde-printing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+autotests = false
+
+[lib]
+doctest = false
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
+
+[dependencies]
+futures-core.workspace = true
+parking_lot.workspace = true
+rustix.workspace = true
+thiserror.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+zbus = { workspace = true, features = ["service"] }
+
+[lints]
+workspace = true

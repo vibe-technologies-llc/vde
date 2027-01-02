@@ -12,8 +12,8 @@ use vde_packing::Unwatched;
 use zbus::{Connection, block_on};
 
 use crate::{
-    Deed, Disk, Done, Error, Fill, Free, Holds, Kind, Part, Piece, Result, Table, Test, Verdict,
-    objects::read,
+    Deed, Disk, Done, Error, Fill, Free, Holds, Kind, OwnErase, Part, Piece, Result, Table, Test,
+    Verdict, objects::read,
 };
 
 const MEBIBYTE: u64 = 1 << 20;
@@ -343,7 +343,7 @@ fn an_image_is_written_read_back_and_saved_as_it_was() {
 
 #[test]
 fn a_stick_is_taken_out_and_an_image_opened_and_closed() {
-    let bench = Bench::of("/dev/sde");
+    let bench = Bench::of("/dev/sdg");
 
     bench.clears(Table::Gpt);
     bench.makes("STICK", 60 * MEBIBYTE, "vfat", None);
@@ -395,6 +395,127 @@ fn how_well_a_drive_is_and_what_it_counts_is_read() {
     let readings = block_on(health.readings(&bench.bus, disk.drive.as_ref().unwrap())).unwrap();
 
     assert_eq!(readings.life_used, Some(0));
+}
+
+#[test]
+fn a_part_is_moved_with_its_files_and_the_others_stay() {
+    let bench = Bench::of("/dev/sde");
+
+    bench.clears(Table::Gpt);
+    bench.makes("First", 60 * MEBIBYTE, "ext4", None);
+    bench.makes("Moved", 120 * MEBIBYTE, "ext4", None);
+
+    for name in ["First", "Moved"] {
+        let at = bench.opens(name);
+
+        fs::write(at.join("letter"), name).unwrap();
+        fs::write(at.join("much"), vec![name.len() as u8; 30 << 20]).unwrap();
+    }
+
+    let identity = |label: &str| {
+        let part = bench.part(label);
+        let said = Command::new("lsblk")
+            .args(["-dno", "PARTUUID"])
+            .arg(&part.device)
+            .output()
+            .unwrap();
+
+        (part.start, String::from_utf8(said.stdout).unwrap())
+    };
+    let first = identity("First");
+    let (from, uuid) = identity("Moved");
+
+    for to in [from + 7 * MEBIBYTE, from + 300 * MEBIBYTE, from] {
+        let disk = bench.disk();
+        let moving = disk.move_of(&bench.part("Moved"), to).unwrap();
+
+        disk.moves(&moving, &|_| Ok(()), &Unwatched).unwrap();
+
+        assert_eq!(identity("Moved"), (to, uuid.clone()));
+        assert_eq!(identity("First"), first);
+        assert_eq!(
+            bench
+                .does(Deed::Check(Box::new(bench.part("Moved"))))
+                .unwrap(),
+            Done::Sound
+        );
+    }
+
+    for name in ["First", "Moved"] {
+        let at = bench.opens(name);
+
+        assert_eq!(fs::read_to_string(at.join("letter")).unwrap(), name);
+        assert_eq!(
+            fs::read(at.join("much")).unwrap(),
+            vec![name.len() as u8; 30 << 20]
+        );
+    }
+
+    let speed = bench.disk().measure(&|_| true).unwrap();
+
+    assert!(speed.writes_at.unwrap() > 0.0, "{speed:?}");
+}
+
+#[test]
+fn an_nvme_drive_erases_itself_by_its_own_command() {
+    let bench = Bench::of("/dev/nvme1n1");
+
+    bench.clears(Table::Gpt);
+    bench.makes("Gone", 60 * MEBIBYTE, "ext4", None);
+
+    let disk = bench.disk();
+
+    assert_eq!(disk.own_erases.ways.first(), Some(&OwnErase::NvmeFormat));
+
+    bench
+        .does(Deed::EraseItself(Box::new(disk), OwnErase::NvmeFormat))
+        .unwrap();
+
+    let disk = bench.disk();
+
+    assert_eq!(disk.table, None, "{disk:#?}");
+    assert_eq!(disk.parts()[0].holds, Holds::Nothing);
+}
+
+#[test]
+fn a_disc_with_a_setup_that_cannot_be_split_gets_a_part_of_its_own_for_it() {
+    const LONGEST: u64 = 100;
+
+    let bench = Bench::of("/dev/sdf");
+    let large = "installs ".repeat(40);
+    let disc = disc_with(
+        "packed",
+        &[
+            ("EFI/Boot/bootx64.efi", "starts"),
+            ("sources/boot.wim", "begins"),
+            ("sources/setup.exe", "sets up"),
+            ("sources/install.esd", &large),
+        ],
+    );
+
+    bench
+        .disk()
+        .fill_from_a_disc_where(LONGEST, &disc, &Unwatched)
+        .unwrap();
+
+    let starts = bench.opens("START");
+    let setup = bench.opens("SETUP");
+    let said = |at: &Path, name: &str| fs::read_to_string(at.join(name)).ok();
+
+    assert_eq!(
+        said(&starts, "EFI/Boot/bootx64.efi").as_deref(),
+        Some("starts")
+    );
+    assert_eq!(said(&starts, "sources/boot.wim").as_deref(), Some("begins"));
+    assert_eq!(said(&starts, "sources/setup.exe"), None);
+    assert_eq!(
+        said(&setup, "sources/install.esd").as_deref(),
+        Some(large.as_str())
+    );
+    assert_eq!(
+        said(&setup, "sources/setup.exe").as_deref(),
+        Some("sets up")
+    );
 }
 
 fn disc_with(name: &str, files: &[(&str, &str)]) -> PathBuf {

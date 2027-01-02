@@ -30,7 +30,7 @@ impl Dispatch<VdePassV1, ()> for Heard {
 
 delegate_noop!(Heard: VdePassesV1);
 
-fn asking() -> (Desk, Program) {
+pub fn asking() -> (Desk, Program) {
     let mut desk = Desk::new();
 
     desk.shell.asks_before_a_capture(true);
@@ -40,7 +40,7 @@ fn asking() -> (Desk, Program) {
     (desk, part)
 }
 
-fn pass_by(
+pub fn pass_by(
     desk: &mut Desk,
     maker: &mut Program,
     allows: impl FnOnce(&VdePassV1),
@@ -52,12 +52,12 @@ fn pass_by(
     (pass, maker.heard.keys_of_passes.pop().unwrap())
 }
 
-fn enters(desk: &mut Desk, helper: &mut Program, key: &str) {
+pub fn enters(desk: &mut Desk, helper: &mut Program, key: &str) {
     helper.global::<VdePassesV1>().enter(key.to_owned());
     desk.talk(helper);
 }
 
-fn sees_the_screen(desk: &mut Desk, helper: &mut Program) -> bool {
+pub fn sees_the_screen(desk: &mut Desk, helper: &mut Program) -> bool {
     helper.heard.taken.clear();
 
     let session = helper.session_of_the_screen();

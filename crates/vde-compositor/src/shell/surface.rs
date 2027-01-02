@@ -9,6 +9,7 @@ use std::{
 
 use vde_color::{Alpha, Chroma, Described, Range as Ranged, Stored, Yuv};
 use vde_core::{Point, Rect, Scale, Seen, Size, Turned};
+use vde_render::Spoiled;
 use vde_wm::WindowId;
 use wayland_protocols::{
     ext::background_effect::v1::server::ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1,
@@ -171,7 +172,7 @@ impl Region {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Rows(Option<Range<u32>>);
+pub struct Rows(Option<Spoiled>);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Damage {
@@ -180,45 +181,50 @@ pub struct Damage {
 }
 
 impl Rows {
-    pub const ALL: Self = Self(Some(0..u32::MAX));
+    pub const ALL: Self = Self(Some(Spoiled::ALL));
 
-    pub fn of(top: i32, height: i32) -> Self {
-        let bottom = top.saturating_add(height.max(0));
+    pub fn of(area: Rect) -> Self {
+        let along = |from: i32, length: i32| {
+            let to = from.saturating_add(length.max(0));
 
-        Self(Some(
-            top.max(0).unsigned_abs()..bottom.max(0).unsigned_abs(),
-        ))
+            from.max(0).unsigned_abs()..to.max(0).unsigned_abs()
+        };
+
+        Self(Some(Spoiled {
+            rows: along(area.origin.y, area.size.height),
+            columns: along(area.origin.x, area.size.width),
+        }))
     }
 
     pub fn join(&mut self, other: &Self) {
         self.0 = match (self.0.take(), &other.0) {
-            (Some(ours), Some(theirs)) => {
-                Some(ours.start.min(theirs.start)..ours.end.max(theirs.end))
-            }
-
+            (Some(ours), Some(theirs)) => Some(ours.joined(theirs)),
             (ours, theirs) => ours.or_else(|| theirs.clone()),
         };
     }
 
     #[must_use]
     pub fn and(&self, other: &Self) -> Self {
-        let (ours, theirs) = (self.range(), other.range());
+        Self(Some(self.spoiled().joined(&other.spoiled())))
+    }
 
-        Self(Some(ours.start.min(theirs.start)..ours.end.max(theirs.end)))
+    pub fn spoiled(&self) -> Spoiled {
+        self.0.clone().unwrap_or(Spoiled::ALL)
     }
 
     pub fn range(&self) -> Range<u32> {
-        self.0.clone().unwrap_or(0..u32::MAX)
+        self.spoiled().rows
     }
 
     fn scaled(&self, scale: i32) -> Self {
         let scale = scale.unsigned_abs();
+        let scaled =
+            |range: &Range<u32>| range.start.saturating_mul(scale)..range.end.saturating_mul(scale);
 
-        Self(
-            self.0
-                .as_ref()
-                .map(|rows| rows.start.saturating_mul(scale)..rows.end.saturating_mul(scale)),
-        )
+        Self(self.0.as_ref().map(|Spoiled { rows, columns }| Spoiled {
+            rows: scaled(rows),
+            columns: scaled(columns),
+        }))
     }
 }
 
@@ -747,6 +753,15 @@ impl Surface {
             .collect()
     }
 
+    pub fn touched_within(&self) -> Option<Rect> {
+        self.touched
+            .as_ref()?
+            .parts()
+            .into_iter()
+            .map(|part| self.density.within(part))
+            .reduce(|one, other| one.joined_with(&other))
+    }
+
     pub fn is_touched_at(&self, point: Point) -> bool {
         self.touched
             .as_ref()
@@ -842,18 +857,20 @@ mod tests {
 
     #[test]
     fn rows_joined_hold_both_and_none_are_everything() {
-        let mut rows = Rows::of(4, 6);
+        let of = |top, height| Rows::of(Rect::new(3, top, 5, height));
+        let mut rows = of(4, 6);
 
         rows.join(&Rows::default());
 
         assert_eq!(rows.range(), 4..10);
 
-        rows.join(&Rows::of(-3, 5));
+        rows.join(&of(-3, 5));
 
         assert_eq!(rows.range(), 0..10);
+        assert_eq!(rows.spoiled().columns, 3..8);
 
-        assert_eq!(Rows::of(5, i32::MAX).range(), 5..i32::MAX as u32);
+        assert_eq!(of(5, i32::MAX).range(), 5..i32::MAX as u32);
         assert_eq!(Rows::default().range(), Rows::ALL.range());
-        assert_eq!(Rows::of(5, -9).range(), 5..5);
+        assert_eq!(of(5, -9).range(), 5..5);
     }
 }

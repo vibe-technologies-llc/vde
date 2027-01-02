@@ -708,3 +708,58 @@ fn the_keys_write_the_amount_to_convert_and_can_be_put_away() {
     assert!(window.face.lies_where(&pad("4")).is_none());
     assert!(!window.app().kept().choices.has_keys);
 }
+
+#[test]
+fn both_units_are_in_sight_above_the_keys_in_a_window_of_the_usual_size() {
+    const BOTH_UNITS: f32 = 290.0;
+
+    let mut window = Window::open();
+
+    window.says(Message::Goes(Mode::Units));
+
+    let bar = window.face.lies_where("sub-bar").unwrap();
+    let keys = window.face.lies_where("keypad").unwrap();
+
+    assert!(keys.y - bar.bottom() >= BOTH_UNITS);
+    assert!(keys.bottom() <= 580.0);
+}
+
+#[test]
+fn the_keys_and_the_line_being_typed_are_in_sight_in_a_wide_and_low_window() {
+    for height in [480, 500, 544, 545, 560, 640] {
+        let mut window = Window::open();
+
+        window.says(Message::TogglesScience);
+        window.face.is_sized(548, height);
+        window.reckons("1 + 1");
+
+        let foot = window.face.lies_where("foot").unwrap();
+
+        assert!(window.shows_above("sub-bar", "active"), "{height}");
+        assert!(window.shows_above("active", "keypad"), "{height}");
+        assert!(window.shows_above("keypad", "foot"), "{height}");
+        assert!(foot.bottom() <= height as f32, "{height}");
+    }
+}
+
+#[test]
+fn an_answer_too_long_for_its_column_is_written_shorter_and_copied_whole() {
+    let mut window = Window::open();
+
+    window.face.is_sized(340, 480);
+    window.types("123456789 * 9876543210");
+
+    let shown = window.app().live_answer().unwrap();
+
+    assert!(shown.contains('e'), "{shown}");
+    assert_eq!(
+        window.app().answer_to_copy().unwrap(),
+        "1219326311126352690"
+    );
+
+    window.face.is_sized(900, 480);
+
+    let whole = window.app().live_answer().unwrap();
+
+    assert!(!whole.contains('e'), "{whole}");
+}

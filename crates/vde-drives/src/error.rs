@@ -16,6 +16,19 @@ pub enum Error {
     GivesNothing { device: PathBuf, at: u64 },
     #[error("the files on {} are damaged", device.display())]
     Damaged { device: PathBuf },
+    #[error("the partition table of {} is damaged or of an unknown kind", device.display())]
+    TableNotUnderstood { device: PathBuf },
+    #[error("the kernel still looks for a partition of {} at its old place", device.display())]
+    NewPlaceNotKnown { device: PathBuf },
+    #[error("how far it is could not be noted")]
+    NotNoted {
+        #[source]
+        source: io::Error,
+    },
+    #[error("{} is one of several in the same drive", device.display())]
+    SharesItsDrive { device: PathBuf },
+    #[error("the drive says it did not erase itself")]
+    NotErased,
     #[error("it is not open")]
     NotOpen,
     #[error("something on it is still in use")]

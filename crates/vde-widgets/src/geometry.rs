@@ -1,4 +1,4 @@
-use std::{fmt, sync::Arc};
+use std::{borrow::Cow, fmt, sync::Arc};
 
 use unicode_segmentation::UnicodeSegmentation;
 use vde_core::{Columns, LetterSpan, columns};
@@ -7,6 +7,7 @@ use crate::shape::Lettered;
 
 pub const HUGE_BY_LARGE: f32 = 3.6;
 pub const POINTS_OF_A_CELL: f32 = 9.75;
+const LOST_BY_ROUNDING: f32 = 1.1;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -108,6 +109,15 @@ pub enum RowFont {
     Interface,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wrapping<'a> {
+    pub text: &'a str,
+    pub size: Size,
+    pub is_bold: bool,
+    pub across: f32,
+    pub most: usize,
+}
+
 pub trait Ruler: fmt::Debug + Send + Sync {
     fn width_of(&self, text: &str, size: Size, is_bold: bool) -> f32;
 
@@ -117,6 +127,14 @@ pub trait Ruler: fmt::Debug + Send + Sync {
 
     fn cells_of(&self, _lettered: &Lettered) -> Option<Letters> {
         None
+    }
+
+    fn lines_of(
+        &self,
+        _wrapping: Wrapping<'_>,
+        wrapped: &dyn Fn() -> Vec<String>,
+    ) -> Arc<[String]> {
+        wrapped().into()
     }
 
     fn letter_spans(&self, _text: &str, _size: Size, _is_bold: bool) -> Option<Arc<[LetterSpan]>> {
@@ -278,10 +296,24 @@ impl Measure {
     }
 
     pub fn fitted_as(&self, size: Size, is_bold: bool, text: &str, width: f32) -> String {
+        self.fitted_with_its_width(size, is_bold, text, width)
+            .0
+            .into_owned()
+    }
+
+    pub fn fitted_with_its_width<'a>(
+        &self,
+        size: Size,
+        is_bold: bool,
+        text: &'a str,
+        width: f32,
+    ) -> (Cow<'a, str>, f32) {
         const CUT: char = '…';
 
-        if self.width_as(size, is_bold, text) <= width {
-            return text.to_owned();
+        let whole = self.width_as(size, is_bold, text);
+
+        if whole <= width + LOST_BY_ROUNDING {
+            return (Cow::Borrowed(text), whole);
         }
 
         let cut_at = |end: usize| format!("{}{CUT}", &text[..end]);
@@ -289,14 +321,41 @@ impl Measure {
             self.width_as(size, is_bold, &cut_at(end)) <= width
         });
 
-        match end {
-            Some(end) => cut_at(end),
-            None => String::new(),
-        }
+        let fitted = end.map(cut_at).unwrap_or_default();
+        let taken = self.width_as(size, is_bold, &fitted);
+
+        (Cow::Owned(fitted), taken)
     }
 
-    pub fn wrapped(&self, size: Size, text: &str, width: f32, most: usize) -> Vec<String> {
-        wrapped(text, width, most, |text| self.width_in(size, text))
+    pub fn wrapped(&self, size: Size, text: &str, width: f32, most: usize) -> Arc<[String]> {
+        self.wrapped_as(Wrapping {
+            text,
+            size,
+            is_bold: false,
+            across: width,
+            most,
+        })
+    }
+
+    pub fn wrapped_as(&self, wrapping: Wrapping<'_>) -> Arc<[String]> {
+        let Wrapping {
+            text,
+            size,
+            is_bold,
+            across,
+            most,
+        } = wrapping;
+
+        let anew = || {
+            wrapped(text, across + LOST_BY_ROUNDING, most, |text| {
+                self.width_as(size, is_bold, text)
+            })
+        };
+
+        match &self.ruler {
+            Some(ruler) if !size.is_fixed() => ruler.lines_of(wrapping, &anew),
+            _ => anew().into(),
+        }
     }
 
     pub fn start_that_fits<'a>(
@@ -316,7 +375,7 @@ impl Measure {
     pub fn fitted_at_both_ends(&self, text: &str, width: f32, is_bold: bool) -> String {
         let width_of = |text: &str| self.width_as(Size::Plain, is_bold, text);
 
-        if width_of(text) <= width {
+        if width_of(text) <= width + LOST_BY_ROUNDING {
             return text.to_owned();
         }
 
@@ -346,7 +405,7 @@ pub fn wrapped(
     for line in text.lines() {
         let mut row = String::new();
 
-        for word in line.split_whitespace() {
+        for word in words_and_amounts(line) {
             let mut word = word;
 
             if !row.is_empty() && width_of(&format!("{row} {word}")) > across {
@@ -378,6 +437,43 @@ pub fn wrapped(
 
     lines.truncate(most);
     lines
+}
+
+fn words_and_amounts(line: &str) -> Vec<&str> {
+    let is_a_number = |word: &str| {
+        word.ends_with(|last: char| last.is_ascii_digit())
+            && word.starts_with(|first: char| first.is_ascii_digit())
+    };
+    let is_a_unit = |word: &str| {
+        let word = word.trim_end_matches([',', '.', ')']);
+        let size = word.strip_suffix("/s").unwrap_or(word);
+
+        matches!(word, "%" | "°C" | "°F")
+            || matches!(
+                size,
+                "B" | "kB" | "MB" | "GB" | "TB" | "KiB" | "MiB" | "GiB" | "TiB"
+            )
+    };
+
+    let mut all: Vec<&str> = Vec::new();
+    let mut began = 0;
+    let mut before = "";
+
+    for word in line.split_whitespace() {
+        let at = word.as_ptr().addr() - line.as_ptr().addr();
+
+        if is_a_number(before) && is_a_unit(word) {
+            all.pop();
+            all.push(&line[began..at + word.len()]);
+        } else {
+            began = at;
+            all.push(word);
+        }
+
+        before = word;
+    }
+
+    all
 }
 
 pub fn longest(text: &str, fits: impl Fn(usize) -> bool) -> Option<usize> {
@@ -427,6 +523,24 @@ pub mod tests {
 
     fn measure() -> Measure {
         Measure::like(1.0, 10.0, 20.0)
+    }
+
+    #[test]
+    fn words_in_a_place_of_their_own_width_are_whole_wherever_it_lies() {
+        for scale in [1.0, 1.25, 1.5, 1.75] {
+            let measure = Measure::like(scale, 8.0 * scale, 16.0 * scale);
+
+            for left in 0..400_u16 {
+                let left = f32::from(left) * 1.37;
+                let text = "Fingerprint does not match";
+
+                let whole = Rect::new(left, 0.0, measure.of(20.0) + measure.width_of(text), 20.0);
+                let width = whole.right() - (left + measure.of(14.0) + measure.of(6.0));
+
+                assert_eq!(measure.fitted(text, width), text);
+                assert_eq!(*measure.wrapped(Size::Plain, text, width, 3), [text]);
+            }
+        }
     }
 
     #[test]
@@ -498,6 +612,22 @@ pub mod tests {
         );
         assert_eq!(wrapped("漢字漢字", 5.0, 9, cells), ["漢字", "漢字"]);
         assert_eq!(wrapped("a b c", 1.0, 2, cells), ["a", "b"]);
+    }
+
+    #[test]
+    fn an_amount_is_never_parted_from_its_unit() {
+        assert_eq!(
+            wrapped("3.1 GB of 8.0 GB · 43 °C", 20.0, 9, cells),
+            ["3.1 GB of 8.0 GB ·", "43 °C"]
+        );
+        assert_eq!(
+            wrapped("at 47 MB/s, then", 10.0, 9, cells),
+            ["at", "47 MB/s,", "then"]
+        );
+        assert_eq!(
+            wrapped("take 3 B sides", 7.0, 9, cells),
+            ["take", "3 B", "sides"]
+        );
     }
 
     #[test]

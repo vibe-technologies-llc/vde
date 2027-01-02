@@ -1,3 +1,4 @@
+use vde_core::{Rect, Size};
 use vde_protocol::server::{
     vde_pass_v1::{self, VdePassV1},
     vde_passes_v1::{self, VdePassesV1},
@@ -7,7 +8,11 @@ use wayland_server::{
 };
 
 use super::{
-    Shell, capture::Source, manners::made_up, offering::Audience, sandbox::Guest,
+    Shell,
+    capture::{ScreenRegion, Source},
+    manners::made_up,
+    offering::Audience,
+    sandbox::Guest,
     toplevels::identifier_of,
 };
 
@@ -32,7 +37,11 @@ pub struct Passes(Vec<Pass>);
 
 impl Sees {
     fn holds(&self, other: &Self) -> bool {
-        *self == Self::Everything || self == other
+        match (self, other) {
+            (Self::Everything, _) => true,
+            (Self::Only(ours), Self::Only(theirs)) => ours.holds(theirs),
+            (Self::Only(_), Self::Everything) => false,
+        }
     }
 }
 
@@ -156,6 +165,23 @@ impl Dispatch<VdePassV1, ()> for Shell {
                 .keys()
                 .find(|window| identifier_of(**window) == identifier)
                 .map(|window| Sees::Only(Source::Window(*window))),
+
+            vde_pass_v1::Request::AllowRegion {
+                screen,
+                of_width,
+                of_height,
+                x,
+                y,
+                width,
+                height,
+            } => Some(Sees::Only(Source::Region(ScreenRegion {
+                screen,
+                of: Size {
+                    width: of_width,
+                    height: of_height,
+                },
+                part: Rect::new(x, y, width, height),
+            }))),
 
             _ => None,
         };

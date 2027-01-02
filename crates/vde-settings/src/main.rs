@@ -1,3 +1,4 @@
+mod arranging;
 mod catalogue;
 mod colour_profiles;
 mod error;
@@ -70,7 +71,7 @@ use crate::{
         permitting::{self, Permitting},
         picker, pointing,
         region::{self, Regions, Written},
-        screens::{Known, Screens},
+        screens::{self, Known, Screens},
         security_keys, sheet_of,
         shortcuts::{self, Shortcuts, Struck, Wanted},
         sound::{Level, Levels, Side, to_measure},
@@ -166,6 +167,8 @@ pub enum Message {
     PickAScreen(String),
     Stroke(Stroke),
     Steer(Steer),
+    ApplyTheArrangement,
+    ResetTheArrangement,
     Screens(Vec<Known>),
     Lit(Vec<Light>),
     Brighten(String, f32),
@@ -245,6 +248,7 @@ impl SettingsApp {
         let folders = self.settings.folders();
 
         change.make(&mut self.settings);
+        self.screens.mind(&self.settings);
         self.look_at_the_folders(folders.as_deref(), desk);
 
         if let Some(keeper) = &self.keeper {
@@ -316,6 +320,7 @@ impl SettingsApp {
         self.settings = settings.clone();
         self.window_rules.reapply(&mut self.settings);
         self.window_rules.follow(&self.settings.rules);
+        self.screens.mind(&self.settings);
 
         if looks_else {
             self.look_for_the_icons(desk);
@@ -458,6 +463,10 @@ impl SettingsApp {
         self.security_keys.leave();
         self.networks.leave();
 
+        if page != Page::Screens {
+            self.screens.leave();
+        }
+
         if page != Page::Sound {
             self.quality.close();
         }
@@ -524,7 +533,7 @@ impl SettingsApp {
 
     fn goes_back(&self) -> Option<Message> {
         match self.page {
-            Page::Network => self.networks.goes_back(self.connections.air()),
+            Page::Network | Page::Vpn => self.networks.goes_back(self.connections.air()),
             Page::Sound => self.quality.goes_back(),
             _ => None,
         }
@@ -657,7 +666,7 @@ impl SettingsApp {
         Element::stacked(vec![
             search,
             Element::gap(BELOW_THE_SEARCH),
-            Element::scrolled("pages", Element::column(parts)),
+            Element::with_one_mark("pages", Element::scrolled("pages", Element::column(parts))),
         ])
     }
 
@@ -677,29 +686,52 @@ impl SettingsApp {
         };
         let marked = self.marked.as_deref().and_then(|id| id.split_once('\t'));
 
-        let groups = sheet
+        let mut groups: Vec<Element<Message>> = sheet
             .groups
             .into_iter()
             .map(|group| match marked {
                 Some((of, name)) if of == group.name => group.with_one_marked(name),
                 _ => group,
             })
-            .map(Group::view);
+            .map(Group::view)
+            .collect();
 
-        if let Some(key) = depth_of(self.page, self) {
+        if let Some(turned) =
+            screens::turned_by_the_tabs(self).filter(|_| self.page == Page::Screens)
+        {
+            let screens::Turned {
+                groups: of_the_screen,
+                place,
+                name,
+            } = turned;
+            let first = of_the_screen.start;
+            let of_the_screen = groups.drain(of_the_screen).collect();
+
+            groups.insert(
+                first,
+                Element::tab_of("screens", (place, name), Element::column(of_the_screen)),
+            );
+        }
+
+        if depth_of(self.page, self).is_some() {
             let head = head_of(self.page, self);
-            let parts = vec![head, Element::column(groups.collect())];
+            let parts = vec![head, Element::column(groups)];
 
-            return Element::turning(key, Element::stacked(parts));
+            return Element::stacked(parts);
         }
 
         let mut parts = vec![large(self.page.name()).spoken(self.page.name())];
 
         if is_in_parts {
-            let shown = Element::column(groups.collect());
+            let shown = Element::column(groups);
+            let place = Part::ALL.iter().position(|part| *part == self.part);
 
             parts.push(appearance::parts(self.part));
-            parts.push(Element::turning(self.part.key(), shown));
+            parts.push(Element::tab_of(
+                "parts of appearance",
+                (place.unwrap_or_default(), self.part.key()),
+                shown,
+            ));
         } else {
             parts.push(Element::prose(self.page.about(), Tone::Faint));
             parts.extend(groups);
@@ -1005,8 +1037,14 @@ impl App for SettingsApp {
     fn view(&self) -> Element<Message> {
         const ROOM: (f32, f32) = (36.0, 24.0);
 
-        let inner = Element::turning(self.page.id(), self.body());
+        let place = Page::all().position(|page| page == self.page);
         let deeper = depth_of(self.page, self).unwrap_or_default();
+        let shown = Element::scrolled(
+            format!("{}{deeper}", self.page.name()),
+            Element::around(ROOM.0, ROOM.1, Element::page(self.body())),
+        );
+
+        let shown = Element::tab_of("deeper", (usize::from(!deeper.is_empty()), deeper), shown);
 
         Element::framed(Frame {
             aside: Some(Aside {
@@ -1015,10 +1053,7 @@ impl App for SettingsApp {
                 resized: Rc::new(Message::Widen),
             }),
             head: None,
-            body: Element::scrolled(
-                format!("{}{deeper}", self.page.name()),
-                Element::around(ROOM.0, ROOM.1, Element::page(inner)),
-            ),
+            body: Element::entry_of("pages", (place.unwrap_or_default(), self.page.id()), shown),
             foot: window_rules::foot(self).filter(|_| self.page == Page::WindowRules),
         })
     }
@@ -1176,17 +1211,21 @@ impl App for SettingsApp {
 
             Message::PickAScreen(name) => self.screens.pick(name),
 
-            Message::Stroke(stroke) => {
-                if let Some(change) = self.screens.stroke(stroke, &self.settings) {
-                    self.change(&change, desk);
-                }
-            }
+            Message::Stroke(stroke) => self.screens.stroke(stroke, &self.settings),
 
             Message::Steer(steer) => {
                 if let Some(change) = self.screens.steer(steer, &self.settings) {
                     self.change(&change, desk);
                 }
             }
+
+            Message::ApplyTheArrangement => {
+                if let Some(change) = self.screens.apply(&self.settings) {
+                    self.change(&change, desk);
+                }
+            }
+
+            Message::ResetTheArrangement => self.screens.leave(),
 
             Message::Choices(choices) => {
                 self.choices = *choices;
@@ -1317,7 +1356,10 @@ impl App for SettingsApp {
             Message::People(asked) => self.people.take(asked, desk),
             Message::Fingers(asked) => self.fingers.take(asked, desk),
             Message::SecurityKeys(asked) => self.security_keys.take(asked, desk),
-            Message::SystemSecurity(asked) => self.system_security.take(asked, desk),
+
+            Message::SystemSecurity(asked) => {
+                self.system_security.take(asked, self.can_hibernate, desk)
+            }
 
             Message::About(about) => self.about = *about,
 
@@ -1592,13 +1634,18 @@ mod tests {
     };
 
     use rustix::fs::{CWD, FileType, Mode, mknodat};
-    use vde_config::{Lock, Notifiers, Settings};
-    use vde_core::Edge;
-    use vde_toolkit::{App, Desk, Stepping};
+    use vde_config::{Lock, Notifiers, Settings, Stands};
+    use vde_core::{Edge, Point};
+    use vde_toolkit::{
+        App, Desk, Film, Offscreen, Steer, Stepping, Towards,
+        wayland::{Pointed, PointerButton},
+        widgets::{Measure, Shape},
+    };
 
     use super::{Message, Page, SettingsApp, follow_the_notifiers_at};
     use crate::{
         colour_profiles::{self, Refused, tests::profile},
+        pages::screens::Known,
         sheet::Change,
     };
 
@@ -1634,6 +1681,98 @@ mod tests {
 
         assert_eq!(app.pages_listed(), all);
         assert_eq!(app.marked, None);
+    }
+
+    #[test]
+    fn the_search_stands_still_while_pages_are_pressed_and_turn() {
+        const A_FRAME: Duration = Duration::from_millis(8);
+        const FRAMES: usize = 30;
+
+        let settings = Settings::default();
+        let measure = Measure::like(1.0, 8.0, 17.0);
+
+        let mut window = Offscreen::of(SettingsApp::default(), &settings, measure);
+        let mut film = Film::of(&settings.motion);
+
+        window.is_sized(1060, 760);
+        window.rests(&mut film);
+
+        let the_search = |shapes: &[Shape]| -> Vec<Shape> {
+            let (first_group, below) = shapes
+                .iter()
+                .enumerate()
+                .find_map(|(place, shape)| match shape {
+                    Shape::Text { y, text, .. } if text == Page::GROUPS[0].0() => Some((place, *y)),
+                    _ => None,
+                })
+                .unwrap();
+
+            let is_a_mark_of_the_list =
+                |shape: &Shape| matches!(shape, Shape::Fill { rect, .. } if rect.y > below);
+
+            shapes[..first_group]
+                .iter()
+                .filter(|shape| !is_a_mark_of_the_list(shape))
+                .cloned()
+                .collect()
+        };
+        let (shapes, _) = window.goes_on(&mut film, Duration::ZERO);
+
+        let before = the_search(&shapes);
+
+        for page in [
+            Page::Sound,
+            Page::Keyboard,
+            Page::Keyboard,
+            Page::Appearance,
+        ] {
+            let button = PointerButton::Left;
+            let (x, y) = window
+                .shapes()
+                .iter()
+                .find_map(|shape| match shape {
+                    Shape::Text { x, y, text, .. } if text == page.name() => Some((*x, *y)),
+                    _ => None,
+                })
+                .unwrap();
+
+            let (x, y) = window.on_the_surface((x + 4.0, y + 4.0));
+
+            for pointed in [
+                Pointed::Moved { x, y },
+                Pointed::Pressed { button, at: 0 },
+                Pointed::Released { button },
+            ] {
+                window.points(pointed);
+
+                for frame in 0..FRAMES {
+                    let by = if frame == 0 { Duration::ZERO } else { A_FRAME };
+                    let (shapes, _) = window.goes_on(&mut film, by);
+
+                    assert_eq!(the_search(&shapes), before, "{page:?} {pointed:?} {frame}");
+                }
+            }
+
+            assert_eq!(window.app().page, page);
+        }
+    }
+
+    #[test]
+    fn power_is_always_in_the_start_menu_and_so_no_choice_while_the_others_are() {
+        let mut app = SettingsApp::default();
+
+        app.update(Message::Turn(Page::Start), &mut Desk::default());
+
+        let measure = Measure::like(1.0, 8.0, 17.0);
+        let mut window = Offscreen::of(app, &Settings::default(), measure);
+
+        window.is_sized(1060, 2400);
+
+        let named = window.reads_aloud();
+        let is_offered = |name: &str| named.iter().any(|known| known == name);
+
+        assert!(!is_offered("Power"), "{named:?}");
+        assert!(is_offered("Lock") && is_offered("Log out"), "{named:?}");
     }
 
     #[test]
@@ -1695,6 +1834,55 @@ mod tests {
             Settings::read(&path).unwrap().preferences.sidebar,
             Some(302)
         );
+
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn displays_are_arranged_in_a_draft_that_is_written_by_apply_and_dropped_with_the_page() {
+        let folder = scratch("arranged");
+        let path = folder.join("settings.toml");
+        let of_the_app = path.clone();
+        let mut app = SettingsApp::default();
+        let mut desk = Desk::default();
+        let leftwards = || Message::Steer(Steer::Moves(Towards::Left));
+        let screen = |name: &str, x| {
+            let mut known = Known::made_up(name, "Panel");
+
+            known.here.at.x = x;
+            known
+        };
+
+        app.keep_by(move || Lock::on(&of_the_app), &desk);
+        app.update(Message::Turn(Page::Screens), &mut desk);
+        app.update(
+            Message::Screens(vec![screen("DP-1", 0), screen("DP-2", 2560)]),
+            &mut desk,
+        );
+        app.update(Message::PickAScreen("DP-2".to_owned()), &mut desk);
+
+        let untouched = app.settings.clone();
+
+        app.update(leftwards(), &mut desk);
+        app.update(Message::ResetTheArrangement, &mut desk);
+        app.update(Message::ApplyTheArrangement, &mut desk);
+        app.update(leftwards(), &mut desk);
+        app.update(Message::Turn(Page::Sound), &mut desk);
+        app.update(Message::Turn(Page::Screens), &mut desk);
+        app.update(Message::ApplyTheArrangement, &mut desk);
+
+        assert_eq!(app.settings, untouched);
+        assert_eq!(app.on_their_way, 0);
+
+        app.keeper = None;
+        app.update(leftwards(), &mut desk);
+        app.update(Message::ApplyTheArrangement, &mut desk);
+
+        let stands = |name: &str| app.settings.screens[name].stands.clone();
+
+        assert_eq!(stands("DP-2"), Some(Stands::At(Point { x: 0, y: 0 })));
+        assert_eq!(stands("DP-1"), Some(Stands::At(Point { x: 2560, y: 0 })));
+        assert!(!path.exists());
 
         fs::remove_dir_all(&folder).unwrap();
     }

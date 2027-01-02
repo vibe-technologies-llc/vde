@@ -1,7 +1,11 @@
 use vde_core::Rgb;
 use vde_widgets::{Coming, Entrance, Measure, Rect, Wear, mixed};
 
-use super::{LiesOn, Pen, RADIUS, named, tall, wide};
+use super::{
+    LiesOn, Pen, RADIUS,
+    framed::{SidePane, Stands},
+    named, tall, wide,
+};
 use crate::element::{Area, Element, Ground, Ruled, Way, Wide};
 
 const CARD: f32 = 10.0;
@@ -68,6 +72,27 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on.entered();
     }
 
+    fn stands_as_a_side(&self, rect: Rect) -> Option<Stands> {
+        const WIDEST_SHARE: f32 = 0.6;
+        const LOWEST_SHARE: f32 = 0.5;
+
+        let view = self.view;
+        let meets = |one: f32, other: f32| (one - other).abs() < 1.0;
+        let is_narrow = rect.width < view.width * WIDEST_SHARE;
+
+        let reaches_the_foot = meets(rect.bottom(), view.bottom());
+
+        if !is_narrow || !reaches_the_foot {
+            None
+        } else if meets(rect.x, view.x) && meets(rect.y, view.y) {
+            Some(Stands::Left)
+        } else if meets(rect.right(), view.right()) && rect.height > view.height * LOWEST_SHARE {
+            Some(Stands::Right)
+        } else {
+            None
+        }
+    }
+
     fn draw_an_area_where_it_lies(&mut self, area: &Area<M>, rect: Rect) {
         let wear = *self.on.wear;
         let who = who_of_an_area(&area.key);
@@ -102,14 +127,26 @@ impl<M: Clone> Pen<'_, '_, M> {
             rect
         };
 
-        if rest != self.behind || area.ground == Ground::Ruled(Ruled::Page) {
-            self.on.fill(filled, rest, radius);
-        }
+        let behind = if area.is_chosen && self.has_one_mark() {
+            let ground = ground_of(area.ground, &wear, self.behind);
+            let over = mixed(ground, wear.text, 0.07);
 
-        let behind = if can_be_pressed {
-            self.light(who, filled, (rest, over), radius, true)
-        } else {
+            self.lay_the_mark(who, (filled, rest, radius), |pen| {
+                if can_be_pressed {
+                    pen.light(who, filled, (ground, over), radius, true);
+                }
+            });
             rest
+        } else {
+            if rest != self.behind || area.ground == Ground::Ruled(Ruled::Page) {
+                self.on.fill(filled, rest, radius);
+            }
+
+            if can_be_pressed {
+                self.light(who, filled, (rest, over), radius, true)
+            } else {
+                rest
+            }
         };
 
         let edge_of_the_line = match area.ground {
@@ -131,7 +168,14 @@ impl<M: Clone> Pen<'_, '_, M> {
             );
         }
 
-        if area.ground == Ground::Bar {
+        let side = self
+            .stands_as_a_side(rect)
+            .filter(|_| area.ground == Ground::Bar)
+            .map(|stands| SidePane { lies: rect, stands });
+
+        if side.is_some() {
+            self.side = side;
+        } else if area.ground == Ground::Bar {
             let (thin, line) = (self.on.thin(), wear.line);
             let edge = Rect {
                 x: rect.right() - thin,
@@ -310,6 +354,20 @@ pub(super) fn ends_with_a_button<M>(element: &Element<M>) -> bool {
     }
 }
 
+pub(super) fn begins_with_a_field_or_button<M>(element: &Element<M>) -> bool {
+    match element.bare() {
+        Element::Button(button) => !button.text.is_empty(),
+        Element::Typing(_) => true,
+        Element::Several(Way::Down, all) => all.iter().any(begins_with_a_field_or_button),
+
+        Element::Several(Way::Across | Way::Beside, all) => {
+            all.first().is_some_and(begins_with_a_field_or_button)
+        }
+
+        _ => false,
+    }
+}
+
 pub fn who_of_an_area(key: &str) -> u64 {
     named(("area", key))
 }
@@ -350,8 +408,26 @@ pub fn tall_of_an_area<M>(area: &Area<M>, width: f32, measure: &Measure) -> f32 
 mod tests {
     use vde_widgets::Measure;
 
-    use super::{beside_a_last_button, ends_with_a_button, tall_of_an_area};
+    use super::{
+        begins_with_a_field_or_button, beside_a_last_button, ends_with_a_button, tall_of_an_area,
+    };
     use crate::element::{Area, Element, Ground};
+
+    #[test]
+    fn a_foot_begins_with_what_can_be_pressed_or_typed_into_but_not_with_words() {
+        let answers = || vec![Element::Spread, Element::button("Open", 1)];
+        let sorts = || Element::button("All files", 0).raises("sorts");
+        let begun = |first| [vec![first], answers()].concat();
+
+        assert!(begins_with_a_field_or_button(&Element::row(begun(sorts()))));
+        assert!(begins_with_a_field_or_button(&Element::column(vec![
+            Element::text("2 items"),
+            Element::row(begun(sorts())),
+        ])));
+        assert!(!begins_with_a_field_or_button(&Element::row(begun(
+            Element::text("2 items")
+        ))));
+    }
 
     #[test]
     fn a_foot_ends_with_a_button_when_its_last_row_does_and_leaves_no_room_after_it() {

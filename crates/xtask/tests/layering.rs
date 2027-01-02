@@ -34,6 +34,8 @@ const ALLOWED: Allowed<'static> = &[
             "vde-words-build",
         ],
     ),
+    ("vde-holds", &[]),
+    ("vde-printing", &[]),
     (
         "vde-session",
         &["vde-config", "vde-core", "vde-greet", "vde-supervisor"],
@@ -456,10 +458,13 @@ const ALLOWED: Allowed<'static> = &[
             "vde-work",
         ],
     ),
-    ("vde-begin", &["vde-kin"]),
+    ("vde-begin", &["vde-kin", "vde-words", "vde-words-build"]),
     ("vde-reel", &[]),
     ("vde-aloud", &[]),
-    ("vde-helper", &["vde-core", "vde-password", "vde-work"]),
+    (
+        "vde-helper",
+        &["vde-core", "vde-password", "vde-traffic", "vde-work"],
+    ),
     (
         "vde-work",
         &[
@@ -501,6 +506,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-words-build",
         ],
     ),
+    ("vde-tether", &[]),
     (
         "vde-settings",
         &[
@@ -580,6 +586,18 @@ const ALLOWED: Allowed<'static> = &[
     ("vde-theme", &["vde-core", "vde-words", "vde-words-build"]),
     ("vde-text", &["vde-core"]),
     (
+        "vde-faces",
+        &[
+            "vde-apart",
+            "vde-core",
+            "vde-packing",
+            "vde-text",
+            "vde-words",
+            "vde-words-build",
+            "vde-work",
+        ],
+    ),
+    (
         "vde-widgets",
         &["vde-core", "vde-theme", "vde-words", "vde-words-build"],
     ),
@@ -629,15 +647,19 @@ const ALLOWED: Allowed<'static> = &[
             "vde-edid",
             "vde-fido",
             "vde-greet",
+            "vde-password",
             "vde-stream",
             "vde-words",
             "vde-words-build",
         ],
     ),
     ("vde-fetching", &[]),
+    ("vde-sky", &["vde-fetching", "vde-words", "vde-words-build"]),
     ("vde-sqlite", &[]),
+    ("vde-seeing", &[]),
     ("vde-sums", &[]),
     ("vde-supervisor", &[]),
+    ("vde-traffic", &["vde-load"]),
     ("vde-words", &["vde-words-build"]),
     ("vde-words-build", &[]),
     ("vde-core", &["vde-color"]),

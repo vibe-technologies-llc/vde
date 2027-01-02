@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, ops::Range};
 
 const DEEPEST: usize = 64;
+const DEPTH_OF_INFO: usize = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Value<'a> {
@@ -16,6 +17,7 @@ pub(crate) struct Writer(pub(crate) Vec<u8>);
 struct Reader<'a> {
     all: &'a [u8],
     at: usize,
+    is_orderly: bool,
 }
 
 impl<'a> Value<'a> {
@@ -26,11 +28,25 @@ impl<'a> Value<'a> {
     }
 
     pub(crate) fn read_first(all: &'a [u8]) -> Option<(Self, usize)> {
-        let mut reader = Reader { all, at: 0 };
+        let mut reader = Reader::new(all);
 
         let value = reader.value(0)?;
 
         Some((value, reader.at))
+    }
+
+    pub(crate) fn read_info(all: &'a [u8]) -> Option<Self> {
+        let mut reader = Reader::new(all);
+
+        let value = reader.value(DEPTH_OF_INFO)?;
+
+        (reader.at == all.len()).then_some(value)
+    }
+
+    pub(crate) fn is_written_one_way_only(all: &'a [u8]) -> bool {
+        let mut reader = Reader::new(all);
+
+        reader.value(0).is_some() && reader.is_orderly
     }
 
     pub(crate) fn get(&self, key: &str) -> Option<&Self> {
@@ -70,6 +86,13 @@ impl<'a> Value<'a> {
         }
     }
 
+    pub(crate) const fn table(&self) -> Option<&BTreeMap<&'a [u8], Self>> {
+        match self {
+            Self::Table(table, _) => Some(table),
+            _ => None,
+        }
+    }
+
     pub(crate) fn place(&self) -> Option<Range<usize>> {
         match self {
             Self::Table(_, place) => Some(place.clone()),
@@ -79,6 +102,14 @@ impl<'a> Value<'a> {
 }
 
 impl<'a> Reader<'a> {
+    const fn new(all: &'a [u8]) -> Self {
+        Self {
+            all,
+            at: 0,
+            is_orderly: true,
+        }
+    }
+
     fn value(&mut self, depth: usize) -> Option<Value<'a>> {
         if depth > DEEPEST {
             return None;
@@ -88,13 +119,12 @@ impl<'a> Reader<'a> {
             b'i' => {
                 self.at += 1;
 
-                let number = self.until(b'e')?;
+                let written = std::str::from_utf8(self.until(b'e')?).ok()?;
+                let number: i64 = written.parse().ok()?;
 
-                std::str::from_utf8(number)
-                    .ok()?
-                    .parse()
-                    .ok()
-                    .map(Value::Number)
+                self.is_orderly &= number.to_string() == written;
+
+                Some(Value::Number(number))
             }
 
             b'l' => {
@@ -112,6 +142,7 @@ impl<'a> Reader<'a> {
             b'd' => {
                 let start = self.at;
                 let mut table = BTreeMap::new();
+                let mut before = None;
 
                 self.at += 1;
 
@@ -119,6 +150,8 @@ impl<'a> Reader<'a> {
                     let key = self.string()?;
                     let value = self.value(depth + 1)?;
 
+                    self.is_orderly &= before.is_none_or(|before| before < key);
+                    before = Some(key);
                     table.insert(key, value);
                 }
 
@@ -152,6 +185,8 @@ impl<'a> Reader<'a> {
         if !length.iter().all(u8::is_ascii_digit) {
             return None;
         }
+
+        self.is_orderly &= length.len() == 1 || length.first() != Some(&b'0');
 
         let length: usize = std::str::from_utf8(length).ok()?.parse().ok()?;
         let end = self.at.checked_add(length)?;
@@ -222,6 +257,25 @@ mod tests {
             Some(&[Value::Bytes(b"x")][..])
         );
         assert_eq!(value.place(), Some(0..writer.0.len()));
+    }
+
+    #[test]
+    fn what_could_be_written_in_another_way_is_told_apart() {
+        for orderly in [&b"d1:ai-3e1:bl1:xee"[..], b"d0:0:1:a0:e", b"i0e"] {
+            assert!(Value::is_written_one_way_only(orderly), "{orderly:?}");
+        }
+
+        for loose in [
+            &b"d1:bi1e1:ai1ee"[..],
+            b"d1:ai1e1:ai2ee",
+            b"i03e",
+            b"i-0e",
+            b"i+3e",
+            b"02:ab",
+            b"d1:a",
+        ] {
+            assert!(!Value::is_written_one_way_only(loose), "{loose:?}");
+        }
     }
 
     #[test]

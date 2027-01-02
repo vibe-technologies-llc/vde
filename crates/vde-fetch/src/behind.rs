@@ -9,6 +9,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use vde_core::Secret;
 use vde_programs::{FOLDER, Mimes};
 use vde_status::{AskedOfOngoing, Heeded, Ongoing, Progress, TellsOngoing, Tidings};
 use vde_toolkit::{AskedAgain, Door, Post, Stay};
@@ -16,8 +17,12 @@ use vde_words::{common, sized};
 
 use crate::{
     app::Message,
-    fetches::{Download, Event, Fetches, Number, Tells, Told, Wish},
-    opening, words,
+    awake::Awake,
+    fetches::{Download, Event, Fetches, Limits, Number, Tells, Told, Wish},
+    opening,
+    prefs::Prefs,
+    rpc::{CannotListen, Patience, SecretFile, Server},
+    words,
 };
 
 pub const PROGRAM: &str = "vde-fetch";
@@ -36,6 +41,22 @@ struct State {
     news: Vec<(Arc<Download>, bool)>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Listening {
+    #[default]
+    Off,
+    On(u16),
+    PortTaken(u16),
+    Failed,
+}
+
+#[derive(Default)]
+struct Others {
+    server: Option<Server>,
+    secret: Option<Secret>,
+    listening: Listening,
+}
+
 struct Notice {
     tidings: Tidings,
     answers: Vec<(&'static str, String)>,
@@ -47,6 +68,12 @@ pub struct Behind {
     state: Mutex<State>,
     notifies: AtomicBool,
     is_looked_at: AtomicBool,
+    awake: OnceLock<Awake>,
+    stays_awake: AtomicBool,
+    prefs: Mutex<Prefs>,
+    surroundings: OnceLock<(SecretFile, PathBuf)>,
+    patience: Mutex<Patience>,
+    others: Mutex<Others>,
 }
 
 impl Behind {
@@ -58,6 +85,12 @@ impl Behind {
             state: Mutex::default(),
             notifies: AtomicBool::new(true),
             is_looked_at: AtomicBool::new(false),
+            awake: OnceLock::new(),
+            stays_awake: AtomicBool::new(true),
+            prefs: Mutex::default(),
+            surroundings: OnceLock::new(),
+            patience: Mutex::default(),
+            others: Mutex::default(),
         });
         let hears = Arc::downgrade(&behind);
 
@@ -88,8 +121,132 @@ impl Behind {
             .unwrap_or_default()
     }
 
+    pub fn fetches(&self) -> Option<Arc<dyn Fetches>> {
+        self.fetches.get().cloned()
+    }
+
+    pub fn prefs(&self) -> Prefs {
+        self.prefs.lock().clone()
+    }
+
+    pub fn knows(&self, prefs: &Prefs) {
+        prefs.clone_into(&mut self.prefs.lock());
+    }
+
+    pub fn limits_are(&self, limits: Limits) {
+        let prefs = {
+            let mut prefs = self.prefs.lock();
+
+            prefs.limits = limits.clone();
+            prefs.clone()
+        };
+
+        prefs.save_in_background();
+        self.wishes(Wish::Limit(limits.clone()));
+
+        if let Some((_, window)) = &self.state.lock().window {
+            window.send(Message::LimitsAre(limits));
+        }
+    }
+
+    pub fn lives_in(&self, secret: SecretFile, home: PathBuf) {
+        let _ = self.surroundings.set((secret, home));
+    }
+
+    #[cfg(test)]
+    pub fn waits(&self, patience: Patience) {
+        *self.patience.lock() = patience;
+    }
+
+    pub fn serves(self: &Arc<Self>) {
+        let wanted = self.prefs.lock().other_programs;
+        let mut others = self.others.lock();
+
+        others.server = None;
+
+        if !wanted.may_add {
+            others.secret = None;
+            others.listening = Listening::Off;
+            return;
+        }
+
+        match self.begins_to_serve(wanted.port) {
+            Ok((server, secret)) => {
+                others.listening = Listening::On(server.port());
+                others.server = Some(server);
+                others.secret = Some(secret);
+            }
+
+            Err(error) => {
+                eprintln!("{PROGRAM}: other programs cannot add downloads: {error}");
+
+                others.listening = match error {
+                    CannotListen::PortTaken(port) => Listening::PortTaken(port),
+                    _ => Listening::Failed,
+                };
+            }
+        }
+    }
+
+    fn begins_to_serve(self: &Arc<Self>, port: u16) -> Result<(Server, Secret), CannotListen> {
+        let (file, home) = self
+            .surroundings
+            .get()
+            .ok_or_else(|| CannotListen::Io(std::io::ErrorKind::NotFound.into()))?;
+        let secret = file.read_or_made()?;
+
+        let server = Server::begun(
+            Arc::downgrade(self),
+            port,
+            secret.clone(),
+            home.clone(),
+            *self.patience.lock(),
+        )?;
+
+        Ok((server, secret))
+    }
+
+    pub fn listening(&self) -> Listening {
+        self.others.lock().listening
+    }
+
+    pub fn secret(&self) -> Option<Secret> {
+        self.others.lock().secret.clone()
+    }
+
+    pub fn makes_a_new_secret(self: &Arc<Self>) {
+        if let Some((file, _)) = self.surroundings.get() {
+            if let Err(error) = file.made_anew() {
+                eprintln!("{PROGRAM}: the secret stays as it was: {error}");
+            }
+
+            self.serves();
+        }
+    }
+
+    #[cfg(test)]
+    pub fn addresses(&self) -> Vec<std::net::SocketAddr> {
+        self.others
+            .lock()
+            .server
+            .as_ref()
+            .map(|server| server.addresses().to_vec())
+            .unwrap_or_default()
+    }
+
     pub fn notifies(&self, notifies: bool) {
         self.notifies.store(notifies, Ordering::Relaxed);
+    }
+
+    pub fn keeps_awake_by(&self, awake: Awake) {
+        let _ = self.awake.set(awake);
+
+        self.rouses(&self.state.lock().told);
+    }
+
+    pub fn stays_awake(&self, stays_awake: bool) {
+        self.stays_awake.store(stays_awake, Ordering::Relaxed);
+        self.rouses(&self.state.lock().told);
     }
 
     pub fn is_looked_at(&self, is_looked_at: bool) {
@@ -140,6 +297,8 @@ impl Behind {
     }
 
     pub fn ends(&self) {
+        self.others.lock().server = None;
+
         if let Some(fetches) = self.fetches.get() {
             fetches.ends();
         }
@@ -162,10 +321,20 @@ impl Behind {
 
     pub fn hears(self: &Arc<Self>, event: Event) {
         match &event {
-            Event::Told(told) => self.is_told(told),
+            Event::Told(told) => {
+                self.is_told(told);
+
+                if let Some(server) = &self.others.lock().server {
+                    server.changed();
+                }
+            }
+
             Event::Finished(download) => self.tells_of(download, true),
             Event::Failed(download) => self.tells_of(download, false),
-            Event::Details(_) | Event::Found(..) | Event::AreSeveral(..) => {}
+            Event::Details(_)
+            | Event::Found(..)
+            | Event::AreSeveral(..)
+            | Event::FolderNotMade { .. } => {}
         }
 
         if let Some((_, window)) = &self.state.lock().window {
@@ -177,6 +346,7 @@ impl Behind {
         let mut state = self.state.lock();
 
         state.told = told.clone();
+        self.rouses(told);
 
         if state.window.is_none() {
             let goes_on = told.goes_on();
@@ -193,6 +363,12 @@ impl Behind {
                 .map(|share| (share * 100.0).round() as u8);
 
             state.progress.is_at(PROGRAM, percent);
+        }
+    }
+
+    fn rouses(&self, told: &Told) {
+        if let Some(awake) = self.awake.get() {
+            awake.wants(self.stays_awake.load(Ordering::Relaxed) && told.is_loading());
         }
     }
 

@@ -1,17 +1,18 @@
-use std::{net::IpAddr, rc::Rc};
+use std::{net::IpAddr, rc::Rc, time::Duration};
 
 use vde_core::Secret;
 use vde_status::{
-    Address, Domain, KeptPeer, KeptTunnel, PeerChange, Preshared, Tunnel, TunnelChange,
+    Address, Domain, KeptPeer, KeptTunnel, PeerChange, Preshared, Tunnel, TunnelChange, Ways,
     WireGuardKey, endpoint,
 };
 use vde_toolkit::{
-    Button, Desk, Element, Post, SecretTyping, Tone, Typing,
+    Awaited, Button, Desk, Element, Post, SecretTyping, Setting, Tone, Typing,
+    in_a_card::{self, CardRow},
     widgets::{Icon, Size},
 };
 use vde_words::common;
 
-use super::{Asked as Network, addresses_of, labelled, listed, with_trouble};
+use super::{Asked as Network, addresses_of, labelled, listed, qr, with_trouble};
 use crate::{Message, words};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +46,9 @@ pub enum Asked {
     Saved(u64, Box<Result<KeptTunnel, String>>),
     UseNow,
     Used(u64, Result<(), String>),
+    Turn(Ways),
+    Turned(u64, Box<Result<KeptTunnel, String>>),
+    ShowAsAPicture,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -79,6 +83,16 @@ pub struct Changing {
     is_saving: bool,
     is_saved: bool,
     is_using: bool,
+    is_read_whole: bool,
+    turning: OfTheWays,
+    failed: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct OfTheWays {
+    by_itself: Awaited,
+    blocks: Awaited,
+    lets_the_house_through: Awaited,
     failed: Option<String>,
 }
 
@@ -278,6 +292,44 @@ impl Typed {
     }
 }
 
+impl OfTheWays {
+    fn all(&mut self) -> [&mut Awaited; 3] {
+        [
+            &mut self.by_itself,
+            &mut self.blocks,
+            &mut self.lets_the_house_through,
+        ]
+    }
+
+    fn is_working(&self) -> bool {
+        self.by_itself.is_working()
+            || self.blocks.is_working()
+            || self.lets_the_house_through.is_working()
+    }
+
+    fn begin(&mut self, now: Ways, wanted: Ways) {
+        self.failed = None;
+        self.by_itself.begin(wanted.by_itself, now.by_itself);
+        self.blocks.begin(wanted.blocks, now.blocks);
+        self.lets_the_house_through
+            .begin(wanted.lets_the_house_through, now.lets_the_house_through);
+    }
+
+    fn end(&mut self, done: Result<(), String>) {
+        for awaited in self.all().into_iter().filter(|one| one.is_working()) {
+            match &done {
+                Ok(()) => awaited.end(),
+
+                Err(why) => {
+                    awaited.fail_now(why.clone());
+                }
+            }
+        }
+
+        self.failed = done.err();
+    }
+}
+
 impl Changing {
     pub fn of(tunnel: Tunnel) -> Self {
         Self {
@@ -289,6 +341,8 @@ impl Changing {
             is_saving: false,
             is_saved: false,
             is_using: false,
+            is_read_whole: false,
+            turning: OfTheWays::default(),
             failed: None,
         }
     }
@@ -349,7 +403,23 @@ impl Changing {
                 Err(why) => self.failed = Some(why),
             },
 
-            Asked::Read(..) | Asked::Saved(..) | Asked::Used(..) | Asked::TheKey(..) => {}
+            Asked::Turned(of, turned) if of == turn => {
+                self.turning
+                    .end(turned.as_ref().as_ref().map(|_| ()).map_err(String::clone));
+
+                if let Ok(turned) = *turned {
+                    self.read = Some(Ok(turned));
+                }
+            }
+
+            Asked::Read(..)
+            | Asked::Saved(..)
+            | Asked::Used(..)
+            | Asked::TheKey(..)
+            | Asked::Turned(..) => {}
+
+            Asked::Turn(ways) => self.turn(ways, turn, desk.post()),
+            Asked::ShowAsAPicture => self.show_as_a_picture(turn, desk.post()),
 
             Asked::ShowTheKey => self.show_the_key(turn, desk.post()),
 
@@ -511,6 +581,135 @@ impl Changing {
 
             post.send(told(Asked::Used(turn, done)));
         });
+    }
+
+    fn turn(&mut self, ways: Ways, turn: u64, post: Post<Message>) {
+        let Some(Ok(read)) = &self.read else {
+            return;
+        };
+
+        if self.turning.is_working() {
+            return;
+        }
+
+        self.turning.begin(read.ways, ways);
+
+        read.clone().turn(ways, move |turned| {
+            let turned = turned.map_err(|why| why.to_string());
+
+            post.send(told(Asked::Turned(turn, Box::new(turned))));
+        });
+    }
+
+    fn show_as_a_picture(&mut self, turn: u64, post: Post<Message>) {
+        let Some(Ok(read)) = &self.read else {
+            return;
+        };
+
+        if self.is_read_whole {
+            return;
+        }
+
+        self.is_read_whole = true;
+        self.failed = None;
+
+        read.clone().read_whole(move |whole| {
+            let picture = match whole {
+                Ok(Some(whole)) => Ok(qr::drawn(&whole.written())),
+                Ok(None) => Err(words::vpn_key_not_kept().to_owned()),
+                Err(why) => Err(why.to_string()),
+            };
+
+            post.send(Message::Networks(Network::Shown(turn, picture)));
+        });
+    }
+
+    pub fn is_pictured(&mut self) {
+        self.is_read_whole = false;
+    }
+
+    pub const fn tunnel(&self) -> &Tunnel {
+        &self.tunnel
+    }
+
+    pub fn ways(&self, other_by_itself: Option<&str>) -> Element<Message> {
+        let Some(Ok(read)) = &self.read else {
+            return Element::stacked(Vec::new());
+        };
+        let now = read.ways;
+        let turned = |ways: Ways| told(Asked::Turn(ways));
+
+        let by_itself_about = match other_by_itself {
+            Some(other) if !now.by_itself => words::vpn_by_itself_instead(other),
+            _ => words::vpn_by_itself_about().to_owned(),
+        };
+        let mut rows = vec![Element::setting(
+            words::vpn_by_itself(),
+            &by_itself_about,
+            self.turning
+                .by_itself
+                .switch(now.by_itself, |by_itself| turned(Ways { by_itself, ..now })),
+            None,
+        )];
+
+        rows.push(match read.why_it_cannot_block() {
+            Some(why) if !now.blocks => Element::setting(
+                words::vpn_blocks(),
+                why.to_string(),
+                Setting::Told(common::off().to_owned()),
+                None,
+            ),
+
+            _ => Element::setting(
+                words::vpn_blocks(),
+                words::vpn_blocks_about(),
+                self.turning
+                    .blocks
+                    .switch(now.blocks, |blocks| turned(Ways { blocks, ..now })),
+                None,
+            ),
+        });
+
+        if now.blocks {
+            rows.push(Element::setting(
+                words::vpn_lets_the_house_through(),
+                words::vpn_lets_the_house_through_about(),
+                self.turning.lets_the_house_through.switch(
+                    now.lets_the_house_through,
+                    |lets_the_house_through| {
+                        turned(Ways {
+                            lets_the_house_through,
+                            ..now
+                        })
+                    },
+                ),
+                None,
+            ));
+        }
+
+        let show = (!self.is_read_whole).then(|| told(Asked::ShowAsAPicture));
+        let code = CardRow {
+            least: CardRow::<Message>::TWO_LINES,
+            named: Some(words::vpn_show_code().to_owned()),
+            means: show,
+            ..CardRow::of(
+                "show as a code",
+                vec![
+                    in_a_card::words(words::vpn_show_code(), words::vpn_show_code_about()),
+                    in_a_card::small_sign(Icon::Right, Tone::Faint),
+                ],
+            )
+        };
+        let mut rows: Vec<Element<Message>> = rows.into_iter().map(in_a_card::setting).collect();
+
+        rows.push(code.view());
+
+        let card = in_a_card::card("ways of the tunnel", rows);
+
+        match &self.turning.failed {
+            Some(why) => Element::column(vec![card, Element::prose(why, Tone::Danger)]),
+            None => card,
+        }
     }
 
     pub fn name(&self) -> &str {
@@ -744,6 +943,21 @@ impl Changing {
     }
 }
 
+pub fn lasting(time: Duration) -> String {
+    let minutes = time.as_secs() / 60;
+    let (days, hours) = (minutes / 1440, minutes / 60 % 24);
+
+    if days > 0 {
+        words::vpn_days_and_hours(days.to_string(), hours.to_string())
+    } else if hours > 0 {
+        words::vpn_hours_and_minutes(hours.to_string(), (minutes % 60).to_string())
+    } else if minutes > 0 {
+        words::vpn_only_minutes(minutes.to_string())
+    } else {
+        words::vpn_less_than_a_minute().to_owned()
+    }
+}
+
 pub(super) fn typed_number(number: u16) -> String {
     match number {
         0 => String::new(),
@@ -803,11 +1017,13 @@ pub(super) fn secret(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use vde_core::Secret;
-    use vde_status::{Address, KeptPeer, KeptTunnel, Preshared, Tunnel};
+    use vde_status::{Address, KeptPeer, KeptTunnel, Preshared, Tunnel, Ways};
     use vde_toolkit::Desk;
 
-    use super::{Asked, Changing, Line};
+    use super::{Asked, Changing, Line, lasting};
     use crate::Message;
 
     const PRIVATE: &str = "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=";
@@ -994,5 +1210,56 @@ mod tests {
         page.take(Asked::TheKey(4, Ok(None)), 4, &mut desk);
 
         assert!(page.failed.is_some());
+    }
+    #[test]
+    fn a_switch_works_until_network_manager_answers_and_goes_back_where_it_refuses() {
+        let (off, blocking) = (
+            Ways::default(),
+            Ways {
+                blocks: true,
+                ..Ways::default()
+            },
+        );
+        let mut page = page();
+        let mut kept = kept();
+
+        page.turning.begin(off, blocking);
+
+        assert!(page.turning.is_working());
+        assert!(page.turning.blocks.is_on(off.blocks));
+
+        page.take(
+            Asked::Turned(1, Box::new(Err("Not allowed".to_owned()))),
+            1,
+            &mut Desk::default(),
+        );
+
+        assert!(!page.turning.is_working());
+        assert!(!page.turning.blocks.is_on(off.blocks));
+        assert_eq!(page.turning.failed.as_deref(), Some("Not allowed"));
+
+        kept.ways = blocking;
+        page.turning.begin(off, blocking);
+        page.take(
+            Asked::Turned(1, Box::new(Ok(kept))),
+            1,
+            &mut Desk::default(),
+        );
+
+        assert!(!page.turning.is_working());
+        assert_eq!(page.turning.failed, None);
+        assert!(matches!(&page.read, Some(Ok(read)) if read.ways == blocking));
+    }
+
+    #[test]
+    fn how_long_a_tunnel_is_on_is_told_in_two_measures_at_most() {
+        for (seconds, told) in [
+            (59, "Less than a minute"),
+            (60, "1 min"),
+            (9_240, "2 h 34 min"),
+            (200_000, "2 d 7 h"),
+        ] {
+            assert_eq!(lasting(Duration::from_secs(seconds)), told);
+        }
     }
 }

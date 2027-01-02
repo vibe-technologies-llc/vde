@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     env,
     fs::{self, File},
     io::{self, Write},
@@ -593,6 +594,10 @@ impl Settings {
             (
                 ["notifications", "sound-theme"],
                 self.notifications.sound_theme.as_deref().and_then(said),
+            ),
+            (
+                ["vpn", "trusted"],
+                unless_usual(&self.vpn.trusted, &usual.vpn.trusted),
             ),
             (
                 ["rest", "darkens-after"],
@@ -1242,33 +1247,33 @@ impl Settings {
     }
 
     fn write_who_may_control(&self, file: &mut Table) {
-        let is_needed = !self.remote_control.programs.is_empty();
-        let Some(programs) = table_in(file, "remote-control", is_needed)
-            .and_then(|control| table_in(control, "programs", is_needed))
-        else {
-            return;
-        };
-
-        programs.retain(|program, _| self.remote_control.programs.contains_key(program));
-
-        for (program, may) in &self.remote_control.programs {
-            put(programs, program, Some((*may).into()));
-        }
+        write_who_may(
+            file,
+            "remote-control",
+            "programs",
+            &self.remote_control.programs,
+        );
+        write_who_may(
+            file,
+            "remote-control",
+            "clipboard",
+            &self.remote_control.clipboard,
+        );
     }
 
     fn write_who_may_take_the_input(&self, file: &mut Table) {
-        let is_needed = !self.input_capture.programs.is_empty();
-        let Some(programs) = table_in(file, "input-capture", is_needed)
-            .and_then(|capture| table_in(capture, "programs", is_needed))
-        else {
-            return;
-        };
-
-        programs.retain(|program, _| self.input_capture.programs.contains_key(program));
-
-        for (program, may) in &self.input_capture.programs {
-            put(programs, program, Some((*may).into()));
-        }
+        write_who_may(
+            file,
+            "input-capture",
+            "programs",
+            &self.input_capture.programs,
+        );
+        write_who_may(
+            file,
+            "input-capture",
+            "clipboard",
+            &self.input_capture.clipboard,
+        );
     }
 
     fn write_who_may_have_global_shortcuts(&self, file: &mut Table) {
@@ -1593,6 +1598,21 @@ fn put_all(file: &mut Table, [group, name]: [&str; 2], told: Vec<(&str, Option<V
     }
 }
 
+fn write_who_may(file: &mut Table, group: &str, what: &str, said: &BTreeMap<String, bool>) {
+    let is_needed = !said.is_empty();
+    let Some(programs) =
+        table_in(file, group, is_needed).and_then(|within| table_in(within, what, is_needed))
+    else {
+        return;
+    };
+
+    programs.retain(|program, _| said.contains_key(program));
+
+    for (program, may) in said {
+        put(programs, program, Some((*may).into()));
+    }
+}
+
 fn table_in<'a>(within: &'a mut Table, name: &str, is_needed: bool) -> Option<&'a mut Table> {
     if !within.contains_key(name) {
         if !is_needed {
@@ -1825,8 +1845,8 @@ mod tests {
         ScreenWallpaper, Session, SessionPart, Settings, SideBySide, SidePart, Sorted, Sound,
         Start, StartButton, StartLists, StartPlace, Strangers, Stroked, SuperAlone, SuperScroll,
         Switcher, Tasks, Terminal, TerminalCursor, TerminalRightClick, Text, Tiles, Time, TipFeel,
-        TitleBars, TitleButtons, Touchpad, Touchscreen, Turns, Typing, Varies, Wallpaper, When,
-        WhenEmpty, Windows, X11Scale,
+        TitleBars, TitleButtons, Touchpad, Touchscreen, Turns, Typing, Varies, Vpn, Wallpaper,
+        When, WhenEmpty, Windows, X11Scale,
     };
 
     struct Folder(PathBuf);
@@ -2136,6 +2156,9 @@ mod tests {
                 sounds: false,
                 sound_theme: Some("ocean".to_owned()),
             },
+            vpn: Vpn {
+                trusted: vec!["7b0f1c5e-0d0b-4c9e-8a51-3f2f5f0f7a11".to_owned()],
+            },
             language: Some(Language::German),
             time: Time {
                 hours: Hours::Twelve,
@@ -2169,9 +2192,11 @@ mod tests {
                     ("org.example.Helper".to_owned(), true),
                     ("com.example.Watcher".to_owned(), false),
                 ]),
+                clipboard: BTreeMap::from([("org.example.Helper".to_owned(), false)]),
             },
             input_capture: InputCapture {
                 programs: BTreeMap::from([("org.deskflow.deskflow".to_owned(), true)]),
+                clipboard: BTreeMap::from([("org.deskflow.deskflow".to_owned(), true)]),
             },
             global_shortcuts: GlobalShortcuts {
                 programs: BTreeMap::from([

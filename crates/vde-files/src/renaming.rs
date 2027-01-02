@@ -355,7 +355,11 @@ pub fn leaf(files: &Files) -> Option<Leaf<Message>> {
     let mut parts = vec![
         Element::heading(words::renaming_heading(renaming.named.len() as u64)),
         switcher,
-        Element::beside(fields),
+        Element::tab_of(
+            "ways to rename",
+            (renaming.by as usize, format!("{:?}", renaming.by)),
+            Element::beside(fields),
+        ),
         Element::no_taller_than(TALL, "renaming", Element::close(rows)),
     ];
 

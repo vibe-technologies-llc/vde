@@ -11,11 +11,12 @@ use std::{
     thread,
 };
 
+use vde_compress::Order;
 use vde_core::Secret;
 use vde_packing::{Format, Level, Listed, Packing, Reading, Unwatched, Watching, list, pack_with};
 use vde_programs::Mimes;
 use vde_toolkit::{App, Desk, Pick, Wish};
-use vde_work::Bin;
+use vde_work::{Bin, How, Skips};
 
 use super::{Scratch, entry, is_read, kinded, pump_until};
 use crate::{
@@ -24,8 +25,8 @@ use crate::{
     tree::ArchiveTree,
     words,
     worker::{
-        Session, clear_what_was_left_in, move_to_free, opened_as, private_folder_below,
-        without_the_right_to_run,
+        Session, WorkOutcome, clear_what_was_left_in, move_to_free, opened_as,
+        private_folder_below, run_pack, without_the_right_to_run,
     },
 };
 
@@ -469,4 +470,43 @@ fn what_a_killed_program_unpacked_is_cleared_and_what_another_one_holds_is_not()
     clear_what_was_left_in(&base);
 
     assert!(!path.exists());
+}
+
+#[test]
+fn what_was_chosen_while_compressing_is_done_by_the_archive_app_too() {
+    let scratch = Scratch::new("compressed");
+    let folder = scratch.at("box");
+
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("keep.txt"), "keep").unwrap();
+    fs::write(folder.join("leave.tmp"), "leave").unwrap();
+
+    let order = Order {
+        paths: vec![folder.clone()],
+        into: scratch.at(""),
+        name: "box.zip".into(),
+        how: How {
+            skips: Skips {
+                named: vec!["*.tmp".to_owned()],
+                ..Skips::default()
+            },
+            ..How::of(Format::Zip)
+        },
+    };
+
+    let outcome = run_pack(&order, &Bin::of_the_person(), &Unwatched);
+    let WorkOutcome::Packed { archive, size, .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+
+    let names: Vec<PathBuf> = list(&archive, &Reading::default())
+        .unwrap()
+        .into_iter()
+        .map(|listed| listed.name)
+        .collect();
+
+    assert_eq!(archive, scratch.at("box.zip"));
+    assert!(size > 0);
+    assert!(names.iter().any(|name| name.ends_with("keep.txt")));
+    assert!(!names.iter().any(|name| name.ends_with("leave.tmp")));
 }

@@ -201,6 +201,15 @@ outlines! {
 }
 
 impl Icon {
+    pub const fn of_a_charge(share: f32) -> Self {
+        match share {
+            ..=0.1 => Self::Empty,
+            ..0.4 => Self::Low,
+            ..0.8 => Self::Half,
+            _ => Self::Full,
+        }
+    }
+
     pub fn drawn(self, side: u32) -> Vec<u8> {
         const LARGEST_IN_BOLD: u32 = 17;
 
@@ -236,6 +245,21 @@ fn filled(path: &str, side: u32) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use crate::Icon;
+
+    #[test]
+    fn a_battery_is_as_full_on_its_sign_as_it_is() {
+        for (share, icon) in [
+            (0.0, Icon::Empty),
+            (0.1, Icon::Empty),
+            (0.11, Icon::Low),
+            (0.39, Icon::Low),
+            (0.5, Icon::Half),
+            (0.8, Icon::Full),
+            (1.0, Icon::Full),
+        ] {
+            assert_eq!(Icon::of_a_charge(share), icon, "{share}");
+        }
+    }
 
     #[test]
     fn every_icon_is_seen_at_the_smallest_size_and_lies_within_its_box() {

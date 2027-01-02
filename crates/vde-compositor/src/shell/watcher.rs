@@ -660,8 +660,8 @@ impl Dispatch<VdeWindowV1, WindowId> for Shell {
         match request {
             vde_window_v1::Request::Activate => {
                 shell.close_the_overlay();
-                shell.turns_away_from_what_waits();
                 shell.bring(*window);
+                shell.turns_away_from_what_waits();
             }
 
             vde_window_v1::Request::Press => shell.put_away_or_bring(*window),

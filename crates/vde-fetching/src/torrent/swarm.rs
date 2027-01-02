@@ -1,4 +1,5 @@
 use std::{
+    collections::{BTreeMap, BTreeSet},
     io,
     net::SocketAddr,
     sync::{
@@ -18,12 +19,15 @@ use smol::{
 use super::{
     bencode::{Value, Writer as Bencode},
     bits::Bits,
-    board::{Block, Board, Put},
+    board::{Block, Board, Giver, Put},
     crowd::{Crowd, compact, compact_people, compact_people_of_six},
     files::Files,
+    merkle::Sum,
     metainfo::{BLOCK, Metainfo},
     pipe::{Met, Reader, Writer},
-    words::{self, INFO_PART, OUR_INFO, OUR_PEOPLE, PIECE_HEAD, Ways, Word},
+    sums::{Chunk, Sums, Verdict},
+    web_seed::WebSeeds,
+    words::{self, HashAsk, INFO_PART, OUR_INFO, OUR_PEOPLE, PIECE_HEAD, Ways, Word},
 };
 use crate::{
     Connection, ConnectionState, Priority, Reason, Via, WorkedPart,
@@ -45,11 +49,17 @@ const MOST_BROKEN: u32 = 3;
 const SERVED_AT_ONCE: usize = 4;
 const MOST_TOLD: usize = 50;
 const MOST_HEARD: usize = 200;
+const HASHES_ASKED_AT_ONCE: usize = 4;
+const HASHES_TO_ANSWER_AT_ONCE: usize = 64;
+const TO_ANSWER_HASHES: Duration = Duration::from_secs(20);
+const ASKS_FOR_HASHES_AGAIN: Duration = Duration::from_secs(30);
 
 pub(crate) struct Swarm {
     pub(crate) crew: Crew,
     pub(crate) metainfo: Arc<Metainfo>,
-    pub(crate) files: Files,
+    pub(crate) files: Arc<Files>,
+    pub(crate) sums: Arc<Sums>,
+    pub(crate) hashes_on_their_way: Mutex<BTreeSet<Chunk>>,
     pub(crate) board: Mutex<Board>,
     pub(crate) priorities: Mutex<Vec<Priority>>,
     pub(crate) peers: Mutex<Vec<Arc<Peer>>>,
@@ -62,18 +72,23 @@ pub(crate) struct Swarm {
     pub(crate) own_port: Option<u16>,
     pub(crate) shares_people: bool,
     pub(crate) most_people: usize,
+    pub(crate) web_seeds: WebSeeds,
 }
 
 pub(crate) struct Peer {
     address: SocketAddr,
     is_ours: bool,
     is_encrypted: bool,
+    speaks_second: bool,
     orders: Sender<Say>,
     gone: Sender<()>,
     has: Mutex<Bits>,
     asked: Mutex<Vec<Block>>,
     ways: Mutex<Ways>,
     cancelled: Mutex<Vec<Block>>,
+    hashes_asked: Mutex<Vec<HashesAsked>>,
+    hashes_refused: Mutex<BTreeMap<Chunk, Instant>>,
+    hashes_to_answer: AtomicUsize,
     to_serve: AtomicUsize,
     is_choked: AtomicBool,
     is_interested: AtomicBool,
@@ -95,13 +110,20 @@ struct Pace {
     up_speed: f64,
 }
 
+struct HashesAsked {
+    chunk: Chunk,
+    ask: HashAsk,
+    at: Instant,
+}
+
 enum Say {
     Words(Vec<u8>),
     Serve(Block, u32),
+    Prove(HashAsk),
 }
 
 impl Peer {
-    fn new(address: SocketAddr, met: &Met, is_ours: bool, count: u32) -> (Self, Heard) {
+    fn new(address: SocketAddr, met: &Met, is_ours: bool, metainfo: &Metainfo) -> (Self, Heard) {
         let (orders, to_say) = unbounded();
         let (gone, is_gone) = smol::channel::bounded(1);
         let now = Instant::now();
@@ -111,12 +133,16 @@ impl Peer {
                 address,
                 is_ours,
                 is_encrypted: met.is_encrypted,
+                speaks_second: metainfo.identity.short_second() == Some(met.info_hash),
                 orders,
                 gone,
-                has: Mutex::new(Bits::new(count)),
+                has: Mutex::new(Bits::new(metainfo.piece_count())),
                 asked: Mutex::default(),
                 ways: Mutex::default(),
                 cancelled: Mutex::default(),
+                hashes_asked: Mutex::default(),
+                hashes_refused: Mutex::default(),
+                hashes_to_answer: AtomicUsize::new(0),
                 to_serve: AtomicUsize::new(0),
                 is_choked: AtomicBool::new(true),
                 is_interested: AtomicBool::new(false),
@@ -199,7 +225,7 @@ impl Swarm {
     }
 
     pub(crate) async fn attend(self: Arc<Self>, met: Met, address: SocketAddr, is_ours: bool) {
-        let (peer, heard) = Peer::new(address, &met, is_ours, self.metainfo.piece_count());
+        let (peer, heard) = Peer::new(address, &met, is_ours, &self.metainfo);
         let peer = Arc::new(peer);
 
         {
@@ -253,6 +279,14 @@ impl Swarm {
             }
         }
 
+        {
+            let mut on_their_way = self.hashes_on_their_way.lock();
+
+            for asked in std::mem::take(&mut *peer.hashes_asked.lock()) {
+                on_their_way.remove(&asked.chunk);
+            }
+        }
+
         let was_useful = peer.down.load(Ordering::Relaxed) + peer.up.load(Ordering::Relaxed) > 0;
         let was_wrong = result.is_err_and(|trouble| trouble.kind() == io::ErrorKind::InvalidData);
 
@@ -261,6 +295,11 @@ impl Swarm {
         }
 
         self.crowd.left(address, was_useful);
+        self.tell_of_a_change();
+    }
+
+    pub(crate) fn breaks_off(&self, reason: Reason) {
+        self.broken.lock().get_or_insert(reason);
         self.tell_of_a_change();
     }
 
@@ -285,6 +324,11 @@ impl Swarm {
                 Ok(Some(Say::Serve(block, length))) => {
                     peer.to_serve.fetch_sub(1, Ordering::Relaxed);
                     self.serve(&peer, &mut writer, block, length).await
+                }
+
+                Ok(Some(Say::Prove(ask))) => {
+                    peer.hashes_to_answer.fetch_sub(1, Ordering::Relaxed);
+                    self.prove(&peer, &mut writer, ask).await
                 }
             };
 
@@ -316,7 +360,7 @@ impl Swarm {
             return Ok(());
         }
 
-        let at = u64::from(piece) * u64::from(self.metainfo.piece_length) + u64::from(begin);
+        let at = self.metainfo.start_of(piece) + u64::from(begin);
         let mut message = Vec::with_capacity(4 + PIECE_HEAD + length as usize);
 
         message.extend_from_slice(&(length + PIECE_HEAD as u32).to_be_bytes());
@@ -338,6 +382,39 @@ impl Swarm {
         self.progress.up.fetch_add(length.into(), Ordering::Relaxed);
 
         Ok(())
+    }
+
+    async fn prove(
+        self: &Arc<Self>,
+        peer: &Peer,
+        writer: &mut Writer,
+        ask: HashAsk,
+    ) -> io::Result<()> {
+        let must_read_the_disk = ask.base != self.metainfo.level_of_pieces();
+        let sums = if must_read_the_disk && peer.is_choked.load(Ordering::Relaxed) {
+            None
+        } else {
+            let swarm = self.clone();
+
+            smol::unblock(move || {
+                swarm.sums.answer(
+                    &ask,
+                    |piece| swarm.board.lock().have.has(piece),
+                    |piece| swarm.files.sums_of_blocks(piece),
+                )
+            })
+            .await
+        };
+        let Some(sums) = sums else {
+            return writer.write(&mut ask.rejected()).await;
+        };
+        let mut message = ask.answered(&sums);
+
+        for throttle in &self.up {
+            throttle.take(message.len()).await;
+        }
+
+        writer.write(&mut message).await
     }
 
     async fn listen(self: &Arc<Self>, peer: &Arc<Peer>, reader: &mut Reader) -> io::Result<()> {
@@ -390,7 +467,39 @@ impl Swarm {
                     self.ask_more(peer);
                 }
 
+                Word::Reject(block) => {
+                    let mut board = self.board.lock();
+                    let mut asked = peer.asked.lock();
+
+                    if let Some(place) = asked.iter().position(|known| *known == block) {
+                        asked.swap_remove(place);
+                        board.give_back(block);
+                    }
+                }
+
                 Word::Extended(way, body) => self.hear_extended(peer, way, &body)?,
+
+                Word::HashRequest(ask) if peer.speaks_second => {
+                    if peer.hashes_to_answer.fetch_add(1, Ordering::Relaxed)
+                        >= HASHES_TO_ANSWER_AT_ONCE
+                    {
+                        return Err(broken());
+                    }
+
+                    let _ = peer.orders.try_send(Say::Prove(ask));
+                }
+
+                Word::Hashes(ask, sums) if peer.speaks_second => {
+                    self.hear_hashes(peer, &ask, &sums)?;
+                }
+
+                Word::HashReject(ask) if peer.speaks_second => {
+                    if let Some(chunk) = self.hashes_arrived(peer, &ask) {
+                        peer.hashes_refused.lock().insert(chunk, Instant::now());
+                    }
+                }
+
+                Word::HashRequest(_) | Word::Hashes(..) | Word::HashReject(_) => {}
             }
         }
     }
@@ -433,9 +542,145 @@ impl Swarm {
         };
 
         self.show_interest(peer, is_interesting);
+        self.ask_for_hashes(peer);
         self.ask_more(peer);
 
         Ok(())
+    }
+
+    fn hashes_arrived(&self, peer: &Peer, ask: &HashAsk) -> Option<Chunk> {
+        let chunk = {
+            let mut asked = peer.hashes_asked.lock();
+
+            let place = asked.iter().position(|known| known.ask == *ask)?;
+
+            asked.swap_remove(place).chunk
+        };
+
+        self.hashes_on_their_way.lock().remove(&chunk);
+
+        Some(chunk)
+    }
+
+    fn hear_hashes(self: &Arc<Self>, peer: &Peer, ask: &HashAsk, sums: &[Sum]) -> io::Result<()> {
+        let Some(chunk) = self.hashes_arrived(peer, ask) else {
+            return Ok(());
+        };
+
+        if self.sums.learn(chunk, sums).is_err() {
+            self.crowd.ban(peer.address);
+
+            return Err(broken());
+        }
+
+        self.board.lock().can_prove(self.sums.pieces_of(chunk));
+
+        if self.metainfo.has_first() {
+            self.look_again_at(chunk);
+        }
+
+        self.ask_for_hashes(peer);
+        self.ask_more(peer);
+        self.tell_of_a_change();
+
+        Ok(())
+    }
+
+    fn look_again_at(self: &Arc<Self>, chunk: Chunk) {
+        let swarm = self.clone();
+
+        self.crew
+            .spawn(smol::unblock(move || {
+                let have = swarm.board.lock().have.clone();
+                let differs = swarm
+                    .sums
+                    .pieces_of(chunk)
+                    .filter(|piece| have.has(*piece))
+                    .any(|piece| {
+                        swarm.sums.fits_what_was_found(piece).map_or_else(
+                            || swarm.files.judged(piece, &swarm.sums) == Verdict::HalvesDiffer,
+                            |fits| !fits,
+                        )
+                    });
+
+                if differs {
+                    swarm.breaks_off(Reason::TorrentHalvesDiffer);
+                }
+            }))
+            .detach();
+    }
+
+    pub(crate) fn prove_what_is_whole(&self) -> Result<(), Reason> {
+        if !self.sums.lacks_some() {
+            return Ok(());
+        }
+
+        let have = self.board.lock().have.clone();
+
+        for piece in self.sums.still_to_read(&have) {
+            self.files.judged(piece, &self.sums);
+        }
+
+        if self.sums.prove_by_what_was_found().a_root_was_not_reached {
+            Err(Reason::TorrentHalvesDiffer)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn ask_for_hashes(&self, peer: &Peer) {
+        if !peer.speaks_second || !self.sums.lacks_some() {
+            return;
+        }
+
+        let has = peer.has.lock().clone();
+        let refused = peer.hashes_refused.lock().clone();
+        let now = Instant::now();
+        let mut on_their_way = self.hashes_on_their_way.lock();
+        let board = self.board.lock();
+        let mut asked = peer.hashes_asked.lock();
+
+        let chunks = self
+            .sums
+            .lacking(HASHES_ASKED_AT_ONCE.saturating_sub(asked.len()), |chunk| {
+                !on_their_way.contains(&chunk)
+                    && !refused.contains_key(&chunk)
+                    && self.sums.pieces_of(chunk).any(|piece| has.has(piece))
+                    && self.sums.pieces_of(chunk).any(|piece| board.wants(piece))
+            });
+
+        for chunk in chunks {
+            let ask = self.sums.ask_for(chunk);
+
+            on_their_way.insert(chunk);
+            asked.push(HashesAsked {
+                chunk,
+                ask,
+                at: now,
+            });
+            peer.say(ask.asked());
+        }
+    }
+
+    fn give_up_late_hashes(&self, peer: &Peer, now: Instant) {
+        let late: Vec<Chunk> = {
+            let mut asked = peer.hashes_asked.lock();
+
+            asked
+                .extract_if(.., |asked| {
+                    now.saturating_duration_since(asked.at) > TO_ANSWER_HASHES
+                })
+                .map(|asked| asked.chunk)
+                .collect()
+        };
+        let mut refused = peer.hashes_refused.lock();
+
+        refused.retain(|_, at| now.saturating_duration_since(*at) < ASKS_FOR_HASHES_AGAIN);
+
+        for chunk in late {
+            refused.insert(chunk, now);
+            self.hashes_on_their_way.lock().remove(&chunk);
+        }
     }
 
     fn hear_request(&self, peer: &Peer, block: Block, length: u32) -> io::Result<()> {
@@ -444,7 +689,7 @@ impl Swarm {
             && block
                 .1
                 .checked_add(length)
-                .is_some_and(|end| end <= self.metainfo.piece_size(block.0));
+                .is_some_and(|end| end <= self.metainfo.largest_request_end(block.0));
 
         if !fits {
             return Err(broken());
@@ -505,18 +750,17 @@ impl Swarm {
             }
         }
 
-        let at = u64::from(block.0) * u64::from(self.metainfo.piece_length) + u64::from(block.1);
+        let at = self.metainfo.start_of(block.0) + u64::from(block.1);
 
         if let Err(reason) = self.files.write(at, &message[PIECE_HEAD..]) {
-            self.broken.lock().get_or_insert(reason);
-            self.tell_of_a_change();
+            self.breaks_off(reason);
 
             return Ok(());
         }
 
         peer.pace.lock().gave_at = Instant::now();
 
-        let put = self.board.lock().put(block, peer.address);
+        let put = self.board.lock().put(block, Giver::Peer(peer.address));
 
         match put {
             Put::Unwanted => {}
@@ -549,13 +793,39 @@ impl Swarm {
         }
     }
 
-    fn check(self: &Arc<Self>, piece: u32) {
+    pub(crate) fn cancel_piece_elsewhere(&self, piece: u32) {
+        let board = self.board.lock();
+
+        for other in self.peers.lock().iter() {
+            let mut asked = other.asked.lock();
+            let mut words = Vec::new();
+            let mut index = 0;
+
+            while index < asked.len() {
+                if asked[index].0 == piece {
+                    let block = asked.swap_remove(index);
+
+                    words::push_request(&mut words, 8, block, board.block_length(block));
+                } else {
+                    index += 1;
+                }
+            }
+
+            if !words.is_empty() {
+                other.say(words);
+            }
+        }
+    }
+
+    pub(crate) fn check(self: &Arc<Self>, piece: u32) {
         let swarm = self.clone();
 
         self.crew
             .spawn(async move {
                 let looked_at = swarm.clone();
-                let is_right = smol::unblock(move || looked_at.files.is_right(piece)).await;
+                let verdict =
+                    smol::unblock(move || looked_at.files.judged(piece, &looked_at.sums)).await;
+                let is_right = verdict == Verdict::Right;
                 let givers = swarm.board.lock().checked(piece, is_right);
 
                 if is_right {
@@ -564,6 +834,8 @@ impl Swarm {
                             peer.say(words::have(piece));
                         }
                     }
+                } else if verdict == Verdict::HalvesDiffer {
+                    swarm.breaks_off(Reason::TorrentHalvesDiffer);
                 } else {
                     swarm.blame(&givers);
                 }
@@ -573,12 +845,12 @@ impl Swarm {
             .detach();
     }
 
-    fn blame(&self, givers: &[SocketAddr]) {
+    fn blame(&self, givers: &[Giver]) {
         for peer in self
             .peers
             .lock()
             .iter()
-            .filter(|peer| givers.contains(&peer.address))
+            .filter(|peer| givers.contains(&Giver::Peer(peer.address)))
         {
             let times = peer.broken_pieces.fetch_add(1, Ordering::Relaxed) + 1;
 
@@ -690,6 +962,8 @@ impl Swarm {
     }
 
     pub(crate) fn look_after(&self, now: Instant, is_whole: bool) {
+        self.web_seeds.sample(now);
+
         let peers = self.peers.lock().clone();
 
         for peer in peers {
@@ -724,8 +998,10 @@ impl Swarm {
             };
 
             self.show_interest(&peer, is_interesting);
+            self.give_up_late_hashes(&peer, now);
 
             if is_interesting {
+                self.ask_for_hashes(&peer);
                 self.ask_more(&peer);
             } else if is_whole && has_all {
                 peer.leave();
@@ -806,18 +1082,35 @@ impl Swarm {
 
 impl Seen for Swarm {
     fn sight(&self) -> Sight {
-        let length = u64::from(self.metainfo.piece_length);
+        let without_padding = self.metainfo.starts_without_padding();
+        let shown_from = |piece: u32, offset: u64| {
+            let at = self.metainfo.start_of(piece) + offset;
+            let file = self.metainfo.file_at(at);
+
+            if self.metainfo.files[file].is_padding {
+                without_padding[file]
+            } else {
+                without_padding[file] + at - self.metainfo.starts[file]
+            }
+        };
+        let shown_until = |piece: u32| {
+            let at = self.metainfo.start_of(piece) + u64::from(self.metainfo.piece_size(piece));
+            let file = self.metainfo.file_at(at - 1);
+
+            if self.metainfo.files[file].is_padding {
+                without_padding[file]
+            } else {
+                without_padding[file] + at - self.metainfo.starts[file]
+            }
+        };
+
         let (have, worked) = {
             let board = self.board.lock();
             let worked = board
                 .begun()
-                .map(|(piece, got)| {
-                    let start = u64::from(piece) * length;
-
-                    WorkedPart {
-                        at: start + got,
-                        until: start + u64::from(self.metainfo.piece_size(piece)),
-                    }
+                .map(|(piece, got)| WorkedPart {
+                    at: shown_from(piece, got),
+                    until: shown_until(piece),
                 })
                 .collect();
 
@@ -826,13 +1119,11 @@ impl Seen for Swarm {
         let mut finished = Spans::default();
 
         for piece in (0..self.metainfo.piece_count()).filter(|piece| have.has(*piece)) {
-            let start = u64::from(piece) * length;
-
-            finished.add(start..start + u64::from(self.metainfo.piece_size(piece)));
+            finished.add(shown_from(piece, 0)..shown_until(piece));
         }
 
         let peers = self.peers.lock().clone();
-        let connections = peers
+        let mut connections: Vec<Connection> = peers
             .iter()
             .map(|peer| {
                 let is_waiting = peer.asked.lock().is_empty();
@@ -854,6 +1145,9 @@ impl Seen for Swarm {
                 }
             })
             .collect();
+
+        connections.extend(self.web_seeds.connections());
+
         let with_everything = peers
             .iter()
             .filter(|peer| peer.has.lock().is_full())

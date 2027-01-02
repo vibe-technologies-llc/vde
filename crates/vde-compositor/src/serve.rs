@@ -55,7 +55,7 @@ use crate::{
     },
     rules::Rules,
     shapes::Pointers,
-    shell::{Bars, Order, Repeating, Stale, Unread},
+    shell::{Bars, Order, Repeating, Stale, Stride, Unread},
     speaking::Speaking,
     stage::Stage,
     titles::Letterhead,
@@ -1717,6 +1717,7 @@ impl Server {
                 }
 
                 Some(Command::Search) => self.wayland.shell.search(),
+                Some(Command::SendTheWindowBehind) => self.wayland.shell.send_the_focused_behind(),
                 Some(Command::MinimizeTheWindow) => self.wayland.shell.minimize_the_focused(),
 
                 Some(Command::MaximizeTheWindow) => {
@@ -1734,15 +1735,7 @@ impl Server {
                 Some(Command::ShowTheDesk) => self.wayland.shell.show_the_desk_or_the_windows(),
 
                 Some(Command::ShowAllWindows) => {
-                    let is_let_go_of = matches!(
-                        input,
-                        Input::Key {
-                            is_pressed: false,
-                            ..
-                        }
-                    );
-
-                    if is_let_go_of {
+                    if is_let_go_of(input) {
                         self.wayland.shell.hear(input, now());
                     }
 
@@ -1795,11 +1788,35 @@ impl Server {
                 Some(Command::KeepTheWindow) => self.wayland.shell.stop_switching(false),
 
                 Some(Command::SwitchWindows { is_backwards }) => {
+                    let stride = Stride::Along { is_backwards };
+
                     self.wayland.shell.switch_windows(is_backwards);
+                    self.wayland.shell.strides_on_while_held(stride);
                 }
 
+                Some(Command::SwitchWindowsOfTheProgram { is_backwards }) => {
+                    let stride = Stride::Along { is_backwards };
+
+                    self.wayland
+                        .shell
+                        .switch_windows_of_the_program(is_backwards);
+                    self.wayland.shell.strides_on_while_held(stride);
+                }
+
+                Some(Command::StrideToward { edge }) => {
+                    let stride = Stride::Toward(edge);
+
+                    self.wayland.shell.stride(stride);
+                    self.wayland.shell.strides_on_while_held(stride);
+                }
+
+                Some(Command::CloseTheChosen) => self.wayland.shell.close_the_switched(),
+
                 Some(Command::TakeTheWindow) => {
-                    self.wayland.shell.hear(input, now());
+                    if is_let_go_of(input) {
+                        self.wayland.shell.hear(input, now());
+                    }
+
                     self.wayland.shell.stop_switching(true);
                 }
 
@@ -1853,6 +1870,7 @@ impl Server {
         if !self.shortcuts.holds_super_alone()
             || self.wayland.shell.takes_all_keys()
             || self.wayland.shell.is_sent_elsewhere()
+            || self.wayland.shell.is_switching()
         {
             self.scrolled_by = 0.0;
             return false;
@@ -2192,6 +2210,15 @@ const fn command_of(does: Does) -> Command {
             is_backwards: false,
         },
         Does::SwitchWindowsBack => Command::SwitchWindows { is_backwards: true },
+        Does::SwitchWindowsOfTheProgram => Command::SwitchWindowsOfTheProgram {
+            is_backwards: false,
+        },
+
+        Does::SwitchWindowsOfTheProgramBack => {
+            Command::SwitchWindowsOfTheProgram { is_backwards: true }
+        }
+
+        Does::SendBehind => Command::SendTheWindowBehind,
         Does::Louder => turned(Knob::Louder),
         Does::Quieter => turned(Knob::Quieter),
         Does::Silent => turned(Knob::Silent),
@@ -2211,6 +2238,16 @@ const fn command_of(does: Does) -> Command {
         Does::UsualSize => Command::ShowTheUsualSize,
         Does::ScreenReader => Command::TurnTheScreenReader,
     }
+}
+
+const fn is_let_go_of(input: Input) -> bool {
+    matches!(
+        input,
+        Input::Key {
+            is_pressed: false,
+            ..
+        }
+    )
 }
 
 const fn is_always_the_desktops(command: Option<Command>) -> bool {

@@ -1,4 +1,4 @@
-use vde_core::{Point, Rect, Size};
+use vde_core::{Point, Rect, Size, mending::mended};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Beside {
@@ -48,23 +48,9 @@ pub fn stood(screens: &[Standing<'_>]) -> Vec<Rect> {
         found[next] = Some(neighbour.unwrap_or_else(|| after_all(&found, screen.size)));
     }
 
-    let mut areas: Vec<Rect> = found.into_iter().flatten().collect();
+    let areas: Vec<Rect> = found.into_iter().flatten().collect();
 
-    let corner = areas
-        .iter()
-        .map(|area| area.origin)
-        .reduce(|first, second| Point {
-            x: first.x.min(second.x),
-            y: first.y.min(second.y),
-        })
-        .unwrap_or_default();
-
-    for area in &mut areas {
-        area.origin.x = area.origin.x.saturating_sub(corner.x);
-        area.origin.y = area.origin.y.saturating_sub(corner.y);
-    }
-
-    areas
+    mended(&areas)
 }
 
 fn next_to_stand(screens: &[Standing<'_>], found: &[Option<Rect>]) -> Option<usize> {
@@ -187,5 +173,45 @@ mod tests {
         ];
 
         assert_eq!(corners(&screens)[1], (0, 0));
+    }
+
+    #[test]
+    fn a_screen_turned_off_between_two_others_leaves_no_gap_and_finds_its_place_again() {
+        let all = [
+            screen("A", Stand::At(Point { x: 0, y: 0 })),
+            screen("B", Stand::At(Point { x: 100, y: 0 })),
+            screen("C", Stand::At(Point { x: 200, y: 20 })),
+        ];
+
+        assert_eq!(corners(&all), [(0, 0), (100, 0), (200, 20)]);
+        assert_eq!(corners(&[all[0], all[2]]), [(0, 0), (100, 20)]);
+        assert_eq!(corners(&all), [(0, 0), (100, 0), (200, 20)]);
+    }
+
+    #[test]
+    fn a_screen_of_another_scale_neither_covers_its_neighbours_nor_parts_from_them() {
+        let placed = |width, height| {
+            let wide = Standing {
+                size: Size { width, height },
+                ..screen("B", Stand::At(Point { x: 100, y: 0 }))
+            };
+
+            corners(&[
+                screen("A", Stand::At(Point { x: 0, y: 0 })),
+                wide,
+                screen("C", Stand::At(Point { x: 200, y: 0 })),
+            ])
+        };
+
+        assert_eq!(placed(100, 80), [(0, 0), (100, 0), (200, 0)]);
+        assert_eq!(placed(150, 120), [(0, 0), (100, 0), (250, 0)]);
+        assert_eq!(placed(67, 54), [(0, 0), (100, 0), (167, 0)]);
+    }
+
+    #[test]
+    fn two_screens_wished_at_one_place_stand_side_by_side() {
+        let screens = ["A", "B"].map(|name| screen(name, Stand::At(Point::default())));
+
+        assert_eq!(corners(&screens), [(0, 0), (100, 0)]);
     }
 }

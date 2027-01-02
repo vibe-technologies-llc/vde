@@ -1,14 +1,12 @@
 use std::{
-    env,
     ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
-    process,
 };
 
 use rustix::fs::{XattrFlags, getxattr, setxattr};
 
-use crate::naming::{SCRIPT, is_in_our_mounts, of_the_words};
+use crate::naming::{SCRIPT, folders_of_programs, is_in_our_mounts, of_the_words};
 
 pub const SCOPE_OF_VDE: &str = "app-VDE-";
 const GROUPS: &str = "/sys/fs/cgroup";
@@ -20,10 +18,8 @@ pub fn told_apart_by(process: u32, chance: u32) -> String {
     format!("{process:x}{chance:08x}")
 }
 
-pub fn notes_the_script_of(words: &[OsString]) -> io::Result<()> {
-    let folders: Vec<PathBuf> = env::var_os("PATH")
-        .map(|path| env::split_paths(&path).collect())
-        .unwrap_or_default();
+pub fn notes_the_script_of(words: &[OsString], process: u32) -> io::Result<()> {
+    let folders = folders_of_programs();
     let words: Option<Vec<&str>> = words.iter().map(|word| word.to_str()).collect();
     let script = words
         .and_then(|words| of_the_words(&words, &folders))
@@ -32,9 +28,8 @@ pub fn notes_the_script_of(words: &[OsString]) -> io::Result<()> {
     let Some(script) = script else {
         return Ok(());
     };
-    let groups = fs::read_to_string("/proc/self/cgroup")?;
-    let scope =
-        begun_in(&groups, process::id(), Path::new(GROUPS)).ok_or(io::ErrorKind::NotFound)?;
+    let groups = fs::read_to_string(format!("/proc/{process}/cgroup"))?;
+    let scope = begun_in(&groups, process, Path::new(GROUPS)).ok_or(io::ErrorKind::NotFound)?;
 
     setxattr(scope, NOTE, script.as_bytes(), XattrFlags::empty())?;
     Ok(())

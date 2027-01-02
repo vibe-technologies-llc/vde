@@ -1,5 +1,6 @@
 use std::{
     collections::HashSet,
+    net::Ipv4Addr,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime},
@@ -7,6 +8,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use vde_core::{Secret, without_percents};
+
+use crate::rpc::Served;
 
 pub const DAYS: usize = 7;
 pub const HOURS: usize = 24;
@@ -35,6 +38,12 @@ pub enum Stand {
     Failed(Why),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Speeds {
+    pub down: u32,
+    pub up: u32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Download {
     pub number: Number,
@@ -48,6 +57,7 @@ pub struct Download {
     pub parts: Arc<[(f32, f32)]>,
     pub is_torrent: bool,
     pub has_files: bool,
+    pub limits: Speeds,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -119,6 +129,7 @@ pub enum SignIn {
 pub struct Order {
     pub link: String,
     pub folder: PathBuf,
+    pub instead: Option<PathBuf>,
     pub wanted: Option<Vec<bool>>,
     pub sign_in: Option<SignIn>,
     pub is_paused: bool,
@@ -163,6 +174,7 @@ pub enum Wish {
     SignIn(Number, SignIn),
     Choose(Number, Vec<bool>),
     Limit(Limits),
+    LimitEach(Vec<(Number, Speeds)>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -173,11 +185,12 @@ pub enum Event {
     AreSeveral(String, Vec<String>),
     Finished(Arc<Download>),
     Failed(Arc<Download>),
+    FolderNotMade { folder: PathBuf, instead: PathBuf },
 }
 
 pub type Tells = Arc<dyn Fn(Event) + Send + Sync>;
 
-pub trait Fetches: Send + Sync {
+pub trait Fetches: Served + Send + Sync {
     fn wishes(&self, wish: Wish);
 
     fn link_of(&self, _number: Number) -> Option<String> {
@@ -251,6 +264,10 @@ impl Stand {
         matches!(self, Self::Finished { .. } | Self::Sharing)
     }
 
+    pub const fn can_be_limited(&self) -> bool {
+        !matches!(self, Self::Finished { .. })
+    }
+
     pub const fn can_be_paused(&self) -> bool {
         self.is_running()
             || matches!(
@@ -261,6 +278,12 @@ impl Stand {
 
     pub const fn can_go_on(&self) -> bool {
         matches!(self, Self::Paused | Self::Failed(_) | Self::NameTaken)
+    }
+}
+
+impl Speeds {
+    pub const fn is_limited(self) -> bool {
+        self.down > 0 || self.up > 0
     }
 }
 
@@ -289,6 +312,15 @@ impl Told {
         });
 
         (size > 0).then(|| (done as f64 / size as f64).clamp(0.0, 1.0) as f32)
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.downloads.iter().any(|download| {
+            matches!(
+                download.stand,
+                Stand::Starting | Stand::Downloading | Stand::Checking
+            )
+        })
     }
 
     pub fn goes_on(&self) -> bool {
@@ -373,9 +405,71 @@ pub fn links_in(text: &str) -> Vec<String> {
         .collect()
 }
 
+pub fn links_typed(text: &str) -> Vec<String> {
+    let links = links_in(text);
+
+    if links.is_empty() {
+        address_without_a_scheme(text.trim()).into_iter().collect()
+    } else {
+        links
+    }
+}
+
+fn address_without_a_scheme(text: &str) -> Option<String> {
+    const LONGEST_PORT: usize = 5;
+
+    let (place, path) = text.split_once('/')?;
+    let (host, port) = place.split_once(':').unwrap_or((place, "80"));
+
+    let is_a_host = host
+        .chars()
+        .all(|letter| letter.is_alphanumeric() || matches!(letter, '.' | '-'))
+        && host.split('.').all(|part| !part.is_empty());
+    let is_of_this_computer = host == "localhost" || host.parse::<Ipv4Addr>().is_ok();
+    let is_a_port = !port.is_empty()
+        && port.len() <= LONGEST_PORT
+        && port.chars().all(|letter| letter.is_ascii_digit());
+
+    let is_an_address = is_a_host
+        && is_a_port
+        && (host.contains('.') || is_of_this_computer)
+        && !path.is_empty()
+        && !text.contains(char::is_whitespace);
+    let scheme = if is_of_this_computer { "http" } else { "https" };
+
+    is_an_address.then(|| format!("{scheme}://{text}"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Hour, Week, host_of, is_a_link, links_in};
+    use super::{Hour, Week, host_of, is_a_link, links_in, links_typed};
+
+    #[test]
+    fn an_address_is_typed_without_its_scheme() {
+        assert_eq!(
+            links_typed(" one.example/a.zip "),
+            ["https://one.example/a.zip"]
+        );
+        assert_eq!(
+            links_typed("localhost:8000/a.zip"),
+            ["http://localhost:8000/a.zip"]
+        );
+        assert_eq!(links_typed("192.0.2.7/a.zip"), ["http://192.0.2.7/a.zip"]);
+        assert_eq!(
+            links_typed("http://one.example/a"),
+            ["http://one.example/a"]
+        );
+
+        for other in [
+            "one.example",
+            "a/b",
+            "one. example/a",
+            "ftp://one.example/a",
+            "..//a",
+        ] {
+            assert!(links_typed(other).is_empty(), "{other}");
+        }
+    }
 
     #[test]
     fn what_is_pasted_is_searched_for_links_and_each_is_taken_once() {

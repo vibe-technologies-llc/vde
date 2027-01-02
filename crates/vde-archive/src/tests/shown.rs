@@ -579,5 +579,6 @@ fn every_page_can_be_laid_out() {
     }
 
     let _ = super::nothing_open().view();
-    let _ = super::new_archive().view();
+
+    assert!(super::new_archive().dialog().is_some());
 }

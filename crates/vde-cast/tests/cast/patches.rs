@@ -7,7 +7,7 @@ use vde_stream::{
 use crate::{
     Film, What,
     compositor::{
-        BRIGHTEST_NITS, Compositor, Patch, SEE_THROUGH, SIDE, WHITE_NITS, half_of, patches,
+        BRIGHTEST_NITS, Compositor, PART, Patch, SEE_THROUGH, SIDE, WHITE_NITS, half_of, patches,
     },
     joins, until,
 };
@@ -338,4 +338,32 @@ fn every_patch_of_a_screen_arrives_as_the_light_it_was_in_every_look() {
 #[ignore = "needs a PipeWire daemon and a Vulkan driver"]
 fn every_patch_of_a_window_arrives_as_the_light_it_was_in_every_look() {
     are_all_as_they_were(What::Window, &[&PQ, &LINEAR, &P3, &BGRA, &BGRX]);
+}
+
+#[test]
+#[ignore = "needs a PipeWire daemon and a Vulkan driver"]
+fn a_region_arrives_as_large_as_it_is_and_holds_what_the_screen_shows_there() {
+    const GRAIN_OF_THE_DITHER: f64 = 1.5 / 255.0;
+
+    let daemon = Daemon::started();
+    let compositor = Compositor::started(daemon.folder(), false);
+
+    let whole = arrived(&daemon, &compositor, What::Screen, &BGRX);
+    let region = arrived(&daemon, &compositor, What::Region, &BGRX);
+
+    assert_eq!(region.told.size, PART.size);
+
+    for y in 0..PART.size.height {
+        for x in 0..PART.size.width {
+            let found = region.code_at(x, y).signal;
+            let there = whole.code_at(PART.origin.x + x, PART.origin.y + y).signal;
+
+            let is_alike = found
+                .iter()
+                .zip(there)
+                .all(|(found, there)| (found - there).abs() < GRAIN_OF_THE_DITHER);
+
+            assert!(is_alike, "{x} {y}: {found:?} {there:?}");
+        }
+    }
 }

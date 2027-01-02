@@ -10,9 +10,11 @@ use wayland_client::{
 };
 
 use crate::{
-    Error, Result, ToCast,
+    Error, Result, ScreenRegion, ToCast,
     hearing::{Globals, Offers},
 };
+
+const REGIONS_SINCE: u32 = 2;
 
 #[derive(Debug)]
 pub struct Pass {
@@ -33,6 +35,22 @@ impl Pass {
         Self::made(VdePassV1::allow_everything)
     }
 
+    pub fn for_a_region(region: &ScreenRegion) -> Result<Self> {
+        let ScreenRegion { screen, of, part } = region;
+
+        Self::made_since(REGIONS_SINCE, |pass| {
+            pass.allow_region(
+                screen.clone(),
+                of.width,
+                of.height,
+                part.origin.x,
+                part.origin.y,
+                part.size.width,
+                part.size.height,
+            );
+        })
+    }
+
     pub fn for_these(these: &[ToCast]) -> Result<Self> {
         Self::made(|pass| {
             for one in these {
@@ -49,26 +67,33 @@ impl Pass {
     }
 
     fn made(allows: impl FnOnce(&VdePassV1)) -> Result<Self> {
+        Self::made_since(1, allows)
+    }
+
+    fn made_since(version: u32, allows: impl FnOnce(&VdePassV1)) -> Result<Self> {
         let connection =
             Connection::connect_to_env().map_err(|source| Error::NoCompositor { source })?;
 
-        Self::over(connection, env::var(Self::ENTERED_WITH).ok(), allows)
+        Self::over(
+            connection,
+            (version, env::var(Self::ENTERED_WITH).ok()),
+            allows,
+        )
     }
 
     fn over(
         connection: Connection,
-        own_key: Option<String>,
+        (version, own_key): (u32, Option<String>),
         allows: impl FnOnce(&VdePassV1),
     ) -> Result<Self> {
         let (globals, mut queue) = Globals::offered::<Making>(&connection)
             .map_err(|source| Error::NoRegistry { source })?;
 
-        let passes: VdePassesV1 =
-            globals
-                .bind(&queue.handle(), 1..=1, ())
-                .map_err(|_| Error::NotOffered {
-                    interface: VdePassesV1::interface().name,
-                })?;
+        let passes: VdePassesV1 = globals
+            .bind(&queue.handle(), version..=version, ())
+            .map_err(|_| Error::NotOffered {
+                interface: VdePassesV1::interface().name,
+            })?;
 
         if let Some(key) = own_key {
             passes.enter(key);

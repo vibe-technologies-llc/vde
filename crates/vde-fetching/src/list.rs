@@ -8,11 +8,16 @@ use rustix::fs::FlockOperation;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Address, CannotStart, Checksum, Clash, DownloadLimits, Priority, Reason, Source,
+    Address, CannotStart, Checksum, Clash, DownloadLimits, Link, Magnet, Priority, Reason, Source,
+    Torrent,
     disk::write_whole,
+    torrent::metainfo::{Identity, InfoHash},
 };
 
-const MARK: &[u8; 8] = b"fetched1";
+const MARK: &[u8; 8] = b"fetched4";
+const BEFORE_SECOND_NAMES: &[u8; 8] = b"fetched3";
+const BEFORE_WEB_SEEDS: &[u8; 8] = b"fetched2";
+const BEFORE: &[u8; 8] = b"fetched1";
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub(crate) enum Stage {
@@ -109,10 +114,354 @@ pub(crate) fn write(path: &Path, kept: &[Kept]) {
 }
 
 fn read(bytes: &[u8]) -> Option<Vec<Kept>> {
-    let rest = bytes.strip_prefix(MARK)?;
+    if let Some(body) = verified(bytes, MARK) {
+        return postcard::from_bytes(body).ok();
+    }
+
+    if let Some(body) = verified(bytes, BEFORE_SECOND_NAMES) {
+        return read_before::<BeforeSecondNamesSource>(body);
+    }
+
+    if let Some(body) = verified(bytes, BEFORE_WEB_SEEDS) {
+        return read_before::<BeforeWebSeedsSource>(body);
+    }
+
+    read_before::<BeforeSource>(verified(bytes, BEFORE)?)
+}
+
+fn read_before<'a, S: Deserialize<'a> + Into<Source>>(body: &'a [u8]) -> Option<Vec<Kept>> {
+    let before: Vec<KeptBefore<S>> = postcard::from_bytes(body).ok()?;
+
+    Some(before.into_iter().map(Kept::from).collect())
+}
+
+fn verified<'a>(bytes: &'a [u8], mark: &[u8; 8]) -> Option<&'a [u8]> {
+    let rest = bytes.strip_prefix(mark)?;
     let (sum, body) = rest.split_at_checked(4)?;
 
-    (crc32fast::hash(body).to_le_bytes() == *sum)
-        .then(|| postcard::from_bytes(body).ok())
-        .flatten()
+    (crc32fast::hash(body).to_le_bytes() == *sum).then_some(body)
+}
+
+#[derive(Deserialize, Serialize)]
+struct KeptBefore<S> {
+    id: u64,
+    source: S,
+    folder: PathBuf,
+    name: Option<String>,
+    clash: Clash,
+    checksum: Option<Checksum>,
+    matches: Option<bool>,
+    referrer: Option<String>,
+    limits: DownloadLimits,
+    files: Vec<Priority>,
+    may_leave_encryption: bool,
+    added: SystemTime,
+    path: Option<PathBuf>,
+    came_from: Option<Address>,
+    size: Option<u64>,
+    done: u64,
+    sent: u64,
+    can_go_on: bool,
+    stage: Stage,
+}
+
+impl<S: Into<Source>> From<KeptBefore<S>> for Kept {
+    fn from(before: KeptBefore<S>) -> Self {
+        Self {
+            id: before.id,
+            source: before.source.into(),
+            folder: before.folder,
+            name: before.name,
+            clash: before.clash,
+            checksum: before.checksum,
+            matches: before.matches,
+            referrer: before.referrer,
+            limits: before.limits,
+            files: before.files,
+            may_leave_encryption: before.may_leave_encryption,
+            added: before.added,
+            path: before.path,
+            came_from: before.came_from,
+            size: before.size,
+            done: before.done,
+            sent: before.sent,
+            can_go_on: before.can_go_on,
+            stage: before.stage,
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct BeforeSecondNamesMagnet {
+    name: Option<String>,
+    info_hash: InfoHash,
+    trackers: Vec<String>,
+    people: Vec<String>,
+    web_seeds: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+enum BeforeSecondNamesSource {
+    Link(Link),
+    Magnet(BeforeSecondNamesMagnet),
+    Torrent(Torrent),
+}
+
+#[derive(Deserialize, Serialize)]
+struct BeforeMagnet {
+    name: Option<String>,
+    info_hash: InfoHash,
+    trackers: Vec<String>,
+    people: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+enum BeforeWebSeedsSource {
+    Link(Link),
+    Magnet(BeforeMagnet),
+    Torrent(Torrent),
+}
+
+#[derive(Deserialize, Serialize)]
+struct BeforeLink {
+    address: Address,
+    mirrors: Vec<Address>,
+    name: Option<String>,
+    size: Option<u64>,
+    checksum: Option<Checksum>,
+}
+
+#[derive(Deserialize, Serialize)]
+enum BeforeSource {
+    Link(BeforeLink),
+    Magnet(BeforeMagnet),
+    Torrent(Torrent),
+}
+
+impl From<BeforeSecondNamesMagnet> for Magnet {
+    fn from(before: BeforeSecondNamesMagnet) -> Self {
+        Self {
+            name: before.name,
+            identity: Identity::First(before.info_hash),
+            trackers: before.trackers,
+            people: before.people,
+            web_seeds: before.web_seeds,
+        }
+    }
+}
+
+impl From<BeforeMagnet> for Magnet {
+    fn from(before: BeforeMagnet) -> Self {
+        Self {
+            name: before.name,
+            identity: Identity::First(before.info_hash),
+            trackers: before.trackers,
+            people: before.people,
+            web_seeds: Vec::new(),
+        }
+    }
+}
+
+impl From<BeforeLink> for Link {
+    fn from(before: BeforeLink) -> Self {
+        Self {
+            address: before.address,
+            mirrors: before.mirrors,
+            name: before.name,
+            size: before.size,
+            checksum: before.checksum,
+            pieces: None,
+        }
+    }
+}
+
+impl From<BeforeSecondNamesSource> for Source {
+    fn from(before: BeforeSecondNamesSource) -> Self {
+        match before {
+            BeforeSecondNamesSource::Link(link) => Self::Link(link),
+            BeforeSecondNamesSource::Magnet(magnet) => Self::Magnet(magnet.into()),
+            BeforeSecondNamesSource::Torrent(torrent) => Self::Torrent(torrent),
+        }
+    }
+}
+
+impl From<BeforeWebSeedsSource> for Source {
+    fn from(before: BeforeWebSeedsSource) -> Self {
+        match before {
+            BeforeWebSeedsSource::Link(link) => Self::Link(link),
+            BeforeWebSeedsSource::Magnet(magnet) => Self::Magnet(magnet.into()),
+            BeforeWebSeedsSource::Torrent(torrent) => Self::Torrent(torrent),
+        }
+    }
+}
+
+impl From<BeforeSource> for Source {
+    fn from(before: BeforeSource) -> Self {
+        match before {
+            BeforeSource::Link(link) => Self::Link(link.into()),
+            BeforeSource::Magnet(magnet) => Self::Magnet(magnet.into()),
+            BeforeSource::Torrent(torrent) => Self::Torrent(torrent),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_download_list_written_before_pieces_existed_still_loads() {
+        let address = Address::read("https://a.example/atlas.iso").expect("an address");
+        let mirror = Address::read("https://b.example/atlas.iso").expect("a mirror");
+        let checksum = Checksum::read(&"a".repeat(64)).expect("a checksum");
+
+        let old = vec![KeptBefore {
+            id: 7,
+            source: BeforeSource::Link(BeforeLink {
+                address: address.clone(),
+                mirrors: vec![mirror.clone()],
+                name: Some("atlas.iso".to_owned()),
+                size: Some(4096),
+                checksum: Some(checksum.clone()),
+            }),
+            folder: PathBuf::from("/tmp/downloads"),
+            name: Some("atlas.iso".to_owned()),
+            clash: Clash::AddNumber,
+            checksum: Some(checksum.clone()),
+            matches: None,
+            referrer: None,
+            limits: DownloadLimits::default(),
+            files: Vec::new(),
+            may_leave_encryption: false,
+            added: SystemTime::UNIX_EPOCH,
+            path: Some(PathBuf::from("/tmp/downloads/atlas.iso")),
+            came_from: Some(address.clone()),
+            size: Some(4096),
+            done: 1024,
+            sent: 0,
+            can_go_on: true,
+            stage: Stage::Paused,
+        }];
+        let body = postcard::to_stdvec(&old).expect("encoded");
+        let mut bytes = BEFORE.to_vec();
+
+        bytes.extend_from_slice(&crc32fast::hash(&body).to_le_bytes());
+        bytes.extend_from_slice(&body);
+
+        let loaded = read(&bytes).expect("loaded");
+
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].id, 7);
+        assert_eq!(loaded[0].done, 1024);
+        assert_eq!(loaded[0].stage, Stage::Paused);
+        assert_eq!(
+            loaded[0].source,
+            Source::Link(Link {
+                address,
+                mirrors: vec![mirror],
+                name: Some("atlas.iso".to_owned()),
+                size: Some(4096),
+                checksum: Some(checksum),
+                pieces: None,
+            })
+        );
+    }
+
+    #[test]
+    fn a_download_list_written_before_web_seeds_existed_still_loads() {
+        let old = vec![KeptBefore {
+            id: 9,
+            source: BeforeWebSeedsSource::Magnet(BeforeMagnet {
+                name: Some("Atlas".to_owned()),
+                info_hash: [3; 20],
+                trackers: vec!["http://t.example/announce".to_owned()],
+                people: Vec::new(),
+            }),
+            folder: PathBuf::from("/tmp/downloads"),
+            name: None,
+            clash: Clash::AddNumber,
+            checksum: None,
+            matches: None,
+            referrer: None,
+            limits: DownloadLimits::default(),
+            files: Vec::new(),
+            may_leave_encryption: false,
+            added: SystemTime::UNIX_EPOCH,
+            path: None,
+            came_from: None,
+            size: None,
+            done: 0,
+            sent: 0,
+            can_go_on: false,
+            stage: Stage::Paused,
+        }];
+        let body = postcard::to_stdvec(&old).expect("encoded");
+        let mut bytes = BEFORE_WEB_SEEDS.to_vec();
+
+        bytes.extend_from_slice(&crc32fast::hash(&body).to_le_bytes());
+        bytes.extend_from_slice(&body);
+
+        let loaded = read(&bytes).expect("loaded");
+
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].id, 9);
+        assert_eq!(
+            loaded[0].source,
+            Source::Magnet(Magnet {
+                name: Some("Atlas".to_owned()),
+                identity: Identity::First([3; 20]),
+                trackers: vec!["http://t.example/announce".to_owned()],
+                people: Vec::new(),
+                web_seeds: Vec::new(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_download_list_written_before_second_names_existed_still_loads_whole() {
+        let loaded = read(include_bytes!("../tests/lists/fetched3")).expect("loaded");
+        let links: Vec<String> = loaded.iter().map(|kept| kept.source.to_string()).collect();
+
+        assert_eq!(
+            loaded.iter().map(|kept| kept.id).collect::<Vec<_>>(),
+            [1, 2, 3, 4]
+        );
+        assert!(loaded.iter().all(|kept| kept.done == 131_072
+            && kept.sent == 9
+            && kept.files == [Priority::Usual]
+            && kept.stage == Stage::Paused));
+        assert_eq!(
+            links[..2],
+            [
+                "https://a.example/atlas.iso",
+                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Atlas\
+                 &tr=http%3A%2F%2Ft.example%2Fannounce&ws=http%3A%2F%2Fw.example%2F",
+            ]
+        );
+        assert!(links[2].starts_with(
+            "magnet:?xt=urn:btih:6c68c1bcc24c65b6fef4724d8234b67e0e9ac6a4\
+             &xt=urn:btmh:1220108ac2c3718ce722e6896edc56c4afa98f1d711ecaace7aad74fca418ebd03de&"
+        ));
+        assert!(links[3].starts_with("magnet:?xt=urn:btih:"));
+        assert!(!links[3].contains("btmh"));
+    }
+
+    #[test]
+    fn a_download_list_keeps_torrents_and_magnets_of_version_two() {
+        let mut kept = read(include_bytes!("../tests/lists/fetched3")).expect("loaded");
+        let torrent = Source::torrent(include_bytes!("../tests/torrents/v2_only.torrent"))
+            .expect("a torrent");
+        let magnet = Source::read(&torrent.to_string()).expect("a magnet");
+        let path = std::env::temp_dir().join(format!("fetching-list-{}", std::process::id()));
+
+        kept[0].source = torrent;
+        kept[1].source = magnet;
+        write(&path, &kept);
+
+        let loaded = read(&std::fs::read(&path).expect("written")).expect("loaded");
+
+        assert_eq!(loaded, kept);
+
+        std::fs::remove_file(path).expect("removed");
+    }
 }

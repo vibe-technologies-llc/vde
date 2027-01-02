@@ -18,6 +18,7 @@ pub struct Asker {
     pub name: String,
     pub process: Option<Process>,
     pub program: String,
+    pub runtime: Option<String>,
     pub is_ours: bool,
 }
 
@@ -782,15 +783,27 @@ impl Safe {
             return Ok(());
         }
 
+        let mut taken_over = Vec::new();
+
         for place in places {
-            self.content_mut(&place.ring)?
-                .item_mut(place.item)?
-                .readers
-                .insert(asker.program.clone(), now());
+            let item = self.content_mut(&place.ring)?.item_mut(place.item)?;
+
+            if asker.runtime.as_ref() == Some(&item.by) {
+                item.readers.remove(&item.by);
+                item.by.clone_from(&asker.program);
+                taken_over.push(place.clone());
+            } else {
+                item.readers.insert(asker.program.clone(), now());
+            }
         }
 
         self.is_unsaved = true;
         self.saves()?;
+
+        for place in taken_over {
+            self.tells(News::Changed(place));
+        }
+
         self.tells(News::Else);
         Ok(())
     }
@@ -1149,6 +1162,7 @@ mod tests {
             name: format!(":1.{}", program.len()),
             process: None,
             program: program.to_owned(),
+            runtime: None,
             is_ours: false,
         }
     }
@@ -1363,6 +1377,7 @@ mod tests {
             name: name.to_owned(),
             process,
             program: "other".to_owned(),
+            runtime: None,
             is_ours: false,
         };
 
@@ -1448,6 +1463,7 @@ mod tests {
             name: name.to_owned(),
             process: None,
             program: UNKNOWN_PROGRAM.to_owned(),
+            runtime: None,
             is_ours: false,
         };
         let (first, second) = (comes(":1.1"), comes(":1.2"));
@@ -1800,6 +1816,180 @@ mod tests {
                 .len(),
             1
         );
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    const ELECTRON: &str = "/usr/lib/electron43/electron";
+    const MAIL: &str = "script:/usr/lib/mail/app.asar";
+    const CHAT: &str = "script:/usr/lib/chat/app.asar";
+
+    fn on_electron(program: &str) -> Asker {
+        Asker {
+            name: format!(":2.{program}"),
+            runtime: Some(ELECTRON.to_owned()),
+            ..asker(program)
+        }
+    }
+
+    #[test]
+    fn two_apps_on_one_runtime_do_not_read_what_the_other_kept() {
+        let path = at("runtime-apart");
+        let mut safe = Safe::at(path.clone()).unwrap();
+        let (mail, chat) = (on_electron(MAIL), on_electron(CHAT));
+
+        opens(&mut safe, "open", true).unwrap();
+
+        let of_mail = safe.keeps(USUAL, item("ada", MAIL), true, &mail).unwrap();
+        let of_chat = safe.keeps(USUAL, item("ben", CHAT), true, &chat).unwrap();
+
+        assert!(safe.reads(&of_mail, &mail).is_ok());
+        assert!(safe.reads(&of_chat, &chat).is_ok());
+        assert!(matches!(safe.reads(&of_mail, &chat), Err(Refusal::MustAsk)));
+        assert!(matches!(safe.reads(&of_chat, &mail), Err(Refusal::MustAsk)));
+
+        safe.is_always_read_by(std::slice::from_ref(&of_mail), &chat)
+            .unwrap();
+
+        assert_eq!(safe.item(&of_mail).unwrap().by, MAIL);
+        assert!(safe.reads(&of_mail, &chat).is_ok());
+        assert!(safe.reads(&of_mail, &mail).is_ok());
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn what_a_runtime_kept_becomes_the_askers_only_once_it_may_always_read_it() {
+        let path = at("runtime-kept");
+        let mut safe = Safe::at(path.clone()).unwrap();
+        let runtime = asker(ELECTRON);
+        let (mail, chat) = (on_electron(MAIL), on_electron(CHAT));
+
+        opens(&mut safe, "open", true).unwrap();
+
+        let mut kept = item("ada", ELECTRON);
+
+        kept.readers.insert(ELECTRON.to_owned(), 1);
+
+        let place = safe.keeps(USUAL, kept, true, &runtime).unwrap();
+        let places = std::slice::from_ref(&place);
+
+        safe.rules(|content| {
+            content.rules.insert(ELECTRON.to_owned(), Rule::Always);
+        })
+        .unwrap();
+
+        assert!(matches!(safe.reads(&place, &mail), Err(Refusal::MustAsk)));
+
+        safe.was_answered(places, Doing::Reads, &mail, true);
+
+        assert!(safe.reads(&place, &mail).is_ok());
+        assert_eq!(safe.item(&place).unwrap().by, ELECTRON);
+
+        safe.is_gone(&mail.name);
+
+        assert!(matches!(safe.reads(&place, &mail), Err(Refusal::MustAsk)));
+
+        safe.was_answered(places, Doing::Reads, &mail, false);
+
+        assert!(matches!(safe.reads(&place, &mail), Err(Refusal::Never)));
+        assert_eq!(safe.item(&place).unwrap().by, ELECTRON);
+
+        safe.is_gone(&mail.name);
+
+        safe.is_always_read_by(places, &mail).unwrap();
+
+        let item = safe.item(&place).unwrap();
+
+        assert_eq!(item.by, MAIL);
+        assert!(!item.readers.contains_key(ELECTRON));
+        assert!(!item.readers.contains_key(MAIL));
+        assert!(safe.reads(&place, &mail).is_ok());
+        assert!(safe.may_do(&place, Doing::Changes, &mail).is_ok());
+        assert!(safe.may_do(&place, Doing::Deletes, &mail).is_ok());
+        assert!(matches!(safe.reads(&place, &chat), Err(Refusal::MustAsk)));
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn only_what_was_kept_by_the_runtime_the_asker_runs_on_goes_over() {
+        let path = at("runtime-other");
+        let mut safe = Safe::at(path.clone()).unwrap();
+        let (mail, git) = (on_electron(MAIL), asker("/usr/bin/git"));
+
+        opens(&mut safe, "open", true).unwrap();
+
+        let of_git = safe
+            .keeps(USUAL, item("ada", &git.program), true, &git)
+            .unwrap();
+        let of_another_electron = safe
+            .keeps(
+                USUAL,
+                item("ben", "/usr/lib/electron42/electron"),
+                true,
+                &git,
+            )
+            .unwrap();
+
+        safe.is_always_read_by(&[of_git.clone(), of_another_electron.clone()], &mail)
+            .unwrap();
+
+        assert_eq!(safe.item(&of_git).unwrap().by, git.program);
+        assert_eq!(
+            safe.item(&of_another_electron).unwrap().by,
+            "/usr/lib/electron42/electron"
+        );
+        assert!(safe.item(&of_git).unwrap().readers.contains_key(MAIL));
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_keyring_of_before_opens_with_all_it_held_under_the_runtimes_name() {
+        let path = at("runtime-before");
+        let mut safe = Safe::at(path.clone()).unwrap();
+        let runtime = asker(ELECTRON);
+
+        opens(&mut safe, "open", true).unwrap();
+
+        for user in ["ada", "ben"] {
+            safe.keeps(USUAL, item(user, ELECTRON), true, &runtime)
+                .unwrap();
+        }
+
+        safe.rules(|content| {
+            content.rules.insert(ELECTRON.to_owned(), Rule::Never);
+        })
+        .unwrap();
+        safe.closes().unwrap();
+
+        drop(safe);
+
+        let mut safe = Safe::at(path.clone()).unwrap();
+
+        opens(&mut safe, "open", true).unwrap();
+
+        let listed = safe.listed().unwrap();
+
+        assert_eq!(listed.rules.get(ELECTRON), Some(&Rule::Never));
+        assert_eq!(
+            listed
+                .rings
+                .iter()
+                .flat_map(|ring| &ring.items)
+                .filter(|item| item.by == ELECTRON)
+                .count(),
+            2
+        );
+
+        for place in safe.with_all(&wanted("ada")) {
+            assert!(matches!(
+                safe.reads(&place, &on_electron(MAIL)),
+                Err(Refusal::MustAsk)
+            ));
+            assert!(matches!(safe.reads(&place, &runtime), Err(Refusal::Never)));
+        }
 
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }

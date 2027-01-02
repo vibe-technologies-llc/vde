@@ -1,19 +1,14 @@
 use crate::{
-    code::{closed_by_a_line, number, variable},
-    cursor::{Cursor, begins_a_word, is_of_a_word},
+    code::{closed_by_a_line, number, variable_that_may_go_on},
+    cursor::{Cursor, Run, Word, begins_a_word, is_of_a_word},
     language::Language,
-    scan::{Frame, Kind, push},
+    scan::{Frame, Kind, MOST_FRAMES, push},
 };
 
 const SINGLE: u8 = 0;
 const DOUBLE: u8 = 1;
 const BACKTICK: u8 = 2;
 const WITH_ESCAPES: u8 = 3;
-
-struct Line {
-    is_at_a_command: bool,
-    queued: Vec<Frame>,
-}
 
 pub(crate) fn scan(
     language: Language,
@@ -31,25 +26,34 @@ pub(crate) fn scan_from(
     base: usize,
     is_at_a_command: bool,
 ) {
-    let mut line = Line {
-        is_at_a_command,
-        queued: Vec::new(),
-    };
+    if !cursor.is_resumed() {
+        cursor.carried.is_at_a_command = is_at_a_command;
+    }
 
-    while !cursor.is_done() {
+    while !cursor.is_far_enough() {
         match frames.get(base..).and_then(<[Frame]>::last) {
-            Some(&Frame::Quoted { quote, .. }) => {
-                quoted(language, quote, cursor, frames, &mut line)
-            }
-
+            Some(&Frame::Quoted { quote, .. }) => quoted(language, quote, cursor, frames),
             Some(Frame::ClosedByALine { .. }) => closed_by_a_line(cursor, frames),
-            _ => code(language, cursor, frames, base, &mut line),
+            _ => code(language, cursor, frames, base),
         }
     }
 
-    for frame in line.queued.into_iter().rev() {
-        push(frames, frame);
+    if cursor.is_at_the_end_of_the_line() {
+        for frame in std::mem::take(&mut cursor.carried.line.queued)
+            .into_iter()
+            .rev()
+        {
+            push(frames, frame);
+        }
     }
+}
+
+fn queue(queued: &mut Vec<Frame>, frame: Frame) {
+    if queued.len() == MOST_FRAMES {
+        queued.remove(0);
+    }
+
+    queued.push(frame);
 }
 
 pub(crate) fn heredoc_end(text: &str) -> Option<(usize, &str, bool)> {
@@ -87,7 +91,7 @@ fn open(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, quote: u8, length: usi
     cursor.paint_next(length, Kind::String);
 }
 
-fn substitution(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, line: &mut Line) -> bool {
+fn substitution(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>) -> bool {
     let (length, depth) = if cursor.starts_with("$((") {
         (3, 2)
     } else if cursor.starts_with("$(") {
@@ -105,17 +109,11 @@ fn substitution(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, line: &mut Lin
         },
     );
     cursor.paint_next(length, Kind::Escape);
-    line.is_at_a_command = depth == 1;
+    cursor.carried.is_at_a_command = depth == 1;
     true
 }
 
-fn quoted(
-    language: Language,
-    quote: u8,
-    cursor: &mut Cursor<'_>,
-    frames: &mut Vec<Frame>,
-    line: &mut Line,
-) {
+fn quoted(language: Language, quote: u8, cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>) {
     let mut from = cursor.at;
     let escapes = language == Language::Fish || quote != SINGLE;
     let close = match quote {
@@ -124,7 +122,7 @@ fn quoted(
         _ => b'`',
     };
 
-    while let Some(byte) = cursor.byte() {
+    while let Some(byte) = cursor.byte().filter(|_| !cursor.is_far_enough()) {
         if byte == b'\\' && escapes {
             cursor.paint(from, Kind::String);
 
@@ -142,11 +140,11 @@ fn quoted(
         } else if byte == b'$' && quote == DOUBLE {
             cursor.paint(from, Kind::String);
 
-            if substitution(cursor, frames, line) {
+            if substitution(cursor, frames) {
                 return;
             }
 
-            variable(cursor);
+            variable_that_may_go_on(cursor);
             from = cursor.at;
         } else {
             cursor.skip_letter();
@@ -192,13 +190,7 @@ fn leads_to_a_command(word: &str) -> bool {
     )
 }
 
-fn code(
-    language: Language,
-    cursor: &mut Cursor<'_>,
-    frames: &mut Vec<Frame>,
-    base: usize,
-    line: &mut Line,
-) {
+fn code(language: Language, cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize) {
     let Some(byte) = cursor.byte() else {
         return;
     };
@@ -227,9 +219,9 @@ fn code(
         b'$' if cursor.starts_with("$'") => open(cursor, frames, WITH_ESCAPES, 2),
 
         b'$' => {
-            if !substitution(cursor, frames, line) {
-                variable(cursor);
-                line.is_at_a_command = false;
+            if !substitution(cursor, frames) {
+                variable_that_may_go_on(cursor);
+                cursor.carried.is_at_a_command = false;
             }
         }
 
@@ -242,12 +234,15 @@ fn code(
 
             match heredoc_end(after.trim_start()) {
                 Some((length, end, is_as_written)) => {
-                    line.queued.push(Frame::ClosedByALine {
-                        end: end.into(),
-                        kind: Kind::String,
-                        may_be_indented: strips > 0,
-                        has_holes: !is_as_written,
-                    });
+                    queue(
+                        &mut cursor.carried.line.queued,
+                        Frame::ClosedByALine {
+                            end: end.into(),
+                            kind: Kind::String,
+                            may_be_indented: strips > 0,
+                            has_holes: !is_as_written,
+                        },
+                    );
                     cursor.paint_next(2 + strips + blanks, Kind::Operator);
                     cursor.paint_next(length, Kind::String);
                 }
@@ -272,56 +267,74 @@ fn code(
                     if *depth == 0 {
                         frames.pop();
                         cursor.paint_next(1, Kind::Escape);
-                        line.is_at_a_command = false;
+                        cursor.carried.is_at_a_command = false;
                         return;
                     }
                 }
             }
 
             if !matches!(byte, b'<' | b'>' | b'=') {
-                line.is_at_a_command = true;
+                cursor.carried.is_at_a_command = true;
             }
 
             cursor.paint_next(1, Kind::Operator);
         }
 
-        _ => word(language, cursor, line),
+        _ => word(language, cursor),
     }
 }
 
-fn word(language: Language, cursor: &mut Cursor<'_>, line: &mut Line) {
+fn word(language: Language, cursor: &mut Cursor<'_>) {
     let from = cursor.at;
     let is_assigned = cursor.before() == Some(b'=');
-    let word =
-        cursor.skip_while(|letter| !letter.is_whitespace() && !"'\"`$;&|()<>\\=".contains(letter));
+    let word = &cursor.rest()[..Word::Argument.length_in(cursor.rest())];
 
     if word.is_empty() {
         cursor.skip_letter();
         return;
     }
 
+    cursor.at += word.len();
+
+    let is_cut_short = cursor.is_done() && cursor.is_cut();
+    let is_at_a_command = cursor.carried.is_at_a_command;
     let is_a_name = word.starts_with(begins_a_word) && word.chars().all(is_of_a_word);
-    let assigns = line.is_at_a_command
+
+    let assigns = is_at_a_command
         && language == Language::Shell
         && is_a_name
         && (cursor.byte() == Some(b'=') || cursor.starts_with("+="));
 
-    if assigns {
-        cursor.paint(from, Kind::Key);
+    let kind = if assigns {
+        Some(Kind::Key)
     } else if is_a_keyword(language, word) {
-        cursor.paint(from, Kind::Keyword);
-        line.is_at_a_command = leads_to_a_command(word);
+        cursor.carried.is_at_a_command = leads_to_a_command(word);
+        Some(Kind::Keyword)
     } else if word.bytes().all(|byte| byte.is_ascii_digit()) {
-        cursor.at = from;
-        number(cursor);
-    } else if word.starts_with('-') {
-        cursor.paint(from, Kind::Attribute);
-        line.is_at_a_command = false;
-    } else if line.is_at_a_command && !is_assigned {
-        if !matches!(word, "[" | "]" | "{" | "}") {
-            cursor.paint(from, Kind::Function);
+        if !is_cut_short {
+            cursor.at = from;
+            number(cursor);
+            return;
         }
 
-        line.is_at_a_command = false;
+        Some(Kind::Number)
+    } else if word.starts_with('-') {
+        cursor.carried.is_at_a_command = false;
+        Some(Kind::Attribute)
+    } else if is_at_a_command && !is_assigned {
+        cursor.carried.is_at_a_command = false;
+        (!matches!(word, "[" | "]" | "{" | "}")).then_some(Kind::Function)
+    } else {
+        None
+    };
+
+    if is_cut_short {
+        cursor.at = from;
+        cursor.run(Run::Word {
+            of: Word::Argument,
+            kind,
+        });
+    } else if let Some(kind) = kind {
+        cursor.paint(from, kind);
     }
 }

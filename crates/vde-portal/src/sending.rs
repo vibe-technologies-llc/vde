@@ -2,7 +2,7 @@ use std::{collections::HashMap, os::unix::net::UnixStream, sync::Arc};
 
 use vde_config::{InputCapture as Kept, Settings};
 use vde_core::Rect;
-use vde_wayland::{AskedElsewhere, Elsewhere, FromElsewhere};
+use vde_wayland::{AskedElsewhere, Elsewhere, FromElsewhere, SharedClipboard};
 use vde_work::{Asked, Sharing};
 use zbus::{
     Connection, ObjectPath, ObjectServer, OwnedObjectPath, OwnedVariant, Variant, block_on, fdo,
@@ -11,6 +11,7 @@ use zbus::{
 
 use crate::{
     asker::is_the_portal,
+    controlling::reached_clipboard,
     files::{self, Options, Results},
     remote::{Ending, Stopped},
     sent::{Sent, Told, Zones},
@@ -38,6 +39,7 @@ struct Granted {
     news: Vec<FromElsewhere>,
     capabilities: u32,
     is_kept: bool,
+    clipboard: Option<SharedClipboard>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -55,6 +57,18 @@ enum Untaken {
 pub struct InputCapture(pub Arc<Sessions>);
 
 impl Sending {
+    pub const fn is_started(&self) -> bool {
+        self.is_started
+    }
+
+    #[cfg(test)]
+    pub fn started() -> Self {
+        Self {
+            is_started: true,
+            ..Self::default()
+        }
+    }
+
     fn is_no_longer_allowed(&self, kept: &Kept) -> bool {
         match kept.programs.get(&self.program) {
             Some(may) => !may,
@@ -118,7 +132,11 @@ impl Sessions {
             news,
             capabilities,
             is_kept,
+            clipboard,
         } = granted;
+        let carried =
+            clipboard.and_then(|clipboard| self.carries_the_clipboard(&session, clipboard, &bus));
+        let is_carried = carried.is_some();
         let (tells_over, named) = (bus.clone(), session.clone());
         let (sessions, closes_over, closed) = (Arc::clone(self), bus, session.clone());
 
@@ -143,20 +161,21 @@ impl Sessions {
 
         let mut open = self.0.lock();
 
-        let Some(sending) = open
-            .get_mut(&session)
-            .and_then(|session| session.sending.as_mut())
-        else {
+        let Some(session) = open.get_mut(&session) else {
+            return Ok(None);
+        };
+        let Some(sending) = session.sending.as_mut() else {
             return Ok(None);
         };
 
+        session.clipboard.carries(carried);
         sending.sent = Some(sent);
         sending.capabilities = capabilities;
         sending.is_kept = is_kept;
 
         Ok(Some(HashMap::from([
             ("capabilities", Variant::from(capabilities)),
-            ("clipboard_enabled", Variant::from(false)),
+            ("clipboard_enabled", Variant::from(is_carried)),
         ])))
     }
 
@@ -211,8 +230,9 @@ impl Sessions {
             return (Answered::Failed as u32, Results::new());
         }
 
+        let wants_the_clipboard = self.wants_the_clipboard(&session);
         let done = done_in_turn(server, handle, move |asked| {
-            taken(&program, capabilities, asked)
+            taken(&program, (capabilities, wants_the_clipboard), asked)
         });
         let done = match done.await {
             Ok(Some(granted)) => {
@@ -512,21 +532,29 @@ fn title(program: &str) -> String {
     }
 }
 
-fn taken(program: &str, capabilities: u32, asked: &Asked) -> Result<Option<Granted>, Untaken> {
+fn taken(
+    program: &str,
+    (capabilities, wants_the_clipboard): (u32, bool),
+    asked: &Asked,
+) -> Result<Option<Granted>, Untaken> {
     let settings = Settings::load().unwrap_or_default();
     let kept = settings.input_capture.programs.get(program).copied();
     let kept = kept.filter(|_| !program.is_empty());
 
-    let is_kept = match kept {
-        Some(false) => return Ok(None),
-        Some(true) => true,
+    let said_of_the_clipboard = settings.input_capture.clipboard.get(program).copied();
+    let is_said = !wants_the_clipboard || said_of_the_clipboard.is_some();
 
-        None => {
+    let (is_kept, gives_the_clipboard) = match kept {
+        Some(false) => return Ok(None),
+        Some(true) if is_said => (true, said_of_the_clipboard == Some(true)),
+
+        _ => {
             let answer = Sharing {
                 title: title(program),
                 program: program.to_owned(),
                 can_be_remembered: !program.is_empty(),
                 sends: capabilities,
+                wants_the_clipboard,
                 ..Sharing::default()
             }
             .put(asked)?;
@@ -535,7 +563,10 @@ fn taken(program: &str, capabilities: u32, asked: &Asked) -> Result<Option<Grant
                 return Ok(None);
             };
 
-            answer.is_remembered && !program.is_empty()
+            (
+                answer.is_remembered && !program.is_empty(),
+                answer.has_the_clipboard,
+            )
         }
     };
 
@@ -550,12 +581,17 @@ fn taken(program: &str, capabilities: u32, asked: &Asked) -> Result<Option<Grant
         return Err(Untaken::TurnedAway);
     }
 
-    if is_kept && kept.is_none() {
+    if is_kept && (kept.is_none() || !is_said) {
         let changed = Settings::change(|settings| {
-            settings
-                .input_capture
-                .programs
-                .insert(program.to_owned(), true);
+            let kept = &mut settings.input_capture;
+
+            kept.programs.insert(program.to_owned(), true);
+            kept.clipboard.remove(program);
+
+            if wants_the_clipboard {
+                kept.clipboard
+                    .insert(program.to_owned(), gives_the_clipboard);
+            }
         });
 
         if let Err(error) = changed {
@@ -568,6 +604,9 @@ fn taken(program: &str, capabilities: u32, asked: &Asked) -> Result<Option<Grant
         news,
         capabilities,
         is_kept,
+        clipboard: (wants_the_clipboard && gives_the_clipboard)
+            .then(reached_clipboard)
+            .flatten(),
     }))
 }
 

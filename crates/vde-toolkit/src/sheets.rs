@@ -265,7 +265,7 @@ mod tests {
                     Shape::Text {
                         x: 56.0,
                         y: 48.0,
-                        text: "Photographs".to_owned(),
+                        text: "Photographs".into(),
                         size: Written::Large,
                         tint: Tint::solid(Rgb::new(0xff, 0xff, 0xff)),
                         behind: Rgb::new(0x16, 0x18, 0x1d),

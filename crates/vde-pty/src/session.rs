@@ -438,8 +438,12 @@ impl Session {
     }
 
     pub fn code_it_ended_with(&self, within: Duration) -> Option<i32> {
+        self.status_it_ended_with(within)?.code()
+    }
+
+    pub fn status_it_ended_with(&self, within: Duration) -> Option<ExitStatus> {
         match &*self.child.lock() {
-            Kept::Ended(status) => return status.code(),
+            Kept::Ended(status) => return Some(*status),
             Kept::Left => return None,
             Kept::Live(_) => {}
         }
@@ -455,14 +459,14 @@ impl Session {
 
         let Kept::Live(child) = &mut *kept else {
             return match &*kept {
-                Kept::Ended(status) => status.code(),
+                Kept::Ended(status) => Some(*status),
                 Kept::Left | Kept::Live(_) => None,
             };
         };
         let status = child.try_wait().ok()??;
 
         *kept = Kept::Ended(status);
-        status.code()
+        Some(status)
     }
 
     fn wake(&self) {

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-exclude = ["vendor"]
+exclude = ["phones", "vendor"]
 members = [
     "crates/vde-afar",
     "crates/vde-aloud",
@@ -29,6 +29,7 @@ members = [
     "crates/vde-edid",
     "crates/vde-editor",
     "crates/vde-emoji",
+    "crates/vde-faces",
     "crates/vde-fetch",
     "crates/vde-fetching",
     "crates/vde-fido",
@@ -38,6 +39,7 @@ members = [
     "crates/vde-greet",
     "crates/vde-greeter",
     "crates/vde-helper",
+    "crates/vde-holds",
     "crates/vde-input",
     "crates/vde-keyring",
     "crates/vde-kin",
@@ -54,6 +56,7 @@ members = [
     "crates/vde-picture",
     "crates/vde-pointers",
     "crates/vde-portal",
+    "crates/vde-printing",
     "crates/vde-programs",
     "crates/vde-protocol",
     "crates/vde-pty",
@@ -64,9 +67,11 @@ members = [
     "crates/vde-seat",
     "crates/vde-secrets",
     "crates/vde-secrets-client",
+    "crates/vde-seeing",
     "crates/vde-session",
     "crates/vde-shares",
     "crates/vde-shot",
+    "crates/vde-sky",
     "crates/vde-settings",
     "crates/vde-space",
     "crates/vde-sqlite",
@@ -77,9 +82,11 @@ members = [
     "crates/vde-syntax",
     "crates/vde-tasks",
     "crates/vde-terminal",
+    "crates/vde-tether",
     "crates/vde-text",
     "crates/vde-theme",
     "crates/vde-toolkit",
+    "crates/vde-traffic",
     "crates/vde-vault",
     "crates/vde-view",
     "crates/vde-vk",
@@ -110,9 +117,11 @@ result_large_err = "deny"
 disallowed_types = "deny"
 
 [workspace.dependencies]
+allocation-counter = { version = "0.8.1", default-features = false }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 aes = { version = "0.9.4", default-features = false, features = ["zeroize"] }
 ash = { version = "0.38.0", default-features = false, features = ["loaded", "std"] }
+aya = { version = "0.16.0", default-features = false }
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 bitflags = { version = "2.13.4", default-features = false }
 blake3 = { version = "1.8.9", default-features = false, features = ["pure"] }
@@ -132,6 +141,11 @@ clap = {
 cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash"] }
 crc32fast = { version = "1.5.6", default-features = false, features = ["std"] }
 crypto-bigint = { version = "0.7.12", default-features = false, features = ["zeroize"] }
+curve25519-dalek = {
+    version = "5.1.1",
+    default-features = false,
+    features = ["alloc", "precomputed-tables", "zeroize"]
+}
 drm = { version = "0.15.0", default-features = false }
 drm-ffi = { version = "0.9.1", default-features = false }
 encoding_rs = { version = "0.8.44", default-features = false, features = ["alloc"] }
@@ -158,8 +172,10 @@ kbvm = { version = "0.2.0", default-features = false }
 kwallet-parser = { version = "0.7.3", default-features = false }
 lewton = { version = "0.10.2", default-features = false, features = ["ogg"] }
 libc = { version = "0.2.192", default-features = false }
+object = { version = "0.40.0", default-features = false, features = ["elf", "write_core"] }
 opus-pure = "0.2.7"
 p256 = { version = "0.14.0", default-features = false, features = ["ecdh", "ecdsa"] }
+lz4_flex = { version = "1.0.1", default-features = false, features = ["alloc"] }
 lzma-rust2 = {
     version = "0.27.0",
     default-features = false,
@@ -172,6 +188,8 @@ png = { version = "0.18.1", default-features = false }
 pure-rust-locales = "0.8.2"
 pty-process = { version = "0.5.4", default-features = false }
 pulseaudio = { version = "0.3.2", default-features = false }
+qrcodegen = "1.8.0"
+read-fonts = { version = "0.47.0", default-features = false, features = ["std"] }
 regex = {
     version = "1.13.2",
     default-features = false,
@@ -179,6 +197,7 @@ regex = {
 }
 resvg = { version = "0.51.0", default-features = false }
 roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
+rqrr = { version = "0.12.0", default-features = false, features = ["std"] }
 rustix = {
     version = "1.1.7",
     default-features = false,
@@ -211,8 +230,20 @@ sha1 = { version = "0.11.0", default-features = false, features = ["zeroize"] }
 sha2 = { version = "0.11.3", default-features = false }
 signal-hook = { version = "0.4.7", default-features = false }
 simdutf8 = { version = "0.1.5", default-features = false, features = ["std"] }
+skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
 smb2 = { version = "0.46.2", default-features = false, features = ["smol"] }
 smol = { version = "2.0.2", default-features = false }
+snow = {
+    version = "0.10.3",
+    default-features = false,
+    features = [
+        "std",
+        "use-blake2",
+        "use-chacha20poly1305",
+        "use-curve25519",
+        "use-getrandom"
+    ]
+}
 thiserror = { version = "2.0.30", default-features = false, features = ["std"] }
 tokio = { version = "1.55.1", default-features = false }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
@@ -223,10 +254,12 @@ toml_edit = {
 }
 tracing = { version = "0.1.45", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["ansi", "fmt"] }
+unicode-blocks = { version = "0.1.11", default-features = false }
 unicode-normalization = { version = "0.1.26", default-features = false, features = ["std"] }
 unicode-segmentation = { version = "1.14.0", default-features = false }
 unicode-script = { version = "0.5.9", default-features = false }
 unicode-width = { version = "0.2.3", default-features = false }
+unicode_names2 = { version = "4.0.0", default-features = false }
 vde-apart = { version = "0.1.0", path = "crates/vde-apart" }
 vde-aloud = { version = "0.1.0", path = "crates/vde-aloud" }
 vde-buds = { version = "0.1.0", path = "crates/vde-buds" }
@@ -273,6 +306,7 @@ vde-syntax = { version = "0.1.0", path = "crates/vde-syntax" }
 vde-text = { version = "0.1.0", path = "crates/vde-text" }
 vde-theme = { version = "0.1.0", path = "crates/vde-theme" }
 vde-toolkit = { version = "0.1.0", path = "crates/vde-toolkit" }
+vde-traffic = { version = "0.1.0", path = "crates/vde-traffic" }
 vde-vault = { version = "0.1.0", path = "crates/vde-vault" }
 vde-vk = { version = "0.1.0", path = "crates/vde-vk" }
 vde-vt = { version = "0.1.0", path = "crates/vde-vt" }
@@ -293,6 +327,7 @@ wayland-protocols-plasma = { version = "0.3.12", default-features = false }
 wayland-protocols-wlr = { version = "0.3.12", default-features = false }
 wayland-scanner = { version = "0.31.11", default-features = false }
 wayland-server = { version = "0.31.14", default-features = false }
+write-fonts = { version = "0.56.0", default-features = false, features = ["tables"] }
 x11rb = {
     version = "0.14.0",
     default-features = false,
@@ -327,6 +362,9 @@ opt-level = 3
 opt-level = 2
 
 [profile.dev.package.vde-shot]
+opt-level = 2
+
+[profile.dev.package.vde-tether]
 opt-level = 2
 
 [profile.dev.package.vde-view]

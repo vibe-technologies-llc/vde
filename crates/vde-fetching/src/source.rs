@@ -1,4 +1,4 @@
-use std::{fmt, path::PathBuf, sync::Arc};
+use std::{fmt, ops::Range, path::PathBuf, sync::Arc};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
@@ -7,12 +7,14 @@ use thiserror::Error;
 use crate::{
     Address, Algorithm, Checksum, SignIn,
     address::percent_decoded,
-    checksum::to_hex,
+    checksum::{from_hex, to_hex},
     names::{name_from_address, safe_name},
-    torrent::metainfo::{InfoHash, Metainfo},
+    torrent::metainfo::{Identity, InfoHash, MOST_WEB_SEEDS, Metainfo, NotATorrent},
 };
 
 const MOST_MIRRORS: usize = 64;
+const SHA256_OF_32_BYTES: &str = "1220";
+pub(crate) const MOST_PIECES: usize = 65_536;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Source {
@@ -28,14 +30,23 @@ pub struct Link {
     pub name: Option<String>,
     pub size: Option<u64>,
     pub checksum: Option<Checksum>,
+    pub pieces: Option<Pieces>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Pieces {
+    pub algorithm: Algorithm,
+    pub length: u64,
+    pub sums: Vec<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Magnet {
     pub name: Option<String>,
-    pub(crate) info_hash: InfoHash,
+    pub(crate) identity: Identity,
     pub(crate) trackers: Vec<String>,
     pub(crate) people: Vec<String>,
+    pub(crate) web_seeds: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -58,8 +69,25 @@ pub enum NotASource {
     Magnet,
     #[error("the torrent cannot be read")]
     Torrent,
+    #[error("the torrent is of version {version}, which is not known")]
+    TorrentTooNew { version: u64 },
+    #[error("the two halves of the torrent do not describe the same files")]
+    TorrentHalvesDiffer,
+    #[error("the sums in the torrent contradict each other")]
+    TorrentSumsDiffer,
     #[error("the Metalink file cannot be read")]
     Metalink,
+}
+
+impl From<NotATorrent> for NotASource {
+    fn from(why: NotATorrent) -> Self {
+        match why {
+            NotATorrent::Unreadable => Self::Torrent,
+            NotATorrent::TooNew { version } => Self::TorrentTooNew { version },
+            NotATorrent::HalvesDiffer => Self::TorrentHalvesDiffer,
+            NotATorrent::OneRootForTwoSizes | NotATorrent::LayersDiffer => Self::TorrentSumsDiffer,
+        }
+    }
 }
 
 impl Source {
@@ -104,9 +132,9 @@ impl Source {
     }
 
     pub fn torrent(bytes: &[u8]) -> Result<Self, NotASource> {
-        Metainfo::read(bytes)
-            .map(|metainfo| Self::Torrent(Torrent(Arc::new(metainfo))))
-            .ok_or(NotASource::Torrent)
+        let metainfo = Metainfo::read(bytes)?;
+
+        Ok(Self::Torrent(Torrent(Arc::new(metainfo))))
     }
 
     pub fn metalink(bytes: &[u8]) -> Result<Vec<Self>, NotASource> {
@@ -132,10 +160,7 @@ impl Source {
                 .name
                 .clone()
                 .unwrap_or_else(|| name_from_address(&link.address)),
-            Self::Magnet(magnet) => magnet
-                .name
-                .clone()
-                .unwrap_or_else(|| to_hex(&magnet.info_hash)),
+            Self::Magnet(magnet) => magnet.name.clone().unwrap_or_else(|| magnet.digits()),
             Self::Torrent(torrent) => torrent.0.name.clone(),
         }
     }
@@ -171,7 +196,29 @@ impl Link {
             name: None,
             size: None,
             checksum: None,
+            pieces: None,
         }
+    }
+}
+
+impl Pieces {
+    pub(crate) fn fits_size(&self, size: u64) -> bool {
+        size > 0
+            && self.length > 0
+            && !self.sums.is_empty()
+            && self.sums.len() <= MOST_PIECES
+            && size.div_ceil(self.length) == self.sums.len() as u64
+            && self
+                .sums
+                .iter()
+                .all(|sum| sum.len() == self.algorithm.length())
+    }
+
+    pub(crate) fn range_of(&self, piece: usize, size: u64) -> Range<u64> {
+        let start = (piece as u64).saturating_mul(self.length);
+        let end = start.saturating_add(self.length).min(size);
+
+        start..end
     }
 }
 
@@ -186,12 +233,13 @@ impl Link {
 impl Magnet {
     fn read(text: &str) -> Option<Self> {
         let (_, query) = text.split_once('?')?;
-        let mut info_hash = None;
+        let (mut first, mut second) = (None, None);
         let mut magnet = Self {
             name: None,
-            info_hash: [0; 20],
+            identity: Identity::First([0; 20]),
             trackers: Vec::new(),
             people: Vec::new(),
+            web_seeds: Vec::new(),
         };
 
         for (key, value) in query.split('&').filter_map(|pair| pair.split_once('=')) {
@@ -201,30 +249,60 @@ impl Magnet {
 
             match key {
                 "xt" => {
-                    info_hash = info_hash
-                        .or_else(|| value.strip_prefix("urn:btih:").and_then(info_hash_from));
+                    first =
+                        first.or_else(|| value.strip_prefix("urn:btih:").and_then(info_hash_from));
+                    second = second.or_else(|| {
+                        value
+                            .strip_prefix("urn:btmh:")?
+                            .strip_prefix(SHA256_OF_32_BYTES)
+                            .and_then(|digits| from_hex(digits).ok()?.try_into().ok())
+                    });
                 }
 
                 "dn" => magnet.name = safe_name(&value),
                 "tr" if magnet.trackers.len() < MOST_MIRRORS => magnet.trackers.push(value),
                 "x" if magnet.people.len() < MOST_MIRRORS => magnet.people.push(value),
+
+                "ws" if magnet.web_seeds.len() < MOST_WEB_SEEDS
+                    && Address::read(&value).is_ok()
+                    && !magnet.web_seeds.contains(&value) =>
+                {
+                    magnet.web_seeds.push(value);
+                }
+
                 _ => {}
             }
         }
 
-        magnet.info_hash = info_hash?;
+        magnet.identity = match (first, second) {
+            (Some(first), Some(second)) => Identity::Both(first, second),
+            (Some(first), None) => Identity::First(first),
+            (None, Some(second)) => Identity::Second(second),
+            (None, None) => return None,
+        };
 
         Some(magnet)
     }
 
     pub fn digits(&self) -> String {
-        to_hex(&self.info_hash)
+        self.identity.digits()
     }
 }
 
 impl fmt::Display for Magnet {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "magnet:?xt=urn:btih:{}", self.digits())?;
+        let first = self
+            .identity
+            .first()
+            .map(|hash| format!("xt=urn:btih:{}", to_hex(&hash)));
+        let second = self
+            .identity
+            .second()
+            .map(|hash| format!("xt=urn:btmh:{SHA256_OF_32_BYTES}{}", to_hex(&hash)));
+
+        let names: Vec<String> = first.into_iter().chain(second).collect();
+
+        write!(formatter, "magnet:?{}", names.join("&"))?;
 
         if let Some(name) = &self.name {
             write!(formatter, "&dn={}", encoded(name))?;
@@ -232,6 +310,10 @@ impl fmt::Display for Magnet {
 
         for tracker in &self.trackers {
             write!(formatter, "&tr={}", encoded(tracker))?;
+        }
+
+        for seed in &self.web_seeds {
+            write!(formatter, "&ws={}", encoded(seed))?;
         }
 
         Ok(())
@@ -254,16 +336,17 @@ impl Torrent {
     pub fn magnet(&self) -> Magnet {
         Magnet {
             name: Some(self.0.name.clone()),
-            info_hash: self.0.info_hash,
+            identity: self.0.identity,
             trackers: self.0.trackers.iter().flatten().cloned().collect(),
             people: Vec::new(),
+            web_seeds: self.0.web_seeds.clone(),
         }
     }
 }
 
 impl fmt::Debug for Torrent {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "Torrent({})", to_hex(&self.0.info_hash))
+        write!(formatter, "Torrent({})", self.0.identity.digits())
     }
 }
 
@@ -277,9 +360,9 @@ impl<'de> Deserialize<'de> for Torrent {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let bytes = Vec::<u8>::deserialize(deserializer)?;
 
-        Metainfo::read(&bytes)
+        Metainfo::read_as_kept(&bytes)
             .map(|metainfo| Self(Arc::new(metainfo)))
-            .ok_or_else(|| D::Error::custom(NotASource::Torrent))
+            .map_err(D::Error::custom)
     }
 }
 
@@ -334,16 +417,90 @@ fn link_of(file: roxmltree::Node<'_, '_>) -> Option<Link> {
         })
         .max_by_key(Checksum::algorithm);
 
+    let size = file
+        .descendants()
+        .find(|node| node.has_tag_name_of("size"))
+        .and_then(|node| node.text())
+        .and_then(|text| text.trim().parse().ok());
+    let pieces = file
+        .descendants()
+        .filter(|node| node.has_tag_name_of("pieces"))
+        .filter_map(|node| pieces_of(node, size))
+        .max_by_key(|pieces| pieces.algorithm);
+
     Some(Link {
         address: addresses.next()?,
         mirrors: addresses.collect(),
         name: file.attribute("name").and_then(safe_name),
-        size: file
-            .descendants()
-            .find(|node| node.has_tag_name_of("size"))
-            .and_then(|node| node.text())
-            .and_then(|text| text.trim().parse().ok()),
+        size,
         checksum,
+        pieces,
+    })
+}
+
+fn pieces_of(node: roxmltree::Node<'_, '_>, size: Option<u64>) -> Option<Pieces> {
+    let length = node
+        .attribute("length")?
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|length| *length > 0)?;
+    let algorithm = Algorithm::named(node.attribute("type")?)?;
+    let mut numbered: Vec<(Option<usize>, Vec<u8>)> = Vec::new();
+
+    for child in node
+        .children()
+        .filter(|child| child.has_tag_name_of("hash"))
+    {
+        if numbered.len() >= MOST_PIECES {
+            return None;
+        }
+
+        let place = match child.attribute("piece") {
+            Some(text) => Some(text.trim().parse::<usize>().ok()?),
+            None => None,
+        };
+        let sum = from_hex(child.text()?.trim()).ok()?;
+
+        if sum.len() != algorithm.length() {
+            return None;
+        }
+
+        numbered.push((place, sum));
+    }
+
+    if numbered.is_empty() {
+        return None;
+    }
+
+    let has_numbers = numbered.iter().any(|(place, _)| place.is_some());
+    let sums = if has_numbers {
+        let count = numbered.len();
+        let mut ordered = vec![None; count];
+
+        for (place, sum) in numbered {
+            let place = place.filter(|place| *place < count)?;
+
+            if ordered[place].replace(sum).is_some() {
+                return None;
+            }
+        }
+
+        ordered.into_iter().collect::<Option<Vec<Vec<u8>>>>()?
+    } else {
+        numbered.into_iter().map(|(_, sum)| sum).collect()
+    };
+
+    if let Some(size) = size
+        && (size == 0 || size.div_ceil(length) != sums.len() as u64)
+    {
+        return None;
+    }
+
+    Some(Pieces {
+        algorithm,
+        length,
+        sums,
     })
 }
 
@@ -429,9 +586,87 @@ mod tests {
             panic!("no magnet");
         };
 
-        assert_eq!(first.info_hash, second.info_hash);
+        assert_eq!(first.identity, second.identity);
         assert_eq!(first.trackers, ["udp://t.example:80"]);
         assert_eq!(first.to_string(), digits);
+    }
+
+    #[test]
+    fn a_magnet_names_a_torrent_by_either_sum_or_by_both() {
+        let (first, second) = ("0123456789".repeat(4), "0123456789abcdef".repeat(4));
+        let (one, other) = (
+            format!("xt=urn:btih:{first}"),
+            format!("xt=urn:btmh:1220{second}"),
+        );
+
+        for (link, written, digits) in [
+            (
+                format!("magnet:?{other}"),
+                format!("magnet:?{other}"),
+                &second,
+            ),
+            (
+                format!("magnet:?{other}&dn=Atlas&{one}"),
+                format!("magnet:?{one}&{other}&dn=Atlas"),
+                &first,
+            ),
+            (
+                format!(
+                    "magnet:?xt.1={one}&xt.2={other}",
+                    one = &one[3..],
+                    other = &other[3..]
+                ),
+                format!("magnet:?{one}&{other}"),
+                &first,
+            ),
+            (
+                format!("magnet:?{other}0&{one}"),
+                format!("magnet:?{one}"),
+                &first,
+            ),
+        ] {
+            let Ok(Source::Magnet(magnet)) = Source::read(&link) else {
+                panic!("no magnet: {link}");
+            };
+
+            assert_eq!(magnet.to_string(), written);
+            assert_eq!(&magnet.digits(), digits);
+        }
+
+        for broken in [
+            format!("magnet:?xt=urn:btmh:{second}"),
+            format!("magnet:?xt=urn:btmh:1114{first}"),
+            format!("magnet:?{}", &other[..other.len() - 2]),
+            format!("magnet:?{other}00"),
+            format!("magnet:?{}zz", &other[..other.len() - 2]),
+        ] {
+            assert_eq!(Source::read(&broken), Err(NotASource::Magnet), "{broken}");
+        }
+    }
+
+    #[test]
+    fn a_magnet_keeps_only_http_and_https_web_seeds_up_to_the_limit() {
+        let mut link = String::from("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567");
+
+        link.push_str("&ws=ftp%3A%2F%2Fbad.example%2Fa");
+        link.push_str("&ws=file%3A%2F%2F%2Fetc%2Fpasswd");
+
+        for number in 0..40 {
+            link.push_str(&format!("&ws=https%3A%2F%2Fs{number}.example%2Ffile.bin"));
+        }
+
+        let Ok(Source::Magnet(magnet)) = Source::read(&link) else {
+            panic!("no magnet");
+        };
+
+        assert_eq!(magnet.web_seeds.len(), MOST_WEB_SEEDS);
+        assert_eq!(magnet.web_seeds[0], "https://s0.example/file.bin");
+        assert!(
+            magnet
+                .web_seeds
+                .iter()
+                .all(|seed| seed.starts_with("https://"))
+        );
     }
 
     #[test]
@@ -459,5 +694,123 @@ mod tests {
             link.checksum.as_ref().map(Checksum::digits),
             Some("b".repeat(64))
         );
+        assert_eq!(link.pieces, None);
+    }
+
+    #[test]
+    fn metalink_pieces_are_read_in_both_forms_and_the_strongest_wins() {
+        let (first, second, third) = ("1".repeat(64), "2".repeat(64), "3".repeat(64));
+        let (weak_one, weak_two, weak_three) = ("a".repeat(32), "b".repeat(32), "c".repeat(32));
+        let rfc5854 = format!(
+            r#"<metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="a.iso"><size>10</size>
+            <pieces length="4" type="md5"><hash>{weak_one}</hash><hash>{weak_two}</hash><hash>{weak_three}</hash></pieces>
+            <pieces length="4" type="sha-256"><hash>{first}</hash><hash>{second}</hash><hash>{third}</hash></pieces>
+            <url>http://a.example/a.iso</url></file></metalink>"#
+        );
+        let metalink3 = format!(
+            r#"<metalink version="3.0"><files><file name="b.iso"><size>10</size>
+            <verification>
+                <pieces length="4" type="sha256">
+                    <hash piece="2">{third}</hash>
+                    <hash piece="0">{first}</hash>
+                    <hash piece="1">{second}</hash>
+                </pieces>
+            </verification>
+            <resources><url>http://b.example/b.iso</url></resources></file></files></metalink>"#
+        );
+        let without_size = format!(
+            r#"<metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="c.iso">
+            <pieces length="4" type="sha-256"><hash>{first}</hash><hash>{second}</hash></pieces>
+            <url>http://c.example/c.iso</url></file></metalink>"#
+        );
+
+        let expected = Pieces {
+            algorithm: Algorithm::Sha256,
+            length: 4,
+            sums: vec![vec![0x11; 32], vec![0x22; 32], vec![0x33; 32]],
+        };
+
+        let [Source::Link(from_rfc)] = &Source::metalink(rfc5854.as_bytes()).expect("rfc5854")[..]
+        else {
+            panic!("one link");
+        };
+        let [Source::Link(from_v3)] = &Source::metalink(metalink3.as_bytes()).expect("v3")[..]
+        else {
+            panic!("one link");
+        };
+        let [Source::Link(without_a_size)] =
+            &Source::metalink(without_size.as_bytes()).expect("without size")[..]
+        else {
+            panic!("one link");
+        };
+
+        assert_eq!(from_rfc.pieces.as_ref(), Some(&expected));
+        assert_eq!(from_v3.pieces.as_ref(), Some(&expected));
+        assert_eq!(
+            without_a_size.pieces,
+            Some(Pieces {
+                algorithm: Algorithm::Sha256,
+                length: 4,
+                sums: vec![vec![0x11; 32], vec![0x22; 32]],
+            })
+        );
+    }
+
+    #[test]
+    fn spoilt_metalink_pieces_are_left_out_without_a_panic() {
+        let valid = "a".repeat(64);
+        let short = "a".repeat(62);
+        let bad_hex = format!("{}z", "a".repeat(63));
+        let cases = [
+            format!(
+                r#"<metalink><file name="a"><size>8</size><pieces length="0" type="sha-256"><hash>{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            format!(
+                r#"<metalink><file name="a"><size>8</size><pieces length="4" type="sha-256"><hash>{short}</hash><hash>{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            format!(
+                r#"<metalink><file name="a"><size>8</size><pieces length="4" type="sha-256"><hash>{bad_hex}</hash><hash>{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            format!(
+                r#"<metalink><file name="a"><size>8</size><pieces length="4" type="sha-256"><hash piece="0">{valid}</hash><hash piece="2">{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            format!(
+                r#"<metalink><file name="a"><size>8</size><pieces length="4" type="sha-256"><hash piece="0">{valid}</hash><hash piece="0">{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            format!(
+                r#"<metalink><file name="a"><size>8</size><pieces length="4" type="sha-256"><hash piece="0">{valid}</hash><hash>{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            format!(
+                r#"<metalink><file name="a"><size>12</size><pieces length="4" type="sha-256"><hash>{valid}</hash><hash>{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            format!(
+                r#"<metalink><file name="a"><size>4</size><pieces length="4" type="sha-256"><hash>{valid}</hash><hash>{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            format!(
+                r#"<metalink><file name="a"><size>0</size><pieces length="4" type="sha-256"><hash>{valid}</hash></pieces><url>http://a.example/a</url></file></metalink>"#
+            ),
+            r#"<metalink><file name="a"><size>4</size><pieces length="4" type="sha-256"></pieces><url>http://a.example/a</url></file></metalink>"#.to_owned(),
+            {
+                let mut huge = String::from(
+                    r#"<metalink><file name="a"><pieces length="4" type="md5">"#,
+                );
+
+                for _ in 0..=MOST_PIECES {
+                    huge.push_str("<hash>00112233445566778899aabbccddeeff</hash>");
+                }
+
+                huge.push_str("</pieces><url>http://a.example/a</url></file></metalink>");
+                huge
+            },
+        ];
+
+        for text in cases {
+            let [Source::Link(link)] = &Source::metalink(text.as_bytes()).expect("a metalink")[..]
+            else {
+                panic!("one link");
+            };
+
+            assert_eq!(link.pieces, None);
+        }
     }
 }

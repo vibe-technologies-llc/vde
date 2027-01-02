@@ -46,13 +46,12 @@ parts-counted =
        *[other] { $count } partitions
     }
 unused-space = Unallocated space
-unused = { $size } unallocated
-all-is-used = No unallocated space
 
 copy-the-serial = Copy serial number
 is-copied = Serial number copied
 erase-for-gpt = Erase drive (GPT, recommended)…
 erase-for-mbr = Erase drive (MBR, for older computers)…
+erase-itself-ellipsis = Secure erase…
 more = More
 unlock = Unlock
 lock-it = Lock
@@ -60,6 +59,7 @@ open-in-files = Open in Files
 unmount = Unmount
 format-ellipsis = Format…
 resize-ellipsis = Resize…
+move-ellipsis = Move…
 rename-ellipsis = Rename…
 change-passphrase-ellipsis = Change passphrase…
 check-the-files = Check for errors
@@ -78,12 +78,13 @@ size = Size
 begins-at-start = Mount at startup
 
 drive-health = Drive health
-view-numbers = View numbers
+view-numbers = Details
 life-left = { $share }% life remaining
 speed = Speed
 measure = Test
 not-measured = Not tested yet
 reading = Reading
+writing = Writing
 drive-images = Drive images
 images-about = Back up this drive or create a bootable USB stick
 images-not-of-the-machine = Not available for the system drive
@@ -142,9 +143,11 @@ told-is-worn = “{ $name }” has reached its rated lifetime
 show-the-drive = Show
 all-readings = All values
 reads-at = Read speed
+writes-at = Write speed
 answers-after = Access time
 measure-speed = Test speed
-measure-about = This is a read-only test. Your data is not changed.
+measure-about = Reads from the drive, then writes a temporary file of up to 1 GB. Your files are not changed.
+measure-unmounted = Only reading is tested. Mount a partition to test writing too.
 begin-of-the-drive = Start of the drive
 end-of-the-drive = End of the drive
 
@@ -182,10 +185,49 @@ remove-it = Delete partition
 erase-the = Erase “{ $name }”?
 erase-about = All partitions will be deleted.
 erase-it = Erase drive
+erase-itself-the = Secure erase “{ $name }”?
+erase-itself-about = The drive erases itself with its own command, including areas that other programs cannot reach.
+way-to-erase = Method
+way-ata = Secure erase
+way-ata-about = Erases all user data
+way-ata-enhanced = Enhanced secure erase
+way-ata-enhanced-about = Also erases blocks that are no longer in use
+way-format = Format
+way-format-about = Erases all user data
+way-sanitize = Sanitize
+way-sanitize-about = Also erases caches and spare blocks. Cannot be stopped
+takes-a-moment = Takes about a minute.
+takes-minutes =
+    { $count ->
+        [one] Takes about { $count } minute.
+       *[other] Takes about { $count } minutes.
+    }
+takes-hours =
+    { $count ->
+        [one] Takes about { $count } hour.
+       *[other] Takes about { $count } hours.
+    }
+takes-some-minutes = Usually takes a few minutes.
+takes-up-to-hours = Takes a few minutes to several hours, depending on the drive.
+power-cut-ata = If the power fails, the drive can stay locked and may only work again with the manufacturer’s tool.
+power-cut-format = If the power fails, the drive cannot be used until you erase it again.
+power-cut-sanitize = If the power fails, the drive continues when it is turned on again. It cannot be used until it is done.
+is-frozen = The drive is frozen
+is-frozen-about = The firmware of this computer blocks secure erase. Put the computer to sleep, wake it and try again.
 write-onto = Write an image to “{ $name }”?
 write-about = “{ $file }” will replace everything on the drive. It is verified after writing.
 write-disc-about = “{ $file }” is a Windows installer. The stick will boot on computers with UEFI.
 write-it = Erase and write
+move-the = Move “{ $name }”
+space-before = Free space before
+move-it = Move
+move-about = A system installed on this drive may not start until its boot loader is repaired.
+move-backup = Make a backup first
+power-cut-move = If the power fails, the files cannot be read until you continue the move here, on this computer. It cannot be stopped.
+power-cut-move-whole = If the power fails, the partition stays where it was and nothing is lost.
+move-was-cut-off = Moving “{ $name }” was interrupted
+move-was-cut-off-about = Its files cannot be read until the move is finished. Do not change this drive before.
+move-goes-on = Continue
 resize-the = Resize “{ $name }”
 resize-about = Your files are kept. Make a backup first and do not turn off the computer.
 resize-it = Resize
@@ -203,6 +245,7 @@ doing-formats = Formatting “{ $name }”
 doing-makes = Creating partition on “{ $name }”
 doing-erases = Erasing “{ $name }”
 doing-removes = Deleting “{ $name }”
+doing-moves = Moving “{ $name }”
 doing-resizes = Resizing “{ $name }”
 doing-checks = Checking “{ $name }” for errors
 doing-mends = Repairing “{ $name }”
@@ -224,6 +267,7 @@ is-damaged = Errors found on “{ $name }”
 is-damaged-about = Use “Repair” to try to fix them
 is-formatted = “{ $name }” formatted
 is-erased = “{ $name }” erased
+is-moved = “{ $name }” moved
 is-resized = “{ $name }” resized
 can-be-taken-out = { $name } can be removed safely
 left-a-moment = Less than a minute left
@@ -242,6 +286,11 @@ error-of-the-machine = The system is running from this drive
 error-locked = It is locked. Unlock it first
 error-does-not-fit = Not enough space
 error-gives-nothing = The drive is not responding. It may be broken or unplugged
+error-table-not-understood = The partition table is damaged or unknown
+error-new-place-not-known = The partition was moved, but the system still uses its old place. Restart the computer before you use this drive, or changes will be lost
+error-not-noted = The progress could not be saved. Free up space in your home folder and continue
+error-shares-its-drive = Other drives in this list are part of the same device
+error-not-erased = The drive reported that it could not be erased
 error-not-open = It is not mounted
 error-busy = The drive is still in use
 error-not-allowed = Permission denied

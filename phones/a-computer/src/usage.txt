@@ -1,0 +1,87 @@
+a-computer [wishes]
+
+Stands in for a computer with VDE, without a window, so that an app for phones can be tried
+and tested against it. It reads one order a line from its input and says one thing a line.
+In both, a line break within a text is written \n and a backslash \\.
+
+Wishes:
+  --name <name>        what it calls itself (A computer)
+  --port <port>        where it listens (23833; 0 for any that is free)
+  --place <address>    where phones are told to call it, with a port or without, as often as
+                       wanted; 10.0.2.2 is this machine as an Android emulator sees it
+  --network            announce it on the network as a real one does
+  --keep <file>        keep who is known in this file, and go on with it the next time
+  --into <folder>      where files go that arrive (a folder of its own below the one for
+                       temporary files)
+  --code-lives <s>     how long a code is good for, in seconds
+
+Orders:
+  invite                     show a code; it is said as `code <text>`
+  take-back                  take the code back
+  known                      say who is known
+  forget                     forget every phone
+  name <name>                be called otherwise
+  allow <power>...           let phones do this and nothing else; `allow all`, `allow none`.
+                             send-files open-links set-clipboard show-notices act-on-notices
+                             show-playing control-playing show-battery ring steer
+  battery <percent> [charging]
+  clipboard <text>           something was copied here
+  link <address>             open this on the phone
+  ring | stop-ringing
+  notice <key> <title>|<text>      a notice with the buttons 1 "Open" and 2 "Answer"
+  notice-picture <key> <file> <title>|<text>   the same with the picture in the file
+  notice-ends <key>
+  press <key> [button]       a button of a notice of the phone, or the notice itself
+  answer <key> <button> <text>
+  put-away <key>             put a notice of the phone away
+  playing <title>|<artist>   something plays here
+  playing-ends
+  order <key> <command> [value]    a player of the phone: play-or-pause play pause next
+                             previous stop, seek <ms>, volume <percent>
+  send <path>                send a file or a folder
+  send-again <transfer> <path>     the same once more, to go on with it
+  picture <path>             send a picture that was copied here
+  takes yes | no | ask       what to do with files that are offered (yes)
+  take <transfer>            take what was offered, where it asks
+  refuse <transfer>
+  call-off <transfer>
+  echo yes | no              copy back what the phone copied, with "echo: " before it (no)
+  go-away                    hang up and stop listening
+  come-back                  listen again, as the same computer at the same port
+  begin-anew                 both, one after the other
+  quit                       as the end of the input does
+
+What it says:
+  ready <port> <own key>
+  code <text>
+  code-ended used | too-old | wrong-try | taken-back
+  paired <phone> <name>
+  known <phone> <name>
+  near <phone> [fresh]       `fresh` if one side had forgotten what was told before
+  away <phone>
+  met <phone> <kind> <name>  it told more of itself
+  forgotten-by <phone>
+  battery <percent> [charging]
+  clipboard <text>
+  link <address>
+  ring | stop-ringing
+  notice <key> <app>|<title>|<text>
+  notice-ended <key>
+  pressed <key> [button]
+  answered <key> <button> <text>
+  put-away <key>
+  playing <key> <state> <title>|<artist>
+  playing-ended <key>
+  ordered <key> <command> [value]
+  moved <right> <down> | button <number> down|up | scrolled <right> <down> [over]
+  key <number> down|up | typed <text>
+  picture <id> <bytes>       a picture of a notice or a song came
+  offered <transfer> <count> <bytes> <name>/<name>...
+  sending <transfer>
+  carried <transfer> <bytes> <of>
+  arrived <transfer> <name>/<name>...
+  sent <transfer>
+  refused <transfer> <why>
+  stopped <transfer> here|there <why>
+  gone                       it listens no more
+  failed <why>               the order before was not done

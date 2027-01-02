@@ -1,7 +1,7 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc, thread};
 
 use vde_core::{Chord, Key, KeyEvent, Modifiers, Picture};
-use vde_drives::{Deed, Disk, Error, Image, Kind, Part, Piece, Readings, Speed, Verdict};
+use vde_drives::{Deed, Disk, Error, Image, Kind, Move, Part, Piece, Readings, Speed, Verdict};
 use vde_programs::{Dress, own_icons};
 use vde_toolkit::{
     About, App, Command, Desk, Dialog, Element, Heeded, Input, Post, Stepping, Visited,
@@ -15,6 +15,7 @@ use crate::{
     asking::{Asks, Erase, Erasing},
     bench::{BENCH, Errand, Finished, Outcome, Seen, Underway},
     history::History,
+    moves,
     naming::{part_called, told_of_an_errand, told_of_an_error, told_of_the_end},
     view, words,
 };
@@ -43,11 +44,13 @@ pub enum Message {
     Measured(String, Speed),
     Readings(String, Readings),
     Remembered(History),
+    MovesLeft(Vec<Move>),
     Chooses(String),
     ChoosesPiece(u64),
     Goes(Page),
     Steps(Stepping),
     Asks(Box<Asks>),
+    ShowsPassphrases,
     Does,
     NotNow,
     Begins(Box<Errand>),
@@ -69,13 +72,15 @@ pub struct Disks {
     pub width: f32,
     pub height: f32,
     pub asking: Option<Asks>,
+    shows_passphrases: bool,
     pub history: History,
+    pub moves_left: Vec<Move>,
     chosen: Option<String>,
     piece: Option<u64>,
     underway: Vec<Underway>,
     readings: HashMap<String, (u64, Readings)>,
     speeds: HashMap<String, Speed>,
-    text_share: f32,
+    pub text_share: f32,
     icons: (Option<Picture>, Option<Picture>),
 }
 
@@ -130,6 +135,13 @@ impl Disks {
 
     pub fn is_busy(&self, disk: &Disk) -> bool {
         self.underway_on(disk).next().is_some()
+    }
+
+    pub fn move_left_on(&self, disk: &Disk) -> Option<&Move> {
+        self.moves_left
+            .iter()
+            .find(|left| left.is_on(disk))
+            .filter(|_| !self.is_busy(disk) && !disk.is_of_the_machine())
     }
 
     pub fn turns_what_begins_at_start(&self, disk: &Disk, part: &Part, wanted: bool) -> bool {
@@ -348,7 +360,11 @@ impl App for Disks {
     }
 
     fn dialog(&self) -> Option<Dialog<Message>> {
-        Some(self.asking.as_ref()?.dialog(&self.seen))
+        Some(
+            self.asking
+                .as_ref()?
+                .dialog(&self.seen, self.shows_passphrases),
+        )
     }
 
     fn begin(&mut self, desk: &mut Desk<Message>) {
@@ -357,6 +373,7 @@ impl App for Disks {
         self.seen = BENCH.joined_by(desk.post(), desk.door().cloned());
         self.reads_the_health();
         reads_the_history(desk.post());
+        reads_the_moves(desk.post());
         thread::spawn(move || {
             const SMALL: u32 = 20;
             const LARGE: u32 = 96;
@@ -420,7 +437,11 @@ impl App for Disks {
             }
 
             Message::Underway(underway) => self.underway = underway,
-            Message::Finished(finished) => self.hears_of_the_end(&finished, desk),
+
+            Message::Finished(finished) => {
+                self.hears_of_the_end(&finished, desk);
+                reads_the_moves(desk.post());
+            }
 
             Message::Measured(disk, speed) => {
                 self.speeds.insert(disk, speed);
@@ -433,6 +454,7 @@ impl App for Disks {
             }
 
             Message::Remembered(history) => self.history = history,
+            Message::MovesLeft(left) => self.moves_left = left,
 
             Message::Chooses(disk) => {
                 self.visited.leaves(self.place());
@@ -466,8 +488,13 @@ impl App for Disks {
                 reads_the_history(desk.post());
             }
 
-            Message::Asks(asks) => self.asking = Some(*asks),
+            Message::Asks(asks) => {
+                self.shows_passphrases &= self.asking.is_some();
+                self.asking = Some(*asks);
+            }
+
             Message::NotNow => self.asking = None,
+            Message::ShowsPassphrases => self.shows_passphrases = !self.shows_passphrases,
 
             Message::Does => {
                 let can_be_done = self
@@ -475,8 +502,12 @@ impl App for Disks {
                     .as_ref()
                     .is_some_and(|asks| asks.can_be_done(&self.seen));
 
-                if let Some(asks) = self.asking.take_if(|_| can_be_done) {
-                    BENCH.begins(asks.errand());
+                if let Some(errand) = self
+                    .asking
+                    .take_if(|_| can_be_done)
+                    .and_then(|asks| asks.errand())
+                {
+                    BENCH.begins(errand);
                 }
             }
 
@@ -541,6 +572,14 @@ fn reads_the_history(post: Post<Message>) {
     }
 
     thread::spawn(move || post.send(Message::Remembered(History::read())));
+}
+
+fn reads_the_moves(post: Post<Message>) {
+    if cfg!(test) {
+        return;
+    }
+
+    thread::spawn(move || post.send(Message::MovesLeft(moves::left())));
 }
 
 fn chosen(

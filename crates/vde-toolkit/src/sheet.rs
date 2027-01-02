@@ -13,7 +13,7 @@ use vde_widgets::{Entry, Icon, Number};
 use vde_words::common;
 
 use crate::{
-    element::{Area, Drops, Element, Leaf, Setting, Stepper, Text as Written, Tone, Typing},
+    element::{Area, Drops, Element, Leaf, Setting, Stepper, Typing},
     in_a_card,
 };
 
@@ -246,6 +246,19 @@ impl<M: From<Change> + Clone + 'static> Sheet<M> {
     pub fn switch(&mut self, name: &str, about: &str, lens: impl Lens<bool>) -> Row<M> {
         let is_on = self.now(lens.clone());
         let turned = Change::to(lens.clone(), !is_on).into();
+
+        self.row((name, about), Setting::Switch { is_on, turned }, lens)
+    }
+
+    pub fn switch_between<T: Kept>(
+        &mut self,
+        name: &str,
+        about: &str,
+        (off, on): (T, T),
+        lens: impl Lens<T>,
+    ) -> Row<M> {
+        let is_on = self.now(lens.clone()) == on;
+        let turned = Change::to(lens.clone(), if is_on { off } else { on }).into();
 
         self.row((name, about), Setting::Switch { is_on, turned }, lens)
     }
@@ -595,7 +608,6 @@ pub fn to_choose_from<M: 'static>(
 fn view_in_a_card<M>(name: String, body: Body<M>, end: Option<Box<Element<M>>>) -> Element<M> {
     const ABOVE_A_NAME: f32 = 8.0;
     const BELOW_A_NAME: f32 = 6.0;
-    const BESIDE_A_NAME: f32 = 2.0;
     const LINE: f32 = 20.0;
 
     let body = match body {
@@ -616,7 +628,6 @@ fn view_in_a_card<M>(name: String, body: Body<M>, end: Option<Box<Element<M>>>) 
         .collect();
     let head = Element::from(Area {
         least: LINE,
-        around: (BESIDE_A_NAME, 0.0),
         ..Area::of(format!("head of {name}"), Element::row(head))
     });
 
@@ -632,12 +643,7 @@ fn view_in_a_card<M>(name: String, body: Body<M>, end: Option<Box<Element<M>>>) 
 }
 
 pub fn heading<M>(text: impl Into<String>) -> Element<M> {
-    Element::Text(Written {
-        text: text.into(),
-        tone: Tone::Faint,
-        is_bold: true,
-        ..Written::default()
-    })
+    Element::label(text)
 }
 
 pub fn field<M>(

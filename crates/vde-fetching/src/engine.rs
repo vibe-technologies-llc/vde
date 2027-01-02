@@ -372,7 +372,7 @@ impl Entry {
         let facts = self.shown.facts.lock();
         let kept = &mut self.kept;
 
-        let is_news = kept.path != facts.path || kept.size != progress.size();
+        let mut is_news = kept.path != facts.path || kept.size != progress.size();
 
         if kept.path != facts.path {
             kept.path.clone_from(&facts.path);
@@ -386,9 +386,12 @@ impl Entry {
             kept.checksum.clone_from(&facts.checksum);
         }
 
-        if let (Some(torrent), Source::Magnet(_)) = (&facts.torrent, &kept.source) {
+        if let Some(torrent) = &facts.torrent
+            && !matches!(&kept.source, Source::Torrent(known) if Arc::ptr_eq(&known.0, &torrent.0))
+        {
             kept.source = Source::Torrent(torrent.clone());
             self.shown.about.lock().source = kept.source.clone();
+            is_news = true;
         }
 
         kept.matches = facts.matches;
@@ -695,6 +698,7 @@ impl Keeper {
                     entry.throttles[0].set(limits.down);
                     entry.throttles[1].set(limits.up);
                     entry.shown.about.lock().limits = limits;
+                    entry.is_changed = true;
                 }
             }
 
@@ -1098,6 +1102,7 @@ impl Keeper {
                     facts: entry.shown.facts.clone(),
                     down: [self.throttles[0].clone(), entry.throttles[0].clone()],
                     up: [self.throttles[1].clone(), entry.throttles[1].clone()],
+                    by_server: self.limits.connections_by_server.max(1),
                     people: self.limits.people_by_torrent.max(1),
                     share_until: self.limits.share_until_ratio,
                     tell_whole: Box::new({
@@ -1363,5 +1368,6 @@ fn row_of(id: Id, kept: &Kept, state: &State, (down, up): (u64, u64)) -> Downloa
         added: kept.added,
         is_torrent: kept.source.is_torrent(),
         can_go_on: kept.can_go_on,
+        limits: kept.limits,
     }
 }

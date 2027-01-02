@@ -253,11 +253,22 @@ fn spawned(
     let folder = folder_for(entry);
 
     if !programs::is_own(Path::new(&words[0])) {
-        can_be_run(&words[0], folder.as_deref()).map_err(|source| Error::NotStarted {
-            name: name(),
-            source,
+        can_be_run(&words[0], folder.as_deref()).map_err(|source| match source.kind() {
+            io::ErrorKind::NotFound => Error::NotInstalled {
+                name: name(),
+                program: Path::new(&words[0])
+                    .file_name()
+                    .unwrap_or(&words[0])
+                    .to_string_lossy()
+                    .into_owned(),
+            },
+            io::ErrorKind::PermissionDenied => Error::NotMarkedAsAProgram { name: name() },
+            _ => Error::NotStarted {
+                name: name(),
+                source,
+            },
         })?;
-        words.splice(0..0, in_a_scope_of(&entry.id));
+        words.splice(0..0, watched_in_a_scope_of(entry));
         words.splice(0..0, APART.map(OsString::from));
     }
 
@@ -292,14 +303,28 @@ fn set_in(word: &OsStr) -> Option<(OsString, OsString)> {
     is_a_name.then(|| (owned(name), owned(&said[1..])))
 }
 
-fn in_a_scope_of(id: &str) -> Vec<OsString> {
+fn watched_in_a_scope_of(entry: &Entry) -> Vec<OsString> {
+    const WATCHES: &str = "--watch";
+
     let beginner = env::current_exe()
         .map(|this| this.with_file_name("vde-begin"))
         .ok()
         .filter(|beginner| beginner.is_file());
 
     beginner
-        .map(|beginner| vec![beginner.into_os_string(), OsString::from(id)])
+        .map(|beginner| {
+            let told = [
+                WATCHES,
+                &entry.name,
+                entry.icon.as_deref().unwrap_or_default(),
+                &entry.id,
+            ];
+
+            [beginner.into_os_string()]
+                .into_iter()
+                .chain(told.map(OsString::from))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -550,7 +575,7 @@ mod tests {
         );
         assert!(matches!(
             begun(&entry("/no/such/program"), &[], &[]),
-            Err(Error::NotStarted { .. })
+            Err(Error::NotInstalled { name, program }) if name == "Sample" && program == "program"
         ));
         assert!(matches!(
             begun(&entry("%U"), &[], &[]),
@@ -575,7 +600,7 @@ mod tests {
         ));
         assert!(matches!(
             begun(&entry("/no/such=program"), &[], &[]),
-            Err(Error::NotStarted { .. })
+            Err(Error::NotInstalled { .. })
         ));
     }
 
@@ -600,7 +625,7 @@ mod tests {
 
         assert!(matches!(
             begun(&entry(file.to_str().unwrap()), &[], &[]),
-            Err(Error::NotStarted { .. })
+            Err(Error::NotMarkedAsAProgram { .. })
         ));
 
         fs::remove_file(file).unwrap();

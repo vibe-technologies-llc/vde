@@ -190,8 +190,6 @@ fn rules(app: &Keyring, program: &str) -> Vec<View> {
         ..Area::of("rule-well", Element::Choices(choices, chosen))
     };
     let inner = stacked(vec![
-        prose(words::when_it_wants_to_read(), Size::Plain, Tone::Plain),
-        gap(8.0),
         well.into(),
         gap(8.0),
         prose(words::what_the_rules_mean(), Size::Small, Tone::Faint),

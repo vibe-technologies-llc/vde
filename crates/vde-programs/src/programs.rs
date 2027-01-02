@@ -260,20 +260,33 @@ pub fn is_the_window_of(entries: &[Entry], app_id: &str, program: &str) -> bool 
 pub fn kept_by<'a>(entries: &'a [Entry], program: &str) -> (Option<&'a Entry>, Option<String>) {
     const ASKS_FOR_SSH_AND_GIT: &str = "vde-askpass";
 
+    let script = program.strip_prefix(SCRIPT);
+    let holds_the_app = script.and_then(|path| holder_of_the_app(Path::new(path)));
+
     let entry = match program.strip_prefix(FLATPAK) {
         Some(id) => of_a_window(entries, id),
 
         None => {
-            let file = program
-                .strip_prefix(APP_IMAGE)
-                .or_else(|| program.strip_prefix(SCRIPT))
+            let file = script
+                .or_else(|| program.strip_prefix(APP_IMAGE))
                 .unwrap_or(program);
 
-            behind(entries, Path::new(file))
+            holds_the_app
+                .is_none()
+                .then(|| behind(entries, Path::new(file)))
+                .flatten()
+                .or_else(|| {
+                    script.and_then(|_| {
+                        entries
+                            .iter()
+                            .find(|entry| kept_as(entry).as_deref() == Some(program))
+                    })
+                })
         }
     };
     let name = entry.map(|entry| entry.name.clone()).or_else(|| {
-        program
+        holds_the_app
+            .unwrap_or(program)
             .rsplit(['/', ':'])
             .next()
             .filter(|name| !name.is_empty() && *name != "?")
@@ -285,6 +298,26 @@ pub fn kept_by<'a>(entries: &'a [Entry], program: &str) -> (Option<&'a Entry>, O
     });
 
     (entry, name)
+}
+
+fn holder_of_the_app(path: &Path) -> Option<&str> {
+    const APPS: [&str; 2] = ["app", "app.asar"];
+    const HOLDS_THEM: &str = "resources";
+
+    let name = path.file_name()?.to_str()?;
+
+    if !APPS.contains(&name) {
+        return None;
+    }
+
+    let folder = path.parent()?;
+    let folder = if folder.ends_with(HOLDS_THEM) {
+        folder.parent()?
+    } else {
+        folder
+    };
+
+    folder.to_str()
 }
 
 pub fn kept_as(entry: &Entry) -> Option<String> {
@@ -545,6 +578,45 @@ mod tests {
         assert_eq!(name("viewer-window"), Some("Viewer"));
         assert_eq!(name("other"), None);
         assert_eq!(name(""), None);
+    }
+
+    #[test]
+    fn an_app_on_the_systems_electron_is_found_by_the_command_of_its_entry() {
+        let folder = Folder::new("electron");
+        let electron = folder.0.join("electron");
+
+        fs::copy("/usr/bin/cat", &electron).unwrap();
+
+        let entry = |id: &str, command: String| Entry {
+            id: id.to_owned(),
+            ..Entry::of_a_command(id.to_owned(), command)
+        };
+        let begun = |app: &str| format!("{} {app} %U", electron.display());
+
+        let entries = [
+            entry("h.app", "true".to_owned()),
+            entry("Mail", begun("/usr/lib/mail/app.asar")),
+            entry("Chat", begun("/usr/lib/chat/app.asar")),
+            entry("Notes", begun("/usr/lib/notes")),
+        ];
+        let called = |program: &str| {
+            let (entry, name) = kept_by(&entries, program);
+
+            (entry.map(|entry| entry.id.as_str()), name)
+        };
+        let of = |id: &'static str| (Some(id), Some(id.to_owned()));
+
+        assert_eq!(called("script:/usr/lib/mail/app.asar"), of("Mail"));
+        assert_eq!(called("script:/usr/lib/chat/app.asar"), of("Chat"));
+        assert_eq!(called("script:/usr/lib/notes"), of("Notes"));
+        assert_eq!(
+            called("script:/usr/lib/h/app.asar"),
+            (None, Some("h".to_owned()))
+        );
+        assert_eq!(
+            called("script:/opt/Draw/resources/app"),
+            (None, Some("Draw".to_owned()))
+        );
     }
 
     #[test]

@@ -2,14 +2,14 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
 use vde_core::{Key, KeyEvent, Modifiers, Secret, Stroke};
 use vde_drives::{
-    Abilities, Deed, Disk, Error, Format, Free, Health, Holds, Image, Kind, Part, Piece, Read,
-    Reading, Readings, Resizes, Speed, Table, Test, Unit, Verdict,
+    Abilities, Deed, Disk, Error, Format, Free, Health, Holds, Image, Kind, OwnErase, OwnErases,
+    Part, Piece, Reading, Readings, Resizes, Speed, Spot, Table, Test, Unit, Verdict,
 };
 use vde_toolkit::{Offscreen, Stepping, config::Settings, widgets::Measure};
 
 use crate::{
     app::{Disks, Message, Page},
-    asking::{Asks, Erase, Erasing, Filling, Place, Resizing},
+    asking::{Asks, Erase, Erasing, Filling, Moving, OwnErasing, Place, Resizing},
     bench::{Errand, Finished, Outcome, Seen, Underway},
     history::History,
     sizing::{MEBIBYTE, Sizing},
@@ -108,7 +108,22 @@ fn large() -> Disk {
 
     with(
         Disk::imagined("b", "Boreal 4 TB", Kind::Spinning, 4000 * GIGABYTE, pieces),
-        |disk| disk.health = Some(health(Verdict::Watch, 31.0)),
+        |disk| {
+            disk.health = Some(health(Verdict::Watch, 31.0));
+            disk.own_erases = OwnErases {
+                ways: vec![
+                    OwnErase::Ata {
+                        is_enhanced: false,
+                        minutes: 410,
+                    },
+                    OwnErase::Ata {
+                        is_enhanced: true,
+                        minutes: 410,
+                    },
+                ],
+                is_frozen: false,
+            };
+        },
     )
 }
 
@@ -194,13 +209,14 @@ pub fn speed() -> Speed {
                 let at = f32::from(number) / f32::from(READS - 1);
                 let wave = (f64::from(number) * 0.7).sin() * 90e6;
 
-                Read {
+                Spot {
                     bytes_a_second: 3.42e9 - f64::from(at) * 4e8 + wave,
                     at,
                 }
             })
             .collect(),
         answers_after: Some(Duration::from_micros(74)),
+        writes_at: Some(1.86e9),
     }
 }
 
@@ -586,4 +602,64 @@ fn the_side_buttons_go_back_to_the_drive_and_page_that_was_open() {
 
         assert_eq!(shown(&window), expected);
     }
+}
+
+#[test]
+fn a_part_is_moved_only_into_free_space_beside_it_and_never_on_the_drive_of_the_system() {
+    let seen = seen();
+    let boreal = disk("Boreal");
+    let vault = part_of("Boreal", 1);
+
+    assert!(Moving::of(&boreal, &part_of("Boreal", 0), None).is_none());
+    assert!(Moving::of(&disk("Norden"), &part_of("Norden", 1), None).is_none());
+
+    let moving = Moving::of(&boreal, &vault, None).unwrap();
+
+    assert!(!Asks::Moves(moving.clone()).can_be_done(&seen));
+
+    let moved = Asks::Moves(Moving {
+        before: moving.before.typed("100".to_owned()),
+        ..moving
+    });
+
+    assert!(moved.can_be_done(&seen));
+
+    let Some(Errand::Moves { moving, .. }) = moved.errand() else {
+        panic!("nothing is moved");
+    };
+
+    assert!(moving.to > vault.start + 99 * GIGABYTE);
+    assert!(!moving.keeps_the_old_place_whole());
+}
+
+#[test]
+fn a_drive_erases_itself_only_once_its_name_was_typed_and_where_nothing_blocks_it() {
+    let seen = seen();
+    let erasing = OwnErasing::of(&disk("Boreal")).unwrap();
+    let typed = OwnErasing {
+        typed: "Boreal 4 TB".to_owned(),
+        ..erasing.clone()
+    };
+    let mut frozen = typed.clone();
+
+    frozen.disk.own_erases.is_frozen = true;
+
+    assert!(!Asks::ErasesItself(erasing).can_be_done(&seen));
+    assert!(Asks::ErasesItself(typed).can_be_done(&seen));
+    assert!(!Asks::ErasesItself(frozen).can_be_done(&seen));
+    assert!(OwnErasing::of(&disk("Pocket")).is_none());
+}
+
+#[test]
+fn a_move_that_was_cut_off_is_offered_to_be_finished_on_its_own_drive_alone() {
+    let mut window = window();
+    let boreal = disk("Boreal");
+    let left = boreal
+        .move_of(&part_of("Boreal", 1), 3101 * GIGABYTE)
+        .unwrap();
+
+    window.says(Message::MovesLeft(vec![left.clone()]));
+
+    assert_eq!(window.app().move_left_on(&boreal), Some(&left));
+    assert_eq!(window.app().move_left_on(&disk("Pocket")), None);
 }

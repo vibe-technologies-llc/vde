@@ -1,17 +1,17 @@
 use std::{
+    io,
     net::SocketAddr,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use sha1::{Digest, Sha1};
 use smol::{Timer, future::FutureExt};
 
 use super::{
     bencode::Value,
     crowd::Crowd,
-    metainfo::{InfoHash, Metainfo},
-    pipe::{Met, meet},
+    metainfo::{Identity, Metainfo, Name, NotATorrent},
+    pipe::{Met, connect, meet},
     words::{self, INFO_PART, OUR_INFO, PIECE_HEAD, Ways, Word},
 };
 use crate::http::Crew;
@@ -22,34 +22,36 @@ const TO_MEET: Duration = Duration::from_secs(8);
 const TO_TELL: Duration = Duration::from_secs(30);
 const LOOKS_AGAIN: Duration = Duration::from_millis(300);
 
-pub(crate) async fn reach(
-    address: SocketAddr,
-    info_hash: &InfoHash,
-    own_id: &[u8; 20],
-) -> Option<Met> {
+pub(crate) async fn reach(address: SocketAddr, names: &[Name], own_id: &[u8; 20]) -> Option<Met> {
     for encrypted in [true, false] {
-        let met = async { meet(address, info_hash, own_id, encrypted).await.ok() }
-            .or(async {
-                Timer::after(TO_MEET).await;
+        for name in names {
+            let socket = soon(connect(address)).await?;
 
-                None
-            })
-            .await;
-
-        if let Some(met) = met {
-            return (met.their_id != *own_id).then_some(met);
+            if let Some(met) = soon(meet(socket, name, own_id, encrypted)).await {
+                return (met.their_id != *own_id).then_some(met);
+            }
         }
     }
 
     None
 }
 
+async fn soon<T>(attempt: impl Future<Output = io::Result<T>>) -> Option<T> {
+    async { attempt.await.ok() }
+        .or(async {
+            Timer::after(TO_MEET).await;
+
+            None
+        })
+        .await
+}
+
 pub(crate) async fn ask_around(
     crew: &Crew,
     crowd: &Arc<Crowd>,
-    info_hash: InfoHash,
+    identity: Identity,
     own_id: [u8; 20],
-) -> Metainfo {
+) -> Result<Metainfo, NotATorrent> {
     let (told, heard) = smol::channel::unbounded();
     let mut asking = Vec::new();
     let mut useful = Vec::new();
@@ -60,7 +62,7 @@ pub(crate) async fn ask_around(
         {
             let told = told.clone();
             let task = crew.spawn(async move {
-                let answer = ask(address, info_hash, own_id)
+                let answer = ask(address, identity, own_id)
                     .or(async {
                         Timer::after(TO_TELL).await;
 
@@ -97,8 +99,12 @@ pub(crate) async fn ask_around(
     }
 }
 
-async fn ask(address: SocketAddr, info_hash: InfoHash, own_id: [u8; 20]) -> Option<Metainfo> {
-    let mut met = reach(address, &info_hash, &own_id).await?;
+async fn ask(
+    address: SocketAddr,
+    identity: Identity,
+    own_id: [u8; 20],
+) -> Option<Result<Metainfo, NotATorrent>> {
+    let mut met = reach(address, &identity.names(), &own_id).await?;
 
     if !met.speaks_extensions {
         return None;
@@ -153,9 +159,15 @@ async fn ask(address: SocketAddr, info_hash: InfoHash, own_id: [u8; 20]) -> Opti
                 if !parts.is_empty() && parts.iter().all(Option::is_some) {
                     let info: Vec<u8> = parts.into_iter().flatten().flatten().collect();
 
-                    return (<InfoHash>::from(Sha1::digest(&info)) == info_hash)
-                        .then(|| Metainfo::from_info(&info))
-                        .flatten();
+                    return identity.is_of(&info).then(|| {
+                        Metainfo::from_info(&info).and_then(|metainfo| {
+                            metainfo
+                                .identity
+                                .covers(&identity)
+                                .then_some(metainfo)
+                                .ok_or(NotATorrent::Unreadable)
+                        })
+                    });
                 }
             }
 

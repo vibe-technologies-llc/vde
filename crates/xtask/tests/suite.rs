@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use xtask::manifests::{Manifest, Workspace};
+use xtask::manifests::{MEMBERS_FOLDER, Manifest, Workspace};
 
 const ROOT_MANIFEST: &str = "\
 [workspace]
@@ -90,6 +90,7 @@ fn sound() -> Workspace {
 
 fn workspace(root: &str, core: &str, vk: &str) -> Workspace {
     Workspace {
+        members_lie_in: MEMBERS_FOLDER,
         root: Manifest::parsed("Cargo.toml", root, false).expect("the root manifest"),
         members: vec![member("vde-core", core), member("vde-vk", vk)],
         folders: BTreeSet::from(["vde-core".to_owned(), "vde-vk".to_owned()]),

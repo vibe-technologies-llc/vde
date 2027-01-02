@@ -5,6 +5,7 @@ use vde_core::{DmaBuf, Layout, Point, Rect, Size, Turn};
 use vde_protocol::server::{
     vde_film_colour_v1::{self, Curve, Primaries as Corners, VdeFilmColourV1},
     vde_film_colours_v1::{self, VdeFilmColoursV1},
+    vde_regions_v1::{self, VdeRegionsV1},
 };
 use vde_render::Depth;
 use vde_wm::WindowId;
@@ -38,6 +39,7 @@ use super::{
     buffer::Buffer,
     leaves::Leave,
     offering::Audience,
+    sandbox::Guest,
     screencopy::{Framed, Older},
     surface::SurfaceId,
     tally::{Counted, Counts},
@@ -51,6 +53,14 @@ const MOST_PQ_NITS: u32 = 10_000;
 pub enum Source {
     Screen(String),
     Window(WindowId),
+    Region(ScreenRegion),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScreenRegion {
+    pub screen: String,
+    pub of: Size,
+    pub part: Rect,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -105,6 +115,9 @@ pub struct Capture {
     pub colours: Display,
     pub has_the_pointer: bool,
     pub buffer: Buffer,
+    source: Source,
+    offers_floats: bool,
+    may_wait: bool,
     asks: Asks,
 }
 
@@ -195,6 +208,31 @@ pub struct Captures {
     looks: Vec<(String, PointerLook)>,
     frames: Vec<Frame>,
     waiting: Vec<Waiting>,
+}
+
+impl Source {
+    pub fn holds(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Screen(screen), Self::Region(region)) => *screen == region.screen,
+            (Self::Region(ours), Self::Region(theirs)) => ours.holds(theirs),
+            _ => self == other,
+        }
+    }
+}
+
+impl ScreenRegion {
+    fn holds(&self, other: &Self) -> bool {
+        (&self.screen, self.of) == (&other.screen, other.of) && self.part.contains(&other.part)
+    }
+
+    fn lies_on(&self, screen: Size) -> bool {
+        let whole = Rect {
+            size: screen,
+            ..Rect::default()
+        };
+
+        self.of == screen && !self.part.is_empty() && whole.contains(&self.part)
+    }
 }
 
 impl Session {
@@ -322,6 +360,14 @@ impl Capture {
 
     pub const fn size(&self) -> Size {
         self.turn.size(self.view.area.size)
+    }
+
+    pub const fn is_of_a_region(&self) -> bool {
+        matches!(self.source, Source::Region(_))
+    }
+
+    pub const fn may_wait_for_a_change(&self) -> bool {
+        self.is_of_a_region() && self.may_wait
     }
 
     pub fn was_taken(self, at: Duration, changed: Option<&[Rect]>) {
@@ -471,6 +517,7 @@ impl Shell {
         let may_name = match source {
             Source::Screen(_) => self.lets::<ExtOutputImageCaptureSourceManagerV1>(client),
             Source::Window(_) => self.lets::<ExtForeignToplevelImageCaptureSourceManagerV1>(client),
+            Source::Region(_) => matches!(Guest::of(client), Some(Guest::Part | Guest::Helper)),
         };
 
         may_name && self.lets::<ExtImageCopyCaptureManagerV1>(client)
@@ -691,6 +738,8 @@ impl Shell {
                 continue;
             }
 
+            let is_the_first = self.has_seen_nothing_yet(&waiting.asks);
+
             self.is_seen_by(&waiting.asks, version, &waiting.colours);
 
             due.push(Capture {
@@ -699,11 +748,46 @@ impl Shell {
                 colours: waiting.colours,
                 has_the_pointer: waiting.has_the_pointer || waiting.is_of_the_pointer,
                 buffer: waiting.buffer,
+                source: waiting.source,
+                offers_floats: waiting.offers_floats,
+                may_wait: !is_the_first && waiting.seen.is_some(),
                 asks: waiting.asks,
             });
         }
 
         due
+    }
+
+    pub fn is_captured_by(&self, session: u64) -> bool {
+        self.captures
+            .sessions
+            .iter()
+            .any(|known| known.number == session && known.source.is_some())
+    }
+
+    pub fn goes_on_waiting(&mut self, capture: Capture) {
+        let known = capture.session().and_then(|number| {
+            self.captures
+                .sessions
+                .iter_mut()
+                .find(|session| session.number == number)
+        });
+
+        if let Some(session) = known {
+            session.pictures = session.pictures.saturating_sub(1);
+        }
+
+        self.captures.waiting.push(Waiting {
+            source: capture.source,
+            is_of_the_pointer: false,
+            region: None,
+            colours: capture.colours,
+            offers_floats: capture.offers_floats,
+            has_the_pointer: capture.has_the_pointer,
+            seen: Some(self.captures.version),
+            buffer: capture.buffer,
+            asks: capture.asks,
+        });
     }
 
     fn turn_of_the_picture(&self, asks: &Asks, screen: &str) -> Turn {
@@ -928,6 +1012,20 @@ impl Shell {
                         size: screen.shown.size,
                         ..Rect::default()
                     },
+                    subject: Subject::AllAsItMoves,
+                    is_for_others: true,
+                })
+            }
+
+            Source::Region(region) => {
+                let screen = self
+                    .screens
+                    .iter()
+                    .find(|screen| screen.shown.name == region.screen)?;
+
+                region.lies_on(screen.shown.size).then(|| View {
+                    screen: region.screen.clone(),
+                    area: region.part,
                     subject: Subject::AllAsItMoves,
                     is_for_others: true,
                 })
@@ -1219,6 +1317,58 @@ impl Dispatch<ExtForeignToplevelImageCaptureSourceManagerV1, ()> for Shell {
     }
 }
 
+impl GlobalDispatch<VdeRegionsV1, Audience> for Shell {
+    fn bind(
+        _: &mut Self,
+        _: &DisplayHandle,
+        _: &Client,
+        new: New<VdeRegionsV1>,
+        _: &Audience,
+        data: &mut DataInit<'_, Self>,
+    ) {
+        data.init(new, ());
+    }
+
+    fn can_view(client: Client, audience: &Audience) -> bool {
+        audience.holds(&client)
+    }
+}
+
+impl Dispatch<VdeRegionsV1, ()> for Shell {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        _: &VdeRegionsV1,
+        request: vde_regions_v1::Request,
+        (): &(),
+        _: &DisplayHandle,
+        data: &mut DataInit<'_, Self>,
+    ) {
+        if let vde_regions_v1::Request::CreateSource {
+            source,
+            screen,
+            of_width,
+            of_height,
+            x,
+            y,
+            width,
+            height,
+        } = request
+        {
+            let region = ScreenRegion {
+                screen,
+                of: Size {
+                    width: of_width,
+                    height: of_height,
+                },
+                part: Rect::new(x, y, width, height),
+            };
+
+            data.init(source, Some(Source::Region(region)));
+        }
+    }
+}
+
 impl Dispatch<ExtImageCaptureSourceV1, Option<Source>> for Shell {
     fn request(
         _: &mut Self,
@@ -1284,6 +1434,7 @@ impl Dispatch<ExtImageCopyCaptureManagerV1, ()> for Shell {
                     .data::<Option<Source>>()
                     .cloned()
                     .flatten()
+                    .filter(|source| !matches!(source, Source::Region(_)))
                     .filter(|source| shell.may_ask_to_capture(client, source))
                     .filter(|source| shell.asks_for_leave(client, source) != Leave::Refused);
 

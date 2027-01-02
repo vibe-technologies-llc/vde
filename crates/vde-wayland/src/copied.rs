@@ -290,6 +290,17 @@ fn give_within(
     ))
 }
 
+fn is_of_x11(kind: &str) -> bool {
+    matches!(
+        kind,
+        "TARGETS" | "TIMESTAMP" | "MULTIPLE" | "SAVE_TARGETS" | "DELETE" | IS_FROM_X11
+    )
+}
+
+pub(crate) fn is_for_the_desktop_alone(kind: &str) -> bool {
+    kind == OURS || is_of_x11(kind)
+}
+
 fn worth_keeping(offered: &[String]) -> Vec<String> {
     const MOST: usize = 16;
     const PICTURES: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
@@ -299,12 +310,6 @@ fn worth_keeping(offered: &[String]) -> Vec<String> {
         .into_iter()
         .find_map(|kind| offered.iter().find(|offered| *offered == kind))
         .or_else(|| offered.iter().find(|kind| is_a_picture(kind)));
-    let is_of_x11 = |kind: &str| {
-        matches!(
-            kind,
-            "TARGETS" | "TIMESTAMP" | "MULTIPLE" | "SAVE_TARGETS" | "DELETE" | IS_FROM_X11
-        )
-    };
 
     offered
         .iter()

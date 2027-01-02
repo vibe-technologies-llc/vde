@@ -594,6 +594,7 @@ fn who_may_see(sheet: &mut Sheet, programs: &[Entry], faces: &Faces) -> Vec<Row>
 
 fn who_may_control(sheet: &mut Sheet, programs: &[Entry], faces: &Faces) -> Vec<Row> {
     let known = sheet.now(|settings| &mut settings.remote_control.programs);
+    let with_the_clipboard = sheet.now(|settings| &mut settings.remote_control.clipboard);
 
     known
         .into_iter()
@@ -610,12 +611,13 @@ fn who_may_control(sheet: &mut Sheet, programs: &[Entry], faces: &Faces) -> Vec<
 
                 Change::by(move |settings: &mut Settings| {
                     settings.remote_control.programs.remove(&program);
+                    settings.remote_control.clipboard.remove(&program);
                 })
             };
 
             let row = Element::setting(
                 &name,
-                &program,
+                about_control(&program, may_control, &with_the_clipboard),
                 Setting::Told(may.to_owned()),
                 Some(forgets.into()),
             );
@@ -627,6 +629,7 @@ fn who_may_control(sheet: &mut Sheet, programs: &[Entry], faces: &Faces) -> Vec<
 
 fn who_may_take_the_input(sheet: &mut Sheet, programs: &[Entry], faces: &Faces) -> Vec<Row> {
     let known = sheet.now(|settings| &mut settings.input_capture.programs);
+    let with_the_clipboard = sheet.now(|settings| &mut settings.input_capture.clipboard);
 
     known
         .into_iter()
@@ -645,12 +648,13 @@ fn who_may_take_the_input(sheet: &mut Sheet, programs: &[Entry], faces: &Faces) 
 
                 Change::by(move |settings: &mut Settings| {
                     settings.input_capture.programs.remove(&program);
+                    settings.input_capture.clipboard.remove(&program);
                 })
             };
 
             let row = Element::setting(
                 &name,
-                &program,
+                about_control(&program, may, &with_the_clipboard),
                 allowed_or_not(may, says),
                 Some(forgets.into()),
             );
@@ -658,6 +662,18 @@ fn who_may_take_the_input(sheet: &mut Sheet, programs: &[Entry], faces: &Faces) 
             Row::of(&name, &program, faces.beside(entry, row))
         })
         .collect()
+}
+
+fn about_control(
+    program: &str,
+    may_control: bool,
+    with_the_clipboard: &BTreeMap<String, bool>,
+) -> String {
+    if may_control && with_the_clipboard.get(program) == Some(&true) {
+        format!("{program} · {}", words::security_shares_the_clipboard())
+    } else {
+        program.to_owned()
+    }
 }
 
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {

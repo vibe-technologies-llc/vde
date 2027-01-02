@@ -165,6 +165,7 @@ fn started(start: &Start, written: String, fit: GridFit, settings: &Settings) ->
     let before = Before {
         written,
         is_a_command: false,
+        reaches: None,
     };
 
     let shell = shell_for(

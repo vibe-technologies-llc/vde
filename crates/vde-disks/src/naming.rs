@@ -1,6 +1,6 @@
 use std::{path::Path, time::Duration};
 
-use vde_drives::{Deed, Disk, Done, Error, Holds, Kind, Part, Table, Verdict};
+use vde_drives::{Deed, Disk, Done, Error, Holds, Kind, OwnErase, Part, Table, Verdict};
 use vde_toolkit::{Tone, widgets::Icon};
 use vde_words::sized;
 
@@ -132,6 +132,62 @@ pub fn told_left(left: Duration) -> String {
     }
 }
 
+pub fn takes_about(time: Duration) -> String {
+    const MINUTE: u64 = 60;
+    const LONGEST_IN_MINUTES: u64 = 90;
+
+    match time.as_secs().div_ceil(MINUTE) {
+        0 | 1 => words::takes_a_moment().to_owned(),
+        minutes if minutes > LONGEST_IN_MINUTES => words::takes_hours(minutes.div_ceil(60)),
+        minutes => words::takes_minutes(minutes),
+    }
+}
+
+pub fn time_to_move(disk: &Disk, size: u64, reads_at: Option<f64>) -> Duration {
+    const TIMES_OVER_THE_DRIVE: f64 = 3.0;
+
+    let usual = match disk.kind {
+        Kind::Nvme => 900e6,
+        Kind::Solid | Kind::Together | Kind::Image(_) => 300e6,
+        Kind::Spinning => 90e6,
+        Kind::Stick | Kind::Card | Kind::Disc => 25e6,
+    };
+    let speed = reads_at.map_or(usual, |measured| measured.min(usual * 2.0));
+
+    Duration::from_secs_f64(size as f64 * TIMES_OVER_THE_DRIVE / speed.max(1e6))
+}
+
+pub fn way_called(way: OwnErase) -> (&'static str, &'static str) {
+    match way {
+        OwnErase::Ata {
+            is_enhanced: false, ..
+        } => (words::way_ata(), words::way_ata_about()),
+
+        OwnErase::Ata {
+            is_enhanced: true, ..
+        } => (words::way_ata_enhanced(), words::way_ata_enhanced_about()),
+
+        OwnErase::NvmeFormat => (words::way_format(), words::way_format_about()),
+        OwnErase::NvmeSanitize => (words::way_sanitize(), words::way_sanitize_about()),
+    }
+}
+
+pub fn time_of(way: OwnErase) -> String {
+    match (way, way.takes()) {
+        (_, Some(time)) => takes_about(time),
+        (OwnErase::NvmeSanitize, None) => words::takes_up_to_hours().to_owned(),
+        (_, None) => words::takes_some_minutes().to_owned(),
+    }
+}
+
+pub fn power_cut_during(way: OwnErase) -> &'static str {
+    match way {
+        OwnErase::Ata { .. } => words::power_cut_ata(),
+        OwnErase::NvmeFormat => words::power_cut_format(),
+        OwnErase::NvmeSanitize => words::power_cut_sanitize(),
+    }
+}
+
 pub fn file_called(path: &Path) -> String {
     path.file_name()
         .unwrap_or_default()
@@ -145,11 +201,16 @@ pub fn told_of_an_errand(errand: &Errand) -> String {
         Errand::SavesAPart(part, _) => words::doing_saves(part_called(part)),
         Errand::Writes(disk, from, _) => words::doing_writes(&disk.name, file_called(from)),
         Errand::Measures(disk) => words::doing_measures(&disk.name),
+        Errand::Moves { name, .. } => words::doing_moves(name),
 
         Errand::Does(deed) => match deed {
             Deed::Format(part, _) => words::doing_formats(part_called(part)),
             Deed::Make { disk, .. } => words::doing_makes(&disk.name),
-            Deed::Clear { disk, .. } => words::doing_erases(&disk.name),
+
+            Deed::Clear { disk, .. } | Deed::EraseItself(disk, _) => {
+                words::doing_erases(&disk.name)
+            }
+
             Deed::Remove(part) => words::doing_removes(part_called(part)),
             Deed::Resize { part, .. } => words::doing_resizes(part_called(part)),
             Deed::Check(part) => words::doing_checks(part_called(part)),
@@ -217,7 +278,16 @@ pub fn told_of_the_end(finished: &Finished) -> Option<(String, String)> {
             Some((words::is_formatted(part_called(part)), String::new()))
         }
 
-        (Outcome::Did(_), Errand::Does(Deed::Clear { disk, .. })) => {
+        (Outcome::Moved { unreadable }, Errand::Moves { name, .. }) => Some((
+            words::is_moved(name),
+            if *unreadable > 0 {
+                words::image_has_gaps(sized(*unreadable))
+            } else {
+                String::new()
+            },
+        )),
+
+        (Outcome::Did(_), Errand::Does(Deed::Clear { disk, .. } | Deed::EraseItself(disk, _))) => {
             Some((words::is_erased(&disk.name), String::new()))
         }
 
@@ -242,6 +312,11 @@ pub fn told_of_an_error(error: &Error) -> String {
             words::error_does_not_fit().to_owned()
         }
 
+        Error::TableNotUnderstood { .. } => words::error_table_not_understood().to_owned(),
+        Error::NewPlaceNotKnown { .. } => words::error_new_place_not_known().to_owned(),
+        Error::NotNoted { .. } => words::error_not_noted().to_owned(),
+        Error::SharesItsDrive { .. } => words::error_shares_its_drive().to_owned(),
+        Error::NotErased => words::error_not_erased().to_owned(),
         Error::Damaged { .. } => words::is_damaged_about().to_owned(),
         Error::GivesNothing { .. } => words::error_gives_nothing().to_owned(),
         Error::NotOpen => words::error_not_open().to_owned(),

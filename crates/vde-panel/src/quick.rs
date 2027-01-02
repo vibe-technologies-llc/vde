@@ -245,6 +245,7 @@ impl Quick {
     pub fn leaf(&self, seen: &Seen<'_>) -> Leaf<Message> {
         const WIDE: f32 = 372.0;
         const TALLEST: f32 = 720.0;
+        const GROWS_TO: f32 = 1.3;
 
         let back = || Message::Quick(Asked::Go(Page::Home));
         let network_settings = || Message::OpenTheSettings("Network");
@@ -258,16 +259,18 @@ impl Quick {
             )]),
 
             Page::Tunnels => {
-                let name = if antennas(seen).wifi.is_some() && !seen.air.has_a_cable_waiting() {
-                    "VPN"
+                let is_of_the_cable_too =
+                    antennas(seen).wifi.is_none() || seen.air.has_a_cable_waiting();
+                let settings = if is_of_the_cable_too {
+                    network_settings()
                 } else {
-                    common::network()
+                    Message::OpenTheSettings("VPN")
                 };
 
                 Element::stacked(vec![arriving(
                     "tunnels",
                     seen.air
-                        .tunnels_page(seen.network, name, back(), network_settings()),
+                        .tunnels_page(seen.network, is_of_the_cable_too, back(), settings),
                 )])
             }
 
@@ -307,7 +310,7 @@ impl Quick {
 
         Leaf {
             view,
-            wide: WIDE,
+            wide: WIDE * (seen.settings.text.share() as f32).clamp(1.0, GROWS_TO),
             tallest: TALLEST,
         }
     }
@@ -574,6 +577,7 @@ fn turned_dark(is_dark: bool) -> Change {
 
 fn editing(settings: &Settings, back: Message) -> Element<Message> {
     const AROUND: f32 = 10.0;
+    const AROUND_THE_TITLE: f32 = 8.0;
     const TALLEST: f32 = 560.0;
 
     let mut sheet = Sheet::of(settings);
@@ -600,7 +604,7 @@ fn editing(settings: &Settings, back: Message) -> Element<Message> {
     let groups = sheet.groups.into_iter().map(Group::view).collect();
 
     Element::stacked(vec![
-        Element::around(AROUND, AROUND, title.into()),
+        Element::around(AROUND_THE_TITLE, AROUND_THE_TITLE, title.into()),
         Element::no_taller_than(
             TALLEST,
             "edited quick menu",
@@ -770,34 +774,38 @@ fn bluetooth_tile(teeth: &Teeth) -> Element<Message> {
 }
 
 fn tunnels_tile(air: &Air) -> Option<Element<Message>> {
-    let tunnels = &air.around()?.tunnels;
-    let open = tunnels
-        .iter()
-        .find(|tunnel| air.tunnel(&tunnel.name).is_working())
-        .or_else(|| tunnels.iter().find(|tunnel| tunnel.is_open));
-    let only = (tunnels.len() == 1).then(|| tunnels.first()).flatten();
     let go = Message::Quick(Asked::Go(Page::Tunnels));
 
-    let means = open.or(only).map_or_else(
-        || go.clone(),
-        |tunnel| Message::Network(network::Asked::Turned(Box::new(tunnel.clone()))),
-    );
-    let about = open.map_or_else(|| common::off().to_owned(), |tunnel| tunnel.name.clone());
-    let awaited = open
-        .or(only)
-        .map(|tunnel| air.tunnel(&tunnel.name))
-        .unwrap_or_default();
-    let is_open = open.is_some_and(|tunnel| tunnel.is_open);
+    if air.around()?.tunnels.is_empty() {
+        return None;
+    }
 
-    (!tunnels.is_empty()).then(|| {
-        awaited_tile(
-            (Icon::Shield, Icon::Shield),
-            ("VPN", about),
-            (is_open, &awaited),
-            |_| means,
+    let Some(tunnel) = air.tunnel_of_the_tile() else {
+        return Some(toggle(
+            Icon::Shield,
+            "VPN",
+            common::off(),
+            false,
+            Some(go.clone()),
             Some(go),
-        )
-    })
+        ));
+    };
+    let about = match air.standing(tunnel) {
+        Some(standing) if !matches!(standing.tone, vde_toolkit::Tone::Accent) => {
+            standing.first.to_owned()
+        }
+
+        _ => tunnel.name.clone(),
+    };
+    let turned = Message::Network(network::Asked::Turned(Box::new(tunnel.clone())));
+
+    Some(awaited_tile(
+        (Icon::Shield, Icon::Shield),
+        ("VPN", about),
+        (tunnel.is_on(), &air.tunnel(&tunnel.name)),
+        |_| turned,
+        Some(go),
+    ))
 }
 
 fn listening(sound: Option<&Sound>) -> Option<Element<Message>> {
@@ -917,7 +925,7 @@ mod tests {
     use vde_dates::Dates;
     use vde_status::{
         Around, Bluetooth, Device, Light, Link, Listener, Nearby, Network, Of, Playing, Radios,
-        Sound, Timeline, Told,
+        Sound, Timeline, Told, Tunnel,
     };
     use vde_toolkit::{
         Desk, Element, Quick as Part,
@@ -1167,6 +1175,55 @@ mod tests {
             .collect();
 
         assert_eq!(names[..2], ["Wi-Fi", "Network"]);
+    }
+
+    #[test]
+    fn the_tile_of_the_tunnels_turns_the_one_that_is_on_or_else_the_one_used_last() {
+        let tunnel = |name: &str, last_used, is_open| {
+            let mut tunnel = Tunnel::unknown(name);
+
+            tunnel.last_used = last_used;
+            tunnel.is_open = is_open;
+            tunnel
+        };
+        let about = |tunnels: Vec<Tunnel>| {
+            let mut computer = Computer::bare();
+            let around = Around {
+                has_an_antenna: true,
+                tunnels,
+                ..Around::default()
+            };
+
+            computer.network = Some(network(Link::Cut, "", Some(true)));
+            computer.air.take(
+                network::Asked::Heard(Some(around)),
+                &Desk::<network::Asked>::default().post(),
+            );
+
+            computer
+                .air
+                .tunnel_of_the_tile()
+                .map(|tunnel| tunnel.name.clone())
+        };
+        let named = |name: &str| Some(name.to_owned());
+
+        assert_eq!(
+            about(vec![
+                tunnel("Home", 7, false),
+                tunnel("Office", 9, false),
+                tunnel("Lab", 0, false),
+            ]),
+            named("Office")
+        );
+        assert_eq!(
+            about(vec![tunnel("Home", 7, true), tunnel("Office", 9, false)]),
+            named("Home")
+        );
+        assert_eq!(about(vec![tunnel("Home", 0, false)]), named("Home"));
+        assert_eq!(
+            about(vec![tunnel("Home", 0, false), tunnel("Lab", 0, false)]),
+            None
+        );
     }
 
     #[test]

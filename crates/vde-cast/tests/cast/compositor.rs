@@ -21,10 +21,11 @@ use rustix::{
     time::{ClockId, clock_gettime},
 };
 use vde_color::{Described, Display, Primaries, Signal, Stored};
-use vde_core::{DeviceNumber, DmaBuf, PlaneLayout, Rect, Rgba, Seen, Size, Turn};
+use vde_core::{DeviceNumber, DmaBuf, PlaneLayout, Point, Rect, Rgba, Seen, Size, Turn};
 use vde_protocol::server::{
     vde_film_colour_v1::{self, Curve, Primaries as Corners, VdeFilmColourV1},
     vde_film_colours_v1::{self, VdeFilmColoursV1},
+    vde_regions_v1::{self, VdeRegionsV1},
 };
 use vde_render::{
     Canvas, Depth, Framed, Image, Lender, Onto, Paper, Picture, Quad, Renderer, Scene,
@@ -77,6 +78,13 @@ pub const COLUMNS: i32 = 5;
 pub const SIZE: Size = Size {
     width: COLUMNS * SIDE,
     height: 4 * SIDE,
+};
+
+pub const PART: Rect = Rect::new(SIDE, SIDE, 3 * SIDE, 2 * SIDE);
+
+const WHOLE: Rect = Rect {
+    origin: Point { x: 0, y: 0 },
+    size: SIZE,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -213,7 +221,7 @@ impl Drop for Compositor {
 struct Session {
     raw: ExtImageCopyCaptureSessionV1,
     has_floats: bool,
-    is_of_a_window: bool,
+    kind: Kind,
     display: Display,
     canvas: Option<((Depth, bool), Canvas)>,
     has_pictures_taken: bool,
@@ -235,8 +243,20 @@ struct Shared {
     format: Format,
 }
 
-struct Kind {
-    is_of_a_window: bool,
+#[derive(Clone, Copy)]
+enum Kind {
+    Screen,
+    Window,
+    Region(Rect),
+}
+
+impl Kind {
+    const fn size(self) -> Size {
+        match self {
+            Self::Region(part) => part.size,
+            Self::Screen | Self::Window => SIZE,
+        }
+    }
 }
 
 struct Lent {
@@ -321,6 +341,7 @@ struct State {
     renderer: Renderer,
     of_a_screen: Scene,
     of_a_window: Scene,
+    of_a_region: Scene,
     sessions: HashMap<u32, Session>,
     attached: HashMap<u32, WlBuffer>,
     numbered: u32,
@@ -345,12 +366,14 @@ fn serve(
         None => Renderer::open_to_draw(),
     }
     .unwrap();
-    let (of_a_screen, of_a_window) = scenes(&renderer);
+    let (of_a_screen, of_a_window) = scenes(&renderer, WHOLE);
+    let (of_a_region, _) = scenes(&renderer, PART);
 
     let mut state = State {
         renderer,
         of_a_screen,
         of_a_window,
+        of_a_region,
         sessions: HashMap::new(),
         attached: HashMap::new(),
         numbered: 0,
@@ -371,6 +394,7 @@ fn serve(
     handle.create_global::<State, ExtForeignToplevelImageCaptureSourceManagerV1, ()>(1, ());
     handle.create_global::<State, ExtImageCopyCaptureManagerV1, ()>(1, ());
     handle.create_global::<State, VdeFilmColoursV1, ()>(1, ());
+    handle.create_global::<State, VdeRegionsV1, ()>(1, ());
 
     while !is_over.load(Ordering::Relaxed) {
         while let Some(stream) = listening.accept().unwrap() {
@@ -398,15 +422,21 @@ fn serve(
     }
 }
 
-fn scenes(renderer: &Renderer) -> (Scene, Scene) {
-    let whole = Rect::new(0, 0, SIZE.width, SIZE.height);
+fn scenes(renderer: &Renderer, seen: Rect) -> (Scene, Scene) {
+    let moved = |area: Rect| Rect {
+        origin: Point {
+            x: area.origin.x - seen.origin.x,
+            y: area.origin.y - seen.origin.y,
+        },
+        ..area
+    };
     let mut screen = Scene::default();
     let mut window = Scene::default();
 
     window.framed = Some(Framed::see_through(SIZE));
 
     screen.quad(Quad {
-        area: whole,
+        area: moved(WHOLE),
         colour: Rgba::opaque(0, 0, 0),
         corner: 0,
     });
@@ -415,7 +445,7 @@ fn scenes(renderer: &Renderer) -> (Scene, Scene) {
 
     for (at, patch) in patches.iter().enumerate() {
         let image = Image {
-            area: Patch::area(at),
+            area: moved(Patch::area(at)),
             seen: Seen::WHOLE,
             picture: picture_of(renderer, patch.light),
             opacity: 1.0,
@@ -435,7 +465,7 @@ fn scenes(renderer: &Renderer) -> (Scene, Scene) {
     }
 
     window.quad(Quad {
-        area: Patch::area(patches.len()),
+        area: moved(Patch::area(patches.len())),
         colour: Rgba {
             alpha: SEE_THROUGH,
             ..Rgba::opaque(255, 255, 255)
@@ -495,7 +525,12 @@ impl State {
         lending.goes_over_to_the_other_card();
 
         for session in self.sessions.values() {
-            announced(&session.raw, session.has_floats, Some(lending));
+            announced(
+                &session.raw,
+                session.kind.size(),
+                session.has_floats,
+                Some(lending),
+            );
         }
     }
 
@@ -540,17 +575,19 @@ impl State {
         };
 
         let kind = (depth, lent.is_some());
-        let scene = if session.is_of_a_window {
-            &self.of_a_window
-        } else {
-            &self.of_a_screen
+        let size = session.kind.size();
+        let scene = match session.kind {
+            Kind::Screen => &self.of_a_screen,
+            Kind::Window => &self.of_a_window,
+            Kind::Region(_) => &self.of_a_region,
         };
+
         let canvas = match &mut session.canvas {
             Some((of, canvas)) if *of == kind => canvas,
 
             empty => {
                 let onto = Onto {
-                    size: SIZE,
+                    size,
                     depth,
                     turn: Turn::Upright,
                 };
@@ -580,16 +617,16 @@ impl State {
             let drawn = canvas.draw_to_read(scene).unwrap();
 
             wait_for(drawn.as_ref());
-            written_into(buffer.data::<Shared>().unwrap(), depth, canvas);
+            written_into(buffer.data::<Shared>().unwrap(), (size, depth), canvas);
         }
 
-        told_that_it_is_ready(frame);
+        told_that_it_is_ready(frame, size);
     }
 }
 
-fn written_into(shared: &Shared, depth: Depth, canvas: &mut Canvas) {
+fn written_into(shared: &Shared, (size, depth): (Size, Depth), canvas: &mut Canvas) {
     let rows = canvas.read().unwrap().unwrap();
-    let row = SIZE.width as usize * depth.bytes_of_a_pixel();
+    let row = size.width as usize * depth.bytes_of_a_pixel();
 
     for (at, bytes) in rows.chunks_exact(row).enumerate() {
         shared
@@ -616,17 +653,22 @@ fn wait_for(fence: Option<&OwnedFd>) {
     );
 }
 
-fn told_that_it_is_ready(frame: &ExtImageCopyCaptureFrameV1) {
+fn told_that_it_is_ready(frame: &ExtImageCopyCaptureFrameV1, size: Size) {
     let now = Duration::try_from(clock_gettime(ClockId::Monotonic)).unwrap();
     let seconds = now.as_secs();
 
-    frame.damage(0, 0, SIZE.width, SIZE.height);
+    frame.damage(0, 0, size.width, size.height);
     frame.presentation_time((seconds >> 32) as u32, seconds as u32, now.subsec_nanos());
     frame.ready();
 }
 
-fn announced(session: &ExtImageCopyCaptureSessionV1, has_floats: bool, lending: Option<&Lending>) {
-    session.buffer_size(SIZE.width as u32, SIZE.height as u32);
+fn announced(
+    session: &ExtImageCopyCaptureSessionV1,
+    size: Size,
+    has_floats: bool,
+    lending: Option<&Lending>,
+) {
+    session.buffer_size(size.width as u32, size.height as u32);
     session.shm_format(Format::Argb8888);
     session.shm_format(Format::Xrgb8888);
     session.shm_format(Format::Xrgb2101010);
@@ -673,6 +715,7 @@ offered!(ExtOutputImageCaptureSourceManagerV1, |_, _, _| {});
 offered!(ExtForeignToplevelImageCaptureSourceManagerV1, |_, _, _| {});
 offered!(ExtImageCopyCaptureManagerV1, |_, _, _| {});
 offered!(VdeFilmColoursV1, |_, _, _| {});
+offered!(VdeRegionsV1, |_, _, _| {});
 offered!(ZwpLinuxDmabufV1, |_, _, _| {});
 offered!(ExtForeignToplevelListV1, |handle, client, list| {
     let window = client
@@ -748,12 +791,7 @@ impl Dispatch<ExtOutputImageCaptureSourceManagerV1, ()> for State {
             source, ..
         } = request
         {
-            data.init(
-                source,
-                Kind {
-                    is_of_a_window: false,
-                },
-            );
+            data.init(source, Kind::Screen);
         }
     }
 }
@@ -773,12 +811,41 @@ impl Dispatch<ExtForeignToplevelImageCaptureSourceManagerV1, ()> for State {
             ..
         } = request
         {
-            data.init(
-                source,
-                Kind {
-                    is_of_a_window: true,
-                },
+            data.init(source, Kind::Window);
+        }
+    }
+}
+
+impl Dispatch<VdeRegionsV1, ()> for State {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        _: &VdeRegionsV1,
+        request: vde_regions_v1::Request,
+        (): &(),
+        _: &DisplayHandle,
+        data: &mut DataInit<'_, Self>,
+    ) {
+        if let vde_regions_v1::Request::CreateSource {
+            source,
+            screen,
+            of_width,
+            of_height,
+            x,
+            y,
+            width,
+            height,
+        } = request
+        {
+            let part = Rect::new(x, y, width, height);
+
+            assert_eq!(
+                (screen.as_str(), of_width, of_height),
+                (SCREEN, SIZE.width, SIZE.height)
             );
+            assert_eq!(part, PART);
+
+            data.init(source, Kind::Region(part));
         }
     }
 }
@@ -800,17 +867,17 @@ impl Dispatch<ExtImageCopyCaptureManagerV1, ()> for State {
             state.numbered += 1;
 
             let number = state.numbered;
-            let is_of_a_window = source.data::<Kind>().unwrap().is_of_a_window;
+            let kind = *source.data::<Kind>().unwrap();
 
             let session = data.init(session, number);
 
-            announced(&session, false, state.lending.as_ref());
+            announced(&session, kind.size(), false, state.lending.as_ref());
             state.sessions.insert(
                 number,
                 Session {
                     raw: session,
                     has_floats: false,
-                    is_of_a_window,
+                    kind,
                     display: Display::SRGB,
                     canvas: None,
                     has_pictures_taken: false,
@@ -889,7 +956,10 @@ impl Dispatch<VdeFilmColoursV1, ()> for State {
                 red.0, red.1, green.0, green.1, blue.0, blue.1, white.0, white.1,
             );
             colour.done();
-            announced(&session, true, state.lending.as_ref());
+
+            let size = state.sessions[&number].kind.size();
+
+            announced(&session, size, true, state.lending.as_ref());
 
             if let Some(known) = state.sessions.get_mut(&number) {
                 known.has_floats = true;

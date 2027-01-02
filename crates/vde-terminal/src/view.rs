@@ -4,17 +4,17 @@ mod offered;
 use std::rc::Rc;
 
 use vde_toolkit::{
-    Element, OwnAsked, Rows, TitleButton,
+    Element, OwnAsked, Rows, Setting, TitleButton,
     config::{self, TerminalCursor, TerminalRightClick},
     sheet::{Change, POINTS, Reach, Row, Sheet as Page},
-    widgets::{Entry, Icon},
+    widgets::{Entry, Icon, Side},
 };
 use vde_words::common;
 
 pub use self::offered::menu as menu_of;
 use crate::{
-    app::{Message, Terminals},
-    keybinds::{self, Keys},
+    app::{Computer, Message, Terminals, There},
+    keybinds::{self, Keying, Keys},
     pane::Pane,
     paned,
     schemes::SCHEMES,
@@ -23,10 +23,20 @@ use crate::{
 
 pub fn of(terminals: &Terminals) -> Element<Message> {
     if terminals.own.is_in_front() {
-        return terminals.own.view(words::terminal(), settings);
+        return if terminals.shows_keys {
+            keybinds::page(terminals.own.now())
+        } else {
+            terminals.own.view(words::terminal(), settings)
+        };
     }
 
-    paned::of(terminals)
+    let tab = terminals.tabs.focused();
+
+    Element::tab_of(
+        "tabs of the window",
+        (terminals.tabs.focused_place(), format!("{:?}", tab.id)),
+        paned::of(terminals),
+    )
 }
 
 pub fn shown(terminals: &Terminals, pane: &Pane, title: &str) -> Element<Message> {
@@ -85,10 +95,78 @@ fn menu(has_a_selection: bool) -> Vec<Vec<Entry<Message>>> {
     ]
 }
 
-pub fn more(keys: Keys) -> TitleButton<Message> {
+pub fn there(name: &str) -> [(Icon, String, There); 4] {
+    [
+        (Icon::Plus, words::new_tab_on(name), There::Tab),
+        (Icon::Window, words::new_window_on(name), There::Window),
+        (
+            Icon::SplitRight,
+            words::split_right_on(name),
+            There::Split(Side::Right),
+        ),
+        (
+            Icon::SplitDown,
+            words::split_down_on(name),
+            There::Split(Side::Below),
+        ),
+    ]
+}
+
+pub fn entries_there(name: &str) -> Vec<Entry<Message>> {
+    there(name)
+        .into_iter()
+        .map(|(icon, text, there)| entry(icon, &text, "", Message::There(there)))
+        .collect()
+}
+
+pub fn menu_of_tab(computer: Option<Computer>) -> Vec<Vec<Entry<Message>>> {
+    computer
+        .into_iter()
+        .map(|computer| {
+            vec![
+                entry(
+                    Icon::Plus,
+                    &words::new_tab_on(&computer.name),
+                    "",
+                    Message::ThereOf(computer.clone(), There::Tab),
+                ),
+                entry(
+                    Icon::Window,
+                    &words::new_window_on(&computer.name),
+                    "",
+                    Message::ThereOf(computer, There::Window),
+                ),
+            ]
+        })
+        .collect()
+}
+
+pub fn menu_of_new_tab(computers: Vec<Computer>, keys: &Keys) -> Vec<Vec<Entry<Message>>> {
+    let here = entry(
+        Icon::Plus,
+        words::new_tab(),
+        "Ctrl+Shift+T",
+        Message::NewTab,
+    );
+    let there = computers
+        .into_iter()
+        .map(|computer| {
+            entry(
+                Icon::Plus,
+                &words::new_tab_on(&computer.name),
+                "",
+                Message::ThereOf(computer, There::Tab),
+            )
+        })
+        .collect();
+
+    keybinds::in_a_menu(vec![vec![here], there], keys)
+}
+
+pub fn more(keys: Keys, on: Option<String>) -> TitleButton<Message> {
     TitleButton {
         menu: Some(Rc::new(move || {
-            let all = vec![
+            let mut all = vec![
                 vec![
                     entry(
                         Icon::Plus,
@@ -113,6 +191,10 @@ pub fn more(keys: Keys) -> TitleButton<Message> {
                     entry(Icon::Info, words::about_terminal(), "", Message::About),
                 ],
             ];
+
+            if let Some(name) = &on {
+                all.insert(1, entries_there(name));
+            }
 
             keybinds::in_a_menu(all, &keys)
         })),
@@ -284,6 +366,26 @@ fn behaviour(rows: &mut Rows<'_, Message>) -> Vec<Row<Message>> {
         .chain(another)
         .collect();
 
+    let changed = rows.sheet.now(|settings| &mut settings.terminal.keys).len();
+    let shortcuts_about = if changed == 0 {
+        words::keyboard_shortcuts_about().to_owned()
+    } else {
+        words::keys_changed(changed)
+    };
+    let shortcuts = Row::of(
+        words::keyboard_shortcuts(),
+        &shortcuts_about,
+        Element::setting(
+            words::keyboard_shortcuts(),
+            &shortcuts_about,
+            Setting::Press {
+                text: common::open().to_owned(),
+                means: Some(Message::Keys(Keying::Open)),
+            },
+            None,
+        ),
+    );
+
     vec![
         rows.sheet
             .drops(words::shell(), words::shell_about(), shells, |settings| {
@@ -307,6 +409,7 @@ fn behaviour(rows: &mut Rows<'_, Message>) -> Vec<Row<Message>> {
             words::ask_before_closing_about(),
             |settings| &mut settings.terminal.asks_before_closing,
         ),
+        shortcuts,
     ]
 }
 

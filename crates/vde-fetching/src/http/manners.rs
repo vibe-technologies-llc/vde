@@ -10,6 +10,7 @@ const MOST_COOKIES: usize = 200;
 pub(crate) struct Manners {
     home: Address,
     referrer: Option<String>,
+    agent: Option<String>,
     may_leave_encryption: AtomicBool,
     sign_in: Mutex<Option<Known>>,
     jar: Mutex<Vec<Cookie>>,
@@ -53,11 +54,24 @@ impl Manners {
         Self {
             home,
             referrer: referrer.filter(|text| text.bytes().all(|byte| byte.is_ascii_graphic())),
+            agent: None,
             may_leave_encryption: AtomicBool::new(may_leave_encryption),
             sign_in: Mutex::new(known),
             jar: Mutex::new(jar),
             count: AtomicU32::new(0),
         }
+    }
+
+    pub(crate) fn with_agent(mut self, agent: impl Into<String>) -> Self {
+        let agent = agent.into();
+
+        self.agent = (!agent.is_empty() && agent.bytes().all(|byte| byte >= b' ' && byte != 127))
+            .then_some(agent);
+        self
+    }
+
+    pub(super) fn agent(&self) -> Option<&str> {
+        self.agent.as_deref()
     }
 
     pub(super) fn may_go(&self, from: &Address, to: &Address) -> bool {

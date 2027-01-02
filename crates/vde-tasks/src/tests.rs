@@ -42,6 +42,7 @@ pub fn process(pid: u32, parent: u32, name: &str) -> Process {
         processor: 0.01,
         memory: 50_000_000,
         disk: None,
+        network: None,
         graphics: None,
     }
 }
@@ -129,6 +130,10 @@ pub fn seen(at: Instant, second: u32) -> Seen {
         disk: Some(Flow {
             inward: f64::from(processor * 60e6 * wave(3.0)),
             outward: f64::from(processor * 20e6),
+        }),
+        network: Some(Flow {
+            inward: f64::from(processor * 40e6 * wave(4.1)),
+            outward: f64::from(processor * 2e6),
         }),
         graphics: (graphics > 0.0).then_some(Drawn {
             busy: graphics,
@@ -251,6 +256,7 @@ pub fn seen(at: Instant, second: u32) -> Seen {
         free: Some(312 * GIGABYTE),
         person: 1000,
         people: Arc::default(),
+        traffic_trouble: None,
     }
 }
 
@@ -695,4 +701,101 @@ fn the_side_buttons_leave_a_log_and_come_back_to_it() {
 
         assert_eq!(app.page, page);
     }
+}
+
+fn allowed_to_count() -> Tasks {
+    let mut app = Tasks::default();
+
+    app.width = 1400.0;
+    app.traffic.is_allowed = true;
+    app
+}
+
+#[test]
+fn the_network_of_apps_is_counted_only_while_it_is_looked_at() {
+    let mut desk = Desk::default();
+
+    for page in [Page::Processes, Page::Task(program("heron"))] {
+        let mut app = allowed_to_count();
+
+        app.update(Message::Goes(page.clone()), &mut desk);
+
+        assert!(app.traffic.is_asked, "{page:?}");
+    }
+
+    let mut app = allowed_to_count();
+
+    app.update(Message::Goes(Page::Services), &mut desk);
+
+    assert!(!app.traffic.is_asked);
+
+    app.update(Message::SortsBy(Resource::Network), &mut desk);
+
+    assert!(app.traffic.is_asked);
+
+    let mut app = allowed_to_count();
+
+    app.traffic.is_allowed = false;
+    app.update(Message::Goes(Page::Processes), &mut desk);
+
+    assert!(!app.traffic.is_asked);
+}
+
+#[test]
+fn a_kernel_that_does_not_count_is_told_of_and_the_column_goes() {
+    let mut desk = Desk::default();
+    let mut app = allowed_to_count();
+
+    app.update(Message::Goes(Page::Processes), &mut desk);
+
+    assert!(crate::view::shows_the_network_in_the_table(&app));
+
+    app.update(
+        Message::Seen(Box::new(Seen {
+            traffic_trouble: Some(vde_work::TrafficTrouble::NotCounted),
+            ..seen(Instant::now(), 0)
+        })),
+        &mut desk,
+    );
+
+    assert!(!crate::view::shows_the_network_in_the_table(&app));
+    assert!(!app.traffic.is_asked);
+}
+
+#[test]
+fn what_an_app_moved_is_the_sum_of_its_processes_and_its_graph_begins_with_the_counting() {
+    let now = Instant::now();
+    let mut desk = Desk::default();
+    let mut app = allowed_to_count();
+    let uncounted = |at| {
+        let mut seen = seen(at, 1);
+
+        for process in seen.tasks.iter_mut().flat_map(|task| &mut task.processes) {
+            process.network = None;
+        }
+
+        seen
+    };
+
+    app.update(Message::Seen(Box::new(uncounted(now))), &mut desk);
+
+    for second in 1..=3 {
+        let at = now + Duration::from_secs(second);
+
+        app.update(Message::Seen(Box::new(seen(at, 1))), &mut desk);
+    }
+
+    let heron = program("heron");
+    let task = app.seen.task(&heron).unwrap();
+    let flow = task.network().unwrap();
+    let moved: f64 = task
+        .processes
+        .iter()
+        .map(|process| process.network.unwrap().inward)
+        .sum();
+
+    assert!((flow.inward - moved).abs() < 1.0);
+    assert!((task.numbers.network - (flow.inward + flow.outward) as f32).abs() < 1.0);
+    assert_eq!(app.past_of(&heron, Resource::Network).len(), 3);
+    assert_eq!(app.past_of(&heron, Resource::Memory).len(), 4);
 }

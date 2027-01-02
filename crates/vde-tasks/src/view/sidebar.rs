@@ -64,14 +64,17 @@ pub fn view(app: &Tasks) -> View {
         around: (8.0, 8.0),
         ..Area::of(
             "sidebar-ground",
-            Element::stacked(vec![
-                Element::scrolled("sidebar", Element::Several(Way::Flush, list)),
-                Element::gap(6.0),
-                line(),
-                Element::gap(6.0),
-                services,
-                processes,
-            ]),
+            Element::with_one_mark(
+                "places",
+                Element::stacked(vec![
+                    Element::scrolled("sidebar", Element::Several(Way::Flush, list)),
+                    Element::gap(6.0),
+                    line(),
+                    Element::gap(6.0),
+                    services,
+                    processes,
+                ]),
+            ),
         )
     }
     .into()
@@ -127,8 +130,10 @@ fn heading_of_the_programs(app: &Tasks) -> View {
         Resource::Memory,
         Resource::Graphics,
         Resource::Disk,
+        Resource::Network,
     ]
     .into_iter()
+    .filter(|resource| *resource != Resource::Network || app.traffic.is_shown())
     .map(|resource| {
         let is_chosen = app.sort == Sort::By && app.resource == resource;
 

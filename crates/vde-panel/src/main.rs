@@ -102,6 +102,7 @@ struct Panel {
     open: Vec<OpenWindow>,
     order: Vec<String>,
     beginning: HashSet<String>,
+    begun_last: Option<(String, Instant)>,
     kept_lit_by: Option<String>,
     films: u32,
     remotes: u32,
@@ -527,8 +528,16 @@ impl App for Panel {
             return self.start.backs_out();
         }
 
-        (leaf == quick::NAME && self.air.asks_something())
-            .then_some(Message::Network(network::Asked::NotNow))
+        if leaf != quick::NAME {
+            return None;
+        }
+
+        if self.air.asks_something() {
+            return Some(Message::Network(network::Asked::NotNow));
+        }
+
+        (self.quick.page != quick::Page::Home)
+            .then_some(Message::Quick(quick::Asked::Go(quick::Page::Home)))
     }
 
     fn page(&self) -> String {
@@ -624,6 +633,7 @@ impl Panel {
             open: Vec::new(),
             order: Vec::new(),
             beginning: HashSet::new(),
+            begun_last: None,
             kept_lit_by: None,
             films: 0,
             remotes: 0,
@@ -1087,6 +1097,22 @@ impl Panel {
 
     fn look_at_the_tallies(&mut self) {
         self.tallies = self.told.all();
+    }
+
+    fn was_begun_just_now(&mut self, program: &str) -> bool {
+        const A_DOUBLE_CLICK: Duration = Duration::from_millis(500);
+
+        let now = Instant::now();
+        let was_begun = self
+            .begun_last
+            .as_ref()
+            .is_some_and(|(last, at)| last == program && now < *at + A_DOUBLE_CLICK);
+
+        if !was_begun {
+            self.begun_last = Some((program.to_owned(), now));
+        }
+
+        was_begun
     }
 
     fn wait_for_its_window(&mut self, program: &str, desk: &mut Desk<Message>) {
@@ -1578,6 +1604,10 @@ impl Panel {
             }
 
             Message::Begin(program) => {
+                if self.was_begun_just_now(&program.id) {
+                    return;
+                }
+
                 self.wait_for_its_window(&program.id, desk);
                 self.look_whether_it_comes_forward(&program.id, desk);
                 begin_the(*program, desk);
@@ -2488,6 +2518,16 @@ mod tests {
     }
 
     #[test]
+    fn a_double_click_begins_an_app_once() {
+        let mut panel = Panel::new(Settings::default(), Crew::default(), None, None, None);
+
+        assert!(!panel.was_begun_just_now("files"));
+        assert!(panel.was_begun_just_now("files"));
+        assert!(!panel.was_begun_just_now("editor"));
+        assert!(!panel.was_begun_just_now("files"));
+    }
+
+    #[test]
     fn a_page_is_gone_to_and_back_from_and_escape_leaves_a_password_first() {
         let mut panel = Panel::new(Settings::default(), Crew::default(), None, None, None);
         let mut desk = Desk::default();
@@ -2497,7 +2537,15 @@ mod tests {
         panel.update(turn_to(super::Page::Wifi), &mut desk);
 
         assert_eq!(panel.page(), "wifi");
+
+        let back = panel.backs_out(quick::NAME).unwrap();
+
+        panel.update(back, &mut desk);
+
+        assert_eq!(panel.page(), "home");
         assert!(panel.backs_out(quick::NAME).is_none());
+
+        panel.update(turn_to(super::Page::Wifi), &mut desk);
 
         let cabin = Nearby::unknown("Cabin", 80, Lock::Password);
 
@@ -2510,7 +2558,6 @@ mod tests {
 
         panel.update(left, &mut desk);
 
-        assert!(panel.backs_out(quick::NAME).is_none());
         assert_eq!(panel.page(), "wifi");
 
         panel.update(turn_to(super::Page::Home), &mut desk);

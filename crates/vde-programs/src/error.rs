@@ -18,6 +18,8 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("{}", words::not_installed(name, program))]
+    NotInstalled { name: String, program: String },
     #[error("{}", words::not_marked_as_a_program(name))]
     NotMarkedAsAProgram { name: String },
     #[error("{}", words::nothing_runs_it(name))]

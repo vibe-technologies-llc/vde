@@ -31,13 +31,25 @@ pub struct Sharing {
     pub can_be_remembered: bool,
     pub controls: u32,
     pub sends: u32,
+    pub offers_a_region: bool,
+    pub wants_the_clipboard: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct SharedRegion {
+    pub screen: usize,
+    pub of: (i32, i32),
+    pub at: (i32, i32),
+    pub size: (i32, i32),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Shared {
     pub chosen: Vec<usize>,
+    pub region: Option<SharedRegion>,
     pub is_remembered: bool,
     pub is_controlled: bool,
+    pub has_the_clipboard: bool,
 }
 
 impl Sharing {

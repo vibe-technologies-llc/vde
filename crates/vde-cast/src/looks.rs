@@ -1,6 +1,6 @@
 use vde_core::DmaBuf;
 use vde_stream::{Colours, Corners, Curve, Look, Nits, Offer, Pixel};
-use vde_wayland::{Depth, Gamut, Light, ToCast, Writing};
+use vde_wayland::{Depth, Gamut, Light, Writing};
 
 const MOST_NITS: u32 = 10_000;
 
@@ -31,10 +31,9 @@ pub const fn film_of(pixel: Pixel) -> Option<u32> {
 
 pub fn wanted(
     light: Option<&Light>,
-    what: &ToCast,
+    is_a_window: bool,
     held: Option<(Pixel, Colours)>,
 ) -> Vec<(Pixel, Colours)> {
-    let is_a_window = matches!(what, ToCast::Window(_));
     let is_hdr = light.is_some_and(|light| light.is_hdr);
     let is_wide = light.is_some_and(reaches_past_srgb);
 

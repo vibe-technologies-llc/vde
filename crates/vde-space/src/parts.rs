@@ -93,15 +93,6 @@ pub fn rule() -> View {
     })
 }
 
-pub fn vertical_rule() -> View {
-    Area {
-        ground: Ground::Bar,
-        wide: Wide::Fixed(1.0),
-        ..Area::of("split-line", Element::Spread)
-    }
-    .into()
-}
-
 pub fn spacer(wide: f32) -> View {
     Element::Drawn(Drawn {
         wide: Some(wide),

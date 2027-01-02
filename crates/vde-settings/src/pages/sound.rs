@@ -222,7 +222,7 @@ fn sheet_of(app: &SettingsApp) -> Sheet {
 }
 
 fn text_of(app: &SettingsApp) -> f32 {
-    app.settings.text.size.max(1.0) as f32
+    app.settings.text.share().max(1.0) as f32
 }
 
 fn no_service() -> Element<Message> {

@@ -7,7 +7,7 @@ use std::{
 use vde_programs::{found, is_an_app_id, of_data, said_in};
 use vde_sqlite::Database;
 
-use crate::rpm;
+use crate::{rpm, squashfs};
 
 const MOST_OF_AN_ENTRY: u64 = 64 << 10;
 const MOST_OF_A_LIST: u64 = 64 << 20;
@@ -61,8 +61,13 @@ impl Installed {
         let start = start_of(path)?;
 
         if is_an_app_image(&start) {
+            let version = (start.get(10) == Some(&2))
+                .then(|| squashfs::said_in(path))
+                .flatten()
+                .and_then(|said| said.version);
+
             return Some(Program {
-                version: None,
+                version,
                 from: From::AppImage,
             });
         }
@@ -366,7 +371,10 @@ mod tests {
     };
 
     use super::{From, Installed, Program, newest_release, version_in_the_yaml};
-    use crate::rpm::tests::{DATABASE, LOG};
+    use crate::{
+        rpm::tests::{DATABASE, LOG},
+        squashfs::tests::{Builder, Kind, minimal_elf64},
+    };
 
     struct Machine(PathBuf);
 
@@ -668,5 +676,92 @@ mod tests {
         ] {
             assert_eq!(newest_release(about), None, "{about}");
         }
+    }
+
+    #[test]
+    fn a_type_2_app_image_tells_its_version_and_type_1_or_plain_elf_are_told_as_before() {
+        let machine = Machine::new("appimage-details");
+        let with_version = machine.put(
+            "Draw.AppImage",
+            Builder::new(Kind::Gzip)
+                .file_in_fragment(
+                    "draw.desktop",
+                    "[Desktop Entry]\nVersion=1.5\nName=Draw\nX-AppImage-Version=4.2.1\n",
+                )
+                .build(),
+        );
+        let without_version = machine.put(
+            "NoVer.AppImage",
+            Builder::new(Kind::Zstd)
+                .file_in_fragment("draw.desktop", "[Desktop Entry]\nVersion=1.5\nName=Draw\n")
+                .build(),
+        );
+        let without_desktop = machine.put(
+            "Empty.AppImage",
+            Builder::new(Kind::Lz4)
+                .file_in_fragment("readme.txt", "nothing")
+                .build(),
+        );
+        let type_one = machine.put("Old.AppImage", minimal_elf64(b"AI\x01"));
+        let plain_packaged = machine.put("usr/bin/draw", minimal_elf64(b"\0\0\0"));
+        let plain_own = machine.put("home/own", minimal_elf64(b"\0\0\0"));
+
+        machine.packaged_by_pacman("draw", "2.1-1", &[&plain_packaged]);
+
+        assert_eq!(
+            machine.installed().program(&with_version, false),
+            Some(Program {
+                version: Some("4.2.1".to_owned()),
+                from: From::AppImage,
+            })
+        );
+        assert_eq!(
+            machine.installed().program(&without_version, false),
+            Some(Program {
+                version: None,
+                from: From::AppImage,
+            })
+        );
+        assert_eq!(
+            machine.installed().program(&without_desktop, false),
+            Some(Program {
+                version: None,
+                from: From::AppImage,
+            })
+        );
+        assert_eq!(
+            machine.installed().program(&type_one, false),
+            Some(Program {
+                version: None,
+                from: From::AppImage,
+            })
+        );
+        assert_eq!(machine.program(&plain_packaged), package("draw", "2.1-1"));
+        assert_eq!(machine.program(&plain_own), None);
+    }
+
+    #[test]
+    fn an_app_image_below_a_package_or_snap_is_still_told_as_an_app_image() {
+        let machine = Machine::new("appimage-precedence");
+        let image = Builder::new(Kind::Gzip)
+            .file_in_fragment(
+                "draw.desktop",
+                "[Desktop Entry]\nName=Draw\nX-AppImage-Version=4.2.1\n",
+            )
+            .build();
+
+        let in_snap = machine.put("snap/draw/7/usr/bin/draw", &image);
+        let in_package = machine.put("usr/bin/draw.AppImage", &image);
+
+        machine.put("snap/draw/current/meta/snap.yaml", "version: 9.9\n");
+        machine.packaged_by_pacman("draw-appimage", "1.0-1", &[&in_package]);
+
+        let expected = Some(Program {
+            version: Some("4.2.1".to_owned()),
+            from: From::AppImage,
+        });
+
+        assert_eq!(machine.program(&in_snap), expected);
+        assert_eq!(machine.program(&in_package), expected);
     }
 }

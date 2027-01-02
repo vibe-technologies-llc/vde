@@ -375,6 +375,7 @@ mod tests {
             .to_vec(),
             environment: Some(vec![("ASKED".into(), "it".into())]),
             ticket: None,
+            reaches: None,
         };
         let does = Does::OpenATab {
             beside: None,

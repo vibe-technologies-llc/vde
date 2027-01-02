@@ -10,6 +10,7 @@ use vde_words::common;
 
 use super::{Message, Terminals, still_running, title_of};
 use crate::{
+    asked::Start,
     pane::{Pane, Wanted},
     words,
 };
@@ -79,7 +80,7 @@ impl Terminals {
 
     pub(super) fn does_with_panes(&mut self, paning: Paning, desk: &mut Desk<Message>) {
         match paning {
-            Paning::Split(side) => self.splits(side, desk),
+            Paning::Split(side) => self.splits_with(side, None, desk),
 
             Paning::TurnTo(side) => {
                 let split = self.tabs.focused().split();
@@ -165,6 +166,14 @@ impl Terminals {
     }
 
     fn types_where_it_is_heard(&mut self, pane: PaneId, said: GridSaid) -> Option<Wanted> {
+        if self
+            .panes
+            .get(&pane)
+            .is_some_and(|pane| pane.lost().is_some())
+        {
+            return self.panes.get_mut(&pane)?.hears(said);
+        }
+
         let hearing = self.hearing(pane);
 
         if let GridSaid::Pasted(text) = &said {
@@ -238,7 +247,12 @@ impl Terminals {
         }
     }
 
-    fn splits(&mut self, side: Side, desk: &mut Desk<Message>) {
+    pub(super) fn splits_with(
+        &mut self,
+        side: Side,
+        start: Option<Start>,
+        desk: &mut Desk<Message>,
+    ) {
         const LEAST_COLUMNS: u16 = 20;
         const LEAST_ROWS: u16 = 6;
 
@@ -260,7 +274,7 @@ impl Terminals {
             return;
         }
 
-        let start = self.like_the_focused();
+        let start = start.unwrap_or_else(|| self.like_the_focused());
         let tab = Tab::of(Place::new(title_of(&start)));
 
         let pane = Pane::starting(tab.focused(), start, &self.dress);

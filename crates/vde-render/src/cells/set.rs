@@ -1,15 +1,9 @@
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
-    ops::Range,
-    rc::Rc,
-    sync::Arc,
-};
+use std::{cell::RefCell, collections::HashMap, mem, ops::Range, rc::Rc, sync::Arc};
 
 use vde_color::Matrix;
 use vde_core::{Picture, Point, Rgb, Seen};
 use vde_text::{Family, Fonts, Line, Voice};
-use vde_vk::{Letter, Letters, Paint, Quad, Stroke};
+use vde_vk::{Letter, Paint, Quad, Stroke, Text, Worn};
 use vde_widgets::{Lettered, Letters as Metrics, Rect, Tint};
 
 use super::{
@@ -18,13 +12,14 @@ use super::{
     signs::{Drawn, SignRoom, is_drawn},
 };
 use crate::{
-    letters::{Mark, Sheet, pixels_of},
+    canvas::sides_of,
+    letters::{Mark, MarkId, Marks, Sheet, pixels_of},
     pictures::Sent,
     sketched::{Drawing, Ink, Step, Stretch},
 };
 
 const MANNERS: usize = 4;
-const PLAIN: usize = 128;
+const ASCII: usize = 128;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Spot {
@@ -33,79 +28,55 @@ pub(crate) struct Spot {
     pub is_coloured: bool,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) enum Piece {
+    Text(Rc<Text>),
+    Coloured {
+        area: [f32; 4],
+        seen: Seen,
+        alpha: f32,
+    },
+}
+
+type Covered = Option<(Range<u16>, Ink)>;
+
+#[derive(Debug, Default)]
+struct Found {
+    sheet: u64,
+    covered: Covered,
+    pieces: Rc<[Piece]>,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Placed {
-    mark: u32,
+    mark: MarkId,
     at: Point,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SetInk {
-    pub mark: u32,
+    pub mark: MarkId,
     pub at: Point,
     pub column: u16,
     pub ink: Ink,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-enum Sought {
-    #[default]
-    NotYet,
-    Found(Option<Spot>),
-}
-
 #[derive(Debug, Default)]
-struct Sightings {
-    sheet: u64,
-    of_each: Vec<Sought>,
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct Marks {
-    numbers: RefCell<HashMap<Mark, u32>>,
-    all: RefCell<Vec<Mark>>,
-    seen: RefCell<Sightings>,
-}
-
-#[derive(Debug)]
 pub(crate) struct SetRow {
     pub inks: Vec<SetInk>,
     grounds: Vec<(Rect, [f32; 4])>,
     lines: Vec<(Rect, [f32; 4])>,
-    marks: Rc<Marks>,
-    found_in: Cell<Option<u64>>,
-    pressed: RefCell<Option<Rc<Pressed>>>,
-}
-
-#[derive(Debug)]
-pub(crate) enum Piece {
-    Letters(Letters),
-    Coloured {
-        area: [f32; 4],
-        seen: Seen,
-        opacity: f32,
-    },
-}
-
-#[derive(Debug)]
-pub(crate) struct Pressed {
-    sheet: u64,
-    lies: Lies,
-    pub pieces: Vec<Piece>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Lies {
-    pub at: Point,
-    pub opacity: f32,
-    pub under_the_cursor: Option<(Range<u16>, Ink)>,
-    pub stretch: Stretch,
+    found: RefCell<Found>,
+    is_of_cells: bool,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct RowAt {
     pub row: Rc<SetRow>,
-    pub lies: Lies,
+    pub at: Point,
+    pub worn: Worn,
+    pub under_the_cursor: Covered,
+    pub stretch: Stretch,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -127,155 +98,119 @@ struct Cut {
     room: SignRoom,
 }
 
+struct Press<'p> {
+    fonts: &'p mut Fonts,
+    marks: &'p mut Marks,
+}
+
 pub(crate) struct KeptCells {
     place: Picture,
     look: Look,
     cut: Cut,
     rows: HashMap<*const CellRow, (Arc<CellRow>, Rc<SetRow>)>,
-    plain: Vec<Option<Rc<[Placed]>>>,
     letters: HashMap<(char, usize, u16, bool), Rc<[Placed]>>,
-    marks: Rc<Marks>,
-}
-
-impl Marks {
-    fn number_of(&self, mark: Mark) -> u32 {
-        *self.numbers.borrow_mut().entry(mark).or_insert_with(|| {
-            let mut all = self.all.borrow_mut();
-
-            all.push(mark);
-            all.len() as u32 - 1
-        })
-    }
-
-    fn placed(&self, mark: Mark, at: Point) -> Placed {
-        Placed {
-            mark: self.number_of(mark),
-            at,
-        }
-    }
-
-    fn placed_in(&self, line: &Line, x: f32, baseline: f32) -> Rc<[Placed]> {
-        line.glyphs_from(x, baseline)
-            .map(|glyph| self.placed(Mark::Glyph(glyph.id), glyph.at))
-            .collect()
-    }
-}
-
-impl Sightings {
-    fn is_known_in(&self, sheet: u64, mark: u32) -> bool {
-        self.sheet == sheet && matches!(self.of_each.get(mark as usize), Some(Sought::Found(_)))
-    }
-
-    fn turn_to(&mut self, sheet: u64, marks: usize) {
-        if self.sheet != sheet {
-            self.sheet = sheet;
-            self.of_each.clear();
-        }
-
-        self.of_each.resize(marks, Sought::NotYet);
-    }
+    of_one_cell: Vec<Option<Rc<[Placed]>>>,
 }
 
 impl SetRow {
-    pub fn marks(&self, known_in: Option<u64>, into: &mut Vec<Mark>) {
-        if known_in.is_some() && self.found_in.get() == known_in {
-            return;
+    pub fn of(inks: Vec<SetInk>) -> Self {
+        Self {
+            inks,
+            ..Self::default()
         }
-
-        let all = self.marks.all.borrow();
-        let seen = self.marks.seen.borrow();
-
-        into.extend(
-            self.inks
-                .iter()
-                .filter(|ink| known_in.is_none_or(|sheet| !seen.is_known_in(sheet, ink.mark)))
-                .map(|ink| all[ink.mark as usize]),
-        );
     }
 
-    fn each_spot_in(&self, sheet: &Sheet, mut told: impl FnMut(&SetInk, &Spot)) {
-        let all = self.marks.all.borrow();
-        let mut seen = self.marks.seen.borrow_mut();
+    pub fn is_found_in(&self, sheet: u64) -> bool {
+        self.inks.is_empty() || self.found.borrow().sheet == sheet
+    }
 
-        seen.turn_to(sheet.era, all.len());
-        self.found_in.set(Some(sheet.era));
+    pub fn pieces_in(&self, sheet: &Sheet, covered: &Covered) -> Rc<[Piece]> {
+        let mut found = self.found.borrow_mut();
+
+        if found.sheet != sheet.era || found.covered != *covered {
+            *found = Found {
+                sheet: sheet.era,
+                covered: covered.clone(),
+                pieces: self.found_in(sheet, covered),
+            };
+        }
+
+        Rc::clone(&found.pieces)
+    }
+
+    fn found_in(&self, sheet: &Sheet, covered: &Covered) -> Rc<[Piece]> {
+        let mut pieces = Vec::new();
+        let mut letters = Vec::with_capacity(self.inks.len());
+        let text_of = |letters: &mut Vec<Letter>| {
+            let letters = mem::take(letters);
+
+            (!letters.is_empty()).then(|| {
+                Piece::Text(Rc::new(if self.is_of_cells {
+                    Text::with_room_to_change(letters)
+                } else {
+                    Text::from(letters)
+                }))
+            })
+        };
 
         for ink in &self.inks {
-            let place = ink.mark as usize;
-            let spot = match seen.of_each[place] {
-                Sought::Found(spot) => spot,
-
-                Sought::NotYet => {
-                    let spot = sheet.spot_of(all[place]);
-
-                    seen.of_each[place] = Sought::Found(spot);
-                    spot
-                }
+            let Some(spot) = sheet.spot_of(ink.mark) else {
+                continue;
             };
+            let worn = ink.worn_under(covered);
+            let area = sides_of(&vde_core::Rect {
+                origin: ink.from(spot.area.origin),
+                size: spot.area.size,
+            });
 
-            if let Some(spot) = &spot {
-                told(ink, spot);
+            if spot.is_coloured {
+                pieces.extend(text_of(&mut letters));
+                pieces.push(Piece::Coloured {
+                    area,
+                    seen: spot.seen,
+                    alpha: worn.colour[3],
+                });
+            } else {
+                letters.push(Letter::of(area, spot.seen, worn.colour, worn.behind));
             }
+        }
+
+        pieces.extend(text_of(&mut letters));
+        pieces.into()
+    }
+}
+
+impl SetInk {
+    pub fn worn_under(&self, covered: &Covered) -> Ink {
+        covered
+            .as_ref()
+            .filter(|(columns, _)| columns.contains(&self.column))
+            .map_or(self.ink, |(_, ink)| *ink)
+    }
+
+    pub const fn from(&self, Point { x, y }: Point) -> Point {
+        Point {
+            x: self.at.x.saturating_add(x),
+            y: self.at.y.saturating_add(y),
         }
     }
 }
 
-impl RowAt {
-    pub fn pressed(&self, sheet: &Sheet) -> Rc<Pressed> {
-        let mut pressed = self.row.pressed.borrow_mut();
-
-        match &*pressed {
-            Some(known) if known.sheet == sheet.era && known.lies == self.lies => Rc::clone(known),
-            _ => Rc::clone(pressed.insert(Rc::new(self.pressed_anew(sheet)))),
-        }
+impl CellLetter {
+    fn manner(&self) -> usize {
+        usize::from(self.is_bold) + 2 * usize::from(self.is_slanted)
     }
 
-    fn pressed_anew(&self, sheet: &Sheet) -> Pressed {
-        let Lies {
-            at,
-            opacity,
-            under_the_cursor,
-            stretch,
-        } = &self.lies;
-        let mut pieces = Vec::new();
-        let mut letters = Vec::with_capacity(self.row.inks.len());
+    fn place_among_those_of_one_cell(&self) -> Option<usize> {
+        let is_of_one_cell =
+            self.columns.end.saturating_sub(self.columns.start) == 1 && !self.has_room_beside;
 
-        self.row.each_spot_in(sheet, |ink, spot| {
-            let worn = under_the_cursor
-                .as_ref()
-                .filter(|(columns, _)| columns.contains(&ink.column))
-                .map_or(ink.ink, |(_, ink)| *ink);
-
-            let [red, green, blue, alpha] = worn.colour;
-            let area = stretch.applied_to([
-                (at.x + ink.at.x + spot.area.origin.x) as f32,
-                (at.y + ink.at.y + spot.area.origin.y) as f32,
-                spot.area.size.width as f32,
-                spot.area.size.height as f32,
-            ]);
-
-            if spot.is_coloured {
-                pieces.extend(gathered(&mut letters));
-                pieces.push(Piece::Coloured {
-                    area,
-                    seen: spot.seen,
-                    opacity: alpha * opacity,
-                });
-            } else {
-                letters.push(Letter {
-                    area,
-                    seen: spot.seen,
-                    colour: [red, green, blue, alpha * opacity],
-                    behind: worn.behind,
-                });
+        match self.text {
+            CellText::Letter(plain) if is_of_one_cell && plain.is_ascii() => {
+                Some(self.manner() * ASCII + plain as usize)
             }
-        });
-        pieces.extend(gathered(&mut letters));
 
-        Pressed {
-            sheet: sheet.era,
-            lies: self.lies.clone(),
-            pieces,
+            _ => None,
         }
     }
 }
@@ -385,36 +320,31 @@ impl KeptCells {
             cut: Cut::of(&look.lettered, look.scale, fonts),
             look,
             rows: HashMap::new(),
-            plain: vec![None; PLAIN * MANNERS],
             letters: HashMap::new(),
-            marks: Rc::default(),
+            of_one_cell: vec![None; MANNERS * ASCII],
         }
     }
 
-    fn set_plainly(&mut self, letter: &CellLetter, fonts: &mut Fonts) -> Rc<[Placed]> {
-        let manner = manner_of(letter);
-        let place = match letter.text {
-            CellText::Letter(plain) if plain.is_ascii() && letter.columns.len() == 1 => {
-                plain as usize + PLAIN * manner
-            }
+    fn placed(&mut self, letter: &CellLetter, press: &mut Press<'_>) -> Rc<[Placed]> {
+        let place = letter.place_among_those_of_one_cell();
 
-            _ => return self.placed(letter, fonts),
-        };
-
-        if let Some(known) = &self.plain[place] {
+        if let Some(Some(known)) = place.map(|place| &self.of_one_cell[place]) {
             return Rc::clone(known);
         }
 
-        let set = self.placed(letter, fonts);
+        let set = self.looked_up(letter, press);
 
-        self.plain[place] = Some(Rc::clone(&set));
+        if let Some(place) = place {
+            self.of_one_cell[place] = Some(Rc::clone(&set));
+        }
+
         set
     }
 
-    fn placed(&mut self, letter: &CellLetter, fonts: &mut Fonts) -> Rc<[Placed]> {
+    fn looked_up(&mut self, letter: &CellLetter, press: &mut Press<'_>) -> Rc<[Placed]> {
         const MOST_KEPT: usize = 8192;
 
-        let manner = manner_of(letter);
+        let manner = letter.manner();
         let count = letter.columns.end.saturating_sub(letter.columns.start);
 
         match &letter.text {
@@ -430,22 +360,25 @@ impl KeptCells {
                 }
 
                 let set: Rc<[Placed]> = if count == 1 && is_drawn(*plain) {
-                    let sign = Mark::Drawn(Drawn::Sign(*plain), self.cut.room);
-
-                    Rc::new([self.marks.placed(sign, Point::default())])
+                    Rc::new([Placed {
+                        mark: press
+                            .marks
+                            .id_of(Mark::Drawn(Drawn::Sign(*plain), self.cut.room)),
+                        at: Point::default(),
+                    }])
                 } else {
                     let form = (count == 1 && may_be_an_emoji(*plain)).then_some('\u{fe0e}');
                     let text: String = [Some(*plain), form].into_iter().flatten().collect();
 
-                    self.set(&text, manner, letter, fonts)
+                    self.set(&text, manner, letter, press)
                 };
 
                 self.letters.insert(asked, Rc::clone(&set));
                 set
             }
 
-            CellText::Joined(text) => self.set(text, manner, letter, fonts),
-            CellText::Run(text) => self.set_a_run(text, manner, fonts),
+            CellText::Joined(text) => self.set(text, manner, letter, press),
+            CellText::Run(text) => self.set_a_run(text, manner, press),
         }
     }
 
@@ -454,16 +387,16 @@ impl KeptCells {
         text: &str,
         manner: usize,
         letter: &CellLetter,
-        fonts: &mut Fonts,
+        press: &mut Press<'_>,
     ) -> Rc<[Placed]> {
         const A_LITTLE_OVER: f32 = 1.04;
 
         let voice = &self.cut.voices[manner];
         let (_, room) = self.cut.across(&letter.columns);
-        let mut line = fonts.line(text, voice);
+        let mut line = press.fonts.line(text, voice);
 
         if text.is_ascii() {
-            return self.marks.placed_in(&line, 0.0, self.cut.baseline);
+            return press.placed_in(&line, 0.0, self.cut.baseline);
         }
 
         let most = if letter.has_room_beside && text.chars().next().is_some_and(is_a_symbol) {
@@ -478,7 +411,7 @@ impl KeptCells {
                 ..voice.clone()
             };
 
-            line = fonts.line(text, &smaller);
+            line = press.fonts.line(text, &smaller);
         }
 
         let spare = room - line.width;
@@ -488,22 +421,21 @@ impl KeptCells {
             0.0
         };
 
-        self.marks.placed_in(&line, aside, self.cut.baseline)
+        press.placed_in(&line, aside, self.cut.baseline)
     }
 
-    fn set_a_run(&self, text: &str, manner: usize, fonts: &mut Fonts) -> Rc<[Placed]> {
-        let line = fonts.line(text, &self.cut.joined[manner]);
+    fn set_a_run(&self, text: &str, manner: usize, press: &mut Press<'_>) -> Rc<[Placed]> {
+        let line = press.fonts.line(text, &self.cut.joined[manner]);
         let natural = line.width / text.len().max(1) as f32;
         let wider = self.cut.width - natural;
 
         line.glyphs_from(0.0, self.cut.baseline)
-            .map(|glyph| {
-                let at = Point {
+            .map(|glyph| Placed {
+                mark: press.marks.id_of(Mark::Glyph(glyph.id)),
+                at: Point {
                     x: glyph.at.x + (wider * glyph.from as f32).round() as i32,
                     y: glyph.at.y,
-                };
-
-                self.marks.placed(Mark::Glyph(glyph.id), at)
+                },
             })
             .collect()
     }
@@ -525,30 +457,34 @@ impl KeptCells {
             })
             .collect();
         let mut inks = Vec::with_capacity(row.letters.len());
+        let mut press = Press {
+            fonts: &mut *drawing.fonts,
+            marks: &mut *drawing.marks,
+        };
         let mut last: Option<((Rgb, Rgb), Ink)> = None;
 
         for letter in &row.letters {
             let colours = (letter.colour, letter.behind);
             let ink = match last {
                 Some((known, ink)) if known == colours => ink,
-                _ => drawing.ink(Tint::solid(letter.colour), letter.behind),
+                _ => Ink::of(
+                    drawing.into_light,
+                    Tint::solid(letter.colour),
+                    letter.behind,
+                ),
             };
             let x = self.cut.across(&letter.columns).0 as i32;
 
             last = Some((colours, ink));
-            inks.extend(
-                self.set_plainly(letter, drawing.fonts)
-                    .iter()
-                    .map(|placed| SetInk {
-                        mark: placed.mark,
-                        at: Point {
-                            x: x + placed.at.x,
-                            y: placed.at.y,
-                        },
-                        column: letter.columns.start,
-                        ink,
-                    }),
-            );
+            inks.extend(self.placed(letter, &mut press).iter().map(|placed| SetInk {
+                mark: placed.mark,
+                at: Point {
+                    x: x + placed.at.x,
+                    y: placed.at.y,
+                },
+                column: letter.columns.start,
+                ink,
+            }));
         }
 
         let mut lines = Vec::new();
@@ -561,9 +497,8 @@ impl KeptCells {
             inks,
             grounds,
             lines,
-            marks: Rc::clone(&self.marks),
-            found_in: Cell::new(None),
-            pressed: RefCell::default(),
+            found: RefCell::default(),
+            is_of_cells: true,
         });
 
         self.rows.insert(asked, (Arc::clone(row), Rc::clone(&set)));
@@ -573,7 +508,7 @@ impl KeptCells {
     fn set_a_line(
         &self,
         line: &super::CellLine,
-        drawing: &Drawing<'_, '_>,
+        drawing: &mut Drawing<'_, '_>,
         (inks, lines): (&mut Vec<SetInk>, &mut Vec<(Rect, [f32; 4])>),
     ) {
         let (x, width) = self.cut.across(&line.columns);
@@ -618,7 +553,7 @@ impl KeptCells {
             self.cut.underline
         };
 
-        let mark = self.marks.number_of(Mark::Drawn(drawn, self.cut.room));
+        let mark = drawing.marks.id_of(Mark::Drawn(drawn, self.cut.room));
 
         inks.extend(line.columns.clone().map(|column| SetInk {
             mark,
@@ -698,19 +633,17 @@ impl<'a> Drawing<'_, 'a> {
             if !row.inks.is_empty() {
                 self.steps.push(Step::Row(RowAt {
                     row: Rc::clone(row),
-                    lies: Lies {
-                        at: Point {
-                            x: x as i32,
-                            y: top as i32,
-                        },
-                        opacity,
-                        under_the_cursor: covers.map(|cursor| {
-                            let ink = self.ink(Tint::solid(cursor.letter), cursor.colour);
-
-                            (cursor.columns.clone(), ink)
-                        }),
-                        stretch: Stretch::NONE,
+                    at: Point {
+                        x: x as i32,
+                        y: top as i32,
                     },
+                    worn: Worn::AsWritten { opacity },
+                    under_the_cursor: covers.map(|cursor| {
+                        let ink = self.ink(Tint::solid(cursor.letter), cursor.colour);
+
+                        (cursor.columns.clone(), ink)
+                    }),
+                    stretch: Stretch::NONE,
                 }));
             }
 
@@ -806,12 +739,15 @@ impl<'a> Drawing<'_, 'a> {
     }
 }
 
-fn gathered(letters: &mut Vec<Letter>) -> Option<Piece> {
-    (!letters.is_empty()).then(|| Piece::Letters(letters.drain(..).collect()))
-}
-
-fn manner_of(letter: &CellLetter) -> usize {
-    usize::from(letter.is_bold) + 2 * usize::from(letter.is_slanted)
+impl Press<'_> {
+    fn placed_in(&mut self, line: &Line, x: f32, baseline: f32) -> Rc<[Placed]> {
+        line.glyphs_from(x, baseline)
+            .map(|glyph| Placed {
+                mark: self.marks.id_of(Mark::Glyph(glyph.id)),
+                at: glyph.at,
+            })
+            .collect()
+    }
 }
 
 const fn is_a_symbol(letter: char) -> bool {

@@ -30,7 +30,6 @@ const FOLLOWS: f32 = 0.8;
 const DEEP: f32 = 1e5;
 const READABLE: f32 = 0.4;
 const RESTING_SQUARE: f32 = 0.3;
-const PAGES_ARE_PUSHED: f32 = 0.6 * COMES;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stand {
@@ -92,6 +91,7 @@ struct Group {
     hung_at: (f32, f32),
     moved: (f32, f32),
     drawn: Range<usize>,
+    clips: Vec<(usize, Option<Rect>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -108,6 +108,16 @@ struct Leaving {
     left: f32,
     hung_at: (f32, f32),
     moved: (f32, f32),
+    lies: Option<(f32, f32)>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Strip {
+    shown: Entrance,
+    lies: (f32, f32),
+    across: Spring,
+    down: Spring,
+    is_seen: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -120,6 +130,7 @@ struct Level {
     outer: Option<Rect>,
     asked: Option<Rect>,
     holding: Option<Holding>,
+    seen_through: Option<Option<Rect>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -146,6 +157,7 @@ pub struct Mover {
     groups: HashMap<Entrance, Group>,
     here: HashSet<Entrance>,
     leaving: Vec<Leaving>,
+    strips: HashMap<Option<Entrance>, Strip>,
     hopping: Option<Spring>,
     clip: Option<Rect>,
     asked: Option<Rect>,
@@ -211,6 +223,49 @@ impl Offset {
 
         self.apply(&mut shape);
         shape
+    }
+}
+
+impl Strip {
+    const fn showing(who: Entrance) -> Self {
+        Self {
+            shown: who,
+            lies: (0.0, 0.0),
+            across: Spring::resting(0.0),
+            down: Spring::resting(0.0),
+            is_seen: true,
+        }
+    }
+
+    fn away_from(&self, (across, down): (f32, f32)) -> (f32, f32) {
+        (
+            (across - self.across.at).round(),
+            (down - self.down.at).round(),
+        )
+    }
+
+    fn turns_to(&mut self, who: Entrance, lies: (f32, f32), no_farther_than: Option<(f32, f32)>) {
+        self.shown = who;
+        self.lies = lies;
+
+        if let Some((across, down)) = no_farther_than {
+            self.across.is_no_farther_than(across.abs(), lies.0);
+            self.down.is_no_farther_than(down.abs(), lies.1);
+        }
+    }
+
+    fn goes(&mut self, step: f32) -> bool {
+        let is_moving = [
+            self.across.go(self.lies.0, step, COMES, NEAR),
+            self.down.go(self.lies.1, step, COMES, NEAR),
+        ]
+        .contains(&true);
+
+        if !is_moving {
+            *self = Self::showing(self.shown);
+        }
+
+        is_moving
     }
 }
 
@@ -413,6 +468,9 @@ impl Mover {
         self.leaving
             .iter_mut()
             .for_each(|leaving| leaving.is_laid = false);
+        self.strips
+            .values_mut()
+            .for_each(|strip| strip.is_seen = false);
         self.part_with_those_gone(shapes.clone());
 
         let mut level = Level {
@@ -424,6 +482,7 @@ impl Mover {
             outer: None,
             asked: None,
             holding: None,
+            seen_through: None,
         };
         let mut around = Vec::new();
 
@@ -432,14 +491,8 @@ impl Mover {
                 Shape::Moving(Moving::Enter(coming)) => {
                     let kind = discriminant(&coming.who);
 
-                    if is_pushed_aside(coming.who, coming.from) {
-                        self.leaving
-                            .iter_mut()
-                            .filter(|leaving| {
-                                leaving.parent == level.who
-                                    && is_pushed_aside(leaving.who, leaving.from)
-                            })
-                            .for_each(|leaving| leaving.from.0 = -coming.from.0);
+                    if is_a_page(coming.who) {
+                        self.turn_the_strip(coming, level.who, now);
                     }
 
                     self.let_leave(
@@ -458,12 +511,21 @@ impl Mover {
                         self.let_leave(|leaving| leaving.parent == level.who, Some(&level), now);
                     }
 
+                    let clips = match level.seen_through {
+                        Some(through) => self.see_the_page_through(level.start, through),
+                        None => Vec::new(),
+                    };
+
                     if let Some(group) = level.who.and_then(|who| self.groups.get_mut(&who)) {
                         group.drawn = level.start..self.placed.len();
+                        group.clips = clips;
                     }
 
                     if let Some(outer) = around.pop() {
-                        if level.clip != outer.clip {
+                        if let Some(through) = level.seen_through {
+                            self.clip = through;
+                            self.placed.push(Shape::ClipTo(through));
+                        } else if level.clip != outer.clip {
                             self.clip = level.outer;
                             self.placed.push(Shape::ClipTo(level.outer));
                         }
@@ -497,6 +559,7 @@ impl Mover {
         self.let_leave(|_| true, None, now);
         self.gliding.retain(|_, gliding| gliding.is_seen);
         self.glowing.retain(|_, glowing| glowing.is_seen);
+        self.strips.retain(|_, strip| strip.is_seen);
         self.last = (self.wakes_at == Some(now)).then_some(now);
         self.wakes_at
     }
@@ -520,6 +583,7 @@ impl Mover {
             leaving,
             before,
             tiling,
+            strips,
             ..
         } = self;
 
@@ -529,14 +593,14 @@ impl Mover {
         let gone_as = |who: Entrance| {
             gone.iter()
                 .find(|(gone, _)| *gone == who)
-                .map(|(_, group)| group)
+                .map(|(who, group)| (*who, group))
         };
 
         leaving.retain(|leaving| {
             let mut holds = leaving.parent.and_then(gone_as);
 
-            while let Some(group) = holds {
-                if group.takes_the_place_of_another {
+            while let Some((who, group)) = holds {
+                if group.takes_the_place_of_another || is_a_page(who) {
                     return false;
                 }
 
@@ -565,25 +629,91 @@ impl Mover {
                 continue;
             }
 
+            let strip = strips.get(&group.parent).filter(|_| is_a_page(*who));
+            let mut shapes = before.get(group.drawn.clone()).unwrap_or_default().to_vec();
+
+            for (place, clip) in &group.clips {
+                if let Some(Shape::ClipTo(drawn)) = shapes.get_mut(*place) {
+                    *drawn = *clip;
+                }
+            }
+
             leaving.push(Leaving {
                 who: *who,
                 parent: group.parent,
                 is_laid: false,
-                shapes: before.get(group.drawn.clone()).unwrap_or_default().to_vec(),
-                presence: if is_pushed_aside(*who, group.from) {
-                    group.presence.pushed_by(-PAGES_ARE_PUSHED)
-                } else {
-                    group.presence
-                },
+                shapes,
+                presence: group.presence,
                 drawn_at: group.presence.at,
                 from: group.from,
                 clip: group.clip,
                 width: group.width,
                 left: group.left,
                 hung_at: group.hung_at,
-                moved: group.moved,
+                moved: strip.map_or(group.moved, |strip| strip.away_from(strip.lies)),
+                lies: strip.map(|strip| strip.lies),
             });
         }
+    }
+
+    fn turn_the_strip(&mut self, coming: &Coming, holds: Option<Entrance>, now: Instant) {
+        let strip = self
+            .strips
+            .entry(holds)
+            .or_insert_with(|| Strip::showing(coming.who));
+        let is_of_this_strip =
+            |leaving: &Leaving| leaving.parent == holds && leaving.lies.is_some();
+
+        strip.is_seen = true;
+
+        if self.stays_put {
+            *strip = Strip::showing(coming.who);
+        } else if strip.shown != coming.who {
+            let (across, down) = coming.from;
+            let is_still_seen_at = self
+                .leaving
+                .iter()
+                .find(|leaving| leaving.who == coming.who && is_of_this_strip(leaving))
+                .and_then(|leaving| leaving.lies);
+
+            let lies = is_still_seen_at.unwrap_or((strip.lies.0 + across, strip.lies.1 + down));
+
+            strip.turns_to(
+                coming.who,
+                lies,
+                coming.takes_the_place_of_another.then_some(coming.from),
+            );
+        }
+
+        let is_moving = strip.goes(self.step);
+        let (strip, lies) = (*strip, strip.lies);
+
+        self.leaving.retain(|leaving| {
+            !is_of_this_strip(leaving)
+                || leaving.who == coming.who
+                || is_moving && leaving.lies != Some(lies) && is_in_sight(leaving, &strip)
+        });
+
+        if is_moving {
+            self.goes_on(now);
+        }
+    }
+
+    fn see_the_page_through(
+        &mut self,
+        start: usize,
+        through: Option<Rect>,
+    ) -> Vec<(usize, Option<Rect>)> {
+        let mut clips = Vec::new();
+
+        for (place, shape) in self.placed[start..].iter_mut().enumerate() {
+            if let Shape::ClipTo(clip) = shape {
+                clips.push((place, *clip));
+                *clip = narrowed(*clip, through);
+            }
+        }
+
+        clips
     }
 
     fn let_leave(
@@ -622,10 +752,33 @@ impl Mover {
                 clip = narrowed(clip, Some(tile.shown));
                 by.x = tile.moved.0 - leaving.moved.0;
                 by.y = tile.moved.1 - leaving.moved.1;
+            } else if let Some(lies) = leaving.lies {
+                let Some(strip) = self
+                    .strips
+                    .get(&leaving.parent)
+                    .filter(|strip| strip.is_seen)
+                else {
+                    return false;
+                };
+                let (away, holds) = (
+                    strip.away_from(lies),
+                    level.map_or((0.0, 0.0), Level::lies_at),
+                );
+                let carried = (holds.0 - leaving.hung_at.0, holds.1 - leaving.hung_at.1);
+                let holding = level.and_then(|level| level.holding);
+                let place = self
+                    .clip
+                    .map(|clip| holding.map_or(clip, |holds| holds.lets_reach_its_end(clip)));
+
+                by.x = away.0 - leaving.moved.0 + carried.0;
+                by.y = away.1 - leaving.moved.1 + carried.1;
+                clip = narrowed(
+                    clip.map(|clip| clip.moved(away.0 + carried.0, away.1 + carried.1)),
+                    place,
+                );
+                clip = narrowed(clip, level.and_then(|level| level.clip));
             } else {
-                let is_pushed = is_pushed_aside(leaving.who, leaving.from);
                 let quickness = match (leaving.width, leaving.parent) {
-                    _ if is_pushed => COMES,
                     (Some(_), _) => COMES,
                     (None, Some(_)) => MAKES_ROOM,
                     (None, None) => GOES,
@@ -655,16 +808,6 @@ impl Mover {
                     y: (leaving.from.1 * moved + carried.1).round(),
                     opacity: inked(presence) / inked(leaving.drawn_at),
                 };
-
-                if is_pushed {
-                    let (across, down) = carried;
-                    let holding = level.and_then(|level| level.holding);
-                    let place = self
-                        .clip
-                        .map(|clip| holding.map_or(clip, |holds| holds.lets_reach_its_end(clip)));
-
-                    clip = narrowed(clip.map(|clip| clip.moved(across, down)), place);
-                }
 
                 clip = narrowed(clip, level.and_then(|level| level.clip));
 
@@ -718,9 +861,16 @@ impl Mover {
             hangs_from_its_end,
             takes_the_place_of_another,
         } = *coming;
-        let from = if self.only_fades { (0.0, 0.0) } else { from };
+        let is_a_page = is_a_page(who);
+
+        let from = if self.only_fades || is_a_page {
+            (0.0, 0.0)
+        } else {
+            from
+        };
 
         let is_there = is_there
+            || is_a_page
             || is_there_with_what_holds_it
                 && level
                     .who
@@ -734,16 +884,6 @@ impl Mover {
 
                 (leaving.presence, leaving.width)
             });
-        let arrives_at = |seen: f32| {
-            let arrives = Spring::resting(seen);
-
-            if seen < 1.0 && is_pushed_aside(who, from) {
-                arrives.pushed_by(PAGES_ARE_PUSHED)
-            } else {
-                arrives
-            }
-        };
-
         let seen_at_first = match (is_there, takes_the_place_of_another) {
             (true, _) => 1.0,
             (false, true) => READABLE,
@@ -754,7 +894,8 @@ impl Mover {
         let group = self.groups.entry(who).or_insert_with(|| Group {
             x: Spring::resting(at.0),
             y: Spring::resting(at.1),
-            presence: come_back.map_or_else(|| arrives_at(seen_at_first), |(presence, _)| presence),
+            presence: come_back
+                .map_or_else(|| Spring::resting(seen_at_first), |(presence, _)| presence),
             width: width.map(|_| {
                 come_back
                     .and_then(|(_, width)| width)
@@ -771,6 +912,7 @@ impl Mover {
             clip: None,
             hung_at: (0.0, 0.0),
             drawn: 0..0,
+            clips: Vec::new(),
         });
 
         group.is_new = is_new;
@@ -840,6 +982,12 @@ impl Mover {
         }
 
         let outer = self.clip;
+        let turned = self
+            .strips
+            .get(&level.who)
+            .filter(|_| is_a_page)
+            .map(|strip| strip.away_from(strip.lies))
+            .filter(|turned| *turned != (0.0, 0.0));
 
         if is_moving {
             self.goes_on(now);
@@ -847,6 +995,29 @@ impl Mover {
 
         if within.is_some() {
             self.clip_to(outer, within);
+        }
+
+        if let Some((across, down)) = turned {
+            let page = self.clip.map(|clip| clip.moved(across, down));
+            let start = self.placed.len();
+
+            self.clip_to(page, None);
+
+            return Level {
+                who: Some(who),
+                by: Offset {
+                    x: level.by.x + x.round() + across,
+                    y: level.by.y + y.round() + down,
+                    opacity: level.by.opacity,
+                },
+                base: (level.base.0 + at.0, level.base.1 + at.1),
+                start,
+                clip: page,
+                outer: page,
+                asked: self.asked,
+                holding: level.holding,
+                seen_through: Some(narrowed(outer, level.clip)),
+            };
         }
 
         Level {
@@ -862,6 +1033,7 @@ impl Mover {
             outer,
             asked: self.asked,
             holding: level.holding,
+            seen_through: None,
         }
     }
 
@@ -1061,7 +1233,7 @@ impl Mover {
                 reach,
             } => {
                 let rect = self.glided(*who, *along, *rect, false, level, now);
-                let shade = Tint::solid(Rgb::new(0, 0, 0)).faded(0.4);
+                let shade = Tint::solid(Rgb::new(0, 0, 0)).faded(0.26);
 
                 self.placed.extend([
                     Shape::Shadow {
@@ -1457,8 +1629,17 @@ const fn inked(presence: f32) -> f32 {
     presence * (2.0 - presence)
 }
 
-fn is_pushed_aside(who: Entrance, from: (f32, f32)) -> bool {
-    matches!(who, Entrance::Page(_)) && from.0 != 0.0
+const fn is_a_page(who: Entrance) -> bool {
+    matches!(who, Entrance::Page(_))
+}
+
+fn is_in_sight(leaving: &Leaving, strip: &Strip) -> bool {
+    let (Some(lies), Some(clip)) = (leaving.lies, leaving.clip) else {
+        return true;
+    };
+    let (across, down) = strip.away_from(lies);
+
+    across.abs() < clip.width && down.abs() < clip.height
 }
 
 fn pane_of(who: Entrance) -> Option<PaneId> {
@@ -1688,6 +1869,269 @@ mod tests {
 
     const WIDE: f32 = 300.0;
 
+    fn page_of_a_strip(who: u64, side: f32) -> Vec<Shape> {
+        within(
+            Coming::from(Entrance::Page(who), (side * WIDE, 0.0)),
+            vec![fill(0.0, who as f32)],
+        )
+    }
+
+    fn lies_of(shown: &[(Rect, f32)], who: u64) -> Option<f32> {
+        shown
+            .iter()
+            .find(|(rect, _)| rect.y == who as f32)
+            .map(|(rect, _)| rect.x)
+    }
+
+    fn resting_on(page: &[Shape]) -> Watched {
+        let mut watched = Watched::new();
+
+        for frame in 1..40 {
+            watched.at(frame, page);
+        }
+
+        watched
+    }
+
+    #[test]
+    fn pages_that_are_turned_quickly_lie_side_by_side_on_one_strip_that_goes_on_from_where_it_is() {
+        let mut watched = resting_on(&page_of_a_strip(1, 1.0));
+        let mut before = 0.0;
+        let mut frame = 40;
+
+        for (page, side) in [(2, 1.0), (3, 1.0), (4, 1.0)] {
+            for place in 0..3 {
+                let (seen, moves) = watched.at(frame, &page_of_a_strip(page, side));
+                let lies: Vec<(u64, f32)> = (1..=4)
+                    .filter_map(|who| Some((who, lies_of(&seen, who)?)))
+                    .collect();
+                let (last, at) = *lies.last().unwrap();
+                let travelled = (page - 1) as f32 * WIDE - at;
+
+                assert!(moves);
+                assert_eq!(last, page);
+                assert!(seen.iter().all(|(_, opacity)| *opacity == 1.0));
+                assert!(travelled > before, "{page} {place}: {travelled} {before}");
+                assert!(travelled - before < WIDE, "{page} {place}: {travelled}");
+
+                for pair in lies.windows(2) {
+                    let apart = (pair[1].0 - pair[0].0) as f32 * WIDE;
+
+                    assert!((pair[1].1 - pair[0].1 - apart).abs() <= 1.0, "{lies:?}");
+                }
+
+                before = travelled;
+                frame += 1;
+            }
+        }
+
+        let seen = (frame..frame + 50)
+            .map(|frame| watched.at(frame, &page_of_a_strip(4, 1.0)))
+            .last()
+            .unwrap();
+
+        assert_eq!(seen.0.len(), 1);
+        assert_eq!((lies_of(&seen.0, 4), seen.1), (Some(0.0), false));
+    }
+
+    #[test]
+    fn a_page_turned_back_to_in_the_middle_comes_back_from_where_it_was_seen() {
+        let mut watched = resting_on(&page_of_a_strip(1, 1.0));
+
+        for frame in 40..43 {
+            watched.at(frame, &page_of_a_strip(2, 1.0));
+        }
+
+        let gone_to = lies_of(&watched.at(43, &page_of_a_strip(2, 1.0)).0, 1).unwrap();
+        let mut before = gone_to - WIDE / 8.0;
+
+        for frame in 44..50 {
+            let (seen, _) = watched.at(frame, &page_of_a_strip(1, -1.0));
+            let (back, goes) = (lies_of(&seen, 1).unwrap(), lies_of(&seen, 2));
+
+            assert!((before..=0.0).contains(&back), "{before} {back}");
+            assert!(back - before < WIDE / 3.0, "{before} {back}");
+            assert!(goes.is_none_or(|goes| (goes - back - WIDE).abs() <= 1.0));
+
+            before = back;
+        }
+
+        assert!(before > gone_to / 2.0, "{before} {gone_to}");
+    }
+
+    #[test]
+    fn a_page_that_comes_a_short_way_is_alone_and_whole_in_the_first_picture() {
+        let page = |who: u64, side: f32| {
+            within(
+                Coming {
+                    takes_the_place_of_another: true,
+                    ..Coming::from(Entrance::Page(who), (0.0, side * 24.0))
+                },
+                vec![fill(who as f32, 0.0)],
+            )
+        };
+
+        for side in [1.0, -1.0] {
+            let mut watched = resting_on(&page(1, 1.0));
+            let mut before = 24.0;
+
+            for (frame, who) in [(40, 2), (41, 2), (42, 3), (43, 3), (44, 3)] {
+                let (seen, moves) = watched.at(frame, &page(who, side));
+                let [(rect, opacity)] = seen.as_slice() else {
+                    panic!("{seen:?}");
+                };
+
+                assert_eq!((rect.x, *opacity), (who as f32, 1.0));
+                assert!(moves);
+
+                if frame != 42 {
+                    assert!(rect.y * side <= before, "{rect:?} {before}");
+                }
+
+                assert!((0.0..=24.0).contains(&(rect.y * side)), "{rect:?}");
+
+                before = rect.y * side;
+            }
+        }
+    }
+
+    #[test]
+    fn a_strip_takes_as_long_and_ends_as_softly_at_every_refresh() {
+        const PAGE: f32 = 1000.0;
+
+        let page = |who: u64| {
+            within(
+                Coming::from(Entrance::Page(who), (PAGE, 0.0)),
+                vec![fill(0.0, who as f32)],
+            )
+        };
+        let travelled_after = |refresh: u32| {
+            let mut watched = Watched::new();
+            let each = Duration::from_secs(1) / refresh;
+
+            let mut shown = |turn: u32, who: u64| {
+                let moment = Moment {
+                    now: watched.began + each * turn,
+                    is_still: false,
+                    stand: STAND,
+                };
+
+                watched.mover.begin(&Tiles::NONE, moment);
+                watched.mover.place(page(who).iter(), moment);
+                watched
+                    .mover
+                    .placed()
+                    .iter()
+                    .find_map(|shape| match shape {
+                        Shape::Fill { rect, .. } if rect.y == who as f32 => Some(rect.x),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+
+            for turn in 1..refresh {
+                shown(turn, 1);
+            }
+
+            let all: Vec<f32> = (refresh..refresh + refresh / 2)
+                .map(|turn| PAGE - shown(turn, 2))
+                .collect();
+
+            all
+        };
+
+        for refresh in [60, 165] {
+            let all = travelled_after(refresh);
+            let steps: Vec<f32> = all.windows(2).map(|pair| pair[1] - pair[0]).collect();
+            let slowest_from = steps
+                .iter()
+                .enumerate()
+                .max_by(|one, other| one.1.total_cmp(other.1))
+                .unwrap()
+                .0;
+
+            assert!(all[0] > 0.0, "{all:?}");
+            assert!(steps.iter().all(|step| *step >= 0.0), "{steps:?}");
+            assert!(
+                steps[slowest_from..]
+                    .windows(2)
+                    .all(|pair| pair[1] <= pair[0] + 1.0),
+                "{steps:?}"
+            );
+            assert_eq!(*all.last().unwrap(), PAGE);
+        }
+
+        let (slow, quick) = (travelled_after(60), travelled_after(165));
+
+        for tenth in 1..5 {
+            let at = |all: &[f32], refresh: usize| all[refresh * tenth / 20];
+
+            assert!(
+                (at(&slow, 60) - at(&quick, 165)).abs() < PAGE / 8.0,
+                "{tenth}: {slow:?} {quick:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_strip_goes_on_while_the_dialog_it_lies_in_gets_higher() {
+        let mut watched = resting_on(&page_of_a_strip(1, 1.0));
+        let mut before = WIDE;
+
+        watched.mover.grows_from(Some(GrowsFrom::Above));
+
+        for frame in 40..46 {
+            watched.stand.size.1 += 20;
+
+            let (seen, moves) = watched.at(frame, &page_of_a_strip(2, 1.0));
+            let (goes, comes) = (lies_of(&seen, 1).unwrap(), lies_of(&seen, 2).unwrap());
+
+            assert!(moves);
+            assert!((comes - goes - WIDE).abs() <= 1.0, "{goes} {comes}");
+            assert!((0.0..before).contains(&comes), "{comes} {before}");
+
+            before = comes;
+        }
+    }
+
+    #[test]
+    fn a_page_that_leaves_goes_along_with_the_strip_it_lies_on() {
+        let strip = |down: f32, who: u64| {
+            within(
+                Coming {
+                    is_there: true,
+                    fades: false,
+                    is_held: true,
+                    ..Coming::from(Entrance::Of(1), (0.0, 0.0)).at((0.0, down))
+                },
+                within(
+                    Coming::from(Entrance::Page(who), (WIDE, 0.0)),
+                    vec![fill(0.0, down)],
+                ),
+            )
+        };
+        let mut watched = resting_on(&strip(0.0, 1));
+
+        let (seen, _) = watched.at(40, &strip(50.0, 2));
+        let down: Vec<f32> = seen.iter().map(|(rect, _)| rect.y).collect();
+
+        assert_eq!(down, [50.0, 50.0]);
+    }
+
+    #[test]
+    fn who_wants_it_calm_has_the_other_page_at_once() {
+        for is_still in [false, true] {
+            let mut watched = resting_on(&page_of_a_strip(1, 1.0));
+
+            watched.is_still = is_still;
+            watched.mover.only_fades(!is_still);
+
+            let (seen, _) = watched.at(40, &page_of_a_strip(2, 1.0));
+
+            assert_eq!(seen, [(Rect::new(0.0, 2.0, 10.0, 10.0), 1.0)]);
+        }
+    }
+
     fn in_a_card(tall: f32, shapes: Vec<Shape>) -> Vec<Shape> {
         let rect = Rect::new(0.0, 0.0, WIDE, tall);
         let mut all = vec![
@@ -1853,7 +2297,7 @@ mod tests {
         let mut watched = Watched::new();
         let page = |x: f32| {
             within(
-                Coming::from(Entrance::Page(1), (40.0, 0.0)).at((x, 0.0)),
+                Coming::from(Entrance::Of(1), (40.0, 0.0)).at((x, 0.0)),
                 vec![fill(x, 0.0)],
             )
         };

@@ -13,14 +13,14 @@ mod painter;
 mod parcel;
 mod pipelines;
 mod priority;
+mod text;
 mod texture;
 mod version;
-mod written;
 
 pub use crate::{
     adapter::{Adapter, Extension, Kind},
     blurring::{kept_within_in_a_blur, read_by_a_blur},
-    changed::{Content, pixels_around},
+    changed::{Content, Spoiled, pixels_around},
     device::{Depth, Device},
     error::{Error, Op, Result},
     filming::{Fetcher, Filmer, Parted, Parting, Sheet, Together},
@@ -35,7 +35,7 @@ pub use crate::{
         Parametric, Pipelines, Quad, Round, Signal, Stored, Yuv,
     },
     priority::{Priority, Standing},
+    text::{Letter, Text, Worn},
     texture::Texture,
     version::{BASELINE, Version},
-    written::{Letter, Letters},
 };

@@ -15,34 +15,133 @@ const WITHOUT_A_PASSWORD: u8 = 1;
 const BESIDE_OTHERS: u8 = 1;
 const SET_THE_SIZE: u8 = 251;
 const ONE_SCREEN: u8 = 1;
+const ASK_FOR_THE_PICTURE: u8 = 3;
+const PLAIN: [u8; 4] = [0; 4];
+const ONLY_PLAIN_RECTANGLES: [u8; 8] = [2, 0, 0, 1, 0, 0, 0, 0];
+const PLAIN_PIXELS: [u8; 20] = [
+    0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0,
+];
+const BYTES_A_PIXEL: usize = 4;
 const PATIENCE: Duration = Duration::from_secs(5);
 
-pub fn turns_into(socket: &Path, extent: Extent) -> io::Result<()> {
-    let mut viewer = UnixStream::connect(socket)?;
-
-    viewer.set_read_timeout(Some(PATIENCE))?;
-    is_met(&mut viewer)?;
-    viewer.write_all(&asked_for(extent))?;
-    read::<1>(&mut viewer).map(drop)
+pub struct Viewer {
+    line: UnixStream,
+    extent: Extent,
 }
 
-fn is_met(viewer: &mut UnixStream) -> io::Result<()> {
-    const SIZE_AND_FORMAT: usize = 20;
+pub struct Seen {
+    pub extent: Extent,
+    pub pixels: Vec<[u8; 3]>,
+}
 
-    read::<{ VERSION.len() }>(viewer)?;
-    viewer.write_all(VERSION)?;
+pub fn turns_into(socket: &Path, extent: Extent) -> io::Result<()> {
+    let mut viewer = Viewer::on(socket)?;
 
-    let [ways] = read(viewer)?;
+    viewer.line.write_all(&asked_for(extent))?;
+    read::<1>(&mut viewer.line).map(drop)
+}
 
-    skip(viewer, ways.into())?;
-    viewer.write_all(&[WITHOUT_A_PASSWORD])?;
-    read::<4>(viewer)?;
-    viewer.write_all(&[BESIDE_OTHERS])?;
-    read::<SIZE_AND_FORMAT>(viewer)?;
+impl Viewer {
+    pub fn on(socket: &Path) -> io::Result<Self> {
+        const FORMAT: usize = 16;
 
-    let name = u32::from_be_bytes(read(viewer)?);
+        let mut line = UnixStream::connect(socket)?;
 
-    skip(viewer, name.into())
+        line.set_read_timeout(Some(PATIENCE))?;
+        read::<{ VERSION.len() }>(&mut line)?;
+        line.write_all(VERSION)?;
+
+        let [ways] = read(&mut line)?;
+
+        skip(&mut line, ways.into())?;
+        line.write_all(&[WITHOUT_A_PASSWORD])?;
+        read::<4>(&mut line)?;
+        line.write_all(&[BESIDE_OTHERS])?;
+
+        let extent = extent_of(read(&mut line)?);
+
+        read::<FORMAT>(&mut line)?;
+
+        let name = u32::from_be_bytes(read(&mut line)?);
+
+        skip(&mut line, name.into())?;
+        Ok(Self { line, extent })
+    }
+
+    pub fn sees(&mut self) -> io::Result<Seen> {
+        const ANEW: u8 = 0;
+        const OF_THE_PICTURE: u8 = 0;
+
+        let (width, height) = self.extent;
+
+        self.line.write_all(
+            &[
+                &PLAIN_PIXELS[..],
+                &ONLY_PLAIN_RECTANGLES,
+                &[ASK_FOR_THE_PICTURE, ANEW, 0, 0, 0, 0],
+                &width.to_be_bytes(),
+                &height.to_be_bytes(),
+            ]
+            .concat(),
+        )?;
+
+        let mut pixels = vec![[0; 3]; usize::from(width) * usize::from(height)];
+
+        let mut left = pixels.len();
+
+        while left > 0 {
+            let [kind, _, many, few] = read(&mut self.line)?;
+
+            if kind != OF_THE_PICTURE {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+
+            for _ in 0..u16::from_be_bytes([many, few]) {
+                left = left.saturating_sub(self.takes_a_rectangle(&mut pixels)?);
+            }
+        }
+
+        Ok(Seen {
+            extent: self.extent,
+            pixels,
+        })
+    }
+
+    fn takes_a_rectangle(&mut self, pixels: &mut [[u8; 3]]) -> io::Result<usize> {
+        let (x, y) = extent_of(read(&mut self.line)?);
+        let (width, height) = extent_of(read(&mut self.line)?);
+
+        if read::<4>(&mut self.line)? != PLAIN {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+
+        let mut row = vec![0; usize::from(width) * BYTES_A_PIXEL];
+
+        for line in 0..usize::from(height) {
+            self.line.read_exact(&mut row)?;
+
+            let begins = (usize::from(y) + line) * usize::from(self.extent.0) + usize::from(x);
+            let of_the_line = pixels
+                .get_mut(begins..begins + usize::from(width))
+                .ok_or(io::ErrorKind::InvalidData)?;
+
+            for (pixel, [blue, green, red, _]) in of_the_line
+                .iter_mut()
+                .zip(row.as_chunks().0.iter().copied())
+            {
+                *pixel = [red, green, blue];
+            }
+        }
+
+        Ok(usize::from(width) * usize::from(height))
+    }
+}
+
+fn extent_of([many, few, more, less]: [u8; 4]) -> Extent {
+    (
+        u16::from_be_bytes([many, few]),
+        u16::from_be_bytes([more, less]),
+    )
 }
 
 fn asked_for((width, height): Extent) -> Vec<u8> {

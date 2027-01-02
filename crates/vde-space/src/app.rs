@@ -728,7 +728,7 @@ impl SpaceApp {
                 icon: Icon::FolderOpen,
                 text: words::choose_folder().to_owned(),
                 about: String::new(),
-                chords: Vec::new(),
+                chords: vec![Chord::new(Modifiers::CONTROL, Key::Letter('o')).to_string()],
                 marked: None,
             },
             Entry {

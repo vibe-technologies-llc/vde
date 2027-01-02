@@ -383,6 +383,12 @@ pub struct Touchpad {
     pub rests_while_typing: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Vpn {
+    pub trusted: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Notifications {
@@ -604,12 +610,14 @@ pub struct Captures {
 #[serde(default, rename_all = "kebab-case")]
 pub struct RemoteControl {
     pub programs: BTreeMap<String, bool>,
+    pub clipboard: BTreeMap<String, bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct InputCapture {
     pub programs: BTreeMap<String, bool>,
+    pub clipboard: BTreeMap<String, bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -732,6 +740,7 @@ pub struct Settings {
     pub pictures: Pictures,
     pub films: Films,
     pub sound: Sound,
+    pub vpn: Vpn,
     pub ease: Ease,
     pub session: Session,
     #[serde(rename = "settings")]
@@ -1511,6 +1520,7 @@ impl Default for Settings {
             pictures: Pictures::default(),
             films: Films::default(),
             sound: Sound::default(),
+            vpn: Vpn::default(),
             ease: Ease::default(),
             session: Session::default(),
             preferences: Preferences::default(),
@@ -1632,6 +1642,24 @@ mod tests {
 
         assert_eq!(settings.language, Some(Language::German));
         assert_eq!(vde_words::spoken(), Language::English);
+    }
+
+    #[test]
+    fn a_start_menu_kept_with_power_or_without_it_is_read_as_it_was_written() {
+        for (kept, buttons) in [
+            (
+                r#"["power", "lock"]"#,
+                &[StartButton::Power, StartButton::Lock][..],
+            ),
+            (
+                r#"["lock", "log-out"]"#,
+                &[StartButton::Lock, StartButton::LogOut],
+            ),
+        ] {
+            let settings = parsed(&format!("[start]\nbuttons = {kept}")).unwrap();
+
+            assert_eq!(settings.start.buttons, buttons);
+        }
     }
 
     #[test]

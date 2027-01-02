@@ -1693,6 +1693,54 @@ fn a_maximized_window_pulled_loose_shrinks_about_the_hand_that_holds_it() {
 }
 
 #[test]
+fn a_maximized_window_pulled_loose_is_seen_on_every_screen_it_is_carried_to_at_once() {
+    let mut desk = Desk::moving();
+
+    desk.shell
+        .show_on(vec![screen("DP-1", 1.0), screen("DP-2", 1.0)]);
+
+    let mut program = desk.enter();
+
+    desk.point_at(500, 400);
+
+    let pane = program.opened(&mut desk, 400, 300);
+
+    desk.at(Duration::ZERO);
+    desk.at(AT_REST);
+    pane.toplevel.set_maximized();
+    desk.talk(&mut program);
+    program.show(&pane, 1000, 800);
+    desk.talk(&mut program);
+    desk.at(AT_REST);
+    desk.at(AT_REST * 2);
+
+    desk.point_at(750, 10);
+    desk.press(LEFT);
+    pane.toplevel._move(&program.global(), 0);
+    desk.talk(&mut program);
+    desk.point_at(750, 40);
+    program.show(&pane, 400, 300);
+    desk.talk(&mut program);
+    desk.at(AT_REST * 2);
+
+    for (after, x) in [(16, 950), (32, 1150), (48, 1350)] {
+        desk.point_at(x, 40);
+
+        let stale = desk.at(AT_REST * 2 + Duration::from_millis(after));
+        let pictures = desk.pictures();
+
+        assert!(stale.is_on("DP-2"), "{after} ms");
+        assert!(!pictures.is_empty(), "{after} ms");
+
+        for picture in pictures {
+            let share = f64::from(x - picture.origin.x) / f64::from(picture.size.width);
+
+            assert!((share - 0.75).abs() < 0.02, "{after} ms: {picture:?}");
+        }
+    }
+}
+
+#[test]
 fn a_notice_goes_away_without_a_look_at_the_other_screen() {
     for style in [Movement::Flow, Movement::Hinge, Movement::Depth] {
         let plan = |passage| {
