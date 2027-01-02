@@ -379,6 +379,8 @@ opt-level = 2
 opt-level = 3
 
 [profile.dev.package.vde-keeping]
+opt-level = 2
+
 [profile.dev.package.vde-paged]
 opt-level = 2
 
