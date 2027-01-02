@@ -5,6 +5,7 @@ impl Pane {
     pub fn marks_no_matches(&mut self) {
         if let Some(shell) = self.shell() {
             shell.terminal().stop_searching();
+            self.keeps_clear_of_the_find_row(false);
             self.is_touched = true;
         }
     }

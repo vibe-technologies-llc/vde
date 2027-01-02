@@ -37,11 +37,11 @@ pub enum Group {
 
 impl Group {
     pub const ALL: [Self; 6] = [
-        Self::Text,
         Self::Tabs,
         Self::Panes,
-        Self::Scrolling,
         Self::Prompts,
+        Self::Text,
+        Self::Scrolling,
         Self::Zoom,
     ];
 
@@ -577,8 +577,8 @@ pub fn reset_all() -> Change {
 
 pub fn page(settings: &Settings) -> Element<Message> {
     const WIDE: f32 = 640.0;
-    const ACROSS: f32 = 40.0;
-    const DOWN: f32 = 34.0;
+    const ACROSS: f32 = 16.0;
+    const DOWN: f32 = 16.0;
 
     let keys = &settings.terminal.keys;
     let reset_all = (!keys.is_empty()).then(|| {

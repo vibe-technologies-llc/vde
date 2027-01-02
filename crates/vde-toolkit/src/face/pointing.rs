@@ -891,6 +891,11 @@ impl<A: App> Face<A> {
                     return;
                 }
 
+                if self.app.has_its_tabs_at_the_side() {
+                    self.carries_a_tab_along_the_side(tab, y, now);
+                    return;
+                }
+
                 let has_moved = has_moved || (x - from).abs() > self.measure.of(MOVES_A_TAB);
 
                 self.holding = Some(Holding::Tab {
@@ -1395,6 +1400,8 @@ impl<A: App> Face<A> {
         } else if self.is_on_the_panel() {
             self.focused = None;
             self.press_the_panel(button, (x, y), now);
+        } else if self.presses_a_tab_at_the_side((x, y), button, now) {
+            self.focused = None;
         } else {
             self.press_the_page(button, (x, y), is_again, at, now);
         }

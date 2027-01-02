@@ -1,4 +1,4 @@
-use std::{collections::HashMap, time::Instant};
+use std::{collections::HashMap, rc::Rc, time::Instant};
 
 use vde_config::Settings;
 use vde_core::{Key, KeyEvent, Modifiers};
@@ -9,8 +9,8 @@ use super::Lifted;
 use crate::{
     app::{App, TabAsked},
     desk::{Desk, Wish},
-    element::Element,
-    face::Face,
+    element::{Area, Aside, Element, Frame},
+    face::{Face, key_of_a_tab_at_the_side},
     house::{House, Parcel},
     touch::{Surface, Touch},
 };
@@ -21,6 +21,7 @@ struct Shelf {
     tabs: Tabs,
     notes: HashMap<TabId, String>,
     name: &'static str,
+    is_at_the_side: bool,
 }
 
 impl App for Shelf {
@@ -31,7 +32,45 @@ impl App for Shelf {
     }
 
     fn view(&self) -> Element<()> {
-        Element::column((0..80).map(|_| Element::text("A line")).collect())
+        let body = Element::column((0..80).map(|_| Element::text("A line")).collect());
+
+        if !self.is_at_the_side {
+            return body;
+        }
+
+        let rows = self
+            .tabs
+            .open()
+            .iter()
+            .map(|tab| {
+                Area {
+                    least: 34.0,
+                    means: Some(()),
+                    ..Area::of(
+                        key_of_a_tab_at_the_side(tab.id),
+                        Element::text(tab.title().to_owned()),
+                    )
+                }
+                .into()
+            })
+            .collect();
+
+        Element::framed(Frame {
+            aside: Some(Aside {
+                view: Element::stacked(rows),
+                foot: None,
+                wide: Some(200.0),
+                is_a_rail: false,
+                resized: Rc::new(|_| ()),
+            }),
+            head: None,
+            body,
+            foot: None,
+        })
+    }
+
+    fn has_its_tabs_at_the_side(&self) -> bool {
+        self.is_at_the_side
     }
 
     fn update(&mut self, (): (), _: &mut Desk<()>) {}
@@ -102,7 +141,19 @@ fn shelf(name: &'static str, titles: &[&str]) -> Shelf {
         .map(|tab| (tab.id, format!("note of {}", tab.title())))
         .collect();
 
-    Shelf { tabs, notes, name }
+    Shelf {
+        tabs,
+        notes,
+        name,
+        is_at_the_side: false,
+    }
+}
+
+fn shelf_with_tabs_at_the_side(name: &'static str, titles: &[&str]) -> Shelf {
+    Shelf {
+        is_at_the_side: true,
+        ..shelf(name, titles)
+    }
 }
 
 fn lodged(house: &House, app: Shelf) -> Face<Shelf> {
@@ -150,7 +201,11 @@ fn on_the_surface(face: &Face<Shelf>, (x, y): (f32, f32)) -> (f64, f64) {
 }
 
 fn middle_of(face: &Face<Shelf>, tab: TabId) -> (f32, f32) {
-    let rect = face.chrome.as_ref().unwrap().tab_rect(tab).unwrap();
+    let rect = if face.app.is_at_the_side {
+        face.rect_of_a_tab_at_the_side(tab).unwrap()
+    } else {
+        face.chrome.as_ref().unwrap().tab_rect(tab).unwrap()
+    };
 
     (rect.x + 20.0, rect.y + rect.height / 2.0)
 }
@@ -517,4 +572,82 @@ fn where_a_tab_was_scrolled_to_goes_with_it() {
     assert_eq!(two.app.tabs.focused().id, b);
     assert_eq!(two.scrolled, scrolled);
     assert_eq!(one.scrolled, 0.0);
+}
+
+#[test]
+fn a_tab_at_the_side_is_turned_to_by_a_press_and_carried_up_and_down() {
+    let mut face = lodged(
+        &house(),
+        shelf_with_tabs_at_the_side("one", &["a", "b", "c"]),
+    );
+
+    let [a, b, c] = ids(&face)[..] else {
+        panic!("three tabs")
+    };
+
+    assert!(face.tabs_on_the_bar().is_none());
+
+    press(&mut face, c, PointerButton::Left);
+
+    assert_eq!(face.app.tabs.focused().id, c);
+
+    let (x, y) = middle_of(&face, a);
+
+    move_to(&mut face, (x, y - 4.0));
+
+    assert_eq!(ids(&face), [c, a, b]);
+    assert!(face.wishes().is_empty());
+
+    face.point(
+        Pointed::Released {
+            button: PointerButton::Left,
+        },
+        Instant::now(),
+    );
+    move_to(&mut face, (x, y + 200.0));
+
+    assert_eq!(ids(&face), [c, a, b]);
+}
+
+#[test]
+fn a_tab_at_the_side_is_pulled_out_over_the_text_and_joins_another_window() {
+    let house = house();
+    let mut one = lodged(&house, shelf_with_tabs_at_the_side("one", &["a", "b"]));
+    let mut two = lodged(&house, shelf_with_tabs_at_the_side("two", &["x", "y"]));
+
+    let [_, b] = ids(&one)[..] else {
+        panic!("two tabs")
+    };
+    let [_, y] = ids(&two)[..] else {
+        panic!("two tabs")
+    };
+    let (across, down) = middle_of(&one, b);
+
+    press(&mut one, b, PointerButton::Left);
+    one.wishes();
+    move_to(&mut one, (across + 300.0, down));
+
+    let wishes = one.wishes();
+    let [Wish::CarryATab(Lifted::Card(card))] = &wishes[..] else {
+        panic!("{wishes:?}");
+    };
+
+    assert_eq!(card.title, "b");
+
+    let (across, down) = middle_of(&two, y);
+    let over = on_the_surface(&two, (across, down - 4.0));
+
+    assert!(two.tab_hangs(Some(over), Instant::now()));
+
+    two.settle(Instant::now());
+    two.tab_dropped(Instant::now());
+    one.tab_was_taken();
+    one.tab_carried_over(false, Instant::now());
+    one.hears_the_house(Instant::now());
+    two.hears_the_house(Instant::now());
+    two.settle(Instant::now());
+
+    assert_eq!(ids(&one).len(), 1);
+    assert_eq!(ids(&two)[1], b);
+    assert_eq!(two.app.notes[&b], "note of b");
 }

@@ -13,14 +13,14 @@ use std::{
 use vde_core::{Key, KeyEvent, Modifiers, Stroke};
 use vde_pty::Program;
 use vde_toolkit::{
-    Element, GridAloud, GridAt, GridFit, GridLine, GridSaid, Menus, Tone,
+    Element, GridAloud, GridAt, GridDown, GridFit, GridLine, GridSaid, Menus, Tone,
     config::{self, TerminalCursor, TerminalRightClick, state_file},
     wayland::PointerButton,
-    widgets::PaneId,
+    widgets::{Landing, Lettered, PaneId, Word},
 };
 use vde_vt::{
     Button, By, CellSize, Colours, CommandSeen, CursorShape, GridSize, MouseAction, MouseEncoding,
-    MouseEvent, MouseTracking, NamedPointer, Pasting, Point, Position, ScreenAloud, Scroll,
+    MouseEvent, MouseTracking, NamedPointer, Pasting, Point, Position, Row, ScreenAloud, Scroll,
     Settings, Terminal, pasted, reported, typed,
 };
 
@@ -29,12 +29,15 @@ use crate::{
     asked::Start,
     blinking::Blinking,
     cells::{Dress, Screen, Showing},
-    shell::{Before, Shell, Tell},
+    shell::{Before, Shell, Tell, is_here},
     things::{self, Thing},
+    transfer::folder_in_a_title,
+    view::{aside::shortened, drawn},
     words,
 };
 
 const LINES_A_STEP: f32 = 3.0;
+const ROWS_COVERED: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Manner {
@@ -55,6 +58,7 @@ pub enum Wanted {
     AskToPaste(String, Pasting),
     ConnectAgain,
     Close,
+    Copy(String),
     Seek(things::Wanted),
     Open(Thing),
 }
@@ -71,14 +75,25 @@ enum Holding {
     Told,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stands {
+    pub covered_by: f32,
+    pub steps_back: bool,
+    pub landing: Option<Landing>,
+}
+
 pub struct Pane {
     pub id: PaneId,
+    dress: Rc<Dress>,
+    folder: Option<PathBuf>,
+    has_moved_to_another_folder: bool,
     state: State,
     screen: Screen,
     fit: Option<GridFit>,
     last_fit: Option<GridFit>,
     is_touched: bool,
     has_the_keys: bool,
+    is_written_in: bool,
     is_told_of_the_mouse: bool,
     follows_the_pointer: bool,
     has_a_selection: bool,
@@ -154,12 +169,16 @@ impl Pane {
     fn of(id: PaneId, state: State, dress: &Dress) -> Self {
         Self {
             id,
+            dress: Rc::new(dress.clone()),
+            folder: None,
+            has_moved_to_another_folder: false,
             state,
             screen: Screen::new(dress),
             fit: None,
             last_fit: None,
             is_touched: true,
             has_the_keys: false,
+            is_written_in: false,
             is_told_of_the_mouse: false,
             follows_the_pointer: false,
             has_a_selection: false,
@@ -196,6 +215,7 @@ impl Pane {
             let mut again = Self::starting(self.id, start, dress).had(self.last_fit);
 
             again.has_the_keys = self.has_the_keys;
+            again.is_written_in = self.is_written_in;
             *self = again;
             self.fits(fit, dress, terminal, tell);
         }
@@ -234,6 +254,11 @@ impl Pane {
         }
     }
 
+    pub fn is_written_in(&mut self, is_written_in: bool) {
+        self.is_touched |= self.is_written_in != is_written_in;
+        self.is_written_in = is_written_in;
+    }
+
     pub const fn is_touched(&mut self) {
         self.is_touched = true;
     }
@@ -258,7 +283,7 @@ impl Pane {
 
         if turns || has_looked && is_out {
             self.screen
-                .lights_the_cursor(!is_out, dress, self.has_the_keys);
+                .lights_the_cursor(!is_out, dress, self.is_written_in);
         }
 
         has_looked || turns
@@ -269,7 +294,7 @@ impl Pane {
     }
 
     fn blinking_cursor(&self) -> Option<Blinking> {
-        let blinks = self.has_the_keys
+        let blinks = self.is_written_in
             && self.lost().is_none()
             && self.manner.is_some_and(|manner| manner.cursor_blinks)
             && self.screen.view.cursor.is_some_and(|cursor| cursor.blinks);
@@ -303,8 +328,18 @@ impl Pane {
         self.follows_the_pointer = hears_the_mouse && mouse == MouseTracking::Motion;
         self.has_a_selection = terminal.has_selection();
 
+        let folder = terminal
+            .folder()
+            .filter(|folder| is_here(&folder.host))
+            .map(|folder| &folder.path);
+
+        if folder != self.folder.as_ref() {
+            self.folder = folder.cloned();
+            self.has_moved_to_another_folder = true;
+        }
+
         drop(terminal);
-        self.screen.shows_what_was_seen(dress, self.has_the_keys);
+        self.screen.shows_what_was_seen(dress, self.is_written_in);
         true
     }
 
@@ -347,6 +382,7 @@ impl Pane {
     pub fn is_dressed(&mut self, dress: &Dress, manner: Manner, was: Option<Manner>) {
         self.is_touched = true;
         self.manner = Some(manner);
+        self.dress = Rc::new(dress.clone());
 
         let Some(shell) = self.shell() else {
             return;
@@ -508,6 +544,17 @@ impl Pane {
     }
 
     pub fn scroll(&mut self, by: Scroll) {
+        const ROWS_THE_COMMAND_COVERS: usize = 2;
+
+        let a_page = usize::from(self.screen.view.size.rows.get())
+            .saturating_sub(1 + ROWS_THE_COMMAND_COVERS)
+            .max(1);
+        let by = match by {
+            Scroll::PageUp if self.command_above().is_some() => Scroll::Up(a_page),
+            Scroll::PageDown if self.command_above().is_some() => Scroll::Down(a_page),
+            by => by,
+        };
+
         if let Some(shell) = self.shell() {
             shell.terminal().scroll(by);
             self.is_touched = true;
@@ -776,7 +823,11 @@ impl Pane {
         name: String,
         said: impl Fn(GridSaid) -> M + 'static,
         menu: Menus<M>,
+        stands: Stands,
     ) -> Element<M> {
+        const MORE_ACROSS: f32 = 1.75;
+        const MORE_DOWN: f32 = 1.25;
+
         if let State::Failed(why) = &self.state {
             return Element::around(24.0, 24.0, Element::prose(why.clone(), Tone::Danger));
         }
@@ -785,6 +836,24 @@ impl Pane {
             NamedPointer::Default
         } else {
             NamedPointer::Text
+        };
+
+        let around =
+            self.manner
+                .map_or(config::Terminal::USUAL_PADDING, |manner| manner.around) as f32;
+        let over = drawn::Said {
+            landing: stands.landing,
+            steps_back: stands.steps_back,
+            covered_by: stands.covered_by,
+            ..self.screen.said(&self.dress)
+        };
+        let down = if stands.covered_by > 0.0 {
+            GridDown {
+                by: stands.covered_by,
+                free_rows: self.screen.free_rows(ROWS_COVERED),
+            }
+        } else {
+            GridDown::default()
         };
 
         Element::Grid(Box::new(
@@ -796,10 +865,14 @@ impl Pane {
                     || self.right_click() != TerminalRightClick::Menu,
                 follows_the_pointer: true,
                 glides: !self.is_told_of_the_mouse,
-                around: self
-                    .manner
-                    .map_or(config::Terminal::USUAL_PADDING, |manner| manner.around)
-                    as f32,
+                around: (around * MORE_ACROSS, around * MORE_DOWN),
+                down,
+                beneath: Some(drawn::beneath(
+                    self.screen.view.first_line,
+                    &self.dress,
+                    self.lines_under_its_menu(),
+                )),
+                over: Some(drawn::over(over)),
                 pointer: self
                     .pointer_over_a_link()
                     .or(self.pointer)
@@ -814,6 +887,50 @@ impl Pane {
                 }),
             }),
         ))
+    }
+
+    pub fn takes_note_of_another_folder(&mut self) -> bool {
+        std::mem::take(&mut self.has_moved_to_another_folder)
+    }
+
+    pub fn folder(&self) -> Option<&PathBuf> {
+        self.folder.as_ref()
+    }
+
+    pub fn folder_there_or_here(&self, title: &str) -> Option<String> {
+        if self.shell()?.away().is_some() {
+            return folder_in_a_title(title).map(str::to_owned);
+        }
+
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+
+        self.folder
+            .as_deref()
+            .map(|folder| shortened(folder, home.as_deref()))
+    }
+
+    pub fn lettered(&self) -> &Lettered {
+        &self.dress.lettered
+    }
+
+    pub fn in_coloured_words(&self, row: &Row) -> Vec<Word> {
+        self.screen.in_coloured_words(row, &self.dress)
+    }
+
+    pub fn hears_the_mouse(&self) -> bool {
+        self.is_told_of_the_mouse
+    }
+
+    pub const fn is_selecting(&self) -> bool {
+        self.holding.is_some()
+    }
+
+    pub fn keeps_clear_of_the_find_row(&self, is_there: bool) {
+        if let Some(shell) = self.shell() {
+            let rows = if is_there { ROWS_COVERED } else { 0.0 };
+
+            shell.terminal().is_covered_above_by(rows as u16);
+        }
     }
 
     pub fn command_above(&self) -> Option<(&CommandSeen, u64)> {

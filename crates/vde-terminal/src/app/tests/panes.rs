@@ -224,6 +224,8 @@ fn the_pointer_carries_a_pane_over_another_and_they_change_places() {
 
     does(&mut window, Paning::Close(third));
 
+    does(&mut window, Paning::BarOf(first, true));
+
     let button = window.lies_at("Maximize pane").unwrap();
     let from = (button.x - 60.0, button.y + button.height / 2.0);
     let over = (from.0, from.1 + 200.0);
@@ -245,7 +247,7 @@ fn the_pointer_carries_a_pane_over_another_and_they_change_places() {
 
     assert_eq!(window.app().lands_on(first), None);
 
-    goes(&mut window, (over.0 + 440.0, over.1));
+    goes(&mut window, (over.0 + 400.0, over.1));
 
     assert_eq!(
         window.app().lands_on(second),

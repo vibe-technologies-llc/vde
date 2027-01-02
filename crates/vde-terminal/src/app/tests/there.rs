@@ -84,7 +84,7 @@ fn offered(window: &Window) -> Vec<String> {
     let pane = app.focused().unwrap();
 
     let in_the_pane = paned::menu_of(app, pane)();
-    let more = app.title_buttons().remove(0).menu.unwrap()();
+    let more = app.title_buttons().remove(1).menu.unwrap()();
     let commands = app
         .commands()
         .into_iter()

@@ -11,6 +11,7 @@ use crate::{
 
 pub(super) const BREAKS_WORDS: &str = "\"'`()[]{}<>|,;│";
 const MOST_FAILED_SHOWN: usize = 256;
+const MOST_FOUND_SHOWN: usize = 256;
 const MOST_ROWS_JOINED: u64 = 128;
 const LONGEST_ADDRESS: usize = 4096;
 const FOUND_IN_TEXT: [&str; 7] = [
@@ -230,6 +231,7 @@ impl Terminal {
         }
 
         self.tell_how_commands_went(view);
+        self.tell_where_matches_lie(view);
         self.tell_what_is_out_of_sight(view);
         view.cursor = match &self.marker {
             Some(marker) => self.marker_seen(marker.at, top, rows),
@@ -264,6 +266,34 @@ impl Terminal {
                 .take(MOST_FAILED_SHOWN)
                 .map(|line| (line - first) as f32 / whole),
         );
+    }
+
+    fn tell_where_matches_lie(&self, view: &mut View) {
+        view.found.clear();
+        view.found_here = None;
+
+        if self.matches.is_empty() {
+            return;
+        }
+
+        let whole = (view.lines_kept + usize::from(view.size.rows.get())) as f32;
+        let first = if self.is_alternate {
+            0
+        } else {
+            self.history.first_line()
+        };
+
+        let place = |found: &Match| {
+            let line = found.from.line.checked_sub(first)?;
+
+            Some(line as f32 / whole)
+        };
+
+        let apart = self.matches.len() / MOST_FOUND_SHOWN + 1;
+
+        view.found
+            .extend(self.matches.iter().step_by(apart).filter_map(place));
+        view.found_here = self.matches.get(self.match_shown).and_then(place);
     }
 
     fn tell_what_is_out_of_sight(&self, view: &mut View) {

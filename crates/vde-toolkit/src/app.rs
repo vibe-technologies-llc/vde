@@ -426,6 +426,14 @@ pub trait App {
         false
     }
 
+    fn has_its_tabs_at_the_side(&self) -> bool {
+        false
+    }
+
+    fn title_over_the_side(&self) -> String {
+        self.title()
+    }
+
     fn tabs(&self) -> Option<&Tabs> {
         None
     }

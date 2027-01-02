@@ -76,6 +76,19 @@ impl<A: App> Face<A> {
             return false;
         }
 
+        if let Some(rect) = self.rect_of_a_tab_at_the_side(tab) {
+            let Rect { width, height, .. } = self.extent.window();
+
+            let is_outside = x < 0.0 || y < 0.0 || x > width || y > height;
+            let is_loose = is_outside || self.is_far_from_the_side(rect, x);
+
+            if is_loose {
+                self.come_loose(tab, rect, aside, now);
+            }
+
+            return is_loose;
+        }
+
         let Some((whole, rect)) = self
             .chrome
             .as_ref()
@@ -170,6 +183,11 @@ impl<A: App> Face<A> {
         self.wish(Wish::CarryATab(Lifted::Card(card)));
     }
 
+    pub(super) fn tabs_on_the_bar(&self) -> Option<Cow<'_, Tabs>> {
+        self.strip_tabs()
+            .filter(|_| !self.app.has_its_tabs_at_the_side())
+    }
+
     pub(super) fn strip_tabs(&self) -> Option<Cow<'_, Tabs>> {
         let tabs = self.app.tabs()?;
         let lifted = self
@@ -218,6 +236,10 @@ impl<A: App> Face<A> {
 
         if self.dialog.is_some() || self.has_a_leaf() || self.app.tabs().is_none() {
             return None;
+        }
+
+        if self.app.has_its_tabs_at_the_side() {
+            return self.place_along_the_side((x, y));
         }
 
         let chrome = self.chrome.as_ref()?;

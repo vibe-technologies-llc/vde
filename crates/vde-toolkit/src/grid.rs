@@ -3,18 +3,35 @@ use std::{path::PathBuf, rc::Rc};
 use vde_core::{KeyEvent, Modifiers, Rgb};
 use vde_render::{CellPlace, Cells, PlacedCells};
 use vde_wayland::PointerButton;
-use vde_widgets::Rect;
+use vde_widgets::{Rect, Sketch};
 
 use crate::{
-    element::{Menus, Pen, Turned},
+    element::{Menus, Turned},
     plane::PlaneMoved,
 };
+
+pub type GridPen = Rc<dyn Fn(GridLaid, &mut Sketch<'_>)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GridFit {
     pub columns: u16,
     pub rows: u16,
     pub cell: (u32, u32),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GridDown {
+    pub by: f32,
+    pub free_rows: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GridLaid {
+    pub whole: Rect,
+    pub rows: Rect,
+    pub cell: (f32, f32),
+    pub shift: f32,
+    pub has_its_menu_open: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,7 +104,8 @@ pub struct Grid<M> {
     pub place: CellPlace,
     pub cells: Rc<Cells>,
     pub ground: Rgb,
-    pub around: f32,
+    pub around: (f32, f32),
+    pub down: GridDown,
     pub tall: Option<f32>,
     pub scroll: GridScroll,
     pub takes_the_keys: bool,
@@ -97,7 +115,8 @@ pub struct Grid<M> {
     pub pointer: &'static str,
     pub said: Turned<M, GridSaid>,
     pub menu: Option<Menus<M>>,
-    pub over: Option<Pen>,
+    pub beneath: Option<GridPen>,
+    pub over: Option<GridPen>,
     pub aloud: Option<Rc<dyn Fn() -> GridAloud>>,
 }
 
@@ -120,6 +139,16 @@ pub(crate) struct LaidGrid {
     pub cell: (f32, f32),
     pub region: Option<usize>,
     pub placed: PlacedCells,
+}
+
+impl GridLaid {
+    pub fn row(&self, row: usize) -> Rect {
+        Rect {
+            y: self.rows.y + row as f32 * self.cell.1 - self.shift,
+            height: self.cell.1,
+            ..self.rows
+        }
+    }
 }
 
 impl LaidGrid {

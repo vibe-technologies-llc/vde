@@ -476,12 +476,13 @@ mod tests {
         desk::Desk,
         element::Element,
         face::Face,
-        grid::{Grid, GridAloud, GridAt, GridFit, GridLine, GridSaid, GridScroll},
+        grid::{Grid, GridAloud, GridAt, GridDown, GridFit, GridLine, GridSaid, GridScroll},
     };
 
     struct Screen {
         place: CellPlace,
         cells: Rc<Cells>,
+        down: GridDown,
         kept: f32,
         takes_the_pointer: bool,
         follows_the_pointer: bool,
@@ -510,7 +511,8 @@ mod tests {
                 place: self.place.clone(),
                 cells: self.cells.clone(),
                 ground: Rgb::new(0, 0, 0),
-                around: 4.0,
+                around: (4.0, 4.0),
+                down: self.down,
                 tall: None,
                 scroll: GridScroll {
                     above: 0.0,
@@ -532,6 +534,7 @@ mod tests {
                         marked: None,
                     }]]
                 })),
+                beneath: None,
                 over: None,
                 aloud: Some(Rc::new(spoken)),
             }))
@@ -605,6 +608,7 @@ mod tests {
         let mut screen = Screen {
             place: CellPlace::new(),
             cells: Rc::new(cells()),
+            down: GridDown::default(),
             kept: 0.0,
             takes_the_pointer: false,
             follows_the_pointer: false,
@@ -1140,5 +1144,25 @@ mod tests {
         face.settle(Instant::now());
 
         assert!(!composed(&face));
+    }
+
+    #[test]
+    fn a_grid_gives_way_to_what_covers_it_only_as_far_as_its_last_rows_are_free() {
+        let fits = |down| {
+            let mut face = face_of(|screen| screen.down = down);
+            let row = face.page.grids[0].cell.1;
+            let y = face.page.grids[0].area.y;
+            let fit = heard(&mut face)
+                .into_iter()
+                .find(|said| matches!(said, GridSaid::Fits(_)));
+
+            (y, row, fit)
+        };
+        let by = |by, free_rows| fits(GridDown { by, free_rows });
+        let (usual, row, fit) = by(0.0, 0.0);
+
+        assert_eq!(by(44.0, 9.0), (usual + 44.0, row, fit.clone()));
+        assert_eq!(by(44.0, 1.0), (usual + row, row, fit.clone()));
+        assert_eq!(by(44.0, 0.0), (usual, row, fit));
     }
 }

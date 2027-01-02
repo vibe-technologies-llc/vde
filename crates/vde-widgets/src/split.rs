@@ -1,4 +1,6 @@
-use crate::{Measure, PaneId, Rect};
+use vde_core::Rgb;
+
+use crate::{Measure, PaneId, Rect, Sketch, Tab};
 
 const LEAST_SHARE: f32 = 0.1;
 const DEEPEST_EDGE: f32 = 140.0;
@@ -430,6 +432,39 @@ fn clean_share(share: f32) -> f32 {
         share.clamp(LEAST_SHARE, 1.0 - LEAST_SHARE)
     } else {
         0.5
+    }
+}
+
+pub fn draw_the_panes_of(
+    tab: &Tab,
+    within: Rect,
+    (shown, others): (Rgb, Rgb),
+    on: &mut Sketch<'_>,
+) {
+    const WIDE: f32 = 18.0;
+    const TALL: f32 = 13.0;
+    const GAP: f32 = 1.2;
+    const ROUND: f32 = 2.0;
+    const SHOWN_BY: f32 = 0.95;
+    const OTHERS_BY: f32 = 0.38;
+
+    let whole = within.centered(on.of(WIDE).round(), on.of(TALL).round());
+    let gap = on.of(GAP).max(1.0);
+
+    let panes = if tab.is_filled_by_one {
+        vec![(tab.focused(), whole)]
+    } else {
+        tab.split().laid_out(whole, gap).panes
+    };
+
+    for (pane, rect) in panes {
+        let (colour, share) = if pane == tab.focused() || tab.is_typing_in_all() {
+            (shown, SHOWN_BY)
+        } else {
+            (others, OTHERS_BY)
+        };
+
+        on.faded(rect, colour, share, on.of(ROUND));
     }
 }
 

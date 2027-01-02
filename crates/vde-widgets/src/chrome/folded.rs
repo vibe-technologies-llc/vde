@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Name, Rect, Sketch, State, Tab, TabId,
-    Tabs, Tint, mixed, named,
+    Tabs, Tint, draw_the_panes_of, mixed, named,
 };
 
 const ABOVE: f32 = 5.0;
@@ -560,6 +560,10 @@ fn draw_a_tab(chrome: &Chrome, tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: 
 
         if matches!(state, State::Idle | State::Working | State::Running(_)) {
             match chrome.sign_of(tab.id) {
+                _ if tab.is_split() => {
+                    draw_the_panes_of(tab, sign, (colour, wear.faint), on);
+                }
+
                 Some(TabSign::Picture(picture)) => on.picture_amid(sign, on.of(SIGN), picture),
                 Some(TabSign::Icon(icon)) => on.icon_within(sign, SIGN, *icon, colour, behind),
                 None => on.icon_within(sign, SIGN, Icon::File, colour, behind),

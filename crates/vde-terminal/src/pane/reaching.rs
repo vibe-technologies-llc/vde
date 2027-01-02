@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{ops::RangeInclusive, sync::Arc};
 
 use vde_core::{Held, Key, KeyEvent, Modifiers, Stroke};
 use vde_toolkit::{GridAt, wayland::PointerButton, widgets::PaneId};
@@ -14,6 +14,7 @@ use crate::{
 #[derive(Default)]
 pub(super) struct Reaching {
     at: Option<GridAt>,
+    was_at: Option<GridAt>,
     found: Option<Found>,
     thing: Option<Thing>,
     is_ready_to_open: bool,
@@ -79,6 +80,7 @@ impl Offered {
 impl Pane {
     pub(super) fn points(&mut self, shell: &Shell, at: Option<GridAt>) -> Option<Wanted> {
         self.reaching.at = at;
+        self.reaching.was_at = at.or(self.reaching.was_at);
 
         let Some(at) = at else {
             self.is_touched |= self.reaching.forgets_what_is_under();
@@ -179,6 +181,24 @@ impl Pane {
         Some((&thing.link.address, self.reaching.at?))
     }
 
+    pub(super) fn lines_under_its_menu(&self) -> impl Fn() -> Option<RangeInclusive<u64>> + use<> {
+        let shell = self.shell().cloned();
+        let at = self.reaching.was_at;
+
+        move || {
+            let terminal = shell.as_ref()?.terminal();
+            let line = point_in(&terminal, at?).line;
+
+            terminal.command_with_its_output_at(line)
+        }
+    }
+
+    pub fn first_and_last_label(&self) -> Option<(String, String)> {
+        let (first, last) = self.reaching.labels.as_ref()?.first_and_last()?;
+
+        Some((first.to_uppercase(), last.to_uppercase()))
+    }
+
     pub fn offered(&self) -> Offered {
         Offered {
             thing: self.reaching.thing.clone(),
@@ -236,9 +256,17 @@ impl Pane {
                 None
             }
 
-            Labelled::Chosen(thing) => {
+            Labelled::Chosen {
+                thing,
+                is_to_be_copied,
+            } => {
                 self.leaves_the_labels();
-                Some(Wanted::Open(thing))
+
+                Some(if is_to_be_copied {
+                    Wanted::Copy(thing.copied())
+                } else {
+                    Wanted::Open(thing)
+                })
             }
         }
     }

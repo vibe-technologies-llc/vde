@@ -62,6 +62,6 @@ pub use crate::{
         Shape, SharedText, Tint, Word,
     },
     sketch::{Ink, Sketch, named},
-    split::{Divider, Landing, Parted, Side, Split, SplitShape},
+    split::{Divider, Landing, Parted, Side, Split, SplitShape, draw_the_panes_of},
     tabs::{Closed, Hearing, Mark, Pane, PaneId, State, Tab, TabId, Tabs, Working, who_hears},
 };

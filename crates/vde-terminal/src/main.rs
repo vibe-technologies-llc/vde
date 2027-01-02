@@ -7,6 +7,8 @@ mod blinking;
 #[cfg(test)]
 mod cell_pictures;
 mod cells;
+#[cfg(test)]
+mod drawn_as_designed;
 mod early;
 mod elsewhere;
 mod errand;

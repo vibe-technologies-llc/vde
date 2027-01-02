@@ -58,6 +58,7 @@ pub struct CommandSeen {
     pub begins: u64,
     pub text: String,
     pub ended: Option<Ended>,
+    pub line: Row,
     pub(crate) output: u64,
 }
 
@@ -74,6 +75,8 @@ pub struct View {
     pub lines_above: f32,
     pub lines_kept: usize,
     pub failed: Vec<f32>,
+    pub found: Vec<f32>,
+    pub found_here: Option<f32>,
     pub glides_at: Option<Instant>,
     pub shift: u32,
     pub is_moving: bool,
@@ -144,6 +147,8 @@ impl View {
             lines_above: 0.0,
             lines_kept: 0,
             failed: Vec::new(),
+            found: Vec::new(),
+            found_here: None,
             glides_at: None,
             shift: 0,
             is_moving: false,

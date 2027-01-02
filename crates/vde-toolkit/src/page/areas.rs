@@ -2,7 +2,7 @@ use vde_core::Rgb;
 use vde_widgets::{Coming, Entrance, Measure, Rect, Wear, mixed};
 
 use super::{
-    LiesOn, Pen, RADIUS,
+    Deed, LiesOn, Pen, RADIUS,
     framed::{SidePane, Stands},
     named, tall, wide,
 };
@@ -235,6 +235,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             };
 
             self.on.fill(edge, wear.line, 0.0);
+            self.target(named((who, "ground")), rect, Deed::Nothing, None);
         }
 
         self.note_the_area(who, &area.key, rect);

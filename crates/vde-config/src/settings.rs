@@ -621,6 +621,14 @@ pub enum TerminalRightClick {
     Extend,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalTabs {
+    #[default]
+    Top,
+    Side,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Terminal {
@@ -641,6 +649,8 @@ pub struct Terminal {
     pub copies_on_select: bool,
     pub right_click: TerminalRightClick,
     pub asks_before_closing: bool,
+    pub tabs: TerminalTabs,
+    pub sidebar: Option<u32>,
     pub keys: BTreeMap<String, Chord>,
 }
 
@@ -1144,6 +1154,8 @@ impl Default for Terminal {
             copies_on_select: false,
             right_click: TerminalRightClick::default(),
             asks_before_closing: true,
+            tabs: TerminalTabs::default(),
+            sidebar: None,
             keys: BTreeMap::new(),
         }
     }

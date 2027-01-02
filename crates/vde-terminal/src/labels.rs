@@ -1,4 +1,4 @@
-use vde_core::{Key, KeyEvent, Stroke};
+use vde_core::{Key, KeyEvent, Modifiers, Stroke};
 
 const LETTERS: [char; 24] = [
     'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', 'e', 'w', 'r', 'u', 'i', 'o', 'n', 'm', 'c', 'v',
@@ -13,7 +13,7 @@ pub struct Labels<T> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Labelled<T> {
-    Chosen(T),
+    Chosen { thing: T, is_to_be_copied: bool },
     Left,
     Nothing,
 }
@@ -77,9 +77,19 @@ impl<T: Clone> Labels<T> {
 
         match (left.next(), left.next()) {
             (None, _) => Labelled::Left,
-            (Some((label, thing)), None) if *label == self.typed => Labelled::Chosen(thing.clone()),
+            (Some((label, thing)), None) if *label == self.typed => Labelled::Chosen {
+                thing: thing.clone(),
+                is_to_be_copied: event.modifiers.has(Modifiers::SHIFT),
+            },
             _ => Labelled::Nothing,
         }
+    }
+
+    pub fn first_and_last(&self) -> Option<(&str, &str)> {
+        let (first, _) = self.labelled.first()?;
+        let (last, _) = self.labelled.last()?;
+
+        Some((first, last))
     }
 
     pub fn shown(&self, place_of: impl Fn(&T) -> Option<(u64, u16)>) -> Vec<Label> {
@@ -112,6 +122,13 @@ mod tests {
         KeyEvent::pressed(Key::Letter(letter), Modifiers::NONE)
     }
 
+    fn opened<T>(thing: T) -> Labelled<T> {
+        Labelled::Chosen {
+            thing,
+            is_to_be_copied: false,
+        }
+    }
+
     #[test]
     fn every_thing_has_a_label_of_its_own_and_none_begins_another() {
         for count in [1, LETTERS.len(), LETTERS.len() + 1, 700] {
@@ -134,7 +151,7 @@ mod tests {
 
         assert_eq!(labels.typed(&press('s')), Labelled::Nothing);
         assert_eq!(labels.shown(|_| Some((0, 0))).len(), 6);
-        assert_eq!(labels.typed(&press('d')), Labelled::Chosen(26));
+        assert_eq!(labels.typed(&press('d')), opened(26));
 
         let labels = Labels::on(vec!["one"]);
         let cyrillic = KeyEvent {
@@ -149,6 +166,15 @@ mod tests {
                 .typed(&KeyEvent::pressed(Key::Escape, Modifiers::NONE)),
             Labelled::Left
         );
-        assert_eq!(labels.clone().typed(&cyrillic), Labelled::Chosen("one"));
+        assert_eq!(labels.clone().typed(&cyrillic), opened("one"));
+        assert_eq!(
+            labels
+                .clone()
+                .typed(&KeyEvent::pressed(Key::Letter('A'), Modifiers::SHIFT)),
+            Labelled::Chosen {
+                thing: "one",
+                is_to_be_copied: true
+            }
+        );
     }
 }

@@ -1,10 +1,10 @@
-use std::{collections::VecDeque, str, time::Instant};
+use std::{collections::VecDeque, ops::RangeInclusive, str, time::Instant};
 
 use vde_vt_pictures::base64;
 
 use super::{Terminal, commands::without_percents};
 use crate::{
-    Attributes, By, Colour, CommandSeen, Edge, Ended, Event, Progress, Scroll, row::Marks,
+    Attributes, By, Colour, CommandSeen, Edge, Ended, Event, Progress, Row, Scroll, row::Marks,
 };
 
 const LONGEST_LINE: usize = 512;
@@ -449,8 +449,29 @@ impl Terminal {
             begins,
             text,
             ended: self.ended_at(begins),
+            line: self.line_typed_before(output, begins),
             output,
         })
+    }
+
+    fn line_typed_before(&self, output: u64, begins: u64) -> Row {
+        let goes_on = |line: u64| self.row_of(line).is_some_and(|row| row.goes_on);
+
+        let first = (begins..output)
+            .rev()
+            .find(|line| *line == begins || !goes_on(line - 1))
+            .unwrap_or(begins);
+
+        self.row_of(first).unwrap_or_default()
+    }
+
+    pub fn command_with_its_output_at(&self, line: u64) -> Option<RangeInclusive<u64>> {
+        let (from, to) = self.output_at(line)?;
+        let begins = self
+            .marked_before(from.line, Marks::PROMPT)
+            .unwrap_or(from.line);
+
+        Some(begins..=to.line)
     }
 
     pub(super) fn ended_at(&self, prompt: u64) -> Option<Ended> {

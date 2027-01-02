@@ -10,10 +10,10 @@ use vde_theme::Appearance;
 use vde_toolkit::{
     Album, App, Area, Branch, Button, Calendar, Canvas, Cell, Choice, Chosen, Column, Command,
     Crumb, Day, Desk, Dialog, Drawn, DropDown, Element, Face, FieldEnd, Fold, Folded, Footed,
-    Gathered, Greeting, Grid, GridScroll, Ground, Guest, Head, Heading, Item, Keyword, Line,
-    LineEnd, Many, Mixer, MixerPart, Offer, Offered, Offers, PasswordPill, Photo, Pick, Picks,
-    Piece, Plane, PlaneMoved, PlaneSpan, Ruled, Said, SecretTyping, Setting, Sign, Song, Square,
-    Stepper, Stroke, Swatch, Tag, Ticked, Tone, Tool, Tools, Trail, Tried, Way, Wide, Word,
+    Gathered, Greeting, Grid, GridDown, GridScroll, Ground, Guest, Head, Heading, Item, Keyword,
+    Line, LineEnd, Many, Mixer, MixerPart, Offer, Offered, Offers, PasswordPill, Photo, Pick,
+    Picks, Piece, Plane, PlaneMoved, PlaneSpan, Ruled, Said, SecretTyping, Setting, Sign, Song,
+    Square, Stepper, Stroke, Swatch, Tag, Ticked, Tone, Tool, Tools, Trail, Tried, Way, Wide, Word,
     document::{Action, Document},
     in_a_card::{self, CardRow},
     render::{
@@ -553,7 +553,8 @@ impl Gallery {
                 pictures: Vec::new(),
             }),
             ground: GROUND,
-            around: 8.0,
+            around: (8.0, 8.0),
+            down: GridDown::default(),
             tall: Some(120.0),
             scroll: GridScroll::default(),
             takes_the_keys: false,
@@ -563,6 +564,7 @@ impl Gallery {
             pointer: "text",
             said: Rc::new(|_| Message::Screen),
             menu: None,
+            beneath: None,
             over: None,
             aloud: None,
         }))

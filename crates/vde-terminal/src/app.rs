@@ -17,7 +17,7 @@ use vde_programs::{Dress as IconDress, own_icons};
 use vde_toolkit::{
     About, App, Command, Desk, Element, GridSaid, Leaf, Neighbour, OwnAsked, OwnSettings, Parcel,
     Post, SettingsTab, TabAsked, TitleButton,
-    config::{self, Settings},
+    config::{self, Settings, TerminalTabs},
     sheet::Change,
     theme::{Appearance, Wear},
     widgets::{
@@ -36,7 +36,7 @@ pub use self::{
     panes::Paning,
     reaching::Reach,
     there::{Computer, There},
-    watching::Watch,
+    watching::{Watch, lasted},
 };
 use self::{keeping::Keeping, panes::Pulled};
 use crate::{
@@ -64,6 +64,9 @@ pub enum Message {
     Drawn(Option<Picture>, Option<Picture>),
     Own(OwnAsked),
     Keys(Keying),
+    Tab(TabAsked),
+    SideIsAsWideAs(Option<f32>),
+    ShowAllSchemes(bool),
     NewTab,
     NewWindow,
     FillTheScreen,
@@ -94,6 +97,7 @@ pub enum Message {
 pub struct Terminals {
     pub own: OwnSettings,
     pub shows_keys: bool,
+    pub shows_all_schemes: bool,
     pub tabs: Tabs,
     pub panes: HashMap<PaneId, Pane>,
     pub finding: Finding,
@@ -107,6 +111,8 @@ pub struct Terminals {
     post: Option<Post<Message>>,
     arriving: Option<Moved>,
     pulled: Option<Pulled>,
+    bar: Option<PaneId>,
+    clocked: Option<u64>,
     keeping: Option<Keeping>,
     early: Vec<(PaneId, Early)>,
     last_fit: LastFit,
@@ -139,6 +145,7 @@ impl Terminals {
         Self {
             own: OwnSettings::new(),
             shows_keys: false,
+            shows_all_schemes: false,
             panes: HashMap::from([(pane.id, pane)]),
             tabs: Tabs::with(tab),
             finding: Finding::default(),
@@ -152,6 +159,8 @@ impl Terminals {
             post: None,
             arriving: None,
             pulled: None,
+            bar: None,
+            clocked: None,
             keeping: None,
             early: Vec::new(),
             last_fit: LastFit::default(),
@@ -261,12 +270,26 @@ impl Terminals {
     }
 
     fn tells_the_focus(&mut self) {
-        let focused = self.tabs.focused().focused();
+        let tab = self.tabs.focused();
+        let focused = tab.focused();
         let has_the_keys = self.has_the_keys && !self.own.is_in_front();
+        let is_sought_in = self.finding.has_the_keys;
 
         for (id, pane) in &mut self.panes {
-            pane.is_typed_into(has_the_keys && *id == focused);
+            let is_focused = *id == focused;
+            let is_written_in = if tab.is_typing_in_all() {
+                tab.panes().iter().any(|place| place.id == *id)
+            } else {
+                is_focused
+            };
+
+            pane.is_typed_into(has_the_keys && is_focused);
+            pane.is_written_in(has_the_keys && is_written_in && !is_sought_in);
         }
+    }
+
+    pub fn size_of_text(&self) -> f32 {
+        self.own.now().text_of("vde-terminal").size as f32
     }
 
     fn asks_before_closing(&self) -> bool {
@@ -296,10 +319,11 @@ impl Terminals {
             Question::new(
                 words::close_the_tab_asked().to_owned(),
                 still_running(&running),
-                common::close(),
+                words::close_tab(),
                 Message::CloseForSure(tab),
             )
-            .or(words::cancel()),
+            .or(words::cancel())
+            .destroys(Icon::Terminal),
         );
     }
 
@@ -400,6 +424,7 @@ impl Terminals {
             }
 
             Wanted::Larger(steps) => self.zooms(steps, desk),
+            Wanted::Copy(text) => desk.copy(text),
             Wanted::Seek(wanted) => self.seeks(pane, wanted, desk),
             Wanted::Open(thing) => self.opens_a_thing(thing, desk),
             Wanted::ConnectAgain => self.connects_again(pane),
@@ -533,6 +558,14 @@ impl Terminals {
             }
 
             Message::Keys(keying) => self.does_with_keys(keying, desk),
+            Message::Tab(asked) => self.tab_asked(asked, desk),
+            Message::ShowAllSchemes(shows_all) => self.shows_all_schemes = shows_all,
+
+            Message::SideIsAsWideAs(wide) => {
+                let wide = wide.map(|wide| wide.round() as u32);
+
+                self.changes(move |terminal| terminal.sidebar = wide, desk);
+            }
 
             Message::NewTab => self.opens_a_tab(self.like_the_focused()),
 
@@ -630,6 +663,24 @@ impl Terminals {
         }
     }
 
+    pub fn has_tabs_at_the_side(&self) -> bool {
+        self.own.now().terminal.tabs == TerminalTabs::Side
+    }
+
+    pub fn icon_of(&self, tab: &Tab) -> Icon {
+        let is_elsewhere = self
+            .panes
+            .get(&tab.focused())
+            .and_then(Pane::shell)
+            .is_some_and(|shell| shell.leads_to_another());
+
+        if is_elsewhere {
+            Icon::Globe
+        } else {
+            Icon::Terminal
+        }
+    }
+
     fn with_the_focused(&mut self, done: impl FnOnce(&mut Pane)) {
         if let Some(pane) = self.focused_mut() {
             done(pane);
@@ -680,7 +731,12 @@ impl App for Terminals {
 
         let there = self.reached_by_ssh(self.tabs.focused().focused());
 
-        vec![view::more(self.own.now().terminal.keys.clone(), there)]
+        let keys = self.own.now().terminal.keys.clone();
+
+        vec![
+            view::finds(keybinds::chord_for("search", &keys)),
+            view::more(keys, there),
+        ]
     }
 
     fn page(&self) -> String {
@@ -750,7 +806,7 @@ impl App for Terminals {
     }
 
     fn catches_up(&mut self) -> bool {
-        if self.own.is_in_front() {
+        if self.own.is_in_front() && !self.has_tabs_at_the_side() {
             return false;
         }
 
@@ -760,19 +816,38 @@ impl App for Terminals {
         let shown = shown.filter(|pane| tab.is_shown(*pane));
         let mut has_changed = false;
 
+        let mut moved = Vec::new();
+
         for id in shown {
             if let Some(pane) = self.panes.get_mut(&id) {
                 has_changed |= pane.catches_up(&self.dress);
+
+                if pane.takes_note_of_another_folder() {
+                    moved.push(id);
+                }
             }
         }
 
-        has_changed
+        for id in moved {
+            self.names_anew(id);
+        }
+
+        let clocked = self.seconds_shown();
+
+        has_changed | (std::mem::replace(&mut self.clocked, clocked) != clocked)
     }
 
     fn catches_up_at(&self) -> Option<Instant> {
-        let pane = self.focused().filter(|_| !self.own.is_in_front())?;
+        let now = Instant::now();
+        let blinks = self
+            .focused()
+            .filter(|_| !self.own.is_in_front())
+            .and_then(|pane| pane.catches_up_at(now));
 
-        pane.catches_up_at(Instant::now())
+        [blinks, self.clocked_next_at(now)]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     fn view(&self) -> Element<Message> {
@@ -847,10 +922,11 @@ impl App for Terminals {
             Question::new(
                 words::close_the_window_asked().to_owned(),
                 still_running(&running),
-                common::close(),
+                words::close_window(),
                 Message::LeaveForSure,
             )
-            .or(words::cancel()),
+            .or(words::cancel())
+            .destroys(Icon::Terminal),
         );
     }
 
@@ -954,8 +1030,25 @@ impl App for Terminals {
         Some(&self.tabs)
     }
 
-    fn sign_of_tab(&self, _: TabId) -> Option<TabSign> {
-        Some(TabSign::Icon(Icon::Terminal))
+    fn has_its_tabs_at_the_side(&self) -> bool {
+        self.has_tabs_at_the_side()
+    }
+
+    fn title_over_the_side(&self) -> String {
+        if self.own.is_in_front() {
+            common::settings().to_owned()
+        } else {
+            self.tabs.focused().name().what.clone()
+        }
+    }
+
+    fn sign_of_tab(&self, tab: TabId) -> Option<TabSign> {
+        let icon = self
+            .tabs
+            .tab(tab)
+            .map_or(Icon::Terminal, |tab| self.icon_of(tab));
+
+        Some(TabSign::Icon(icon))
     }
 
     fn menu_of_tab(&self, tab: TabId) -> Vec<Vec<Entry<Message>>> {

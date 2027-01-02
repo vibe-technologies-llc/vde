@@ -2,15 +2,21 @@ use std::rc::Rc;
 
 use vde_core::{Chord, Key, Modifiers};
 use vde_toolkit::{
-    Command, Element, Halves, Pen, Text, Tone,
-    widgets::{Entry, Icon, Landing, Pane as Place, PaneId, Rect, Side, Size, Sketch, SplitShape},
+    Area, Command, Element, Halves, Text, Tone, Wide,
+    in_a_card::small_sign,
+    widgets::{Entry, Icon, PaneId, Side, Size, SplitShape},
 };
+use vde_words::common;
 
 use crate::{
     app::{Message, Paning, Terminals},
     keybinds,
     pane::Pane,
-    view::{self, entry, shown},
+    view::{
+        self,
+        above::{name_of_a_bar, quiet_sign, row_over_the_text},
+        entry, shown,
+    },
     words,
 };
 
@@ -21,7 +27,13 @@ pub fn of(terminals: &Terminals) -> Element<Message> {
         return held(terminals, tab.focused());
     }
 
-    parted(terminals, &tab.split().shape(&mut |pane| pane), &mut (0..))
+    let panes = parted(terminals, &tab.split().shape(&mut |pane| pane), &mut (0..));
+
+    if tab.is_typing_in_all() {
+        Element::stacked(vec![told_while_typing_in_all(), panes])
+    } else {
+        panes
+    }
 }
 
 fn parted(
@@ -62,11 +74,7 @@ fn held(terminals: &Terminals, id: PaneId) -> Element<Message> {
         letters = Element::close(vec![letters, said_after_the_end(pane, name)]);
     }
 
-    if tab.is_split() {
-        Element::close(vec![bar(terminals, place), letters])
-    } else {
-        Element::stacked(vec![letters])
-    }
+    Element::stacked(vec![letters])
 }
 
 fn said_after_the_end(pane: &Pane, name: &str) -> Element<Message> {
@@ -82,39 +90,22 @@ fn said_after_the_end(pane: &Pane, name: &str) -> Element<Message> {
     Element::around(BESIDE, ABOVE, said)
 }
 
-pub fn shows_who_has_the_keys(shown: &mut Element<Message>, terminals: &Terminals, pane: PaneId) {
-    if let Element::Grid(grid) = shown {
-        grid.takes_the_keys = terminals.tabs.focused().focused() == pane;
-        grid.over = terminals.lands_on(pane).map(marked);
-    }
-}
+pub fn bar(terminals: &Terminals, id: PaneId) -> Element<Message> {
+    const TALL: f32 = 30.0;
+    const BEFORE: f32 = 14.0;
+    const AFTER: f32 = 4.0;
 
-fn marked(landing: Landing) -> Pen {
-    let side = match landing {
-        Landing::Beside(_, side) => Some(side),
-        Landing::InPlaceOf(_) => None,
-    };
-
-    Rc::new(move |rect: Rect, on: &mut Sketch<'_>| {
-        Landing::draw(side.map_or(rect, |side| side.half_of(rect)), on);
-    })
-}
-
-fn bar(terminals: &Terminals, place: &Place) -> Element<Message> {
-    const BESIDE: f32 = 8.0;
-    const ABOVE: f32 = 2.0;
-
-    let id = place.id;
     let tab = terminals.tabs.focused();
-
-    let is_in_use = tab.focused() == id;
+    let title = tab
+        .pane(id)
+        .map(|place| place.title.clone())
+        .unwrap_or_default();
 
     let name = Element::row(vec![
         Element::Text(Text {
-            text: place.title.clone(),
-            size: Size::default(),
-            tone: if is_in_use { Tone::Plain } else { Tone::Faint },
-            is_bold: is_in_use,
+            text: title,
+            size: Size::Small,
+            ..Text::default()
         }),
         Element::Spread,
     ])
@@ -122,35 +113,68 @@ fn bar(terminals: &Terminals, place: &Place) -> Element<Message> {
     let (fills, told) = if tab.is_filled_by_one {
         (Icon::Restore, words::show_all_panes())
     } else {
-        (Icon::Maximize, words::maximize_pane())
+        (Icon::Fill, words::maximize_pane())
     };
 
-    let button = |icon, means, told| Element::icon(icon, Some(Message::Panes(means))).told(told);
-    let typing = tab.is_typing_in_all().then(|| {
-        button(
-            Icon::Together,
-            Paning::TypeInAll,
-            words::stop_typing_in_all_panes(),
-        )
+    let key = name_of_a_bar(id);
+    let does = |icon, told, paning| quiet_sign(&key, icon, told, Message::Panes(paning));
+
+    let bar = row_over_the_text(
+        &key,
+        TALL,
+        (BEFORE, AFTER),
+        vec![
+            name,
+            does(
+                Icon::SplitRight,
+                words::split_right(),
+                Paning::SplitOf(id, Side::Right),
+            ),
+            does(fills, told, Paning::Fill(id)),
+            does(Icon::Close, words::close_pane(), Paning::Close(id)),
+        ],
+    );
+
+    Element::LookedAt(
+        Rc::new(move |is_looked_at| Message::Panes(Paning::BarOf(id, is_looked_at))),
+        Box::new(bar),
+    )
+}
+
+fn told_while_typing_in_all() -> Element<Message> {
+    const TALL: f32 = 34.0;
+    const BEFORE: f32 = 14.0;
+    const AFTER: f32 = 6.0;
+    const BETWEEN: u16 = 10;
+    const AROUND_A_WORD: (f32, f32) = (10.0, 3.0);
+
+    let stops = Element::from(Area {
+        wide: Wide::Snug,
+        around: AROUND_A_WORD,
+        means: Some(Message::Panes(Paning::TypeInAll)),
+        ..Area::of("stops typing in all", Element::text(common::stop()))
     });
+    let said = Element::apart(
+        BETWEEN,
+        vec![
+            small_sign(Icon::Together, Tone::Accent),
+            Element::text(words::typing_in_all_panes()),
+        ],
+    );
 
-    let parts = [name]
-        .into_iter()
-        .chain(typing)
-        .chain([
-            button(fills, Paning::Fill(id), told),
-            button(Icon::Close, Paning::Close(id), words::close_pane()),
-        ])
-        .collect();
-
-    Element::around(BESIDE, ABOVE, Element::row(parts))
+    row_over_the_text(
+        "typing in all panes",
+        TALL,
+        (BEFORE, AFTER),
+        vec![said, Element::Spread, stops],
+    )
 }
 
 pub fn menu_of(
     terminals: &Terminals,
     pane: &Pane,
 ) -> impl Fn() -> Vec<Vec<Entry<Message>>> + use<> {
-    const BEFORE_THE_TABS: usize = 2;
+    const BEFORE_THE_LAST: usize = 1;
 
     let id = pane.id;
     let offered = pane.offered();
@@ -163,7 +187,7 @@ pub fn menu_of(
     move || {
         let mut all = view::menu_of(&offered);
 
-        let before = all.len().saturating_sub(BEFORE_THE_TABS);
+        let before = all.len().saturating_sub(BEFORE_THE_LAST);
 
         all.insert(before, of_panes(id, is_filled, types_in_all));
 
