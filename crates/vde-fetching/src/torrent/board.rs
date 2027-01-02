@@ -27,6 +27,7 @@ pub(crate) struct Board {
 
 struct Work {
     blocks: Vec<BlockState>,
+    givers: Vec<Option<Giver>>,
     from: Vec<Giver>,
     web: Web,
 }
@@ -234,6 +235,7 @@ impl Board {
                 piece,
                 Work {
                     blocks: vec![BlockState::Asked(1); blocks as usize],
+                    givers: vec![None; blocks as usize],
                     from: Vec::new(),
                     web: Web::Began,
                 },
@@ -284,11 +286,13 @@ impl Board {
         let blocks = self.metainfo.piece_size(piece).div_ceil(BLOCK) as usize;
         let work = self.works.entry(piece).or_insert_with(|| Work {
             blocks: vec![BlockState::Got; blocks],
+            givers: vec![Some(from); blocks],
             from: Vec::new(),
             web: Web::Away,
         });
 
         work.blocks.fill(BlockState::Got);
+        work.givers.fill(Some(from));
         work.from.clear();
         work.from.push(from);
         work.web = Web::Away;
@@ -307,6 +311,10 @@ impl Board {
             return Put::Unwanted;
         };
 
+        if let Some(giver) = work.givers.get_mut((block.1 / BLOCK) as usize) {
+            *giver = Some(from);
+        }
+
         if !work.from.contains(&from) {
             work.from.push(from);
         }
@@ -316,6 +324,36 @@ impl Board {
         } else {
             Put::Kept
         }
+    }
+
+    pub(crate) fn retry_blocks(&mut self, piece: u32, wrong: &[usize]) -> Vec<Giver> {
+        let Some(work) = self.works.get_mut(&piece) else {
+            return Vec::new();
+        };
+        let mut blamed = Vec::new();
+
+        for &place in wrong {
+            if let Some(state) = work.blocks.get_mut(place) {
+                *state = BlockState::Free;
+            }
+
+            if let Some(giver) = work.givers.get_mut(place).and_then(Option::take)
+                && !blamed.contains(&giver)
+            {
+                blamed.push(giver);
+            }
+        }
+
+        work.from.clear();
+
+        for giver in work.givers.iter().flatten().copied() {
+            if !work.from.contains(&giver) {
+                work.from.push(giver);
+            }
+        }
+
+        work.web = Web::Away;
+        blamed
     }
 
     pub(crate) fn checked(&mut self, piece: u32, is_right: bool) -> Vec<Giver> {
@@ -397,6 +435,7 @@ impl Board {
             piece,
             Work {
                 blocks: vec![BlockState::Free; blocks as usize],
+                givers: vec![None; blocks as usize],
                 from: Vec::new(),
                 web: Web::Away,
             },
@@ -547,5 +586,30 @@ mod tests {
         board.give_back(picked[1]);
 
         assert_eq!(board.pick(&has, &picked, 1, 0), [picked[1]]);
+    }
+
+    #[test]
+    fn retrying_wrong_blocks_frees_only_them_and_blames_only_their_givers() {
+        let content = vec![7; 64 * 1024];
+        let (bytes, _) = example(&[(&["a"], &content)], 64 * 1024);
+        let metainfo = Arc::new(Metainfo::read(&bytes).expect("a torrent"));
+        let mut board = Board::new(&metainfo, Bits::new(metainfo.piece_count()), &[]);
+        let has = all_but(&metainfo, None);
+
+        let picked = board.pick(&has, &[], 4, 0);
+
+        assert_eq!(picked.len(), 4);
+        assert!(matches!(board.put(picked[0], peer(1)), Put::Kept));
+        assert!(matches!(board.put(picked[1], peer(1)), Put::Kept));
+        assert!(matches!(board.put(picked[2], peer(2)), Put::Kept));
+        assert!(matches!(board.put(picked[3], peer(1)), Put::PieceIsFull));
+
+        let blamed = board.retry_blocks(0, &[2]);
+
+        assert_eq!(blamed, [peer(2)]);
+        assert_eq!(board.pick(&has, &[], 4, 0), [picked[2]]);
+        assert!(matches!(board.put(picked[2], peer(1)), Put::PieceIsFull));
+        assert_eq!(board.checked(0, true), []);
+        assert!(board.have.has(0));
     }
 }

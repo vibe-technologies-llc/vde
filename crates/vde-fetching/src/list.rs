@@ -14,7 +14,8 @@ use crate::{
     torrent::metainfo::{Identity, InfoHash},
 };
 
-const MARK: &[u8; 8] = b"fetched4";
+const MARK: &[u8; 8] = b"fetched5";
+const BEFORE_SELECT_ONLY: &[u8; 8] = b"fetched4";
 const BEFORE_SECOND_NAMES: &[u8; 8] = b"fetched3";
 const BEFORE_WEB_SEEDS: &[u8; 8] = b"fetched2";
 const BEFORE: &[u8; 8] = b"fetched1";
@@ -118,6 +119,10 @@ fn read(bytes: &[u8]) -> Option<Vec<Kept>> {
         return postcard::from_bytes(body).ok();
     }
 
+    if let Some(body) = verified(bytes, BEFORE_SELECT_ONLY) {
+        return read_before::<BeforeSelectOnlySource>(body);
+    }
+
     if let Some(body) = verified(bytes, BEFORE_SECOND_NAMES) {
         return read_before::<BeforeSecondNamesSource>(body);
     }
@@ -192,6 +197,22 @@ impl<S: Into<Source>> From<KeptBefore<S>> for Kept {
 }
 
 #[derive(Deserialize, Serialize)]
+struct BeforeSelectOnlyMagnet {
+    name: Option<String>,
+    identity: Identity,
+    trackers: Vec<String>,
+    people: Vec<String>,
+    web_seeds: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+enum BeforeSelectOnlySource {
+    Link(Link),
+    Magnet(BeforeSelectOnlyMagnet),
+    Torrent(Torrent),
+}
+
+#[derive(Deserialize, Serialize)]
 struct BeforeSecondNamesMagnet {
     name: Option<String>,
     info_hash: InfoHash,
@@ -238,6 +259,19 @@ enum BeforeSource {
     Torrent(Torrent),
 }
 
+impl From<BeforeSelectOnlyMagnet> for Magnet {
+    fn from(before: BeforeSelectOnlyMagnet) -> Self {
+        Self {
+            name: before.name,
+            identity: before.identity,
+            trackers: before.trackers,
+            people: before.people,
+            web_seeds: before.web_seeds,
+            select_only: Vec::new(),
+        }
+    }
+}
+
 impl From<BeforeSecondNamesMagnet> for Magnet {
     fn from(before: BeforeSecondNamesMagnet) -> Self {
         Self {
@@ -246,6 +280,7 @@ impl From<BeforeSecondNamesMagnet> for Magnet {
             trackers: before.trackers,
             people: before.people,
             web_seeds: before.web_seeds,
+            select_only: Vec::new(),
         }
     }
 }
@@ -258,6 +293,7 @@ impl From<BeforeMagnet> for Magnet {
             trackers: before.trackers,
             people: before.people,
             web_seeds: Vec::new(),
+            select_only: Vec::new(),
         }
     }
 }
@@ -271,6 +307,16 @@ impl From<BeforeLink> for Link {
             size: before.size,
             checksum: before.checksum,
             pieces: None,
+        }
+    }
+}
+
+impl From<BeforeSelectOnlySource> for Source {
+    fn from(before: BeforeSelectOnlySource) -> Self {
+        match before {
+            BeforeSelectOnlySource::Link(link) => Self::Link(link),
+            BeforeSelectOnlySource::Magnet(magnet) => Self::Magnet(magnet.into()),
+            BeforeSelectOnlySource::Torrent(torrent) => Self::Torrent(torrent),
         }
     }
 }
@@ -413,6 +459,7 @@ mod tests {
                 trackers: vec!["http://t.example/announce".to_owned()],
                 people: Vec::new(),
                 web_seeds: Vec::new(),
+                select_only: Vec::new(),
             })
         );
     }
@@ -456,6 +503,76 @@ mod tests {
 
         kept[0].source = torrent;
         kept[1].source = magnet;
+        write(&path, &kept);
+
+        let loaded = read(&std::fs::read(&path).expect("written")).expect("loaded");
+
+        assert_eq!(loaded, kept);
+
+        std::fs::remove_file(path).expect("removed");
+    }
+
+    #[test]
+    fn a_download_list_written_before_select_only_existed_still_loads() {
+        let old = vec![KeptBefore {
+            id: 12,
+            source: BeforeSelectOnlySource::Magnet(BeforeSelectOnlyMagnet {
+                name: Some("Atlas".to_owned()),
+                identity: Identity::Second([4; 32]),
+                trackers: vec!["http://t.example/announce".to_owned()],
+                people: Vec::new(),
+                web_seeds: vec!["http://w.example/".to_owned()],
+            }),
+            folder: PathBuf::from("/tmp/downloads"),
+            name: None,
+            clash: Clash::AddNumber,
+            checksum: None,
+            matches: None,
+            referrer: None,
+            limits: DownloadLimits::default(),
+            files: Vec::new(),
+            may_leave_encryption: false,
+            added: SystemTime::UNIX_EPOCH,
+            path: None,
+            came_from: None,
+            size: None,
+            done: 0,
+            sent: 0,
+            can_go_on: false,
+            stage: Stage::Paused,
+        }];
+        let body = postcard::to_stdvec(&old).expect("encoded");
+        let mut bytes = BEFORE_SELECT_ONLY.to_vec();
+
+        bytes.extend_from_slice(&crc32fast::hash(&body).to_le_bytes());
+        bytes.extend_from_slice(&body);
+
+        let loaded = read(&bytes).expect("loaded");
+
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].id, 12);
+        assert_eq!(
+            loaded[0].source,
+            Source::Magnet(Magnet {
+                name: Some("Atlas".to_owned()),
+                identity: Identity::Second([4; 32]),
+                trackers: vec!["http://t.example/announce".to_owned()],
+                people: Vec::new(),
+                web_seeds: vec!["http://w.example/".to_owned()],
+                select_only: Vec::new(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_download_list_keeps_magnet_select_only_ranges() {
+        let mut kept = read(include_bytes!("../tests/lists/fetched3")).expect("loaded");
+        let magnet =
+            Source::read("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&so=0,2,4-6")
+                .expect("a magnet");
+        let path = std::env::temp_dir().join(format!("fetching-list-so-{}", std::process::id()));
+
+        kept[0].source = magnet;
         write(&path, &kept);
 
         let loaded = read(&std::fs::read(&path).expect("written")).expect("loaded");

@@ -14,7 +14,10 @@ use smol::{
     io::{AsyncReadExt, AsyncWriteExt},
 };
 
-use super::metainfo::{InfoHash, Name};
+use super::{
+    metainfo::{InfoHash, Name},
+    utp::UtpStream,
+};
 
 const PRIME: U768 = U768::from_be_hex(
     "ffffffffffffffffc90fdaa22168c234c4c6628b80dc1cd129024e088a67cc74020bbea63b139b22514a08798e3404ddef9519b3cd3a431b302b0a6df25f14374fe1356d6d51c245e485b576625e7ec6f44c42e9a63a36210000000000090563",
@@ -38,8 +41,40 @@ pub(crate) struct Rc4 {
     j: u8,
 }
 
+#[derive(Clone)]
+pub(crate) enum Line {
+    Tcp(Arc<Async<TcpStream>>),
+    Utp(UtpStream),
+}
+
+impl Line {
+    pub(crate) fn tcp(socket: Async<TcpStream>) -> Self {
+        let _ = socket.get_ref().set_nodelay(true);
+
+        Self::Tcp(Arc::new(socket))
+    }
+
+    pub(crate) const fn utp(stream: UtpStream) -> Self {
+        Self::Utp(stream)
+    }
+
+    async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Tcp(socket) => (&**socket).read(buf).await,
+            Self::Utp(stream) => stream.read(buf).await,
+        }
+    }
+
+    async fn write_all(&self, buf: &[u8]) -> io::Result<()> {
+        match self {
+            Self::Tcp(socket) => (&**socket).write_all(buf).await,
+            Self::Utp(stream) => stream.write_all(buf).await,
+        }
+    }
+}
+
 pub(crate) struct Reader {
-    socket: Arc<Async<TcpStream>>,
+    line: Line,
     cipher: Option<Rc4>,
     room: Vec<u8>,
     start: usize,
@@ -47,7 +82,7 @@ pub(crate) struct Reader {
 }
 
 pub(crate) struct Writer {
-    socket: Arc<Async<TcpStream>>,
+    line: Line,
     cipher: Option<Rc4>,
 }
 
@@ -142,7 +177,7 @@ impl Reader {
                 self.start = 0;
             }
 
-            let read = (&*self.socket).read(&mut self.room[self.end..]).await?;
+            let read = self.line.read(&mut self.room[self.end..]).await?;
 
             if read == 0 {
                 return Err(io::ErrorKind::UnexpectedEof.into());
@@ -202,7 +237,7 @@ impl Writer {
             cipher.apply(bytes);
         }
 
-        (&*self.socket).write_all(bytes).await
+        self.line.write_all(bytes).await
     }
 }
 
@@ -211,12 +246,12 @@ pub(crate) async fn connect(address: SocketAddr) -> io::Result<Async<TcpStream>>
 }
 
 pub(crate) async fn meet(
-    socket: Async<TcpStream>,
+    line: Line,
     name: &Name,
     own_id: &[u8; 20],
     encrypted: bool,
 ) -> io::Result<Met> {
-    let (mut reader, mut writer) = halves(socket);
+    let (mut reader, mut writer) = halves(line);
     let mut own = hello(name, own_id);
 
     if encrypted {
@@ -234,12 +269,8 @@ pub(crate) async fn meet(
     }
 }
 
-pub(crate) async fn welcome(
-    socket: Async<TcpStream>,
-    shared: &[Name],
-    own_id: &[u8; 20],
-) -> io::Result<Met> {
-    let (mut reader, mut writer) = halves(socket);
+pub(crate) async fn welcome(line: Line, shared: &[Name], own_id: &[u8; 20]) -> io::Result<Met> {
+    let (mut reader, mut writer) = halves(line);
 
     if reader.need(PROTOCOL.len()).await? != PROTOCOL {
         answer(&mut reader, &mut writer, shared).await?;
@@ -277,22 +308,16 @@ fn hello(name: &Name, own_id: &[u8; 20]) -> [u8; HELLO] {
     hello
 }
 
-fn halves(socket: Async<TcpStream>) -> (Reader, Writer) {
-    let _ = socket.get_ref().set_nodelay(true);
-    let socket = Arc::new(socket);
-
+fn halves(line: Line) -> (Reader, Writer) {
     (
         Reader {
-            socket: socket.clone(),
+            line: line.clone(),
             cipher: None,
             room: vec![0; ROOM],
             start: 0,
             end: 0,
         },
-        Writer {
-            socket,
-            cipher: None,
-        },
+        Writer { line, cipher: None },
     )
 }
 
@@ -521,7 +546,7 @@ mod tests {
                 smol::block_on(async {
                     let socket = Async::new(stream).expect("a socket");
 
-                    if let Ok(mut met) = welcome(socket, shared, &[9; 20]).await
+                    if let Ok(mut met) = welcome(Line::tcp(socket), shared, &[9; 20]).await
                         && let Ok(mut said) = met.reader.take::<5>().await
                     {
                         met.writer.write(&mut said).await.expect("sent");
@@ -534,7 +559,13 @@ mod tests {
     }
 
     async fn met_as(address: SocketAddr, name: Name, encrypted: bool) -> io::Result<Met> {
-        meet(connect(address).await?, &name, &[8; 20], encrypted).await
+        meet(
+            Line::tcp(connect(address).await?),
+            &name,
+            &[8; 20],
+            encrypted,
+        )
+        .await
     }
 
     #[test]

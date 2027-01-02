@@ -21,6 +21,8 @@ mod throttle;
 mod torrent;
 mod trouble;
 
+#[cfg(feature = "fuzzing")]
+pub use crate::torrent::utp::fuzz_packet_and_dispatcher;
 pub use crate::{
     address::{Address, NotAnAddress},
     ask::{Answer, AskError, Request, Requests, Stop},

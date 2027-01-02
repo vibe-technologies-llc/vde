@@ -1222,3 +1222,235 @@ fn a_list_of_files_whose_halves_differ_is_refused_when_a_magnet_brings_it() {
         Reason::TorrentHalvesDiffer
     );
 }
+
+#[test]
+fn one_wrong_block_of_a_v2_piece_loads_only_that_block_again_and_blames_only_its_giver() {
+    let film = noise(64 * KIB, 313);
+    let meeting = Meeting::new();
+
+    let built = made(
+        &[("film", &film)],
+        64 * KIB,
+        Halves::Second,
+        &meeting.announce(),
+        &[],
+    );
+    let root = *built.trees.keys().next().expect("a root");
+    let name: [u8; 20] = std::array::from_fn(|place| built.second[place]);
+    let piece: Arc<Vec<u8>> = Arc::new(built.pieces[0].clone());
+
+    let blocks_hashes: Arc<Vec<Sum>> = Arc::new(built.trees[&root][0].clone());
+
+    let honest_requests: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let honest_listener = TcpListener::bind("127.0.0.1:0").expect("honest port");
+    let honest_port = honest_listener.local_addr().expect("honest addr").port();
+
+    {
+        let piece = piece.clone();
+        let blocks_hashes = blocks_hashes.clone();
+        let honest_requests = honest_requests.clone();
+
+        std::thread::spawn(move || {
+            let mut rejected_once = false;
+
+            for mut stream in honest_listener.incoming().flatten() {
+                let mut greeting = [0; 68];
+
+                if stream.read_exact(&mut greeting[..20]).is_err() || greeting[0] != 19 {
+                    continue;
+                }
+
+                let _ = stream.read_exact(&mut greeting[20..]);
+                let _ = stream.write_all(&hello(&name, 0));
+                let _ = say(&mut stream, 5, &[0x80]);
+                let _ = say(&mut stream, 1, &[]);
+
+                while let Ok((kind, body)) = hear(&mut stream) {
+                    match kind {
+                        6 if body.len() == 12 => {
+                            let idx = u32::from_be_bytes([body[0], body[1], body[2], body[3]]);
+                            let begin = u32::from_be_bytes([body[4], body[5], body[6], body[7]]);
+                            let len = u32::from_be_bytes([body[8], body[9], body[10], body[11]]);
+
+                            if begin == 2 * BLOCK as u32 && !rejected_once {
+                                rejected_once = true;
+
+                                let _ = say(&mut stream, 16, &body);
+
+                                continue;
+                            }
+
+                            honest_requests.lock().push(begin);
+
+                            let mut reply = Vec::with_capacity(8 + len as usize);
+
+                            reply.extend_from_slice(&idx.to_be_bytes());
+                            reply.extend_from_slice(&begin.to_be_bytes());
+                            reply.extend_from_slice(
+                                &piece[begin as usize..begin as usize + len as usize],
+                            );
+
+                            let _ = say(&mut stream, 7, &reply);
+                        }
+
+                        21 if body.len() == 48 => {
+                            let mut reply = body.clone();
+
+                            reply.extend_from_slice(blocks_hashes.as_flattened());
+
+                            let _ = say(&mut stream, 22, &reply);
+                        }
+
+                        _ => {}
+                    }
+                }
+            }
+        });
+    }
+
+    let lying_listener = TcpListener::bind("127.0.0.1:0").expect("lying port");
+    let lying_port = lying_listener.local_addr().expect("lying addr").port();
+    let lying_connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+    {
+        let piece = piece.clone();
+        let lying_connections = lying_connections.clone();
+
+        std::thread::spawn(move || {
+            for mut stream in lying_listener.incoming().flatten() {
+                let mut greeting = [0; 68];
+
+                if stream.read_exact(&mut greeting[..20]).is_err() || greeting[0] != 19 {
+                    continue;
+                }
+
+                lying_connections.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+                let _ = stream.read_exact(&mut greeting[20..]);
+
+                let mut answer = hello(&name, 0);
+
+                answer[48] = 0x55;
+
+                let _ = stream.write_all(&answer);
+                let _ = say(&mut stream, 5, &[0x80]);
+                let _ = say(&mut stream, 1, &[]);
+
+                while let Ok((kind, body)) = hear(&mut stream) {
+                    if kind == 21 {
+                        let _ = say(&mut stream, 23, &body);
+                    }
+
+                    if kind == 6 && body.len() == 12 {
+                        let idx = u32::from_be_bytes([body[0], body[1], body[2], body[3]]);
+                        let begin = u32::from_be_bytes([body[4], body[5], body[6], body[7]]);
+                        let len = u32::from_be_bytes([body[8], body[9], body[10], body[11]]);
+
+                        if begin != 2 * BLOCK as u32 {
+                            let _ = say(&mut stream, 16, &body);
+
+                            continue;
+                        }
+
+                        let mut bad = piece[begin as usize..begin as usize + len as usize].to_vec();
+
+                        bad[0] ^= 0xff;
+
+                        let mut reply = Vec::with_capacity(8 + len as usize);
+
+                        reply.extend_from_slice(&idx.to_be_bytes());
+                        reply.extend_from_slice(&begin.to_be_bytes());
+                        reply.extend_from_slice(&bad);
+
+                        let _ = say(&mut stream, 7, &reply);
+                    }
+                }
+            }
+        });
+    }
+
+    *meeting.people.lock() = vec![honest_port, lying_port];
+
+    let mut receiver = person(Limits::default());
+
+    let id = receiver.add(Source::torrent(&built.torrent).expect("torrent"));
+    let path = receiver.finished(id);
+
+    assert_same(&path, &film);
+
+    let asked = honest_requests.lock().clone();
+    let count = |offset: u32| asked.iter().filter(|&&begin| begin == offset).count();
+
+    assert_eq!(count(0), 1);
+    assert_eq!(count(BLOCK as u32), 1);
+    assert!((1..=2).contains(&count(2 * BLOCK as u32)));
+    assert_eq!(count(3 * BLOCK as u32), 1);
+    assert_eq!(
+        lying_connections.load(std::sync::atomic::Ordering::Relaxed),
+        1
+    );
+}
+
+#[test]
+fn a_magnet_with_select_only_downloads_only_chosen_files_and_later_choice_wins() {
+    let first = noise(32 * KIB, 11);
+    let second = noise(32 * KIB, 22);
+    let third = noise(32 * KIB, 33);
+
+    let files: Files<'_> = &[("a.bin", &first), ("b.bin", &second), ("c.bin", &third)];
+    let meeting = Meeting::new();
+
+    let built = made(files, 16 * KIB, Halves::Second, &meeting.announce(), &[]);
+    let port = port_free_for_both();
+
+    let _seeder = {
+        let world = World::with(
+            Limits {
+                share_until_ratio: Some(100.0),
+                ..Limits::default()
+            },
+            |setup| {
+                setup.share_with_strangers = true;
+                setup.meeting_points.clear();
+                setup.port = Some(port);
+            },
+        );
+
+        give(&world, &built.torrent, files);
+        world
+    };
+
+    let magnet = format!(
+        "magnet:?xt=urn:btmh:1220{}&tr=http://{}/announce&x.pe=127.0.0.1:{port}&so=0,2,99",
+        hex(&built.second),
+        meeting.site.address
+    );
+    let mut receiver = person(Limits::default());
+
+    let id = receiver.add(Source::read(&magnet).expect("magnet"));
+    let path = receiver.finished(id);
+
+    assert_same(&path.join("a.bin"), &first);
+
+    assert!(!path.join("b.bin").exists());
+
+    assert_same(&path.join("c.bin"), &third);
+
+    let details = receiver.fetcher().details(id).expect("details");
+
+    assert_eq!(details.files.len(), 3);
+    assert_eq!(details.files[0].priority, Priority::Usual);
+    assert_eq!(details.files[1].priority, Priority::Skip);
+    assert_eq!(details.files[2].priority, Priority::Usual);
+
+    let all_wanted: Vec<Priority> = match details.source {
+        Source::Torrent(torrent) => vec![Priority::Usual; torrent.files().len()],
+        _ => panic!("expected torrent"),
+    };
+
+    receiver.fetcher().choose_files(id, all_wanted);
+
+    let path = receiver.finished(id);
+
+    assert_same(&path.join("b.bin"), &second);
+}

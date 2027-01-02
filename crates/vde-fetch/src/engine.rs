@@ -1166,11 +1166,13 @@ fn found_of(found: &vde_fetching::Found) -> Found {
         files: found
             .files
             .iter()
-            .map(|file| Held {
+            .enumerate()
+            .map(|(place, file)| Held {
                 path: file.path.clone(),
                 size: file.size,
                 done: 0,
-                is_wanted: !file.is_padding,
+                is_wanted: !file.is_padding
+                    && found.priorities.get(place).copied().unwrap_or_default() != Priority::Skip,
                 is_padding: file.is_padding,
             })
             .collect(),

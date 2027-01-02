@@ -68,6 +68,7 @@ pub(crate) struct Facts {
     pub(crate) checksum: Option<Checksum>,
     pub(crate) matches: Option<bool>,
     pub(crate) torrent: Option<Torrent>,
+    pub(crate) files: Option<Vec<crate::Priority>>,
 }
 
 #[derive(Clone, Debug)]
@@ -388,6 +389,7 @@ pub(crate) async fn inspect(client: &Client, manners: &Manners, link: Link) -> R
                     size,
                     can_go_on,
                     files: Arc::default(),
+                    priorities: Vec::new(),
                     people: 0,
                 });
             }

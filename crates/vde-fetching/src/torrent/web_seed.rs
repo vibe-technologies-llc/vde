@@ -308,8 +308,6 @@ async fn load_piece(mut flight: Flight, base: Address, client: Arc<Client>) {
 
     match outcome {
         Ok(Some(bytes)) => {
-            let start = flight.swarm.metainfo.start_of(flight.piece);
-
             if flight.swarm.board.lock().have.has(flight.piece) {
                 flight.finished = true;
                 flight.swarm.web_seeds.record_outcome(flight.seed, Ok(()));
@@ -320,17 +318,9 @@ async fn load_piece(mut flight: Flight, base: Address, client: Arc<Client>) {
 
             flight.swarm.cancel_piece_elsewhere(flight.piece);
 
-            if let Err(reason) = flight.swarm.files.write(start, &bytes) {
-                flight.swarm.breaks_off(reason);
-
+            let Some(ready) = land_piece(&flight, &bytes) else {
                 return;
-            }
-
-            let ready = flight
-                .swarm
-                .board
-                .lock()
-                .put_piece(flight.piece, Giver::WebSeed(flight.seed));
+            };
 
             flight.finished = true;
             flight.swarm.web_seeds.record_outcome(flight.seed, Ok(()));
@@ -356,6 +346,25 @@ async fn load_piece(mut flight: Flight, base: Address, client: Arc<Client>) {
             flight.swarm.tell_of_a_change();
         }
     }
+}
+
+fn land_piece(flight: &Flight, bytes: &[u8]) -> Option<bool> {
+    let swarm = &flight.swarm;
+    let start = swarm.metainfo.start_of(flight.piece);
+    let _landing = swarm.one_lands_at_a_time.lock();
+
+    if let Err(reason) = swarm.files.write(start, bytes) {
+        swarm.breaks_off(reason);
+
+        return None;
+    }
+
+    Some(
+        swarm
+            .board
+            .lock()
+            .put_piece(flight.piece, Giver::WebSeed(flight.seed)),
+    )
 }
 
 async fn fetch_piece(

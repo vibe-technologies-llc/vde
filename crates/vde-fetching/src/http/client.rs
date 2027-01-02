@@ -225,6 +225,10 @@ impl Client {
         })
     }
 
+    pub(crate) fn has_proxy(&self) -> bool {
+        self.proxies.has_proxy()
+    }
+
     pub(crate) fn place(&self, host: &str, most: Option<u32>) -> Option<Place> {
         let mut all = self.places.lock();
 

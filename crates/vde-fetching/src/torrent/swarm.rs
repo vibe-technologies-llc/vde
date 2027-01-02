@@ -61,6 +61,8 @@ pub(crate) struct Swarm {
     pub(crate) files: Arc<Files>,
     pub(crate) sums: Arc<Sums>,
     pub(crate) hashes_on_their_way: Mutex<BTreeSet<Chunk>>,
+    pub(crate) blocks_on_their_way: Mutex<BTreeSet<u32>>,
+    pub(crate) one_lands_at_a_time: Mutex<()>,
     pub(crate) board: Mutex<Board>,
     pub(crate) priorities: Mutex<Vec<Priority>>,
     pub(crate) peers: Mutex<Vec<Arc<Peer>>>,
@@ -89,7 +91,7 @@ pub(crate) struct Peer {
     ways: Mutex<Ways>,
     cancelled: Mutex<Vec<Block>>,
     hashes_asked: Mutex<Vec<HashesAsked>>,
-    hashes_refused: Mutex<BTreeMap<Chunk, Instant>>,
+    hashes_refused: Mutex<BTreeMap<HashGoal, Instant>>,
     hashes_to_answer: AtomicUsize,
     to_serve: AtomicUsize,
     is_choked: AtomicBool,
@@ -112,8 +114,14 @@ struct Pace {
     up_speed: f64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum HashGoal {
+    Layer(Chunk),
+    Blocks(u32),
+}
+
 struct HashesAsked {
-    chunk: Chunk,
+    goal: HashGoal,
     ask: HashAsk,
     at: Instant,
 }
@@ -296,12 +304,29 @@ impl Swarm {
             }
         }
 
+        let mut retry_pieces = Vec::new();
+
         {
             let mut on_their_way = self.hashes_on_their_way.lock();
+            let mut blocks_on_their_way = self.blocks_on_their_way.lock();
 
             for asked in std::mem::take(&mut *peer.hashes_asked.lock()) {
-                on_their_way.remove(&asked.chunk);
+                match asked.goal {
+                    HashGoal::Layer(chunk) => {
+                        on_their_way.remove(&chunk);
+                    }
+
+                    HashGoal::Blocks(piece) => {
+                        if blocks_on_their_way.remove(&piece) {
+                            retry_pieces.push(piece);
+                        }
+                    }
+                }
             }
+        }
+
+        for piece in retry_pieces {
+            self.retry_or_drop_piece(piece);
         }
 
         let was_useful = peer.down.load(Ordering::Relaxed) + peer.up.load(Ordering::Relaxed) > 0;
@@ -511,8 +536,12 @@ impl Swarm {
                 }
 
                 Word::HashReject(ask) if peer.speaks_second => {
-                    if let Some(chunk) = self.hashes_arrived(peer, &ask) {
-                        peer.hashes_refused.lock().insert(chunk, Instant::now());
+                    if let Some(goal) = self.hashes_arrived(peer, &ask) {
+                        peer.hashes_refused.lock().insert(goal, Instant::now());
+
+                        if let HashGoal::Blocks(piece) = goal {
+                            self.retry_or_drop_piece(piece);
+                        }
                     }
                 }
 
@@ -565,40 +594,99 @@ impl Swarm {
         Ok(())
     }
 
-    fn hashes_arrived(&self, peer: &Peer, ask: &HashAsk) -> Option<Chunk> {
-        let chunk = {
+    fn hashes_arrived(&self, peer: &Peer, ask: &HashAsk) -> Option<HashGoal> {
+        let goal = {
             let mut asked = peer.hashes_asked.lock();
 
             let place = asked.iter().position(|known| known.ask == *ask)?;
 
-            asked.swap_remove(place).chunk
+            asked.swap_remove(place).goal
         };
 
-        self.hashes_on_their_way.lock().remove(&chunk);
+        match goal {
+            HashGoal::Layer(chunk) => {
+                self.hashes_on_their_way.lock().remove(&chunk);
+            }
 
-        Some(chunk)
+            HashGoal::Blocks(piece) => {
+                self.blocks_on_their_way.lock().remove(&piece);
+            }
+        }
+
+        Some(goal)
     }
 
     fn hear_hashes(self: &Arc<Self>, peer: &Peer, ask: &HashAsk, sums: &[Sum]) -> io::Result<()> {
-        let Some(chunk) = self.hashes_arrived(peer, ask) else {
+        let Some(goal) = self.hashes_arrived(peer, ask) else {
             return Ok(());
         };
 
-        if self.sums.learn(chunk, sums).is_err() {
-            self.crowd.ban(peer.address);
+        match goal {
+            HashGoal::Layer(chunk) => {
+                if self.sums.learn(chunk, sums).is_err() {
+                    self.crowd.ban(peer.address);
 
-            return Err(broken());
+                    return Err(broken());
+                }
+
+                self.board.lock().can_prove(self.sums.pieces_of(chunk));
+
+                if self.metainfo.has_first() {
+                    self.look_again_at(chunk);
+                }
+
+                self.ask_for_hashes(peer);
+                self.ask_more(peer);
+                self.tell_of_a_change();
+            }
+
+            HashGoal::Blocks(piece) => {
+                if self.sums.verify_blocks(piece, sums).is_err() {
+                    self.crowd.ban(peer.address);
+                    self.retry_or_drop_piece(piece);
+
+                    return Err(broken());
+                }
+
+                let expected = sums.to_vec();
+                let swarm = self.clone();
+
+                self.crew
+                    .spawn(async move {
+                        let looked_at = swarm.clone();
+                        let actual =
+                            smol::unblock(move || looked_at.files.sums_of_blocks(piece)).await;
+                        let wrong: Vec<usize> = actual
+                            .map(|actual| {
+                                actual
+                                    .iter()
+                                    .zip(&expected)
+                                    .enumerate()
+                                    .filter(|(_, (got, want))| got != want)
+                                    .map(|(place, _)| place)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+
+                        if wrong.is_empty() {
+                            let givers = swarm.board.lock().checked(piece, false);
+
+                            swarm.blame(&givers);
+                        } else {
+                            let givers = swarm.board.lock().retry_blocks(piece, &wrong);
+
+                            swarm.blame(&givers);
+
+                            for other in swarm.peers.lock().clone() {
+                                swarm.ask_more(&other);
+                            }
+                        }
+
+                        swarm.tell_of_a_change();
+                    })
+                    .detach();
+            }
         }
-
-        self.board.lock().can_prove(self.sums.pieces_of(chunk));
-
-        if self.metainfo.has_first() {
-            self.look_again_at(chunk);
-        }
-
-        self.ask_for_hashes(peer);
-        self.ask_more(peer);
-        self.tell_of_a_change();
 
         Ok(())
     }
@@ -661,7 +749,7 @@ impl Swarm {
             .sums
             .lacking(HASHES_ASKED_AT_ONCE.saturating_sub(asked.len()), |chunk| {
                 !on_their_way.contains(&chunk)
-                    && !refused.contains_key(&chunk)
+                    && !refused.contains_key(&HashGoal::Layer(chunk))
                     && self.sums.pieces_of(chunk).any(|piece| has.has(piece))
                     && self.sums.pieces_of(chunk).any(|piece| board.wants(piece))
             });
@@ -671,7 +759,7 @@ impl Swarm {
 
             on_their_way.insert(chunk);
             asked.push(HashesAsked {
-                chunk,
+                goal: HashGoal::Layer(chunk),
                 ask,
                 at: now,
             });
@@ -679,24 +767,87 @@ impl Swarm {
         }
     }
 
+    fn ask_for_block_hashes(&self, piece: u32) -> bool {
+        let Some(ask) = self.sums.ask_for_blocks(piece) else {
+            return false;
+        };
+        let mut on_their_way = self.blocks_on_their_way.lock();
+
+        if on_their_way.contains(&piece) {
+            return true;
+        }
+
+        let goal = HashGoal::Blocks(piece);
+        let peers = self.peers.lock().clone();
+
+        let chosen = peers
+            .into_iter()
+            .filter(|peer| {
+                peer.speaks_second
+                    && peer.has.lock().has(piece)
+                    && !peer.hashes_refused.lock().contains_key(&goal)
+            })
+            .min_by_key(|peer| peer.chokes_us.load(Ordering::Relaxed));
+        let Some(peer) = chosen else {
+            return false;
+        };
+
+        on_their_way.insert(piece);
+        peer.hashes_asked.lock().push(HashesAsked {
+            goal,
+            ask,
+            at: Instant::now(),
+        });
+        peer.say(ask.asked());
+
+        true
+    }
+
+    fn retry_or_drop_piece(&self, piece: u32) {
+        if !self.ask_for_block_hashes(piece) {
+            let givers = self.board.lock().checked(piece, false);
+
+            self.blame(&givers);
+        }
+    }
+
     fn give_up_late_hashes(&self, peer: &Peer, now: Instant) {
-        let late: Vec<Chunk> = {
+        let late: Vec<HashGoal> = {
             let mut asked = peer.hashes_asked.lock();
 
             asked
                 .extract_if(.., |asked| {
                     now.saturating_duration_since(asked.at) > TO_ANSWER_HASHES
                 })
-                .map(|asked| asked.chunk)
+                .map(|asked| asked.goal)
                 .collect()
         };
-        let mut refused = peer.hashes_refused.lock();
 
-        refused.retain(|_, at| now.saturating_duration_since(*at) < ASKS_FOR_HASHES_AGAIN);
+        {
+            let mut refused = peer.hashes_refused.lock();
 
-        for chunk in late {
-            refused.insert(chunk, now);
-            self.hashes_on_their_way.lock().remove(&chunk);
+            refused.retain(|_, at| now.saturating_duration_since(*at) < ASKS_FOR_HASHES_AGAIN);
+            refused.extend(late.iter().map(|&goal| (goal, now)));
+        }
+
+        let mut retry_pieces = Vec::new();
+
+        for goal in late {
+            match goal {
+                HashGoal::Layer(chunk) => {
+                    self.hashes_on_their_way.lock().remove(&chunk);
+                }
+
+                HashGoal::Blocks(piece) => {
+                    if self.blocks_on_their_way.lock().remove(&piece) {
+                        retry_pieces.push(piece);
+                    }
+                }
+            }
+        }
+
+        for piece in retry_pieces {
+            self.retry_or_drop_piece(piece);
         }
     }
 
@@ -761,23 +912,13 @@ impl Swarm {
 
                 return Err(broken());
             }
-
-            if !board.needs(block) {
-                return Ok(());
-            }
         }
 
-        let at = self.metainfo.start_of(block.0) + u64::from(block.1);
+        let put = self.lands(block, &message[PIECE_HEAD..], Giver::Peer(peer.address));
 
-        if let Err(reason) = self.files.write(at, &message[PIECE_HEAD..]) {
-            self.breaks_off(reason);
-
-            return Ok(());
+        if !matches!(put, Put::Unwanted) {
+            peer.pace.lock().gave_at = Instant::now();
         }
-
-        peer.pace.lock().gave_at = Instant::now();
-
-        let put = self.board.lock().put(block, Giver::Peer(peer.address));
 
         match put {
             Put::Unwanted => {}
@@ -790,6 +931,24 @@ impl Swarm {
         }
 
         Ok(())
+    }
+
+    fn lands(&self, block: Block, bytes: &[u8], from: Giver) -> Put {
+        let _landing = self.one_lands_at_a_time.lock();
+
+        if !self.board.lock().needs(block) {
+            return Put::Unwanted;
+        }
+
+        let at = self.metainfo.start_of(block.0) + u64::from(block.1);
+
+        if let Err(reason) = self.files.write(at, bytes) {
+            self.breaks_off(reason);
+
+            return Put::Unwanted;
+        }
+
+        self.board.lock().put(block, from)
     }
 
     fn cancel_elsewhere(&self, peer: &Arc<Peer>, block: Block, length: usize) {
@@ -843,17 +1002,21 @@ impl Swarm {
                 let verdict =
                     smol::unblock(move || looked_at.files.judged(piece, &looked_at.sums)).await;
                 let is_right = verdict == Verdict::Right;
-                let givers = swarm.board.lock().checked(piece, is_right);
 
                 if is_right {
+                    swarm.board.lock().checked(piece, true);
+
                     for peer in swarm.peers.lock().iter() {
                         if !peer.has.lock().has(piece) {
                             peer.say(words::have(piece));
                         }
                     }
                 } else if verdict == Verdict::HalvesDiffer {
+                    swarm.board.lock().checked(piece, false);
                     swarm.breaks_off(Reason::TorrentHalvesDiffer);
-                } else {
+                } else if !swarm.ask_for_block_hashes(piece) {
+                    let givers = swarm.board.lock().checked(piece, false);
+
                     swarm.blame(&givers);
                 }
 

@@ -326,6 +326,7 @@ impl Entry {
                 checksum: kept.checksum.clone(),
                 matches: kept.matches,
                 torrent: None,
+                files: None,
             })),
             about: Mutex::new(About {
                 source: kept.source.clone(),
@@ -400,6 +401,14 @@ impl Entry {
         {
             kept.source = Source::Torrent(torrent.clone());
             self.shown.about.lock().source = kept.source.clone();
+            is_news = true;
+        }
+
+        if kept.files.is_empty()
+            && let Some(files) = &facts.files
+        {
+            kept.files = files.clone();
+            self.shown.about.lock().files = torrent::files_of(&kept.source, &kept.files);
             is_news = true;
         }
 
@@ -789,7 +798,7 @@ impl Keeper {
                     haul::inspect(&client, &manners, link).await
                 }
 
-                Source::Torrent(torrent) => Ok(torrent::found(torrent, 0)),
+                Source::Torrent(torrent) => Ok(torrent::found(torrent, 0, Vec::new())),
                 Source::Magnet(magnet) => swarm.inspect(magnet).await.map_err(Halt::from),
             };
             let _ = told.send(Message::Inspected(inquiry, answer)).await;

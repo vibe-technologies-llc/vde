@@ -63,6 +63,10 @@ impl ProxyTable {
         }
     }
 
+    pub(crate) fn has_proxy(&self) -> bool {
+        self.http.is_some() || self.https.is_some()
+    }
+
     pub(crate) fn for_address(&self, address: &Address) -> Result<Option<Proxy>, Reason> {
         let chosen = if address.is_secure() {
             &self.https

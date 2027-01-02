@@ -11,7 +11,8 @@ use super::{
     bencode::Value,
     crowd::Crowd,
     metainfo::{Identity, Metainfo, Name, NotATorrent},
-    pipe::{Met, connect, meet},
+    pipe::{Line, Met, connect, meet},
+    utp::Utp,
     words::{self, INFO_PART, OUR_INFO, PIECE_HEAD, Ways, Word},
 };
 use crate::http::Crew;
@@ -22,12 +23,113 @@ const TO_MEET: Duration = Duration::from_secs(8);
 const TO_TELL: Duration = Duration::from_secs(30);
 const LOOKS_AGAIN: Duration = Duration::from_millis(300);
 
-pub(crate) async fn reach(address: SocketAddr, names: &[Name], own_id: &[u8; 20]) -> Option<Met> {
-    for encrypted in [true, false] {
+#[derive(Clone)]
+pub(crate) struct ReachWays {
+    pub(crate) utp: Option<Arc<Utp>>,
+    pub(crate) allow_tcp: bool,
+    pub(crate) try_encrypted: bool,
+}
+
+pub(crate) async fn reach(
+    crew: &Crew,
+    address: SocketAddr,
+    names: &[Name],
+    own_id: &[u8; 20],
+    ways: &ReachWays,
+) -> Option<Met> {
+    let modes: &[bool] = if ways.try_encrypted {
+        &[true, false]
+    } else {
+        &[false]
+    };
+
+    match (ways.allow_tcp, ways.utp.clone()) {
+        (true, Some(utp)) => {
+            let (tx, rx) = smol::channel::bounded(2);
+            let names_tcp = names.to_vec();
+            let names_utp = names.to_vec();
+            let own = *own_id;
+            let try_encrypted = ways.try_encrypted;
+
+            let tcp_task = crew.spawn({
+                let tx = tx.clone();
+
+                async move {
+                    let modes: &[bool] = if try_encrypted {
+                        &[true, false]
+                    } else {
+                        &[false]
+                    };
+                    let met = reach_tcp(address, &names_tcp, &own, modes).await;
+                    let _ = tx.send(met).await;
+                }
+            });
+            let utp_task = crew.spawn(async move {
+                let modes: &[bool] = if try_encrypted {
+                    &[true, false]
+                } else {
+                    &[false]
+                };
+                let met = reach_utp(&utp, address, &names_utp, &own, modes).await;
+                let _ = tx.send(met).await;
+            });
+
+            let mut winner = None;
+
+            for _ in 0..2 {
+                match rx.recv().await {
+                    Ok(Some(met)) => {
+                        winner = Some(met);
+                        break;
+                    }
+
+                    Ok(None) => {}
+                    Err(_) => break,
+                }
+            }
+
+            drop(tcp_task);
+            drop(utp_task);
+            winner
+        }
+
+        (true, None) => reach_tcp(address, names, own_id, modes).await,
+        (false, Some(utp)) => reach_utp(&utp, address, names, own_id, modes).await,
+        (false, None) => None,
+    }
+}
+
+async fn reach_tcp(
+    address: SocketAddr,
+    names: &[Name],
+    own_id: &[u8; 20],
+    modes: &[bool],
+) -> Option<Met> {
+    for &encrypted in modes {
         for name in names {
             let socket = soon(connect(address)).await?;
 
-            if let Some(met) = soon(meet(socket, name, own_id, encrypted)).await {
+            if let Some(met) = soon(meet(Line::tcp(socket), name, own_id, encrypted)).await {
+                return (met.their_id != *own_id).then_some(met);
+            }
+        }
+    }
+
+    None
+}
+
+async fn reach_utp(
+    utp: &Utp,
+    address: SocketAddr,
+    names: &[Name],
+    own_id: &[u8; 20],
+    modes: &[bool],
+) -> Option<Met> {
+    for &encrypted in modes {
+        for name in names {
+            let stream = soon(utp.connect(address)).await?;
+
+            if let Some(met) = soon(meet(Line::utp(stream), name, own_id, encrypted)).await {
                 return (met.their_id != *own_id).then_some(met);
             }
         }
@@ -51,6 +153,7 @@ pub(crate) async fn ask_around(
     crowd: &Arc<Crowd>,
     identity: Identity,
     own_id: [u8; 20],
+    ways: ReachWays,
 ) -> Result<Metainfo, NotATorrent> {
     let (told, heard) = smol::channel::unbounded();
     let mut asking = Vec::new();
@@ -61,8 +164,11 @@ pub(crate) async fn ask_around(
             && let Some(address) = crowd.next(Instant::now())
         {
             let told = told.clone();
+            let ask_crew = crew.clone();
+            let ask_ways = ways.clone();
+
             let task = crew.spawn(async move {
-                let answer = ask(address, identity, own_id)
+                let answer = ask(&ask_crew, address, identity, own_id, &ask_ways)
                     .or(async {
                         Timer::after(TO_TELL).await;
 
@@ -100,11 +206,13 @@ pub(crate) async fn ask_around(
 }
 
 async fn ask(
+    crew: &Crew,
     address: SocketAddr,
     identity: Identity,
     own_id: [u8; 20],
+    ways: &ReachWays,
 ) -> Option<Result<Metainfo, NotATorrent>> {
-    let mut met = reach(address, &identity.names(), &own_id).await?;
+    let mut met = reach(crew, address, &identity.names(), &own_id, ways).await?;
 
     if !met.speaks_extensions {
         return None;

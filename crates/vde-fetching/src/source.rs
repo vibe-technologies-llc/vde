@@ -13,6 +13,7 @@ use crate::{
 };
 
 const MOST_MIRRORS: usize = 64;
+const MOST_SELECTED_RANGES: usize = 1024;
 const SHA256_OF_32_BYTES: &str = "1220";
 pub(crate) const MOST_PIECES: usize = 65_536;
 
@@ -47,6 +48,7 @@ pub struct Magnet {
     pub(crate) trackers: Vec<String>,
     pub(crate) people: Vec<String>,
     pub(crate) web_seeds: Vec<String>,
+    pub(crate) select_only: Vec<(u32, u32)>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -234,12 +236,14 @@ impl Magnet {
     fn read(text: &str) -> Option<Self> {
         let (_, query) = text.split_once('?')?;
         let (mut first, mut second) = (None, None);
+        let mut bad_select = false;
         let mut magnet = Self {
             name: None,
             identity: Identity::First([0; 20]),
             trackers: Vec::new(),
             people: Vec::new(),
             web_seeds: Vec::new(),
+            select_only: Vec::new(),
         };
 
         for (key, value) in query.split('&').filter_map(|pair| pair.split_once('=')) {
@@ -270,6 +274,19 @@ impl Magnet {
                     magnet.web_seeds.push(value);
                 }
 
+                "so" if !bad_select => match parse_select_only(&value) {
+                    Some(ranges)
+                        if magnet.select_only.len() + ranges.len() <= MOST_SELECTED_RANGES =>
+                    {
+                        magnet.select_only.extend(ranges);
+                    }
+
+                    _ => {
+                        bad_select = true;
+                        magnet.select_only.clear();
+                    }
+                },
+
                 _ => {}
             }
         }
@@ -287,6 +304,88 @@ impl Magnet {
     pub fn digits(&self) -> String {
         self.identity.digits()
     }
+
+    pub(crate) fn selected_priorities(&self, metainfo: &Metainfo) -> Vec<crate::Priority> {
+        if self.select_only.is_empty() {
+            return Vec::new();
+        }
+
+        let mut visible = 0_u32;
+        let mut any_wanted = false;
+        let mut priorities = Vec::with_capacity(metainfo.files.len());
+
+        for file in &metainfo.files {
+            if file.is_padding {
+                priorities.push(crate::Priority::Skip);
+                continue;
+            }
+
+            let wanted = self
+                .select_only
+                .iter()
+                .any(|&(start, end)| visible >= start && visible <= end);
+
+            visible = visible.saturating_add(1);
+
+            if wanted {
+                any_wanted = true;
+                priorities.push(crate::Priority::Usual);
+            } else {
+                priorities.push(crate::Priority::Skip);
+            }
+        }
+
+        if any_wanted { priorities } else { Vec::new() }
+    }
+}
+
+fn parse_select_only(text: &str) -> Option<Vec<(u32, u32)>> {
+    if text.is_empty() {
+        return None;
+    }
+
+    let mut ranges = Vec::new();
+
+    for part in text.split(',') {
+        if part.is_empty() || ranges.len() >= MOST_SELECTED_RANGES {
+            return None;
+        }
+
+        let range = match part.split_once('-') {
+            Some((start, end)) => {
+                if end.contains('-') {
+                    return None;
+                }
+
+                let start = parse_plain_u32(start)?;
+                let end = parse_plain_u32(end)?;
+
+                if start > end {
+                    return None;
+                }
+
+                (start, end)
+            }
+
+            None => {
+                let single = parse_plain_u32(part)?;
+
+                (single, single)
+            }
+        };
+
+        ranges.push(range);
+    }
+
+    Some(ranges)
+}
+
+fn parse_plain_u32(text: &str) -> Option<u32> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+
+    text.parse().ok()
 }
 
 impl fmt::Display for Magnet {
@@ -316,6 +415,22 @@ impl fmt::Display for Magnet {
             write!(formatter, "&ws={}", encoded(seed))?;
         }
 
+        if !self.select_only.is_empty() {
+            write!(formatter, "&so=")?;
+
+            for (place, &(start, end)) in self.select_only.iter().enumerate() {
+                if place > 0 {
+                    write!(formatter, ",")?;
+                }
+
+                if start == end {
+                    write!(formatter, "{start}")?;
+                } else {
+                    write!(formatter, "{start}-{end}")?;
+                }
+            }
+        }
+
         Ok(())
     }
 }
@@ -340,6 +455,7 @@ impl Torrent {
             trackers: self.0.trackers.iter().flatten().cloned().collect(),
             people: Vec::new(),
             web_seeds: self.0.web_seeds.clone(),
+            select_only: Vec::new(),
         }
     }
 }
@@ -812,5 +928,90 @@ mod tests {
 
             assert_eq!(link.pieces, None);
         }
+    }
+
+    #[test]
+    fn magnet_select_only_reads_each_form_and_ignores_hostile_ones() {
+        let base = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+        let single = Magnet::read(&format!("{base}&so=3")).expect("single");
+        let list = Magnet::read(&format!("{base}&so=0,2,4,6-8")).expect("list");
+        let range = Magnet::read(&format!("{base}&so=1-4")).expect("range");
+        let encoded = Magnet::read(&format!("{base}&so=0%2C2-3")).expect("encoded");
+
+        assert_eq!(single.select_only, [(3, 3)]);
+        assert_eq!(list.select_only, [(0, 0), (2, 2), (4, 4), (6, 8)]);
+        assert_eq!(range.select_only, [(1, 4)]);
+        assert_eq!(encoded.select_only, [(0, 0), (2, 3)]);
+        assert!(list.to_string().ends_with("&so=0,2,4,6-8"));
+        assert_eq!(Magnet::read(&list.to_string()), Some(list.clone()));
+
+        let too_many: String = (0..=MOST_SELECTED_RANGES)
+            .map(|number| number.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+
+        for bad in [
+            "",
+            "-1",
+            "8-6",
+            "1-2-3",
+            "1,a",
+            ",1",
+            "1,",
+            "1,,2",
+            "+1",
+            " 1",
+            "99999999999999999999",
+            "0-99999999999999999999",
+            &too_many,
+        ] {
+            let magnet = Magnet::read(&format!("{base}&so={bad}")).expect("magnet");
+
+            assert!(magnet.select_only.is_empty(), "{bad}");
+        }
+
+        let mixed_bad = Magnet::read(&format!("{base}&so=0,1&so=bad")).expect("mixed");
+
+        assert!(mixed_bad.select_only.is_empty());
+    }
+
+    #[test]
+    fn magnet_select_only_maps_visible_files_and_falls_back_when_none_remain() {
+        let base = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+        let made = crate::torrent::metainfo::example_with_trees(
+            &[("a", &[1; 10]), ("b", &[2; 10]), ("c", &[3; 10])],
+            16 * 1024,
+            crate::torrent::metainfo::Halves::Second,
+        );
+        let metainfo = Metainfo::read(&made.torrent).expect("metainfo");
+
+        let chosen = Magnet::read(&format!("{base}&so=0,2,99"))
+            .expect("chosen")
+            .selected_priorities(&metainfo);
+
+        assert_eq!(chosen.len(), metainfo.files.len());
+
+        let visible: Vec<_> = metainfo
+            .files
+            .iter()
+            .zip(&chosen)
+            .filter(|(file, _)| !file.is_padding)
+            .map(|(_, priority)| *priority)
+            .collect();
+
+        assert_eq!(
+            visible,
+            [
+                crate::Priority::Usual,
+                crate::Priority::Skip,
+                crate::Priority::Usual,
+            ]
+        );
+
+        let none_left = Magnet::read(&format!("{base}&so=50-60"))
+            .expect("none left")
+            .selected_priorities(&metainfo);
+
+        assert!(none_left.is_empty());
     }
 }

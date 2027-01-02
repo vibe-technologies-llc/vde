@@ -359,6 +359,65 @@ impl Sums {
         })
     }
 
+    pub(crate) fn ask_for_blocks(&self, piece: u32) -> Option<HashAsk> {
+        let (place, in_tree) = self.tree_of(piece)?;
+        let tree = &self.trees[place as usize];
+        let known = self.known.lock();
+
+        self.expected(&known, place, in_tree)?;
+
+        let is_split = tree.size > self.metainfo.piece_length.into();
+        let height_of_piece = if is_split {
+            self.metainfo.level_of_pieces()
+        } else {
+            height_over(tree.size.div_ceil(BLOCK.into()))
+        };
+
+        if height_of_piece == 0 {
+            return None;
+        }
+
+        let count = 1_u32.checked_shl(height_of_piece)?;
+
+        if count > MOST_SUMS_ANSWERED {
+            return None;
+        }
+
+        let index = in_tree.checked_shl(height_of_piece)?;
+
+        Some(HashAsk {
+            root: tree.root,
+            base: 0,
+            index,
+            count,
+            proofs: 0,
+        })
+    }
+
+    pub(crate) fn verify_blocks(&self, piece: u32, told: &[Sum]) -> Result<(), Lie> {
+        let (place, in_tree) = self.tree_of(piece).ok_or(Lie)?;
+        let tree = &self.trees[place as usize];
+
+        let expected = self
+            .expected(&self.known.lock(), place, in_tree)
+            .ok_or(Lie)?;
+        let is_split = tree.size > self.metainfo.piece_length.into();
+        let height_of_piece = if is_split {
+            self.metainfo.level_of_pieces()
+        } else {
+            height_over(tree.size.div_ceil(BLOCK.into()))
+        };
+        let count = 1_usize.checked_shl(height_of_piece).ok_or(Lie)?;
+
+        if told.len() != count {
+            return Err(Lie);
+        }
+
+        let top = Levels::over(told.to_vec(), NO_BLOCK, height_of_piece).top();
+
+        if top == expected { Ok(()) } else { Err(Lie) }
+    }
+
     pub(crate) fn answer(
         &self,
         ask: &HashAsk,
@@ -757,5 +816,27 @@ mod tests {
         }
 
         assert!(sums.prove_by_what_was_found().a_root_was_not_reached);
+    }
+
+    #[test]
+    fn block_asks_and_verification_prove_each_block_against_the_piece() {
+        let (made, metainfo) = made(Halves::Second, &[200_000], 64 * 1024);
+        let sums = Sums::new(metainfo);
+        let ask = sums.ask_for_blocks(0).expect("a block ask");
+
+        let told = answer(&sums, &made, &ask).expect("an answer");
+
+        assert_eq!(ask.base, 0);
+        assert_eq!(ask.index, 0);
+        assert_eq!(ask.count, 4);
+        assert_eq!(ask.proofs, 0);
+        assert_eq!(told.len(), 4);
+        assert_eq!(sums.verify_blocks(0, &told), Ok(()));
+
+        let mut wrong = told;
+
+        wrong[2][0] ^= 1;
+
+        assert_eq!(sums.verify_blocks(0, &wrong), Err(Lie));
     }
 }

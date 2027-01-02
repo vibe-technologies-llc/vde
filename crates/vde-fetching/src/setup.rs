@@ -40,6 +40,12 @@ pub struct Setup {
     pub local_peers_loopback: Option<u16>,
     #[doc(hidden)]
     pub disable_ipv6: bool,
+    #[doc(hidden)]
+    pub disable_tcp_peers: bool,
+    #[doc(hidden)]
+    pub disable_utp: bool,
+    #[doc(hidden)]
+    pub disable_peer_encryption: bool,
     pub tell: Tell,
 }
 
@@ -80,6 +86,9 @@ impl Setup {
             port: None,
             local_peers_loopback: None,
             disable_ipv6: false,
+            disable_tcp_peers: false,
+            disable_utp: false,
+            disable_peer_encryption: false,
             tell: Arc::new(tell),
         }
     }

@@ -6,7 +6,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DownloadLimits, Reason, Source, TorrentFile};
+use crate::{DownloadLimits, Priority, Reason, Source, TorrentFile};
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 pub struct Id(pub(crate) u64);
@@ -77,6 +77,7 @@ pub struct Found {
     pub size: Option<u64>,
     pub can_go_on: bool,
     pub files: Arc<[TorrentFile]>,
+    pub priorities: Vec<Priority>,
     pub people: u32,
 }
 

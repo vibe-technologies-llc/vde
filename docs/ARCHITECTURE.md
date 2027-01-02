@@ -2166,10 +2166,27 @@ the list, and a few more load. `vde-fetch` is its window.
   - *What is refused.* Halves that describe different files, sums that do not lead to their root, one root for two sizes, trees deeper than 32 folders, more than
     a million files, and a tree that is not written in the one way bencode allows. Names follow `safe_name`, and those that fall together are kept apart. In
     the list of downloads a torrent whose halves differ is read by its first half alone, as it was before.
-  - *The list of downloads* is marked `fetched4`. `tests/lists` holds a `fetched3` and a journal written by the code before it, `tests/torrents` the torrents
-    libtorrent tests itself with.
-  - *What is left.* A wrong piece is loaded again whole, although the sums of its blocks could tell which block was wrong. Others get the layer of a file only once
-    all of it is known. Links in a tree become empty files. `so=` in a magnet (BEP 53) is not read.
+  - *The list of downloads* is marked `fetched5`. `tests/lists` holds a `fetched3` and a journal written by the code before it, `tests/torrents` the torrents
+    libtorrent tests itself with. Earlier `fetched1` through `fetched4` lists continue to load unchanged.
+  - *Wrong blocks and `so=`.* Where a version 2 or hybrid piece fails its check and has more than one block, `Swarm` asks a peer that speaks version 2 and holds
+    the piece for its leaf block sums (`base = 0`, `proofs = 0`), verifies them against the piece sum, and resets only the blocks that differ on disk; only the
+    peer that sent a wrong block is blamed. So that the right one is, `one_lands_at_a_time` is held from asking whether a block is still needed until its
+    giver is written down: two peers may send the same block at once. Without the leaves (or when no peer answers), the whole piece is loaded again as before. `so=` in a magnet (BEP 53)
+    is read strictly as comma-separated indices or inclusive ranges (at most 1024 entries), kept until metadata arrives, and mapped over non-padding files;
+    indices beyond the torrent are left out, an unreadable or empty selection falls back to all files, and any later choice by the person wins.
+  - *What is left.* Others get the layer of a file only once all of it is known. Links in a tree become empty files.
+- **Peers over uTP (BEP 29)** run in `torrent/utp/` in pure safe Rust with no C libraries and no torrent knowledge: `packet.rs` reads and writes the 20-byte
+  header and extension chains (bounded to 2048 bytes, 8 extensions and 64-byte SACK bitmasks), `state.rs` is a clockless sans-IO connection state machine
+  (1200-byte payload to stay under the 1280-byte IPv6 minimum MTU, 256 KiB send and receive windows, 256-packet reorder cap, 16-bit sequence wrap-around,
+  selective acknowledgement, fast retransmit, exponential backoff, zero-window probing and LEDBAT with a 100 ms delay target), and `driver.rs` multiplexes
+  connections over the UDP socket of each address family. That socket is shared with the DHT, as others expect to find both on one port: `datagrams.rs`
+  opens it (on the TCP listener's port when free), is the only one to read it, and hands what begins with `d` to the DHT and the rest to uTP. Outgoing dials race TCP and uTP so the first
+  handshake to stand is kept and the peer never counts twice. MSE/PE encryption, speed limits, private torrents and `share_with_strangers` apply equally; when
+  `share_with_strangers` is false or any HTTP/SOCKS proxy is configured, uTP neither
+  asks nor answers. A lost packet is sent again, and the window halved, at most once a round trip. A dial given up leaves nothing behind, and a closed
+  connection is forgotten after 30 seconds whatever the other side says. Half-open connections are capped at 64 (4 per IP) and total
+  connections at 256, resets are honoured only from the matching address and connection id, and no stranger receives more bytes than it sent before the handshake
+  completes.
 - **Web seeds (`url-list` and `ws=`)** load whole pieces over the crate's own HTTP in byte ranges across file borders, through the same board and the same check as
   peers, taking unbegun pieces until the end. A piece is summed in memory before
   it is written, so that a lying seed never writes over what a peer gave. Only `http` and `https` addresses are kept, up to `MOST_WEB_SEEDS`, following the crate's redirect rules (no
@@ -2181,7 +2198,7 @@ the list, and a few more load. `vde-fetch` is its window.
   go out only on non-loopback multicast interfaces when a torrent begins and then at most every five minutes, never more than once a minute, and stay off for
   private torrents or when `share_with_strangers` or `find_local_peers` is false. Heard packets are bounded in length, checked for form, non-zero port and a
   loaded info hash, rate-limited by the minute, and taken only at the sender's own address, which over IPv4 must be a private one.
-- **The DHT speaks both IPv4 and IPv6 (BEP 32)** through separate routing tables, peer stores and UDP sockets (the IPv6 one `IPV6_V6ONLY`, sharing the IPv4
+- **The DHT speaks both IPv4 and IPv6 (BEP 32)** through separate routing tables, peer stores and UDP sockets (shared with uTP, the IPv6 one `IPV6_V6ONLY`, sharing the IPv4
   port when free), and the incoming peer listener answers on both families on that same port. Meeting points are resolved for both families; lookups and
   announcements run in both at once, honouring `want` (`n4`, `n6`, both or default by sender family) with 38-byte `nodes6` entries and 18-byte `values` over
   IPv6. Replies carry the requester's packed address in `ip` (BEP 42), read-only senders (`ro: 1`, BEP 43) are kept out of the tables, tokens rotate and are

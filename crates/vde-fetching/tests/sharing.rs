@@ -529,3 +529,226 @@ fn a_magnet_nobody_shares_can_be_removed() {
 
     assert!(world.names().is_empty());
 }
+
+fn private_torrent(files: &[(&str, &[u8])], tracker: &Site) -> Vec<u8> {
+    let content: Vec<u8> = files
+        .iter()
+        .flat_map(|(_, bytes)| bytes.iter().copied())
+        .collect();
+    let hashes: Vec<u8> = content
+        .chunks(PIECE)
+        .flat_map(|piece| <[u8; 20]>::from(Sha1::digest(piece)))
+        .collect();
+    let mut all = b"d8:announce".to_vec();
+
+    push_bytes(
+        &mut all,
+        format!("http://{}/announce", tracker.address).as_bytes(),
+    );
+    all.extend_from_slice(b"4:infod5:filesl");
+
+    for (path, content) in files {
+        all.extend_from_slice(format!("d6:lengthi{}e4:pathl", content.len()).as_bytes());
+
+        for step in path.split('/') {
+            push_bytes(&mut all, step.as_bytes());
+        }
+
+        all.extend_from_slice(b"ee");
+    }
+
+    all.extend_from_slice(format!("e4:name5:Atlas12:piece lengthi{PIECE}e6:pieces").as_bytes());
+    push_bytes(&mut all, &hashes);
+    all.extend_from_slice(b"7:privatei1eee");
+    all
+}
+
+#[test]
+fn two_swarms_load_over_utp_tcp_and_both_encrypted_and_open() {
+    let film = noise(MIB + 33_333, 71);
+    let files: &[(&str, &[u8])] = &[("film.bin", &film)];
+
+    for (disable_tcp, disable_utp) in [(true, false), (false, true), (false, false)] {
+        for disable_encryption in [false, true] {
+            let tracker = tracker();
+            let described = torrent(files, Some(&tracker));
+            let seeder = World::with(
+                Limits {
+                    share_until_ratio: Some(100.0),
+                    ..Limits::default()
+                },
+                |setup| {
+                    setup.share_with_strangers = true;
+                    setup.find_local_peers = false;
+                    setup.meeting_points.clear();
+                    setup.disable_ipv6 = true;
+                    setup.disable_tcp_peers = disable_tcp;
+                    setup.disable_utp = disable_utp;
+                    setup.disable_peer_encryption = disable_encryption;
+                },
+            );
+
+            give(&seeder, &described, files);
+
+            let mut receiver = World::with(Limits::default(), |setup| {
+                setup.share_with_strangers = true;
+                setup.find_local_peers = false;
+                setup.meeting_points.clear();
+                setup.disable_ipv6 = true;
+                setup.disable_tcp_peers = disable_tcp;
+                setup.disable_utp = disable_utp;
+                setup.disable_peer_encryption = disable_encryption;
+            });
+
+            let id = receiver.add(Source::torrent(&described).expect("a torrent"));
+
+            receiver.finished(id);
+            assert_whole(&receiver, files);
+        }
+    }
+}
+
+#[test]
+fn utp_honours_speed_limit_private_torrents_and_opens_no_socket_when_forbidden() {
+    let film = noise(MIB + 256 * 1024, 72);
+    let files: &[(&str, &[u8])] = &[("priv.bin", &film)];
+    let tracker = tracker();
+
+    let described = private_torrent(files, &tracker);
+    let seeder = World::with(
+        Limits {
+            share_until_ratio: Some(100.0),
+            ..Limits::default()
+        },
+        |setup| {
+            setup.share_with_strangers = true;
+            setup.find_local_peers = false;
+            setup.meeting_points.clear();
+            setup.disable_ipv6 = true;
+            setup.disable_tcp_peers = true;
+        },
+    );
+
+    give(&seeder, &described, files);
+
+    let mut receiver = World::with(
+        Limits {
+            down: Some(768 * 1024),
+            ..Limits::default()
+        },
+        |setup| {
+            setup.share_with_strangers = true;
+            setup.find_local_peers = false;
+            setup.meeting_points.clear();
+            setup.disable_ipv6 = true;
+            setup.disable_tcp_peers = true;
+        },
+    );
+    let started = Instant::now();
+    let id = receiver.add(Source::torrent(&described).expect("private torrent"));
+
+    receiver.finished(id);
+    assert_whole(&receiver, files);
+
+    assert!(
+        started.elapsed() >= Duration::from_millis(800),
+        "speed limit was not applied over uTP"
+    );
+
+    let free_port = port_free_for_both();
+    let no_share = World::with(Limits::default(), |setup| {
+        setup.share_with_strangers = false;
+        setup.find_local_peers = false;
+        setup.meeting_points.clear();
+        setup.port = Some(free_port);
+        setup.disable_ipv6 = true;
+    });
+    let id = no_share.add(
+        Source::read("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Quiet")
+            .expect("a magnet"),
+    );
+
+    no_share.until(id, |download| download.state == State::Starting);
+
+    let bound = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, free_port));
+
+    assert!(bound.is_ok(), "uTP opened a UDP socket with sharing off");
+
+    drop(bound);
+    drop(no_share);
+}
+
+#[test]
+fn a_stranger_is_answered_over_utp_but_never_behind_a_proxy() {
+    let answers_utp = |proxies| {
+        let port = port_free_for_both();
+        let world = World::with(Limits::default(), |setup| {
+            setup.share_with_strangers = true;
+            setup.find_local_peers = false;
+            setup.meeting_points.clear();
+            setup.port = Some(port);
+            setup.disable_ipv6 = true;
+            setup.proxies = proxies;
+        });
+        let id = world.add(
+            Source::read("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Met")
+                .expect("a magnet"),
+        );
+
+        world.until(id, |download| download.state == State::Starting);
+
+        let stranger = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a socket");
+        let mut greeting = [0; 20];
+        let mut answer = [0; 64];
+
+        greeting[0] = 0x41;
+        greeting[3] = 7;
+        greeting[17] = 1;
+        stranger
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .expect("a timeout");
+
+        (0..5).any(|_| {
+            stranger
+                .send_to(&greeting, (Ipv4Addr::LOCALHOST, port))
+                .expect("sent");
+
+            stranger
+                .recv_from(&mut answer)
+                .is_ok_and(|(length, _)| length == 20 && answer[0] == 0x21)
+        })
+    };
+
+    assert!(answers_utp(vde_fetching::Proxies::None));
+    assert!(!answers_utp(vde_fetching::Proxies::These {
+        http: Some("http://127.0.0.1:9".to_owned()),
+        https: None,
+        except: Vec::new(),
+    }));
+}
+
+#[test]
+#[ignore]
+fn interop_with_external_utp_seeder() {
+    let dir = std::env::var("VDE_UTP_INTEROP_DIR").expect("VDE_UTP_INTEROP_DIR");
+    let ready = std::fs::read_to_string(format!("{dir}/ready")).expect("ready file");
+    let mut lines = ready.lines();
+
+    let port: u16 = lines.next().expect("port").parse().expect("u16");
+    let info_hash = lines.next().expect("info hash");
+    let expected = std::fs::read(format!("{dir}/sample.bin")).expect("sample");
+    let magnet = format!("magnet:?xt=urn:btih:{info_hash}&x.pe=127.0.0.1:{port}");
+
+    let mut receiver = World::with(Limits::default(), |setup| {
+        setup.share_with_strangers = true;
+        setup.find_local_peers = false;
+        setup.meeting_points.clear();
+        setup.disable_ipv6 = true;
+        setup.disable_tcp_peers = true;
+    });
+
+    let id = receiver.add(Source::read(&magnet).expect("magnet"));
+    let path = receiver.finished(id);
+
+    assert_same(&path, &expected);
+}

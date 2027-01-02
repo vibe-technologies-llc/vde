@@ -2,6 +2,7 @@ pub(crate) mod bencode;
 mod bits;
 mod board;
 mod crowd;
+mod datagrams;
 mod dht;
 mod file_tree;
 mod files;
@@ -14,6 +15,7 @@ mod program;
 mod sums;
 mod swarm;
 mod tracker;
+pub(crate) mod utp;
 mod web_seed;
 mod words;
 
@@ -43,14 +45,17 @@ use self::{
     bits::Bits,
     board::Board,
     crowd::Crowd,
+    datagrams::Ports,
     dht::Dht,
     files::{Files, keep_bits, kept_bits},
-    info::{ask_around, reach},
+    info::{ReachWays, ask_around, reach},
     local::{LocalDiscovery, LocalRegistration},
     metainfo::{Identity, InfoHash, Metainfo, Name, NotATorrent},
+    pipe::Line,
     sums::{Sums, Verdict},
     swarm::Swarm,
     tracker::{Announcer, Occasion},
+    utp::Utp,
     web_seed::WebSeeds,
 };
 use crate::{
@@ -106,6 +111,9 @@ pub(crate) struct Swarms {
     wanted_port: u16,
     local_loopback: Option<u16>,
     disable_ipv6: bool,
+    disable_tcp_peers: bool,
+    disable_utp: bool,
+    disable_peer_encryption: bool,
     open: OnceLock<Open>,
     running: Arc<Mutex<Running>>,
 }
@@ -113,6 +121,7 @@ pub(crate) struct Swarms {
 #[derive(Default)]
 struct Open {
     port: Option<u16>,
+    utp: Option<Arc<Utp>>,
     dht: Option<Arc<Dht>>,
     local: Option<Arc<LocalDiscovery>>,
 }
@@ -139,6 +148,9 @@ impl Swarms {
             wanted_port: setup.port.unwrap_or(0),
             local_loopback: setup.local_peers_loopback,
             disable_ipv6: setup.disable_ipv6,
+            disable_tcp_peers: setup.disable_tcp_peers,
+            disable_utp: setup.disable_utp,
+            disable_peer_encryption: setup.disable_peer_encryption,
             open: OnceLock::new(),
             running: Arc::default(),
         })
@@ -157,11 +169,12 @@ impl Swarms {
     pub(crate) async fn inspect(&self, magnet: Magnet) -> Result<Found, Reason> {
         let crowd = Arc::new(Crowd::default());
         let torrent = self.described(&magnet, &crowd, &Arc::default()).await?;
+        let priorities = magnet.selected_priorities(&torrent.0);
 
-        Ok(found(torrent, crowd.size()))
+        Ok(found(torrent, crowd.size(), priorities))
     }
 
-    pub(crate) async fn run(&self, share: Share) -> Outcome {
+    pub(crate) async fn run(&self, mut share: Share) -> Outcome {
         let stop = share.stop.clone();
         let crowd = Arc::new(Crowd::default());
         let described = async {
@@ -185,6 +198,17 @@ impl Swarms {
             Some(Err(reason)) => Outcome::Failed { reason, wait: None },
 
             Some(Ok(torrent)) => {
+                if share.files.is_empty()
+                    && let Source::Magnet(magnet) = &share.source
+                {
+                    let chosen = magnet.selected_priorities(&torrent.0);
+
+                    if !chosen.is_empty() {
+                        share.files = chosen.clone();
+                        share.facts.lock().files = Some(chosen);
+                    }
+                }
+
                 share.facts.lock().torrent = Some(torrent.clone());
                 self.share(share, torrent, crowd)
                     .await
@@ -199,7 +223,23 @@ impl Swarms {
                 return Open::default();
             }
 
-            let port = self.welcome_everybody();
+            let tcp_port = (!self.disable_tcp_peers)
+                .then(|| self.welcome_everybody())
+                .flatten();
+            let ports = Ports::open(
+                &self.crew,
+                tcp_port.unwrap_or(self.wanted_port),
+                !self.disable_ipv6,
+            );
+            let allow_utp = !self.disable_utp && !self.client.has_proxy();
+
+            let utp = allow_utp.then(|| Utp::start(&self.crew, &ports)).flatten();
+
+            if let Some(utp) = &utp {
+                self.accept_utp(utp.clone());
+            }
+
+            let port = tcp_port.or_else(|| utp.as_ref().and_then(|_| ports.port()));
             let local = self
                 .finds_local
                 .then(|| {
@@ -211,16 +251,24 @@ impl Swarms {
 
             Open {
                 port,
+                utp,
                 dht: Dht::start(
                     &self.crew,
                     self.client.clone(),
-                    port.unwrap_or(0),
+                    &ports,
                     self.meeting_points.clone(),
-                    !self.disable_ipv6,
                 ),
                 local,
             }
         })
+    }
+
+    fn reach_ways(&self) -> ReachWays {
+        ReachWays {
+            utp: self.open().utp.clone(),
+            allow_tcp: !self.disable_tcp_peers,
+            try_encrypted: !self.disable_peer_encryption,
+        }
     }
 
     fn welcome_everybody(&self) -> Option<u16> {
@@ -298,14 +346,77 @@ impl Swarms {
                     let (running, waiting) = (running.clone(), waiting.clone());
 
                     crew.spawn(async move {
-                        let met = async { pipe::welcome(socket, &shared, &own_id).await.ok() }
-                            .or(async {
-                                Timer::after(TO_BE_WELCOMED).await;
+                        let met = async {
+                            pipe::welcome(Line::tcp(socket), &shared, &own_id)
+                                .await
+                                .ok()
+                        }
+                        .or(async {
+                            Timer::after(TO_BE_WELCOMED).await;
 
-                                None
-                            })
-                            .await
-                            .filter(|met| met.their_id != own_id);
+                            None
+                        })
+                        .await
+                        .filter(|met| met.their_id != own_id);
+
+                        drop(waiting);
+
+                        let Some(met) = met else {
+                            return;
+                        };
+                        let swarm = running
+                            .lock()
+                            .get(&met.info_hash)
+                            .map(|(_, swarm)| swarm.clone());
+
+                        if let Some(swarm) = swarm
+                            && !swarm.crowd.is_banned(address)
+                            && swarm.peer_count() < swarm.most_people
+                        {
+                            swarm.attend(met, address, false).await;
+                        }
+                    })
+                    .detach();
+                }
+            })
+            .detach();
+    }
+
+    fn accept_utp(&self, utp: Arc<Utp>) {
+        let running = self.running.clone();
+        let crew = self.crew.clone();
+        let own_id = self.own_id;
+
+        self.crew
+            .spawn(async move {
+                let waiting = Arc::new(());
+
+                while let Some((stream, address)) = utp.accept().await {
+                    let shared: Vec<Name> = running
+                        .lock()
+                        .iter()
+                        .filter_map(|(hash, (_, swarm))| swarm.metainfo.identity.name(hash))
+                        .collect();
+
+                    if shared.is_empty() || Arc::strong_count(&waiting) > MOST_WAITING {
+                        continue;
+                    }
+
+                    let (running, waiting) = (running.clone(), waiting.clone());
+
+                    crew.spawn(async move {
+                        let met = async {
+                            pipe::welcome(Line::utp(stream), &shared, &own_id)
+                                .await
+                                .ok()
+                        }
+                        .or(async {
+                            Timer::after(TO_BE_WELCOMED).await;
+
+                            None
+                        })
+                        .await
+                        .filter(|met| met.their_id != own_id);
 
                         drop(waiting);
 
@@ -428,9 +539,15 @@ impl Swarms {
             .collect();
         let _nearby = self.listen_nearby(&magnet.identity, crowd, None);
         let asked = async {
-            ask_around(&self.crew, crowd, magnet.identity, self.own_id)
-                .await
-                .map_err(reason_of)
+            ask_around(
+                &self.crew,
+                crowd,
+                magnet.identity,
+                self.own_id,
+                self.reach_ways(),
+            )
+            .await
+            .map_err(reason_of)
         };
         let mut metainfo = asked
             .or(async {
@@ -476,6 +593,8 @@ impl Swarms {
             files: Arc::new(Files::new(metainfo.clone(), begun.root)),
             sums,
             hashes_on_their_way: Mutex::default(),
+            blocks_on_their_way: Mutex::default(),
+            one_lands_at_a_time: Mutex::default(),
             board: Mutex::new(board),
             priorities: Mutex::new(share.files.clone()),
             peers: Mutex::default(),
@@ -679,13 +798,22 @@ impl Swarms {
         let swarm = swarm.clone();
         let own_id = self.own_id;
         let crew = self.crew.clone();
+        let ways = self.reach_ways();
 
         self.crew.spawn(async move {
             if swarm.knows(address) {
                 return;
             }
 
-            match reach(address, &swarm.metainfo.identity.names(), &own_id).await {
+            match reach(
+                &crew,
+                address,
+                &swarm.metainfo.identity.names(),
+                &own_id,
+                &ways,
+            )
+            .await
+            {
                 Some(met) => crew
                     .spawn(swarm.clone().attend(met, address, true))
                     .detach(),
@@ -709,12 +837,13 @@ pub(crate) fn clean_up(kept: &Kept, leftover: Leftover) {
     }
 }
 
-pub(crate) fn found(torrent: Torrent, people: u32) -> Found {
+pub(crate) fn found(torrent: Torrent, people: u32, priorities: Vec<Priority>) -> Found {
     Found {
         name: torrent.0.name.clone(),
         size: Some(torrent.0.size),
         can_go_on: true,
         files: torrent.0.files.clone().into(),
+        priorities,
         people,
         source: Source::Torrent(torrent),
     }

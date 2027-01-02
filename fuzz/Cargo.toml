@@ -59,10 +59,18 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "utp"
+path = "fuzz_targets/utp.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
 jiff = { version = "1.2.0", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 libfuzzer-sys = "0.4.13"
 vde-faces = { version = "0.1.0", path = "../crates/vde-faces" }
+vde-fetching = { version = "0.1.0", path = "../crates/vde-fetching", features = ["fuzzing"] }
 vde-keeping = { version = "0.1.0", path = "../crates/vde-keeping" }
 vde-sky = { version = "0.1.0", path = "../crates/vde-sky" }
 vde-tether = { version = "0.1.0", path = "../crates/vde-tether", features = ["fuzzing"] }

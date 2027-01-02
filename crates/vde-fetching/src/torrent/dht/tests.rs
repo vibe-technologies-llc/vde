@@ -7,7 +7,7 @@ use std::{
 use smol::Executor;
 
 use super::{
-    Dht, nodes_of, nodes6_of, open_v6_on, split_host_port,
+    Dht, nodes_of, nodes6_of, split_host_port,
     table::{
         BUCKET, Family, MOST_PER_HOST_IN_BUCKET, MOST_PER_HOST_IN_TABLE, MOST_PER_HOST_SHARED,
         MOST_QUERIES_PER_MINUTE, Table, is_usable,
@@ -19,6 +19,7 @@ use crate::{
     torrent::{
         bencode::{Value, Writer},
         crowd::{Crowd, compact, compact_of_six},
+        datagrams::{Ports, open_v6_on},
         metainfo::InfoHash,
     },
 };
@@ -44,9 +45,8 @@ impl Yard {
         Dht::start(
             &self.crew,
             self.client.clone(),
-            port,
+            &Ports::open(&self.crew, port, allow_v6),
             meeting_points,
-            allow_v6,
         )
         .expect("a dht node")
     }

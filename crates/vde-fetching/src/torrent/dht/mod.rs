@@ -3,15 +3,12 @@ mod table;
 mod tests;
 
 use std::{
-    net::{Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket},
+    net::{SocketAddr, UdpSocket},
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use parking_lot::Mutex;
-use rustix::net::{
-    AddressFamily, SocketFlags, SocketType, bind, socket_with, sockopt::set_ipv6_v6only,
-};
 use smol::{Async, Timer, channel::bounded, future::FutureExt};
 
 use self::table::{
@@ -20,6 +17,7 @@ use self::table::{
 use super::{
     bencode::{Value, Writer},
     crowd::{Crowd, compact, compact_of_six, compact_people, compact_people_of_six},
+    datagrams::{Datagrams, Ports},
     metainfo::InfoHash,
 };
 use crate::http::{Client, Crew};
@@ -29,8 +27,8 @@ const PATIENCE: Duration = Duration::from_millis(1500);
 const MOST_ASKED: usize = 160;
 
 pub(crate) struct Dht {
-    v4: Option<Async<UdpSocket>>,
-    v6: Option<Async<UdpSocket>>,
+    v4: Option<Arc<Datagrams>>,
+    v6: Option<Arc<Datagrams>>,
     own: NodeId,
     client: Arc<Client>,
     meeting_points: Vec<String>,
@@ -70,16 +68,11 @@ impl Dht {
     pub(crate) fn start(
         crew: &Crew,
         client: Arc<Client>,
-        port: u16,
+        ports: &Ports,
         meeting_points: Vec<String>,
-        allow_v6: bool,
     ) -> Option<Arc<Self>> {
-        let v4 = open_v4(port);
-        let v6_port = v4
-            .as_ref()
-            .and_then(|socket| socket.get_ref().local_addr().ok())
-            .map_or(port, |address| address.port());
-        let v6 = allow_v6.then(|| open_v6(v6_port)).flatten();
+        let v4 = ports.v4.clone();
+        let v6 = ports.v6.clone();
 
         if v4.is_none() && v6.is_none() {
             return None;
@@ -164,6 +157,10 @@ impl Dht {
     }
 
     fn socket(&self, family: Family) -> Option<&Async<UdpSocket>> {
+        self.datagrams(family).map(|datagrams| datagrams.socket())
+    }
+
+    const fn datagrams(&self, family: Family) -> Option<&Arc<Datagrams>> {
         match family {
             Family::V4 => self.v4.as_ref(),
             Family::V6 => self.v6.as_ref(),
@@ -690,52 +687,24 @@ fn listen_on(crew: &Crew, dht: &Arc<Dht>, family: Family) {
     let listening = Arc::downgrade(dht);
 
     crew.spawn(async move {
-        let mut room = vec![0; 8192];
-
         while let Some(dht) = listening.upgrade() {
-            let Some(socket) = dht.socket(family) else {
+            let Some(datagrams) = dht.datagrams(family) else {
                 break;
             };
-            let heard = socket
-                .recv_from(&mut room)
+            let heard = async { datagrams.for_dht().recv().await.ok() }
                 .or(async {
                     Timer::after(Duration::from_secs(5)).await;
 
-                    Err(std::io::ErrorKind::TimedOut.into())
+                    None
                 })
                 .await;
 
-            if let Ok((length, from)) = heard {
-                dht.hear(family, &room[..length], from);
+            if let Some((bytes, from)) = heard {
+                dht.hear(family, &bytes, from);
             }
         }
     })
     .detach();
-}
-
-fn open_v4(port: u16) -> Option<Async<UdpSocket>> {
-    Async::<UdpSocket>::bind(SocketAddr::from(([0, 0, 0, 0], port)))
-        .or_else(|_| Async::<UdpSocket>::bind(SocketAddr::from(([0, 0, 0, 0], 0))))
-        .ok()
-}
-
-fn open_v6(port: u16) -> Option<Async<UdpSocket>> {
-    open_v6_on(port).or_else(|| (port != 0).then(|| open_v6_on(0)).flatten())
-}
-
-fn open_v6_on(port: u16) -> Option<Async<UdpSocket>> {
-    let fd = socket_with(
-        AddressFamily::INET6,
-        SocketType::DGRAM,
-        SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
-        None,
-    )
-    .ok()?;
-
-    set_ipv6_v6only(&fd, true).ok()?;
-    bind(&fd, &SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, port, 0, 0)).ok()?;
-
-    Async::new(UdpSocket::from(fd)).ok()
 }
 
 fn wanted(arguments: &Value<'_>, from: SocketAddr) -> (bool, bool) {
