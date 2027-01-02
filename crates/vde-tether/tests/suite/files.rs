@@ -97,6 +97,26 @@ pub fn how_it_ended<E>(side: &Side<E>, transfer: TransferId) -> CarryEnded {
     .expect("it ends")
 }
 
+fn how_both_ended<E>(side: &Side<E>, [first, second]: [TransferId; 2]) -> [CarryEnded; 2] {
+    let (mut first_ended, mut second_ended) = (None, None);
+
+    side.waits_for(Duration::from_secs(100), |event| {
+        if let Event::CarryEnded { transfer, how, .. } = event {
+            if *transfer == first {
+                first_ended = Some(how.clone());
+            } else if *transfer == second {
+                second_ended = Some(how.clone());
+            }
+        }
+
+        first_ended
+            .clone()
+            .zip(second_ended.clone())
+            .map(<[CarryEnded; 2]>::from)
+    })
+    .expect("both end")
+}
+
 fn has_gone_on<E>(side: &Side<E>, transfer: TransferId, beyond: u64) {
     side.waits(|event| match event {
         Event::Carried {
@@ -426,13 +446,14 @@ fn two_transfers_of_the_same_name_at_once_both_arrive_whole() {
         .accept_into(second, to.path())
         .unwrap();
 
-    let first_ended = how_it_ended(&three.computer, first);
-    let second_ended = how_it_ended(&three.computer, second);
+    let arrived = how_both_ended(&three.computer, [first, second]);
+    let sent = how_both_ended(&three.phone, [first, second]);
 
-    assert!(matches!(first_ended, CarryEnded::Arrived { .. }));
-    assert!(matches!(second_ended, CarryEnded::Arrived { .. }));
-    assert_eq!(how_it_ended(&three.phone, first), CarryEnded::Sent);
-    assert_eq!(how_it_ended(&three.phone, second), CarryEnded::Sent);
+    assert!(matches!(
+        arrived,
+        [CarryEnded::Arrived { .. }, CarryEnded::Arrived { .. }]
+    ));
+    assert_eq!(sent, [CarryEnded::Sent, CarryEnded::Sent]);
     assert_eq!(to.names(), ["same (2).bin", "same.bin"]);
 
     let landed_one = to.path().join("same.bin");
