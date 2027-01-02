@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime},
@@ -12,60 +13,13 @@ use crate::{
     app::{FetchApp, Message},
     behind::Behind,
     fetches::{
-        Checksum, Details, Download, Event, Fetches, Found, Held, Number, Server, Speeds, Stand,
-        Told, Why, Wish,
+        Checksum, Details, Download, Event, Fetches, Filling, Found, Held, Number, Pace, Peer,
+        Server, Speeds, Stand, Told, Why, Wish,
     },
     prefs::Prefs,
     rpc::{Inside, Row, Served, Wanted},
 };
 
-const ISO: [(f32, f32); 8] = [
-    (0.0, 0.14),
-    (0.14, 0.225),
-    (0.25, 0.33),
-    (0.375, 0.47),
-    (0.5, 0.584),
-    (0.625, 0.69),
-    (0.75, 0.815),
-    (0.875, 0.94),
-];
-const FILM: [(f32, f32); 8] = [
-    (0.0, 0.034),
-    (0.125, 0.15),
-    (0.25, 0.276),
-    (0.375, 0.393),
-    (0.5, 0.521),
-    (0.625, 0.652),
-    (0.75, 0.769),
-    (0.875, 0.89),
-];
-const ATLAS: [(f32, f32); 11] = [
-    (0.0, 0.07),
-    (0.09, 0.12),
-    (0.15, 0.17),
-    (0.2, 0.29),
-    (0.33, 0.35),
-    (0.41, 0.48),
-    (0.55, 0.57),
-    (0.61, 0.66),
-    (0.72, 0.74),
-    (0.8, 0.84),
-    (0.91, 0.96),
-];
-const STORM: [(f32, f32); 8] = [
-    (0.0, 0.09),
-    (0.125, 0.2),
-    (0.25, 0.34),
-    (0.375, 0.41),
-    (0.5, 0.57),
-    (0.625, 0.69),
-    (0.75, 0.77),
-    (0.875, 0.9),
-];
-const SPEEDS: [u64; 24] = [
-    120, 150, 158, 176, 190, 196, 205, 212, 208, 216, 222, 214, 200, 176, 190, 206, 214, 220, 226,
-    232, 236, 232, 238, 240,
-];
 const MEGA: u64 = 1_000_000;
 
 #[derive(Default)]
@@ -88,6 +42,10 @@ impl Fetches for MadeUp {
 
     fn browsers(&self) -> Vec<String> {
         vec!["Firefox".to_owned()]
+    }
+
+    fn paces(&self, _long: Duration, count: usize) -> Vec<Pace> {
+        paces((262, 4), count)
     }
 }
 
@@ -209,8 +167,8 @@ pub fn download(number: Number, name: &str, size: u64, stand: Stand) -> Download
         stand,
         size: Some(size),
         speed: 0,
+        up: 0,
         time_left: None,
-        parts: Arc::from([]),
         is_torrent: false,
         has_files: false,
         limits: Speeds::default(),
@@ -220,14 +178,12 @@ pub fn download(number: Number, name: &str, size: u64, stand: Stand) -> Download
 fn runs(
     (number, name): (Number, &str),
     size: u64,
-    parts: &[(f32, f32)],
     (percent, speed, left): (u64, u64, u64),
 ) -> Download {
     Download {
         done: size / 100 * percent + size / 1000,
         speed: speed * MEGA,
         time_left: Some(Duration::from_secs(left)),
-        parts: Arc::from(parts),
         ..download(number, name, size, Stand::Downloading)
     }
 }
@@ -258,45 +214,34 @@ pub fn usual() -> Vec<Download> {
     vec![
         in_folder(
             "Disk images",
-            runs(
-                (1, "kestrel-26.12-desktop.iso"),
-                4_700 * MEGA,
-                &ISO,
-                (62, 190, 9),
-            ),
+            runs((1, "kestrel-26.12-desktop.iso"), 4_700 * MEGA, (62, 190, 9)),
         ),
         in_folder(
             "Videos",
             runs(
                 (2, "Lighthouse documentary, uncut.mp4"),
                 12_400 * MEGA,
-                &FILM,
                 (18, 64, 170),
             ),
         ),
         Download {
             is_torrent: true,
             has_files: true,
+            up: 4_200_000,
             ..runs(
                 (3, "Open Harbour Atlas 2027"),
                 38_000 * MEGA,
-                &ATLAS,
                 (41, 22, 1000),
             )
         },
         download(4, "harbour-map-tiles.tar.zst", 2_100 * MEGA, Stand::Waiting),
         Download {
             stand: Stand::Paused,
-            ..runs(
-                (5, "Storm over the pier, raw.7z"),
-                6_200 * MEGA,
-                &STORM,
-                (44, 0, 0),
-            )
+            ..runs((5, "Storm over the pier, raw.7z"), 6_200 * MEGA, (44, 0, 0))
         },
         download(
             6,
-            "Rowing club photos 2026.zip",
+            "Rowing photos 2026.zip",
             840 * MEGA,
             Stand::NeedsSignIn {
                 host: "members.rowingclub.example".to_owned(),
@@ -318,7 +263,6 @@ pub fn full() -> Vec<Download> {
                 "Harbour festival 2026, all three days, second camera, colours corrected, with the speech of the mayor.mp4",
             ),
             118_000 * MEGA,
-            &FILM,
             (42, 41, 1680),
         ),
         runs(
@@ -327,13 +271,11 @@ pub fn full() -> Vec<Download> {
                 "north-sea-weather-stations-hourly-measurements-1951-2026-with-corrections-final-v4.7z",
             ),
             9_600 * MEGA,
-            &FILM,
             (18, 18, 420),
         ),
         runs(
             (22, "港の朝の音 第二集 完全版.mp3"),
             212 * MEGA,
-            &STORM,
             (44, 9, 13),
         ),
         download(
@@ -372,8 +314,25 @@ pub fn full() -> Vec<Download> {
     all
 }
 
+pub fn paces((down, up): (u64, u64), count: usize) -> Vec<Pace> {
+    let waves = |at: usize, seed: f32| {
+        let at = at as f32 / count as f32;
+
+        0.88 + 0.24 * (at * 5.6 + seed).sin() + 0.04 * (at * 19.0 + seed).sin()
+    };
+
+    (0..count)
+        .map(|at| Pace {
+            down: ((down * MEGA) as f32 * waves(at, 3.9)) as u64,
+            up: ((up * MEGA) as f32 * waves(at, 0.4)) as u64,
+        })
+        .collect()
+}
+
 pub fn told(downloads: Vec<Download>) -> Told {
     Told {
+        up: downloads.iter().map(|download| download.up).sum(),
+        lately: paces((262, 4), 22).into(),
         speed: downloads.iter().map(|download| download.speed).sum(),
         downloads: Arc::new(downloads.into_iter().map(Arc::new).collect()),
     }
@@ -395,25 +354,92 @@ pub fn many(count: u64) -> Told {
 }
 
 pub fn atlas() -> Arc<[Held]> {
-    let held = |path: &str, size: u64, is_wanted| Held {
+    let held = |path: &str, (size, percent): (u64, u64), is_wanted| Held {
         path: PathBuf::from(path),
         size: size * MEGA,
-        done: 0,
+        done: size * MEGA / 100 * percent,
         is_wanted,
         is_padding: false,
     };
 
     Arc::from([
-        held("Maps/North coast.png", 11_200, true),
-        held("Maps/South coast.png", 10_000, true),
-        held("Films/Across the strait.mp4", 9_100, true),
+        held("Maps/North coast, sheets 1 to 40.zip", (11_200, 61), true),
+        held("Maps/South coast, sheets 41 to 92.zip", (10_000, 4), true),
+        held("Films/Across the strait.mp4", (9_100, 78), true),
         held(
             "Films/Harbours from the air, north coast and islands.mp4",
-            7_600,
+            (7_600, 0),
             false,
         ),
-        held("Read me first.pdf", 4, true),
+        held("Read me first.pdf", (4, 100), true),
     ])
+}
+
+pub fn peers() -> Arc<[Peer]> {
+    [
+        ("81.2.69.0", "qBittorrent", 100, 9_200, 0),
+        ("203.0.113.40", "Transmission", 100, 6_100, 0),
+        ("198.51.100.7", "Downloads", 63, 4_400, 2_800),
+        ("192.0.2.118", "qBittorrent", 100, 1_900, 0),
+        ("203.0.113.91", "Deluge", 38, 400, 1_100),
+        ("2001:db8:85a3::8a2e:370:7334", "", 12, 0, 300),
+    ]
+    .map(|(address, program, percent_held, down, up)| Peer {
+        address: address.to_owned(),
+        program: program.to_owned(),
+        percent_held,
+        down: down * 1000,
+        up: up * 1000,
+    })
+    .into()
+}
+
+fn pieces(size: u64) -> (Vec<Range<u64>>, Vec<Filling>) {
+    const PIECES: u64 = 343;
+
+    let begins = |piece: u64| (u128::from(piece) * u128::from(size) / u128::from(PIECES)) as u64;
+    let chance = |piece: u64| piece.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 57;
+
+    let there = (0..PIECES)
+        .filter(|piece| chance(*piece) < 52)
+        .map(|piece| begins(piece)..begins(piece + 1))
+        .collect();
+    let filling = (0..PIECES)
+        .filter(|piece| chance(*piece) >= 124)
+        .map(|piece| Filling {
+            at: begins(piece),
+            until: begins(piece + 1),
+            server: None,
+        })
+        .collect();
+
+    (there, filling)
+}
+
+fn parts(size: u64) -> (Vec<Range<u64>>, Vec<Filling>) {
+    const SERVERS: [usize; 8] = [0, 0, 1, 0, 1, 2, 0, 1];
+
+    let eighth = size / SERVERS.len() as u64;
+    let filled = [48, 54, 59, 58, 63, 67, 65, 60];
+
+    SERVERS
+        .into_iter()
+        .zip(filled)
+        .enumerate()
+        .map(|(at, (server, percent))| {
+            let start = at as u64 * eighth;
+            let reached = start + eighth / 100 * percent;
+
+            (
+                start..reached,
+                Filling {
+                    at: reached,
+                    until: start + eighth,
+                    server: Some(server),
+                },
+            )
+        })
+        .unzip()
 }
 
 pub fn details(number: Number, has_files: bool) -> Event {
@@ -422,6 +448,12 @@ pub fn details(number: Number, has_files: bool) -> Event {
         connections,
         speed: speed * MEGA,
     };
+    let size = usual()
+        .into_iter()
+        .find(|download| download.number == number)
+        .and_then(|download| download.size)
+        .unwrap_or_default();
+    let (there, filling) = if has_files { pieces(size) } else { parts(size) };
 
     Event::Details(Details {
         number,
@@ -430,14 +462,27 @@ pub fn details(number: Number, has_files: bool) -> Event {
         } else {
             "mirror.kestrel.example".to_owned()
         },
-        speeds: SPEEDS.iter().map(|speed| speed * MEGA).collect(),
-        servers: Arc::from([
-            server("mirror.kestrel.example", 4, 98),
-            server("north.mirrors.example", 3, 71),
-            server("files.birch.example", 1, 21),
-        ]),
+        last_minute: paces(if has_files { (22, 4) } else { (190, 0) }, 60).into(),
+        there: there.into(),
+        filling: filling.into(),
+        servers: if has_files {
+            Arc::from([])
+        } else {
+            Arc::from([
+                server("mirror.kestrel.example", 4, 98),
+                server("north.mirrors.example", 3, 71),
+                server("files.birch.example", 1, 21),
+            ])
+        },
+        peers: if has_files { peers() } else { Arc::from([]) },
+        known_people: 14,
+        sent: 6_100 * MEGA,
         files: if has_files { atlas() } else { Arc::from([]) },
-        checksum: Checksum::CheckedWhenFinished,
+        checksum: if has_files {
+            Checksum::NotGiven
+        } else {
+            Checksum::CheckedWhenFinished
+        },
     })
 }
 

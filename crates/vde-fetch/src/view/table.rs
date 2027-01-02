@@ -1,32 +1,45 @@
 use std::{rc::Rc, sync::Arc};
 
 use jiff::{Timestamp, ToSpan, ZonedDateTime, tz::TimeZone};
+use vde_core::Rgb;
 use vde_dates::Dates;
 use vde_programs::{DrawnIcons, Kinds, WantedIcon};
 use vde_toolkit::{
-    Area, Carried, Chosen, Drawn, Element, Many, Menus, Picks, Tone,
-    widgets::{Ink, Rect, Sketch, mixed, named},
+    Area, Branch, Carried, Chosen, Drawn, Element, Head, Many, Picks, Room as RoomAround, Tone,
+    Wide,
+    widgets::{Icon, Ink, Rect, Size, Sketch, mixed, named},
 };
 use vde_words::{common, sized};
 
 use super::{
-    menus,
-    parts::{View, colour_of, no_picture_yet, rail_of},
+    menus, name_of_a_group,
+    parts::{
+        BESIDE, INSIDE, View, colour_of, draw_a_rail, fill, fixed, no_picture_yet, percent_of,
+    },
+    sidebar,
 };
 use crate::{
-    app::{FetchApp, Message, kind_of},
-    fetches::{Download, Number, Stand, Told},
+    app::{Column, FetchApp, Group, Message, Row, kind_of},
+    fetches::{Download, Stand, Told},
     words,
 };
 
-pub const ROW: f32 = 34.0;
+pub const TALL: f32 = 32.0;
 const PICTURE: u32 = 20;
-const BESIDE: f32 = 8.0;
-const INSIDE: f32 = 10.0;
-const BETWEEN: f32 = 12.0;
+const AFTER_THE_PICTURE: f32 = 10.0;
+const BEFORE_THE_PROGRESS: f32 = 8.0;
+const WITHIN_A_HEAD: f32 = 11.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Columns {
+    size: Option<f32>,
+    progress: Option<f32>,
+    speed: Option<f32>,
+    last: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Cells {
     name: Rect,
     size: Option<Rect>,
     progress: Option<Rect>,
@@ -36,47 +49,88 @@ struct Columns {
 
 struct Listed {
     told: Told,
-    shown: Rc<Vec<usize>>,
+    shown: Rc<Vec<Row>>,
+    headings: Vec<usize>,
     icons: Rc<DrawnIcons>,
     kinds: Arc<Kinds>,
     chosen: Rc<Chosen>,
-    menu: Menus<Message>,
     now: ZonedDateTime,
     dates: Dates,
-    grown: f32,
+    columns: Columns,
+    folded: Vec<Group>,
+    can_be_carried: bool,
 }
 
 impl Columns {
-    fn within(rect: Rect, of: impl Fn(f32) -> f32) -> Self {
-        const SIZE: f32 = 64.0;
-        const PROGRESS: (f32, f32) = (110.0, 150.0);
-        const SPEED: f32 = 72.0;
-        const LAST: f32 = 96.0;
-        const ALL_FROM: f32 = 600.0;
-        const PROGRESS_FROM: f32 = 380.0;
+    fn of(app: &FetchApp) -> Self {
+        let wide = app.size.0 - sidebar::wide(app) - 2.0 * BESIDE;
 
-        let (has_all, has_progress) = (rect.width >= of(ALL_FROM), rect.width >= of(PROGRESS_FROM));
+        Self::within(if app.size.0 > 0.0 { wide } else { f32::MAX }, app.grown())
+    }
+
+    fn within(wide: f32, grown: f32) -> Self {
+        const LEFT_FOR_THE_NAME: f32 = 200.0;
+        const LAST: f32 = 92.0;
+        const PROGRESS: (f32, f32) = (128.0, 163.0);
+        const SPEED: f32 = 92.0;
+        const SIZE: f32 = 80.0;
+
+        let of = |length: f32| length * grown;
+        let last = of(LAST);
+
+        let mut left = wide - of(LEFT_FOR_THE_NAME) - last;
+
+        let mut takes = |wide: f32| {
+            let fits = left >= wide;
+
+            left -= if fits { wide } else { f32::MAX };
+            fits.then_some(wide)
+        };
+
+        let least = takes(of(PROGRESS.0));
+        let speed = takes(of(SPEED));
+        let size = takes(of(SIZE));
+        let more = takes(of(PROGRESS.1 - PROGRESS.0));
+
+        Self {
+            size,
+            progress: least.map(|least| least + more.unwrap_or_default()),
+            speed,
+            last,
+        }
+    }
+
+    fn cells(self, rect: Rect, of: impl Fn(f32) -> f32) -> Cells {
+        let inside = of(INSIDE);
         let mut right = rect.right();
 
         let mut takes = |wide: f32| {
-            let cell = Rect {
-                x: right - of(wide),
-                width: of(wide),
-                ..rect
-            };
+            right -= of(wide);
 
-            right = cell.x - of(BETWEEN);
-            cell
+            Rect {
+                x: right + inside,
+                width: (of(wide) - 2.0 * inside).max(0.0),
+                ..rect
+            }
         };
 
-        let last = takes(LAST);
-        let speed = has_all.then(|| takes(SPEED));
-        let progress = has_progress.then(|| takes(if has_all { PROGRESS.1 } else { PROGRESS.0 }));
-        let size = has_all.then(|| takes(SIZE));
+        let last = takes(self.last);
+        let speed = self.speed.map(&mut takes);
+        let progress = self.progress.map(&mut takes).map(|cell| {
+            let before = of(BEFORE_THE_PROGRESS);
 
-        Self {
+            Rect {
+                x: cell.x + before,
+                width: (cell.width - before).max(0.0),
+                ..cell
+            }
+        });
+        let size = self.size.map(&mut takes);
+
+        Cells {
             name: Rect {
-                width: (right - rect.x).max(0.0),
+                x: rect.x + inside,
+                width: (right - rect.x - inside).max(0.0),
                 ..rect
             },
             size,
@@ -88,36 +142,141 @@ impl Columns {
 }
 
 impl Listed {
-    fn download(&self, place: usize) -> Option<&Arc<Download>> {
-        self.told.downloads.get(*self.shown.get(place)?)
+    fn download(&self, at: usize) -> Option<&Arc<Download>> {
+        self.told.downloads.get(at)
     }
 
     fn element(&self, place: usize) -> View {
-        let Some(download) = self.download(place) else {
-            return Element::Spread;
+        match self.shown.get(place).copied() {
+            Some(Row::Heading(group, count)) => self.heading(place, (group, count)),
+
+            Some(Row::Download(at)) => self
+                .download(at)
+                .map_or(Element::Spread, |download| self.row(place, download)),
+
+            None => Element::Spread,
+        }
+    }
+
+    fn branch(&self, place: usize, name: &str) -> Branch<Message> {
+        Branch {
+            name: name.to_owned(),
+            depth: 1,
+            parent: self.headings.iter().rev().copied().find(|at| *at < place),
+            unfolds: None,
+            tick: None,
+        }
+    }
+
+    fn heading(&self, place: usize, (group, count): (Group, usize)) -> View {
+        const BEFORE: f32 = 8.0;
+        const AFTER: f32 = 8.0;
+
+        let is_open = !self.folded.contains(&group);
+        let is_chosen = self.chosen.holds(place);
+        let name = name_of_a_group(group);
+        let told = count.to_string();
+        let said = format!("{name} {told}");
+
+        let words = Element::Drawn(Drawn {
+            wide: None,
+            tall: TALL,
+            draw: Rc::new(move |rect, on| {
+                let (behind, tone) = ground_and_tone(is_chosen, Tone::Faint, on);
+
+                let ink = Ink::of(colour_of(tone, on.wear), behind).small();
+                let taken = on.left(rect, name, ink.bold()) + on.of(AFTER);
+
+                on.left(
+                    Rect {
+                        x: rect.x + taken,
+                        width: (rect.width - taken).max(0.0),
+                        ..rect
+                    },
+                    &told,
+                    ink,
+                );
+            }),
+        });
+        let branch = Branch {
+            depth: 0,
+            parent: None,
+            unfolds: Some((is_open, Message::Folds(group))),
+            ..self.branch(place, name)
         };
+        let inner = Element::apart(
+            8,
+            vec![
+                Element::Unfolds(is_open, Message::Folds(group)),
+                fill(format!("words of {group:?}"), words.spoken(said)),
+            ],
+        );
+        let row = fill(
+            format!("heading of {group:?}"),
+            Element::with_room(
+                RoomAround {
+                    before: BEFORE,
+                    ..RoomAround::default()
+                },
+                inner,
+            ),
+        );
+
+        Element::Branch(Box::new(branch), Box::new(row))
+    }
+
+    fn row(&self, place: usize, download: &Arc<Download>) -> View {
         let number = download.number;
         let is_chosen = self.chosen.holds(place);
         let kind = kind_of(&self.kinds, &download.name, download.has_files);
-
         let picture = self.icons.of(WantedIcon::at(kind, PICTURE));
-        let (last, tone) = last_of(download, &self.now, &self.dates);
+
+        let (word, tone) = word_of(download);
+        let last = last_of(download, &self.now, &self.dates);
         let size = download.size.map(sized).unwrap_or_default();
+        let does = does_at_the_end(download).filter(|_| self.columns.progress.is_some());
+        let beside = if does.is_some() {
+            self.columns.last
+        } else {
+            0.0
+        };
 
-        let spoken = [download.name.as_str(), &size, &last].join(", ");
+        let speed = match &download.stand {
+            Stand::Downloading => words::by_second(sized(download.speed)),
+            Stand::Sharing if download.up > 0 => words::by_second(sized(download.up)),
+            _ => String::new(),
+        };
+        let spoken = [&*download.name, &*size, &*word, &*speed, &*last.0]
+            .into_iter()
+            .filter(|told| !told.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
 
-        let (drawn, grown) = (Arc::clone(download), self.grown);
+        let (drawn, columns) = (Arc::clone(download), self.columns);
 
         let inner = Element::Drawn(Drawn {
             wide: None,
-            tall: ROW,
+            tall: TALL,
             draw: Rc::new(move |rect, on| {
-                let columns = Columns::within(rect, |length| on.of(length * grown));
+                let cells = columns.cells(
+                    Rect {
+                        width: rect.width + on.of(beside),
+                        ..rect
+                    },
+                    |length| on.of(length),
+                );
                 let side = PICTURE as f32;
+                let (behind, _) = ground_and_tone(is_chosen, Tone::Plain, on);
+                let ink = |tone: Tone, on: &Sketch<'_>| {
+                    Ink::of(
+                        colour_of(ground_and_tone(is_chosen, tone, on).1, on.wear),
+                        behind,
+                    )
+                };
 
                 let sign = Rect {
                     width: on.of(side),
-                    ..columns.name
+                    ..cells.name
                 };
 
                 match &picture {
@@ -125,58 +284,53 @@ impl Listed {
                     None => no_picture_yet(sign, side, on),
                 }
 
-                let behind = if is_chosen {
-                    mixed(on.wear.ground, on.wear.accent, 0.2)
-                } else {
-                    on.wear.ground
-                };
-                let ink = |tone: Tone, on: &Sketch<'_>| {
-                    let tone = if is_chosen && tone != Tone::Danger {
-                        Tone::Accent
-                    } else {
-                        tone
-                    };
-
-                    Ink::of(colour_of(tone, on.wear), behind)
-                };
-
-                let left = sign.right() + on.of(BETWEEN);
-                let name = Rect {
+                let left = sign.right() + on.of(AFTER_THE_PICTURE);
+                let mut name = Rect {
                     x: left,
-                    width: (columns.name.right() - left).max(0.0),
-                    ..columns.name
+                    width: (cells.name.right() - left - on.of(INSIDE)).max(0.0),
+                    ..cells.name
                 };
 
-                on.left(name, &drawn.name, ink(Tone::Plain, on));
-
-                if let Some(cell) = columns.size {
-                    on.right(cell, &size, ink(Tone::Faint, on).small());
+                if drawn.limits.is_limited() && drawn.stand.can_be_limited() {
+                    draw_the_name_and_its_limit(&drawn.name, &mut name, ink(Tone::Plain, on), on);
+                } else {
+                    on.left(name, &drawn.name, ink(Tone::Plain, on));
                 }
 
-                if let Some(cell) = columns.progress {
-                    draw_the_progress((&drawn, grown), cell, ink(Tone::Faint, on).small(), on);
+                if let Some(cell) = cells.size {
+                    on.right(cell, &size, ink(Tone::Faint, on));
                 }
 
-                if let Some(cell) = columns.speed.filter(|_| drawn.stand == Stand::Downloading) {
-                    let speed = words::by_second(sized(drawn.speed));
-
-                    on.right(cell, &speed, ink(Tone::Plain, on).small());
+                if let Some(cell) = cells.progress {
+                    if let Some(share) = share_shown(&drawn) {
+                        draw_the_progress(&drawn, share, cell, ink(Tone::Faint, on).small(), on);
+                    } else {
+                        on.left(cell, &word, ink(tone, on));
+                    }
                 }
 
-                on.right(columns.last, &last, ink(tone, on).small());
+                if let Some(cell) = cells.speed {
+                    on.right(cell, &speed, ink(Tone::Plain, on));
+                }
+
+                if cells.progress.is_none() && !word.is_empty() {
+                    on.right(cells.last, &word, ink(tone, on));
+                } else {
+                    on.right(cells.last, &last.0, ink(last.1, on));
+                }
             }),
-        });
+        })
+        .spoken(spoken);
 
-        let row = Area {
-            around: (INSIDE, 0.0),
-            least: ROW,
-            is_chosen,
-            menu: Some(Rc::clone(&self.menu)),
-            ..Area::of(key_of_a_row(number), inner.spoken(spoken))
+        let inner = match does {
+            Some((name, means)) => with_a_button(inner, self.columns.last, (number, name, means)),
+            None => inner,
         };
-        let row = Element::from(row);
 
-        if matches!(download.stand, Stand::Finished { .. }) {
+        let row = fill(format!("row of {number}"), inner);
+        let row = Element::Branch(Box::new(self.branch(place, &download.name)), Box::new(row));
+
+        if download.stand.is_finished() || !self.can_be_carried {
             row
         } else {
             row.shuffled(format!("download {number}"), move |shuffle| {
@@ -186,55 +340,175 @@ impl Listed {
     }
 }
 
-pub fn key_of_a_row(number: Number) -> String {
-    format!("row of {number}")
+fn with_a_button(row: View, wide: f32, (number, name, means): (u64, &str, Message)) -> View {
+    const ASIDE: f32 = 8.0;
+    const LEAST: f32 = 26.0;
+
+    let button = Area {
+        wide: Wide::Snug,
+        around: (ASIDE, 3.0),
+        least: LEAST,
+        means: Some(means),
+        ..Area::of(format!("end of {number}"), Element::text(name))
+    };
+    let end = Element::around(
+        INSIDE - ASIDE,
+        0.0,
+        Element::row(vec![Element::Spread, button.into()]),
+    );
+
+    Element::joined(vec![
+        fill(format!("rest of {number}"), row),
+        fixed(format!("does of {number}"), wide, end),
+    ])
+}
+
+fn ground_and_tone(is_chosen: bool, tone: Tone, on: &Sketch<'_>) -> (Rgb, Tone) {
+    const CHOSEN: f32 = 0.18;
+
+    if !is_chosen {
+        return (on.wear.ground, tone);
+    }
+
+    let tone = match tone {
+        Tone::Plain | Tone::Faint => Tone::Accent,
+        other => other,
+    };
+
+    (mixed(on.wear.ground, on.wear.accent, CHOSEN), tone)
+}
+
+fn draw_the_name_and_its_limit(name: &str, room: &mut Rect, ink: Ink, on: &mut Sketch<'_>) {
+    const SIGN: f32 = 13.0;
+    const BEFORE: f32 = 8.0;
+
+    let (side, before) = (on.of(SIGN), on.of(BEFORE));
+
+    room.width = (room.width - side - before).max(0.0);
+
+    let taken = on.left(*room, name, ink);
+    let sign = Rect {
+        x: room.x + taken + before,
+        width: side,
+        ..*room
+    };
+    let faint = on.wear.faint;
+
+    on.icon_within(sign, SIGN, Icon::Gauge, faint, ink.behind);
 }
 
 pub fn heads(app: &FetchApp) -> View {
-    const TALL: f32 = 30.0;
+    let columns = Columns::of(app);
+    let totals = app.totals;
+    let head = |name: &str, by, wide, is_at_the_end, total| Head {
+        text: name.to_owned(),
+        wide,
+        is_at_the_end,
+        is_falling: app
+            .sorted
+            .filter(|sorted| sorted.by == by)
+            .map(|sorted| sorted.is_falling),
+        inset: if by == Column::Progress {
+            INSIDE + BEFORE_THE_PROGRESS + INSIDE - 2.0 * WITHIN_A_HEAD
+        } else {
+            0.0
+        },
+        total,
+        total_tone: Tone::Plain,
+        means: Message::Sorts(by),
+        resized: None,
+        menu: None,
+    };
+    let mut all = vec![head(common::name(), Column::Name, None, false, None)];
 
-    let grown = app.grown();
-    let inner = Element::Drawn(Drawn {
-        wide: None,
-        tall: TALL,
-        draw: Rc::new(move |rect, on| {
-            let columns = Columns::within(rect, |length| on.of(length * grown));
-            let ink = Ink::of(on.wear.faint, on.wear.ground).small().bold();
+    all.extend(columns.size.map(|wide| {
+        head(
+            words::size(),
+            Column::Size,
+            Some(wide),
+            true,
+            Some(sized(totals.size)),
+        )
+    }));
+    all.extend(columns.progress.map(|wide| {
+        head(
+            words::progress(),
+            Column::Progress,
+            Some(wide),
+            false,
+            Some(totals.share.map(percent_of).unwrap_or_default()),
+        )
+    }));
+    all.extend(columns.speed.map(|wide| {
+        let told = if totals.speed > 0 {
+            words::by_second(sized(totals.speed))
+        } else {
+            String::new()
+        };
 
-            on.left(columns.name, common::name(), ink);
+        head(words::speed(), Column::Speed, Some(wide), true, Some(told))
+    }));
+    all.push(head(
+        words::time_left(),
+        Column::TimeLeft,
+        Some(columns.last),
+        true,
+        Some(
+            totals
+                .time_left
+                .map(|left| lasting(left.as_secs()))
+                .unwrap_or_default(),
+        ),
+    ));
 
-            if let Some(cell) = columns.size {
-                on.right(cell, words::size(), ink);
+    Element::around(
+        BESIDE + INSIDE - WITHIN_A_HEAD,
+        0.0,
+        Element::Heads(all).framed_by_what_holds_it(),
+    )
+}
+
+fn headings_in(shown: &[Row]) -> Vec<usize> {
+    let mut headings = Vec::new();
+    let mut place = 0;
+
+    while let Some(row) = shown.get(place) {
+        place += match row {
+            Row::Heading(_, count) => {
+                headings.push(place);
+                1 + count_unfolded(&shown[place + 1..], *count)
             }
 
-            if let Some(cell) = columns.progress {
-                on.left(cell, words::progress(), ink);
-            }
+            Row::Download(_) => 1,
+        };
+    }
 
-            if let Some(cell) = columns.speed {
-                on.right(cell, words::speed(), ink);
-            }
+    headings
+}
 
-            on.right(columns.last, words::time_left(), ink);
-        }),
-    });
-    Element::around(BESIDE + INSIDE, 0.0, inner)
+fn count_unfolded(after: &[Row], count: usize) -> usize {
+    match after.first() {
+        Some(Row::Download(_)) => count,
+        _ => 0,
+    }
 }
 
 pub fn rows(app: &FetchApp) -> View {
-    const ABOVE: f32 = 6.0;
+    const ABOVE: f32 = 4.0;
 
     let chosen = Rc::new(app.chosen.clone());
     let listed = Rc::new(Listed {
         told: app.told.clone(),
         shown: Rc::clone(&app.shown),
+        headings: headings_in(&app.shown),
         icons: Rc::clone(&app.icons),
         kinds: Arc::clone(&app.kinds),
         chosen: Rc::clone(&chosen),
-        menu: menus::of_what_is_chosen(app),
         now: ZonedDateTime::now(),
         dates: app.dates,
-        grown: app.grown(),
+        columns: Columns::of(app),
+        folded: app.folded.iter().copied().collect(),
+        can_be_carried: app.sorted.is_none(),
     });
     let (made, kept, given) = (
         Rc::clone(&listed),
@@ -245,14 +519,18 @@ pub fn rows(app: &FetchApp) -> View {
     let many = Element::Many(Many {
         count: app.shown.len(),
         wide: None,
-        tall: ROW,
+        tall: TALL,
         is_a_table: true,
         made: Rc::new(move |place| made.element(place)),
         picks: Some(Picks {
             chosen,
             has_the_keys: true,
             said: Rc::new(Message::Picked),
-            menu: Some(menus::of_the_list(app)),
+            menu: Some(if app.chosen_downloads().is_empty() {
+                menus::of_the_list(app)
+            } else {
+                menus::of_what_is_chosen(app)
+            }),
             gives: Some(Rc::new(move || Carried {
                 paths: given
                     .iter()
@@ -263,9 +541,14 @@ pub fn rows(app: &FetchApp) -> View {
             })),
         }),
         naming: None,
-        named: Some(Rc::new(move |place| {
-            kept.download(place)
-                .map_or(0, |download| named(("download", download.number)))
+        named: Some(Rc::new(move |place| match kept.shown.get(place).copied() {
+            Some(Row::Heading(group, _)) => named(("heading", group)),
+
+            Some(Row::Download(at)) => kept
+                .download(at)
+                .map_or(0, |download| named(("download", download.number))),
+
+            None => 0,
         })),
     });
 
@@ -275,99 +558,92 @@ pub fn rows(app: &FetchApp) -> View {
     )
 }
 
-pub fn draw_the_parts(
-    download: &Download,
-    rail: Rect,
-    (radius, lies_where_it_is): (f32, bool),
-    on: &mut Sketch<'_>,
-) {
-    let ground = rail_of(on.wear);
-    let ink = if download.stand.is_running() {
+fn share_shown(download: &Download) -> Option<f32> {
+    let has_any = match download.stand {
+        Stand::Downloading | Stand::Checking => true,
+
+        Stand::Starting | Stand::Paused | Stand::TriesAgain | Stand::WaitsForTheHour => {
+            download.done > 0
+        }
+
+        _ => false,
+    };
+
+    download.share().filter(|_| has_any)
+}
+
+fn draw_the_progress(download: &Download, share: f32, cell: Rect, ink: Ink, on: &mut Sketch<'_>) {
+    const SHARE: f32 = 27.0;
+    const BEFORE_THE_SHARE: f32 = 10.0;
+
+    let taken = on
+        .measure
+        .width_in(Size::Small, &words::percent(99))
+        .max(on.of(SHARE));
+    let rail = Rect {
+        width: (cell.width - taken - on.of(BEFORE_THE_SHARE)).max(0.0),
+        ..cell
+    };
+    let tone = if download.stand.is_running() {
         on.wear.accent
     } else {
         on.wear.faint
     };
+    let from = rail.right() + on.of(BEFORE_THE_SHARE);
 
-    on.fill(rail, ground, radius);
+    draw_a_rail(share, rail, tone, on);
+    on.left(
+        Rect {
+            x: from,
+            width: cell.right() + on.of(INSIDE) - from,
+            ..cell
+        },
+        &percent_of(share),
+        ink,
+    );
+}
 
-    let whole = [(0.0, download.share().unwrap_or_default())];
-    let parts: &[(f32, f32)] = if download.parts.is_empty() {
-        &whole
-    } else {
-        &download.parts
-    };
-    let gap = on.of(1.5);
-    let mut packed = 0.0;
+fn does_at_the_end(download: &Download) -> Option<(&'static str, Message)> {
+    match download.stand {
+        Stand::NeedsSignIn { .. } => Some((words::sign_in(), Message::SignsInTo(download.number))),
 
-    for (from, until) in parts {
-        let long = until - from;
-        let from = if lies_where_it_is { *from } else { packed };
+        Stand::Failed(_) | Stand::NameTaken => {
+            Some((words::retry(), Message::Retries(download.number)))
+        }
 
-        packed += long;
-
-        let wide = (long * rail.width - gap).max(gap.min(long * rail.width));
-        let part = Rect {
-            x: rail.x + from * rail.width,
-            width: wide,
-            ..rail
-        };
-
-        on.fill(part, ink, radius.min(wide / 2.0).min(rail.height / 2.0));
+        _ => None,
     }
 }
 
-fn draw_the_progress(
-    (download, grown): (&Download, f32),
-    cell: Rect,
-    ink: Ink,
-    on: &mut Sketch<'_>,
-) {
-    const TALL: f32 = 4.0;
-    const SHARE: f32 = 34.0;
-    const BEFORE_THE_SHARE: f32 = 10.0;
-
-    if download.stand.is_finished() {
-        on.left(cell, words::finished(), ink);
-        return;
-    }
-
-    let has_any = match download.stand {
-        Stand::Starting | Stand::Downloading | Stand::Checking => true,
-        Stand::Paused | Stand::TriesAgain => download.done > 0,
-        _ => false,
-    };
-
-    let Some(share) = download.share().filter(|_| has_any) else {
-        return;
-    };
-    let (tall, taken) = (on.of(TALL), on.of(SHARE * grown));
-
-    let rail = Rect {
-        y: (cell.y + (cell.height - tall) / 2.0).round(),
-        width: (cell.width - taken - on.of(BEFORE_THE_SHARE)).max(0.0),
-        height: tall,
-        ..cell
-    };
-
-    draw_the_parts(download, rail, (on.of(1.0), false), on);
-    on.right(cell, &words::percent(u64::from((share * 100.0) as u8)), ink);
-}
-
-fn last_of(download: &Download, now: &ZonedDateTime, dates: &Dates) -> (String, Tone) {
+fn word_of(download: &Download) -> (String, Tone) {
     let quiet = |text: &str| (text.to_owned(), Tone::Faint);
 
     match &download.stand {
-        Stand::Waiting => quiet(words::waiting()),
-        Stand::WaitsForTheHour => quiet(words::scheduled()),
-        Stand::TriesAgain => quiet(words::retrying()),
-        Stand::Starting => quiet(words::starting()),
-        Stand::Checking => quiet(words::checking()),
-        Stand::Sharing => quiet(words::sharing()),
-        Stand::Paused => quiet(words::paused()),
-        Stand::NeedsSignIn { .. } => (words::sign_in_needed().to_owned(), Tone::Danger),
+        _ if share_shown(download).is_some() => quiet(""),
+        Stand::NeedsSignIn { .. } => (words::sign_in_needed().to_owned(), Tone::Warning),
         Stand::NameTaken => (words::name_taken().to_owned(), Tone::Danger),
         Stand::Failed(why) => (why.short.clone(), Tone::Danger),
+        Stand::Finished { .. } => quiet(""),
+        Stand::Downloading => (sized(download.done), Tone::Faint),
+        other => quiet(name_of_a_stand(other)),
+    }
+}
 
+fn name_of_a_stand(stand: &Stand) -> &'static str {
+    match stand {
+        Stand::Waiting => words::waiting(),
+        Stand::WaitsForTheHour => words::scheduled(),
+        Stand::TriesAgain => words::retrying(),
+        Stand::Starting => words::starting(),
+        Stand::Checking => words::checking(),
+        Stand::Sharing => words::sharing(),
+        Stand::Paused => words::paused(),
+        _ => "",
+    }
+}
+
+fn last_of(download: &Download, now: &ZonedDateTime, dates: &Dates) -> (String, Tone) {
+    match &download.stand {
         Stand::Downloading => (
             download
                 .time_left
@@ -384,6 +660,12 @@ fn last_of(download: &Download, now: &ZonedDateTime, dates: &Dates) -> (String, 
 
             (at, Tone::Faint)
         }
+
+        stand if share_shown(download).is_some() => {
+            (name_of_a_stand(stand).to_owned(), Tone::Faint)
+        }
+
+        _ => (String::new(), Tone::Faint),
     }
 }
 
@@ -432,31 +714,29 @@ mod tests {
 
     use super::{Columns, lasting};
 
-    fn columns(width: f32, scale: f32) -> Columns {
-        Columns::within(Rect::new(0.0, 0.0, width, 34.0), |length| length * scale)
-    }
-
     #[test]
     fn size_and_speed_give_way_first_and_then_the_progress() {
-        let all = columns(786.0, 1.0);
+        let all = Columns::within(752.0, 1.0);
 
-        assert!(all.size.is_some() && all.speed.is_some() && all.progress.is_some());
+        assert!(all.size.is_some() && all.speed.is_some());
+        assert_eq!(all.progress, Some(163.0));
 
-        let narrow = columns(462.0, 1.0);
+        let narrow = Columns::within(488.0, 1.0);
 
         assert!(narrow.size.is_none() && narrow.speed.is_none());
-        assert_eq!(narrow.progress.unwrap().width, 110.0);
-        assert!(columns(340.0, 1.0).progress.is_none());
+        assert_eq!(narrow.progress, Some(128.0));
+        assert!(Columns::within(330.0, 1.0).progress.is_none());
     }
 
     #[test]
     fn no_column_lies_on_another_in_larger_text_either() {
         for scale in [1.0, 1.25, 1.5, 2.0] {
-            let all = columns(1400.0, scale);
-            let cells = [all.size, all.progress, all.speed, Some(all.last)];
-            let mut left = all.name.right();
+            let rect = Rect::new(0.0, 0.0, 1400.0, 32.0);
+            let cells = Columns::within(1400.0, scale).cells(rect, |length| length);
+            let all = [cells.size, cells.progress, cells.speed, Some(cells.last)];
+            let mut left = cells.name.right();
 
-            for cell in cells.into_iter().flatten() {
+            for cell in all.into_iter().flatten() {
                 assert!(cell.x > left);
 
                 left = cell.right();

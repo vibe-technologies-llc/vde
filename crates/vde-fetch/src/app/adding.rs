@@ -25,6 +25,7 @@ pub struct Looked {
     pub link: String,
     pub stand: LookedUp,
     pub is_ticked: bool,
+    pub folder: Option<PathBuf>,
     pub files: Vec<Held>,
     pub sign_in: Option<SignIn>,
 }
@@ -58,6 +59,7 @@ impl Looked {
             link,
             stand: LookedUp::Looking,
             is_ticked: true,
+            folder: None,
             files: Vec::new(),
             sign_in: None,
         }
@@ -89,6 +91,15 @@ impl Adding {
 
     pub fn count(&self) -> usize {
         self.to_add().count()
+    }
+
+    pub fn size(&self) -> u64 {
+        self.to_add()
+            .filter_map(|looked| match &looked.stand {
+                LookedUp::Found(found) => found.size,
+                _ => None,
+            })
+            .sum()
     }
 
     fn to_add(&self) -> impl Iterator<Item = &Looked> {
@@ -256,6 +267,16 @@ impl FetchApp {
         }
     }
 
+    pub(super) fn saves_one_to(&mut self, at: usize, folder: PathBuf) {
+        if let Some(looked) = self
+            .adding
+            .as_mut()
+            .and_then(|adding| Rc::make_mut(&mut adding.looked).get_mut(at))
+        {
+            looked.folder = Some(folder);
+        }
+    }
+
     pub(super) fn ticks_a_file(&mut self, at: usize) {
         if let Some(adding) = &mut self.adding {
             let tree = Arc::clone(&adding.tree);
@@ -309,7 +330,7 @@ impl FetchApp {
     }
 
     pub fn goes_to_folder(&self, adding: &Adding, looked: &Looked, usual: &Path) -> Destination {
-        if let Some(folder) = &adding.chosen {
+        if let Some(folder) = looked.folder.as_ref().or(adding.chosen.as_ref()) {
             return Destination::only(folder.clone());
         }
 

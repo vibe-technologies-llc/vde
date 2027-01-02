@@ -10,6 +10,7 @@ mod local;
 mod merkle;
 pub(crate) mod metainfo;
 mod pipe;
+mod program;
 mod sums;
 mod swarm;
 mod tracker;

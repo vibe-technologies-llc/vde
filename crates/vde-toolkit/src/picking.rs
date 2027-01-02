@@ -372,8 +372,8 @@ impl<M> Listed<M> {
             return None;
         }
 
-        match (self.made)(at) {
-            Element::Branch(branch, _) => Some(*branch),
+        match (self.made)(at).bare() {
+            Element::Branch(branch, _) => Some((**branch).clone()),
             _ => None,
         }
     }

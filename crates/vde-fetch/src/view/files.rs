@@ -2,14 +2,18 @@ use std::{collections::HashSet, path::PathBuf, rc::Rc, sync::Arc};
 
 use vde_programs::{DrawnIcons, Kinds, WantedIcon};
 use vde_toolkit::{
-    Area, Branch, Element, Many, Ticked, Tone,
-    widgets::{Size, named},
+    Area, Branch, Drawn, Element, Many, Ticked, Tone,
+    widgets::{Ink, Rect, Size, named},
 };
-use vde_words::sized;
+use vde_words::{common, sized};
 
 use super::{
-    parts::{View, pictured, small, text},
-    table::ROW,
+    has_room,
+    parts::{
+        BESIDE, INSIDE, QuietHead, View, colour_of, draw_a_rail, line, part_of, percent_of,
+        pictured, quiet_heads, small, text,
+    },
+    table::TALL as ROW,
 };
 use crate::{
     app::{FetchApp, Message, kind_of},
@@ -18,8 +22,11 @@ use crate::{
     words,
 };
 
+const PROGRESS: f32 = 154.0;
+const SIZE: f32 = 114.0;
 const PICTURE: u32 = 18;
 const TALL: f32 = 26.0;
+const PAST_THE_ROW: f32 = 2.0;
 
 struct Listed {
     tree: Rc<Tree>,
@@ -28,6 +35,13 @@ struct Listed {
     unfolded: HashSet<PathBuf>,
     icons: Rc<DrawnIcons>,
     kinds: Arc<Kinds>,
+    columns: Option<Columns>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Columns {
+    progress: Option<f32>,
+    size: f32,
 }
 
 impl Listed {
@@ -44,7 +58,7 @@ impl Listed {
         let size = if ticked == Ticked::Partly {
             let wanted = self.tree.wanted_of(node, &self.files);
 
-            words::part_of(sized(wanted), sized(node.size))
+            part_of(wanted, node.size)
         } else {
             sized(node.size)
         };
@@ -53,6 +67,15 @@ impl Listed {
             Tone::Faint
         } else {
             Tone::Plain
+        };
+        let done = self.tree.done_of(node, &self.files);
+        let wanted = self.tree.wanted_of(node, &self.files);
+
+        let share = (wanted > 0).then_some(done as f32 / wanted as f32);
+
+        let end = match self.columns {
+            Some(columns) => amounts(columns, share, size, tone),
+            None => small(size, Tone::Faint),
         };
         let kind = kind_of(&self.kinds, &node.name, node.is_folder);
         let is_unfolded = self.unfolded.contains(&node.path);
@@ -80,13 +103,99 @@ impl Listed {
                         text(&node.name, Size::Plain, tone, false),
                     )
                 }),
-                small(size, Tone::Faint),
+                end,
             ],
         )
     }
 }
 
+fn amounts(columns: Columns, share: Option<f32>, size: String, tone: Tone) -> View {
+    const RAIL: f32 = 84.0;
+    const AFTER: f32 = 10.0;
+
+    let told = share.map(percent_of);
+    let said = [told.clone().unwrap_or_default(), size.clone()].join(" ");
+
+    Element::Drawn(Drawn {
+        wide: Some(columns.size + columns.progress.map_or(-INSIDE, |wide| wide - 2.0 * INSIDE)),
+        tall: TALL,
+        draw: Rc::new(move |rect, on| {
+            let wear = *on.wear;
+            let size_from = rect.right() - on.of(columns.size - INSIDE);
+            let cell = Rect {
+                x: size_from,
+                width: on.of(columns.size - INSIDE),
+                ..rect
+            };
+
+            on.right(cell, &size, Ink::of(colour_of(tone, &wear), wear.ground));
+
+            let Some((share, told)) = share.zip(told.as_ref()).filter(|_| size_from > rect.x)
+            else {
+                return;
+            };
+            let rail = Rect {
+                width: on.of(RAIL),
+                ..rect
+            };
+            let after = rail.right() + on.of(AFTER);
+
+            draw_a_rail(share, rail, wear.accent, on);
+            on.left(
+                Rect {
+                    x: after,
+                    width: (size_from - after).max(0.0),
+                    ..rect
+                },
+                told,
+                Ink::of(wear.faint, wear.ground).small(),
+            );
+        }),
+    })
+    .spoken(said)
+}
+
+pub fn table(app: &FetchApp, tree: Rc<Tree>, files: Arc<[Held]>) -> View {
+    const ROOM_FOR_THE_PROGRESS: f32 = 560.0;
+
+    let columns = Columns {
+        progress: has_room(app, ROOM_FOR_THE_PROGRESS).then_some(PROGRESS * app.grown()),
+        size: SIZE * app.grown(),
+    };
+    let mut heads = vec![QuietHead::of(common::name(), None, false)];
+
+    heads.extend(
+        columns
+            .progress
+            .map(|wide| QuietHead::of(words::progress(), Some(wide), false)),
+    );
+    heads.push(QuietHead::of(words::size(), Some(columns.size), true));
+
+    let number = app.opened.unwrap_or_default();
+
+    Element::stacked(vec![
+        quiet_heads(heads),
+        line(),
+        Element::scrolled(
+            format!("files of {number}"),
+            Element::around(
+                BESIDE - PAST_THE_ROW,
+                4.0,
+                listed(app, (tree, files), Some(columns)),
+            ),
+        ),
+    ])
+}
+
 pub fn rows(app: &FetchApp, tree: Rc<Tree>, files: Arc<[Held]>) -> View {
+    listed(app, (tree, files), None)
+}
+
+fn listed(
+    app: &FetchApp,
+    (tree, files): (Rc<Tree>, Arc<[Held]>),
+    columns: Option<Columns>,
+) -> View {
     let listed = Rc::new(Listed {
         rows: tree.shown(&app.unfolded),
         tree,
@@ -94,6 +203,7 @@ pub fn rows(app: &FetchApp, tree: Rc<Tree>, files: Arc<[Held]>) -> View {
         unfolded: app.unfolded.clone(),
         icons: Rc::clone(&app.icons),
         kinds: Arc::clone(&app.kinds),
+        columns,
     });
     let kept = Rc::clone(&listed);
 

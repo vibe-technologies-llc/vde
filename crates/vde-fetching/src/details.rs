@@ -32,6 +32,13 @@ pub struct Connection {
 pub struct WorkedPart {
     pub at: u64,
     pub until: u64,
+    pub by: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pace {
+    pub down: u64,
+    pub up: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,11 +64,21 @@ pub struct SharedFile {
     pub priority: Priority,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Peer {
+    pub address: SocketAddr,
+    pub program: String,
+    pub part_held: f32,
+    pub down: u64,
+    pub up: u64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Swarm {
     pub known_people: u32,
     pub people_with_everything: u32,
     pub sent: u64,
+    pub peers: Vec<Peer>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -74,6 +91,7 @@ pub struct Details {
     pub worked_parts: Vec<WorkedPart>,
     pub connections: Vec<Connection>,
     pub speed: SpeedOverTime,
+    pub last_minute: Vec<Pace>,
     pub checksum: ChecksumState,
     pub limits: DownloadLimits,
     pub files: Arc<[SharedFile]>,

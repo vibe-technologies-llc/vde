@@ -19,11 +19,12 @@ use smol::{
 
 use crate::{
     Address, CannotStart, ChecksumState, ClashAnswer, Details, Download, DownloadLimits, Event,
-    Found, Hour, Id, Inquiry, Leftover, Limits, Order, Priority, Reason, Setup, SharedFile, SignIn,
-    Snapshot, Source, Start, State, Waiting,
+    Found, Hour, Id, Inquiry, Leftover, Limits, Order, Pace, Priority, Reason, Setup, SharedFile,
+    SignIn, Snapshot, Source, Start, State, Waiting,
     disk::{Journal, forget_unfinished, settle_all},
     haul::{self, Facts, Job, Outcome, is_passing},
     http::{Client, Crew, Halt, Manners, ProxyTable},
+    lately::Lately,
     list::{self, Kept, Stage, Store},
     names::safe_name,
     progress::Progress,
@@ -39,6 +40,7 @@ const LOOKS_AT_THE_CLOCK: Duration = Duration::from_secs(20);
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 const LAST_WORDS: Duration = Duration::from_secs(10);
 const LINES_KEPT: Duration = Duration::from_secs(21);
+const AN_HOUR: Duration = Duration::from_secs(3600);
 const WORKERS: usize = 3;
 
 pub(crate) enum Command {
@@ -74,6 +76,7 @@ pub(crate) struct Shared {
     limits: Mutex<Limits>,
     snapshot: Mutex<Arc<Snapshot>>,
     shown: Mutex<HashMap<Id, Arc<Shown>>>,
+    lately: Mutex<Lately>,
     messages: Sender<Message>,
 }
 
@@ -170,6 +173,10 @@ impl Shared {
         self.snapshot.lock().clone()
     }
 
+    pub(crate) fn paces(&self, long: Duration, count: usize) -> Vec<Pace> {
+        self.lately.lock().paces(Instant::now(), long, count)
+    }
+
     pub(crate) fn details(&self, id: Id) -> Option<Details> {
         let shown = self.shown.lock().get(&id)?.clone();
         let sight = shown.progress.sight();
@@ -199,6 +206,7 @@ impl Shared {
                 .map(|sight| sight.connections.clone())
                 .unwrap_or_default(),
             speed: shown.progress.speed_over_time(),
+            last_minute: shown.progress.last_minute(),
             checksum,
             limits: about.limits,
             files: sight
@@ -218,6 +226,7 @@ pub(crate) fn start(setup: Setup) -> Result<(Arc<Shared>, JoinHandle<()>), Canno
         limits: Mutex::new(setup.limits.clone()),
         snapshot: Mutex::default(),
         shown: Mutex::default(),
+        lately: Mutex::new(Lately::keeping(AN_HOUR)),
         messages: told,
     });
     let crew: Crew = Arc::new(Executor::new());
@@ -1282,6 +1291,7 @@ impl Keeper {
         self.revision += 1;
         self.is_changed = false;
         self.shown_at = Instant::now();
+        self.shared.lately.lock().notes(self.shown_at, (down, up));
         *self.shared.snapshot.lock() = Arc::new(Snapshot {
             downloads: self
                 .entries

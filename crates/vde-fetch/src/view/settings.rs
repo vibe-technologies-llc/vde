@@ -91,7 +91,7 @@ pub fn settings(app: &FetchApp) -> View {
                     words::speed_limits_about(),
                     Setting::Press {
                         text: vde_words::common::open().to_owned(),
-                        means: Some(Message::Goes(Place::Limits)),
+                        means: Some(Message::Goes(Place::Speed)),
                     },
                 ),
             ]),

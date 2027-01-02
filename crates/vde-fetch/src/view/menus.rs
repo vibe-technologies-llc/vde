@@ -1,27 +1,31 @@
+use vde_core::{Chord, Key, Modifiers};
 use vde_toolkit::{
-    Menus,
+    Menus, OwnAsked,
     widgets::{Entry, Icon},
 };
 use vde_words::common;
 
 use super::parts::{entry, menu_of};
 use crate::{
-    app::{FetchApp, Message, commands},
+    app::{FetchApp, Message, Place, commands},
     fetches::Stand,
     words,
 };
 
 pub fn of_what_is_chosen(app: &FetchApp) -> Menus<Message> {
+    menu_of(acts(app, app.opened.is_some()))
+}
+
+pub fn of_the_opened(app: &FetchApp) -> Menus<Message> {
+    menu_of(acts(app, true))
+}
+
+fn acts(app: &FetchApp, is_opened: bool) -> Vec<Vec<Entry<Message>>> {
     let chosen = app.chosen_downloads();
     let is_one = chosen.len() == 1;
     let are_finished = !chosen.is_empty() && chosen.iter().all(|one| one.stand.is_finished());
 
     let needs_a_sign_in = is_one && matches!(chosen[0].stand, Stand::NeedsSignIn { .. });
-
-    let on = |icon, text: &str, means, chord: vde_core::Chord| Entry {
-        chords: vec![chord.to_string()],
-        ..entry(icon, text, means)
-    };
     let mut first = Vec::new();
 
     if needs_a_sign_in {
@@ -29,28 +33,26 @@ pub fn of_what_is_chosen(app: &FetchApp) -> Menus<Message> {
     }
 
     if are_finished {
-        first.push(entry(Icon::Open, common::open(), Message::Opens));
+        first.push(with_a_key(
+            entry(Icon::Open, common::open(), Message::Opens),
+            &Chord::new(Modifiers::NONE, Key::Enter),
+        ));
     }
 
     if app.goes_on_next() {
         let has_failed = chosen.iter().all(|one| one.stand.has_failed());
 
-        first.push(if has_failed {
-            on(
-                Icon::Restart,
-                words::retry(),
-                Message::GoesOn,
-                commands::PAUSE,
-            )
+        let goes_on = if has_failed {
+            entry(Icon::Restart, words::retry(), Message::GoesOn)
         } else {
-            on(Icon::Play, words::go_on(), Message::GoesOn, commands::PAUSE)
-        });
+            entry(Icon::Play, words::go_on(), Message::GoesOn)
+        };
+
+        first.push(with_a_key(goes_on, &commands::PAUSE));
     } else if app.can_be_paused_or_go_on() {
-        first.push(on(
-            Icon::Pause,
-            words::pause(),
-            Message::Pauses,
-            commands::PAUSE,
+        first.push(with_a_key(
+            entry(Icon::Pause, words::pause(), Message::Pauses),
+            &commands::PAUSE,
         ));
     }
 
@@ -59,45 +61,41 @@ pub fn of_what_is_chosen(app: &FetchApp) -> Menus<Message> {
     }
 
     if app.can_be_limited() {
-        first.push(entry(
-            Icon::Gauge,
-            words::speed_limit_of(),
-            Message::AsksForALimit,
-        ));
+        first.push(Entry {
+            chords: vec![Entry::<Message>::LEADS_ON.to_owned()],
+            ..entry(Icon::Gauge, words::speed_limit(), Message::OffersLimits)
+        });
     }
 
-    if app.is_any_limited() {
-        first.push(entry(
-            Icon::Undo,
-            words::remove_speed_limit(),
-            Message::RemovesTheLimits,
-        ));
-    }
-
-    let mut second = vec![on(
-        Icon::Copy,
-        words::copy_link(),
-        Message::CopiesTheLink,
-        commands::COPY_LINK,
+    let mut second = vec![with_a_key(
+        entry(Icon::Copy, words::copy_link(), Message::CopiesTheLink),
+        &commands::COPY_LINK,
     )];
 
     if is_one {
-        second.extend([
-            entry(Icon::FolderOpen, words::show_in_folder(), Message::Shows),
-            on(
-                Icon::Info,
-                words::details(),
-                Message::TellsDetails,
-                commands::DETAILS,
-            ),
-        ]);
+        second.push(entry(
+            Icon::FolderOpen,
+            words::show_in_folder(),
+            Message::Shows,
+        ));
     }
 
-    let mut third = vec![on(
-        Icon::Close,
-        words::remove(),
-        Message::Removes,
-        commands::REMOVE,
+    if is_one && !is_opened {
+        second.push(with_a_key(
+            entry(Icon::Info, words::details(), Message::TellsDetails),
+            &commands::DETAILS,
+        ));
+    }
+
+    let (sign, name) = if are_finished {
+        (Icon::Close, words::remove_from_list())
+    } else {
+        (Icon::Trash, words::remove())
+    };
+
+    let mut third = vec![with_a_key(
+        entry(sign, name, Message::Removes),
+        &commands::REMOVE,
     )];
 
     if are_finished {
@@ -106,43 +104,110 @@ pub fn of_what_is_chosen(app: &FetchApp) -> Menus<Message> {
             words::move_to_trash(),
             Message::BinsTheFiles,
         ));
-    } else {
-        third[0].icon = Icon::Trash;
     }
 
-    menu_of(vec![first, second, third])
+    vec![first, second, third]
+}
+
+pub fn limits_of_what_is_chosen(app: &FetchApp) -> Vec<Vec<Entry<Message>>> {
+    const OFTEN_WANTED: [u32; 5] = [0, 100, 50, 20, 5];
+
+    let set = app.shared_limit();
+    let is_another = set.is_some_and(|set| !OFTEN_WANTED.contains(&set));
+    let sign_if = |is_set| if is_set { Icon::Check } else { Icon::Blank };
+
+    let often_wanted = OFTEN_WANTED
+        .into_iter()
+        .map(|limit| {
+            entry(
+                sign_if(set == Some(limit)),
+                told_as_a_limit(limit),
+                Message::LimitsTo(limit),
+            )
+        })
+        .collect();
+    let custom = match set.filter(|_| is_another) {
+        Some(set) => format!("{} {}", words::custom(), told_as_a_limit(set)),
+        None => words::custom().to_owned(),
+    };
+
+    vec![
+        often_wanted,
+        vec![entry(sign_if(is_another), custom, Message::AsksForALimit)],
+    ]
+}
+
+pub fn told_as_a_limit(limit: u32) -> String {
+    if limit == 0 {
+        words::unlimited().to_owned()
+    } else {
+        words::megabytes_by_second(limit)
+    }
 }
 
 pub fn of_the_list(app: &FetchApp) -> Menus<Message> {
-    let mut all = vec![vec![
-        Entry {
-            chords: vec![commands::ADD.to_string()],
-            ..entry(Icon::Plus, words::add(), Message::Adds)
-        },
-        Entry {
-            chords: vec![commands::PASTE.to_string()],
-            ..entry(Icon::Paste, common::paste(), Message::Pastes)
-        },
-    ]];
+    menu_of(vec![adds(), all_at_once(app)])
+}
 
-    if app.can_be_paused_or_go_on() {
-        let goes_on = app.goes_on_next();
+pub fn of_all(app: &FetchApp) -> Menus<Message> {
+    menu_of(vec![
+        vec![pastes()],
+        all_at_once(app),
+        vec![
+            entry(
+                Icon::Gauge,
+                words::speed_limits(),
+                Message::Goes(Place::Speed),
+            ),
+            entry(
+                Icon::Settings,
+                common::settings(),
+                Message::Own(OwnAsked::Open),
+            ),
+        ],
+    ])
+}
 
-        all.push(vec![if goes_on {
-            entry(Icon::Play, words::go_on_all(), Message::GoesOn)
-        } else {
-            entry(Icon::Pause, words::pause_all(), Message::Pauses)
-        }]);
+fn adds() -> Vec<Entry<Message>> {
+    vec![
+        with_a_key(
+            entry(Icon::Plus, words::add(), Message::Adds),
+            &commands::ADD,
+        ),
+        pastes(),
+    ]
+}
+
+fn pastes() -> Entry<Message> {
+    with_a_key(
+        entry(Icon::Paste, common::paste(), Message::Pastes),
+        &commands::PASTE,
+    )
+}
+
+fn all_at_once(app: &FetchApp) -> Vec<Entry<Message>> {
+    let pauses = app
+        .can_all_be_paused()
+        .then(|| entry(Icon::Pause, words::pause_all(), Message::PausesAll));
+    let goes_on = app
+        .can_all_go_on()
+        .then(|| entry(Icon::Play, words::go_on_all(), Message::GoesOnAll));
+
+    pauses.into_iter().chain(goes_on).collect()
+}
+
+fn with_a_key(entry: Entry<Message>, chord: &Chord) -> Entry<Message> {
+    Entry {
+        chords: vec![chord.to_string()],
+        ..entry
     }
-
-    menu_of(all)
 }
 
 #[cfg(test)]
 mod tests {
-    use vde_toolkit::{App, Desk, Pick};
+    use vde_toolkit::{App, Desk, Pick, widgets::Icon};
 
-    use super::of_what_is_chosen;
+    use super::{limits_of_what_is_chosen, of_what_is_chosen};
     use crate::{
         app::{FetchApp, Message},
         fetches::Speeds,
@@ -158,26 +223,46 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_of_rows_offers_a_limit_and_to_remove_it_only_where_one_is() {
+    fn a_limit_is_offered_for_what_can_still_be_limited_and_the_one_that_is_set_is_ticked() {
         let mut downloads = usual();
 
-        downloads[1].limits = Speeds { down: 2, up: 0 };
+        downloads[1].limits = Speeds { down: 50, up: 0 };
+        downloads[2].limits = Speeds { down: 7, up: 0 };
 
         let (mut app, _) = app_with(told(downloads));
         let mut desk = Desk::default();
 
-        app.begin(&mut desk);
-        app.update(Message::Picked(Pick::Only(0)), &mut desk);
+        let ticked = |app: &FetchApp| {
+            limits_of_what_is_chosen(app)
+                .into_iter()
+                .flatten()
+                .filter(|entry| entry.icon == Icon::Check)
+                .map(|entry| entry.text.replace('\u{a0}', " "))
+                .collect::<Vec<_>>()
+        };
 
-        assert!(offered(&app).contains(&"Speed limit…".to_owned()));
-        assert!(!offered(&app).contains(&"Remove limit".to_owned()));
+        vde_words::settle(Some(vde_words::Language::English));
+        app.begin(&mut desk);
+        app.update(Message::Picked(Pick::Only(1)), &mut desk);
+
+        assert!(offered(&app).contains(&"Speed limit".to_owned()));
+        assert_eq!(ticked(&app), ["Unlimited"]);
+
+        app.update(Message::Picked(Pick::Only(2)), &mut desk);
+
+        assert_eq!(ticked(&app), ["50 MB/s"]);
+
+        app.update(Message::Picked(Pick::Only(3)), &mut desk);
+
+        assert_eq!(ticked(&app), ["Custom… 7 MB/s"]);
 
         app.update(Message::Picked(Pick::UpTo(1)), &mut desk);
 
-        assert!(offered(&app).contains(&"Remove limit".to_owned()));
+        assert!(ticked(&app).is_empty());
 
-        app.update(Message::Picked(Pick::Only(6)), &mut desk);
+        app.update(Message::Picked(Pick::Only(10)), &mut desk);
 
-        assert!(!offered(&app).contains(&"Speed limit…".to_owned()));
+        assert!(offered(&app).contains(&"Remove from list".to_owned()));
+        assert!(!offered(&app).contains(&"Speed limit".to_owned()));
     }
 }

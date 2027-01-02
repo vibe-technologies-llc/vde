@@ -25,6 +25,7 @@ use super::{
     merkle::Sum,
     metainfo::{BLOCK, Metainfo},
     pipe::{Met, Reader, Writer},
+    program::program_of,
     sums::{Chunk, Sums, Verdict},
     web_seed::WebSeeds,
     words::{self, HashAsk, INFO_PART, OUR_INFO, OUR_PEOPLE, PIECE_HEAD, Ways, Word},
@@ -77,6 +78,7 @@ pub(crate) struct Swarm {
 
 pub(crate) struct Peer {
     address: SocketAddr,
+    id: [u8; 20],
     is_ours: bool,
     is_encrypted: bool,
     speaks_second: bool,
@@ -131,6 +133,7 @@ impl Peer {
         (
             Self {
                 address,
+                id: met.their_id,
                 is_ours,
                 is_encrypted: met.is_encrypted,
                 speaks_second: metainfo.identity.short_second() == Some(met.info_hash),
@@ -167,6 +170,20 @@ impl Peer {
 
     fn say(&self, words: Vec<u8>) {
         let _ = self.orders.try_send(Say::Words(words));
+    }
+
+    fn seen(&self, pieces: u32) -> crate::Peer {
+        let held = self.has.lock().ones();
+        let program = program_of(self.ways.lock().program.as_deref(), &self.id);
+        let pace = self.pace.lock();
+
+        crate::Peer {
+            address: self.address,
+            program,
+            part_held: held as f32 / pieces.max(1) as f32,
+            down: pace.down_speed as u64,
+            up: pace.up_speed as u64,
+        }
     }
 
     fn leave(&self) {
@@ -1111,6 +1128,7 @@ impl Seen for Swarm {
                 .map(|(piece, got)| WorkedPart {
                     at: shown_from(piece, got),
                     until: shown_until(piece),
+                    by: None,
                 })
                 .collect();
 
@@ -1148,6 +1166,7 @@ impl Seen for Swarm {
 
         connections.extend(self.web_seeds.connections());
 
+        let pieces = self.metainfo.piece_count();
         let with_everything = peers
             .iter()
             .filter(|peer| peer.has.lock().is_full())
@@ -1163,6 +1182,7 @@ impl Seen for Swarm {
                 people_with_everything: with_everything
                     .max(self.crowd.with_everything.load(Ordering::Relaxed)),
                 sent: self.progress.up.load(Ordering::Relaxed),
+                peers: peers.iter().map(|peer| peer.seen(pieces)).collect(),
             }),
         }
     }

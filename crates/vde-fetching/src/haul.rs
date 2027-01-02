@@ -2137,13 +2137,28 @@ async fn finish(haul: &Arc<Haul>, followed: Option<Followed>) -> Outcome {
 
 impl Seen for Haul {
     fn sight(&self) -> Sight {
+        let (numbers, connections): (Vec<u32>, Vec<Connection>) = self
+            .hands
+            .lock()
+            .iter()
+            .map(|hand| {
+                let connection = Connection {
+                    loaded: hand.sight.loaded.load(Ordering::Relaxed),
+                    ..hand.sight.connection.lock().clone()
+                };
+
+                (hand.number, connection)
+            })
+            .unzip();
         let parts = self.parts.lock();
+
         let worked = parts
             .taken()
             .iter()
             .map(|taken| WorkedPart {
                 at: taken.at,
                 until: taken.end.min(parts.size().unwrap_or(taken.at)),
+                by: numbers.iter().position(|number| *number == taken.hand),
             })
             .collect();
         let finished = parts.finished().ranges().to_vec();
@@ -2153,15 +2168,7 @@ impl Seen for Haul {
         Sight {
             finished,
             worked,
-            connections: self
-                .hands
-                .lock()
-                .iter()
-                .map(|hand| Connection {
-                    loaded: hand.sight.loaded.load(Ordering::Relaxed),
-                    ..hand.sight.connection.lock().clone()
-                })
-                .collect(),
+            connections,
             files: None,
             swarm: None,
         }

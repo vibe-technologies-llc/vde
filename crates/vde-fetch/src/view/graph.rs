@@ -1,144 +1,100 @@
 use std::rc::Rc;
 
-use vde_core::Rgb;
 use vde_toolkit::{
     Drawn, Element,
-    widgets::{Rect, Sketch, mixed},
+    soft_graph::{Curve, Kept, SoftGraph, draw},
+    widgets::{Ink, Rect},
 };
 
 use super::parts::View;
+use crate::{fetches::Pace, words};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Column {
-    top: f32,
-    bottom: f32,
-}
+pub fn of(
+    paces: &[Pace],
+    (tall, rows, grown): (f32, u8, f32),
+    (ago, kept): (&'static str, Kept),
+) -> View {
+    const SEEN: f32 = 0.35;
+    const BELOW: f32 = 18.0;
 
-pub fn of(speeds: Vec<u64>, tall: f32) -> View {
-    const BELOW: f32 = 0.13;
+    let last = paces.len().saturating_sub(1).max(1) as f32;
+    let curve_of = |of: fn(&Pace) -> u64| {
+        Curve::through(
+            paces
+                .iter()
+                .enumerate()
+                .map(|(at, pace)| (at as f32 / last, of(pace) as f32)),
+        )
+    };
 
-    Element::Drawn(Drawn {
+    let curve = curve_of(|pace| pace.down);
+    let under = curve_of(|pace| pace.up);
+
+    let graph = SoftGraph {
+        most: scale_for(curve.highest().max(under.highest())),
+        under: (under.highest() > 0.0).then_some(under),
+        curve,
+        ..SoftGraph::default()
+    };
+
+    let drawn = Element::Drawn(Drawn {
         wide: None,
         tall,
         draw: Rc::new(move |rect, on| {
-            let below = mixed(on.wear.ground, on.wear.accent, BELOW);
+            let (line, thin) = (on.wear.line, on.thin());
 
-            draw(&speeds, rect, below, on);
+            for at in 1..rows {
+                let y = rect.y + rect.height * f32::from(at) / f32::from(rows);
+
+                on.faded(
+                    Rect::new(rect.x, y.round(), rect.width, thin),
+                    line,
+                    SEEN,
+                    0.0,
+                );
+            }
+
+            draw(&graph, rect, &kept, on);
         }),
-    })
+    });
+    let times = Element::Drawn(Drawn {
+        wide: None,
+        tall: BELOW * grown,
+        draw: Rc::new(move |rect, on| {
+            let ink = Ink::of(on.wear.faint, on.wear.ground).small();
+
+            on.left(rect, ago, ink);
+            on.right(rect, words::now(), ink);
+        }),
+    });
+
+    Element::stacked(vec![drawn, Element::gap(5.0), times])
 }
 
-fn draw(speeds: &[u64], rect: Rect, below: Rgb, on: &mut Sketch<'_>) {
-    const THICK: f32 = 1.5;
-    const ROOM_ABOVE: f32 = 1.12;
+pub fn scale_for(highest: f32) -> f32 {
+    const STEPS: [f32; 8] = [1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0];
+    const ROOM_ABOVE: f32 = 1.25;
 
-    let most = speeds.iter().copied().max().unwrap_or_default() as f32 * ROOM_ABOVE;
+    let wanted = (highest * ROOM_ABOVE).max(1.0);
+    let ten = 10_f32.powf(wanted.log10().floor());
 
-    if speeds.len() < 2 || most <= 0.0 {
-        return;
-    }
-
-    let thick = on.of(THICK).max(1.0);
-    let columns = rect.width.floor() as usize;
-
-    let height_at = |at: usize| {
-        let share = value_at(speeds, at as f32 / columns.max(1) as f32) / most;
-
-        rect.bottom() - thick / 2.0 - (rect.height - thick) * share
-    };
-    let column_at = |at: usize| {
-        let (before, after) = (height_at(at), height_at(at + 1));
-
-        Column {
-            top: in_quarters(before.min(after) - thick / 2.0),
-            bottom: in_quarters(before.max(after) + thick / 2.0),
-        }
-    };
-    let mut from = 0;
-
-    while from < columns {
-        let column = column_at(from);
-        let until = (from + 1..columns)
-            .find(|at| column_at(*at) != column)
-            .unwrap_or(columns);
-        let stripe = Rect {
-            x: rect.x.round() + from as f32,
-            width: (until - from) as f32,
-            ..rect
-        };
-
-        on.fill(
-            Rect {
-                y: column.bottom.floor(),
-                height: (rect.bottom() - column.bottom.floor()).max(0.0),
-                ..stripe
-            },
-            below,
-            0.0,
-        );
-        draw_a_stripe(column, stripe, on);
-        from = until;
-    }
-}
-
-fn draw_a_stripe(Column { top, bottom }: Column, stripe: Rect, on: &mut Sketch<'_>) {
-    let accent = on.wear.accent;
-    let (first, last) = (top.ceil(), bottom.floor());
-
-    let pieces = [
-        (top.floor(), 1.0, first - top),
-        (first, last - first, 1.0),
-        (last, 1.0, bottom - last),
-    ];
-
-    for (y, height, covered) in pieces {
-        if height > 0.0 && covered > 0.0 {
-            on.faded(
-                Rect {
-                    y,
-                    height,
-                    ..stripe
-                },
-                accent,
-                covered,
-                0.0,
-            );
-        }
-    }
-}
-
-fn in_quarters(at: f32) -> f32 {
-    const PARTS: f32 = 4.0;
-
-    (at * PARTS).round() / PARTS
-}
-
-fn value_at(speeds: &[u64], share: f32) -> f32 {
-    let at = share.clamp(0.0, 1.0) * (speeds.len() - 1) as f32;
-    let before = (at as usize).min(speeds.len() - 2);
-
-    let (one, other) = (speeds[before] as f32, speeds[before + 1] as f32);
-    let rest = at - before as f32;
-
-    one + (other - one) * rest * rest * (3.0 - 2.0 * rest)
+    STEPS
+        .into_iter()
+        .map(|step| step * ten)
+        .find(|step| *step >= wanted)
+        .unwrap_or(ten * 10.0)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::value_at;
+    use super::scale_for;
 
     #[test]
-    fn a_curve_passes_through_every_speed_and_never_over_or_under_two_neighbours() {
-        let speeds = [0, 100, 40];
-
-        assert_eq!(value_at(&speeds, 0.0), 0.0);
-        assert_eq!(value_at(&speeds, 0.5), 100.0);
-        assert_eq!(value_at(&speeds, 1.0), 40.0);
-
-        for step in 0..=100 {
-            let value = value_at(&speeds, 0.5 + step as f32 / 200.0);
-
-            assert!((40.0..=100.0).contains(&value));
-        }
+    fn a_scale_has_some_room_above_and_stays_while_the_speed_hardly_changes() {
+        assert_eq!(scale_for(0.0), 1.0);
+        assert_eq!(scale_for(262e6), 400e6);
+        assert_eq!(scale_for(310e6), 400e6);
+        assert_eq!(scale_for(330e6), 500e6);
+        assert_eq!(scale_for(990.0), 1500.0);
     }
 }

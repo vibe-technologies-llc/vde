@@ -236,6 +236,8 @@ thin rails, and lie flat.
 - **A switch that asks a service first** (`Awaited`) stands where it is wished at once, with a busy sign before it (in the dot of a tile) and a word: "Turning on…". Then
   the truth takes its place. Where it fails, or nothing comes for 10 seconds (60 for a VPN), it goes back and the reason is said on its page or in its row. A tile says "Not turned on", with
   the reason in its hint. No page keeps such a state by hand.
+- **What fills up** (`view/blocks.rs` of `vde-fetch`) is a map of blocks of 13 with 2 between, in the order of the file: `raised` what is missing, 78 % of the accent what is there, `text` where it is
+  being filled just now. It is grey while it is paused. The server that is pointed at below it lights the blocks it will fill.
 - **A list that is an order**, such as what waits to be downloaded, is put in another by dragging a row (`shuffled` around an `Element::Area` in an `Element::Many`). The row moves up and down only, the others make
   room, and its menu and Alt with the arrows do the same.
 - **A box to tick** (`Element::Tick`) is for what is chosen now and done later, such as the files to unpack. It is ticked, not, or partly where only
@@ -300,7 +302,7 @@ thin rails, and lie flat.
   and Enter does what the filled button does. A leaf beside what was pressed stays one.
 - **A dialog that makes something** has a heading in place of a bar (`App::heading_of_the_dialog`): the picture of what is made, 32, its title in bold and a
   quiet second line. It is `raised`, as tall on every part, and its parts are named in full width below the heading. Beside its answers, on the left, one quiet
-  line sums up what is chosen on the parts that are not in sight. What is wrong stands there as well, in `danger`.
+  line sums up what is chosen on the parts that are not in sight (`OnTheFoot::Said`). What is wrong stands there as well, in `danger`.
 - **A few names of one or two syllables to choose one from** are tiles of 32 that share the width, 6 apart (`Element::Tiles`). One line below them says what the chosen one is good for.
 - **What cannot be had with what else is chosen** stays where it is, drawn half way to the ground, and its second line says why (`Element::off`). It is no stop for
   the keys. Where a whole part cannot be had it says so in its middle, and offers what can.

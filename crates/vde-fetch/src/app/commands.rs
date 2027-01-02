@@ -28,14 +28,15 @@ impl FetchApp {
                     .on(Chord::new(Modifiers::NONE, Key::Escape)),
                 Command::new(Icon::Plus, words::add(), Message::Adds).on(ADD),
                 Command::new(Icon::Paste, common::paste(), Message::Pastes).on(PASTE),
+                Command::new(Icon::Search, common::search(), Message::Search).on(SEARCH),
                 Command::new(
                     Icon::Gauge,
                     words::speed_limits(),
-                    Message::Goes(Place::Limits),
+                    Message::Goes(Place::Speed),
                 ),
             ]);
 
-            if self.place != Place::Limits {
+            if self.place != Place::Speed {
                 all.extend(self.commands_of_the_list());
             }
         }
@@ -45,10 +46,9 @@ impl FetchApp {
     }
 
     fn commands_of_the_list(&self) -> Vec<Command<Message>> {
-        let mut all =
-            vec![Command::new(Icon::Search, common::search(), Message::Search).on(SEARCH)];
+        let mut all = Vec::new();
 
-        if self.chosen.is_empty() {
+        if self.chosen_downloads().is_empty() {
             return all;
         }
 
@@ -65,7 +65,7 @@ impl FetchApp {
         if self.can_be_limited() {
             all.push(Command::new(
                 Icon::Gauge,
-                words::speed_limit_of(),
+                words::speed_limit(),
                 Message::AsksForALimit,
             ));
         }
@@ -75,7 +75,7 @@ impl FetchApp {
             Command::new(Icon::Trash, words::remove(), Message::Removes).on(REMOVE),
         ]);
 
-        if self.only_chosen().is_some() {
+        if self.only_chosen().is_some() && self.opened.is_none() {
             all.extend([
                 Command::new(Icon::Info, words::details(), Message::TellsDetails).on(DETAILS),
                 Command::new(Icon::Above, common::move_up(), Message::Moves(-1)).on(UP),

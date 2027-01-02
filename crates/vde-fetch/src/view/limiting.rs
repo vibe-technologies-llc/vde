@@ -2,8 +2,8 @@ use vde_toolkit::{Button, Dialog, Element, Tone, widgets::Icon};
 use vde_words::common;
 
 use super::{
-    limits::{megabytes, row, unless_limited},
     parts::{View, main_button, small},
+    speed::{megabytes, row},
 };
 use crate::{
     app::{FetchApp, Limiting, Message},
@@ -20,19 +20,11 @@ pub fn dialog(app: &FetchApp, limiting: &Limiting) -> Dialog<Message> {
     };
     let mut all = vec![
         small(about, Tone::Faint),
-        speed(
-            words::download_speed(),
-            limiting.down(),
-            Message::LimitsDownload,
-        ),
+        speed(words::download(), limiting.down(), Message::LimitsDownload),
     ];
 
     if limiting.sends {
-        all.extend([speed(
-            words::upload_speed(),
-            limiting.up(),
-            Message::LimitsUpload,
-        )]);
+        all.extend([speed(words::upload(), limiting.up(), Message::LimitsUpload)]);
     }
 
     let is_limited = limiting
@@ -47,7 +39,7 @@ pub fn dialog(app: &FetchApp, limiting: &Limiting) -> Dialog<Message> {
             is_main: false,
             means: is_limited.then_some(Message::RemovesTheLimits),
         }),
-        main_button(common::close(), None, Some(Message::PutsAway)),
+        main_button(common::close(), Some(Message::PutsAway)),
     ])]);
 
     Dialog {
@@ -61,7 +53,11 @@ pub fn dialog(app: &FetchApp, limiting: &Limiting) -> Dialog<Message> {
 }
 
 fn speed(name: &str, value: Option<u32>, means: fn(u32) -> Message) -> View {
-    let about = value.map_or(words::not_the_same(), unless_limited);
+    let number = row(name, megabytes(value.unwrap_or_default()), means);
 
-    row((name, about), megabytes(value.unwrap_or_default()), means)
+    if value.is_some() {
+        number
+    } else {
+        Element::stacked(vec![number, small(words::not_the_same(), Tone::Faint)])
+    }
 }

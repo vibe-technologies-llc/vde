@@ -10,11 +10,12 @@ use std::{
 
 use parking_lot::Mutex;
 
-use crate::{Connection, SharedFile, SpeedOverTime, Swarm, WorkedPart};
+use crate::{Connection, Pace, SharedFile, SpeedOverTime, Swarm, WorkedPart, lately::Lately};
 
 const UNKNOWN: u64 = u64::MAX;
 const AVERAGED: usize = 8;
 const MOST_STEPS: usize = 600;
+const A_MINUTE: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Sight {
@@ -49,6 +50,7 @@ struct Speeds {
     step_began: Option<(Instant, u64, u64)>,
     down: Vec<u64>,
     up: Vec<u64>,
+    lately: Lately,
 }
 
 impl Default for Progress {
@@ -70,6 +72,7 @@ impl Default for Progress {
                 step_began: None,
                 down: Vec::new(),
                 up: Vec::new(),
+                lately: Lately::keeping(A_MINUTE),
             }),
         }
     }
@@ -127,10 +130,22 @@ impl Progress {
             return (0, 0);
         }
 
-        (
+        let by_second = (
             ((down - down_then) as f64 / seconds) as u64,
             ((up - up_then) as f64 / seconds) as u64,
-        )
+        );
+
+        speeds.lately.notes(now, by_second);
+        by_second
+    }
+
+    pub(crate) fn last_minute(&self) -> Vec<Pace> {
+        const POINTS: usize = 60;
+
+        self.speeds
+            .lock()
+            .lately
+            .paces(Instant::now(), A_MINUTE, POINTS)
     }
 
     pub(crate) fn speed_over_time(&self) -> SpeedOverTime {

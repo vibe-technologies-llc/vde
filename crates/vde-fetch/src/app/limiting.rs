@@ -33,10 +33,36 @@ impl FetchApp {
             .any(|download| download.stand.can_be_limited())
     }
 
-    pub fn is_any_limited(&self) -> bool {
-        self.chosen_downloads()
+    pub fn shared_limit(&self) -> Option<u32> {
+        let chosen = self.chosen_downloads();
+        let mut limits = chosen
             .iter()
-            .any(|download| download.stand.can_be_limited() && download.limits.is_limited())
+            .filter(|download| download.stand.can_be_limited())
+            .map(|download| download.limits.down);
+
+        let first = limits.next()?;
+
+        limits.all(|other| other == first).then_some(first)
+    }
+
+    pub(super) fn limits_to(&self, down: u32) {
+        let all: Vec<(Number, Speeds)> = self
+            .chosen_downloads()
+            .iter()
+            .filter(|download| download.stand.can_be_limited())
+            .map(|download| {
+                let limits = Speeds {
+                    down,
+                    ..download.limits
+                };
+
+                (download.number, limits)
+            })
+            .collect();
+
+        if !all.is_empty() {
+            self.behind.wishes(Wish::LimitEach(all));
+        }
     }
 
     pub(super) fn asks_for_a_limit(&mut self) {

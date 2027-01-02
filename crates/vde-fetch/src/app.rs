@@ -3,6 +3,8 @@ mod choosing;
 pub(crate) mod commands;
 mod limiting;
 mod listing;
+mod opened;
+mod ordering;
 mod signing;
 
 use std::{
@@ -11,6 +13,7 @@ use std::{
     rc::Rc,
     sync::{Arc, LazyLock},
     thread,
+    time::Instant,
 };
 
 use vde_core::{Picture, Secret, Size};
@@ -22,23 +25,26 @@ use vde_toolkit::{
     Pick, SettingsTab, Shuffle, Steer, Stroke, TabAsked, Towards, TypedAhead,
     config::Settings,
     sheet::Change as SheetChange,
+    soft_graph::Kept,
     theme::Appearance,
     wayland::Files,
     widgets::{Measure, Question, Rect},
 };
 use vde_words::common;
-use vde_work::name_of;
+use vde_work::{Space, name_of};
 
 pub use self::{
     adding::{Adding, Looked, LookedUp},
     limiting::Limiting,
     listing::{Counts, Place},
+    opened::{Room, Stretch},
+    ordering::{Column, Detail, DetailsSorted, Group, Row, Sorted, Totals},
     signing::{Of, Signing},
 };
 use crate::{
     behind::Behind,
     fetches::{
-        DAYS, Details, Download, Event, HOURS, Hour, Limits, Number, Told, Week, Wish,
+        DAYS, Details, Download, Event, HOURS, Hour, Limits, Number, Pace, Told, Week, Wish,
         is_a_list_of_files, links_in,
     },
     kinds::Sort,
@@ -51,9 +57,9 @@ use crate::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Part {
     #[default]
-    Overview,
-    Servers,
     Files,
+    Peers,
+    Overview,
 }
 
 #[derive(Clone, Debug)]
@@ -66,6 +72,11 @@ pub enum Message {
     SearchTyped(String),
     Search,
     StepBack,
+    Folds(Group),
+    Sorts(Column),
+    SortsDetails(Detail),
+    LooksBack(Stretch),
+    RoomIs(Space),
     Picked(Pick),
     Carried(Number, Shuffle),
     Adds,
@@ -78,25 +89,30 @@ pub enum Message {
     AddsNow,
     ChoosesWhereTo,
     SavesTo(PathBuf),
+    ChoosesWhereFor(usize),
+    SavesOneTo(usize, PathBuf),
     PutsAway,
     Unfolds(PathBuf),
     TicksAFile(usize),
     PausesOrGoesOn,
     Pauses,
     GoesOn,
+    PausesAll,
+    GoesOnAll,
+    Retries(Number),
     ToTheTop,
     Moves(isize),
     CopiesTheLink,
     Shows,
     Opens,
     TellsDetails,
-    ClosesDetails,
     Turns(Part),
-    Shares(Option<f32>),
+    PointsAt(Option<usize>),
     Removes,
     RemovesNow(Vec<Number>),
     BinsTheFiles,
     SignsIn,
+    SignsInTo(Number),
     SignsInBy(Option<String>),
     UserTyped(String),
     PasswordTyped(Secret),
@@ -105,6 +121,8 @@ pub enum Message {
     SignsInNow,
     Limits(Limited),
     AsksForALimit,
+    OffersLimits,
+    LimitsTo(u32),
     LimitsDownload(u32),
     LimitsUpload(u32),
     RemovesTheLimits,
@@ -148,18 +166,36 @@ pub struct Brushing {
     began: Option<((usize, usize), Week)>,
 }
 
+#[derive(Clone, Default)]
+pub struct Graphs {
+    pub small: Kept,
+    pub of_one: Kept,
+    pub of_all: Kept,
+}
+
 pub struct FetchApp {
     pub behind: Arc<Behind>,
     pub told: Told,
     pub place: Place,
-    pub shown: Rc<Vec<usize>>,
+    pub shown: Rc<Vec<Row>>,
+    pub sorted: Option<Sorted>,
+    pub totals: Totals,
+    pub details_sorted: DetailsSorted,
+    pub folded: HashSet<Group>,
     pub chosen: Chosen,
     pub counts: Counts,
     pub search: String,
+    pub is_searching: bool,
+    pub opened: Option<Number>,
+    pub pointed: Option<usize>,
     pub details: Option<Details>,
     pub tree: Rc<Tree>,
     pub unfolded: HashSet<PathBuf>,
     pub part: Part,
+    pub stretch: Stretch,
+    pub past: Rc<[Pace]>,
+    pub room: Room,
+    pub graphs: Graphs,
     pub adding: Option<Adding>,
     pub signing: Option<Signing>,
     pub limiting: Option<Limiting>,
@@ -172,6 +208,8 @@ pub struct FetchApp {
     pub dates: Dates,
     pub app_icon: Option<Picture>,
     pub size: (f32, f32),
+    held: Vec<usize>,
+    past_until: Instant,
     carried: Option<(Number, usize)>,
     links: Vec<String>,
     typed: TypedAhead,
@@ -199,13 +237,24 @@ impl FetchApp {
             told: Told::default(),
             place: Place::All,
             shown: Rc::default(),
+            sorted: None,
+            totals: Totals::default(),
+            details_sorted: DetailsSorted::default(),
+            folded: HashSet::new(),
             chosen: Chosen::default(),
             counts: Counts::default(),
             search: String::new(),
+            is_searching: false,
+            opened: None,
+            pointed: None,
             details: None,
             tree: Rc::default(),
             unfolded: HashSet::new(),
-            part: Part::Overview,
+            part: Part::default(),
+            stretch: Stretch::default(),
+            past: Rc::from([]),
+            room: Room::default(),
+            graphs: Graphs::default(),
             adding: None,
             signing: None,
             limiting: None,
@@ -221,6 +270,8 @@ impl FetchApp {
             dates: Dates::default(),
             app_icon: own_icons::drawn(own_icons::FETCH, 32, None),
             size: (0.0, 0.0),
+            held: Vec::new(),
+            past_until: Instant::now(),
             carried: None,
             links,
             typed: TypedAhead::default(),
@@ -248,20 +299,16 @@ impl FetchApp {
         self.own.share_of_the_text().max(1.0) as f32
     }
 
-    pub fn shows_details(&self) -> bool {
-        self.prefs.shows_details && self.only_chosen().is_some()
-    }
-
     fn hears_of(&mut self, event: Event, desk: &mut Desk<Message>) {
         match event {
-            Event::Told(told) => self.is_told(told),
+            Event::Told(told) => {
+                self.is_told(told);
+                self.looks_at_the_speed();
+                self.looks_at_the_room(desk);
+            }
 
             Event::Details(details) => {
-                let is_wanted = self
-                    .only_chosen()
-                    .is_some_and(|download| download.number == details.number);
-
-                if is_wanted {
+                if self.opened == Some(details.number) {
                     self.learns(details);
                 }
             }
@@ -284,16 +331,14 @@ impl FetchApp {
 
         if !is_of_the_same_files {
             self.tree = Rc::new(Tree::of(&details.files));
+            self.unfolded = self.tree.folders_at_the_top();
         }
 
-        let has_part = match self.part {
-            Part::Overview => true,
-            Part::Servers => !details.servers.is_empty() || details.files.is_empty(),
-            Part::Files => !details.files.is_empty(),
-        };
-
-        if !has_part {
-            self.part = Part::Overview;
+        if self
+            .pointed
+            .is_some_and(|server| server >= details.servers.len())
+        {
+            self.pointed = None;
         }
 
         self.details = Some(details);
@@ -397,15 +442,14 @@ impl FetchApp {
     }
 
     fn steps_back(&mut self) {
-        if !self.search.is_empty() {
+        if self.opened.is_some() {
+            self.closes_the_details();
+        } else if !self.search.is_empty() || self.is_searching {
             self.search.clear();
+            self.is_searching = false;
             self.lists_anew();
-        } else if self.shows_details() {
-            self.prefers(|prefs| prefs.shows_details = false);
-            self.watches();
         } else {
             self.chosen = Chosen::default();
-            self.watches();
         }
     }
 
@@ -488,13 +532,18 @@ impl FetchApp {
     }
 
     fn moves_by(&self, by: isize) {
-        let order = &self.shown;
-
-        if let Some(download) = self.only_chosen()
+        if self.sorted.is_none()
+            && let Some(download) = self.only_chosen()
             && let Some(at) = self.chosen.items().next()
-            && let Some(to) = at.checked_add_signed(by).and_then(|to| order.get(to))
+            && let Some(place) = at.checked_add_signed(by)
+            && let Some(to) = self.is_carried_to(download.number, place)
+            && self
+                .told
+                .downloads
+                .get(to)
+                .is_some_and(|other| other.number != download.number)
         {
-            self.behind.wishes(Wish::Move(download.number, *to));
+            self.behind.wishes(Wish::Move(download.number, to));
         }
     }
 }
@@ -534,7 +583,10 @@ impl App for FetchApp {
             return "settings".to_owned();
         }
 
-        self.place.key()
+        match self.opened {
+            Some(number) => format!("{} {number}", self.place.key()),
+            None => self.place.key(),
+        }
     }
 
     fn about(&self) -> Option<About> {
@@ -558,19 +610,11 @@ impl App for FetchApp {
     }
 
     fn leaf(&self, name: &str) -> Option<Leaf<Message>> {
-        if name == view::PLACES {
-            return Some(view::places_in_a_leaf(self));
-        }
-
         self.own.leaf(name)
     }
 
-    fn is_a_list(&self, leaf: &str) -> bool {
-        leaf == view::PLACES
-    }
-
-    fn leaf_turned(&mut self, name: &'static str, is_open: bool, _desk: &mut Desk<Message>) {
-        if !is_open && name != view::PLACES {
+    fn leaf_turned(&mut self, _name: &'static str, is_open: bool, _desk: &mut Desk<Message>) {
+        if !is_open {
             self.own.leaf_turned();
         }
     }
@@ -601,6 +645,7 @@ impl App for FetchApp {
         self.behind.stays_awake(self.prefs.stays_awake);
         self.behind.knows(&self.prefs);
         self.takes_the_list(told);
+        self.looks_at_the_room(desk);
 
         let links = std::mem::take(&mut self.links);
 
@@ -622,8 +667,8 @@ impl App for FetchApp {
 
     fn size(&self) -> Size {
         Size {
-            width: 1020,
-            height: 600,
+            width: 1000,
+            height: 660,
         }
     }
 
@@ -632,6 +677,22 @@ impl App for FetchApp {
             width: 400,
             height: 320,
         }
+    }
+
+    fn catches_up(&mut self) -> bool {
+        let is_due = self
+            .speed_goes_on_at()
+            .is_some_and(|at| at <= Instant::now());
+
+        if is_due {
+            self.looks_at_the_speed();
+        }
+
+        is_due
+    }
+
+    fn catches_up_at(&self) -> Option<Instant> {
+        self.speed_goes_on_at()
     }
 
     fn is_fitted(&mut self, width: f32, height: f32) -> bool {
@@ -718,19 +779,39 @@ impl App for FetchApp {
 
             Message::IconDrawn(wanted, picture) => self.icons.learn(wanted, picture),
             Message::KindsKnown => {}
-            Message::Goes(place) => self.goes_to(place, desk),
+            Message::Goes(place) => self.goes_to(place),
 
             Message::SearchTyped(search) => {
                 self.search = search;
+
+                if self.place == Place::Speed {
+                    self.goes_to(Place::All);
+                }
+
+                self.closes_the_details();
                 self.lists_anew();
             }
 
-            Message::Search => desk.give_the_keys_to_a_field(view::SEARCH),
+            Message::Search => {
+                self.is_searching = true;
+                desk.give_the_keys_to_a_field(view::SEARCH);
+            }
+
             Message::StepBack => self.steps_back(),
-            Message::Picked(pick) => self.is_picked(&pick, desk),
+            Message::Folds(group) => self.folds(group),
+            Message::Sorts(by) => self.sorts(by),
+            Message::SortsDetails(by) => self.details_sorted = self.details_sorted.after(by),
+
+            Message::LooksBack(stretch) => {
+                self.stretch = stretch;
+                self.looks_at_the_speed();
+            }
+
+            Message::RoomIs(space) => self.room.space = Some(space),
+            Message::Picked(pick) => self.is_picked(&pick),
 
             Message::Carried(number, Shuffle::To(place)) => {
-                if let Some(to) = self.shown.get(place).copied() {
+                if let Some(to) = self.is_carried_to(number, place) {
                     self.carried = Some((number, to));
                     self.moves_at_once(number, to);
                 }
@@ -782,6 +863,13 @@ impl App for FetchApp {
                 }
             }
 
+            Message::ChoosesWhereFor(at) => {
+                let folder = self.shown_folder_of(at);
+
+                self.chooses_a_folder(folder, move |chosen| Message::SavesOneTo(at, chosen), desk);
+            }
+
+            Message::SavesOneTo(at, folder) => self.saves_one_to(at, folder),
             Message::PutsAway => self.puts_away(),
 
             Message::Unfolds(path) => {
@@ -802,6 +890,9 @@ impl App for FetchApp {
 
             Message::Pauses => self.pauses(),
             Message::GoesOn => self.goes_on(),
+            Message::PausesAll => self.pauses_these(&self.told.downloads),
+            Message::GoesOnAll => self.goes_on_with_these(&self.told.downloads),
+            Message::Retries(number) => self.behind.wishes(Wish::GoOn(vec![number])),
             Message::ToTheTop => self.to_the_top(),
             Message::Moves(by) => self.moves_by(by),
 
@@ -830,23 +921,20 @@ impl App for FetchApp {
                 }
             }
 
-            Message::TellsDetails => {
-                self.prefers(|prefs| prefs.shows_details = true);
-                self.watches();
-            }
-
-            Message::ClosesDetails => {
-                self.prefers(|prefs| prefs.shows_details = false);
-                self.watches();
-            }
-
+            Message::TellsDetails => self.opens_the_details(),
             Message::Turns(part) => self.part = part,
-            Message::Shares(share) => self.prefers(|prefs| prefs.share = share),
+            Message::PointsAt(server) => self.pointed = server,
             Message::Removes => self.removes(desk),
             Message::RemovesNow(numbers) => self.removes_now(numbers),
             Message::BinsTheFiles => self.bins_the_files(),
 
             Message::SignsIn => self.asks_to_sign_in(),
+
+            Message::SignsInTo(number) => {
+                self.chooses_only(number);
+                self.asks_to_sign_in();
+            }
+
             Message::SignsInBy(browser) => self.signs_in_by(browser),
             Message::UserTyped(user) => self.user_typed(user),
             Message::PasswordTyped(password) => self.password_typed(password),
@@ -869,7 +957,10 @@ impl App for FetchApp {
                 self.chooses_a_folder(self.prefs.folder(), Message::UsualFolder, desk);
             }
 
-            Message::UsualFolder(folder) => self.prefers(|prefs| prefs.folder = Some(folder)),
+            Message::UsualFolder(folder) => {
+                self.prefers(|prefs| prefs.folder = Some(folder));
+                self.looks_at_the_room(desk);
+            }
 
             Message::ChoosesTheFolderOf(sort) => {
                 let folder = self
@@ -923,6 +1014,8 @@ impl App for FetchApp {
 
             Message::LimitsAre(limits) => self.prefs.limits = limits,
             Message::AsksForALimit => self.asks_for_a_limit(),
+            Message::OffersLimits => desk.offer(view::limits_of_what_is_chosen(self)),
+            Message::LimitsTo(down) => self.limits_to(down),
 
             Message::LimitsDownload(down) => {
                 self.limits_the_chosen(|speeds| speeds.down = down);
