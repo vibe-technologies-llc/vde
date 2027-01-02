@@ -91,6 +91,16 @@ float falling_from_above(float below, float reach)
     return left * left;
 }
 
+float noise_at(float2 at)
+{
+    return frac(52.9829189 * frac(dot(floor(at), float2(0.06711056, 0.00583715))));
+}
+
+float3 one_step_at(float3 light)
+{
+    return 2.2 * pow(max(light, 0.0), 0.545) / 255.0;
+}
+
 float wedge_distance(float2 from_center, float inner, float outer, float start, float sweep)
 {
     static const float TAU = 6.28318530718;
@@ -592,6 +602,7 @@ float4 quad_pixel(Corner corner) : SV_Target
         colour = lerp(colour, made.xyz, light);
         shown *= lerp(1.0, thicker / max(quad.colour.a, 0.001), light);
         colour = lerp(colour, float3(1.0), rim * saturate(covered - covered_above));
+        colour += one_step_at(colour) * (noise_at(within) - 0.5);
     }
 
     shown *= in_window * opacity_of(round);

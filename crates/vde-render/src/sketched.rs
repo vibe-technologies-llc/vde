@@ -755,14 +755,15 @@ fn gloss_of(rect: &Rect, tint: Tint, radius: f32, scale: f32) -> Option<(Gloss, 
     let is_round = (rect.width - rect.height).abs() < HARDLY_OUT_OF_ROUND
         && radius + HARDLY_OUT_OF_ROUND >= least / 2.0;
 
-    let is_a_knob = is_round && least < SMALL * scale && tint.finish != Finish::Bright;
+    let is_a_piece = !matches!(tint.finish, Finish::Surface | Finish::Page);
+    let is_a_knob =
+        is_round && least < SMALL * scale && is_a_piece && tint.finish != Finish::Bright;
 
     if least < TOO_THIN * scale || is_a_knob {
         return None;
     }
 
     let gloss = tint.finish.gloss_on(tint.colour, tint.opacity)?;
-    let is_a_piece = !matches!(tint.finish, Finish::Surface | Finish::Page);
 
     let reach = if is_a_piece {
         (gloss.reach * scale).min(rect.height)

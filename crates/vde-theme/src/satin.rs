@@ -53,11 +53,11 @@ impl Finish {
         let (top, lower, rim, reach) = match (self, is_light) {
             (Self::Flat, _) | (Self::Line, true) => return None,
 
-            (Self::Surface, false) => (whiter(0.09), whiter(0.02), 0.0, AS_FAR_AS_IT_GOES),
+            (Self::Surface, false) => (whiter(0.09), colour, 0.0, AS_FAR_AS_IT_GOES),
             (Self::Surface, true) => (whiter(0.5), whiter(0.1), 0.0, AS_FAR_AS_IT_GOES),
             (Self::Page, false) => (whiter(0.04), colour, 0.0, DOWN_A_PAGE),
             (Self::Page, true) => (darker(0.03), colour, 0.0, DOWN_A_PAGE),
-            (Self::Raised, false) => (whiter(0.05), darker(0.06), 0.09, AS_FAR_AS_IT_GOES),
+            (Self::Raised, false) => (whiter(0.06), colour, 0.09, AS_FAR_AS_IT_GOES),
             (Self::Raised, true) => (whiter(0.6), whiter(0.2), 0.6, AS_FAR_AS_IT_GOES),
             (Self::Sunk, false) => (darker(0.4), darker(0.16), 0.0, AS_FAR_AS_IT_GOES),
             (Self::Sunk, true) => (darker(0.07), darker(0.015), 0.0, AS_FAR_AS_IT_GOES),

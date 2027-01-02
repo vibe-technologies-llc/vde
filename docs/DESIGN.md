@@ -76,6 +76,16 @@ Colour never says something alone. An icon, a word or a place says it as well.
 done for every surface at once, so nothing is drawn see-through by hand: draw solid, with the colours above. Windows and questions about rights or passwords stay solid. Everything must
 be legible over white and over black, and look finished with glass turned off (Settings → Appearance → Blur).
 
+### Satin
+
+Settings → Appearance has "Satin look", off by default. It changes light and nothing else: the same colors, lengths, words and movements. Light falls softly from above.
+
+- It is never drawn by hand. `Sketch::finished` gives every ground the finish of its color (`Wear::finish_of` in `vde-theme/src/satin.rs`): bars and sidebars, pages,
+  raised cards and buttons, what is chosen in the accent, what is bright. A field one types in is `Sketch::sunk`, darker at its top. Words, pictures and icons stay flat.
+- What runs to the top of a window is lighter there for 130 px, a page for 150; a card, row or button over its own height, with a rim of light one pixel high at its top.
+- The lower end is the color of the flat look, so what is raised stands out from what lies behind it as much as before, and what is written is legible on both ends.
+- In high contrast nothing shines. In the flat look nothing of it is computed.
+
 ## Letters
 
 The font is the person's (`[text] font`, usually Inter), and every length goes through `Measure::of`, so that a surface grows with the text.

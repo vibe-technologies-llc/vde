@@ -1010,7 +1010,7 @@ impl Mover {
         let mut within = None;
 
         if let Some(width) = group.width {
-            group.left = level.by.x + at.0 + x.round();
+            group.left = level.by.x + coming.at.0 + x.round();
             within = Some(column(group.left, width.at));
 
             if hangs_from_its_end && let Some(to) = coming.width {
