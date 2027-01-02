@@ -199,6 +199,7 @@ fn plain_letters_at_the_start_of(text: &[u8]) -> usize {
 
     let is_plain = |byte: &u8| matches!(byte, b' '..=b'~');
     let (steps, _) = text.as_chunks::<AT_ONCE>();
+
     let in_whole_steps = AT_ONCE
         * steps
             .iter()
