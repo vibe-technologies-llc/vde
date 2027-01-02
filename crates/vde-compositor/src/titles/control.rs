@@ -6,7 +6,7 @@ use vde_widgets::{Icon, Ink, Sketch};
 use super::{Titles, rect_of};
 use crate::{
     shell::{
-        ControlLayout, ControlLook, ControlPart, Hearing, LEVELS, SeenControl, cells_of, clock_of,
+        ControlLayout, ControlLook, ControlPart, Hearing, SeenControl, cells_of, clock_of,
         size_said,
     },
     words,
@@ -175,7 +175,7 @@ fn draw_the_control(on: &mut Sketch<'_>, look: ControlLook, area: Rect) {
             wear.faint
         };
 
-        draw_what_is_heard(&look.hearing, wave, seen(colour), on);
+        look.hearing.loudness.draw(wave, seen(colour), on);
     }
 
     for (part, rect, rests) in [
@@ -227,37 +227,6 @@ fn in_cells(text: &str, within: vde_widgets::Rect, ink: Ink, on: &mut Sketch<'_>
     }
 }
 
-fn draw_what_is_heard(
-    hearing: &Hearing,
-    within: vde_widgets::Rect,
-    colour: Rgb,
-    on: &mut Sketch<'_>,
-) {
-    const THICK: f32 = 1.25;
-
-    let thick = on.of(THICK);
-    let middle = within.y + within.height / 2.0;
-    let highest = (within.height - thick) / 2.0;
-    let side_of = |at: usize| {
-        if (at + usize::from(hearing.count)).is_multiple_of(2) {
-            1.0
-        } else {
-            -1.0
-        }
-    };
-    let apart = within.width / (LEVELS - 1) as f32;
-
-    on.curve(within, thick, colour, 0.0, |across| {
-        let at = (across / apart).clamp(0.0, (LEVELS - 1) as f32);
-        let before = (at as usize).min(LEVELS - 2);
-
-        let share = (1.0 - ((at - before as f32) * std::f32::consts::PI).cos()) / 2.0;
-        let height = |at: usize| side_of(at) * hearing.levels[at];
-
-        Some(middle - highest * (height(before) * (1.0 - share) + height(before + 1) * share))
-    });
-}
-
 fn lit(look: ControlLook, part: ControlPart, rests: Rgb, text: Rgb) -> Rgb {
     const POINTED: f32 = 0.07;
     const HELD: f32 = 0.14;
@@ -280,9 +249,10 @@ mod tests {
     use vde_core::{Rect, Scale, Size};
     use vde_render::{Half, Quad, Renderer, Scene, Writing};
     use vde_theme::{Appearance, Wear};
+    use vde_widgets::Loudness;
 
     use crate::{
-        shell::{ControlLayout, ControlLook, ControlPart, Hearing, LEVELS, Order, SeenControl},
+        shell::{ControlLayout, ControlLook, ControlPart, Hearing, Order, SeenControl},
         titles::{Letterhead, Titles},
     };
 
@@ -292,8 +262,7 @@ mod tests {
         hearing: Hearing {
             computer: Some(true),
             microphone: Some(true),
-            levels: [0.1, 0.3, 0.5, 0.8, 0.9, 0.5, 0.6, 1.0, 0.7, 0.4, 0.2, 0.3],
-            count: 0,
+            loudness: Loudness::of([0.1, 0.3, 0.5, 0.8, 0.9, 0.5, 0.6, 1.0, 0.7, 0.4, 0.2, 0.3]),
         },
         is_paused: false,
         pointed: None,
@@ -304,8 +273,7 @@ mod tests {
     const MUTED: Hearing = Hearing {
         computer: Some(true),
         microphone: Some(false),
-        levels: [0.0; LEVELS],
-        count: 0,
+        loudness: Loudness::of([0.0; 12]),
     };
 
     fn titles(appearance: Appearance, renderer: &Renderer) -> Titles {

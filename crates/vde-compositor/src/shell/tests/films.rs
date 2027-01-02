@@ -4,7 +4,7 @@ use vde_core::{Rect, Size};
 use vde_input::Input;
 use vde_protocol::client::{
     vde_film_frames_v1::VdeFilmFramesV1,
-    vde_film_v1::{self, VdeFilmV1},
+    vde_film_v1::{self, Ear, VdeFilmV1},
     vde_films_v1::{self, Kind, VdeFilmsV1},
     vde_shell_v1::VdeShellV1,
 };
@@ -37,6 +37,8 @@ pub enum Wish {
     Stop,
     Pause,
     Resume,
+    Hear(Ear, bool),
+    Measure(bool),
 }
 
 impl Dispatch<VdeFilmsV1, ()> for Heard {
@@ -78,6 +80,11 @@ impl Dispatch<VdeFilmV1, ()> for Heard {
             vde_film_v1::Event::Stop => Some(Wish::Stop),
             vde_film_v1::Event::Pause => Some(Wish::Pause),
             vde_film_v1::Event::Resume => Some(Wish::Resume),
+            vde_film_v1::Event::Hear {
+                ear: WEnum::Value(ear),
+                on,
+            } => Some(Wish::Hear(ear, on != 0)),
+            vde_film_v1::Event::Measure { on } => Some(Wish::Measure(on != 0)),
             _ => None,
         });
     }
@@ -421,6 +428,47 @@ fn the_control_follows_a_recorded_window_and_is_gone_with_it() {
     desk.shell.time_is(Duration::from_secs(9));
 
     assert!(desk.shell.controls_on("DP-1").is_empty());
+}
+
+#[test]
+fn the_control_mutes_what_is_heard_and_asks_how_loud_it_is_only_while_that_is_seen() {
+    let mut desk = Desk::new();
+
+    let (mut recorder, film) = recorded(&mut desk, Rect::new(0, 0, 1000, 800));
+
+    film.hears(Ear::Computer, 1);
+    film.hears(Ear::Microphone, 1);
+    film.grows(2_500);
+    desk.talk(&mut recorder);
+
+    assert_eq!(control(&desk).look.kilobytes, Some(2_500));
+    assert_eq!(recorder.heard.film_wishes, [Wish::Measure(true)]);
+
+    let (x, y) = middle_of(&control(&desk), ControlPart::Microphone);
+
+    desk.point_at(x, y);
+    desk.press(LEFT);
+    desk.release(LEFT);
+    desk.talk(&mut recorder);
+
+    assert_eq!(
+        recorder.heard.film_wishes,
+        [Wish::Measure(true), Wish::Hear(Ear::Microphone, false)]
+    );
+
+    film.hears(Ear::Microphone, 0);
+    desk.talk(&mut recorder);
+
+    let hearing = control(&desk).look.hearing;
+
+    assert_eq!(
+        (hearing.computer, hearing.microphone),
+        (Some(true), Some(false))
+    );
+    assert_eq!(
+        recorder.heard.film_wishes.last(),
+        Some(&Wish::Measure(false))
+    );
 }
 
 #[test]

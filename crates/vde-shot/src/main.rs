@@ -9,6 +9,7 @@ mod drawing;
 mod editor;
 mod error;
 mod filmed;
+mod hearing;
 mod hidden;
 mod kept;
 mod lately;
@@ -719,6 +720,7 @@ fn part_chosen(
             )
             .naming(signs.clone())
             .kept_by(remember)
+            .measuring(hearing::of_the_microphone)
         })
     })?;
 

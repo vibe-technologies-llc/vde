@@ -26,6 +26,7 @@ use crate::{
     bar::{self, Act, Offered},
     board::Flat,
     drawing::{Drawing, Opened},
+    hearing::{Hearing, Measures},
     loupe::{self, Glass},
     marks::{At, Tool, between},
     outline::{self, Scene},
@@ -110,6 +111,7 @@ pub enum Message {
     Again(u32),
     OffersTheDelays,
     Resized(Resized),
+    Heard(f32),
     Nothing,
     LooksAtTheBar,
     Leave,
@@ -201,6 +203,7 @@ pub struct Taker {
     selection: Shared,
     bar_at: Rc<Cell<widgets::Rect>>,
     rail_at: Rc<Cell<widgets::Rect>>,
+    hearing: Hearing,
 }
 
 impl From<Act> for Message {
@@ -469,6 +472,7 @@ impl Taker {
             selection,
             bar_at: Rc::default(),
             rail_at: Rc::default(),
+            hearing: Hearing::default(),
         }
     }
 
@@ -480,6 +484,25 @@ impl Taker {
     #[must_use]
     pub fn kept_by(self, keeps: Keeps) -> Self {
         Self { keeps, ..self }
+    }
+
+    #[must_use]
+    pub fn measuring(self, measures: Measures) -> Self {
+        Self {
+            hearing: Hearing::with(measures),
+            ..self
+        }
+    }
+
+    fn listens_while_it_is_shown(&mut self, selection: &Selection, desk: &Desk<Message>) {
+        let is_wanted = selection.films
+            && selection.wishes.has_the_microphone
+            && self.is_adjusted
+            && selection
+                .frame
+                .is_some_and(|frame| self.screen_of_the_tools(frame) == Some(self.screen));
+
+        self.hearing.listens(is_wanted, || desk.post());
     }
 
     fn area(&self) -> Rect {
@@ -1233,7 +1256,7 @@ impl Taker {
             }
 
             Message::Resized(resized) => self.is_resized(selection, resized),
-            Message::Nothing => {}
+            Message::Nothing | Message::Heard(_) => {}
             Message::Leave => self.say(None, desk),
             Message::StepBack => self.step_back(selection, desk),
         }
@@ -1388,12 +1411,15 @@ impl Taker {
             ),
         ]
         .map(|(icon, text, told, is_chosen, turned)| {
+            let level = (icon == Icon::Microphone && self.hearing.is_listening())
+                .then(|| self.hearing.shown());
+
             Word {
                 told: told.to_owned(),
                 is_chosen,
                 ..Word::of(icon, text, Some(Message::Wish(turned)))
             }
-            .element()
+            .ended_with(level)
         });
 
         parts::bar(vec![
@@ -1906,6 +1932,10 @@ impl App for Taker {
 
     fn begin(&mut self, desk: &mut Desk<Message>) {
         self.others.lock().push((self.screen, desk.post()));
+
+        let shared = Arc::clone(&self.selection);
+
+        self.listens_while_it_is_shown(&shared.lock(), desk);
     }
 
     fn view(&self) -> Element<Message> {
@@ -2057,7 +2087,15 @@ impl App for Taker {
     }
 
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
+        if let Message::Heard(peak) = message {
+            self.hearing.hears(peak);
+            return;
+        }
+
         if matches!(message, Message::Changed) {
+            let shared = Arc::clone(&self.selection);
+
+            self.listens_while_it_is_shown(&shared.lock(), desk);
             return;
         }
 
@@ -2075,6 +2113,7 @@ impl App for Taker {
         }
 
         self.hear(&mut selection, message, desk);
+        self.listens_while_it_is_shown(&selection, desk);
         self.tell_of_a_change(before, self.sight(&selection), is_a_motion);
     }
 
@@ -2455,7 +2494,7 @@ mod tests {
     use vde_core::{Chord, Key, Modifiers, Pixels, Point, Rect, Size};
     use vde_toolkit::{
         App, Desk, Element, Heeded, Input, Stroke,
-        config::Pictures,
+        config::{Films, Pictures},
         wayland::SeenPiece,
         widgets::{self, Measure},
     };
@@ -3134,6 +3173,34 @@ mod tests {
         dragged(&mut taker, (150.0, 100.0), (150.0, 100.0));
 
         assert_eq!(taken(&said).area, MENU);
+    }
+
+    #[test]
+    fn the_microphone_is_listened_to_only_while_its_level_can_be_seen() {
+        let (taker, _said) = taker(&Pictures::default());
+        let mut taker = taker.measuring(|_| Box::new(()));
+        let wishes = |has_the_microphone| {
+            Message::Wish(Films {
+                has_the_microphone,
+                ..Films::default()
+            })
+        };
+
+        told(&mut taker, [Message::Films(true), wishes(true)]);
+
+        assert!(!taker.hearing.is_listening());
+
+        dragged(&mut taker, (150.0, 100.0), (150.0, 100.0));
+
+        assert!(taker.hearing.is_listening());
+
+        told(&mut taker, [wishes(false)]);
+
+        assert!(!taker.hearing.is_listening());
+
+        told(&mut taker, [wishes(true), Message::Films(false)]);
+
+        assert!(!taker.hearing.is_listening());
     }
 
     #[test]

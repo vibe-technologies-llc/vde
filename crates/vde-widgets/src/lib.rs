@@ -8,6 +8,7 @@ mod host;
 mod icon;
 mod keycaps;
 mod long;
+mod loudness;
 mod mover;
 mod naming;
 mod overlay;
@@ -39,6 +40,7 @@ pub use crate::{
         draw_chords, draw_keys, keys_in_short, keys_in_words, width_of_chords, width_of_keys,
     },
     long::{LONGEST_PIECE, break_within_a_piece, is_long_line},
+    loudness::Loudness,
     mover::{COMES, GrowsFrom, Moment, Mover, Seen, Spring, Stand, Tile, Tiled, Tiles},
     naming::Name,
     overlay::{

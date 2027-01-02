@@ -297,7 +297,7 @@ pub use self::{
     capture::{Capture, PointerLook, Subject, View},
     cards::KnownCard,
     controls::{
-        ControlLayout, ControlLook, ControlPart, Hearing, LEVELS, SeenControl, cells_of, clock_of,
+        ControlLayout, ControlLook, ControlPart, Hearing, SeenControl, cells_of, clock_of,
         size_said,
     },
     drawn::{Drawn, Gpu},

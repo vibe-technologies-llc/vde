@@ -94,6 +94,10 @@ impl Ear {
 }
 
 impl Measured {
+    pub fn the_microphone() -> Self {
+        Self::Input(DEFAULT_SOURCE.to_string_lossy().into_owned())
+    }
+
     fn stream(&self) -> RecordStreamParams {
         const PEAKS_A_SECOND: u32 = 20;
 

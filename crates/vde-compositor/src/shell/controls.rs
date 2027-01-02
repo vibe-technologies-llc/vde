@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use vde_core::{Point, Rect, Size};
 use vde_protocol::server::vde_film_v1::{Ear, VdeFilmV1};
-use vde_widgets::{Measure, Rect as Spot};
+use vde_widgets::{Loudness, Measure, Rect as Spot};
 use vde_wm::Placement;
 
 use super::{
@@ -19,7 +19,6 @@ use crate::words;
 const LASTS: u32 = 200;
 const FOLDS_IN: u32 = 220;
 const CALM_AFTER: Duration = Duration::from_secs(3);
-pub const LEVELS: usize = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlPart {
@@ -34,8 +33,7 @@ pub enum ControlPart {
 pub struct Hearing {
     pub computer: Option<bool>,
     pub microphone: Option<bool>,
-    pub levels: [f32; LEVELS],
-    pub count: u8,
+    pub loudness: Loudness,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -236,16 +234,6 @@ impl Hearing {
             Ear::Microphone => self.microphone = Some(is_on),
             _ => {}
         }
-    }
-
-    fn is_as_loud_as(&mut self, loudness: f32) {
-        self.levels.rotate_left(1);
-        self.levels[LEVELS - 1] = loudness.clamp(0.0, 1.0).sqrt();
-        self.count = (self.count + 1) % LEVELS as u8;
-    }
-
-    fn falls_silent(&mut self) {
-        self.levels = [0.0; LEVELS];
     }
 }
 
@@ -617,7 +605,7 @@ impl Shell {
                 film.raw.measure(is_seen.into());
 
                 if !is_seen {
-                    film.hearing.falls_silent();
+                    film.hearing.loudness.falls_silent();
                 }
             }
         }
@@ -640,7 +628,7 @@ impl Shell {
             .find(|told| told.raw == *film && told.is_measured);
 
         if let Some(film) = heard {
-            film.hearing.is_as_loud_as(loudness);
+            film.hearing.loudness.hears(loudness);
             self.films.stale.join(self.spoilt_by_controls());
         }
     }

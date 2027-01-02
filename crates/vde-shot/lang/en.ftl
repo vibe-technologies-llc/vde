@@ -159,6 +159,7 @@ microphone = Microphone
 pointer = Pointer
 film-the-sound = Record computer audio
 film-the-microphone = Record microphone
+no-sound = No sound
 film-the-pointer = Show mouse pointer
 film-saved = Recording saved
 film-saved-in-usual-folder = Saved in the default folder as { $name } because the chosen folder could not be used.
