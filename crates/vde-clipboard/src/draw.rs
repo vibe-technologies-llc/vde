@@ -682,16 +682,21 @@ pub fn measured_by(measure: &Measure, on: &mut Sketch<'_>, draw: impl FnOnce(&mu
         composing: on.composing,
         typed_at: on.typed_at,
         has_heavy_ring: on.has_heavy_ring,
+        cut: std::mem::take(&mut on.cut),
     };
 
     draw(&mut by_it);
 
     let Sketch {
-        shapes, typed_at, ..
+        shapes,
+        typed_at,
+        cut,
+        ..
     } = by_it;
 
     on.shapes = shapes;
     on.typed_at = typed_at;
+    on.cut = cut;
 }
 
 pub fn draw_the_card(card: Rect, colours: Colours, on: &mut Sketch<'_>) {

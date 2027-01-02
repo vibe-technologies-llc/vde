@@ -199,8 +199,7 @@ fn of_the_network(files: &Files) -> Vec<Element<Message>> {
             Icon::Plus,
             words::share_connect(),
             Message::Net(Net::Connect),
-        ))
-        .told(words::share_connect())])
+        ))])
         .collect()
 }
 

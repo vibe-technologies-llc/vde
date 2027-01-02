@@ -123,11 +123,9 @@ pub fn pair(name: &str, value: &str, (tone, is_bold): (Tone, bool)) -> View {
     const TALL: f32 = 28.0;
 
     let said = format!("{name}: {value}");
-    let said_key = name.to_owned();
     let (name, value) = (name.to_owned(), value.to_owned());
 
-    let hint = said.clone();
-    let drawn = Element::Drawn(Drawn {
+    Element::Drawn(Drawn {
         wide: None,
         tall: TALL,
         draw: Rc::new(move |rect, on| {
@@ -135,22 +133,21 @@ pub fn pair(name: &str, value: &str, (tone, is_bold): (Tone, bool)) -> View {
 
             let (faint, ink, behind) = (on.wear.faint, colour_of(tone, on.wear), on.wear.ground);
 
-            let taken = on.right(rect, &value, Ink::of(ink, behind).bold_if(is_bold));
+            let value_ink = Ink::of(ink, behind).bold_if(is_bold);
+
+            let taken = on.right(rect, &value, value_ink);
             let left = Rect {
                 width: (rect.width - taken - on.of(BETWEEN)).max(0.0),
                 ..rect
             };
+            let name_ink = Ink::of(faint, behind);
 
-            on.left(left, &name, Ink::of(faint, behind));
+            on.tell_if_cut(rect, &value, value_ink);
+            on.left(left, &name, name_ink);
+            on.tell_if_cut(left, &name, name_ink);
         }),
     })
-    .spoken(said);
-
-    Area {
-        told: Some(hint),
-        ..Area::of(format!("pair:{said_key}"), drawn)
-    }
-    .into()
+    .spoken(said)
 }
 
 pub fn in_two_lines(first: View, second: View, tall: (f32, f32)) -> View {

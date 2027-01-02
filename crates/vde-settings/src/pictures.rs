@@ -2314,6 +2314,21 @@ fn phones_and_tunnel_apps_pages_pass_the_window_check() {
 
         assert!(checked.is_clean(), "phones {scene}:\n{checked}");
     }
+
+    let mut ease_settings = settings;
+
+    ease_settings.ease.types_on_the_screen = true;
+    ease_settings.ease.clicks_by_resting = true;
+
+    let ease_app = SettingsApp {
+        page: Page::Ease,
+        settings: ease_settings.clone(),
+        ..SettingsApp::default()
+    };
+    let mut ease_window = Offscreen::of(Drawing(ease_app), &ease_settings, measure);
+
+    ease_window.is_sized(1060, 1520);
+    ease_window.check().assert_clean();
 }
 
 #[test]

@@ -3234,5 +3234,64 @@ mod tests {
             panel.dates.begins_on(),
             Dates::of_the_person(settings.time.hours).begins_on()
         );
+}
+
+#[test]
+    fn panel_phone_quick_settings_pass_the_window_check() {
+        use vde_phones_client::{
+            Battery as PhoneBattery, Device as PhoneDevice, DeviceKey, DeviceKind, Powers, State,
+        };
+
+        let sample_phones = State {
+            devices: vec![
+                PhoneDevice {
+                    key: DeviceKey([1; 32]),
+                    name: "Pixel 9".to_owned(),
+                    remote_name: "Pixel 9".to_owned(),
+                    kind: DeviceKind::Phone,
+                    system: "Android 15".to_owned(),
+                    version: "0.1.0".to_owned(),
+                    is_near: true,
+                    has_introduced: true,
+                    battery: Some(PhoneBattery {
+                        percent: 72,
+                        is_charging: true,
+                    }),
+                    may: Powers::DEFAULT_MAY,
+                    can: Powers::ALL,
+                    allows: Powers::ALL,
+                    sends_clipboard: false,
+                    last_used_secs: 200,
+                },
+                PhoneDevice {
+                    key: DeviceKey([2; 32]),
+                    name: "Harbour Tablet".to_owned(),
+                    remote_name: "Harbour Tablet".to_owned(),
+                    kind: DeviceKind::Tablet,
+                    system: "Android 15".to_owned(),
+                    version: "0.1.0".to_owned(),
+                    is_near: false,
+                    has_introduced: true,
+                    battery: None,
+                    may: Powers::DEFAULT_MAY,
+                    can: Powers::ALL,
+                    allows: Powers::ALL,
+                    sends_clipboard: false,
+                    last_used_secs: 0,
+                },
+            ],
+            ..State::default()
+        };
+
+        let mut bar = a_bar_with_three_programs();
+
+        bar.says(Message::Phones(crate::phones::Asked::Heard(Some(
+            sample_phones,
+        ))));
+        bar.raises(quick::NAME);
+        bar.check().assert_clean();
+
+        bar.says(Message::Quick(quick::Asked::Go(quick::Page::Phone)));
+        bar.check().assert_clean();
     }
 }

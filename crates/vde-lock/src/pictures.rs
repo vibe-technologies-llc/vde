@@ -349,4 +349,8 @@ fn lock_screen_passes_the_window_check() {
 
     window.is_sized(1280, 800);
     window.check().assert_clean();
+
+    window.says(keymap());
+    window.says(Message::TurnsTheKeys);
+    window.check().assert_clean();
 }

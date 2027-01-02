@@ -567,22 +567,24 @@ impl App for CutOffApp {
             return Element::button("Save as…", ());
         }
 
+        let with_hint = self.with_hint;
         let drawn = Element::Drawn(Drawn {
             wide: Some(180.0),
             tall: 32.0,
-            draw: Rc::new(|rect, on| {
-                on.left(
-                    rect,
-                    "Preferences panel",
-                    Ink::of(on.wear.text, on.wear.ground),
-                );
+            draw: Rc::new(move |rect, on| {
+                let ink = Ink::of(on.wear.text, on.wear.ground);
+
+                on.left(rect, "Preferences panel", ink);
+
+                if with_hint {
+                    on.tell_if_cut(rect, "Preferences panel", ink);
+                }
             }),
         });
         let area = Element::from(Area {
             wide: Wide::Fixed(180.0),
             least: 32.0,
             means: Some(()),
-            told: self.with_hint.then(|| "Preferences panel".to_owned()),
             ..Area::of("narrow", drawn)
         });
 
@@ -942,4 +944,73 @@ fn cut_off_text_hints_do_not_swallow_clicks_menus_drags_or_controls() {
         1,
         "clicking on a setting with cut-off text must toggle its control"
     );
+}
+
+struct RepeatedHintApp {
+    with_redundant_hint: bool,
+}
+
+impl App for RepeatedHintApp {
+    type Message = ();
+
+    fn title(&self) -> String {
+        "RepeatedHint".to_owned()
+    }
+
+    fn view(&self) -> Element<()> {
+        let icon_tool = Element::icon(Icon::Search, Some(())).told("Search");
+        let cut = Area {
+            wide: Wide::Fixed(100.0),
+            means: Some(()),
+            ..Area::of(
+                "cut-row",
+                Element::text("A remarkably long label that does not fit in one hundred pixels"),
+            )
+        };
+        let mut uncut = Element::button("Apply", ());
+
+        if self.with_redundant_hint {
+            uncut = uncut.told("Apply");
+        }
+
+        Element::around(
+            24.0,
+            24.0,
+            Element::column(vec![icon_tool, cut.into(), uncut]),
+        )
+    }
+
+    fn update(&mut self, (): (), _desk: &mut Desk<()>) {}
+}
+
+#[test]
+fn repeated_hint_is_found_when_uncut_and_passes_when_cut_or_icon_only() {
+    let mut bad = window_of(RepeatedHintApp {
+        with_redundant_hint: true,
+    });
+
+    let checked = bad.check();
+
+    assert!(
+        checked
+            .findings
+            .iter()
+            .any(|finding| finding.kind == FindingKind::RepeatsWhatIsSeen
+                && finding.words == "Apply"),
+        "expected RepeatsWhatIsSeen for uncut button repeating its label, got:\n{checked}"
+    );
+    assert!(
+        !checked
+            .findings
+            .iter()
+            .any(|finding| finding.kind == FindingKind::RepeatsWhatIsSeen
+                && finding.words == "Search"),
+        "icon-only tool must not be flagged as repeating what is seen:\n{checked}"
+    );
+
+    let mut clean = window_of(RepeatedHintApp {
+        with_redundant_hint: false,
+    });
+
+    clean.check().assert_clean();
 }

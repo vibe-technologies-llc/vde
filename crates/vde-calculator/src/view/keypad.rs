@@ -328,14 +328,14 @@ fn drawn(app: &Calculator, key: Key) -> View {
         }
     };
 
-    Area {
+    Element::from(Area {
         ground,
         least: tall,
         means,
-        told: Some(told.to_owned()),
+        told: (name != told).then(|| told.to_owned()),
         ..Area::of(format!("pad:{name}"), inner)
-    }
-    .into()
+    })
+    .called(told)
 }
 
 #[derive(Clone, Copy)]

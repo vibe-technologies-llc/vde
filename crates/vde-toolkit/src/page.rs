@@ -122,7 +122,7 @@ const ASIDE_IN_A_SIGN: f32 = 7.0;
 const BEFORE_THE_TEXT: f32 = 6.0;
 const RADIUS: f32 = 7.0;
 const GIVES_WAY_FOR: f32 = 0.06;
-const UNDO: f32 = 22.0;
+const UNDO: f32 = 24.0;
 const SWITCH: (f32, f32) = (34.0, 20.0);
 const WORKING: f32 = 14.0;
 const BEFORE_THE_SWITCH: f32 = 10.0;
@@ -467,6 +467,7 @@ pub struct Page<M> {
     pub begins: Vec<(u64, M)>,
     pub targets: Vec<Target<M>>,
     pub hints: Vec<Hint>,
+    pub brought: Vec<(String, Rect)>,
     pub regions: Vec<Region>,
     pub easels: Vec<(u64, Easel)>,
     pub leaves: Vec<(String, M)>,
@@ -564,6 +565,7 @@ struct Pen<'a, 'b, M> {
     begins: Vec<(u64, M)>,
     targets: Vec<Target<M>>,
     hints: Vec<Hint>,
+    brought: Vec<(String, Rect)>,
     hearing: Option<Hearing>,
     dropped: Option<Dropped<M>>,
     is_one_with: Option<Rect>,
@@ -767,6 +769,7 @@ impl<M> Default for Page<M> {
             begins: Vec::new(),
             targets: Vec::new(),
             hints: Vec::new(),
+            brought: Vec::new(),
             regions: Vec::new(),
             easels: Vec::new(),
             leaves: Vec::new(),
@@ -877,6 +880,7 @@ impl<M: Clone + 'static> Page<M> {
         let small = OnceCell::new();
         let mut sketch = Sketch {
             shapes: std::mem::take(&mut on.shapes),
+            cut: std::mem::take(&mut on.cut),
             ..*on
         };
 
@@ -937,6 +941,7 @@ impl<M: Clone + 'static> Page<M> {
             begins: Vec::new(),
             targets: Vec::new(),
             hints: Vec::new(),
+            brought: Vec::new(),
             hearing: look.is_heard.then(Hearing::default),
             dropped: None,
             is_one_with: None,
@@ -962,7 +967,7 @@ impl<M: Clone + 'static> Page<M> {
             hearing.catch_up(pen.targets.len());
         }
 
-        let (targets, hints, regions) = (pen.targets, pen.hints, pen.regions);
+        let (targets, hints, brought, regions) = (pen.targets, pen.hints, pen.brought, pen.regions);
         let (easels, marks, zooms, holds) = (pen.easels, pen.marks, pen.zooms, pen.holds);
         let (cards, begins, ticks) = (pen.cards, pen.begins, pen.ticks);
         let (areas, miniatures, turned) = (pen.areas, pen.miniatures, pen.turned);
@@ -989,6 +994,7 @@ impl<M: Clone + 'static> Page<M> {
             begins,
             targets,
             hints,
+            brought,
             regions,
             easels,
             leaves,
@@ -1710,16 +1716,30 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             Element::Drawn(drawn) => {
                 let outer = self.on.clip_within(rect);
+                let cut_before = self.on.cut.len();
 
                 (drawn.draw)(rect, self.on);
                 self.on.clip_to(outer);
+
+                let cut: Vec<_> = self.on.cut.drain(cut_before..).collect();
+
+                for (place, (at, words)) in cut.into_iter().enumerate() {
+                    self.tell_at(named((who, "cut", place)), at, words);
+                }
             }
 
             Element::Filling(draw) => {
                 let outer = self.on.clip_within(rect);
+                let cut_before = self.on.cut.len();
 
                 draw(rect, self.on);
                 self.on.clip_to(outer);
+
+                let cut: Vec<_> = self.on.cut.drain(cut_before..).collect();
+
+                for (place, (at, words)) in cut.into_iter().enumerate() {
+                    self.tell_at(named((who, "cut", place)), at, words);
+                }
             }
 
             Element::Canvas(canvas) => self.draw_a_canvas(canvas, rect, who),
@@ -2201,7 +2221,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             return;
         };
 
-        target.told = Some(brought.told.clone());
+        let target_who = target.who;
+        let target_rect = target.rect;
+
         target.shuffled = Some(brought.carried.clone());
         target.among = Some(Among {
             group: named(THE_PARTS),
@@ -2211,6 +2233,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             stands_among: None,
             leaves: Some(rect),
         });
+        self.brought.push((brought.told.clone(), target_rect));
+        self.call(target_who, || Label::named(brought.told.clone()));
     }
 
     fn draw_what_takes(&mut self, takes: &Takes<M>, who: u64) {
@@ -2414,7 +2438,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         is_bold: bool,
         words: &str,
     ) {
-        if !words.is_empty() && self.on.measure.width_as(size, is_bold, words) > place.width {
+        if self.on.measure.is_cut(size, is_bold, words, place.width) {
             self.tell_at(who, place, words);
         }
     }
@@ -3871,13 +3895,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
                 if let Drops::Menu(menu) | Drops::Dotted(_, menu) | Drops::Word(menu) = drops {
                     self.target(who, at, Deed::OpenTheMenu, Some(menu.clone()));
-
-                    if !text.is_empty()
-                        && let Some(target) = self.targets.last_mut()
-                        && target.told.is_none()
-                    {
-                        target.told = Some(text.clone());
-                    }
                 }
 
                 match drops {
@@ -3924,6 +3941,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     ..style
                 };
 
+                let cut_before = self.on.cut.len();
+
                 draw_bound(
                     &chords,
                     is_waiting,
@@ -3932,6 +3951,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     &style,
                     self.on,
                 );
+
+                let cut: Vec<_> = self.on.cut.drain(cut_before..).collect();
+
+                for (place, (rect, words)) in cut.into_iter().enumerate() {
+                    self.tell_at(named((who, "bound", place)), rect, words);
+                }
                 (at, Deed::Strike(struck.clone()))
             }
 
@@ -3944,7 +3969,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     self.on.right(at, text, ink);
                 }
 
-                if !name.is_empty() || !text.is_empty() {
+                let name_cut =
+                    !name.is_empty() && self.on.measure.width_of(name) > rect.width - at.width;
+                let text_cut =
+                    !text.is_empty() && self.on.measure.width_in(Size::Small, text) > at.width;
+
+                if name_cut || text_cut {
                     let hint = if name.is_empty() {
                         text.clone()
                     } else if text.is_empty() {
@@ -4022,19 +4052,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             if let Some(target) = self.targets.last_mut()
                 && target.told.is_none()
+                && let Setting::Chords { chords, .. } = control
+                && !chords.is_empty()
             {
-                match control {
-                    Setting::Chords { chords, .. } if !chords.is_empty() => {
-                        let shown: Vec<String> = chords.iter().map(ToString::to_string).collect();
+                let shown: Vec<String> = chords.iter().map(ToString::to_string).collect();
+                let joined = shown.join(", ");
 
-                        target.told = Some(shown.join(", "));
-                    }
-
-                    Setting::Drops { text, .. } if !text.is_empty() => {
-                        target.told = Some(text.clone());
-                    }
-
-                    _ => {}
+                if self.on.measure.width_of(&joined) > at.width {
+                    target.told = Some(joined);
                 }
             }
         }

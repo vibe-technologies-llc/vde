@@ -131,6 +131,14 @@ impl<A: App> Offscreen<A> {
                     .find(|hint| hint.words == told)
                     .map(|hint| self.in_logical_units(hint.place))
             })
+            .or_else(|| {
+                self.face
+                    .page
+                    .brought
+                    .iter()
+                    .find(|(name, _)| name == told)
+                    .map(|(_, rect)| self.in_logical_units(*rect))
+            })
     }
 
     fn in_logical_units(&self, rect: Rect) -> Rect {

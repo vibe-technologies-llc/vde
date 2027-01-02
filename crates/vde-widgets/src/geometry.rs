@@ -420,6 +420,10 @@ impl Measure {
         self.fitted_as(size, false, text, width)
     }
 
+    pub fn is_cut(&self, size: Size, is_bold: bool, text: &str, width: f32) -> bool {
+        !text.is_empty() && self.width_as(size, is_bold, text) > width + LOST_BY_ROUNDING
+    }
+
     pub fn fitted_as(&self, size: Size, is_bold: bool, text: &str, width: f32) -> String {
         self.fitted_with_its_width(size, is_bold, text, width)
             .0

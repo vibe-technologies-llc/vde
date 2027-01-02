@@ -584,11 +584,11 @@ pub fn draw_bound(
     };
 
     if chords.is_empty() {
-        on.right(
-            padded(rect, on.of(4.0)),
-            words::no_chords(),
-            Ink::of(wear.faint, ground).small(),
-        );
+        let room = padded(rect, on.of(4.0));
+        let ink = Ink::of(wear.faint, ground).small();
+
+        on.right(room, words::no_chords(), ink);
+        on.tell_if_cut(room, words::no_chords(), ink);
         return;
     }
 

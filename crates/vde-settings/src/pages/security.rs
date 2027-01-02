@@ -590,21 +590,15 @@ fn heads_of_the_columns(is_narrow: bool, grown: f32) -> Element<Message> {
                 on.icon_within(at, SIGN, sign, wear.faint, wear.raised);
 
                 if !is_narrow {
-                    on.middle(
-                        below,
-                        name,
-                        Ink::of(wear.faint, wear.raised).sized(Size::OfAPicture),
-                    );
+                    let ink = Ink::of(wear.faint, wear.raised).sized(Size::OfAPicture);
+
+                    on.middle(below, name, ink);
+                    on.tell_if_cut(below, name, ink);
                 }
             }),
         });
 
-        Area {
-            wide: Wide::Fixed(wide),
-            told: Some(name.to_owned()),
-            ..Area::of(format!("head-{name}"), drawn)
-        }
-        .into()
+        if is_narrow { drawn.told(name) } else { drawn }
     });
     let name = Element::Text(Text {
         text: words::security_an_app().to_owned(),

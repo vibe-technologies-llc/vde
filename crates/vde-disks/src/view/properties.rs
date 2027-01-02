@@ -163,7 +163,6 @@ fn told(name: &str, (told, tone): (String, Tone), copied: Option<String>) -> Vie
                 [
                     Element::from(Area {
                         wide: Wide::Fixed(NAME),
-                        told: Some(name.to_owned()),
                         ..Area::of(format!("name:{name}"), Element::toned(name, Tone::Faint))
                     }),
                     fill(format!("value:{name}"), Element::stacked(lines)),

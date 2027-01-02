@@ -224,6 +224,7 @@ impl Segment {
 
         if beside < least {
             on.middle(rect, &self.number, Ink::of(quiet, behind).small());
+            on.cut.push((rect, format!("{}\n{}", self.name, self.size)));
             return;
         }
 
@@ -233,8 +234,10 @@ impl Segment {
             width: room,
             ..first
         };
+        let name_ink = Ink::of(ink, behind).bold();
 
-        on.left(first, &self.name, Ink::of(ink, behind).bold());
+        on.left(first, &self.name, name_ink);
+        on.tell_if_cut(first, &self.name, name_ink);
 
         let (lock, before) = (on.of(LOCK), on.of(BEFORE_THE_LOCK));
 
@@ -254,8 +257,12 @@ impl Segment {
                 width: room,
                 ..second
             };
+            let size_ink = Ink::of(quiet, behind).small();
 
-            on.left(second, &self.size, Ink::of(quiet, behind).small());
+            on.left(second, &self.size, size_ink);
+            on.tell_if_cut(second, &self.size, size_ink);
+        } else {
+            on.cut.push((rect, format!("{}\n{}", self.name, self.size)));
         }
     }
 }
@@ -304,7 +311,7 @@ pub fn view(app: &Disks, disk: &Disk) -> View {
         .map(|(place, (stretch, laid))| {
             let is_chosen = chosen == Some(stretch.start);
             let segment = Segment::of(app, stretch, place, is_chosen, false);
-            let told = format!("{}\n{}", name_of(stretch), segment.size);
+            let spoken = format!("{}, {}", name_of(stretch), segment.size);
 
             let drawn = Element::Drawn(Drawn {
                 wide: None,
@@ -322,9 +329,9 @@ pub fn view(app: &Disks, disk: &Disk) -> View {
                 is_chosen,
                 means: Some(Message::ChoosesPiece(stretch.start)),
                 menu: Some(menu_of(app, disk, stretch)),
-                told: Some(told),
                 ..Area::of(format!("piece:{}", stretch.start), drawn)
             })
+            .called(spoken)
         })
         .collect();
 

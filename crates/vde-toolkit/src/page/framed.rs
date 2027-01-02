@@ -1138,15 +1138,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             }
         }
 
-        self.on.left(
-            Rect {
-                x: left,
-                width: (mark.x - left - self.on.of(BEFORE_THE_CHEVRON)).max(0.0),
-                ..rect
-            },
-            text,
-            Ink::of(wear.text, behind),
-        );
+        let words = Rect {
+            x: left,
+            width: (mark.x - left - self.on.of(BEFORE_THE_CHEVRON)).max(0.0),
+            ..rect
+        };
+
+        self.on.left(words, text, Ink::of(wear.text, behind));
+        self.tells_if_cut(named((who, "drop")), words, Size::Plain, false, text);
     }
 }
 

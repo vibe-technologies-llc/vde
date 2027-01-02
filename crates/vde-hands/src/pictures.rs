@@ -196,3 +196,39 @@ fn what_works_the_computer_is_drawn() {
         }
     }
 }
+
+#[test]
+fn hands_windows_pass_the_window_check() {
+    let measure = vde_toolkit::widgets::Measure::like(1.0, 8.0, 17.0);
+
+    for floats in [false, true] {
+        let mut settings = Settings::default();
+
+        settings.ease.types_on_the_screen = true;
+        settings.ease.does_the_keyboard_float = floats;
+
+        let app = OnScreen::new(kept().0, None, Form::of(&settings), (500, 1000));
+        let size = app.size();
+        let mut window = Offscreen::of(app, &settings, measure.clone());
+
+        window.is_sized(size.width as u32, size.height as u32);
+        window.says(Message::Told(ForTheHands::Keymap(keymap("us"))));
+        window.says(Message::Told(ForTheHands::WritesInto(WritesInto::Text)));
+        window.check().assert_clean();
+    }
+
+    let settings = Settings::default();
+
+    for (click, is_holding) in [(Click::Left, false), (Click::Drag, true)] {
+        let app = Bar::new(kept().0, None, (500, 0));
+        let size = app.size();
+        let mut window = Offscreen::of(app, &settings, measure.clone());
+
+        window.is_sized(size.width as u32, size.height as u32);
+        window.says(clicks::Message::Told(ForTheHands::ClicksNext {
+            click,
+            is_holding,
+        }));
+        window.check().assert_clean();
+    }
+}

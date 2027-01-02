@@ -294,33 +294,51 @@ impl Listed {
                 if drawn.limits.is_limited() && drawn.stand.can_be_limited() {
                     draw_the_name_and_its_limit(&drawn.name, &mut name, ink(Tone::Plain, on), on);
                 } else {
-                    on.left(name, &drawn.name, ink(Tone::Plain, on));
+                    let name_ink = ink(Tone::Plain, on);
+
+                    on.left(name, &drawn.name, name_ink);
+                    on.tell_if_cut(name, &drawn.name, name_ink);
                 }
 
                 if let Some(cell) = cells.size {
-                    on.right(cell, &size, ink(Tone::Faint, on));
+                    let size_ink = ink(Tone::Faint, on);
+
+                    on.right(cell, &size, size_ink);
+                    on.tell_if_cut(cell, &size, size_ink);
                 }
 
                 if let Some(cell) = cells.progress {
                     if let Some(share) = share_shown(&drawn) {
                         draw_the_progress(&drawn, share, cell, ink(Tone::Faint, on).small(), on);
                     } else {
-                        on.left(cell, &word, ink(tone, on));
+                        let word_ink = ink(tone, on);
+
+                        on.left(cell, &word, word_ink);
+                        on.tell_if_cut(cell, &word, word_ink);
                     }
                 }
 
                 if let Some(cell) = cells.speed {
-                    on.right(cell, &speed, ink(Tone::Plain, on));
+                    let speed_ink = ink(Tone::Plain, on);
+
+                    on.right(cell, &speed, speed_ink);
+                    on.tell_if_cut(cell, &speed, speed_ink);
                 }
 
                 if cells.progress.is_none() && !word.is_empty() {
-                    on.right(cells.last, &word, ink(tone, on));
+                    let word_ink = ink(tone, on);
+
+                    on.right(cells.last, &word, word_ink);
+                    on.tell_if_cut(cells.last, &word, word_ink);
                 } else {
-                    on.right(cells.last, &last.0, ink(last.1, on));
+                    let last_ink = ink(last.1, on);
+
+                    on.right(cells.last, &last.0, last_ink);
+                    on.tell_if_cut(cells.last, &last.0, last_ink);
                 }
             }),
         })
-        .spoken(spoken.clone());
+        .spoken(spoken);
 
         let inner = match does {
             Some((name, means)) => with_a_button(inner, self.columns.last, (number, name, means)),
@@ -328,8 +346,7 @@ impl Listed {
         };
 
         let row = fill(format!("row of {number}"), inner);
-        let row = Element::Branch(Box::new(self.branch(place, &download.name)), Box::new(row))
-            .told(spoken);
+        let row = Element::Branch(Box::new(self.branch(place, &download.name)), Box::new(row));
 
         if download.stand.is_finished() || !self.can_be_carried {
             row

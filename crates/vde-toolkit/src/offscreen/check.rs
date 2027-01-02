@@ -118,6 +118,7 @@ pub enum ExceptionKind {
     SmallTarget,
     CutOffAtTwiceText,
     ToldByColorAlone,
+    RepeatsWhatIsSeen,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,6 +169,7 @@ pub enum FindingKind {
     ToldByColorAlone {
         tone: Tone,
     },
+    RepeatsWhatIsSeen,
 }
 
 impl FindingKind {
@@ -183,6 +185,7 @@ impl FindingKind {
             Self::SmallTarget { .. } => ExceptionKind::SmallTarget,
             Self::CutOffAtTwiceText { .. } => ExceptionKind::CutOffAtTwiceText,
             Self::ToldByColorAlone { .. } => ExceptionKind::ToldByColorAlone,
+            Self::RepeatsWhatIsSeen => ExceptionKind::RepeatsWhatIsSeen,
         }
     }
 }
@@ -303,6 +306,8 @@ impl fmt::Display for Finding {
             FindingKind::ToldByColorAlone { tone } => {
                 write!(formatter, "told by color alone ({tone:?})")
             }
+
+            FindingKind::RepeatsWhatIsSeen => formatter.write_str("says again what is seen"),
         }
     }
 }
@@ -456,6 +461,7 @@ impl<A: App> Offscreen<A> {
 
         self.check_targets(&initial_window, &mut findings);
         self.check_color_alone(&initial_shapes, &initial_window, &mut findings);
+        self.check_repeated_hints(&initial_shapes, &mut findings);
 
         for theme in ThemeChecked::ALL {
             let settings = theme.settings();
@@ -781,6 +787,60 @@ impl<A: App> Offscreen<A> {
             }
 
             let _ = id;
+        }
+    }
+
+    fn check_repeated_hints(&self, shapes: &[Shape], findings: &mut Vec<Finding>) {
+        let factor = self.face.extent.factor();
+        let measure = &self.face.measure;
+        let texts = visible_texts_in(shapes, measure, self.face.dialog_card);
+
+        for target in &self.face.page.targets {
+            let Some(told) = target.told.as_deref() else {
+                continue;
+            };
+
+            if !rects_overlap(self.face.page.view_of_region(target.region), target.rect) {
+                continue;
+            }
+
+            if let Some(card) = self.face.dialog_card
+                && !rects_overlap(card, target.rect)
+            {
+                continue;
+            }
+
+            if repeats_what_is_seen(target.rect, told, &texts) {
+                findings.push(Finding {
+                    kind: FindingKind::RepeatsWhatIsSeen,
+                    words: told.to_owned(),
+                    place: logical_bounds(target.rect, factor),
+                    theme: ThemeChecked::Dark,
+                    text: TextSize::Usual,
+                });
+            }
+        }
+
+        for hint in &self.face.page.hints {
+            if !rects_overlap(self.face.page.view_of_region(hint.region), hint.place) {
+                continue;
+            }
+
+            if let Some(card) = self.face.dialog_card
+                && !rects_overlap(card, hint.place)
+            {
+                continue;
+            }
+
+            if repeats_what_is_seen(hint.place, &hint.words, &texts) {
+                findings.push(Finding {
+                    kind: FindingKind::RepeatsWhatIsSeen,
+                    words: hint.words.clone(),
+                    place: logical_bounds(hint.place, factor),
+                    theme: ThemeChecked::Dark,
+                    text: TextSize::Usual,
+                });
+            }
         }
     }
 
@@ -1685,4 +1745,142 @@ fn intersect(a: Rect, b: Rect) -> Rect {
     let bottom = (a.y + a.height).min(b.y + b.height);
 
     Rect::new(x, y, (right - x).max(0.0), (bottom - y).max(0.0))
+}
+
+fn visible_texts_in<'a>(
+    shapes: &'a [Shape],
+    measure: &Measure,
+    dialog_card: Option<Rect>,
+) -> Vec<(Rect, &'a str)> {
+    let mut texts = Vec::new();
+    let mut clip: Option<Rect> = None;
+
+    for shape in shapes {
+        match shape {
+            Shape::ClipTo(next) => clip = *next,
+
+            Shape::Text {
+                x,
+                y,
+                text,
+                size,
+                tint,
+                is_bold,
+                ..
+            } => {
+                if text.trim().is_empty() || tint.opacity <= INVISIBLE_OPACITY {
+                    continue;
+                }
+
+                let rect = Rect::new(
+                    *x,
+                    *y,
+                    measure.width_as(*size, *is_bold, text),
+                    measure.letters(*size).height,
+                );
+                let visible = if let Some(clip_rect) = clip {
+                    if !rects_overlap(clip_rect, rect) {
+                        continue;
+                    }
+
+                    intersect(clip_rect, rect)
+                } else {
+                    rect
+                };
+
+                if let Some(card) = dialog_card
+                    && !rects_overlap(card, visible)
+                {
+                    continue;
+                }
+
+                texts.push((visible, text.as_str()));
+            }
+
+            Shape::Sample(sample) => {
+                if sample.text.trim().is_empty() || sample.tint.opacity <= INVISIBLE_OPACITY {
+                    continue;
+                }
+
+                if let Some(clip_rect) = clip
+                    && !rects_overlap(clip_rect, sample.rect)
+                {
+                    continue;
+                }
+
+                if let Some(card) = dialog_card
+                    && !rects_overlap(card, sample.rect)
+                {
+                    continue;
+                }
+
+                texts.push((sample.rect, sample.text.as_str()));
+            }
+
+            _ => {}
+        }
+    }
+
+    texts
+}
+
+fn repeats_what_is_seen(rect: Rect, words: &str, texts: &[(Rect, &str)]) -> bool {
+    let trimmed = words.trim();
+
+    if trimmed.is_empty() {
+        return false;
+    }
+
+    let padded = Rect::new(
+        rect.x - 2.0,
+        rect.y - 2.0,
+        rect.width + 4.0,
+        rect.height + 4.0,
+    );
+    let mut seen: Vec<&str> = Vec::new();
+
+    for &(box_rect, text) in texts {
+        let center_x = box_rect.x + box_rect.width / 2.0;
+        let center_y = box_rect.y + box_rect.height / 2.0;
+
+        if padded.holds(center_x, center_y) {
+            if text.contains('…') {
+                return false;
+            }
+
+            seen.push(text.trim());
+        }
+    }
+
+    if seen.is_empty() {
+        return false;
+    }
+
+    if seen.contains(&trimmed) {
+        return true;
+    }
+
+    let mut segments = Vec::new();
+
+    for line in trimmed.split(['\t', '\n']) {
+        for part in line.split(" — ") {
+            for sub in part.split(" · ") {
+                for bit in sub.split(": ") {
+                    for piece in bit.split(", ") {
+                        let piece = piece.trim();
+
+                        if !piece.is_empty() {
+                            segments.push(piece);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    !segments.is_empty()
+        && segments.iter().all(|segment| {
+            seen.iter()
+                .any(|one| *one == *segment || one.strip_suffix(':') == Some(*segment))
+        })
 }

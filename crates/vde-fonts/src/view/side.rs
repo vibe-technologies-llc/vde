@@ -237,11 +237,11 @@ fn nav_row(
 
         let name_w = (rect.right() - left - count_w - on.of(8.0)).max(0.0);
 
-        on.left(
-            Rect::new(left, rect.y, name_w, rect.height),
-            &text,
-            Ink::of(ink, behind),
-        );
+        let name_rect = Rect::new(left, rect.y, name_w, rect.height);
+        let name_ink = Ink::of(ink, behind);
+
+        on.left(name_rect, &text, name_ink);
+        on.tell_if_cut(name_rect, &text, name_ink);
         on.right(
             Rect::new(rect.right() - count_w, rect.y, count_w, rect.height),
             &count_text,
@@ -254,7 +254,6 @@ fn nav_row(
         least: ROW * share,
         is_chosen,
         means: Some(Message::SelectPage(page)),
-        told: Some(label.to_owned()),
         ..Area::of(format!("side-{}", page.key()), inner)
     }
     .into();
@@ -329,11 +328,11 @@ fn kind_row(app: &FontsApp, kind: Kind, highlight: bool) -> View {
 
         let name_w = (rect.right() - left - count_w - on.of(8.0)).max(0.0);
 
-        on.left(
-            Rect::new(left, rect.y, name_w, rect.height),
-            &label,
-            Ink::of(ink, behind),
-        );
+        let name_rect = Rect::new(left, rect.y, name_w, rect.height);
+        let name_ink = Ink::of(ink, behind);
+
+        on.left(name_rect, &label, name_ink);
+        on.tell_if_cut(name_rect, &label, name_ink);
         on.right(
             Rect::new(rect.right() - count_w, rect.y, count_w, rect.height),
             &count_text,
@@ -348,7 +347,6 @@ fn kind_row(app: &FontsApp, kind: Kind, highlight: bool) -> View {
         least: ROW * share,
         is_chosen,
         means: Some(Message::SelectPage(page)),
-        told: Some(label_for_name.to_owned()),
         ..Area::of(format!("side-{}", page.key()), inner)
     }
     .into();
@@ -514,19 +512,18 @@ fn install_foot(app: &FontsApp, is_rail: bool) -> View {
         );
 
         let left = rect.x + side + on.of(12.0);
+        let label_rect = Rect::new(left, rect.y, (rect.right() - left).max(0.0), rect.height);
+        let label_ink = Ink::of(on.wear.text, behind);
 
-        on.left(
-            Rect::new(left, rect.y, (rect.right() - left).max(0.0), rect.height),
-            &label,
-            Ink::of(on.wear.text, behind),
-        );
+        on.left(label_rect, &label, label_ink);
+        on.tell_if_cut(label_rect, &label, label_ink);
     });
 
     let row: View = Area {
         around: if is_rail { (0.0, 0.0) } else { (11.0, 0.0) },
         least: ROW * share,
         means: Some(Message::ChooseToInstall),
-        told: Some(words::install_fonts_ellipsis().to_owned()),
+        told: is_rail.then(|| words::install_fonts_ellipsis().to_owned()),
         ..Area::of("side-install", inner)
     }
     .into();
