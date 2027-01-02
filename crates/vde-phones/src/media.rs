@@ -833,7 +833,10 @@ fn media_bus_worker(
                             *flag.lock() = true;
                         }
 
-                        local_conn = None;
+                        if let Some(conn) = local_conn.take() {
+                            let _ = block_on(conn.close());
+                        }
+
                         refresh_due = None;
                         (on_event)(MediaEvent::LocalPlayers(Vec::new()));
                     }
@@ -879,6 +882,7 @@ fn media_bus_worker(
                                     let iface = player_ref.get().await;
                                     let _ = iface.playback_status_changed(&emitter).await;
                                     let _ = iface.metadata_changed(&emitter).await;
+                                    let _ = iface.volume_changed(&emitter).await;
                                     let _ = iface.can_play_changed(&emitter).await;
                                     let _ = iface.can_pause_changed(&emitter).await;
                                     let _ = iface.can_go_next_changed(&emitter).await;
@@ -1958,14 +1962,20 @@ impl MediaHub {
             return;
         }
 
-        let track_id = self
+        let Some(player) = self
             .local_players
             .iter()
-            .find(|p| p.bus_name == bus_name)
-            .and_then(|p| p.track_id.clone());
+            .find(|player| player.bus_name == bus_name)
+        else {
+            return;
+        };
 
-        self.port
-            .order_local_player(bus_name.to_owned(), order.command, order.value, track_id);
+        self.port.order_local_player(
+            player.bus_name.clone(),
+            order.command,
+            order.value,
+            player.track_id.clone(),
+        );
     }
 
     pub fn on_call(&mut self, device: DeviceKey, is_on: bool, may_pause_for_calls: bool) {

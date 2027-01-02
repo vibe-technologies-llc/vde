@@ -9,11 +9,12 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    thread::{self, JoinHandle},
+    thread,
+    time::Duration,
 };
 
 use rustix::{
-    event::{PollFd, PollFlags, poll},
+    event::{PollFd, PollFlags, Timespec, poll},
     fs::inotify::{self, CreateFlags, WatchFlags},
     io::write,
     pipe::pipe,
@@ -30,6 +31,9 @@ use crate::{
     words,
 };
 
+const MOST_TRIES_AT_A_DOOR: usize = 4;
+const BETWEEN_TRIES: Duration = Duration::from_millis(250);
+
 #[derive(Clone, Debug)]
 pub enum Asked {
     Heard(Option<State>),
@@ -44,8 +48,7 @@ pub struct Phones {
 
 pub struct Watcher {
     stopped: Arc<AtomicBool>,
-    wake_write: Option<OwnedFd>,
-    thread: Option<JoinHandle<()>>,
+    wake_write: OwnedFd,
 }
 
 impl Phones {
@@ -69,7 +72,7 @@ pub fn watch(client: Client, on_state: impl Fn(Option<State>) + Send + 'static) 
     let stopped = Arc::new(AtomicBool::new(false));
     let is_stopped = Arc::clone(&stopped);
 
-    let thread = thread::Builder::new()
+    thread::Builder::new()
         .name("vde-panel-phones".to_owned())
         .spawn(move || {
             watch_loop(&client, &on_state, &is_stopped, &wake_read);
@@ -78,8 +81,7 @@ pub fn watch(client: Client, on_state: impl Fn(Option<State>) + Send + 'static) 
 
     Some(Watcher {
         stopped,
-        wake_write: Some(wake_write),
-        thread: Some(thread),
+        wake_write,
     })
 }
 
@@ -87,13 +89,7 @@ impl Drop for Watcher {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Relaxed);
 
-        if let Some(fd) = self.wake_write.take() {
-            let _ = write(&fd, &[1]);
-        }
-
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        let _ = write(&self.wake_write, &[1]);
     }
 }
 
@@ -110,6 +106,7 @@ fn watch_loop(
     wake_read: &OwnedFd,
 ) {
     let path = client.path().to_path_buf();
+    let mut tries = 0;
 
     while !stopped.load(Ordering::Relaxed) {
         let before = door_identity(&path);
@@ -130,12 +127,34 @@ fn watch_loop(
 
         if saw_any.load(Ordering::Relaxed) {
             on_state(None);
+            tries = 0;
         }
+
+        if tries < MOST_TRIES_AT_A_DOOR && door_identity(&path).is_some() {
+            tries += 1;
+
+            if is_woken_within(wake_read, BETWEEN_TRIES) {
+                break;
+            }
+
+            continue;
+        }
+
+        tries = 0;
 
         if !wait_for_door(&path, before, stopped, wake_read) {
             break;
         }
     }
+}
+
+fn is_woken_within(wake_read: &OwnedFd, patience: Duration) -> bool {
+    let Ok(patience) = Timespec::try_from(patience) else {
+        return false;
+    };
+    let mut fds = [PollFd::new(wake_read, PollFlags::IN)];
+
+    poll(&mut fds, Some(&patience)).is_ok_and(|ready| ready > 0)
 }
 
 fn wait_for_door(
@@ -613,6 +632,81 @@ mod tests {
 
         fs::create_dir_all(&folder).unwrap();
         folder.join("vde-phones")
+    }
+
+    fn told_of_one_phone(line: &mut Line) {
+        assert_eq!(line.hears::<Request>().unwrap(), Request::Watch);
+
+        line.says(&Reply::State(Box::new(State {
+            devices: vec![sample_device(
+                1,
+                "Pixel 9",
+                DeviceKind::Phone,
+                true,
+                None,
+                10,
+            )],
+            ..State::default()
+        })))
+        .unwrap();
+    }
+
+    #[test]
+    fn watcher_tries_again_at_a_door_that_hung_up() {
+        let path = scratch_door("hung-up");
+        let door = opened_door(&path).unwrap();
+        let (tx, rx) = channel();
+
+        let server = thread::spawn(move || {
+            drop(door.accept().unwrap());
+
+            let (stream, _) = door.accept().unwrap();
+
+            told_of_one_phone(&mut Line::over(stream));
+        });
+        let watcher = watch(Client::at(&path), move |state| {
+            let _ = tx.send(state);
+        })
+        .unwrap();
+        let heard = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+
+        assert_eq!(heard.devices[0].name, "Pixel 9");
+
+        server.join().unwrap();
+        drop(watcher);
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn watcher_lets_go_while_the_service_says_nothing() {
+        let path = scratch_door("silent");
+        let door = opened_door(&path).unwrap();
+        let (tx, rx) = channel();
+        let (done_tx, done_rx) = channel();
+
+        let watcher = watch(Client::at(&path), move |state| {
+            let _ = tx.send(state);
+        })
+        .unwrap();
+        let (stream, _) = door.accept().unwrap();
+        let mut line = Line::over(stream);
+
+        told_of_one_phone(&mut line);
+
+        assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap().is_some());
+
+        thread::spawn(move || {
+            drop(watcher);
+
+            let _ = done_tx.send(());
+        });
+
+        assert!(done_rx.recv_timeout(Duration::from_secs(5)).is_ok());
+
+        drop(line);
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

@@ -31,7 +31,10 @@ use zeroize::Zeroizing;
 use crate::{
     clipboard::ClipboardPort,
     door::DoorServer,
-    media::{MOST_PHONE_PLAYERS_PER_DEVICE, MediaConfig, PHONE_BUS_PREFIX},
+    media::{
+        ExportedPlayerSpec, LocalPlayer, MOST_PHONE_PLAYERS_PER_DEVICE, MediaConfig, MediaHub,
+        MediaPort, PHONE_BUS_PREFIX,
+    },
     notices::QuietNotices,
     phone_notices::FRESH_RECONCILE_GRACE,
     service::{Config, RunningService},
@@ -1230,4 +1233,85 @@ fn older_store_without_media_defaults_enables_media_and_call_powers_once() {
     assert!(!device.may.pause_for_calls);
 
     fixture.service.stop();
+}
+
+#[derive(Default)]
+struct OrdersSeen(Mutex<Vec<String>>);
+
+impl MediaPort for OrdersSeen {
+    fn set_watching_local(&self, _active: bool) {}
+
+    fn upsert_phone_player(&self, _device: DeviceKey, _player: String, _spec: ExportedPlayerSpec) {}
+
+    fn remove_phone_player(&self, _device: DeviceKey, _player: &str) {}
+
+    fn clear_phone_players(&self, _device: DeviceKey) {}
+
+    fn order_local_player(
+        &self,
+        bus_name: String,
+        _command: PlayerCommand,
+        _value: Option<u64>,
+        _track_id: Option<String>,
+    ) {
+        self.0.lock().push(bus_name);
+    }
+
+    fn stop(&self) {}
+}
+
+fn resting_player(bus_name: &str) -> LocalPlayer {
+    LocalPlayer {
+        bus_name: bus_name.to_owned(),
+        identity: "Tidepool".to_owned(),
+        state: PlayingState::Rests,
+        title: "Harbour Lights".to_owned(),
+        artist: String::new(),
+        album: String::new(),
+        track_id: None,
+        art_path: None,
+        position_ms: None,
+        length_ms: None,
+        volume_percent: None,
+        can_play: true,
+        can_pause: true,
+        can_next: false,
+        can_previous: false,
+        can_seek: false,
+        can_control: true,
+        observed_at: Instant::now(),
+    }
+}
+
+#[test]
+fn an_order_reaches_no_name_on_the_bus_that_is_not_a_watched_player() {
+    const WATCHED: &str = "org.mpris.MediaPlayer2.tidepool";
+
+    let scratch = Scratch::new("order-names");
+    let seen = Arc::new(OrdersSeen::default());
+    let port: Arc<dyn MediaPort> = Arc::clone(&seen) as Arc<dyn MediaPort>;
+
+    let mut hub = MediaHub::new(port, scratch.0.join("art"), Arc::new(|_| {}));
+
+    hub.on_local_players(
+        vec![resting_player(WATCHED)],
+        &[],
+        false,
+        Instant::now(),
+        &mut |_, _| {},
+    );
+
+    for name in [
+        "org.example.Service",
+        "org.mpris.MediaPlayer2.gone",
+        WATCHED,
+    ] {
+        hub.handle_player_order_from_phone(PlayerOrder {
+            player: Text::new(name).unwrap(),
+            command: PlayerCommand::Play,
+            value: None,
+        });
+    }
+
+    assert_eq!(*seen.0.lock(), [WATCHED]);
 }

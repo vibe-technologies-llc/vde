@@ -100,9 +100,7 @@ class CallBridge(
                 tracker.currentActive(state.pauseMediaDuringCalls)
             }
 
-        if (active) {
-            controller.tellWordAsync(computerId, Word.Call(isOn = true))
-        }
+        controller.tellWordAsync(computerId, Word.Call(isOn = active))
     }
 
     private fun handleMode(mode: Int) {
