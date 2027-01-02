@@ -3398,7 +3398,7 @@ mod tests {
                 colours: Some("nord".to_owned()),
                 cursor: TerminalCursor::Bar,
                 scrollback_lines: 50_000,
-                restores: false,
+                restores: true,
                 cursor_blinks: true,
                 weight: 500,
                 ligatures: true,
