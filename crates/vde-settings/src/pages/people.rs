@@ -18,16 +18,18 @@ use vde_password::{
 };
 use vde_status::{Account, AccountDeed, Asks, Served, accounts};
 use vde_toolkit::{
-    Awaited, Desk, Dialog, Drawn, Drops, Element, Post, SecretTyping, Setting, Tone, Typing,
-    widgets::{Entry, Icon, Ink, Question, mixed},
+    Afloat, Area, Awaited, Desk, Dialog, Drawn, Drops, Element, Ground, Post, SecretTyping,
+    Setting, Text, Tone, Typing, Wide,
+    in_a_card::{self, CardRow, PLAINLY},
+    widgets::{Entry, Icon, Ink, Question, Size, mixed},
 };
 use vde_words::common;
 
 use crate::{
     Message, SettingsApp,
-    pages::without_a_password::logs_in_by_vde,
+    pages::{parts::Part, without_a_password::logs_in_by_vde},
     password::{Strength, hashed, judged},
-    sheet::{Row, Sheet},
+    sheet::{Fold, Head, Row, Sheet},
     words,
 };
 
@@ -839,23 +841,25 @@ impl People {
 }
 
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
-    let page = &app.people;
+    const BELOW: f32 = 8.0;
 
-    sheet.group("", own_rows(page));
+    let page = &app.people;
+    let (picture, rows) = own_rows(page);
+
+    sheet.picture("", BELOW, oneself(page));
+    sheet.found("", vec![picture]);
+    sheet.group("", rows);
 
     if let Some(me) = page.local.me {
         match page.origin_of(me) {
             Origin::Local => {}
 
             Origin::Homed => {
-                sheet.free("", Element::prose(words::people_own_homed(), Tone::Faint));
+                sheet.note(words::people_own_homed());
             }
 
             Origin::Directory => {
-                sheet.free(
-                    "",
-                    Element::prose(words::people_own_directory(), Tone::Faint),
-                );
+                sheet.note(words::people_own_directory());
             }
         }
     }
@@ -867,11 +871,30 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
         .collect();
     let others: Vec<Row> = other_accounts
         .iter()
-        .flat_map(|one| rows_of(page, one))
+        .map(|one| row_of_another(page, one))
         .collect();
+    let add = page.can_manage().then(|| {
+        let name = words::people_add_title();
+        let row = CardRow {
+            means: Some(Message::People(Asked::Add)),
+            named: Some(name.to_owned()),
+            ..CardRow::of(
+                "add an account",
+                vec![
+                    in_a_card::sign(Icon::Plus, Tone::Faint),
+                    in_a_card::words(name, ""),
+                ],
+            )
+        };
 
-    if !others.is_empty() {
-        sheet.group(words::people_others(), others);
+        Row::of(name, words::people_add_about(), row.view())
+    });
+
+    if !others.is_empty() || add.is_some() {
+        sheet.group(
+            words::people_others(),
+            others.into_iter().chain(add).collect(),
+        );
 
         let has_homed = other_accounts
             .iter()
@@ -881,59 +904,22 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
             .any(|one| page.origin_of(one.number) == Origin::Directory);
 
         match (has_homed, has_directory) {
-            (true, true) => sheet.free(
-                "",
-                Element::prose(words::people_others_homed_and_directory(), Tone::Faint),
-            ),
+            (true, true) => sheet.note(words::people_others_homed_and_directory()),
 
-            (true, false) => sheet.free(
-                "",
-                Element::prose(words::people_others_homed(), Tone::Faint),
-            ),
+            (true, false) => sheet.note(words::people_others_homed()),
 
-            (false, true) => sheet.free(
-                "",
-                Element::prose(words::people_others_directory(), Tone::Faint),
-            ),
+            (false, true) => sheet.note(words::people_others_directory()),
 
             (false, false) => {}
         }
 
         if let Some(shown) = page.local.directory_cut_short {
-            sheet.free(
-                "",
-                Element::prose(words::people_directory_cut_short(shown), Tone::Faint),
-            );
+            sheet.note(words::people_directory_cut_short(shown));
         }
     }
 
-    if page.can_manage() {
-        let add = Setting::Press {
-            text: words::people_add_ellipsis().to_owned(),
-            means: Some(Message::People(Asked::Add)),
-        };
-
-        sheet.group(
-            "",
-            vec![row(
-                words::people_add_title(),
-                words::people_add_about(),
-                add,
-                None,
-            )],
-        );
-    }
-
-    if let Some(by_itself) = &page.local.by_itself {
-        sheet.group("", vec![row_of_by_itself(page, by_itself)]);
-        sheet.free(
-            "",
-            Element::prose(words::people_by_itself_means(), Tone::Faint),
-        );
-    }
-
     if matches!(page.service, Some(None)) {
-        sheet.free("", Element::prose(words::people_no_service(), Tone::Faint));
+        sheet.note(words::people_no_service());
     }
 }
 
@@ -966,7 +952,11 @@ fn row_of_by_itself(page: &People, by_itself: &ByItself) -> Row {
 
     row(
         words::people_by_itself(),
-        words::people_by_itself_about(),
+        if by_itself.named.is_some() {
+            words::people_by_itself_means()
+        } else {
+            words::people_by_itself_about()
+        },
         Setting::Drops {
             text: chosen,
             drops: Drops::Menu(Rc::new(move || vec![entries.clone()])),
@@ -1033,7 +1023,98 @@ fn row(name: &str, about: &str, control: Setting<Message>, undo: Option<Message>
     Row::of(name, about, Element::setting(name, about, control, undo))
 }
 
-fn own_rows(page: &People) -> Vec<Row> {
+fn oneself(page: &People) -> Element<Message> {
+    const SIDE: f32 = 76.0;
+    const AROUND: f32 = 18.0;
+    const BETWEEN: u16 = 18;
+
+    let me = page.me();
+    let called = me.as_ref().map(|me| me.called.clone()).unwrap_or_default();
+    let name = me.as_ref().map(|me| me.name.clone()).unwrap_or_default();
+    let about = me.as_ref().map(|me| told_of(page, me)).unwrap_or_default();
+    let can_change = me
+        .as_ref()
+        .is_some_and(|me| page.can_change_picture(me.number));
+    let picture = page.faces.get(&name);
+
+    let taken_away = (can_change && picture.is_some()).then(|| {
+        Element::icon(
+            Icon::TurnBack,
+            Some(Message::People(Asked::TakeAwayPicture)),
+        )
+        .told(words::people_no_picture())
+    });
+    let face = face(&called, picture, SIDE);
+    let face = if can_change {
+        let chosen = Area {
+            wide: Wide::Fixed(SIDE),
+            means: Some(Message::People(Asked::ChoosePicture)),
+            ..Area::of(
+                "own picture",
+                face.under(vec![Afloat {
+                    place: Rc::new(|within, (wide, tall), measure| {
+                        let beyond = measure.of(3.0);
+
+                        (
+                            within.right() - wide + beyond,
+                            within.bottom() - tall + beyond,
+                        )
+                    }),
+                    inner: Area {
+                        wide: Wide::Fixed(26.0),
+                        ..Area::of(PLAINLY, pencil())
+                    }
+                    .into(),
+                }]),
+            )
+        };
+
+        Element::from(chosen).called(words::people_picture())
+    } else {
+        face
+    };
+    let title = Element::Text(Text {
+        text: called,
+        size: Size::Large,
+        tone: Tone::Plain,
+        is_bold: true,
+    });
+    let told = Element::stacked(vec![title, Element::toned(about, Tone::Faint)]);
+
+    Area {
+        ground: Ground::Card,
+        around: (AROUND, AROUND),
+        ..Area::of(
+            "oneself",
+            Element::apart(
+                BETWEEN,
+                [face, told].into_iter().chain(taken_away).collect(),
+            ),
+        )
+    }
+    .into()
+}
+
+fn pencil() -> Element<Message> {
+    const SIDE: f32 = 26.0;
+    const SIGN: f32 = 13.0;
+    const AROUND: f32 = 3.0;
+
+    Element::Drawn(Drawn {
+        wide: Some(SIDE),
+        tall: SIDE,
+        draw: Rc::new(|within, on| {
+            let wear = *on.wear;
+            let around = within.inset(-on.of(AROUND));
+
+            on.fill(around, wear.raised, around.width / 2.0);
+            on.fill(within, wear.lifted, within.width / 2.0);
+            on.icon_within(within, SIGN, Icon::Pencil, wear.text, wear.lifted);
+        }),
+    })
+}
+
+fn own_rows(page: &People) -> (Row, Vec<Row>) {
     const SIDE: f32 = 56.0;
 
     let me = page.me();
@@ -1106,49 +1187,77 @@ fn own_rows(page: &People) -> Vec<Row> {
         None => row(password, "", Setting::Told(String::new()), None),
     };
     let shows_password = is_local && !matches!(page.service, Some(None));
+    let keys = Row::of(
+        words::people_keys(),
+        "",
+        in_a_card::leading(
+            "fingerprint and security keys",
+            (None, words::people_keys(), ""),
+            words::people_in_security(),
+            Message::Part(Part::FingerprintAndKeys),
+        ),
+    );
+    let by_itself = page
+        .local
+        .by_itself
+        .as_ref()
+        .map(|by_itself| row_of_by_itself(page, by_itself));
 
-    [
-        Some(picture),
+    let rows = [
         Some(full_name),
         shows_password.then_some(password),
+        Some(keys),
+        by_itself,
     ]
     .into_iter()
     .flatten()
-    .collect()
+    .collect();
+
+    (picture, rows)
 }
 
-fn rows_of(page: &People, one: &Account) -> Vec<Row> {
-    const SIDE: f32 = 32.0;
+fn row_of_another(page: &People, one: &Account) -> Row {
+    const SIDE: f32 = 34.0;
 
     let number = one.number;
     let about = told_of(page, one);
-    let can_manage = page.can_manage_account(number);
-
-    let is_unfolded = page.unfolded == Some(number) && can_manage;
-
-    let control = if can_manage {
-        Setting::Folds {
-            is_open: is_unfolded,
-            turned: Message::People(Asked::Unfold(number)),
-        }
-    } else {
-        Setting::Told(String::new())
+    let head = Head {
+        lead: Some(face(&one.called, page.faces.get(&one.name), SIDE)),
+        ..Head::of(one.called.clone(), about.clone(), Vec::new())
     };
-    let head = Element::row(vec![
-        face(&one.called, page.faces.get(&one.name), SIDE),
-        Element::setting(&one.called, &about, control, None),
-    ]);
-    let head = vec![Row::of(&one.called, &about, head)];
 
-    if !is_unfolded {
-        return head;
+    if page.can_manage_account(number) {
+        let fold = Fold {
+            key: format!("account {number}"),
+            is_open: page.unfolded == Some(number),
+            turned: Message::People(Asked::Unfold(number)),
+        };
+
+        return Row::opening(head, fold, rows_of(page, one));
     }
 
+    let row = CardRow {
+        least: CardRow::<Message>::TWO_LINES,
+        ..CardRow::of(
+            format!("account {number}"),
+            head.lead
+                .into_iter()
+                .chain([in_a_card::words(one.called.clone(), about.clone())])
+                .collect(),
+        )
+    };
+
+    Row::of(&one.called, &about, row.view())
+}
+
+fn rows_of(page: &People, one: &Account) -> Vec<Row> {
+    let number = one.number;
     let awaited = page
         .administrators
         .get(&number)
         .cloned()
         .unwrap_or_default();
+
     let mut rows = vec![row(
         words::people_administrator(),
         awaited
@@ -1188,22 +1297,7 @@ fn rows_of(page: &People, one: &Account) -> Vec<Row> {
         None,
     ));
 
-    head.into_iter()
-        .chain(rows.into_iter().map(|row| set_in(row, SIDE)))
-        .collect()
-}
-
-fn set_in(row: Row, side: f32) -> Row {
-    let room = Element::Drawn(Drawn {
-        wide: Some(side),
-        tall: 0.0,
-        draw: Rc::new(|_, _| {}),
-    });
-
-    Row {
-        element: Element::row(vec![room, row.element]),
-        ..row
-    }
+    rows
 }
 
 fn told_of(page: &People, one: &Account) -> String {
@@ -1219,6 +1313,7 @@ fn told_of(page: &People, one: &Account) -> String {
 
 fn face(called: &str, picture: Option<&Picture>, side: f32) -> Element<Message> {
     const TINTED: f32 = 0.2;
+    const LARGE: f32 = 50.0;
 
     if let Some(picture) = picture {
         return Element::Picture(picture.clone(), side);
@@ -1239,7 +1334,13 @@ fn face(called: &str, picture: Option<&Picture>, side: f32) -> Element<Message> 
             let across = on.of(side);
             let circle = within.centered(across, across);
             let ground = mixed(on.wear.ground, on.wear.accent, TINTED);
-            let ink = Ink::of(on.wear.accent_ink, ground).bold_if(true);
+            let size = if side < LARGE {
+                Size::Plain
+            } else {
+                Size::Large
+            };
+
+            let ink = Ink::of(on.wear.accent_ink, ground).sized(size).bold();
 
             on.fill(circle, ground, across / 2.0);
             on.middle(circle, &letter, ink);
@@ -1738,7 +1839,13 @@ mod tests {
                 Body::Rows(rows) => rows,
                 Body::Free(_) => Vec::new(),
             })
-            .map(|row| row.name)
+            .flat_map(|row| {
+                let below = row.opens.map_or_else(Vec::new, |opens| opens.rows);
+
+                [row.name]
+                    .into_iter()
+                    .chain(below.into_iter().map(|row| row.name))
+            })
             .collect()
     }
 
@@ -1754,6 +1861,7 @@ mod tests {
                 "Picture",
                 "Full name",
                 "Password",
+                "Fingerprint and security keys",
                 "Zoe Adams",
                 "Administrator",
                 "Password",
@@ -1769,13 +1877,27 @@ mod tests {
 
         assert_eq!(
             rows(standard),
-            ["Picture", "Full name", "Password", "Zoe Adams"]
+            [
+                "Picture",
+                "Full name",
+                "Password",
+                "Fingerprint and security keys",
+                "Zoe Adams"
+            ]
         );
     }
 
     #[test]
     fn a_password_that_cannot_be_changed_here_has_no_row() {
-        assert_eq!(rows(page(None)), ["Picture", "Full name", "Zoe Adams"]);
+        assert_eq!(
+            rows(page(None)),
+            [
+                "Picture",
+                "Full name",
+                "Fingerprint and security keys",
+                "Zoe Adams"
+            ]
+        );
     }
 
     #[test]
@@ -2309,7 +2431,15 @@ esac
             ..People::default()
         };
 
-        assert_eq!(rows(own_homed), ["Picture", "Full name", "Add user"]);
+        assert_eq!(
+            rows(own_homed),
+            [
+                "Picture",
+                "Full name",
+                "Fingerprint and security keys",
+                "Add user"
+            ]
+        );
     }
 
     #[test]

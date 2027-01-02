@@ -5,25 +5,33 @@ use vde_config::{
 };
 use vde_programs::Entry as Program;
 use vde_toolkit::{
-    Area, Button, Drawn, Drops, Element, Fold, Folded, Setting, Stepper, Text, Tone, Typing, Wide,
+    Area, Button, Drawn, Element, Fold, Folded, Ground, Menus, Room, Setting, Stepper, Text, Tone,
+    Typing, Wide, in_a_card,
     widgets::{Entry, Icon, Number, Size},
 };
 
 use super::{
     ACROSS, Asked, CHOOSING, DOWN, Edit, HEIGHT, Id, MORE, NAMING, OPENING, Thing, WIDTH,
-    leaves::{picture_of, sign_of},
-    says,
+    leaves::picture_of, says,
 };
-use crate::{Message, SettingsApp, sheet::field, words};
+use crate::{
+    Message, SettingsApp,
+    pages::{below_a_head, title_of},
+    sheet::field,
+    words,
+};
 
 const SIGN: f32 = 14.0;
 const PRESSED: f32 = 28.0;
 const BETWEEN_CONTROLS: f32 = 12.0;
 const BETWEEN_CHIPS: f32 = 6.0;
-const DROP: f32 = 200.0;
-const NARROW_DROP: f32 = 80.0;
-const KIND_DROP: f32 = 150.0;
-const WIDE_CONTROL: f32 = 230.0;
+const SIGN_OF_A_VALUE: f32 = 18.0;
+const WIDE_CONTROL: f32 = 220.0;
+
+enum Shows {
+    Menu(Menus<Message>),
+    Leaf(&'static str),
+}
 
 pub fn page(app: &SettingsApp) -> Element<Message> {
     if app.settings.rules.is_empty() {
@@ -31,18 +39,25 @@ pub fn page(app: &SettingsApp) -> Element<Message> {
     }
 
     let state = &app.window_rules;
-    let new = new_rule(state.open.is_none());
+    let pick = (!state.is_unsighted).then(|| {
+        in_a_card::acting(
+            "pick a window",
+            Icon::Crosshair,
+            words::rules_pick(),
+            asked(Asked::Pick),
+        )
+    });
+    let new = Element::apart(8, pick.into_iter().chain([new_rule()]).collect());
 
-    let mut parts = vec![title_row(Some(new))];
+    let mut parts = Vec::from_iter(warning(state.is_unsighted));
 
-    parts.extend(about(state.is_unsighted));
     parts.push(list(app));
 
-    if state.carried.is_some() {
+    if app.settings.rules.len() > 1 {
         parts.push(Element::prose(words::rules_order(), Tone::Faint));
     }
 
-    Element::column(parts)
+    below_the_title(Some(new), parts)
 }
 
 pub fn foot(app: &SettingsApp) -> Option<Element<Message>> {
@@ -89,35 +104,29 @@ fn written(id: Id, edit: impl Fn(&mut Rule) + Send + Sync + 'static) -> Message 
     asked(Asked::Write(id, Edit::new(edit)))
 }
 
-fn title_row(end: Option<Element<Message>>) -> Element<Message> {
-    let title = Element::Text(Text {
-        text: Page::WindowRules.name().to_owned(),
-        size: Size::Large,
-        tone: Tone::Plain,
-        is_bold: true,
-    });
-
-    Element::row([title, Element::Spread].into_iter().chain(end).collect())
+fn below_the_title(
+    end: Option<Element<Message>>,
+    parts: Vec<Element<Message>>,
+) -> Element<Message> {
+    below_a_head(
+        "head of the window rules",
+        title_of(Page::WindowRules.name(), end),
+        Element::column(parts),
+    )
 }
 
-fn new_rule(is_main: bool) -> Element<Message> {
+fn new_rule() -> Element<Message> {
     Element::Button(Button {
         text: words::rules_new().to_owned(),
         icon: Some(Icon::Plus),
-        is_main,
+        is_main: true,
         means: Some(asked(Asked::Choose)),
     })
     .raises(CHOOSING)
 }
 
-fn about(is_unsighted: bool) -> Vec<Element<Message>> {
-    let mut parts = vec![Element::prose(Page::WindowRules.about(), Tone::Faint)];
-
-    if is_unsighted {
-        parts.push(Element::prose(words::rules_windows_unseen(), Tone::Warning));
-    }
-
-    parts
+fn warning(is_unsighted: bool) -> Option<Element<Message>> {
+    is_unsighted.then(|| Element::prose(words::rules_windows_unseen(), Tone::Warning))
 }
 
 fn empty(is_unsighted: bool) -> Element<Message> {
@@ -153,10 +162,9 @@ fn empty(is_unsighted: bool) -> Element<Message> {
         ..Text::default()
     });
 
-    let buttons = pick.into_iter().chain([new_rule(true)]).collect();
-    let mut parts = vec![title_row(None)];
+    let buttons = pick.into_iter().chain([new_rule()]).collect();
+    let mut parts = Vec::from_iter(warning(is_unsighted));
 
-    parts.extend(about(is_unsighted));
     parts.push(Element::around(
         0.0,
         ABOVE,
@@ -172,7 +180,7 @@ fn empty(is_unsighted: bool) -> Element<Message> {
         ]),
     ));
 
-    Element::column(parts)
+    below_the_title(None, parts)
 }
 
 fn list(app: &SettingsApp) -> Element<Message> {
@@ -245,11 +253,11 @@ fn fold(app: &SettingsApp, id: Id, rule: &Rule) -> Fold<Message> {
 }
 
 fn below(app: &SettingsApp, id: Id, rule: &Rule) -> Vec<Folded<Message>> {
-    let mut parts = vec![program_row(app, id, rule), title_row_of_the_rule(id, rule)];
-
-    if !rule.ruled.is_empty() {
-        parts.push(Folded::Band(words::rules_gets().to_owned()));
-    }
+    let mut parts = vec![
+        program_row(app, rule),
+        kinds_row(id, rule),
+        title_row_of_the_rule(id, rule),
+    ];
 
     for thing in Thing::ALL {
         if !thing.is_set(&rule.ruled) {
@@ -268,58 +276,49 @@ fn below(app: &SettingsApp, id: Id, rule: &Rule) -> Vec<Folded<Message>> {
         });
     }
 
-    let (offered, as_it_is) = as_it_is(app, id, &rule.ruled);
+    let as_it_is = as_it_is(app, id, &rule.ruled);
 
     if !as_it_is.is_empty() {
         parts.push(Folded::Band(words::rules_now().to_owned()));
         parts.push(Folded::Whole(Element::Flowing(BETWEEN_CHIPS, as_it_is)));
     }
 
-    let has_screens = !app.screens.here.is_empty();
-    let chips = Thing::CHIPS
-        .into_iter()
-        .filter(|thing| !thing.is_set(&rule.ruled) && !offered.contains(thing))
-        .filter(|thing| *thing != Thing::Screen || has_screens)
-        .take(4)
-        .map(|thing| chip(thing.name().to_owned(), asked(Asked::Add(id, thing))));
-    let more = Element::Quiet {
-        text: words::rules_more().to_owned(),
-        means: None,
-        is_small: false,
-    }
-    .raises(MORE);
-    let delete = pressed_sign(
-        "window rule delete".to_owned(),
+    let add = in_a_card::offering_a_leaf(
+        "window rule add",
+        Icon::Plus,
+        words::rules_add_setting(),
+        MORE,
+    );
+    let delete = in_a_card::acting_with_danger(
+        "window rule delete",
         Icon::Trash,
         words::rules_delete(),
         asked(Asked::Delete(id)),
     );
 
-    parts.push(Folded::Whole(Element::Flowing(
-        BETWEEN_CHIPS,
-        chips.chain([more, Element::Spread, delete]).collect(),
+    parts.push(Folded::Whole(Element::apart(
+        8,
+        vec![add, Element::Spread, delete],
     )));
     parts
 }
 
-fn as_it_is(app: &SettingsApp, id: Id, ruled: &Ruled) -> (Vec<Thing>, Vec<Element<Message>>) {
+fn as_it_is(app: &SettingsApp, id: Id, ruled: &Ruled) -> Vec<Element<Message>> {
     let Some((_, running)) = app
         .window_rules
         .as_it_is
         .as_ref()
         .filter(|(of, _)| *of == id)
     else {
-        return (Vec::new(), Vec::new());
+        return Vec::new();
     };
 
     let now = running.now(&app.screens.here);
-    let mut offered = Vec::new();
     let mut chips = Vec::new();
 
     if let Some(OnDesktop::One(number)) = now.desktop
         && !Thing::Desktop.is_set(ruled)
     {
-        offered.push(Thing::Desktop);
         chips.push(chip(
             words::rules_now_desktop(number),
             changed(id, move |rule| {
@@ -331,7 +330,6 @@ fn as_it_is(app: &SettingsApp, id: Id, ruled: &Ruled) -> (Vec<Thing>, Vec<Elemen
     if let Some(size) = now.size
         && !Thing::Size.is_set(ruled)
     {
-        offered.push(Thing::Size);
         chips.push(chip(
             words::rules_now_size(size.height, size.width),
             changed(id, move |rule| rule.ruled.size = Some(size)),
@@ -341,7 +339,6 @@ fn as_it_is(app: &SettingsApp, id: Id, ruled: &Ruled) -> (Vec<Thing>, Vec<Elemen
     if let Some((x, y)) = now.place
         && !Thing::Place.is_set(ruled)
     {
-        offered.push(Thing::Place);
         chips.push(chip(
             words::rules_now_place(x, y),
             changed(id, move |rule| {
@@ -354,14 +351,13 @@ fn as_it_is(app: &SettingsApp, id: Id, ruled: &Ruled) -> (Vec<Thing>, Vec<Elemen
         && app.screens.here.len() > 1
         && !Thing::Screen.is_set(ruled)
     {
-        offered.push(Thing::Screen);
         chips.push(chip(
             words::rules_now_screen(says::screen_of(&screen, &app.screens.here)),
             changed(id, move |rule| rule.ruled.screen = Some(screen.clone())),
         ));
     }
 
-    (offered, chips)
+    chips
 }
 
 fn chip(text: String, means: Message) -> Element<Message> {
@@ -396,7 +392,25 @@ fn pressed_sign(key: String, icon: Icon, hint: &'static str, means: Message) -> 
     .called(hint)
 }
 
-fn program_row(app: &SettingsApp, id: Id, rule: &Rule) -> Folded<Message> {
+fn program_row(app: &SettingsApp, rule: &Rule) -> Folded<Message> {
+    let face = program_of(app, &rule.program).and_then(|entry| app.faces.of(Some(entry)));
+    let lead = in_a_card::pictured(face, Icon::Window, SIGN_OF_A_VALUE);
+
+    let program = value(
+        "window rule program",
+        words::rules_program(),
+        (Some(lead), name_of(app, &rule.program)),
+        Shows::Leaf(NAMING),
+    );
+
+    Folded::Row {
+        name: words::rules_program().to_owned(),
+        control: Box::new(program),
+        end: None,
+    }
+}
+
+fn kinds_row(id: Id, rule: &Rule) -> Folded<Message> {
     let kinds = [
         (words::rules_windows_all(), Kinds::All),
         (words::rules_windows_main(), Kinds::Main),
@@ -415,34 +429,16 @@ fn program_row(app: &SettingsApp, id: Id, rule: &Rule) -> Folded<Message> {
         })
         .collect();
 
-    let kind = drop_down(
+    let kind = value(
         "window rule kind",
         words::rules_which_windows(),
-        KIND_DROP,
-        chosen,
+        (None, chosen),
         menu_of(options),
     );
 
-    let face = program_of(app, &rule.program).and_then(|entry| app.faces.of(Some(entry)));
-    let drops = match face {
-        Some(face) => Drops::Led(
-            Rc::new(move |rect, on| on.picture(rect, &face)),
-            Box::new(Drops::Leaf(NAMING)),
-        ),
-
-        None => Drops::Led(sign_of(Icon::Window), Box::new(Drops::Leaf(NAMING))),
-    };
-    let program = drop_down(
-        "window rule program",
-        words::rules_program(),
-        WIDE_CONTROL,
-        name_of(app, &rule.program),
-        drops,
-    );
-
     Folded::Row {
-        name: words::rules_program().to_owned(),
-        control: Box::new(Element::Flowing(BETWEEN_CONTROLS, vec![kind, program])),
+        name: words::rules_which_windows().to_owned(),
+        control: Box::new(kind),
         end: None,
     }
 }
@@ -465,11 +461,10 @@ fn title_row_of_the_rule(id: Id, rule: &Rule) -> Folded<Message> {
         })
         .collect();
 
-    let reads = drop_down(
+    let reads = value(
         "window rule title reads",
         words::rules_title_reads(),
-        KIND_DROP,
-        chosen,
+        (None, chosen),
         menu_of(options),
     );
 
@@ -495,24 +490,54 @@ fn title_row_of_the_rule(id: Id, rule: &Rule) -> Folded<Message> {
     }
 }
 
-fn drop_down(
+fn value(
     key: &str,
     name: &str,
-    wide: f32,
-    text: String,
-    drops: Drops<Message>,
+    (lead, text): (Option<Element<Message>>, String),
+    shows: Shows,
 ) -> Element<Message> {
-    let setting = nameless(Setting::Drops { text, drops });
+    const AROUND: f32 = 6.0;
+    const LEAST: f32 = 28.0;
+    const BETWEEN: u16 = 7;
 
-    Element::from(Area {
-        wide: Wide::Fixed(wide),
-        ..Area::of(key, setting)
+    let parts = lead
+        .into_iter()
+        .chain([
+            Element::text(text),
+            in_a_card::sign_of(12.0, Icon::Down, Tone::Faint),
+        ])
+        .collect();
+    let (menu, leaf) = match shows {
+        Shows::Menu(menu) => (Some(menu), None),
+        Shows::Leaf(leaf) => (None, Some(leaf)),
+    };
+
+    let pressed = Element::from(Area {
+        ground: Ground::Clear,
+        wide: Wide::Snug,
+        around: (AROUND, 0.0),
+        least: LEAST,
+        menu,
+        ..Area::of(key, Element::apart(BETWEEN, parts))
     })
-    .called(name)
+    .called(name);
+    let pressed = match leaf {
+        Some(leaf) => pressed.raises(leaf),
+        None => pressed,
+    };
+
+    Element::with_room(
+        Room {
+            before: -AROUND,
+            after: -AROUND,
+            ..Room::default()
+        },
+        pressed,
+    )
 }
 
-fn menu_of(options: Vec<(String, bool, Message)>) -> Drops<Message> {
-    Drops::Menu(Rc::new(move || {
+fn menu_of(options: Vec<(String, bool, Message)>) -> Shows {
+    Shows::Menu(Rc::new(move || {
         vec![
             options
                 .iter()
@@ -743,7 +768,7 @@ fn desktops(id: Id, desktop: Option<OnDesktop>, count: u32) -> Element<Message> 
     let name = Thing::Desktop.name();
     let all = (words::rules_desktop_all().to_owned(), OnDesktop::All);
     let options: Vec<(String, OnDesktop)> = (1..=count.max(1))
-        .map(|number| (number.to_string(), OnDesktop::One(number)))
+        .map(|number| (words::rules_now_desktop(number), OnDesktop::One(number)))
         .chain([all])
         .collect();
     let chosen = options
@@ -761,7 +786,7 @@ fn desktops(id: Id, desktop: Option<OnDesktop>, count: u32) -> Element<Message> 
     }
 
     let text = match desktop {
-        Some(OnDesktop::One(number)) => number.to_string(),
+        Some(OnDesktop::One(number)) => words::rules_now_desktop(number),
         _ => words::rules_desktop_all().to_owned(),
     };
     let options = options
@@ -770,7 +795,7 @@ fn desktops(id: Id, desktop: Option<OnDesktop>, count: u32) -> Element<Message> 
         .map(|(place, (text, value))| (text, chosen == Some(place), means(value)))
         .collect();
 
-    drop_down("window rule desktop", name, DROP, text, menu_of(options))
+    value("window rule desktop", name, (None, text), menu_of(options))
 }
 
 fn screens(app: &SettingsApp, id: Id, stored: Option<&str>) -> Element<Message> {
@@ -799,26 +824,28 @@ fn screens(app: &SettingsApp, id: Id, stored: Option<&str>) -> Element<Message> 
     }
 
     let text = stored.map_or_else(String::new, |stored| says::screen_of(stored, here));
-    let drops = Drops::Led(sign_of(Icon::Screen), Box::new(menu_of(options)));
+    let lead = in_a_card::sign_of(SIGN_OF_A_VALUE, Icon::Screen, Tone::Faint);
 
-    drop_down(
+    value(
         "window rule screen",
         Thing::Screen.name(),
-        DROP,
-        text,
-        drops,
+        (Some(lead), text),
+        menu_of(options),
     )
 }
 
 fn shapes(shape: OpensAs) -> Element<Message> {
-    let drops = Drops::Led(picture_of(shape), Box::new(Drops::Leaf(OPENING)));
+    let lead = Element::Drawn(Drawn {
+        wide: Some(SIGN_OF_A_VALUE),
+        tall: SIGN_OF_A_VALUE,
+        draw: picture_of(shape),
+    });
 
-    drop_down(
+    value(
         "window rule opens as",
         Thing::OpensAs.name(),
-        DROP,
-        says::opens_as(shape).to_owned(),
-        drops,
+        (Some(lead), says::opens_as(shape).to_owned()),
+        Shows::Leaf(OPENING),
     )
 }
 
@@ -843,13 +870,11 @@ fn places(id: Id, at: OpensAt) -> Element<Message> {
         })
         .collect();
     let is_at = matches!(at, OpensAt::Place { .. });
-    let wide = if is_at { NARROW_DROP } else { DROP };
 
-    let drop = drop_down(
+    let drop = value(
         "window rule place",
         Thing::Place.name(),
-        wide,
-        says::place(at).to_owned(),
+        (None, says::place(at).to_owned()),
         menu_of(options),
     );
 

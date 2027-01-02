@@ -58,6 +58,15 @@ pub fn fill(sheet: &mut Sheet, page: &GamepadPage, pad_settings: &Gamepad, is_na
         return;
     };
 
+    if page.pads.len() == 1 {
+        let battery = page.state.battery.or(pad.battery);
+
+        sheet.free(
+            "",
+            Element::prose(said::pad_subtitle(pad, battery), Tone::Faint),
+        );
+    }
+
     let access = page.access_of(pad);
 
     if !access.is_openable() {

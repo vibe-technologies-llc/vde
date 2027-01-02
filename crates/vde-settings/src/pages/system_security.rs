@@ -1,11 +1,11 @@
 mod locking;
 mod said;
 
-use std::{collections::BTreeMap, rc::Rc, thread};
+use std::{collections::BTreeMap, thread};
 
 use vde_toolkit::{
-    Desk, Drops, Element, Post, Setting,
-    widgets::{Entry, Icon, Question},
+    Desk, Element, Ground, Post, Setting, Tone, in_a_card,
+    widgets::{Icon, Question},
 };
 use vde_words::common;
 use vde_work::{
@@ -14,21 +14,32 @@ use vde_work::{
 };
 
 use crate::{
-    Message,
-    sheet::{Row, Sheet},
+    Message, SettingsApp,
+    sheet::{Fold, Head, Row, Sheet, value_of},
     words,
 };
+
+const PROCESSOR: &str = "protection of the processor";
+const WEAKNESSES: &str = "weaknesses of the processor";
 
 type Does = fn(HardeningErrand) -> Result<(), HardeningTrouble>;
 
 #[derive(Clone, Debug)]
 pub enum Asked {
     Looked(Box<Found>),
-    Unfold,
     Choose(Hardening, i64),
     Lock(Lockdown),
     Do(HardeningErrand),
     Done(Result<(), HardeningTrouble>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Area {
+    Kernel,
+    Apps,
+    Memory,
+    Files,
+    Network,
 }
 
 #[derive(Clone, Debug)]
@@ -44,7 +55,6 @@ pub struct SystemSecurity {
     door: Option<(Guards, Does)>,
     found: Option<Box<Found>>,
     awaited: Option<HardeningErrand>,
-    is_unfolded: bool,
 }
 
 impl Found {
@@ -92,7 +102,6 @@ impl SystemSecurity {
     pub fn take(&mut self, asked: Asked, can_hibernate: bool, desk: &mut Desk<Message>) {
         match asked {
             Asked::Looked(found) => self.found = Some(found),
-            Asked::Unfold => self.is_unfolded = !self.is_unfolded,
 
             Asked::Choose(hardening, value) => match question_before(hardening, value) {
                 Some(question) => desk.ask(question),
@@ -215,60 +224,70 @@ fn told_of(trouble: &HardeningTrouble) -> Option<String> {
     }
 }
 
-pub fn fill(sheet: &mut Sheet, page: &SystemSecurity) {
+pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
+    fill_with(sheet, &app.system_security, &|key| app.fold(key));
+}
+
+fn fill_with(sheet: &mut Sheet, page: &SystemSecurity, fold: &dyn Fn(&str) -> Fold) {
+    const BELOW: f32 = 8.0;
+
     let Some(found) = &page.found else {
         return;
     };
     let machine = &found.machine;
-    let changeable = |all: &[Hardening]| {
+    let [boots, lockdown, signed, checks] = of_the_start(page, found);
+    let weaknesses = weaknesses(machine.weaknesses.as_deref(), fold);
+
+    let of_the_processor = [signed, checks]
+        .into_iter()
+        .chain(of_the_processor(machine))
+        .collect();
+
+    sheet.picture("", BELOW, summary(found));
+    sheet.group("", vec![boots, lockdown, weaknesses]);
+
+    let changeable = |all: &[Hardening]| -> Vec<Row> {
         all.iter()
             .map(|hardening| row_of(page, *hardening, found.stances.get(hardening)))
             .collect()
     };
+    let opens = |area: Area, rows: Vec<Row>| {
+        let loose = area.loose_in(found);
+        let told = if loose == 0 {
+            in_a_card::small(words::hardening_nothing_loose(), Tone::Faint)
+        } else {
+            in_a_card::small(words::hardening_could_be_stricter(loose), Tone::Warning)
+        };
+        let head = Head::of(area.name(), "", vec![told]).with_a_sign(area.sign());
 
-    sheet.group(words::hardening_group_startup(), of_the_start(page, found));
-    sheet.group(
-        words::hardening_group_processor(),
-        of_the_processor(machine, page.is_unfolded),
+        Row::opening(head, fold(area.key()), rows).only_to_open()
+    };
+
+    let all = Area::ALL
+        .into_iter()
+        .map(|area| match area {
+            Area::Memory => opens(area, of_the_memory(machine)),
+            _ => opens(area, changeable(area.holds())),
+        })
+        .collect::<Vec<_>>();
+    let processor = Row::opening(
+        Head::of(
+            words::hardening_group_processor(),
+            "",
+            vec![in_a_card::small(
+                words::hardening_nothing_loose(),
+                Tone::Faint,
+            )],
+        )
+        .with_a_sign(Icon::Processor),
+        fold(PROCESSOR),
+        of_the_processor,
     );
-    sheet.group(words::hardening_group_memory(), of_the_memory(machine));
 
-    for (name, all) in [
-        (
-            words::hardening_group_apps(),
-            &[
-                Hardening::Tracing,
-                Hardening::UserNamespaces,
-                Hardening::Performance,
-                Hardening::Bpf,
-                Hardening::CoreDumps,
-            ][..],
-        ),
-        (
-            words::hardening_group_kernel(),
-            &[
-                Hardening::KernelAddresses,
-                Hardening::KernelMessages,
-                Hardening::Kexec,
-                Hardening::SysRq,
-            ],
-        ),
-        (
-            words::hardening_group_files(),
-            &[Hardening::Links, Hardening::SharedFiles],
-        ),
-        (
-            words::hardening_group_network(),
-            &[
-                Hardening::Redirects,
-                Hardening::SourceRoutes,
-                Hardening::ReversePath,
-                Hardening::SynCookies,
-            ],
-        ),
-    ] {
-        sheet.group(name, changeable(all));
-    }
+    sheet.group(
+        words::hardening_protection(),
+        std::iter::once(processor).chain(all).collect(),
+    );
 
     if found.has_changes {
         let reset = Setting::Press {
@@ -289,7 +308,141 @@ pub fn fill(sheet: &mut Sheet, page: &SystemSecurity) {
     }
 }
 
-fn of_the_start(page: &SystemSecurity, found: &Found) -> Vec<Row> {
+fn summary(found: &Found) -> Element<Message> {
+    const AROUND: f32 = 14.0;
+    const BETWEEN: u16 = 14;
+
+    let open = found
+        .machine
+        .weaknesses
+        .iter()
+        .flatten()
+        .filter(|weakness| weakness.standing == Standing::Vulnerable)
+        .count();
+    let loose: usize = Area::ALL.iter().map(|area| area.loose_in(found)).sum();
+    let is_well = open == 0 && found.machine.secure_boot != SecureBoot::Off;
+    let title = if is_well {
+        words::hardening_is_well_protected()
+    } else {
+        words::hardening_is_less_protected()
+    };
+    let about = if loose == 0 {
+        words::hardening_nothing_loose().to_owned()
+    } else {
+        words::hardening_could_be_stricter(loose)
+    };
+    let folds: Vec<String> = Area::ALL
+        .iter()
+        .filter(|area| area.loose_in(found) > 0)
+        .map(|area| area.key().to_owned())
+        .collect();
+    let show = (!folds.is_empty()).then(|| {
+        in_a_card::button(
+            "what could be stricter",
+            words::hardening_show_them(),
+            (Tone::Plain, None),
+            Some(Message::Unfold(folds)),
+        )
+    });
+    let (sign, is_lit) = if is_well {
+        (Icon::Shield, true)
+    } else {
+        (Icon::Unshielded, false)
+    };
+
+    let parts = [
+        in_a_card::dot(sign, is_lit),
+        in_a_card::bold_words(title, about),
+    ]
+    .into_iter()
+    .chain(show)
+    .collect();
+
+    vde_toolkit::Area {
+        ground: Ground::Card,
+        around: (AROUND, AROUND),
+        ..vde_toolkit::Area::of("how well it is protected", Element::apart(BETWEEN, parts))
+    }
+    .into()
+}
+
+impl Area {
+    const ALL: [Self; 5] = [
+        Self::Kernel,
+        Self::Apps,
+        Self::Memory,
+        Self::Files,
+        Self::Network,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Kernel => words::hardening_group_kernel(),
+            Self::Apps => words::hardening_group_apps(),
+            Self::Memory => words::hardening_group_memory(),
+            Self::Files => words::hardening_group_files(),
+            Self::Network => words::hardening_group_network(),
+        }
+    }
+
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Kernel => "protection of the kernel",
+            Self::Apps => "protection of apps",
+            Self::Memory => "protection of the memory",
+            Self::Files => "protection of shared folders",
+            Self::Network => "protection of the network",
+        }
+    }
+
+    const fn sign(self) -> Icon {
+        match self {
+            Self::Kernel => Icon::Terminal,
+            Self::Apps => Icon::Package,
+            Self::Memory => Icon::Memory,
+            Self::Files => Icon::Folder,
+            Self::Network => Icon::Globe,
+        }
+    }
+
+    const fn holds(self) -> &'static [Hardening] {
+        match self {
+            Self::Kernel => &[
+                Hardening::Tracing,
+                Hardening::Performance,
+                Hardening::Bpf,
+                Hardening::KernelAddresses,
+                Hardening::KernelMessages,
+                Hardening::Kexec,
+                Hardening::SysRq,
+            ],
+            Self::Apps => &[Hardening::UserNamespaces, Hardening::CoreDumps],
+            Self::Memory => &[],
+            Self::Files => &[Hardening::Links, Hardening::SharedFiles],
+            Self::Network => &[
+                Hardening::Redirects,
+                Hardening::SourceRoutes,
+                Hardening::ReversePath,
+                Hardening::SynCookies,
+            ],
+        }
+    }
+
+    fn loose_in(self, found: &Found) -> usize {
+        self.holds()
+            .iter()
+            .filter(|hardening| {
+                found
+                    .stances
+                    .get(hardening)
+                    .and_then(|stance| stance.now)
+                    .is_some_and(|now| said::is_loose(**hardening, now))
+            })
+            .count()
+    }
+}
+
+fn of_the_start(page: &SystemSecurity, found: &Found) -> [Row; 4] {
     let machine = &found.machine;
     let (boots, boots_about) = match machine.secure_boot {
         SecureBoot::On => (common::on(), words::hardening_secure_boot_about()),
@@ -339,7 +492,7 @@ fn of_the_start(page: &SystemSecurity, found: &Found) -> Vec<Row> {
         None => (words::hardening_unknown(), String::new()),
     };
 
-    vec![
+    [
         told(words::hardening_secure_boot(), boots_about, boots),
         locking::row_of(&found.lockdown, page.awaited),
         told(words::hardening_signed_modules(), signed_about, signed),
@@ -347,9 +500,7 @@ fn of_the_start(page: &SystemSecurity, found: &Found) -> Vec<Row> {
     ]
 }
 
-fn of_the_processor(machine: &Machine, is_unfolded: bool) -> Vec<Row> {
-    let mut rows = weaknesses(machine.weaknesses.as_deref(), is_unfolded);
-
+fn of_the_processor(machine: &Machine) -> [Row; 3] {
     let supported = |has: bool, about: &'static str, yes: &'static str| {
         if has {
             (about, yes)
@@ -381,44 +532,45 @@ fn of_the_processor(machine: &Machine, is_unfolded: bool) -> Vec<Row> {
         Iommu::Off => (common::off(), words::hardening_iommu_off_about()),
     };
 
-    rows.extend([
+    [
         told(words::hardening_shadow_stacks(), stacks_about, stacks),
         told(words::hardening_branch_tracking(), tracking_about, tracking),
         told(words::hardening_iommu(), iommu_about, iommu),
-    ]);
-    rows
+    ]
 }
 
-fn weaknesses(all: Option<&[Weakness]>, is_unfolded: bool) -> Vec<Row> {
+fn weaknesses(all: Option<&[Weakness]>, fold: &dyn Fn(&str) -> Fold) -> Row {
     let name = words::hardening_weaknesses();
     let Some(all) = all else {
-        return vec![told(name, "", words::hardening_unknown())];
+        return told(name, "", words::hardening_unknown());
     };
 
     if all.is_empty() {
-        return vec![told(
-            name,
-            words::hardening_weaknesses_none(),
-            common::none(),
-        )];
+        return told(name, words::hardening_weaknesses_none(), common::none());
     }
 
     let open = all
         .iter()
         .filter(|weakness| weakness.standing != Standing::Mitigated)
         .count();
-    let about = if open == 0 {
-        words::hardening_weaknesses_mitigated(all.len())
+    let (about, tone) = if open == 0 {
+        (
+            words::hardening_weaknesses_mitigated(all.len()),
+            Tone::Success,
+        )
     } else {
-        words::hardening_weaknesses_open(all.len(), open)
+        (
+            words::hardening_weaknesses_open(all.len(), open),
+            Tone::Warning,
+        )
     };
-    let folds = Setting::Folds {
-        is_open: is_unfolded,
-        turned: Message::SystemSecurity(Asked::Unfold),
-    };
-    let each = all
+    let (mitigated, others): (Vec<&Weakness>, Vec<&Weakness>) = all
         .iter()
-        .filter(|weakness| is_unfolded || weakness.standing != Standing::Mitigated)
+        .partition(|weakness| weakness.standing == Standing::Mitigated);
+
+    let each = others
+        .into_iter()
+        .chain(mitigated)
         .map(|weakness| {
             let standing = match weakness.standing {
                 Standing::Mitigated => words::hardening_mitigated(),
@@ -427,11 +579,14 @@ fn weaknesses(all: Option<&[Weakness]>, is_unfolded: bool) -> Vec<Row> {
             };
 
             told(&weakness.name, &weakness.said, standing)
-        });
+        })
+        .collect();
+    let head = Head::of(name, "", vec![in_a_card::small(about.clone(), tone)]);
 
-    std::iter::once(row(name, &about, folds))
-        .chain(each)
-        .collect()
+    let mut row = Row::opening(head, fold(WEAKNESSES), each);
+
+    row.about = about;
+    row
 }
 
 fn of_the_memory(machine: &Machine) -> Vec<Row> {
@@ -553,30 +708,11 @@ fn control(
 }
 
 fn drops(text: String, offered: Vec<(String, Message)>) -> Setting<Message> {
-    let chosen = text.clone();
-    let menu = Rc::new(move || {
-        let entries = offered
-            .iter()
-            .map(|(name, means)| Entry {
-                means: means.clone(),
-                icon: if *name == chosen {
-                    Icon::Check
-                } else {
-                    Icon::Blank
-                },
-                text: name.clone(),
-                about: String::new(),
-                chords: Vec::new(),
-                marked: None,
-            })
-            .collect();
+    let chosen = offered.iter().position(|(name, _)| *name == text);
 
-        vec![entries]
-    });
-
-    Setting::Drops {
-        text,
-        drops: Drops::Menu(menu),
+    match value_of(offered, chosen) {
+        Setting::Drops { drops, .. } => Setting::Drops { text, drops },
+        other => other,
     }
 }
 

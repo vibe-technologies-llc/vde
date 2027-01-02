@@ -8,7 +8,7 @@ use vde_status::{Card, Device, Measured, Meter, Of, Peer, Player, Sort, Sound, W
 use vde_toolkit::{
     Area, Drawn, Drops, Element, Ground, Menus, Post, Room, Setting, Tone, Wide, Words,
     in_a_card::{self, CardRow},
-    widgets::{Entry, Icon, Rect},
+    widgets::{Entry, Icon, Rect, track_at_rest},
 };
 
 use super::sound_quality::{
@@ -21,8 +21,8 @@ use crate::{
     words,
 };
 
-const HEAD: f32 = 36.0;
-const AFTER_THE_HEAD: f32 = 6.0;
+const HEAD: f32 = 38.0;
+const AFTER_THE_HEAD: f32 = 2.0;
 const NUMBER: f32 = 46.0;
 const UNFOLDS: f32 = 28.0;
 const AFTER_THE_NUMBER: f32 = 31.0;
@@ -349,7 +349,7 @@ fn players(mut sheet: Sheet, app: &SettingsApp, sound: &Sound) -> Vec<Row> {
     if sound.players.is_empty() {
         let told = words::sound_quiet();
         let row = CardRow {
-            least: 36.0,
+            least: CardRow::<Message>::ONE_LINE,
             ..CardRow::of("no apps", vec![Element::toned(told, Tone::Faint)])
         };
 
@@ -397,7 +397,7 @@ fn row_of_a_device(sheet: &mut Sheet, app: &SettingsApp, sound: &Sound, shown: &
     let mut parts = vec![head];
 
     if device.is_chosen {
-        parts.extend([Element::gap(BETWEEN), volume_of(shown)]);
+        parts.push(volume_of(shown));
     }
 
     if shown.is_unfolded {
@@ -411,9 +411,9 @@ fn row_of_a_device(sheet: &mut Sheet, app: &SettingsApp, sound: &Sound, shown: &
     }
 
     let (above, below) = if device.is_chosen {
-        (8.0, 12.0)
+        (0.0, 8.0)
     } else {
-        (2.0, if shown.is_unfolded { 10.0 } else { 2.0 })
+        (0.0, if shown.is_unfolded { 10.0 } else { 0.0 })
     };
 
     let room = Room {
@@ -493,8 +493,7 @@ fn row_of_what_is_away(app: &SettingsApp, peer: &Peer, is_on: bool) -> Row {
             format!("headphones {}", peer.name),
             Element::with_room(
                 Room {
-                    above: 2.0,
-                    below: if is_unfolded { 10.0 } else { 2.0 },
+                    below: if is_unfolded { 10.0 } else { 0.0 },
                     ..Room::default()
                 },
                 Element::stacked(parts),
@@ -564,7 +563,6 @@ fn volume_of(shown: &Shown<'_>) -> Element<Message> {
         ),
         track,
         number(device.share, device.is_muted, shown.text),
-        nothing(AFTER_THE_NUMBER),
     ];
 
     Element::from(Area {
@@ -574,7 +572,7 @@ fn volume_of(shown: &Shown<'_>) -> Element<Message> {
             Element::with_room(
                 Room {
                     before: BEFORE,
-                    after: AFTER_THE_HEAD,
+                    after: in_a_card::BESIDE,
                     ..Room::default()
                 },
                 Element::apart(7, parts),
@@ -608,7 +606,7 @@ fn meter(level: Level) -> Element<Message> {
                 ..rect
             };
 
-            on.fill(rect, wear.off, round);
+            on.fill(rect, track_at_rest(wear.raised, &wear), round);
 
             if level.now > 0.0 {
                 on.fill(heard, wear.success, round);
@@ -829,8 +827,8 @@ fn in_small_lines(text: &str) -> Element<Message> {
 
 fn row_of_a_player(sheet: &mut Sheet, app: &SettingsApp, sound: &Sound, player: &Player) -> Row {
     const PICTURE: f32 = 22.0;
-    const NAME: f32 = 86.0;
-    const ROW: f32 = 42.0;
+    const NAME: f32 = 140.0;
+    const ROW: f32 = 38.0;
 
     let is_one_of_several = sound
         .players
@@ -906,7 +904,9 @@ fn row_of_a_player(sheet: &mut Sheet, app: &SettingsApp, sound: &Sound, player: 
     let key = format!("player {}", player.index);
 
     if !is_unfolded {
-        return Row::of(name, "", Area::of(key, head).into());
+        let alone = Area::of(key, Element::with_room(Room::default(), head));
+
+        return Row::of(name, "", alone.into());
     }
 
     let mut rows = vec![output_of(sound, player)];

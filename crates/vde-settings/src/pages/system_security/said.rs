@@ -116,6 +116,27 @@ pub fn value(hardening: Hardening, value: i64) -> String {
     known.to_owned()
 }
 
+pub const fn is_loose(hardening: Hardening, value: i64) -> bool {
+    match hardening {
+        Hardening::Tracing
+        | Hardening::Bpf
+        | Hardening::KernelAddresses
+        | Hardening::KernelMessages
+        | Hardening::Kexec
+        | Hardening::Links
+        | Hardening::SharedFiles => value == 0,
+
+        Hardening::Performance => value <= 1,
+        Hardening::CoreDumps | Hardening::SysRq => value == 1,
+
+        Hardening::UserNamespaces
+        | Hardening::Redirects
+        | Hardening::SourceRoutes
+        | Hardening::ReversePath
+        | Hardening::SynCookies => false,
+    }
+}
+
 pub fn lockdown(level: Lockdown) -> &'static str {
     match level {
         Lockdown::Off => common::off(),

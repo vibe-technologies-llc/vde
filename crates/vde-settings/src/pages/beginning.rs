@@ -1,17 +1,22 @@
-use std::{rc::Rc, thread};
+use std::{collections::HashMap, thread};
 
 use vde_config::{Session, SessionPart};
+use vde_core::Picture;
 use vde_programs::{Beginner, Beginners, Entry};
-use vde_toolkit::{Before, Desk, Element, Post, Resting, Setting, Tone, Typing, widgets::Icon};
-use vde_words::common;
+use vde_toolkit::{
+    Desk, Element, Item, Leaf, Post, Resting, Setting, Tone, in_a_card, widgets::Icon,
+};
 
 use crate::{
-    Message,
+    Message, SettingsApp,
     faces::Faces,
-    sheet::{Change, Row, Sheet, heading},
+    pages::parts::Part,
+    sheet::{Change, Row, Sheet, to_choose_from},
     words,
     writing::Write,
 };
+
+pub const PROGRAM: &str = "program to start up";
 
 struct Spoken {
     name: &'static str,
@@ -23,7 +28,6 @@ struct Spoken {
 pub enum Asked {
     Turn(String, bool),
     TakeAway(String),
-    Look(String),
     Add(Box<Entry>),
     Found(Box<Found>),
     Done(Vec<Beginner>, Option<String>),
@@ -40,14 +44,21 @@ pub struct Found {
 pub struct Beginning {
     all: Vec<Beginner>,
     programs: Vec<Entry>,
-    sought: String,
     kept: Option<Beginners>,
     under_way: usize,
 }
 
 impl Beginning {
+    #[cfg(test)]
+    pub fn showing(all: Vec<Beginner>, programs: Vec<Entry>) -> Self {
+        Self {
+            all,
+            programs,
+            ..Self::default()
+        }
+    }
+
     pub fn look(&mut self, post: &Post<Message>) {
-        self.sought.clear();
         Self::look_in(Beginners::of_the_person, post);
     }
 
@@ -98,11 +109,6 @@ impl Beginning {
                 return;
             }
 
-            Asked::Look(sought) => {
-                self.sought.clone_from(sought);
-                return;
-            }
-
             Asked::Turn(id, is_on) => {
                 if let Some(one) = self.all.iter_mut().find(|one| one.entry.id == *id) {
                     one.is_on = *is_on;
@@ -112,7 +118,7 @@ impl Beginning {
             Asked::TakeAway(id) => self.all.retain(|one| one.entry.id != *id),
 
             Asked::Add(entry) => {
-                self.sought.clear();
+                desk.leave_the_leaf();
                 self.all.push(Beginner {
                     entry: (**entry).clone(),
                     is_on: true,
@@ -126,117 +132,136 @@ impl Beginning {
         }
     }
 
-    pub fn view(&self, faces: &Faces) -> Element<Message> {
-        const ABOVE_A_NAME: f32 = 4.0;
-
-        let search = Element::Typing(Typing {
-            key: "beginning".to_owned(),
-            text: self.sought.clone(),
-            unless_typed: words::beginning_add_program().to_owned(),
-            icon: Some(Icon::Search),
-            takes_the_keys: false,
-            is_wide: true,
-            selects: None,
-            typed: Rc::new(|sought| Message::Beginning(Asked::Look(sought))),
-            entered: None,
-        });
-        let found: Vec<Element<Message>> = self
-            .found()
+    pub fn leaf(&self, faces: &Faces, sought: &str) -> Leaf<Message> {
+        let options = self
+            .to_add()
             .map(|entry| {
                 let means = Message::Beginning(Asked::Add(Box::new(entry.clone())));
 
-                let row = Element::setting(
-                    &entry.name,
-                    &entry.about,
-                    Setting::Press {
-                        text: words::beginning_add().to_owned(),
-                        means: Some(means),
-                    },
-                    None,
-                );
-
-                faces.beside(Some(entry), row)
+                (entry.name.clone(), (faces.of(Some(entry)), means))
             })
+            .map(|(name, (picture, means))| (name, means, picture))
+            .collect::<Vec<_>>();
+        let pictures: HashMap<String, Option<Picture>> = options
+            .iter()
+            .map(|(name, _, picture)| (name.clone(), picture.clone()))
             .collect();
-        let mut parts = vec![search];
+        let options = options
+            .into_iter()
+            .map(|(name, means, _)| (name, means))
+            .collect();
 
-        if !found.is_empty() {
-            parts.push(Element::Rows(found));
-        }
-
-        parts.push(Element::gap(ABOVE_A_NAME));
-        parts.push(heading(words::beginning_starts_by_itself()));
-        parts.push(if self.all.is_empty() {
-            Element::toned(common::none(), Tone::Faint)
-        } else {
-            Element::Rows(
-                self.all
-                    .iter()
-                    .map(|one| self.line_of(one, faces))
-                    .collect(),
-            )
-        });
-        Element::column(parts)
+        to_choose_from(
+            options,
+            sought,
+            Some(Message::SeekInTheLeaf),
+            |text, means| {
+                Element::Item(Item {
+                    icon: None,
+                    picture: pictures.get(&text).cloned().flatten(),
+                    text,
+                    tone: Tone::Plain,
+                    about: String::new(),
+                    is_chosen: false,
+                    means: Some(means),
+                    menu: None,
+                })
+            },
+        )
     }
 
-    fn line_of(&self, Beginner { entry, is_on }: &Beginner, faces: &Faces) -> Element<Message> {
+    fn rows(&self, faces: &Faces) -> Vec<Row> {
+        let all = self.all.iter().map(|one| self.row_of(one, faces));
+
+        all.chain([Row::of(
+            words::beginning_add_program(),
+            words::beginning_add(),
+            in_a_card::adding("add a startup app", words::beginning_add_program(), PROGRAM),
+        )])
+        .collect()
+    }
+
+    fn row_of(&self, Beginner { entry, is_on }: &Beginner, faces: &Faces) -> Row {
+        const SIDE: f32 = 20.0;
+        const BETWEEN: u16 = 12;
+
         let turned = Message::Beginning(Asked::Turn(entry.id.clone(), !is_on));
-        let switch = Setting::Switch {
-            is_on: *is_on,
-            turned,
-        };
         let is_ones_own = self
             .kept
             .as_ref()
             .is_some_and(|kept| kept.can_be_taken_away(&entry.id));
-
-        let row = if is_ones_own {
-            let means = Message::Beginning(Asked::TakeAway(entry.id.clone()));
-
-            let take_away = Before {
-                icon: Icon::Trash,
-                told: words::beginning_take_off().to_owned(),
-                means,
-            };
-
-            Element::setting_after(take_away, &entry.name, &entry.about, switch)
+        let take_away = is_ones_own.then(|| Message::Beginning(Asked::TakeAway(entry.id.clone())));
+        let told = if is_ones_own {
+            words::beginning_take_off()
         } else {
-            Element::setting(&entry.name, &entry.about, switch, None)
+            words::beginning_of_the_system()
         };
 
-        faces.beside(Some(entry), row)
+        let parts = vec![
+            in_a_card::pictured(faces.of(Some(entry)), Icon::Window, SIDE),
+            Element::setting(
+                entry.name.clone(),
+                "",
+                Setting::Switch {
+                    is_on: *is_on,
+                    turned,
+                },
+                None,
+            ),
+            in_a_card::taking_away(told, take_away),
+        ];
+
+        Row::of(&entry.name, &entry.about, Element::apart(BETWEEN, parts))
     }
 
-    fn found(&self) -> impl Iterator<Item = &Entry> {
-        const MOST: usize = 8;
-
-        let sought = self.sought.trim().to_lowercase();
-        let is_sought = !sought.is_empty();
-
-        self.programs
-            .iter()
-            .filter(move |entry| is_sought && entry.name.to_lowercase().contains(&sought))
-            .filter(|entry| {
-                self.all
-                    .iter()
-                    .all(|beginner| beginner.entry.id != entry.id)
-            })
-            .take(MOST)
+    fn to_add(&self) -> impl Iterator<Item = &Entry> {
+        self.programs.iter().filter(|entry| {
+            self.all
+                .iter()
+                .all(|beginner| beginner.entry.id != entry.id)
+        })
     }
 }
 
-pub fn fill_the_parts(sheet: &mut Sheet) {
+pub fn fill(sheet: &mut Sheet, app: &SettingsApp, part: Option<Part>) {
+    if part == Some(Part::Components) {
+        fill_the_parts(sheet);
+        return;
+    }
+
+    let again = sheet.switch(
+        words::beginning_opens_again(),
+        words::beginning_opens_again_about(),
+        |settings| &mut settings.windows.come_back,
+    );
+
+    sheet.group("", app.beginning.rows(&app.faces));
+    sheet.group("", vec![again]);
+}
+
+fn fill_the_parts(sheet: &mut Sheet) {
     let session = sheet.now(|settings| &mut settings.session);
     let rows = SessionPart::ALL
         .into_iter()
-        .map(|part| row_of_a_part(&session, part))
+        .map(|part| row_of_a_part(&session, part).with_a_sign(sign_of(part)))
         .collect();
 
-    sheet.group(words::beginning_parts(), rows);
-    sheet.free(
-        "",
-        Element::prose(words::beginning_parts_always().to_owned(), Tone::Faint),
-    );
+    sheet.group("", rows);
+    sheet.note(words::beginning_parts_always());
+}
+
+const fn sign_of(part: SessionPart) -> Icon {
+    match part {
+        SessionPart::Panel => Icon::Window,
+        SessionPart::Launcher => Icon::Search,
+        SessionPart::Wallpaper => Icon::Image,
+        SessionPart::Notifications => Icon::Bell,
+        SessionPart::Clipboard => Icon::Paste,
+        SessionPart::Keyring => Icon::Key,
+        SessionPart::DriveHealth => Icon::Drive,
+        SessionPart::Phones => Icon::Phone,
+        SessionPart::X11 => Icon::Windows,
+    }
 }
 
 fn row_of_a_part(session: &Session, part: SessionPart) -> Row {
@@ -419,9 +444,9 @@ mod tests {
     }
 
     #[test]
-    fn a_program_is_found_by_its_name_unless_it_begins_already() {
+    fn a_program_that_starts_already_is_not_offered_again() {
         let program = |name: &str| Entry::of_a_command(name.to_owned(), name.to_owned());
-        let mut beginning = Beginning {
+        let beginning = Beginning {
             all: vec![Beginner {
                 entry: program("Chat"),
                 is_on: true,
@@ -429,17 +454,11 @@ mod tests {
             programs: ["Chat", "Chart", "Mail"].map(program).into(),
             ..Beginning::default()
         };
-        let found = |beginning: &Beginning| {
-            beginning
-                .found()
-                .map(|entry| entry.name.clone())
-                .collect::<Vec<_>>()
-        };
+        let offered: Vec<&str> = beginning
+            .to_add()
+            .map(|entry| entry.name.as_str())
+            .collect();
 
-        assert!(found(&beginning).is_empty());
-
-        beginning.sought = " cha".to_owned();
-
-        assert_eq!(found(&beginning), ["Chart"]);
+        assert_eq!(offered, ["Chart", "Mail"]);
     }
 }

@@ -21,7 +21,13 @@ const DRAWN_AT: i32 = 20;
 static OF_A_WALLPAPER: LazyLock<Option<Picture>> = LazyLock::new(|| dot(slanted));
 static OF_ALL_HUES: LazyLock<Option<Picture>> = LazyLock::new(|| dot(all_around));
 
-pub fn row(sheet: &mut Sheet, app: &SettingsApp, offers_ones_own: bool) -> Row {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offers {
+    OnesOwn,
+    OfTheWallpaper,
+}
+
+pub fn row(sheet: &mut Sheet, app: &SettingsApp, offers: Offers) -> Row {
     let name = words::accent_colour();
 
     let accent = sheet.now(|settings| &mut settings.accent);
@@ -33,28 +39,20 @@ pub fn row(sheet: &mut Sheet, app: &SettingsApp, offers_ones_own: bool) -> Row {
     let chosen = Accent::READY.iter().position(|(_, ready)| *ready == accent);
 
     let undo = (accent != Accent::default()).then(|| to(Accent::default()).into());
-    let is_taken = accent == Accent::Wallpaper;
-    let of_the_wallpaper = app.walls.accent(&app.settings.wallpaper);
-
-    let taken = if is_taken {
-        to(Accent::default())
-    } else {
-        Change::by(move |settings| {
-            settings.accent = Accent::Wallpaper;
-            settings.wallpaper.accent = of_the_wallpaper;
-        })
-    };
-    let from_the_wallpaper = OF_A_WALLPAPER.clone().map(|picture| Swatch {
-        name: words::accent_from_wallpaper().to_owned(),
-        picture,
-        sign: Some(Icon::Image),
-        is_chosen: is_taken,
-        means: Some(taken.into()),
-        raises: None,
-    });
+    let from_the_wallpaper = OF_A_WALLPAPER
+        .clone()
+        .filter(|_| offers == Offers::OfTheWallpaper)
+        .map(|picture| Swatch {
+            name: words::accent_from_wallpaper().to_owned(),
+            picture,
+            sign: Some(Icon::Image),
+            is_chosen: accent == Accent::Wallpaper,
+            means: Some(taken(app, accent).into()),
+            raises: None,
+        });
     let ones_own = OF_ALL_HUES
         .clone()
-        .filter(|_| offers_ones_own)
+        .filter(|_| offers == Offers::OnesOwn)
         .map(|picture| Swatch {
             name: words::accent_ones_own().to_owned(),
             picture,
@@ -77,7 +75,7 @@ pub fn row(sheet: &mut Sheet, app: &SettingsApp, offers_ones_own: bool) -> Row {
         &sought,
         Element::setting(
             name,
-            accent.name(),
+            "",
             Setting::Colours {
                 options,
                 chosen,
@@ -86,6 +84,37 @@ pub fn row(sheet: &mut Sheet, app: &SettingsApp, offers_ones_own: bool) -> Row {
             undo,
         ),
     )
+}
+
+pub fn of_the_wallpaper(sheet: &mut Sheet, app: &SettingsApp) -> Row {
+    let accent = sheet.now(|settings| &mut settings.accent);
+
+    Row::of(
+        words::accent_from_wallpaper(),
+        words::accent_from_wallpaper_about(),
+        Element::setting(
+            words::accent_from_wallpaper(),
+            words::accent_from_wallpaper_about(),
+            Setting::Switch {
+                is_on: accent == Accent::Wallpaper,
+                turned: taken(app, accent).into(),
+            },
+            None,
+        ),
+    )
+}
+
+fn taken(app: &SettingsApp, accent: Accent) -> Change {
+    let of_the_wallpaper = app.walls.accent(&app.settings.wallpaper);
+
+    if accent == Accent::Wallpaper {
+        return to(Accent::default());
+    }
+
+    Change::by(move |settings| {
+        settings.accent = Accent::Wallpaper;
+        settings.wallpaper.accent = of_the_wallpaper;
+    })
 }
 
 fn to(accent: Accent) -> Change {

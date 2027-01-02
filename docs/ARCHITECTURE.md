@@ -269,6 +269,10 @@ the wheel, and tells where it was drawn on in shares of the picture.
 **A page of the settings may show one part at a time.** All its parts are written into one `Sheet`, from which the search of the settings and of the launcher take
 their rows, so a setting is found whichever part is shown, and leads to it.
 
+**The search of the settings builds no page for a key.** Its first letter writes every page into its `Sheet` once and keeps the rows with their words in small letters (`Finding`). Each
+further key only compares words and copies the rows that are found. Anything else the app hears, a changed setting or a device that came, lets go of them, and the next picture is made of new
+ones, so a row in the results always shows what is set. What only shows once it was asked for (sound, people, time zones) is asked for as the search begins.
+
 **Settings are open once.** `vde-settings` holds a lock in `$XDG_RUNTIME_DIR` and listens at a socket beside it, one for each
 session. Started again, it says there which page is wanted and hands over the token that lets a window come to the front,
 and ends as soon as the first has heard it, before anything is loaded. `Started::as_the_only` of the toolkit does it for any program.

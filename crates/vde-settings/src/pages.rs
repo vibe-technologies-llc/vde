@@ -3,6 +3,7 @@ pub mod accent;
 mod animations;
 pub mod appearance;
 pub mod beginning;
+mod bluetooth;
 pub mod connections;
 pub mod date_and_time;
 pub mod defaults;
@@ -18,6 +19,7 @@ pub mod networks;
 mod night_light;
 mod notifications;
 pub mod panel;
+pub mod parts;
 pub mod people;
 pub mod permitting;
 pub mod phones;
@@ -28,7 +30,7 @@ pub mod printers;
 pub mod region;
 mod rest;
 pub mod screens;
-mod security;
+pub mod security;
 pub mod security_keys;
 pub mod shortcuts;
 pub mod sound;
@@ -41,9 +43,18 @@ mod windows;
 mod without_a_password;
 
 use vde_config::Page;
-use vde_toolkit::{Element, widgets::Icon};
+use vde_toolkit::{
+    Area, Element, Text, Tone,
+    widgets::{Icon, Size},
+};
 
-use crate::{Message, SettingsApp, large, pages::connections::Connection, sheet::Sheet, words};
+use crate::{
+    Message, SettingsApp,
+    pages::{connections::Connection, parts::Part},
+    sheet::Sheet,
+};
+
+const LINE_OF_A_HEAD: f32 = 28.0;
 
 pub const fn icon_of(page: Page) -> Icon {
     match page {
@@ -89,81 +100,73 @@ pub const fn connection_of(page: Page) -> Option<Connection> {
     }
 }
 
-pub fn sheet_of(page: Page, app: &SettingsApp) -> Sheet {
-    let mut sheet = Sheet::of(&app.settings);
+pub fn sheets_of(page: Page, app: &SettingsApp) -> Vec<(Option<Part>, Sheet)> {
+    let parts = Part::of(page, app);
+    let of = |part| {
+        let mut sheet = Sheet::of(&app.settings);
 
+        fill(&mut sheet, app, page, part);
+        (part, sheet)
+    };
+
+    if parts.is_empty() {
+        vec![of(None)]
+    } else {
+        parts.into_iter().map(|part| of(Some(part))).collect()
+    }
+}
+
+pub fn fill(sheet: &mut Sheet, app: &SettingsApp, page: Page, part: Option<Part>) {
     match page {
-        Page::Appearance => appearance::fill(&mut sheet, app),
-        Page::Panel => panel::fill(&mut sheet, app),
-        Page::Start => start::fill(&mut sheet, app),
-        Page::Windows => windows::fill(&mut sheet, app),
+        Page::Appearance => appearance::fill(sheet, app, part),
+        Page::Panel => panel::fill(sheet, app),
+        Page::Start => start::fill(sheet, app),
+        Page::Windows => windows::fill(sheet, app, part),
         Page::WindowRules => {}
-        Page::Animations => animations::fill(&mut sheet),
-        Page::Notifications => notifications::fill(&mut sheet, app),
-        Page::Pictures => pictures::fill(&mut sheet, app),
+        Page::Animations => animations::fill(sheet, app),
+        Page::Notifications => notifications::fill(sheet, app),
+        Page::Pictures => pictures::fill(sheet, app, part),
+        Page::Screens if part == Some(Part::NightLight) => night_light::fill(sheet, app),
+        Page::Screens => screens::fill(sheet, app),
+        Page::Keyboard => keyboard::fill(sheet, app),
+        Page::Pointing => pointing::fill(sheet, app, part),
+        Page::Printers => printers::fill(sheet, &app.printers, app.is_narrow()),
+        Page::Phones => phones::fill(sheet, &app.phones, app.is_narrow()),
 
-        Page::Screens => {
-            screens::fill(&mut sheet, app);
-            night_light::fill(&mut sheet, app);
+        Page::Security if part.is_none() && app.key_care.is_deeper() => {
+            key_care::fill(sheet, &app.key_care)
         }
 
-        Page::Keyboard => keyboard::fill(&mut sheet, app),
-        Page::Pointing => pointing::fill(&mut sheet, app),
-        Page::Gamepad => gamepad::fill(&mut sheet, &app.gamepad, &app.settings, app.is_narrow()),
-        Page::Macros => macros::fill(&mut sheet, app),
-        Page::Printers => printers::fill(&mut sheet, &app.printers, app.is_narrow()),
-        Page::Phones => phones::fill(&mut sheet, &app.phones, app.is_narrow()),
-
-        Page::Security if app.key_care.is_deeper() => {
-            key_care::fill(&mut sheet, &app.key_care);
-        }
-
-        Page::Security => {
-            fingers::fill(&mut sheet, &app.fingers);
-            security_keys::fill(&mut sheet, &app.security_keys);
-            security::fill(&mut sheet, app);
-        }
-
-        Page::SystemSecurity => system_security::fill(&mut sheet, &app.system_security),
-        Page::Rest => rest::fill(&mut sheet, app),
-        Page::People => people::fill(&mut sheet, app),
-        Page::DateAndTime => date_and_time::fill(&mut sheet, app),
-        Page::Ease => ease::fill(&mut sheet),
+        Page::Macros => macros::fill(sheet, app),
+        Page::Gamepad => gamepad::fill(sheet, &app.gamepad, &app.settings, app.is_narrow()),
+        Page::Security => security::fill(sheet, app, part),
+        Page::SystemSecurity => system_security::fill(sheet, app),
+        Page::Rest => rest::fill(sheet, app),
+        Page::People => people::fill(sheet, app),
+        Page::DateAndTime => date_and_time::fill(sheet, app),
+        Page::Ease => ease::fill(sheet, app),
 
         Page::Language => {
-            language::fill(&mut sheet);
-            region::fill(&mut sheet, app);
+            language::fill(sheet);
+            region::fill(sheet, app);
         }
 
-        Page::Shortcuts => shortcuts::fill(&mut sheet, app),
-        Page::About => about::fill(&mut sheet, app),
-        Page::Defaults => defaults::fill(&mut sheet, app),
-
-        Page::Beginning => {
-            let comes_back = sheet.switch(
-                words::beginning_opens_again(),
-                words::beginning_opens_again_about(),
-                |settings| &mut settings.windows.come_back,
-            );
-
-            sheet.group("", vec![comes_back]);
-            sheet.free("", app.beginning.view(&app.faces));
-            beginning::fill_the_parts(&mut sheet);
-        }
-
-        Page::Network => networks::fill(&mut sheet, app),
-        Page::Vpn => networks::vpn::fill(&mut sheet, app),
-
-        Page::Sound => sound::fill(&mut sheet, app),
-
-        Page::Bluetooth => {
-            if let Some(view) = app.connections.view_of_bluetooth() {
-                sheet.free("", view);
-            }
-        }
+        Page::Shortcuts => shortcuts::fill(sheet, app, part),
+        Page::About => about::fill(sheet, app),
+        Page::Defaults => defaults::fill(sheet, app),
+        Page::Beginning => beginning::fill(sheet, app, part),
+        Page::Network => networks::fill(sheet, app),
+        Page::Vpn => networks::vpn::fill(sheet, app),
+        Page::Sound => sound::fill(sheet, app),
+        Page::Bluetooth => bluetooth::fill(sheet, app),
     }
+}
 
-    sheet
+pub fn name_of_a_group(group: &str, part: Option<Part>) -> &str {
+    match part {
+        Some(part) if group.is_empty() => part.name(),
+        _ => group,
+    }
 }
 
 pub fn depth_of(page: Page, app: &SettingsApp) -> Option<&'static str> {
@@ -180,10 +183,6 @@ pub fn depth_of(page: Page, app: &SettingsApp) -> Option<&'static str> {
 }
 
 pub fn head_of(page: Page, app: &SettingsApp) -> Element<Message> {
-    const BELOW_A_WAY_BACK: f32 = 14.0;
-    const BELOW_A_NAME: f32 = 16.0;
-    const ABOVE_A_GROUP: f32 = 12.0;
-
     let deeper = match page {
         Page::Network | Page::Vpn => networks::head(&app.networks),
         Page::Sound => app.quality.is_deeper().then(sound_quality::head),
@@ -194,12 +193,54 @@ pub fn head_of(page: Page, app: &SettingsApp) -> Element<Message> {
         Page::Phones => phones::head(&app.phones),
         _ => None,
     };
-    let below = match (&deeper, page) {
-        (Some(_), _) => BELOW_A_WAY_BACK,
-        (None, Page::Sound) => ABOVE_A_GROUP,
-        (None, _) => BELOW_A_NAME,
-    };
-    let head = deeper.unwrap_or_else(|| large(page.name()).spoken(page.name()));
+    let end = || match page {
+        Page::Screens if app.parts.of(Page::Screens, app) != Some(Part::NightLight) => {
+            screens::head(app)
+        }
 
-    Element::stacked(vec![head, Element::gap(below)])
+        Page::About => Some(about::head(app)),
+        Page::Bluetooth => bluetooth::head(app),
+        Page::Vpn => networks::vpn::new_one(app),
+        Page::Shortcuts => Some(shortcuts::head()),
+        _ => None,
+    };
+
+    deeper.unwrap_or_else(|| title_of(page.name(), end()))
+}
+
+pub fn title_of(name: &str, end: Option<Element<Message>>) -> Element<Message> {
+    let title = Element::Text(Text {
+        text: name.to_owned(),
+        size: Size::Large,
+        tone: Tone::Plain,
+        is_bold: true,
+    })
+    .spoken(name);
+
+    let end = end.map(|end| Element::as_tall_as(LINE_OF_A_HEAD, end));
+
+    Element::apart(
+        10,
+        [title, Element::Spread].into_iter().chain(end).collect(),
+    )
+}
+
+pub fn below_a_head(
+    key: &str,
+    head: Element<Message>,
+    below: Element<Message>,
+) -> Element<Message> {
+    const ABOVE: f32 = 18.0;
+    const BELOW: f32 = 14.0;
+
+    let line = Area {
+        least: LINE_OF_A_HEAD,
+        ..Area::of(format!("line of {key}"), head)
+    };
+    let head = Area::of(
+        key,
+        Element::stacked(vec![Element::gap(ABOVE), line.into()]),
+    );
+
+    Element::stacked(vec![head.into(), Element::gap(BELOW), below])
 }

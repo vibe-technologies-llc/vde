@@ -18,7 +18,6 @@ pub enum Asked {
     Carried(Chosen, Shuffle),
     AddAFolder,
     FolderToAdd(PathBuf),
-    TurnTheSize,
     AsAtFirst,
     Undo,
 }
@@ -26,7 +25,6 @@ pub enum Asked {
 #[derive(Debug, Default)]
 pub struct Arranging {
     pub chosen: Option<Chosen>,
-    pub shows_its_sides: bool,
     carried: Option<Start>,
     before: Vec<Start>,
     changed: Option<Instant>,
@@ -135,10 +133,6 @@ impl SettingsApp {
                 let place = Chosen::Place(StartPlace::Own(folder));
 
                 self.asked_of_the_start_menu(Asked::Bring(place), desk);
-            }
-
-            Asked::TurnTheSize => {
-                self.start_menu.shows_its_sides = !self.start_menu.shows_its_sides;
             }
 
             Asked::AsAtFirst => {

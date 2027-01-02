@@ -1,7 +1,7 @@
 use std::{sync::Arc, thread};
 
 use vde_programs::{Entry as Program, FOLDER, Mimes, Openers};
-use vde_toolkit::{Element, Offer, Offers, Post, Resting, Setting, sheet::Change};
+use vde_toolkit::{Element, Offer, Offers, Post, Resting, Setting, sheet::Change, widgets::Icon};
 use vde_words::common;
 
 use crate::{
@@ -122,6 +122,19 @@ impl Kind {
 }
 
 impl Defaults {
+    #[cfg(test)]
+    pub fn showing(openers: Openers, terminals: Vec<Program>, task_managers: Vec<Program>) -> Self {
+        Self {
+            openers,
+            mimes: Arc::default(),
+            own: Own {
+                terminals,
+                task_managers,
+            },
+            is_loaded: true,
+        }
+    }
+
     pub fn look(&self, post: &Post<Message>) {
         let post = post.clone();
 
@@ -171,18 +184,36 @@ impl Defaults {
 }
 
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
+    const INTERNET: [(Kind, Icon); 3] = [
+        (Kind::Web, Icon::Globe),
+        (Kind::Mail, Icon::Envelope),
+        (Kind::Torrents, Icon::Fetch),
+    ];
+    const FILES: [(Kind, Icon); 7] = [
+        (Kind::Pictures, Icon::Image),
+        (Kind::Films, Icon::Strip),
+        (Kind::Music, Icon::Music),
+        (Kind::Text, Icon::Page),
+        (Kind::Pdf, Icon::PdfFile),
+        (Kind::Archives, Icon::ZipFile),
+        (Kind::Folders, Icon::Folder),
+    ];
+
     let chosen = app.settings.task_manager.as_deref();
+    let rows = |kinds: &[(Kind, Icon)]| -> Vec<Row> {
+        kinds
+            .iter()
+            .map(|(kind, sign)| row_of(*kind, &app.defaults, &app.faces).with_a_sign(*sign))
+            .collect()
+    };
+    let system = vec![
+        row_of_the_terminal(&app.defaults, &app.faces).with_a_sign(Icon::Terminal),
+        row_of_the_task_manager(chosen, &app.defaults, &app.faces).with_a_sign(Icon::Gauge),
+    ];
 
-    let rows = Kind::ALL
-        .into_iter()
-        .map(|kind| row_of(kind, &app.defaults, &app.faces))
-        .chain([
-            row_of_the_terminal(&app.defaults, &app.faces),
-            row_of_the_task_manager(chosen, &app.defaults, &app.faces),
-        ])
-        .collect();
-
-    sheet.group("", rows);
+    sheet.group(words::defaults_group_internet(), rows(&INTERNET));
+    sheet.group(words::defaults_group_files(), rows(&FILES));
+    sheet.group(words::defaults_group_system(), system);
 }
 
 fn row_of_the_terminal(defaults: &Defaults, faces: &Faces) -> Row {
@@ -293,10 +324,14 @@ mod tests {
 
         fill(&mut sheet, &SettingsApp::default());
 
-        let rows = match &sheet.groups[0].body {
-            Body::Rows(rows) => rows,
-            Body::Free(_) => panic!("default programs must be searchable rows"),
-        };
+        let rows: Vec<_> = sheet
+            .groups
+            .iter()
+            .flat_map(|group| match &group.body {
+                Body::Rows(rows) => rows,
+                Body::Free(_) => panic!("default programs must be searchable rows"),
+            })
+            .collect();
 
         assert_eq!(rows.len(), Kind::ALL.len() + 2);
 

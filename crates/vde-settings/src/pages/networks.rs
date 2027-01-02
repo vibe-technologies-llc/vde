@@ -202,6 +202,12 @@ pub struct Networks {
     turn: u64,
 }
 
+impl Asked {
+    pub const fn goes_deeper(&self) -> bool {
+        matches!(self, Self::Go(Place::Saved) | Self::Open(_))
+    }
+}
+
 impl Changed {
     fn name(&self) -> &str {
         match self {

@@ -8,10 +8,13 @@ use std::{
 };
 
 use jiff::{Timestamp, ZonedDateTime, civil, tz::TimeZone};
-use vde_config::Hours;
+use vde_config::{Hours, Page};
 use vde_dates::Dates;
 use vde_status::{Asks, Clock, ClockDeed, Served, TimeAndDate, timedate};
-use vde_toolkit::{Awaited, Desk, Drops, Element, Item, Leaf, Post, Setting, Tone, Typing};
+use vde_toolkit::{
+    Awaited, Desk, Drawn, Drops, Element, Item, Leaf, Post, Setting, Tone, Typing, in_a_card,
+    widgets::{Ink, Rect, Size},
+};
 use vde_words::common;
 
 use crate::{
@@ -314,21 +317,30 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     } else {
         String::new()
     };
-    let mut clock = vec![row(words::clock_time_now(), "", Setting::Told(told))];
+    let now_row = row(words::clock_time_now(), "", Setting::Told(told.clone()));
+    let mut clock = Vec::new();
+
+    sheet.picture("", 8.0, clock_shown(&dates, &now, !told.is_empty()));
+    sheet.found("", vec![now_row]);
 
     match page.known() {
         Some(known) => {
             let follows = page.follows.is_on(known.follows_the_network);
 
             if known.can_follow_the_network {
-                clock.push(row(
+                let control = page.follows.switch(known.follows_the_network, |follows| {
+                    Message::DateAndTime(Asked::Follow(follows))
+                });
+
+                clock.push(Row::of(
                     words::clock_by_the_network(),
-                    page.follows
-                        .word()
-                        .unwrap_or_else(|| words::clock_by_the_network_about()),
-                    page.follows.switch(known.follows_the_network, |follows| {
-                        Message::DateAndTime(Asked::Follow(follows))
-                    }),
+                    words::clock_by_the_network_about(),
+                    Element::setting(
+                        words::clock_by_the_network(),
+                        page.follows.word().unwrap_or_default(),
+                        control,
+                        None,
+                    ),
                 ));
             }
 
@@ -346,25 +358,82 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
         )),
     }
 
-    clock.push(zone_row(page));
+    let place = clock.len().min(1);
+
+    clock.insert(place, zone_row(page));
     sheet.group("", clock);
 
     let counted = [
         (words::clock_hours_language(), Hours::Language),
         (words::clock_hours_twelve(), Hours::Twelve),
         (words::clock_hours_twenty_four(), Hours::TwentyFour),
-    ];
+    ]
+    .map(|(name, hours)| (name.to_owned(), hours))
+    .to_vec();
+    let format = Row::of(
+        words::clock_date_format(),
+        "",
+        in_a_card::leading(
+            "date format",
+            (None, words::clock_date_format(), ""),
+            &dates.date(now.date()),
+            Message::ShowOnPage(Page::Language, words::region_dates().to_owned()),
+        ),
+    );
+
     let written = vec![
-        sheet.choice(words::clock_hours(), "", &counted, |settings| {
+        sheet.drops(words::clock_hours(), "", counted, |settings| {
             &mut settings.time.hours
         }),
+        format,
     ];
 
     sheet.group(words::clock_how_written(), written);
 
     if is_heard && page.known().is_none() {
-        sheet.free("", Element::prose(words::clock_no_service(), Tone::Faint));
+        sheet.note(words::clock_no_service());
     }
+}
+
+fn clock_shown(dates: &Dates, now: &ZonedDateTime, is_known: bool) -> Element<Message> {
+    const TALL: f32 = 84.0;
+    const BESIDE: f32 = 18.0;
+    const AFTER_THE_TIME: f32 = 16.0;
+
+    let (time, date) = if is_known {
+        (dates.time(now.time()), dates.date(now.date()))
+    } else {
+        (String::new(), String::new())
+    };
+
+    Element::Drawn(Drawn {
+        wide: None,
+        tall: TALL,
+        draw: Rc::new(move |within, on| {
+            let wear = *on.wear;
+            let inner = Rect {
+                x: within.x + on.of(BESIDE),
+                width: within.width - 2.0 * on.of(BESIDE),
+                ..within
+            };
+            let large = Ink::of(wear.text, wear.raised).sized(Size::Clock).bold();
+
+            on.fill(within, wear.raised, on.of(10.0));
+
+            let wide = on.left(inner, &time, large) + on.of(AFTER_THE_TIME);
+            let line = on.measure.plain.height;
+            let level = on.measure.letters(Size::Clock).height;
+
+            let beside = Rect::new(
+                inner.x + wide,
+                within.y + (within.height + level * 0.62) / 2.0 - line,
+                inner.width - wide,
+                line,
+            );
+
+            on.left(beside, &date, Ink::of(wear.faint, wear.raised));
+        }),
+    })
 }
 
 fn row(name: &str, about: &str, control: Setting<Message>) -> Row {
@@ -392,6 +461,11 @@ fn by_hand(page: &DateAndTime, hours: Hours) -> [Row; 3] {
             entered: Some(Message::DateAndTime(Asked::Set)),
         })
     };
+    let shown = if page.typed.is_some() && page.meant(hours).is_none() {
+        words::clock_written_as(example)
+    } else {
+        String::new()
+    };
     let means = page
         .meant(hours)
         .is_some()
@@ -410,7 +484,7 @@ fn by_hand(page: &DateAndTime, hours: Hours) -> [Row; 3] {
         ),
         row(
             words::clock_set(),
-            &words::clock_written_as(example),
+            &shown,
             Setting::Press {
                 text: words::clock_set_by_hand().to_owned(),
                 means,
@@ -423,13 +497,19 @@ fn zone_row(page: &DateAndTime) -> Row {
     let name = words::clock_zone();
     let zone = page.zone_name().unwrap_or_default();
     let city = page.cities.of_the_zone(&zone);
-    let text = city.map_or_else(|| city_of(&zone), |city| city.name.clone());
+    let city_shown = city.map_or_else(|| city_of(&zone), |city| city.name.clone());
     let is_shown = page.service.is_some() || page.ticks.is_some();
     let offset = offset_of(page);
 
+    let text = [city_shown.as_str(), &offset]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
+
     let about = match city.map(|city| city.country.as_str()) {
         Some(country) if !country.is_empty() => format!("{country} \u{b7} {offset}"),
-        _ if is_shown => offset,
+        _ if is_shown => offset.clone(),
         _ => String::new(),
     };
     let control = match page.known() {
@@ -441,7 +521,7 @@ fn zone_row(page: &DateAndTime) -> Row {
     };
     let sought = format!("{about} {}", words::clock_zone_search());
 
-    Row::of(name, &sought, Element::setting(name, about, control, None))
+    Row::of(name, &sought, Element::setting(name, "", control, None))
 }
 
 fn offset_of(page: &DateAndTime) -> String {
@@ -560,10 +640,10 @@ mod tests {
             [
                 "Current time",
                 "Set time automatically",
+                "Time zone",
                 "Date",
                 "Time",
                 "Set date and time",
-                "Time zone",
                 "Time format"
             ]
         );
@@ -581,7 +661,7 @@ mod tests {
         ));
         assert!(matches!(
             control(&app, "Time zone"),
-            Setting::Drops { text, .. } if text == "Warsaw"
+            Setting::Drops { text, .. } if text == "Warsaw, UTC+01:00"
         ));
     }
 

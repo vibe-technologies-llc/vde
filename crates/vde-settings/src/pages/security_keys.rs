@@ -15,12 +15,17 @@ use vde_password::{
     KeyForPolkit, MOST_KEYS, Pam, People, Person, SecurityKey, SecurityKeys, Ways, hex,
 };
 use vde_status::{Enrolling, KeyFault, Keyholes, KeysEnrolment, Proves};
-use vde_toolkit::{Awaited, Desk, Element, Post, Room, SecretTyping, Setting, Tone, widgets::Icon};
+use vde_toolkit::{
+    Awaited, Desk, Element, Post, Room, SecretTyping, Setting, Tone,
+    in_a_card::{self, CardRow},
+    widgets::Icon,
+};
 use vde_words::common;
 
 use crate::{
     Message,
     pages::{
+        fingers::Uses,
         key_care,
         without_a_password::{asks_the_helper, logs_in_by_vde, ways_of},
     },
@@ -440,10 +445,8 @@ impl Keys {
     }
 }
 
-pub fn fill(sheet: &mut Sheet, keys: &Keys) {
-    let Some(found) = &keys.found else {
-        return;
-    };
+pub fn fill(sheet: &mut Sheet, keys: &Keys) -> Option<Uses> {
+    let found = keys.found.as_ref()?;
 
     let dates = Dates::of_the_person(sheet.now(|settings| &mut settings.time.hours));
     let mut rows: Vec<Row> = found.keys.iter().map(|key| known(key, &dates)).collect();
@@ -452,28 +455,48 @@ pub fn fill(sheet: &mut Sheet, keys: &Keys) {
         Some(adding) => rows.push(being_added(adding)),
 
         None if found.keys.len() < MOST_KEYS => {
-            let add = Setting::Press {
-                text: words::keys_add_button().to_owned(),
+            let name = words::keys_add();
+            let add = CardRow {
                 means: Some(Message::SecurityKeys(Asked::Add)),
+                named: Some(name.to_owned()),
+                ..CardRow::of(
+                    "add a security key",
+                    vec![
+                        in_a_card::sign(Icon::Plus, Tone::Faint),
+                        in_a_card::words(name, ""),
+                    ],
+                )
             };
 
-            rows.push(row(words::keys_add(), words::keys_add_about(), add));
+            rows.push(Row::of(name, words::keys_add_about(), add.view()));
         }
 
         None => {}
     }
 
     rows.push(manage());
-    rows.extend(for_signing_in(found, &keys.signing_in));
-    rows.extend(for_polkit(found, &keys.polkit));
     sheet.group(words::keys_group(), rows);
 
     if let Some(failed) = keys.failed {
         sheet.free("", Element::prose(failed, Tone::Danger));
     }
+
+    Some(Uses {
+        unlocks: (!found.keys.is_empty()).then(|| {
+            row(
+                words::keys_open_the_lock(),
+                "",
+                Setting::Told(words::fingers_on().to_owned()),
+            )
+        }),
+        signs_in: for_signing_in(found, &keys.signing_in),
+        answers: for_polkit(found, &keys.polkit),
+    })
 }
 
 fn known(key: &SecurityKey, dates: &Dates) -> Row {
+    const BETWEEN: u16 = 12;
+
     let added = Timestamp::from_second(i64::try_from(key.added).unwrap_or_default())
         .unwrap_or_default()
         .to_zoned_datetime(TimeZone::system())
@@ -490,22 +513,31 @@ fn known(key: &SecurityKey, dates: &Dates) -> Row {
     } else {
         &key.name
     };
-    let remove = Setting::Press {
-        text: words::keys_remove().to_owned(),
-        means: Some(Message::SecurityKeys(Asked::Remove(key.credential.clone()))),
-    };
+    let remove = Message::SecurityKeys(Asked::Remove(key.credential.clone()));
 
-    row(name, &about, remove)
+    let parts = vec![
+        in_a_card::sign(Icon::Key, Tone::Faint),
+        in_a_card::words(name, &about),
+        in_a_card::taking_away(words::keys_remove(), Some(remove)),
+    ];
+
+    Row::of(name, &about, Element::apart(BETWEEN, parts))
 }
 
 fn manage() -> Row {
-    row(
+    Row::of(
         words::care_row(),
         words::care_row_about(),
-        Setting::Press {
-            text: words::care_open().to_owned(),
-            means: Some(key_care::Asked::Deeper(true).into()),
-        },
+        in_a_card::leading(
+            "a key that is plugged in",
+            (
+                Some(Icon::Sliders),
+                words::care_row(),
+                words::care_row_about(),
+            ),
+            "",
+            key_care::Asked::Deeper(true).into(),
+        ),
     )
 }
 
@@ -670,7 +702,7 @@ mod tests {
     use super::{Asked, Errand, Found, Keys, Stage, fill};
     use crate::{
         Message,
-        sheet::{Body, Row, Sheet},
+        sheet::{Body, Row, Sheet, what_signs_say},
         words,
     };
 
@@ -784,7 +816,8 @@ esac"#,
     fn rows(keys: &Keys) -> Vec<Row> {
         let mut sheet = Sheet::of(&Settings::default());
 
-        fill(&mut sheet, keys);
+        let uses = fill(&mut sheet, keys).unwrap_or_default();
+
         sheet
             .groups
             .into_iter()
@@ -792,6 +825,9 @@ esac"#,
                 Body::Rows(rows) => rows,
                 Body::Free(_) => Vec::new(),
             })
+            .chain(uses.unlocks)
+            .chain(uses.signs_in)
+            .chain(uses.answers)
             .collect()
     }
 
@@ -848,6 +884,7 @@ esac"#,
                 "Key 2",
                 words::keys_add(),
                 words::care_row(),
+                words::keys_open_the_lock(),
                 words::keys_sign_in(),
                 words::keys_for_questions(),
             ]
@@ -862,20 +899,14 @@ esac"#,
                 .ends_with("Only unlocks the screen. Anyone who has this key can do that.")
         );
         assert!(matches!(
-            asks.element,
-            Element::Setting {
-                control: Setting::Press {
-                    means: Some(Message::SecurityKeys(Asked::Remove(credential))),
-                    ..
-                },
-                ..
-            } if credential == [1; 32]
+            what_signs_say(&asks.element).as_slice(),
+            [Message::SecurityKeys(Asked::Remove(credential))] if *credential == [1; 32]
         ));
 
         let most = u8::try_from(MOST_KEYS).unwrap();
         let full = found((0..most).map(|which| a_key(which, true)).collect());
 
-        assert_eq!(rows(&full).len(), MOST_KEYS + 3);
+        assert_eq!(rows(&full).len(), MOST_KEYS + 4);
     }
 
     #[test]
@@ -883,7 +914,15 @@ esac"#,
         let page = found(vec![a_key(2, false)]);
         let names: Vec<String> = rows(&page).into_iter().map(|row| row.name).collect();
 
-        assert_eq!(names, ["Key 2", words::keys_add(), words::care_row()]);
+        assert_eq!(
+            names,
+            [
+                "Key 2",
+                words::keys_add(),
+                words::care_row(),
+                words::keys_open_the_lock()
+            ]
+        );
     }
 
     #[test]

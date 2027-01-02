@@ -17,7 +17,7 @@ use vde_core::{Point, Rect as Area, Rgb, Turn, mending::mended};
 use vde_edid::Edid;
 use vde_status::{Light, Lights, LightsShown};
 use vde_toolkit::{
-    Button, Drawn, Drops, Element, Post, Setting, Steer, Steered, Stroke, Tone,
+    Button, Drawn, Drops, Element, Post, Setting, Steer, Steered, Stroke, Tone, Towards, in_a_card,
     wayland::{ModeHere, ScreenHere, screens_here},
     widgets::{
         Along, Coming, Entrance, Entry, Glider, Icon, Ink, Moving, Rect, Size, Sketch, Tint, mixed,
@@ -30,11 +30,12 @@ use crate::{
     Message, SettingsApp,
     arranging::{Guide, apart, drawn_to, guides, landing, next_beside, stands_to},
     colour_profiles,
-    sheet::{Change, Lens, Reach, Row, Sheet},
+    scenes::ROUND,
+    sheet::{Change, Fold, Head, Lens, Reach, Row, Sheet},
     words,
 };
 
-const TALL: f32 = 280.0;
+const TALL: f32 = 230.0;
 const TALL_FOR_ONE: f32 = 236.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,7 +89,6 @@ struct Pictured {
     area: Area,
     name: String,
     numbers: String,
-    size: String,
     is_main: bool,
     is_held: bool,
 }
@@ -411,7 +411,6 @@ impl Screens {
             .iter()
             .map(|(at, area)| {
                 let known = &self.here[*at];
-                let mode = known.here.current.unwrap_or_default();
                 let seen = carried
                     .filter(|(held, _)| held.at == *at)
                     .map(|(_, carried)| carried.seen);
@@ -423,7 +422,6 @@ impl Screens {
                     },
                     name: known.name().to_owned(),
                     numbers: self.numbers_shown_on(*at, settings),
-                    size: format!("{} × {}", mode.width, mode.height),
                     is_main: main == Some(*at),
                     is_held: seen.is_some(),
                 }
@@ -541,8 +539,47 @@ impl Screens {
                 None
             }
 
-            Steer::Sizes(_) => None,
+            Steer::Sizes(towards) => {
+                if let Some(name) = self.beside_the_picked(towards, settings) {
+                    self.pick(name);
+                }
+
+                None
+            }
         }
+    }
+
+    fn beside_the_picked(&self, towards: Towards, settings: &Settings) -> Option<String> {
+        let (_, from, _) = self.picked_among(settings)?;
+        let middle = |area: Area| {
+            (
+                i64::from(area.origin.x) * 2 + i64::from(area.size.width),
+                i64::from(area.origin.y) * 2 + i64::from(area.size.height),
+            )
+        };
+
+        let (x, y) = middle(from);
+
+        self.arranged(settings)
+            .into_iter()
+            .filter_map(|(at, area)| {
+                let (across, down) = (middle(area).0 - x, middle(area).1 - y);
+
+                let (along, aside) = match towards {
+                    Towards::Left => (-across, down),
+                    Towards::Right => (across, down),
+                    Towards::Up => (-down, across),
+                    Towards::Down => (down, across),
+                };
+
+                (along > 0).then_some((along + 2 * aside.abs(), at))
+            })
+            .min()
+            .map(|(_, at)| self.here[at].name().to_owned())
+    }
+
+    fn has_one_off_the_map(&self, settings: &Settings) -> bool {
+        self.standing(settings).len() < self.here.len()
     }
 
     fn picked_among(&self, settings: &Settings) -> Option<(usize, Area, Vec<Area>)> {
@@ -636,7 +673,7 @@ impl Map {
     fn scale(&self, (wide, tall): (f32, f32)) -> f32 {
         const FILLED_BY_ONE: f32 = 0.66;
         const FILLED_BY_ALL: f32 = 0.94;
-        const ROOM_TO_LAND: f32 = 1.6;
+        const ROOM_TO_LAND: f32 = 0.3;
 
         let largest = |length: fn(&Pictured) -> i32| {
             self.screens.iter().map(length).max().unwrap_or_default() as f32
@@ -701,38 +738,17 @@ impl Map {
     }
 
     fn draw(&self, within: Rect, on: &mut Sketch<'_>) {
-        const APART: f32 = 18.0;
-
         self.paper.set(Paper {
             size: (within.width, within.height),
             unit: on.of(1.0),
         });
 
         let wear = *on.wear;
-        let radius = on.of(11.0);
-        let thin = on.thin();
-        let ground = mixed(wear.ground, wear.floor, 0.6);
-        let dot = on.of(1.5);
-        let apart = on.of(APART);
+        let ground = wear.bar;
 
-        on.fill(within, ground, radius);
+        on.fill(within, ground, on.of(ROUND));
 
-        for row in 1..(within.height / apart) as usize {
-            for column in 1..(within.width / apart) as usize {
-                let at = Rect::new(
-                    within.x + column as f32 * apart,
-                    within.y + row as f32 * apart,
-                    dot,
-                    dot,
-                );
-
-                on.fill(at, wear.line, 0.0);
-            }
-        }
-
-        on.border(within, wear.line, radius, thin);
-
-        let outer = on.clip_within(within.inset(thin));
+        let outer = on.clip_within(within);
 
         on.come(Coming {
             is_there: true,
@@ -824,7 +840,8 @@ impl Map {
     }
 
     fn draw_a_screen(&self, screen: &Pictured, is_picked: bool, within: Rect, on: &mut Sketch<'_>) {
-        const BAR: f32 = 8.0;
+        const BAR: f32 = 12.0;
+        const MARK: (f32, f32) = (0.4, 3.0);
         const ASIDE: f32 = 8.0;
         const ABOVE: f32 = 8.0;
         const BETWEEN: f32 = 13.0;
@@ -832,11 +849,12 @@ impl Map {
 
         let wear = *on.wear;
         let rect = self.shown(screen.area, within).inset(on.of(1.0));
-        let (radius, thick) = (on.of(7.0), on.of(2.0));
+        let radius = on.of(6.0);
+        let thick = if is_picked { on.of(1.5) } else { on.thin() };
         let (ground, edge) = if is_picked {
             (mixed(wear.ground, wear.accent, 0.2), wear.accent)
         } else {
-            (wear.lifted, wear.off)
+            (wear.raised, wear.line)
         };
         let glides = |part: &str, rect, colour, radius| Moving::Gliding {
             who: Glider::Of(named(("a screen on the map", &screen.name, part))),
@@ -855,18 +873,18 @@ impl Map {
         on.moving(glides("ground", rect.inset(thick), ground, radius - thick));
 
         if screen.is_main {
-            let bar = on.of(BAR);
+            let (wide, tall) = ((rect.width * MARK.0).round(), on.of(MARK.1));
 
             on.moving(glides(
                 "main",
-                Rect {
-                    x: rect.x + thick,
-                    y: rect.bottom() - bar,
-                    width: rect.width - 2.0 * thick,
-                    height: bar - thick,
-                },
-                mixed(ground, wear.accent, 0.7),
-                0.0,
+                Rect::new(
+                    rect.x + ((rect.width - wide) / 2.0).round(),
+                    rect.bottom() - on.of(BAR / 2.0) - tall,
+                    wide,
+                    tall,
+                ),
+                if is_picked { wear.accent } else { wear.faint },
+                tall / 2.0,
             ));
         }
 
@@ -882,12 +900,11 @@ impl Map {
         );
 
         let both = number + on.of(BETWEEN) + name;
-        let whole = format!("{} · {}", screen.name, screen.size);
-
-        let below = [whole.as_str(), &screen.name].into_iter().find(|text| {
+        let below = Some(screen.name.as_str()).filter(|name| {
             both + 2.0 * on.of(ABOVE) <= room.height
-                && on.measure.width_as(Size::Small, false, text) <= room.width
+                && on.measure.width_as(Size::Small, false, name) <= room.width
         });
+
         let tall = if below.is_some() { both } else { number };
         let line = Rect {
             y: room.y + (room.height - tall) / 2.0,
@@ -905,10 +922,17 @@ impl Map {
             )
             .at((middle.0 - within.x, middle.1 - within.y))
         });
+
+        let ink = if is_picked {
+            wear.accent_ink
+        } else {
+            wear.text
+        };
+
         on.middle(
             line,
             &screen.numbers,
-            Ink::of(wear.text, ground).sized(Size::Large).bold(),
+            Ink::of(ink, ground).sized(Size::Large).bold(),
         );
 
         if let Some(below) = below {
@@ -919,7 +943,7 @@ impl Map {
                     ..line
                 },
                 below,
-                Ink::of(wear.faint, ground).small(),
+                Ink::of(if is_picked { ink } else { wear.faint }, ground).small(),
             );
         }
 
@@ -979,12 +1003,15 @@ fn of_the_screen<T: 'static>(name: &str, part: fn(&mut Screen) -> &mut T) -> imp
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     of_the_screens(sheet, app);
 
-    let of_x11 = sheet.choice(
+    let of_x11 = sheet.drops(
         words::screens_x11(),
         words::screens_x11_about(),
-        &[
-            (words::screens_x11_sharp(), X11Scale::Sharp),
-            (words::screens_x11_stretched(), X11Scale::Stretched),
+        vec![
+            (words::screens_x11_sharp().to_owned(), X11Scale::Sharp),
+            (
+                words::screens_x11_stretched().to_owned(),
+                X11Scale::Stretched,
+            ),
         ],
         |settings| &mut settings.windows.x11_scale,
     );
@@ -992,22 +1019,38 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     sheet.group("", vec![of_x11]);
 }
 
+pub fn head(app: &SettingsApp) -> Option<Element<Message>> {
+    (!app.screens.here.is_empty()).then(|| {
+        in_a_card::button(
+            "show the numbers of the screens",
+            words::screens_show_numbers(),
+            (Tone::Plain, None),
+            Some(Message::ShowTheNumbers),
+        )
+    })
+}
+
 pub fn turned_by_the_tabs(app: &SettingsApp) -> Option<Turned> {
-    const THE_MAP_AND_THE_TABS: usize = 2;
+    const THE_MAP: usize = 2;
     const OF_ONE_SCREEN: usize = 2;
 
     let screens = &app.screens;
     let place = screens.picked().filter(|_| screens.here.len() > 1)?;
 
     screens.map(&app.settings)?;
+
+    let first = THE_MAP + usize::from(screens.has_one_off_the_map(&app.settings));
+
     Some(Turned {
-        groups: THE_MAP_AND_THE_TABS..THE_MAP_AND_THE_TABS + OF_ONE_SCREEN,
+        groups: first..first + OF_ONE_SCREEN,
         place,
         name: screens.here[place].name().to_owned(),
     })
 }
 
 fn of_the_screens(sheet: &mut Sheet, app: &SettingsApp) {
+    const BELOW_THE_MAP: f32 = 12.0;
+
     let screens = &app.screens;
     let (Some(picked), Some(map)) = (screens.picked(), screens.map(&app.settings)) else {
         return;
@@ -1038,11 +1081,11 @@ fn of_the_screens(sheet: &mut Sheet, app: &SettingsApp) {
         (true, false) => words::screens_arrange_hint(),
         (true, true) => words::screens_not_applied(),
     };
-    let mut foot = vec![
-        Element::button(words::screens_show_numbers(), Message::ShowTheNumbers),
-        Element::toned(hint, Tone::Faint),
-        Element::Spread,
-    ];
+    let mut foot = vec![Element::toned(hint, Tone::Faint), Element::Spread];
+
+    if !is_drafted {
+        foot = vec![Element::prose(hint, Tone::Faint)];
+    }
 
     if is_drafted {
         foot.extend([
@@ -1056,16 +1099,17 @@ fn of_the_screens(sheet: &mut Sheet, app: &SettingsApp) {
         ]);
     }
 
-    sheet.free("", Element::column(vec![map, Element::row(foot)]));
+    sheet.picture("", BELOW_THE_MAP, map);
+    sheet.picture("", 0.0, Element::apart(8, foot));
 
-    if several {
+    if screens.has_one_off_the_map(&app.settings) {
         sheet.free("", tabs(screens, picked));
     }
 
     let known = &screens.here[picked];
     let rows = of_the_picture(sheet, app, picked, known);
     let title = words::screens_tab_title(known.label(), picked + 1);
-    let games = of_games(sheet, screens, known);
+    let games = of_games(sheet, screens, known, app.fold("advanced display"));
 
     sheet.group(title, rows);
     sheet.group(words::screens_games_and_colour(), games);
@@ -1103,13 +1147,17 @@ fn of_the_picture(sheet: &mut Sheet, app: &SettingsApp, picked: usize, known: &K
         ("150 %", Some(1.5)),
         ("175 %", Some(1.75)),
         ("200 %", Some(2.0)),
-    ];
+    ]
+    .map(|(name, scale)| (name.to_owned(), scale))
+    .to_vec();
     let turns = [
         (words::turn_upright(), Turn::Upright),
         (words::edge_left(), Turn::ThreeQuarters),
         (words::edge_right(), Turn::Quarter),
         (words::turn_upside_down(), Turn::Half),
-    ];
+    ]
+    .map(|(name, turn)| (name.to_owned(), turn))
+    .to_vec();
 
     let name = known.name();
     let several = app.screens.here.len() > 1;
@@ -1156,20 +1204,24 @@ fn of_the_picture(sheet: &mut Sheet, app: &SettingsApp, picked: usize, known: &K
     rows.push(refresh(known, mode, current));
 
     if !repeats {
-        rows.push(sheet.choice(
+        rows.push(sheet.drops(
             words::screens_size_of_everything(),
             "",
-            &scales,
+            scales,
             of_the_screen(name, |screen| &mut screen.scale),
         ));
     }
 
-    rows.push(sheet.choice(
-        words::screens_rotation(),
-        words::screens_rotation_about(),
-        &turns,
-        of_the_screen(name, |screen| &mut screen.turned),
-    ));
+    rows.push(
+        sheet
+            .drops(
+                words::screens_rotation(),
+                words::screens_rotation_about(),
+                turns,
+                of_the_screen(name, |screen| &mut screen.turned),
+            )
+            .briefly(),
+    );
 
     if several {
         rows.push(sheet.switch(
@@ -1229,15 +1281,17 @@ fn what_it_shows(sheet: &mut Sheet, app: &SettingsApp, picked: usize) -> Row {
         .chain(gone)
         .collect();
 
-    sheet.drops(
-        words::screens_shows(),
-        words::screens_shows_about(),
-        options,
-        shown,
-    )
+    sheet
+        .drops(
+            words::screens_shows(),
+            words::screens_shows_about(),
+            options,
+            shown,
+        )
+        .briefly()
 }
 
-fn of_games(sheet: &mut Sheet, screens: &Screens, known: &Known) -> Vec<Row> {
+fn of_games(sheet: &mut Sheet, screens: &Screens, known: &Known, fold: Fold) -> Vec<Row> {
     let name = known.name();
     let varies = [
         (words::screens_vrr_for_games(), Varies::ForGames),
@@ -1257,12 +1311,6 @@ fn of_games(sheet: &mut Sheet, screens: &Screens, known: &Known) -> Vec<Row> {
             of_the_screen(name, |screen| &mut screen.varies),
         ));
     }
-
-    rows.push(sheet.switch(
-        words::screens_tearing(),
-        words::screens_tearing_about(),
-        of_the_screen(name, |screen| &mut screen.tears),
-    ));
 
     if known.takes_hdr {
         let is_hdr = sheet.now(of_the_screen(name, |screen| &mut screen.is_hdr));
@@ -1288,32 +1336,48 @@ fn of_games(sheet: &mut Sheet, screens: &Screens, known: &Known) -> Vec<Row> {
         }
     }
 
+    let mut further = vec![sheet.switch(
+        words::screens_correct_colours(),
+        words::screens_correct_colours_about(),
+        of_the_screen(name, |screen| &mut screen.is_corrected),
+    )];
+
+    if sheet.now(of_the_screen(name, |screen| &mut screen.is_corrected)) {
+        further.push(colour_profile(sheet, screens, known));
+    }
+
+    further.push(colour_of_white(sheet, name));
+
     if known.takes_range() {
         let ranges = [
             (words::screens_range_automatic(), ColourRange::Automatic),
             (words::screens_range_full(), ColourRange::Full),
             (words::screens_range_limited(), ColourRange::Limited),
-        ];
+        ]
+        .map(|(name, range)| (name.to_owned(), range))
+        .to_vec();
 
-        rows.push(sheet.choice(
+        further.push(sheet.drops(
             words::screens_range(),
             words::screens_range_about(),
-            &ranges,
+            ranges,
             of_the_screen(name, |screen| &mut screen.range),
         ));
     }
 
-    rows.push(sheet.switch(
-        words::screens_correct_colours(),
-        words::screens_correct_colours_about(),
-        of_the_screen(name, |screen| &mut screen.is_corrected),
+    further.push(sheet.switch(
+        words::screens_tearing(),
+        words::screens_tearing_about(),
+        of_the_screen(name, |screen| &mut screen.tears),
     ));
 
-    if sheet.now(of_the_screen(name, |screen| &mut screen.is_corrected)) {
-        rows.push(colour_profile(sheet, screens, known));
-    }
+    let head = Head::of(
+        words::advanced(),
+        words::screens_advanced_about(),
+        Vec::new(),
+    );
 
-    rows.push(colour_of_white(sheet, name));
+    rows.push(Row::opening(head, fold, further));
     rows
 }
 
@@ -1559,13 +1623,16 @@ mod tests {
     use vde_toolkit::{
         Before, Drops, Element, Setting, Steer, Stroke, Towards,
         wayland::{ModeHere, ScreenHere},
+        widgets::Icon,
     };
 
-    use super::{Known, Light, Paper, Rect, Screens, mode_of, of_games};
+    use super::{
+        Known, Light, Paper, Rect, Screens, mode_of, of_games, of_the_screens, turned_by_the_tabs,
+    };
     use crate::{
-        Message,
+        Message, SettingsApp,
         colour_profiles::tests::{Folder, profile},
-        sheet::{Row, Sheet},
+        sheet::{Fold, Row, Sheet},
         words,
     };
 
@@ -1861,6 +1928,50 @@ mod tests {
     }
 
     #[test]
+    fn the_arrows_pick_the_screen_beside_while_shift_is_held() {
+        let mut screens = screens();
+        let settings = Settings::default();
+
+        screens.pick("DP-2".to_owned());
+
+        for (towards, picked) in [
+            (Towards::Left, "DP-1"),
+            (Towards::Right, "DP-2"),
+            (Towards::Right, "DP-2"),
+        ] {
+            screens.steer(Steer::Sizes(towards), &settings);
+
+            assert_eq!(screens.picked.as_deref(), Some(picked), "{towards:?}");
+        }
+
+        assert!(screens.draft.is_none());
+    }
+
+    #[test]
+    fn a_screen_that_is_not_on_the_map_is_reached_by_its_name() {
+        let app = |is_on: bool| {
+            let mut screens = screens();
+
+            screens.here[1].here.is_on = is_on;
+            SettingsApp {
+                screens,
+                ..SettingsApp::default()
+            }
+        };
+        let groups_of = |app: &SettingsApp| {
+            let mut sheet = Sheet::of(&app.settings);
+
+            of_the_screens(&mut sheet, app);
+            sheet.groups.len()
+        };
+        let (all, one_off) = (app(true), app(false));
+
+        assert_eq!(groups_of(&one_off), groups_of(&all) + 1);
+        assert_eq!(turned_by_the_tabs(&all).unwrap().groups, 2..4);
+        assert_eq!(turned_by_the_tabs(&one_off).unwrap().groups, 3..5);
+    }
+
+    #[test]
     fn what_is_drafted_is_dropped_where_the_screens_change_and_kept_where_they_do_not() {
         let settings = Settings::default();
         let drafted = || {
@@ -2006,30 +2117,35 @@ mod tests {
         let mut sheet = Sheet::of(&settings);
 
         assert!(
-            of_games(&mut sheet, &Screens::default(), &known("DP-1"))
+            all_of_games(&mut sheet, &Screens::default(), &known("DP-1"))
                 .iter()
                 .all(|row| row.name != words::screens_range())
         );
 
-        let rows = of_games(&mut sheet, &Screens::default(), &known("HDMI-A-1"));
+        let rows = all_of_games(&mut sheet, &Screens::default(), &known("HDMI-A-1"));
         let row = rows
             .into_iter()
             .find(|row| row.name == words::screens_range())
             .expect("colour range row is shown for HDMI");
 
         let Element::Setting {
-            control: Setting::Choice { options, chosen },
+            control:
+                Setting::Drops {
+                    drops: Drops::Menu(menu),
+                    ..
+                },
             ..
         } = row.element
         else {
             panic!("colour range is not a choice");
         };
+        let options = menu().remove(0);
 
-        assert_eq!(chosen, Some(0));
         assert_eq!(options.len(), 3);
+        assert_eq!(options[0].icon, Icon::Check);
 
         for (at, expected) in [(1, ColourRange::Full), (2, ColourRange::Limited)] {
-            let Message::Change(change) = &options[at].1 else {
+            let Message::Change(change) = &options[at].means else {
                 panic!("choice option does not change settings");
             };
 
@@ -2039,6 +2155,18 @@ mod tests {
         }
     }
 
+    fn all_of_games(sheet: &mut Sheet, screens: &Screens, known: &Known) -> Vec<Row> {
+        let fold = Fold {
+            key: "advanced".to_owned(),
+            is_open: true,
+            turned: Message::Ready,
+        };
+        let rows = of_games(sheet, screens, known, fold);
+
+        sheet.group("", rows);
+        sheet.groups.pop().unwrap().every_row()
+    }
+
     fn rows_of(screens: &Screens, settings: &Settings, takes_hdr: bool) -> Vec<Row> {
         let known = Known {
             takes_hdr,
@@ -2046,7 +2174,7 @@ mod tests {
         };
         let mut sheet = Sheet::of(settings);
 
-        of_games(&mut sheet, screens, &known)
+        all_of_games(&mut sheet, screens, &known)
     }
 
     fn with(screen: Screen) -> Settings {
@@ -2069,7 +2197,7 @@ mod tests {
 
             known.here.may_vary = may_vary;
 
-            let rows = of_games(&mut Sheet::of(&settings), &Screens::default(), &known);
+            let rows = all_of_games(&mut Sheet::of(&settings), &Screens::default(), &known);
 
             assert_eq!(row(&rows, words::screens_vrr()).is_some(), may_vary);
             assert!(row(&rows, words::screens_tearing()).is_some());

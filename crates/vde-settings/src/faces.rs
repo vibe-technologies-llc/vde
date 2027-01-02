@@ -8,7 +8,7 @@ use std::{
 
 use vde_core::Picture;
 use vde_programs::{Dress, Entry, Shelf};
-use vde_toolkit::{Drawn, Element, Post};
+use vde_toolkit::{Drawn, Element, Post, in_a_card, widgets::Icon};
 
 use crate::Message;
 
@@ -57,6 +57,19 @@ impl Faces {
 
         name.and_then(|name| self.named(name))
             .or_else(|| self.named(UNKNOWN))
+    }
+
+    pub fn in_a_card_beside(
+        &self,
+        program: Option<&Entry>,
+        row: Element<Message>,
+    ) -> Element<Message> {
+        const SIDE: f32 = 20.0;
+        const BETWEEN: u16 = 12;
+
+        let face = in_a_card::pictured(self.of(program), Icon::Window, SIDE);
+
+        Element::apart(BETWEEN, vec![face, row])
     }
 
     pub fn beside(&self, program: Option<&Entry>, row: Element<Message>) -> Element<Message> {

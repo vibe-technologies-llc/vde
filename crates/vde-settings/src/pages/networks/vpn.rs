@@ -18,6 +18,13 @@ use crate::{
 };
 
 const AROUND: f32 = 12.0;
+const DOT: f32 = 32.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Told {
+    WithItsName,
+    WithoutIt,
+}
 
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     let page = &app.networks;
@@ -39,7 +46,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
                 .find(|tunnel| tunnel.is_the_same(changing.tunnel()))
                 .unwrap_or(changing.tunnel());
 
-            sheet.free("", how_it_stands(app, now));
+            sheet.free("", how_it_stands(app, now, Told::WithoutIt));
             sheet.free("", changing.ways(other_by_itself(around, now)));
         }
 
@@ -61,16 +68,20 @@ fn fill_the_list(sheet: &mut Sheet, app: &SettingsApp, around: &Around) {
         sheet.free("", still_blocked(left));
     }
 
-    let of = |is_wireguard: bool| -> Vec<Element<Message>> {
-        around
-            .tunnels
-            .iter()
-            .enumerate()
-            .filter(|(_, tunnel)| tunnel.is_wireguard == is_wireguard)
-            .map(|(place, tunnel)| row_of_a_tunnel(place, tunnel, app))
-            .collect()
-    };
-    let (own, others) = (of(true), of(false));
+    let in_use = around
+        .tunnels
+        .iter()
+        .find(|tunnel| tunnel.is_wireguard && tunnel.is_on());
+    let all: Vec<Element<Message>> = around
+        .tunnels
+        .iter()
+        .enumerate()
+        .map(|(place, tunnel)| {
+            let is_shown_above = in_use.is_some_and(|used| used.is_the_same(tunnel));
+
+            row_of_a_tunnel((place, is_shown_above), tunnel, app)
+        })
+        .collect();
 
     if around.tunnels.is_empty() {
         let told = (words::vpn_none(), words::vpn_none_about());
@@ -92,28 +103,31 @@ fn fill_the_list(sheet: &mut Sheet, app: &SettingsApp, around: &Around) {
         sheet.free("", Element::prose(why, Tone::Danger));
     }
 
-    if !own.is_empty() {
-        sheet.headed("WireGuard", None, in_a_card::card("tunnels", own));
+    if let Some(tunnel) = in_use {
+        sheet.free("", how_it_stands(app, tunnel, Told::WithItsName));
     }
 
-    if !others.is_empty() {
-        let card = in_a_card::card("other tunnels", others);
+    if !all.is_empty() {
+        let name = in_use.map_or("", |_| words::vpn_all());
 
-        sheet.headed(words::vpn_others(), None, card);
+        sheet.headed(name, None, in_a_card::card("tunnels", all));
     }
-
-    sheet.free("", in_a_card::card("new tunnels", ways_to_add(around)));
 
     let trusted = networks_to_trust(around, &app.settings);
 
     if !trusted.is_empty() && around.tunnels.iter().any(|tunnel| tunnel.by_itself) {
-        let card = Element::stacked(vec![
-            in_a_card::small(words::vpn_trusted_about(), Tone::Faint),
-            Element::gap(10.0),
-            in_a_card::card("trusted networks", trusted),
-        ]);
+        let card = in_a_card::card("trusted networks", trusted);
 
         sheet.headed(words::vpn_trusted(), None, card);
+        sheet.note(words::vpn_trusted_about());
+    }
+}
+
+const fn least_for(about: &str) -> f32 {
+    if about.is_empty() {
+        CardRow::<Message>::ONE_LINE
+    } else {
+        CardRow::<Message>::TWO_LINES
     }
 }
 
@@ -216,7 +230,7 @@ fn networks_to_trust(around: &Around, settings: &Settings) -> Vec<Element<Messag
             };
 
             CardRow {
-                least: CardRow::<Message>::TWO_LINES,
+                least: least_for(about),
                 named: Some(saved.name.clone()),
                 ..CardRow::of(
                     format!("trusted {place} {}", saved.name),
@@ -239,8 +253,8 @@ fn switch_of(tunnel: &Tunnel, app: &SettingsApp) -> Element<Message> {
     Element::setting("", "", awaited.switch(tunnel.is_on(), |_| turned), None).called(&tunnel.name)
 }
 
-fn how_it_stands(app: &SettingsApp, tunnel: &Tunnel) -> Element<Message> {
-    const BEFORE_THE_FACTS: f32 = 48.0;
+fn how_it_stands(app: &SettingsApp, tunnel: &Tunnel, told: Told) -> Element<Message> {
+    const BEFORE_THE_FACTS: f32 = DOT + 12.0;
     const ABOVE_THE_FACTS: f32 = 14.0;
 
     let air = app.connections.air();
@@ -255,7 +269,8 @@ fn how_it_stands(app: &SettingsApp, tunnel: &Tunnel) -> Element<Message> {
     let head = Element::apart(
         12,
         vec![
-            in_a_card::dot(
+            in_a_card::dot_of(
+                DOT,
                 if is_on {
                     Icon::Shield
                 } else {
@@ -263,7 +278,18 @@ fn how_it_stands(app: &SettingsApp, tunnel: &Tunnel) -> Element<Message> {
                 },
                 tone == Tone::Accent,
             ),
-            in_a_card::bold_words(first, then),
+            match told {
+                Told::WithItsName => {
+                    let told: Vec<&str> = [first, then]
+                        .into_iter()
+                        .filter(|part| !part.is_empty())
+                        .collect();
+
+                    in_a_card::bold_words(tunnel.name.clone(), told.join(" \u{b7} "))
+                }
+
+                Told::WithoutIt => in_a_card::bold_words(first, then),
+            },
             switch_of(tunnel, app),
         ],
     );
@@ -367,7 +393,11 @@ fn how_it_stands(app: &SettingsApp, tunnel: &Tunnel) -> Element<Message> {
     )
 }
 
-fn row_of_a_tunnel(place: usize, tunnel: &Tunnel, app: &SettingsApp) -> Element<Message> {
+fn row_of_a_tunnel(
+    (place, is_shown_above): (usize, bool),
+    tunnel: &Tunnel,
+    app: &SettingsApp,
+) -> Element<Message> {
     let air = app.connections.air();
     let is_removed = app.networks.removes(&tunnel.name);
     let remove = Message::Networks(Asked::AskToRemove(Box::new(tunnel.clone())));
@@ -393,10 +423,15 @@ fn row_of_a_tunnel(place: usize, tunnel: &Tunnel, app: &SettingsApp) -> Element<
     };
     let about = match standing {
         _ if is_removed => words::vpn_removing(),
+        Some(_) if is_shown_above => "",
         Some(standing) => standing.told,
         None if tunnel.by_itself => words::vpn_by_itself(),
-        None if tunnel.is_openvpn => "OpenVPN",
         None => "",
+    };
+    let kind = match (tunnel.is_wireguard, tunnel.is_openvpn) {
+        (true, _) => "WireGuard",
+        (_, true) => "OpenVPN",
+        _ => "",
     };
 
     let can_be_changed = tunnel.is_wireguard || tunnel.is_openvpn;
@@ -405,19 +440,18 @@ fn row_of_a_tunnel(place: usize, tunnel: &Tunnel, app: &SettingsApp) -> Element<
     } else if can_be_changed {
         in_a_card::small_sign(Icon::Right, Tone::Faint)
     } else {
-        at_the_place_of_a_small_sign(
-            Element::icon(Icon::Trash, Some(remove)).told(words::vpn_remove()),
-        )
+        in_a_card::taking_away(words::vpn_remove(), Some(remove))
     };
     let parts = vec![
         in_a_card::sign(sign, tone),
         in_a_card::words(&tunnel.name, about),
+        in_a_card::small(kind, Tone::Faint),
         switch_of(tunnel, app),
         end,
     ];
 
     CardRow {
-        least: CardRow::<Message>::TWO_LINES,
+        least: least_for(about),
         named: Some(tunnel.name.clone()),
         means: (can_be_changed && !is_removed)
             .then(|| Message::Networks(Asked::OpenTunnel(Box::new(tunnel.clone())))),
@@ -427,41 +461,38 @@ fn row_of_a_tunnel(place: usize, tunnel: &Tunnel, app: &SettingsApp) -> Element<
     .view()
 }
 
-fn at_the_place_of_a_small_sign(pressed: Element<Message>) -> Element<Message> {
-    const LEADS_BY: f32 = -6.9;
-    const TRAILS_BY: f32 = -8.0;
+pub fn new_one(app: &SettingsApp) -> Option<Element<Message>> {
+    let around = app.connections.around()?;
 
-    let room = Room {
-        before: LEADS_BY,
-        after: TRAILS_BY,
-        ..Room::default()
-    };
-
-    Element::with_room(room, pressed)
+    Some(in_a_card::offering(
+        "add a vpn",
+        Icon::Plus,
+        words::vpn_add_one(),
+        vec![ways_to_add(around)],
+    ))
 }
 
-fn ways_to_add(around: &Around) -> Vec<Element<Message>> {
+fn ways_to_add(around: &Around) -> Vec<Entry<Message>> {
     [
         (
+            Icon::Page,
             words::vpn_from_a_file(),
             Asked::ChooseAVpnFile(around.takes_openvpn),
         ),
-        (words::vpn_from_a_picture(), Asked::ChooseAPicture),
-        (words::vpn_by_hand(), Asked::AddByHand),
+        (
+            Icon::QrCode,
+            words::vpn_from_a_picture(),
+            Asked::ChooseAPicture,
+        ),
+        (Icon::Pencil, words::vpn_by_hand(), Asked::AddByHand),
     ]
-    .map(|(name, asked)| {
-        CardRow {
-            named: Some(name.to_owned()),
-            means: Some(Message::Networks(asked)),
-            ..CardRow::of(
-                format!("add by {name}"),
-                vec![
-                    in_a_card::sign(Icon::Plus, Tone::Faint),
-                    in_a_card::words(name, ""),
-                ],
-            )
-        }
-        .view()
+    .map(|(icon, name, asked)| Entry {
+        means: Message::Networks(asked),
+        icon,
+        text: name.to_owned(),
+        about: String::new(),
+        chords: Vec::new(),
+        marked: None,
     })
     .into()
 }

@@ -7,10 +7,10 @@ use vde_work::{
     LockedBy, Machine, NotHeld, SecureBoot, Stance, Standing, Weakness,
 };
 
-use super::{Asked, Found, SystemSecurity, fill, locking, question_before, said};
+use super::{Asked, Found, SystemSecurity, fill_with, locking, question_before, said};
 use crate::{
     Message,
-    sheet::{Body, Row, Sheet},
+    sheet::{Fold, Group, Row, Sheet},
     words,
 };
 
@@ -117,14 +117,15 @@ pub fn found() -> Found {
 fn rows(page: &SystemSecurity) -> Vec<Row> {
     let mut sheet = Sheet::of(&Settings::default());
 
-    fill(&mut sheet, page);
+    fill_with(&mut sheet, page, &|key| Fold {
+        key: key.to_owned(),
+        is_open: true,
+        turned: Message::Ready,
+    });
     sheet
         .groups
         .into_iter()
-        .flat_map(|group| match group.body {
-            Body::Rows(rows) => rows,
-            Body::Free(_) => Vec::new(),
-        })
+        .flat_map(Group::every_row)
         .collect()
 }
 
@@ -175,25 +176,21 @@ fn what_the_computer_says_is_told_and_cannot_be_pressed() {
 }
 
 #[test]
-fn a_weakness_that_is_open_is_seen_without_unfolding_and_the_others_after_it() {
-    let mut page = SystemSecurity::having(found());
-    let names = |page: &SystemSecurity| {
-        rows(page)
-            .into_iter()
-            .map(|row| row.name)
-            .filter(|name| ["Inception", "Spectre variant 2"].contains(&&**name))
-            .collect::<Vec<_>>()
-    };
+fn a_weakness_that_is_open_comes_before_those_that_are_not() {
+    let page = SystemSecurity::having(found());
+    let all = rows(&page);
+    let names: Vec<&str> = all
+        .iter()
+        .map(|row| row.name.as_str())
+        .filter(|name| ["Inception", "Spectre variant 2"].contains(name))
+        .collect();
+    let told = all
+        .iter()
+        .find(|row| row.name == words::hardening_weaknesses())
+        .map(|row| row.about.as_str());
 
-    assert_eq!(names(&page), ["Spectre variant 2"]);
-    assert_eq!(
-        named(&page, words::hardening_weaknesses()).0,
-        "1 of 2 not fully mitigated"
-    );
-
-    page.take(Asked::Unfold, false, &mut Desk::default());
-
-    assert_eq!(names(&page), ["Inception", "Spectre variant 2"]);
+    assert_eq!(names, ["Spectre variant 2", "Inception"]);
+    assert_eq!(told, Some("1 of 2 not fully mitigated"));
 }
 
 #[test]

@@ -15,7 +15,7 @@ use vde_toolkit::{
 };
 
 use super::arranging::{Arranging, Asked, is_behind_the_arrow};
-use crate::{Message, SettingsApp, pages::appearance::wall_that_hangs, words};
+use crate::{Message, SettingsApp, scenes::Scene, words};
 
 const OPENS_NOTHING: &str = "preview of the taskbar";
 
@@ -46,9 +46,7 @@ impl<'a> Preview<'a> {
     }
 
     pub fn model(&self) -> Model<Message> {
-        const ROUND: f32 = 10.0;
-
-        let wall = wall_that_hangs(self.app);
+        let scene = Scene::of(self.app);
         let glass = &self.app.settings.glass;
         let parts = self
             .taskbar
@@ -64,15 +62,7 @@ impl<'a> Preview<'a> {
                 edge: self.taskbar.edge,
                 parts,
             },
-            behind: Rc::new(move |rect, on| {
-                let radius = on.of(ROUND);
-
-                on.fill(rect, on.wear.floor, radius);
-
-                if let Some(wall) = &wall {
-                    wall.draw(rect, on);
-                }
-            }),
+            behind: Rc::new(move |rect, on| scene.hang(rect, on)),
             floats: self.taskbar.floats,
             leaf: None,
             shown_through: if glass.is_on && glass.taskbar {

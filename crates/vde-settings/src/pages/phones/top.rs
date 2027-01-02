@@ -70,19 +70,10 @@ pub fn fill(sheet: &mut Sheet, page: &Phones, is_narrow: bool) {
             sheet.free("", Element::middle(add));
         }
     } else {
-        let rows: Vec<Row> = state.devices.iter().map(row_of).collect();
+        let adds = state.code.is_none().then(|| adding(page));
+        let rows: Vec<Row> = state.devices.iter().map(row_of).chain(adds).collect();
 
         sheet.card("", None, rows);
-
-        if state.code.is_none() {
-            let is_busy = page.awaited(&Concern::Code).is_some();
-            let add = main_button(
-                words::phones_add_device(),
-                (!is_busy).then(|| does(Deed::ShowCode)),
-            );
-
-            sheet.free("", Element::middle(add));
-        }
     }
 
     if !state.transfers.is_empty() {
@@ -114,6 +105,25 @@ fn hollow(key: &str, tall: f32, told: (&str, &str)) -> Element<Message> {
         in_a_card::sign_of(32.0, Icon::Phone, Tone::Faint),
         told,
     )
+}
+
+fn adding(page: &Phones) -> Row {
+    let name = words::phones_add_device();
+    let is_busy = page.awaited(&Concern::Code).is_some();
+
+    let row = CardRow {
+        named: Some(name.to_owned()),
+        means: (!is_busy).then(|| does(Deed::ShowCode)),
+        ..CardRow::of(
+            "add a device",
+            vec![
+                in_a_card::sign(Icon::Plus, Tone::Faint),
+                in_a_card::words(name, ""),
+            ],
+        )
+    };
+
+    Row::of(name, "", row.view())
 }
 
 fn main_button(text: &str, means: Option<Message>) -> Element<Message> {

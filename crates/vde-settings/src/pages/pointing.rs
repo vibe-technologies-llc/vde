@@ -7,20 +7,27 @@ mod said;
 #[cfg(test)]
 pub mod stage;
 
-use std::{path::PathBuf, thread};
+use std::{path::PathBuf, rc::Rc, thread};
 
 use vde_config::{Clicks, DrawingTablet, Pace, PenButton, Settings, TipFeel, Watch};
 use vde_input::{Kind, PluggedIn, plugged_in};
-use vde_toolkit::Post;
+use vde_toolkit::{
+    Area, Drawn, Element, Ground, Post, Tone, in_a_card,
+    widgets::{Icon, Ink, Rect, Size, Sketch, mixed},
+};
 
 #[cfg(test)]
 pub use self::door::{Door, Watching};
 pub use self::mice::{Asked, Mice};
 use crate::{
     Message, SettingsApp,
-    sheet::{Lens, Reach, Row, Sheet},
+    pages::parts::Part,
+    scenes,
+    sheet::{Change, Head, Lens, Reach, Row, Sheet},
     words,
 };
+
+const PAD: (f32, f32) = (220.0, 138.0);
 
 const SPEED: Reach<f64> = Reach {
     least: -1.0,
@@ -35,26 +42,191 @@ const SCROLLING: Reach<f64> = Reach {
     unit: "%",
 };
 
-pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
+#[derive(Clone, Copy, Debug)]
+pub enum Grip {
+    Whole { across: f32, down: f32 },
+    Corner { across: f32, down: f32 },
+}
+
+pub fn grip_at(kept: &DrawingTablet, across: f32, down: f32) -> Option<Grip> {
+    const REACH: f32 = 14.0;
+
+    let area = area_of(kept);
+    let near = |x: f32, y: f32| {
+        ((across - x) * PAD.0).abs() <= REACH && ((down - y) * PAD.1).abs() <= REACH
+    };
+    let corners = [
+        ((area.x, area.y), (area.right(), area.bottom())),
+        ((area.right(), area.y), (area.x, area.bottom())),
+        ((area.x, area.bottom()), (area.right(), area.y)),
+        ((area.right(), area.bottom()), (area.x, area.y)),
+    ];
+
+    let corner = corners
+        .into_iter()
+        .find(|((x, y), _)| near(*x, *y))
+        .map(|(_, (across, down))| Grip::Corner { across, down });
+
+    corner.or_else(|| {
+        area.holds(across, down).then_some(Grip::Whole {
+            across: across - area.x,
+            down: down - area.y,
+        })
+    })
+}
+
+pub fn area_drawn(
+    name: String,
+    kept: &DrawingTablet,
+    grip: Grip,
+    (across, down): (f32, f32),
+) -> Change {
+    let least = DrawingTablet::SMALLEST_AREA as f32;
+    let (across, down) = (across.clamp(0.0, 1.0), down.clamp(0.0, 1.0));
+    let sized = |fixed: f32, now: f32| {
+        let size = (now - fixed).abs().max(least);
+        let from = if now < fixed { fixed - size } else { fixed };
+
+        (from.clamp(0.0, 1.0 - size), size)
+    };
+    let before = area_of(kept);
+
+    let ((x, wide), (y, tall)) = match grip {
+        Grip::Corner {
+            across: fixed_across,
+            down: fixed_down,
+        } => (sized(fixed_across, across), sized(fixed_down, down)),
+        Grip::Whole {
+            across: held_across,
+            down: held_down,
+        } => (
+            (
+                (across - held_across).clamp(0.0, 1.0 - before.width),
+                before.width,
+            ),
+            (
+                (down - held_down).clamp(0.0, 1.0 - before.height),
+                before.height,
+            ),
+        ),
+    };
+    let place = |from: f32, size: f32, unless: f64| {
+        if size < 1.0 {
+            rounded(f64::from(from / (1.0 - size)).clamp(0.0, 1.0))
+        } else {
+            unless
+        }
+    };
+
+    let area = (
+        rounded(f64::from(wide)),
+        rounded(f64::from(tall)),
+        place(x, wide, kept.area_across),
+        place(y, tall, kept.area_down),
+    );
+    let lens = tablet_named(name);
+
+    Change::by(move |settings| {
+        let tablet = lens(settings);
+
+        (
+            tablet.area_width,
+            tablet.area_height,
+            tablet.area_across,
+            tablet.area_down,
+        ) = area;
+    })
+}
+
+fn rounded(share: f64) -> f64 {
+    (share * 100.0).round() / 100.0
+}
+
+pub fn fill(sheet: &mut Sheet, app: &SettingsApp, part: Option<Part>) {
+    match part {
+        Some(Part::Touchpad) => touchpad(sheet, app),
+        Some(Part::PenTablet) => tablets(sheet, app),
+        Some(Part::Touchscreen) => touchscreens(sheet, app),
+        _ => mouse(sheet, app),
+    }
+}
+
+fn mouse(sheet: &mut Sheet, app: &SettingsApp) {
+    const LARGE_LETTERS: f64 = 1.25;
+
     mice::fill(
         sheet,
         &app.mice,
         app.is_narrow(),
-        app.settings.text.size > 1.25,
+        app.settings.text.size > LARGE_LETTERS,
     );
 
     let mouse = of_the_mouse(sheet);
-    let touchpad = of_the_touchpad(sheet);
+    let theme = Row::of(
+        words::pointing_theme_and_size(),
+        "",
+        in_a_card::leading(
+            "pointer theme and size",
+            (Some(Icon::Pointer), words::pointing_theme_and_size(), ""),
+            words::pointing_in_appearance(),
+            Message::Part(Part::IconsAndPointer),
+        ),
+    );
+    let shaken = sheet
+        .switch(
+            words::ease_shaken_pointer(),
+            words::ease_shaken_pointer_about(),
+            |settings| &mut settings.ease.enlarges_a_shaken_pointer,
+        )
+        .briefly();
 
-    sheet.group(words::pointing_mouse(), mouse);
-    sheet.group(words::pointing_touchpad(), touchpad);
+    sheet.group("", mouse);
+    sheet.group("", vec![theme, shaken]);
+    sheet.found(
+        "",
+        vec![
+            of_the_sensor(
+                words::pointing_dpi_search_dpi(),
+                words::pointing_dpi_search_dpi_about(),
+            ),
+            of_the_sensor(
+                words::pointing_dpi_search_rate(),
+                words::pointing_dpi_search_rate_about(),
+            ),
+        ],
+    );
+}
 
+fn of_the_sensor(name: &str, about: &str) -> Row {
+    Row::of(
+        name,
+        about,
+        in_a_card::leading(
+            name,
+            (Some(Icon::Mouse), name, about),
+            "",
+            Message::Part(Part::Mouse),
+        ),
+    )
+}
+
+fn touchpad(sheet: &mut Sheet, app: &SettingsApp) {
+    const BELOW: f32 = 16.0;
+
+    let (rows, scrolling) = of_the_touchpad(sheet);
+
+    sheet.picture("", BELOW, gestures(app));
+    sheet.group("", rows);
+    sheet.group(words::pointing_scrolling(), scrolling);
+}
+
+fn tablets(sheet: &mut Sheet, app: &SettingsApp) {
     for tablet in app.plugged_in.iter().filter(|plugged| is_a_tablet(plugged)) {
-        let rows = of_a_tablet(sheet, tablet, app);
-
-        sheet.group(name_shown(&tablet.name), rows);
+        of_a_tablet(sheet, tablet, app);
     }
+}
 
+fn touchscreens(sheet: &mut Sheet, app: &SettingsApp) {
     let touchscreens: Vec<&PluggedIn> = app
         .plugged_in
         .iter()
@@ -65,7 +237,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
         let row = of_a_touchscreen(sheet, touchscreen, app);
 
         let name = match touchscreens.len() {
-            1 => words::pointing_touchscreen().to_owned(),
+            1 => String::new(),
             _ => words::pointing_touchscreen_named(name_shown(&touchscreen.name)),
         };
 
@@ -143,13 +315,13 @@ fn of_the_mouse(sheet: &mut Sheet) -> Vec<Row> {
     ]
 }
 
-fn of_the_touchpad(sheet: &mut Sheet) -> Vec<Row> {
-    let clicks = [
-        (words::pointing_two_fingers(), Clicks::ByFingers),
-        (words::pointing_right_corner(), Clicks::ByPlace),
+fn of_the_touchpad(sheet: &mut Sheet) -> (Vec<Row>, Vec<Row>) {
+    let clicks = vec![
+        (words::pointing_two_fingers().to_owned(), Clicks::ByFingers),
+        (words::pointing_right_corner().to_owned(), Clicks::ByPlace),
     ];
 
-    vec![
+    let rows = vec![
         sheet.switch(words::pointing_use_touchpad(), "", |settings| {
             &mut settings.touchpad.is_on
         }),
@@ -172,12 +344,14 @@ fn of_the_touchpad(sheet: &mut Sheet) -> Vec<Row> {
             words::pointing_tap_and_drag_about(),
             |settings| &mut settings.touchpad.drags_after_a_tap,
         ),
-        sheet.choice(
-            words::pointing_right_click_with(),
-            "",
-            &clicks,
-            |settings| &mut settings.touchpad.clicks,
-        ),
+        sheet.drops(words::pointing_right_click_with(), "", clicks, |settings| {
+            &mut settings.touchpad.clicks
+        }),
+        sheet.switch(words::pointing_rest_while_typing(), "", |settings| {
+            &mut settings.touchpad.rests_while_typing
+        }),
+    ];
+    let scrolling = vec![
         sheet.share(
             words::pointing_scrolling_speed(),
             "",
@@ -189,10 +363,94 @@ fn of_the_touchpad(sheet: &mut Sheet) -> Vec<Row> {
             words::pointing_natural_scrolling_touchpad_about(),
             |settings| &mut settings.touchpad.scrolls_naturally,
         ),
-        sheet.switch(words::pointing_rest_while_typing(), "", |settings| {
-            &mut settings.touchpad.rests_while_typing
-        }),
-    ]
+    ];
+
+    (rows, scrolling)
+}
+
+fn gestures(app: &SettingsApp) -> Element<Message> {
+    const TALL: f32 = 150.0;
+    const PAD: (f32, f32) = (150.0, 92.0);
+    const ABOVE: f32 = 19.0;
+    const BETWEEN: f32 = 30.0;
+    const SHOWN: usize = 3;
+
+    let touchpad = app.settings.touchpad.clone();
+    let shown = if app.is_narrow() { SHOWN - 1 } else { SHOWN };
+
+    scenes::plain(TALL, move |within, on| {
+        let (wide, tall, gap) = (on.of(PAD.0), on.of(PAD.1), on.of(BETWEEN));
+
+        let all = shown as f32 * (wide + gap) - gap;
+        let left = (within.x + (within.width - all) / 2.0).round();
+        let corner = touchpad.clicks == Clicks::ByPlace;
+
+        for place in 0..shown {
+            let pad = Rect::new(
+                left + place as f32 * (wide + gap),
+                within.y + on.of(ABOVE),
+                wide,
+                tall,
+            );
+            let (fingers, name): (&[(f32, f32)], _) = match place {
+                0 => (&[(75.0, 46.0)], words::pointing_shows_a_click()),
+                1 if corner => (&[(126.0, 74.0)], words::pointing_right_click()),
+                1 => (&[(62.0, 48.0), (88.0, 42.0)], words::pointing_right_click()),
+                _ => (&[(62.0, 60.0), (88.0, 54.0)], words::pointing_scrolling()),
+            };
+
+            draw_a_pad(pad, (fingers, place == SHOWN - 1), name, on);
+        }
+    })
+}
+
+fn draw_a_pad(
+    pad: Rect,
+    (fingers, scrolls): (&[(f32, f32)], bool),
+    name: &str,
+    on: &mut Sketch<'_>,
+) {
+    const FINGER: f32 = 18.0;
+    const BELOW: f32 = 7.0;
+    const NAME: f32 = 16.0;
+    const ARROW: (f32, f32, f32) = (106.0, 26.0, 20.0);
+
+    let wear = *on.wear;
+    let side = on.of(FINGER);
+
+    on.fill(pad, wear.raised, on.of(9.0));
+
+    for (x, y) in fingers {
+        let finger = Rect::new(
+            pad.x + on.of(*x) - side / 2.0,
+            pad.y + on.of(*y) - side / 2.0,
+            side,
+            side,
+        );
+        let edge = on.of(1.5);
+
+        on.fill(finger, mixed(wear.raised, wear.accent, 0.3), side / 2.0);
+        on.border(finger, wear.accent, side / 2.0, edge);
+    }
+
+    if scrolls {
+        let at = Rect::new(
+            pad.x + on.of(ARROW.0),
+            pad.y + on.of(ARROW.1),
+            on.of(ARROW.2),
+            on.of(2.0 * ARROW.2),
+        );
+
+        on.icon_within(at, ARROW.2, Icon::UpAndDown, wear.faint, wear.raised);
+    }
+
+    let below = Rect::new(pad.x, pad.bottom() + on.of(BELOW), pad.width, on.of(NAME));
+
+    on.middle(
+        below,
+        name,
+        Ink::of(wear.faint, wear.bar).sized(Size::Small),
+    );
 }
 
 fn is_a_tablet(plugged: &PluggedIn) -> bool {
@@ -242,7 +500,9 @@ fn of_a_touchscreen(sheet: &mut Sheet, touchscreen: &PluggedIn, app: &SettingsAp
     )
 }
 
-fn of_a_tablet(sheet: &mut Sheet, tablet: &PluggedIn, app: &SettingsApp) -> Vec<Row> {
+fn of_a_tablet(sheet: &mut Sheet, tablet: &PluggedIn, app: &SettingsApp) {
+    const BELOW: f32 = 12.0;
+
     let lens = tablet_named(tablet.name.clone());
     let is_a_screen = tablet.kind == Kind::PenDisplay;
     let (unless_chosen, about) = if is_a_screen {
@@ -258,26 +518,178 @@ fn of_a_tablet(sheet: &mut Sheet, tablet: &PluggedIn, app: &SettingsApp) -> Vec<
     };
     let chosen = sheet.now(lens.clone()).screen;
 
-    let mut rows = vec![sheet.drops(
-        words::pointing_map_to_display(),
-        about,
-        displays(app, unless_chosen, chosen),
-        within(&lens, |tablet| &mut tablet.screen),
-    )];
+    let mut rows = vec![
+        sheet
+            .drops(
+                words::pointing_map_to_display(),
+                about,
+                displays(app, unless_chosen, chosen.clone()),
+                within(&lens, |tablet| &mut tablet.screen),
+            )
+            .briefly(),
+    ];
 
     if !is_a_screen {
-        rows.extend(of_the_area(sheet, &lens));
+        let kept = sheet.now(lens.clone());
+        let screen = chosen
+            .and_then(|chosen| {
+                app.screens
+                    .here
+                    .iter()
+                    .position(|screen| screen.name() == chosen)
+            })
+            .or_else(|| (app.screens.here.len() == 1).then_some(0))
+            .map(|place| {
+                let name = app.screens.here[place].name().to_owned();
+
+                (format!("{}", place + 1), name)
+            });
+
+        sheet.picture("", BELOW, area_shown(&tablet.name, kept, screen));
+        sheet.note(words::pointing_area_drag());
+        rows.extend(of_the_area(sheet, app, &lens));
     }
+
+    let mut pen = Vec::new();
 
     if tablet.feels_pressure {
-        rows.extend(of_the_tip(sheet, &lens));
+        pen.extend(of_the_tip(sheet, &lens));
     }
 
-    rows.extend(of_the_buttons(sheet, tablet.pen_buttons, &lens));
-    rows
+    pen.extend(of_the_buttons(sheet, tablet.pen_buttons, &lens));
+
+    sheet.group(name_shown(&tablet.name), rows);
+
+    if !pen.is_empty() {
+        sheet.group(words::pointing_pen(), pen);
+    }
 }
 
-fn of_the_area(sheet: &mut Sheet, lens: &impl Lens<DrawingTablet>) -> Vec<Row> {
+fn area_shown(
+    name: &str,
+    kept: DrawingTablet,
+    screen: Option<(String, String)>,
+) -> Element<Message> {
+    const AROUND: f32 = 19.0;
+    const BETWEEN: u16 = 30;
+    const SIGN: f32 = 20.0;
+    const SCREEN: (f32, f32) = (216.0, 122.0);
+
+    let tablet = name.to_owned();
+    let pad = Element::Drawn(Drawn {
+        wide: Some(PAD.0),
+        tall: PAD.1,
+        draw: Rc::new(move |within, on| draw_the_area(&kept, within, on)),
+    })
+    .stroked(move |stroke| Message::Area(tablet.clone(), stroke));
+    let screen = Element::Drawn(Drawn {
+        wide: Some(SCREEN.0),
+        tall: SCREEN.1,
+        draw: Rc::new(move |within, on| {
+            let wear = *on.wear;
+            let ground = mixed(wear.ground, wear.accent, 0.2);
+            let thick = on.of(2.0);
+
+            on.fill(within, ground, on.of(7.0));
+            on.border(within, wear.accent, on.of(7.0), thick);
+
+            let (number, name) = match &screen {
+                Some((number, name)) => (number.as_str(), name.as_str()),
+                None => ("", words::appearance_all_screens()),
+            };
+            let line = Rect {
+                y: within.y + within.height / 2.0 - on.of(18.0),
+                height: on.of(20.0),
+                ..within
+            };
+
+            on.middle(line, number, Ink::of(wear.text, ground).bold());
+
+            let below = if number.is_empty() {
+                within
+            } else {
+                line.moved(0.0, on.of(18.0))
+            };
+
+            on.middle(below, name, Ink::of(wear.text, ground).sized(Size::Small));
+        }),
+    });
+
+    Area {
+        ground: Ground::Stage,
+        around: (0.0, AROUND),
+        ..Area::of(
+            "area of the tablet",
+            Element::apart(
+                BETWEEN,
+                vec![
+                    Element::Spread,
+                    pad,
+                    in_a_card::sign_of(SIGN, Icon::Arrow, Tone::Faint),
+                    screen,
+                    Element::Spread,
+                ],
+            ),
+        )
+    }
+    .into()
+}
+
+fn area_of(kept: &DrawingTablet) -> Rect {
+    let (wide, tall) = (kept.area_width as f32, kept.area_height as f32);
+
+    Rect::new(
+        kept.area_across as f32 * (1.0 - wide),
+        kept.area_down as f32 * (1.0 - tall),
+        wide,
+        tall,
+    )
+}
+
+fn draw_the_area(kept: &DrawingTablet, within: Rect, on: &mut Sketch<'_>) {
+    const HANDLE: f32 = 8.0;
+
+    let wear = *on.wear;
+    let area = area_of(kept);
+    let at = Rect::new(
+        within.x + area.x * within.width,
+        within.y + area.y * within.height,
+        area.width * within.width,
+        area.height * within.height,
+    );
+    let (radius, edge) = (on.of(6.0), on.of(1.5));
+    let ground = mixed(wear.raised, wear.accent, 0.16);
+
+    on.fill(within, wear.raised, on.of(9.0));
+    on.fill(at, ground, radius);
+    on.border(at, wear.accent, radius, edge);
+
+    for (x, y) in [
+        (at.x, at.y),
+        (at.right(), at.y),
+        (at.x, at.bottom()),
+        (at.right(), at.bottom()),
+    ] {
+        let side = on.of(HANDLE);
+        let handle = Rect::new(
+            (x - side / 2.0).clamp(within.x, within.right() - side),
+            (y - side / 2.0).clamp(within.y, within.bottom() - side),
+            side,
+            side,
+        );
+
+        on.fill(handle, wear.ground, side / 2.0);
+        on.border(handle, wear.accent, side / 2.0, edge);
+    }
+
+    on.middle(
+        at,
+        words::pointing_area_in_use(),
+        Ink::of(wear.accent_ink, ground).sized(Size::Small),
+    );
+}
+
+fn of_the_area(sheet: &mut Sheet, app: &SettingsApp, lens: &impl Lens<DrawingTablet>) -> Vec<Row> {
     const AREA: Reach<f64> = Reach {
         least: DrawingTablet::SMALLEST_AREA,
         most: 1.0,
@@ -294,45 +706,61 @@ fn of_the_area(sheet: &mut Sheet, lens: &impl Lens<DrawingTablet>) -> Vec<Row> {
     } = sheet.now(lens.clone());
     let leaves_some_out = |share: f64| keeps_its_proportions || share < 1.0;
 
+    let keeps = sheet.switch(
+        words::pointing_keep_aspect_ratio(),
+        words::pointing_keep_aspect_ratio_about(),
+        within(lens, |tablet| &mut tablet.keeps_its_proportions),
+    );
     let mut rows = vec![
-        sheet.switch(
-            words::pointing_keep_aspect_ratio(),
-            words::pointing_keep_aspect_ratio_about(),
-            within(lens, |tablet| &mut tablet.keeps_its_proportions),
-        ),
-        sheet.share(
-            words::pointing_area_width(),
-            words::pointing_area_width_about(),
-            AREA,
-            within(lens, |tablet| &mut tablet.area_width),
-        ),
-        sheet.share(
-            words::pointing_area_height(),
-            words::pointing_area_height_about(),
-            AREA,
-            within(lens, |tablet| &mut tablet.area_height),
-        ),
+        sheet
+            .share(
+                words::pointing_area_width(),
+                words::pointing_area_width_about(),
+                AREA,
+                within(lens, |tablet| &mut tablet.area_width),
+            )
+            .shown_as(words::width())
+            .briefly(),
+        sheet
+            .share(
+                words::pointing_area_height(),
+                words::pointing_area_height_about(),
+                AREA,
+                within(lens, |tablet| &mut tablet.area_height),
+            )
+            .shown_as(words::height())
+            .briefly(),
     ];
 
     if leaves_some_out(area_width) {
-        rows.push(sheet.share(
-            words::pointing_area_across(),
-            words::pointing_area_across_about(),
-            PLACE,
-            within(lens, |tablet| &mut tablet.area_across),
-        ));
+        rows.push(
+            sheet
+                .share(
+                    words::pointing_area_across(),
+                    words::pointing_area_across_about(),
+                    PLACE,
+                    within(lens, |tablet| &mut tablet.area_across),
+                )
+                .briefly(),
+        );
     }
 
     if leaves_some_out(area_height) {
-        rows.push(sheet.share(
-            words::pointing_area_down(),
-            words::pointing_area_down_about(),
-            PLACE,
-            within(lens, |tablet| &mut tablet.area_down),
-        ));
+        rows.push(
+            sheet
+                .share(
+                    words::pointing_area_down(),
+                    words::pointing_area_down_about(),
+                    PLACE,
+                    within(lens, |tablet| &mut tablet.area_down),
+                )
+                .briefly(),
+        );
     }
 
-    rows
+    let head = Head::of(words::pointing_area_in_numbers(), "", Vec::new());
+
+    vec![keeps, Row::opening(head, app.fold("area in numbers"), rows)]
 }
 
 fn of_the_tip(sheet: &mut Sheet, lens: &impl Lens<DrawingTablet>) -> [Row; 2] {
@@ -435,8 +863,7 @@ mod tests {
     use super::with_settings_of_their_own;
     use crate::{
         SettingsApp,
-        pages::{screens::Known, sheet_of},
-        sheet::Body,
+        pages::{name_of_a_group, screens::Known, sheets_of},
     };
 
     fn plugged(name: &str, kind: Kind) -> PluggedIn {
@@ -449,18 +876,18 @@ mod tests {
     }
 
     fn shown(app: &SettingsApp) -> Vec<(String, Vec<String>)> {
-        sheet_of(Page::Pointing, app)
-            .groups
+        sheets_of(Page::Pointing, app)
             .into_iter()
             .skip(2)
-            .map(|group| {
-                let rows = match group.body {
-                    Body::Rows(rows) => rows.into_iter().map(|row| row.name).collect(),
-                    Body::Free(_) => Vec::new(),
-                };
+            .flat_map(|(part, sheet)| {
+                sheet.groups.into_iter().map(move |group| {
+                    let name = name_of_a_group(&group.name, part).to_owned();
+                    let rows = group.every_row().into_iter().map(|row| row.name).collect();
 
-                (group.name, rows)
+                    (name, rows)
+                })
             })
+            .filter(|(_, rows): &(String, Vec<String>)| !rows.is_empty())
             .collect()
     }
 
@@ -478,13 +905,13 @@ mod tests {
         ]);
 
         let groups = shown(&app);
-        let [(tablet, rows), (touchscreen, of_touch)] = &groups[..] else {
+        let [(tablet, rows), (pen, of_the_pen), (touchscreen, of_touch)] = &groups[..] else {
             panic!("{groups:?}");
         };
 
         assert_eq!(
-            (tablet.as_str(), touchscreen.as_str()),
-            ("A tablet", "Touchscreen")
+            (tablet.as_str(), pen.as_str(), touchscreen.as_str()),
+            ("A tablet", "Pen", "Touchscreen")
         );
         assert_eq!(
             rows[..],
@@ -493,6 +920,11 @@ mod tests {
                 "Keep aspect ratio",
                 "Area width",
                 "Area height",
+            ]
+        );
+        assert_eq!(
+            of_the_pen[..],
+            [
                 "Tip pressure",
                 "Tip feel",
                 "Lower pen button",

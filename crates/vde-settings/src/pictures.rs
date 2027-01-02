@@ -1,8 +1,10 @@
+pub mod whole;
+
 use std::{
     fs::{self, File},
     path::Path,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use vde_config::{
@@ -14,7 +16,7 @@ use vde_connections::{
     joining::{Field, Kind as Secured, Told},
     network::{Asked, Ending},
 };
-use vde_core::{Picture, Pixels, Point, Secret, Size};
+use vde_core::{Key, KeyEvent, Modifiers, Picture, Pixels, Point, Secret, Size};
 use vde_dates::Place;
 use vde_input::{Kind as InputKind, PluggedIn};
 use vde_password::{FingerForPolkit, KeyForPolkit, People, SecurityKey, Ways as WaysIn};
@@ -42,7 +44,6 @@ use crate::{
     Message, SettingsApp,
     colour_profiles::tests::{Folder, profile as measured},
     pages::{
-        appearance::Part,
         connections::Heard,
         fingers,
         gamepad::{
@@ -58,6 +59,7 @@ use crate::{
             tunnel::{self, Changing},
         },
         panel::Remembered,
+        parts::{Part, Parts},
         people::{Local as LocalPeople, Origin as PersonOrigin, People as PeoplePage},
         permitting::{Nameable, Permitting},
         phones::{
@@ -783,6 +785,10 @@ impl App for Drawing {
 
     fn title(&self) -> String {
         self.0.title()
+    }
+
+    fn icon(&self) -> Option<Picture> {
+        self.0.icon()
     }
 
     fn appearance(&self) -> Option<Appearance> {
@@ -1754,7 +1760,7 @@ fn a_city() -> Option<Place> {
 fn appearance_of(settings: &Settings, part: Part) -> SettingsApp {
     let mut app = SettingsApp {
         page: Page::Appearance,
-        part,
+        parts: Parts::showing(part),
         place: a_city(),
         settings: settings.clone(),
         ..SettingsApp::default()
@@ -1879,17 +1885,17 @@ fn the_page_of_the_appearance_is_drawn_in_every_look() {
             .into();
 
         for (scene, part, settings) in [
-            ("chosen-hours", Part::Look, hours(true, Turns::Times)),
-            ("two-screens", Part::Look, two_screens),
-            ("with-the-sun", Part::Look, hours(true, Turns::Sun)),
-            ("never", Part::Look, hours(false, Turns::Times)),
-            ("text", Part::TextAndIcons, settings.clone()),
-            ("glass", Part::Glass, settings.clone()),
-            ("windows", Part::Windows, settings.clone()),
+            ("chosen-hours", Part::Theme, hours(true, Turns::Times)),
+            ("two-screens", Part::Wallpaper, two_screens),
+            ("with-the-sun", Part::Theme, hours(true, Turns::Sun)),
+            ("never", Part::Theme, hours(false, Turns::Times)),
+            ("text", Part::Text, settings.clone()),
+            ("glass", Part::Blur, settings.clone()),
+            ("icons", Part::IconsAndPointer, settings.clone()),
         ] {
             let mut app = appearance_of(&settings, part);
 
-            let takes_its_time = part == Part::Look;
+            let takes_its_time = matches!(part, Part::Theme | Part::Wallpaper);
 
             if takes_its_time {
                 app.walls.look(&settings, None, &Desk::default().post());
@@ -1921,15 +1927,20 @@ fn every_page_is_reached_by_keys_alone_and_nothing_on_it_is_without_words() {
 
     settings.day.follows = true;
 
-    let parts = Page::all().flat_map(|page| match page {
-        Page::Appearance => Part::ALL.map(|part| (page, part)).to_vec(),
-        _ => vec![(page, Part::default())],
+    let parts = Page::all().flat_map(|page| {
+        let parts = Part::of(page, &SettingsApp::default());
+
+        if parts.is_empty() {
+            vec![(page, None)]
+        } else {
+            parts.into_iter().map(|part| (page, Some(part))).collect()
+        }
     });
 
     for (page, part) in parts {
         let app = SettingsApp {
             page,
-            part,
+            parts: part.map(Parts::showing).unwrap_or_default(),
             settings: settings.clone(),
             ..SettingsApp::default()
         };
@@ -2671,7 +2682,7 @@ fn a_change_of_page_is_filmed_and_the_top_of_the_sidebar_is_drawn_under_every_ti
         for (name, said) in [
             ("page", Message::Turn(Page::Keyboard)),
             ("page-far", Message::Turn(Page::Appearance)),
-            ("part", Message::Part(Part::Windows)),
+            ("part", Message::Part(Part::IconsAndPointer)),
         ] {
             window.says(said);
             kept(
@@ -2690,10 +2701,11 @@ fn every_page_is_drawn_to_look_at() {
 
     let renderer = Renderer::open_to_draw().unwrap();
 
-    for (look, appearance, width) in [
-        ("dark", Appearance::Dark, 1060),
-        ("light", Appearance::Light, 1060),
-        ("narrow", Appearance::Dark, 640),
+    for (look, appearance, width, text) in [
+        ("dark", Appearance::Dark, 1060, 1.0),
+        ("light", Appearance::Light, 1060, 1.0),
+        ("narrow", Appearance::Dark, 640, 1.0),
+        ("large", Appearance::Dark, 1060, 1.5),
     ] {
         for page in Page::all() {
             let mut settings = Settings {
@@ -2702,6 +2714,7 @@ fn every_page_is_drawn_to_look_at() {
             };
 
             settings.day.follows = true;
+            settings.text.size = text;
 
             let app = SettingsApp {
                 page,
@@ -2746,7 +2759,7 @@ fn room_to_read_pages_in_dark_and_light() {
         settings.ease.focus_ring = vde_config::FocusRing::Heavier;
 
         for (name, page, part) in [
-            ("appearance", Page::Appearance, Some(Part::TextAndIcons)),
+            ("appearance", Page::Appearance, Some(Part::Text)),
             ("ease", Page::Ease, None),
         ] {
             let mut app = SettingsApp {
@@ -2758,7 +2771,7 @@ fn room_to_read_pages_in_dark_and_light() {
             };
 
             if let Some(part) = part {
-                app.part = part;
+                app.parts = Parts::showing(part);
             }
 
             let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
@@ -3419,6 +3432,108 @@ fn the_pages_for_narrow_and_largest_text_are_drawn() {
             let path = Path::new(&out).join(format!("{look}-accessibility.png"));
 
             write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn what_the_search_finds_is_drawn_in_every_look() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (look, appearance, width, text) in [
+        ("dark", Appearance::Dark, 1060, 1.0),
+        ("light", Appearance::Light, 1060, 1.0),
+        ("narrow", Appearance::Dark, 640, 1.0),
+        ("large", Appearance::Dark, 1060, 1.5),
+    ] {
+        for sought in ["scroll", "sound", "display", "on", "gramophone"] {
+            let mut settings = Settings {
+                appearance,
+                ..Settings::default()
+            };
+
+            settings.text.size = text;
+
+            let app = SettingsApp {
+                page: Page::Sound,
+                place: a_city(),
+                settings: settings.clone(),
+                remembered: remembered(),
+                screens: Screens::showing(three_displays()),
+                ..SettingsApp::default()
+            };
+            let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+
+            let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+            window.is_sized(width, 800);
+            window.says(Message::Heard(Heard::Sound(Some(heard_sound()))));
+            window.says(Message::Seek(sought.to_owned()));
+            window.waits(Duration::from_secs(1));
+
+            let pixels = window.pictured(&renderer).unwrap();
+            let path = Path::new(INTO).join(format!("{look}-search-{sought}.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore = "times what a key in the search costs: run with --release and --nocapture"]
+fn what_a_key_in_the_search_costs() {
+    const PAIRS: usize = 40;
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let settings = Settings::default();
+
+    for (name, page) in [("taskbar", Page::Panel), ("displays", Page::Screens)] {
+        let app = SettingsApp {
+            page,
+            place: a_city(),
+            settings: settings.clone(),
+            remembered: remembered(),
+            screens: Screens::showing(three_displays()),
+            ..SettingsApp::default()
+        };
+        let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+
+        let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+        window.is_sized(1060, 760);
+
+        for letter in ['e', 'z'] {
+            let typed = KeyEvent {
+                text: letter.to_string(),
+                ..KeyEvent::pressed(Key::Letter(letter), Modifiers::NONE)
+            };
+            let erased = KeyEvent::pressed(Key::Backspace, Modifiers::NONE);
+
+            let mut took = [Vec::new(), Vec::new()];
+
+            for _ in 0..PAIRS {
+                for (event, took) in [&typed, &erased].into_iter().zip(&mut took) {
+                    let begun = Instant::now();
+
+                    window.types(event);
+                    took.push(begun.elapsed());
+                }
+            }
+
+            for (what, mut took) in ["typed", "erased"].into_iter().zip(took) {
+                let first = took[0];
+
+                took.sort_unstable();
+                eprintln!(
+                    "{name} {letter} {what}: first {first:?}, median {:?}, worst {:?}, shapes {}",
+                    took[PAIRS / 2],
+                    took[PAIRS - 1],
+                    window.shapes().len(),
+                );
+            }
         }
     }
 }

@@ -1,11 +1,13 @@
 use std::rc::Rc;
 
-use vde_config::{OfDay, Settings};
+use jiff::ZonedDateTime;
+use vde_config::{OfDay, Settings, Turns};
 use vde_dates::Dates;
 use vde_toolkit::{Element, Leaf, Stepper, Tone, Typing};
 
 use crate::{
-    Message,
+    Message, SettingsApp,
+    pages::appearance::{goes_with_the_sun, sun_of_the_day, told_with_the_sun},
     sheet::{Change, Lens, Row, Sheet, field, ticked},
     words,
 };
@@ -19,6 +21,7 @@ pub enum Moment {
 }
 
 impl Moment {
+    pub const OF_THE_DAY: [Self; 2] = [Self::LightFrom, Self::DarkFrom];
     const ALL: [Self; 4] = [
         Self::LightFrom,
         Self::DarkFrom,
@@ -50,6 +53,10 @@ impl Moment {
         }
     }
 
+    pub fn now(self, settings: &Settings) -> OfDay {
+        *self.lens()(&mut settings.clone())
+    }
+
     const fn other(self) -> Self {
         match self {
             Self::LightFrom => Self::DarkFrom,
@@ -59,16 +66,19 @@ impl Moment {
         }
     }
 
-    pub fn choices(self, settings: &Settings, sought: &str) -> Leaf<Message> {
+    pub fn choices(self, app: &SettingsApp, sought: &str) -> Leaf<Message> {
         const WIDE: f32 = 200.0;
         const TALLEST: f32 = 380.0;
 
+        let settings = &app.settings;
         let dates = Dates::of_the_person(settings.time.hours);
-        let lens = self.lens();
-        let now = *lens(&mut settings.clone());
+        let now = self.now(settings);
+        let with_the_sun = self.with_the_sun(app).filter(|_| sought.is_empty());
+        let goes_with_the_sun =
+            goes_with_the_sun(settings, app.place.as_ref()) && self.is_of_the_day();
 
         let offered = offered(&dates, now, sought);
-        let take = |time| Message::Take(Change::to(lens, time));
+        let take = |time| Message::Take(self.taken(app, time));
         let first = offered.first().copied().filter(|_| !sought.is_empty());
 
         let options = if offered.is_empty() {
@@ -77,9 +87,22 @@ impl Moment {
                 Tone::Faint,
             )
         } else {
-            let options = offered
+            let options = with_the_sun
+                .map(|told| {
+                    ticked(
+                        told,
+                        goes_with_the_sun,
+                        Message::Take(with_the_sun_from_now()),
+                    )
+                })
                 .into_iter()
-                .map(|time| ticked(dates.time_of_day(time), time == now, take(time)))
+                .chain(offered.into_iter().map(|time| {
+                    ticked(
+                        dates.time_of_day(time),
+                        time == now && !goes_with_the_sun,
+                        take(time),
+                    )
+                }))
                 .collect();
 
             Element::scrolled("options", Element::column(options))
@@ -102,7 +125,42 @@ impl Moment {
         }
     }
 
-    const fn leaf(self) -> &'static str {
+    const fn is_of_the_day(self) -> bool {
+        matches!(self, Self::LightFrom | Self::DarkFrom)
+    }
+
+    fn with_the_sun(self, app: &SettingsApp) -> Option<String> {
+        let place = app.place.as_ref().filter(|_| self.is_of_the_day())?;
+
+        Some(told_with_the_sun(
+            self,
+            place,
+            &app.settings,
+            &ZonedDateTime::now(),
+        ))
+    }
+
+    fn taken(self, app: &SettingsApp, time: OfDay) -> Change {
+        let lens = self.lens();
+        let place = app
+            .place
+            .as_ref()
+            .filter(|place| self.is_of_the_day() && goes_with_the_sun(&app.settings, Some(place)));
+        let Some(place) = place else {
+            return Change::to(lens, time);
+        };
+
+        let (rise, set) = sun_of_the_day(place, &ZonedDateTime::now());
+
+        Change::by(move |settings| {
+            settings.day.when = Turns::Times;
+            settings.day.light_from = rise.unwrap_or(settings.day.light_from);
+            settings.day.dark_from = set.unwrap_or(settings.day.dark_from);
+            *lens(settings) = time;
+        })
+    }
+
+    pub const fn leaf(self) -> &'static str {
         match self {
             Self::LightFrom => "light from",
             Self::DarkFrom => "dark from",
@@ -111,7 +169,7 @@ impl Moment {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::LightFrom => words::appearance_light_from(),
             Self::DarkFrom => words::appearance_dark_from(),
@@ -128,6 +186,10 @@ impl Moment {
             Self::WarmUntil => &mut settings.night_light.to,
         }
     }
+}
+
+fn with_the_sun_from_now() -> Change {
+    Change::to(|settings: &mut Settings| &mut settings.day.when, Turns::Sun)
 }
 
 fn stepped(from: OfDay, quarters: i32, other: OfDay) -> OfDay {

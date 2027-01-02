@@ -15,7 +15,6 @@ use crate::{
     words,
 };
 
-const WORKING: f32 = 18.0;
 const TALL: f32 = 240.0;
 const LOWER: f32 = 150.0;
 
@@ -82,8 +81,13 @@ pub fn fill(sheet: &mut Sheet, page: &Printers) {
         }
     }
 
-    nearby(sheet, page);
-    by_address(sheet, page);
+    let (found, looks) = nearby(page);
+
+    sheet.card(
+        words::printers_nearby(),
+        looks.then(|| in_a_card::small(words::printers_looking(), Tone::Faint)),
+        found.into_iter().chain(by_address(page)).collect(),
+    );
 }
 
 fn hollow(key: &str, tall: f32, told: (&str, &str)) -> Element<Message> {
@@ -120,7 +124,7 @@ fn row_of(printer: &Printer) -> Row {
         .chain(
             printer
                 .is_default
-                .then(|| in_a_card::small(words::printers_default(), Tone::Accent)),
+                .then(|| in_a_card::small(words::printers_default(), Tone::Faint)),
         )
         .chain([in_a_card::small_sign(Icon::Right, Tone::Faint)])
         .collect();
@@ -140,7 +144,7 @@ fn row_of(printer: &Printer) -> Row {
     Row::of(&printer.called, &standing.told, row.view())
 }
 
-fn nearby(sheet: &mut Sheet, page: &Printers) {
+fn nearby(page: &Printers) -> (Vec<Row>, bool) {
     let offered = page.offered();
     let (is_looking, is_looked) = match &page.nearby {
         Nearby::NotYet => (true, true),
@@ -148,10 +152,8 @@ fn nearby(sheet: &mut Sheet, page: &Printers) {
         Nearby::NotLooked => (false, false),
     };
 
-    let told = if !offered.is_empty() {
+    let told = if !offered.is_empty() || is_looking {
         None
-    } else if is_looking {
-        Some((words::printers_looking(), "", in_a_card::working(WORKING)))
     } else if is_looked {
         Some((
             words::printers_nothing_found(),
@@ -166,7 +168,6 @@ fn nearby(sheet: &mut Sheet, page: &Printers) {
         ))
     };
 
-    let end = (is_looking && told.is_none()).then(|| in_a_card::working(WORKING));
     let rows = match told {
         Some((name, about, lead)) => {
             let row = CardRow {
@@ -186,7 +187,7 @@ fn nearby(sheet: &mut Sheet, page: &Printers) {
             .collect(),
     };
 
-    sheet.card(words::printers_nearby(), end, rows);
+    (rows, is_looking)
 }
 
 fn row_of_what_is_found(page: &Printers, found: &Found) -> Row {
@@ -224,19 +225,33 @@ fn row_of_what_is_found(page: &Printers, found: &Found) -> Row {
     Row::of(&found.called, &about, row.view())
 }
 
-fn by_address(sheet: &mut Sheet, page: &Printers) {
+fn by_address(page: &Printers) -> Vec<Row> {
     let typed = &page.by_address;
-    let folds = Setting::Folds {
-        is_open: typed.is_open,
-        turned: message(Asked::UnfoldTheAddress),
-    };
-
-    let mut rows = vec![in_a_row(
+    let (name, about) = (
         words::printers_by_address(),
         words::printers_by_address_about(),
-        folds,
-        None,
-    )];
+    );
+
+    let first = CardRow {
+        named: Some(name.to_owned()),
+        means: Some(message(Asked::UnfoldTheAddress)),
+        ..CardRow::of(
+            "add by address",
+            vec![
+                in_a_card::sign(
+                    if typed.is_open {
+                        Icon::Minus
+                    } else {
+                        Icon::Plus
+                    },
+                    Tone::Faint,
+                ),
+                in_a_card::words(name, ""),
+            ],
+        )
+    };
+
+    let mut rows = vec![Row::of(name, about, first.view())];
 
     if typed.is_open {
         let is_added = page.is_adding_by_address();
@@ -299,5 +314,5 @@ fn by_address(sheet: &mut Sheet, page: &Printers) {
         rows.push(Row::of("", "", foot));
     }
 
-    sheet.card("", None, rows);
+    rows
 }

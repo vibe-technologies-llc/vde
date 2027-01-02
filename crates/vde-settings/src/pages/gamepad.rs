@@ -16,7 +16,7 @@ use vde_pads::{
     Access, GamepadId, GamepadInfo, LiveOptions, LivePad, MotorGuard, MotorTest, PadState,
     StickCalibrator, StickPoint, TriggerCalibrator, Watcher,
 };
-use vde_toolkit::{Area, Desk, Element, Post, Tone, in_a_card, widgets::Icon};
+use vde_toolkit::{Desk, Element, Post, Tone, in_a_card, widgets::Icon};
 
 pub use self::deeds::Door;
 use self::{
@@ -25,7 +25,8 @@ use self::{
     sticks::edit_gamepad,
 };
 use crate::{
-    Message, large,
+    Message,
+    pages::title_of,
     sheet::{Change, Sheet},
     words,
 };
@@ -789,24 +790,6 @@ pub fn fill(sheet: &mut Sheet, page: &GamepadPage, settings: &Settings, is_narro
 pub fn head(page: &GamepadPage, settings: &Settings) -> Option<Element<Message>> {
     match page.depth {
         Depth::Top => {
-            let title =
-                large(vde_config::Page::Gamepad.name()).spoken(vde_config::Page::Gamepad.name());
-            let subtitle = match page.pads.as_slice() {
-                [] => Some(vde_config::Page::Gamepad.about().to_owned()),
-                [only] => Some(said::pad_subtitle(
-                    only,
-                    page.state.battery.or(only.battery),
-                )),
-                _ => None,
-            };
-            let left = match subtitle {
-                Some(subtitle) => Element::stacked(vec![
-                    title,
-                    Element::gap(4.0),
-                    Element::prose(subtitle, Tone::Faint),
-                ]),
-                None => title,
-            };
             let rumble = page
                 .selected_pad()
                 .filter(|pad| pad.has_rumble() && pad.access.is_writable())
@@ -832,11 +815,7 @@ pub fn head(page: &GamepadPage, settings: &Settings) -> Option<Element<Message>>
                     )
                 });
 
-            let parts = std::iter::once(Area::of("gamepad head", left).into())
-                .chain(rumble)
-                .collect();
-
-            Some(Element::apart(12, parts))
+            Some(title_of(vde_config::Page::Gamepad.name(), rumble))
         }
 
         Depth::Sticks => {

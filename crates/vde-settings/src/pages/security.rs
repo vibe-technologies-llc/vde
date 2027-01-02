@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, error::Error as _};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error as _,
+    rc::Rc,
+};
 
 use vde_config::{
     ADMINISTRATORS_FILE, Administrator, Hours, Kind, Notifications, Notifiers, Offered, PROTOCOLS,
@@ -6,26 +10,74 @@ use vde_config::{
 };
 use vde_programs::Entry;
 use vde_status::{Decision, Permission};
-use vde_toolkit::{Element, Offer, Offers, Setting, Tone};
+use vde_toolkit::{
+    Area, Drawn, Element, Setting, Text, Tone, Wide,
+    in_a_card::{self, CardRow},
+    widgets::{Icon, Ink, Rect, Size},
+};
 
 use crate::{
     Message, SettingsApp,
     faces::Faces,
     pages::{
-        permitting::{Asked, Nameable, Permitting},
+        fingers,
+        parts::Part,
+        permitting::{Asked, Permitting},
+        security_keys,
         shortcuts::called,
     },
-    sheet::{Change, Row, Sheet},
+    sheet::{Change, Fold, Head, Row, Sheet, value_of},
     words,
 };
 
+pub const PROGRAM: &str = "program to permit";
+
 const SCREEN: &str = "screen";
+const FACE: f32 = 20.0;
+const ASKED_ABOUT_MOST: [&str; 10] = [
+    "ext_image_copy_capture_manager_v1",
+    "ext_foreign_toplevel_list_v1",
+    "zwlr_foreign_toplevel_manager_v1",
+    "ext_data_control_manager_v1",
+    "zwp_virtual_keyboard_manager_v1",
+    "zwlr_virtual_pointer_manager_v1",
+    "zwlr_layer_shell_v1",
+    "ext_session_lock_manager_v1",
+    "zwlr_output_manager_v1",
+    "zwp_input_method_manager_v2",
+];
 
 #[derive(Debug, PartialEq, Eq)]
 struct Choosable {
     chosen: Offered,
     options: Vec<Offered>,
     is_bounded: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Cell {
+    Empty,
+    Allowed,
+    Blocked,
+    Asks,
+}
+
+struct Program {
+    key: Option<String>,
+    app: Option<String>,
+    name: String,
+    entry: Option<Entry>,
+}
+
+struct Page<'a> {
+    administrator: &'a Administrator,
+    programs: &'a [Entry],
+    faces: &'a Faces,
+    permitting: &'a Permitting,
+    notifiers: &'a Notifiers,
+    is_narrow: bool,
+    grown: f32,
+    fold: &'a dyn Fn(&str) -> Fold,
 }
 
 struct Said {
@@ -93,36 +145,60 @@ fn row(
         (true, true) => Some(words::security_limited_by_admin()),
         (true, false) => Some(words::security_set_by_admin()),
     };
-    let about = bound_by.map_or_else(
-        || protocol.interface.to_owned(),
-        |by| format!("{by} \u{b7} {}", protocol.interface),
-    );
+    let does = without_the_stop(protocol.about());
+
+    let about = bound_by.map_or_else(|| does.to_owned(), |by| format!("{by} \u{b7} {does}"));
     let is_said = person.contains_key(protocol.interface) && options.len() > 1;
     let undo = is_said.then(|| saying(protocol, protocol.usually_offered()).into());
     let control = if options.len() > 1 {
-        Setting::Choice {
-            chosen: options.iter().position(|offered| *offered == chosen),
-            options: options
+        value_of(
+            options
                 .iter()
                 .map(|&offered| (named(offered).to_owned(), saying(protocol, offered).into()))
                 .collect(),
-        }
+            options.iter().position(|offered| *offered == chosen),
+        )
     } else {
         Setting::Told(named(chosen).to_owned())
     };
 
-    let sought = format!("{about} {}", protocol.about());
-    let element = Element::setting(protocol.name(), about, control, undo).told(protocol.about());
+    let sought = format!("{about} {}", protocol.interface);
+    let element = Element::setting(protocol.name(), about, control, undo).told(protocol.interface);
 
     Row::of(protocol.name(), &sought, element)
 }
 
-fn rows(kind: Kind, person: &BTreeMap<String, Offered>, administrator: &Administrator) -> Vec<Row> {
-    PROTOCOLS
+fn without_the_stop(about: &str) -> &str {
+    match about.strip_suffix('.') {
+        Some(sentence) if !sentence.contains(". ") => sentence,
+        _ => about,
+    }
+}
+
+fn rows(person: &BTreeMap<String, Offered>, administrator: &Administrator) -> (Vec<Row>, Vec<Row>) {
+    let row_of = |protocol| row(protocol, person, administrator);
+
+    let first = ASKED_ABOUT_MOST
         .iter()
-        .filter(|protocol| protocol.kind == kind)
-        .map(|protocol| row(protocol, person, administrator))
-        .collect()
+        .filter_map(|interface| {
+            PROTOCOLS
+                .iter()
+                .find(|protocol| protocol.interface == *interface)
+        })
+        .map(row_of)
+        .collect();
+    let others = [Kind::Power, Kind::Harmless]
+        .into_iter()
+        .flat_map(|kind| {
+            PROTOCOLS
+                .iter()
+                .filter(move |protocol| protocol.kind == kind)
+        })
+        .filter(|protocol| !ASKED_ABOUT_MOST.contains(&protocol.interface))
+        .map(row_of)
+        .collect();
+
+    (first, others)
 }
 
 fn told(text: impl Into<String>) -> Element<Message> {
@@ -134,12 +210,20 @@ fn allowed_or_not(may: bool, says: impl Fn(bool) -> Change) -> Setting<Message> 
 }
 
 fn said_or_not(may: Option<bool>, says: impl Fn(bool) -> Change) -> Setting<Message> {
-    Setting::Choice {
-        chosen: may.map(|may| usize::from(!may)),
-        options: vec![
+    let control = value_of(
+        vec![
             (words::security_allowed().to_owned(), says(true).into()),
             (words::security_not_allowed().to_owned(), says(false).into()),
         ],
+        may.map(|may| usize::from(!may)),
+    );
+
+    match (may, control) {
+        (None, Setting::Drops { drops, .. }) => Setting::Drops {
+            text: words::security_not_said().to_owned(),
+            drops,
+        },
+        (_, control) => control,
     }
 }
 
@@ -166,50 +250,17 @@ fn what_others_may(unknown: Strangers) -> Row {
     let others = Element::setting(
         words::security_other_programs(),
         about,
-        Setting::Choice {
-            chosen: choices.iter().position(|(_, choice)| *choice == unknown),
-            options: choices
+        value_of(
+            choices
                 .iter()
                 .map(|&(name, choice)| (name.to_owned(), says_of_others(choice).into()))
                 .collect(),
-        },
+            choices.iter().position(|(_, choice)| *choice == unknown),
+        ),
         (unknown != Strangers::Refused).then(|| says_of_others(Strangers::Refused).into()),
     );
 
     Row::of(words::security_other_programs(), about, others)
-}
-
-fn choosing(permitting: &Permitting, faces: &Faces) -> Row {
-    let all = permitting
-        .programs
-        .iter()
-        .map(|program| Offer {
-            text: program.entry.name.clone(),
-            picture: faces.of(Some(&program.entry)),
-            means: Message::Permitting(Asked::Choose(program.key.clone())),
-        })
-        .collect();
-    let chosen = permitting
-        .programs
-        .iter()
-        .position(|program| Some(&program.key) == permitting.chosen.as_ref());
-    let about = permitting
-        .chosen
-        .as_deref()
-        .unwrap_or_else(|| words::security_another_program_about());
-
-    let element = Element::setting(
-        words::security_another_program(),
-        about,
-        Setting::Offers(Offers {
-            all,
-            chosen,
-            unless_chosen: words::security_choose().to_owned(),
-        }),
-        None,
-    );
-
-    Row::of(words::security_another_program(), about, element)
 }
 
 fn names_heard(chosen: &Entry, programs: &[Entry], notifiers: &Notifiers) -> Vec<String> {
@@ -222,17 +273,14 @@ fn names_heard(chosen: &Entry, programs: &[Entry], notifiers: &Notifiers) -> Vec
     std::iter::once(chosen.name.clone()).chain(others).collect()
 }
 
-fn notifying(chosen: &Entry, names: Vec<String>, notifications: &Notifications) -> Row {
+fn notifying(name: &str, names: Vec<String>, notifications: &Notifications) -> Row {
     let is_silenced = names.iter().any(|name| notifications.is_silenced(name));
-    let about = if is_silenced {
-        format!(
-            "{} \u{b7} {}",
-            chosen.name,
-            words::notifications_quiet_about()
-        )
+    let told = if is_silenced {
+        words::notifications_quiet_about()
     } else {
-        chosen.name.clone()
+        ""
     };
+    let about = format!("{name} {told}");
     let silences = |is_silenced: bool| {
         let names = names.clone();
 
@@ -245,7 +293,7 @@ fn notifying(chosen: &Entry, names: Vec<String>, notifications: &Notifications) 
 
     let element = Element::setting(
         words::security_notifications(),
-        &about,
+        told,
         Setting::Switch {
             is_on: !is_silenced,
             turned: silences(!is_silenced).into(),
@@ -273,7 +321,7 @@ fn saying_of_shortcuts(app: &str, may: Option<bool>) -> Change {
 fn has_shortcuts(name: &str, about: &str, app: &str, may: Option<bool>) -> Row {
     let element = Element::setting(
         name,
-        about,
+        "",
         said_or_not(may, |may| saying_of_shortcuts(app, Some(may))),
         may.is_some().then(|| saying_of_shortcuts(app, None).into()),
     );
@@ -281,77 +329,298 @@ fn has_shortcuts(name: &str, about: &str, app: &str, may: Option<bool>) -> Row {
     Row::of(name, about, element)
 }
 
-fn of_the_chosen(
-    chosen: &Nameable,
+fn of_the_program(
+    (key, app, name): (Option<&str>, Option<&str>, &str),
     names: Vec<String>,
     said: &Said,
     administrator: &Administrator,
     permitting: &Permitting,
 ) -> Vec<Row> {
-    let Said {
-        powers,
-        captures,
-        shortcuts,
-        notifications,
-        hours,
-    } = said;
-    let hours = *hours;
-    let program = chosen.key.as_str();
-    let name = chosen.entry.name.as_str();
+    let hours = said.hours;
+    let sees = key.map(|program| {
+        let may_see = said.captures.get(program).copied();
+        let about = format!("{name}{}", used(permitting, program, SCREEN, hours));
+        let element = Element::setting(
+            words::security_see_the_screen(),
+            last_used(permitting, program, SCREEN, hours),
+            said_or_not(may_see, |may| saying_of_the_screen(program, Some(may))),
+            may_see
+                .is_some()
+                .then(|| saying_of_the_screen(program, None).into()),
+        );
 
-    let may_see = captures.get(program).copied();
-    let about = format!("{name}{}", used(permitting, program, SCREEN, hours));
+        Row::of(words::security_see_the_screen(), &about, element)
+    });
+    let decided = app.filter(|_| permitting.decided.is_some()).map(|app| {
+        Permission::ALL.map(|permission| {
+            let is = permitting.is_allowed(permission, app);
+            let told = key.map_or_else(String::new, |key| {
+                last_used(permitting, key, permission.key(), hours)
+            });
 
-    let sees = Element::setting(
-        words::security_see_the_screen(),
-        &about,
-        said_or_not(may_see, |may| saying_of_the_screen(program, Some(may))),
-        may_see
-            .is_some()
-            .then(|| saying_of_the_screen(program, None).into()),
-    );
-    let sees = Row::of(words::security_see_the_screen(), &about, sees);
+            decided_row((name_of(permission)(), name), &told, permission, app, is)
+        })
+    });
+    let hears_keys = app.filter(|app| !app.is_empty()).map(|app| {
+        has_shortcuts(
+            words::security_global_shortcuts(),
+            name,
+            app,
+            said.shortcuts.get(app).copied(),
+        )
+    });
+    let notifies = (!names.is_empty()).then(|| notifying(name, names, &said.notifications));
 
-    let each = Power::ALL
-        .into_iter()
-        .filter(|power| !administrator.forbids(*power))
-        .map(|power| {
-            let said = powers.said_of(program, power);
-            let about = format!("{name}{}", used(permitting, program, power.key(), hours));
+    let powers = key.into_iter().flat_map(|program| {
+        Power::ALL
+            .into_iter()
+            .map(|power| of_a_power((program, name), power, said, administrator, permitting))
+    });
 
-            let element = Element::setting(
-                power.name(),
-                &about,
-                said_or_not(said, |may| saying_of(program, power, Some(may))),
-                said.is_some()
-                    .then(|| saying_of(program, power, None).into()),
-            );
-
-            Row::of(power.name(), &about, element)
-        });
-
-    let notifies = notifying(&chosen.entry, names, notifications);
-    let hears_keys = has_shortcuts(
-        words::security_global_shortcuts(),
-        name,
-        chosen.app(),
-        shortcuts.get(chosen.app()).copied(),
-    );
-
-    [notifies, sees, hears_keys]
-        .into_iter()
-        .chain(each)
+    sees.into_iter()
+        .chain(decided.into_iter().flatten())
+        .chain(notifies)
+        .chain(hears_keys)
+        .chain(powers)
         .collect()
 }
 
-fn what_each_may(
-    sheet: &mut Sheet,
+fn of_a_power(
+    (program, name): (&str, &str),
+    power: Power,
+    said: &Said,
     administrator: &Administrator,
-    programs: &[Entry],
-    faces: &Faces,
     permitting: &Permitting,
-    notifiers: &Notifiers,
-) -> Vec<Row> {
+) -> Row {
+    let may = said.powers.said_of(program, power);
+    let is_forbidden = administrator.forbids(power);
+    let last = last_used(permitting, program, power.key(), said.hours);
+
+    let told = if is_forbidden {
+        words::security_set_by_admin().to_owned()
+    } else {
+        last
+    };
+    let control = if is_forbidden {
+        Setting::Told(words::security_not_allowed().to_owned())
+    } else {
+        said_or_not(may, |may| saying_of(program, power, Some(may)))
+    };
+    let about = format!("{name} {program} {told}");
+
+    let element = Element::setting(
+        power.name(),
+        told,
+        control,
+        may.is_some()
+            .then(|| saying_of(program, power, None).into()),
+    );
+
+    Row::of(power.name(), &about, element)
+}
+
+fn last_used(of: &Permitting, program: &str, permission: &str, hours: Hours) -> String {
+    of.last_used(program, permission, hours).unwrap_or_default()
+}
+
+impl Program {
+    fn all(said: &Said, programs: &[Entry], permitting: &Permitting) -> Vec<Self> {
+        let keys: BTreeSet<&String> = said
+            .powers
+            .programs
+            .keys()
+            .chain(said.captures.keys())
+            .chain(permitting.chosen.iter())
+            .collect();
+        let mut all: Vec<Self> = keys
+            .into_iter()
+            .map(|key| {
+                let known = permitting.programs.iter().find(|known| known.key == *key);
+                let (entry, name) = vde_programs::kept_by(programs, key);
+                let entry = known.map(|known| &known.entry).or(entry).cloned();
+
+                Self {
+                    key: Some(key.clone()),
+                    app: known.map(|known| known.app().to_owned()),
+                    name: entry
+                        .as_ref()
+                        .map(|entry| entry.name.clone())
+                        .or(name)
+                        .unwrap_or_else(|| key.clone()),
+                    entry,
+                }
+            })
+            .collect();
+        let apps: BTreeSet<&str> = permitting
+            .decided
+            .iter()
+            .flatten()
+            .map(|decided| decided.app.as_str())
+            .chain(said.shortcuts.keys().map(String::as_str))
+            .collect();
+
+        for app in apps {
+            if all.iter().any(|one| one.app.as_deref() == Some(app)) {
+                continue;
+            }
+
+            let known = permitting.programs.iter().find(|known| known.app() == app);
+            let entry = known
+                .map(|known| &known.entry)
+                .or_else(|| vde_programs::of_a_window(programs, app))
+                .cloned();
+            let name = match &entry {
+                Some(entry) => entry.name.clone(),
+                None if app.is_empty() => words::security_without_a_sandbox().to_owned(),
+                None => app.to_owned(),
+            };
+
+            all.push(Self {
+                key: known.map(|known| known.key.clone()),
+                app: Some(app.to_owned()),
+                name,
+                entry,
+            });
+        }
+
+        all.sort_by_cached_key(|one| one.name.to_lowercase());
+        all
+    }
+
+    fn fold(&self) -> String {
+        let of = self.key.as_deref().or(self.app.as_deref());
+
+        format!("permissions of {}", of.unwrap_or_default())
+    }
+
+    fn cells(&self, said: &Said, permitting: &Permitting, names: &[String]) -> [Cell; 5] {
+        let of = |may: Option<bool>| match may {
+            Some(true) => Cell::Allowed,
+            Some(false) => Cell::Blocked,
+            None => Cell::Empty,
+        };
+        let decided = |permission| {
+            of(self
+                .app
+                .as_deref()
+                .and_then(|app| permitting.is_allowed(permission, app)))
+        };
+        let sees = of(self
+            .key
+            .as_ref()
+            .and_then(|key| said.captures.get(key).copied()));
+        let is_silenced = names
+            .iter()
+            .any(|name| said.notifications.is_silenced(name));
+
+        let notifies = if names.is_empty() {
+            Cell::Empty
+        } else {
+            of(Some(!is_silenced))
+        };
+
+        [
+            sees,
+            decided(Permission::Camera),
+            decided(Permission::Microphone),
+            decided(Permission::Location),
+            notifies,
+        ]
+    }
+}
+
+impl Cell {
+    fn view(self, place: usize, wide: f32) -> Element<Message> {
+        const SIGN: f32 = 16.0;
+
+        let inner = match self {
+            Self::Allowed => in_a_card::sign_of(SIGN, Icon::Check, Tone::Success),
+            Self::Blocked => in_a_card::sign_of(SIGN, Icon::Prohibited, Tone::Danger),
+            Self::Asks => in_a_card::small(words::security_ask_me(), Tone::Faint),
+            Self::Empty => Element::gap(0.0),
+        };
+
+        in_a_column(format!("cell {place}"), wide, inner)
+    }
+}
+
+fn in_a_column(key: String, wide: f32, inner: Element<Message>) -> Element<Message> {
+    Area {
+        wide: Wide::Fixed(wide),
+        ..Area::of(key, Element::middle(inner))
+    }
+    .into()
+}
+
+fn heads_of_the_columns(is_narrow: bool, grown: f32) -> Element<Message> {
+    const SIGN: f32 = 16.0;
+    const TALL: f32 = 34.0;
+    const CARET: f32 = 14.0;
+
+    let columns = [
+        (Icon::Screen, words::security_see_the_screen()),
+        (Icon::Camera, words::security_camera()),
+        (Icon::Microphone, words::security_microphone()),
+        (Icon::Place, words::security_location()),
+        (Icon::Bell, words::security_notifications()),
+    ];
+    let wide = column_of(is_narrow, grown);
+
+    let heads = columns.into_iter().map(|(sign, name)| {
+        Element::Drawn(Drawn {
+            wide: Some(wide),
+            tall: TALL,
+            draw: Rc::new(move |within, on| {
+                let wear = *on.wear;
+                let side = on.of(SIGN);
+                let line = if is_narrow { 0.0 } else { on.of(13.0) };
+
+                let top = within.y + (within.height - side - line - on.of(2.0)) / 2.0;
+                let at = Rect {
+                    y: top,
+                    height: side,
+                    ..within
+                };
+                let below = Rect {
+                    y: at.bottom() + on.of(2.0),
+                    height: line,
+                    ..within
+                };
+
+                on.icon_within(at, SIGN, sign, wear.faint, wear.raised);
+
+                if !is_narrow {
+                    on.middle(
+                        below,
+                        name,
+                        Ink::of(wear.faint, wear.raised).sized(Size::OfAPicture),
+                    );
+                }
+            }),
+        })
+        .told(name)
+    });
+    let name = Element::Text(Text {
+        text: words::security_an_app().to_owned(),
+        size: Size::Small,
+        tone: Tone::Faint,
+        is_bold: true,
+    });
+
+    let parts = [name, Element::Spread]
+        .into_iter()
+        .chain(heads)
+        .chain([Element::blank(CARET, CARET)])
+        .collect();
+
+    CardRow::of("columns of the permissions", parts).view()
+}
+
+fn column_of(is_narrow: bool, grown: f32) -> f32 {
+    if is_narrow { 28.0 } else { 62.0 * grown }
+}
+
+fn what_each_may(sheet: &mut Sheet, app: &Page<'_>) -> Vec<Row> {
     let said = Said {
         powers: sheet.now(|settings| &mut settings.powers),
         captures: sheet.now(|settings| &mut settings.captures.programs),
@@ -359,79 +628,96 @@ fn what_each_may(
         notifications: sheet.now(|settings| &mut settings.notifications),
         hours: sheet.now(|settings| &mut settings.time.hours),
     };
-    let chosen = permitting.chosen();
-    let first = [
-        what_others_may(said.powers.unknown),
-        choosing(permitting, faces),
-    ];
+    let asks = sheet.now(|settings| &mut settings.captures.asks);
+    let wide = column_of(app.is_narrow, app.grown);
+    let row_of = |lead: Element<Message>, name: &str, cells: [Cell; 5], fold: Fold, rows| {
+        let end = cells
+            .into_iter()
+            .enumerate()
+            .map(|(place, cell)| cell.view(place, wide))
+            .collect();
+        let head = Head {
+            lead: Some(lead),
+            ..Head::of(name, "", end)
+        };
 
-    let of_the_chosen = chosen.map_or_else(Vec::new, |chosen| {
-        let names = names_heard(&chosen.entry, programs, notifiers);
+        Row::opening(head, fold, rows)
+    };
 
-        of_the_chosen(chosen, names, &said, administrator, permitting)
+    let programs = Program::all(&said, app.programs, app.permitting);
+    let of_programs = programs.into_iter().map(|program| {
+        let names = program.entry.as_ref().map_or_else(Vec::new, |entry| {
+            names_heard(entry, app.programs, app.notifiers)
+        });
+        let cells = program.cells(&said, app.permitting, &names);
+        let rows = of_the_program(
+            (
+                program.key.as_deref(),
+                program.app.as_deref(),
+                &program.name,
+            ),
+            names,
+            &said,
+            app.administrator,
+            app.permitting,
+        );
+        let face = in_a_card::pictured(app.faces.of(program.entry.as_ref()), Icon::Window, FACE);
+
+        row_of(
+            face,
+            &program.name,
+            cells,
+            (app.fold)(&program.fold()),
+            rows,
+        )
+        .only_to_open()
     });
-    let Said {
-        powers,
-        shortcuts,
-        hours,
-        ..
-    } = said;
-    let with_shortcuts = shortcuts
-        .into_iter()
-        .filter(|(app, _)| chosen.is_none_or(|chosen| chosen.app() != app))
-        .map(|(app, may)| {
-            let entry = vde_programs::of_a_window(programs, &app);
-            let name = entry.map_or(app.as_str(), |entry| &entry.name);
-            let about = format!("{} \u{b7} {app}", words::security_global_shortcuts());
+    let of_others = {
+        let asks_first = sheet.switch(
+            words::security_ask_before(),
+            words::security_ask_before_about(),
+            |settings| &mut settings.captures.asks,
+        );
+        let sees = if asks { Cell::Asks } else { Cell::Allowed };
+        let decides = if app.permitting.decided.is_some() {
+            Cell::Asks
+        } else {
+            Cell::Empty
+        };
+        let others = what_others_may(said.powers.unknown).shown_as(words::security_powers());
 
-            let mut row = has_shortcuts(name, &about, &app, Some(may));
+        row_of(
+            in_a_card::sign_of(FACE, Icon::More, Tone::Faint),
+            words::security_other_programs(),
+            [sees, decides, decides, decides, Cell::Allowed],
+            (app.fold)("permissions of all others"),
+            vec![asks_first, others],
+        )
+        .only_to_open()
+    };
+    let add = Row::of(
+        words::security_another_program(),
+        words::security_another_program_about(),
+        in_a_card::adding(
+            "an app to permit",
+            words::security_another_program(),
+            PROGRAM,
+        ),
+    );
 
-            row.element = faces.beside(entry, row.element);
-            row
-        });
+    of_programs.chain([of_others, add]).collect()
+}
 
-    let named = powers
+pub fn options(permitting: &Permitting) -> Vec<(String, Message)> {
+    permitting
         .programs
-        .into_iter()
-        .filter(|(program, _)| chosen.is_none_or(|chosen| chosen.key != *program))
-        .flat_map(|(program, said)| {
-            let (entry, name) = vde_programs::kept_by(programs, &program);
-            let name = name.unwrap_or_else(|| program.clone());
-
-            said.into_iter()
-                .map(|(power, may)| {
-                    let is_forbidden = administrator.forbids(power);
-                    let last = used(permitting, &program, power.key(), hours);
-                    let about = format!("{} \u{b7} {program}{last}", power.name());
-
-                    let about = if is_forbidden {
-                        format!("{} \u{b7} {about}", words::security_set_by_admin())
-                    } else {
-                        about
-                    };
-                    let control = if is_forbidden {
-                        Setting::Told(words::security_not_allowed().to_owned())
-                    } else {
-                        allowed_or_not(may, |may| saying_of(&program, power, Some(may)))
-                    };
-
-                    let element = Element::setting(
-                        &name,
-                        &about,
-                        control,
-                        Some(saying_of(&program, power, None).into()),
-                    );
-
-                    Row::of(&name, &about, faces.beside(entry, element))
-                })
-                .collect::<Vec<_>>()
-        });
-
-    first
-        .into_iter()
-        .chain(of_the_chosen)
-        .chain(named)
-        .chain(with_shortcuts)
+        .iter()
+        .map(|program| {
+            (
+                program.entry.name.clone(),
+                Message::Permitting(Asked::Choose(program.key.clone())),
+            )
+        })
         .collect()
 }
 
@@ -477,119 +763,40 @@ fn deciding(permission: Permission, app: &str, allowed: Option<bool>) -> Message
 }
 
 fn decided_row(
-    name: &str,
-    about: &str,
+    (name, program): (&str, &str),
+    told: &str,
     permission: Permission,
     app: &str,
     is: Option<bool>,
 ) -> Row {
+    let options = vec![
+        (
+            words::security_allowed().to_owned(),
+            deciding(permission, app, Some(true)),
+        ),
+        (
+            words::security_not_allowed().to_owned(),
+            deciding(permission, app, Some(false)),
+        ),
+    ];
+    let control = match (
+        is,
+        value_of(options, is.map(|allowed| usize::from(!allowed))),
+    ) {
+        (None, Setting::Drops { drops, .. }) => Setting::Drops {
+            text: words::security_ask_me().to_owned(),
+            drops,
+        },
+        (_, control) => control,
+    };
     let element = Element::setting(
         name,
-        about,
-        Setting::Choice {
-            chosen: is.map(|allowed| usize::from(!allowed)),
-            options: vec![
-                (
-                    words::security_allowed().to_owned(),
-                    deciding(permission, app, Some(true)),
-                ),
-                (
-                    words::security_not_allowed().to_owned(),
-                    deciding(permission, app, Some(false)),
-                ),
-            ],
-        },
+        told,
+        control,
         is.is_some().then(|| deciding(permission, app, None)),
     );
 
-    Row::of(name, about, element)
-}
-
-fn through_the_portal(permitting: &Permitting, faces: &Faces, hours: Hours) -> Vec<Row> {
-    let Some(decided) = &permitting.decided else {
-        return Vec::new();
-    };
-    let chosen = permitting.chosen();
-
-    let of_the_chosen = chosen.into_iter().flat_map(|chosen| {
-        Permission::ALL.map(|permission| {
-            let app = chosen.app();
-            let is = permitting.is_allowed(permission, app);
-            let used = used(permitting, &chosen.key, permission.key(), hours);
-            let about = format!("{}{used}", chosen.entry.name);
-
-            decided_row(name_of(permission)(), &about, permission, app, is)
-        })
-    });
-    let others = decided
-        .iter()
-        .filter(|decided| chosen.is_none_or(|chosen| chosen.app() != decided.app))
-        .map(|decided| {
-            let known = permitting
-                .programs
-                .iter()
-                .find(|program| program.app() == decided.app);
-            let name = match known {
-                Some(program) => program.entry.name.as_str(),
-                None if decided.app.is_empty() => words::security_without_a_sandbox(),
-                None => decided.app.as_str(),
-            };
-            let used = known.map_or_else(String::new, |program| {
-                used(permitting, &program.key, decided.permission.key(), hours)
-            });
-            let about = format!("{}{used}", name_of(decided.permission)());
-
-            let mut row = decided_row(
-                name,
-                &about,
-                decided.permission,
-                &decided.app,
-                Some(decided.is_allowed),
-            );
-
-            row.element = faces.beside(known.map(|program| &program.entry), row.element);
-            row
-        });
-
-    of_the_chosen.chain(others).collect()
-}
-
-fn who_may_see(sheet: &mut Sheet, programs: &[Entry], faces: &Faces) -> Vec<Row> {
-    let asks = sheet.switch(
-        words::security_ask_before(),
-        words::security_ask_before_about(),
-        |settings| &mut settings.captures.asks,
-    );
-    let known = sheet.now(|settings| &mut settings.captures.programs);
-    let answered = known.into_iter().map(|(program, may)| {
-        let (entry, name) = vde_programs::kept_by(programs, &program);
-        let name = name.unwrap_or_else(|| program.clone());
-        let says = |may: bool| {
-            let program = program.clone();
-
-            Change::by(move |settings: &mut Settings| {
-                settings.captures.programs.insert(program.clone(), may);
-            })
-        };
-        let forgets = {
-            let program = program.clone();
-
-            Change::by(move |settings: &mut Settings| {
-                settings.captures.programs.remove(&program);
-            })
-        };
-
-        let row = Element::setting(
-            &name,
-            &program,
-            allowed_or_not(may, says),
-            Some(forgets.into()),
-        );
-
-        Row::of(&name, &program, faces.beside(entry, row))
-    });
-
-    std::iter::once(asks).chain(answered).collect()
+    Row::of(name, &format!("{program} {app} {told}"), element)
 }
 
 fn who_may_control(sheet: &mut Sheet, programs: &[Entry], faces: &Faces) -> Vec<Row> {
@@ -622,7 +829,7 @@ fn who_may_control(sheet: &mut Sheet, programs: &[Entry], faces: &Faces) -> Vec<
                 Some(forgets.into()),
             );
 
-            Row::of(&name, &program, faces.beside(entry, row))
+            Row::of(&name, &program, faces.in_a_card_beside(entry, row))
         })
         .collect()
 }
@@ -659,7 +866,7 @@ fn who_may_take_the_input(sheet: &mut Sheet, programs: &[Entry], faces: &Faces) 
                 Some(forgets.into()),
             );
 
-            Row::of(&name, &program, faces.beside(entry, row))
+            Row::of(&name, &program, faces.in_a_card_beside(entry, row))
         })
         .collect()
 }
@@ -676,88 +883,225 @@ fn about_control(
     }
 }
 
-pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
-    fill_with(
-        sheet,
-        &app.administrator,
-        &app.shortcuts.programs,
-        &app.faces,
-        &app.permitting,
-        &app.notifiers,
-    );
+pub fn fill(sheet: &mut Sheet, app: &SettingsApp, part: Option<Part>) {
+    let page = Page {
+        administrator: &app.administrator,
+        programs: &app.shortcuts.programs,
+        faces: &app.faces,
+        permitting: &app.permitting,
+        notifiers: &app.notifiers,
+        is_narrow: app.is_narrow(),
+        grown: app.grown(),
+        fold: &|key| app.fold(key),
+    };
+
+    match part {
+        Some(Part::FingerprintAndKeys) => ways_to_sign_in(sheet, app),
+        Some(Part::DesktopAccess) => page.access(sheet),
+        _ => page.permissions(sheet),
+    }
 }
 
-fn fill_with(
-    sheet: &mut Sheet,
-    administrator: &Administrator,
-    programs: &[Entry],
-    faces: &Faces,
-    permitting: &Permitting,
-    notifiers: &Notifiers,
-) {
-    let person = sheet.now(|settings| &mut settings.protocols);
-    let without: Vec<&str> = without_effect(&person)
-        .map(|(interface, _)| interface)
+impl Page<'_> {
+    fn permissions(&self, sheet: &mut Sheet) {
+        self.warnings(sheet);
+
+        let what_each_may = what_each_may(sheet, self);
+        let controls = who_may_control(sheet, self.programs, self.faces);
+        let takes = who_may_take_the_input(sheet, self.programs, self.faces);
+
+        sheet.group(
+            "",
+            std::iter::once(Row::of(
+                "",
+                "",
+                heads_of_the_columns(self.is_narrow, self.grown),
+            ))
+            .chain(what_each_may)
+            .collect(),
+        );
+
+        if !controls.is_empty() {
+            sheet.group(words::security_controlling(), controls);
+        }
+
+        if !takes.is_empty() {
+            sheet.group(words::security_sending(), takes);
+        }
+
+        let through_the_portal = self
+            .permitting
+            .decided
+            .is_some()
+            .then(words::security_through_the_portal_about);
+        let notes: Vec<&str> = through_the_portal
+            .into_iter()
+            .chain([words::security_no_wall()])
+            .collect();
+
+        sheet.note(notes.join(" "));
+    }
+
+    fn access(&self, sheet: &mut Sheet) {
+        const BELOW: f32 = 12.0;
+
+        let person = sheet.now(|settings| &mut settings.protocols);
+        let (first, others) = rows(&person, self.administrator);
+
+        sheet.picture(
+            "",
+            BELOW,
+            Element::prose(words::security_access_about(), Tone::Faint),
+        );
+        self.warnings(sheet);
+        sheet.group("", first);
+
+        if !others.is_empty() {
+            let head = Head::of(
+                words::security_everything_else(others.len()),
+                words::security_everything_else_about(),
+                Vec::new(),
+            );
+
+            sheet.group(
+                "",
+                vec![Row::opening(head, (self.fold)("other interfaces"), others)],
+            );
+        }
+
+        sheet.note(words::security_from_now_on());
+    }
+
+    fn warnings(&self, sheet: &mut Sheet) {
+        let person = sheet.now(|settings| &mut settings.protocols);
+        let without: Vec<&str> = without_effect(&person)
+            .map(|(interface, _)| interface)
+            .collect();
+
+        if let Administrator::Unusable(unusable) = self.administrator {
+            let cause = unusable
+                .source()
+                .map_or_else(String::new, |source| format!(": {source}"));
+            let why = format!("{unusable}{cause}");
+
+            sheet.free(
+                "",
+                told(words::security_admin_unusable(ADMINISTRATORS_FILE, why)),
+            );
+        }
+
+        if !without.is_empty() {
+            sheet.free("", told(words::security_without_effect(without.join(", "))));
+        }
+    }
+}
+
+fn ways_to_sign_in(sheet: &mut Sheet, app: &SettingsApp) {
+    const WIDE: f32 = 98.0;
+    const NARROW: f32 = 76.0;
+
+    let of_fingers = fingers::fill(sheet, &app.fingers);
+    let of_keys = security_keys::fill(sheet, &app.security_keys);
+
+    let has = (of_fingers.is_some(), of_keys.is_some());
+    let fingers = of_fingers.unwrap_or_default();
+    let keys = of_keys.unwrap_or_default();
+    let wide = if app.is_narrow() {
+        NARROW
+    } else {
+        WIDE * app.grown()
+    };
+
+    let all = [
+        (
+            (words::security_uses_unlock(), ""),
+            [fingers.unlocks, keys.unlocks],
+        ),
+        (
+            (
+                words::security_uses_log_in(),
+                words::security_uses_log_in_about(),
+            ),
+            [fingers.signs_in, keys.signs_in],
+        ),
+        (
+            (
+                words::security_uses_questions(),
+                words::security_uses_questions_about(),
+            ),
+            [fingers.answers, keys.answers],
+        ),
+    ];
+    let columns: Vec<usize> = [has.0, has.1]
+        .into_iter()
+        .enumerate()
+        .filter_map(|(place, is_there)| is_there.then_some(place))
         .collect();
 
-    sheet.free("", told(words::security_no_wall()));
+    if all.iter().all(|(_, uses)| uses.iter().all(Option::is_none)) {
+        return;
+    }
 
-    if let Administrator::Unusable(unusable) = administrator {
-        let cause = unusable
-            .source()
-            .map_or_else(String::new, |source| format!(": {source}"));
-        let why = format!("{unusable}{cause}");
+    let names = [words::fingers_group(), words::keys_unnamed()];
+    let head = std::iter::once(Element::Spread)
+        .chain(columns.iter().map(|place| {
+            in_a_column(
+                format!("way {place}"),
+                wide,
+                in_a_card::small(names[*place], Tone::Faint),
+            )
+        }))
+        .collect();
+    let head = CardRow::of("ways to sign in", head).view();
+    let mut found = Vec::new();
+    let mut shown = Vec::new();
 
-        sheet.free(
+    for (place, ((name, about), uses)) in all.into_iter().enumerate() {
+        if uses.iter().all(Option::is_none) {
+            continue;
+        }
+
+        let cells = columns.iter().map(|column| {
+            let inner = uses[*column].as_ref().map_or_else(
+                || Element::gap(0.0),
+                |row| {
+                    row.element
+                        .clone()
+                        .with_its_setting(|name, about, _| {
+                            name.clear();
+                            about.clear();
+                        })
+                        .called(row.name.clone())
+                },
+            );
+
+            in_a_column(format!("use {place} {column}"), wide, inner)
+        });
+        let parts = std::iter::once(in_a_card::words(name, about))
+            .chain(cells)
+            .collect();
+        let least = if about.is_empty() {
+            CardRow::<Message>::ONE_LINE
+        } else {
+            CardRow::<Message>::TWO_LINES
+        };
+
+        shown.push(Row::of(
             "",
-            told(words::security_admin_unusable(ADMINISTRATORS_FILE, why)),
-        );
+            "",
+            CardRow {
+                least,
+                ..CardRow::of(format!("use {place}"), parts)
+            }
+            .view(),
+        ));
+        found.extend(uses.into_iter().flatten());
     }
 
-    if !without.is_empty() {
-        sheet.free("", told(words::security_without_effect(without.join(", "))));
-    }
-
-    let who_may_see = who_may_see(sheet, programs, faces);
-
-    sheet.group(words::security_seeing(), who_may_see);
-
-    let who_may_control = who_may_control(sheet, programs, faces);
-
-    if !who_may_control.is_empty() {
-        sheet.group(words::security_controlling(), who_may_control);
-    }
-
-    let who_may_take_the_input = who_may_take_the_input(sheet, programs, faces);
-
-    if !who_may_take_the_input.is_empty() {
-        sheet.group(words::security_sending(), who_may_take_the_input);
-    }
-
-    let what_each_may = what_each_may(sheet, administrator, programs, faces, permitting, notifiers);
-
-    sheet.group(words::security_what_each_may(), what_each_may);
-
-    let hours = sheet.now(|settings| &mut settings.time.hours);
-    let through_the_portal = through_the_portal(permitting, faces, hours);
-
-    if !through_the_portal.is_empty() {
-        sheet.free(
-            words::security_through_the_portal(),
-            told(words::security_through_the_portal_about()),
-        );
-        sheet.group("", through_the_portal);
-    }
-
-    sheet.group(
-        words::security_powers(),
-        rows(Kind::Power, &person, administrator),
-    );
-    sheet.free(
-        words::security_everything_else(),
-        told(words::security_from_now_on()),
-    );
-    sheet.group("", rows(Kind::Harmless, &person, administrator));
+    shown.insert(0, Row::of("", "", head));
+    sheet.group(words::security_uses(), shown);
+    sheet.found(words::security_uses(), found);
+    sheet.note(words::security_uses_note());
 }
 
 #[cfg(test)]
@@ -770,22 +1114,21 @@ mod tests {
     };
 
     use vde_config::{
-        Administrator, Hours, Kind, Notifiers, Offered, PROTOCOLS, Power, Protocol, Settings,
-        Strangers,
+        Administrator, Kind, Notifiers, Offered, PROTOCOLS, Power, Protocol, Settings, Strangers,
     };
     use vde_programs::{Entry, Group};
     use vde_status::{Decided, Permission};
-    use vde_toolkit::{Element, Setting};
+    use vde_toolkit::{Drops, Element, Setting};
 
     use super::{
-        Choosable, Faces, Permitting, choosable, fill_with, names_heard, notifying, saying,
-        saying_of, saying_of_shortcuts, saying_of_the_screen, through_the_portal, what_each_may,
-        who_may_control, who_may_see, who_may_take_the_input,
+        ASKED_ABOUT_MOST, Choosable, Faces, Part, Permitting, choosable, fill, names_heard,
+        notifying, saying, saying_of, saying_of_shortcuts, saying_of_the_screen, what_others_may,
+        who_may_control, who_may_take_the_input,
     };
     use crate::{
-        Message,
+        Message, SettingsApp,
         pages::permitting::Nameable,
-        sheet::{Body, Sheet},
+        sheet::{Body, Row, Sheet},
     };
 
     fn protocol(interface: &str) -> &'static Protocol {
@@ -895,24 +1238,45 @@ mod tests {
             .collect()
     }
 
-    fn control_of<'a>(sheet: &'a Sheet, interface: &str) -> &'a Setting<Message> {
-        let sought = [interface.to_owned()];
+    fn app_with(settings: &Settings, administrator: Administrator) -> SettingsApp {
+        SettingsApp {
+            settings: settings.clone(),
+            administrator: administrator.into(),
+            ..SettingsApp::default()
+        }
+    }
 
+    fn sheet_of(app: &SettingsApp, part: Part) -> Sheet {
+        let mut sheet = Sheet::of(&app.settings);
+
+        fill(&mut sheet, app, Some(part));
         sheet
+    }
+
+    fn rows_of(app: &SettingsApp, part: Part) -> Vec<Row> {
+        sheet_of(app, part)
             .groups
-            .iter()
-            .find_map(|group| match &group.body {
-                Body::Rows(rows) => rows.iter().find(|row| row.is_about(&sought)),
-                Body::Free(_) => None,
+            .into_iter()
+            .flat_map(|group| match group.body {
+                Body::Rows(rows) => rows,
+                Body::Free(_) => Vec::new(),
             })
-            .and_then(|row| match &row.element {
-                Element::Told(_, inner) => match inner.as_ref() {
-                    Element::Setting { control, .. } => Some(control),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .unwrap()
+            .collect()
+    }
+
+    fn name_of(program: &str) -> String {
+        vde_programs::kept_by(&[], program).1.unwrap()
+    }
+
+    fn row_named(app: &SettingsApp, name: &str) -> Vec<Row> {
+        let found = rows_of(app, Part::AppPermissions)
+            .into_iter()
+            .find(|row| row.name == name);
+
+        found
+            .and_then(|row| row.opens)
+            .map(|opens| opens.rows)
+            .unwrap_or_default()
     }
 
     #[test]
@@ -928,80 +1292,68 @@ mod tests {
             .protocols
             .insert("zwp_of_no_kind_v1".to_owned(), Offered::Nobody);
 
-        let mut decided = Sheet::of(&settings);
-        let mut mistrusted = Sheet::of(&Settings::default());
+        let decided = app_with(&settings, ruled(LAYERS, Offered::Nobody));
+        let mistrusted = app_with(&Settings::default(), broken());
+        let permissions = said(&sheet_of(&decided, Part::AppPermissions));
+        let access = said(&sheet_of(&decided, Part::DesktopAccess));
 
-        fill_with(
-            &mut decided,
-            &ruled(LAYERS, Offered::Nobody),
-            &[],
-            &Faces::default(),
-            &Permitting::default(),
-            &Notifiers::default(),
-        );
-        fill_with(
-            &mut mistrusted,
-            &broken(),
-            &[],
-            &Faces::default(),
-            &Permitting::default(),
-            &Notifiers::default(),
-        );
+        assert!(permissions.contains(NO_WALL));
+        assert!(access.contains(FROM_NOW_ON));
+        assert!(access.contains("have no effect: zwp_of_no_kind_v1"));
+        assert!(!access.contains(NOT_BELIEVED));
+        assert!(said(&sheet_of(&mistrusted, Part::DesktopAccess)).contains(NOT_BELIEVED));
 
-        assert!(said(&decided).contains(NO_WALL));
-        assert!(said(&decided).contains(FROM_NOW_ON));
-        assert!(said(&decided).contains("have no effect: zwp_of_no_kind_v1"));
-        assert!(!said(&decided).contains(NOT_BELIEVED));
-        assert!(said(&mistrusted).contains(NOT_BELIEVED));
+        let control_of = |interface: &str| {
+            let sought = [interface.to_owned()];
+            let row = rows_of(&decided, Part::DesktopAccess)
+                .into_iter()
+                .find(|row| row.is_about(&sought))
+                .unwrap();
+
+            match row.element {
+                Element::Told(_, inner) => match *inner {
+                    Element::Setting { control, .. } => control,
+                    _ => panic!("no setting of {interface}"),
+                },
+                _ => panic!("no setting of {interface}"),
+            }
+        };
 
         assert!(matches!(
-            control_of(&decided, LAYERS),
+            control_of(LAYERS),
             Setting::Told(chosen) if chosen == "No apps"
         ));
-        assert!(matches!(
-            control_of(&decided, "ext_data_control_manager_v1"),
-            Setting::Choice { options, chosen: Some(0) } if options.len() == 2
-        ));
+
+        let Setting::Drops {
+            text,
+            drops: Drops::Menu(menu),
+        } = control_of("ext_data_control_manager_v1")
+        else {
+            panic!("nothing to choose from");
+        };
+
+        assert_eq!(text, "Apps outside a sandbox");
+        assert_eq!(menu()[0].len(), 2);
     }
 
     #[test]
-    fn powers_come_first_and_what_cannot_be_done_without_is_not_listed() {
-        let mut sheet = Sheet::of(&Settings::default());
+    fn what_is_asked_about_most_comes_first_and_what_cannot_be_done_without_is_not_listed() {
+        let app = app_with(&Settings::default(), Administrator::Silent);
+        let mut most = rows_of(&app, Part::DesktopAccess);
 
-        fill_with(
-            &mut sheet,
-            &Administrator::Silent,
-            &[],
-            &Faces::default(),
-            &Permitting::default(),
-            &Notifiers::default(),
-        );
-
-        let listed: Vec<_> = sheet
-            .groups
-            .iter()
-            .filter_map(|group| match &group.body {
-                Body::Rows(rows) => Some(rows),
-                Body::Free(_) => None,
-            })
-            .collect();
-        let [_, _, powers, others] = listed.as_slice() else {
-            panic!("{} groups of rows", listed.len());
-        };
+        let others = most.pop().and_then(|row| row.opens).unwrap().rows;
 
         for wanted in &PROTOCOLS {
             let interface = [wanted.interface.to_owned()];
-            let is_in = |rows: &[super::Row]| rows.iter().any(|row| row.is_about(&interface));
+            let is_in = |rows: &[Row]| rows.iter().any(|row| row.is_about(&interface));
 
+            let is_asked_about_most = ASKED_ABOUT_MOST.contains(&wanted.interface);
+            let is_listed = matches!(wanted.kind, Kind::Power | Kind::Harmless);
+
+            assert_eq!(is_in(&most), is_asked_about_most, "{}", wanted.name());
             assert_eq!(
-                is_in(powers),
-                wanted.kind == Kind::Power,
-                "{}",
-                wanted.name()
-            );
-            assert_eq!(
-                is_in(others),
-                wanted.kind == Kind::Harmless,
+                is_in(&others),
+                is_listed && !is_asked_about_most,
                 "{}",
                 wanted.name()
             );
@@ -1016,12 +1368,17 @@ mod tests {
 
         settings.captures.programs.insert(FILMS.to_owned(), false);
 
-        let mut sheet = Sheet::of(&settings);
+        let app = app_with(&settings, Administrator::Silent);
+        let sees = row_named(&app, &name_of(FILMS)).remove(0);
 
-        let rows = who_may_see(&mut sheet, &[], &Faces::default());
-
-        assert_eq!(rows.len(), 2);
-        assert!(rows[1].is_about(&["films".to_owned()]));
+        assert_eq!(sees.name, "Screen");
+        assert!(matches!(
+            sees.element,
+            Element::Setting {
+                before: Some(_),
+                ..
+            }
+        ));
     }
 
     fn mail_chosen() -> Permitting {
@@ -1058,26 +1415,16 @@ mod tests {
 
     #[test]
     fn a_program_chosen_is_given_or_refused_each_permission_before_it_asks() {
-        let settings = Settings::default();
+        let app = SettingsApp {
+            permitting: mail_chosen(),
+            ..app_with(&Settings::default(), Administrator::Silent)
+        };
+        let rows = row_named(&app, "Mail");
+        let has = |name: &str| rows.iter().any(|row| row.name == name);
 
-        let rows = what_each_may(
-            &mut Sheet::of(&settings),
-            &Administrator::Silent,
-            &[],
-            &Faces::default(),
-            &mail_chosen(),
-            &Notifiers::default(),
-        );
-
-        assert_eq!(rows.len(), 2 + 3 + Power::ALL.len());
-        assert!(rows[2].is_about(&["notifications".to_owned()]));
-        assert!(rows[3].is_about(&["screen".to_owned()]));
-        assert!(rows[4].is_about(&["global shortcuts".to_owned()]));
-        assert!(
-            rows[2..]
-                .iter()
-                .all(|row| row.is_about(&["mail".to_owned()]))
-        );
+        assert_eq!(rows.len(), 3 + Permission::ALL.len() + Power::ALL.len());
+        assert!(has("Notifications") && has("Screen") && has("Global shortcuts"));
+        assert!(rows.iter().all(|row| row.is_about(&["mail".to_owned()])));
 
         let mut said = Settings::default();
 
@@ -1106,7 +1453,7 @@ mod tests {
 
             assert_eq!(names, ["Mail", "org.example.Mail"]);
 
-            let row = notifying(&mail, names, &settings.notifications);
+            let row = notifying("Mail", names, &settings.notifications);
             let Element::Setting {
                 control:
                     Setting::Switch {
@@ -1144,17 +1491,10 @@ mod tests {
 
         saying_of_shortcuts(TALK, Some(false)).make(&mut settings);
 
-        let rows = what_each_may(
-            &mut Sheet::of(&settings),
-            &Administrator::Silent,
-            &[],
-            &Faces::default(),
-            &Permitting::default(),
-            &Notifiers::default(),
-        );
+        let rows = row_named(&app_with(&settings, Administrator::Silent), TALK);
 
-        assert_eq!(rows.len(), 3);
-        assert!(rows[2].is_about(&["talk".to_owned(), "global shortcuts".to_owned()]));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Global shortcuts");
 
         saying_of_shortcuts(TALK, None).make(&mut settings);
 
@@ -1162,16 +1502,22 @@ mod tests {
     }
 
     #[test]
-    fn what_the_portal_keeps_is_shown_beside_what_may_be_said_of_the_chosen_one() {
-        let rows = through_the_portal(&mail_chosen(), &Faces::default(), Hours::default());
+    fn what_the_portal_keeps_is_shown_and_not_offered_where_it_keeps_nothing() {
+        let with = SettingsApp {
+            permitting: mail_chosen(),
+            ..app_with(&Settings::default(), Administrator::Silent)
+        };
+        let talk = row_named(&with, "org.example.Talk");
+        let mut without = app_with(&Settings::default(), Administrator::Silent);
 
-        assert_eq!(rows.len(), Permission::ALL.len() + 1);
-        assert!(rows[0].is_about(&["camera".to_owned(), "mail".to_owned()]));
-        assert!(rows[Permission::ALL.len()].is_about(&["org.example.talk".to_owned()]));
-        assert!(
-            through_the_portal(&Permitting::default(), &Faces::default(), Hours::default())
-                .is_empty()
-        );
+        without.permitting = mail_chosen();
+        without.permitting.decided = None;
+
+        let camera = |rows: &[Row]| rows.iter().any(|row| row.name == "Camera");
+
+        assert!(camera(&talk) && camera(&row_named(&with, "Mail")));
+        assert!(!camera(&row_named(&without, "Mail")));
+        assert!(row_named(&without, "org.example.Talk").is_empty());
     }
 
     #[test]
@@ -1219,39 +1565,30 @@ mod tests {
         assert!(matches!(
             parts.last(),
             Some(Element::Setting {
-                control: Setting::Choice {
-                    chosen: Some(0),
-                    ..
-                },
+                control: Setting::Drops { text, .. },
                 before: Some(_),
                 ..
-            })
+            }) if text == "Allowed"
         ));
     }
 
     #[test]
     fn what_is_said_of_other_programs_is_one_of_three() {
-        let mut settings = Settings::default();
+        let Element::Setting {
+            control:
+                Setting::Drops {
+                    text,
+                    drops: Drops::Menu(menu),
+                },
+            before: Some(_),
+            ..
+        } = what_others_may(Strangers::Asked).element
+        else {
+            panic!("nothing to choose from");
+        };
 
-        settings.powers.unknown = Strangers::Asked;
-
-        let rows = what_each_may(
-            &mut Sheet::of(&settings),
-            &Administrator::Silent,
-            &[],
-            &Faces::default(),
-            &Permitting::default(),
-            &Notifiers::default(),
-        );
-
-        assert!(matches!(
-            &rows[0].element,
-            Element::Setting {
-                control: Setting::Choice { chosen: Some(1), options },
-                before: Some(_),
-                ..
-            } if options.len() == 3
-        ));
+        assert_eq!(text, "Ask");
+        assert_eq!(menu()[0].len(), 3);
     }
 
     #[test]
@@ -1263,20 +1600,20 @@ mod tests {
         saying_of(BAR, Power::Overlay, Some(false)).make(&mut settings);
         saying_of(BAR, Power::Desktops, Some(true)).make(&mut settings);
 
-        let rows = what_each_may(
-            &mut Sheet::of(&settings),
-            &ruled("ext_workspace_manager_v1", Offered::Nobody),
-            &[],
-            &Faces::default(),
-            &Permitting::default(),
-            &Notifiers::default(),
-        );
+        let administrator = ruled("ext_workspace_manager_v1", Offered::Nobody);
+        let rows = row_named(&app_with(&settings, administrator), &name_of(BAR));
+        let of = |power: Power| rows.iter().find(|row| row.name == power.name()).unwrap();
 
-        assert_eq!(rows.len(), 4);
-        assert!(rows[2].is_about(&["set by".to_owned()]));
-        assert!(!rows[3].is_about(&["set by".to_owned()]));
-        assert!(rows[2].is_about(&["bar".to_owned(), "desktops".to_owned()]));
-        assert!(rows[3].is_about(&["bar".to_owned(), "above other windows".to_owned()]));
+        assert!(of(Power::Desktops).is_about(&["set by".to_owned()]));
+        assert!(!of(Power::Overlay).is_about(&["set by".to_owned()]));
+        assert!(matches!(
+            &of(Power::Overlay).element,
+            Element::Setting {
+                control: Setting::Drops { text, .. },
+                before: Some(_),
+                ..
+            } if text == "Blocked"
+        ));
 
         saying_of(BAR, Power::Overlay, None).make(&mut settings);
         saying_of(BAR, Power::Desktops, None).make(&mut settings);

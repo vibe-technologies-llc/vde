@@ -1,33 +1,49 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use vde_config::{Afterwards, Does, Marking, PictureFile, Pictures};
-use vde_toolkit::{Element, Setting, widgets::Icon};
+use vde_toolkit::{
+    Area, Element, Ground, Menus, Setting, Shuffle, Text, Tone, Wide, in_a_card,
+    widgets::{Entry, Icon, Size},
+};
 use vde_words::common;
 
-use super::shortcuts;
+use super::{parts::Part, shortcuts};
 use crate::{
     Message, SettingsApp,
     sheet::{Change, Row, Sheet, field},
     words,
 };
 
-pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
+pub fn fill(sheet: &mut Sheet, app: &SettingsApp, part: Option<Part>) {
+    if part == Some(Part::ScreenRecording) {
+        of_recording(sheet);
+    } else {
+        of_screenshots(sheet, app);
+    }
+}
+
+fn of_screenshots(sheet: &mut Sheet, app: &SettingsApp) {
     let delays = [
         (common::none(), 0),
         (words::delay_2s(), 2),
         (words::delay_3s(), 3),
         (words::delay_5s(), 5),
         (words::delay_10s(), 10),
-    ];
+    ]
+    .map(|(name, delay)| (name.to_owned(), delay))
+    .to_vec();
 
     let keys = sheet.now(|settings| &mut settings.keys);
     let by_key = [
-        Does::Picture,
-        Does::PictureOfTheScreen,
-        Does::PictureOfTheWindow,
+        (Does::Picture, Icon::Crop),
+        (Does::PictureOfTheScreen, Icon::Screen),
+        (Does::PictureOfTheWindow, Icon::Window),
     ]
     .into_iter()
-    .map(|does| shortcuts::row_of(sheet, &keys, does))
+    .map(|(does, sign)| shortcuts::row_of(sheet, &keys, does).with_a_sign(sign))
     .collect();
     let taking = vec![
         sheet.switch(
@@ -35,7 +51,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
             words::pictures_adjust_first_about(),
             |settings| &mut settings.pictures.is_adjusted,
         ),
-        sheet.choice(words::pictures_wait_before(), "", &delays, |settings| {
+        sheet.drops(words::pictures_wait_before(), "", delays, |settings| {
             &mut settings.pictures.delay
         }),
         sheet.switch(words::pictures_with_pointer(), "", |settings| {
@@ -50,34 +66,69 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     ]
     .map(|(name, then)| (name.to_owned(), then))
     .to_vec();
-    let then = vec![
-        sheet.drops(
-            words::pictures_afterwards_what(),
-            words::pictures_afterwards_what_about(),
-            afterwards,
-            |settings| &mut settings.pictures.afterwards,
-        ),
-        folder(&app.settings.pictures),
-        names(sheet),
-        own_name(&app.settings.pictures),
-        sheet.choice(
-            words::pictures_kept_as(),
-            words::pictures_kept_as_about(),
-            &[
-                ("PNG", PictureFile::Png),
-                ("JPEG", PictureFile::Jpeg),
-                ("WebP", PictureFile::Webp),
-            ],
-            |settings| &mut settings.pictures.file,
-        ),
+    let (names, is_own_name) = names(sheet);
+
+    let mut then = vec![
+        sheet
+            .drops(
+                words::pictures_afterwards_what(),
+                words::pictures_afterwards_what_about(),
+                afterwards,
+                |settings| &mut settings.pictures.afterwards,
+            )
+            .briefly(),
         sheet.switch(
             words::pictures_tell_me(),
             words::pictures_tell_me_about(),
             |settings| &mut settings.pictures.is_told,
         ),
+        folder(&app.settings.pictures),
+        names,
     ];
+    let own_name = own_name(&app.settings.pictures);
+
+    let only_found = if is_own_name {
+        then.push(own_name);
+        Vec::new()
+    } else {
+        vec![own_name]
+    };
+
+    then.push(
+        sheet
+            .drops(
+                words::pictures_kept_as(),
+                words::pictures_kept_as_about(),
+                [
+                    ("PNG", PictureFile::Png),
+                    ("JPEG", PictureFile::Jpeg),
+                    ("WebP", PictureFile::Webp),
+                ]
+                .map(|(name, file)| (name.to_owned(), file))
+                .to_vec(),
+                |settings| &mut settings.pictures.file,
+            )
+            .briefly(),
+    );
+
+    let shown = app.settings.pictures.tools();
+
+    sheet.group("", by_key);
+    sheet.group(words::pictures_group_while(), taking);
+    sheet.group(words::pictures_group_afterwards(), then);
+
+    if !only_found.is_empty() {
+        sheet.found(words::pictures_group_afterwards(), only_found);
+    }
+
+    sheet.headed(words::pictures_group_tools(), None, tools_to_pick(&shown));
+    sheet.found(words::pictures_group_tools(), tools_of(&shown));
+}
+
+fn of_recording(sheet: &mut Sheet) {
+    let keys = sheet.now(|settings| &mut settings.keys);
+    let key = shortcuts::row_of(sheet, &keys, Does::Film).with_a_sign(Icon::Film);
     let films = vec![
-        shortcuts::row_of(sheet, &keys, Does::Film),
         sheet.switch(words::films_with_sound(), "", |settings| {
             &mut settings.films.has_the_sound
         }),
@@ -88,27 +139,38 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
             &mut settings.films.shows_the_pointer
         }),
     ];
-    let tools = tools_of(&app.settings.pictures.tools());
 
-    sheet.group(words::pictures_group_take(), by_key);
-    sheet.group(words::pictures_group_while(), taking);
-    sheet.group(words::pictures_group_afterwards(), then);
-    sheet.group(words::pictures_group_films(), films);
-    sheet.group(words::pictures_group_tools(), tools);
+    sheet.group("", vec![key]);
+    sheet.group("", films);
 }
 
-fn names(sheet: &mut Sheet) -> Row {
-    let names = [
+fn names(sheet: &mut Sheet) -> (Row, bool) {
+    const TO_BEGIN_WITH: &str = "Screenshot %Y-%m-%d %H.%M.%S";
+
+    let usual = [
         ("Screen 2026-12-30 14.45.10", Pictures::NAME),
         ("Screenshot_20261230_144510", "Screenshot_%Y%m%d_%H%M%S"),
         ("2026-12-30_14-45-10", "%Y-%m-%d_%H-%M-%S"),
-    ]
-    .map(|(name, pattern)| (name.to_owned(), pattern.to_owned()))
-    .to_vec();
+    ];
+    let now = sheet.now(|settings| &mut settings.pictures.name);
 
-    sheet.drops(words::pictures_its_name(), "", names, |settings| {
+    let is_own = usual.iter().all(|(_, pattern)| *pattern != now);
+    let own = if is_own {
+        now
+    } else {
+        TO_BEGIN_WITH.to_owned()
+    };
+    let names = usual
+        .map(|(name, pattern)| (name.to_owned(), pattern.to_owned()))
+        .into_iter()
+        .chain([(words::movement_custom().to_owned(), own)])
+        .collect();
+
+    let row = sheet.drops(words::pictures_its_name(), "", names, |settings| {
         &mut settings.pictures.name
-    })
+    });
+
+    (row, is_own)
 }
 
 fn own_name(pictures: &Pictures) -> Row {
@@ -136,24 +198,28 @@ fn folder(pictures: &Pictures) -> Row {
         || words::pictures_folder_usual().to_owned(),
         |folder| folder.display().to_string(),
     );
-    let undo = pictures
-        .folder
-        .is_some()
-        .then(|| Change::to(|settings| &mut settings.pictures.folder, None).into());
+    let usual = pictures.folder.is_some().then(|| {
+        let usual = Change::to(|settings| &mut settings.pictures.folder, None);
 
-    Row::of(
-        name,
-        &about,
-        Element::setting(
-            name,
-            &about,
-            Setting::Press {
-                text: words::choose_ellipsis().to_owned(),
-                means: Some(Message::ChooseAFolderForPictures),
-            },
-            undo,
-        ),
-    )
+        Element::icon(Icon::TurnBack, Some(usual.into())).told(words::reset())
+    });
+    let choose = in_a_card::button(
+        "folder for pictures",
+        words::choose_ellipsis(),
+        (Tone::Plain, None),
+        Some(Message::ChooseAFolderForPictures),
+    );
+
+    let parts = [
+        in_a_card::words(name, ""),
+        in_a_card::small(about.clone(), Tone::Faint),
+    ]
+    .into_iter()
+    .chain(usual)
+    .chain([choose])
+    .collect();
+
+    Row::of(name, &about, Element::apart(12, parts))
 }
 
 pub fn put_into(folder: &Path) -> Change {
@@ -162,62 +228,176 @@ pub fn put_into(folder: &Path) -> Change {
     Change::by(move |settings| settings.pictures.folder = Some(folder.clone()))
 }
 
-fn tools_of(shown: &[Marking]) -> Vec<Row> {
-    let left_out = Marking::ALL
-        .into_iter()
-        .filter(|tool| !shown.contains(tool));
+fn in_order(shown: &[Marking]) -> Vec<Marking> {
+    let mut all = Pictures {
+        tools: shown.to_vec(),
+        ..Pictures::default()
+    };
 
-    shown
-        .iter()
-        .copied()
-        .chain(left_out)
-        .map(|tool| tool_row(tool, shown))
+    for tool in Marking::ALL {
+        if !all.tools.contains(&tool) {
+            all.turn(tool);
+        }
+    }
+
+    all.tools
+}
+
+fn tools_of(shown: &[Marking]) -> Vec<Row> {
+    in_order(shown)
+        .into_iter()
+        .map(|tool| {
+            let turned = Change::by(move |settings| settings.pictures.turn(tool));
+
+            Row::of(
+                told(tool),
+                words::pictures_tool_search(),
+                Element::switch(told(tool), shown.contains(&tool), turned.into())
+                    .called(told(tool)),
+            )
+            .with_a_sign(sign_of(tool))
+        })
         .collect()
 }
 
-fn tool_row(tool: Marking, shown: &[Marking]) -> Row {
-    let name = told(tool);
-    let at = shown.iter().position(|known| *known == tool);
-    let step = |icon, by: isize| {
-        let to = at
-            .and_then(|at| at.checked_add_signed(by))
-            .filter(|to| *to < shown.len());
+fn carried(tool: Marking, to: usize) -> Change {
+    Change::by(move |settings| {
+        let mut tools = settings.pictures.tools();
 
-        Element::icon(
-            icon,
-            to.zip(at).map(|(to, at)| {
-                Change::by(move |settings| {
-                    let mut tools = settings.pictures.tools();
+        if !tools.contains(&tool) {
+            return;
+        }
 
-                    if at.max(to) < tools.len() {
-                        tools.swap(at, to);
-                        settings.pictures.tools = tools;
-                    }
-                })
-                .into()
-            }),
+        tools.retain(|known| *known != tool);
+        tools.insert(to.min(tools.len()), tool);
+        settings.pictures.tools = tools;
+    })
+}
+
+fn tools_to_pick(shown: &[Marking]) -> Element<Message> {
+    const BETWEEN: f32 = 8.0;
+    const ABOVE: f32 = 12.0;
+    const BESIDE: f32 = 14.0;
+    const BELOW: f32 = 10.0;
+
+    let chips = in_order(shown)
+        .into_iter()
+        .map(|tool| {
+            let place = shown.iter().position(|known| *known == tool);
+
+            tool_to_pick(tool, place, shown.len())
+        })
+        .collect();
+    let hint = Element::Prose(Text {
+        text: words::pictures_tools_about().to_owned(),
+        size: Size::Small,
+        tone: Tone::Faint,
+        is_bold: false,
+    });
+
+    Area {
+        ground: Ground::Card,
+        around: (BESIDE, ABOVE),
+        ..Area::of(
+            "editing tools",
+            Element::stacked(vec![
+                Element::Flowing(BETWEEN, chips),
+                Element::gap(BELOW),
+                hint,
+            ]),
         )
+    }
+    .into()
+}
+
+fn tool_to_pick(tool: Marking, place: Option<usize>, count: usize) -> Element<Message> {
+    const TALL: f32 = 32.0;
+    const BESIDE: f32 = 11.0;
+    const SIGN: f32 = 16.0;
+    const BETWEEN: u16 = 7;
+
+    let name = told(tool);
+    let tone = if place.is_some() {
+        Tone::Plain
+    } else {
+        Tone::Faint
     };
+    let ink = if place.is_some() {
+        Tone::Accent
+    } else {
+        Tone::Faint
+    };
+    let turned: Message = Change::by(move |settings| settings.pictures.turn(tool)).into();
+    let moved = |icon, text: &str, to: usize| Entry {
+        means: carried(tool, to).into(),
+        icon,
+        text: text.to_owned(),
+        about: String::new(),
+        chords: Vec::new(),
+        marked: None,
+    };
+    let moves: Vec<Entry<Message>> = place
+        .into_iter()
+        .flat_map(|place| {
+            let before =
+                (place > 0).then(|| moved(Icon::Back, words::move_left(), place.saturating_sub(1)));
+            let after =
+                (place + 1 < count).then(|| moved(Icon::Arrow, words::move_right(), place + 1));
 
-    let switch = Element::setting(
-        name,
-        "",
-        Setting::Switch {
-            is_on: at.is_some(),
-            turned: Change::by(move |settings| settings.pictures.turn(tool)).into(),
+            before.into_iter().chain(after)
+        })
+        .collect();
+    let menu: Option<Menus<Message>> =
+        (!moves.is_empty()).then(|| -> Menus<Message> { Rc::new(move || vec![moves.clone()]) });
+    let key = format!("editing tool {}", tool as u8);
+
+    let chip = Element::from(Area {
+        ground: if place.is_some() {
+            Ground::Button
+        } else {
+            Ground::Clear
         },
-        None,
-    );
+        wide: Wide::Snug,
+        around: (BESIDE, 0.0),
+        least: TALL,
+        means: Some(turned),
+        menu,
+        ..Area::of(
+            key.clone(),
+            Element::apart(
+                BETWEEN,
+                vec![
+                    in_a_card::sign_of(SIGN, sign_of(tool), ink),
+                    Element::toned(name, tone),
+                ],
+            ),
+        )
+    })
+    .called(name);
 
-    Row::of(
-        name,
-        words::pictures_tool_search(),
-        Element::row(vec![
-            step(Icon::Up, -1).told(common::move_up()),
-            step(Icon::Down, 1).told(common::move_down()),
-            switch,
-        ]),
-    )
+    if place.is_none() {
+        return chip;
+    }
+
+    chip.shuffled(key, move |shuffle| match shuffle {
+        Shuffle::To(to) => carried(tool, to).into(),
+        Shuffle::Away | Shuffle::LetGo => Message::Ready,
+    })
+}
+
+const fn sign_of(tool: Marking) -> Icon {
+    match tool {
+        Marking::Pen => Icon::Pencil,
+        Marking::Highlighter => Icon::Marker,
+        Marking::Line => Icon::Segment,
+        Marking::Arrow => Icon::Aimed,
+        Marking::Box => Icon::Maximize,
+        Marking::Ellipse => Icon::Ellipse,
+        Marking::Text => Icon::Letters,
+        Marking::Number => Icon::Numbered,
+        Marking::Pixelate => Icon::Checkers,
+        Marking::Blur => Icon::Drop,
+    }
 }
 
 fn told(tool: Marking) -> &'static str {
@@ -254,7 +434,7 @@ mod tests {
         };
         let mut sheet = Sheet::of(&settings);
 
-        fill(&mut sheet, &app);
+        fill(&mut sheet, &app, None);
 
         let crate::sheet::Body::Rows(rows) = &sheet.groups.last().unwrap().body else {
             panic!("tools are rows");

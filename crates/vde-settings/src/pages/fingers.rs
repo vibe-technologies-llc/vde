@@ -1,9 +1,9 @@
-use std::{rc::Rc, thread};
+use std::thread;
 
 use vde_password::{FingerForPolkit, Pam, People};
 use vde_status::{Enrolled, Enrolment, Finger, FingerError, Fprint, Scan, Slip, Taken};
 use vde_toolkit::{
-    Awaited, Desk, Drops, Element, Post, Setting, Tone,
+    Awaited, Desk, Element, Post, Setting, Tone, in_a_card,
     widgets::{Entry, Icon},
 };
 use vde_words::common;
@@ -41,6 +41,13 @@ struct Taking {
     of: u32,
     slip: Option<Slip>,
     _enrolment: Option<Enrolment>,
+}
+
+#[derive(Default)]
+pub struct Uses {
+    pub unlocks: Option<Row>,
+    pub signs_in: Option<Row>,
+    pub answers: Option<Row>,
 }
 
 #[derive(Default)]
@@ -194,14 +201,14 @@ impl Fingers {
     }
 }
 
-pub fn fill(sheet: &mut Sheet, fingers: &Fingers) {
+pub fn fill(sheet: &mut Sheet, fingers: &Fingers) -> Option<Uses> {
     let Some(Found {
         reader: Some(enrolled),
         polkit,
         signs_in,
     }) = &fingers.found
     else {
-        return;
+        return None;
     };
     let mut rows: Vec<Row> = enrolled
         .fingers
@@ -214,9 +221,14 @@ pub fn fill(sheet: &mut Sheet, fingers: &Fingers) {
         None => rows.extend(one_more(&enrolled.fingers)),
     }
 
-    let has_any = !enrolled.fingers.is_empty();
+    sheet.group(words::fingers_group(), rows);
 
-    if has_any {
+    if let Some(failed) = &fingers.failed {
+        sheet.free("", Element::prose(failed.clone(), Tone::Danger));
+    }
+
+    let has_any = !enrolled.fingers.is_empty();
+    let unlocks = has_any.then(|| {
         let locks_the_keyring = sheet.now(|settings| &mut settings.keyring.locks_with_the_screen);
         let about = if locks_the_keyring {
             words::fingers_open_the_lock_about_with_the_keyring()
@@ -224,35 +236,35 @@ pub fn fill(sheet: &mut Sheet, fingers: &Fingers) {
             words::fingers_open_the_lock_about()
         };
 
-        rows.push(
-            sheet.switch(words::fingers_open_the_lock(), about, |settings| {
-                &mut settings.rest.finger_opens
-            }),
-        );
-    }
+        sheet.switch(words::fingers_open_the_lock(), about, |settings| {
+            &mut settings.rest.finger_opens
+        })
+    });
+    let signs_in = signs_in
+        .filter(|is_on| has_any || *is_on)
+        .map(|is_on| for_signing_in(is_on, &fingers.signing_in));
+    let answers = (has_any || *polkit == FingerForPolkit::OnByVde)
+        .then(|| for_polkit(*polkit, &fingers.polkit))
+        .flatten();
 
-    if let Some(is_on) = signs_in.filter(|is_on| has_any || *is_on) {
-        rows.push(for_signing_in(is_on, &fingers.signing_in));
-    }
-
-    if has_any || *polkit == FingerForPolkit::OnByVde {
-        rows.extend(for_polkit(*polkit, &fingers.polkit));
-    }
-
-    sheet.group(words::fingers_group(), rows);
-
-    if let Some(failed) = &fingers.failed {
-        sheet.free("", Element::prose(failed.clone(), Tone::Danger));
-    }
+    Some(Uses {
+        unlocks,
+        signs_in,
+        answers,
+    })
 }
 
 fn known(finger: Finger) -> Row {
-    let remove = Setting::Press {
-        text: words::fingers_remove().to_owned(),
-        means: Some(Message::Fingers(Asked::Remove(finger))),
-    };
+    const BETWEEN: u16 = 12;
 
-    row(finger.name(), "", remove)
+    let remove = Message::Fingers(Asked::Remove(finger));
+    let parts = vec![
+        in_a_card::sign(Icon::Fingerprint, Tone::Faint),
+        in_a_card::words(finger.name(), ""),
+        in_a_card::taking_away(words::fingers_remove(), Some(remove)),
+    ];
+
+    Row::of(finger.name(), "", Element::apart(BETWEEN, parts))
 }
 
 fn one_more(enrolled: &[Finger]) -> Option<Row> {
@@ -270,13 +282,12 @@ fn one_more(enrolled: &[Finger]) -> Option<Row> {
         .collect();
 
     (!entries.is_empty()).then(|| {
-        row(
-            words::fingers_add(),
+        let name = words::fingers_add();
+
+        Row::of(
+            name,
             "",
-            Setting::Drops {
-                text: words::fingers_which().to_owned(),
-                drops: Drops::Menu(Rc::new(move || vec![entries.clone()])),
-            },
+            in_a_card::adding_from_a_menu("add a finger", name, vec![entries]),
         )
     })
 }
@@ -393,7 +404,7 @@ mod tests {
     use super::{Asked, Fingers, Found, fill};
     use crate::{
         Message,
-        sheet::{Body, Row, Sheet},
+        sheet::{Body, Row, Sheet, what_signs_say},
         words,
     };
 
@@ -417,7 +428,8 @@ mod tests {
     fn rows(page: &Fingers) -> Vec<Row> {
         let mut sheet = Sheet::of(&Settings::default());
 
-        fill(&mut sheet, page);
+        let uses = fill(&mut sheet, page).unwrap_or_default();
+
         sheet
             .groups
             .into_iter()
@@ -425,6 +437,9 @@ mod tests {
                 Body::Rows(rows) => rows,
                 Body::Free(_) => Vec::new(),
             })
+            .chain(uses.unlocks)
+            .chain(uses.signs_in)
+            .chain(uses.answers)
             .collect()
     }
 
@@ -463,12 +478,12 @@ mod tests {
                 words::fingers_for_questions(),
             ]
         );
+
+        let kept = rows(&one).remove(0);
+
         assert!(matches!(
-            control_of(&one, Finger::RightIndex.name()),
-            Setting::Press {
-                means: Some(Message::Fingers(Asked::Remove(Finger::RightIndex))),
-                ..
-            }
+            what_signs_say(&kept.element).as_slice(),
+            [Message::Fingers(Asked::Remove(Finger::RightIndex))]
         ));
         assert!(matches!(
             control_of(&one, words::fingers_for_questions()),

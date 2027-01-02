@@ -87,16 +87,7 @@ impl Connections {
         self.wanted_at = None;
 
         match connection {
-            Some(Connection::Sound) => {
-                let post = post.clone();
-
-                self.mixer.get_or_insert_with(|| {
-                    let post = post.clone();
-
-                    Mixer::watched(move |sound| post.send(Message::Heard(Heard::Sound(sound))))
-                });
-                self.watch_the_teeth(&post);
-            }
+            Some(Connection::Sound) => self.look_at_the_sound(post),
 
             Some(Connection::Network) => {
                 self.air.begin(post);
@@ -116,6 +107,15 @@ impl Connections {
 
             None => {}
         }
+    }
+
+    pub fn look_at_the_sound(&mut self, post: &Post<Message>) {
+        self.mixer.get_or_insert_with(|| {
+            let post = post.clone();
+
+            Mixer::watched(move |sound| post.send(Message::Heard(Heard::Sound(sound))))
+        });
+        self.watch_the_teeth(post);
     }
 
     fn watch_the_teeth(&mut self, post: &Post<Message>) -> &mut Teeth {
@@ -271,7 +271,7 @@ impl Connections {
         self.air.view(self.network.as_ref())
     }
 
-    pub fn view_of_bluetooth(&self) -> Option<Element<Message>> {
-        Some(self.teeth.as_ref()?.view())
+    pub const fn teeth(&self) -> Option<&Teeth> {
+        self.teeth.as_ref()
     }
 }

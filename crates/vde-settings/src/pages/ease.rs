@@ -2,106 +2,78 @@ use std::rc::Rc;
 
 use vde_config::{
     Colours, Does, Ease, Flash, FocusRing, Hearing, LetterSpacing, LineSpacing, MagnifierShape,
+    Settings,
 };
-use vde_toolkit::{Element, Setting, Tone, widgets::Number};
+use vde_core::Rgb;
+use vde_toolkit::{
+    Element, Setting, Tone,
+    widgets::{Number, Rect, Sketch},
+};
 
-use super::shortcuts;
+use super::{appearance, shortcuts};
 use crate::{
+    Message, SettingsApp, scenes,
     sheet::{Change, Lens, Reach, Row, Sheet},
     words,
 };
 
-pub fn fill(sheet: &mut Sheet) {
-    let keys = sheet.now(|settings| &mut settings.keys);
-    let letter_spacing = [
-        (words::speed_normal(), LetterSpacing::Usual),
-        (words::spacing_wider(), LetterSpacing::Wider),
-        (words::spacing_widest(), LetterSpacing::Widest),
-    ];
-    let line_spacing = [
-        (words::speed_normal(), LineSpacing::Usual),
-        (words::spacing_wider(), LineSpacing::Wider),
-        (words::spacing_widest(), LineSpacing::Widest),
-    ];
-    let focus_ring = [
-        (words::speed_normal(), FocusRing::Usual),
-        (words::focus_ring_heavier(), FocusRing::Heavier),
-    ];
+type Said = fn() -> &'static str;
 
-    let seeing = vec![
-        sheet.switch(
-            words::ease_screen_reader(),
-            words::ease_screen_reader_about(),
-            |settings| &mut settings.ease.reads_the_screen,
-        ),
-        shortcuts::row_of(sheet, &keys, Does::ScreenReader),
-        sheet.switch(
-            words::ease_high_contrast(),
-            words::ease_high_contrast_about(),
-            |settings| &mut settings.ease.is_in_high_contrast,
-        ),
-        sheet.choice(
-            words::ease_focus_ring(),
-            words::ease_focus_ring_about(),
-            &focus_ring,
-            |settings| &mut settings.ease.focus_ring,
-        ),
-        sheet.choice(
-            words::appearance_letter_spacing(),
-            words::appearance_letter_spacing_about(),
-            &letter_spacing,
-            |settings| &mut settings.text.letter_spacing,
-        ),
-        sheet.choice(
-            words::appearance_line_spacing(),
-            words::appearance_line_spacing_about(),
-            &line_spacing,
-            |settings| &mut settings.text.line_spacing,
-        ),
-        sheet.drops(
-            words::ease_colours(),
-            words::ease_colours_about(),
-            [
-                (words::ease_colours_as_they_are(), Colours::AsTheyAre),
-                (words::ease_colours_grey(), Colours::Grey),
-                (words::ease_colours_weak_red(), Colours::ForWeakRed),
-                (words::ease_colours_weak_green(), Colours::ForWeakGreen),
-                (words::ease_colours_weak_blue(), Colours::ForWeakBlue),
-            ]
-            .map(|(name, colours)| (name.to_owned(), colours))
-            .into(),
-            |settings| &mut settings.ease.colours,
-        ),
-        sheet.switch(
-            words::animations(),
-            words::ease_animations_about(),
-            |settings| &mut settings.motion.is_on,
-        ),
-        sheet.switch(
-            words::ease_shaken_pointer(),
-            words::ease_shaken_pointer_about(),
-            |settings| &mut settings.ease.enlarges_a_shaken_pointer,
-        ),
-    ];
+const FILTERS: [(Said, Said, Colours); 5] = [
+    (
+        words::ease_colours_as_they_are,
+        words::ease_colours_as_they_are,
+        Colours::AsTheyAre,
+    ),
+    (
+        words::ease_colours_grey,
+        words::ease_colours_grey,
+        Colours::Grey,
+    ),
+    (
+        words::ease_colours_weak_red,
+        words::ease_filter_weak_red,
+        Colours::ForWeakRed,
+    ),
+    (
+        words::ease_colours_weak_green,
+        words::ease_filter_weak_green,
+        Colours::ForWeakGreen,
+    ),
+    (
+        words::ease_colours_weak_blue,
+        words::ease_filter_weak_blue,
+        Colours::ForWeakBlue,
+    ),
+];
+
+pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
+    const BELOW: f32 = 8.0;
+
+    let keys = sheet.now(|settings| &mut settings.keys);
+    let seeing = of_seeing(sheet);
+    let filter = filter_row(sheet);
     let shape = vec![
-        sheet.drops(
-            words::ease_magnifier_view(),
-            words::ease_magnifier_view_about(),
-            [
-                (
-                    words::ease_magnifier_view_whole_screen(),
-                    MagnifierShape::WholeScreen,
-                ),
-                (words::ease_magnifier_view_lens(), MagnifierShape::Lens),
-                (
-                    words::ease_magnifier_view_part(),
-                    MagnifierShape::PartOfTheScreen,
-                ),
-            ]
-            .map(|(name, shape)| (name.to_owned(), shape))
-            .into(),
-            |settings| &mut settings.ease.magnifier.shape,
-        ),
+        sheet
+            .drops(
+                words::ease_magnifier_view(),
+                words::ease_magnifier_view_about(),
+                [
+                    (
+                        words::ease_magnifier_view_whole_screen(),
+                        MagnifierShape::WholeScreen,
+                    ),
+                    (words::ease_magnifier_view_lens(), MagnifierShape::Lens),
+                    (
+                        words::ease_magnifier_view_part(),
+                        MagnifierShape::PartOfTheScreen,
+                    ),
+                ]
+                .map(|(name, shape)| (name.to_owned(), shape))
+                .into(),
+                |settings| &mut settings.ease.magnifier.shape,
+            )
+            .briefly(),
         sheet.switch(
             words::ease_magnifier_dark(),
             words::ease_magnifier_dark_about(),
@@ -114,32 +86,120 @@ pub fn fill(sheet: &mut Sheet) {
         ),
     ];
 
-    let magnifier = shape
+    let by_key = [Does::Enlarge, Does::Reduce, Does::UsualSize]
         .into_iter()
-        .chain(
-            [Does::Enlarge, Does::Reduce, Does::UsualSize]
-                .into_iter()
-                .map(|does| shortcuts::row_of(sheet, &keys, does)),
-        )
-        .chain([told(
-            words::ease_by_the_wheel(),
-            words::ease_by_the_wheel_keys(),
-        )])
-        .collect();
-    let flash = [
-        (words::ease_flash_off(), Flash::Off),
-        (words::ease_flash_window(), Flash::Window),
-        (words::ease_flash_screen(), Flash::Screen),
+        .map(|does| shortcuts::row_of(sheet, &keys, does));
+    let magnifier = [told(
+        words::ease_by_the_wheel(),
+        words::ease_by_the_wheel_keys(),
+    )]
+    .into_iter()
+    .chain(by_key)
+    .chain(shape)
+    .collect();
+    let hearing = of_hearing(sheet);
+    let typing = of_typing(sheet);
+    let reader = vec![
+        sheet.switch(
+            words::ease_screen_reader(),
+            words::ease_screen_reader_about(),
+            |settings| &mut settings.ease.reads_the_screen,
+        ),
+        shortcuts::row_of(sheet, &keys, Does::ScreenReader),
     ];
-    let hearing = vec![
+
+    sheet.group(
+        words::ease_group_seeing(),
+        seeing.into_iter().chain(reader).collect(),
+    );
+    sheet.picture(
+        words::ease_colours(),
+        BELOW,
+        filters(app.settings.ease.colours),
+    );
+    sheet.found(words::ease_colours(), vec![filter]);
+    sheet.group(words::ease_group_magnifier(), magnifier);
+    sheet.group(words::ease_group_hearing(), hearing);
+    sheet.group(words::ease_group_typing_and_pointer(), typing);
+}
+
+fn of_seeing(sheet: &mut Sheet) -> Vec<Row> {
+    let wider = || {
+        vec![
+            (words::speed_normal().to_owned(), LetterSpacing::Usual),
+            (words::spacing_wider().to_owned(), LetterSpacing::Wider),
+            (words::spacing_widest().to_owned(), LetterSpacing::Widest),
+        ]
+    };
+    let higher = || {
+        vec![
+            (words::speed_normal().to_owned(), LineSpacing::Usual),
+            (words::spacing_wider().to_owned(), LineSpacing::Wider),
+            (words::spacing_widest().to_owned(), LineSpacing::Widest),
+        ]
+    };
+    let rings = vec![
+        (words::speed_normal().to_owned(), FocusRing::Usual),
+        (words::focus_ring_heavier().to_owned(), FocusRing::Heavier),
+    ];
+
+    vec![
+        appearance::size_row(sheet),
+        sheet.switch(
+            words::ease_high_contrast(),
+            words::ease_high_contrast_about(),
+            |settings| &mut settings.ease.is_in_high_contrast,
+        ),
+        sheet
+            .drops(
+                words::ease_focus_ring(),
+                words::ease_focus_ring_about(),
+                rings,
+                |settings| &mut settings.ease.focus_ring,
+            )
+            .briefly(),
+        sheet
+            .drops(
+                words::appearance_letter_spacing(),
+                words::appearance_letter_spacing_about(),
+                wider(),
+                |settings| &mut settings.text.letter_spacing,
+            )
+            .briefly(),
+        sheet
+            .drops(
+                words::appearance_line_spacing(),
+                words::appearance_line_spacing_about(),
+                higher(),
+                |settings| &mut settings.text.line_spacing,
+            )
+            .briefly(),
+        sheet
+            .switch(
+                words::animations(),
+                words::ease_animations_about(),
+                |settings| &mut settings.motion.is_on,
+            )
+            .briefly(),
+    ]
+}
+
+fn of_hearing(sheet: &mut Sheet) -> Vec<Row> {
+    let flash = vec![
+        (words::ease_flash_off().to_owned(), Flash::Off),
+        (words::ease_flash_window().to_owned(), Flash::Window),
+        (words::ease_flash_screen().to_owned(), Flash::Screen),
+    ];
+
+    vec![
         sheet.switch(words::ease_mono(), words::ease_mono_about(), |settings| {
             &mut settings.ease.hearing.is_mono
         }),
-        balance(sheet),
-        sheet.choice(
+        balance(sheet).briefly(),
+        sheet.drops(
             words::ease_flash(),
             words::ease_flash_about(),
-            &flash,
+            flash,
             |settings| &mut settings.ease.hearing.flash,
         ),
         sheet.switch(
@@ -147,8 +207,11 @@ pub fn fill(sheet: &mut Sheet) {
             words::ease_notices_stay_about(),
             |settings| &mut settings.ease.hearing.notices_stay,
         ),
-    ];
-    let typing = vec![
+    ]
+}
+
+fn of_typing(sheet: &mut Sheet) -> Vec<Row> {
+    vec![
         sheet.switch(
             words::ease_keys_stick(),
             words::ease_keys_stick_about(),
@@ -170,12 +233,74 @@ pub fn fill(sheet: &mut Sheet) {
             ),
             |settings| &mut settings.ease.do_keys_rest_for,
         ),
-    ];
+        sheet
+            .switch(
+                words::ease_shaken_pointer(),
+                words::ease_shaken_pointer_about(),
+                |settings| &mut settings.ease.enlarges_a_shaken_pointer,
+            )
+            .briefly(),
+    ]
+}
 
-    sheet.group(words::ease_group_seeing(), seeing);
-    sheet.group(words::ease_group_magnifier(), magnifier);
-    sheet.group(words::ease_group_hearing(), hearing);
-    sheet.group(words::ease_group_typing(), typing);
+fn filter_row(sheet: &mut Sheet) -> Row {
+    sheet.drops(
+        words::ease_colours(),
+        words::ease_colours_about(),
+        FILTERS
+            .map(|(name, _, colours)| (name().to_owned(), colours))
+            .into(),
+        |settings| &mut settings.ease.colours,
+    )
+}
+
+fn filters(now: Colours) -> Element<Message> {
+    const LEAST_WIDE: f32 = 104.0;
+    const TALL: f32 = 44.0;
+
+    let all: Vec<Element<Message>> = FILTERS
+        .into_iter()
+        .map(|(name, short, colours)| {
+            let change = Change::to(
+                |settings: &mut Settings| &mut settings.ease.colours,
+                colours,
+            );
+
+            scenes::pick(
+                short(),
+                TALL,
+                colours == now,
+                change.into(),
+                move |within, on| draw_a_filter(colours, within, on),
+            )
+            .told(name())
+        })
+        .collect();
+
+    Element::Wrapped(all.len(), LEAST_WIDE, all)
+}
+
+fn draw_a_filter(colours: Colours, within: Rect, on: &mut Sketch<'_>) {
+    let all: [u32; 4] = match colours {
+        Colours::AsTheyAre => [0xe5_737f, 0x8f_c98b, 0x8f_b5f0, 0xe0_b872],
+        Colours::Grey => [0xb9_b9bd, 0xa4_a4a8, 0x9a_9aa0, 0xc6_c6ca],
+        Colours::ForWeakRed => [0xc9_a86a, 0xb9_b06d, 0x7f_a7ef, 0xe0_c070],
+        Colours::ForWeakGreen => [0xd9_a05c, 0xc7_b57e, 0x8a_a9ee, 0xe6_c46a],
+        Colours::ForWeakBlue => [0xe8_707a, 0x79_c6c0, 0x66_bcc4, 0xea_a5a5],
+    };
+    let wide = within.width / all.len() as f32;
+
+    for (place, colour) in all.into_iter().enumerate() {
+        let left = (within.x + place as f32 * wide).round();
+        let right = (within.x + (place + 1) as f32 * wide).round();
+        let [_, red, green, blue] = colour.to_be_bytes();
+
+        on.fill(
+            Rect::new(left, within.y, right - left, within.height),
+            Rgb::new(red, green, blue),
+            0.0,
+        );
+    }
 }
 
 fn balance(sheet: &mut Sheet) -> Row {
@@ -242,20 +367,19 @@ fn waits(sheet: &mut Sheet, (name, about): (&str, &str), lens: impl Lens<u32>) -
 
 #[cfg(test)]
 mod tests {
-    use vde_config::Settings;
-
     use super::fill;
     use crate::{
+        SettingsApp,
         sheet::{Body, Sheet},
         words,
     };
 
     #[test]
     fn follow_the_keyboard_focus_is_in_the_magnifier_group_and_found_by_search() {
-        let settings = Settings::default();
-        let mut sheet = Sheet::of(&settings);
+        let app = SettingsApp::default();
+        let mut sheet = Sheet::of(&app.settings);
 
-        fill(&mut sheet);
+        fill(&mut sheet, &app);
 
         let magnifier = sheet
             .groups

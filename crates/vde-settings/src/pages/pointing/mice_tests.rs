@@ -468,8 +468,15 @@ fn search_catalogue_finds_dpi_and_report_rate_on_the_pointing_page() {
             .iter()
             .any(|item| item.page == Page::Pointing.id() && item.name == "Mouse report rate")
     );
-    assert!(app.is_found_on(Page::Pointing, &["dpi".to_owned()]));
-    assert!(app.is_found_on(Page::Pointing, &["report".to_owned(), "rate".to_owned()]));
+
+    for sought in ["dpi", "report rate"] {
+        let app = SettingsApp {
+            sought: sought.to_owned(),
+            ..SettingsApp::default()
+        };
+
+        assert!(app.finds(Page::Pointing), "{sought}");
+    }
 }
 
 #[test]

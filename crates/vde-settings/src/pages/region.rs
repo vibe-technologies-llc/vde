@@ -4,7 +4,7 @@ use jiff::ZonedDateTime;
 use vde_config::Hours;
 use vde_dates::Dates;
 use vde_status::{Asks, Region, RegionDeed, Served, region};
-use vde_toolkit::{Desk, Drops, Element, Leaf, Post, Setting, Tone};
+use vde_toolkit::{Area, Desk, Drops, Element, Ground, Leaf, Post, Setting, in_a_card};
 use vde_words::{Language, Money, Numbers, own_names};
 
 use crate::{
@@ -145,6 +145,20 @@ impl Offered {
 }
 
 impl Regions {
+    #[cfg(test)]
+    pub fn showing(said: &[&str], locales: &[&str]) -> Self {
+        Self {
+            service: Some(Some(Region {
+                said: said.iter().map(|one| (*one).to_owned()).collect(),
+            })),
+            asks: None,
+            offered: Arc::new(Offered {
+                locales: locales.iter().map(|one| (*one).to_owned()).collect(),
+                countries: BTreeMap::from([("NO".to_owned(), "Norway".to_owned())]),
+            }),
+        }
+    }
+
     pub fn look(&mut self, post: &Post<Message>) {
         if let Some(asks) = &self.asks {
             asks.looks();
@@ -245,12 +259,25 @@ fn fill_at(sheet: &mut Sheet, app: &SettingsApp, now: &ZonedDateTime) {
     let hours = sheet.now(|settings| &mut settings.time.hours);
     let is_heard = page.service.is_some();
 
+    if is_heard {
+        sheet.headed(
+            words::region(),
+            None,
+            facts((page, app.grown()), hours, now),
+        );
+    }
+
     let mut rows: Vec<Row> = Written::ALL
         .into_iter()
         .map(|written| {
             let name = written.name();
             let about = if is_heard {
                 written.example(&page.written_as(written), hours, now)
+            } else {
+                String::new()
+            };
+            let shown = if written == Written::Paper {
+                about.clone()
             } else {
                 String::new()
             };
@@ -263,7 +290,7 @@ fn fill_at(sheet: &mut Sheet, app: &SettingsApp, now: &ZonedDateTime) {
                 None => Setting::Told(String::new()),
             };
 
-            row(name, about, control)
+            row(name, (about, shown), control)
         })
         .collect();
 
@@ -274,12 +301,12 @@ fn fill_at(sheet: &mut Sheet, app: &SettingsApp, now: &ZonedDateTime) {
     });
     let first_day = row(
         words::region_first_day(),
-        words::region_first_day_about().to_owned(),
+        (words::region_first_day_about().to_owned(), String::new()),
         Setting::Told(begins.unwrap_or_default().to_owned()),
     );
 
-    rows.insert(1, first_day);
-    sheet.group(words::region(), rows);
+    rows.insert(3, first_day);
+    sheet.group(if is_heard { "" } else { words::region() }, rows);
 
     let spoken_apart = app.settings.language.filter(|language| {
         Language::CAN_BE_CHOSEN
@@ -300,14 +327,47 @@ fn fill_at(sheet: &mut Sheet, app: &SettingsApp, now: &ZonedDateTime) {
         }]);
 
     for note in notes {
-        sheet.free("", Element::prose(note, Tone::Faint));
+        sheet.note(note);
     }
 }
 
-fn row(name: &str, about: String, control: Setting<Message>) -> Row {
+fn facts((page, grown): (&Regions, f32), hours: Hours, now: &ZonedDateTime) -> Element<Message> {
+    const AMOUNT: f64 = 12_345.67;
+    const PRICE: f64 = 1_299.0;
+    const BESIDE: f32 = 16.0;
+    const ABOVE: f32 = 14.0;
+    const LEAST: f32 = 150.0;
+
+    let dates = Dates::in_the_region(&page.written_as(Written::Dates), hours);
+    let all = vec![
+        in_a_card::fact(words::clock_date(), None, dates.date(now.date())),
+        in_a_card::fact(words::clock_time(), None, dates.time(now.time())),
+        in_a_card::fact(
+            words::region_number(),
+            None,
+            Numbers::named(&page.written_as(Written::Numbers)).decimal(AMOUNT, 2),
+        ),
+        in_a_card::fact(
+            words::region_money(),
+            None,
+            Money::named(&page.written_as(Written::Money)).told(PRICE),
+        ),
+    ];
+
+    let facts = Element::Wrapped(all.len(), LEAST * grown, all);
+
+    Area {
+        ground: Ground::Card,
+        around: (BESIDE, ABOVE),
+        ..Area::of("how things are written", facts)
+    }
+    .into()
+}
+
+fn row(name: &str, (about, shown): (String, String), control: Setting<Message>) -> Row {
     let sought = format!("{about} {}", words::region_search());
 
-    Row::of(name, &sought, Element::setting(name, about, control, None))
+    Row::of(name, &sought, Element::setting(name, shown, control, None))
 }
 
 fn paper_of(locale: &str) -> &'static str {
@@ -346,6 +406,7 @@ mod tests {
     use crate::{
         SettingsApp,
         sheet::{Body, Sheet},
+        words,
     };
 
     fn app(said: Option<&[&str]>) -> SettingsApp {
@@ -380,7 +441,7 @@ mod tests {
             match group.body {
                 Body::Rows(all) => {
                     for row in all {
-                        let Element::Setting { about, control, .. } = row.element else {
+                        let Element::Setting { control, .. } = row.element else {
                             continue;
                         };
                         let text = match control {
@@ -388,7 +449,9 @@ mod tests {
                             _ => String::new(),
                         };
 
-                        rows.push((row.name, about, text));
+                        let about = row.about.strip_suffix(words::region_search()).unwrap();
+
+                        rows.push((row.name, about.trim_end().to_owned(), text));
                     }
                 }
 

@@ -1,6 +1,9 @@
-use std::{fs, thread};
+use std::{fs, rc::Rc, thread};
 
-use vde_toolkit::{Element, Post, Setting, machine};
+use vde_toolkit::{
+    Drawn, Element, Post, Setting, in_a_card, machine,
+    widgets::{Icon, Ink, Rect, Size},
+};
 use vde_words::common;
 
 use crate::{
@@ -100,10 +103,15 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     };
 
     let version = words::about_version(VERSION);
+    let of_vde = told("VDE", &version, VERSION.to_owned());
     let rows = vec![
-        told("VDE", &version, VERSION.to_owned()),
         told(words::about_system(), &about.system, about.system.clone()),
         told(words::about_kernel(), &about.kernel, about.kernel.clone()),
+        told(
+            words::about_machine(),
+            &about.machine,
+            about.machine.clone(),
+        ),
         told(
             words::about_processor(),
             &about.processor,
@@ -115,13 +123,8 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
             about.graphics.clone(),
         ),
         told(words::about_memory(), &about.memory, about.memory.clone()),
-        told(
-            words::about_machine(),
-            &about.machine,
-            about.machine.clone(),
-        ),
     ];
-    let copy = vec![Row::of(
+    let copy = Row::of(
         words::about_copy_details(),
         words::about_copy_details_about(),
         Element::setting(
@@ -133,7 +136,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
             },
             None,
         ),
-    )];
+    );
     let first_start = vec![Row::of(
         words::first_start(),
         words::first_start_about(),
@@ -148,9 +151,84 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
         ),
     )];
 
+    sheet.picture("", 8.0, sign_of_vde(version));
+    sheet.found("", vec![of_vde, copy]);
     sheet.group("", rows);
-    sheet.group("", copy);
     sheet.group("", first_start);
+}
+
+pub fn head(app: &SettingsApp) -> Element<Message> {
+    in_a_card::acting(
+        "copy details",
+        Icon::Copy,
+        words::about_copy_details(),
+        app.about.is_loaded.then_some(Message::CopyAbout),
+    )
+}
+
+fn sign_of_vde(version: String) -> Element<Message> {
+    const TALL: f32 = 168.0;
+    const ABOVE: f32 = 20.0;
+    const SIGN: f32 = 64.0;
+    const BELOW_THE_SIGN: f32 = 12.0;
+    const NAME: f32 = 28.0;
+    const LINE: f32 = 20.0;
+    const ROUND: f32 = 15.0;
+    const ACROSS: (f32, f32) = (18.0, 46.0);
+    const DOWN: (f32, f32) = (21.0, 44.0);
+    const THICK: f32 = 5.0;
+
+    Element::Drawn(Drawn {
+        wide: None,
+        tall: TALL,
+        draw: Rc::new(move |within, on| {
+            let wear = *on.wear;
+            let side = on.of(SIGN);
+            let sign = Rect::new(
+                (within.x + (within.width - side) / 2.0).round(),
+                within.y + on.of(ABOVE),
+                side,
+                side,
+            );
+            let (round, thin) = (on.of(ROUND), on.thin());
+
+            on.fill(sign, wear.raised, round);
+            on.border(sign, wear.line, round, thin);
+
+            let letter = Rect::new(
+                sign.x + on.of(ACROSS.0),
+                sign.y + on.of(DOWN.0),
+                on.of(ACROSS.1 - ACROSS.0),
+                on.of(DOWN.1 - DOWN.0),
+            );
+            let middle = letter.width / 2.0;
+
+            on.curve(letter, on.of(THICK), wear.accent, 0.0, move |along| {
+                let share = ((along - middle).abs() / middle).min(1.0);
+
+                Some(letter.y + letter.height * (1.0 - share))
+            });
+
+            let name = Rect {
+                y: sign.bottom() + on.of(BELOW_THE_SIGN),
+                height: on.of(NAME),
+                ..within
+            };
+            let below = Rect {
+                y: name.bottom(),
+                height: on.of(LINE),
+                ..within
+            };
+
+            on.middle(
+                name,
+                "VDE",
+                Ink::of(wear.text, wear.ground).sized(Size::Large).bold(),
+            );
+            on.middle(below, &version, Ink::of(wear.faint, wear.ground));
+        }),
+    })
+    .spoken("VDE")
 }
 
 fn first_line(text: &str) -> Option<String> {

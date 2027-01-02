@@ -118,6 +118,11 @@ impl Id {
 }
 
 impl WindowRules {
+    #[cfg(test)]
+    pub fn first(&self) -> Option<Id> {
+        self.ids.first().copied()
+    }
+
     pub fn follow(&mut self, rules: &[Rule]) {
         if self.followed == rules {
             return;

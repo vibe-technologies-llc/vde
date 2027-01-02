@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use vde_status::{BudPart, BudPlace, Buds, Charge, ListeningMode, Peer};
+use vde_status::{BudPart, BudPlace, Charge, ListeningMode, Peer};
 use vde_toolkit::{
     Beside, Drops, Element, Quick, Room, Row, RowEnd, Setting,
     widgets::{Entry, Icon},
@@ -56,24 +56,6 @@ pub fn rows_of<M: Clone + From<Asked> + 'static>(peer: &Peer) -> Vec<Element<M>>
         .collect()
 }
 
-pub fn card_of<M: Clone + From<Asked> + 'static>(peer: &Peer) -> Option<Element<M>> {
-    let buds = peer.buds.as_ref()?;
-    let charges = buds.charges.iter().map(|charge| {
-        let share = words::share(u32::from(charge.share));
-
-        Element::setting(
-            name_of(charge.part),
-            about(charge),
-            Setting::Told(share),
-            None,
-        )
-    });
-
-    let rows: Vec<Element<M>> = charges.chain(mode_of(peer, buds)).collect();
-
-    (!rows.is_empty()).then_some(Element::Rows(rows))
-}
-
 fn under_the_name<M>(part: Quick<M>) -> Element<M> {
     const BEFORE: f32 = 27.0;
 
@@ -87,8 +69,10 @@ fn under_the_name<M>(part: Quick<M>) -> Element<M> {
     Element::with_room(room, part.into())
 }
 
-fn mode_of<M: Clone + From<Asked> + 'static>(peer: &Peer, buds: &Buds) -> Option<Element<M>> {
+pub fn noise_control<M: Clone + From<Asked> + 'static>(peer: &Peer) -> Option<Element<M>> {
+    let buds = peer.buds.as_ref()?;
     let now = buds.mode?;
+
     let entries: Vec<Entry<M>> = buds
         .modes
         .iter()
@@ -118,7 +102,7 @@ fn choosing<M: From<Asked>>(peer: &Peer, mode: ListeningMode) -> M {
     M::from(Asked::Hear(Box::new(peer.clone()), mode))
 }
 
-fn about(charge: &Charge) -> String {
+pub fn about(charge: &Charge) -> String {
     let place = charge.place.map(|place| match place {
         BudPlace::InEar => words::in_ear(),
         BudPlace::OutOfEar => words::not_in_ear(),
@@ -133,7 +117,7 @@ fn about(charge: &Charge) -> String {
     }
 }
 
-fn name_of(part: BudPart) -> &'static str {
+pub fn name_of(part: BudPart) -> &'static str {
     match part {
         BudPart::Left => words::bud_left(),
         BudPart::Right => words::bud_right(),
@@ -156,7 +140,7 @@ mod tests {
     use vde_status::{BudPart, BudPlace, Buds, Charge, ListeningMode, Peer, Sort::Headphones};
     use vde_toolkit::{Drops, Element, Quick, RowEnd, Setting, widgets::Icon};
 
-    use super::{card_of, rows_of};
+    use super::{noise_control, rows_of};
     use crate::bluetooth::Asked;
 
     fn worn() -> Peer {
@@ -187,23 +171,21 @@ mod tests {
     fn inside<'a>(element: &'a Element<Asked>, found: &mut Vec<&'a Element<Asked>>) {
         match element {
             Element::Around(_, inner) => inside(inner, found),
-            Element::Rows(all) => all.iter().for_each(|one| inside(one, found)),
             other => found.push(other),
         }
     }
 
     #[test]
-    fn each_bud_and_the_case_say_how_full_they_are_and_where_in_both_places() {
+    fn each_bud_and_the_case_say_how_full_they_are_and_where() {
         let told = [
             ("Left", "In ear", 90),
             ("Right", "In case · Charging", 85),
             ("Case", "", 60),
         ];
-        let (rows, card) = (rows_of(&worn()), card_of(&worn()).unwrap());
-        let (mut quick, mut settings) = (Vec::new(), Vec::new());
+        let rows = rows_of(&worn());
+        let mut quick = Vec::new();
 
         rows.iter().for_each(|row| inside(row, &mut quick));
-        inside(&card, &mut settings);
 
         for (at, (name, about, share)) in told.into_iter().enumerate() {
             let Element::Quick(row) = quick[at] else {
@@ -215,29 +197,15 @@ mod tests {
 
             assert_eq!((&*row.name, &*row.about), (name, about));
             assert!(matches!(row.end, RowEnd::Charge(of) if of == share));
-
-            let Element::Setting {
-                name: called,
-                about: says,
-                control: Setting::Told(says_share),
-                ..
-            } = settings[at]
-            else {
-                panic!("no row for {name}");
-            };
-
-            assert_eq!((&**called, &**says), (name, about));
-            assert_eq!(*says_share, format!("{share} %"));
         }
     }
 
     #[test]
     fn only_the_modes_that_are_offered_can_be_chosen_and_the_one_in_use_is_marked() {
-        let (rows, card) = (rows_of(&worn()), card_of(&worn()).unwrap());
-        let (mut quick, mut settings) = (Vec::new(), Vec::new());
+        let (rows, noise) = (rows_of(&worn()), noise_control::<Asked>(&worn()));
+        let mut quick = Vec::new();
 
         rows.iter().for_each(|row| inside(row, &mut quick));
-        inside(&card, &mut settings);
 
         let offered: Vec<_> = quick
             .iter()
@@ -271,7 +239,7 @@ mod tests {
                     drops: Drops::Menu(menu),
                 },
             ..
-        }) = settings.last()
+        }) = noise
         else {
             panic!("no mode can be chosen");
         };
@@ -300,7 +268,7 @@ mod tests {
         }
 
         assert!(rows_of::<Asked>(&silent).is_empty());
-        assert!(card_of::<Asked>(&silent).is_none());
+        assert!(noise_control::<Asked>(&silent).is_none());
         assert_eq!(rows_of::<Asked>(&plain).len(), 3);
     }
 }

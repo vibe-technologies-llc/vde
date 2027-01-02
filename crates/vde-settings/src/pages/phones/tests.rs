@@ -1,3 +1,5 @@
+use std::{thread, time::Duration};
+
 use vde_config::Page;
 use vde_core::Key;
 use vde_phones_client::{CodeEnd, DeviceKey, Power, Powers, Request, State};
@@ -22,6 +24,27 @@ fn the_search_finds_the_page_by_what_people_type() {
 
         assert!(window.shown.app().0.finds(Page::Phones), "{sought}");
     }
+}
+
+#[test]
+fn a_service_that_cannot_be_watched_is_not_asked_again_and_again() {
+    const A_WHILE: Duration = Duration::from_millis(100);
+
+    let stage = Stage::with(World::running(State::default()));
+    let mut window = Window::open(stage.door());
+
+    window.until("loaded", |page| page.has_read());
+
+    thread::sleep(A_WHILE);
+    window.shown.hears_what_is_posted();
+    thread::sleep(A_WHILE);
+
+    let asked = stage.world.lock().reads;
+
+    window.shown.hears_what_is_posted();
+    thread::sleep(A_WHILE);
+
+    assert_eq!(stage.world.lock().reads, asked);
 }
 
 #[test]

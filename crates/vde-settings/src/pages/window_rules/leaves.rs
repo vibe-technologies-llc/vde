@@ -44,14 +44,6 @@ pub fn leaf(app: &SettingsApp, name: &str) -> Option<Leaf<Message>> {
     }
 }
 
-pub fn sign_of(icon: Icon) -> Pen {
-    Rc::new(move |rect, on| {
-        let wear = *on.wear;
-
-        on.icon_within(rect, rect.width / on.of(1.0), icon, wear.faint, wear.lifted);
-    })
-}
-
 pub fn picture_of(shape: OpensAs) -> Pen {
     Rc::new(move |rect, on| draw_shape(shape, rect, on))
 }

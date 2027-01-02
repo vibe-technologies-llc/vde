@@ -1,14 +1,35 @@
-use vde_config::{Corner, Notifiers};
-use vde_toolkit::{Element, Setting};
+use vde_config::{Corner, Notifiers, OfDay};
+use vde_dates::Dates;
+use vde_toolkit::{
+    Element, Setting, Stroke, Tone,
+    widgets::{Icon, Ink, Rect, Size, Sketch, mixed},
+};
 use vde_words::common;
 
 use crate::{
-    SettingsApp,
-    sheet::{Change, Reach, Row, Sheet},
+    Message, SettingsApp,
+    scenes::Scene,
+    sheet::{Change, Head, Reach, Row, Sheet, only_a_switch},
     words,
 };
 
+const NOTE: (f32, f32) = (270.0, 60.0);
+
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
+    const BELOW_THE_SCENE: f32 = 12.0;
+    const BELOW: f32 = 16.0;
+
+    sheet.picture("", BELOW_THE_SCENE, scene(app));
+    sheet.picture(
+        "",
+        BELOW,
+        Element::prose(words::notifications_click_a_corner(), Tone::Faint),
+    );
+
+    let quiet = quiet_row(sheet, app);
+
+    sheet.group("", vec![quiet]);
+
     let corners = [
         (words::corner_top_left(), Corner::TopLeft),
         (words::edge_top(), Corner::Top),
@@ -21,51 +42,42 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     .map(|(name, corner)| (name.to_owned(), corner))
     .collect();
     let mut rows = vec![
-        sheet.switch(
-            common::do_not_disturb(),
-            words::notifications_quiet_about(),
-            |settings| &mut settings.notifications.is_quiet,
-        ),
-        sheet.switch(
-            words::notifications_quiet_while_filmed(),
-            words::notifications_quiet_while_filmed_about(),
-            |settings| &mut settings.notifications.quiet_while_filmed,
-        ),
-        sheet.switch(
-            words::notifications_quiet_in_full_screen(),
-            words::notifications_quiet_in_full_screen_about(),
-            |settings| &mut settings.notifications.quiet_in_full_screen,
-        ),
-        sheet.switch(
-            words::notifications_sounds(),
-            words::notifications_sounds_about(),
-            |settings| &mut settings.notifications.sounds,
-        ),
         sheet.drops(words::place(), "", corners, |settings| {
             &mut settings.notifications.corner
         }),
-        sheet.number(
-            words::notifications_at_once(),
-            words::notifications_at_once_about(),
-            Reach {
-                least: 1,
-                most: 20,
-                step: 1.0,
-                unit: "",
-            },
-            |settings| &mut settings.notifications.at_most,
-        ),
-        sheet.number(
-            words::notifications_stay_for(),
-            words::notifications_stay_for_about(),
-            Reach {
-                least: 0,
-                most: 60,
-                step: 1.0,
-                unit: "s",
-            },
-            |settings| &mut settings.notifications.seconds,
-        ),
+        sheet
+            .number(
+                words::notifications_stay_for(),
+                words::notifications_stay_for_about(),
+                Reach {
+                    least: 0,
+                    most: 60,
+                    step: 1.0,
+                    unit: "s",
+                },
+                |settings| &mut settings.notifications.seconds,
+            )
+            .briefly(),
+        sheet
+            .number(
+                words::notifications_at_once(),
+                words::notifications_at_once_about(),
+                Reach {
+                    least: 1,
+                    most: 20,
+                    step: 1.0,
+                    unit: "",
+                },
+                |settings| &mut settings.notifications.at_most,
+            )
+            .briefly(),
+        sheet
+            .switch(
+                words::notifications_sounds(),
+                words::notifications_sounds_about(),
+                |settings| &mut settings.notifications.sounds,
+            )
+            .briefly(),
     ];
 
     if app
@@ -74,7 +86,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
         .iter()
         .any(|theme| !theme.is_the_usual())
     {
-        rows.insert(4, sound_theme_row(sheet, app));
+        rows.push(sound_theme_row(sheet, app).briefly());
     }
 
     let programs = programs_of(&app.notifiers, &app.settings.notifications.silenced);
@@ -98,6 +110,194 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
 
     sheet.group("", rows);
     sheet.group(words::programs(), by_program);
+}
+
+fn quiet_row(sheet: &mut Sheet, app: &SettingsApp) -> Row {
+    let is_quiet = app.settings.notifications.is_quiet;
+    let turned = Change::to(|settings| &mut settings.notifications.is_quiet, !is_quiet);
+
+    let switch = only_a_switch(common::do_not_disturb(), is_quiet, turned.into());
+    let rows = vec![
+        sheet
+            .switch(
+                words::notifications_quiet_while_filmed(),
+                words::notifications_quiet_while_filmed_about(),
+                |settings| &mut settings.notifications.quiet_while_filmed,
+            )
+            .shown_as(words::notifications_while_filmed())
+            .briefly(),
+        sheet
+            .switch(
+                words::notifications_quiet_in_full_screen(),
+                words::notifications_quiet_in_full_screen_about(),
+                |settings| &mut settings.notifications.quiet_in_full_screen,
+            )
+            .shown_as(words::notifications_in_full_screen()),
+    ];
+
+    Row::opening(
+        Head::of(
+            common::do_not_disturb(),
+            words::notifications_quiet_about(),
+            vec![switch],
+        )
+        .with_a_sign(Icon::Hushed),
+        app.fold("do not disturb"),
+        rows,
+    )
+}
+
+fn place_of(corner: Corner, within: Rect, size: (f32, f32), on: &Sketch<'_>) -> Rect {
+    const AWAY: f32 = 14.0;
+    const FOOT: f32 = 40.0;
+
+    let (wide, tall) = (on.of(size.0), on.of(size.1));
+    let (away, foot) = (on.of(AWAY), on.of(FOOT));
+
+    let x = match corner {
+        Corner::TopLeft | Corner::BottomLeft => within.x + away,
+        Corner::Top | Corner::Bottom => (within.x + (within.width - wide) / 2.0).round(),
+        Corner::TopRight | Corner::BottomRight => within.right() - away - wide,
+    };
+    let y = match corner {
+        Corner::TopLeft | Corner::Top | Corner::TopRight => within.y + away,
+        _ => within.bottom() - foot - tall,
+    };
+
+    Rect::new(x, y, wide, tall)
+}
+
+fn corner_at(across: f32, down: f32) -> Corner {
+    const THIRD: f32 = 1.0 / 3.0;
+
+    match (down < 0.5, across < THIRD, across > 2.0 * THIRD) {
+        (true, true, _) => Corner::TopLeft,
+        (true, _, true) => Corner::TopRight,
+        (true, ..) => Corner::Top,
+        (false, true, _) => Corner::BottomLeft,
+        (false, _, true) => Corner::BottomRight,
+        (false, ..) => Corner::Bottom,
+    }
+}
+
+fn scene(app: &SettingsApp) -> Element<Message> {
+    const TALL: f32 = 232.0;
+    const BAR: f32 = 0.56;
+    const GHOST: (f32, f32) = (190.0, 46.0);
+    const NARROW_GHOST: (f32, f32) = (110.0, 46.0);
+    const BETWEEN: f32 = 8.0;
+    const EVERY: [Corner; 6] = [
+        Corner::TopLeft,
+        Corner::Top,
+        Corner::TopRight,
+        Corner::BottomLeft,
+        Corner::Bottom,
+        Corner::BottomRight,
+    ];
+
+    let now = app.settings.notifications.corner;
+    let ghost = if app.is_narrow() { NARROW_GHOST } else { GHOST };
+    let dates = Dates::of_the_person(app.settings.time.hours);
+    let notes = [
+        (
+            app.faces.named(vde_programs::own_icons::PDF),
+            words::notifications_sample_first(),
+            words::notifications_sample_first_text(dates.time_of_day(OfDay::at(18, 4))),
+        ),
+        (
+            app.faces.named(vde_programs::own_icons::FETCH),
+            words::notifications_sample_second(),
+            words::notifications_sample_second_text().to_owned(),
+        ),
+    ];
+
+    let drawn = Scene::of(app).view(TALL, move |scene, within, on| {
+        let text = on.wear.text;
+
+        for corner in EVERY.into_iter().filter(|corner| *corner != now) {
+            let at = place_of(corner, within, ghost, on);
+            let (radius, edge) = (on.of(10.0), on.of(1.25).max(on.thin()));
+
+            on.border(at, mixed(on.wear.floor, text, 0.32), radius, edge);
+        }
+
+        let is_at_the_top = matches!(now, Corner::TopLeft | Corner::Top | Corner::TopRight);
+        let first = place_of(now, within, NOTE, on);
+
+        for (place, (face, title, text)) in notes.iter().enumerate() {
+            let away = place as f32 * (on.of(NOTE.1) + on.of(BETWEEN));
+            let at = first.moved(0.0, if is_at_the_top { away } else { -away });
+
+            draw_a_note(at, (face.as_ref(), title, text), on);
+        }
+
+        scene.bar_within(within, BAR, on);
+    });
+
+    drawn
+        .stroked(|stroke| match stroke {
+            Stroke::Begins { across, down } => Message::Change(Change::to(
+                |settings| &mut settings.notifications.corner,
+                corner_at(across, down),
+            )),
+            _ => Message::Ready,
+        })
+        .spoken(words::place())
+}
+
+fn draw_a_note(
+    at: Rect,
+    (face, title, text): (Option<&vde_core::Picture>, &str, &str),
+    on: &mut Sketch<'_>,
+) {
+    const AROUND: f32 = 12.0;
+    const FACE: f32 = 24.0;
+    const LINE: f32 = 18.0;
+
+    let wear = *on.wear;
+    let (radius, thin) = (on.of(10.0), on.thin());
+    let around = on.of(AROUND);
+    let side = on.of(FACE);
+
+    on.shade(at, on.of(18.0), 0.3);
+    on.fill(at, wear.bar, radius);
+    on.border(at, wear.line, radius, thin);
+
+    if let Some(face) = face {
+        let within = Rect {
+            x: at.x + around,
+            width: side,
+            ..at
+        };
+
+        on.picture_amid(within, side, face);
+    }
+
+    let left = at.x + 2.0 * around + side;
+    let line = Rect::new(
+        left,
+        at.y + (at.height / 2.0 - on.of(LINE)).round(),
+        at.right() - around - left,
+        on.of(LINE),
+    );
+    let below = line.moved(0.0, on.of(LINE));
+    let now = Ink::of(wear.faint, wear.bar).sized(Size::Small);
+
+    let taken = on.right(line, words::notifications_sample_now(), now);
+
+    on.left(
+        Rect {
+            width: line.width - taken - around,
+            ..line
+        },
+        title,
+        Ink::of(wear.text, wear.bar).bold(),
+    );
+    on.left(
+        below,
+        text,
+        Ink::of(mixed(wear.bar, wear.text, 0.78), wear.bar).sized(Size::Small),
+    );
 }
 
 fn sound_theme_row(sheet: &mut Sheet, app: &SettingsApp) -> Row {
@@ -153,28 +353,19 @@ fn row_of(program: String, app: &SettingsApp) -> Row {
             settings.notifications.silence(&program, !is_silenced);
         })
     };
-    let undo = is_silenced.then(|| {
-        let program = program.clone();
-
-        Change::by(move |settings| {
-            settings.notifications.silence(&program, false);
-        })
-        .into()
-    });
-
     Row::of(
         &program,
         about,
-        app.faces.beside(
+        app.faces.in_a_card_beside(
             app.shortcuts.program_called(&program),
             Element::setting(
                 &program,
-                about,
+                "",
                 Setting::Switch {
                     is_on: !is_silenced,
                     turned: turned.into(),
                 },
-                undo,
+                None,
             ),
         ),
     )
@@ -212,12 +403,13 @@ mod tests {
 
         fill(&mut sheet, &app);
 
-        let programs = match &sheet.groups[1].body {
+        let group = sheet.groups.last().unwrap();
+        let programs = match &group.body {
             Body::Rows(rows) => rows,
             Body::Free(_) => panic!("program switches must be searchable rows"),
         };
 
-        assert_eq!(sheet.groups[1].name, "Apps");
+        assert_eq!(group.name, "Apps");
         assert_eq!(programs.len(), 3);
         assert!(
             programs

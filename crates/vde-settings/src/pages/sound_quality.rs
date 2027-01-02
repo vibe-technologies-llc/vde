@@ -53,6 +53,12 @@ impl From<Asked> for Message {
     }
 }
 
+impl Asked {
+    pub const fn goes_deeper(&self) -> bool {
+        matches!(self, Self::Deeper(true))
+    }
+}
+
 impl Quality {
     pub fn take(&mut self, asked: Asked, post: &Post<Message>) -> Option<Change> {
         match asked {

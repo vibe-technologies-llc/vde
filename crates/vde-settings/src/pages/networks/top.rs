@@ -16,6 +16,7 @@ use crate::{
 };
 
 const AROUND: f32 = 12.0;
+const DOT: f32 = 32.0;
 
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     if app.connections.has_no_network_service() {
@@ -42,7 +43,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
         sheet.free("", Element::prose(why, Tone::Danger));
     }
 
-    sheet.card(words::network_more(), None, further(app, around));
+    sheet.card("", None, further(app, around));
 
     if !around.has_an_antenna {
         let told = in_a_card::small(words::network_no_adapter(), Tone::Faint);
@@ -159,7 +160,7 @@ fn details_of(used: &InUse) -> Element<Message> {
     in_a_card::button(
         format!("details of {}", used.saved.name),
         words::network_details(),
-        (Tone::Plain, Some(Icon::Right)),
+        (Tone::Plain, None),
         Some(opens(used)),
     )
 }
@@ -173,7 +174,7 @@ fn over_the_air(
     strength: u8,
     is_left: bool,
 ) -> Element<Message> {
-    const BEFORE_THE_FACTS: f32 = 48.0;
+    const BEFORE_THE_FACTS: f32 = DOT + 12.0;
     const ABOVE_THE_FACTS: f32 = 14.0;
 
     let leave = in_a_card::button(
@@ -187,7 +188,7 @@ fn over_the_air(
         (!is_left).then(|| Message::Network(network::Asked::Disconnect(Box::new(used.clone())))),
     );
     let named = vec![
-        in_a_card::dot(network::icon_of(strength), true),
+        in_a_card::dot_of(DOT, network::icon_of(strength), true),
         in_a_card::bold_words(&used.saved.name, told_about(used)),
     ];
     let pressed = vec![leave, details_of(used)];
@@ -243,7 +244,7 @@ fn by_cable_first(used: &InUse) -> Element<Message> {
     let row = Element::apart(
         12,
         vec![
-            in_a_card::dot(Icon::Cable, true),
+            in_a_card::dot_of(DOT, Icon::Cable, true),
             in_a_card::bold_words(&used.saved.name, told_about(used)),
             details_of(used),
         ],
@@ -262,7 +263,7 @@ fn by_cable_too(used: &InUse) -> Element<Message> {
         ..CardRow::of(
             format!("cable {}", used.saved.name),
             vec![
-                in_a_card::dot(Icon::Cable, false),
+                in_a_card::dot_of(DOT, Icon::Cable, false),
                 in_a_card::words(&used.saved.name, told_about(used)),
                 in_a_card::small_sign(Icon::Right, Tone::Faint),
             ],
@@ -278,7 +279,7 @@ fn without_a_cable() -> Element<Message> {
         ..CardRow::of(
             "no cable",
             vec![
-                in_a_card::dot(Icon::Cable, false),
+                in_a_card::dot_of(DOT, Icon::Cable, false),
                 in_a_card::bold_words(words::network_cable(), words::network_not_connected()),
             ],
         )
@@ -292,7 +293,10 @@ fn further(app: &SettingsApp, around: &Around) -> Vec<Row> {
 
     if around.saved.iter().any(|saved| !saved.is_active) {
         let (name, about) = (words::network_saved(), words::network_count(saved));
-        let parts = vec![in_a_card::small_sign(Icon::Right, Tone::Faint)];
+        let parts = vec![
+            in_a_card::small(about.clone(), Tone::Faint),
+            in_a_card::small_sign(Icon::Right, Tone::Faint),
+        ];
 
         let means = Message::Networks(Asked::Go(Place::Saved));
 
@@ -319,11 +323,11 @@ fn further(app: &SettingsApp, around: &Around) -> Vec<Row> {
         None => (Icon::Unshielded, Tone::Faint),
     };
 
-    let parts = used
-        .map(|standing| Element::toned(standing.told, tone))
-        .into_iter()
-        .chain([in_a_card::small_sign(Icon::Right, Tone::Faint)])
-        .collect();
+    let told = used.map_or_else(|| about.clone(), |standing| standing.told.to_owned());
+    let parts = vec![
+        in_a_card::small(told, tone),
+        in_a_card::small_sign(Icon::Right, Tone::Faint),
+    ];
 
     rows.push(deeper(
         (sign, "VPN", &about),
@@ -340,13 +344,12 @@ fn deeper(
 ) -> Row {
     let parts = [
         in_a_card::sign(sign, Tone::Faint),
-        in_a_card::words(name, about),
+        in_a_card::words(name, ""),
     ]
     .into_iter()
     .chain(ends)
     .collect();
     let row = CardRow {
-        least: CardRow::<Message>::TWO_LINES,
         named: Some(name.to_owned()),
         means: Some(means),
         ..CardRow::of(format!("to {name}"), parts)

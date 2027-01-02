@@ -1,13 +1,19 @@
 use vde_config::{Lid, WhenEmpty};
 use vde_status::PowerProfiles;
-use vde_toolkit::{Element, Setting};
+use vde_toolkit::{
+    Area, Element, Setting, Tone, Wide, in_a_card,
+    widgets::{Icon, Rect},
+};
 use vde_words::common;
 
 use crate::{
-    Message, SettingsApp,
-    sheet::{Row, Sheet},
+    Message, SettingsApp, scenes,
+    sheet::{Lens, Row, Sheet, only_the_value},
     words,
 };
+
+const SCREEN_MINUTES: [u32; 9] = [1, 2, 5, 10, 15, 30, 45, 60, 120];
+const SLEEP_MINUTES: [u32; 9] = [5, 10, 15, 20, 30, 45, 60, 90, 120];
 
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     if let Some(profiles) = app
@@ -15,24 +21,82 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
         .as_ref()
         .filter(|profiles| !profiles.offered.is_empty())
     {
-        sheet.group(words::rest_group_power(), vec![profile_row(profiles)]);
+        const BELOW: f32 = 8.0;
+
+        sheet.picture(
+            words::rest_power_profile(),
+            BELOW,
+            profiles_to_pick(profiles),
+        );
+        sheet.found(words::rest_power_profile(), vec![profile_row(profiles)]);
     }
-
-    let sleep = screen_and_sleep(sheet, app.has_a_battery);
-
-    sheet.group(words::rest_group_screen_and_sleep(), sleep);
 
     if app.has_a_battery {
-        let battery = battery(sheet, app.can_hibernate);
+        in_columns(sheet, app.is_narrow());
+    } else {
+        let sleep = of_the_sleep(sheet);
 
-        sheet.group(words::rest_group_battery(), battery);
+        sheet.group(words::rest_group_screen_and_sleep(), sleep);
     }
 
-    if app.has_a_lid {
-        let lid = lid(sheet);
+    let laptop = of_a_laptop(sheet, app);
 
-        sheet.group(words::rest_group_lid(), lid);
+    if !laptop.is_empty() {
+        sheet.group(words::rest_group_laptop(), laptop);
     }
+
+    let lock = of_the_lock(sheet);
+
+    sheet.group(words::rest_group_lock(), lock);
+}
+
+fn sign_of(profile: &str) -> Icon {
+    match profile {
+        "power-saver" => Icon::Leaf,
+        "performance" => Icon::Gauge,
+        _ => Icon::Scales,
+    }
+}
+
+fn profiles_to_pick(profiles: &PowerProfiles) -> Element<Message> {
+    const LEAST_WIDE: f32 = 120.0;
+    const TALL: f32 = 36.0;
+    const SIGN: f32 = 22.0;
+    const ABOVE: f32 = 11.0;
+    const BELOW: f32 = 10.0;
+
+    let all: Vec<Element<Message>> = profiles
+        .offered
+        .iter()
+        .map(|profile| {
+            let is_chosen = *profile == profiles.active;
+            let sign = sign_of(profile);
+
+            scenes::pick_with_room_below(
+                PowerProfiles::label_of(profile),
+                (TALL, BELOW),
+                is_chosen,
+                Message::ChooseProfile(profile.clone()),
+                move |within, on| {
+                    let ink = if is_chosen {
+                        on.wear.accent_ink
+                    } else {
+                        on.wear.faint
+                    };
+                    let behind = on.wear.ground;
+                    let at = Rect {
+                        y: within.y + on.of(ABOVE),
+                        height: on.of(SIGN),
+                        ..within
+                    };
+
+                    on.icon_within(at, SIGN, sign, ink, behind);
+                },
+            )
+        })
+        .collect();
+
+    Element::Wrapped(all.len(), LEAST_WIDE, all)
 }
 
 fn profile_row(profiles: &PowerProfiles) -> Row {
@@ -63,75 +127,124 @@ fn profile_row(profiles: &PowerProfiles) -> Row {
     )
 }
 
-fn screen_and_sleep(sheet: &mut Sheet, has_a_battery: bool) -> Vec<Row> {
-    const SCREEN_MINUTES: [u32; 9] = [1, 2, 5, 10, 15, 30, 45, 60, 120];
-    const SLEEP_MINUTES: [u32; 9] = [5, 10, 15, 20, 30, 45, 60, 90, 120];
+fn of_the_screens(sheet: &mut Sheet) -> Row {
+    sheet.drops(
+        words::rest_turn_screens_off(),
+        "",
+        minutes(&SCREEN_MINUTES),
+        |settings| &mut settings.rest.darkens_after,
+    )
+}
 
-    let mut rows = vec![
-        sheet.drops(
-            words::rest_turn_screens_off(),
-            "",
-            minutes(&SCREEN_MINUTES),
-            |settings| &mut settings.rest.darkens_after,
-        ),
-        sheet.switch(
-            words::rest_lock_when_off(),
-            words::rest_lock_when_off_about(),
-            |settings| &mut settings.rest.locks,
-        ),
-        sheet.switch(
-            words::rest_lock_when_left(),
-            words::rest_lock_when_left_about(),
-            |settings| &mut settings.rest.locks_when_left,
-        ),
-        sheet.switch(
-            words::rest_shows_what_plays(),
-            words::rest_shows_what_plays_about(),
-            |settings| &mut settings.rest.shows_what_plays,
-        ),
-    ];
+fn asleep(sheet: &mut Sheet, name: &str, lens: impl Lens<u32>) -> Row {
+    sheet.drops(name, "", minutes(&SLEEP_MINUTES), lens)
+}
 
-    if has_a_battery {
-        rows.push(sheet.drops(
-            words::rest_sleep_on_battery(),
-            "",
-            minutes(&SLEEP_MINUTES),
-            |settings| &mut settings.rest.sleeps_on_battery,
-        ));
-    }
-
-    let plugged_in = if has_a_battery {
-        words::rest_sleep_plugged_in()
-    } else {
-        words::rest_go_to_sleep()
-    };
-
-    rows.push(
-        sheet.drops(plugged_in, "", minutes(&SLEEP_MINUTES), |settings| {
+fn of_the_sleep(sheet: &mut Sheet) -> Vec<Row> {
+    vec![
+        of_the_screens(sheet),
+        asleep(sheet, words::rest_go_to_sleep(), |settings| {
             &mut settings.rest.sleeps_on_power
         }),
+    ]
+}
+
+fn in_columns(sheet: &mut Sheet, is_narrow: bool) {
+    const WIDE: f32 = 168.0;
+    const NARROW: f32 = 124.0;
+    const BETWEEN: u16 = 12;
+
+    let column = if is_narrow { NARROW } else { WIDE };
+    let in_a_column = |key: &str, inner| {
+        Element::from(Area {
+            wide: Wide::Fixed(column),
+            ..Area::of(
+                format!("column {key}"),
+                Element::apart(0, vec![Element::Spread, inner]),
+            )
+        })
+    };
+    let screens = of_the_screens(sheet);
+    let on_battery = asleep(sheet, words::rest_sleep_on_battery(), |settings| {
+        &mut settings.rest.sleeps_on_battery
+    });
+    let plugged_in = asleep(sheet, words::rest_sleep_plugged_in(), |settings| {
+        &mut settings.rest.sleeps_on_power
+    });
+
+    let head = Row::of(
+        "",
+        "",
+        Element::apart(
+            BETWEEN,
+            vec![
+                Element::Spread,
+                in_a_column(
+                    "battery",
+                    in_a_card::small(words::rest_on_battery(), Tone::Faint),
+                ),
+                in_a_column(
+                    "power",
+                    in_a_card::small(words::rest_plugged_in(), Tone::Faint),
+                ),
+            ],
+        ),
     );
+    let sleep = Row::of(
+        "",
+        "",
+        Element::apart(
+            BETWEEN,
+            vec![
+                in_a_card::words(words::rest_go_to_sleep(), ""),
+                in_a_column("sleep on battery", only_the_value(&on_battery)),
+                in_a_column("sleep plugged in", only_the_value(&plugged_in)),
+            ],
+        ),
+    );
+
+    sheet.group(
+        words::rest_group_screen_and_sleep(),
+        vec![head, screens, sleep],
+    );
+    sheet.found(
+        words::rest_group_screen_and_sleep(),
+        vec![on_battery, plugged_in],
+    );
+}
+
+fn of_a_laptop(sheet: &mut Sheet, app: &SettingsApp) -> Vec<Row> {
+    let mut rows = Vec::new();
+
+    if app.has_a_lid {
+        rows.extend(lid(sheet));
+    }
+
+    if app.has_a_battery {
+        rows.push(battery(sheet, app.can_hibernate));
+    }
+
     rows
 }
 
-fn battery(sheet: &mut Sheet, can_hibernate: bool) -> Vec<Row> {
-    let mut options = vec![(common::sleep(), WhenEmpty::Sleep)];
+fn battery(sheet: &mut Sheet, can_hibernate: bool) -> Row {
+    let mut options = vec![(common::sleep().to_owned(), WhenEmpty::Sleep)];
 
     if can_hibernate {
-        options.push((words::rest_hibernate(), WhenEmpty::Hibernate));
+        options.push((words::rest_hibernate().to_owned(), WhenEmpty::Hibernate));
     }
 
-    options.push((words::nothing(), WhenEmpty::Nothing));
+    options.push((words::nothing().to_owned(), WhenEmpty::Nothing));
 
-    vec![sheet.choice(
+    sheet.drops(
         words::rest_battery_empty(),
         words::rest_battery_empty_about(),
-        &options,
+        options,
         |settings| &mut settings.rest.when_empty,
-    )]
+    )
 }
 
-fn lid(sheet: &mut Sheet) -> Vec<Row> {
+fn lid(sheet: &mut Sheet) -> [Row; 2] {
     let actions = [
         (common::sleep(), Lid::Sleep),
         (common::lock(), Lid::Lock),
@@ -142,14 +255,38 @@ fn lid(sheet: &mut Sheet) -> Vec<Row> {
     .map(|(name, action)| (name.to_owned(), action))
     .collect();
 
-    vec![
+    [
         sheet.drops(words::rest_lid_closes(), "", actions, |settings| {
             &mut settings.rest.lid
         }),
+        sheet
+            .switch(
+                words::rest_ignore_lid_with_screen(),
+                words::rest_ignore_lid_with_screen_about(),
+                |settings| &mut settings.rest.ignores_lid_with_screen,
+            )
+            .briefly(),
+    ]
+}
+
+fn of_the_lock(sheet: &mut Sheet) -> Vec<Row> {
+    vec![
         sheet.switch(
-            words::rest_ignore_lid_with_screen(),
-            words::rest_ignore_lid_with_screen_about(),
-            |settings| &mut settings.rest.ignores_lid_with_screen,
+            words::rest_lock_when_off(),
+            words::rest_lock_when_off_about(),
+            |settings| &mut settings.rest.locks,
+        ),
+        sheet
+            .switch(
+                words::rest_shows_what_plays(),
+                words::rest_shows_what_plays_about(),
+                |settings| &mut settings.rest.shows_what_plays,
+            )
+            .briefly(),
+        sheet.switch(
+            words::rest_lock_when_left(),
+            words::rest_lock_when_left_about(),
+            |settings| &mut settings.rest.locks_when_left,
         ),
     ]
 }
@@ -181,7 +318,11 @@ mod tests {
         let mut sheet = Sheet::of(&app.settings);
 
         fill(&mut sheet, app);
-        sheet.groups.into_iter().map(|group| group.name).collect()
+
+        let mut names: Vec<String> = sheet.groups.into_iter().map(|group| group.name).collect();
+
+        names.dedup();
+        names
     }
 
     #[test]
@@ -195,7 +336,7 @@ mod tests {
 
         assert_eq!(
             group_names(&without),
-            ["Screen and sleep", "Battery", "Lid"]
+            ["Screen and sleep", "Laptop", "Lock screen"]
         );
 
         let with = SettingsApp {
@@ -208,18 +349,19 @@ mod tests {
 
         assert_eq!(
             group_names(&with),
-            ["Power", "Screen and sleep", "Battery", "Lid"]
+            ["Power profile", "Screen and sleep", "Laptop", "Lock screen"]
         );
 
         let mut sheet = Sheet::of(&with.settings);
 
         fill(&mut sheet, &with);
 
-        let Body::Rows(rows) = &sheet.groups[0].body else {
-            panic!("expected rows");
-        };
+        let is_found = sheet.groups.iter().any(|group| match &group.body {
+            Body::Rows(rows) => rows.iter().any(|row| row.is_about(&["profile".to_owned()])),
+            Body::Free(_) => false,
+        });
 
-        assert!(rows[0].is_about(&["profile".to_owned()]));
+        assert!(is_found);
     }
 
     #[test]
@@ -229,6 +371,6 @@ mod tests {
             ..SettingsApp::default()
         };
 
-        assert_eq!(group_names(&on_a_desk), ["Screen and sleep"]);
+        assert_eq!(group_names(&on_a_desk), ["Screen and sleep", "Lock screen"]);
     }
 }

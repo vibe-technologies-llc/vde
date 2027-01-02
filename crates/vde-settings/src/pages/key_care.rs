@@ -540,7 +540,7 @@ fn prints(care: &Care, prints: &[KeyPrint]) -> Vec<Row> {
             row(
                 words::fingers_add(),
                 "",
-                press(words::keys_add_button(), Asked::AddAFinger),
+                press(words::care_add_a_finger(), Asked::AddAFinger),
             )
         },
         being_taken,

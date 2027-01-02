@@ -152,7 +152,10 @@ impl Phones {
 
     pub fn take(&mut self, asked: Asked, desk: &mut Desk<Message>) {
         match asked {
-            Asked::Seen(seen) => self.sees(seen, desk),
+            Asked::Seen(seen) => {
+                self.sees(seen, desk);
+                return;
+            }
 
             Asked::ReadAgain => {
                 self.watching = None;

@@ -16,8 +16,7 @@ use vde_start::{
     name_of_a_button, name_of_a_page, name_of_a_part, name_of_a_place, place_of,
 };
 use vde_toolkit::{
-    Area, Drops, Element, Ground, Room, Setting, Shuffle, Tone,
-    in_a_card::{self, CardRow},
+    Area, Drops, Element, Ground, Setting, Shuffle, Tone, in_a_card,
     launched::Placed,
     widgets::{Entry, Icon},
 };
@@ -25,9 +24,13 @@ use vde_words::common;
 
 pub use self::arranging::{Arranging, Asked};
 use crate::{
-    Message, SettingsApp, large,
-    pages::panel::{plain_button, tile_to_add},
-    sheet::{Body, Change, Group, Reach, Row, Sheet},
+    Message, SettingsApp,
+    pages::{
+        below_a_head,
+        panel::{plain_button, tile_to_add, undo_and_reset},
+        title_of,
+    },
+    sheet::{Change, Group, Head, Reach, Row, Sheet, laid, only_a_switch},
     words,
 };
 
@@ -44,93 +47,53 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
 }
 
 pub fn page(app: &SettingsApp, marked: Option<(&str, &str)>) -> Element<Message> {
+    const BELOW_THE_PREVIEW: f32 = 12.0;
+
     let arranging = &app.start_menu;
-    let name = vde_config::Page::Start.name();
     let undo = arranging
         .can_be_undone()
         .then_some(Message::StartMenu(Asked::Undo));
+    let ends = undo_and_reset(undo, Message::StartMenu(Asked::AsAtFirst));
 
-    let head = Element::row(vec![
-        large(name).spoken(name),
-        Element::Spread,
-        plain_button(Some(Icon::Undo), common::undo(), undo),
-        plain_button(
-            None,
-            words::taskbar_as_at_first(),
-            Some(Message::StartMenu(Asked::AsAtFirst)),
-        ),
-    ]);
-    let chosen = arranging
-        .chosen
-        .as_ref()
-        .map(|chosen| of_what_is_chosen(app, chosen));
-    let hidden = what_is_hidden(app);
+    below_a_head(
+        "head of the start menu",
+        title_of(vde_config::Page::Start.name(), Some(ends)),
+        Element::stacked(vec![
+            preview::view(app),
+            Element::gap(BELOW_THE_PREVIEW),
+            laid(below_the_preview(app, marked)),
+        ]),
+    )
+}
+
+fn below_the_preview(app: &SettingsApp, marked: Option<(&str, &str)>) -> Vec<Group> {
+    const BELOW_A_HEAD: f32 = 16.0;
+
     let mut sheet = Sheet::of(&app.settings);
+
+    sheet.note(words::start_how_to_arrange());
+
+    if let Some(chosen) = &app.start_menu.chosen {
+        sheet.picture("", BELOW_A_HEAD, of_what_is_chosen(app, chosen));
+    }
+
+    if let Some(tiles) = what_is_hidden(app) {
+        sheet.picture(words::taskbar_add_items(), BELOW_A_HEAD, tiles);
+    }
 
     fill(&mut sheet, app);
 
-    let groups = sheet.groups.into_iter().map(|group| listed(group, marked));
-    let parts = [
-        head,
-        preview::view(app),
-        Element::prose(words::start_how_to_arrange(), Tone::Faint),
-    ]
-    .into_iter()
-    .chain(chosen.into_iter().flatten())
-    .chain(hidden.into_iter().flatten())
-    .chain(groups)
-    .collect();
-
-    Element::column(parts)
+    sheet
+        .groups
+        .into_iter()
+        .map(|group| match marked {
+            Some((of, name)) if of == group.name => group.with_one_marked(name),
+            _ => group,
+        })
+        .collect()
 }
 
-fn listed(group: Group, marked: Option<(&str, &str)>) -> Element<Message> {
-    let wanted = marked
-        .filter(|(name, _)| *name == group.name)
-        .map(|(_, row)| row);
-    let body = match group.body {
-        Body::Rows(rows) => Body::Rows(
-            rows.into_iter()
-                .map(|row| {
-                    if is_laid_out(&row.element) {
-                        return row;
-                    }
-
-                    Row {
-                        element: CardRow {
-                            least: if row.about.is_empty() {
-                                CardRow::<Message>::ONE_LINE
-                            } else {
-                                CardRow::<Message>::TWO_LINES
-                            },
-                            ..CardRow::of(format!("line of {}", row.name), vec![row.element])
-                        }
-                        .view(),
-                        ..row
-                    }
-                })
-                .collect(),
-        ),
-        Body::Free(element) => Body::Free(element),
-    };
-    let group = Group {
-        name: group.name,
-        body,
-        lies: vde_toolkit::sheet::Lies::InACard(None),
-    };
-
-    match wanted {
-        Some(wanted) => group.with_one_marked(wanted),
-        None => group,
-    }
-    .view()
-}
-
-const fn is_laid_out(element: &Element<Message>) -> bool {
-    matches!(element, Element::Area(area) if matches!(area.ground, Ground::Opened))
-}
-
-fn of_what_is_chosen(app: &SettingsApp, chosen: &Chosen) -> [Element<Message>; 1] {
+fn of_what_is_chosen(app: &SettingsApp, chosen: &Chosen) -> Element<Message> {
     const SIDE: f32 = 20.0;
 
     let lead = match chosen {
@@ -184,16 +147,16 @@ fn of_what_is_chosen(app: &SettingsApp, chosen: &Chosen) -> [Element<Message>; 1
         ),
     };
 
-    [Element::row(
+    Element::row(
         lead.into_iter()
             .chain([Element::Spread])
             .chain(steps.into_iter().flatten())
             .chain([end])
             .collect(),
-    )]
+    )
 }
 
-fn what_is_hidden(app: &SettingsApp) -> Option<[Element<Message>; 2]> {
+fn what_is_hidden(app: &SettingsApp) -> Option<Element<Message>> {
     const IN_A_ROW: usize = 3;
     const LEAST_WIDE: f32 = 220.0;
 
@@ -217,12 +180,7 @@ fn what_is_hidden(app: &SettingsApp) -> Option<[Element<Message>; 2]> {
         })
         .collect();
 
-    (!tiles.is_empty()).then(|| {
-        [
-            Element::label(words::taskbar_add_items()),
-            Element::Wrapped(IN_A_ROW, least_wide, tiles),
-        ]
-    })
+    (!tiles.is_empty()).then(|| Element::Wrapped(IN_A_ROW, least_wide, tiles))
 }
 
 fn of_the_menu(app: &SettingsApp, sheet: &mut Sheet) -> Vec<Row> {
@@ -257,31 +215,17 @@ fn of_the_menu(app: &SettingsApp, sheet: &mut Sheet) -> Vec<Row> {
         words::start_sidebar_about(),
         |settings| &mut settings.start.has_a_sidebar,
     );
-    let sides = app.start_menu.shows_its_sides.then(|| {
-        let length = Reach {
-            least: Start::SMALLEST,
-            most: Start::LARGEST,
-            step: 1.0,
-            unit: "px",
-        };
-
-        [
-            sheet.number(words::width(), "", length, |settings| {
-                &mut settings.start.width
-            }),
-            sheet.number(words::height(), "", length, |settings| {
-                &mut settings.start.height
-            }),
-        ]
-    });
-
-    [opens_with, super_key, position, sidebar, size(app)]
-        .into_iter()
-        .chain(sides.into_iter().flatten())
-        .collect()
+    vec![opens_with, super_key, position, sidebar, size(app, sheet)]
 }
 
-fn size(app: &SettingsApp) -> Row {
+fn size(app: &SettingsApp, sheet: &mut Sheet) -> Row {
+    const LENGTH: Reach<u32> = Reach {
+        least: Start::SMALLEST,
+        most: Start::LARGEST,
+        step: 1.0,
+        unit: "px",
+    };
+
     let start = &app.settings.start;
     let usual = Start::default();
 
@@ -294,29 +238,30 @@ fn size(app: &SettingsApp) -> Row {
         settings.start.width = usual.width;
         settings.start.height = usual.height;
     });
-    let (name, about) = (words::size(), words::start_size_about());
-    let arrow = if app.start_menu.shows_its_sides {
-        Icon::Up
-    } else {
-        Icon::Down
-    };
+    let sides = vec![
+        sheet.number(words::width(), "", LENGTH, |settings| {
+            &mut settings.start.width
+        }),
+        sheet.number(words::height(), "", LENGTH, |settings| {
+            &mut settings.start.height
+        }),
+    ];
+    let ends = vec![
+        in_a_card::small(format!("{wide} × {tall}"), Tone::Faint),
+        in_a_card::button(
+            "usual size of the start menu",
+            words::taskbar_as_at_first(),
+            (Tone::Plain, None),
+            (!is_usual).then(|| reset.into()),
+        ),
+    ];
 
-    Row::of(
-        name,
-        about,
-        row_with(vec![
-            in_a_card::words(name, about),
-            in_a_card::small(format!("{wide} × {tall}"), Tone::Faint),
-            in_a_card::button(
-                "usual size of the start menu",
-                words::taskbar_as_at_first(),
-                (Tone::Plain, None),
-                (!is_usual).then(|| reset.into()),
-            ),
-            Element::icon(arrow, Some(Message::StartMenu(Asked::TurnTheSize)))
-                .told(words::start_width_and_height()),
-        ]),
+    Row::opening(
+        Head::of(words::size(), words::start_size_about(), ends),
+        app.fold("size of the start menu"),
+        sides,
     )
+    .only_to_open()
 }
 
 fn row_with(parts: Vec<Element<Message>>) -> Element<Message> {
@@ -335,25 +280,20 @@ fn what_it_shows(app: &SettingsApp, sheet: &mut Sheet) -> Vec<Row> {
         )
     });
     let shows_most_used = start.parts.contains(&StartPart::MostUsed);
-    let most_used = most_used(shows_most_used, sheet);
+    let most_used = most_used(app, shows_most_used, sheet);
+
     pages
         .into_iter()
         .chain([most_used, recent(start), pin_an_app(app)])
         .collect()
 }
 
-fn most_used(is_on: bool, sheet: &mut Sheet) -> Row {
-    const BEFORE: f32 = 28.0;
-
+fn most_used(app: &SettingsApp, is_on: bool, sheet: &mut Sheet) -> Row {
     let part = StartPart::MostUsed;
-    let switch = switched(
-        Chosen::Part(part),
-        (icon_of_a_part(part), name_of_a_part(part)),
-        is_on,
-    );
+    let (icon, name) = (icon_of_a_part(part), name_of_a_part(part));
 
     if !is_on {
-        return switch;
+        return switched(Chosen::Part(part), (icon, name), is_on);
     }
 
     let count = sheet.number(
@@ -367,22 +307,13 @@ fn most_used(is_on: bool, sheet: &mut Sheet) -> Row {
         },
         |settings| &mut settings.start.most_used,
     );
-    let room = Room {
-        before: BEFORE,
-        ..Room::default()
-    };
+    let turned = Message::StartMenu(Asked::TakeOff(Chosen::Part(part)));
 
-    let lines = [
-        ("switch", switch.element),
-        ("number", Element::with_room(room, count.element)),
-    ]
-    .map(|(key, element)| CardRow::of(format!("{key} of the most used"), vec![element]).view());
-
-    Row {
-        element: in_a_card::opened("most used", lines.into()),
-        about: count.name,
-        ..switch
-    }
+    Row::opening(
+        Head::of(name, "", vec![only_a_switch(name, is_on, turned)]).with_a_sign(icon),
+        app.fold("most used apps"),
+        vec![count],
+    )
 }
 
 fn switched(chosen: Chosen, (icon, name): (Icon, &str), is_on: bool) -> Row {
@@ -425,16 +356,7 @@ fn recent(start: &Start) -> Row {
                 Some(Message::ForgetRecentFiles),
             )
             .told(words::start_forget_recent_about()),
-            Element::Setting {
-                name: String::new(),
-                about: String::new(),
-                control: Setting::Switch {
-                    is_on: start.recent_files,
-                    turned: turned.into(),
-                },
-                before: None,
-            }
-            .called(name),
+            only_a_switch(name, start.recent_files, turned.into()),
         ]),
     )
 }

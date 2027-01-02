@@ -1190,7 +1190,6 @@ impl Air {
             Some(form) if form.seen.is_none() => self.opened_form(is_narrow, form),
 
             _ => CardRow {
-                least: 34.0,
                 named: Some(words::join_hidden().to_owned()),
                 means: Some(M::from(Asked::JoinHidden)),
                 ..CardRow::of(

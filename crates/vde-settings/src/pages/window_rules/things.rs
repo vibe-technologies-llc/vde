@@ -63,16 +63,6 @@ impl Thing {
         Self::Refresh,
         Self::Tearing,
     ];
-    pub const CHIPS: [Self; 8] = [
-        Self::Desktop,
-        Self::OnTop,
-        Self::Size,
-        Self::Place,
-        Self::Screen,
-        Self::OpensAs,
-        Self::SeeThrough,
-        Self::TitleBar,
-    ];
 
     pub const fn of(group: Group) -> &'static [Self] {
         match group {

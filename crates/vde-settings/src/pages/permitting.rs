@@ -68,7 +68,11 @@ impl Permitting {
                 self.used = used;
             }
 
-            Asked::Choose(key) => self.chosen = Some(key),
+            Asked::Choose(key) => {
+                self.chosen = Some(key);
+                desk.leave_the_leaf();
+            }
+
             Asked::Heard(Served::Now(decided)) => self.decided = decided,
 
             Asked::Heard(Served::Answered(_, outcome)) => {

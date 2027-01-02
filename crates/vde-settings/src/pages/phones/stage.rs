@@ -20,6 +20,7 @@ pub struct World {
     pub state: State,
     pub picked_files: Vec<PathBuf>,
     pub requests: Vec<Request>,
+    pub reads: u32,
 }
 
 pub struct Stage {
@@ -152,6 +153,7 @@ impl World {
             },
             picked_files: vec![PathBuf::from("/tmp/sample.pdf")],
             requests: Vec::new(),
+            reads: 0,
         }
     }
 
@@ -161,6 +163,7 @@ impl World {
             state: State::default(),
             picked_files: Vec::new(),
             requests: Vec::new(),
+            reads: 0,
         }
     }
 
@@ -248,7 +251,9 @@ impl Stage {
 
         Door::through(
             move || {
-                let guard = read_world.lock();
+                let mut guard = read_world.lock();
+
+                guard.reads += 1;
 
                 if guard.running {
                     Ok(guard.state.clone())

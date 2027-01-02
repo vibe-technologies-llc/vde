@@ -6,13 +6,14 @@ use vde_config::{
 use vde_core::{Chord, Holding};
 use vde_programs::Entry;
 use vde_toolkit::{
-    Drops, Element, Setting, Tone,
+    Drops, Element, Setting, Tone, in_a_card,
     widgets::{self, Icon, Question, keys_in_words},
 };
 use vde_words::common;
 
 use crate::{
     Message, SettingsApp,
+    pages::parts::Part,
     sheet::{Change, Row, Sheet},
     words,
 };
@@ -30,15 +31,6 @@ enum Group {
 }
 
 impl Group {
-    const ALL: [Self; 6] = [
-        Self::Windows,
-        Self::Desktops,
-        Self::Programs,
-        Self::Pictures,
-        Self::Media,
-        Self::Magnifier,
-    ];
-
     fn name(self) -> &'static str {
         match self {
             Self::Windows => words::group_windows(),
@@ -274,10 +266,51 @@ pub fn called<'a>(programs: &'a [Entry], name: &str) -> Option<&'a Entry> {
         .or_else(|| vde_programs::of_a_window(programs, name))
 }
 
-pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
+pub fn fill(sheet: &mut Sheet, app: &SettingsApp, part: Option<Part>) {
     let keys = sheet.now(|settings| &mut settings.keys);
 
-    sheet.group(words::shortcuts_group_own(), own(&keys, app));
+    match part {
+        Some(Part::OwnKeys) => of_ones_own(sheet, app, &keys),
+        Some(Part::FixedKeys) => sheet.group("", the_fixed()),
+        Some(Part::DesktopKeys) => of_a_group(sheet, Group::Desktops, &keys),
+        Some(Part::AppKeys) => of_a_group(sheet, Group::Programs, &keys),
+        Some(Part::ScreenshotKeys) => of_a_group(sheet, Group::Pictures, &keys),
+        Some(Part::MediaKeys) => of_a_group(sheet, Group::Media, &keys),
+        Some(Part::MagnifierKeys) => of_a_group(sheet, Group::Magnifier, &keys),
+        _ => of_a_group(sheet, Group::Windows, &keys),
+    }
+
+    if part != Some(Part::FixedKeys) {
+        sheet.note(words::shortcuts_how_to());
+    }
+}
+
+pub fn head() -> Element<Message> {
+    in_a_card::acting(
+        "add a shortcut",
+        Icon::Plus,
+        words::shortcuts_add(),
+        Message::Part(Part::OwnKeys),
+    )
+    .raises(PROGRAM)
+}
+
+const fn is_about_snapping(does: Does) -> bool {
+    matches!(
+        does,
+        Does::StepLeft
+            | Does::StepRight
+            | Does::StepUp
+            | Does::StepDown
+            | Does::SendLeft
+            | Does::SendRight
+            | Does::SendUp
+            | Does::SendDown
+    )
+}
+
+fn of_ones_own(sheet: &mut Sheet, app: &SettingsApp, keys: &Bindings) {
+    sheet.group("", own(keys, app));
 
     for (program, asked) in &keys.asked {
         let rows = asked
@@ -287,57 +320,79 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
 
         sheet.group(app.shortcuts.name_of_a_window(program), rows);
     }
+}
 
-    for group in Group::ALL {
-        let mut rows: Vec<Row> = Vec::new();
+fn of_a_group(sheet: &mut Sheet, group: Group, keys: &Bindings) {
+    let mut before: Vec<Row> = Vec::new();
 
-        if group == Group::Desktops {
-            rows.extend(
-                Numbered::ALL
-                    .into_iter()
-                    .filter(|numbered| *numbered != Numbered::Button)
-                    .map(|numbered| with_a_number(&keys, numbered)),
-            );
-        }
+    if group == Group::Programs {
+        let alone = [
+            (words::shortcuts_start_menu(), SuperAlone::Menu),
+            (words::shortcuts_all_windows(), SuperAlone::AllWindows),
+            (words::nothing(), SuperAlone::Nothing),
+        ]
+        .map(|(name, alone)| (name.to_owned(), alone))
+        .to_vec();
 
-        if group == Group::Desktops {
-            rows.push(sheet.choice(
-                words::shortcuts_super_scroll(),
-                "",
-                &[
-                    (words::shortcuts_scroll_magnifies(), SuperScroll::Magnifies),
-                    (words::shortcuts_scroll_desktops(), SuperScroll::Desktops),
-                ],
-                |settings| &mut settings.keys.super_scroll,
-            ));
-        }
-
-        if group == Group::Programs {
-            let alone = [
-                (words::shortcuts_start_menu(), SuperAlone::Menu),
-                (words::shortcuts_all_windows(), SuperAlone::AllWindows),
-                (words::nothing(), SuperAlone::Nothing),
-            ];
-
-            rows.push(sheet.choice(
-                words::shortcuts_super_alone_opens(),
-                "",
-                &alone,
-                |settings| &mut settings.keys.super_alone,
-            ));
-            rows.push(with_a_number(&keys, Numbered::Button));
-        }
-
-        rows.extend(
-            Does::ALL
-                .into_iter()
-                .filter(|does| told(*does).0 == group)
-                .map(|does| row_of(sheet, &keys, does)),
-        );
-        sheet.group(group.name(), rows);
+        before.push(sheet.drops(
+            words::shortcuts_super_alone_opens(),
+            "",
+            alone,
+            |settings| &mut settings.keys.super_alone,
+        ));
+        before.push(with_a_number(keys, Numbered::Button));
     }
 
-    let fixed = Fixed::ALL
+    let does: Vec<Does> = Does::ALL
+        .into_iter()
+        .filter(|does| told(*does).0 == group)
+        .collect();
+    let (snaps, others): (Vec<Does>, Vec<Does>) =
+        does.into_iter().partition(|does| is_about_snapping(*does));
+
+    before.extend(others.into_iter().map(|does| row_of(sheet, keys, does)));
+    sheet.group("", before);
+
+    if group == Group::Windows {
+        let are_arranged = sheet.now(|settings| &mut settings.windows.are_arranged);
+        let name = if are_arranged {
+            words::shortcuts_focus_and_move()
+        } else {
+            words::shortcuts_snap_and_move()
+        };
+        let rows = snaps
+            .into_iter()
+            .map(|does| row_of(sheet, keys, does))
+            .collect();
+
+        sheet.group(name, rows);
+    }
+
+    if group == Group::Desktops {
+        let wheel = [
+            (words::shortcuts_scroll_magnifies(), SuperScroll::Magnifies),
+            (words::shortcuts_scroll_desktops(), SuperScroll::Desktops),
+        ]
+        .map(|(name, scroll)| (name.to_owned(), scroll))
+        .to_vec();
+        let numbers = Numbered::ALL
+            .into_iter()
+            .filter(|numbered| *numbered != Numbered::Button)
+            .map(|numbered| with_a_number(keys, numbered))
+            .collect::<Vec<_>>();
+        let scroll = sheet.drops(words::shortcuts_super_scroll(), "", wheel, |settings| {
+            &mut settings.keys.super_scroll
+        });
+
+        sheet.group(
+            words::shortcuts_numbers_and_wheel(),
+            numbers.into_iter().chain([scroll]).collect(),
+        );
+    }
+}
+
+fn the_fixed() -> Vec<Row> {
+    Fixed::ALL
         .into_iter()
         .map(|fixed| {
             let (does, by) = told_of_the_fixed(fixed);
@@ -345,16 +400,13 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
             Row::of(
                 does,
                 by,
-                Element::row(vec![
-                    Element::text(does),
-                    Element::Spread,
-                    Element::toned(by, Tone::Faint),
-                ]),
+                Element::apart(
+                    12,
+                    vec![in_a_card::words(does, ""), Element::toned(by, Tone::Faint)],
+                ),
             )
         })
-        .collect();
-
-    sheet.group(words::shortcuts_group_fixed(), fixed);
+        .collect()
 }
 
 pub fn row_of(sheet: &mut Sheet, keys: &Bindings, does: Does) -> Row {
@@ -377,6 +429,8 @@ fn back_to_the_usual(does: Does) -> Change {
 }
 
 fn own(keys: &Bindings, app: &SettingsApp) -> Vec<Row> {
+    const BETWEEN: u16 = 12;
+
     let SettingsApp {
         shortcuts, faces, ..
     } = app;
@@ -398,31 +452,24 @@ fn own(keys: &Bindings, app: &SettingsApp) -> Vec<Row> {
             struck: Rc::new(move |chord| Message::Strike(struck.clone(), chord)),
         };
 
+        let parts = vec![
+            Element::setting(name.clone(), about, chords, None),
+            in_a_card::taking_away(words::take_it_away(), Some(Message::Bind(wanted, None))),
+        ];
+
         Row::of(
             &name,
             command,
-            faces.beside(
+            faces.in_a_card_beside(
                 shortcuts.program_begun_by(command),
-                Element::row(vec![
-                    Element::setting(name.clone(), about, chords, None),
-                    Element::icon(Icon::Trash, Some(Message::Bind(wanted, None)))
-                        .told(words::take_it_away()),
-                ]),
+                Element::apart(BETWEEN, parts),
             ),
         )
     };
     let add = Row::of(
         words::shortcuts_add(),
         words::shortcuts_add_search(),
-        Element::setting(
-            words::shortcuts_add(),
-            words::shortcuts_add_about(),
-            Setting::Drops {
-                text: words::choose().to_owned(),
-                drops: Drops::Leaf(PROGRAM),
-            },
-            None,
-        ),
+        in_a_card::adding("add a shortcut", words::shortcuts_add(), PROGRAM),
     );
 
     keys.programs
@@ -451,13 +498,15 @@ fn asked_for(program: &str, id: &str, asked: &AskedFor, app: &SettingsApp) -> Ro
     Row::of(
         &asked.about,
         "",
-        app.faces.beside(
+        app.faces.in_a_card_beside(
             entry,
-            Element::row(vec![
-                Element::setting(asked.about.clone(), "", chords, None),
-                Element::icon(Icon::Trash, Some(forget.into()))
-                    .told(words::shortcuts_forget_asked()),
-            ]),
+            Element::apart(
+                12,
+                vec![
+                    Element::setting(asked.about.clone(), "", chords, None),
+                    in_a_card::taking_away(words::shortcuts_forget_asked(), Some(forget.into())),
+                ],
+            ),
         ),
     )
 }

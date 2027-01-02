@@ -568,13 +568,12 @@ fn repeat_setting_row(entry: &Macro) -> Row {
     let title = words::macros_repeat();
     let current = said::repeat_name(entry.repeat);
 
-    let button = in_a_card::button(
+    let button = value_that_opens(
         "macros repeat choice",
         current,
-        (Tone::Plain, Some(Icon::Down)),
-        Some(message(Asked::OpenRepeat)),
-    )
-    .raises(REPEAT_LEAF);
+        message(Asked::OpenRepeat),
+        REPEAT_LEAF,
+    );
 
     let row = CardRow {
         least: CardRow::<Message>::ONE_LINE,
@@ -592,13 +591,12 @@ fn programs_setting_row(entry: &Macro, app: &SettingsApp) -> Row {
     let title = words::macros_active_in();
     let current = said::programs_summary(&entry.programs, app);
 
-    let button = in_a_card::button(
+    let button = value_that_opens(
         "macros programs choice",
         &current,
-        (Tone::Plain, Some(Icon::Down)),
-        Some(message(Asked::OpenPrograms)),
-    )
-    .raises(PROGRAMS_LEAF);
+        message(Asked::OpenPrograms),
+        PROGRAMS_LEAF,
+    );
 
     let row = CardRow {
         least: CardRow::<Message>::ONE_LINE,
@@ -610,6 +608,43 @@ fn programs_setting_row(entry: &Macro, app: &SettingsApp) -> Row {
     };
 
     Row::of(title, &current, row.view())
+}
+
+fn value_that_opens(
+    key: &str,
+    value: &str,
+    means: Message,
+    leaf: &'static str,
+) -> Element<Message> {
+    const AROUND: f32 = 8.0;
+
+    let value = Element::from(Area {
+        ground: Ground::Clear,
+        wide: Wide::Snug,
+        around: (AROUND, 0.0),
+        least: 28.0,
+        means: Some(means),
+        ..Area::of(
+            key,
+            Element::apart(
+                6,
+                vec![
+                    Element::text(value),
+                    in_a_card::sign_of(12.0, Icon::Down, Tone::Faint),
+                ],
+            ),
+        )
+    })
+    .called(value)
+    .raises(leaf);
+
+    Element::with_room(
+        Room {
+            after: -AROUND,
+            ..Room::default()
+        },
+        value,
+    )
 }
 
 fn add_step_button(key: &str, text: &str, means: Option<Message>) -> Element<Message> {
@@ -750,13 +785,10 @@ impl StepRow {
             );
         }
 
-        parts.push(
-            Element::icon(
-                Icon::Trash,
-                (!is_recording).then(|| message(Asked::RemoveStep(index))),
-            )
-            .told(words::macros_step_remove()),
-        );
+        parts.push(in_a_card::taking_away(
+            words::macros_step_remove(),
+            (!is_recording).then(|| message(Asked::RemoveStep(index))),
+        ));
 
         let mut menu_items = Vec::new();
 

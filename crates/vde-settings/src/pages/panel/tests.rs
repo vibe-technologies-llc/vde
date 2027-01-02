@@ -289,6 +289,45 @@ fn what_was_right_clicked_in_the_bar_is_chosen_as_the_page_opens() {
 }
 
 #[test]
+fn what_the_search_finds_leads_to_its_item_and_its_tab() {
+    let mut page = a_page();
+
+    for (row, tab, chosen) in [
+        ("Items\tClock", Tab::Items, Some(Chosen::Item(Part::Time))),
+        ("\tPosition", Tab::Place, Some(Chosen::Item(Part::Time))),
+        (
+            "Desktops\tShow as",
+            Tab::Items,
+            Some(Chosen::Item(Part::Desks)),
+        ),
+        (
+            "\tLock taskbar",
+            Tab::Place,
+            Some(Chosen::Item(Part::Desks)),
+        ),
+    ] {
+        page.says(Message::ShowOnPage(Page::Panel, row.to_owned()));
+
+        assert_eq!(page.app().taskbar.tab, tab, "{row}");
+        assert_eq!(page.app().taskbar.chosen, chosen, "{row}");
+    }
+}
+
+#[test]
+fn an_item_is_taken_off_and_brought_back_from_what_the_search_finds() {
+    let mut page = a_page();
+
+    says(&mut page, Asked::TakeOff(Part::Desks));
+    page.says(Message::Seek("desktops".to_owned()));
+
+    assert!(has(&mut page, name_of(Part::Desks)));
+
+    says(&mut page, Asked::Bring(Part::Desks));
+
+    assert!(saved(&page).contains(&Part::Desks));
+}
+
+#[test]
 fn every_icon_there_is_or_was_has_a_row_in_the_order_of_the_taskbar() {
     let remembered = |id: &str, name: &str| Remembered {
         seen: SeenIcon {

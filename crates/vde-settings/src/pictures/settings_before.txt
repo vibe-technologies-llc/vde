@@ -1,0 +1,504 @@
+About||CPU
+About||Copy details
+About||GPU
+About||Kernel
+About||Memory
+About||Model
+About||System
+About||VDE
+About||Welcome setup
+Accessibility|Hearing|Balance
+Accessibility|Hearing|Keep notifications on screen
+Accessibility|Hearing|Mono audio
+Accessibility|Hearing|Visual alerts
+Accessibility|Magnifier|Invert brightness
+Accessibility|Magnifier|Reset zoom
+Accessibility|Magnifier|View
+Accessibility|Magnifier|Zoom in
+Accessibility|Magnifier|Zoom out
+Accessibility|Magnifier|Zoom with the mouse wheel or touchpad
+Accessibility|Typing|Bounce keys
+Accessibility|Typing|Slow keys
+Accessibility|Typing|Sticky keys
+Accessibility|Vision|Animations
+Accessibility|Vision|Color filter
+Accessibility|Vision|Focus outline
+Accessibility|Vision|High contrast
+Accessibility|Vision|Letter spacing
+Accessibility|Vision|Line spacing
+Accessibility|Vision|Screen reader
+Accessibility|Vision|Shake to find the pointer
+Accessibility|Vision|Toggle screen reader
+Animations|Desktops|Duration
+Animations|Desktops|Switching
+Animations|Menus and search|Duration
+Animations|Menus and search|Opening and closing
+Animations|Notifications and the taskbar|Duration
+Animations|Notifications and the taskbar|Showing and hiding
+Animations|Windows|Duration
+Animations|Windows|Opening and closing
+Animations|Windows|Resize animation
+Animations||Animations
+Animations||Custom speed
+Animations||Speed
+Animations||Style
+Appearance|Apply to|Menus
+Appearance|Apply to|Notifications
+Appearance|Apply to|Search, clipboard and emoji
+Appearance|Apply to|Start menu and taskbar panels
+Appearance|Apply to|Taskbar
+Appearance|Text|Focus outline
+Appearance|Text|Font
+Appearance|Text|Font size
+Appearance|Text|Letter spacing
+Appearance|Text|Line spacing
+Appearance|Text|Monospace font
+Appearance|Text|Monospace font size
+Appearance||Accent color
+Appearance||All icons
+Appearance||App icon in title bar
+Appearance||Apply theme to other apps
+Appearance||Background blur
+Appearance||Change automatically
+Appearance||Dark mode from
+Appearance||Display
+Appearance||Folder color
+Appearance||Light mode from
+Appearance||Noise
+Appearance||Pointer
+Appearance||Pointer size
+Appearance||Scaling
+Appearance||Strength
+Appearance||Title bar buttons
+Appearance||Title bar height
+Appearance||Transparency
+Date and time|Format|Time format
+Date and time||Current time
+Date and time||Date
+Date and time||Set date and time
+Date and time||Set time automatically
+Date and time||Time
+Date and time||Time zone
+Default programs||Archives
+Default programs||Email
+Default programs||Folders
+Default programs||Images
+Default programs||Music
+Default programs||PDF documents
+Default programs||Task manager
+Default programs||Terminal
+Default programs||Text files
+Default programs||Torrents
+Default programs||Videos
+Default programs||Web browser
+Keyboard|Clipboard|Clipboard history
+Keyboard|Clipboard|Paste on selection
+Keyboard|Key repeat|Repeat delay
+Keyboard|Key repeat|Repeat speed
+Keyboard|Layouts|Add layout
+Keyboard|Layouts|Shortcut to switch layouts
+Keyboard|Layouts|no
+Keyboard|Layouts|us
+Keyboard|Special keys|Caps Lock key acts as
+Keyboard|Special keys|Compose key
+Keyboard|Special keys|Num Lock on at startup
+Language|Formats|Currency
+Language|Formats|Date and time format
+Language|Formats|First day of the week
+Language|Formats|Number format
+Language|Formats|Paper size
+Mouse and touchpad|Meridian Medium|Area height
+Mouse and touchpad|Meridian Medium|Area width
+Mouse and touchpad|Meridian Medium|Keep aspect ratio
+Mouse and touchpad|Meridian Medium|Lower pen button
+Mouse and touchpad|Meridian Medium|Map to display
+Mouse and touchpad|Meridian Medium|Third pen button
+Mouse and touchpad|Meridian Medium|Tip feel
+Mouse and touchpad|Meridian Medium|Tip pressure
+Mouse and touchpad|Meridian Medium|Upper pen button
+Mouse and touchpad|Mouse|Left-handed
+Mouse and touchpad|Mouse|Natural scrolling
+Mouse and touchpad|Mouse|Pointer acceleration
+Mouse and touchpad|Mouse|Pointer speed
+Mouse and touchpad|Mouse|Scroll with the middle button
+Mouse and touchpad|Mouse|Scrolling speed
+Mouse and touchpad|Touchpad|Disable while typing
+Mouse and touchpad|Touchpad|Natural scrolling
+Mouse and touchpad|Touchpad|Pointer acceleration
+Mouse and touchpad|Touchpad|Pointer speed
+Mouse and touchpad|Touchpad|Right-click
+Mouse and touchpad|Touchpad|Scrolling speed
+Mouse and touchpad|Touchpad|Tap and drag
+Mouse and touchpad|Touchpad|Tap to click
+Mouse and touchpad|Touchpad|Touchpad
+Mouse and touchpad|Touchscreen|Map to display
+Network|More|Saved networks
+Network|More|VPN
+Notifications|Apps|No app has sent a notification yet
+Notifications||Do not disturb
+Notifications||Do not disturb in full screen
+Notifications||Do not disturb while sharing the screen
+Notifications||Duration
+Notifications||Notification sounds
+Notifications||Position
+Notifications||Visible at once
+Panel|Items|Apps
+Panel|Items|Clipboard
+Panel|Items|Clock
+Panel|Items|Date
+Panel|Items|Desktops
+Panel|Items|Keep screen on
+Panel|Items|Keyboard layout
+Panel|Items|Search
+Panel|Items|Second spacer
+Panel|Items|Separator
+Panel|Items|Show all windows
+Panel|Items|Show desktop
+Panel|Items|Spacer
+Panel|Items|Start button
+Panel|Items|System tray
+Panel|Position|Custom size
+Panel|Position|Display
+Panel|Position|Dodge windows
+Panel|Position|Floating
+Panel|Position|Hide automatically
+Panel|Position|Lock taskbar
+Panel|Position|Position
+Panel|Position|Show on all displays
+Panel|Position|Size
+Panel|System tray icons|Battery and power
+Panel|System tray icons|Bluetooth
+Panel|System tray icons|Clipboard
+Panel|System tray icons|Cloud folder
+Panel|System tray icons|Jukebox with a very long name that goes on and on and on
+Panel|System tray icons|Media player
+Panel|System tray icons|Microphone in use
+Panel|System tray icons|Network
+Panel|System tray icons|Notifications
+Panel|System tray icons|Parley
+Panel|System tray icons|Removable drives
+Panel|System tray icons|Screen stays on
+Panel|System tray icons|Sound
+Panel|Windows|Group windows by app
+Panel|Windows|Window previews on hover
+Panel|Windows|Windows
+People|Other users|Guest
+People|Other users|Mathis
+People||Add user
+People||Automatic login
+People||Full name
+People||Password
+People||Picture
+Phones and PCs||Fairphone 5
+Phones and PCs||Studio PC
+Power and lock|Battery|When the battery is critically low
+Power and lock|Lid|Ignore the lid with an external display
+Power and lock|Lid|When the lid closes
+Power and lock|Power|Power profile
+Power and lock|Screen and sleep|Lock when switching to another console
+Power and lock|Screen and sleep|Lock when the screen turns off
+Power and lock|Screen and sleep|Media controls on the lock screen
+Power and lock|Screen and sleep|Sleep on battery
+Power and lock|Screen and sleep|Sleep when plugged in
+Power and lock|Screen and sleep|Turn off screen
+Printers|Nearby printers|Looking for printers…
+Printers||Add by address
+Printers||Attic
+Printers||Hall
+Printers||Study
+Screenshots|After capturing|Custom file name
+Screenshots|After capturing|Default action
+Screenshots|After capturing|File format
+Screenshots|After capturing|File name
+Screenshots|After capturing|Folder
+Screenshots|After capturing|Show notification
+Screenshots|Capture options|Delay
+Screenshots|Capture options|Edit before capturing
+Screenshots|Capture options|Include mouse pointer
+Screenshots|Capture|Active window
+Screenshots|Capture|Full screen
+Screenshots|Capture|Select area
+Screenshots|Editing tools|Arrow
+Screenshots|Editing tools|Blur
+Screenshots|Editing tools|Ellipse
+Screenshots|Editing tools|Highlighter
+Screenshots|Editing tools|Line
+Screenshots|Editing tools|Number
+Screenshots|Editing tools|Pen
+Screenshots|Editing tools|Pixelate
+Screenshots|Editing tools|Rectangle
+Screenshots|Editing tools|Text
+Screenshots|Screen recording|Include mouse pointer
+Screenshots|Screen recording|Record computer audio
+Screenshots|Screen recording|Record microphone
+Screenshots|Screen recording|Start or stop screen recording
+Screens|Display 1 · Built-in display (eDP-1)|Enabled
+Screens|Display 1 · Built-in display (eDP-1)|Main display
+Screens|Display 1 · Built-in display (eDP-1)|Mode
+Screens|Display 1 · Built-in display (eDP-1)|Orientation
+Screens|Display 1 · Built-in display (eDP-1)|Refresh rate
+Screens|Display 1 · Built-in display (eDP-1)|Resolution
+Screens|Display 1 · Built-in display (eDP-1)|Scale
+Screens|Gaming and color|Allow tearing in games
+Screens|Gaming and color|Color correction
+Screens|Gaming and color|Color profile
+Screens|Gaming and color|White point
+Screens|Night light|Color temperature
+Screens|Night light|From
+Screens|Night light|Night light
+Screens|Night light|Schedule
+Screens|Night light|Until
+Screens||X11 app scaling
+Security|App permissions|Act as an input method
+Security|App permissions|Add app
+Security|App permissions|All other apps
+Security|App permissions|Capture system shortcuts
+Security|App permissions|Change display settings
+Security|App permissions|Control keyboard and mouse
+Security|App permissions|Control windows of other apps
+Security|App permissions|Global shortcuts
+Security|App permissions|Keep the screen on
+Security|App permissions|Lock and move the pointer
+Security|App permissions|Lock the screen
+Security|App permissions|Notifications
+Security|App permissions|Read and change the clipboard in the background
+Security|App permissions|Screen
+Security|App permissions|See all open windows
+Security|App permissions|See and switch desktops
+Security|App permissions|Show content above other windows
+Security|App permissions|Use a VR headset and see the screen
+Security|Desktop interfaces|Clipboard access in the background
+Security|Desktop interfaces|Clipboard access in the background (legacy)
+Security|Desktop interfaces|Color correction
+Security|Desktop interfaces|Desktops
+Security|Desktop interfaces|Display configuration
+Security|Desktop interfaces|Display power
+Security|Desktop interfaces|Input methods
+Security|Desktop interfaces|Panels and overlays
+Security|Desktop interfaces|Screen capture
+Security|Desktop interfaces|Screen capture (legacy)
+Security|Desktop interfaces|Screen capture sources: screens
+Security|Desktop interfaces|Screen capture sources: windows
+Security|Desktop interfaces|Screen lock
+Security|Desktop interfaces|VR headsets
+Security|Desktop interfaces|Virtual keyboard
+Security|Desktop interfaces|Virtual pointer
+Security|Desktop interfaces|Window control
+Security|Desktop interfaces|Window list
+Security|Fingerprint|Add fingerprint
+Security|Fingerprint|Left thumb
+Security|Fingerprint|Right index finger
+Security|Fingerprint|Sign in with your fingerprint
+Security|Fingerprint|Unlock the screen with your fingerprint
+Security|Fingerprint|Use your fingerprint for password prompts
+Security|Screen sharing|Ask first
+Security|Security keys|Add security key
+Security|Security keys|Blue key
+Security|Security keys|PIN, passkeys and fingerprints
+Security|Security keys|Sign in with a security key
+Security|Security keys|Use a security key for administrator prompts
+Security||Background blur
+Security||Background blur (KDE)
+Security||Camera
+Security||Capture system shortcuts
+Security||Color encoding
+Security||Color management and HDR
+Security||Content type
+Security||Dialogs
+Security||Display positions
+Security||Drag tabs out of windows
+Security||Drawing tablets
+Security||Explicit sync
+Security||Fractional scaling
+Security||Frame queue (FIFO)
+Security||Frame timing
+Security||Idle detection
+Security||Keep screen on
+Security||Location
+Security||Lock pointer
+Security||Maps
+Security||Microphone
+Security||Middle-click paste
+Security||Move pointer
+Security||Parley
+Security||Pointer shapes
+Security||Presentation time
+Security||Raw mouse movement
+Security||Restore windows
+Security||Run in background
+Security||Scaled content
+Security||Server-side title bars
+Security||Set wallpaper
+Security||Share window handle
+Security||Solid colors
+Security||System bell
+Security||Tearing
+Security||Text input
+Security||Touchpad gestures
+Security||Transparency
+Security||Use shared window handle
+Security||Window activation
+Security||Window icons
+Shortcuts|Apps|Clipboard
+Shortcuts|Apps|Emoji and symbols
+Shortcuts|Apps|Files
+Shortcuts|Apps|Lock
+Shortcuts|Apps|Open taskbar app
+Shortcuts|Apps|Search
+Shortcuts|Apps|Second display
+Shortcuts|Apps|Settings
+Shortcuts|Apps|Super key opens
+Shortcuts|Apps|Task manager
+Shortcuts|Apps|Terminal
+Shortcuts|Apps|Toggle screen reader
+Shortcuts|Custom|Add shortcut
+Shortcuts|Desktops|Move window to desktop
+Shortcuts|Desktops|Move window to next desktop
+Shortcuts|Desktops|Move window to previous desktop
+Shortcuts|Desktops|Next desktop
+Shortcuts|Desktops|Previous desktop
+Shortcuts|Desktops|Show all windows
+Shortcuts|Desktops|Show desktop
+Shortcuts|Desktops|Super + mouse wheel
+Shortcuts|Desktops|Switch to desktop
+Shortcuts|Desktops|Toggle tiling
+Shortcuts|Fixed|End session
+Shortcuts|Fixed|Release captured keyboard
+Shortcuts|Fixed|Switch to text console
+Shortcuts|Magnifier|Reset zoom
+Shortcuts|Magnifier|Zoom in
+Shortcuts|Magnifier|Zoom out
+Shortcuts|Screenshots|Active window
+Shortcuts|Screenshots|Full screen
+Shortcuts|Screenshots|Select area
+Shortcuts|Screenshots|Start or stop screen recording
+Shortcuts|Sound, brightness and media|Brightness down
+Shortcuts|Sound, brightness and media|Brightness up
+Shortcuts|Sound, brightness and media|Mute
+Shortcuts|Sound, brightness and media|Mute microphone
+Shortcuts|Sound, brightness and media|Next
+Shortcuts|Sound, brightness and media|Play or pause
+Shortcuts|Sound, brightness and media|Previous
+Shortcuts|Sound, brightness and media|Stop
+Shortcuts|Sound, brightness and media|Volume down
+Shortcuts|Sound, brightness and media|Volume up
+Shortcuts|Windows|Change split direction
+Shortcuts|Windows|Close
+Shortcuts|Windows|Focus window above
+Shortcuts|Windows|Focus window below
+Shortcuts|Windows|Focus window on the left
+Shortcuts|Windows|Focus window on the right
+Shortcuts|Windows|Maximize or restore
+Shortcuts|Windows|Maximize or snap to top quarter
+Shortcuts|Windows|Minimize
+Shortcuts|Windows|Move to display above
+Shortcuts|Windows|Move to display below
+Shortcuts|Windows|Move to display on the left
+Shortcuts|Windows|Move to display on the right
+Shortcuts|Windows|Move window down
+Shortcuts|Windows|Move window left
+Shortcuts|Windows|Move window right
+Shortcuts|Windows|Move window up
+Shortcuts|Windows|Restore or snap to bottom quarter
+Shortcuts|Windows|Send to back
+Shortcuts|Windows|Snap left
+Shortcuts|Windows|Snap right
+Shortcuts|Windows|Switch windows
+Shortcuts|Windows|Switch windows (reverse)
+Shortcuts|Windows|Switch windows of one app
+Shortcuts|Windows|Switch windows of one app (reverse)
+Shortcuts|Windows|Toggle always on top
+Shortcuts|Windows|Toggle floating
+Shortcuts|Windows|Toggle full screen
+Sound|Apps|Films
+Sound|Apps|Parley
+Sound|Apps|Tidepool
+Sound|Input|Podcast microphone
+Sound|Input|Webcam
+Sound|Output|Aurora Buds
+Sound|Output|Kitchen speaker
+Sound|Output|Living room screen
+Sound|Output|Studio DAC
+Sound|Output|Studio controller
+Sound||Audio quality for all devices
+Start menu|Buttons at the bottom|Lock
+Start menu|Buttons at the bottom|Log out
+Start menu|Buttons at the bottom|Settings
+Start menu|Folders|Desktop
+Start menu|Folders|Documents
+Start menu|Folders|Downloads
+Start menu|Folders|Home
+Start menu|Folders|Music
+Start menu|Folders|Pictures
+Start menu|Folders|Settings
+Start menu|Folders|Videos
+Start menu|Menu|Layout
+Start menu|Menu|Most used
+Start menu|Menu|Show most used apps
+Start menu|Menu|Super key opens
+Start menu|Recent files|Clear recent files
+Start menu|Recent files|Show recent files
+Start menu|Size|Height
+Start menu|Size|Width
+Start-up programs|Desktop components|Clipboard history
+Start-up programs|Desktop components|Drive health monitoring
+Start-up programs|Desktop components|Keyring
+Start-up programs|Desktop components|Notifications
+Start-up programs|Desktop components|Phones and PCs
+Start-up programs|Desktop components|Search
+Start-up programs|Desktop components|Taskbar
+Start-up programs|Desktop components|Wallpaper
+Start-up programs|Desktop components|X11 apps
+Start-up programs||Restore apps after login
+System security|Apps|App debugging (ptrace)
+System security|Apps|BPF for apps
+System security|Apps|Crash dumps of privileged apps
+System security|Apps|Performance monitoring (perf)
+System security|Apps|User namespaces
+System security|Kernel access|Kernel addresses
+System security|Kernel access|Kernel log
+System security|Kernel access|Kernel replacement (kexec)
+System security|Kernel access|Magic SysRq key
+System security|Memory|Clear memory when allocated
+System security|Memory|Clear memory when freed
+System security|Network|ICMP redirects
+System security|Network|Reverse path filter
+System security|Network|SYN cookies
+System security|Network|Source routing
+System security|Processor|IOMMU
+System security|Processor|Indirect branch tracking
+System security|Processor|Processor vulnerabilities
+System security|Processor|Shadow stacks
+System security|Processor|Spectre variant 2
+System security|Shared folders|Protected files and pipes
+System security|Shared folders|Protected links
+System security|Startup and kernel|Kernel lockdown
+System security|Startup and kernel|Secure Boot
+System security|Startup and kernel|Security modules
+System security|Startup and kernel|Signed kernel modules
+System security||Reset to system defaults
+Windows|Desktops|Follow moved windows
+Windows|Desktops|Number of desktops
+Windows|Desktops|Separate desktops for each display
+Windows|Focus|Dim inactive windows
+Windows|Focus|Focus delay
+Windows|Focus|Raise focused window
+Windows|Focus|Window focus
+Windows|Hot corners|Bottom left
+Windows|Hot corners|Bottom right
+Windows|Hot corners|Top left
+Windows|Hot corners|Top right
+Windows|Tiling|Fade inactive windows
+Windows|Tiling|Gap between windows
+Windows|Tiling|Highlight active window
+Windows|Tiling|Rounded corners
+Windows|Tiling|Style
+Windows|Tiling|Tile windows automatically
+Windows|Tiling|Title bars
+Windows|Title bars of floating windows|App icon in title bar
+Windows|Title bars of floating windows|Title bar buttons
+Windows|Title bars of floating windows|Title bar height
+Windows|Title bars|App icon in title bar
+Windows|Title bars|Title bar buttons
+Windows|Title bars|Title bar height
+Windows|Window switcher|Alt+Tab style

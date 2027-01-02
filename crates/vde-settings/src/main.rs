@@ -3,6 +3,7 @@ mod catalogue;
 mod colour_profiles;
 mod error;
 mod faces;
+mod finding;
 mod first_start;
 mod installed;
 mod keeping;
@@ -12,6 +13,7 @@ mod password;
 #[cfg(test)]
 mod pictures;
 mod places;
+mod scenes;
 mod second_screen;
 mod sheet;
 mod window_picker;
@@ -34,7 +36,7 @@ use vde_config::{
     profiles_folder,
 };
 use vde_connections::{bluetooth, network, sound};
-use vde_core::{Chord, Key, Modifiers, Picture, Size, is_found_in};
+use vde_core::{Chord, Key, Modifiers, Picture, Size};
 use vde_dates::Place;
 use vde_input::PluggedIn;
 use vde_programs::{Dress, SoundTheme, own_icons};
@@ -43,10 +45,10 @@ use vde_taskbar::Chosen;
 use vde_theme::{Accent, Appearance, Theme};
 use vde_toolkit::{
     Alone, App, Aside, AskedAgain, Command, Desk, Dialog, Element, Frame, Heeded, Input, Item,
-    Leaf, Mixer, MixerPart, Post, Resting, Spot, Started, Steer, Stepping, Stroke, Text, Tone,
-    Visited,
+    Leaf, Mixer, MixerPart, Post, Resting, Room, Spot, Started, Steer, Stepping, Stroke, Text,
+    Tone, Typing, Visited,
     render::Fonts,
-    widgets::{self, Measure, Rect},
+    widgets::{self, Icon, Measure, Rect},
 };
 use vde_words::common;
 use vde_work::{Asked, Choosing, OneSetting, Rule, Sort};
@@ -55,30 +57,34 @@ use crate::{
     colour_profiles::{Checked, Refused},
     error::{Error, Result},
     faces::{Faces, Painted},
+    finding::Finding,
     pages::{
         about::About,
         accent,
-        appearance::{self, Packs, Part, Walls, Wanted as Listed},
+        appearance::{self, Packs, Walls},
         beginning::{self, Beginning},
-        connection_of,
+        below_a_head, connection_of,
         connections::{Connection, Connections, Heard},
         date_and_time::{self, DateAndTime},
         defaults::{self, Defaults},
-        depth_of,
+        depth_of, fill,
         fingers::{self, Fingers},
         gamepad::{self, GamepadPage},
         head_of, icon_of, key_care, keyboard,
         macros::{self, MacrosPage},
+        name_of_a_group,
         networks::{self, Networks},
         panel::{self, Remembered},
+        parts::{self, Part, Parts},
         people::{self, People},
         permitting::{self, Permitting},
         phones::{self, Phones},
-        picker, pointing,
+        picker,
+        pointing::{self, Grip},
         printers::{self, Printers},
         region::{self, Regions, Written},
         screens::{self, Known, Screens},
-        security_keys, sheet_of,
+        security, security_keys, sheets_of,
         shortcuts::{self, Shortcuts, Struck, Wanted},
         sound::{Level, Levels, Side, to_measure},
         sound_quality::{self, Quality},
@@ -87,7 +93,7 @@ use crate::{
         times::Moment,
         window_rules::{self, WindowRules},
     },
-    sheet::{Body, Change, Group, Sheet},
+    sheet::{Change, Fold, Group, Sheet, laid, laid_with_a_part},
     writing::{Write, end, writing},
 };
 
@@ -110,8 +116,13 @@ pub struct SettingsApp {
     visited: Visited<Page>,
     marked: Option<String>,
     shown_first: String,
-    part: Part,
+    parts: Parts,
+    unfolded: Vec<String>,
+    played: u64,
+    tried_keys: String,
+    grip: Option<Grip>,
     sought: String,
+    finding: Finding,
     sought_in_the_leaf: String,
     beginning: Beginning,
     defaults: Defaults,
@@ -170,10 +181,17 @@ pub struct SettingsApp {
 #[derive(Clone, Debug)]
 pub enum Message {
     Turn(Page),
+    ShowOnPage(Page, String),
+    ShowTheFirst,
     Step(Stepping),
     Taskbar(panel::Asked),
     StartMenu(start::Asked),
     Part(Part),
+    Fold(String),
+    Unfold(Vec<String>),
+    PlayTheAnimation,
+    KeysTried(String),
+    Area(String, Stroke),
     Widen(Option<f32>),
     Seek(String),
     SeekInTheLeaf(String),
@@ -495,6 +513,11 @@ impl SettingsApp {
     }
 
     fn step(&mut self, stepping: Stepping, desk: &mut Desk<Message>) {
+        if stepping == Stepping::Back && self.is_searching() {
+            self.end_the_search(desk);
+            return;
+        }
+
         let back = self.goes_back().filter(|_| stepping == Stepping::Back);
 
         if let Some(back) = back {
@@ -537,10 +560,9 @@ impl SettingsApp {
 
         self.page = page;
         self.marked = None;
-
-        if !self.finds(page) {
-            self.sought.clear();
-        }
+        self.sought.clear();
+        self.unfolded.clear();
+        self.tried_keys.clear();
 
         match page {
             Page::Beginning => self.beginning.look(&desk.post()),
@@ -599,6 +621,7 @@ impl SettingsApp {
 
     fn measure_the_levels(&mut self, post: &Post<Message>) {
         let is_wanted = self.page == Page::Sound
+            && !self.is_searching()
             && !self.is_out_of_sight
             && !self.quality.is_deeper()
             && self.connections.can_measure();
@@ -612,7 +635,7 @@ impl SettingsApp {
     }
 
     pub fn is_narrow(&self) -> bool {
-        const BESIDE_THE_PAGE: f32 = 72.0;
+        const BESIDE_THE_PAGE: f32 = 48.0;
         const USUAL_SIDEBAR: f32 = 236.0;
         const NARROWER_THAN: f32 = 440.0;
 
@@ -625,6 +648,10 @@ impl SettingsApp {
         let size = self.settings.text.size.max(1.0) as f32;
 
         self.window_rules.room.0 > 0.0 && page < NARROWER_THAN * size
+    }
+
+    fn grown(&self) -> f32 {
+        self.settings.text.share().max(1.0) as f32
     }
 
     fn goes_back(&self) -> Option<Message> {
@@ -657,14 +684,11 @@ impl SettingsApp {
         let window = said.next().filter(|window| !window.is_empty());
 
         if let Some(page) = Page::named(page) {
-            self.sought.clear();
             self.turn_to(page, desk);
         }
 
         if let Some(marked) = marked {
-            self.marked = Some(marked.to_owned());
-            self.turn_to_the_part_of(marked);
-            desk.bring_into_view(sheet::MARKED);
+            self.mark(marked, desk);
         }
 
         if let Some(window) = window
@@ -688,68 +712,120 @@ impl SettingsApp {
         }
     }
 
-    fn turn_to_the_part_of(&mut self, marked: &str) {
-        let Some((of, name)) = marked.split_once('\t') else {
+    fn mark(&mut self, marked: &str, desk: &mut Desk<Message>) {
+        let (of, name) = marked.split_once('\t').unwrap_or(("", marked));
+
+        let sheets = sheets_of(self.page, self);
+        let lies_in = |part: Option<Part>, group: &Group, is_named: &dyn Fn(&str) -> bool| {
+            let fold = group.fold_over(name).map(|fold| fold.key.clone());
+            let named = name_of_a_group(&group.name, part);
+
+            (is_named(named) && group.has_a_row(name)).then(|| (part, named.to_owned(), fold))
+        };
+
+        let found = |is_named: &dyn Fn(&str) -> bool| {
+            sheets.iter().find_map(|(part, sheet)| {
+                sheet
+                    .groups
+                    .iter()
+                    .find_map(|group| lies_in(*part, group, is_named))
+            })
+        };
+        let Some((part, group, fold)) = found(&|group| group == of).or_else(|| found(&|_| true))
+        else {
             return;
         };
 
         if self.page == Page::Panel
-            && let Some((tab, chosen)) = panel::place_with(self, of, name)
+            && let Some((tab, chosen)) = panel::place_with(self, &group, name)
         {
             self.taskbar.tab = tab;
             self.taskbar.chosen = chosen.or_else(|| self.taskbar.chosen.take());
         }
 
-        if self.page == Page::Appearance
-            && let Some(part) =
-                appearance::part_with(self, |group, row| group == of && row.name == name)
+        self.marked = Some(format!("{group}\t{name}"));
+
+        if let Some(part) = part {
+            self.parts.choose(part);
+        }
+
+        if let Some(fold) = fold
+            && !self.unfolded.contains(&fold)
         {
-            self.part = part;
+            self.unfolded.push(fold);
+        }
+
+        desk.bring_into_view(sheet::MARKED);
+    }
+
+    fn draw_the_area(&mut self, tablet: String, stroke: Stroke, desk: &mut Desk<Message>) {
+        let kept = self
+            .settings
+            .tablets
+            .get(&tablet)
+            .cloned()
+            .unwrap_or_default();
+
+        match stroke {
+            Stroke::Begins { across, down } => {
+                self.grip = pointing::grip_at(&kept, across, down);
+            }
+
+            Stroke::Goes { across, down } => {
+                if let Some(grip) = self.grip {
+                    let change = pointing::area_drawn(tablet, &kept, grip, (across, down));
+
+                    self.change(&change, desk);
+                }
+            }
+
+            Stroke::Over { .. } => {}
+            Stroke::Ends => self.grip = None,
         }
     }
 
     fn turn_the_part(&mut self, part: Part) {
-        self.part = part;
+        self.parts.choose(part);
         self.marked = None;
+    }
+
+    pub fn fold(&self, key: &str) -> Fold {
+        Fold {
+            key: key.to_owned(),
+            is_open: self.unfolded.iter().any(|open| open == key),
+            turned: Message::Fold(key.to_owned()),
+        }
+    }
+
+    fn turn_the_fold(&mut self, key: String) {
+        match self.unfolded.iter().position(|open| *open == key) {
+            Some(place) => {
+                self.unfolded.remove(place);
+            }
+
+            None => self.unfolded.push(key),
+        }
     }
 
     fn all_single_settings(&self) -> Vec<OneSetting> {
         let of_a_page = |page: Page| {
-            sheet_of(page, self)
-                .groups
+            sheets_of(page, self)
                 .into_iter()
-                .flat_map(move |group| {
-                    let rows = match group.body {
-                        Body::Rows(rows) => rows,
-                        Body::Free(_) => Vec::new(),
-                    };
+                .flat_map(move |(part, sheet)| {
+                    sheet.groups.into_iter().flat_map(move |group| {
+                        let named = name_of_a_group(&group.name, part).to_owned();
 
-                    rows.into_iter()
-                        .filter(|row| !row.name.is_empty())
-                        .map(move |row| OneSetting {
+                        group.every_row().into_iter().map(move |row| OneSetting {
                             page: page.id().to_owned(),
-                            group: group.name.clone(),
+                            group: named.clone(),
                             name: row.name,
                             about: row.about,
                         })
+                    })
                 })
         };
 
-        let mut listed: Vec<OneSetting> = Page::all().flat_map(of_a_page).collect();
-
-        listed.push(OneSetting {
-            page: Page::Pointing.id().to_owned(),
-            group: words::pointing_mouse().to_owned(),
-            name: words::pointing_dpi_search_dpi().to_owned(),
-            about: words::pointing_dpi_search_dpi_about().to_owned(),
-        });
-        listed.push(OneSetting {
-            page: Page::Pointing.id().to_owned(),
-            group: words::pointing_mouse().to_owned(),
-            name: words::pointing_dpi_search_rate().to_owned(),
-            about: words::pointing_dpi_search_rate_about().to_owned(),
-        });
-        listed
+        Page::all().flat_map(of_a_page).collect()
     }
 
     fn look_at_the_wallpaper(&mut self, desk: &Desk<Message>) {
@@ -766,42 +842,33 @@ impl SettingsApp {
     }
 
     fn aside(&self) -> Element<Message> {
-        const BESIDE_A_NAME: f32 = 11.0;
-        const ABOVE_A_NAME: f32 = 12.0;
         const BELOW_THE_SEARCH: f32 = 4.0;
 
-        let search = sheet::search(
-            "sought",
-            &self.sought,
-            words::search_settings(),
-            Message::Seek,
-        );
-        let listed = self.pages_listed();
-        let mut parts = Vec::new();
+        let search = Element::Typing(Typing {
+            icon: Some(Icon::Search),
+            takes_the_keys: true,
+            entered: Some(Message::ShowTheFirst),
+            ..sheet::field(
+                "sought",
+                &self.sought,
+                words::search_settings(),
+                Message::Seek,
+            )
+        });
+        let shown = (!self.is_searching()).then_some(self.page);
+        let parts = Page::GROUPS
+            .into_iter()
+            .flat_map(|(name, pages)| {
+                let spots = pages.iter().map(move |page| {
+                    Element::Spot(Spot {
+                        is_chosen: Some(*page) == shown,
+                        ..Spot::of(icon_of(*page), page.name(), Message::Turn(*page))
+                    })
+                });
 
-        for (name, pages) in Page::GROUPS {
-            let mut shown = pages.iter().filter(|page| listed.contains(page)).peekable();
-
-            if shown.peek().is_none() {
-                continue;
-            }
-
-            parts.push(Element::heading_of_a_side(name()));
-            parts.extend(shown.map(|page| {
-                Element::Spot(Spot {
-                    is_chosen: *page == self.page,
-                    ..Spot::of(icon_of(*page), page.name(), Message::Turn(*page))
-                })
-            }));
-        }
-
-        if parts.is_empty() {
-            parts.push(Element::around(
-                BESIDE_A_NAME,
-                ABOVE_A_NAME,
-                Element::prose(words::nothing_is_called_that(), Tone::Faint),
-            ));
-        }
+                std::iter::once(Element::heading_of_a_side(name())).chain(spots)
+            })
+            .collect();
 
         Element::stacked(vec![
             search,
@@ -811,6 +878,9 @@ impl SettingsApp {
     }
 
     fn body(&self) -> Element<Message> {
+        const BELOW_THE_TABS: f32 = 16.0;
+        const MOST_TABS_IN_A_NARROW_WINDOW: usize = 5;
+
         if self.page == Page::WindowRules {
             return window_rules::page(self);
         }
@@ -827,77 +897,62 @@ impl SettingsApp {
             return start::page(self, marked);
         }
 
-        let is_in_parts = self.page == Page::Appearance;
-        let sheet = if is_in_parts {
-            let mut sheet = Sheet::of(&self.settings);
-
-            appearance::fill_part(&mut sheet, self, self.part, Listed::OnThePage);
-            sheet
-        } else {
-            sheet_of(self.page, self)
-        };
+        let is_deeper = depth_of(self.page, self).is_some_and(|depth| !depth.is_empty());
+        let all = Part::of(self.page, self);
+        let part = self.parts.of(self.page, self).filter(|_| !is_deeper);
         let marked = self.marked.as_deref().and_then(|id| id.split_once('\t'));
 
-        let mut groups: Vec<Element<Message>> = sheet
+        let mut sheet = Sheet::of(&self.settings);
+
+        fill(&mut sheet, self, self.page, part);
+
+        let groups: Vec<Group> = sheet
             .groups
             .into_iter()
             .map(|group| match marked {
-                Some((of, name)) if of == group.name => group.with_one_marked(name),
+                Some((of, name)) if of == name_of_a_group(&group.name, part) => {
+                    group.with_one_marked(name)
+                }
+
                 _ => group,
             })
-            .map(Group::view)
             .collect();
 
-        if let Some(turned) =
-            screens::turned_by_the_tabs(self).filter(|_| self.page == Page::Screens)
+        let shown = match screens::turned_by_the_tabs(self).filter(|_| part == Some(Part::Displays))
         {
-            let screens::Turned {
+            Some(screens::Turned {
                 groups: of_the_screen,
                 place,
                 name,
-            } = turned;
-            let first = of_the_screen.start;
-            let of_the_screen = groups.drain(of_the_screen).collect();
+            }) => laid_with_a_part(groups, of_the_screen, |inner| {
+                Element::tab_of("screens", (place, name), inner)
+            }),
+            None => laid(groups),
+        };
+        let has_room_for_tabs = all.len() <= MOST_TABS_IN_A_NARROW_WINDOW || !self.is_narrow();
 
-            groups.insert(
-                first,
-                Element::tab_of("screens", (place, name), Element::column(of_the_screen)),
-            );
-        }
+        let below = match part.filter(|_| all.len() > 1) {
+            Some(part) => Element::stacked(vec![
+                if has_room_for_tabs {
+                    parts::tabs(part, &all)
+                } else {
+                    parts::menu(part, &all)
+                },
+                Element::gap(BELOW_THE_TABS),
+                Element::tab_of(
+                    format!("parts of {}", self.page.id()),
+                    (parts::place_of(part, &all), part.key()),
+                    shown,
+                ),
+            ]),
+            None => shown,
+        };
 
-        if depth_of(self.page, self).is_some() {
-            let head = head_of(self.page, self);
-            let parts = vec![head, Element::column(groups)];
-
-            return Element::stacked(parts);
-        }
-
-        let mut parts = vec![large(self.page.name()).spoken(self.page.name())];
-
-        if is_in_parts {
-            let shown = Element::column(groups);
-            let place = Part::ALL.iter().position(|part| *part == self.part);
-
-            parts.push(appearance::parts(self.part));
-            parts.push(Element::tab_of(
-                "parts of appearance",
-                (place.unwrap_or_default(), self.part.key()),
-                shown,
-            ));
-        } else {
-            parts.push(Element::prose(self.page.about(), Tone::Faint));
-            parts.extend(groups);
-        }
-
-        Element::column(parts)
-    }
-
-    fn pages_listed(&self) -> Vec<Page> {
-        let sought = self.words_sought();
-
-        Page::all()
-            .filter(|page| sought.is_empty() || self.is_found_on(*page, &sought))
-            .collect()
+        below_a_head(
+            &format!("head of {}", self.page.id()),
+            head_of(self.page, self),
+            below,
+        )
     }
 
     fn words_sought(&self) -> Vec<String> {
@@ -907,75 +962,59 @@ impl SettingsApp {
             .collect()
     }
 
-    fn finds(&self, page: Page) -> bool {
-        let sought = self.words_sought();
-
-        !sought.is_empty() && self.is_found_on(page, &sought)
+    fn is_searching(&self) -> bool {
+        !self.sought.trim().is_empty()
     }
 
-    fn is_found_on(&self, page: Page, sought: &[String]) -> bool {
-        let extra = if page == Page::Macros {
-            macros::search_words()
-        } else {
-            ""
-        };
-        let named =
-            format!("{} {} {} {extra}", page.name(), page.about(), page.id()).to_lowercase();
-
-        sought.iter().all(|word| is_found_in(&named, word))
-            || self.first_found_on(page, sought).is_some()
+    fn is_shown(&self, page: Page) -> bool {
+        self.page == page && !self.is_searching()
     }
 
-    fn first_found_on(&self, page: Page, sought: &[String]) -> Option<String> {
-        sheet_of(page, self)
-            .groups
-            .into_iter()
-            .find_map(|group| match group.body {
-                Body::Rows(rows) => rows
-                    .iter()
-                    .find(|row| !row.name.is_empty() && row.is_about(sought))
-                    .map(|row| format!("{}\t{}", group.name, row.name)),
+    fn seek(&mut self, sought: String, desk: &mut Desk<Message>) {
+        if self.sought.is_empty() && !sought.is_empty() {
+            self.look_at_what_can_be_found(desk);
+        }
 
-                Body::Free(_) => None,
-            })
-    }
-
-    fn turn_to_what_is_found(&mut self, desk: &mut Desk<Message>) {
-        let sought = self.words_sought();
-
+        self.sought = sought;
         self.marked = None;
+        desk.bring_into_view(finding::TOP);
+        self.measure_the_levels(&desk.post());
+    }
 
-        if sought.is_empty() {
-            return;
-        }
+    fn end_the_search(&mut self, desk: &mut Desk<Message>) {
+        self.sought.clear();
+        self.measure_the_levels(&desk.post());
+    }
 
-        let first = [self.page]
-            .into_iter()
-            .chain(Page::all())
-            .find(|page| self.is_found_on(*page, &sought));
+    fn look_at_what_can_be_found(&mut self, desk: &Desk<Message>) {
+        self.date_and_time.look(&desk.post());
+        self.regions.look(&desk.post());
+        self.people.look(&desk.post());
+        self.system_security.look(&desk.post());
 
-        if let Some(page) = first.filter(|page| *page != self.page) {
-            self.turn_to(page, desk);
-        }
-
-        if first.is_some() {
-            self.mark_what_is_found(desk);
+        if self.is_kept {
+            self.permitting.look(&desk.post());
+            self.screens.look_at_the_lights(&desk.post());
+            self.connections.look_at_the_sound(&desk.post());
         }
     }
 
-    fn mark_what_is_found(&mut self, desk: &mut Desk<Message>) {
-        let sought = self.words_sought();
-
-        if let Some(marked) = self.first_found_on(self.page, &sought) {
-            self.turn_to_the_part_of(&marked);
-            self.marked = Some(marked);
-            desk.bring_into_view(sheet::MARKED);
+    fn program_meant(&self, means: &Message) -> Option<&vde_programs::Entry> {
+        match means {
+            Message::Permitting(permitting::Asked::Choose(key)) => self
+                .permitting
+                .programs
+                .iter()
+                .find(|program| program.key == *key)
+                .map(|program| &program.entry),
+            _ => self.shortcuts.program_of(means),
         }
     }
 
     fn options_of(&self, leaf: &str) -> Vec<(String, Message)> {
         let changes = match leaf {
             shortcuts::PROGRAM => return self.shortcuts.options(&self.sought_in_the_leaf),
+            security::PROGRAM => return security::options(&self.permitting),
 
             keyboard::LAYOUT => self
                 .choices
@@ -1084,7 +1123,7 @@ impl App for SettingsApp {
         _: &Measure,
         desk: &mut Desk<Message>,
     ) -> Heeded {
-        if self.page == Page::Macros
+        if self.is_shown(Page::Macros)
             && let Some((heeded, change)) = self.macros.hears(input, &self.settings)
         {
             if let Some(change) = change {
@@ -1097,6 +1136,15 @@ impl App for SettingsApp {
         let Input::Key(event) = input else {
             return Heeded::Not;
         };
+
+        if self.is_searching() {
+            if event.key != Key::Escape || !event.modifiers.without_locks().is_empty() {
+                return Heeded::Not;
+            }
+
+            self.end_the_search(desk);
+            return Heeded::Anew;
+        }
 
         if self.page == Page::WindowRules {
             return self.window_rules_hear(event, desk);
@@ -1121,11 +1169,11 @@ impl App for SettingsApp {
             }
         }
 
-        if self.page == Page::Panel && self.key_of_the_taskbar(event, desk) == Heeded::Anew {
+        if self.is_shown(Page::Panel) && self.key_of_the_taskbar(event, desk) == Heeded::Anew {
             return Heeded::Anew;
         }
 
-        if self.page == Page::Start && self.key_of_the_start_menu(event, desk) == Heeded::Anew {
+        if self.is_shown(Page::Start) && self.key_of_the_start_menu(event, desk) == Heeded::Anew {
             return Heeded::Anew;
         }
 
@@ -1146,11 +1194,6 @@ impl App for SettingsApp {
             return Heeded::Not;
         }
 
-        if self.page == Page::Appearance {
-            self.turn_the_part(self.part.beside(by));
-            return Heeded::Anew;
-        }
-
         if self.page == Page::Gamepad && self.gamepad.is_on_sticks() {
             let next = self.gamepad.stick_tab.beside(by);
 
@@ -1158,7 +1201,12 @@ impl App for SettingsApp {
             return Heeded::Anew;
         }
 
-        Heeded::Not
+        let Some(part) = self.parts.of(self.page, self) else {
+            return Heeded::Not;
+        };
+
+        self.turn_the_part(parts::beside(part, by, &Part::of(self.page, self)));
+        Heeded::Anew
     }
 
     fn appearance(&self) -> Option<Appearance> {
@@ -1226,6 +1274,8 @@ impl App for SettingsApp {
     }
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
+        self.finding.forget();
+
         if self.on_their_way > 0 {
             self.has_missed_a_change = true;
             return;
@@ -1250,7 +1300,14 @@ impl App for SettingsApp {
         let was_narrow = self.is_narrow();
 
         self.window_rules.room = (width, height);
-        self.is_narrow() != was_narrow
+
+        let is_another = self.is_narrow() != was_narrow;
+
+        if is_another {
+            self.finding.forget();
+        }
+
+        is_another
     }
 
     fn leaf_opens_above(&self, leaf: &str) -> bool {
@@ -1262,7 +1319,7 @@ impl App for SettingsApp {
     }
 
     fn commands(&self) -> Vec<Command<Message>> {
-        if self.page == Page::WindowRules {
+        if self.is_shown(Page::WindowRules) {
             self.window_rules_commands()
         } else {
             Vec::new()
@@ -1270,16 +1327,37 @@ impl App for SettingsApp {
     }
 
     fn view(&self) -> Element<Message> {
-        const ROOM: (f32, f32) = (36.0, 24.0);
+        const AROUND: f32 = 24.0;
+        const AFTER_THE_LAST_PAGE: usize = usize::MAX;
 
-        let place = Page::all().position(|page| page == self.page);
-        let deeper = depth_of(self.page, self).unwrap_or_default();
-        let shown = Element::scrolled(
-            format!("{}{deeper}", self.page.name()),
-            Element::around(ROOM.0, ROOM.1, Element::page(self.body())),
-        );
+        let in_its_room = |inner| {
+            let room = Room {
+                before: AROUND,
+                after: AROUND,
+                above: 0.0,
+                below: AROUND,
+            };
 
-        let shown = Element::tab_of("deeper", (usize::from(!deeper.is_empty()), deeper), shown);
+            Element::with_room(room, Element::page(inner))
+        };
+        let (place, key, shown) = if self.is_searching() {
+            let found = Element::scrolled("what is found", in_its_room(finding::view(self)));
+
+            (AFTER_THE_LAST_PAGE, "what is found", found)
+        } else {
+            let place = Page::all().position(|page| page == self.page);
+            let deeper = depth_of(self.page, self).unwrap_or_default();
+            let shown = Element::scrolled(
+                format!("{}{deeper}", self.page.name()),
+                in_its_room(self.body()),
+            );
+
+            (
+                place.unwrap_or_default(),
+                self.page.id(),
+                Element::tab_of("deeper", (usize::from(!deeper.is_empty()), deeper), shown),
+            )
+        };
 
         Element::framed(Frame {
             aside: Some(Aside {
@@ -1290,10 +1368,10 @@ impl App for SettingsApp {
                 resized: Rc::new(Message::Widen),
             }),
             head: None,
-            body: Element::entry_of("pages", (place.unwrap_or_default(), self.page.id()), shown),
+            body: Element::entry_of("pages", (place, key), shown),
             foot: window_rules::foot(self)
-                .filter(|_| self.page == Page::WindowRules)
-                .or_else(|| macros::foot(self).filter(|_| self.page == Page::Macros)),
+                .filter(|_| self.is_shown(Page::WindowRules))
+                .or_else(|| macros::foot(self).filter(|_| self.is_shown(Page::Macros))),
         })
     }
 
@@ -1318,8 +1396,12 @@ impl App for SettingsApp {
             return Some(self.date_and_time.leaf(&self.sought_in_the_leaf, hours));
         }
 
+        if name == beginning::PROGRAM {
+            return Some(self.beginning.leaf(&self.faces, &self.sought_in_the_leaf));
+        }
+
         if let Some(moment) = Moment::of_the_leaf(name) {
-            return Some(moment.choices(&self.settings, &self.sought_in_the_leaf));
+            return Some(moment.choices(self, &self.sought_in_the_leaf));
         }
 
         if let Some(written) = Written::of_the_leaf(name) {
@@ -1336,12 +1418,13 @@ impl App for SettingsApp {
 
         let sought = &self.sought_in_the_leaf;
         let options = self.options_of(name);
+        let is_of_programs = [shortcuts::PROGRAM, security::PROGRAM].contains(&name);
 
-        if options.is_empty() && name != shortcuts::PROGRAM {
+        if options.is_empty() && !is_of_programs {
             return None;
         }
 
-        let is_searched = options.len() > FEW || !sought.is_empty() || name == shortcuts::PROGRAM;
+        let is_searched = options.len() > FEW || !sought.is_empty() || is_of_programs;
         let chosen = appearance::chosen_of(name, self);
 
         Some(sheet::to_choose_from(
@@ -1351,13 +1434,13 @@ impl App for SettingsApp {
             |text, means| {
                 let is_chosen = chosen.as_deref() == Some(text.as_str());
 
-                if name != shortcuts::PROGRAM {
+                if !is_of_programs {
                     return sheet::ticked(text, is_chosen, means);
                 }
 
                 Element::Item(Item {
                     icon: None,
-                    picture: self.faces.of(self.shortcuts.program_of(&means)),
+                    picture: self.faces.of(self.program_meant(&means)),
                     text,
                     tone: Tone::Plain,
                     about: String::new(),
@@ -1384,20 +1467,43 @@ impl App for SettingsApp {
     }
 
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
-        match message {
-            Message::Turn(page) => {
-                self.turn_to(page, desk);
+        if !matches!(message, Message::Seek(_)) {
+            self.finding.forget();
+        }
 
-                if self.finds(page) {
-                    self.mark_what_is_found(desk);
+        match message {
+            Message::Turn(page) => self.turn_to(page, desk),
+
+            Message::ShowTheFirst => {
+                if let Some(shows) = finding::first_found(self) {
+                    self.update(shows, desk);
                 }
             }
 
             Message::Taskbar(asked) => self.asked_of_the_taskbar(asked, desk),
             Message::StartMenu(asked) => self.asked_of_the_start_menu(asked, desk),
+
+            Message::ShowOnPage(page, row) => {
+                self.turn_to(page, desk);
+                self.mark(&row, desk);
+            }
+
             Message::Step(stepping) => self.step(stepping, desk),
             Message::WindowRules(asked) => self.window_rules_asked(asked, desk),
-            Message::Part(part) => self.turn_the_part(part),
+
+            Message::Part(part) => {
+                if part.page() != self.page {
+                    self.turn_to(part.page(), desk);
+                }
+
+                self.turn_the_part(part);
+            }
+
+            Message::Fold(key) => self.turn_the_fold(key),
+            Message::Unfold(keys) => self.unfolded.extend(keys),
+            Message::PlayTheAnimation => self.played += 1,
+            Message::KeysTried(tried) => self.tried_keys = tried,
+            Message::Area(tablet, stroke) => self.draw_the_area(tablet, stroke, desk),
 
             Message::AskedAgain(AskedAgain { said, token }) => {
                 self.show(&said, desk);
@@ -1413,23 +1519,7 @@ impl App for SettingsApp {
                 );
             }
 
-            Message::Seek(sought) => {
-                if self.sought.is_empty() && !sought.is_empty() {
-                    self.date_and_time.look(&desk.post());
-                    self.regions.look(&desk.post());
-                    self.people.look(&desk.post());
-                    self.system_security.look(&desk.post());
-
-                    if self.is_kept {
-                        self.permitting.look(&desk.post());
-                        self.screens.look_at_the_lights(&desk.post());
-                    }
-                }
-
-                self.sought = sought;
-                self.turn_to_what_is_found(desk);
-            }
-
+            Message::Seek(sought) => self.seek(sought, desk),
             Message::SeekInTheLeaf(sought) => self.sought_in_the_leaf = sought,
             Message::Ruled(administrator) => self.administrator = administrator,
             Message::Kept(count, kept) => self.kept(count, kept, desk),
@@ -1619,13 +1709,14 @@ impl App for SettingsApp {
             }
 
             Message::Macros(macros::Asked::OpenStopShortcut) => {
-                self.turn_to(Page::Shortcuts, desk);
-                self.marked = Some(format!(
+                let row = format!(
                     "{}\t{}",
                     words::shortcuts_group_programs(),
                     words::does_stop_macros()
-                ));
-                desk.bring_into_view(sheet::MARKED);
+                );
+
+                self.turn_to(Page::Shortcuts, desk);
+                self.mark(&row, desk);
             }
 
             Message::Macros(asked) => {
@@ -1687,11 +1778,23 @@ impl App for SettingsApp {
             }
 
             Message::Network(asked) => self.connections.of_the_network(asked, &desk.post()),
-            Message::Networks(asked) => self.networks.take(asked, desk),
+
+            Message::Networks(asked) => {
+                if self.is_searching() && asked.goes_deeper() {
+                    self.turn_to(Page::Network, desk);
+                }
+
+                self.networks.take(asked, desk);
+            }
+
             Message::Bluetooth(asked) => self.connections.of_bluetooth(asked),
             Message::Sound(asked) => self.connections.of_sound(asked),
 
             Message::Quality(asked) => {
+                if self.is_searching() && asked.goes_deeper() {
+                    self.turn_to(Page::Sound, desk);
+                }
+
                 if let Some(change) = self.quality.take(asked, &desk.post()) {
                     self.change(&change, desk);
                 }
@@ -1923,17 +2026,22 @@ mod tests {
 
     use rustix::fs::{CWD, FileType, Mode, mknodat};
     use vde_config::{Lock, Notifiers, Settings, Stands};
-    use vde_core::{Edge, Point};
+    use vde_core::{Edge, Key, KeyEvent, Modifiers, Point};
     use vde_toolkit::{
-        App, Desk, Film, Offscreen, Steer, Stepping, Towards,
+        App, Desk, Film, Input, Offscreen, Steer, Stepping, Towards,
         wayland::{Pointed, PointerButton},
-        widgets::{Measure, Shape},
+        widgets::{Measure, Rect, Shape},
     };
 
     use super::{Message, Page, SettingsApp, follow_the_notifiers_at};
     use crate::{
         colour_profiles::{self, Refused, tests::profile},
-        pages::screens::Known,
+        finding,
+        pages::{
+            parts::{Part, Parts},
+            screens::Known,
+            sound_quality,
+        },
         sheet::Change,
     };
 
@@ -1946,29 +2054,151 @@ mod tests {
         folder
     }
 
+    fn a_window_that_seeks(sought: &str) -> Offscreen<SettingsApp> {
+        let measure = Measure::like(1.0, 8.0, 17.0);
+        let mut window = Offscreen::of(SettingsApp::default(), &Settings::default(), measure);
+
+        window.is_sized(1060, 760);
+        types(&mut window, sought);
+        window
+    }
+
+    fn types(window: &mut Offscreen<SettingsApp>, text: &str) {
+        for letter in text.chars() {
+            window.types(&KeyEvent {
+                text: letter.to_string(),
+                ..KeyEvent::pressed(Key::Letter(letter), Modifiers::NONE)
+            });
+        }
+    }
+
+    fn presses(window: &mut Offscreen<SettingsApp>, at: (f32, f32)) {
+        let button = PointerButton::Left;
+        let (x, y) = window.on_the_surface(at);
+
+        for pointed in [
+            Pointed::Moved { x, y },
+            Pointed::Pressed { button, at: 0 },
+            Pointed::Released { button },
+        ] {
+            window.points(pointed);
+        }
+    }
+
     #[test]
-    fn what_is_sought_leaves_only_the_pages_that_have_it_and_shows_the_first() {
+    fn a_search_answers_with_the_settings_themselves_and_leaves_the_page_open_behind_it() {
+        let mut window = Offscreen::of(
+            SettingsApp::default(),
+            &Settings::default(),
+            Measure::like(1.0, 8.0, 17.0),
+        );
+        let has = |read: &[String], name: &str| read.iter().any(|read| read == name);
+
+        window.is_sized(1060, 2400);
+        window.says(Message::Turn(Page::Sound));
+        window.says(Message::Seek("night light".to_owned()));
+
+        let read = window.reads_aloud();
+
+        assert_eq!(window.app().page, Page::Sound);
+        assert!(has(&read, "Results for “night light”"), "{read:?}");
+        assert!(has(&read, "Displays · Night light"), "{read:?}");
+        assert!(Page::all().all(|page| has(&read, page.name())), "{read:?}");
+
+        window.says(Message::Seek("no such thing".to_owned()));
+
+        let read = window.reads_aloud();
+
+        assert!(has(&read, "No results"), "{read:?}");
+    }
+
+    #[test]
+    fn what_is_found_is_used_in_place_while_the_search_keeps_the_keys() {
+        const TO_THE_SWITCH: (f32, f32) = (34.0, 57.0);
+
+        let mut window = a_window_that_seeks("natural");
+
+        let was = window.app().settings.clone();
+        let found = window
+            .lies_where("found on Mouse and touchpad · Mouse")
+            .unwrap();
+
+        presses(
+            &mut window,
+            (found.right() - TO_THE_SWITCH.0, found.y + TO_THE_SWITCH.1),
+        );
+
+        assert_ne!(window.app().settings, was);
+        assert_eq!(window.app().sought, "natural");
+
+        types(&mut window, "s");
+
+        assert_eq!(window.app().sought, "naturals");
+    }
+
+    #[test]
+    fn a_found_setting_is_shown_on_its_page_and_marked_and_the_search_ends() {
         let mut app = SettingsApp::default();
         let mut desk = Desk::default();
-        let all = app.pages_listed();
 
-        app.update(Message::Turn(Page::Sound), &mut desk);
         app.update(Message::Seek("night light".to_owned()), &mut desk);
 
-        let found = app.pages_listed();
+        let shows = finding::first_found(&app).unwrap();
 
-        assert!(!found.is_empty() && found.len() < all.len());
-        assert!(found.contains(&app.page));
+        assert!(matches!(shows, Message::ShowOnPage(Page::Screens, _)));
+
+        app.update(Message::ShowTheFirst, &mut desk);
+
+        assert_eq!(app.page, Page::Screens);
         assert!(app.marked.is_some());
+        assert!(!app.is_searching());
 
-        app.update(Message::Seek("no such thing".to_owned()), &mut desk);
+        app.update(Message::Seek("sound".to_owned()), &mut desk);
 
-        assert_eq!(app.pages_listed(), []);
-
-        app.update(Message::Seek(String::new()), &mut desk);
-
-        assert_eq!(app.pages_listed(), all);
         assert_eq!(app.marked, None);
+
+        app.update(Message::ShowTheFirst, &mut desk);
+
+        assert_eq!(app.page, Page::Sound);
+    }
+
+    #[test]
+    fn escape_and_the_way_back_end_the_search_and_nothing_else() {
+        let mut app = SettingsApp::default();
+        let mut desk = Desk::default();
+        let escape = KeyEvent::pressed(Key::Escape, Modifiers::NONE);
+
+        app.update(Message::Turn(Page::Keyboard), &mut desk);
+        app.update(Message::Turn(Page::WindowRules), &mut desk);
+        app.update(Message::Seek("mouse".to_owned()), &mut desk);
+        app.hears(
+            Input::Key(&escape),
+            Rect::default(),
+            &Measure::like(1.0, 8.0, 17.0),
+            &mut desk,
+        );
+
+        assert!(!app.is_searching());
+        assert_eq!(app.page, Page::WindowRules);
+
+        app.update(Message::Seek("mouse".to_owned()), &mut desk);
+        app.update(Message::Step(Stepping::Back), &mut desk);
+
+        assert!(!app.is_searching());
+        assert_eq!(app.page, Page::WindowRules);
+    }
+
+    #[test]
+    fn what_opens_a_deeper_page_from_the_search_leads_there() {
+        let mut app = SettingsApp::default();
+        let mut desk = Desk::default();
+
+        app.update(Message::Seek("quality".to_owned()), &mut desk);
+        app.update(sound_quality::Asked::Deeper(true).into(), &mut desk);
+
+        assert!(!app.is_searching());
+        assert_eq!(app.page, Page::Sound);
+        assert!(app.quality.is_deeper());
     }
 
     #[test]
@@ -2432,14 +2662,14 @@ mod tests {
 
                 settings.text.size = text_size;
 
-                let parts: Vec<Option<crate::Part>> = if page == Page::Appearance {
-                    vec![
-                        Some(crate::Part::Look),
-                        Some(crate::Part::TextAndIcons),
-                        Some(crate::Part::Windows),
-                    ]
-                } else {
-                    vec![None]
+                let parts: Vec<Option<Part>> = {
+                    let parts = Part::of(page, &SettingsApp::default());
+
+                    if parts.is_empty() {
+                        vec![None]
+                    } else {
+                        parts.into_iter().map(Some).collect()
+                    }
                 };
 
                 for part in parts {
@@ -2450,7 +2680,7 @@ mod tests {
                     };
 
                     if let Some(part) = part {
-                        app.part = part;
+                        app.parts = Parts::showing(part);
                     }
 
                     let mut names = Vec::new();

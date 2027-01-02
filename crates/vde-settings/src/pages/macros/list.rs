@@ -9,7 +9,8 @@ use vde_toolkit::{
 
 use super::{Asked, Id, MacrosPage, message, said};
 use crate::{
-    Message, SettingsApp, large,
+    Message, SettingsApp,
+    pages::title_of,
     sheet::{Row, Sheet},
     words,
 };
@@ -20,23 +21,18 @@ const CHIP_LEAST: f32 = 24.0;
 
 pub fn head(page: &MacrosPage, app: &SettingsApp) -> Element<Message> {
     let can_add = app.settings.macros.len() < MAX_MACROS;
-    let title = large(Page::Macros.name()).spoken(Page::Macros.name());
-    let sub = Element::prose(Page::Macros.about(), Tone::Faint);
-    let new_button = Element::Button(Button {
-        text: words::macros_new().to_owned(),
-        icon: Some(Icon::Plus),
-        is_main: true,
-        means: can_add.then(|| message(Asked::NewMacro)),
+    let is_offered = !app.settings.macros.is_empty() || page.deleted.is_some();
+
+    let new_button = is_offered.then(|| {
+        Element::Button(Button {
+            text: words::macros_new().to_owned(),
+            icon: Some(Icon::Plus),
+            is_main: true,
+            means: can_add.then(|| message(Asked::NewMacro)),
+        })
     });
 
-    let left = Element::stacked(vec![title, Element::gap(2.0), sub]);
-    let mut parts = vec![left];
-
-    if !app.settings.macros.is_empty() || page.deleted.is_some() {
-        parts.push(new_button);
-    }
-
-    Element::apart(10, parts)
+    title_of(Page::Macros.name(), new_button)
 }
 
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
