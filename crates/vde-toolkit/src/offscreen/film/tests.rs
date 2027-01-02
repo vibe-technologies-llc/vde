@@ -498,3 +498,70 @@ fn lies_whole(shapes: &[Shape], sought: &str) -> f32 {
 
     panic!("{sought} is gone")
 }
+
+struct Glass {
+    is_custom: bool,
+}
+
+impl App for Glass {
+    type Message = bool;
+
+    fn title(&self) -> String {
+        "Glass".to_owned()
+    }
+
+    fn view(&self) -> Element<bool> {
+        let about = if self.is_custom {
+            ""
+        } else {
+            "Shows some of what lies behind"
+        };
+        let rows = [
+            ("Look", about),
+            ("Transparency", ""),
+            ("Strength", ""),
+            ("Noise", ""),
+        ]
+        .map(|(name, about)| {
+            let said = Setting::Said(Value::of("30"));
+
+            Row::of(name, about, Element::setting(name, about, said, None))
+        });
+
+        let group = Group {
+            name: "Glass".to_owned(),
+            body: Body::Rows(rows.into()),
+            lies: Lies::InACard(None),
+        };
+
+        Element::scrolled("page", laid(vec![group]))
+    }
+
+    fn update(&mut self, is_custom: bool, _: &mut Desk<bool>) {
+        self.is_custom = is_custom;
+    }
+}
+
+#[test]
+fn rows_stay_seen_while_what_is_told_below_the_name_of_one_comes_and_goes() {
+    let mut window = Offscreen::of(
+        Glass { is_custom: false },
+        &Settings::default(),
+        Measure::like(1.0, 8.0, 17.0),
+    );
+    let mut film = Film::of(&Motion::default());
+
+    window.rests(&mut film);
+
+    for is_custom in [true, false] {
+        window.says(is_custom);
+
+        for _ in 0..40 {
+            let (shapes, _) = window.goes_on(&mut film, A_MOMENT);
+
+            for name in ["Look", "Transparency", "Strength"] {
+                lies_whole(&shapes, name);
+            }
+        }
+    }
+}

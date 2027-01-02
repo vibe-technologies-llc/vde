@@ -2,16 +2,15 @@ use std::{iter, rc::Rc};
 
 use jiff::ZonedDateTime;
 use vde_config::{OwnSign, Panel, Part, Shows, taskbar::DesksLook};
-use vde_core::Picture;
 use vde_dates::Dates;
 use vde_programs::Entry;
 use vde_taskbar::{
-    Chosen, Own, Song, clock, icon_of, icon_of_an_own, icon_of_the_arrow, is_upright, music,
-    name_of, name_of_an_own, own_tile, pressed, running, shows_the_title_of,
+    Own, Song, clock, icon_of, icon_of_an_own, icon_of_the_arrow, is_upright, key_of, music,
+    name_of, name_of_an_own, own_tile, pressed, running, shows_the_title,
 };
 use vde_toolkit::{
-    Block, DeskTile, Desktops, Dock, Docked, Element, Half, Knob, Model, OnAMap, Shuffle, Sign,
-    Small, THE_PARTS, THE_PROGRAMS, Tile, Told, Tone, widgets::Icon,
+    Block, DeskTile, Desktops, Dock, Docked, Element, Half, Knob, Model, OnAMap, Sign, Small,
+    THE_PARTS, Tile, Told, Tone, widgets::Icon,
 };
 
 use super::arranging::{Arranging, Asked, is_behind_the_arrow};
@@ -74,8 +73,7 @@ impl<'a> Preview<'a> {
     }
 
     fn is_seen(&self, part: Part) -> bool {
-        let is_in_hand =
-            self.arranging.is_coming(part) || self.arranging.chosen == Some(Chosen::Item(part));
+        let is_in_hand = self.arranging.is_coming(part) || self.arranging.chosen == Some(part);
 
         is_in_hand
             || match part {
@@ -86,20 +84,9 @@ impl<'a> Preview<'a> {
     }
 
     fn blocks_of(&self, part: Part) -> Vec<Docked<Message>> {
-        let chosen = self.arranging.chosen.as_ref();
-        let item = Chosen::Item(part);
-
-        let is_chosen = chosen == Some(&item);
+        let is_chosen = self.arranging.chosen == Some(part);
         let is_coming =
             self.arranging.is_coming(part) && !self.app.settings.panel.items().contains(&part);
-
-        if part == Part::Windows
-            && !is_chosen
-            && !self.arranging.is_coming(part)
-            && !self.taskbar.pinned.is_empty()
-        {
-            return self.blocks_of_the_apps(chosen);
-        }
 
         let inner = self.item(part);
         let inner = if part.is_a_space() {
@@ -109,10 +96,8 @@ impl<'a> Preview<'a> {
         } else {
             inner
         };
-        let what = item.clone();
-
         vec![Docked::Block(Box::new(Block {
-            key: item.to_string(),
+            key: key_of(part),
             name: self.name_of_the_item(part),
             group: THE_PARTS,
             stands_among: None,
@@ -120,39 +105,9 @@ impl<'a> Preview<'a> {
             is_a_space: part.is_a_space(),
             is_coming,
             is_chosen,
-            pressed: Message::Taskbar(Asked::Choose(item)),
-            carried: Rc::new(move |shuffle| {
-                Message::Taskbar(Asked::Carried(what.clone(), shuffle))
-            }),
+            pressed: Message::Taskbar(Asked::Choose(part)),
+            carried: Rc::new(move |shuffle| Message::Taskbar(Asked::Carried(part, shuffle))),
         }))]
-    }
-
-    fn blocks_of_the_apps(&self, chosen: Option<&Chosen>) -> Vec<Docked<Message>> {
-        let apps = self.apps();
-        let count = apps.len();
-
-        apps.into_iter()
-            .enumerate()
-            .map(|(place, app)| {
-                let what = Chosen::App(app.id.clone());
-                let carried = what.clone();
-
-                Docked::Block(Box::new(Block {
-                    key: what.to_string(),
-                    name: name_of_an_app(&app.id, app.entry),
-                    group: THE_PROGRAMS,
-                    stands_among: (place == 0).then_some(THE_PARTS),
-                    inner: vec![self.tile_of(&app, (place, count))],
-                    is_a_space: false,
-                    is_coming: false,
-                    is_chosen: chosen == Some(&what),
-                    pressed: Message::Taskbar(Asked::Choose(what)),
-                    carried: Rc::new(move |shuffle: Shuffle| {
-                        Message::Taskbar(Asked::Carried(carried.clone(), shuffle))
-                    }),
-                }))
-            })
-            .collect()
     }
 
     fn item(&self, part: Part) -> Vec<Docked<Message>> {
@@ -222,7 +177,8 @@ impl<'a> Preview<'a> {
     }
 
     fn apps(&self) -> Vec<App<'a>> {
-        const INSTEAD: [&str; 4] = ["vde-files", "vde-terminal", "vde-editor", "vde-settings"];
+        const MOST: usize = 4;
+        const INSTEAD: [&str; MOST] = ["vde-files", "vde-terminal", "vde-editor", "vde-settings"];
 
         let named = |id: &str| App {
             id: id.to_owned(),
@@ -232,7 +188,9 @@ impl<'a> Preview<'a> {
         if self.taskbar.pinned.is_empty() {
             INSTEAD.map(named).into()
         } else {
-            self.taskbar.pinned.iter().map(|id| named(id)).collect()
+            let pinned = self.taskbar.pinned.iter();
+
+            pinned.take(MOST).map(|id| named(id)).collect()
         }
     }
 
@@ -240,38 +198,30 @@ impl<'a> Preview<'a> {
         const NEW_ONES: u32 = 4;
 
         let taskbar = self.taskbar;
-        let own = taskbar.own_apps.get(&app.id);
-        let name = own
-            .and_then(|own| own.name.clone())
-            .unwrap_or_else(|| name_of_an_app(&app.id, app.entry));
+        let name = name_of_an_app(&app.id, app.entry);
         let is_active = place == 1.min(count - 1);
         let windows = match place {
             _ if is_active => 2,
             0 | 4 | 5 => 1,
             _ => 0,
         };
-        let has_a_badge = own
-            .and_then(|own| own.has_a_badge)
-            .unwrap_or(taskbar.apps.has_badges);
-
         Docked::Program(Box::new(Tile {
             key: app.id.clone(),
             name: name.clone(),
             title: name,
             shows_its_name: windows > 0
                 && !is_upright(taskbar)
-                && shows_the_title_of(taskbar, &app.id, is_active),
+                && shows_the_title(taskbar, is_active),
             icon: Icon::Window,
-            picture: own
-                .and_then(|own| self.app.faces.named(own.icon.as_deref()?))
-                .or_else(|| self.app.faces.of(app.entry)),
+            picture: self.app.faces.of(app.entry),
             windows: (0..windows).map(|window| window.to_string()).collect(),
             is_chosen: is_active,
             is_put_away: false,
             is_beginning: false,
             asks_to_be_seen: false,
             is_hung: false,
-            count: (place == 4.min(count - 1) && !is_active && has_a_badge).then_some(NEW_ONES),
+            count: (place == 4.min(count - 1) && !is_active && taskbar.apps.has_badges)
+                .then_some(NEW_ONES),
             percent: None,
             means: None,
             another: None,
@@ -316,12 +266,20 @@ impl<'a> Preview<'a> {
     }
 
     fn tray(&self) -> Vec<Docked<Message>> {
+        const MOST: usize = 3;
+
         let taskbar = self.taskbar;
         let remembered = self.app.remembered.iter();
 
         let shown = remembered
             .clone()
             .filter(|known| taskbar.shows(&known.seen.id) == Shows::Always)
+            .take(
+                taskbar
+                    .tray
+                    .icons_at_most
+                    .map_or(MOST, |most| MOST.min(usize::from(most))),
+            )
             .map(|known| {
                 small(
                     &known.seen.id,
@@ -470,13 +428,6 @@ impl<'a> Preview<'a> {
             .chain(Part::another_line(&items))
             .collect()
     }
-
-    pub fn picture_of(&self, program: &str) -> Option<Picture> {
-        let own = self.taskbar.own_apps.get(program);
-
-        own.and_then(|own| self.app.faces.named(own.icon.as_deref()?))
-            .or_else(|| self.app.faces.of(self.app.program(program)))
-    }
 }
 
 impl SettingsApp {
@@ -490,7 +441,7 @@ pub fn name_of_an_app(id: &str, entry: Option<&Entry>) -> String {
 }
 
 const fn choosing(part: Part) -> Message {
-    Message::Taskbar(Asked::Choose(Chosen::Item(part)))
+    Message::Taskbar(Asked::Choose(part))
 }
 
 fn small(key: &str, sign: Sign<Message>) -> Docked<Message> {

@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, fmt};
+use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
@@ -117,23 +117,13 @@ pub struct Apps {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
-pub struct OwnApp {
-    #[serde(rename = "title")]
-    pub shows_its_title: Option<bool>,
-    pub name: Option<String>,
-    pub icon: Option<String>,
-    #[serde(rename = "badge")]
-    pub has_a_badge: Option<bool>,
-    pub middle_click: Option<MiddleClick>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(default, rename_all = "kebab-case")]
 pub struct Tray {
     #[serde(rename = "battery-percent")]
     pub tells_the_battery: bool,
     #[serde(rename = "unfolds")]
     pub unfolds_in_the_bar: bool,
+    #[serde(rename = "icons-at-most")]
+    pub icons_at_most: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -175,12 +165,6 @@ impl Default for Player {
             shows_the_title: true,
             buttons: PlayerButtons::default(),
         }
-    }
-}
-
-impl OwnApp {
-    pub fn is_usual(&self) -> bool {
-        *self == Self::default()
     }
 }
 
@@ -410,11 +394,15 @@ impl Panel {
         self.own.clear();
         self.clock = Clock::default();
         self.apps = Apps::default();
-        self.own_apps = BTreeMap::new();
         self.tray = Tray::default();
         self.player = Player::default();
         self.desks_look = DesksLook::default();
         self.progress_look = ProgressLook::default();
+    }
+
+    pub fn puts_the_icon_first(&mut self, id: &str) {
+        self.icon_order.retain(|known| known != id);
+        self.icon_order.insert(0, id.to_owned());
     }
 
     pub fn own_item(&self, number: u8) -> Option<&OwnItem> {

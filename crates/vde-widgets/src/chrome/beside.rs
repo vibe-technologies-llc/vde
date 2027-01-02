@@ -98,6 +98,7 @@ pub fn before_its_tabs(window: Rect, measure: &Measure, look: ChromeLook) -> Chr
         pressed: None,
         corner_of_the_page: Rect::default(),
         has_a_side: false,
+        name_begins: None,
     }
 }
 

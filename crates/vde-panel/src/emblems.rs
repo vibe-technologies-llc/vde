@@ -181,7 +181,7 @@ impl Shelf {
 
         behind
             .iter()
-            .filter(|(emblem, _)| arrow.shows(&emblem.id, emblem.asks_to_be_seen))
+            .filter(|(emblem, _)| arrow.is_unfolded || emblem.asks_to_be_seen)
             .map(sign)
             .chain(has_some.then(|| arrow.sign(menu)))
             .chain(kept.iter().map(sign))
@@ -282,9 +282,17 @@ impl Shelf {
             .collect();
 
         there.sort_by_key(|(emblem, _)| place_of(&emblem.id));
-        there
+
+        let (mut behind, mut kept): (Vec<_>, Vec<_>) = there
             .into_iter()
-            .partition(|(emblem, _)| taskbar.shows(&emblem.id) == Shows::BehindTheArrow)
+            .partition(|(emblem, _)| taskbar.shows(&emblem.id) == Shows::BehindTheArrow);
+        let most = taskbar
+            .tray
+            .icons_at_most
+            .map_or(kept.len(), |most| usize::from(most).min(kept.len()));
+
+        behind.extend(kept.split_off(most));
+        (behind, kept)
     }
 
     fn sign_of(
@@ -529,6 +537,31 @@ mod tests {
         ]);
 
         assert_eq!(shown(&shelf, &taskbar, false), ["mail", "arrow", "chat"]);
+    }
+
+    #[test]
+    fn icons_beyond_the_most_that_are_wished_for_go_behind_the_arrow() {
+        let mut taskbar = Taskbar::default();
+        let shelf = shelf_of(&["chat", "sync", "mail", "music"]);
+
+        taskbar.icon_order = ["chat", "sync", "mail", "music"].map(str::to_owned).into();
+
+        assert_eq!(
+            shown(&shelf, &taskbar, false),
+            ["chat", "sync", "mail", "music"]
+        );
+
+        taskbar.tray.icons_at_most = Some(2);
+
+        assert_eq!(shown(&shelf, &taskbar, false), ["arrow", "chat", "sync"]);
+        assert_eq!(
+            shown(&shelf, &taskbar, true),
+            ["mail", "music", "arrow", "chat", "sync"]
+        );
+
+        taskbar.puts_the_icon_first("music");
+
+        assert_eq!(shown(&shelf, &taskbar, false), ["arrow", "music", "chat"]);
     }
 
     #[test]

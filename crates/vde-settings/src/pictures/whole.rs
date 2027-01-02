@@ -454,6 +454,7 @@ pub fn known(settings: &Settings) -> SettingsApp {
             PROGRAMS.map(|(id, ..)| program(id)).to_vec(),
         ),
         plugged_in: vec![
+            plugged("Meridian Touchpad", InputKind::Touchpad),
             plugged("Meridian Medium Pen", InputKind::PenTablet),
             plugged("Meridian Touch", InputKind::Touchscreen),
         ],

@@ -878,7 +878,7 @@ mod tests {
     fn shown(app: &SettingsApp) -> Vec<(String, Vec<String>)> {
         sheets_of(Page::Pointing, app)
             .into_iter()
-            .skip(2)
+            .filter(|(part, _)| *part != Some(super::Part::Mouse))
             .flat_map(|(part, sheet)| {
                 sheet.groups.into_iter().map(move |group| {
                     let name = name_of_a_group(&group.name, part).to_owned();

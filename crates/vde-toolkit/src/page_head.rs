@@ -4,15 +4,17 @@ use vde_widgets::{Icon, Rect, Size};
 
 use crate::{
     element::{
-        Area, BarButton, Drawn, Element, Ground, Leads, Menus, Room, Text, Tone, Typing, Wide,
+        Area, BarButton, Drawn, Element, FieldEnd, Ground, Leads, Menus, Room, Text, Tone, Typing,
+        Wide,
     },
     in_a_card::ink_of,
 };
 
-pub const TALL: f32 = 54.0;
+pub const TALL: f32 = 48.0;
 pub const AROUND: f32 = 16.0;
 pub const WITHIN_A_SIDE: f32 = 10.0;
 pub const BESIDE_THE_WORDS: f32 = 10.0;
+pub const SEARCH: f32 = 224.0;
 const BESIDE_A_SIGN: f32 = 7.0;
 
 #[derive(Clone)]
@@ -21,6 +23,14 @@ pub struct PageHead<M> {
     pub name: Element<M>,
     pub about: String,
     pub commands: Vec<Element<M>>,
+}
+
+#[derive(Clone)]
+pub struct Search<M> {
+    pub field: Typing<M>,
+    pub begins: M,
+    pub is_begun: bool,
+    pub has_room: bool,
 }
 
 #[derive(Clone)]
@@ -49,7 +59,36 @@ impl<M: Clone + 'static> PageHead<M> {
         }
     }
 
+    pub fn searched(mut self, search: Search<M>) -> Self {
+        if search.has_room {
+            self.commands.push(field_at_the_end(search.field));
+        } else if search.is_begun {
+            self.name = as_tall_as_a_search(search.field);
+            self.about = String::new();
+        } else {
+            let sign = Quiet {
+                has_words: false,
+                ..Quiet::of(
+                    "search",
+                    Icon::Search,
+                    search.field.unless_typed,
+                    Some(search.begins),
+                )
+            };
+
+            self.commands.push(sign.element());
+        }
+
+        self
+    }
+
     pub fn element(self) -> Element<M> {
+        self.element_ending(AROUND)
+    }
+
+    pub fn element_ending(self, before_the_edge: f32) -> Element<M> {
+        const ABOVE: f32 = 6.0;
+
         let about = (!self.about.is_empty()).then(|| {
             Element::Text(Text {
                 text: self.about,
@@ -80,22 +119,29 @@ impl<M: Clone + 'static> PageHead<M> {
             .chain(self.commands)
             .collect();
 
-        Area {
+        let head = Area {
             around: (0.0, 0.0),
-            least: TALL,
+            least: TALL - ABOVE,
             ..Area::of(
                 "head-of-the-page",
                 Element::with_room(
                     Room {
                         before: beside_the_edge,
-                        after: AROUND - BESIDE_THE_WORDS,
+                        after: before_the_edge - BESIDE_THE_WORDS,
                         ..Room::default()
                     },
                     Element::apart(2, row),
                 ),
             )
-        }
-        .into()
+        };
+
+        Element::with_room(
+            Room {
+                above: ABOVE,
+                ..Room::default()
+            },
+            head.into(),
+        )
     }
 }
 
@@ -160,6 +206,40 @@ impl<M: Clone + 'static> Quiet<M> {
     }
 }
 
+fn as_tall_as_a_search<M: Clone + 'static>(field: Typing<M>) -> Element<M> {
+    const TALL: f32 = 34.0;
+
+    let is_empty = field.text.is_empty();
+    let clears = (field.typed)(String::new());
+    let field = Element::Typing(field);
+
+    Element::as_tall_as(
+        TALL,
+        if is_empty {
+            field
+        } else {
+            field.ended(FieldEnd::Clears(clears))
+        },
+    )
+}
+
+fn field_at_the_end<M: Clone + 'static>(field: Typing<M>) -> Element<M> {
+    const BEFORE: f32 = 8.0;
+
+    Element::with_room(
+        Room {
+            before: BEFORE,
+            after: BESIDE_THE_WORDS,
+            ..Room::default()
+        },
+        Area {
+            wide: Wide::Fixed(SEARCH - BEFORE - BESIDE_THE_WORDS),
+            ..Area::of("search-of-the-page", as_tall_as_a_search(field))
+        }
+        .into(),
+    )
+}
+
 pub fn parting<M>() -> Element<M> {
     const LONG: f32 = 18.0;
     const WIDE: f32 = 13.0;
@@ -188,24 +268,24 @@ pub fn side_search<M: Clone + 'static>(
     search: Typing<M>,
     inner: Element<M>,
 ) -> Element<M> {
-    side((wide, WITHIN_A_SIDE), Element::Typing(search), inner)
-}
-
-pub fn side<M: Clone + 'static>(
-    (wide, within): (f32, f32),
-    above: Element<M>,
-    inner: Element<M>,
-) -> Element<M> {
     const BELOW_THE_SEARCH: f32 = 12.0;
 
+    side(
+        (wide, WITHIN_A_SIDE),
+        Element::stacked(vec![
+            Element::Typing(search),
+            Element::gap(BELOW_THE_SEARCH),
+            inner,
+        ]),
+    )
+}
+
+pub fn side<M: Clone + 'static>((wide, within): (f32, f32), inner: Element<M>) -> Element<M> {
     Area {
         ground: Ground::Bar,
         wide: Wide::Fixed(wide),
         around: (within, within),
-        ..Area::of(
-            "side",
-            Element::stacked(vec![above, Element::gap(BELOW_THE_SEARCH), inner]),
-        )
+        ..Area::of("side", inner)
     }
     .into()
 }

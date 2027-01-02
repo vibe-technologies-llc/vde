@@ -757,6 +757,12 @@ impl Moving {
                     let start = if actor.glides_from(before) {
                         start.sized_about_the_middle(actor.goes.size)
                     } else if !actor.moves_by_itself(before) && !self.was_put_back(actor.who) {
+                        if !matches!(actor.kind, Kind::Window { .. })
+                            && let Some(course) = self.courses.get_mut(&actor.who)
+                        {
+                            course.leads_to_another(before.goes, actor.goes);
+                        }
+
                         continue;
                     } else if stage.made_room.contains(&actor.screen)
                         && actor.keeps_its_placement(before)

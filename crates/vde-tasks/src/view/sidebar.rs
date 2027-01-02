@@ -5,7 +5,7 @@ use vde_toolkit::{
     widgets::{Icon, Size},
 };
 
-use super::{is_folded, search, sidebar_wide};
+use super::{is_folded, sidebar_wide};
 use crate::{
     app::{Message, Page, Tasks},
     graph::{Graph, Stretch},
@@ -14,7 +14,7 @@ use crate::{
     words,
 };
 
-const BESIDE_THE_SIGN: u16 = 12;
+const BESIDE_THE_SIGN: u16 = 10;
 
 pub fn view(app: &Tasks) -> View {
     let is_folded = is_folded(app);
@@ -60,21 +60,11 @@ pub fn view(app: &Tasks) -> View {
         ),
     ]);
 
-    let sought = if is_folded {
-        Element::middle(
-            Element::bar_button(Icon::Search, Some(Message::BeginsToSearch))
-                .told(words::search_processes()),
-        )
-    } else {
-        Element::Typing(search(app))
-    };
-
     side(
         (
             sidebar_wide(app),
             if is_folded { 6.0 } else { WITHIN_A_SIDE },
         ),
-        sought,
         Element::with_one_mark(
             "places",
             Element::scrolled("sidebar", Element::Several(Way::Close, list)),

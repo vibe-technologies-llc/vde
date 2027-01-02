@@ -353,6 +353,7 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     };
 
     on.fill(chrome.whole, bar, 0.0);
+    chrome.lay_the_strip(on);
     on.clip_to(Some(room));
     draw_what_parts(chrome, seen, on);
 
@@ -406,6 +407,7 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     }
 
     on.clip_to(None);
+    on.entered();
     chrome.draw_buttons(on.of(CORNER_WITHIN), bar, seen, on);
 }
 

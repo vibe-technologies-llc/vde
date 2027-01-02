@@ -1549,6 +1549,16 @@ impl<A: App> Face<A> {
         }
     }
 
+    fn over_its_side(&self, chrome: Chrome) -> Chrome {
+        match self.side_ends {
+            Some(ends) if self.windows.buttons != TitleButtons::Left => {
+                chrome.over_a_side(ends, &self.measure)
+            }
+
+            _ => chrome,
+        }
+    }
+
     fn lay_out(&mut self) {
         let Rect { width, height, .. } = self.extent.window();
 
@@ -1590,6 +1600,8 @@ impl<A: App> Face<A> {
         if self.windows.buttons == TitleButtons::Left {
             chrome = chrome.map(Chrome::with_its_buttons_first);
         }
+
+        chrome = chrome.map(|chrome| self.over_its_side(chrome));
 
         if let Some(chrome) = &mut chrome {
             self.mark_the_gap(chrome);
@@ -1882,10 +1894,13 @@ impl<A: App> Face<A> {
 
         if let Some(page) = &shown
             && std::mem::replace(&mut self.side_ends, page.side_ends) != page.side_ends
-            && self.app.tabs().is_some()
         {
-            self.sketch(now);
-            return;
+            if page.side_ends.is_none() || self.app.tabs().is_some() {
+                self.sketch(now);
+                return;
+            }
+
+            self.chrome = self.chrome.take().map(|chrome| self.over_its_side(chrome));
         }
 
         if let Some(dialog) = &self.dialog {
@@ -2112,7 +2127,12 @@ impl<A: App> Face<A> {
                 chrome.draw(&tabs, part, look, on);
 
                 if let Some((room, about)) = chrome.room_of_the_name().zip(self.app.about()) {
-                    let ink = Ink::of(on.wear.faint, on.wear.bar).bold();
+                    let colour = if look.is_active {
+                        on.wear.text
+                    } else {
+                        on.wear.faint
+                    };
+                    let ink = Ink::of(colour, on.wear.bar).bold();
                     let wide = on.measure.width_as(Size::Plain, true, about.name);
 
                     if wide <= room.width {

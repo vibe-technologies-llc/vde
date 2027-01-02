@@ -579,6 +579,14 @@ impl Course {
         self.within = None;
     }
 
+    pub fn leads_to_another(&mut self, before: Rect, now: Rect) {
+        let (before, now) = (Look::whole(before).numbers(), Look::whole(now).numbers());
+
+        for side in [LEFT, TOP, RIGHT, BOTTOM] {
+            self.tracks[side].from += now[side] - before[side];
+        }
+    }
+
     #[must_use]
     pub const fn seen_within(self, within: Option<Rect>) -> Self {
         Self { within, ..self }

@@ -12,6 +12,7 @@ use std::{
 
 use jiff::ZonedDateTime;
 use vde_core::{Chord, Key, KeyEvent, Modifiers, Picture, Pixels, Size};
+use vde_eye::{Frame, Lensed, Order, Sight};
 use vde_programs::own_icons;
 use vde_status::Device;
 use vde_stream::Mode;
@@ -30,7 +31,6 @@ use vde_work::{Bin, Done, Going, Work};
 use crate::{
     choosing::chosen_mode,
     dials::{self, Control, turned_to},
-    eye::{Frame, Lensed, Order, Sight},
     filming::{Film, Reached, Running, as_saved, can_film, room_beside},
     kept::{Kept, OfACamera},
     parts::Warmths,

@@ -12,7 +12,6 @@ use super::{
     graph::scale_for,
     name_of_a_group,
     parts::{View, colour_of, draw_a_rail, fill, icon, line, small, text},
-    search,
 };
 use crate::{
     app::{FetchApp, Group, Message, Place},
@@ -23,7 +22,7 @@ const WIDE: f32 = 232.0;
 const FOLDED: f32 = 56.0;
 const ROW: f32 = 34.0;
 const BESIDE: f32 = 11.0;
-const BESIDE_A_SIGN: u16 = 12;
+const BESIDE_A_SIGN: u16 = 10;
 
 pub fn wide(app: &FetchApp) -> f32 {
     const MOST_GROWN: f32 = 1.3;
@@ -37,15 +36,6 @@ pub fn wide(app: &FetchApp) -> f32 {
 
 pub fn view(app: &FetchApp) -> View {
     let is_folded = app.is_narrow();
-    let above = if is_folded {
-        Element::middle(
-            Element::bar_button(Icon::Search, Some(Message::Search))
-                .told(words::search_downloads()),
-        )
-    } else {
-        Element::Typing(search(app))
-    };
-
     let mut all = vec![Element::scrolled(
         "places",
         Element::Several(Way::Close, places(app, is_folded)),
@@ -57,7 +47,6 @@ pub fn view(app: &FetchApp) -> View {
 
     side(
         (wide(app), if is_folded { 6.0 } else { WITHIN_A_SIDE }),
-        above,
         Element::with_one_mark("places", Element::stacked(all)),
     )
 }

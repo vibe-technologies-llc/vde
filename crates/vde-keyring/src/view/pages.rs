@@ -2,12 +2,12 @@ use std::rc::Rc;
 
 use vde_toolkit::{
     Area, BarButton, Choice, Element, Leads, Menus, Room, Setting, Text, Tone, Typing, Way,
-    page_head::{AROUND, BESIDE_THE_WORDS, PageHead, Quiet, TALL},
+    page_head::{AROUND, BESIDE_THE_WORDS, PageHead, Quiet, Search},
     widgets::{Icon, Size},
 };
 use vde_vault::{PASSING, Rule};
 
-use super::{INSIDE, Seen, heeds, is_folded, list, side};
+use super::{INSIDE, Seen, heeds, list, room_of_the_list, side};
 use crate::{
     app::{Keyring, Message, Page, RING_NAME, name_of, rest_time},
     looking::place_of,
@@ -25,7 +25,7 @@ const TWO_LINES: f32 = 48.0;
 const BEFORE_THE_BUTTONS: f32 = 15.0;
 
 pub fn shown(app: &Keyring, seen: &Seen) -> View {
-    if app.is_searching() || app.is_finding && is_folded(app.width) {
+    if app.is_searching() {
         return found(app, seen);
     }
 
@@ -43,6 +43,17 @@ fn below_its_head(app: &Keyring, head: View, rest: Vec<View>) -> View {
         .map(|heed| Element::with_room(beside(8.0), heed));
 
     stacked([head].into_iter().chain(heeds).chain(rest).collect())
+}
+
+fn with_a_search(app: &Keyring, head: PageHead<Message>) -> PageHead<Message> {
+    const LEAST: f32 = 440.0;
+
+    head.searched(Search {
+        field: side::search(app),
+        begins: Message::FindsChosen,
+        is_begun: app.is_finding || app.is_searching(),
+        has_room: room_of_the_list(app) >= LEAST * app.text_share.max(1.0),
+    })
 }
 
 const fn beside(below: f32) -> Room {
@@ -92,7 +103,8 @@ fn everything(app: &Keyring, seen: &Seen) -> View {
         return below_its_head(app, head, vec![nothing_saved(app)]);
     }
 
-    let head = PageHead::of(words::all_items(), vec![sorts(app), more(app)]).element();
+    let head = PageHead::of(words::all_items(), vec![sorts(app), more(app)]);
+    let head = with_a_search(app, head).element();
 
     below_its_head(app, head, vec![list::of_items(app, seen)])
 }
@@ -158,11 +170,8 @@ fn nothing_saved(app: &Keyring) -> View {
 
 fn found(app: &Keyring, seen: &Seen) -> View {
     let many: usize = seen.groups.iter().map(|group| group.rows.len()).sum();
-    let head = if is_folded(app.width) {
-        padded("searches", (INSIDE, 0.0), TALL, side::search_field(app))
-    } else {
-        PageHead::of(words::found_count(many as u64), vec![sorts(app), more(app)]).element()
-    };
+    let head = PageHead::of(words::found_count(many as u64), vec![sorts(app), more(app)]);
+    let head = with_a_search(app, head).element();
 
     let rest = if app.is_searching() && many == 0 {
         in_the_middle(nothing_here(
@@ -224,7 +233,7 @@ fn of_a_program(app: &Keyring, program: &str, seen: &Seen) -> View {
     } else {
         list::of_items(app, seen)
     });
-    below_its_head(app, head.element(), rest)
+    below_its_head(app, with_a_search(app, head).element(), rest)
 }
 
 fn rule_of(app: &Keyring, program: &str) -> View {
@@ -364,7 +373,7 @@ fn lately(app: &Keyring) -> View {
         in_the_middle(nothing_here(Icon::History, title, about))
     });
 
-    below_its_head(app, head.element(), vec![list])
+    below_its_head(app, with_a_search(app, head).element(), vec![list])
 }
 
 fn of_a_ring(app: &Keyring, ring: &str) -> View {
@@ -381,7 +390,8 @@ fn of_a_ring(app: &Keyring, ring: &str) -> View {
         }
         .element()
     });
-    let head = PageHead::of(app.called_ring(ring), removes.into_iter().collect()).element();
+    let head = PageHead::of(app.called_ring(ring), removes.into_iter().collect());
+    let head = with_a_search(app, head).element();
     let mut all = Vec::new();
 
     if is_passing {

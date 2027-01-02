@@ -12,9 +12,9 @@ use vde_dates::Dates;
 use vde_programs::{Entry as Program, FOLDER};
 use vde_shares::Address;
 use vde_toolkit::{
-    Album, Aside, Branch, Button, Carried, Cell, Column, Drawn, Element, Frame, Halves, Head, Item,
-    Leaf, Line, Many, Menus, Password, Photo, Picks, Quick, Rows, SecretTyping, Setting,
-    TableCells, Text, Tone, Typing,
+    Album, Aside, Branch, Button, Carried, Cell, Column, Element, Frame, Halves, Head, Item, Leaf,
+    Line, Many, Menus, Password, Photo, Picks, Quick, Rows, SecretTyping, Setting, TableCells,
+    Text, Tone, Typing,
     config::{self, Arranged, Detail, InTheMenu, Settings, SidePart},
     sheet::{Change, Reach, Row, Sheet},
     widgets::{Icon, Size, TabId, named as item_of},
@@ -30,7 +30,7 @@ use crate::{
     doing::Deed,
     files::{Arranging, Files, Message},
     finding::{Scope, lies_in},
-    going, head,
+    foot, going, head,
     menus::{self, Around, DETAILS, Menu, SORTED},
     pictures::{FINER, Pictures, Wanted},
     places::Places,
@@ -57,6 +57,7 @@ pub const LOCKED: &str = "locked";
 const FOLDER_WIDE: f32 = 220.0;
 const FOLDER_IN_BRIEF: f32 = 168.0;
 const BESIDE: f32 = 8.0;
+pub const BEFORE_THE_EDGE: f32 = 19.0;
 const ABOVE: f32 = 8.0;
 const BELOW_THE_HEADS: f32 = 3.0;
 const INSET_OF_A_FOLDER: f32 = 19.0;
@@ -167,6 +168,7 @@ fn half(files: &Files, id: TabId) -> Element<Message> {
             .into_iter()
             .chain(note)
             .chain([folder(files, side)])
+            .chain(files.chooser.is_none().then(|| foot::of(files, side)))
             .collect(),
     )
 }
@@ -201,24 +203,12 @@ fn folder(files: &Files, side: Side) -> Element<Message> {
     if files.by.arranged == Arranged::List {
         Element::stacked(vec![
             Element::around(BESIDE, 0.0, heads(files, side).framed_by_what_holds_it()),
-            line_below_the_heads(),
+            foot::line(),
             contents(files, side, (BESIDE, BELOW_THE_HEADS)),
         ])
     } else {
         contents(files, side, (BESIDE, ABOVE))
     }
-}
-
-fn line_below_the_heads() -> Element<Message> {
-    Element::Drawn(Drawn {
-        wide: None,
-        tall: 1.0,
-        draw: Rc::new(|rect, on| {
-            let line = on.wear.raised;
-
-            on.fill(rect, line, 0.0);
-        }),
-    })
 }
 
 fn settings(rows: &mut Rows<'_, Message>, kept_off: &[Beside]) {

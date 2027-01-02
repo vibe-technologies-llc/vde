@@ -41,7 +41,7 @@ use vde_dates::Place;
 use vde_input::PluggedIn;
 use vde_programs::{Dress, SoundTheme, own_icons};
 use vde_status::{Battery, Fprint, Leaving, Light, Peer, PowerProfiles, Profiles, has_a_lid};
-use vde_taskbar::Chosen;
+use vde_taskbar::part_called;
 use vde_theme::{Accent, Appearance, Theme};
 use vde_toolkit::{
     Alone, App, Aside, AskedAgain, Command, Desk, Dialog, Element, Frame, Heeded, Input, Leaf,
@@ -73,7 +73,7 @@ use crate::{
         gamepad::{self, GamepadPage},
         head_of, icon_of, key_care, keyboard,
         macros::{self, MacrosPage},
-        name_of_a_group,
+        name_of_a_group, named,
         networks::{self, Networks},
         panel::{self, Remembered},
         parts::{self, Part, Parts},
@@ -229,6 +229,7 @@ pub enum Message {
     Pack(String, Vec<Picture>),
     Network(network::Asked),
     Networks(networks::Asked),
+    Locked,
     Bluetooth(bluetooth::Asked),
     Headphones(Box<Peer>),
     Sound(sound::Asked),
@@ -599,6 +600,17 @@ impl SettingsApp {
         self.look_at_the_mice(&desk.post());
         self.look_at_the_gamepads(&desk.post());
         self.look_at_the_macros(&desk.post());
+        self.look_at_the_cameras(&desk.post());
+    }
+
+    fn look_at_the_cameras(&mut self, post: &Post<Message>) {
+        let is_in_sight = self.page == Page::Vpn && !self.is_searching() && !self.is_out_of_sight;
+
+        self.networks.watch_cameras(is_in_sight, post);
+
+        if !is_in_sight {
+            self.networks.stop_scanning();
+        }
     }
 
     fn look_at_the_macros(&mut self, post: &Post<Message>) {
@@ -712,7 +724,7 @@ impl SettingsApp {
 
         if let Some(chosen) = window
             .filter(|_| self.page == Page::Panel)
-            .and_then(Chosen::called)
+            .and_then(part_called)
         {
             self.asked_of_the_taskbar(panel::Asked::Choose(chosen), desk);
         }
@@ -875,7 +887,7 @@ impl SettingsApp {
                 let spots = pages.iter().map(move |page| {
                     Element::Spot(Spot {
                         is_chosen: Some(*page) == shown,
-                        ..Spot::of(icon_of(*page), page.name(), Message::Turn(*page))
+                        ..Spot::of(icon_of(*page), named(*page, self), Message::Turn(*page))
                     })
                 });
 
@@ -998,11 +1010,13 @@ impl SettingsApp {
         self.marked = None;
         desk.bring_into_view(finding::TOP);
         self.measure_the_levels(&desk.post());
+        self.look_at_the_cameras(&desk.post());
     }
 
     fn end_the_search(&mut self, desk: &mut Desk<Message>) {
         self.sought.clear();
         self.measure_the_levels(&desk.post());
+        self.look_at_the_cameras(&desk.post());
     }
 
     fn look_at_what_can_be_found(&mut self, desk: &Desk<Message>) {
@@ -1228,7 +1242,7 @@ impl App for SettingsApp {
     }
 
     fn page(&self) -> String {
-        self.page.name().to_owned()
+        named(self.page, self).to_owned()
     }
 
     fn begin(&mut self, desk: &mut Desk<Message>) {
@@ -1265,6 +1279,16 @@ impl App for SettingsApp {
             of_hibernate.send(Message::CanHibernate(can));
         });
 
+        let of_lock = desk.post();
+
+        vde_status::Guard::watched(move |guarded| match guarded {
+            vde_status::Guarded::IsToLock
+            | vde_status::Guarded::FallsAsleep(_)
+            | vde_status::Guarded::IsInFront(false) => of_lock.send(Message::Locked),
+
+            vde_status::Guarded::Wakes | vde_status::Guarded::IsInFront(true) => true,
+        });
+
         let shown = std::mem::take(&mut self.shown_first);
 
         self.turn_to(self.page, desk);
@@ -1286,6 +1310,7 @@ impl App for SettingsApp {
         self.look_at_the_mice(&desk.post());
         self.look_at_the_gamepads(&desk.post());
         self.look_at_the_macros(&desk.post());
+        self.look_at_the_cameras(&desk.post());
     }
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
@@ -1308,6 +1333,7 @@ impl App for SettingsApp {
 
         self.macros.leave();
         self.gamepad.leave();
+        self.networks.leave();
         desk.close();
     }
 
@@ -1363,7 +1389,7 @@ impl App for SettingsApp {
             let place = Page::all().position(|page| page == self.page);
             let deeper = depth_of(self.page, self).unwrap_or_default();
             let shown = Element::scrolled(
-                format!("{}{deeper}", self.page.name()),
+                format!("{}{deeper}", named(self.page, self)),
                 in_its_room(self.body()),
             );
 
@@ -1828,6 +1854,8 @@ impl App for SettingsApp {
                 }
             }
 
+            Message::Locked => self.networks.stop_scanning(),
+
             Message::Bluetooth(asked) => self.connections.of_bluetooth(asked),
             Message::Sound(asked) => self.connections.of_sound(asked),
 
@@ -2145,7 +2173,10 @@ mod tests {
         assert_eq!(window.app().page, Page::Sound);
         assert!(has(&read, "Results for “night light”"), "{read:?}");
         assert!(has(&read, "Displays · Night light"), "{read:?}");
-        assert!(Page::all().all(|page| has(&read, page.name())), "{read:?}");
+        assert!(
+            Page::all().all(|page| has(&read, super::named(page, window.app()))),
+            "{read:?}"
+        );
 
         window.says(Message::Seek("no such thing".to_owned()));
 

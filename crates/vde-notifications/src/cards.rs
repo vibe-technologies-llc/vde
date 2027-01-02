@@ -51,14 +51,21 @@ impl<'a> Card<'a> {
     }
 }
 
+fn can_be_stacked(notice: &Notice) -> bool {
+    !notice.program.is_empty() && notice.urgency != Urgency::Critical
+}
+
+fn key_of_a_stack(program: &str) -> u64 {
+    named(("stack", program))
+}
+
 pub fn laid_out(seen: &[Seen]) -> Vec<Card<'_>> {
     let mut cards: Vec<Card<'_>> = Vec::new();
 
     for one in seen {
         let notice = &one.notice;
 
-        let stacks = !notice.program.is_empty() && notice.urgency != Urgency::Critical;
-        let place = stacks
+        let place = can_be_stacked(notice)
             .then(|| {
                 cards.iter().position(|card| {
                     !card.is_urgent() && card.members()[0].notice.program == notice.program
@@ -129,7 +136,16 @@ pub fn elements(seen: &[Seen], looked: &Looked<'_>) -> Vec<Element<Message>> {
 
 fn drawn(card: &Card<'_>, seen: &[Seen], looked: &Looked<'_>) -> Element<Message> {
     match card {
-        Card::Alone(one) => Element::News(Box::new(news_of(one, seen, looked))),
+        Card::Alone(one) => {
+            let news = news_of(one, seen, looked);
+            let key = if can_be_stacked(&one.notice) {
+                key_of_a_stack(&one.notice.program)
+            } else {
+                news.key
+            };
+
+            Element::News(Box::new(News { key, ..news }))
+        }
 
         Card::Stack(all) => {
             let Some((newest, older)) = all.split_last() else {
@@ -140,11 +156,10 @@ fn drawn(card: &Card<'_>, seen: &[Seen], looked: &Looked<'_>) -> Element<Message
             if looked.opened == Some(program) {
                 opened(all, seen, looked)
             } else {
-                let key = named(("stack", program));
                 let rested = Rested::Stack(program.to_owned());
 
                 Element::News(Box::new(News {
-                    key,
+                    key: key_of_a_stack(program),
                     under: older.len().min(2),
                     more: Some(words::more_from(older.len(), program)),
                     pressed: Some(Message::Open(program.to_owned())),

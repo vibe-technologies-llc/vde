@@ -55,7 +55,9 @@ use crate::{
     shares::{Net, Shares},
     side, sizes,
     unfolded::Unfolded,
-    view, words,
+    view,
+    weighing::Weighing,
+    words,
 };
 
 const ICON: &str = vde_programs::own_icons::FILES;
@@ -99,6 +101,7 @@ pub enum Message {
     SendToDevice(DeviceKey, Vec<PathBuf>),
     Say(String),
     Changed(PathBuf),
+    Weighed(u64, u64),
     Counted(Counted, Option<Count>),
     BinHolds(bool),
     Drawn(Wanted, Made),
@@ -170,6 +173,7 @@ pub struct Files {
     pub runs_kept_in: Option<PathBuf>,
     pub pictures: Rc<Pictures>,
     pub counts: Rc<Counts>,
+    pub weighing: Weighing,
     shots: Arc<Shots>,
     albums: RefCell<Vec<(Arc<Days>, Rc<Album>)>>,
     pub places: Rc<Places>,
@@ -243,6 +247,7 @@ impl Files {
             runs_kept_in: None,
             pictures: Rc::default(),
             counts: Rc::default(),
+            weighing: Weighing::default(),
             shots: Arc::default(),
             albums: RefCell::default(),
             places: Rc::default(),
@@ -1901,6 +1906,7 @@ impl App for Files {
             Message::Say(said) => desk.say(said),
             Message::Changed(folder) => self.sees_a_change(&folder, desk),
             Message::BinHolds(something) => self.is_the_bin_full = something,
+            Message::Weighed(number, bytes) => self.learns_the_weight(number, bytes),
             Message::Counted(what, count) => self.counts.learn(what, count),
             Message::Drawn(wanted, made) => self.pictures.learn(wanted, made),
             Message::Programs(openers) => self.openers = openers,
@@ -2002,6 +2008,7 @@ impl App for Files {
 
         self.mark_the_tabs_that_are_read();
         self.glance_at_what_lies_far(desk);
+        self.weighs_what_is_chosen(desk);
     }
 
     fn hears(
@@ -2451,7 +2458,7 @@ mod tests {
 
         let checked = window.check_with(&[vde_toolkit::Exception {
             kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
-            words: "1 of 1 sele…",
+            words: "1 of 1 selec…",
             reason: "the short form stands there once the person's own text size is that large",
         }]);
 

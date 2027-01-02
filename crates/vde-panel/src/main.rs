@@ -64,7 +64,7 @@ use vde_status::{
     Around, Clock, Drive, Emblems, Lights, Mixer, Of, OfEmblems, Play, Players, Playing, Sound,
     Tallies, Tally, Told, Tuner,
 };
-use vde_taskbar::Chosen;
+use vde_taskbar::key_of;
 use vde_toolkit::{
     App, Crew, Desk, Element, Heeded, Input, Keys, Leaf, Place, Ready, Seat, Shuffle, Stretches,
     config::{
@@ -259,7 +259,7 @@ enum Message {
     ShowTheDesktop,
     ShowAllWindows,
     Set(Change),
-    SetUp(Chosen),
+    SetUp(Part),
     SetUpStart(vde_start::Chosen),
     HideInStart(vde_start::Chosen),
     PinAtTheTop(String),
@@ -1729,7 +1729,7 @@ impl Panel {
                 vde_programs::open_a_terminal(None, environment)
             }),
 
-            Message::SetUp(chosen) => set_up(config::Page::Panel, &chosen.to_string(), desk),
+            Message::SetUp(chosen) => set_up(config::Page::Panel, &key_of(chosen), desk),
 
             Message::SetUpStart(chosen) => {
                 set_up(config::Page::Start, &chosen.to_string(), desk);
@@ -1864,7 +1864,16 @@ impl Panel {
             Message::DraggedAnIcon(_, Shuffle::LetGo) => self.let_go_of_an_icon(desk),
 
             Message::ShowAnIcon(id, shows) => {
-                self.change(|settings| settings.panel.show(&id, shows), desk);
+                self.change(
+                    |settings| {
+                        settings.panel.show(&id, shows);
+
+                        if shows == Shows::Always && settings.panel.tray.icons_at_most.is_some() {
+                            settings.panel.puts_the_icon_first(&id);
+                        }
+                    },
+                    desk,
+                );
                 self.fold_if_nothing_is_behind();
             }
 

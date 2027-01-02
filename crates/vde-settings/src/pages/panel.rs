@@ -11,7 +11,7 @@ use std::{path::Path, rc::Rc, thread};
 use jiff::ZonedDateTime;
 use vde_config::{Part, SeenIcon, Watch};
 use vde_core::{Edge, Picture};
-use vde_taskbar::{Chosen, icon_of, name_of};
+use vde_taskbar::{icon_of, name_of};
 use vde_toolkit::{
     Area, BarButton, Brought, Choice, Element, Ground, Leads, Post, Room, Setting, Shuffle, Tone,
     in_a_card,
@@ -20,13 +20,10 @@ use vde_toolkit::{
 };
 use vde_words::common;
 
+use self::rows::{Section, of_an_item, of_the_place};
 pub use self::{
     arranging::{Arranging, Asked, Before, Tab},
     preview::Preview,
-};
-use self::{
-    preview::name_of_an_app,
-    rows::{Section, of_the_place, of_what_is_chosen},
 };
 use crate::{
     Message, SettingsApp,
@@ -108,12 +105,12 @@ fn what_can_be_shown(app: &SettingsApp) -> Vec<Part> {
         .collect()
 }
 
-pub fn place_with(app: &SettingsApp, group: &str, name: &str) -> Option<(Tab, Option<Chosen>)> {
+pub fn place_with(app: &SettingsApp, group: &str, name: &str) -> Option<(Tab, Option<Part>)> {
     if group == words::panel_what_is_on_it() {
         let shown = app.settings.panel.items();
         let chosen = shown.into_iter().find(|part| name_of(*part) == name);
 
-        return Some((Tab::Items, chosen.map(Chosen::Item)));
+        return Some((Tab::Items, chosen));
     }
 
     if group.is_empty() && name == words::panel_edge() {
@@ -127,7 +124,7 @@ pub fn place_with(app: &SettingsApp, group: &str, name: &str) -> Option<(Tab, Op
     })
 }
 
-fn places() -> Vec<(Tab, Option<Chosen>)> {
+fn places() -> Vec<(Tab, Option<Part>)> {
     const WITH_SETTINGS: [Part; 10] = [
         Part::Time,
         Part::Windows,
@@ -143,17 +140,17 @@ fn places() -> Vec<(Tab, Option<Chosen>)> {
 
     WITH_SETTINGS
         .into_iter()
-        .map(|part| (Tab::Items, Some(Chosen::Item(part))))
+        .map(|part| (Tab::Items, Some(part)))
         .chain([(Tab::Place, None)])
         .collect()
 }
 
-fn sections_at(app: &SettingsApp, (tab, chosen): &(Tab, Option<Chosen>)) -> Vec<Section> {
+fn sections_at(app: &SettingsApp, (tab, chosen): &(Tab, Option<Part>)) -> Vec<Section> {
     let sheet = &mut Sheet::of(&app.settings);
 
     match (tab, chosen) {
         (Tab::Place, _) => of_the_place(app, sheet),
-        (Tab::Items, Some(chosen)) => of_what_is_chosen(app, sheet, chosen),
+        (Tab::Items, Some(chosen)) => of_an_item(app, sheet, *chosen),
         (Tab::Items, None) => Vec::new(),
     }
 }
@@ -206,7 +203,7 @@ fn below_the_preview(
     const BELOW_A_HEAD: f32 = 8.0;
 
     let arranging = &app.taskbar;
-    let chosen = (arranging.tab, arranging.chosen.clone());
+    let chosen = (arranging.tab, arranging.chosen);
     let sections = sections_at(app, &chosen)
         .into_iter()
         .map(|section| listed(section, marked));
@@ -216,8 +213,8 @@ fn below_the_preview(
         Tab::Items => {
             sheet.note(words::taskbar_how_to_arrange());
 
-            if let Some(chosen) = &arranging.chosen {
-                let head = head_of_what_is_chosen(app, preview, chosen);
+            if let Some(chosen) = arranging.chosen {
+                let head = head_of_what_is_chosen(preview, chosen);
 
                 sheet.picture("", BELOW_A_HEAD, head);
             }
@@ -235,56 +232,17 @@ fn below_the_preview(
     sheet.groups
 }
 
-fn head_of_what_is_chosen(
-    app: &SettingsApp,
-    preview: &Preview<'_>,
-    chosen: &Chosen,
-) -> Element<Message> {
-    const SIDE: f32 = 20.0;
-
-    let (lead, end) = match chosen {
-        Chosen::Item(part) => (
-            vec![
-                in_a_card::sign(icon_of(*part), Tone::Accent),
-                Element::heading(preview.name_of_the_item(*part)),
-            ],
-            plain_button(
-                Some(Icon::Trash),
-                words::take_it_away(),
-                Some(Message::Taskbar(Asked::TakeOff(*part))),
-            ),
+fn head_of_what_is_chosen(preview: &Preview<'_>, chosen: Part) -> Element<Message> {
+    Element::row(vec![
+        in_a_card::sign(icon_of(chosen), Tone::Accent),
+        Element::heading(preview.name_of_the_item(chosen)),
+        Element::Spread,
+        plain_button(
+            Some(Icon::Trash),
+            words::take_it_away(),
+            Some(Message::Taskbar(Asked::TakeOff(chosen))),
         ),
-
-        Chosen::App(program) => {
-            let is_pinned = app.settings.panel.pinned.contains(program);
-            let pin = if is_pinned {
-                words::taskbar_unpin()
-            } else {
-                words::taskbar_pin()
-            };
-            let of_all = Asked::Choose(Chosen::Item(Part::Windows));
-
-            (
-                vec![
-                    in_a_card::sign(icon_of(Part::Windows), Tone::Faint),
-                    Element::link(
-                        vde_taskbar::name_of(Part::Windows),
-                        Message::Taskbar(of_all),
-                    ),
-                    Element::toned("›", Tone::Faint),
-                    in_a_card::pictured(preview.picture_of(program), Icon::Window, SIDE),
-                    Element::heading(name_of_an_app(program, app.program(program))),
-                ],
-                plain_button(
-                    Some(Icon::Pin),
-                    pin,
-                    Some(Message::Taskbar(Asked::Pin(program.clone(), !is_pinned))),
-                ),
-            )
-        }
-    };
-
-    Element::row(lead.into_iter().chain([Element::Spread, end]).collect())
+    ])
 }
 
 fn what_is_added(app: &SettingsApp, preview: &Preview<'_>) -> Element<Message> {
@@ -303,7 +261,7 @@ fn what_is_added(app: &SettingsApp, preview: &Preview<'_>) -> Element<Message> {
         let brought = Brought {
             told: name.to_owned(),
             carried: Rc::new(move |shuffle: Shuffle| {
-                Message::Taskbar(Asked::Carried(Chosen::Item(part), shuffle))
+                Message::Taskbar(Asked::Carried(part, shuffle))
             }),
         };
 

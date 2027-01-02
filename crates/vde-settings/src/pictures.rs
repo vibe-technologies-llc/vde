@@ -608,6 +608,7 @@ fn the_page_of_the_mouse_with_a_tablet_is_drawn_in_every_look() {
             page: Page::Pointing,
             settings: settings.clone(),
             plugged_in: vec![
+                plugged("SYNA30B4:00 Touchpad", InputKind::Touchpad),
                 plugged("Wacom Intuos Pro M Pen", InputKind::PenTablet),
                 plugged(
                     "HUION Huion Tablet with a very long name that goes on and on Pen",

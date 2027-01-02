@@ -74,6 +74,42 @@ fn a_game_opens_on_the_main_screen_wherever_the_pointer_is() {
 }
 
 #[test]
+fn every_window_opens_on_the_main_screen_where_that_is_wanted_and_a_dialog_by_its_parent() {
+    let mut desk = with_two();
+
+    desk.shell.opens_windows_on_the_main_screen(true);
+
+    let mut program = desk.enter();
+
+    point_at_the_second(&mut desk);
+
+    let pane = program.opened(&mut desk, 200, 100);
+
+    assert_eq!(desk.areas(), [Rect::new(400, 350, 200, 100)]);
+
+    pane.toplevel
+        .set_fullscreen(Some(&program.nth_global::<WlOutput>(1)));
+    desk.talk(&mut program);
+
+    assert_eq!(desk.areas()[0].origin, SECOND.origin);
+
+    let dialog = program.pane();
+
+    dialog.toplevel.set_parent(Some(&pane.toplevel));
+    desk.talk(&mut program);
+    program.show(&dialog, 100, 50);
+    desk.talk(&mut program);
+
+    assert!(SECOND.holds(desk.areas()[1].origin));
+
+    desk.shell.opens_windows_on_the_main_screen(false);
+
+    let _third = program.opened(&mut desk, 300, 200);
+
+    assert!(SECOND.holds(desk.areas()[2].origin));
+}
+
+#[test]
 fn a_window_that_filled_the_screen_goes_back_to_what_it_was() {
     let mut desk = Desk::new();
 

@@ -67,7 +67,7 @@ pub fn view(app: &SettingsApp) -> Element<Message> {
                 StartStands::Middle => StandsAt::TheMiddle,
                 StartStands::End => StandsAt::TheEnd,
             },
-            button: Some(vde_taskbar::Chosen::Item(Part::Start).to_string()),
+            button: Some(vde_taskbar::key_of(Part::Start)),
         }),
         ..panel::Preview::of(app, ZonedDateTime::now()).model()
     }

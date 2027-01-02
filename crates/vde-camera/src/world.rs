@@ -1,14 +1,13 @@
 use std::{any::Any, path::PathBuf, sync::Arc};
 
 use vde_core::Maps;
+use vde_eye::{Eye, Frame, Order, Portal, Sight, Surroundings};
 use vde_filming::Hears;
 use vde_status::{Device, Ear, Mixer};
 
 use crate::{
     error::Result,
-    eye::{Eye, Frame, Order, Sight, Surroundings},
     filming::{Coders, of_this_computer},
-    portal::Portal,
 };
 
 pub type Told<T> = Box<dyn Fn(T) + Send>;
@@ -48,12 +47,13 @@ impl World for Real {
         const PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
 
         let around = Surroundings {
+            program: "vde-camera",
             maps: self.maps,
             processes: PathBuf::from("/proc"),
             devices: PathBuf::from("/dev"),
             patience: PATIENCE,
         };
-        let eye = Eye::opened(Box::new(Portal::default()), around, told)?;
+        let eye = Eye::opened(Box::new(Portal::for_program("vde-camera")), around, told)?;
 
         Ok(Box::new(eye))
     }

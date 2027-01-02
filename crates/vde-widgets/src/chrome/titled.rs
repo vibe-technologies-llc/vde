@@ -44,6 +44,7 @@ impl Chrome {
             pressed: None,
             corner_of_the_page: Rect::default(),
             has_a_side: false,
+            name_begins: None,
         }
     }
 
@@ -86,6 +87,7 @@ impl Chrome {
             pressed: None,
             corner_of_the_page: Rect::default(),
             has_a_side: false,
+            name_begins: None,
         }
     }
 

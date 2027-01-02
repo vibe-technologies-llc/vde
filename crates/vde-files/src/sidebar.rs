@@ -15,7 +15,6 @@ use vde_work::Space;
 use crate::{
     doing::Deed,
     files::{Arranging, Files, Message},
-    head,
     menus::{self, Menu, clean_device_name},
     places::{Place, Places},
     plugged::{self, Plug},
@@ -24,25 +23,7 @@ use crate::{
 };
 
 pub fn of(files: &Files) -> Element<Message> {
-    const SEARCH: f32 = 34.0;
-    const BELOW_THE_SEARCH: f32 = 8.0;
-
-    let search = if files.is_narrow() {
-        Element::Spot(Spot::of(
-            Icon::Search,
-            words::toolbar_find_in_folder(),
-            Message::Seek(String::new()),
-        ))
-        .told(words::toolbar_find_in_folder())
-    } else {
-        head::sought_in(files)
-    };
-
-    Element::stacked(vec![
-        Element::as_tall_as(SEARCH, search),
-        Element::gap(BELOW_THE_SEARCH),
-        Element::scrolled("places", places(files)),
-    ])
+    Element::scrolled("places", places(files))
 }
 
 fn places(files: &Files) -> Element<Message> {

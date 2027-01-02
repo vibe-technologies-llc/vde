@@ -1169,6 +1169,10 @@ impl Tasks {
         Heeded::Anew
     }
 
+    pub const fn can_be_searched(&self) -> bool {
+        self.log.is_some() || self.page.is_searched()
+    }
+
     fn goes_back(&mut self, desk: &mut Desk<Message>) {
         if !self.steps_through_the_past(Stepping::Back, desk) {
             self.goes(Page::Processes, desk);
@@ -1578,7 +1582,7 @@ impl Tasks {
             }
 
             Message::BeginsToSearch => {
-                if self.log.is_none() && !self.page.is_searched() {
+                if !self.can_be_searched() {
                     self.goes(Page::Processes, desk);
                 }
 

@@ -119,6 +119,7 @@ pub enum Message {
     ClearFilters,
     ShowAllKinds,
     Seeks,
+    Unfolds,
     ShowsWhatIsFound,
     ToggleOpen(String),
     SelectTab(Tab),
@@ -181,6 +182,7 @@ pub struct FontsApp {
     pub width: f32,
     pub height: f32,
     pub is_unfolded: bool,
+    pub is_seeking: bool,
     pub own: OwnSettings,
     pub icons: (Option<Picture>, Option<Picture>),
     pub families: Rc<Vec<Family>>,
@@ -253,6 +255,7 @@ impl FontsApp {
             width: WINDOW_WIDTH as f32,
             height: WINDOW_HEIGHT as f32,
             is_unfolded: false,
+            is_seeking: false,
             own: OwnSettings::new(),
             icons: (None, None),
             families: Rc::new(Vec::new()),
@@ -356,6 +359,23 @@ impl FontsApp {
         self.families = Rc::new(library.families);
         self.recompute_filtered();
         self.sync_opened_if_changed();
+    }
+
+    pub fn is_searching(&self) -> bool {
+        self.is_seeking || !self.filters.query.trim().is_empty()
+    }
+
+    fn seeks(&mut self, desk: &mut Desk<Message>) {
+        self.own.leave();
+        self.is_unfolded = false;
+        self.is_seeking = true;
+
+        if self.filters.page == SidePage::Duplicates {
+            self.filters.page = SidePage::All;
+            self.recompute_filtered();
+        }
+
+        desk.give_the_keys_to_a_field(SEARCH_KEY);
     }
 
     pub fn recompute_filtered(&mut self) {
@@ -1115,9 +1135,11 @@ impl App for FontsApp {
                 return Heeded::Anew;
             }
 
-            if is_searching && !self.filters.query.is_empty() {
+            if is_searching && self.is_searching() {
+                self.is_seeking = false;
                 self.filters.query.clear();
                 self.recompute_filtered();
+                desk.give_the_keys_to_a_field(SAMPLE_KEY);
                 return Heeded::Anew;
             }
 
@@ -1140,13 +1162,7 @@ impl App for FontsApp {
         }
 
         if *modifiers == Modifiers::CONTROL && *key == Key::Letter('f') {
-            self.own.leave();
-
-            if self.is_narrow() {
-                self.is_unfolded = true;
-            }
-
-            desk.give_the_keys_to_a_field(SEARCH_KEY);
+            self.seeks(desk);
             return Heeded::Anew;
         }
 
@@ -1412,13 +1428,15 @@ impl App for FontsApp {
             }
 
             Message::Seeks => {
+                self.seeks(desk);
+            }
+
+            Message::Unfolds => {
                 self.own.leave();
                 self.is_unfolded = true;
-                desk.give_the_keys_to_a_field(SEARCH_KEY);
             }
 
             Message::ShowsWhatIsFound => {
-                self.is_unfolded = false;
                 desk.give_the_keys_to_a_field(SAMPLE_KEY);
             }
 

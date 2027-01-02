@@ -253,17 +253,12 @@ fn draw_written(
     let text = joined.as_ref().map_or(raw, Secret::reveal);
 
     if text.is_empty() && !unless_typed.is_empty() {
-        let aside = 2.0 * caret;
         let faint = Ink::of(wear.faint, ink.behind).sized(ink.size);
-        let beside_the_caret = Rect {
-            width: (rect.width - aside).max(0.0),
-            ..rect
-        };
 
         if begins_at_the_right(text) {
-            on.right(beside_the_caret, unless_typed, faint);
+            on.right(rect, unless_typed, faint);
         } else {
-            on.left(beside_the_caret.moved(aside, 0.0), unless_typed, faint);
+            on.left(rect, unless_typed, faint);
         }
     }
 

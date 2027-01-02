@@ -8,6 +8,7 @@ use std::{
 };
 
 use vde_core::{Picture, Pixels, Size, Written};
+use vde_eye::{Lensed, Sight};
 use vde_picture::write_a_png;
 use vde_status::Device;
 use vde_stream::{Dial, Knob, Mode, Packing, Rate, knobs};
@@ -23,7 +24,6 @@ use vde_words::Language;
 
 use crate::{
     app::{Camera, Message},
-    eye::{Lensed, Sight},
     filming::Reached,
     kept::Kept,
     takes::{Folders, Sort, Take},

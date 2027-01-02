@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use vde_aloud::{Landmark, Node, Role, State};
 use vde_core::Rgb;
 use vde_widgets::{
@@ -571,10 +573,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let lies_from = std::mem::replace(&mut self.lies_from, rect.y);
         let mut top = rect.y + self.on.of(spacing.around);
         let mut above = None;
+        let said_twice = names_said_twice(all);
 
         for (place, element) in all.iter().enumerate() {
             let name = name_of_a_row(element);
-            let goes_with = above.filter(|_| says_only_its_name(element));
+            let goes_with = above
+                .filter(|_| says_only_its_name(element))
+                .filter(|_| name.is_some_and(|name| said_twice.contains(name)));
 
             let who = self.alone(named((who, "row", goes_with, name.ok_or(place))));
             let beside = beside_a_row(element, spacing, self.on.measure);
@@ -618,7 +623,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             self.lies_from = card_begins;
             self.on.entered();
             top += height;
-            above = goes_with.or(name);
+            above = above.filter(|_| says_only_its_name(element)).or(name);
         }
 
         self.on.entered();
@@ -1241,6 +1246,15 @@ fn name_of_a_row<M>(element: &Element<M>) -> Option<&str> {
 
         _ => None,
     }
+}
+
+fn names_said_twice<M>(all: &[Element<M>]) -> HashSet<&str> {
+    let mut seen = HashSet::with_capacity(all.len());
+
+    all.iter()
+        .filter_map(name_of_a_row)
+        .filter(|name| !seen.insert(*name))
+        .collect()
 }
 
 fn is_a_fact<M>(element: &Element<M>) -> bool {

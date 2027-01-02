@@ -5,7 +5,6 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-futures-core.workspace = true
 jiff.workspace = true
 parking_lot.workspace = true
 rustix.workspace = true
@@ -13,6 +12,7 @@ serde.workspace = true
 thiserror.workspace = true
 toml_edit.workspace = true
 vde-core.workspace = true
+vde-eye.workspace = true
 vde-filming.workspace = true
 vde-picture.workspace = true
 vde-programs.workspace = true
@@ -21,11 +21,6 @@ vde-stream.workspace = true
 vde-toolkit.workspace = true
 vde-words.workspace = true
 vde-work.workspace = true
-zbus.workspace = true
-
-[dev-dependencies]
-jpeg-encoder.workspace = true
-vde-stream = { workspace = true, features = ["stand-ins"] }
 
 [build-dependencies]
 vde-words-build.workspace = true

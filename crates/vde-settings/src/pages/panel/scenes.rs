@@ -4,7 +4,6 @@ use vde_config::{Page, Part, SeenIcon, Settings};
 use vde_core::Picture;
 use vde_picture::write_a_png;
 use vde_programs::{Dress, Entry, Shelf};
-use vde_taskbar::Chosen;
 use vde_theme::Appearance;
 use vde_toolkit::{Desk, Offscreen, render::Renderer};
 
@@ -83,9 +82,9 @@ fn the_page_of_the_taskbar_is_drawn_as_it_was_designed() {
         ("large", Appearance::Dark, (1060, 1000), 1.0, 1.5),
     ] {
         for (name, chosen, tab) in [
-            ("clock", Some(Chosen::Item(Part::Time)), Tab::Items),
-            ("tray", Some(Chosen::Item(Part::Signs)), Tab::Items),
-            ("app", Some(Chosen::App("heron".to_owned())), Tab::Items),
+            ("clock", Some(Part::Time), Tab::Items),
+            ("tray", Some(Part::Signs), Tab::Items),
+            ("apps", Some(Part::Windows), Tab::Items),
             ("nothing", None, Tab::Items),
             ("place", None, Tab::Place),
             ("upright", None, Tab::Place),

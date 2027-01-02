@@ -455,10 +455,12 @@ const ALLOWED: Allowed<'static> = &[
             "vde-work",
         ],
     ),
+    ("vde-eye", &["vde-core", "vde-picture", "vde-stream"]),
     (
         "vde-camera",
         &[
             "vde-core",
+            "vde-eye",
             "vde-filming",
             "vde-picture",
             "vde-programs",
@@ -658,6 +660,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-core",
             "vde-dates",
             "vde-edid",
+            "vde-eye",
             "vde-input",
             "vde-mice",
             "vde-pads",
@@ -669,6 +672,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-scenery",
             "vde-start",
             "vde-status",
+            "vde-stream",
             "vde-taskbar",
             "vde-theme",
             "vde-toolkit",

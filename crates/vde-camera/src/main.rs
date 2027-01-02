@@ -1,16 +1,12 @@
 mod app;
 mod choosing;
-mod develop;
 mod dials;
 mod error;
-mod eye;
 mod filming;
-mod holders;
 mod kept;
 mod parts;
 #[cfg(test)]
 mod pictures;
-mod portal;
 #[cfg(test)]
 mod speed;
 mod takes;

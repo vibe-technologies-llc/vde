@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use vde_programs::Entry as Program;
-use vde_taskbar::{Chosen, name_of};
+use vde_taskbar::name_of;
 use vde_toolkit::{
     Menus,
     config::{Bindings, Does, Part, Settings},
@@ -160,7 +160,7 @@ pub fn settings_of_an_item(part: Part) -> Entry<Message> {
     entry(
         Icon::Sliders,
         words::item_settings(name_of(part)),
-        Message::SetUp(Chosen::Item(part)),
+        Message::SetUp(part),
     )
 }
 
@@ -429,7 +429,7 @@ pub fn menu_of(
             entry(
                 Icon::Settings,
                 words::taskbar_settings().to_owned(),
-                Message::SetUp(Chosen::App(stack.program.clone())),
+                Message::SetUp(Part::Windows),
             )
         });
         let close = (!stack.windows.is_empty()).then(|| {
@@ -464,7 +464,6 @@ mod tests {
     use std::rc::Rc;
 
     use vde_programs::{Action, Entry as Program};
-    use vde_taskbar::Chosen;
     use vde_toolkit::{
         config::{Part, Settings},
         widgets::{Entry, Icon},
@@ -524,10 +523,7 @@ mod tests {
         let first = &menu[0][0];
 
         assert_eq!(first.text, "Clock settings");
-        assert!(matches!(
-            first.means,
-            Message::SetUp(Chosen::Item(Part::Time))
-        ));
+        assert!(matches!(first.means, Message::SetUp(Part::Time)));
         assert_eq!(shown(&menu)[1..], shown(&of_the_bar));
     }
 

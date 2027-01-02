@@ -4379,14 +4379,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             && (!is_focused || self.on.composing.is_empty())
             && !line.typing.unless_typed.is_empty()
         {
-            let aside = 2.0 * self.on.of(2.0).max(1.0);
-            let beside = Rect {
-                width: (rect.width - aside).max(0.0),
-                ..rect
-            };
-
             self.on.right(
-                beside,
+                rect,
                 &line.typing.unless_typed,
                 Ink::of(wear.faint, self.behind).sized(line.size),
             );
@@ -4527,6 +4521,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         icon: Option<Icon>,
         is_focused: bool,
     ) -> Rect {
+        const AFTER_A_SIGN: f32 = 8.0;
+
         let wear = *self.on.wear;
         let ground = self.ground_of_a_field();
         let radius = self.on.of(RADIUS);
@@ -4586,8 +4582,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             };
 
             self.on.icon_within(at, ICON, icon, wear.faint, ground);
-            field.x += side + aside;
-            field.width = (field.width - side - aside).max(0.0);
+
+            let taken = side + self.on.of(AFTER_A_SIGN);
+
+            field.x += taken;
+            field.width = (field.width - taken).max(0.0);
         }
 
         field

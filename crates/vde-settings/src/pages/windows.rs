@@ -811,7 +811,7 @@ fn typed_into(sheet: &mut Sheet, typing: Typing) -> Vec<Row> {
         ]);
     }
 
-    rows.push(
+    rows.extend([
         sheet
             .switch(
                 words::windows_darken_unused(),
@@ -819,7 +819,12 @@ fn typed_into(sheet: &mut Sheet, typing: Typing) -> Vec<Row> {
                 |settings| &mut settings.windows.darkens_unused,
             )
             .briefly(),
-    );
+        sheet.switch(
+            words::windows_open_on_the_main_screen(),
+            words::windows_open_on_the_main_screen_about(),
+            |settings| &mut settings.windows.open_on_the_main_screen,
+        ),
+    ]);
 
     rows
 }

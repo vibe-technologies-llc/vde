@@ -11,13 +11,11 @@ use std::{
 };
 
 use vde_core::{Picture, Pixels, Size, Written};
+use vde_eye::Frame;
 use vde_filming::Hears;
 
 use super::{Coders, Codes, Film, Reached, Room, as_saved};
-use crate::{
-    error::{Error, Result},
-    eye::Frame,
-};
+use crate::error::{Error, Result};
 
 struct Pretended(Vec<u8>);
 

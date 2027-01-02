@@ -106,6 +106,7 @@ pub struct Chrome {
     pressed: Option<Part>,
     corner_of_the_page: Rect,
     has_a_side: bool,
+    name_begins: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -221,11 +222,53 @@ impl Chrome {
         farthest.map_or(0.0, |farthest| window.right() - farthest)
     }
 
+    #[must_use]
+    pub fn over_a_side(mut self, ends: f32, measure: &Measure) -> Self {
+        const WIDEST_RAIL: f32 = 100.0;
+        const MIDDLE_OF_ITS_ICONS: f32 = 30.0;
+        const ITS_NAMES: f32 = 49.0;
+        const NAME_OF_THE_PAGE: f32 = 16.0;
+
+        let begins_beside_it = self.tabs.is_empty() || self.strip.x >= ends - measure.of(2.0);
+        let is_a_rail = ends < measure.of(WIDEST_RAIL);
+        let Some((_, icon)) = self
+            .parts
+            .iter_mut()
+            .find(|(part, _)| *part == Part::Icon)
+            .filter(|_| begins_beside_it)
+        else {
+            return self;
+        };
+
+        let (middle, name) = if is_a_rail {
+            (ends / 2.0, ends + measure.of(NAME_OF_THE_PAGE))
+        } else {
+            (measure.of(MIDDLE_OF_ITS_ICONS), measure.of(ITS_NAMES))
+        };
+
+        icon.x = (middle - icon.width / 2.0).round();
+
+        if self.tabs.is_empty() {
+            let right = self.strip.right();
+            let left = name.round().min(right);
+
+            self.strip = Rect {
+                x: left,
+                width: right - left,
+                ..self.strip
+            };
+        } else {
+            self.name_begins = (!is_a_rail).then(|| name.round());
+        }
+
+        self
+    }
+
     pub fn room_of_the_name(&self) -> Option<Rect> {
         const BESIDE: f32 = 9.0;
 
         let icon = self.part_rect(Part::Icon).filter(|_| self.has_a_side)?;
-        let left = icon.right() + BESIDE;
+        let left = self.name_begins.unwrap_or(icon.right() + BESIDE);
         let room = Rect::new(
             left,
             self.whole.y,
@@ -537,12 +580,22 @@ impl Chrome {
         }
     }
 
+    fn lay_the_strip(&self, on: &mut Sketch<'_>) {
+        on.come(Coming {
+            is_held: true,
+            is_there: true,
+            ..Coming::from(Entrance::Of(named("strip of tabs")), (0.0, 0.0))
+                .at((self.strip.x, self.strip.y))
+        });
+    }
+
     fn carry(&self, who: Entrance, placed: &Placed, on: &mut Sketch<'_>) {
         let is_held = self.is_held(placed);
         let at = (placed.rect.x, placed.rect.y);
 
         on.come(Coming {
             is_held,
+            is_at_in_the_window: true,
             ..Coming::from(who, (0.0, 0.0))
                 .at(at)
                 .unfolding(placed.rect.width)
@@ -893,12 +946,14 @@ fn scrolled_to_show(focused: (f32, f32), shown: f32, whole: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use vde_theme::{Appearance, Hue, Theme};
 
     use super::{Chrome, ChromeLook, Folds, Part, TabStyle, Thickness};
     use crate::{
-        Host, Measure, Moving, Name, Pane, Rect, Shape, Sketch, Tab, TabId, Tabs, Tint, Wear,
-        Working,
+        Host, Measure, Moment, Mover, Moving, Name, Pane, Rect, Shape, Sketch, Stand, Tab, TabId,
+        Tabs, Tiles, Tint, Wear, Working,
     };
 
     const WINDOW: Rect = Rect::new(0.0, 0.0, 1140.0, 680.0);
@@ -1627,6 +1682,53 @@ mod tests {
     }
 
     #[test]
+    fn tabs_stay_with_the_edge_of_the_page_while_the_sidebar_is_resized() {
+        let wear = Wear::of(Theme::of(Appearance::Dark));
+        let measure = measure();
+        let tabs = many(3);
+
+        let window = Rect::new(0.0, 0.0, 1600.0, 600.0);
+        let began = Instant::now();
+        let mut mover = Mover::default();
+        let mut folds = Folds::default();
+
+        let mut seen_at = |frame: u32, edge: f32| {
+            let moment = Moment {
+                now: began + frame * Duration::from_millis(16),
+                is_still: false,
+                stand: Stand {
+                    size: (1600, 600),
+                    scale: 1.0,
+                },
+            };
+            let mut sketch = Sketch::new(&wear, &measure);
+
+            folds.begin_with_the_page(Some(edge));
+            folded(&tabs, window, &mut folds).draw(&tabs, None, OF_A_PROGRAM, &mut sketch);
+            mover.begin(&Tiles::NONE, moment);
+            mover.place(sketch.shapes.iter(), moment);
+
+            mover
+                .placed()
+                .iter()
+                .filter_map(|shape| match shape {
+                    Shape::Text { text, x, .. } if text.starts_with("one") => Some(*x),
+                    Shape::Text { text, x, .. } if text.starts_with("another") => Some(*x),
+                    _ => None,
+                })
+                .collect::<Vec<f32>>()
+        };
+
+        let before = seen_at(0, 200.0);
+
+        let moved_by = |across: f32| before.iter().map(|x| x + across).collect::<Vec<f32>>();
+
+        assert_eq!(before.len(), 3);
+        assert_eq!(seen_at(1, 240.0), moved_by(40.0));
+        assert_eq!(seen_at(2, 217.0), moved_by(17.0));
+    }
+
+    #[test]
     fn a_tab_says_how_far_its_work_is_beside_its_name_and_keeps_its_icon() {
         let wear = Wear::of(Theme::of(Appearance::Dark));
         let measure = measure();
@@ -1793,6 +1895,41 @@ mod tests {
         assert_eq!(first.x, SIDE - 1.0);
         assert_eq!(first.bottom(), beside.whole.bottom());
         assert_eq!(beside.corner_of_the_page.x, first.x);
+    }
+
+    #[test]
+    fn the_icon_and_the_name_stand_over_those_of_the_side_bar() {
+        const SIDE: f32 = 236.0;
+        const RAIL: f32 = 52.0;
+
+        let look = ChromeLook {
+            has_an_icon: true,
+            ..OF_A_PROGRAM
+        };
+        let middle = |chrome: &Chrome| {
+            let icon = chrome.part_rect(Part::Icon).unwrap();
+
+            icon.x + icon.width / 2.0
+        };
+        let mut folds = Folds::default();
+
+        folds.begin_with_the_page(Some(SIDE));
+
+        let tabbed = Chrome::folded(&many(2), WINDOW, &measure(), look, &mut folds)
+            .over_a_side(SIDE, &measure());
+        let titled = Chrome::titled(WINDOW, &measure(), look);
+        let over = |ends| titled.clone().over_a_side(ends, &measure());
+
+        assert_eq!(middle(&tabbed), 30.0);
+        assert_eq!(tabbed.room_of_the_name().unwrap().x, 49.0);
+        assert_eq!(middle(&over(SIDE)), 30.0);
+        assert_eq!(over(SIDE).strip_of_the_title().x, 49.0);
+        assert_eq!(middle(&over(RAIL)), RAIL / 2.0);
+        assert!(over(RAIL).strip_of_the_title().x > RAIL);
+        assert_eq!(
+            over(RAIL).strip_of_the_title().right(),
+            titled.strip_of_the_title().right()
+        );
     }
 
     #[test]

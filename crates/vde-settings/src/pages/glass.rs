@@ -32,9 +32,9 @@ const LOOKS: [(Said, Said, Look); 3] = [
         words::glass_subtle,
         words::glass_subtle_about,
         Look {
-            blur: 0.6,
+            blur: 0.15,
             see_through: 0.1,
-            grain: 0.02,
+            grain: 0.2,
         },
     ),
     (
@@ -153,7 +153,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
 fn look_row(glass: &Glass) -> Row {
     let now = Look::of(glass);
     let chosen = LOOKS.iter().position(|(.., look)| *look == now);
-    let about = chosen.map_or("", |chosen| LOOKS[chosen].1());
+    let about = chosen.map_or(words::glass_custom_about(), |chosen| LOOKS[chosen].1());
 
     let mut options: Vec<(String, Message)> = LOOKS
         .iter()
