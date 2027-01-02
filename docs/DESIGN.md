@@ -184,6 +184,7 @@ thin rails, and lie flat.
   arrow back, which Escape takes as well.
 - **What a key turns up or down**, the volume, the brightness or the microphone, is shown in a card of 248 in the middle of the screen, two thirds of the way down: sign, name and
   number in one row, and a plain bar of 4 below, without a knob, as it is only shown and not moved by the pointer. It grows in where it stands and fades away there in 260 ms.
+  What is muted keeps its bar, in `faint`, and says "Muted" in place of the number. A muted microphone is its sign and "Microphone muted" alone.
 - **What records the screen has a control** right at what is recorded: below its lower edge, inside that edge where there is no room, and at the top in the middle for a whole screen. It is a
   card of 36 with a red dot, the time, Pause and "Stop", never in the recording. After 3 s it folds to the dot and the time at 80 %, and unfolds as it is pointed at. It can be dragged
   away and then keeps its distance to what is recorded. Paused, its dot is hollow and its time faint.

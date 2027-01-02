@@ -32,7 +32,7 @@ impl App for Levels {
 
         Size {
             width: LEVEL + 2 * AROUND,
-            height: 80,
+            height: 84,
         }
     }
 
@@ -118,7 +118,7 @@ mod tests {
             panic!("the levels are no pile");
         };
 
-        assert!(matches!(all.as_slice(), [Element::Level(level)] if level.percent == 85));
+        assert!(matches!(all.as_slice(), [Element::Level(level)] if level.percent == Some(85)));
         assert_eq!(board.shown(Sort::Levels)[0].notice.id, id);
         assert_eq!(board.shown(Sort::Notices).len(), 1);
     }

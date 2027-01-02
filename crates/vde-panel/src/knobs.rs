@@ -224,7 +224,7 @@ fn said_of_the_sound(output: &Device) -> Said {
             _ => "audio-volume-high",
         },
         text: output.name.clone(),
-        share,
+        share: output.share,
     }
 }
 

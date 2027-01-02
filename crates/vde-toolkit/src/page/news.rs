@@ -16,7 +16,8 @@ use crate::{
 pub const CARD_WIDE: f32 = 360.0;
 pub const LEVEL_WIDE: f32 = 248.0;
 
-const LEVEL_TALL: f32 = 56.0;
+const LEVEL_TALL: f32 = 60.0;
+const LEVEL_TALL_ALONE: f32 = 44.0;
 const WAITING_TALL: f32 = 30.0;
 const CAPTION_CARD: f32 = 36.0;
 const CAPTION_BARE: f32 = 26.0;
@@ -905,21 +906,16 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.on.fill(rect, paper.card, radius);
         self.on.border(rect, paper.edge, radius, thin);
 
-        let (around, apart) = (self.on.of(14.0), self.on.of(9.0));
-        let side = self.on.of(16.0);
-        let told = self
-            .on
-            .of(46.0)
-            .max(self.on.measure.width_in(Size::Small, &level.told).ceil());
-        let is_off = level.percent == 0;
-        let (sign_ink, light) = if is_off {
-            (wear.faint, wear.faint)
-        } else {
-            (wear.text, wear.accent)
+        let (around, apart) = (self.on.of(14.0), self.on.of(11.0));
+        let side = self.on.of(18.0);
+        let told = self.on.measure.width_of(&level.told).ceil();
+        let (sign_ink, light) = match level.percent {
+            Some(_) if level.is_off => (wear.faint, wear.faint),
+            _ => (wear.text, wear.accent),
         };
 
         let row = Rect {
-            y: rect.y + self.on.of(10.0),
+            y: rect.y + self.on.of(12.0),
             height: self.on.of(20.0),
             ..rect
         };
@@ -942,18 +938,21 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         };
         let filled = Rect {
             x: rect.x + around,
-            y: row.bottom() + self.on.of(4.0),
+            y: rect.bottom() - around - self.on.of(TRACK),
             width: rect.width - 2.0 * around,
-            height: self.on.of(18.0),
+            height: self.on.of(TRACK),
         };
 
         self.on
-            .icon_within(sign, 16.0, level.icon, sign_ink, paper.card);
+            .icon_within(sign, 18.0, level.icon, sign_ink, paper.card);
         self.on
-            .left(name, &level.name, Ink::of(wear.text, paper.card).bold());
+            .left(name, &level.name, Ink::of(wear.text, paper.card));
         self.on
-            .right(words, &level.told, Ink::of(wear.faint, paper.card).small());
-        self.draw_how_high_it_is(level, filled, light);
+            .right(words, &level.told, Ink::of(wear.faint, paper.card));
+
+        if let Some(percent) = level.percent {
+            self.draw_how_high_it_is((level.key, percent), filled, light);
+        }
 
         if let Some(stops) = &level.stops {
             let at = Rect {
@@ -975,16 +974,15 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.cards.push((who, rect, None));
     }
 
-    fn draw_how_high_it_is(&mut self, level: &Level<M>, row: Rect, light: Rgb) {
-        let track = row.centered(row.width, self.on.of(TRACK));
+    fn draw_how_high_it_is(&mut self, (key, percent): (u64, u8), track: Rect, light: Rgb) {
         let round = track.height / 2.0;
-        let share = f32::from(level.percent.min(100)) / 100.0;
+        let share = f32::from(percent.min(100)) / 100.0;
 
-        self.on.fill(track, self.on.wear.off, round);
+        self.on.fill(track, self.on.wear.lifted, round);
 
-        if level.percent > 0 {
+        if percent > 0 {
             self.on.moving(Moving::Gliding {
-                who: Glider::Of(named(("how high", level.key))),
+                who: Glider::Of(named(("how high", key))),
                 along: Along::Across,
                 rect: Rect {
                     width: (track.width * share).round().max(track.height),
@@ -1295,8 +1293,12 @@ pub(super) fn tall_of_news<M>(news: &News<M>, width: f32, measure: &Measure) -> 
     laid(news, width, measure).tall
 }
 
-pub(super) fn tall_of_a_level(measure: &Measure) -> f32 {
-    measure.of(LEVEL_TALL)
+pub(super) fn tall_of_a_level<M>(level: &Level<M>, measure: &Measure) -> f32 {
+    measure.of(if level.percent.is_some() {
+        LEVEL_TALL
+    } else {
+        LEVEL_TALL_ALONE
+    })
 }
 
 pub(super) fn tall_of_a_caption<M>(caption: &Caption<M>, measure: &Measure) -> f32 {

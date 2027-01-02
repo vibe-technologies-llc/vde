@@ -206,7 +206,7 @@ fn the_volume_the_light_and_a_countdown_are_drawn() {
                 "audio-volume-muted",
                 "Headphones with a name that is much too long",
             ),
-            0,
+            62,
             "",
             &[],
         ),

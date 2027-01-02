@@ -431,16 +431,23 @@ pub fn level_of(notice: &Notice) -> Level<Message> {
         _ => Icon::Bell,
     };
     let share = notice.share.map_or(0.0, |share| share.part());
-    let percent = (share * 100.0).round() as u8;
     let is_off = matches!(icon, Icon::Silent | Icon::MicrophoneOff);
+    let percent = (share * 100.0).round() as u8;
+    let is_of_a_silent_microphone = icon == Icon::MicrophoneOff;
 
     Level {
         key: named(("level", notice.id)),
         icon,
-        name: notice.summary.clone(),
-        percent: if is_off { 0 } else { percent },
+        name: if is_of_a_silent_microphone {
+            words::microphone_muted().to_owned()
+        } else {
+            notice.summary.clone()
+        },
+        percent: (notice.share.is_some() && !is_of_a_silent_microphone).then_some(percent),
+        is_off,
         told: match icon {
-            _ if is_off => common::off().to_owned(),
+            Icon::MicrophoneOff => String::new(),
+            Icon::Silent => words::muted().to_owned(),
             Icon::Camera => notice.body.clone(),
             _ => words::level_share(percent),
         },

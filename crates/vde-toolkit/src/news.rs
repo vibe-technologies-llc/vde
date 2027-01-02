@@ -110,7 +110,8 @@ pub struct Level<M> {
     pub key: u64,
     pub icon: Icon,
     pub name: String,
-    pub percent: u8,
+    pub percent: Option<u8>,
+    pub is_off: bool,
     pub told: String,
     pub stops: Option<M>,
 }

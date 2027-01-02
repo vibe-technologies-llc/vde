@@ -4754,7 +4754,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::AtMost(_, inner) | Element::Middle(inner) => tall(inner, width, measure),
         Element::Page(most, inner) => tall(inner, width.min(measure.of(*most)).round(), measure),
         Element::News(news) => news::tall_of_news(news, width, measure),
-        Element::Level(_) => news::tall_of_a_level(measure),
+        Element::Level(level) => news::tall_of_a_level(level, measure),
         Element::Caption(caption) => news::tall_of_a_caption(caption, measure),
         Element::Waiting(..) => news::tall_of_what_waits(measure),
         Element::Hollow(..) => news::tall_of_nothing(measure),
