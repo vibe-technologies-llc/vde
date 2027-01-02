@@ -53,6 +53,7 @@ mod touch;
 mod window;
 mod words;
 
+pub use vde_aloud as aloud;
 pub use vde_config as config;
 pub use vde_document as document;
 pub use vde_render as render;

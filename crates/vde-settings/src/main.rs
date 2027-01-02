@@ -2422,22 +2422,22 @@ mod tests {
         assert!(
             nodes
                 .iter()
-                .any(|node| node.landmark == Some(vde_aloud::Landmark::Navigation))
+                .any(|node| node.landmark == Some(vde_toolkit::aloud::Landmark::Navigation))
         );
         assert!(
             nodes
                 .iter()
-                .any(|node| node.landmark == Some(vde_aloud::Landmark::Main))
+                .any(|node| node.landmark == Some(vde_toolkit::aloud::Landmark::Main))
         );
         assert!(
             nodes
                 .iter()
-                .any(|node| node.landmark == Some(vde_aloud::Landmark::Search))
+                .any(|node| node.landmark == Some(vde_toolkit::aloud::Landmark::Search))
         );
         assert!(
             nodes
                 .iter()
-                .any(|node| node.role == vde_aloud::Role::Heading && node.level.is_some())
+                .any(|node| node.role == vde_toolkit::aloud::Role::Heading && node.level.is_some())
         );
 
         let app_with_error = SettingsApp {
@@ -2467,8 +2467,8 @@ mod tests {
         let invalid_field = error_nodes
             .iter()
             .find(|node| {
-                node.role == vde_aloud::Role::Entry
-                    && node.states.has(vde_aloud::State::InvalidEntry)
+                node.role == vde_toolkit::aloud::Role::Entry
+                    && node.states.has(vde_toolkit::aloud::State::InvalidEntry)
             })
             .unwrap_or_else(|| {
                 let summary: Vec<_> = error_nodes
@@ -2478,7 +2478,7 @@ mod tests {
                             n.role,
                             n.name.as_str(),
                             n.speaks,
-                            n.states.has(vde_aloud::State::InvalidEntry),
+                            n.states.has(vde_toolkit::aloud::State::InvalidEntry),
                         )
                     })
                     .collect();
@@ -2490,12 +2490,12 @@ mod tests {
             invalid_field
                 .relations
                 .iter()
-                .any(|rel| rel.kind == vde_aloud::RelationKind::ErrorMessage),
+                .any(|rel| rel.kind == vde_toolkit::aloud::RelationKind::ErrorMessage),
             "invalid field should carry ErrorMessage relation: {invalid_field:?}"
         );
         assert!(error_nodes.iter().any(|node| {
-            node.role == vde_aloud::Role::Paragraph
-                && node.speaks == Some(vde_aloud::Urgency::Urgent)
+            node.role == vde_toolkit::aloud::Role::Paragraph
+                && node.speaks == Some(vde_toolkit::aloud::Urgency::Urgent)
         }));
     }
 }

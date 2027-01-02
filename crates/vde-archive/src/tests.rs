@@ -476,7 +476,7 @@ fn extracting_an_archive_exposes_a_polite_progress_bar_with_its_percentage() {
 
     let bar = nodes
         .iter()
-        .find(|node| node.role == vde_aloud::Role::ProgressBar)
+        .find(|node| node.role == vde_toolkit::aloud::Role::ProgressBar)
         .expect("extracting archive exposes a ProgressBar");
     let amount = bar.amount.as_ref().expect("ProgressBar has Amount");
 

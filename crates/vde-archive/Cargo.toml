@@ -28,8 +28,5 @@ zeroize.workspace = true
 [build-dependencies]
 vde-words-build.workspace = true
 
-[dev-dependencies]
-vde-aloud.workspace = true
-
 [lints]
 workspace = true
