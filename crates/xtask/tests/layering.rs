@@ -283,6 +283,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-compress",
             "vde-core",
             "vde-dates",
+            "vde-phones-client",
             "vde-picture",
             "vde-programs",
             "vde-shares",
@@ -570,6 +571,21 @@ const ALLOWED: Allowed<'static> = &[
         ],
     ),
     ("vde-tether", &[]),
+    ("vde-phones-client", &["vde-kin"]),
+    (
+        "vde-phones",
+        &[
+            "vde-config",
+            "vde-core",
+            "vde-kin",
+            "vde-phones-client",
+            "vde-programs",
+            "vde-tether",
+            "vde-wayland",
+            "vde-words",
+            "vde-words-build",
+        ],
+    ),
     (
         "vde-settings",
         &[
@@ -582,6 +598,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-input",
             "vde-mice",
             "vde-password",
+            "vde-phones-client",
             "vde-picture",
             "vde-printing",
             "vde-programs",
@@ -766,7 +783,7 @@ fn the_graph_reaches_only_crates_it_places() {
     }
 }
 
-const PROCESSES: [&str; 39] = [
+const PROCESSES: [&str; 40] = [
     "vde-afar",
     "vde-archive",
     "vde-askpass",
@@ -793,6 +810,7 @@ const PROCESSES: [&str; 39] = [
     "vde-notifications",
     "vde-panel",
     "vde-pdf",
+    "vde-phones",
     "vde-pointers",
     "vde-portal",
     "vde-seats",

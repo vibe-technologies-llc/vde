@@ -18,6 +18,7 @@ mod notifications;
 pub mod panel;
 pub mod people;
 pub mod permitting;
+pub mod phones;
 pub mod picker;
 pub mod pictures;
 pub mod pointing;
@@ -58,6 +59,7 @@ pub const fn icon_of(page: Page) -> Icon {
         Page::Pointing => Icon::Mouse,
         Page::Printers => Icon::Printer,
         Page::Bluetooth => Icon::Bluetooth,
+        Page::Phones => Icon::Phone,
         Page::Network => Icon::Strong,
         Page::Vpn => Icon::Unshielded,
         Page::Security => Icon::Shield,
@@ -104,6 +106,7 @@ pub fn sheet_of(page: Page, app: &SettingsApp) -> Sheet {
         Page::Keyboard => keyboard::fill(&mut sheet, app),
         Page::Pointing => pointing::fill(&mut sheet, app),
         Page::Printers => printers::fill(&mut sheet, &app.printers, app.is_narrow()),
+        Page::Phones => phones::fill(&mut sheet, &app.phones, app.is_narrow()),
 
         Page::Security if app.key_care.is_deeper() => {
             key_care::fill(&mut sheet, &app.key_care);
@@ -163,6 +166,7 @@ pub fn depth_of(page: Page, app: &SettingsApp) -> Option<&'static str> {
         Page::Sound => Some(app.quality.depth()),
         Page::Security => app.key_care.depth(),
         Page::Printers => Some(app.printers.depth()),
+        Page::Phones => Some(app.phones.depth()),
         _ => None,
     }
 }
@@ -177,6 +181,7 @@ pub fn head_of(page: Page, app: &SettingsApp) -> Element<Message> {
         Page::Sound => app.quality.is_deeper().then(sound_quality::head),
         Page::Security => app.key_care.is_deeper().then(key_care::head),
         Page::Printers => printers::head(&app.printers),
+        Page::Phones => phones::head(&app.phones),
         _ => None,
     };
     let below = match (&deeper, page) {

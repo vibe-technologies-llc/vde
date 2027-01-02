@@ -17,16 +17,18 @@ use crate::{
 
 const COMPOSITOR: &str = "vde-compositor";
 const TELLS_OF_THE_LOCK: &str = "vde-portal";
+const ANSWERS_PHONES: &str = "vde-phones";
 const LETS_IN: &str = "vde-greeter";
 const SPEAKS_X11: &str = "vde-x11";
 const OPEN_WHILE: &str = "VDE_OPEN_WHILE_THERE_IS";
 const KEEPS_SECRETS: &str = "vde-secrets";
-const SHELL: [(&str, Option<SessionPart>); 8] = [
+const SHELL: [(&str, Option<SessionPart>); 9] = [
     ("vde-wallpaper", Some(SessionPart::Wallpaper)),
     ("vde-panel", Some(SessionPart::Panel)),
     ("vde-launcher", Some(SessionPart::Launcher)),
     ("vde-clipboard", Some(SessionPart::Clipboard)),
     ("vde-notifications", Some(SessionPart::Notifications)),
+    (ANSWERS_PHONES, Some(SessionPart::Phones)),
     ("vde-consent", None),
     ("vde-lock", None),
     (TELLS_OF_THE_LOCK, None),
@@ -156,7 +158,7 @@ fn shell_part(
     let asking = asking_beside(&program, |name| env::var_os(name));
     let of_x11 = x11.map(|x11| ("DISPLAY", x11.name().into()));
     let of_ssh = ssh_agent.map(|agent| (ssh_agent::VARIABLE, agent.socket().into()));
-    let is_told_of_the_lock = name == TELLS_OF_THE_LOCK;
+    let is_told_of_the_lock = name == TELLS_OF_THE_LOCK || name == ANSWERS_PHONES;
     let open_while =
         is_told_of_the_lock.then(|| (OPEN_WHILE, door.is_open_while_there_is().into()));
 

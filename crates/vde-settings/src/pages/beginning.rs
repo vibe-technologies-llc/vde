@@ -303,6 +303,11 @@ fn spoken_of(part: SessionPart) -> Spoken {
             words::part_drive_health_gives(),
             words::part_drive_health_lacks(),
         ),
+        SessionPart::Phones => (
+            words::part_phones(),
+            words::part_phones_gives(),
+            words::part_phones_lacks(),
+        ),
         SessionPart::X11 => (
             words::part_x11(),
             words::part_x11_gives(),

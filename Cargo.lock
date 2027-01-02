@@ -4372,6 +4372,7 @@ dependencies = [
  "vde-compress",
  "vde-core",
  "vde-dates",
+ "vde-phones-client",
  "vde-picture",
  "vde-programs",
  "vde-shares",
@@ -4750,6 +4751,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-phones"
+version = "0.1.0"
+dependencies = [
+ "futures-core",
+ "parking_lot 0.13.0",
+ "rustix",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "thiserror 2.0.30",
+ "tracing",
+ "vde-config",
+ "vde-core",
+ "vde-kin",
+ "vde-phones-client",
+ "vde-programs",
+ "vde-tether",
+ "vde-wayland",
+ "vde-words",
+ "vde-words-build",
+ "zbus",
+ "zeroize",
+]
+
+[[package]]
+name = "vde-phones-client"
+version = "0.1.0"
+dependencies = [
+ "parking_lot 0.13.0",
+ "rustix",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.30",
+ "vde-kin",
+ "zeroize",
+]
+
+[[package]]
 name = "vde-picture"
 version = "0.1.0"
 dependencies = [
@@ -5017,6 +5056,7 @@ dependencies = [
  "vde-edid",
  "vde-input",
  "vde-password",
+ "vde-phones-client",
  "vde-picture",
  "vde-printing",
  "vde-programs",

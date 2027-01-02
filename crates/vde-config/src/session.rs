@@ -12,6 +12,7 @@ pub enum SessionPart {
     Clipboard,
     Keyring,
     DriveHealth,
+    Phones,
     X11,
 }
 
@@ -23,7 +24,7 @@ pub struct Session {
 }
 
 impl SessionPart {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Panel,
         Self::Launcher,
         Self::Wallpaper,
@@ -31,6 +32,7 @@ impl SessionPart {
         Self::Clipboard,
         Self::Keyring,
         Self::DriveHealth,
+        Self::Phones,
         Self::X11,
     ];
 }

@@ -5,6 +5,7 @@ use std::{
 };
 
 use vde_core::Chord;
+use vde_phones_client::{Device, DeviceKind};
 use vde_programs::{FOLDER, Kinds, Openers};
 use vde_shares::{Joined, Neighbour};
 use vde_status::{Drive, Make};
@@ -40,6 +41,7 @@ pub struct Around {
     openers: Arc<Openers>,
     mimes: Arc<Kinds>,
     places: Rc<Places>,
+    devices: Arc<Vec<Device>>,
     is_on_its_own: bool,
     is_found: bool,
     has_another: bool,
@@ -85,6 +87,7 @@ impl Around {
             openers: Arc::clone(&files.openers),
             mimes: Arc::clone(&files.mimes),
             places: Rc::clone(&files.places),
+            devices: Arc::clone(&files.devices),
         }
     }
 
@@ -253,6 +256,8 @@ pub fn of_what_is_chosen(files: &Around) -> Menu {
         )
     }));
 
+    let send_to = send_to_entries(files, &paths);
+
     let told_about = paths.clone();
     let copy_paths = words::menu_copy_paths(paths.len() as u64);
     let mut kept: Vec<Entry<Message>> = files
@@ -274,7 +279,7 @@ pub fn of_what_is_chosen(files: &Around) -> Menu {
             .map(|folder| favourite(files, folder)),
     );
 
-    with_something_in_each([opened, changed, packed, kept, vec![about]])
+    with_something_in_each([opened, changed, packed, send_to, kept, vec![about]])
 }
 
 pub fn of_the_folder(files: &Around) -> Menu {
@@ -657,6 +662,90 @@ fn favourite(files: &Around, folder: PathBuf) -> Entry<Message> {
     entry(icon, text, Message::Keep(folder, !is_kept))
 }
 
+fn send_to_entries(files: &Around, paths: &[PathBuf]) -> Vec<Entry<Message>> {
+    if paths.is_empty() || files.devices.is_empty() {
+        return Vec::new();
+    }
+
+    let mut ordered: Vec<&Device> = files.devices.iter().collect();
+
+    ordered.sort_by(|left, right| {
+        right
+            .is_near
+            .cmp(&left.is_near)
+            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+            .then_with(|| left.key.cmp(&right.key))
+    });
+
+    ordered
+        .into_iter()
+        .map(|device| {
+            let name = clean_device_name(&device.name);
+            let label = if device.is_near {
+                words::menu_send_to(&name)
+            } else {
+                words::menu_send_to_away(&name)
+            };
+            let icon = match device.kind {
+                DeviceKind::Computer | DeviceKind::Laptop => Icon::Screen,
+                DeviceKind::Phone | DeviceKind::Tablet | DeviceKind::Unknown => Icon::Phone,
+            };
+
+            entry(
+                icon,
+                &label,
+                Message::SendToDevice(device.key, paths.to_vec()),
+            )
+        })
+        .collect()
+}
+
+fn clean_device_name(raw: &str) -> String {
+    const LONGEST: usize = 40;
+
+    let mut out = String::new();
+    let mut was_space = true;
+
+    for letter in raw.chars() {
+        if matches!(
+            letter,
+            '\u{061c}'
+                | '\u{200b}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{feff}'
+                | '\u{fff9}'..='\u{fffb}'
+        ) {
+            continue;
+        }
+
+        if letter.is_whitespace() {
+            if !was_space {
+                out.push(' ');
+                was_space = true;
+            }
+
+            continue;
+        }
+
+        if letter.is_control() {
+            continue;
+        }
+
+        out.push(letter);
+        was_space = false;
+    }
+
+    let trimmed = out.trim();
+
+    match trimmed.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}…", trimmed[..end].trim_end()),
+        None => trimmed.to_owned(),
+    }
+}
+
 fn entry(icon: Icon, text: &str, means: Message) -> Entry<Message> {
     Entry {
         means,
@@ -799,5 +888,98 @@ mod tests {
             told(&of_this_computer()).last(),
             Some(&("Properties", false))
         );
+    }
+
+    #[test]
+    fn send_to_appears_only_when_devices_are_paired_with_near_first_and_away_marked() {
+        use std::{env, fs, process, time::Duration};
+
+        use vde_phones_client::{Device, DeviceKey, DeviceKind, Powers};
+        use vde_toolkit::{App, Desk};
+        use vde_work::Orders;
+
+        use super::of_what_is_chosen;
+        use crate::files::Message;
+
+        let make_device = |byte: u8, name: &str, kind: DeviceKind, is_near: bool| Device {
+            key: DeviceKey([byte; 32]),
+            name: name.to_owned(),
+            remote_name: name.to_owned(),
+            kind,
+            system: String::new(),
+            version: String::new(),
+            is_near,
+            has_introduced: true,
+            battery: None,
+            may: Powers::DEFAULT_MAY,
+            can: Powers::ALL,
+            allows: Powers::ALL,
+            sends_clipboard: false,
+        };
+
+        let scratch = env::temp_dir().join(format!("vde-files-send-menu-{}", process::id()));
+        let photo = scratch.join("photo.jpg");
+
+        let _ = fs::remove_dir_all(&scratch);
+
+        fs::create_dir_all(&scratch).unwrap();
+        fs::write(&photo, b"jpeg").unwrap();
+
+        let mut files = Files::showing(&[photo], false);
+        let mut desk = Desk::default();
+
+        files.update(Message::Begun(Orders::default()), &mut desk);
+
+        while files.shown().asked.is_some() {
+            let message = desk.next_posted(Duration::from_secs(5)).unwrap();
+
+            files.update(message, &mut desk);
+        }
+
+        let none_menu = of_what_is_chosen(&Around::of(&files, files.in_use()));
+
+        assert!(
+            none_menu
+                .iter()
+                .flatten()
+                .all(|entry| !entry.text.starts_with("Send to "))
+        );
+
+        files.devices = Arc::new(vec![make_device(1, "Fairphone 5", DeviceKind::Phone, true)]);
+
+        let one_menu = of_what_is_chosen(&Around::of(&files, files.in_use()));
+        let one_send: Vec<(&str, Icon)> = one_menu
+            .iter()
+            .flatten()
+            .filter(|entry| entry.text.starts_with("Send to "))
+            .map(|entry| (entry.text.as_str(), entry.icon))
+            .collect();
+
+        assert_eq!(one_send, [("Send to Fairphone 5", Icon::Phone)]);
+
+        files.devices = Arc::new(vec![
+            make_device(2, "Travel Laptop", DeviceKind::Laptop, false),
+            make_device(3, "Studio PC", DeviceKind::Computer, true),
+            make_device(1, "Fairphone 5", DeviceKind::Phone, true),
+        ]);
+
+        let many_menu = of_what_is_chosen(&Around::of(&files, files.in_use()));
+        let many_send: Vec<(&str, Icon)> = many_menu
+            .iter()
+            .flatten()
+            .filter(|entry| entry.text.starts_with("Send to "))
+            .map(|entry| (entry.text.as_str(), entry.icon))
+            .collect();
+
+        assert_eq!(
+            many_send,
+            [
+                ("Send to Fairphone 5", Icon::Phone),
+                ("Send to Studio PC", Icon::Screen),
+                ("Send to Travel Laptop (away)", Icon::Screen),
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&scratch);
     }
 }

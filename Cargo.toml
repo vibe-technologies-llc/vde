@@ -58,6 +58,8 @@ members = [
     "crates/vde-paged",
     "crates/vde-password",
     "crates/vde-pdf",
+    "crates/vde-phones",
+    "crates/vde-phones-client",
     "crates/vde-picture",
     "crates/vde-pointers",
     "crates/vde-portal",
@@ -305,6 +307,7 @@ vde-pace = { version = "0.1.0", path = "crates/vde-pace" }
 vde-packing = { version = "0.1.0", path = "crates/vde-packing" }
 vde-paged = { version = "0.1.0", path = "crates/vde-paged" }
 vde-password = { version = "0.1.0", path = "crates/vde-password" }
+vde-phones-client = { version = "0.1.0", path = "crates/vde-phones-client" }
 vde-picture = { version = "0.1.0", path = "crates/vde-picture" }
 vde-printing = { version = "0.1.0", path = "crates/vde-printing" }
 vde-programs = { version = "0.1.0", path = "crates/vde-programs" }
@@ -325,6 +328,7 @@ vde-stream = { version = "0.1.0", path = "crates/vde-stream" }
 vde-sums = { version = "0.1.0", path = "crates/vde-sums" }
 vde-supervisor = { version = "0.1.0", path = "crates/vde-supervisor" }
 vde-syntax = { version = "0.1.0", path = "crates/vde-syntax" }
+vde-tether = { version = "0.1.0", path = "crates/vde-tether" }
 vde-text = { version = "0.1.0", path = "crates/vde-text" }
 vde-theme = { version = "0.1.0", path = "crates/vde-theme" }
 vde-toolkit = { version = "0.1.0", path = "crates/vde-toolkit" }

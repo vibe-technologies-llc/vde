@@ -20,6 +20,7 @@ vde-dates.workspace = true
 vde-edid.workspace = true
 vde-input.workspace = true
 vde-password.workspace = true
+vde-phones-client.workspace = true
 vde-picture.workspace = true
 vde-printing.workspace = true
 vde-programs.workspace = true

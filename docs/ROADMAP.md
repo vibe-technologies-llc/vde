@@ -22,7 +22,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
   editor for it, the start menu, Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording,
   first start, weather, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
 - Begun on a third computer: the engine `vde-pads` for gamepads;
-  the line of `vde-tether` on Windows; `vde-phones`, the first of its two items: the part of the session, Settings → Phones, files and links both ways and the clipboard.
+  the line of `vde-tether` on Windows.
 
 ## 1. What goes wrong today
 
@@ -308,8 +308,8 @@ In the order they are built:
   names that Windows forbids or reads as something else (`CON`, `a:b`, a dot at the end), and a stand-in for a phone that runs there, tried on a real Windows in CI.
 - [L] `phones/windows`: the app, one page about the computer as on the phones: paired by a code that is typed or pasted, as a PC has no camera to scan with, files and links both ways with an entry "Send to" in the Explorer, text of the
   clipboard, notices of what arrived, a sign beside the clock, begun with the session if wanted, and an installer. What it is drawn with is settled first, and its look is chosen by the user from drawings.
-- [L] `vde-phones`: the part of the session that answers phones and has them known to the rest: Settings → Phones with the code and what each may do, a tile in the panel with the battery, "Send to" in
-  Files, files that arrive in Downloads with a notice, and the clipboard.
+- [S] `vde-phones`: a tile in the panel with the phone, whether it is near and its battery, over the control line that Settings and Files use (`vde-phones-client`). Quick settings get their new look first.
+- [S] `vde-phones` tried with a real phone and with a PC: pairing, files both ways, and a firewall that keeps port 23833 shut. So far it is tried over the loopback with the phone's own side of `vde-tether`.
 - [M] `vde-phones`: the notices of an Android phone among those of the computer, with their pictures and answers; put away on one side, they are gone on the other. None while the phone is looked at,
   and none that says it is secret while the screen is locked.
 - [M] The notices of an iPhone, over Bluetooth by Apple's ANCS, and what plays on it by AMS. BlueZ carries them, without an app that has to be open.

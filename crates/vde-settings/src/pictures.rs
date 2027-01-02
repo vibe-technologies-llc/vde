@@ -52,6 +52,13 @@ use crate::{
         panel::Remembered,
         people::{Local as LocalPeople, Origin as PersonOrigin, People as PeoplePage},
         permitting::{Nameable, Permitting},
+        phones::{
+            Asked as AskedOfPhones, Phones,
+            stage::{
+                Stage as PhonesStage, Window as PhonesWindow, World as PhonesWorld, laptop_device,
+                pc_device, phone_device, sample_code, sample_transfer,
+            },
+        },
         printers::{
             Asked as AskedOfPrinters, Printers,
             stage::{ATTIC, HALL, JOBS, STUDY, Stage, Window, World},
@@ -2891,4 +2898,99 @@ fn the_page_of_printers_is_drawn_in_the_light() {
 #[ignore = "draws with a graphics card and is looked at by a person"]
 fn the_page_of_printers_is_drawn_with_large_text() {
     the_printers_are_drawn("large", Appearance::Dark, 1.5);
+}
+
+fn the_phones_are_drawn(look: &str, appearance: Appearance, text: f64) {
+    use vde_phones_client::{CodeEnd, State};
+
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let mut settings = Settings {
+        appearance,
+        ..Settings::default()
+    };
+
+    settings.text.size = text;
+
+    let phone = phone_device(1, "Fairphone 5", true);
+    let pc = pc_device(2, "Studio Windows PC", true);
+    let laptop = laptop_device(3, "Travel Laptop", false);
+    let rtl_phone = phone_device(4, "هاتف العمل", false);
+
+    let list_state = State {
+        devices: vec![phone.clone(), pc.clone(), laptop, rtl_phone],
+        transfers: vec![sample_transfer(phone.key)],
+        ..State::default()
+    };
+
+    let scenes: Vec<(&str, PhonesWorld, Option<AskedOfPhones>)> = vec![
+        ("none", PhonesWorld::running(State::default()), None),
+        (
+            "code",
+            PhonesWorld::running(State {
+                code: Some(sample_code()),
+                ..State::default()
+            }),
+            None,
+        ),
+        (
+            "ended",
+            PhonesWorld::running(State {
+                last_code_ended: Some(CodeEnd::TooOld),
+                ..State::default()
+            }),
+            None,
+        ),
+        ("list", PhonesWorld::running(list_state.clone()), None),
+        (
+            "phone",
+            PhonesWorld::running(list_state.clone()),
+            Some(AskedOfPhones::Open(phone.key)),
+        ),
+        (
+            "pc",
+            PhonesWorld::running(list_state),
+            Some(AskedOfPhones::Open(pc.key)),
+        ),
+    ];
+
+    for (scene, world, open) in scenes {
+        let stage = PhonesStage::with(world);
+        let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+        let tall = if text > 1.0 { 1450 } else { 1050 };
+
+        let mut window = PhonesWindow::sized(stage.door(), &settings, measure, (1060, tall));
+
+        window.until("loaded", Phones::has_read);
+
+        if let Some(asked) = open {
+            window.says(asked);
+        }
+
+        window.shown.waits(Duration::from_secs(1));
+
+        let pixels = window.shown.pictured(&renderer).unwrap();
+        let path = Path::new(INTO).join(format!("{look}-phones-{scene}.png"));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_phones_is_drawn_in_the_dark() {
+    the_phones_are_drawn("dark", Appearance::Dark, 1.0);
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_phones_is_drawn_in_the_light() {
+    the_phones_are_drawn("light", Appearance::Light, 1.0);
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_phones_is_drawn_with_large_text() {
+    the_phones_are_drawn("large", Appearance::Dark, 1.5);
 }

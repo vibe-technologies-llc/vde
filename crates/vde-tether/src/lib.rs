@@ -34,7 +34,7 @@ pub use crate::{
         Listener, NotPaired, Phone, Refused, Sending, Settings, Store,
     },
     garbled::Garbled,
-    kept::{Known, NotKept},
+    kept::{Kept, Known, NotKept},
     keys::{Identity, NoChance, OneTimeSecret, PictureId, PublicKey, TransferId},
     names::safe_name,
     powers::{Power, Powers},

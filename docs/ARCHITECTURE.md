@@ -26,6 +26,7 @@ vde-dm                root: checks passwords, starts sessions
         ├── vde-consent         replaceable
         ├── vde-lock            replaceable
         ├── vde-clipboard       replaceable
+        ├── vde-phones          replaceable; opens no network socket until a device is paired or a code is shown
         ├── vde-portal          replaceable
         └── vde-x11             replaceable; starts Xwayland once a program wants it
 
@@ -3709,6 +3710,27 @@ Measured on a Ryzen desktop, both sides in one process over the loopback, by the
 | A word on a line of 100 Mbit/s that a file fills | half within 0.2 ms, nine of ten within 0.9 ms, the longest 2.5 ms |
 | A move of the pointer | half within 21 µs |
 | An idle line | 40 bytes a beat with its answer: 29 kB an hour in front, 0.3 kB behind, before the headers of TCP and IP |
+
+### The part of the session
+
+`vde-phones` is the replaceable session part that runs `Computer` of `vde-tether` for paired phones, laptops and PCs, switched like the others in `[session] without` (`SessionPart::Phones`, Settings → Startup apps).
+
+**Nothing runs when nobody is paired.** When no device is known and no pairing code is shown, `vde-phones` opens no TCP or UDP socket, announces nothing over mDNS, does not watch the clipboard, and sleeps on `poll` without wake-ups. `Computer` starts only when a device is known or a code is shown, and stops again if the last device is forgotten or a code ends with no devices paired. While the screen is locked the process keeps running so files and links can arrive, while outgoing clipboard sync pauses (`VDE_OPEN_WHILE_THERE_IS`); when the session ends it stops `Computer` and leaves the network.
+
+**The control line** (`vde-phones-client`) is a Unix stream socket at `$XDG_RUNTIME_DIR/vde-phones` (`0600`) shared by Settings, Files and later the panel. A private socket was chosen over a name on the session bus so GUI crates need no D-Bus client for it, it matches `vde-clipboard` and `vde-secrets`, and `vde-phones` checks every caller directly with `SO_PEERCRED` (`uid` and `vde-kin` session membership, refusing sandboxed programs, which also have no access to the socket). Each message is a 4-byte big-endian length, a 1-byte version (`1`), and typed JSON, capped at 256 KiB; unknown versions, malformed frames, oversized frames, and callers that drop mid-write are rejected without blocking the listener or any other client.
+
+**What is kept.** State lives in `$XDG_STATE_HOME/vde/phones` (`0700`) in two `0600` files replaced whole by writing a sibling temporary file, calling `sync_all`, renaming, and syncing the directory: `kept` (the `vde-tether` store with the computer's private key and paired devices) and `state.json` (custom device names, per-device outgoing clipboard switches, which devices have had a first file accepted, and undelivered outgoing links and file transfers). Undelivered links and transfers are kept for seven days and offered again under their old `TransferId` after a restart; clipboard text and battery readings are never written to disk. If `kept` or `state.json` is damaged at startup, it is moved aside (`*.damaged`) and reported via a notice and in Settings rather than discarded silently.
+
+**Files, links, clipboard and foreign text.** Incoming files land in `XDG_DOWNLOAD_DIR` via `IntoFolder` (hidden staging folder swept on startup, atomic move, never overwriting), after checking that free space leaves at least a 256 MiB reserve. The first file from a new device asks with a notice (`Accept` / `Refuse`); later ones from a device allowed to send files arrive with a progress notice (`Cancel`) and finish with `Show` and (only for non-programs) `Open`. Incoming links accept only `http` and `https`, show the full address in a notice with `Open`, and are never opened automatically. Clipboard sync is plain text only, at most 1 MiB, off in both directions by default with a switch for each direction; it skips passwords (`x-kde-passwordManagerHint` and secret/cut marks), pauses while locked, and suppresses echoes. Every name and string arriving from another device is stripped of control characters and BiDi/direction marks and cut to length before being shown.
+
+**Defaults after pairing, and why.**
+- **Receive files** (`SendFiles`) — on: the first transfer from a device asks, files land only in Downloads without overwriting, a 256 MiB reserve prevents filling the disk, and executables are never offered an `Open` button.
+- **Receive links** (`OpenLinks`) — on: only `http` and `https` are accepted, the full URL is shown in the notice, and nothing opens without a click.
+- **Copy to this computer** (`SetClipboard`) and **Send your clipboard** — both off: clipboards carry passwords, codes and private text, so each direction must be turned on deliberately. In Settings, copying a pairing code marks it as a secret so `vde-clipboard` skips it, and clears it when the code ends if it still holds the clipboard.
+- **Show battery** (`ShowBattery`) and **Ring this computer** (`Ring`) — on where the device reports having them, and hidden in Settings for devices that do not (such as a desktop PC): battery is read-only status and ringing is a harmless alert.
+- **Notices, media and pointer steering** (`ShowNotices`, `ActOnNotices`, `ShowPlaying`, `ControlPlaying`, `Steer`) — never advertised, never granted and not shown in Settings because no part of the session backs them yet.
+
+**Firewall.** Devices reach this computer on the local network over TCP port 23833 (announced over mDNS). `vde-phones` does not change host firewall rules; Settings → Phones and PCs tells the person that TCP port 23833 must be allowed if a firewall blocks incoming connections.
 
 ### The bridge to Kotlin and Swift
 

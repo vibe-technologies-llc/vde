@@ -306,3 +306,103 @@ fn that_an_app_could_not_start_is_drawn() {
         );
     }
 }
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_notices_from_phones_are_drawn_in_dark_light_and_large() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (look, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size = text;
+        settings.notifications.at_most = 4;
+
+        let ends = || Some(Instant::now() + Duration::from_secs(600));
+        let cases = [
+            (
+                "offer",
+                Notice {
+                    icon: "phone".to_owned(),
+                    ..Notice::new(
+                        "Phones and PCs",
+                        "Fairphone 5 wants to send Holiday album.zip",
+                        "48.2 MB",
+                        &["accept", "Accept", "refuse", "Refuse"].map(str::to_owned),
+                    )
+                },
+                None,
+            ),
+            (
+                "progress",
+                Notice {
+                    icon: "phone".to_owned(),
+                    share: Some(Share::of(64)),
+                    is_passing: true,
+                    ..Notice::new(
+                        "Phones and PCs",
+                        "Receiving from Studio Windows PC",
+                        "Presentation.pdf · 12.8 MB of 20.0 MB",
+                        &["stop", "Cancel"].map(str::to_owned),
+                    )
+                },
+                ends(),
+            ),
+            (
+                "arrived",
+                Notice {
+                    icon: "phone".to_owned(),
+                    ..Notice::new(
+                        "Phones and PCs",
+                        "Received from Fairphone 5",
+                        "Beach sunset.jpg",
+                        &["show", "Show", "open", "Open"].map(str::to_owned),
+                    )
+                },
+                ends(),
+            ),
+            (
+                "link",
+                Notice {
+                    icon: "phone".to_owned(),
+                    ..Notice::new(
+                        "Phones and PCs",
+                        "Link from Travel Laptop",
+                        "https://example.org/guides/local-network-sharing?lang=en",
+                        &["open", "Open"].map(str::to_owned),
+                    )
+                },
+                ends(),
+            ),
+        ];
+
+        for (kind, notice, until) in cases {
+            let board = Arc::new(Board::new(channel().0));
+
+            board.pin(notice, 0, until);
+
+            let measure = Offscreen::<Notifications>::measure_of(&renderer, &settings);
+            let app = Notifications::new(Arc::clone(&board), &settings);
+
+            let mut window = Offscreen::of(app, &settings, measure);
+
+            window.is_sized(460, if text > 1.0 { 260 } else { 200 });
+            window.waits(Duration::from_secs(2));
+            taken(
+                &mut window,
+                &renderer,
+                appearance == Appearance::Light,
+                &format!("{look}-phones-notice-{kind}"),
+            );
+        }
+    }
+}

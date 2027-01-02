@@ -19,6 +19,7 @@ vde-apart.workspace = true
 vde-compress.workspace = true
 vde-core.workspace = true
 vde-dates.workspace = true
+vde-phones-client.workspace = true
 vde-picture.workspace = true
 vde-programs.workspace = true
 vde-shares.workspace = true

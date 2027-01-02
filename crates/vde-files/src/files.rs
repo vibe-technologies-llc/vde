@@ -11,6 +11,9 @@ use std::{
 
 use vde_core::{Chord, Key, Modifiers, Picture, Size};
 use vde_dates::Dates;
+use vde_phones_client::{
+    Client as PhonesClient, Device as PairedDevice, DeviceKey, Watching as PhonesWatching,
+};
 use vde_programs::{Dress, FOLDER, Kinds, Mimes, Openers, is_a_program};
 use vde_shares::Meant;
 use vde_toolkit::{
@@ -82,6 +85,8 @@ pub enum Message {
     OfferPrograms,
     TellAboutWhatIsChosen,
     Drive(drive::Said),
+    Devices(Arc<Vec<PairedDevice>>),
+    SendToDevice(DeviceKey, Vec<PathBuf>),
     Say(String),
     Changed(PathBuf),
     Counted(Counted, Option<Count>),
@@ -155,6 +160,8 @@ pub struct Files {
     pub pictures: Rc<Pictures>,
     pub counts: Rc<Counts>,
     pub places: Rc<Places>,
+    pub devices: Arc<Vec<PairedDevice>>,
+    phones_watching: Option<PhonesWatching>,
     pub is_the_bin_full: bool,
     pub typed: Option<String>,
     pub shows_passwords: bool,
@@ -223,6 +230,8 @@ impl Files {
             pictures: Rc::default(),
             counts: Rc::default(),
             places: Rc::default(),
+            devices: Arc::default(),
+            phones_watching: None,
             is_the_bin_full: false,
             typed: None,
             shows_passwords: false,
@@ -1345,6 +1354,24 @@ impl App for Files {
         self.plugged = Plugged::watched(self.plugged.wanted.take(), desk);
         self.shares = Shares::watched(desk);
 
+        let phones_post = desk.post();
+        let phones_client = PhonesClient::here();
+        let initial_client = phones_client.clone();
+
+        thread::spawn(move || {
+            if let Ok(state) = initial_client.state() {
+                phones_post.send(Message::Devices(Arc::new(state.devices)));
+            }
+        });
+
+        let watch_post = desk.post();
+
+        self.phones_watching = phones_client
+            .watch(move |state| {
+                watch_post.send(Message::Devices(Arc::new(state.devices)));
+            })
+            .ok();
+
         thread::spawn(move || programs.send(Message::Programs(Arc::new(Openers::load()))));
         thread::spawn(move || {
             begun.send(Message::Begun(
@@ -1529,6 +1556,38 @@ impl App for Files {
             }
 
             Message::Drive(said) => self.about_a_drive(said, desk),
+            Message::Devices(devices) => self.devices = devices,
+
+            Message::SendToDevice(device, paths) => {
+                let found = self
+                    .devices
+                    .iter()
+                    .find(|known| known.key == device)
+                    .map(|known| (known.name.clone(), known.is_near));
+                let post = desk.post();
+
+                thread::spawn(move || {
+                    let (name, is_near) = found.unwrap_or_else(|| (String::new(), true));
+
+                    match PhonesClient::here().send_files(device, paths) {
+                        Ok(_) => {
+                            let message = if is_near {
+                                words::send_to_sent(&name)
+                            } else {
+                                words::send_to_waiting(&name)
+                            };
+
+                            post.send(Message::Say(message));
+                        }
+
+                        Err(error) => {
+                            eprintln!("vde-files: could not send to device: {error}");
+                            post.send(Message::Say(words::send_to_failed(&name)));
+                        }
+                    }
+                });
+            }
+
             Message::Say(said) => desk.say(said),
             Message::Changed(folder) => self.sees_a_change(&folder, desk),
             Message::BinHolds(something) => self.is_the_bin_full = something,

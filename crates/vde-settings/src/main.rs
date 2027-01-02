@@ -69,6 +69,7 @@ use crate::{
         panel::{self, Remembered},
         people::{self, People},
         permitting::{self, Permitting},
+        phones::{self, Phones},
         picker, pointing,
         printers::{self, Printers},
         region::{self, Regions, Written},
@@ -117,6 +118,7 @@ pub struct SettingsApp {
     key_care: key_care::Care,
     system_security: SystemSecurity,
     printers: Printers,
+    phones: Phones,
     about: About,
     notifiers: Notifiers,
     remembered: Vec<Remembered>,
@@ -208,6 +210,7 @@ pub enum Message {
     KeyCare(key_care::Asked),
     SystemSecurity(system_security::Asked),
     Printers(printers::Asked),
+    Phones(phones::Asked),
     About(Box<About>),
     CopyAbout,
     Notifiers(Notifiers),
@@ -469,6 +472,7 @@ impl SettingsApp {
         self.key_care.leave();
         self.networks.leave();
         self.printers.leave();
+        self.phones.leave(desk);
 
         if page != Page::Screens {
             self.screens.leave();
@@ -507,12 +511,19 @@ impl SettingsApp {
         self.connections.turn_to(connection_of(page), &desk.post());
         self.measure_the_levels(&desk.post());
         self.look_at_the_printers(&desk.post());
+        self.look_at_the_phones(&desk.post());
     }
 
     fn look_at_the_printers(&mut self, post: &Post<Message>) {
         let is_in_sight = self.page == Page::Printers && !self.is_out_of_sight;
 
         self.printers.turn_to(is_in_sight, post);
+    }
+
+    fn look_at_the_phones(&mut self, post: &Post<Message>) {
+        let is_in_sight = self.page == Page::Phones && !self.is_out_of_sight;
+
+        self.phones.turn_to(is_in_sight, post);
     }
 
     fn measure_the_levels(&mut self, post: &Post<Message>) {
@@ -551,6 +562,7 @@ impl SettingsApp {
             Page::Sound => self.quality.goes_back(),
             Page::Security => self.key_care.goes_back(),
             Page::Printers => self.printers.goes_back(),
+            Page::Phones => self.phones.goes_back(),
             _ => None,
         }
     }
@@ -1012,6 +1024,7 @@ impl App for SettingsApp {
         self.is_out_of_sight = !is_in_sight;
         self.measure_the_levels(&desk.post());
         self.look_at_the_printers(&desk.post());
+        self.look_at_the_phones(&desk.post());
     }
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
@@ -1385,6 +1398,7 @@ impl App for SettingsApp {
             }
 
             Message::Printers(asked) => self.printers.take(asked, desk),
+            Message::Phones(asked) => self.phones.take(asked, desk),
             Message::About(about) => self.about = *about,
 
             Message::FirstStart(_) => {}
@@ -1632,6 +1646,7 @@ fn done() -> Result<()> {
         key_care: key_care::Care::of_the_machine(),
         system_security: SystemSecurity::of_the_machine(),
         printers: Printers::of_this_computer(),
+        phones: Phones::of_this_computer(),
         ..SettingsApp::default()
     })?)
 }

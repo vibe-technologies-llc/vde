@@ -712,3 +712,93 @@ fn how_deleting_goes_on_is_drawn() {
 
     fs::remove_dir_all(&above).unwrap();
 }
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_send_to_menu_is_drawn_in_dark_light_and_large() {
+    use vde_phones_client::{Device, DeviceKey, DeviceKind, Powers};
+    use vde_toolkit::wayland::{Pointed, PointerButton};
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let scratch = env::temp_dir().join(format!("vde-files-send-to-{}", process::id()));
+
+    fs::create_dir_all(INTO).unwrap();
+    fs::create_dir_all(scratch.join("Vacation")).unwrap();
+    fs::write(scratch.join("Budget 2027.ods"), vec![0; 12_000]).unwrap();
+    fs::write(scratch.join("Photo.jpg"), vec![0; 64_000]).unwrap();
+
+    let make = |byte: u8, name: &str, kind: DeviceKind, is_near: bool| Device {
+        key: DeviceKey([byte; 32]),
+        name: name.to_owned(),
+        remote_name: name.to_owned(),
+        kind,
+        system: String::new(),
+        version: String::new(),
+        is_near,
+        has_introduced: true,
+        battery: None,
+        may: Powers::DEFAULT_MAY,
+        can: Powers::ALL,
+        allows: Powers::ALL,
+        sends_clipboard: false,
+    };
+    let devices = Arc::new(vec![
+        make(1, "Fairphone 5", DeviceKind::Phone, true),
+        make(2, "Studio Windows PC", DeviceKind::Computer, true),
+        make(3, "Travel Laptop", DeviceKind::Laptop, false),
+    ]);
+
+    for (look, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.files.arranged = Arranged::List;
+        settings.text.size = text;
+
+        let measure = Offscreen::<Files>::measure_of(&renderer, &settings);
+        let mut files = Files::new(scratch.clone());
+
+        files.devices = Arc::clone(&devices);
+
+        let mut window = Offscreen::of(files, &settings, measure);
+
+        window.is_sized(960, if text > 1.0 { 820 } else { 660 });
+        window.says(Message::Begun(Orders::default()));
+        window.says(Message::Placed(Arc::new(places())));
+
+        for _ in 0..ROUNDS {
+            thread::sleep(A_MOMENT);
+            window.hears_what_is_posted();
+            window.pictured(&renderer).unwrap();
+        }
+
+        let (row_x, row_y) = if text > 1.0 {
+            (460.0, 175.0)
+        } else {
+            (380.0, 135.0)
+        };
+
+        window.points(Pointed::Moved { x: row_x, y: row_y });
+        window.points(Pointed::Pressed {
+            button: PointerButton::Right,
+            at: 1,
+        });
+        window.points(Pointed::Released {
+            button: PointerButton::Right,
+        });
+        window.waits(Duration::from_millis(250));
+
+        let path = Path::new(INTO).join(format!("{look}-files-send-to-menu.png"));
+        let pixels = window.pictured(&renderer).unwrap();
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+
+    let _ = fs::remove_dir_all(&scratch);
+}

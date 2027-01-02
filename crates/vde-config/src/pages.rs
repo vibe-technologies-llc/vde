@@ -18,6 +18,7 @@ pub enum Page {
     Pointing,
     Printers,
     Bluetooth,
+    Phones,
     Network,
     Vpn,
     Security,
@@ -38,7 +39,7 @@ impl Page {
     pub const GROUPS: [(Said, &[Self]); 4] = [
         (
             words::group_connections,
-            &[Self::Network, Self::Vpn, Self::Bluetooth],
+            &[Self::Network, Self::Vpn, Self::Bluetooth, Self::Phones],
         ),
         (
             words::group_devices,
@@ -110,6 +111,7 @@ impl Page {
             Self::Pointing => "Mouse and touchpad",
             Self::Printers => "Printers",
             Self::Bluetooth => "Bluetooth",
+            Self::Phones => "Phones and PCs",
             Self::Network => "Network",
             Self::Vpn => "VPN",
             Self::Security => "Security",
@@ -150,6 +152,7 @@ impl Page {
             Self::Pointing => (words::page_pointing, words::page_pointing_about),
             Self::Printers => (words::page_printers, words::page_printers_about),
             Self::Bluetooth => (words::page_bluetooth, words::page_bluetooth_about),
+            Self::Phones => (words::page_phones, words::page_phones_about),
             Self::Network => (words::page_network, words::page_network_about),
             Self::Vpn => (words::page_vpn, words::page_vpn_about),
             Self::Security => (words::page_security, words::page_security_about),
@@ -196,6 +199,7 @@ mod tests {
                 "Network",
                 "VPN",
                 "Bluetooth",
+                "Phones and PCs",
                 "Screens",
                 "Sound",
                 "Keyboard",
