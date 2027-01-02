@@ -27,7 +27,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Begun elsewhere: the line between phone and computer (`vde-tether`) and then both phone apps; a toolkit that draws much faster, which touches `vde-toolkit`, `vde-text`, `vde-render` and
   `vde-vk` broadly; windows, Alt+Tab, snapping, desktops and the panel tried in a virtual machine and mended; the data of `vde-weather`.
 - Begun on a third computer: for `vde-terminal` a tab that says which computer it is on and a new one that goes there too, far along, so please leave that half to it (sent files and screen readers are not touched);
-  the kernel's lockdown from System security; for `vde-fetch` a limit for one download, a folder for each kind of file and the computer
+  for `vde-fetch` a limit for one download, a folder for each kind of file and the computer
   kept awake; web seeds and peers of the same house in `vde-fetching`; very long lines of YAML, TOML, shell and the like coloured to their end in `vde-syntax`; printers: a crate that
   speaks with CUPS, and then their page in Settings.
 
@@ -179,9 +179,7 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] One's own password changed without AccountsService, which would mean driving `passwd` by the words of whatever PAM asks.
 - [S] Settings → People: those who have never logged in here and are not in `/etc/passwd`, such as people of `systemd-homed` or of a company.
 - [M] Settings: printers.
-- [M] System security: kernel lockdown (integrity or confidentiality) whatever makes the initramfs and whatever starts the kernel: an early unit of systemd writes `/sys/kernel/security/lockdown`, so
-  neither `mkinitcpio`, `dracut` nor a boot loader is touched. It can only be raised while the machine runs, and lowered by a restart. What starts before the unit is not held by it, which the
-  page says. Before it is turned on the page names what stops: hibernation, and modules without a signature, those loaded now by name. Lockdown set on the kernel's command line is shown as that.
+- [S] System security: lockdown tried on real machines: with SELinux or AppArmor enforcing, asked through polkit, with an initramfs, and with a driver of NVIDIA from DKMS. Only a virtual machine without these has started with it.
 - [S] System security: shadow stacks for programs, by `glibc.cpu.x86_shstk` in `/etc/tunables.conf` where glibc reads one (to be found out: since which version, and what `ldconfig` has to do after), shown for
   the programs that run by `x86_Thread_features` in `/proc`. Whether one that is not built for it goes on without it or fails to load a library is tried first. Programs built without it are named.
 - [L] System security: what only the kernel's command line sets, such as lockdown from the first moment, `init_on_free`, `slab_nomerge`, `module.sig_enforce`, IOMMU and the mitigations of the processor. The

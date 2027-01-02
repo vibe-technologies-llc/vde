@@ -1317,7 +1317,10 @@ impl App for SettingsApp {
             Message::People(asked) => self.people.take(asked, desk),
             Message::Fingers(asked) => self.fingers.take(asked, desk),
             Message::SecurityKeys(asked) => self.security_keys.take(asked, desk),
-            Message::SystemSecurity(asked) => self.system_security.take(asked, desk),
+
+            Message::SystemSecurity(asked) => {
+                self.system_security.take(asked, self.can_hibernate, desk)
+            }
 
             Message::About(about) => self.about = *about,
 

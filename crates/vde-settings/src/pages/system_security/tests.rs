@@ -1,13 +1,13 @@
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 use vde_config::Settings;
-use vde_toolkit::{Desk, Drops, Element, Setting};
+use vde_toolkit::{Desk, Drops, Element, Setting, widgets::Question};
 use vde_work::{
-    Hardening, HardeningErrand, HardeningTrouble, Iommu, Lockdown, Machine, SecureBoot, Stance,
-    Standing, Sysctl, Weakness,
+    Guards, Hardening, HardeningErrand, HardeningTrouble, Iommu, Lockdown, LockdownStance,
+    LockedBy, Machine, NotHeld, SecureBoot, Stance, Standing, Weakness,
 };
 
-use super::{Asked, Found, SystemSecurity, fill, question_before, said};
+use super::{Asked, Found, SystemSecurity, fill, locking, question_before, said};
 use crate::{
     Message,
     sheet::{Body, Row, Sheet},
@@ -22,6 +22,32 @@ fn stance(now: i64, offered: &[i64]) -> Stance {
         set_by: None,
         is_changed: false,
         holds_until_a_restart: false,
+    }
+}
+
+pub fn locked(now: Lockdown) -> LockdownStance {
+    LockdownStance {
+        now: Some(now),
+        after_a_restart: None,
+        offered: Lockdown::ALL.to_vec(),
+        locked_by: None,
+        not_held: None,
+        not_ours: None,
+        has_systemd: true,
+        is_changed: now != Lockdown::Off,
+        unsigned_modules: Vec::new(),
+        unsigned_graphics: Vec::new(),
+    }
+}
+
+pub fn without_signatures(now: Lockdown, graphics: &[&str]) -> LockdownStance {
+    let modules = ["vboxdrv", "vboxnetflt", "v4l2loopback"];
+    let owned = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
+
+    LockdownStance {
+        unsigned_modules: owned(&[graphics, &modules].concat()),
+        unsigned_graphics: owned(graphics),
+        ..locked(now)
     }
 }
 
@@ -65,7 +91,6 @@ pub fn found() -> Found {
     Found {
         machine: Machine {
             secure_boot: SecureBoot::Off,
-            lockdown: Some(Lockdown::Integrity),
             needs_signed_modules: Some(true),
             security_modules: Some(vec!["landlock".to_owned(), "yama".to_owned()]),
             weaknesses: Some(vec![
@@ -83,6 +108,7 @@ pub fn found() -> Found {
             empties_what_is_given: Some(true),
             empties_what_is_freed: None,
         },
+        lockdown: locked(Lockdown::Off),
         stances,
         has_changes: true,
     }
@@ -128,7 +154,6 @@ fn what_the_computer_says_is_told_and_cannot_be_pressed() {
 
     for (name, expected) in [
         (words::hardening_secure_boot(), "Off"),
-        (words::hardening_lockdown(), "Integrity"),
         (words::hardening_signed_modules(), "Required"),
         (words::hardening_security_modules(), "On"),
         (words::hardening_shadow_stacks(), "Available"),
@@ -166,7 +191,7 @@ fn a_weakness_that_is_open_is_seen_without_unfolding_and_the_others_after_it() {
         "1 of 2 not fully mitigated"
     );
 
-    page.take(Asked::Unfold, &mut Desk::default());
+    page.take(Asked::Unfold, false, &mut Desk::default());
 
     assert_eq!(names(&page), ["Inception", "Spectre variant 2"]);
 }
@@ -262,7 +287,7 @@ fn what_stops_programs_or_cannot_be_taken_back_is_asked_about_first() {
 fn the_wanted_value_is_shown_at_once_and_what_went_wrong_is_taken_back() {
     const PATIENCE: Duration = Duration::from_secs(10);
 
-    let nowhere = Sysctl::below(PathBuf::from("/nowhere"));
+    let nowhere = Guards::below(PathBuf::from("/nowhere"));
     let mut desk = Desk::default();
     let mut page = SystemSecurity {
         door: Some((nowhere, |errand| {
@@ -280,7 +305,7 @@ fn the_wanted_value_is_shown_at_once_and_what_went_wrong_is_taken_back() {
 
     assert!(is_on(&page));
 
-    page.take(Asked::Choose(Hardening::Links, 0), &mut desk);
+    page.take(Asked::Choose(Hardening::Links, 0), false, &mut desk);
 
     assert!(!is_on(&page));
     assert!(
@@ -289,13 +314,264 @@ fn the_wanted_value_is_shown_at_once_and_what_went_wrong_is_taken_back() {
             .starts_with(words::keys_awaits_the_password())
     );
 
-    page.take(Asked::Do(HardeningErrand::ResetAll), &mut desk);
+    page.take(Asked::Do(HardeningErrand::ResetAll), false, &mut desk);
 
     let Some(Message::SystemSecurity(done @ Asked::Done(_))) = desk.next_posted(PATIENCE) else {
         panic!("nothing came of it");
     };
 
-    page.take(done, &mut desk);
+    page.take(done, false, &mut desk);
 
     assert!(is_on(&page));
+}
+
+fn lockdown_row(stance: LockdownStance) -> (String, Setting<Message>, bool) {
+    let page = SystemSecurity::having(Found {
+        lockdown: stance,
+        ..found()
+    });
+
+    named(&page, words::hardening_lockdown())
+}
+
+fn levels_offered(control: Setting<Message>) -> Vec<String> {
+    let Setting::Drops {
+        drops: Drops::Menu(menu),
+        ..
+    } = control
+    else {
+        return Vec::new();
+    };
+
+    menu()
+        .into_iter()
+        .flatten()
+        .map(|entry| entry.text)
+        .collect()
+}
+
+fn asked_before(level: Lockdown, stance: &LockdownStance) -> Question<Message> {
+    locking::question_before(level, stance, true).unwrap()
+}
+
+#[test]
+fn lockdown_is_offered_as_far_as_it_can_be_changed_and_who_set_it_is_named() {
+    const ALL: [&str; 3] = ["Off", "Integrity", "Confidentiality"];
+
+    let locked_by = |now, by, offered: &[Lockdown]| LockdownStance {
+        locked_by: Some(by),
+        offered: offered.to_vec(),
+        is_changed: false,
+        ..locked(now)
+    };
+    let higher = [Lockdown::Integrity, Lockdown::Confidentiality];
+
+    for (stance, said, offered) in [
+        (locked(Lockdown::Off), "Administrators can change", &ALL[..]),
+        (
+            locked(Lockdown::Integrity),
+            "Even administrators cannot change the running kernel. Early startup is not covered.",
+            &ALL,
+        ),
+        (
+            LockdownStance {
+                after_a_restart: Some(Lockdown::Off),
+                is_changed: false,
+                ..locked(Lockdown::Integrity)
+            },
+            "After a restart: Off",
+            &ALL,
+        ),
+        (
+            locked_by(Lockdown::Integrity, LockedBy::CommandLine, &higher),
+            "Set on the kernel command line",
+            &ALL[1..],
+        ),
+        (
+            locked_by(Lockdown::Integrity, LockedBy::SecureBoot, &higher),
+            "Turned on because Secure Boot is on",
+            &ALL[1..],
+        ),
+        (
+            locked_by(Lockdown::Confidentiality, LockedBy::Kernel, &higher[1..]),
+            "Built into this kernel",
+            &[],
+        ),
+        (
+            locked_by(
+                Lockdown::Confidentiality,
+                LockedBy::SomethingElse,
+                &higher[1..],
+            ),
+            "Turned on by something else on this computer",
+            &[],
+        ),
+        (
+            LockdownStance {
+                not_held: Some(NotHeld::Failed(Lockdown::Integrity)),
+                ..locked(Lockdown::Off)
+            },
+            "Integrity could not be turned on during startup",
+            &ALL,
+        ),
+        (
+            LockdownStance {
+                not_held: Some(NotHeld::Skipped),
+                ..locked(Lockdown::Off)
+            },
+            "Skipped because the kernel command line says vde.lockdown=off",
+            &ALL,
+        ),
+        (
+            LockdownStance {
+                has_systemd: false,
+                offered: Vec::new(),
+                ..locked(Lockdown::Off)
+            },
+            "Changing it is not supported without systemd",
+            &[],
+        ),
+        (
+            LockdownStance {
+                not_ours: Some(PathBuf::from("/etc/systemd/system/vde-lockdown.service")),
+                offered: Vec::new(),
+                ..locked(Lockdown::Off)
+            },
+            "Set by /etc/systemd/system/vde-lockdown.service",
+            &[],
+        ),
+        (
+            LockdownStance {
+                now: None,
+                offered: Vec::new(),
+                ..locked(Lockdown::Off)
+            },
+            "This kernel does not have this setting",
+            &[],
+        ),
+    ] {
+        let is_changed = stance.is_changed;
+        let (about, control, can_be_reset) = lockdown_row(stance);
+
+        assert!(about.starts_with(said), "{about}");
+        assert_eq!(levels_offered(control), offered, "{said}");
+        assert_eq!(can_be_reset, is_changed, "{said}");
+    }
+}
+
+#[test]
+fn what_lockdown_stops_is_named_before_it_is_raised() {
+    let integrity = asked_before(Lockdown::Integrity, &locked(Lockdown::Off));
+    let stance = without_signatures(Lockdown::Off, &[]);
+    let confidentiality = asked_before(Lockdown::Confidentiality, &stance);
+
+    assert_eq!(integrity.asked, "Turn on kernel lockdown?");
+    assert!(integrity.about.contains("add vde.lockdown=off to the"));
+    assert!(integrity.rests_on_no());
+    assert_eq!(
+        integrity.lines(),
+        [
+            "Hibernation stops working",
+            "Drivers without a valid signature are blocked",
+        ]
+    );
+    assert_eq!(
+        confidentiality.lines().join(" "),
+        "Hibernation stops working \
+         bpftrace and perf stop working or show less \
+         Drivers without a valid signature are blocked \
+         Probably missing after a restart: VirtualBox, v4l2loopback"
+    );
+    assert!(matches!(
+        confidentiality.means,
+        Message::SystemSecurity(Asked::Do(HardeningErrand::Lockdown(
+            Lockdown::Confidentiality
+        )))
+    ));
+
+    let without = locking::question_before(Lockdown::Integrity, &stance, false).unwrap();
+
+    assert!(!without.lines().concat().contains("Hibernation"));
+}
+
+#[test]
+fn a_graphics_driver_that_would_be_missing_is_called_out_by_itself() {
+    let stance = without_signatures(Lockdown::Off, &["nvidia", "nvidia_drm"]);
+
+    for level in [Lockdown::Integrity, Lockdown::Confidentiality] {
+        let question = asked_before(level, &stance);
+
+        assert_eq!(
+            question.asked,
+            "Turn on kernel lockdown without your graphics driver?"
+        );
+        assert!(question.about.contains("NVIDIA has no valid signature"));
+        assert!(question.about.contains("the desktop will not start"));
+        assert!(question.about.contains("vde.lockdown=off"));
+        assert_eq!(question.yes, "Turn on anyway");
+        assert!(question.rests_on_no());
+        assert!(
+            question
+                .lines()
+                .join(" ")
+                .contains("NVIDIA, VirtualBox, v4l2loopback")
+        );
+    }
+}
+
+#[test]
+fn raising_lockdown_is_asked_about_and_lowering_it_is_not() {
+    let on = locked(Lockdown::Integrity);
+    let lowered = LockdownStance {
+        after_a_restart: Some(Lockdown::Off),
+        ..locked(Lockdown::Integrity)
+    };
+    let asks = |level, stance| locking::question_before(level, stance, true).is_some();
+
+    assert_eq!(
+        asked_before(Lockdown::Confidentiality, &on).asked,
+        "Raise kernel lockdown to confidentiality?"
+    );
+    assert!(!asks(Lockdown::Integrity, &on) && !asks(Lockdown::Off, &on));
+    assert!(asks(Lockdown::Integrity, &lowered) && !asks(Lockdown::Off, &lowered));
+}
+
+#[test]
+fn the_wanted_level_is_shown_while_the_password_is_awaited() {
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    let nowhere = Guards::below(PathBuf::from("/nowhere"));
+    let mut desk = Desk::default();
+    let mut page = SystemSecurity {
+        door: Some((nowhere, |errand| {
+            assert_eq!(errand, HardeningErrand::Lockdown(Lockdown::Integrity));
+            Err(HardeningTrouble::NoSystemd)
+        })),
+        ..SystemSecurity::having(found())
+    };
+    let shown = |page: &SystemSecurity| match named(page, words::hardening_lockdown()).1 {
+        Setting::Drops { text, .. } => text,
+        _ => panic!("nothing to choose from"),
+    };
+
+    page.take(Asked::Lock(Lockdown::Integrity), true, &mut desk);
+
+    assert_eq!(shown(&page), "Off");
+
+    let question = desk.question().cloned().unwrap();
+    let Message::SystemSecurity(agreed) = question.means else {
+        panic!("it asks for something else");
+    };
+
+    page.take(agreed, true, &mut desk);
+
+    assert_eq!(shown(&page), "Integrity");
+
+    let Some(Message::SystemSecurity(done @ Asked::Done(_))) = desk.next_posted(PATIENCE) else {
+        panic!("nothing came of it");
+    };
+
+    page.take(done, true, &mut desk);
+
+    assert_eq!(shown(&page), "Off");
 }

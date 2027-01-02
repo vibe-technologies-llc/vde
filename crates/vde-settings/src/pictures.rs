@@ -35,6 +35,7 @@ use vde_toolkit::{
     wayland::{ModeHere, ScreenHere},
 };
 use vde_words::Language;
+use vde_work::{Lockdown, LockdownStance, LockedBy};
 
 use crate::{
     Message, SettingsApp,
@@ -2027,6 +2028,86 @@ fn the_page_of_system_security_is_drawn_in_every_look() {
         let path = Path::new(INTO).join(format!("{look}-system-security.png"));
 
         write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn lockdown_is_drawn_in_each_state_with_what_is_asked_before_it() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let off = system_security::tests::without_signatures(Lockdown::Off, &[]);
+    let with_graphics = system_security::tests::without_signatures(
+        Lockdown::Off,
+        &["nvidia", "nvidia_modeset", "nvidia_drm"],
+    );
+    let on = system_security::tests::locked(Lockdown::Integrity);
+    let lowered = LockdownStance {
+        after_a_restart: Some(Lockdown::Off),
+        is_changed: false,
+        ..on.clone()
+    };
+    let told = LockdownStance {
+        locked_by: Some(LockedBy::CommandLine),
+        offered: vec![Lockdown::Integrity, Lockdown::Confidentiality],
+        is_changed: false,
+        ..on.clone()
+    };
+
+    let states = [
+        ("off", off.clone(), None),
+        ("on", on, None),
+        ("lowered", lowered, None),
+        ("command-line", told, None),
+        ("question", off, Some(Lockdown::Confidentiality)),
+        ("graphics", with_graphics, Some(Lockdown::Confidentiality)),
+    ];
+
+    for (look, appearance, grown, width) in [
+        ("dark", Appearance::Dark, 1.0, 1060),
+        ("light", Appearance::Light, 1.0, 1060),
+        ("large", Appearance::Dark, 1.5, 1060),
+        ("narrow", Appearance::Light, 1.0, 640),
+    ] {
+        for (state, stance, chosen) in &states {
+            let mut settings = Settings {
+                appearance,
+                ..Settings::default()
+            };
+
+            settings.text.size *= grown;
+
+            let found = system_security::Found {
+                lockdown: stance.clone(),
+                ..system_security::tests::found()
+            };
+            let app = SettingsApp {
+                page: Page::SystemSecurity,
+                settings: settings.clone(),
+                can_hibernate: true,
+                system_security: SystemSecurity::having(found),
+                ..SettingsApp::default()
+            };
+            let measure = Offscreen::<SettingsApp>::measure_of(&renderer, &settings);
+
+            let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+            window.is_sized(width, 620);
+            window.pictured(&renderer).unwrap();
+
+            if let Some(level) = chosen {
+                let chooses = system_security::Asked::Lock(*level);
+
+                window.says(Message::SystemSecurity(chooses));
+                window.waits(Duration::from_millis(400));
+            }
+
+            let pixels = window.pictured(&renderer).unwrap();
+            let path = Path::new(INTO).join(format!("{look}-lockdown-{state}.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
     }
 }
 

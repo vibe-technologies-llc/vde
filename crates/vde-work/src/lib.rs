@@ -55,8 +55,9 @@ pub use crate::{
     finding::{Finding, Found, MOST_FOUND, MOST_LOOKED_INSIDE, Stop, find},
     folder::{Entry, Folder, Space, UNKNOWN, is_far_away, name_of, title_of},
     guarding::{
-        Hardening, HardeningErrand, HardeningTrouble, Iommu, Lockdown, Machine, SecureBoot, Stance,
-        Standing, Sysctl, Weakness, hardening_does, serve_hardening,
+        Guards, Hardening, HardeningErrand, HardeningTrouble, Iommu, Lockdown, LockdownStance,
+        LockedBy, Machine, NotHeld, SKIPPED_BY, SecureBoot, Stance, Standing, Weakness,
+        hardening_does, serve_hardening,
     },
     helper::{Answer, Helper, answer_in, join, part_with, serve, serve_shares},
     keyring::{Doing, Given, KeptSecret, WantsSecrets, WantsTheKeyring},

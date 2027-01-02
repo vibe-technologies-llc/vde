@@ -1,8 +1,11 @@
 mod hardening;
+mod lockdown;
 mod machine;
 mod own;
 mod plan;
 mod sysctl;
+mod unit;
+mod whole;
 
 use std::{
     io::{Read, Write},
@@ -13,9 +16,12 @@ use serde::{Deserialize, Serialize};
 
 pub use self::{
     hardening::Hardening,
-    machine::{Iommu, Lockdown, Machine, SecureBoot, Standing, Weakness},
-    sysctl::{Stance, Sysctl},
+    lockdown::{Lockdown, LockdownStance, LockedBy, NotHeld},
+    machine::{Iommu, Machine, SecureBoot, Standing, Weakness},
+    sysctl::Stance,
+    unit::SKIPPED_BY,
 };
+use self::{lockdown::LockdownUnit, sysctl::Sysctl};
 use crate::{
     error::Result,
     helper::{asked_once, hear_secret, say},
@@ -26,6 +32,13 @@ pub enum HardeningErrand {
     Set(Hardening, i64),
     Reset(Hardening),
     ResetAll,
+    Lockdown(Lockdown),
+}
+
+#[derive(Clone, Debug)]
+pub struct Guards {
+    sysctl: Sysctl,
+    lockdown: LockdownUnit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, thiserror::Error, Serialize)]
@@ -48,14 +61,59 @@ pub enum HardeningTrouble {
     NotKept { file: PathBuf },
     #[error("the kernel did not take {path}")]
     NotTaken { path: String },
+    #[error("the kernel does not have lockdown")]
+    NoLockdown,
+    #[error("systemd does not run this computer")]
+    NoSystemd,
+}
+
+impl Guards {
+    pub fn of_the_system() -> Self {
+        Self::below(PathBuf::from("/"))
+    }
+
+    pub fn below(root: PathBuf) -> Self {
+        Self {
+            sysctl: Sysctl::below(root.clone()),
+            lockdown: LockdownUnit::below(root),
+        }
+    }
+
+    pub fn has_changes(&self) -> bool {
+        self.sysctl.has_changes() || self.lockdown.is_there()
+    }
+
+    pub fn stance(&self, hardening: Hardening) -> Option<Stance> {
+        self.sysctl.stance(hardening)
+    }
+
+    pub fn lockdown(&self) -> LockdownStance {
+        self.lockdown.stance()
+    }
+
+    pub fn does(&self, errand: HardeningErrand) -> std::result::Result<(), HardeningTrouble> {
+        match errand {
+            HardeningErrand::Set(hardening, value) => self.sysctl.sets(hardening, value),
+            HardeningErrand::Reset(hardening) => self.sysctl.gives_back(&[hardening]),
+
+            HardeningErrand::ResetAll => {
+                let values = self.sysctl.gives_back(&Hardening::ALL);
+                let lockdown = self.lockdown.is_given_back();
+
+                values.and(lockdown)
+            }
+
+            HardeningErrand::Lockdown(level) => self.lockdown.sets(level),
+        }
+    }
 }
 
 pub fn serve_hardening(from: impl Read, into: impl Write) -> Result<()> {
-    serves(&Sysctl::of_the_system(), from, into)
+    serves(&Guards::of_the_system(), from, into)
 }
 
-fn serves(sysctl: &Sysctl, mut from: impl Read, mut into: impl Write) -> Result<()> {
-    let done = sysctl.does(hear_secret(&mut from)?);
+fn serves(guards: &Guards, mut from: impl Read, mut into: impl Write) -> Result<()> {
+    let done = guards.does(hear_secret(&mut from)?);
 
     say(&mut into, &done)
 }

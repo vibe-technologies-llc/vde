@@ -332,6 +332,27 @@ distributions ship, and where a later file says otherwise the page names it and 
 says a value. Settings of each network are written for `all`, `default` and every one there is, and the weakest of them is what the page shows. `kexec` and BPF cannot be opened
 again before a restart, which the page says. Who else may trace, user namespaces and `kexec` are asked about first, as they stop programs or cannot be taken back.
 
+**Lockdown of the kernel is turned on by a unit of systemd, so neither the initramfs nor a boot loader is touched** (`guarding/lockdown.rs`, `guarding/unit.rs`). The errand
+carries one of three levels and nothing else. The helper writes `/etc/systemd/system/vde-lockdown.service`, whose text is fixed for each level and whose first line says that it
+is ours, hangs it into `sysinit.target.wants` and then tells the kernel, in that order: the kernel can be raised but never lowered, so what can fail and be taken back comes first. If the kernel
+refuses, the unit is put back as it was. The symlink is made by hand, the same one `systemctl enable` makes, so that it is taken back together with the file and needs no systemd that
+answers; the unit has an `[Install]` all the same, so that `systemctl disable` works. A file or symlink of that name that is not ours, a masked unit too, is never written over.
+Lowering takes the unit away or writes the lower level, and holds from the next start. `/run/vde/lockdown-lowered` remembers until then that the level in force came from us.
+
+- **Where it stands.** `DefaultDependencies=no`, before `systemd-modules-load`, `systemd-udevd`, its trigger and `local-fs-pre.target`, and after nothing, so it can close no circle. systemd
+  mounts securityfs itself before the first unit. `tee` writes the level from `StandardInputText=`, so there is no shell, and `grep` in `ExecCondition=` skips the unit where the kernel holds that
+  level or a higher one. It is wanted and not required, a failed write counts as none, and after ten seconds it is given up: it never holds up the start.
+- **What it does not hold.** The initramfs, and what systemd begins in the same moment. Lockdown looks at a module only while it is loaded, so those loaded before stay. Raised at once, it leaves
+  an unsigned driver working until the restart. At the next start the unit comes before modules of DKMS that lie on the disk, and they are refused, while those in the initramfs still load.
+  Which of the two a driver is cannot be told from outside, so the question says "probably".
+- **What is asked first.** Modules the kernel marks with `E` in `/sys/module/*/taint` bear no signature or one it does not trust, and are named. Hibernation is named where logind offers it. A
+  graphics driver among them, found by the cards of DRM and the PCI devices that draw, has a question of its own. It is asked about and not refused, as it may lie in the initramfs or drive
+  only the second card, and the way back is in the question.
+- **Who set it.** `lockdown=` on the command line, the kernel's build, or Secure Boot where the kernel was built to follow it. Nothing below that level is offered. A level nobody explains is told as
+  set by something else. Kernels may show the file although `lsm=` leaves lockdown out; then nothing is enforced, and the page calls it not supported.
+- **The way back.** If the computer no longer starts as wished, add `vde.lockdown=off` to the kernel's command line in the boot menu (in GRUB: `e`, the line that begins with `linux`, Ctrl+X). It skips
+  the unit for that start, the page says so, and Off takes it away for good. Where there is no boot menu, delete `/etc/systemd/system/sysinit.target.wants/vde-lockdown.service` from another system.
+
 **A program that holds a secret is closed to the others.** Once a password is typed into a program of the toolkit, or it
 holds the line to `vde-helper`, the kernel lets no other program of the same person read its memory or take its files.
 
