@@ -1131,7 +1131,8 @@ one that turns back starts where it is, as fast as it is. `styles.rs` holds noth
 comes from and by which springs. What is cut is measured from outside its shadow, so that a card shows its shadow as soon as its edge is there, and a leaf
 of the panel knows the button it hangs on (`Hinge`) from the rectangle its popup was placed by. A program that is gone keeps
 its last picture until it has faded. So does a window that gets another size: its pieces from before (`Placed::is_former`) leave above it like those of a window
-that closed, drawn with the picture that `Graphics` kept back when one of another size came in its place. Under the hand nothing moves by itself, a screen is not lent to a game while
+that closed, drawn with the picture that `Graphics` kept back when one of another size came in its place. A window that grows or shrinks on its screen
+is seen on no other meanwhile (`Course::within`), until a hand carries it: then it is seen wherever it is carried. Under the hand nothing moves by itself, a screen is not lent to a game while
 something moves on it, and a locked screen shows nothing that was still leaving. The first and the last eighth of a fade are left out (`Look::is_seen_by`), as a
 spring creeps towards its end and what lies below would shine through for as long.
 

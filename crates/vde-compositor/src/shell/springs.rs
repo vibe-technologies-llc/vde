@@ -570,6 +570,8 @@ impl Course {
                 self.tracks[side].from += f64::from(by);
             }
         }
+
+        self.within = None;
     }
 
     #[must_use]
