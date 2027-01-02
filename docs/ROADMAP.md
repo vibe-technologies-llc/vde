@@ -16,11 +16,11 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun: the terminal, the image viewer, the camera, fonts and the PDF reader, the color picker, the
+- Begun: the image viewer, the camera, fonts and the PDF reader, the color picker, the
   keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
 - Begun on a third computer: the phone as a touchpad, a keyboard and a remote for a talk, FTP and SFTP in `vde-fetching`, programs left out of a tunnel of WireGuard or only they within, a check that no window goes without, and official warnings in `vde-weather`.
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
-  Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor (done); terminal, viewer, camera,
+  Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the terminal (done); viewer, camera,
   backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
 
 ## 1. What goes wrong today

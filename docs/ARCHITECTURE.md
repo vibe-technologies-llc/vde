@@ -2754,6 +2754,9 @@ Its look is vibeterm's, and its parts can be taken one by one.
   grid takes every key but the application's own shortcuts, with its release, and neither the press nor the release of such a
   shortcut, and says what happens in letters (`GridSaid`): how many fit, a
   key, a paste, the pointer, the wheel and the bar.
+  `GridPen`s draw beneath and over its letters without making a row of its own anew, and `GridDown` moves the rows aside for something that lies over them, without a new size.
+- **Tabs may lie at the side** (`App::has_its_tabs_at_the_side`). The application lays them out as areas whose key is `key_of_a_tab_at_the_side`, and the toolkit does with them what it does on the bar
+  (`face/aside.rs`): they are turned to, carried up and down, pulled out, let go in another window and have the same menu.
 - **`Element::Plane` is something larger than its place that the application draws itself**, such as the pages of a document. The application owns where it is and how large it is
   (`PlaneSpan`), and draws only what is in sight. The toolkit gives it both scrollbars, the keys and the pointer in pixels (`GridSaid`, as a grid has), and says through `PlaneMoved`
   how much is seen, where a bar was pulled to, and how far Ctrl and the wheel zoom at the pointer, glided as a wheel is.
@@ -3059,7 +3062,16 @@ bounded axis and line caches). Its own state (typed words, size, opened font, ta
   leads somewhere is underlined. Nothing opens without Ctrl and a click, the menu or its letters. A scheme that is not one of the web, and `ssh`, are asked about.
 - **A file goes to the app that usually opens it** (`opening.rs`), and to an editor with its line, each told in its own way; `vde-editor` takes `+LINE:COLUMN`
   before a file. What may run is never started: its folder is shown instead.
-- **The letters over links are cells** (`cells/labelled.rs`), so they stand where the text does. While they are shown, keys go to them and not to the program.
+- **The letters over links are written over the grid** (`view/drawn.rs`) in its own cells, and the text steps back meanwhile. While they are shown, keys go to them and not to the program; with Shift the
+  letter copies instead of opening.
+- **What is told beside the text never changes how many rows the program has.** The search, and the command whose output fills the window, are rows that lie over the grid (`view/above.rs`). `GridDown` says how
+  tall such a row is and how many rows at the foot are empty: the text gives way only as far as that, and what is half covered then is not drawn. Going to a match, a prompt or a page reckons with what is covered.
+- **How a command ended stands at the end of its line** (`view/drawn.rs`), from the marks of the shell: where it failed or took 2 s, and never where it was stopped with Ctrl+C or by a closed pipe. It
+  is drawn by a `GridPen` and is no part of the text, so it is neither copied nor found, and gives way where letters stand. The same pens mark the output a menu is about and where matches lie beside the bar.
+- **The bar of a pane is there only while the pointer is in its first row** (`app/panes.rs`) or while it is pulled. Panes that are not in use step back, by as much on a light ground as on a dark one: the card
+  blends in linear light, so the share is worked out from the letters and the ground (`Tones::step_back`).
+- **The name of a tab is the folder at a prompt, the program while one runs, and the computer where it is another one** (`app/there.rs`). Tabs stand on the bar, or at the side if the settings say so (`view/aside.rs`), in
+  groups by computer, each with its progress, for how long it has run and whether it asks for something. The clock beside a name wakes the window once a second, and only where tabs are at the side and one of them works.
 - **Prompts are known by the marks of the shell** (`vde-pty/shells`). By them prompts are gone to, and the output of a command is selected and copied.
 - **Shortcuts of the terminal come from one list** (`keybinds.rs`) that holds each file name, group, label, command and usual chord together, and is shown under Keyboard shortcuts in the terminal's own settings. Keys without a modifier (save F-keys and usual non-letter chords), Ctrl with a letter alone, and keys held by the desktop are refused; a chord another terminal command holds asks before taking it over.
 - **Files go to another computer over the ssh that leads there** (`transfer.rs`, `remote.rs`, `app/carrying.rs`): by `scp`, with what `again.rs` lets an `ssh` be done again with, and refused where
