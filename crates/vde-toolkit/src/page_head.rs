@@ -1,14 +1,19 @@
 use std::rc::Rc;
 
-use vde_widgets::{Icon, Size};
+use vde_widgets::{Icon, Rect, Size};
 
 use crate::{
-    element::{Area, BarButton, Drawn, Element, Ground, Leads, Menus, Text, Tone, Typing, Wide},
+    element::{
+        Area, BarButton, Drawn, Element, Ground, Leads, Menus, Room, Text, Tone, Typing, Wide,
+    },
     in_a_card::ink_of,
 };
 
 pub const TALL: f32 = 54.0;
 pub const AROUND: f32 = 16.0;
+pub const WITHIN_A_SIDE: f32 = 10.0;
+pub const BESIDE_THE_WORDS: f32 = 10.0;
+const BESIDE_A_SIGN: f32 = 7.0;
 
 #[derive(Clone)]
 pub struct PageHead<M> {
@@ -33,7 +38,12 @@ impl<M: Clone + 'static> PageHead<M> {
     pub fn of(name: impl Into<String>, commands: Vec<Element<M>>) -> Self {
         Self {
             before: Vec::new(),
-            name: Element::title(name),
+            name: Element::Text(Text {
+                text: name.into(),
+                size: Size::Large,
+                is_bold: true,
+                ..Text::default()
+            }),
             about: String::new(),
             commands,
         }
@@ -43,27 +53,47 @@ impl<M: Clone + 'static> PageHead<M> {
         let about = (!self.about.is_empty()).then(|| {
             Element::Text(Text {
                 text: self.about,
-                size: Size::Small,
+                size: Size::Plain,
                 tone: Tone::Faint,
                 is_bold: false,
             })
         });
         let named = match about {
-            Some(about) => Element::row(vec![self.name, Area::of("about-the-page", about).into()]),
+            Some(about) => Element::apart(
+                12,
+                vec![self.name, Area::of("about-the-page", about).into()],
+            ),
             None => self.name,
         };
 
-        let row = self
+        let beside_the_edge = if self.before.is_empty() {
+            AROUND
+        } else {
+            AROUND - BESIDE_A_SIGN
+        };
+        let named = self
             .before
             .into_iter()
             .chain([Area::of("name-of-the-page", named).into()])
+            .collect();
+        let row = std::iter::once(Element::apart(10, named))
             .chain(self.commands)
             .collect();
 
         Area {
-            around: (AROUND, 0.0),
+            around: (0.0, 0.0),
             least: TALL,
-            ..Area::of("head-of-the-page", Element::row(row))
+            ..Area::of(
+                "head-of-the-page",
+                Element::with_room(
+                    Room {
+                        before: beside_the_edge,
+                        after: AROUND - BESIDE_THE_WORDS,
+                        ..Room::default()
+                    },
+                    Element::apart(2, row),
+                ),
+            )
         }
         .into()
     }
@@ -83,9 +113,7 @@ impl<M: Clone + 'static> Quiet<M> {
     }
 
     pub fn element(self) -> Element<M> {
-        const BESIDE_THE_WORDS: f32 = 9.0;
-        const BESIDE_THE_SIGN: f32 = 7.0;
-        const LEAST: f32 = 30.0;
+        const LEAST: f32 = 28.0;
 
         if self.menu.is_some() {
             return Element::BarButton(BarButton {
@@ -116,7 +144,7 @@ impl<M: Clone + 'static> Quiet<M> {
         let beside = if self.has_words {
             BESIDE_THE_WORDS
         } else {
-            BESIDE_THE_SIGN
+            BESIDE_A_SIGN
         };
 
         let element = Element::from(Area {
@@ -125,7 +153,7 @@ impl<M: Clone + 'static> Quiet<M> {
             least: LEAST,
             means: self.means,
             told: (!self.has_words).then_some(self.text),
-            ..Area::of(format!("quiet:{}", self.key), Element::row(inner))
+            ..Area::of(format!("quiet:{}", self.key), Element::apart(8, inner))
         });
 
         if is_off { element.off() } else { element }
@@ -134,14 +162,23 @@ impl<M: Clone + 'static> Quiet<M> {
 
 pub fn parting<M>() -> Element<M> {
     const LONG: f32 = 18.0;
+    const WIDE: f32 = 13.0;
 
     Element::Drawn(Drawn {
-        wide: Some(1.0),
+        wide: Some(WIDE),
         tall: LONG,
         draw: Rc::new(|rect, on| {
-            let line = on.wear.line;
+            let (line, thin) = (on.wear.line, on.thin());
 
-            on.fill(rect, line, 0.0);
+            on.fill(
+                Rect {
+                    x: (rect.x + (rect.width - thin) / 2.0).round(),
+                    width: thin,
+                    ..rect
+                },
+                line,
+                0.0,
+            );
         }),
     })
 }
@@ -151,19 +188,23 @@ pub fn side_search<M: Clone + 'static>(
     search: Typing<M>,
     inner: Element<M>,
 ) -> Element<M> {
-    side(wide, Element::Typing(search), inner)
+    side((wide, WITHIN_A_SIDE), Element::Typing(search), inner)
 }
 
-pub fn side<M: Clone + 'static>(wide: f32, above: Element<M>, inner: Element<M>) -> Element<M> {
-    const WITHIN: f32 = 8.0;
+pub fn side<M: Clone + 'static>(
+    (wide, within): (f32, f32),
+    above: Element<M>,
+    inner: Element<M>,
+) -> Element<M> {
+    const BELOW_THE_SEARCH: f32 = 12.0;
 
     Area {
         ground: Ground::Bar,
         wide: Wide::Fixed(wide),
-        around: (WITHIN, WITHIN),
+        around: (within, within),
         ..Area::of(
             "side",
-            Element::stacked(vec![above, Element::gap(WITHIN), inner]),
+            Element::stacked(vec![above, Element::gap(BELOW_THE_SEARCH), inner]),
         )
     }
     .into()

@@ -112,6 +112,7 @@ Lengths are in logical pixels at a scale of 1.
 | A toolbar under the title bar, the heading of a part of a sidebar | 40 |
 | The heads of a list, with a total below the names | 28, 46 |
 | The name of a page with its commands (`PageHead`) | 54 |
+| From the edge of a page to its name, and from the words of the last command or the last number to the other edge | 16, 16 to 20 |
 | Around what stands at the top of a sidebar, where it is no heading | 10 |
 | A field or drop-down | 30 to 34 |
 | A button | 28 |
@@ -183,7 +184,7 @@ thin rails, and lie flat.
   away and then keeps its distance to what is recorded. Paused, its dot is hollow and its time faint.
 - **Each thing that sees the screen has a sign of its own on the taskbar**: the recording with its time, and one for each app the screen is shared with, which its hint names. A click ends that one alone.
 - **A level** is a line of 3 in `success` below its slider, with a mark of 2 at the loudest moment of the last second. It is measured only while it is seen.
-- **A tree** (`Element::branch`) is a list of rows of 32 to 34, lit as they are pointed at and when they are chosen, in which what is inside something is 20 further in. A sign before a row unfolds it, a box
+- **A tree** (`Element::branch`) is a list of rows of 32 to 34, lit as they are pointed at and when they are chosen, in which what is inside something is 22 further in, so that its picture lies below the name of what holds it. A sign before a row unfolds it, a box
   before that ticks it, and the row itself is chosen like any other. Right unfolds a row and then goes into it, Left folds it and then goes out
   to what holds it, and Space ticks it. Where a row is too long only its words give way, each with "…".
 - **Files are dragged from where one grabs them.** In a list the whole column of the name drags, with the empty room after the name, and so does all of a row that is chosen already. In a view

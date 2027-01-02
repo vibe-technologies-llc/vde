@@ -14,5 +14,5 @@ pub use crate::{
     hue::Hue,
     oklch::Oklch,
     theme::{Appearance, Theme},
-    wear::{TINTED, Wear, contrast, mixed},
+    wear::{TINTED, Wear, contrast, luminance, mixed},
 };
