@@ -52,7 +52,7 @@ impl Desk {
         self.hear(Input::Touch(Touch::AllTold));
     }
 
-    fn lands(&mut self, finger: i32, (x, y): (i32, i32)) {
+    pub(super) fn lands(&mut self, finger: i32, (x, y): (i32, i32)) {
         self.touch(Touch::Lands {
             finger,
             across: f64::from(x) / 1000.0,
@@ -60,7 +60,7 @@ impl Desk {
         });
     }
 
-    fn slides(&mut self, finger: i32, (x, y): (i32, i32)) {
+    pub(super) fn slides(&mut self, finger: i32, (x, y): (i32, i32)) {
         self.touch(Touch::Moves {
             finger,
             across: f64::from(x) / 1000.0,
@@ -68,18 +68,18 @@ impl Desk {
         });
     }
 
-    fn lifts(&mut self, finger: i32) {
+    pub(super) fn lifts(&mut self, finger: i32) {
         self.touch(Touch::Lifts { finger });
     }
 
-    fn is_touchable(&mut self) -> Program {
+    pub(super) fn is_touchable(&mut self) -> Program {
         self.shell.can_be_touched(true);
         self.enter()
     }
 }
 
 impl Program {
-    fn touch(&self) -> WlTouch {
+    pub(super) fn touch(&self) -> WlTouch {
         self.global::<WlSeat>().get_touch(&self.handle, ())
     }
 }

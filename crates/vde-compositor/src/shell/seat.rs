@@ -11,7 +11,7 @@ use std::{
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
 use vde_core::{Key, Point, Rect, Size};
 use vde_input::{Change, Drives, Gesture, Input, Keys, Lights, Modifiers};
-use vde_wm::{Placement, Window, WindowId};
+use vde_wm::{Placement, Window, WindowId, with_its_bar_in_reach};
 use wayland_protocols::{
     wp::{
         cursor_shape::v1::server::{
@@ -39,6 +39,7 @@ use super::{
     sharing::Lines,
     styles::Landed,
     surface::{Role, SurfaceId},
+    window::Toplevel,
 };
 
 pub const LEFT: u16 = 0x110;
@@ -1102,6 +1103,67 @@ impl Shell {
             .take_if(|grab| matches!(grab, Grab::Moves { .. }))
         {
             self.land(window, before);
+            self.keeps_its_bar_in_reach(window);
+        }
+    }
+
+    fn keeps_its_bar_in_reach(&mut self, window: WindowId) {
+        let Some(known) = self
+            .desktop
+            .window(window)
+            .copied()
+            .filter(|known| known.placement == Placement::Floating)
+        else {
+            return;
+        };
+        let Some(free) = self
+            .screen_below(known.floating)
+            .map(|screen| self.free_on(screen))
+        else {
+            return;
+        };
+        let rooms: Vec<Rect> = self
+            .screens
+            .iter()
+            .map(|screen| self.free_on(screen))
+            .collect();
+
+        let origin = with_its_bar_in_reach(known.floating, self.bar_of(window), free, &rooms);
+
+        if origin == known.floating.origin {
+            return;
+        }
+
+        self.desktop.lies_at(
+            window,
+            Rect {
+                origin,
+                ..known.floating
+            },
+        );
+        self.moving.is_put_back(window);
+        self.is_stale = true;
+        self.tell(window);
+        self.tell_the_watchers();
+        self.look_who_is_seen();
+    }
+
+    fn bar_of(&self, window: WindowId) -> i32 {
+        match self.toplevels.get(&window).map_or(0, Toplevel::bar) {
+            0 => self.height_of_a_bar(),
+            bar => bar,
+        }
+    }
+
+    fn below_the_top(&self, edges: Edges, from: Rect, size: Size) -> Size {
+        let room = self
+            .screen_below(from)
+            .map(|screen| from.bottom() - self.free_on(screen).origin.y)
+            .filter(|room| edges.top && *room > 0);
+
+        Size {
+            height: room.map_or(size.height, |room| size.height.min(room)),
+            ..size
         }
     }
 
@@ -1111,7 +1173,9 @@ impl Shell {
         self.stop_indicating(Landed::Elsewhere);
 
         match self.seat.grab.take() {
-            None | Some(Grab::Moves { .. }) => {}
+            None => {}
+
+            Some(Grab::Moves { window, .. }) => self.keeps_its_bar_in_reach(window),
 
             Some(Grab::Resizes { window, .. }) => {
                 self.seat.look = Look::ARROW;
@@ -1738,8 +1802,10 @@ impl Shell {
                 from,
                 started,
             } => {
+                let size = self.below_the_top(edges, from, edges.resized(from, by(started)));
+
                 if let Some(toplevel) = self.toplevels.get_mut(&window) {
-                    toplevel.asked = Some(toplevel.bounded(edges.resized(from, by(started))));
+                    toplevel.asked = Some(toplevel.bounded(size));
                     self.tell_windows();
                 }
             }

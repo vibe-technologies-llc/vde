@@ -861,6 +861,37 @@ impl Desktop {
     }
 }
 
+pub fn with_its_bar_in_reach(window: Rect, bar: i32, free: Rect, rooms: &[Rect]) -> Point {
+    const BARS_WIDE_ENOUGH_TO_GRAB: i32 = 4;
+
+    let Rect { origin, size } = window;
+    let y = origin.y.min(free.bottom() - bar).max(free.origin.y);
+    let piece = size.width.min(bar.saturating_mul(BARS_WIDE_ENOUGH_TO_GRAB));
+
+    let strip = Rect {
+        origin: Point { x: origin.x, y },
+        size: Size {
+            width: size.width,
+            height: bar,
+        },
+    };
+
+    let is_in_reach = rooms.iter().any(|room| {
+        room.shared_with(&strip)
+            .is_some_and(|shared| shared.size.width >= piece && shared.size.height >= bar)
+    });
+    let x = if is_in_reach {
+        origin.x
+    } else {
+        origin
+            .x
+            .min(free.right() - piece)
+            .max(free.origin.x + piece - size.width)
+    };
+
+    Point { x, y }
+}
+
 pub fn whole_within(window: Rect, free: Rect) -> Rect {
     let Rect { origin, size } = window;
     let size = Size {
@@ -902,7 +933,7 @@ const fn shifted(place: Rect, from: Point, to: Point) -> Rect {
 mod tests {
     use vde_core::{Rect, Size};
 
-    use super::Desktop;
+    use super::{Desktop, with_its_bar_in_reach};
     use crate::window::{Placement, Window, WindowId};
 
     const LEFT: Rect = Rect::new(0, 0, 1000, 800);
@@ -925,6 +956,25 @@ mod tests {
 
     fn focused(desktop: &Desktop) -> Option<WindowId> {
         desktop.focused().map(|window| window.id)
+    }
+
+    #[test]
+    fn a_window_is_moved_only_as_far_as_its_title_bar_is_out_of_reach() {
+        let left = Rect::new(0, 30, 1000, 770);
+        let right = Rect::new(1000, 0, 1000, 800);
+
+        let at = |x, y| {
+            let origin = with_its_bar_in_reach(Rect::new(x, y, 400, 300), 40, left, &[left, right]);
+
+            (origin.x, origin.y)
+        };
+
+        assert_eq!(at(100, 100), (100, 100));
+        assert_eq!(at(100, -200), (100, 30));
+        assert_eq!(at(100, 900), (100, 760));
+        assert_eq!(at(-200, 100), (-200, 100));
+        assert_eq!(at(-380, 100), (-240, 100));
+        assert_eq!(at(980, 100), (980, 100));
     }
 
     #[test]

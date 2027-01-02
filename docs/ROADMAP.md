@@ -25,7 +25,6 @@ Look here before an item is begun, and push a line of its own here first, so tha
   window.
 - Begun elsewhere: the window of `vde-weather`; how good a film looks measured by VMAF (`vde-seeing`).
 - Begun on a third computer: the window of `vde-fonts`; the app for Android in `phones/android`; the page of printers in Settings, with its errand in `vde-helper`;
-  small faults around windows (a picture taken of a window counted as seen before it is drawn, a title bar left above the edge, the icon a window brought in the list of Alt+Tab, F11 in `vde-terminal`);
   long fields of one line, and the clock that is drawn twice as the panel changes its width;
   the magnifier as a lens, as a part of the screen and with light turned to dark. Programs of Wine told apart in the keyring is already finished
   (`Runtime::Wine` in `vde-kin`, on its way with the keyring above): please leave it.
@@ -89,6 +88,9 @@ the settings say so. For one in a sandbox it is a wall.
   rests while only the headset is used. What Steam from Flathub needs, as no sandbox is lent one.
 - [S] The stick of a laptop's keyboard, which scrolls while the middle button is held, felt on a real one.
 - [S] Tabs dragged out of Files, the editor, Firefox and Chromium tried in a real session, on a scaled screen and on two screens.
+- [S] The list of Alt+Tab shows the icon a window brought itself where its program has none of its own: `vde_switching_v1` tells `vde-launcher` only the title and the name of the program, so it needs a word for the icon, and whether it is a
+  last resort, as `vde_icons_v1` has for the panel.
+- [S] A window torn off as a tab (`xdg_toplevel_drag`) is put back as well where its title bar was dropped out of reach.
 
 ## 4. Nothing brings it down
 

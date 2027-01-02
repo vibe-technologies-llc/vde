@@ -120,6 +120,7 @@ pub struct Desk<M> {
     pub(crate) keys: Keys,
     pub(crate) is_marked: bool,
     pub(crate) is_covered: bool,
+    pub(crate) is_full_screen: bool,
     pub(crate) put_into: Option<(String, Put)>,
     pub(crate) posted: Receiver<M>,
     post: Post<M>,
@@ -208,6 +209,7 @@ impl<M> Desk<M> {
             keys: Keys::Nowhere,
             is_marked: false,
             is_covered: false,
+            is_full_screen: false,
             put_into: None,
             posted,
             post: Post {
@@ -415,6 +417,10 @@ impl<M> Desk<M> {
 
     pub fn minimize(&mut self) {
         self.wishes.push(Wish::Minimize);
+    }
+
+    pub const fn is_full_screen(&self) -> bool {
+        self.is_full_screen
     }
 
     pub fn fill_the_screen(&mut self, on: bool) {

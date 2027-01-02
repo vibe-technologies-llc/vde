@@ -420,6 +420,232 @@ fn a_screen_is_captured_at_once_and_then_only_when_it_changed() {
     assert_eq!(take_what_is_due(&mut desk), 1);
 }
 
+fn filming_once() -> (Desk, Program, ExtImageCopyCaptureSessionV1) {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+
+    let session = program.session_of_the_screen();
+
+    desk.talk(&mut program);
+    desk.shell.was_stale(Duration::ZERO);
+
+    let first = program.capture(&session, (1000, 800));
+
+    desk.talk(&mut program);
+
+    assert_eq!(take_what_is_due(&mut desk), 1);
+
+    desk.talk(&mut program);
+    first.destroy();
+
+    (desk, program, session)
+}
+
+fn the_screen_changes(desk: &mut Desk) {
+    desk.shell.has_another_picture_to_capture();
+}
+
+fn is_handed_over_on_asking_anew(
+    desk: &mut Desk,
+    program: &mut Program,
+    session: &ExtImageCopyCaptureSessionV1,
+) -> bool {
+    let frame = program.capture(session, (1000, 800));
+
+    desk.talk(program);
+
+    let count = take_what_is_due(desk);
+
+    desk.talk(program);
+    frame.destroy();
+    count == 1
+}
+
+#[test]
+fn a_picture_that_failed_is_still_due() {
+    let (mut desk, mut program, session) = filming_once();
+
+    the_screen_changes(&mut desk);
+
+    let frame = program.capture(&session, (1000, 800));
+
+    desk.talk(&mut program);
+
+    for capture in desk.captures_due("DP-1") {
+        capture.has_failed();
+    }
+
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.taken.last(), Some(&Taken::Failed));
+
+    frame.destroy();
+
+    assert!(is_handed_over_on_asking_anew(
+        &mut desk,
+        &mut program,
+        &session
+    ));
+    assert!(!is_handed_over_on_asking_anew(
+        &mut desk,
+        &mut program,
+        &session
+    ));
+}
+
+#[test]
+fn a_picture_that_was_dropped_or_whose_frame_was_given_up_is_still_due() {
+    let (mut desk, mut program, session) = filming_once();
+
+    the_screen_changes(&mut desk);
+
+    let frame = program.capture(&session, (1000, 800));
+
+    desk.talk(&mut program);
+
+    assert_eq!(desk.captures_due("DP-1").len(), 1);
+
+    frame.destroy();
+
+    let second = program.capture(&session, (1000, 800));
+
+    desk.talk(&mut program);
+
+    let due = desk.captures_due("DP-1");
+
+    assert_eq!(due.len(), 1);
+
+    second.destroy();
+    desk.talk(&mut program);
+
+    for capture in due {
+        capture.was_taken(Duration::from_secs(2), None);
+    }
+
+    assert!(is_handed_over_on_asking_anew(
+        &mut desk,
+        &mut program,
+        &session
+    ));
+    assert!(!is_handed_over_on_asking_anew(
+        &mut desk,
+        &mut program,
+        &session
+    ));
+}
+
+#[test]
+fn a_picture_that_is_still_being_drawn_is_not_taken_a_second_time() {
+    let (mut desk, mut program, session) = filming_once();
+
+    the_screen_changes(&mut desk);
+
+    let frame = program.capture(&session, (1000, 800));
+
+    desk.talk(&mut program);
+
+    let under_way = desk.captures_due("DP-1");
+
+    frame.destroy();
+
+    let _next = program.capture(&session, (1000, 800));
+
+    desk.talk(&mut program);
+
+    assert_eq!(desk.captures_due("DP-1").len(), 0);
+
+    drop(under_way);
+
+    assert_eq!(desk.captures_due("DP-1").len(), 1);
+}
+
+#[test]
+fn a_picture_that_is_put_off_is_still_due_and_a_change_meanwhile_is_not_lost() {
+    let (mut desk, mut program, session) = filming_once();
+
+    the_screen_changes(&mut desk);
+
+    let frame = program.capture(&session, (1000, 800));
+
+    desk.talk(&mut program);
+
+    for capture in desk.captures_due("DP-1") {
+        desk.shell.goes_on_waiting(capture);
+    }
+
+    frame.destroy();
+    desk.talk(&mut program);
+
+    assert!(is_handed_over_on_asking_anew(
+        &mut desk,
+        &mut program,
+        &session
+    ));
+
+    the_screen_changes(&mut desk);
+
+    let _frame = program.capture(&session, (1000, 800));
+
+    desk.talk(&mut program);
+
+    let mut due = desk.captures_due("DP-1");
+
+    assert_eq!(due.len(), 1);
+
+    the_screen_changes(&mut desk);
+    desk.shell.goes_on_waiting(due.remove(0));
+
+    assert_eq!(take_what_is_due(&mut desk), 1);
+}
+
+#[test]
+fn a_picture_of_an_older_program_that_failed_is_still_due() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+
+    let manager: ZwlrScreencopyManagerV1 = program.global();
+    let output = program.global::<WlOutput>();
+    let buffer = program.buffer(1000, 800);
+
+    let copies = |desk: &mut Desk, program: &mut Program| {
+        let frame = manager.capture_output(0, &output, &program.handle, ());
+
+        desk.talk(program);
+        frame.copy_with_damage(&buffer);
+        desk.talk(program);
+        frame
+    };
+
+    desk.shell.was_stale(Duration::ZERO);
+
+    let first = copies(&mut desk, &mut program);
+
+    assert_eq!(take_what_is_due(&mut desk), 1);
+
+    first.destroy();
+    the_screen_changes(&mut desk);
+
+    let second = copies(&mut desk, &mut program);
+
+    for capture in desk.captures_due("DP-1") {
+        capture.has_failed();
+    }
+
+    second.destroy();
+
+    let third = copies(&mut desk, &mut program);
+
+    assert_eq!(take_what_is_due(&mut desk), 1);
+
+    third.destroy();
+
+    let _fourth = copies(&mut desk, &mut program);
+
+    assert_eq!(take_what_is_due(&mut desk), 0);
+}
+
 #[test]
 fn a_buffer_of_another_size_is_refused_and_a_session_ends_with_its_screen() {
     let mut desk = Desk::new();

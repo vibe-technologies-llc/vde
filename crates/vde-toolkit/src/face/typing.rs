@@ -82,12 +82,22 @@ impl<A: App> Face<A> {
         self.names_next = None;
         self.rests_at = None;
 
-        if is_let_go
-            || !(self.tell_the_app_of_a_key(event, now)
+        let was_kept = self.kept_from_the_cells.contains(&event.key);
+
+        self.kept_from_the_cells.retain(|key| *key != event.key);
+
+        let is_kept = if is_let_go {
+            was_kept
+        } else {
+            self.tell_the_app_of_a_key(event, now)
                 || self.is_a_shortcut(event, now)
-                || self.zooms_by_a_key(event, now))
-        {
+                || self.zooms_by_a_key(event, now)
+        };
+
+        if !is_kept {
             self.type_into_the_cells(event, now);
+        } else if !is_let_go {
+            self.kept_from_the_cells.push(event.key);
         }
     }
 

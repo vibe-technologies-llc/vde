@@ -1172,6 +1172,12 @@ button asks it to close, and one dragged onto a desktop goes there. Four fingers
 menu, four fingers down leave. Enter takes the window that is chosen, Tab goes through them, Delete closes one, the wheel goes through the desktops, and
 what is typed goes on in the search of the launcher. No key that leaves it reaches the window below.
 
+**A window that is let go keeps its title bar in reach.** While it is carried nothing holds it back. Once the button, finger or
+pen is let go, a floating window whose title bar lies above or below the free part of its screen glides back into it, and one of
+which less than four times the bar's height is left on any screen at its side is pulled that far in (`with_its_bar_in_reach` in
+`vde-wm`). A window without a bar of ours is held by a strip as high at its top. Sizing by the upper edge stops at the top of the
+free part.
+
 **A new window opens in the middle**, and where another of the same desktop begins there already, a title bar further down and to the
 right, until the screen ends; then from its top left corner on (`Desktop::place_for`).
 
@@ -1310,6 +1316,12 @@ kept to the parts of the session.
 `wlr-screencopy-v1` have the GPU draw the scene once more, straight into the memory the program brought, or into
 memory of the compositor's that is copied once it is done. A frame of the screen never waits for either. The first picture of any capture shows
 everything at rest and nothing that is on its way out, so no menu is caught fading; a film goes on as the screen moves.
+
+**A state counts as seen only once its picture was handed over.** One that is under way counts meanwhile, so that no state is
+taken twice. Where it fails, is dropped or its frame is given up, it counts no more, and who asks next is given it at once. That is
+told by the picture itself (`UnderWay` in `capture.rs`), which is lost when it goes away unhanded, so no path that refuses or drops
+one has to say so.
+
 `ext-image-copy-capture-v1` offers ten-bit buffers (`XR30`, `AR30`) beside eight-bit ones in shared memory and dma-buf;
 a program that asks for nothing else gets sRGB in every format it picks, with HDR windows rolled off by BT.2390 and
 white as bright as on any screen. A turned screen is given upright over this one, which says so with every frame
@@ -1367,9 +1379,8 @@ taken by the card again. A picture is read out of shared memory only once it was
 commands that part it or lay it beside others (`Sheet::fill` in `vde-vk`), so that nothing waits for the card once more, and it
 comes out in the very numbers memory of the card does. Where the processor codes the film it goes up to the card and back all the same,
 as the card is what parts it. A card that named a layout and refuses the memory twice in a row, or for which none can be lent, is
-given shared memory from then on, which is said once. After each picture that failed the session is begun anew, as the compositor
-holds the failed one for seen and would wait for a change: first after 30 ms, then ever later up to a second, so a card that gives
-nothing neither ends the film nor is asked without rest.
+given shared memory from then on, which is said once. After each picture that failed the session is begun anew: first after
+30 ms, then ever later up to a second, so a card that gives nothing neither ends the film nor is asked without rest.
 On a Radeon RX 9070 XT a picture of 2560 by 1440 takes the compositor 1.9 ms this way and not 0.2, and the film 1.4 ms more; one of
 3840 by 2160 4.8 ms and not 0.4, and 4.7 ms more (`what_a_picture_that_comes_through_shared_memory_costs` in `vde-render`).
 
@@ -2377,7 +2388,8 @@ Its look is vibeterm's, and its parts can be taken one by one.
   A row reaches the painter as one text (see "A text is one stroke") with room for as many letters as the next 32 make whole, so that the rows after one that
   changed stay where they are in the memory of the card.
   Box, block, Braille and Powerline signs are drawn to the edges of their cells (`cells/signs.rs`), so that they meet whatever the font. A
-  grid takes every key but the application's own shortcuts, with its release, and says what happens in letters (`GridSaid`): how many fit, a
+  grid takes every key but the application's own shortcuts, with its release, and neither the press nor the release of such a
+  shortcut, and says what happens in letters (`GridSaid`): how many fit, a
   key, a paste, the pointer, the wheel and the bar.
 - **What changes faster than it can be shown is read when a frame is due** (`App::catches_up`). The window asks only once the last frame was
   taken, so a flood costs no more than a look a frame, and a window nobody sees costs none.

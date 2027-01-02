@@ -1,4 +1,4 @@
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{cell::Cell, collections::HashSet, rc::Rc, sync::Arc, time::Duration};
 
 use vde_color::{Described, Display, Primaries, Signal};
 use vde_core::{DmaBuf, Layout, Point, Rect, Size, Turn};
@@ -99,6 +99,80 @@ pub struct Version {
     pub looks: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Handing {
+    UnderWay,
+    HandedOver,
+    Lost,
+}
+
+#[derive(Debug)]
+struct UnderWay(Rc<Cell<Handing>>);
+
+impl Drop for UnderWay {
+    fn drop(&mut self) {
+        if self.0.get() == Handing::UnderWay {
+            self.0.set(Handing::Lost);
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Sighting {
+    version: Version,
+    colours: Display,
+    handing: Rc<Cell<Handing>>,
+}
+
+#[derive(Debug, Default)]
+struct Sightings(Vec<Sighting>);
+
+impl Sighting {
+    fn is_lost(&self) -> bool {
+        self.handing.get() == Handing::Lost
+    }
+}
+
+impl Sightings {
+    fn begin(&mut self, version: Version, colours: &Display) -> UnderWay {
+        let handing = Rc::new(Cell::new(Handing::UnderWay));
+
+        self.0.push(Sighting {
+            version,
+            colours: colours.clone(),
+            handing: Rc::clone(&handing),
+        });
+
+        UnderWay(handing)
+    }
+
+    fn last(&self) -> Option<&Sighting> {
+        self.0.iter().rfind(|sighting| !sighting.is_lost())
+    }
+
+    fn forget_the_lost(&mut self) -> u32 {
+        let before = self.0.len();
+
+        self.0.retain(|sighting| !sighting.is_lost());
+
+        let lost = before - self.0.len();
+        let handed_over = self
+            .0
+            .iter()
+            .rposition(|sighting| sighting.handing.get() == Handing::HandedOver);
+
+        if let Some(newest) = handed_over {
+            self.0.drain(..newest);
+        }
+
+        lost as u32
+    }
+
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 #[derive(Debug)]
 pub enum Asks {
     Session {
@@ -118,6 +192,8 @@ pub struct Capture {
     source: Source,
     offers_floats: bool,
     may_wait: bool,
+    version: Version,
+    under_way: UnderWay,
     asks: Asks,
 }
 
@@ -129,7 +205,7 @@ struct Waiting {
     colours: Display,
     offers_floats: bool,
     has_the_pointer: bool,
-    seen: Option<Version>,
+    seen: Option<Sighting>,
     buffer: Buffer,
     asks: Asks,
 }
@@ -165,7 +241,7 @@ struct Session {
     has_the_pointer: bool,
     has_a_frame: bool,
     told: Option<Constraints>,
-    seen: Option<(Version, Display)>,
+    seen: Sightings,
     pictures: u32,
     waits_for_a_change: bool,
     _counted: Option<Counted>,
@@ -190,7 +266,7 @@ struct Frame {
 #[derive(Debug)]
 struct OlderFilm {
     client: ClientId,
-    seen: Version,
+    seen: Sightings,
     pictures: u32,
     last: Duration,
 }
@@ -309,11 +385,45 @@ impl OlderFilm {
 }
 
 impl Captures {
-    pub fn seen_by_the_older(&self, client: &ClientId) -> Option<Version> {
+    pub fn seen_by_the_older(&mut self, client: &ClientId) -> Option<Sighting> {
+        self.forget_the_lost();
         self.older
             .iter()
             .find(|film| film.client == *client)
-            .map(|film| film.seen)
+            .and_then(|film| film.seen.last().cloned())
+    }
+
+    fn forget_the_lost(&mut self) {
+        for session in &mut self.sessions {
+            let lost = session.seen.forget_the_lost();
+
+            session.pictures = session.pictures.saturating_sub(lost);
+        }
+
+        for film in &mut self.older {
+            let lost = film.seen.forget_the_lost();
+
+            film.pictures = film.pictures.saturating_sub(lost);
+        }
+    }
+
+    fn last_seen_by(&self, asks: &Asks) -> Option<Sighting> {
+        let seen = match asks {
+            Asks::Session { session, .. } => self
+                .sessions
+                .iter()
+                .find(|known| known.number == *session)
+                .map(|known| &known.seen),
+
+            Asks::Older(older) => older.frame.client().and_then(|client| {
+                self.older
+                    .iter()
+                    .find(|film| film.client == client.id())
+                    .map(|film| &film.seen)
+            }),
+        };
+
+        seen.and_then(Sightings::last).cloned()
     }
 
     pub(super) fn watches(&self, window: WindowId) -> bool {
@@ -376,6 +486,15 @@ impl Capture {
         let whole = Rect::new(0, 0, width, height);
         let seconds = at.as_secs();
         let (high, low) = ((seconds >> 32) as u32, seconds as u32);
+
+        let reaches_who_asked = match &self.asks {
+            Asks::Session { frame, .. } => frame.is_alive(),
+            Asks::Older(older) => older.frame.is_alive(),
+        };
+
+        if reaches_who_asked {
+            self.under_way.0.set(Handing::HandedOver);
+        }
 
         match self.asks {
             Asks::Session { frame, .. } => {
@@ -600,7 +719,7 @@ impl Shell {
         colours: Display,
         offers_floats: bool,
         has_the_pointer: bool,
-        seen: Option<Version>,
+        seen: Option<Sighting>,
         buffer: Buffer,
         asks: Asks,
     ) {
@@ -687,20 +806,26 @@ impl Shell {
             return Vec::new();
         }
 
+        self.captures.forget_the_lost();
+
         let version = self.captures.version;
         let mut due = Vec::new();
 
-        for waiting in std::mem::take(&mut self.captures.waiting) {
+        for mut waiting in std::mem::take(&mut self.captures.waiting) {
             let Some(view) = self.view_waited_for(&waiting) else {
                 waiting.asks.refuse(FailureReason::Stopped);
                 continue;
             };
 
-            let is_early = waiting.seen.is_some_and(|seen| {
+            if waiting.seen.as_ref().is_some_and(Sighting::is_lost) {
+                waiting.seen = self.captures.last_seen_by(&waiting.asks);
+            }
+
+            let is_early = waiting.seen.as_ref().is_some_and(|seen| {
                 if waiting.is_of_the_pointer {
-                    version.looks == seen.looks
+                    version.looks == seen.version.looks
                 } else {
-                    !version.differs(seen, waiting.has_the_pointer)
+                    !version.differs(seen.version, waiting.has_the_pointer)
                 }
             });
             let is_elsewhere =
@@ -740,7 +865,7 @@ impl Shell {
 
             let is_the_first = self.has_seen_nothing_yet(&waiting.asks);
 
-            self.is_seen_by(&waiting.asks, version, &waiting.colours);
+            let under_way = self.is_seen_by(&waiting.asks, version, &waiting.colours);
 
             due.push(Capture {
                 view,
@@ -751,6 +876,8 @@ impl Shell {
                 source: waiting.source,
                 offers_floats: waiting.offers_floats,
                 may_wait: !is_the_first && waiting.seen.is_some(),
+                version,
+                under_way,
                 asks: waiting.asks,
             });
         }
@@ -766,16 +893,11 @@ impl Shell {
     }
 
     pub fn goes_on_waiting(&mut self, capture: Capture) {
-        let known = capture.session().and_then(|number| {
-            self.captures
-                .sessions
-                .iter_mut()
-                .find(|session| session.number == number)
-        });
-
-        if let Some(session) = known {
-            session.pictures = session.pictures.saturating_sub(1);
-        }
+        let nothing_new = Sighting {
+            version: capture.version,
+            colours: capture.colours.clone(),
+            handing: Rc::new(Cell::new(Handing::HandedOver)),
+        };
 
         self.captures.waiting.push(Waiting {
             source: capture.source,
@@ -784,7 +906,7 @@ impl Shell {
             colours: capture.colours,
             offers_floats: capture.offers_floats,
             has_the_pointer: capture.has_the_pointer,
-            seen: Some(self.captures.version),
+            seen: Some(nothing_new),
             buffer: capture.buffer,
             asks: capture.asks,
         });
@@ -819,22 +941,25 @@ impl Shell {
         }
     }
 
-    fn is_seen_by(&mut self, asks: &Asks, version: Version, colours: &Display) {
+    fn is_seen_by(&mut self, asks: &Asks, version: Version, colours: &Display) -> UnderWay {
         let last = self.now;
+        let nowhere = || Sightings::default().begin(version, colours);
 
         match asks {
             Asks::Session { session, .. } => {
-                let known = &mut self.captures.sessions;
+                let mut known = self.captures.sessions.iter_mut();
 
-                if let Some(session) = known.iter_mut().find(|known| known.number == *session) {
-                    session.seen = Some((version, colours.clone()));
-                    session.pictures = session.pictures.saturating_add(1);
-                }
+                let Some(session) = known.find(|known| known.number == *session) else {
+                    return nowhere();
+                };
+
+                session.pictures = session.pictures.saturating_add(1);
+                session.seen.begin(version, colours)
             }
 
             Asks::Older(older) => {
                 let Some(client) = older.frame.client() else {
-                    return;
+                    return nowhere();
                 };
                 let known = &mut self.captures.older;
 
@@ -847,16 +972,23 @@ impl Shell {
                         } else {
                             film.pictures.saturating_add(1)
                         };
-                        film.seen = version;
                         film.last = last;
+                        film.seen.begin(version, colours)
                     }
 
-                    None => known.push(OlderFilm {
-                        client: client.id(),
-                        seen: version,
-                        pictures: 1,
-                        last,
-                    }),
+                    None => {
+                        let mut seen = Sightings::default();
+
+                        let under_way = seen.begin(version, colours);
+
+                        known.push(OlderFilm {
+                            client: client.id(),
+                            seen,
+                            pictures: 1,
+                            last,
+                        });
+                        under_way
+                    }
                 }
             }
         }
@@ -913,7 +1045,7 @@ impl Shell {
                     if constraints_changed || floats_changed {
                         session.told = Some(constraints);
                         session.told_floats = session.offers_floats;
-                        session.seen = None;
+                        session.seen.clear();
                     }
                 }
 
@@ -925,7 +1057,7 @@ impl Shell {
                     session.told = None;
                     session.told_floats = false;
                     session.told_light = None;
-                    session.seen = None;
+                    session.seen.clear();
                     session.source = None;
                 }
             }
@@ -934,6 +1066,8 @@ impl Shell {
 
     pub(super) fn count_the_films(&mut self) {
         let now = self.now;
+
+        self.captures.forget_the_lost();
 
         for film in &mut self.captures.older {
             if film.pictures >= MORE_THAN_A_PICTURE && !film.is_on(now) {
@@ -1176,7 +1310,7 @@ impl Shell {
             has_the_pointer,
             has_a_frame: false,
             told: constraints.clone().filter(|_| !awaits_leave),
-            seen: None,
+            seen: Sightings::default(),
             pictures: 0,
             waits_for_a_change: false,
             _counted: self.count(&raw, Counts::Sessions),
@@ -1195,6 +1329,8 @@ impl Shell {
 
     fn capture_a_frame(&mut self, raw: &ExtImageCopyCaptureFrameV1) {
         use ext_image_copy_capture_frame_v1::Error;
+
+        self.captures.forget_the_lost();
 
         let Some(frame) = self
             .captures
@@ -1242,11 +1378,12 @@ impl Shell {
             session.has_the_pointer,
             session
                 .seen
-                .as_ref()
-                .and_then(|(seen, of)| (*of == session.colours).then_some(*seen)),
+                .last()
+                .filter(|seen| seen.colours == session.colours)
+                .cloned(),
         );
 
-        session.waits_for_a_change |= session.seen.is_some();
+        session.waits_for_a_change |= session.seen.last().is_some();
         self.capture_later(
             (source, is_of_the_pointer),
             None,
@@ -1817,7 +1954,7 @@ impl Dispatch<VdeFilmColourV1, u64> for Shell {
             && session.colours != display
         {
             session.colours = display;
-            session.seen = None;
+            session.seen.clear();
         }
     }
 

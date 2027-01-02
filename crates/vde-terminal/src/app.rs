@@ -64,6 +64,7 @@ pub enum Message {
     Keys(Keying),
     NewTab,
     NewWindow,
+    FillTheScreen,
     There(There),
     ThereOf(Computer, There),
     CloseTheTab,
@@ -532,6 +533,8 @@ impl Terminals {
                 }
             }
 
+            Message::FillTheScreen => desk.fill_the_screen(!desk.is_full_screen()),
+
             Message::There(there) => self.goes_there(there, desk),
             Message::ThereOf(computer, there) => self.goes_to(computer, there, desk),
 
@@ -856,6 +859,8 @@ impl App for Terminals {
             new(Icon::Plus, words::new_tab(), Message::NewTab).on(both(letter('t'))),
             new(Icon::Window, words::new_window(), Message::NewWindow).on(both(letter('n'))),
             new(Icon::Close, closes, Message::CloseTheTab).on(both(letter('w'))),
+            new(Icon::Fill, words::full_screen(), Message::FillTheScreen)
+                .on(Chord::new(Modifiers::NONE, Key::Function(11))),
             new(Icon::Arrow, words::next_tab(), Message::NextTab).on(control(Key::PageDown)),
             new(Icon::Left, words::previous_tab(), Message::PreviousTab).on(control(Key::PageUp)),
             new(Icon::Copy, common::copy(), Message::Copy).on(both(letter('c'))),

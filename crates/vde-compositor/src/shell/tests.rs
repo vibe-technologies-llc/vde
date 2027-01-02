@@ -12,6 +12,7 @@ mod clipboard;
 mod colours;
 mod corners;
 mod desks;
+mod dragging;
 mod dressing;
 mod elsewhere;
 mod family;

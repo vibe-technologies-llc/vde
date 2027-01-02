@@ -33,7 +33,7 @@ use wayland_protocols::xdg::{
 };
 
 use super::{Desk, Heard, LEFT, Look, MENU, Pane, Program, arranging::Shown, watcher::watching};
-use crate::shell::{Bars, Guest, Order, Piece, Placed, Shape};
+use crate::shell::{Bars, Guest, Order, Piece, Placed, SIDE_OF_AN_ICON, Shape};
 
 const HIGH: i32 = 40;
 
@@ -600,6 +600,36 @@ fn the_icon_of_a_program_is_asked_for_once_and_shown_once_it_is_found() {
     titled.desk.talk(&mut finder);
 
     assert!(!has_a_place(&titled.desk));
+}
+
+#[test]
+fn the_overview_shows_the_icon_a_window_brought_itself() {
+    const SIDE: u32 = SIDE_OF_AN_ICON as u32;
+
+    let mut titled = titled(300, 200);
+
+    let manager: XdgToplevelIconManagerV1 = titled.program.global();
+    let icon = manager.create_icon(&titled.program.handle, ());
+    let own = filled_buffer(
+        &titled.program,
+        48,
+        48,
+        192,
+        Format::Argb8888,
+        [7, 6, 5, 255],
+    );
+
+    titled.pane.toplevel.set_app_id("notes".to_owned());
+    icon.add_buffer(&own, 1);
+    manager.set_icon(&titled.pane.toplevel, Some(&icon));
+    titled.pane.surface.commit();
+    titled.desk.talk(&mut titled.program);
+    titled.desk.shell.show_all_windows_or_not();
+
+    let frame = titled.desk.shell.placed()[0].surface;
+    let shown = titled.desk.shell.icon_of_frame(frame, SIDE).unwrap();
+
+    assert_eq!(shown.bytes[..4], [7, 6, 5, 255]);
 }
 
 #[test]

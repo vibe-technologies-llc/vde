@@ -215,6 +215,14 @@ impl<A: App> Offscreen<A> {
         self.face.settle(Instant::now());
     }
 
+    pub fn fills_the_screen(&mut self, fills: bool) {
+        let mut extent = self.face.extent;
+
+        extent.states.is_full_screen = fills;
+        self.face.fits(extent, None);
+        self.face.settle(Instant::now());
+    }
+
     pub fn loses_the_keys(&mut self) {
         self.face.left_the_keys(Instant::now());
         self.face.settle(Instant::now());

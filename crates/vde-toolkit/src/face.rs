@@ -357,6 +357,7 @@ pub struct Face<A: App> {
     steps_at: Option<Instant>,
     edge_due: Option<Instant>,
     names_next: Option<NamesNext>,
+    kept_from_the_cells: Vec<Key>,
     active_since: Option<Instant>,
     zoomed_by: f64,
     laid: HashMap<String, Laid>,
@@ -537,6 +538,7 @@ impl<A: App> Face<A> {
             steps_at: None,
             edge_due: None,
             names_next: None,
+            kept_from_the_cells: Vec::new(),
             active_since: None,
             zoomed_by: 0.0,
             laid: HashMap::new(),
@@ -1008,6 +1010,7 @@ impl<A: App> Face<A> {
             _ => false,
         };
         self.desk.is_covered = self.dialog.is_some();
+        self.desk.is_full_screen = self.states_of_the_window().is_full_screen;
     }
 
     fn write_what_is_wished(&mut self, now: Instant) {

@@ -114,6 +114,7 @@ pub struct Moving {
     free: Vec<Free>,
     put_away: HashSet<WindowId>,
     there_at_once: HashSet<WindowId>,
+    put_back: HashSet<WindowId>,
     courses: HashMap<Who, Course>,
     gone: Vec<Gone>,
     was_moving: bool,
@@ -580,6 +581,10 @@ impl Moving {
         self.there_at_once.extend(windows);
     }
 
+    pub(super) fn is_put_back(&mut self, window: WindowId) {
+        self.put_back.insert(window);
+    }
+
     fn is_going_on(&self, now: Duration) -> bool {
         let courses = self.gone.iter().map(|gone| &gone.course);
 
@@ -587,6 +592,10 @@ impl Moving {
             .values()
             .chain(courses)
             .any(|course| !course.is_over(now))
+    }
+
+    fn was_put_back(&self, who: Who) -> bool {
+        matches!(who, Who::Window(window) if self.put_back.contains(&window))
     }
 
     fn comes_to_rest(&mut self) {
@@ -741,7 +750,7 @@ impl Moving {
 
                     let start = if actor.glides_from(before) {
                         start.sized_about_the_middle(actor.goes.size)
-                    } else if !actor.moves_by_itself(before) {
+                    } else if !actor.moves_by_itself(before) && !self.was_put_back(actor.who) {
                         continue;
                     } else if stage.made_room.contains(&actor.screen)
                         && actor.keeps_its_placement(before)
@@ -1165,6 +1174,7 @@ impl Shell {
         moving.put_away.retain(|window| put_away.contains(window));
         moving.put_away.extend(&put_away);
         moving.there_at_once.clear();
+        moving.put_back.clear();
         moving.shown = shown;
         moving.screens = screens;
         moving.free = free;

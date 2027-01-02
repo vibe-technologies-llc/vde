@@ -373,7 +373,7 @@ fn pad() -> TabletDevice {
     })
 }
 
-fn pen((x, y): (i32, i32)) -> Pen {
+pub(super) fn pen((x, y): (i32, i32)) -> Pen {
     Pen {
         tablet: TABLET,
         tool: PEN,
@@ -392,7 +392,7 @@ fn pen((x, y): (i32, i32)) -> Pen {
     }
 }
 
-fn touching(at: (i32, i32)) -> Pen {
+pub(super) fn touching(at: (i32, i32)) -> Pen {
     Pen {
         is_down: true,
         pressure: 30000,
@@ -409,18 +409,18 @@ fn gone(at: (i32, i32)) -> Pen {
 }
 
 impl Desk {
-    fn draws(&mut self, pen: Pen) {
+    pub(super) fn draws(&mut self, pen: Pen) {
         self.hear(Input::Pen(pen));
     }
 
-    fn has_a_tablet(&mut self) {
+    pub(super) fn has_a_tablet(&mut self) {
         self.shell
             .a_tablet_comes(tablet(TABLET, false, (200.0, 125.0)));
     }
 }
 
 impl Program {
-    fn knows_tablets(&self) -> ZwpTabletSeatV2 {
+    pub(super) fn knows_tablets(&self) -> ZwpTabletSeatV2 {
         self.global::<ZwpTabletManagerV2>().get_tablet_seat(
             &self.global::<WlSeat>(),
             &self.handle,

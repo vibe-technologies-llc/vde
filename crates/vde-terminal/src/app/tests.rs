@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vde_core::{Key, KeyEvent, Modifiers};
+use vde_core::{Key, KeyEvent, Modifiers, Stroke};
 use vde_toolkit::{
     App, Desk, GridAt, GridSaid, Offscreen, TabAsked, Wish,
     config::{Settings, TerminalCursor},
@@ -459,4 +459,42 @@ fn the_settings_open_as_a_tab_of_their_own() {
     window.says(Message::CloseTheTab);
 
     assert!(!window.app().own.is_in_front());
+}
+
+#[test]
+fn f11_fills_the_screen_and_gives_it_back() {
+    let mut window = window("read word");
+
+    window.wishes();
+    strike(&mut window, Key::Function(11), Modifiers::NONE);
+
+    assert_eq!(window.wishes(), [Wish::FillTheScreen(true)]);
+
+    window.fills_the_screen(true);
+    strike(&mut window, Key::Function(11), Modifiers::NONE);
+
+    assert_eq!(window.wishes(), [Wish::FillTheScreen(false)]);
+}
+
+#[test]
+fn f11_does_not_reach_a_program_that_asks_to_hear_of_every_key() {
+    let mut window = window("stty raw -echo; printf '\\033[>31u'; echo up; exec cat -v");
+
+    wait_for_text(&mut window, 0, "up");
+
+    let f11 = KeyEvent::pressed(Key::Function(11), Modifiers::NONE);
+
+    window.types(&f11);
+    window.types(&KeyEvent {
+        stroke: Stroke::Release,
+        ..f11
+    });
+    strike(&mut window, Key::Letter('a'), Modifiers::NONE);
+    wait_for(&mut window, |window| {
+        written(window).iter().any(|row| row.contains("[97"))
+    });
+
+    let heard = written(&window).join("\n");
+
+    assert!(!heard.contains("[23"), "{heard}");
 }

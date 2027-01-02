@@ -2,6 +2,7 @@ terminal = Terminal
 about-sentence = Work with commands in a shell.
 new-tab = New tab
 new-window = New window
+full-screen = Full screen
 new-tab-on = New tab on { $name }
 new-window-on = New window on { $name }
 new-tab-on-the-same = New tab on the same computer

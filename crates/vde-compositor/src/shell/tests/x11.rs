@@ -6,10 +6,13 @@ use std::{
 use vde_config::SideBySide;
 use vde_core::{Point, Rect, Scale, Size};
 use vde_input::Input;
-use vde_protocol::x11::client::{
-    vde_x11_drag_v1::{self, VdeX11DragV1},
-    vde_x11_v1::{self, VdeX11V1},
-    vde_x11_window_v1::{self, Manner, State, VdeX11WindowV1},
+use vde_protocol::{
+    client::vde_shell_v1::VdeShellV1,
+    x11::client::{
+        vde_x11_drag_v1::{self, VdeX11DragV1},
+        vde_x11_v1::{self, VdeX11V1},
+        vde_x11_window_v1::{self, Manner, State, VdeX11WindowV1},
+    },
 };
 use vde_widgets::{Measure, Thickness};
 use wayland_client::{
@@ -40,7 +43,7 @@ use super::{
     watcher::watching,
 };
 use crate::shell::{
-    Piece,
+    Piece, SIDE_OF_AN_ICON,
     density::Density,
     frames::{Bars, Order},
     surface::SurfaceId,
@@ -1403,4 +1406,46 @@ fn the_bar_of_a_window_that_is_cut_is_written_as_wide_as_it_is_seen() {
 
     assert_eq!(bar.area.size.width, 1000);
     assert_eq!(frame.size.width, 1000);
+}
+
+#[test]
+fn the_overview_shows_the_icon_a_window_of_x11_brought_once_none_is_found_for_its_program() {
+    const SIDE: u32 = SIDE_OF_AN_ICON as u32;
+
+    let mut old = Old::with_bars();
+
+    let mut finder = old.desk.let_in(Guest::Part);
+
+    let icons = finder.global::<VdeShellV1>().get_icons(&finder.handle, ());
+    let (window, _surface) = old.opened(Rect::new(100, 100, 300, 200), Manner::empty());
+    let pixels = Program::memory((SIDE * SIDE) as usize * 4);
+
+    window.icon(SIDE, pixels.as_fd());
+    window.done();
+    old.talk();
+    old.desk.shell.show_all_windows_or_not();
+    old.desk.talk(&mut finder);
+
+    assert!(
+        finder
+            .heard
+            .icons_wanted
+            .contains(&("old".to_owned(), SIDE))
+    );
+
+    icons.show_none("old".to_owned(), SIDE);
+    old.desk.talk(&mut finder);
+
+    let frame = old
+        .desk
+        .shell
+        .placed()
+        .into_iter()
+        .find(|placed| placed.piece == Piece::Bar)
+        .unwrap()
+        .surface;
+    let shown = old.desk.shell.icon_of_frame(frame, SIDE).unwrap();
+
+    assert_eq!(shown.size.width, SIDE as i32);
+    assert_eq!(shown.bytes[..4], super::PIXEL);
 }

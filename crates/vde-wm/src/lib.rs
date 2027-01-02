@@ -9,7 +9,7 @@ mod tree;
 mod window;
 
 pub use crate::{
-    desktop::{Desktop, Order, whole_within},
+    desktop::{Desktop, Order, whole_within, with_its_bar_in_reach},
     groves::Root,
     popup::{Along, Rules, Toward},
     spread::spread,
