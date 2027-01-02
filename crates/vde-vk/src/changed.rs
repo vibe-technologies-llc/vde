@@ -1,10 +1,11 @@
-use std::ops::Range;
+use std::{iter, ops::Range, rc::Rc};
 
 use vde_core::{Rect, Seen};
 
 use crate::{
     painter::Stroke,
     pipelines::{Colours, Laid, Round, Yuv},
+    text::{Text, TextAt, Worn},
 };
 
 const MOST_AREAS: usize = 4;
@@ -16,21 +17,24 @@ pub struct Content {
     pub rows: Vec<(u64, Range<u32>)>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Told {
-    colours: Option<Colours>,
-    yuv: Option<Yuv>,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Print {
-    laid: Laid,
+    told: Told,
     round: Option<Round>,
     within: Option<[i32; 4]>,
-    told: Option<Box<Told>>,
     shown: Option<(u64, u64)>,
-    count: usize,
     lies: Rect,
+}
+
+#[derive(Clone, Debug)]
+enum Told {
+    Piece(Laid),
+    Picture(Box<(Laid, Option<Colours>, Option<Yuv>)>),
+    Text {
+        text: Rc<Text>,
+        at: [i32; 2],
+        worn: Worn,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -66,6 +70,34 @@ impl Content {
     }
 }
 
+impl Told {
+    fn text(&self) -> Option<TextAt<'_>> {
+        match self {
+            Self::Text { text, at, worn } => Some(TextAt {
+                text,
+                at: *at,
+                worn: *worn,
+            }),
+            Self::Piece(_) | Self::Picture(_) => None,
+        }
+    }
+}
+
+impl PartialEq for Told {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Piece(one), Self::Piece(other)) => one == other,
+            (Self::Picture(one), Self::Picture(other)) => one == other,
+
+            _ => {
+                let text = self.text();
+
+                text.is_some() && text == other.text()
+            }
+        }
+    }
+}
+
 impl Print {
     pub fn all_of(strokes: &[Stroke<'_>], whole: Rect) -> Vec<Self> {
         let mut within = None;
@@ -73,9 +105,7 @@ impl Print {
         let mut prints = Vec::with_capacity(strokes.len());
 
         for stroke in strokes {
-            let mut yuv = None;
-
-            let (laid, colours) = match stroke {
+            let told = match stroke {
                 Stroke::Within(now) => {
                     within = *now;
                     continue;
@@ -86,9 +116,9 @@ impl Print {
                     continue;
                 }
 
-                Stroke::Quad(quad) => (Laid::quad(quad), None),
+                Stroke::Quad(quad) => Told::Piece(Laid::quad(quad)),
 
-                Stroke::Blurred(pane) => (Laid::told_of_a_pane(pane), None),
+                Stroke::Blurred(pane) => Told::Piece(Laid::told_of_a_pane(pane)),
 
                 Stroke::Picture {
                     area,
@@ -97,10 +127,13 @@ impl Print {
                     stored,
                     colours,
                     ..
-                } => (
-                    Laid::picture(*area, *seen, *opacity, *stored, 0),
-                    colours.copied(),
-                ),
+                } => {
+                    let laid = Laid::picture(*area, *seen, *opacity, *stored, 0);
+
+                    colours.map_or(Told::Piece(laid), |colours| {
+                        Told::Picture(Box::new((laid, Some(*colours), None)))
+                    })
+                }
 
                 Stroke::Yuv {
                     area,
@@ -109,14 +142,11 @@ impl Print {
                     written,
                     colours,
                     ..
-                } => {
-                    yuv = Some(*written);
-
-                    (
-                        Laid::picture_in_yuv(*area, *seen, *opacity, 0, 0),
-                        colours.copied(),
-                    )
-                }
+                } => Told::Picture(Box::new((
+                    Laid::picture_in_yuv(*area, *seen, *opacity, 0, 0),
+                    colours.copied(),
+                    Some(*written),
+                ))),
 
                 Stroke::Letter {
                     area,
@@ -124,22 +154,27 @@ impl Print {
                     colour,
                     behind,
                     ..
-                } => (Laid::letter(*area, *seen, *colour, *behind), None),
+                } => Told::Piece(Laid::letter(*area, *seen, *colour, *behind)),
 
-                Stroke::Letters { .. } => (Laid::NOTHING, None),
+                Stroke::Text { text, at, worn, .. } => Told::Text {
+                    text: Rc::clone(text),
+                    at: *at,
+                    worn: *worn,
+                },
             };
-            let lies = shared(pixels_around(stroke.area()), whole);
+            let reaches = told
+                .text()
+                .map_or_else(|| pixels_around(stroke.area()), |text| text.reaches());
+            let lies = shared(reaches, whole);
             let lies = within.map_or(lies, |[x, y, width, height]| {
                 shared(lies, Rect::new(x, y, width, height))
             });
 
             prints.push(Self {
-                laid,
+                told,
                 round,
                 within,
-                told: (colours.is_some() || yuv.is_some()).then(|| Box::new(Told { colours, yuv })),
                 shown: stroke.shown(),
-                count: stroke.count(),
                 lies,
             });
         }
@@ -151,8 +186,21 @@ impl Print {
         self.lies
     }
 
-    pub const fn count(&self) -> usize {
-        self.count
+    pub fn count(&self) -> usize {
+        self.told.text().map_or(1, |text| text.text.count())
+    }
+
+    fn letters_changed_into(&self, now: &Self) -> Option<Vec<Rect>> {
+        let (before, after) = (self.told.text()?, now.told.text()?);
+        let is_seen_alike =
+            (self.round, self.within, self.shown) == (now.round, now.within, now.shown);
+
+        is_seen_alike.then(|| {
+            let changed = before.changed_into(after).into_iter();
+            let lies = joined_if_any(self.lies, now.lies);
+
+            changed.map(|area| shared(area, lies)).collect()
+        })
     }
 
     fn changed_into(&self, now: &Self, stroke: &Stroke<'_>) -> Vec<Rect> {
@@ -177,7 +225,8 @@ impl Print {
             return vec![shared(part, now.lies)];
         }
 
-        vec![self.lies, now.lies]
+        self.letters_changed_into(now)
+            .unwrap_or_else(|| vec![self.lies, now.lies])
     }
 }
 
@@ -213,11 +262,17 @@ impl Areas {
             .take_while(alike)
             .count();
 
-        for print in &before[above..before.len() - below] {
-            areas.add(print.lies);
+        let mut gone = &before[above..before.len() - below];
+        let mut come = &now[above..now.len() - below];
+
+        if let ([first_gone, gone_after @ ..], [first_come, come_after @ ..]) = (gone, come)
+            && let Some(changed) = first_gone.letters_changed_into(first_come)
+        {
+            changed.into_iter().for_each(|area| areas.add(area));
+            (gone, come) = (gone_after, come_after);
         }
 
-        for print in &now[above..now.len() - below] {
+        for print in iter::chain(gone, come) {
             areas.add(print.lies);
         }
 
@@ -317,6 +372,14 @@ pub fn joined(one: Rect, other: Rect) -> Rect {
         one.right().max(other.right()) - left,
         one.bottom().max(other.bottom()) - top,
     )
+}
+
+fn joined_if_any(one: Rect, other: Rect) -> Rect {
+    match (one.is_empty(), other.is_empty()) {
+        (true, _) => other,
+        (_, true) => one,
+        _ => joined(one, other),
+    }
 }
 
 fn size(area: Rect) -> i64 {

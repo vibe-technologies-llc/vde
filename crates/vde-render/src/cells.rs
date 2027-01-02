@@ -6,7 +6,7 @@ use vde_widgets::{Lettered, Rect};
 pub(crate) mod set;
 pub(crate) mod signs;
 
-pub(crate) use self::set::{KeptCells, Piece, Pressed, RowAt, letters_of};
+pub(crate) use self::set::{KeptCells, Piece, RowAt, letters_of};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CellText {

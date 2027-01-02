@@ -13,8 +13,8 @@ use crate::{
         Colours, Correction, Curve, Cut, Laid, Look, Pipelines, Quad, Round, SEEN_BY_BOTH, Signal,
         Stored, Yuv,
     },
+    text::{Held, Text, TextAt, Worn},
     texture::Texture,
-    written::Letters,
 };
 
 const FIRST_QUADS: usize = 256;
@@ -94,8 +94,10 @@ pub enum Stroke<'a> {
         behind: f32,
         sheet: &'a Rc<Texture>,
     },
-    Letters {
-        letters: &'a Letters,
+    Text {
+        text: &'a Rc<Text>,
+        at: [i32; 2],
+        worn: Worn,
         sheet: &'a Rc<Texture>,
     },
 }
@@ -105,19 +107,19 @@ impl<'a> Stroke<'a> {
         !matches!(self, Self::Within(_) | Self::Round(_))
     }
 
-    pub(crate) const fn count(&self) -> usize {
+    fn count(&self) -> usize {
         match self {
             Self::Within(_) | Self::Round(_) => 0,
-            Self::Letters { letters, .. } => letters.laid.len(),
+            Self::Text { text, .. } => text.count(),
             _ => 1,
         }
     }
 
-    fn laid(&self, beside: &mut Beside<'_>) -> Option<Laid> {
+    fn lay(&self, beside: &mut Beside<'_>, all: &mut Quads<'a>) {
         let blur = beside.shared.next(self);
         let laid = match self {
             Self::Quad(quad) => Laid::quad(quad),
-            Self::Within(_) | Self::Letters { .. } => return None,
+            Self::Within(_) => return,
 
             Self::Blurred(pane) => {
                 let blur = &beside.blurs[blur];
@@ -127,7 +129,7 @@ impl<'a> Stroke<'a> {
 
             Self::Round(round) => {
                 beside.round = round.map_or(0, |round| beside.place_of_round(round));
-                return None;
+                return;
             }
 
             Self::Picture {
@@ -164,27 +166,21 @@ impl<'a> Stroke<'a> {
                 behind,
                 ..
             } => Laid::letter(*area, *seen, *colour, *behind),
+
+            Self::Text { text, at, worn, .. } => {
+                all.put_a_text(text, *at, *worn, beside.round);
+                return;
+            }
         };
 
-        Some(laid.within(beside.round))
+        all.put([laid.within(beside.round)]);
     }
 
     pub(crate) const fn area(&self) -> [f32; 4] {
         match self {
-            Self::Within(_) | Self::Round(_) => [0.0; 4],
+            Self::Within(_) | Self::Round(_) | Self::Text { .. } => [0.0; 4],
             Self::Quad(quad) => quad.area,
             Self::Blurred(pane) => pane.area,
-
-            Self::Letters { letters, .. } => {
-                let Rect { origin, size } = letters.lies;
-
-                [
-                    origin.x as f32,
-                    origin.y as f32,
-                    size.width as f32,
-                    size.height as f32,
-                ]
-            }
 
             Self::Picture { area, .. } | Self::Yuv { area, .. } | Self::Letter { area, .. } => {
                 *area
@@ -195,8 +191,7 @@ impl<'a> Stroke<'a> {
     pub(crate) fn shown(&self) -> Option<(u64, u64)> {
         match self {
             Self::Quad(_) | Self::Within(_) | Self::Round(_) | Self::Blurred(_) => None,
-            Self::Letter { sheet, .. } => Some((sheet.number, 0)),
-            Self::Letters { letters, sheet } => Some((sheet.number, letters.number)),
+            Self::Letter { sheet, .. } | Self::Text { sheet, .. } => Some((sheet.number, 0)),
 
             Self::Picture {
                 texture, content, ..
@@ -246,7 +241,7 @@ impl<'a> Stroke<'a> {
         match self {
             Self::Quad(_) | Self::Within(_) | Self::Round(_) | Self::Blurred(_) => None,
             Self::Picture { texture, .. } | Self::Yuv { texture, .. } => Some(*texture),
-            Self::Letter { sheet, .. } | Self::Letters { sheet, .. } => Some(*sheet),
+            Self::Letter { sheet, .. } | Self::Text { sheet, .. } => Some(*sheet),
         }
     }
 
@@ -260,8 +255,8 @@ impl<'a> Stroke<'a> {
             (Self::Quad(_), Self::Quad(_)) => true,
 
             (
-                Self::Letter { sheet, .. } | Self::Letters { sheet, .. },
-                Self::Letter { sheet: other, .. } | Self::Letters { sheet: other, .. },
+                Self::Letter { sheet, .. } | Self::Text { sheet, .. },
+                Self::Letter { sheet: other, .. } | Self::Text { sheet: other, .. },
             ) => Rc::ptr_eq(sheet, other),
 
             _ => false,
@@ -269,48 +264,35 @@ impl<'a> Stroke<'a> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct LettersAt {
-    first: usize,
-    number: u64,
-    round: usize,
-}
-
 #[derive(Default)]
 struct Quads<'a> {
     count: usize,
-    others: Vec<(usize, Vec<Laid>)>,
-    letters: Vec<(LettersAt, &'a Letters)>,
+    texts: Vec<(Held, &'a Text)>,
+    others: Vec<Laid>,
+    runs: Vec<(usize, usize)>,
 }
 
 impl<'a> Quads<'a> {
-    fn lay(&mut self, stroke: &Stroke<'a>, beside: &mut Beside<'_>) {
-        let Stroke::Letters { letters, .. } = stroke else {
-            self.put(stroke.laid(beside));
-            return;
-        };
+    fn put(&mut self, laid: impl IntoIterator<Item = Laid>) {
+        let known = self.others.len();
 
-        beside.shared.next(stroke);
-        self.letters.push((
-            LettersAt {
-                first: self.count,
-                number: letters.number,
-                round: beside.round,
-            },
-            *letters,
-        ));
-        self.count += letters.laid.len();
+        self.others.extend(laid);
+
+        let count = self.others.len() - known;
+
+        match self.runs.last_mut() {
+            Some((first, run)) if *first + *run == self.count => *run += count,
+            _ => self.runs.push((self.count, count)),
+        }
+
+        self.count += count;
     }
 
-    fn put(&mut self, laid: impl IntoIterator<Item = Laid>) {
-        for laid in laid {
-            match self.others.last_mut() {
-                Some((first, run)) if *first + run.len() == self.count => run.push(laid),
-                _ => self.others.push((self.count, vec![laid])),
-            }
+    fn put_a_text(&mut self, text: &'a Text, at: [i32; 2], worn: Worn, round: usize) {
+        let held = TextAt { text, at, worn }.held(self.count, round);
 
-            self.count += 1;
-        }
+        self.texts.push((held, text));
+        self.count += text.count();
     }
 }
 
@@ -536,7 +518,7 @@ pub struct Painter {
     finished: vk::Fence,
     done: vk::Semaphore,
     quads: Mapped,
-    written: Vec<LettersAt>,
+    held_texts: Vec<Held>,
     light: Image,
     sheets: Sheets,
     extent: vk::Extent2D,
@@ -605,7 +587,7 @@ impl Painter {
             set: vk::DescriptorSet::null(),
             finished: vk::Fence::null(),
             done: vk::Semaphore::null(),
-            written: Vec::new(),
+            held_texts: Vec::new(),
             quads: Mapped::of(opened, FIRST_QUADS * size_of::<Laid>(), For::Quads)?,
             light: Image::of_light(opened, upright)?,
             sheets,
@@ -807,7 +789,7 @@ impl Painter {
         let mut quads = Quads::default();
 
         for stroke in strokes {
-            quads.lay(stroke, &mut beside);
+            stroke.lay(&mut beside, &mut quads);
         }
 
         quads.put(beside.laid);
@@ -823,7 +805,7 @@ impl Painter {
         }
 
         self.wait()?;
-        self.hold(quads)?;
+        self.hold(&quads)?;
         self.held = held;
         self.paper = match onto {
             Target::Shown(_) | Target::Read => None,
@@ -1106,36 +1088,36 @@ impl Painter {
         Ok(())
     }
 
-    fn hold(&mut self, quads: Quads<'_>) -> Result<()> {
-        let mut written = mem::take(&mut self.written);
+    fn hold(&mut self, quads: &Quads<'_>) -> Result<()> {
+        let mut held_before = mem::take(&mut self.held_texts);
 
         if quads.count * size_of::<Laid>() > self.quads.length {
             let length = quads.count.next_power_of_two() * size_of::<Laid>();
 
             self.quads = Mapped::of(self.opened(), length, For::Quads)?;
             self.read_from_the_set();
-            written.clear();
+            held_before.clear();
         }
 
-        for (place, (at, letters)) in quads.letters.iter().enumerate() {
-            if written.get(place) == Some(at) {
-                continue;
-            }
+        let mut letters = Vec::new();
 
-            if at.round == 0 {
-                self.quads.write_at(at.first, &letters.laid);
-            } else {
-                let within = letters.laid.iter().map(|laid| laid.within(at.round));
-
-                self.quads.write_at(at.first, &within.collect::<Vec<_>>());
+        for (place, (held, text)) in quads.texts.iter().enumerate() {
+            if held_before.get(place) != Some(held) {
+                held.lay(text, &mut letters);
+                self.quads.write_at(held.first(), &letters);
             }
         }
 
-        for (first, run) in &quads.others {
+        let mut others = &quads.others[..];
+
+        for (first, count) in &quads.runs {
+            let run;
+
+            (run, others) = others.split_at(*count);
             self.quads.write_at(*first, run);
         }
 
-        self.written = quads.letters.into_iter().map(|(at, _)| at).collect();
+        self.held_texts = quads.texts.iter().map(|(held, _)| *held).collect();
         Ok(())
     }
 
@@ -1460,7 +1442,7 @@ impl Painter {
 
     fn stroke(&self, strokes: &[Stroke<'_>], prints: &[Print], area: Rect, sight: Sight) {
         let mut at = 0;
-        let mut laid_before = 0;
+        let mut next = 0;
         let mut shared = Shared::default();
 
         self.keep_within(sight.of(area));
@@ -1486,17 +1468,13 @@ impl Painter {
             at += alike.len();
 
             let is_seen = |print: &Print| print.lies().meets(&area);
-            let begun = laid_before;
-
-            laid_before += alike.iter().map(Stroke::count).sum::<usize>();
-
             let mut runs = prints[first..at]
                 .chunk_by(|one, other| is_seen(one) == is_seen(other))
-                .scan(begun, |start, run| {
-                    let from = *start;
+                .scan(&mut next, |next, run| {
+                    let from = **next;
 
-                    *start += run.iter().map(Print::count).sum::<usize>();
-                    Some((from..*start, is_seen(&run[0])))
+                    **next += run.iter().map(Print::count).sum::<usize>();
+                    Some((from..**next, is_seen(&run[0])))
                 })
                 .filter_map(|(run, is_seen)| is_seen.then_some(run))
                 .peekable();
@@ -1517,7 +1495,7 @@ impl Painter {
                 Stroke::Blurred(_) => self.pipelines.panes,
                 Stroke::Picture { .. } => self.pipelines.picture,
                 Stroke::Yuv { .. } => self.pipelines.yuv,
-                Stroke::Letter { .. } | Stroke::Letters { .. } => self.pipelines.letters,
+                Stroke::Letter { .. } | Stroke::Text { .. } => self.pipelines.letters,
             };
 
             for run in runs {
@@ -1932,9 +1910,9 @@ mod tests {
             reader_with, shown_plainly, texture,
         };
         use crate::{
-            Adapter, Content, Correction, Cut, Depth, Error, Glass, Half, Instance, Onto, Paint,
-            Painter, Pane, Paper, Pipelines, Place, Priority, Quad, Round, Stored, Stroke, Texture,
-            Yuv,
+            Adapter, Content, Correction, Cut, Depth, Error, Glass, Half, Instance, Letter, Onto,
+            Paint, Painter, Pane, Paper, Pipelines, Place, Priority, Quad, Round, Stored, Stroke,
+            Text, Texture, Worn, Yuv,
         };
 
         fn made(area: [f32; 4], corner: f32, paint: Paint) -> Stroke<'static> {
@@ -2873,7 +2851,60 @@ mod tests {
                 self.below(1000) as f32 / 1000.0
             }
 
-            fn stroke(&mut self) -> Stroke<'static> {
+            fn letters(&mut self, count: u32) -> Vec<Letter> {
+                (0..count)
+                    .map(|nth| {
+                        let area = [
+                            nth as f32 * 6.0 + self.below(2) as f32,
+                            self.below(3) as f32,
+                            self.below(8) as f32,
+                            self.below(9) as f32,
+                        ];
+                        let colour = [self.share(), self.share(), self.share(), self.share()];
+
+                        Letter::of(area, Seen::WHOLE, colour, self.share())
+                    })
+                    .collect()
+            }
+
+            fn texts(&mut self) -> Vec<Rc<Text>> {
+                let letters = self.letters(9);
+
+                (0..8)
+                    .map(|_| {
+                        let count = 1 + self.below(9);
+                        let mut letters = letters[..count as usize].to_vec();
+                        let at = self.below(count) as usize;
+
+                        letters[at] = self.letters(1)[0];
+                        Rc::new(Text::from(letters))
+                    })
+                    .collect()
+            }
+
+            fn text<'a>(&mut self, texts: &'a [Rc<Text>], sheet: &'a Rc<Texture>) -> Stroke<'a> {
+                Stroke::Text {
+                    text: &texts[self.below(texts.len() as u32) as usize],
+                    at: [self.below(3) as i32 * 9 - 4, self.below(4) as i32 * 8 - 3],
+                    worn: if self.below(2) == 0 {
+                        Worn::AsWritten {
+                            opacity: [1.0, 0.5][self.below(2) as usize],
+                        }
+                    } else {
+                        Worn::Anew {
+                            colour: [self.share(), 0.5, 0.1, 1.0],
+                            behind: 0.3,
+                        }
+                    },
+                    sheet,
+                }
+            }
+
+            fn stroke<'a>(&mut self, texts: &'a [Rc<Text>], sheet: &'a Rc<Texture>) -> Stroke<'a> {
+                if self.below(4) == 0 {
+                    return self.text(texts, sheet);
+                }
+
                 let area = [
                     self.below(70) as f32 - 4.0 + self.share(),
                     self.below(36) as f32 - 2.0,
@@ -2997,7 +3028,11 @@ mod tests {
             let mut shown = [2, 3].map(|images| shown_plainly(&pipelines, images));
             let mut dice = Dice(7);
 
-            let mut strokes: Vec<Stroke<'_>> = (0..14).map(|_| dice.stroke()).collect();
+            let texts = dice.texts();
+            let sheet = texture(&pipelines, true, [200, 120, 255, 180]);
+
+            let mut strokes: Vec<Stroke<'_>> =
+                (0..14).map(|_| dice.stroke(&texts, &sheet)).collect();
             let mut parts = 0;
             let mut before: Option<Vec<u8>> = None;
 
@@ -3005,9 +3040,10 @@ mod tests {
                 match dice.below(6) {
                     0 => {}
 
-                    1 => {
-                        strokes.insert(dice.below(strokes.len() as u32 + 1) as usize, dice.stroke())
-                    }
+                    1 => strokes.insert(
+                        dice.below(strokes.len() as u32 + 1) as usize,
+                        dice.stroke(&texts, &sheet),
+                    ),
 
                     2 if strokes.len() > 4 => {
                         strokes.remove(dice.below(strokes.len() as u32) as usize);
@@ -3016,7 +3052,7 @@ mod tests {
                     _ => {
                         let at = dice.below(strokes.len() as u32) as usize;
 
-                        strokes[at] = dice.stroke();
+                        strokes[at] = dice.stroke(&texts, &sheet);
                     }
                 }
 

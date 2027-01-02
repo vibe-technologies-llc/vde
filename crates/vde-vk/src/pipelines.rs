@@ -8,6 +8,7 @@ use crate::{
     error::{Op, Result},
     memory::LIGHT,
     painter::Pane,
+    text::Worn,
 };
 
 pub(crate) const SEEN_BY_BOTH: vk::ShaderStageFlags = vk::ShaderStageFlags::from_raw(
@@ -114,6 +115,30 @@ impl Laid {
         corner: 0.0,
         round: 0.0,
     };
+
+    pub const fn area(&self) -> [f32; 4] {
+        self.area
+    }
+
+    pub const fn written_at(&self, [across, down]: [i32; 2], worn: Worn) -> Self {
+        let [x, y, width, height] = self.area;
+        let (colour, behind) = match worn {
+            Worn::AsWritten { opacity } => {
+                let [red, green, blue, alpha] = self.colour;
+
+                ([red, green, blue, alpha * opacity], self.corner)
+            }
+
+            Worn::Anew { colour, behind } => (colour, behind),
+        };
+
+        Self {
+            area: [x + across as f32, y + down as f32, width, height],
+            colour,
+            corner: behind,
+            ..*self
+        }
+    }
 
     pub const fn within(self, round: usize) -> Self {
         Self {

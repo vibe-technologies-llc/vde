@@ -1,23 +1,31 @@
-use std::{any::Any, cell::RefCell, collections::HashMap, os::fd::OwnedFd, rc::Rc, sync::Arc};
+use std::{
+    any::Any,
+    array,
+    cell::RefCell,
+    collections::HashMap,
+    os::fd::OwnedFd,
+    rc::Rc,
+    sync::{Arc, LazyLock},
+};
 
 use vde_color::{
     Alpha, Described, Display, Filter, Matrix, Primaries, Range, RollOff, Signal, Stored, Transfer,
 };
-use vde_core::{DmaBuf, Rect, Rgba};
+use vde_core::{DmaBuf, Point, Rect, Rgba, Seen};
 use vde_vk::{
     Colours, Correction, Curve, Cut, Glass, LightKept, Onto, Paint, Painter, Pane, Paper,
-    Pipelines, Place, Stroke, Texture,
+    Pipelines, Place, Stroke, Texture, Worn,
 };
 use vde_widgets::Shape;
 
 use crate::{
-    cells::{KeptCells, Piece, Pressed, RowAt},
+    cells::{KeptCells, Piece, RowAt},
     error::{Error, Result},
-    letters::{Letters, Mark, Sheet},
+    letters::{Letters, MarkId, Sheet},
     picture::Picture,
     pictures::{Pictures, Sent},
     scene::{Framed, Image, Item, Quad, Round, Scene},
-    sketched::{Drawing, Inked, Step},
+    sketched::{Drawing, Step},
 };
 
 pub struct Canvas {
@@ -185,9 +193,7 @@ impl Canvas {
 
         let letters = Rc::clone(&self.letters);
         let steps = self.steps_of(scene, &pictures, (&colours, &coloured), &letters.cells);
-        let writes = steps
-            .iter()
-            .any(|step| matches!(step, Step::Ink(_) | Step::Row(_)));
+        let writes = steps.iter().any(|step| matches!(step, Step::Row(_)));
         let cut = scene.framed.map_or_else(Cut::default, |framed| {
             let Framed { window, corner, .. } = framed;
 
@@ -203,9 +209,11 @@ impl Canvas {
                 marks_in(&steps, letters.era_of_the_sheet()),
                 || marks_in(&steps, None),
                 |sheet| {
+                    let pieces = pieces_of(&steps, sheet);
+
                     paint(
                         &mut self.painter,
-                        &with_ink(&steps, &pressed_in(&steps, sheet), sheet),
+                        &with_ink(&steps, &pieces, sheet),
                         &self.correction,
                         &cut,
                     )
@@ -216,7 +224,7 @@ impl Canvas {
                 .iter()
                 .filter_map(|step| match step {
                     Step::Stroke(stroke) => Some(*stroke),
-                    Step::Ink(_) | Step::Row(_) => None,
+                    Step::Row(_) => None,
                 })
                 .collect();
 
@@ -248,6 +256,8 @@ impl Canvas {
         (colours, coloured): (&'a [Option<Colours>], &'a HashMap<usize, Colours>),
         cells: &'a RefCell<HashMap<usize, KeptCells>>,
     ) -> Vec<Step<'a>> {
+        self.letters.forget_what_is_old();
+
         let mut round = None;
         let mut steps: Vec<Step<'_>> = scene
             .framed
@@ -280,6 +290,8 @@ impl Canvas {
                     pictures,
                     coloured,
                     cells,
+                    lines: &self.letters.lines,
+                    marks: &mut self.letters.marks.borrow_mut(),
                     placed: scene.placed_cells(),
                     is_cut_round: round.is_some(),
                 }
@@ -427,49 +439,57 @@ pub(crate) fn narrowed(matrix: &Matrix) -> [[f32; 3]; 3] {
     matrix.0.map(|row| row.map(|value| value as f32))
 }
 
-fn marks_in(steps: &[Step<'_>], known_in: Option<u64>) -> Vec<Mark> {
-    let mut marks = Vec::new();
-
-    for step in steps {
-        match step {
-            Step::Ink(inked) => marks.push(inked.mark),
-
-            Step::Row(RowAt { row, .. }) => row.marks(known_in, &mut marks),
-
-            Step::Stroke(_) => {}
-        }
-    }
-
-    marks
-}
-
-fn pressed_in(steps: &[Step<'_>], sheet: &Sheet) -> Vec<Rc<Pressed>> {
+fn marks_in(steps: &[Step<'_>], known_in: Option<u64>) -> Vec<MarkId> {
     steps
         .iter()
         .filter_map(|step| match step {
-            Step::Row(row) => Some(row.pressed(sheet)),
-            Step::Ink(_) | Step::Stroke(_) => None,
+            Step::Row(RowAt { row, .. }) => known_in
+                .is_none_or(|sheet| !row.is_found_in(sheet))
+                .then_some(row),
+
+            Step::Stroke(_) => None,
+        })
+        .flat_map(|row| row.inks.iter().map(|ink| ink.mark))
+        .collect()
+}
+
+fn pieces_of(steps: &[Step<'_>], sheet: &Sheet) -> Vec<Rc<[Piece]>> {
+    steps
+        .iter()
+        .filter_map(|step| match step {
+            Step::Row(placed) => Some(placed.row.pieces_in(sheet, &placed.under_the_cursor)),
+            Step::Stroke(_) => None,
         })
         .collect()
 }
 
 fn with_ink<'a>(
-    steps: &'a [Step<'a>],
-    pressed: &'a [Rc<Pressed>],
+    steps: &'a [Step<'_>],
+    pieces: &'a [Rc<[Piece]>],
     sheet: &'a Sheet,
 ) -> Vec<Stroke<'a>> {
     let mut strokes = Vec::with_capacity(steps.len());
-    let mut pressed = pressed.iter();
+    let mut pieces = pieces.iter();
+    let mut within = None;
 
     for step in steps {
         match step {
-            Step::Stroke(stroke) => strokes.push(*stroke),
-            Step::Ink(inked) => strokes.extend(stroke_of(inked, sheet)),
+            Step::Stroke(stroke) => {
+                if let Stroke::Within(now) = stroke {
+                    within = now.map(|[x, y, width, height]| Rect::new(x, y, width, height));
+                }
 
-            Step::Row(_) => {
-                let pieces = pressed.next().into_iter().flat_map(|row| &row.pieces);
+                strokes.push(*stroke);
+            }
 
-                strokes.extend(pieces.map(|piece| stroke_of_a_piece(piece, sheet)));
+            Step::Row(placed) => {
+                let pieces = pieces.next().map_or(&[][..], |pieces| pieces);
+
+                if placed.stretch.is_none() {
+                    strokes_of_a_row(placed, pieces, (within, sheet), &mut strokes);
+                } else {
+                    strokes_of_a_stretched_row(placed, sheet, &mut strokes);
+                }
             }
         }
     }
@@ -477,53 +497,96 @@ fn with_ink<'a>(
     strokes
 }
 
-fn stroke_of_a_piece<'a>(piece: &'a Piece, sheet: &'a Sheet) -> Stroke<'a> {
-    match piece {
-        Piece::Letters(letters) => Stroke::Letters {
-            letters,
-            sheet: sheet.texture(),
-        },
+fn strokes_of_a_row<'a>(
+    placed: &RowAt,
+    pieces: &'a [Piece],
+    (within, sheet): (Option<Rect>, &'a Sheet),
+    strokes: &mut Vec<Stroke<'a>>,
+) {
+    let at = [placed.at.x, placed.at.y];
 
-        Piece::Coloured {
-            area,
-            seen,
-            opacity,
-        } => Stroke::Picture {
-            area: *area,
-            seen: *seen,
-            opacity: *opacity,
-            stored: vde_vk::Stored::AS_USUAL,
-            colours: None,
-            texture: sheet.texture(),
-            content: None,
-        },
+    for piece in pieces {
+        match piece {
+            Piece::Text(text) => {
+                if within.is_none_or(|within| within.meets(&text.reaches_from(at))) {
+                    strokes.push(Stroke::Text {
+                        text,
+                        at,
+                        worn: placed.worn,
+                        sheet: sheet.texture(),
+                    });
+                }
+            }
+
+            Piece::Coloured { area, seen, alpha } => {
+                let [x, y, width, height] = *area;
+
+                let area = [x + at[0] as f32, y + at[1] as f32, width, height];
+
+                strokes.push(coloured_letter((area, *seen), *alpha, placed.worn, sheet));
+            }
+        }
     }
 }
 
-fn stroke_of<'a>(inked: &Inked, sheet: &'a Sheet) -> Option<Stroke<'a>> {
-    let letter = sheet.letter(inked.mark, inked.at)?;
-    let area = inked.stretch.applied_to(sides_of(&letter.area));
-    let texture: &Rc<Texture> = sheet.texture();
+fn strokes_of_a_stretched_row<'a>(placed: &RowAt, sheet: &'a Sheet, strokes: &mut Vec<Stroke<'a>>) {
+    for ink in &placed.row.inks {
+        let Some(spot) = sheet.spot_of(ink.mark) else {
+            continue;
+        };
+        let origin = ink.from(spot.area.origin);
 
-    Some(if letter.is_coloured {
-        Stroke::Picture {
-            area,
-            seen: letter.seen,
-            opacity: inked.colour[3],
-            stored: vde_vk::Stored::AS_USUAL,
-            colours: None,
-            texture,
-            content: None,
-        }
-    } else {
-        Stroke::Letter {
-            area,
-            seen: letter.seen,
-            colour: inked.colour,
-            behind: inked.behind,
-            sheet: texture,
-        }
-    })
+        let area = placed.stretch.applied_to(sides_of(&Rect {
+            origin: Point {
+                x: origin.x.saturating_add(placed.at.x),
+                y: origin.y.saturating_add(placed.at.y),
+            },
+            size: spot.area.size,
+        }));
+        let written = ink.worn_under(&placed.under_the_cursor);
+
+        strokes.push(if spot.is_coloured {
+            coloured_letter((area, spot.seen), written.colour[3], placed.worn, sheet)
+        } else {
+            let (colour, behind) = match placed.worn {
+                Worn::AsWritten { opacity } => {
+                    let [red, green, blue, alpha] = written.colour;
+
+                    ([red, green, blue, alpha * opacity], written.behind)
+                }
+
+                Worn::Anew { colour, behind } => (colour, behind),
+            };
+
+            Stroke::Letter {
+                area,
+                seen: spot.seen,
+                colour,
+                behind,
+                sheet: sheet.texture(),
+            }
+        });
+    }
+}
+
+fn coloured_letter(
+    (area, seen): ([f32; 4], Seen),
+    alpha: f32,
+    worn: Worn,
+    sheet: &Sheet,
+) -> Stroke<'_> {
+    Stroke::Picture {
+        area,
+        seen,
+        opacity: match worn {
+            Worn::AsWritten { opacity } => alpha * opacity,
+            Worn::Anew { colour, .. } => colour[3],
+        },
+        stored: vde_vk::Stored::AS_USUAL,
+        colours: None,
+        texture: sheet.texture(),
+        content: None,
+    }
 }
 
 fn picture_of<'a>(image: &'a Image, colours: Option<&'a Colours>) -> Stroke<'a> {
@@ -635,8 +698,10 @@ pub(crate) fn sides_of(area: &Rect) -> [f32; 4] {
 }
 
 pub(crate) fn plain_light_of(colour: Rgba) -> [f64; 3] {
-    [colour.red, colour.green, colour.blue]
-        .map(|value| Transfer::REFERENCE.decoded(f64::from(value) / 255.0))
+    static LIGHT: LazyLock<[f64; 256]> =
+        LazyLock::new(|| array::from_fn(|value| Transfer::REFERENCE.decoded(value as f64 / 255.0)));
+
+    [colour.red, colour.green, colour.blue].map(|value| LIGHT[usize::from(value)])
 }
 
 pub(crate) fn light_of(into_light: &Matrix, colour: Rgba) -> [f32; 3] {
@@ -926,6 +991,7 @@ mod tests {
         mod celled;
         mod fading;
         mod hidden;
+        mod kept;
         mod measured;
         mod shrunk;
         mod warm;

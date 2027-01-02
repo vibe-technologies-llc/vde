@@ -2021,6 +2021,15 @@ screen, and less so for one that is looked at from closer by.
 of text is drawn from. Text is mixed with what is below it in light, as all else is, which alone would make it thin
 on a bright ground and heavy on a dark one, so its edges are weighed by how bright its ink is.
 
+**A text is one stroke and not one for each letter** (`Text` of `vde-vk`). Where its letters lie is kept from picture to picture (`KeptLines` in
+`lines.rs` of `vde-render`) by what it is made of: the words, the voice, how they are set, where they begin across the screen and, where their colours are
+worked out with them, those colours. A glyph is drawn at a quarter of a pixel, so a text that is moved by whole pixels keeps its marks: how far down it stands
+is no part of the key unless a mark of it leaves the baseline, and how far across none unless a glyph lies within a hair of the next quarter. Nor is the one colour of an
+ordinary text, so what is scrolled, slides or fades is only moved and coloured. All of it goes once the person chooses other fonts, and the places on the sheet once
+there is another sheet. Kept is what was drawn of late and 16 000 letters beside it, some 2 MB. A mark is known by a number, given
+when it is first met, and past 64 000 marks all of them, the texts and the sheet begin anew together. A text that lies wholly outside of what it is cut to is left out. One that
+is where it was is neither looked through nor sent to the card again (`Held`), and two that differ are compared letter by letter, so that a key tells no more of the screen than it changed.
+
 **A window of the toolkit draws its own bar, edges and shadow**, and hands a picture over only once the GPU is done
 with it, so no compositor waits for it.
 
@@ -2119,8 +2128,8 @@ Its look is vibeterm's, and its parts can be taken one by one.
 - **`Element::Grid` is a screen of letters in cells**, as a terminal has. The application hands over `Cells` of `vde-render`: rows behind an
   `Arc`, the cursor, and pictures with their places. A row that has not changed is the same `Arc`, and that is all the damage there is to
   tell: what was worked out for a row is kept by its pointer for as long as the `CellPlace` of the grid lives, which the application owns.
-  A letter in it is a number (`Marks`), and where that letter lies on the sheet is looked up once for the grid, not once for each row. A row reaches
-  the painter as one piece (`Letters` of `vde-vk`): one that is where it was is neither compared letter by letter nor sent to the card again.
+  A row reaches the painter as one text (see "A text is one stroke") with room for as many letters as the next 32 make whole, so that the rows after one that
+  changed stay where they are in the memory of the card.
   Box, block, Braille and Powerline signs are drawn to the edges of their cells (`cells/signs.rs`), so that they meet whatever the font. A
   grid takes every key but the application's own shortcuts, with its release, and says what happens in letters (`GridSaid`): how many fit, a
   key, a paste, the pointer, the wheel and the bar.

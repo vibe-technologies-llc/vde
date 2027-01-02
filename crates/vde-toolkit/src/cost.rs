@@ -1,5 +1,5 @@
 use std::{
-    fmt,
+    env, fmt,
     hint::black_box,
     rc::Rc,
     sync::Arc,
@@ -788,7 +788,7 @@ fn the_first_window() {
 }
 
 #[test]
-#[ignore = "times what a window costs, on a graphics card: run with --release and --nocapture"]
+#[ignore = "times what a window costs, on a graphics card: run with --release and --nocapture, and COST_OF=terminal for some of it"]
 fn what_a_window_costs() {
     the_first_window();
 
@@ -844,7 +844,11 @@ fn what_a_window_costs() {
         ("terminal, flooded", Kind::Terminal, floods),
     ];
 
+    let asked = env::var("COST_OF").unwrap_or_default();
+
     for (name, kind, happens) in cases {
-        camera.costs(name, kind, happens);
+        if name.contains(&asked) {
+            camera.costs(name, kind, happens);
+        }
     }
 }

@@ -21,10 +21,11 @@ use vde_widgets::{
 use crate::{
     cells::{
         KeptCells, letters_of,
-        set::Spot as Found,
+        set::Spot,
         signs::{Drawn, SignRoom, drawn, height_of_a_line, line_below},
     },
     error::Result,
+    lines::KeptLines,
 };
 
 const BYTES_OF_A_PIXEL: usize = 4;
@@ -37,17 +38,13 @@ pub(crate) enum Mark {
     Drawn(Drawn, SignRoom),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Spot {
-    within: Rect,
-    offset: Point,
-    is_coloured: bool,
-}
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub(crate) struct MarkId(u32);
 
-pub(crate) struct Letter {
-    pub area: Rect,
-    pub seen: Seen,
-    pub is_coloured: bool,
+#[derive(Debug, Default)]
+pub(crate) struct Marks {
+    known: HashMap<Mark, MarkId>,
+    all: Vec<Mark>,
 }
 
 pub(crate) struct Sheet {
@@ -55,7 +52,7 @@ pub(crate) struct Sheet {
     side: i32,
     texture: Rc<Texture>,
     pixels: Vec<u8>,
-    spots: HashMap<Mark, Option<Spot>>,
+    spots: Vec<Option<Option<Spot>>>,
     next: Point,
     row: i32,
     has_changed: bool,
@@ -65,12 +62,35 @@ pub struct Letters {
     fonts: OnceCell<Arc<Mutex<Fonts>>>,
     sheet: RefCell<Option<Sheet>>,
     pub(crate) cells: RefCell<HashMap<usize, KeptCells>>,
+    pub(crate) lines: RefCell<KeptLines>,
+    pub(crate) marks: RefCell<Marks>,
     pipelines: Rc<Pipelines>,
 }
 
 struct Ruling {
     fonts: Arc<Mutex<Fonts>>,
     scale: f32,
+}
+
+impl MarkId {
+    const fn place(self) -> usize {
+        self.0 as usize
+    }
+}
+
+impl Marks {
+    pub fn id_of(&mut self, mark: Mark) -> MarkId {
+        *self.known.entry(mark).or_insert_with(|| {
+            let id = MarkId(self.all.len() as u32);
+
+            self.all.push(mark);
+            id
+        })
+    }
+
+    fn of(&self, id: MarkId) -> Mark {
+        self.all[id.place()]
+    }
 }
 
 impl Sheet {
@@ -90,7 +110,7 @@ impl Sheet {
             side,
             texture: Rc::new(Texture::new(pipelines, size, true)?),
             pixels: vec![0; side as usize * side as usize * BYTES_OF_A_PIXEL],
-            spots: HashMap::new(),
+            spots: Vec::new(),
             next: Point::default(),
             row: 0,
             has_changed: false,
@@ -101,11 +121,25 @@ impl Sheet {
         &self.texture
     }
 
-    fn put(&mut self, mark: Mark, shape: Option<Shape>) -> bool {
+    fn has(&self, mark: MarkId) -> bool {
+        matches!(self.spots.get(mark.place()), Some(Some(_)))
+    }
+
+    fn knows(&mut self, mark: MarkId, spot: Option<Spot>) {
+        let place = mark.place();
+
+        if self.spots.len() <= place {
+            self.spots.resize(place + 1, None);
+        }
+
+        self.spots[place] = Some(spot);
+    }
+
+    fn put(&mut self, mark: MarkId, shape: Option<Shape>) -> bool {
         const GAP: i32 = 1;
 
         let Some(shape) = shape else {
-            self.spots.insert(mark, None);
+            self.knows(mark, None);
             return true;
         };
         let Size { width, height } = shape.area.size;
@@ -137,11 +171,20 @@ impl Sheet {
         self.next.x += width + GAP;
         self.row = self.row.max(height + GAP);
         self.has_changed = true;
-        self.spots.insert(
+
+        let part = [
+            within.origin.x,
+            within.origin.y,
+            within.size.width,
+            within.size.height,
+        ]
+        .map(|length| f64::from(length) / f64::from(self.side));
+
+        self.knows(
             mark,
             Some(Spot {
-                within,
-                offset: shape.area.origin,
+                area: shape.area,
+                seen: Seen::part(Turned::default(), part),
                 is_coloured: shape.is_coloured,
             }),
         );
@@ -161,35 +204,8 @@ impl Sheet {
         Ok(())
     }
 
-    pub fn spot_of(&self, mark: Mark) -> Option<Found> {
-        self.letter(mark, Point::default()).map(|letter| Found {
-            area: letter.area,
-            seen: letter.seen,
-            is_coloured: letter.is_coloured,
-        })
-    }
-
-    pub fn letter(&self, mark: Mark, at: Point) -> Option<Letter> {
-        let spot = self.spots.get(&mark).copied().flatten()?;
-        let part = [
-            spot.within.origin.x,
-            spot.within.origin.y,
-            spot.within.size.width,
-            spot.within.size.height,
-        ]
-        .map(|length| f64::from(length) / f64::from(self.side));
-
-        Some(Letter {
-            area: Rect {
-                origin: Point {
-                    x: at.x.saturating_add(spot.offset.x),
-                    y: at.y.saturating_add(spot.offset.y),
-                },
-                size: spot.within.size,
-            },
-            seen: Seen::part(Turned::default(), part),
-            is_coloured: spot.is_coloured,
-        })
+    pub fn spot_of(&self, mark: MarkId) -> Option<&Spot> {
+        self.spots.get(mark.place())?.as_ref()?.as_ref()
     }
 }
 
@@ -267,6 +283,8 @@ impl Letters {
             fonts: OnceCell::new(),
             sheet: RefCell::new(None),
             cells: RefCell::default(),
+            lines: RefCell::default(),
+            marks: RefCell::default(),
             pipelines,
         }
     }
@@ -320,18 +338,34 @@ impl Letters {
         }
     }
 
+    pub(crate) fn forget_what_is_old(&self) {
+        const MOST_MARKS: usize = 64 * 1024;
+
+        let times = self.fonts().lock().times_written_anew();
+
+        if self.marks.borrow().all.len() > MOST_MARKS {
+            self.cells.borrow_mut().clear();
+            self.lines.take();
+            self.marks.take();
+            self.sheet.take();
+        }
+
+        self.lines.borrow_mut().are_written_as(times);
+    }
+
     pub(crate) fn era_of_the_sheet(&self) -> Option<u64> {
         self.sheet.borrow().as_ref().map(|sheet| sheet.era)
     }
 
     pub(crate) fn sheet_with<R>(
         &self,
-        mut marks: Vec<Mark>,
-        all: impl Fn() -> Vec<Mark>,
+        mut marks: Vec<MarkId>,
+        all: impl Fn() -> Vec<MarkId>,
         done: impl FnOnce(&Sheet) -> R,
     ) -> Result<R> {
         let mut fonts = self.fonts().lock();
         let mut kept = self.sheet.borrow_mut();
+        let known = self.marks.borrow();
 
         let mut sheet = match kept.take() {
             Some(sheet) => sheet,
@@ -341,7 +375,7 @@ impl Letters {
 
         loop {
             let is_full = marks.iter().any(|mark| {
-                !sheet.spots.contains_key(mark) && !sheet.put(*mark, shape_of(*mark, &mut fonts))
+                !sheet.has(*mark) && !sheet.put(*mark, shape_of(known.of(*mark), &mut fonts))
             });
             let is_at_its_most = is_fresh && sheet.side == Sheet::LONGEST_SIDE;
 

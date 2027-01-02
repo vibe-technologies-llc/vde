@@ -5,6 +5,7 @@ mod filmer;
 mod hidden;
 mod lender;
 mod letters;
+mod lines;
 mod meter;
 mod picture;
 mod pictures;

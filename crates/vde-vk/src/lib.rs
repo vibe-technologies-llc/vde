@@ -13,9 +13,9 @@ mod painter;
 mod parcel;
 mod pipelines;
 mod priority;
+mod text;
 mod texture;
 mod version;
-mod written;
 
 pub use crate::{
     adapter::{Adapter, Extension, Kind},
@@ -35,7 +35,7 @@ pub use crate::{
         Parametric, Pipelines, Quad, Round, Signal, Stored, Yuv,
     },
     priority::{Priority, Standing},
+    text::{Letter, Text, Worn},
     texture::Texture,
     version::{BASELINE, Version},
-    written::{Letter, Letters},
 };
