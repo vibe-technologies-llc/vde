@@ -170,7 +170,8 @@ impl Daemon {
     }
 }
 
-fn socket_in(folder: &Path) -> UnixStream {
+#[must_use]
+pub fn socket_in(folder: &Path) -> UnixStream {
     let at = folder.join("pipewire-0");
     let asked = Instant::now();
 

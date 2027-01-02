@@ -30,6 +30,7 @@ use vde_stream::{
     stand_ins::{
         Daemon,
         lens::{Lens, Matchmaker, Shape},
+        socket_in,
     },
 };
 use vde_toolkit::{App, Desk, Offscreen, render::Renderer, theme::Appearance, widgets::Measure};
@@ -68,7 +69,7 @@ impl Maps for Unmapped {
     }
 }
 
-struct Through(Arc<Daemon>);
+struct Through(PathBuf);
 
 impl Gate for Through {
     fn opened(&mut self) -> vde_eye::Result<()> {
@@ -76,7 +77,7 @@ impl Gate for Through {
     }
 
     fn remote(&mut self) -> vde_eye::Result<UnixStream> {
-        Ok(self.0.socket())
+        Ok(socket_in(&self.0))
     }
 
     fn forget_the_refusal(&mut self) -> vde_eye::Result<()> {
@@ -125,7 +126,7 @@ impl CameraWorld for StandInCameras {
             devices: self.folder.join("dev"),
             patience: Duration::from_secs(5),
         };
-        let inner = Eye::opened(Box::new(Through(Arc::clone(&self.daemon))), around, told)?;
+        let inner = Eye::opened(Box::new(Through(self.daemon.folder().to_path_buf())), around, told)?;
 
         self.live.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(CountedEye {
