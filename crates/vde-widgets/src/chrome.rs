@@ -601,11 +601,11 @@ impl Chrome {
         }
     }
 
-    fn lay_the_strip(&self, on: &mut Sketch<'_>) {
+    fn lay_the_strip(&self, of: &str, on: &mut Sketch<'_>) {
         on.come(Coming {
             is_held: true,
             is_there: true,
-            ..Coming::from(Entrance::Of(named("strip of tabs")), (0.0, 0.0))
+            ..Coming::from(Entrance::Of(named(("strip", of))), (0.0, 0.0))
                 .at((self.strip.x, self.strip.y))
         });
     }
@@ -698,7 +698,8 @@ impl Chrome {
             if let Some(entrance) = entrance {
                 let at = (rect.x, rect.y);
 
-                on.come(Coming::from(entrance, (0.0, 0.0)).at(at));
+                self.lay_the_strip("its buttons", on);
+                on.come(Coming::from(entrance, (0.0, 0.0)).at_in_the_window(at));
             }
 
             draw_button(
@@ -712,6 +713,7 @@ impl Chrome {
             );
 
             if entrance.is_some() {
+                on.entered();
                 on.entered();
             }
         }
@@ -973,8 +975,8 @@ mod tests {
 
     use super::{Chrome, ChromeLook, Folds, Part, TabStyle, Thickness};
     use crate::{
-        Host, Measure, Moment, Mover, Moving, Name, Pane, Rect, Shape, Sketch, Stand, Tab, TabId,
-        Tabs, Tiles, Tint, Wear, Working,
+        Host, Icon, Measure, Moment, Mover, Moving, Name, Pane, Rect, Shape, Sketch, Stand, Tab,
+        TabId, Tabs, Tiles, Tint, Wear, Working,
     };
 
     const WINDOW: Rect = Rect::new(0.0, 0.0, 1140.0, 680.0);
@@ -1761,7 +1763,16 @@ mod tests {
                 }
             }
 
-            names.extend([outline.x, outline.right()]);
+            let plus = mover.placed().iter().find_map(|shape| match shape {
+                Shape::Icon {
+                    rect,
+                    icon: Icon::Plus,
+                    ..
+                } => Some(rect.x),
+                _ => None,
+            });
+
+            names.extend([outline.x, outline.right(), plus.unwrap()]);
             names
         };
 
@@ -1769,7 +1780,7 @@ mod tests {
 
         let moved_by = |across: f32| before.iter().map(|x| x + across).collect::<Vec<f32>>();
 
-        assert_eq!(before.len(), 5);
+        assert_eq!(before.len(), 6);
         assert_eq!(seen_at(1, 240.0), moved_by(40.0));
         assert_eq!(seen_at(2, 217.0), moved_by(17.0));
     }
