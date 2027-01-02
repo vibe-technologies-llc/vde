@@ -284,6 +284,8 @@ thin rails, and lie flat.
   and a notice says when it is done. Leaving says what is not finished by its name.
 - **What is made in a folder in sight** tells how far it is on a card at the foot of that folder (`vde_compress::card`): its picture, its name, the percent and the time that is left, and "Cancel".
 - **What went wrong** is said where it happened, in one sentence and with what to do, and leaves what was typed as it was.
+- **An app that cannot start** is one notification with its name and icon: "FileZilla could not start", and below it what is missing. Nothing is said where the reason is not known.
+- **Power is always at the foot of the start menu.** The other buttons there are chosen in the settings.
 
 A right click opens a menu wherever something can be done. What a right click offers can be reached in another way as well.
 
@@ -388,6 +390,7 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - Everything is reached with the keyboard: Tab goes on, arrows move within, Enter does, Esc goes one step back and then closes.
 - What is opened to be typed in has the keys at once. Where something was typed, Esc clears it first.
 - A second press that follows within a double click is taken as the same one where it would undo the first, as with an app that begins.
+- A search that has the keys keeps them, with its edge and its caret, while what lies beside it is pressed. Letters go on to it, and the arrows, Tab, Enter and Space go on from what was pressed.
 - Everything that is pressed is at least 28 high and as wide as it looks, up to the edge of the screen where it lies there.
 - Contrast is held by `Wear` (7 for text, 4.6 for quiet text). Mixing a tone by hand gives that up, so try it in light as well.
 

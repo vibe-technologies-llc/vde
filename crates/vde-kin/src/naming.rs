@@ -20,7 +20,7 @@ pub const FLATPAK: &str = "flatpak:";
 pub const APP_IMAGE: &str = "appimage:";
 pub const SCRIPT: &str = "script:";
 pub(crate) const RUNS_AS_NODE: &str = "ELECTRON_RUN_AS_NODE=";
-const SHEBANG: &[u8] = b"#!";
+pub(crate) const SHEBANG: &[u8] = b"#!";
 const MOST_READ_OF_A_SCRIPT: u64 = 64 * 1024;
 const MOUNTS: &str = "mounts:";
 const PROCESS: &str = "process:";
@@ -278,7 +278,7 @@ fn plainly(words: &[Word]) -> impl Iterator<Item = &str> {
         .map(|word| word.text.as_str())
 }
 
-fn without_env(words: &[Word]) -> &[Word] {
+pub(crate) fn without_env(words: &[Word]) -> &[Word] {
     const TAKE_THE_NEXT: [&str; 4] = ["-u", "--unset", "-C", "--chdir"];
 
     let mut left = words;
@@ -307,7 +307,13 @@ fn without_env(words: &[Word]) -> &[Word] {
     left
 }
 
-fn found(word: &str, folders: &[PathBuf]) -> Option<PathBuf> {
+pub(crate) fn folders_of_programs() -> Vec<PathBuf> {
+    env::var_os("PATH")
+        .map(|path| env::split_paths(&path).collect())
+        .unwrap_or_default()
+}
+
+pub(crate) fn found(word: &str, folders: &[PathBuf]) -> Option<PathBuf> {
     const MAY_BE_RUN: u32 = 0o111;
 
     let runs = |path: &PathBuf| {
@@ -323,7 +329,7 @@ fn found(word: &str, folders: &[PathBuf]) -> Option<PathBuf> {
     }
 }
 
-fn head_of(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn head_of(path: &Path) -> Option<Vec<u8>> {
     let mut head = Vec::new();
 
     File::open(path)
@@ -520,7 +526,7 @@ fn interpreter_in(program: &Path) -> Option<&'static str> {
     INTERPRETERS.into_iter().find(|known| *known == name)
 }
 
-fn is_a_shell(program: &Path) -> bool {
+pub(crate) fn is_a_shell(program: &Path) -> bool {
     const SHELLS: [&str; 7] = ["bash", "dash", "fish", "ksh", "mksh", "sh", "zsh"];
 
     SHELLS.contains(&without_its_version(&named(program)))
@@ -678,7 +684,13 @@ mod tests {
         let at = format!("/proc/{}/exe", child.id());
         let began = Instant::now();
 
-        while fs::read_link(&at).ok().as_deref() != Some(Path::new(program)) {
+        let has_its_words = |child: &Child| {
+            fs::read(format!("/proc/{}/cmdline", child.id())).is_ok_and(|words| !words.is_empty())
+        };
+
+        while fs::read_link(&at).ok().as_deref() != Some(Path::new(program))
+            || !has_its_words(&child)
+        {
             assert!(
                 child.try_wait().unwrap().is_none(),
                 "{program} did not begin"

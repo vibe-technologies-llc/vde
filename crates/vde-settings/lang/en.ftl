@@ -1397,7 +1397,6 @@ start-downloads = Downloads
 start-pictures = Pictures
 start-music = Music
 start-videos = Videos
-start-power = Power
 start-shows-used-most = Show most used apps
 start-group-places = Folders
 start-group-buttons = Buttons at the bottom

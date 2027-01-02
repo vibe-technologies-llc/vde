@@ -258,7 +258,7 @@ impl<A: App> Face<A> {
             if let Over::Leaf(open) = over {
                 self.focused = open.focused;
                 self.scrolled = open.scrolled;
-                self.was_there.clear();
+                self.forgets_what_was_there();
                 self.forget_the_regions_of_the_leaf();
                 self.fields.retain(|_, field| !field.is_secret());
                 self.composing.clear();
@@ -354,7 +354,7 @@ impl<A: App> Face<A> {
             menu: None,
             called,
         })));
-        self.was_there.clear();
+        self.forgets_what_was_there();
         self.rests();
     }
 

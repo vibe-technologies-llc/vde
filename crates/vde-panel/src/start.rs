@@ -3,7 +3,7 @@ use std::{env, path::PathBuf, rc::Rc};
 use vde_core::Picture;
 use vde_programs::{Dress, Entry as Program, Group, Mimes, Shelf, Used, own_folder};
 use vde_search::{Does, Ending, Finding, Learned, OwnFile, Search, away_from};
-use vde_status::Ongoing;
+use vde_status::{Leaving, Ongoing};
 use vde_toolkit::{
     BarButton, Drawn, Element, End, Item, Leads, Leaf, Many, Menus, Parted, Plate, Quick, Room,
     Text, Tone, Typing,
@@ -507,28 +507,28 @@ impl Start {
         })
     }
 
-    fn power(&self) -> Option<Menus<Message>> {
+    fn power(&self) -> Menus<Message> {
+        const UNTIL_MORE_IS_KNOWN: [Leaving; 2] = [Leaving::Restart, Leaving::TurnOff];
+
+        let possible = match self.search.ends() {
+            [] => &UNTIL_MORE_IS_KNOWN,
+            possible => possible,
+        };
         let switches = self
             .search
             .may_switch_person()
             .then(|| entry(Icon::Person, common::switch_person(), Message::SwitchPerson));
 
-        let ends = self
-            .search
-            .ends()
-            .iter()
-            .copied()
-            .map(Ending::Machine)
-            .map(|ending| {
-                entry(
-                    ending.icon(),
-                    ending.name(),
-                    Message::Start(Asked::End(Some(ending))),
-                )
-            });
+        let ends = possible.iter().copied().map(Ending::Machine).map(|ending| {
+            entry(
+                ending.icon(),
+                ending.name(),
+                Message::Start(Asked::End(Some(ending))),
+            )
+        });
         let all: Vec<Entry<Message>> = switches.into_iter().chain(ends).collect();
 
-        (!all.is_empty()).then(|| -> Menus<Message> { Rc::new(move || vec![all.clone()]) })
+        Rc::new(move || vec![all.clone()])
     }
 
     fn question(&self, going_on: &[Ongoing]) -> Option<Element<Message>> {
@@ -577,19 +577,16 @@ impl Start {
         };
 
         let has = |button| settings.start.buttons.contains(&button);
-        let power = self.power().filter(|_| has(StartButton::Power));
-        let power = power.map(|menu| {
-            Element::BarButton(BarButton {
-                icon: Some(Icon::Power),
-                swatch: None,
-                text: words::power().to_owned(),
-                is_chosen: false,
-                is_main: false,
-                is_small: true,
-                leads: Leads::ToAList,
-                means: None,
-                menu: Some(menu),
-            })
+        let power = Element::BarButton(BarButton {
+            icon: Some(Icon::Power),
+            swatch: None,
+            text: words::power().to_owned(),
+            is_chosen: false,
+            is_main: false,
+            is_small: true,
+            leads: Leads::ToAList,
+            means: None,
+            menu: Some(self.power()),
         });
         let leaves = Message::Start(Asked::End(Some(Ending::LogOut)));
 
@@ -614,13 +611,7 @@ impl Start {
 
         Element::with_room(
             AROUND,
-            Element::row(
-                power
-                    .into_iter()
-                    .chain([Element::Spread])
-                    .chain(others)
-                    .collect(),
-            ),
+            Element::row([power, Element::Spread].into_iter().chain(others).collect()),
         )
     }
 }
@@ -938,13 +929,13 @@ mod tests {
     use vde_status::Leaving;
     use vde_toolkit::{
         Crew, Element, Offscreen,
-        config::Settings,
+        config::{Settings, StartButton},
         widgets::{Icon, Measure},
     };
     use vde_words::common;
 
     use super::{Asked, NAME, Pane, Start, menu_of, told_of};
-    use crate::{Message, Panel, faces::Known};
+    use crate::{Message, Panel, faces::Known, words};
 
     fn entry(name: &str, about: &str, group: Group) -> Entry {
         Entry {
@@ -1003,12 +994,10 @@ mod tests {
     fn another_person_is_offered_among_the_ways_of_leaving_only_where_there_may_be_one() {
         let mut start = Start::default();
         let is_offered = |start: &Start| {
-            start.power().is_some_and(|menu| {
-                menu()
-                    .iter()
-                    .flatten()
-                    .any(|entry| entry.text == common::switch_person())
-            })
+            start.power()()
+                .iter()
+                .flatten()
+                .any(|entry| entry.text == common::switch_person())
         };
 
         assert!(!is_offered(&start));
@@ -1016,6 +1005,44 @@ mod tests {
         start.take(Asked::Learned(Learned::MaySwitchPerson(true)));
 
         assert!(is_offered(&start));
+    }
+
+    #[test]
+    fn power_is_at_the_foot_whatever_the_settings_say_and_before_more_is_known() {
+        let mut start = Start::default();
+        let mut settings = Settings::default();
+
+        let is_there = |start: &Start, settings: &Settings| {
+            format!("{:?}", start.foot(settings)).contains(words::power())
+        };
+        let ends = |start: &Start| -> Vec<String> {
+            start.power()()
+                .into_iter()
+                .flatten()
+                .map(|entry| entry.text)
+                .collect()
+        };
+        let named = |ends: &[Leaving]| -> Vec<String> {
+            ends.iter()
+                .map(|end| Ending::Machine(*end).name().to_owned())
+                .collect()
+        };
+
+        for buttons in [
+            vec![],
+            vec![StartButton::Lock, StartButton::LogOut],
+            vec![StartButton::Power],
+        ] {
+            settings.start.buttons = buttons;
+
+            assert!(is_there(&start, &settings), "{:?}", settings.start.buttons);
+        }
+
+        assert_eq!(ends(&start), named(&[Leaving::Restart, Leaving::TurnOff]));
+
+        start.take(Asked::Learned(Learned::Ends(Leaving::ALL.to_vec())));
+
+        assert_eq!(ends(&start), named(&Leaving::ALL));
     }
 
     #[test]
@@ -1114,14 +1141,14 @@ mod tests {
         let found = format!("{found:?}");
 
         assert!(found.contains("Bluetooth"));
-        assert!(!found.contains(crate::words::nothing_called_that()));
+        assert!(!found.contains(words::nothing_called_that()));
         assert!(beside.is_none());
 
         typed(&mut start, "zzzz");
 
         let (found, beside) = start.found(&Settings::default());
 
-        assert!(format!("{found:?}").contains(crate::words::nothing_called_that()));
+        assert!(format!("{found:?}").contains(words::nothing_called_that()));
         assert!(beside.is_none());
     }
 

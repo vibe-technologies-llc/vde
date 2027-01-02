@@ -1219,10 +1219,17 @@ applications through `setsid --fork`, so it loses its parent at once. It is no p
 VDE stands above it that could make a helper of it.
 
 Between the two stands `vde-begin`, which asks the systemd of the person for a scope named after the application
-(`app-VDE-<application>-….scope`) and then becomes the program, so nothing of it stays. By that scope portals know who asks, lists of
+(`app-VDE-<application>-….scope`) and lets the program go on in it. By that scope portals know who asks, lists of
 processes put together what belongs together, and what the kernel or systemd ends for want of memory is that application alone. The scope
 ends with the session. Without systemd, or if it does not answer within half a second, the program starts all the same.
 Where a script is begun, its name is noted on the scope as an attribute the kernel keeps (`user.vde.script`), before the program runs (`begun.rs` in `vde-kin`).
+
+**An app that cannot start says so.** `vde-begin` runs the program as its child and sleeps until it ends, for five seconds at most. Then it leaves, and the program is nobody's
+child from there on. It asks for the bus while the child is made, so this costs no time. If the program ended with 126 or 127 in that time, the reason is looked for in the files and not in what the program
+wrote, which still goes to the journal untouched: the program behind a wrapper (`behind.rs` in `vde-kin`), whether it is for this processor, whether its loader and
+its interpreter are there, and what the loader of glibc lists as missing (as `ldd` asks it, which never runs the program). Only a reason that is found is told, in one notification, as
+`pkexec` and others end with the same numbers when somebody says no. The package of a library is named where the files of `pacman -F` or `pkgfile` are on the disk already.
+What is known before anything runs (no such program, not marked as executable) is an error of `vde-programs` and is said where the app was opened.
 
 **Keys go to one program**, that of the highest window, and to nobody while another console is shown. What was
 copied is offered to that program alone, and only it can copy. Its text goes from one program to the other

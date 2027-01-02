@@ -1636,7 +1636,11 @@ mod tests {
     use rustix::fs::{CWD, FileType, Mode, mknodat};
     use vde_config::{Lock, Notifiers, Settings, Stands};
     use vde_core::{Edge, Point};
-    use vde_toolkit::{App, Desk, Steer, Stepping, Towards};
+    use vde_toolkit::{
+        App, Desk, Film, Offscreen, Steer, Stepping, Towards,
+        wayland::{Pointed, PointerButton},
+        widgets::{Measure, Shape},
+    };
 
     use super::{Message, Page, SettingsApp, follow_the_notifiers_at};
     use crate::{
@@ -1677,6 +1681,98 @@ mod tests {
 
         assert_eq!(app.pages_listed(), all);
         assert_eq!(app.marked, None);
+    }
+
+    #[test]
+    fn the_search_stands_still_while_pages_are_pressed_and_turn() {
+        const A_FRAME: Duration = Duration::from_millis(8);
+        const FRAMES: usize = 30;
+
+        let settings = Settings::default();
+        let measure = Measure::like(1.0, 8.0, 17.0);
+
+        let mut window = Offscreen::of(SettingsApp::default(), &settings, measure);
+        let mut film = Film::of(&settings.motion);
+
+        window.is_sized(1060, 760);
+        window.rests(&mut film);
+
+        let the_search = |shapes: &[Shape]| -> Vec<Shape> {
+            let (first_group, below) = shapes
+                .iter()
+                .enumerate()
+                .find_map(|(place, shape)| match shape {
+                    Shape::Text { y, text, .. } if text == Page::GROUPS[0].0() => Some((place, *y)),
+                    _ => None,
+                })
+                .unwrap();
+
+            let is_a_mark_of_the_list =
+                |shape: &Shape| matches!(shape, Shape::Fill { rect, .. } if rect.y > below);
+
+            shapes[..first_group]
+                .iter()
+                .filter(|shape| !is_a_mark_of_the_list(shape))
+                .cloned()
+                .collect()
+        };
+        let (shapes, _) = window.goes_on(&mut film, Duration::ZERO);
+
+        let before = the_search(&shapes);
+
+        for page in [
+            Page::Sound,
+            Page::Keyboard,
+            Page::Keyboard,
+            Page::Appearance,
+        ] {
+            let button = PointerButton::Left;
+            let (x, y) = window
+                .shapes()
+                .iter()
+                .find_map(|shape| match shape {
+                    Shape::Text { x, y, text, .. } if text == page.name() => Some((*x, *y)),
+                    _ => None,
+                })
+                .unwrap();
+
+            let (x, y) = window.on_the_surface((x + 4.0, y + 4.0));
+
+            for pointed in [
+                Pointed::Moved { x, y },
+                Pointed::Pressed { button, at: 0 },
+                Pointed::Released { button },
+            ] {
+                window.points(pointed);
+
+                for frame in 0..FRAMES {
+                    let by = if frame == 0 { Duration::ZERO } else { A_FRAME };
+                    let (shapes, _) = window.goes_on(&mut film, by);
+
+                    assert_eq!(the_search(&shapes), before, "{page:?} {pointed:?} {frame}");
+                }
+            }
+
+            assert_eq!(window.app().page, page);
+        }
+    }
+
+    #[test]
+    fn power_is_always_in_the_start_menu_and_so_no_choice_while_the_others_are() {
+        let mut app = SettingsApp::default();
+
+        app.update(Message::Turn(Page::Start), &mut Desk::default());
+
+        let measure = Measure::like(1.0, 8.0, 17.0);
+        let mut window = Offscreen::of(app, &Settings::default(), measure);
+
+        window.is_sized(1060, 2400);
+
+        let named = window.reads_aloud();
+        let is_offered = |name: &str| named.iter().any(|known| known == name);
+
+        assert!(!is_offered("Power"), "{named:?}");
+        assert!(is_offered("Lock") && is_offered("Log out"), "{named:?}");
     }
 
     #[test]

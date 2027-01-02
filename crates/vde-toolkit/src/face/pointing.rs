@@ -1724,6 +1724,7 @@ impl<A: App> Face<A> {
         now: Instant,
     ) {
         self.is_led_by_keys = false;
+        self.goes_on_from = None;
 
         if self.is_outside_the_dialog((x, y)) {
             if button == PointerButton::Left {
@@ -1977,7 +1978,9 @@ impl<A: App> Face<A> {
             }
 
             (PointerButton::Left, _) => {
-                if !self.keeps_the_keys_where_they_are() {
+                if self.is_typing_in_a_search() {
+                    self.goes_on_from = Some(who);
+                } else if !self.keeps_the_keys_where_they_are() {
                     self.focused = Some(who);
                 }
 

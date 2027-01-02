@@ -457,7 +457,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-work",
         ],
     ),
-    ("vde-begin", &["vde-kin"]),
+    ("vde-begin", &["vde-kin", "vde-words", "vde-words-build"]),
     ("vde-reel", &[]),
     ("vde-aloud", &[]),
     (

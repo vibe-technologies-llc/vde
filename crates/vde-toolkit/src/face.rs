@@ -318,6 +318,7 @@ pub struct Face<A: App> {
     surface: Option<(f64, f64)>,
     pointed: Option<(f32, f32)>,
     focused: Option<u64>,
+    goes_on_from: Option<u64>,
     is_led_by_keys: bool,
     is_telling_of_a_key: bool,
     holding: Option<Holding>,
@@ -496,6 +497,7 @@ impl<A: App> Face<A> {
             surface: None,
             pointed: None,
             focused: None,
+            goes_on_from: None,
             is_led_by_keys: false,
             is_telling_of_a_key: false,
             holding: None,
@@ -1123,6 +1125,11 @@ impl<A: App> Face<A> {
         self.write_what_is_wished(now);
     }
 
+    fn forgets_what_was_there(&mut self) {
+        self.was_there.clear();
+        self.goes_on_from = None;
+    }
+
     fn turn_to(&mut self, page: String) {
         if page == self.shown {
             return;
@@ -1140,7 +1147,7 @@ impl<A: App> Face<A> {
         self.rests();
         self.focused = None;
         self.laid.clear();
-        self.was_there.clear();
+        self.forgets_what_was_there();
     }
 
     pub fn card(&self) -> Option<vde_core::Rect> {

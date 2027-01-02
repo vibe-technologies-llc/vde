@@ -65,7 +65,11 @@ pub fn fill(sheet: &mut Sheet) {
         |settings| &mut settings.start.places,
     );
     let buttons = sheet.some_of(
-        &StartButton::ALL.map(|button| (button, name_of_a_button(button))),
+        &[
+            (StartButton::Settings, common::settings()),
+            (StartButton::Lock, common::lock()),
+            (StartButton::LogOut, common::log_out()),
+        ],
         |settings| &mut settings.start.buttons,
     );
     let size = vec![
@@ -130,14 +134,5 @@ fn name_of_a_place(place: StartPlace) -> &'static str {
         StartPlace::Music => words::start_music(),
         StartPlace::Videos => words::start_videos(),
         StartPlace::Settings => common::settings(),
-    }
-}
-
-fn name_of_a_button(button: StartButton) -> &'static str {
-    match button {
-        StartButton::Power => words::start_power(),
-        StartButton::Settings => common::settings(),
-        StartButton::Lock => common::lock(),
-        StartButton::LogOut => common::log_out(),
     }
 }

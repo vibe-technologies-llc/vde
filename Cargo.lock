@@ -3413,7 +3413,10 @@ dependencies = [
 name = "vde-begin"
 version = "0.1.0"
 dependencies = [
+ "rustix",
  "vde-kin",
+ "vde-words",
+ "vde-words-build",
  "zbus",
 ]
 

@@ -45,6 +45,7 @@ mod panes;
 mod prompts;
 mod scales;
 mod spins;
+mod steady;
 mod ticks;
 mod touched;
 mod trees;

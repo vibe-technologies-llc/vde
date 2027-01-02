@@ -92,7 +92,6 @@ impl StartPlace {
 }
 
 impl StartButton {
-    pub const ALL: [Self; 4] = [Self::Power, Self::Settings, Self::Lock, Self::LogOut];
     pub const USUALLY: [Self; 3] = [Self::Power, Self::Lock, Self::LogOut];
 }
 

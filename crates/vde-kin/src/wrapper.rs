@@ -66,6 +66,10 @@ impl Word {
             .is_some_and(|(name, _)| is_a_name(name))
     }
 
+    pub fn is_all_the_arguments(&self) -> bool {
+        self.hands_the_arguments_on && self.text.is_empty()
+    }
+
     fn is_plainly(&self, said: &str) -> bool {
         !self.is_quoted && self.text == said
     }

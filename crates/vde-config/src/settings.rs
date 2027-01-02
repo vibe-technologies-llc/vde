@@ -1645,6 +1645,24 @@ mod tests {
     }
 
     #[test]
+    fn a_start_menu_kept_with_power_or_without_it_is_read_as_it_was_written() {
+        for (kept, buttons) in [
+            (
+                r#"["power", "lock"]"#,
+                &[StartButton::Power, StartButton::Lock][..],
+            ),
+            (
+                r#"["lock", "log-out"]"#,
+                &[StartButton::Lock, StartButton::LogOut],
+            ),
+        ] {
+            let settings = parsed(&format!("[start]\nbuttons = {kept}")).unwrap();
+
+            assert_eq!(settings.start.buttons, buttons);
+        }
+    }
+
+    #[test]
     fn what_a_list_names_twice_or_nobody_knows_is_passed_over_and_an_empty_one_stays_empty() {
         let settings = parsed(
             "[panel]\nparts = [\"start\", \"weather\", \"time\", \"start\"]\n\

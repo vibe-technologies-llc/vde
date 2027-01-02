@@ -3,7 +3,7 @@ use std::time::Instant;
 use jiff::ToSpan;
 use vde_core::{Chord, Key, KeyEvent, Keypad, Modifiers, Secret, Stroke};
 use vde_document::Action;
-use vde_widgets::{Number, Panel};
+use vde_widgets::{Icon, Number, Panel};
 
 use super::{Face, Meant, Over, is_for_an_editor};
 use crate::{
@@ -43,7 +43,13 @@ impl<A: App> Face<A> {
         if self.type_over(event, now)
             || self.moves_the_dialog(event)
             || self.answers_the_dialog(event, now)
-            || self.tell_the_app_of_a_key(event, now)
+        {
+            return;
+        }
+
+        self.goes_on_from_what_was_pressed(event);
+
+        if self.tell_the_app_of_a_key(event, now)
             || self.is_a_shortcut(event, now)
             || self.zooms_by_a_key(event, now)
         {
@@ -110,6 +116,39 @@ impl<A: App> Face<A> {
 
         if !has_an_editor && first.is_some() {
             self.focused = first;
+        }
+    }
+
+    fn goes_on_from_what_was_pressed(&mut self, event: &KeyEvent) {
+        if matches!(event.key, Key::Held(_)) {
+            return;
+        }
+
+        let Some(pressed) = self.goes_on_from.take() else {
+            return;
+        };
+        let is_for_what_was_pressed = (event.modifiers.without_locks() & !Modifiers::SHIFT)
+            .is_empty()
+            && matches!(
+                event.key,
+                Key::Tab
+                    | Key::Up
+                    | Key::Down
+                    | Key::Left
+                    | Key::Right
+                    | Key::Home
+                    | Key::End
+                    | Key::PageUp
+                    | Key::PageDown
+                    | Key::Enter
+                    | Key::Escape
+                    | Key::Menu
+                    | Key::Letter(' ')
+                    | Key::Function(_)
+            );
+
+        if is_for_what_was_pressed && self.is_typing_in_a_search() {
+            self.focused = Some(pressed);
         }
     }
 
@@ -285,6 +324,21 @@ impl<A: App> Face<A> {
         matches!(deed, Some(Deed::Type { .. } | Deed::Letters { .. }))
     }
 
+    pub(super) fn is_typing_in_a_search(&self) -> bool {
+        let Some(Deed::Type { key, .. }) = self.focused.and_then(|who| self.deed(who)) else {
+            return false;
+        };
+        let mut is_a_search = false;
+
+        self.view_in_use().each_field(&mut |shown| {
+            if let ShownField::Plain(typing) = shown {
+                is_a_search |=
+                    typing.key == key && typing.takes_the_keys && typing.icon == Some(Icon::Search);
+            }
+        });
+        is_a_search
+    }
+
     pub fn turns_its_arrows(&self, held: Modifiers) -> bool {
         let held = held.without_locks();
         let is_plain = held.is_empty();
@@ -299,6 +353,10 @@ impl<A: App> Face<A> {
             Some(Over::Palette(_)) => return false,
             None if self.dialog.is_none() && !self.page.easels.is_empty() => return false,
             Some(Over::Leaf(_)) | None => {}
+        }
+
+        if self.goes_on_from.is_some() && self.is_typing_in_a_search() {
+            return true;
         }
 
         let is_on_a_pad = matches!(

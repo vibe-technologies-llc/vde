@@ -21,7 +21,7 @@ use vde_status::{
 use vde_toolkit::{
     App, BESIDE_WHAT_IS_RAISED, Crew, Desk, DeskTile, Dock, Docked, Element, Half, Knob, Leaf,
     Offscreen, Peek, Place, Preview, Previews, Sign, Small, Tile, Told, Tone,
-    config::{Part, Settings, Shows, StartPlace},
+    config::{Part, Settings, Shows, StartButton, StartPlace},
     render::Renderer,
     theme::Appearance,
     wayland::{Bearing, Pointed, PointerButton, StuckKeys},
@@ -1298,6 +1298,11 @@ fn the_start_is_drawn_in_every_state() {
                 .iter()
                 .map(|(name, ..)| name.to_lowercase())
                 .collect();
+
+            settings
+                .start
+                .buttons
+                .retain(|button| *button != StartButton::Power);
 
             let mut bar = stage.bar(settings);
 

@@ -265,7 +265,7 @@ impl<A: App> Face<A> {
                 self.focused = None;
                 self.rests();
                 self.hint = None;
-                self.was_there.clear();
+                self.forgets_what_was_there();
             }
 
             (true, false) => {
@@ -274,7 +274,7 @@ impl<A: App> Face<A> {
                 self.rests();
                 self.hint = None;
                 self.dialog_card = None;
-                self.was_there.clear();
+                self.forgets_what_was_there();
                 self.leave_what_is_raised();
             }
 
@@ -283,7 +283,7 @@ impl<A: App> Face<A> {
                 self.focused = None;
                 self.rests();
                 self.hint = None;
-                self.was_there.clear();
+                self.forgets_what_was_there();
                 self.leave_what_is_raised();
             }
 

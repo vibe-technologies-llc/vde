@@ -257,3 +257,52 @@ fn the_volume_the_light_and_a_countdown_are_drawn() {
         );
     }
 }
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn that_an_app_could_not_start_is_drawn() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (look, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+        let board = Arc::new(Board::new(channel().0));
+
+        for (program, why) in [
+            (
+                "Old scanner tool with a very long name that goes on and on",
+                "It needs python2, which is not installed",
+            ),
+            (
+                "Image Scanner",
+                "Libraries are missing: libgtk-x11-2.0.so.0, libgdk-x11-2.0.so.0\nInstall gtk2 to get it.",
+            ),
+            ("FileZilla", "A library is missing: libgtk-x11-2.0.so.0"),
+        ] {
+            let notice = Notice {
+                icon: "application-x-executable".to_owned(),
+                ..Notice::new(program, &format!("{program} could not start"), why, &[])
+            };
+
+            board.pin(notice, 0, Some(Instant::now() + Duration::from_secs(600)));
+        }
+
+        let measure = Offscreen::<Notifications>::measure_of(&renderer, &settings);
+        let app = Notifications::new(Arc::clone(&board), &settings);
+
+        let mut window = Offscreen::of(app, &settings, measure);
+
+        window.is_sized(624, 420);
+        window.waits(Duration::from_secs(2));
+        taken(
+            &mut window,
+            &renderer,
+            appearance == Appearance::Light,
+            &format!("{look}-could-not-start"),
+        );
+    }
+}
