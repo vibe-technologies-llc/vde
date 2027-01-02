@@ -2799,14 +2799,10 @@ mod tests {
     #[test]
     #[ignore = "draws with a graphics card and is looked at by a person"]
     fn the_flash_is_drawn_over_a_window_and_over_the_screen_in_both_themes() {
-        use std::{
-            fs::{self, File},
-            path::Path,
-        };
+        use std::{fs, path::Path};
 
         use vde_color::Display;
         use vde_core::{Pixels, Rect, Rgba, Scale, Size};
-        use vde_picture::write_a_png;
         use vde_render::{Onto, Quad, Renderer, Scene};
         use vde_theme::{Appearance, Theme, Wear};
 
@@ -2895,9 +2891,14 @@ mod tests {
                     size: SIZE,
                     bytes: canvas.read().unwrap().unwrap(),
                 };
-                let path = Path::new(INTO).join(format!("{name}-flash-{which}.png"));
+                let path = Path::new(INTO).join(format!("{name}-flash-{which}.ppm"));
+                let mut written = format!("P6 {} {} 255\n", SIZE.width, SIZE.height).into_bytes();
 
-                write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+                for [blue, green, red, _] in pixels.bytes.as_chunks::<4>().0 {
+                    written.extend([red, green, blue]);
+                }
+
+                fs::write(path, written).unwrap();
             }
         }
     }

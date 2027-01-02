@@ -50,7 +50,6 @@ vde-words-build.workspace = true
 drm.workspace = true
 futures-core.workspace = true
 zbus.workspace = true
-vde-picture.workspace = true
 vde-protocol = { workspace = true, features = ["client"] }
 vde-render = { workspace = true, features = ["stand-ins"] }
 wayland-client.workspace = true
