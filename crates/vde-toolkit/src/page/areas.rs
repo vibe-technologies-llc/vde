@@ -1,5 +1,5 @@
 use vde_core::Rgb;
-use vde_widgets::{Along, Coming, Entrance, Glider, Measure, Moving, Rect, Tint, Wear, mixed};
+use vde_widgets::{Coming, Entrance, Glider, Measure, Moving, Rect, Tint, Wear, mixed};
 
 use super::{
     Deed, LiesOn, Pen, RADIUS,
@@ -78,7 +78,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
     fn draw_what_folds(&mut self, area: &Area<M>, rect: Rect) {
         let who = who_of_an_area(&area.key);
-        let ground = Glider::Of(named((who, "what folds")));
+        let ground = named((who, "what folds"));
         let shows = if area.ground == Ground::Unfolded {
             1.0
         } else {
@@ -86,20 +86,23 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         };
 
         self.glides(named((who, "folds")), rect);
-        self.on.moving(Moving::Gliding {
-            who: ground,
-            along: Along::Down,
+        let tint = Tint::solid(ground_of_what_is_opened(self.on.wear)).faded(shows);
+
+        self.on.moving(Moving::Growing {
+            who: Glider::Of(ground),
             rect,
-            tint: Tint::solid(ground_of_what_is_opened(self.on.wear)).faded(shows),
+            tint,
+            line: tint,
             radius: self.on.of(WELL),
-            is_held: false,
+            thin: 0.0,
         });
-        self.on.moving(Moving::ClipTo(ground));
+        self.cut_while_it_grows(ground);
 
         let lies_from = std::mem::replace(&mut self.lies_from, rect.y);
 
         self.draw_an_area_where_it_lies(area, rect);
         self.lies_from = lies_from;
+        self.on.entered();
         self.on.entered();
     }
 

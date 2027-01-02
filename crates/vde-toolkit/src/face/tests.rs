@@ -6558,7 +6558,7 @@ fn a_menu_within_a_leaf_never_moves_the_page_it_lies_on() {
         .risen
         .iter()
         .filter_map(|shape| match shape {
-            Shape::Enter(coming) => Some(coming.who),
+            Shape::Moving(Moving::Enter(coming)) => Some(coming.who),
             _ => None,
         })
         .collect();

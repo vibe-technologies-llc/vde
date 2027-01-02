@@ -1739,28 +1739,37 @@ mod tests {
 
         assert_eq!(closed_at(&after, next), closed_at(&before, first));
 
-        let last = tabs.open()[6].id;
-
-        tabs.focus(last);
-
-        let before = folded(&tabs, window, &mut folds);
-
-        folds.keeps(&before, last);
-        tabs.close(last);
-
-        let now_last = tabs.open()[5].id;
-
-        tabs.focus(now_last);
-
-        let after = folded(&tabs, window, &mut folds);
-
-        assert_eq!(closed_at(&after, now_last), closed_at(&before, last));
         assert!(folds.lets_go());
-        assert_ne!(
-            closed_at(&folded(&tabs, window, &mut folds), now_last),
-            closed_at(&before, last)
-        );
         assert!(!folds.lets_go());
+    }
+
+    #[test]
+    fn no_tab_changes_its_width_once_the_pointer_leaves_after_the_last_one_was_closed() {
+        let window = Rect::new(0.0, 0.0, 1140.0, 600.0);
+
+        for count in [2, 3, 12] {
+            let mut folds = Folds::default();
+            let mut tabs = many(count);
+            let last = tabs.open()[count - 1].id;
+
+            tabs.focus(last);
+
+            let before = folded(&tabs, window, &mut folds);
+
+            folds.keeps(&before, last);
+            tabs.close(last);
+
+            let at_once = folded(&tabs, window, &mut folds);
+
+            assert!(!folds.lets_go());
+
+            let after = folded(&tabs, window, &mut folds);
+            let widths = |chrome: &Chrome| -> Vec<f32> {
+                chrome.tabs.iter().map(|placed| placed.rect.width).collect()
+            };
+
+            assert_eq!(widths(&at_once), widths(&after));
+        }
     }
 
     #[test]
