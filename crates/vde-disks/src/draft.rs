@@ -246,6 +246,7 @@ impl Layout {
         let bytes_across = whole.max(1) as f64 / f64::from(wide.max(1.0));
         let across = |bytes: u64| (bytes as f64 / bytes_across) as f32;
         let last = all.len().saturating_sub(1);
+
         let laid = all
             .iter()
             .enumerate()

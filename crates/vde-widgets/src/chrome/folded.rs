@@ -375,9 +375,7 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     let open = chrome
         .placed(seen.tabs)
         .find(|(tab, _)| seen.is_focused(tab));
-    let open_settings = chrome
-        .settings
-        .filter(|_| seen.look.is_in_the_settings);
+    let open_settings = chrome.settings.filter(|_| seen.look.is_in_the_settings);
 
     let held = open.is_some_and(|(_, placed)| chrome.is_held(placed));
     let lies = open
@@ -423,10 +421,7 @@ fn draw_the_quiet_ones(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         }
     }
 
-    if let Some(settings) = chrome
-        .settings
-        .filter(|_| !seen.look.is_in_the_settings)
-    {
+    if let Some(settings) = chrome.settings.filter(|_| !seen.look.is_in_the_settings) {
         draw_the_settings(settings, seen, on);
     }
 }

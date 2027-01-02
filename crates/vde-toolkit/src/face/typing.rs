@@ -291,6 +291,7 @@ impl<A: App> Face<A> {
         }
 
         let mut commands = self.app.commands();
+
         let named = |event: &KeyEvent| {
             commands
                 .iter()
