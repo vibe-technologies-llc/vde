@@ -612,6 +612,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-phones-client",
             "vde-picture",
             "vde-programs",
+            "vde-protocol",
             "vde-tether",
             "vde-wayland",
             "vde-words",
