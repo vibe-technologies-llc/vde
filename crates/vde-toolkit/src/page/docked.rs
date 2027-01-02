@@ -237,6 +237,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         let laid = laid(dock, &fit, run, self.on.measure);
         let mut in_the_hand = None;
+        let mut halves_seen: Vec<(&'static str, usize)> = Vec::new();
+        let mut groups_seen: Vec<(Option<&'static str>, usize)> = Vec::new();
 
         for (place, (part, segment)) in dock.parts.iter().zip(laid).enumerate() {
             match part {
@@ -303,7 +305,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                         Some((carried, at))
                     });
 
-                    self.draw_the_halves(halves, place, segment, run, &fit);
+                    let group_key = next_seen(&mut groups_seen, halves.first().map(|h| h.leaf));
+
+                    self.draw_the_halves(halves, (group_key, &mut halves_seen), segment, run, &fit);
 
                     if let Some((carried, at)) = held {
                         let length =
@@ -318,7 +322,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     }
                 }
 
-                part => self.draw_a_part(part, place, segment, run, &fit),
+                part => self.draw_a_part(part, (0, &mut halves_seen), segment, run, &fit),
             }
         }
 
@@ -330,7 +334,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     fn draw_a_part(
         &mut self,
         part: &Docked<M>,
-        place: usize,
+        halves_key: (u64, &mut Vec<(&'static str, usize)>),
         segment: Segment,
         run: Run,
         fit: &Fit,
@@ -341,7 +345,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Docked::Parting => self.draw_a_parting(segment, run, fit),
             Docked::Small(small) => self.draw_a_small(small, segment, run, fit),
             Docked::Music(music) => self.draw_the_music(music, segment, run, fit),
-            Docked::Halves(halves) => self.draw_the_halves(halves, place, segment, run, fit),
+            Docked::Halves(halves) => self.draw_the_halves(halves, halves_key, segment, run, fit),
             Docked::Space | Docked::Program(_) | Docked::Block(_) => {}
         }
     }
@@ -432,6 +436,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let outer = std::mem::replace(&mut self.is_in_a_block, true);
         let mut start = (segment.start + (segment.length - whole) / 2.0).round();
 
+        let mut halves_seen = Vec::new();
+
         for (at, (part, length)) in block.inner.iter().zip(lengths).enumerate() {
             let inner = Segment { start, length };
 
@@ -440,7 +446,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     self.draw_a_program(tile, inner, edge, run, fit);
                 }
 
-                part => self.draw_a_part(part, place * PARTS_IN_A_PART + at, inner, run, fit),
+                part => {
+                    let key = named(("block", &block.key, place * PARTS_IN_A_PART + at));
+
+                    self.draw_a_part(part, (key, &mut halves_seen), inner, run, fit);
+                }
             }
 
             start += length + gaps.get(at).copied().unwrap_or(0.0);
@@ -1257,7 +1267,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     fn draw_the_halves(
         &mut self,
         halves: &[Half<M>],
-        place: usize,
+        (group_key, halves_seen): (u64, &mut Vec<(&'static str, usize)>),
         segment: Segment,
         run: Run,
         fit: &Fit,
@@ -1269,7 +1279,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         if !self.is_in_a_block {
             self.on.moving(Moving::Gliding {
-                who: Glider::Of(named(("halves", place))),
+                who: Glider::Of(named(("halves", group_key))),
                 along: Along::Both,
                 rect: whole,
                 tint: Tint::solid(wear.raised),
@@ -1285,8 +1295,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 start,
                 length: length_of_a_half(half, run.is_upright, fit, self.on.measure),
             };
+            let who = if self.is_in_a_block {
+                named(("half", group_key, at))
+            } else {
+                next_seen(halves_seen, half.leaf)
+            };
 
-            self.draw_a_half(half, (place, at), of_it, whole, run, fit);
+            self.draw_a_half(half, who, of_it, whole, run, fit);
             start = of_it.end();
 
             if at + 1 < halves.len() {
@@ -1304,7 +1319,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 };
 
                 self.on.moving(Moving::Gliding {
-                    who: Glider::Of(named(("parting", place, at))),
+                    who: Glider::Of(named(("parting", group_key, at))),
                     along: Along::Both,
                     rect: parting,
                     tint: Tint::solid(wear.line),
@@ -1319,14 +1334,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     fn draw_a_half(
         &mut self,
         half: &Half<M>,
-        key: (usize, usize),
+        who: u64,
         segment: Segment,
         whole: Rect,
         run: Run,
         fit: &Fit,
     ) {
         let wear = *self.on.wear;
-        let who = named(("half", key));
         let around = run.within(whole);
         let slot = around.at(segment);
         let reach = run.within(self.view).at(segment);
@@ -2090,6 +2104,24 @@ fn who_of_the_music<M>(music: &Music<M>) -> u64 {
 
 fn who_of_what_is_carried<M>(carried: &CarriedSign<M>) -> u64 {
     named(("carried", &carried.key))
+}
+
+fn next_seen<K: Eq + Copy + std::hash::Hash>(seen: &mut Vec<(K, usize)>, key: K) -> u64 {
+    let ordinal = match seen.iter_mut().find(|(known, _)| *known == key) {
+        Some((_, count)) => {
+            let ordinal = *count;
+
+            *count += 1;
+            ordinal
+        }
+
+        None => {
+            seen.push((key, 1));
+            0
+        }
+    };
+
+    named(("half", key, ordinal))
 }
 
 fn carried_in<M>(halves: &[Half<M>]) -> impl Iterator<Item = &CarriedSign<M>> {

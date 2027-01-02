@@ -538,4 +538,224 @@ mod tests {
 
         assert_eq!(face.wishes(), [Wish::Paste]);
     }
+
+    #[test]
+    fn typing_in_a_long_field_shapes_only_one_piece() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        use parking_lot::Mutex;
+        use vde_core::LetterSpan;
+        use vde_render::{Family, Fonts, Voice};
+        use vde_theme::{Appearance, Theme, Wear};
+        use vde_widgets::{
+            LONGEST_PIECE, Measure, Rect, Ruler, Shape, Size, Sketch, TextField, draw_field,
+        };
+
+        struct CountedFonts {
+            fonts: Mutex<Fonts>,
+            shaped_letters: AtomicUsize,
+        }
+
+        impl std::fmt::Debug for CountedFonts {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("CountedFonts")
+            }
+        }
+
+        impl CountedFonts {
+            fn new() -> Arc<Self> {
+                Arc::new(Self {
+                    fonts: Mutex::new(Fonts::default()),
+                    shaped_letters: AtomicUsize::new(0),
+                })
+            }
+
+            fn take_shaped(&self) -> usize {
+                self.shaped_letters.swap(0, Ordering::Relaxed)
+            }
+        }
+
+        impl Ruler for CountedFonts {
+            fn width_of(&self, text: &str, _: Size, _: bool) -> f32 {
+                let voice = Voice::of(Family::Interface, 13.0);
+
+                self.fonts.lock().line(text, &voice).width
+            }
+
+            fn letter_spans(&self, text: &str, _: Size, _: bool) -> Option<Arc<[LetterSpan]>> {
+                self.shaped_letters
+                    .fetch_add(text.chars().count(), Ordering::Relaxed);
+
+                let voice = Voice::of(Family::Interface, 13.0);
+                let line = self.fonts.lock().line(text, &voice);
+
+                Some(line.letter_spans(text))
+            }
+        }
+
+        let wear = Wear::of(Theme::of(Appearance::Dark));
+        let rect = Rect::new(0.0, 0.0, 400.0, 32.0);
+        let key = KeyEvent {
+            text: "x".to_owned(),
+            ..KeyEvent::pressed(Key::Letter('x'), Modifiers::NONE)
+        };
+
+        for total in [1_500usize, 100_000] {
+            let chunk = "hello world ";
+            let base: String = chunk.chars().cycle().take(total).collect();
+
+            for (label, at) in [
+                ("beginning", 0),
+                ("middle", base.len() / 2),
+                ("end", base.len()),
+            ] {
+                let ruler = CountedFonts::new();
+                let measure = Measure {
+                    ruler: Some(ruler.clone()),
+                    ..Measure::like(1.0, 8.0, 17.0)
+                };
+                let mut field = TextField::with(&base);
+
+                field.put_the_cursor(at, false);
+
+                let mut warm = Sketch::new(&wear, &measure);
+
+                draw_field(&field, rect, "", true, wear.ground, &mut warm);
+                ruler.take_shaped();
+
+                let begun = Instant::now();
+
+                field.typed_as_seen(&key, &measure);
+
+                let mut sketch = Sketch::new(&wear, &measure);
+
+                draw_field(&field, rect, "", true, wear.ground, &mut sketch);
+
+                let elapsed = begun.elapsed();
+                let shaped = ruler.take_shaped();
+                let drawn_letters: usize = sketch
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match shape {
+                        Shape::Text { text, .. } => Some(text.chars().count()),
+                        _ => None,
+                    })
+                    .sum();
+
+                println!(
+                    "long-field {total:>6} {label:>9}: shaped={shaped:>6} letters, drawn={drawn_letters:>4}, took={:>8.3} ms",
+                    elapsed.as_secs_f64() * 1000.0
+                );
+
+                assert!(
+                    shaped <= 2 * LONGEST_PIECE + 2,
+                    "shaped {shaped} letters for {total} at {label}"
+                );
+                assert!(
+                    drawn_letters <= 3 * LONGEST_PIECE,
+                    "drew {drawn_letters} letters for {total} at {label}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_cut_long_field_places_every_letter_where_shaping_the_whole_line_does() {
+        use std::sync::Arc;
+
+        use parking_lot::Mutex;
+        use vde_core::LetterSpan;
+        use vde_render::{Family, Fonts, Voice};
+        use vde_widgets::{Measure, Rect, Ruler, Size, TextField, letters_in_a_field};
+
+        struct RealFonts(Mutex<Fonts>);
+
+        impl std::fmt::Debug for RealFonts {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("RealFonts")
+            }
+        }
+
+        impl Ruler for RealFonts {
+            fn width_of(&self, text: &str, _: Size, _: bool) -> f32 {
+                let voice = Voice::of(Family::Interface, 13.0);
+
+                self.0.lock().line(text, &voice).width
+            }
+
+            fn letter_spans(&self, text: &str, _: Size, _: bool) -> Option<Arc<[LetterSpan]>> {
+                let voice = Voice::of(Family::Interface, 13.0);
+                let line = self.0.lock().line(text, &voice);
+
+                Some(line.letter_spans(text))
+            }
+        }
+
+        let fonts = Arc::new(RealFonts(Mutex::new(Fonts::default())));
+        let measure = Measure {
+            ruler: Some(fonts.clone()),
+            ..Measure::like(1.0, 8.0, 17.0)
+        };
+        let rect = Rect::new(0.0, 0.0, 50_000.0, 32.0);
+        let voice = Voice::of(Family::Interface, 13.0);
+
+        let cases = [
+            (
+                "latin kerning and ligatures",
+                "AV To WA fi fl ffi office waffle ".repeat(60),
+            ),
+            (
+                "combining accents",
+                "cafe\u{0301} na\u{0308}ive re\u{0301}sume\u{0301} a\u{0300}\u{0323} ".repeat(50),
+            ),
+            (
+                "zwj emoji",
+                "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466} \u{1f469}\u{200d}\u{1f52c} \u{1f3f3}\u{fe0f}\u{200d}\u{1f308} "
+                    .repeat(40),
+            ),
+            (
+                "cjk",
+                "日本語のテキスト入力と漢字かな交じり文のテスト。".repeat(35),
+            ),
+            (
+                "mixed direction",
+                "hello שלום 123 مرحبا world ".repeat(50),
+            ),
+        ];
+
+        for (name, text) in cases {
+            let mut field = TextField::with(&text);
+
+            field.put_the_cursor(0, false);
+
+            let (_, cut) = letters_in_a_field(&field, rect, &measure);
+            let whole = fonts.0.lock().line(&text, &voice).letter_spans(&text);
+
+            assert_eq!(cut.len(), whole.len(), "{name}: span count mismatch");
+
+            for (nth, (a, b)) in cut.iter().zip(whole.iter()).enumerate() {
+                assert_eq!(a.start, b.start, "{name} letter {nth} start");
+                assert_eq!(a.end, b.end, "{name} letter {nth} end");
+                assert_eq!(
+                    a.is_leftward, b.is_leftward,
+                    "{name} letter {nth} direction"
+                );
+                assert!(
+                    (a.left - b.left).abs() < 0.05,
+                    "{name} letter {nth} left: cut={} whole={}",
+                    a.left,
+                    b.left
+                );
+                assert!(
+                    (a.right - b.right).abs() < 0.05,
+                    "{name} letter {nth} right: cut={} whole={}",
+                    a.right,
+                    b.right
+                );
+            }
+        }
+    }
 }

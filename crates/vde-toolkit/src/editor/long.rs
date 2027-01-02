@@ -1,7 +1,7 @@
 use std::{collections::HashMap, mem, ops::Range, sync::Arc};
 
-use vde_core::is_read_leftward;
 use vde_document::{Change, Rope, Row, advanced};
+use vde_widgets::break_within_a_piece;
 
 use super::{
     Board,
@@ -355,22 +355,7 @@ fn end_of_a_piece(text: &Rope, within: Range<usize>, is_leftward: bool) -> usize
 
     let held = text.slice(from..furthest);
 
-    let after_breaks = || {
-        held.rmatch_indices([' ', '\t', ',', ';', '>', '}'])
-            .map(|(at, _)| at + 1)
-            .filter(|after| *after < held.len())
-    };
-    let goes_the_way_of_the_line = |after: &usize| {
-        let reads = |letter: char| is_read_leftward(letter.encode_utf8(&mut [0; 4]));
-        let before = held[..*after].chars().rev().find_map(reads);
-
-        before.unwrap_or(is_leftward) == is_leftward
-            && is_read_leftward(&held[*after..]).unwrap_or(is_leftward) == is_leftward
-    };
-
-    after_breaks()
-        .find(goes_the_way_of_the_line)
-        .or_else(|| after_breaks().next())
+    break_within_a_piece(&held, is_leftward)
         .map(|after| from + after)
         .filter(|end| *end > within.start && text.is_between_letters(*end))
         .unwrap_or(furthest)

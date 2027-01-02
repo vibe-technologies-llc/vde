@@ -2520,9 +2520,11 @@ Its look is vibeterm's, and its parts can be taken one by one.
   held open, what a line of a shell has queued among them, and what is opened beyond that is not remembered.
 - **A field goes by letters as they are seen**, grapheme clusters, and its cursor, a click and what is marked go by where each of
   them stands in the shaped line (`LetterSpan`, worked out once for a line), so that they land right in Arabic mixed with Latin and
-  numbers. The arrows go to the side that is pressed. A `TextField` keeps the steps back of what was typed, a run of typing as one and a
-  paste as another; a `SecretField` keeps none, as each would be a copy of the secret. What is marked in a field goes to the primary
-  selection and the middle button pastes it, never where a password is typed.
+  numbers. The arrows go to the side that is pressed. A long field of left-to-right text (over 512 bytes) is cut into pieces by the same
+  rule as a long row of the editor (`long.rs` of `vde-widgets`), only the piece that changed is shaped again, and only the pieces in sight
+  are drawn; a line with right-to-left text is still shaped whole. A `TextField` keeps the steps back of what was typed, a run of typing as
+  one and a paste as another; a `SecretField` keeps none, as each would be a copy of the secret. What is marked in a field goes to the
+  primary selection and the middle button pastes it, never where a password is typed.
 - **A row of a list is chosen as a whole**, whatever in it is pressed, but for what does its own thing there (`Deed::Within`), such as a box to
   tick. A right press on that still opens the menu of the row.
 - **A tree is a list** (`Element::Branch` in an `Element::Many`): the program says for each row how deep it lies, what holds it and whether it
@@ -2547,8 +2549,9 @@ Its look is vibeterm's, and its parts can be taken one by one.
   that opens again and again.
 - **The whole bar is one element** (`Element::Dock`). `page/docked.rs` alone knows its measures, which all follow from its
   thickness, so that every icon has as much room on each side and the corners inside follow those outside. It is laid out along
-  one line, across or upright, and every target reaches over the bar's whole thickness. Tiles are known by a key: `Mover` lets the
-  others slide when one comes or goes, and the mark under the active window glide to the next, with nothing laid out for it.
+  one line, across or upright, and every target reaches over the bar's whole thickness. Tiles are known by a key and halves by the leaf they
+  open: `Mover` lets the others slide when one comes or goes, and the mark under the active window glide to the next, with nothing laid out
+  for it.
 - **A panel says that it floats or hides, and the compositor does it.** Only the compositor knows when a window touches the
   panel. It tells one that floats, which then glides to the edge in 200 ms and back, and it slides one that hides off the
   screen itself, with nothing drawn by the panel. `Desk::stays` keeps a panel that hides in sight while a window asks for

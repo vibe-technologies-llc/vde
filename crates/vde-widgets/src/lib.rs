@@ -7,6 +7,7 @@ mod geometry;
 mod host;
 mod icon;
 mod keycaps;
+mod long;
 mod mover;
 mod naming;
 mod overlay;
@@ -34,6 +35,7 @@ pub use crate::{
     },
     host::Host,
     keycaps::{draw_chords, keys_in_words, width_of_chords},
+    long::{LONGEST_PIECE, break_within_a_piece},
     mover::{COMES, GrowsFrom, Moment, Mover, Seen, Spring, Stand, Tile, Tiled, Tiles},
     naming::Name,
     overlay::{

@@ -2239,14 +2239,16 @@ fn watch_for_the_menu(crew: Crew<Message>) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use vde_connections::{bluetooth, network};
     use vde_core::{Edge, Key, KeyEvent, Modifiers};
     use vde_status::{Answer, Asking, Bluetooth, Emblem, Lock, Nearby, Question, Told};
     use vde_toolkit::{
-        App, Desk, Docked, Offscreen, Place,
+        App, Desk, Docked, Film, Offscreen, Place,
         config::{Buttons, Part, Settings},
-        wayland::{Pointed, PointerButton, Touched},
-        widgets::Measure,
+        wayland::{Pointed, PointerButton, StuckKeys, Touched},
+        widgets::{Measure, Shape},
     };
 
     use super::{Crew, Message, Panel, first_said, place_for, quick};
@@ -2717,5 +2719,60 @@ mod tests {
         shown.leaf_turned(quick::NAME, false, &mut desk);
 
         assert_eq!(heard.try_recv(), Ok(Answer::No));
+    }
+
+    #[test]
+    fn the_clock_is_drawn_once_while_the_panel_changes_its_width() {
+        let settings = Settings::default();
+        let panel = Panel::new(settings.clone(), Crew::default(), None, None, None);
+
+        let mut bar = Offscreen::of(panel, &settings, Measure::like(1.0, 8.0, 17.0));
+        let mut film = Film::of(&settings.motion);
+        let time = bar.app().dates.time(bar.app().now.time());
+
+        bar.is_sized(900, 48);
+        bar.rests(&mut film);
+
+        let clocks_in = |shapes: &[Shape]| {
+            shapes
+                .iter()
+                .filter(|shape| matches!(shape, Shape::Text { text, .. } if text == &time))
+                .count()
+        };
+
+        let (shapes, _) = bar.goes_on(&mut film, Duration::ZERO);
+
+        assert_eq!(clocks_in(&shapes), 1);
+
+        bar.says(Message::Stuck(StuckKeys {
+            once: Modifiers::SHIFT,
+            ..StuckKeys::default()
+        }));
+
+        for step in 0..25 {
+            let (shapes, _) = bar.goes_on(&mut film, Duration::from_millis(8));
+
+            assert_eq!(clocks_in(&shapes), 1, "after a sign arrives, step {step}");
+        }
+
+        bar.is_sized(1200, 48);
+
+        for step in 0..25 {
+            let (shapes, _) = bar.goes_on(&mut film, Duration::from_millis(8));
+
+            assert_eq!(
+                clocks_in(&shapes),
+                1,
+                "after widening the panel, step {step}"
+            );
+        }
+
+        bar.says(Message::Stuck(StuckKeys::default()));
+
+        for step in 0..25 {
+            let (shapes, _) = bar.goes_on(&mut film, Duration::from_millis(8));
+
+            assert_eq!(clocks_in(&shapes), 1, "after the sign leaves, step {step}");
+        }
     }
 }

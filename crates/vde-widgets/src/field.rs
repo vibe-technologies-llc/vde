@@ -6,6 +6,7 @@ use vde_core::{Key, KeyEvent, LetterSpan, Modifiers, Secret, Stroke};
 use crate::{
     Measure, Rect,
     caret::{Caret, Walk, begins_at_the_right},
+    long::{can_cut, ceil_to_a_letter, floor_to_a_letter},
 };
 
 const HIDDEN: char = '•';
@@ -256,6 +257,10 @@ impl TextField {
 
     pub fn typed_as_seen(&mut self, event: &KeyEvent, measure: &Measure) -> bool {
         let event = &*event.on_the_main_keys();
+
+        if can_cut(&self.text) {
+            return self.typed(event);
+        }
 
         let walk = self.caret().walks(
             &self.text,
@@ -633,6 +638,10 @@ impl SecretField {
 
         let text = self.text.reveal();
 
+        if can_cut(text) {
+            return self.typed(event);
+        }
+
         let walk = self
             .caret()
             .walks(text, || measure.letter_spans(text), self.selected(), event);
@@ -788,25 +797,6 @@ fn selected_range(cursor: usize, anchor: Option<usize>) -> Option<Range<usize>> 
     let anchor = anchor?;
 
     (anchor != cursor).then(|| anchor.min(cursor)..anchor.max(cursor))
-}
-
-fn floor_to_a_letter(text: &str, at: usize) -> usize {
-    if at >= text.len() {
-        return text.len();
-    }
-
-    text.grapheme_indices(true)
-        .map(|(place, _)| place)
-        .take_while(|place| *place <= at)
-        .last()
-        .unwrap_or(0)
-}
-
-fn ceil_to_a_letter(text: &str, at: usize) -> usize {
-    text.grapheme_indices(true)
-        .map(|(place, _)| place)
-        .find(|place| *place >= at)
-        .unwrap_or(text.len())
 }
 
 fn led_to(text: &str, cursor: usize, key: Key, stride: Stride) -> Option<usize> {

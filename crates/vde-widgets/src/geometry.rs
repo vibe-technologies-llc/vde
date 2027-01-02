@@ -274,15 +274,22 @@ impl Measure {
             .and_then(|ruler| ruler.letter_spans(text, Size::Plain, false));
 
         shaped.unwrap_or_else(|| {
+            let mut column = 0usize;
+
             text.grapheme_indices(true)
                 .map(|(start, letter)| {
                     let end = start + letter.len();
+                    let left = column as f32 * self.plain.width;
+
+                    column += letter.chars().map(columns).sum::<usize>();
+
+                    let right = column as f32 * self.plain.width;
 
                     LetterSpan {
                         start,
                         end,
-                        left: self.width_of(&text[..start]),
-                        right: self.width_of(&text[..end]),
+                        left,
+                        right,
                         is_leftward: false,
                     }
                 })

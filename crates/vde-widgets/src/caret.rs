@@ -3,7 +3,7 @@ use std::{ops::Range, sync::Arc};
 use vde_core::{Key, KeyEvent, LetterSpan, Modifiers, Stroke, is_read_leftward};
 use vde_words::spoken;
 
-use crate::{Measure, Rect};
+use crate::{Measure, Rect, long::long_line};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Caret {
@@ -33,6 +33,21 @@ impl Caret {
     }
 
     pub fn under(self, text: &str, rect: Rect, x: f32, measure: &Measure) -> Self {
+        if let Some(long) = long_line(text, measure) {
+            let caret = measure.of(2.0).max(1.0);
+            let scrolled = (long.caret_x(self, measure) + caret - rect.width).max(0.0);
+            let within = x - rect.x + scrolled;
+            let piece = &long.pieces()[long.piece_at_x(within)];
+            let spans = measure.letter_spans(&text[piece.start..piece.end]);
+
+            let local = Self::nearest(&spans, within - piece.left);
+
+            return Self {
+                place: piece.start + local.place,
+                leans_ahead: local.leans_ahead,
+            };
+        }
+
         let spans = measure.letter_spans(text);
         let scrolled = scrolled_to_show(text, &spans, self.x_among(&spans), rect, measure);
 
@@ -46,6 +61,27 @@ impl Caret {
         x: f32,
         measure: &Measure,
     ) -> Option<LetterSpan> {
+        if let Some(long) = long_line(text, measure) {
+            let caret = measure.of(2.0).max(1.0);
+            let scrolled = (long.caret_x(self, measure) + caret - rect.width).max(0.0);
+            let within = x - rect.x + scrolled;
+            let piece = &long.pieces()[long.piece_at_x(within)];
+            let spans = measure.letter_spans(&text[piece.start..piece.end]);
+
+            let local = within - piece.left;
+
+            return spans
+                .iter()
+                .find(|span| (span.left..span.right).contains(&local))
+                .map(|span| LetterSpan {
+                    start: piece.start + span.start,
+                    end: piece.start + span.end,
+                    left: piece.left + span.left,
+                    right: piece.left + span.right,
+                    is_leftward: span.is_leftward,
+                });
+        }
+
         let spans = measure.letter_spans(text);
         let scrolled = scrolled_to_show(text, &spans, self.x_among(&spans), rect, measure);
         let within = x - rect.x + scrolled;
@@ -57,6 +93,13 @@ impl Caret {
     }
 
     pub fn x_of(self, other: Self, text: &str, rect: Rect, measure: &Measure) -> f32 {
+        if let Some(long) = long_line(text, measure) {
+            let caret = measure.of(2.0).max(1.0);
+            let scrolled = (long.caret_x(self, measure) + caret - rect.width).max(0.0);
+
+            return rect.x + long.caret_x(other, measure) - scrolled;
+        }
+
         let spans = measure.letter_spans(text);
         let scrolled = scrolled_to_show(text, &spans, self.x_among(&spans), rect, measure);
 

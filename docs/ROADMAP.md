@@ -24,7 +24,6 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
   window.
 - Begun on a third computer: the engine `vde-pads` for gamepads; the app for Android in `phones/android`;
-  long fields of one line, and the clock that is drawn twice as the panel changes its width;
   for who hears little: one sound for both ears, balance, a flash, notices that stay;
   the line of `vde-tether` on Windows; `vde-phones`, the first of its two items: the part of the session, Settings → Phones, files and links both ways and the clipboard.
 
@@ -40,7 +39,6 @@ Found by reading the code, not by running it: each begins with a test that shows
 
 - [S] A page of `vde-tasks` with its graphs takes 0.6 ms to lay out where other programs take 0.01 to 0.1 ms, as `Curve::at` and `Stroke::through` work every graph out again for each picture.
 - [S] A drag is told to `update` for every move the mouse sends, and the page is laid out for each, which a mouse of 8000 Hz makes too much on a deep page: 0.1 to 0.25 ms a move. Fewer moves would be other messages to programs, so it has to be settled first whether a program may miss the ones between two pictures.
-- [S] A field of one line with 1500 letters and more takes 1.6 ms for a key, as the whole line is shaped again.
 
 ## 2. What programs may do
 
