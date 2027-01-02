@@ -399,6 +399,10 @@ impl Built {
             .for_each(|child| child.is_named_if_it_is(who, name));
     }
 
+    pub const fn offers_a_menu(&mut self, offers: bool) {
+        self.node.acts.menu = offers;
+    }
+
     pub fn is_pressed_if_it_is(&mut self, who: u64) {
         if self.from == who {
             self.node.acts.press = true;
@@ -596,6 +600,7 @@ fn role_of<M>(deed: &Deed<M>) -> Option<Role> {
             ..
         })
         | Deed::GoAlongTheTabs
+        | Deed::OpenATab
         | Deed::Nothing => return None,
         Deed::Widen(_) => Role::Separator,
     })
@@ -948,7 +953,7 @@ fn node_of<M>(
             node.amount = Some(amount_of(widening.as_a_share()));
         }
 
-        Deed::GoAlongTheTabs => {}
+        Deed::GoAlongTheTabs | Deed::OpenATab => {}
 
         Deed::Nothing => {
             node.acts.focus = false;

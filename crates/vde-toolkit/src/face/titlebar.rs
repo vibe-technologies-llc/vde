@@ -72,6 +72,12 @@ impl<A: App> Face<A> {
             self.take_the_tabs(&tabs, chrome, page);
         }
 
+        if let Some(rect) = chrome.part_rect(Part::OpenTab)
+            && !self.app.menu_of_new_tab().is_empty()
+        {
+            page.take_a_button(chrome.whole, rect, who_of_the_new_tab(), Deed::OpenATab);
+        }
+
         if let Some(rect) = chrome.part_rect(Part::AllTabs) {
             page.take_a_button(chrome.whole, rect, who_of_all_tabs(), Deed::Nothing);
             page.tell_of_the_last(words::all_tabs().to_owned());
@@ -134,6 +140,14 @@ impl<A: App> Face<A> {
         self.focused = Some(who_of_a_tab(next));
         self.is_led_by_keys = true;
         true
+    }
+
+    pub(super) fn tab_of(&self, who: u64) -> Option<TabId> {
+        self.strip_tabs()?
+            .open()
+            .iter()
+            .map(|tab| tab.id)
+            .find(|tab| who_of_a_tab(*tab) == who)
     }
 
     pub(super) fn open_the_list_of_tabs(&mut self) {
@@ -242,6 +256,7 @@ impl<A: App> Face<A> {
         };
 
         self.ring_the_tab_with_the_keys(chrome, on);
+        self.ring_the_new_tab_with_the_keys(chrome, on);
 
         let wear = *on.wear;
         let is_behind = self.dialog.is_some()
@@ -336,6 +351,18 @@ impl<A: App> Face<A> {
             if self.is_led_by_keys && self.focused == Some(who) && self.over.is_none() {
                 on.ring(vde_widgets::Glider::Ring, rect, on.of(ROUND));
             }
+        }
+    }
+
+    fn ring_the_new_tab_with_the_keys(&self, chrome: &Chrome, on: &mut Sketch<'_>) {
+        const CORNER: f32 = 7.0;
+
+        if self.is_led_by_keys
+            && self.over.is_none()
+            && self.focused == Some(who_of_the_new_tab())
+            && let Some(rect) = chrome.part_rect(Part::OpenTab)
+        {
+            on.ring(vde_widgets::Glider::Ring, rect, on.of(CORNER));
         }
     }
 
@@ -449,6 +476,10 @@ pub(super) fn who_of_a_button(place: usize) -> u64 {
 
 fn who_of_a_tab(tab: TabId) -> u64 {
     named(("tab", tab))
+}
+
+pub(super) fn who_of_the_new_tab() -> u64 {
+    named("a new tab")
 }
 
 pub(super) fn who_of_all_tabs() -> u64 {

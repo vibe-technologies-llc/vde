@@ -3,7 +3,7 @@ use std::{ffi::OsString, fs, os::unix::fs::symlink, path::PathBuf, process};
 use vde_core::{Key, KeyEvent, Modifiers};
 use vde_toolkit::{
     App, Desk,
-    widgets::{Shape, Side},
+    widgets::{Entry, Shape, Side, TabId},
 };
 
 use super::*;
@@ -510,4 +510,211 @@ fn a_path_that_is_relative_is_said_from_the_folder_ssh_was_started_in() {
 
     assert_eq!(relative.app().start_there(), Err(Refusal::FolderGone));
     assert_eq!(absolute.app().start_there().unwrap().folder, None);
+}
+
+fn reaching(ssh: &str, destination: &str) -> Start {
+    Start {
+        folder: Some("/".into()),
+        command: [ssh, "-c", WAITS, destination].map(Into::into).to_vec(),
+        ..Start::default()
+    }
+}
+
+fn opens(window: &mut Window, ssh: &str, destination: &str, name: &str) -> TabId {
+    window.app_mut().opens_a_tab(reaching(ssh, destination));
+    window.says(Message::UsualZoom);
+    wait_for_title(window, name);
+    window.app().tabs.focused().id
+}
+
+fn on_box_and_den(folder: &Folder) -> (Window, TabId, TabId) {
+    let ssh = folder.file("ssh");
+    let mut window = started_as(&[&ssh, "-c", WAITS, "box"]);
+
+    window.app_mut().path = OsString::from(folder.0.clone());
+    wait_for_title(&mut window, "box");
+
+    let behind = window.app().tabs.focused().id;
+    let front = opens(&mut window, &ssh, "den", "den");
+
+    (window, behind, front)
+}
+
+fn texts(menu: &[Vec<Entry<Message>>]) -> Vec<Vec<&str>> {
+    menu.iter()
+        .map(|group| group.iter().map(|entry| entry.text.as_str()).collect())
+        .collect()
+}
+
+fn meant(menu: &[Vec<Entry<Message>>], text: &str) -> Message {
+    menu.iter()
+        .flatten()
+        .find(|entry| entry.text == text)
+        .unwrap_or_else(|| panic!("no {text:?} in {:?}", texts(menu)))
+        .means
+        .clone()
+}
+
+fn is_here(window: &Window) -> bool {
+    let pane = window.app().focused().unwrap();
+
+    pane.awaits().is_some_and(|start| start.command.is_empty())
+        || pane.shell().is_some_and(|shell| !shell.is_a_command)
+}
+
+#[test]
+fn the_menu_of_a_tab_goes_to_the_computer_of_that_tab_and_not_of_the_one_in_front() {
+    let folder = Folder::with("of-a-tab", &[("ssh", "/bin/sh")]);
+    let (mut window, behind, front) = on_box_and_den(&folder);
+
+    let menu = window.app().menu_of_tab(behind);
+
+    assert_eq!(texts(&menu), [["New tab on box", "New window on box"]]);
+    assert_eq!(
+        texts(&window.app().menu_of_tab(front)),
+        [["New tab on den", "New window on den"]]
+    );
+    assert!(matches!(
+        meant(&menu, "New window on box"),
+        Message::ThereOf(computer, There::Window) if computer.name == "box"
+    ));
+
+    window.says(meant(&menu, "New tab on box"));
+
+    let wanted = [&folder.file("ssh"), "-c", WAITS, "--", "box"];
+
+    assert_eq!(window.app().tabs.open().len(), 3);
+
+    wait_for(&mut window, |window| arguments(window) == wanted);
+    wait_for_title(&mut window, "box");
+}
+
+#[test]
+fn a_tab_that_is_on_this_computer_has_nothing_added_to_its_menu() {
+    let window = window("read word");
+    let tab = window.app().tabs.focused().id;
+
+    assert!(window.app().menu_of_tab(tab).is_empty());
+    assert_eq!(
+        texts(&window.app().menu_of_new_tab()),
+        [vec!["New tab"], vec![]]
+    );
+}
+
+#[test]
+fn the_menu_of_a_new_tab_names_each_computer_of_the_window_once_and_not_too_many() {
+    let folder = Folder::with("every-one", &[("ssh", "/bin/sh")]);
+    let ssh = folder.file("ssh");
+    let (mut window, _, _) = on_box_and_den(&folder);
+
+    opens(&mut window, &ssh, "root@box", "box");
+
+    let mut desk = Desk::default();
+
+    window
+        .app_mut()
+        .splits_with(Side::Right, Some(reaching(&ssh, "attic")), &mut desk);
+    window.says(Message::UsualZoom);
+    wait_for_title(&mut window, "attic");
+
+    let menu = window.app().menu_of_new_tab();
+
+    assert_eq!(
+        texts(&menu),
+        [
+            vec!["New tab"],
+            vec!["New tab on box", "New tab on den", "New tab on attic"]
+        ]
+    );
+    assert!(matches!(meant(&menu, "New tab"), Message::NewTab));
+    assert_eq!(menu[0][0].chords, ["Ctrl+Shift+T"]);
+
+    for name in ["four", "five", "six"] {
+        opens(&mut window, &ssh, name, name);
+    }
+
+    assert_eq!(window.app().menu_of_new_tab()[1].len(), 5);
+
+    let menu = window.app().menu_of_new_tab();
+
+    window.says(meant(&menu, "New tab on den"));
+
+    let wanted = [&ssh, "-c", WAITS, "--", "den"];
+
+    wait_for(&mut window, |window| arguments(window) == wanted);
+}
+
+#[test]
+fn a_name_of_a_stranger_is_cleaned_in_the_menus_of_tabs_as_in_that_of_the_pane() {
+    let folder = Folder::with("stranger", &[("ssh", "/bin/sh")]);
+    let mut window = started_as(&[&folder.file("ssh"), "-c", WAITS, "me@b\u{202e}o\u{7}x"]);
+
+    wait_for_title(&mut window, "box");
+
+    let tab = window.app().tabs.focused().id;
+
+    assert_eq!(
+        texts(&window.app().menu_of_tab(tab)),
+        [["New tab on box", "New window on box"]]
+    );
+    assert_eq!(
+        texts(&window.app().menu_of_new_tab()),
+        [["New tab"], ["New tab on box"]]
+    );
+}
+
+#[test]
+fn an_entry_chosen_for_a_tab_that_was_closed_connects_to_nothing() {
+    let folder = Folder::with("closed-meanwhile", &[("ssh", "/bin/sh")]);
+    let (mut window, behind, _) = on_box_and_den(&folder);
+
+    let of_the_tab = meant(&window.app().menu_of_tab(behind), "New tab on box");
+    let of_the_new_tab = meant(&window.app().menu_of_new_tab(), "New tab on box");
+    let mut desk = Desk::default();
+
+    window.app_mut().closes(behind, &mut desk);
+    window.says(Message::CloseForSure(behind));
+
+    assert_eq!(window.app().tabs.open().len(), 1);
+
+    for (open, chosen) in [(2, of_the_tab), (3, of_the_new_tab)] {
+        window.says(chosen);
+
+        assert_eq!(window.app().tabs.open().len(), open);
+        assert!(is_here(&window));
+    }
+}
+
+#[test]
+fn an_entry_chosen_for_a_tab_that_came_back_here_or_went_elsewhere_keeps_to_the_computer_it_named()
+{
+    let folder = Folder::with("gone-on", &[("ssh", "/bin/sh")]);
+    let ssh = folder.file("ssh");
+    let script =
+        format!("set -m; {ssh} -c '{WAITS}' box; {ssh} -c '{WAITS}' den; echo back; read word");
+    let mut window = started_as(&["/bin/sh", "-c", &script]);
+
+    window.app_mut().path = OsString::from(folder.0.clone());
+    wait_for_title(&mut window, "box");
+
+    let tab = window.app().tabs.focused().id;
+    let first = window.app().tabs.focused().focused();
+    let chosen = meant(&window.app().menu_of_tab(tab), "New tab on box");
+
+    says(&mut window, GridSaid::Written("\r".to_owned()));
+    wait_for_title(&mut window, "den");
+
+    window.says(chosen.clone());
+
+    assert_eq!(window.app().tabs.open().len(), 2);
+    assert!(is_here(&window));
+
+    window.says(Message::Grid(first, GridSaid::Written("\r".to_owned())));
+    wait_for(&mut window, |window| {
+        window.app().reached_by_ssh(first).is_none()
+    });
+    window.says(chosen);
+
+    assert_eq!(window.app().tabs.open().len(), 3);
+    assert!(is_here(&window));
 }

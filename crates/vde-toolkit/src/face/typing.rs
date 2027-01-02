@@ -3,9 +3,9 @@ use std::time::Instant;
 use jiff::ToSpan;
 use vde_core::{Chord, Key, KeyEvent, Keypad, Modifiers, Secret, Stroke};
 use vde_document::Action;
-use vde_widgets::{Icon, Number, Panel};
+use vde_widgets::{Icon, Number, Panel, Rect, TabId};
 
-use super::{Face, Meant, Over, is_for_an_editor};
+use super::{Face, Meant, Over, is_for_an_editor, titlebar::who_of_the_new_tab};
 use crate::{
     app::{App, Input, Place},
     calendar::A_WEEK,
@@ -981,6 +981,7 @@ impl<A: App> Face<A> {
                 Some(
                     Deed::Say(_)
                     | Deed::OpenTheMenu
+                    | Deed::OpenATab
                     | Deed::Offer(_)
                     | Deed::Raise(_)
                     | Deed::Spin { .. }
@@ -1010,14 +1011,35 @@ impl<A: App> Face<A> {
     }
 
     pub(super) fn open_a_menu_at(&mut self, who: u64) {
-        if let Some(rect) = self.page.of(who).map(|target| target.rect) {
-            let at = (
-                rect.x + self.measure_for_the_page().of(MARGIN),
-                rect.bottom(),
-            );
-
-            self.open_the_menu(who, at, true);
+        if let Some(tab) = self.tab_of(who) {
+            self.open_the_menu_of_a_tab_by_keys(tab);
+            return;
         }
+
+        if let Some(rect) = self.page.of(who).map(|target| target.rect) {
+            let at = self.under_the_start_of(rect);
+
+            if who == who_of_the_new_tab() {
+                self.offer_about_a_new_tab(at, true);
+            } else {
+                self.open_the_menu(who, at, true);
+            }
+        }
+    }
+
+    pub(super) fn open_the_menu_of_a_tab_by_keys(&mut self, tab: TabId) {
+        let rect = self.chrome.as_ref().and_then(|chrome| chrome.tab_rect(tab));
+
+        if let Some(rect) = rect {
+            self.offer_about_a_tab(tab, self.under_the_start_of(rect), true);
+        }
+    }
+
+    fn under_the_start_of(&self, rect: Rect) -> (f32, f32) {
+        (
+            rect.x + self.measure_for_the_page().of(MARGIN),
+            rect.bottom(),
+        )
     }
 
     pub fn paste(&mut self, text: &str, now: Instant) {

@@ -1,6 +1,6 @@
 use vde_toolkit::{
     Desk,
-    widgets::{Host, PaneId, Side},
+    widgets::{Host, PaneId, Side, TabId},
 };
 
 use super::{Message, Terminals};
@@ -19,7 +19,49 @@ pub enum There {
     Split(Side),
 }
 
+const MOST_COMPUTERS: usize = 5;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Computer {
+    pub pane: PaneId,
+    pub name: String,
+}
+
 impl Terminals {
+    fn computer_at(&self, pane: PaneId) -> Option<Computer> {
+        self.reached_by_ssh(pane)
+            .map(|name| Computer { pane, name })
+    }
+
+    pub(super) fn computer_of(&self, tab: TabId) -> Option<Computer> {
+        let tab = self.tabs.open().iter().find(|open| open.id == tab)?;
+
+        self.computer_at(tab.focused())
+    }
+
+    pub(super) fn computers(&self) -> Vec<Computer> {
+        let mut computers: Vec<Computer> = Vec::new();
+        let panes = self.tabs.open().iter().flat_map(|tab| {
+            let focused = tab.focused();
+
+            [focused].into_iter().chain(
+                tab.panes()
+                    .iter()
+                    .map(|pane| pane.id)
+                    .filter(move |pane| *pane != focused),
+            )
+        });
+
+        for computer in panes.filter_map(|pane| self.computer_at(pane)) {
+            if !computers.iter().any(|known| known.name == computer.name) {
+                computers.push(computer);
+            }
+        }
+
+        computers.truncate(MOST_COMPUTERS);
+        computers
+    }
+
     pub fn reached_by_ssh(&self, pane: PaneId) -> Option<String> {
         self.panes
             .get(&pane)
@@ -96,8 +138,13 @@ impl Terminals {
     }
 
     pub(super) fn start_there(&self) -> Result<Start, Refusal> {
+        self.start_there_from(self.tabs.focused().focused())
+    }
+
+    fn start_there_from(&self, pane: PaneId) -> Result<Start, Refusal> {
         let shell = self
-            .focused()
+            .panes
+            .get(&pane)
             .and_then(Pane::shell)
             .ok_or(Refusal::NoConnection)?;
         let process = shell
@@ -132,14 +179,42 @@ impl Terminals {
         let start = self.start_there().unwrap_or_else(|refusal| {
             let name = self.reached_by_ssh(self.tabs.focused().focused());
 
-            if let Some(name) = name {
-                eprintln!("vde-terminal: not connected again: {refusal}");
-                desk.say(words::opened_here(name));
-            }
-
-            self.like_the_focused()
+            self.opens_here_instead(&refusal, name, desk)
         });
 
+        self.opens_there(there, start, desk);
+    }
+
+    pub(super) fn goes_to(&mut self, computer: Computer, there: There, desk: &mut Desk<Message>) {
+        let start = self
+            .start_there_from(computer.pane)
+            .and_then(|start| {
+                if start.reaches.as_ref() == Some(&computer.name) {
+                    Ok(start)
+                } else {
+                    Err(Refusal::NoConnection)
+                }
+            })
+            .unwrap_or_else(|refusal| self.opens_here_instead(&refusal, Some(computer.name), desk));
+
+        self.opens_there(there, start, desk);
+    }
+
+    fn opens_here_instead(
+        &self,
+        refusal: &Refusal,
+        name: Option<String>,
+        desk: &mut Desk<Message>,
+    ) -> Start {
+        if let Some(name) = name {
+            eprintln!("vde-terminal: not connected again: {refusal}");
+            desk.say(words::opened_here(name));
+        }
+
+        self.like_the_focused()
+    }
+
+    fn opens_there(&mut self, there: There, start: Start, desk: &mut Desk<Message>) {
         match there {
             There::Tab => self.opens_a_tab(start),
             There::Split(side) => self.splits_with(side, Some(start), desk),

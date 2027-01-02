@@ -27,7 +27,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
   of `vde-weather`; how good a film looks measured by VMAF (`vde-seeing`); what `vde-fonts` has to know of fonts, without its window.
 - Begun on a third computer: printers: a crate that speaks with CUPS, and then their page in Settings;
   aria2's JSON-RPC in `vde-fetch`;
-  torrents of version 2 in `vde-fetching`; "New tab on …" in the menus of a tab and of the "+" of `vde-terminal`;
+  torrents of version 2 in `vde-fetching`;
   more room between letters and lines, and a heavier line around what has the focus; shares over NFS in `vde-files`, with its look left as it is. Programs of Wine told apart in the keyring is already finished
   (`Runtime::Wine` in `vde-kin`, on its way with the keyring above): please leave it.
 
@@ -258,7 +258,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] How `vde-play` decodes, settled before it is begun: Vulkan Video is there already, but not on every card and for every format, and decoders by the processor for H.264, HEVC,
   VP9 and AV1 hardly exist in pure Rust. The person is asked before a C library is taken in.
 - [M] `vde-terminal`: files are sent over the line to the computer a tab is on. From vibeterm `remote.rs` and `transfer.rs`.
-- [S] `vde-terminal`: "New tab on …" in the menu of the tab itself and of the "+", which needs a way in `vde-toolkit` for a program to add to them. The menu of the pane and "…" have it.
 - [S] `vde-terminal`: pictures tried with the programs that send them (`kitten icat`, `chafa`, `yazi`), in kitty's protocol with and without placeholders. They are
   decoded and drawn, but a picture from a file of another computer is only known by who is in front at that moment, while vibeterm also
   remembers it for a while (`shell.rs`, `may_be_from_elsewhere`).

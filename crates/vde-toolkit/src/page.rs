@@ -352,6 +352,7 @@ pub enum Deed<M> {
     },
     Nothing,
     GoAlongTheTabs,
+    OpenATab,
 }
 
 impl<M> Deed<M> {

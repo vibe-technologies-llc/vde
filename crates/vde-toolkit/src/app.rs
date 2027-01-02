@@ -427,6 +427,14 @@ pub trait App {
 
     fn tab_asked(&mut self, _asked: TabAsked, _desk: &mut Desk<Self::Message>) {}
 
+    fn menu_of_tab(&self, _tab: TabId) -> Vec<Vec<Entry<Self::Message>>> {
+        Vec::new()
+    }
+
+    fn menu_of_new_tab(&self) -> Vec<Vec<Entry<Self::Message>>> {
+        Vec::new()
+    }
+
     fn can_give_away(&self, _tab: TabId) -> bool {
         false
     }

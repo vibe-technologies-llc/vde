@@ -2368,6 +2368,11 @@ Its look is vibeterm's, and its parts can be taken one by one.
 - **Tabs of programs fold** (`chrome/folded.rs` of `vde-widgets`). Where each one goes is laid out at once and clicks are read against that; `Mover` lets
   the edges follow, and `Moving::Unfolding` is a ground as wide as its tab is by now. What has to be known from one layout to the next, how
   far the bar is scrolled and which widths are kept after a close, is in `Folds`. `App::sign_of_tab` gives the picture of a file or folder.
+- **A program adds to the menu of a tab with `App::menu_of_tab`** and to that of the "+" with `App::menu_of_new_tab`, both empty unless it says otherwise.
+  What they give stands in groups of its own before what the toolkit offers (moving to another window). The "+" has a menu only where a program gives one, by
+  a right click, and a left click still opens a tab at once. Such a "+" is also reached by Tab, opens by Enter and offers its menu by the Menu key or
+  Shift+F10, as the tab in front does, and screen readers are told of both menus. The menus are asked for when the title bar is laid out and heard, so they are
+  cheap to make. A chosen entry can come back after its tab has gone, so it names what it acts on and is checked when it arrives.
 - **The picture of a carried tab is drawn again while it changes** (`Growing` in `card.rs`), into a buffer of its own each time, on the surface the drag
   began with. The data source is told whether a bar would take the tab, and that decides whether it goes toward a window or a tab.
 - **A program puts its own buttons in the title bar** with `App::title_buttons`, before the window buttons. Tabs make way
@@ -2485,6 +2490,9 @@ up which are still there, their icons and their dates for the start screen and "
   name and the last title, so a tab that moves to another window says it there too. The name stands before the title, alone where the title says no more
   than the program, and not at all where the title names it. It is part of the text of the tab, not the chip of `vde-widgets`, which the toolkit does
   not draw.
+- **The menu of a tab on another computer offers a new tab and a new window on it**, and that of the "+" a new tab on each computer the panes of the window are
+  on, five at most, each name once. Splits are left to the menu of the pane, where what is split is seen. The entry holds the pane and the name, and where that
+  pane is gone or no longer reaches that name when it is chosen, it opens here and says so, never elsewhere.
 - **Going there again is asked for, and for `ssh` only** (`again.rs`). "New tab" opens here. "New tab on …", and the same for a window and a split, start
   `ssh` again with the destination, port, user, jump host, identity, config file and the few settings of that kind it was started with. A remote command,
   forwardings, `-N`, `-f`, `-M`, `-S` and connection sharing are left out, and an option that is not known refuses, so that it opens here and says so.

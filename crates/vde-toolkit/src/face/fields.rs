@@ -109,7 +109,7 @@ impl<A: App> Face<A> {
 
         let all = vec![entry(Icon::List, common::select_all(), 'a')];
 
-        self.open_at(vec![history, clipboard, all], (x, y));
+        self.open_at(vec![history, clipboard, all], (x, y), false);
     }
 
     pub(super) fn does_in_the_field(&mut self, chord: Chord, now: Instant) {

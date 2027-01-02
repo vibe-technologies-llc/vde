@@ -1669,7 +1669,13 @@ impl<A: App> Face<A> {
             (Part::Tab(tab) | Part::CloseTab(tab), PointerButton::Right) => {
                 let at = self.pointed.unwrap_or((x, 0.0));
 
-                self.offer_about_a_tab(tab, at);
+                self.offer_about_a_tab(tab, at, false);
+            }
+
+            (Part::OpenTab, PointerButton::Right) => {
+                let at = self.pointed.unwrap_or((x, 0.0));
+
+                self.offer_about_a_new_tab(at, false);
             }
 
             (Part::Tab(tab) | Part::CloseTab(tab), PointerButton::Middle) => {
@@ -2318,6 +2324,7 @@ impl<A: App> Face<A> {
             Some(Deed::Peek) => self.show_the_windows_of(who, true, now),
 
             Some(Deed::OpenTheMenu) => self.open_the_menu_beside(who, self.is_led_by_keys),
+            Some(Deed::OpenATab) => self.ask_for_a_tab(TabAsked::Open, now),
             Some(Deed::Zoom { key, notches }) => self.zoom_a_canvas(&key, notches, now),
 
             Some(Deed::Offer(offers)) => self.open_the_list(who, &offers),

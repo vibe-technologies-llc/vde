@@ -46,6 +46,7 @@ mod prompts;
 mod scales;
 mod spins;
 mod steady;
+mod tab_menus;
 mod ticks;
 mod touched;
 mod trees;

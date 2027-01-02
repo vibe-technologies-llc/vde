@@ -273,7 +273,78 @@ fn a_tab_on_another_computer_is_drawn_to_be_looked_at() {
         });
     }
 
+    let second = format!(
+        "{} -c \"printf 'me@boathouse:~$ '; read word\" me@boathouse",
+        folder.join("ssh").display()
+    );
+
+    for (suffix, settings) in [("dark", &Settings::default()), ("light", &light)] {
+        drawn(
+            &format!("elsewhere-tab-menu-{suffix}"),
+            settings,
+            |window| {
+                opens_there(window, &there);
+                opens_on(window, &second, "boathouse");
+                right_click_beside(window, "lakehouse · vim notes", 0.0);
+            },
+        );
+        drawn(
+            &format!("elsewhere-new-menu-{suffix}"),
+            settings,
+            |window| {
+                opens_there(window, &there);
+                opens_on(window, &second, "boathouse");
+                right_click_beside(window, "boathouse", 178.0);
+            },
+        );
+    }
+
     fs::remove_dir_all(&folder).unwrap();
+}
+
+fn right_click_beside(window: &mut Offscreen<Terminals>, title: &str, further: f32) {
+    window.hears_what_is_posted();
+
+    let (x, y) = window
+        .shapes()
+        .iter()
+        .find_map(|shape| match shape {
+            Shape::Text { x, y, text, .. } if text == title && *y < 40.0 => Some((*x, *y)),
+            _ => None,
+        })
+        .unwrap();
+
+    let (x, y) = window.on_the_surface((x + 6.0 + further, y + 6.0));
+
+    window.points(Pointed::Moved { x, y });
+    window.points(Pointed::Pressed {
+        button: PointerButton::Right,
+        at: 0,
+    });
+    window.points(Pointed::Released {
+        button: PointerButton::Right,
+    });
+}
+
+fn opens_on(window: &mut Offscreen<Terminals>, script: &str, title: &str) {
+    window.app_mut().opens_a_tab(Start {
+        command: ["/bin/sh", "-c", script].map(Into::into).to_vec(),
+        ..Start::default()
+    });
+    window.says(Message::UsualZoom);
+
+    let begun = Instant::now();
+
+    while window.app().tabs.focused().title() != title {
+        assert!(
+            begun.elapsed() < Duration::from_secs(5),
+            "{}",
+            window.app().tabs.focused().title()
+        );
+
+        window.hears_what_is_posted();
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn opens_there(window: &mut Offscreen<Terminals>, script: &str) {

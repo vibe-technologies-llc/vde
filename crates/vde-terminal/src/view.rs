@@ -13,7 +13,7 @@ use vde_words::common;
 
 pub use self::offered::menu as menu_of;
 use crate::{
-    app::{Message, Terminals, There},
+    app::{Computer, Message, Terminals, There},
     keybinds::{self, Keying, Keys},
     pane::Pane,
     paned,
@@ -117,6 +117,50 @@ pub fn entries_there(name: &str) -> Vec<Entry<Message>> {
         .into_iter()
         .map(|(icon, text, there)| entry(icon, &text, "", Message::There(there)))
         .collect()
+}
+
+pub fn menu_of_tab(computer: Option<Computer>) -> Vec<Vec<Entry<Message>>> {
+    computer
+        .into_iter()
+        .map(|computer| {
+            vec![
+                entry(
+                    Icon::Plus,
+                    &words::new_tab_on(&computer.name),
+                    "",
+                    Message::ThereOf(computer.clone(), There::Tab),
+                ),
+                entry(
+                    Icon::Window,
+                    &words::new_window_on(&computer.name),
+                    "",
+                    Message::ThereOf(computer, There::Window),
+                ),
+            ]
+        })
+        .collect()
+}
+
+pub fn menu_of_new_tab(computers: Vec<Computer>, keys: &Keys) -> Vec<Vec<Entry<Message>>> {
+    let here = entry(
+        Icon::Plus,
+        words::new_tab(),
+        "Ctrl+Shift+T",
+        Message::NewTab,
+    );
+    let there = computers
+        .into_iter()
+        .map(|computer| {
+            entry(
+                Icon::Plus,
+                &words::new_tab_on(&computer.name),
+                "",
+                Message::ThereOf(computer, There::Tab),
+            )
+        })
+        .collect();
+
+    keybinds::in_a_menu(vec![vec![here], there], keys)
 }
 
 pub fn more(keys: Keys, on: Option<String>) -> TitleButton<Message> {

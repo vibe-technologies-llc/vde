@@ -20,8 +20,8 @@ use vde_toolkit::{
     sheet::Change,
     theme::{Appearance, Wear},
     widgets::{
-        Closed, Icon, Lettered, POINTS_OF_A_CELL, Pane as Place, PaneId, Question, Tab, TabId,
-        TabSign, Tabs, keys_in_words,
+        Closed, Entry, Icon, Lettered, POINTS_OF_A_CELL, Pane as Place, PaneId, Question, Tab,
+        TabId, TabSign, Tabs, keys_in_words,
     },
 };
 use vde_vt::{Clipboard, Event, Scroll};
@@ -33,7 +33,7 @@ pub use self::{
     moving::Moved,
     panes::Paning,
     reaching::Reach,
-    there::There,
+    there::{Computer, There},
     watching::Watch,
 };
 use self::{keeping::Keeping, panes::Pulled};
@@ -65,6 +65,7 @@ pub enum Message {
     NewTab,
     NewWindow,
     There(There),
+    ThereOf(Computer, There),
     CloseTheTab,
     CloseForSure(TabId),
     LeaveForSure,
@@ -532,6 +533,7 @@ impl Terminals {
             }
 
             Message::There(there) => self.goes_there(there, desk),
+            Message::ThereOf(computer, there) => self.goes_to(computer, there, desk),
 
             Message::CloseTheTab => {
                 if self.own.is_in_front() {
@@ -932,6 +934,14 @@ impl App for Terminals {
 
     fn sign_of_tab(&self, _: TabId) -> Option<TabSign> {
         Some(TabSign::Icon(Icon::Terminal))
+    }
+
+    fn menu_of_tab(&self, tab: TabId) -> Vec<Vec<Entry<Message>>> {
+        view::menu_of_tab(self.computer_of(tab))
+    }
+
+    fn menu_of_new_tab(&self) -> Vec<Vec<Entry<Message>>> {
+        view::menu_of_new_tab(self.computers(), &self.own.now().terminal.keys)
     }
 
     fn can_give_away(&self, tab: TabId) -> bool {
