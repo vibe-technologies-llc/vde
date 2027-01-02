@@ -172,13 +172,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             self.on.border(rect, wear.line, radius, self.on.thin());
         }
 
-        let side = self
+        let stands = self
             .stands_as_a_side(rect)
-            .filter(|_| area.ground == Ground::Bar)
-            .map(|stands| SidePane { lies: rect, stands });
+            .filter(|_| area.ground == Ground::Bar);
 
-        if side.is_some() {
-            self.side = side;
+        if let Some(stands) = stands {
+            self.sides.keeps(SidePane { lies: rect, stands });
         } else if area.ground == Ground::Bar {
             let (thin, line) = (self.on.thin(), wear.line);
             let edge = Rect {

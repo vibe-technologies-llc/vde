@@ -39,6 +39,7 @@ use crate::{
 
 mod album;
 mod apart;
+mod between;
 mod dialogs;
 mod months;
 mod pads;

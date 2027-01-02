@@ -988,7 +988,7 @@ impl<A: App> Face<A> {
                 }
             }
 
-            (Some(_), _) if asks_for_a_menu => self.open_a_menu_at(who),
+            (Some(_), _) if asks_for_a_menu => self.open_a_menu_at(who, now),
 
             (
                 Some(
@@ -1023,7 +1023,9 @@ impl<A: App> Face<A> {
         }
     }
 
-    pub(super) fn open_a_menu_at(&mut self, who: u64) {
+    pub(super) fn open_a_menu_at(&mut self, who: u64, now: Instant) {
+        self.choose_what_the_menu_is_of(who, now);
+
         if let Some(tab) = self.tab_of(who) {
             self.open_the_menu_of_a_tab_by_keys(tab);
             return;

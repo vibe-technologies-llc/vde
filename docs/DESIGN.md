@@ -251,7 +251,7 @@ thin rails, and lie flat.
   the accent under it that glides along, the others `faint`; a strip over a whole page lies on a hairline. Nothing of this lies on a bar or in a box.
 - **Title bar and sidebar are one surface, and the page lies in it.** Both have the ground `bar`. The page is `ground` with a corner of 10 where the two meet, and its `line` runs along the top, round that
   corner and down, never broken off. `Element::framed` draws it, and so does an `Area` of `Ground::Bar` that stands at
-  the left from the title bar to the foot, or at the right from a toolbar to the foot: then the corner is at the right. An app draws no line of its own there.
+  the left from the title bar to the foot, or at the right from a toolbar to the foot: then the corner is at the right. Between two of them the page is round at both. An app draws no line of its own there.
 - **A sidebar begins right below the title bar.** The name of each part of it (`Element::heading_of_a_side`) stands 12 below what is above it and 5 above its rows, the first as well as
   those further down. With larger text its middle stays 20 below. So the first name is in line with the toolbar beside it, and nothing is empty above it. Where a field or a row is the first thing, it stands as far from the top as from the side.
 - **Entries of a sidebar lie close**, 34 each and 46 with a bar below the name. The chosen one is written in the accent on the accent at a fifth, no bolder than the others.

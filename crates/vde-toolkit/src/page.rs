@@ -60,7 +60,7 @@ use vde_words::common;
 use self::{
     afloat::Dropped,
     bars::{LANE, room_left_for_a_bar},
-    framed::{FACTS, Lead, ROOMY, SNUG, SidePane},
+    framed::{FACTS, Lead, ROOMY, SNUG, Sides},
     prompts::keeps_within_its_view,
     switches::{offers_of_a_choice, wide_of_pages},
     table::tall_of_the_heads,
@@ -401,6 +401,7 @@ pub struct Target<M> {
     pub takes: Option<Takes<M>>,
     pub keeps: Option<Keeps<M>>,
     pub opens: Option<M>,
+    pub chosen_by_its_menu: Option<M>,
     pub another: Option<M>,
     pub shuffled: Option<Turned<M, Shuffle>>,
     pub among: Option<Among>,
@@ -519,8 +520,9 @@ struct Pen<'a, 'b, M> {
     is_in_a_block: bool,
     lies_on: LiesOn,
     is_in_the_side_bar: bool,
-    side: Option<SidePane>,
     side_ends: Option<f32>,
+    is_chosen_by_its_menu: bool,
+    sides: Sides,
     holds: Vec<u64>,
     ticks: Vec<u64>,
     chosen_spots: Vec<u64>,
@@ -796,8 +798,9 @@ impl<M: Clone + 'static> Page<M> {
             is_in_a_block: false,
             lies_on: LiesOn::Anything,
             is_in_the_side_bar: false,
-            side: None,
             side_ends: None,
+            is_chosen_by_its_menu: false,
+            sides: Sides::default(),
             holds: Vec::new(),
             ticks: Vec::new(),
             chosen_spots: Vec::new(),
@@ -815,9 +818,7 @@ impl<M: Clone + 'static> Page<M> {
 
         pen.draw(root, whole, 0);
 
-        if let Some(side) = pen.side.take() {
-            pen.draw_the_edge_of_a_side(side, view);
-        }
+        pen.draw_the_edges_of_the_sides(view);
 
         let side_ends = pen.side_ends;
 
@@ -1011,6 +1012,7 @@ impl<M: Clone + 'static> Page<M> {
             takes: None,
             keeps: None,
             opens: None,
+            chosen_by_its_menu: None,
             another: None,
             shuffled: None,
             among: None,
@@ -1667,6 +1669,18 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 }
             }
 
+            Element::ChosenByItsMenu(means, inner) => {
+                let outer = std::mem::replace(&mut self.is_chosen_by_its_menu, true);
+                let from = self.targets.len();
+
+                self.draw(inner, rect, who);
+                self.is_chosen_by_its_menu = outer;
+
+                if let Some(target) = self.targets.get_mut(from) {
+                    target.chosen_by_its_menu = Some(means.clone());
+                }
+            }
+
             Element::Raises(leaf, inner) => {
                 let outer = self.raises.replace(*leaf);
 
@@ -2083,7 +2097,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             .marked
             .is_some_and(|marked| marked.is_outlined && marked.who == who);
 
-        if is_outlined && self.picks.is_none() {
+        if is_outlined && self.picks.is_none() && !self.is_chosen_by_its_menu {
             let edge = mixed(self.behind, self.on.wear.accent_ink, SEEN_BY);
             let thick = self.on.of(1.5).max(1.0);
 
@@ -2130,6 +2144,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             takes: None,
             keeps: None,
             opens: None,
+            chosen_by_its_menu: None,
             another: None,
             shuffled: None,
             among: None,
@@ -2939,6 +2954,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             takes: None,
             keeps: None,
             opens: None,
+            chosen_by_its_menu: None,
             another: None,
             shuffled: None,
             among: None,
@@ -4658,6 +4674,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Takes(_, inner)
         | Element::Keeps(_, inner)
         | Element::OpensWhenHeld(_, inner)
+        | Element::ChosenByItsMenu(_, inner)
         | Element::Zooms(_, inner)
         | Element::Dimmed(inner)
         | Element::AboutBeside(inner)
@@ -4903,6 +4920,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         | Element::Takes(_, inner)
         | Element::Keeps(_, inner)
         | Element::OpensWhenHeld(_, inner)
+        | Element::ChosenByItsMenu(_, inner)
         | Element::Zooms(_, inner)
         | Element::Dimmed(inner)
         | Element::AboutBeside(inner)
