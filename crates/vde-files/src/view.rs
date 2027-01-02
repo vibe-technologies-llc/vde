@@ -688,7 +688,9 @@ fn heads(files: &Files, side: Side) -> Element<Message> {
                 wide: Some(wide),
                 is_at_the_end: is_at_the_end(detail),
                 is_falling: falls(*sorted),
-                total: (detail == Detail::Size && !side.is_one_of_two).then(|| total.clone()),
+                total: (detail == Detail::Size && !side.is_one_of_two)
+                    .then(|| total.clone())
+                    .flatten(),
                 total_tone,
                 means: sorts(*sorted),
                 resized: Some(Rc::new(move |wide| {
@@ -714,7 +716,7 @@ fn heads(files: &Files, side: Side) -> Element<Message> {
     )
 }
 
-fn total_of(seen: &Seen) -> (String, Tone) {
+fn total_of(seen: &Seen) -> (Option<String>, Tone) {
     let of_files: Vec<u64> = seen
         .listing
         .chosen_entries()
@@ -723,14 +725,11 @@ fn total_of(seen: &Seen) -> (String, Tone) {
         .collect();
 
     if of_files.is_empty() {
-        let told = match seen.listing.size {
-            0 => String::new(),
-            whole => sized(whole),
-        };
+        let whole = seen.listing.size;
 
-        (told, Tone::Plain)
+        ((whole > 0).then(|| sized(whole)), Tone::Plain)
     } else {
-        (sized(of_files.iter().sum()), Tone::Accent)
+        (Some(sized(of_files.iter().sum())), Tone::Accent)
     }
 }
 

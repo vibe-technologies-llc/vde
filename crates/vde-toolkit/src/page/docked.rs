@@ -419,7 +419,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         Coming {
             is_held: self.is_held_in_place(),
-            ..coming.at((slot.x, slot.y))
+            ..coming.at((slot.x, slot.y - self.lies_from))
         }
     }
 

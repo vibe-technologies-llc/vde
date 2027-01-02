@@ -712,23 +712,24 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             let wear = *self.on.wear;
             let radius = self.on.of(RADIUS);
             let can_be_pressed = !matches!(deed, Deed::Nothing);
+            let entry = named((who, &spot.text));
             let chosen = mixed(self.behind, wear.accent, 0.2);
 
             let rest = if spot.is_chosen { chosen } else { self.behind };
 
             let behind = if spot.is_chosen && self.has_one_mark() {
-                let ground = self.behind;
-
-                self.lay_the_mark(named(&spot.text), (whole, chosen, radius), |pen| {
-                    pen.light(who, whole, (ground, ground), radius, can_be_pressed);
-                });
+                self.mark_if_chosen(entry, (whole, chosen, radius), true);
+                self.outline_if_marked(who, whole, radius);
                 chosen
             } else {
                 if spot.is_chosen {
                     self.on.fill(whole, chosen, radius);
                 }
 
-                self.light(who, whole, (rest, rest), radius, can_be_pressed)
+                let behind = self.light(who, whole, (rest, rest), radius, can_be_pressed);
+
+                self.mark_if_chosen(entry, (whole, chosen, radius), spot.is_chosen);
+                behind
             };
 
             let aside = self.on.of(ASIDE);

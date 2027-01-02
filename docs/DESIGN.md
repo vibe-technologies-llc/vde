@@ -120,7 +120,7 @@ Lengths are in logical pixels at a scale of 1.
 | A row that folds open, a part below it | 52, 42 |
 | A toolbar under the title bar | 40 |
 | The heading of a part of a sidebar: above, its line, below | 12, 16, 5 |
-| The heads of a list, with a total below the names | 28, 46 |
+| The heads of a list, with a total below the names where there is one | 28, 46 |
 | The name of a page with its commands (`PageHead`) | 54 |
 | From the edge of a page to its name, and from the words of the last command or the last number to the other edge | 16, 16 to 20 |
 | Around what stands at the top of a sidebar, where it is no heading | 10 |
@@ -462,7 +462,8 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
   control).
 - **Another entry of a sidebar comes a short way** (`Element::entry_of`): the old page is gone in the first picture, and the new one glides the last 24 into place, from below when it is further down
   the list and from above when it is further up, in full strength from the first picture. A whole page height would rush every line past the eye for what is one step in a list. The
-  mark in the sidebar glides to the entry (`Element::with_one_mark` around what lies on the ground of the sidebar). An entry that is moved takes its mark along at once.
+  entry in the sidebar is marked at once where it is, and the mark of the former one fades in two or three pictures (`Element::with_one_mark` around what lies on the ground of the
+  sidebar). Nothing slides from one row to another, and a row held down is tinted towards the mark, not darkened.
 - **What both pages have stands still.** A head that is the same on both lies outside of the strip, and so do the tabs themselves. A page that is opened from another and has a way back, such as
   the health of a drive, brings a head of its own.
 - **Pressed in the middle, a strip goes on from where it is**, without a jump and without waiting for the first movement. What is pressed on the new page counts from the first picture. In Calm
@@ -512,8 +513,9 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - What comes among others waits for the room it needs, and what goes is gone before the others close over it: words never lie on words.
 - The tab that is shown lies over all others while it moves.
 - **The tab that is shown is part of the page.** It has the ground of the page and no line between them: the line of 1 along the page runs up around the tab, over corners of 8 and two feet of
-  8, and glides with it (`Moving::OpenTab`). Tabs begin 5 below the edge of the window, and beside a sidebar where the page begins, so that the line of the sidebar runs straight up into the first;
-  above the sidebar stands the name of the app. The others have no ground, only a line of 14 between two that rest. Pointed at, one has 7 % of the text, 3 within its edges.
+  8, and glides with it (`Moving::OpenTab`). Tabs begin 4 below the edge of the window, and beside a sidebar where the page begins, so that the line of the sidebar runs straight up into the first;
+  above the sidebar stands the name of the app. The others have no ground, only a line of 14 between two that rest. Pointed at, one has 7 % of the text, 5 from its sides and 4 from its top and the page, so that
+  the cross in it has 3 on every side.
 - The shown tab is open, 150 to 220 wide, and every other is folded towards its icon, 30 to 168 wide and all alike. No name decides a width, and the sum
   of the widths stays when another tab is shown, so the pressed tab stays under the pointer.
 - A name that does not fit fades out over 16 and is told in full below the bar. It never ends in "…", so nothing changes while a tab opens.

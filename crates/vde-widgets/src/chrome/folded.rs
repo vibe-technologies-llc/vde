@@ -10,7 +10,7 @@ use crate::{
     Tabs, Tint, draw_the_panes_of, mixed, named,
 };
 
-const ABOVE: f32 = 5.0;
+const ABOVE: f32 = 4.0;
 const NARROWEST: f32 = 30.0;
 const WIDEST: f32 = 168.0;
 const CORNER: f32 = 8.0;
@@ -29,7 +29,8 @@ const FADES_OVER: f32 = 16.0;
 const HOVER: f32 = 0.07;
 const LANDING: f32 = 0.2;
 const WITHIN_ITS_TAB: f32 = 3.0;
-const ABOVE_THE_PAGE: f32 = 5.0;
+const BESIDE_THE_LIT: f32 = 5.0;
+const ABOVE_THE_LIT: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Kept {
@@ -638,10 +639,14 @@ fn draw_a_face(
 
     let over = mixed(wear.bar, wear.text, HOVER);
     let ground = seen.ground(&wear);
-    let lit = Rect {
-        height: rect.height - on.of(WITHIN_ITS_TAB + ABOVE_THE_PAGE),
-        ..rect.inset(on.of(WITHIN_ITS_TAB))
-    };
+    let (beside, above) = (on.of(BESIDE_THE_LIT), on.of(ABOVE_THE_LIT).round());
+
+    let lit = Rect::new(
+        rect.x + beside,
+        rect.y + above,
+        rect.width - 2.0 * beside,
+        rect.height - 2.0 * above,
+    );
 
     let (behind, colour) = match (is_open, is_pointed) {
         (true, _) => (ground, wear.text),

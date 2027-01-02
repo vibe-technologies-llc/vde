@@ -26,6 +26,7 @@ const BESIDE_LONE_MAIN_WORDS: f32 = 14.0;
 const BETWEEN_SIGN_AND_WORDS: f32 = 8.0;
 const STEP_OF_A_ZOOM: f32 = 28.0;
 const SHARE_OF_A_ZOOM: f32 = 52.0;
+const CHOSEN: f32 = 0.28;
 
 impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_bar_of_buttons(&mut self, all: &[Element<M>], rect: Rect, who: u64) {
@@ -81,7 +82,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 wear.on_accent,
             )
         } else if button.is_chosen {
-            let chosen = mixed(wear.bar, wear.accent, 0.28);
+            let chosen = mixed(wear.bar, wear.accent, CHOSEN);
 
             (chosen, chosen, mixed(wear.accent, wear.text, 0.55))
         } else {
@@ -90,19 +91,22 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         let ink = if can_be_pressed { ink } else { wear.dim };
 
-        let behind = if button.is_chosen && self.has_one_mark() {
-            let ground = self.behind;
+        let entry = named((who, &button.text));
+        let marked = mixed(wear.bar, wear.accent, CHOSEN);
 
-            self.lay_the_mark(named(&button.text), (rect, rest, radius), |pen| {
-                pen.light(who, rect, (ground, wear.lifted), radius, can_be_pressed);
-            });
+        let behind = if button.is_chosen && self.has_one_mark() {
+            self.mark_if_chosen(entry, (rect, marked, radius), true);
+            self.outline_if_marked(who, rect, radius);
             rest
         } else {
             if rest != self.behind {
                 self.on.fill(rect, rest, radius);
             }
 
-            self.light(who, rect, (rest, over), radius, can_be_pressed)
+            let behind = self.light(who, rect, (rest, over), radius, can_be_pressed);
+
+            self.mark_if_chosen(entry, (rect, marked, radius), button.is_chosen);
+            behind
         };
 
         if let Some(colour) = button.swatch {

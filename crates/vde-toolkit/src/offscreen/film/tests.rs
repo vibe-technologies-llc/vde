@@ -247,17 +247,17 @@ fn another_entry_comes_a_short_way_from_where_it_lies_in_the_list_and_alone() {
 }
 
 #[test]
-fn the_mark_of_a_list_glides_to_another_entry_and_goes_with_an_entry_that_is_moved() {
+fn another_entry_of_a_list_is_marked_at_once_and_the_mark_of_the_former_one_fades_where_it_is() {
     let (mut window, mut film) = opened();
     let wear = window.face.wears();
     let chosen = mixed(wear.ground, wear.accent, 0.2);
 
-    let marks = |shapes: &[Shape]| -> Vec<Rect> {
+    let marks = |shapes: &[Shape]| -> Vec<(Rect, f32)> {
         shapes
             .iter()
             .filter_map(|shape| match shape {
                 Shape::Fill { rect, tint, .. } if tint.colour == chosen && rect.width > 400.0 => {
-                    Some(*rect)
+                    Some((*rect, tint.opacity))
                 }
 
                 _ => None,
@@ -268,14 +268,17 @@ fn the_mark_of_a_list_glides_to_another_entry_and_goes_with_an_entry_that_is_mov
 
     window.says(Said::Enters(2));
 
-    let between = marks(&window.goes_on(&mut film, 3 * A_MOMENT).0);
+    let at_once = marks(&window.goes_on(&mut film, A_MOMENT).0);
     let last = marks(&window.goes_on(&mut film, LONG).0);
 
-    for all in [&first, &between, &last] {
-        assert_eq!(all.len(), 1, "{all:?}");
-    }
+    let [(before, faded), (after, full)] = at_once[..] else {
+        panic!("{at_once:?}");
+    };
 
-    assert!(first[0].y < between[0].y && between[0].y < last[0].y);
+    assert_eq!((first.len(), last.len()), (1, 1));
+    assert_eq!((before, after), (first[0].0, last[0].0));
+    assert!(faded < 1.0);
+    assert_eq!(full, 1.0);
 
     window.says(Said::Reorders);
 

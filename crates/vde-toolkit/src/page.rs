@@ -561,7 +561,7 @@ struct Pen<'a, 'b, M> {
     main: Option<u64>,
     prompt: Option<Rect>,
     afloat: Vec<Rect>,
-    mark: Option<strips::Mark>,
+    mark: Option<u64>,
     card: Option<Rect>,
     joined: Option<Joined>,
     model: Option<Rect>,
@@ -2299,7 +2299,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let wear = *self.on.wear;
         let over = seen_over(rest, over, &wear);
 
-        let pushed = pressed(over, &wear);
+        let pushed = self.pushed(over);
 
         let touch = if can_be_pressed {
             self.touch_of(who, rect)
@@ -3198,8 +3198,18 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.ring(who, rect);
     }
 
+    fn pushed(&self, over: Rgb) -> Rgb {
+        const TOWARDS_THE_MARK: f32 = 0.12;
+
+        if self.has_one_mark() {
+            mixed(over, self.on.wear.accent, TOWARDS_THE_MARK)
+        } else {
+            pressed(over, self.on.wear)
+        }
+    }
+
     fn press(&mut self, who: u64, rect: Rect, over: Rgb, radius: f32, is_held: bool) {
-        let colour = pressed(over, self.on.wear);
+        let colour = self.pushed(over);
 
         self.on
             .glow(("pressed", who), rect, colour, radius, is_held);

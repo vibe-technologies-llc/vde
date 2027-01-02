@@ -169,15 +169,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             rect
         };
 
-        let behind = if area.is_chosen && self.has_one_mark() {
-            let ground = ground_of(area.ground, &wear, self.behind);
-            let over = mixed(ground, wear.text, 0.07);
+        let marked = mixed(wear.ground, wear.accent, 0.2);
 
-            self.lay_the_mark(who, (filled, rest, radius), |pen| {
-                if can_be_pressed {
-                    pen.light(who, filled, (ground, over), radius, true);
-                }
-            });
+        let behind = if area.is_chosen && self.has_one_mark() {
+            self.mark_if_chosen(who, (filled, marked, radius), true);
+            self.outline_if_marked(who, filled, radius);
             rest
         } else {
             let is_filled = area.ground != Ground::Unfolded
@@ -187,11 +183,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 self.on.fill(filled, rest, radius);
             }
 
-            if can_be_pressed {
+            let behind = if can_be_pressed {
                 self.light(who, filled, (rest, over), radius, true)
             } else {
                 rest
-            }
+            };
+
+            self.mark_if_chosen(who, (filled, marked, radius), area.is_chosen);
+            behind
         };
 
         let edge_of_the_line = match area.ground {
