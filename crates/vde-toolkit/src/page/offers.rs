@@ -1,21 +1,13 @@
 use vde_core::Rgb;
-use vde_widgets::{Along, Glider, Icon, Ink, Measure, Rect, Size, Touch, mixed, named, options_in};
+use vde_widgets::{Icon, Ink, Measure, Rect, Size, Touch, mixed, named};
 
-use super::{ASIDE, CHOSEN_SHARE, Deed, LANE, Pen, RADIUS, line_height};
-use crate::{
-    element::{Choice, DropDown, Offers, Said, Setting},
-    heard::Label,
-};
+use super::{ASIDE, Deed, LANE, Pen, RADIUS, line_height};
+use crate::element::{DropDown, Offers, Said, Setting};
 
-pub const SWITCHER: f32 = 30.0;
 pub const DROP_DOWN: f32 = 196.0;
 pub const TALL_DROP_DOWN: f32 = 34.0;
 
-const AROUND_THE_TABS: f32 = 2.0;
-const SEEN_BY: f32 = 0.45;
-const BETWEEN_TABS: f32 = 2.0;
 const ROUND_A_TAB: f32 = 6.0;
-const ROUND_THE_TABS: f32 = 8.0;
 const PICTURE: f32 = 18.0;
 const AFTER_THE_PICTURE: f32 = 8.0;
 const CHEVRON: f32 = 13.0;
@@ -28,77 +20,7 @@ const BUTTON_SIGN: f32 = 16.0;
 const BEFORE_THE_BUTTON: f32 = 10.0;
 const SAID_SHARE: f32 = 0.65;
 
-impl<M: Clone> Pen<'_, '_, M> {
-    pub(super) fn draw_the_switcher(
-        &mut self,
-        choices: &[Choice<M>],
-        chosen: Option<usize>,
-        rect: Rect,
-        who: u64,
-    ) {
-        let wear = *self.on.wear;
-        let track = if self.behind == wear.raised {
-            wear.ground
-        } else {
-            mixed(self.behind, wear.lifted, SEEN_BY)
-        };
-
-        let tint = mixed(track, wear.accent, CHOSEN_SHARE);
-
-        let within = rect.inset(self.on.of(AROUND_THE_TABS));
-        let radius = self.on.of(ROUND_A_TAB);
-        let apart = self.on.of(BETWEEN_TABS) / 2.0;
-
-        self.on.fill(rect, track, self.on.of(ROUND_THE_TABS));
-
-        let parts: Vec<Rect> = options_in(choices.len(), within)
-            .into_iter()
-            .map(|part| Rect {
-                x: part.x + apart,
-                width: (part.width - 2.0 * apart).max(0.0),
-                ..part
-            })
-            .collect();
-
-        for (place, (choice, &shown)) in choices.iter().zip(&parts).enumerate() {
-            let touch = if chosen == Some(place) {
-                Touch::Rest
-            } else {
-                self.touch_of_a_part(who, shown)
-            };
-            let behind =
-                self.light_a_part((who, place), shown, (track, wear.lifted), radius, touch);
-            let ink = Ink::of(mixed(wear.text, wear.faint, SAID_SHARE), behind);
-
-            self.on.middle(shown, &choice.text, ink);
-        }
-
-        if let Some(chosen) = chosen {
-            let marked = Glider::Of(who);
-
-            self.on
-                .gliding(marked, Along::Across, parts[chosen], tint, radius);
-            self.on.on_what_glides(marked, |on| {
-                for (choice, part) in choices.iter().zip(parts) {
-                    on.middle(part, &choice.text, Ink::of(wear.accent_ink, tint).bold());
-                }
-            });
-        }
-
-        self.call(who, || {
-            Label::default().of_choices(choices.iter().map(|choice| choice.text.as_str()))
-        });
-
-        let deed = Deed::Choose {
-            means: choices.iter().map(|choice| choice.means.clone()).collect(),
-            chosen,
-            parts: options_in(choices.len(), within),
-        };
-
-        self.target(who, rect, deed, None);
-        self.ring(who, rect);
-    }
-
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_the_drop_down(&mut self, offers: &Offers<M>, rect: Rect, who: u64) {
         let wear = *self.on.wear;
         let radius = self.on.of(RADIUS + 1.0);
@@ -355,7 +277,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         let wear = *self.on.wear;
         let half = (rect.height / 2.0).round();
         let nearer = self.on.of(3.0);
-        let at = self.room_of_the_control((who, control), ("", ""), false, rect);
+        let at = self.room_of_the_control((who, control), "", rect);
 
         self.on.left(
             Rect {
@@ -379,10 +301,6 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.draw_the_word(about, below, named((who, "offering")));
         self.draw_the_control((name, control), at, rect, who);
     }
-}
-
-pub fn tall_of_the_switcher(measure: &Measure) -> f32 {
-    measure.of(SWITCHER).max(measure.plain.height)
 }
 
 pub fn wide_of_said<M>(said: &Said<M>, measure: &Measure) -> f32 {

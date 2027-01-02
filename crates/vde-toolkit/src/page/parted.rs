@@ -8,7 +8,7 @@ const OF_ALL: f32 = 0.435;
 const FOOT: f32 = 42.0;
 const RADIUS_OF_THE_CARD: f32 = 12.0;
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_the_parted(&mut self, parted: &Parted<M>, rect: Rect, who: u64) {
         let thin = self.on.thin();
         let high = tall(&parted.head, rect.width, self.on.measure).round();

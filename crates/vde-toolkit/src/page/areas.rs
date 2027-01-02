@@ -53,7 +53,7 @@ fn ground_of(ground: Ground, wear: &Wear, behind: Rgb) -> Rgb {
     }
 }
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_an_area(&mut self, area: &Area<M>, rect: Rect) {
         const BELOW: f32 = 16.0;
 

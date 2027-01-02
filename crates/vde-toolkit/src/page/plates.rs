@@ -18,7 +18,7 @@ const PICTURE: f32 = 26.0;
 const SWITCH: (f32, f32) = (42.0, 24.0);
 const PRESS: f32 = 30.0;
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_plate(&mut self, plate: &Plate<M>, rect: Rect, who: u64) {
         let deed = match &plate.end {
             End::Switch(_, means) | End::Turning(_, means) => Deed::Say(means.clone()),

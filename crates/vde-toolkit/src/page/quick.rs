@@ -66,7 +66,7 @@ impl Paints {
     }
 }
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_quick(&mut self, quick: &Quick<M>, rect: Rect, who: u64) {
         match quick {
             Quick::Pairs(all) => self.draw_the_pairs(all, rect, who),
@@ -1402,7 +1402,7 @@ impl<M: Clone> Pen<'_, '_, M> {
     }
 }
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     fn draw_an_unlock(&mut self, unlock: &Unlock<M>, rect: Rect, who: u64) {
         const ARROW: f32 = 26.0;
         const SIGN: f32 = 14.0;

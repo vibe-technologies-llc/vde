@@ -10,7 +10,7 @@ use crate::{
 const CELL: f32 = 24.0;
 const AFTER_THE_WORDS: f32 = 6.0;
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_tick(&mut self, tick: &Tick<M>, rect: Rect, who: u64) {
         const POINTED: f32 = 0.07;
         const HELD: f32 = 0.13;

@@ -67,7 +67,7 @@ impl<M> From<Dialog<M>> for Front<M> {
     }
 }
 
-impl<M: Clone> Front<M> {
+impl<M: Clone + 'static> Front<M> {
     fn asking(question: &Question<M>, title: String) -> Self {
         const WIDE: f32 = 460.0;
 

@@ -124,7 +124,7 @@ impl Facing {
     }
 }
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_pile(&mut self, pile: &Pile<M>, rect: Rect, who: u64) {
         let Pile {
             lies,

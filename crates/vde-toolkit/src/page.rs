@@ -28,6 +28,7 @@ mod sights;
 mod stepped;
 mod strips;
 mod swatches;
+mod switches;
 mod table;
 mod ticks;
 mod tools;
@@ -46,10 +47,9 @@ use vde_render::PlacedCells;
 use vde_theme::Wear;
 use vde_widgets::{
     Answer, Coming, Entrance, Entry, Glider, GrowsFrom, Icon, Ink, Measure, Moving, Number, Rect,
-    SecretField, Size, Sketch, Style, TextField, Tint, Touch, Wrapping, draw_a_touched_choice,
-    draw_a_touched_sign_before, draw_a_touched_slider, draw_a_touched_switch, draw_bound,
-    draw_field, draw_secret_field, mixed, named, options_in, track_of, wide_while_waiting,
-    width_of_chords,
+    SecretField, Size, Sketch, Style, TextField, Tint, Touch, Wrapping, draw_a_touched_sign_before,
+    draw_a_touched_slider, draw_a_touched_switch, draw_bound, draw_field, draw_secret_field, mixed,
+    named, track_of, wide_while_waiting, width_of_chords,
 };
 
 use self::{
@@ -57,6 +57,7 @@ use self::{
     bars::{LANE, room_left_for_a_bar},
     framed::{FACTS, Lead, ROOMY, SNUG, SidePane},
     prompts::keeps_within_its_view,
+    switches::{menu_of_a_choice, wide_of_pages},
 };
 pub use self::{
     areas::{ground_of_what_is_opened, who_of_an_area},
@@ -76,9 +77,9 @@ use crate::{
     dock::THE_PARTS,
     editor::{Board, KeptRows, Viewports},
     element::{
-        Before, Brought, Button, Cell, Choice, Crumb, Drawn, Drops, Element, Item, Keeps, Many,
-        Menus, Offers, SecretTyping, Setting, Shuffle, Sign, Steer, Stroke, Takes, Text, Tone,
-        Turned, TypedBy, Typing, Way, Words, Written, Zoom,
+        Before, Brought, Button, Cell, Crumb, Drawn, Drops, Element, Item, Keeps, Many, Menus,
+        Offers, SecretTyping, Setting, Shuffle, Sign, Steer, Stroke, Takes, Text, Tone, Turned,
+        TypedBy, Typing, Way, Words, Written, Zoom,
     },
     face::Band,
     grid::LaidGrid,
@@ -86,6 +87,7 @@ use crate::{
     news::{Lift, Pile},
     picking::{Gives, Listed},
     previews::Peek,
+    words,
 };
 
 pub const AROUND: f32 = 16.0;
@@ -103,7 +105,6 @@ const PICTURE: f32 = 20.0;
 const ASIDE: f32 = 11.0;
 const ASIDE_IN_A_SIGN: f32 = 7.0;
 const BEFORE_THE_TEXT: f32 = 6.0;
-const CHOICE: f32 = 24.0;
 const RADIUS: f32 = 7.0;
 const GIVES_WAY_FOR: f32 = 0.06;
 const UNDO: f32 = 22.0;
@@ -111,7 +112,6 @@ const SWITCH: (f32, f32) = (42.0, 24.0);
 const WORKING: f32 = 14.0;
 const BEFORE_THE_SWITCH: f32 = 10.0;
 const ICON_OPTION: f32 = 42.0;
-const SEGMENTED: f32 = 28.0;
 const NARROWEST_DROP: f32 = 150.0;
 const LEAD: f32 = 16.0;
 const AFTER_THE_LEAD: f32 = 8.0;
@@ -657,7 +657,7 @@ impl<M> Target<M> {
     }
 }
 
-impl<M: Clone> Page<M> {
+impl<M: Clone + 'static> Page<M> {
     pub fn drawn(
         root: &Element<M>,
         view: Rect,
@@ -1259,7 +1259,7 @@ impl<M: Clone> Page<M> {
     }
 }
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     fn draw(&mut self, element: &Element<M>, rect: Rect, who: u64) {
         let is_grouped = self.hearing.is_some() && self.hears_what_is_drawn(element, rect, who);
 
@@ -1324,7 +1324,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             } => self.draw_offering(name, about, control, rect, who),
 
             Element::Switcher(choices, chosen) => {
-                self.draw_the_switcher(choices, *chosen, rect, who);
+                self.draw_the_pages(choices, *chosen, rect, who);
             }
 
             Element::Spot(spot) => self.draw_a_spot(spot, rect, who),
@@ -1373,7 +1373,10 @@ impl<M: Clone> Pen<'_, '_, M> {
                 self.draw_slider(number, slid, (rect, false), dim, who);
             }
 
-            Element::Choices(choices, chosen) => self.draw_choices(choices, *chosen, rect, who),
+            Element::Choices(choices, chosen) => {
+                self.draw_the_pages(choices, *chosen, rect, who);
+            }
+
             Element::Typing(typing) => self.draw_typing(typing, rect),
             Element::Secret(typing) => self.draw_secret(typing, rect),
             Element::Pill(typing) => self.draw_a_pill(typing, rect, who),
@@ -1783,7 +1786,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             }
 
             Element::Segmented(choices, chosen) => {
-                self.draw_segmented(choices, *chosen, rect, who);
+                self.draw_the_pages(choices, *chosen, rect, who);
             }
 
             Element::Footed(all) => self.draw_the_footed(all, rect, who),
@@ -3054,8 +3057,7 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             (told, at, rect.right())
         } else {
-            let at =
-                self.room_of_the_control((who, control), (name, about), before.is_some(), rect);
+            let at = self.room_of_the_control((who, control), name, rect);
 
             (rect, at, at.x)
         };
@@ -3113,8 +3115,7 @@ impl<M: Clone> Pen<'_, '_, M> {
     fn room_of_the_control(
         &self,
         (who, control): (u64, &Setting<M>),
-        (name, about): (&str, &str),
-        has_a_sign_before: bool,
+        name: &str,
         rect: Rect,
     ) -> Rect {
         let measure = self.on.measure;
@@ -3124,24 +3125,6 @@ impl<M: Clone> Pen<'_, '_, M> {
             wanted = wanted.max(wide_while_waiting(measure));
         }
 
-        if let Setting::Choice { options, .. } = control {
-            let names = options.iter().map(|(name, _)| name.as_str());
-            let least: f32 = widths_of_options(names, measure).iter().sum();
-            let told = measure
-                .width_of(name)
-                .max(measure.width_in(Size::Small, about))
-                .ceil();
-            let before = if has_a_sign_before {
-                measure.of(UNDO + BEFORE_THE_TEXT)
-            } else {
-                0.0
-            };
-
-            let left = rect.width - told - before - 2.0 * measure.of(ASIDE);
-
-            wanted = left.clamp(least.min(wanted), wanted);
-        }
-
         let room = match control {
             Setting::Said(_) | Setting::Offers(_) | Setting::Typed(_) if !name.is_empty() => {
                 let taken = self.on.measure.width_of(name).ceil() + self.on.of(ASIDE);
@@ -3149,7 +3132,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 (rect.width - taken).max(0.0)
             }
 
-            Setting::Drops { .. } if !name.is_empty() => {
+            Setting::Drops { .. } | Setting::Choice { .. } if !name.is_empty() => {
                 let beside = self.on.of(ASIDE + UNDO + BEFORE_THE_TEXT);
                 let taken = self.on.measure.width_of(name).ceil() + beside;
 
@@ -3160,6 +3143,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
 
         let is_filled = matches!(control, Setting::Drops { .. }) && name.is_empty();
+        let is_a_word = matches!(control, Setting::Drops { .. } | Setting::Choice { .. });
         let wide = if is_filled { room } else { wanted.min(room) };
         let tall = if is_filled && self.lies_in_a_card() {
             rect.height
@@ -3167,8 +3151,14 @@ impl<M: Clone> Pen<'_, '_, M> {
             tall
         };
 
+        let beyond = if is_a_word && !name.is_empty() {
+            self.on.of(ASIDE)
+        } else {
+            0.0
+        };
+
         Rect::new(
-            (rect.right() - wide).round(),
+            (rect.right() + beyond - wide).round(),
             (rect.y + (rect.height - tall) / 2.0).round(),
             wide,
             tall,
@@ -3213,26 +3203,11 @@ impl<M: Clone> Pen<'_, '_, M> {
             }
 
             Setting::Choice { options, chosen } => {
-                let names: Vec<&str> = options.iter().map(|(name, _)| name.as_str()).collect();
-                let parts = parts_of_a_choice(&names, at, self.on.measure);
-                let touched = self.touched_among(who, at, &parts);
+                let menu = menu_of_a_choice(options, *chosen);
 
-                draw_a_touched_choice(
-                    &key,
-                    (&names, *chosen),
-                    (at, &parts),
-                    touched,
-                    &style,
-                    self.on,
-                );
-
-                let deed = Deed::Choose {
-                    means: options.iter().map(|(_, means)| means.clone()).collect(),
-                    chosen: *chosen,
-                    parts,
-                };
-
-                (at, deed)
+                self.draw_what_drops((Lead::Nothing, chosen_of(options, *chosen)), true, at, who);
+                self.target(who, at, Deed::OpenTheMenu, Some(menu));
+                (Rect::default(), Deed::Nothing)
             }
 
             Setting::Slider { number, slid, .. } => {
@@ -3259,9 +3234,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 (at, deed)
             }
 
-            Setting::Icons { options, chosen } => {
-                (at, self.draw_icons(who, options, *chosen, at, &style))
-            }
+            Setting::Icons { options, chosen } => (at, self.draw_icons(who, options, *chosen, at)),
 
             Setting::Colours {
                 options,
@@ -3284,7 +3257,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                     Drops::Menu(_) | Drops::Leaf(_) => (Lead::Nothing, drops),
                 };
 
-                self.draw_what_drops((lead, text), at, who);
+                self.draw_what_drops((lead, text), !name.is_empty(), at, who);
 
                 if let Drops::Menu(menu) | Drops::Dotted(_, menu) = drops {
                     self.target(who, at, Deed::OpenTheMenu, Some(menu.clone()));
@@ -3400,14 +3373,6 @@ impl<M: Clone> Pen<'_, '_, M> {
         }
     }
 
-    fn touched_among(&self, who: u64, rect: Rect, parts: &[Rect]) -> Option<(usize, Touch)> {
-        let (x, y) = self.look.pointed.filter(|_| self.is_pointed(rect))?;
-
-        let place = parts.iter().position(|part| part.holds(x, y))?;
-
-        Some((place, self.touch_of_a_part(who, parts[place])))
-    }
-
     fn light_a_part(
         &mut self,
         (who, place): (u64, usize),
@@ -3475,52 +3440,6 @@ impl<M: Clone> Pen<'_, '_, M> {
         sign.x
     }
 
-    fn draw_segmented(
-        &mut self,
-        choices: &[Choice<M>],
-        chosen: Option<usize>,
-        rect: Rect,
-        who: u64,
-    ) {
-        let wear = *self.on.wear;
-        let style = Style {
-            ground: self.behind,
-            inset: wear.lifted,
-            ..Style::of(&wear, self.on.measure)
-        };
-        let names: Vec<&str> = choices.iter().map(|choice| choice.text.as_str()).collect();
-        let widest = widest_of_the_segmented(choices, self.on.measure);
-        let rect = Rect {
-            width: rect.width.min(widest),
-            ..rect
-        };
-
-        let parts = parts_of_a_choice(&names, rect, self.on.measure);
-        let touched = self.touched_among(who, rect, &parts);
-
-        draw_a_touched_choice(
-            &who.to_string(),
-            (&names, chosen),
-            (rect, &parts),
-            touched,
-            &style,
-            self.on,
-        );
-
-        self.ring(who, rect);
-        self.call(who, || Label::default().of_choices(names.iter().copied()));
-        self.target(
-            who,
-            rect,
-            Deed::Choose {
-                means: choices.iter().map(|choice| choice.means.clone()).collect(),
-                chosen,
-                parts,
-            },
-            None,
-        );
-    }
-
     fn draw_slider(
         &mut self,
         number: &Number,
@@ -3557,55 +3476,6 @@ impl<M: Clone> Pen<'_, '_, M> {
         );
         self.ring(who, rect);
         self.target(who, rect, deed, None);
-    }
-
-    fn draw_choices(&mut self, choices: &[Choice<M>], chosen: Option<usize>, rect: Rect, who: u64) {
-        let radius = self.on.of(RADIUS);
-        let wear = *self.on.wear;
-        let tint = mixed(self.behind, wear.accent, CHOSEN_SHARE);
-        let apart = self.on.of(1.0);
-
-        for (place, (choice, part)) in choices
-            .iter()
-            .zip(options_in(choices.len(), rect))
-            .enumerate()
-        {
-            let is_chosen = chosen == Some(place);
-            let touch = self.touch_of_a_part(who, part);
-
-            let part = part.inset(apart);
-
-            self.light_a_part(
-                (who, place),
-                part,
-                (self.behind, wear.raised),
-                radius,
-                if is_chosen { Touch::Rest } else { touch },
-            );
-            self.on
-                .glow(("chosen option", who, place), part, tint, radius, is_chosen);
-
-            let ink = if is_chosen {
-                Ink::of(wear.accent_ink, tint).bold()
-            } else {
-                Ink::of(self.colour_of(choice.tone), self.behind)
-            };
-
-            self.on.middle(part, &choice.text, ink.small());
-        }
-
-        self.call(who, || {
-            Label::default().of_choices(choices.iter().map(|choice| choice.text.as_str()))
-        });
-
-        let deed = Deed::Choose {
-            means: choices.iter().map(|choice| choice.means.clone()).collect(),
-            chosen,
-            parts: options_in(choices.len(), rect),
-        };
-
-        self.target(who, rect, deed, None);
-        self.ring(who, rect);
     }
 
     fn draw_told(&mut self, (name, about, lines): (&str, &str, &[String]), rect: Rect, until: f32) {
@@ -4185,33 +4055,6 @@ fn lines_of_several<M>(
     (per_line, per_line as f32 * widest)
 }
 
-fn parts_of_a_choice(names: &[&str], within: Rect, measure: &Measure) -> Vec<Rect> {
-    let widths = widths_of_options(names.iter().copied(), measure);
-    let spare = within.width - widths.iter().sum::<f32>();
-
-    if spare < 0.0 {
-        return options_in(names.len(), within);
-    }
-
-    let each = spare / names.len() as f32;
-    let mut left = within.x;
-
-    widths
-        .into_iter()
-        .map(|width| {
-            let from = left;
-
-            left += width + each;
-
-            Rect {
-                x: from.round(),
-                width: left.round() - from.round(),
-                ..within
-            }
-        })
-        .collect()
-}
-
 fn is_below_its_name<M>(
     (name, about): (&str, &str),
     control: &Setting<M>,
@@ -4220,12 +4063,6 @@ fn is_below_its_name<M>(
 ) -> bool {
     let least = match control {
         Setting::Several { .. } | Setting::Colours { .. } => size_of(control, measure).0,
-
-        Setting::Choice { options, .. } => {
-            let names = options.iter().map(|(name, _)| name.as_str());
-
-            widths_of_options(names, measure).iter().sum()
-        }
 
         _ => return false,
     };
@@ -4315,6 +4152,12 @@ fn size_below<M>(control: &Setting<M>, width: f32, measure: &Measure) -> (f32, f
     }
 }
 
+fn chosen_of<M>(options: &[(String, M)], chosen: Option<usize>) -> &str {
+    chosen
+        .and_then(|chosen| options.get(chosen))
+        .map_or(words::custom_value(), |(name, _)| name.as_str())
+}
+
 fn size_of<M>(control: &Setting<M>, measure: &Measure) -> (f32, f32) {
     let tall = measure.of(CONTROL).max(measure.plain.height);
 
@@ -4328,10 +4171,10 @@ fn size_of<M>(control: &Setting<M>, measure: &Measure) -> (f32, f32) {
 
         Setting::Slider { .. } => (measure.of(230.0), tall),
 
-        Setting::Choice { options, .. } => {
-            let names = options.iter().map(|(name, _)| name.as_str());
+        Setting::Choice { options, chosen } => {
+            let text = chosen_of(options, *chosen);
 
-            (widths_of_options(names, measure).iter().sum(), tall)
+            (framed::wide_of_what_drops(text, 0.0, measure), tall)
         }
 
         Setting::Several { options } => {
@@ -4353,12 +4196,8 @@ fn size_of<M>(control: &Setting<M>, measure: &Measure) -> (f32, f32) {
                 Drops::Led(..) => measure.of(LEAD + AFTER_THE_LEAD),
                 Drops::Menu(_) | Drops::Dotted(..) | Drops::Leaf(_) => 0.0,
             };
-            let wanted = measure.width_of(text) + measure.of(5.0 * ASIDE) + lead;
 
-            (
-                wanted.clamp(measure.of(NARROWEST_DROP), measure.of(WIDEST_DROP)),
-                tall,
-            )
+            (framed::wide_of_what_drops(text, lead, measure), tall)
         }
 
         Setting::Press { text, .. } => (measure.width_of(text) + 2.0 * measure.of(16.0), tall),
@@ -4449,7 +4288,11 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         Element::Alone(_, side) => measure.of(*side),
         Element::Unfolds(..) => trees::wide_of_what_unfolds(measure),
         Element::Branch(..) | Element::Month(_) | Element::Pad(_) => f32::MAX,
-        Element::Choices(choices, _) => measure.of(CHOICE) * choices.len() as f32,
+
+        Element::Choices(choices, _) => {
+            wide_of_pages(choices.iter().map(|choice| choice.text.as_str()), measure)
+        }
+
         Element::Scrolled(_, inner) | Element::Low(.., inner) => wide(inner, measure),
 
         Element::Text(text) => measure.width_as(text.size, text.is_bold, &text.text),
@@ -4663,7 +4506,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
             tall(inner, within, measure) + around
         }
 
-        Element::Choices(..) => measure.of(CHOICE).max(measure.plain.height),
+        Element::Choices(..) => row(switches::TALL),
         Element::Folding(all) => folding::tall_of_the_folding(all, width, measure),
         Element::Gathering(all) => gathering::tall_of_the_gathering(all, width, measure),
 
@@ -4706,7 +4549,6 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Snug(all) => framed::tall_of_rows(all, SNUG, width, measure),
         Element::Properties(all) => framed::tall_of_rows(all, FACTS, width, measure),
         Element::Offering { .. } => tall_of_a_told_row(row(TOLD_ROW), measure),
-        Element::Switcher(..) => offers::tall_of_the_switcher(measure),
         Element::Spot(spot) => framed::tall_of_a_spot(spot, measure),
         Element::Shown(shown) => framed::tall_of_what_is_shown(shown, measure),
         Element::Sight(_) => sights::tall_of_a_sight(width, measure),
@@ -4855,7 +4697,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Greeting(greeting) => greeting::tall_of(greeting, width, measure),
         Element::Area(area) => areas::tall_of_an_area(area, width, measure),
         Element::Brought(_, inner) => tall(inner, width, measure),
-        Element::Segmented(..) => row(SEGMENTED),
+        Element::Segmented(..) | Element::Switcher(..) => row(switches::TALL),
         Element::Footed(all) => footed::tall_of_the_footed(all, width, measure),
 
         Element::Wrapped(most, least, all) => {
@@ -5108,24 +4950,16 @@ fn is_a_sign<M>(element: &Element<M>) -> bool {
     }
 }
 
-fn widest_of_the_segmented<M>(choices: &[Choice<M>], measure: &Measure) -> f32 {
-    const LOOSEST: f32 = 1.25;
-
-    let names = choices.iter().map(|choice| choice.text.as_str());
-    let wanted: f32 = widths_of_options(names, measure).iter().sum();
-
-    (wanted * LOOSEST).round()
-}
-
 fn most_of<M>(element: &Element<M>, measure: &Measure) -> Option<f32> {
     match element.bare() {
         Element::AtMost(most, inner) => {
             let most = measure.of(*most);
 
             Some(match inner.bare() {
-                Element::Segmented(choices, _) => {
-                    most.min(widest_of_the_segmented(choices, measure))
-                }
+                Element::Segmented(choices, _) => most.min(wide_of_pages(
+                    choices.iter().map(|choice| choice.text.as_str()),
+                    measure,
+                )),
 
                 _ => most,
             })
@@ -6062,37 +5896,29 @@ mod tests {
     }
 
     #[test]
-    fn options_are_as_wide_as_their_words_and_close_to_each_other() {
-        let widths = |about: &str| {
+    fn a_choice_is_one_word_that_ends_with_its_row_and_opens_a_menu() {
+        let wide = |chosen: usize| {
             let options = [("No", 0), ("When a window is near", 1), ("Yes", 2)]
                 .map(|(name, means)| (name.to_owned(), means));
             let row = Element::setting(
                 "Hide",
-                about,
+                "",
                 Setting::Choice {
                     options: options.to_vec(),
-                    chosen: Some(0),
+                    chosen: Some(chosen),
                 },
                 None,
             );
             let page = page_as_wide_as(&row, 760.0);
-            let Deed::Choose { parts, .. } = &page.targets[0].deed else {
-                panic!("nothing to choose from");
-            };
+            let target = &page.targets[0];
 
-            assert!(
-                parts
-                    .windows(2)
-                    .all(|pair| (pair[0].right() - pair[1].x).abs() < 0.1)
-            );
-            parts.iter().map(|part| part.width).collect::<Vec<_>>()
+            assert!(matches!(target.deed, Deed::OpenTheMenu));
+            assert_eq!(target.menu.as_ref().unwrap()().concat().len(), 3);
+            target.rect.width
         };
 
-        let roomy = widths("");
-        let tight = widths("It comes back at the edge of the screen");
-
-        assert_eq!(roomy, tight);
-        assert!(roomy[1] > 2.0 * roomy[0]);
+        assert!(wide(1) > 2.0 * wide(0));
+        assert!((wide(0) - wide(2)).abs() < 20.0);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use crate::element::Gathered;
 const APART: f32 = 8.0;
 const ROUND: f32 = 10.0;
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_the_gathering(&mut self, all: &[Gathered<M>], rect: Rect, who: u64) {
         let measure = self.on.measure;
         let apart = self.on.of(APART);

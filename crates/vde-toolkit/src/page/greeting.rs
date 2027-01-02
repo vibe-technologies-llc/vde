@@ -26,7 +26,7 @@ const BELOW_THE_FACE: f32 = 6.0;
 const STRIP: f32 = 58.0;
 const RISES_BY: f32 = 14.0;
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_greeting(&mut self, greeting: &Greeting<M>, rect: Rect, who: u64) {
         match greeting {
             Greeting::Hung(hung) => self.draw_what_hangs(hung, rect, who),

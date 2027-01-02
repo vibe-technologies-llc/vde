@@ -1,8 +1,8 @@
 use vde_aloud::{Node, Role, State};
 use vde_core::Rgb;
 use vde_widgets::{
-    Along, ChoiceBar, Glider, Icon, Ink, Measure, Moving, Rect, Size, Style, Tint, Touch, mixed,
-    named, options_in,
+    ChoiceBar, Glider, Icon, Ink, Measure, Moving, Rect, Size, Style, Tint, Touch, mixed, named,
+    options_in,
 };
 
 use super::{
@@ -33,6 +33,7 @@ const BELOW_THE_TRACK: f32 = 10.0;
 const SIGN: f32 = 18.0;
 const AROUND_THE_END: f32 = 24.0;
 const OVER_THE_ROW: f32 = 0.09;
+const CHEVRON: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Spacing {
@@ -75,7 +76,7 @@ pub const FACTS: Spacing = Spacing {
     is_ruled: false,
 };
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_the_frame(&mut self, frame: &Frame<M>, rect: Rect, who: u64) {
         let wear = *self.on.wear;
         let mut body = rect;
@@ -720,60 +721,6 @@ impl<M: Clone> Pen<'_, '_, M> {
         }
     }
 
-    pub(super) fn draw_icons(
-        &mut self,
-        who: u64,
-        options: &[(Icon, M)],
-        chosen: Option<usize>,
-        rect: Rect,
-        style: &Style,
-    ) -> Deed<M> {
-        let wear = *self.on.wear;
-        let parts = options_in(options.len(), rect);
-        let track = ChoiceBar::below(rect, style, self.on);
-
-        let key = who.to_string();
-
-        for (place, ((icon, _), part)) in options.iter().zip(&parts).enumerate() {
-            let touch = if chosen == Some(place) {
-                Touch::Rest
-            } else {
-                self.touch_of_a_part(who, *part)
-            };
-            let behind = track.lit((&key, place), *part, touch, self.on);
-            let ink = if touch == Touch::Rest {
-                wear.faint
-            } else {
-                wear.text
-            };
-
-            self.on.icon_within(*part, ICON, *icon, ink, behind);
-        }
-
-        if let Some(chosen) = chosen {
-            let thumb = Glider::Of(named(("thumb", key.as_str())));
-
-            self.on.gliding(
-                thumb,
-                Along::Across,
-                track.marked(parts[chosen]),
-                track.tint,
-                track.radius,
-            );
-            self.on.on_what_glides(thumb, |on| {
-                for ((icon, _), part) in options.iter().zip(parts) {
-                    on.icon_within(part, ICON, *icon, wear.accent_ink, track.tint);
-                }
-            });
-        }
-
-        Deed::Choose {
-            means: options.iter().map(|(_, means)| means.clone()).collect(),
-            chosen,
-            parts: options_in(options.len(), rect),
-        }
-    }
-
     pub(super) fn draw_several(&mut self, options: &[(String, bool, M)], rect: Rect, who: u64) {
         let wear = *self.on.wear;
         let style = Style {
@@ -826,8 +773,13 @@ impl<M: Clone> Pen<'_, '_, M> {
         }
     }
 
-    pub(super) fn draw_what_drops(&mut self, (lead, text): (Lead<'_>, &str), rect: Rect, who: u64) {
-        const CHEVRON: f32 = 12.0;
+    pub(super) fn draw_what_drops(
+        &mut self,
+        (lead, text): (Lead<'_>, &str),
+        is_quiet: bool,
+        rect: Rect,
+        who: u64,
+    ) {
         const DOT: f32 = 10.0;
         const AFTER_THE_DOT: f32 = 8.0;
 
@@ -835,12 +787,20 @@ impl<M: Clone> Pen<'_, '_, M> {
         let radius = self.on.of(RADIUS);
         let aside = self.on.of(ASIDE);
         let side = self.on.of(CHEVRON);
-        let is_a_well = self.lies_in_a_card();
+        let is_a_well = self.lies_in_a_card() && !is_quiet;
+        let over = mixed(self.behind, wear.text, OVER_THE_ROW);
 
-        let rest = if is_a_well { wear.ground } else { wear.lifted };
+        let rest = match (is_quiet, is_a_well) {
+            (true, _) if self.opened == Some(who) => over,
+            (true, _) => self.behind,
+            (false, true) => wear.ground,
+            (false, false) => wear.lifted,
+        };
         let lit = mixed(rest, wear.text, 0.07);
 
-        self.on.fill(rect, rest, radius);
+        if rest != self.behind {
+            self.on.fill(rect, rest, radius);
+        }
 
         let behind = self.light(who, rect, (rest, lit), radius, true);
 
@@ -895,6 +855,14 @@ impl<M: Clone> Pen<'_, '_, M> {
             Ink::of(wear.text, behind),
         );
     }
+}
+
+pub fn wide_of_what_drops(text: &str, lead: f32, measure: &Measure) -> f32 {
+    let around = measure.of(3.0 * super::ASIDE + CHEVRON);
+
+    (measure.width_of(text) + around + lead)
+        .min(measure.of(super::WIDEST_DROP))
+        .ceil()
 }
 
 fn tall_of_a_row<M>(element: &Element<M>, spacing: Spacing, width: f32, measure: &Measure) -> f32 {

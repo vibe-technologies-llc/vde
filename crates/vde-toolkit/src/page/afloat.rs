@@ -16,7 +16,7 @@ pub(super) struct Dropped<M> {
     inner: Element<M>,
 }
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_what_is_afloat(
         &mut self,
         afloat: &Afloat<M>,

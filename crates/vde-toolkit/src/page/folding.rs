@@ -32,7 +32,7 @@ struct Sides {
     is_beside: bool,
 }
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_the_folding(&mut self, all: &[Fold<M>], rect: Rect, who: u64) {
         if all.is_empty() {
             return;

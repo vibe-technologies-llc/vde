@@ -3,7 +3,7 @@ use vde_widgets::{Glider, Rect};
 use super::{Deed, PadAt, Pen};
 use crate::{element::Pad, heard::Label};
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_pad(&mut self, pad: &Pad<M>, rect: Rect, who: u64) {
         let island = self.on.island_within(rect);
 

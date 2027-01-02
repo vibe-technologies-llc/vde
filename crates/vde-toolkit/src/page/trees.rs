@@ -5,7 +5,7 @@ use crate::{element::Element, heard::Label, words};
 
 const WIDE: f32 = 18.0;
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_branch(&mut self, row: &Element<M>, rect: Rect, who: u64) {
         if let Some((list, _)) = self.picks {
             let menu = self

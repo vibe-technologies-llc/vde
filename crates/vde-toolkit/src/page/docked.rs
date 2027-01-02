@@ -227,7 +227,7 @@ impl Segment {
     }
 }
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_dock(&mut self, dock: &Dock<M>, rect: Rect) {
         let fit = Fit::of(dock.thick);
         let run = Run {

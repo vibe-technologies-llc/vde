@@ -7,7 +7,7 @@ use crate::{
     words,
 };
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_two_halves(&mut self, halves: &Halves<M>, rect: Rect, who: u64) {
         const COMES_FROM: f32 = 28.0;
 

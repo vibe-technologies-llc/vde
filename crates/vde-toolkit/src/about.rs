@@ -17,7 +17,7 @@ pub struct About {
 }
 
 impl About {
-    pub(crate) fn view<M: Clone>(&self) -> Element<M> {
+    pub(crate) fn view<M: Clone + 'static>(&self) -> Element<M> {
         let named = Element::stacked(vec![
             Element::Text(Text {
                 text: self.name.to_owned(),

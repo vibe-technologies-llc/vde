@@ -28,7 +28,7 @@ struct Worn {
     ink: Rgb,
 }
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_the_tools(&mut self, tools: &Tools<M>, rect: Rect, who: u64) {
         let between = self.on.of(BETWEEN);
         let square = self.on.of(SQUARE).round();
@@ -279,7 +279,7 @@ impl<M: Clone> Pen<'_, '_, M> {
     }
 }
 
-fn deed_of_a_tool<M: Clone>(tool: &Tool<M>) -> Deed<M> {
+fn deed_of_a_tool<M: Clone + 'static>(tool: &Tool<M>) -> Deed<M> {
     match (&tool.means, &tool.menu) {
         (Some(means), _) => Deed::Say(means.clone()),
         (None, Some(_)) => Deed::OpenTheMenu,

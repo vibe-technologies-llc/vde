@@ -12,7 +12,7 @@ use crate::{
 
 pub const TALL: f32 = 232.0;
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_month(&mut self, calendar: &Calendar<M>, rect: Rect, who: u64) {
         const GLIDES_BY: f32 = 14.0;
 

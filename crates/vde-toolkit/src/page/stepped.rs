@@ -25,7 +25,7 @@ impl TypedNumber {
     }
 }
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_the_stepper(&mut self, stepper: &Stepper<M>, rect: Rect, who: u64) {
         let wear = *self.on.wear;
         let radius = self.on.of(RADIUS);

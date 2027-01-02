@@ -24,7 +24,7 @@ const BETWEEN_SIGN_AND_WORDS: f32 = 8.0;
 const STEP_OF_A_ZOOM: f32 = 28.0;
 const SHARE_OF_A_ZOOM: f32 = 52.0;
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_bar_of_buttons(&mut self, all: &[Element<M>], rect: Rect, who: u64) {
         let wear = *self.on.wear;
         let radius = self.on.of(ROUND_OF_A_BAR);

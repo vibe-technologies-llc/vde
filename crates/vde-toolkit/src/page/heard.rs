@@ -11,7 +11,7 @@ use crate::{
     words,
 };
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn call(&mut self, who: u64, label: impl FnOnce() -> Label) {
         if let Some(hearing) = &mut self.hearing {
             hearing.labels.insert(who, label());
@@ -131,8 +131,8 @@ impl<M: Clone> Pen<'_, '_, M> {
                     Label::of(Role::Switch, name).about(about).turned(*is_on)
                 }),
 
-            Setting::Choice { options, .. } => self.call(who, || {
-                label().of_choices(options.iter().map(|(option, _)| option.as_str()))
+            Setting::Choice { options, chosen } => self.call(who, || {
+                Label::named(name).about(super::chosen_of(options, *chosen))
             }),
 
             Setting::Colours { options, .. } => self.call(who, || {

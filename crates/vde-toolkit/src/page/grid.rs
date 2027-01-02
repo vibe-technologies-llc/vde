@@ -7,7 +7,7 @@ use crate::{
     heard::Label,
 };
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_grid(&mut self, grid: &Grid<M>, rect: Rect) {
         let who = named(("grid", &grid.key));
         let letters = self.on.measure.cells_of(&grid.cells.lettered);

@@ -15,7 +15,7 @@ struct Places {
     parting: Option<Rect>,
 }
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_colours(
         &mut self,
         options: &[(Rgb, M)],

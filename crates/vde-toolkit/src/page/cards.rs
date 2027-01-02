@@ -28,7 +28,7 @@ pub const BESIDE_QUIET: f32 = 8.0;
 const ROUND_QUIET: f32 = 6.0;
 const ROUND_BARE: f32 = 8.0;
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_strip(&mut self, inner: &Element<M>, rect: Rect, who: u64) {
         let wear = *self.on.wear;
         let thin = self.on.thin();

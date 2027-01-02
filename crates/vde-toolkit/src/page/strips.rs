@@ -9,7 +9,7 @@ pub(super) struct Mark {
     lies_at: usize,
 }
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn side_it_comes_from(&mut self, who: u64, (place, page): (usize, u64)) -> Side {
         let turned = match self.look.turned.get(&who) {
             Some(before) if before.page == page => Turn { place, ..*before },

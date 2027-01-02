@@ -161,7 +161,7 @@ pub enum Voiced<M> {
 }
 
 pub trait App {
-    type Message: Clone;
+    type Message: Clone + 'static;
 
     fn title(&self) -> String;
 

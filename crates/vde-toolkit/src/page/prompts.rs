@@ -68,7 +68,7 @@ impl Foot {
     }
 }
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_the_prompt(&mut self, prompt: &Prompt<M>, rect: Rect, who: u64) {
         const SHADE: f32 = 22.0;
 

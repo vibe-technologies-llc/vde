@@ -11,7 +11,7 @@ const AFTER_THE_SIGN: f32 = 8.0;
 const SIGN: f32 = 20.0;
 const TALL_TO_WIDE: f32 = 0.625;
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_sight(&mut self, sight: &Sight<M>, rect: Rect, who: u64) {
         let deed = self.deed_of(sight.means.as_ref(), None);
 

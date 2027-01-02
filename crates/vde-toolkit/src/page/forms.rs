@@ -44,7 +44,7 @@ impl<'a, M> Written<'a, M> {
     }
 }
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_field_with_an_end(
         &mut self,
         end: &FieldEnd<M>,
@@ -247,7 +247,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 control,
                 ..
             } => (
-                self.room_of_the_control((who, control), (name, about), false, rect),
+                self.room_of_the_control((who, control), name, rect),
                 name.as_str(),
                 about.as_str(),
             ),

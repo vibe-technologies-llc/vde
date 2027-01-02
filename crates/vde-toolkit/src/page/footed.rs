@@ -22,7 +22,7 @@ const BEFORE_THE_CHIP_SIGN: f32 = 8.0;
 const AFTER_THE_CHIP_SIGN: f32 = 6.0;
 const AFTER_THE_CHIP: f32 = 10.0;
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_the_footed(&mut self, all: &[Footed<M>], rect: Rect, who: u64) {
         let cards = places_of(all, rect, self.on.measure);
         let lit = all.iter().position(|one| one.is_lit);

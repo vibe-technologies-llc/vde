@@ -218,7 +218,7 @@ fn halved_to(piece: &Piece, placed: Rect) -> Option<&vde_core::Picture> {
         .or_else(|| piece.halvings.first())
 }
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_canvas(&mut self, canvas: &Canvas<M>, rect: Rect, who: u64) {
         let seeing = self
             .look

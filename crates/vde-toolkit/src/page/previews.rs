@@ -14,7 +14,7 @@ const PRESS: f32 = 0.13;
 const IN_FRONT: f32 = 0.2;
 const BEFORE_THE_NAME: f32 = 8.0;
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_the_previews(&mut self, previews: &Previews<M>, rect: Rect) {
         match previews.spread() {
             Spread::Cards { share } => self.draw_the_cards_of_windows(previews, rect, share),

@@ -181,7 +181,7 @@ impl Line {
     }
 }
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_editor(&mut self, editor: &Editor<M>, rect: Rect) {
         let who = named(("editor", &editor.key));
         let is_code = editor.colouring.as_ref().is_some_and(|colouring| {

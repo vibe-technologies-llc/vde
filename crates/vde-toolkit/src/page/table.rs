@@ -12,7 +12,7 @@ use crate::{
 pub const NAME_LEAST: f32 = 180.0;
 pub const GRIP: f32 = 8.0;
 
-impl<M: Clone> Pen<'_, '_, M> {
+impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn chosen_colour(&self) -> Rgb {
         const CHOSEN: f32 = 0.18;
 
