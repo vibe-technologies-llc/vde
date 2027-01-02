@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell as Counted,
     env, fmt,
     hint::black_box,
     rc::Rc,
@@ -17,7 +18,7 @@ use vde_render::{
     Half, Onto, Renderer,
 };
 use vde_wayland::{Margins, Pointed, PointerButton, Shown};
-use vde_widgets::{Entry, Icon, Lettered, Mover, POINTS_OF_A_CELL, Stand};
+use vde_widgets::{Entry, Icon, Lettered, Measure, Mover, POINTS_OF_A_CELL, Shape, Stand, Tiles};
 
 use crate::{
     app::App,
@@ -65,6 +66,7 @@ struct Costed {
     document: Document,
     place: CellPlace,
     cells: Rc<Cells>,
+    views: Counted<usize>,
 }
 
 struct Camera {
@@ -211,6 +213,7 @@ impl Costed {
             document: Document::of(text.as_str().into(), Ending::default()),
             place: CellPlace::new(),
             cells: Rc::new(flooded(0)),
+            views: Counted::new(0),
         }
     }
 
@@ -387,6 +390,8 @@ impl App for Costed {
     }
 
     fn view(&self) -> Element<Said> {
+        self.views.update(|views| views + 1);
+
         if matches!(self.kind, Kind::Editor | Kind::Terminal) {
             return self.body();
         }
@@ -471,62 +476,17 @@ impl Camera {
 
     fn face(&self, kind: Kind) -> Face<Costed> {
         let settings = Settings::default();
-        let measure = Offscreen::<Costed>::measure_of(&self.renderer, &settings);
 
-        let mut face = Face::new(Costed::of(kind), &settings, Desk::default(), measure);
-
-        face.raises_menus = true;
-        face.fits(
-            Extent {
-                width: A_WINDOW.0,
-                height: A_WINDOW.1,
-                ..face.extent
-            },
-            None,
-        );
-        face.is_settled(&settings, Instant::now());
-        face
+        face_of(
+            kind,
+            Offscreen::<Costed>::measure_of(&self.renderer, &settings),
+        )
     }
 
     fn takes(&mut self, face: &mut Face<Costed>, now: Instant, took: &mut Took) {
-        let extent = face.extent;
-        let (window, size) = (extent.window(), extent.whole());
-        let is_raised = face.to_raise().is_some();
-
-        let shapes = if is_raised { &face.risen } else { &face.shapes };
         let tiles = face.tiles();
-
-        let picture = Picture {
-            shapes,
-            cells: &face.cells,
-            tiles: &tiles,
-            from: (window.x, window.y),
-            framed: Some(Framed {
-                window,
-                corner: extent.radius(),
-                shadow: extent.shadow(),
-            }),
-            size,
-            stand: Stand {
-                size: (window.width as u32, window.height as u32),
-                scale: extent.factor(),
-            },
-            grows_from: None,
-            is_still: false,
-            only_fades: false,
-            pace: 1.0,
-            shown: Shown {
-                serial: None,
-                width: extent.width,
-                height: extent.height,
-                margins: Margins::default(),
-                grip: 0,
-                scale: extent.scale,
-                is_opaque: false,
-                blur_radius: None,
-            },
-            seen_through: Some(SEEN_THROUGH),
-        };
+        let picture = picture_of(face, &tiles);
+        let size = picture.size;
 
         let made = measure(|| {
             let begun = Instant::now();
@@ -617,6 +577,61 @@ impl Camera {
 
         println!("{}", Row { name, took: &all });
         all
+    }
+}
+
+fn face_of(kind: Kind, measure: Measure) -> Face<Costed> {
+    let settings = Settings::default();
+    let mut face = Face::new(Costed::of(kind), &settings, Desk::default(), measure);
+
+    face.raises_menus = true;
+    face.fits(
+        Extent {
+            width: A_WINDOW.0,
+            height: A_WINDOW.1,
+            ..face.extent
+        },
+        None,
+    );
+    face.is_settled(&settings, Instant::now());
+    face
+}
+
+fn picture_of<'a>(face: &'a Face<Costed>, tiles: &'a Tiles) -> Picture<'a> {
+    let extent = face.extent;
+    let window = extent.window();
+    let is_raised = face.to_raise().is_some();
+
+    Picture {
+        shapes: if is_raised { &face.risen } else { &face.shapes },
+        cells: &face.cells,
+        tiles,
+        from: (window.x, window.y),
+        framed: Some(Framed {
+            window,
+            corner: extent.radius(),
+            shadow: extent.shadow(),
+        }),
+        size: extent.whole(),
+        stand: Stand {
+            size: (window.width as u32, window.height as u32),
+            scale: extent.factor(),
+        },
+        grows_from: None,
+        is_still: false,
+        only_fades: false,
+        pace: 1.0,
+        shown: Shown {
+            serial: None,
+            width: extent.width,
+            height: extent.height,
+            margins: Margins::default(),
+            grip: 0,
+            scale: extent.scale,
+            is_opaque: false,
+            blur_radius: None,
+        },
+        seen_through: Some(SEEN_THROUGH),
     }
 }
 
@@ -851,4 +866,79 @@ fn what_a_window_costs() {
             camera.costs(name, kind, happens);
         }
     }
+}
+
+#[test]
+fn a_window_in_which_nothing_happens_builds_nothing_and_wakes_nobody_up() {
+    for kind in [Kind::Settings, Kind::Table, Kind::Editor, Kind::Terminal] {
+        let mut face = face_of(kind, Measure::like(1.0, 8.0, 17.0));
+        let began = Instant::now();
+
+        face.settle(began);
+        face.is_seen();
+
+        let built = face.app.views.get();
+
+        for frames in 0..100 {
+            let now = began + frames * A_FRAME;
+
+            face.go_on(now);
+            face.settle(now);
+
+            assert!(!face.has_news(), "{kind:?}");
+            assert_eq!(face.until(now), None, "{kind:?}");
+        }
+
+        assert_eq!(face.app.views.get(), built, "{kind:?}");
+    }
+}
+
+#[test]
+fn a_pointer_that_stays_over_one_thing_has_no_page_built() {
+    let mut face = face_of(Kind::Settings, Measure::like(1.0, 8.0, 17.0));
+    let now = Instant::now();
+
+    moves_to(&mut face, 700.0, 300.0, now);
+    face.is_seen();
+
+    let built = face.app.views.get();
+
+    for nth in 0..100 {
+        moves_a_little(&mut face, nth, now);
+
+        assert!(!face.has_news());
+    }
+
+    assert_eq!(face.app.views.get(), built);
+}
+
+#[test]
+fn a_frame_of_a_movement_copies_none_of_the_words_of_its_page() {
+    let mut face = face_of(Kind::Settings, Measure::like(1.0, 8.0, 17.0));
+    let mut mover = Mover::default();
+    let now = Instant::now();
+
+    face.settle(now);
+
+    let tiles = face.tiles();
+    let picture = picture_of(&face, &tiles);
+    let texts = picture
+        .shapes
+        .iter()
+        .filter(|shape| matches!(shape, Shape::Text { .. }))
+        .count() as u64;
+
+    for frames in 1..3 {
+        staged(&mut mover, &picture, now + frames * A_FRAME);
+    }
+
+    let made = measure(|| {
+        black_box(staged(&mut mover, &picture, now + 3 * A_FRAME));
+    });
+
+    assert!(
+        texts > 50 && made.count_total < texts / 2,
+        "{texts} texts, {} allocations",
+        made.count_total
+    );
 }
