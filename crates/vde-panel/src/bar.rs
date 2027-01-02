@@ -23,7 +23,7 @@ use crate::{
     emblems::Arrow,
     faces::{Drawing, Known},
     is_upright,
-    menus::{Menu, entry, menu_of, menu_of_an_item},
+    menus::{Menu, NamedDesks, entry, menu_of, menu_of_an_item},
     missed, name_of,
     playing::music,
     stacks::Stack,
@@ -289,6 +289,13 @@ impl Panel {
         }
     }
 
+    pub fn named_desks(&self) -> NamedDesks {
+        NamedDesks {
+            count: self.desks.count,
+            names: Rc::clone(&self.names_of_desks),
+        }
+    }
+
     pub fn pager(&self, menu: Menus<Message>) -> Option<Docked<Message>> {
         let Desks {
             count,
@@ -436,7 +443,7 @@ impl Panel {
             percent: tally.percent.filter(|_| taskbar.apps.shows_progress),
             means,
             another: self.middle_click_of(stack, entry.as_ref()),
-            menu: Some(menu_of(stack.clone(), entry.clone(), self.desks.count)),
+            menu: Some(menu_of(stack.clone(), entry.clone(), self.named_desks())),
             shuffled,
         }
     }

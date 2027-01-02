@@ -54,8 +54,11 @@ impl Panel {
     }
 
     fn preview_of(&self, window: &OpenWindow, of_the_program: Option<Picture>) -> Preview<Message> {
-        let (of_the_menu, desks, keys) =
-            (window.clone(), self.desks.count, self.settings.keys.clone());
+        let (of_the_menu, desks, keys) = (
+            window.clone(),
+            self.named_desks(),
+            self.settings.keys.clone(),
+        );
 
         Preview {
             window: window.identifier.clone(),
@@ -67,7 +70,7 @@ impl Panel {
             brought: Message::Brought(window.clone()),
             closed: Message::Close(vec![window.clone()]),
             menu: Some(Rc::new(move || {
-                menu_of_a_window(&of_the_menu, desks, &keys)
+                menu_of_a_window(&of_the_menu, &desks, &keys)
             })),
         }
     }

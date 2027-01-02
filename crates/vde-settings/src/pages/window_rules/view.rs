@@ -9,6 +9,7 @@ use vde_toolkit::{
     Typing, Wide, in_a_card,
     widgets::{Entry, Icon, Number, Size},
 };
+use vde_words::common;
 
 use super::{
     ACROSS, Asked, CHOOSING, DOWN, Edit, HEIGHT, Id, MORE, NAMING, OPENING, Thing, WIDTH,
@@ -320,7 +321,7 @@ fn as_it_is(app: &SettingsApp, id: Id, ruled: &Ruled) -> Vec<Element<Message>> {
         && !Thing::Desktop.is_set(ruled)
     {
         chips.push(chip(
-            words::rules_now_desktop(number),
+            common::desktop_numbered(number),
             changed(id, move |rule| {
                 rule.ruled.desktop = Some(OnDesktop::One(number));
             }),
@@ -768,7 +769,7 @@ fn desktops(id: Id, desktop: Option<OnDesktop>, count: u32) -> Element<Message> 
     let name = Thing::Desktop.name();
     let all = (words::rules_desktop_all().to_owned(), OnDesktop::All);
     let options: Vec<(String, OnDesktop)> = (1..=count.max(1))
-        .map(|number| (words::rules_now_desktop(number), OnDesktop::One(number)))
+        .map(|number| (common::desktop_numbered(number), OnDesktop::One(number)))
         .chain([all])
         .collect();
     let chosen = options
@@ -786,7 +787,7 @@ fn desktops(id: Id, desktop: Option<OnDesktop>, count: u32) -> Element<Message> 
     }
 
     let text = match desktop {
-        Some(OnDesktop::One(number)) => words::rules_now_desktop(number),
+        Some(OnDesktop::One(number)) => common::desktop_numbered(number),
         _ => words::rules_desktop_all().to_owned(),
     };
     let options = options

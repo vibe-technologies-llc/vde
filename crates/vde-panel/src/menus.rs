@@ -14,6 +14,22 @@ use crate::{Message, said_of, stacks::Stack, words};
 
 pub type Menu = Vec<Vec<Entry<Message>>>;
 
+#[derive(Clone)]
+pub struct NamedDesks {
+    pub count: u32,
+    pub names: Rc<[String]>,
+}
+
+impl NamedDesks {
+    pub fn name_of(&self, desk: u32) -> String {
+        self.names
+            .get(desk as usize - 1)
+            .map(|name| name.trim())
+            .filter(|name| !name.is_empty())
+            .map_or_else(|| common::desktop_numbered(desk), str::to_owned)
+    }
+}
+
 pub const fn entry(icon: Icon, text: String, means: Message) -> Entry<Message> {
     Entry {
         means,
@@ -156,7 +172,7 @@ pub fn settings_of_the_taskbar() -> Entry<Message> {
     )
 }
 
-pub fn menu_of_a_window(window: &OpenWindow, desks: u32, keys: &Bindings) -> Menu {
+pub fn menu_of_a_window(window: &OpenWindow, desks: &NamedDesks, keys: &Bindings) -> Menu {
     let with_a_key = |does, entry: Entry<Message>| Entry {
         chords: keys.of(does).iter().map(ToString::to_string).collect(),
         ..entry
@@ -235,7 +251,7 @@ pub fn menu_of_a_window(window: &OpenWindow, desks: u32, keys: &Bindings) -> Men
         (
             Icon::Windows,
             words::to_another_desktop(),
-            vec![desktops(std::slice::from_ref(window), desks)],
+            vec![desktops(std::slice::from_ref(window), desks, str::to_owned)],
         ),
     ]
     .into_iter()
@@ -324,14 +340,18 @@ fn screens(window: &OpenWindow) -> Vec<Entry<Message>> {
         .collect()
 }
 
-fn desktops(windows: &[OpenWindow], desks: u32) -> Vec<Entry<Message>> {
+fn desktops(
+    windows: &[OpenWindow],
+    desks: &NamedDesks,
+    told: fn(&str) -> String,
+) -> Vec<Entry<Message>> {
     let on = windows.first().and_then(|window| window.desk);
 
-    (1..=desks)
+    (1..=desks.count)
         .filter(|desk| Some(*desk) != on)
-        .map(|desk| (words::to_desktop(desk), Some(desk)))
+        .map(|desk| (told(&desks.name_of(desk)), Some(desk)))
         .chain(on.map(|_| (words::to_all_desktops().to_owned(), None)))
-        .filter(|_| desks > 1 && !windows.is_empty())
+        .filter(|_| desks.count > 1 && !windows.is_empty())
         .map(|(text, desk)| entry(Icon::Arrow, text, Message::Send(windows.to_vec(), desk)))
         .collect()
 }
@@ -365,7 +385,11 @@ fn what_begins(program: &Program, is_open: bool) -> Vec<Entry<Message>> {
     plainly.into_iter().chain(actions).collect()
 }
 
-pub fn menu_of(stack: Stack<OpenWindow>, program: Option<Program>, desks: u32) -> Menus<Message> {
+pub fn menu_of(
+    stack: Stack<OpenWindow>,
+    program: Option<Program>,
+    desks: NamedDesks,
+) -> Menus<Message> {
     Rc::new(move || {
         let windows = stack
             .windows
@@ -423,7 +447,7 @@ pub fn menu_of(stack: Stack<OpenWindow>, program: Option<Program>, desks: u32) -
             begins,
             pin.into_iter().chain(own).collect(),
             if stack.windows.len() > 1 {
-                desktops(&stack.windows, desks)
+                desktops(&stack.windows, &desks, |name| words::to_desktop(name))
             } else {
                 Vec::new()
             },
@@ -446,7 +470,7 @@ mod tests {
         widgets::{Entry, Icon},
     };
 
-    use super::{menu_of_an_item, menu_of_the_desktop, menu_of_the_panel, what_begins};
+    use super::{NamedDesks, menu_of_an_item, menu_of_the_desktop, menu_of_the_panel, what_begins};
     use crate::Message;
 
     fn shown(groups: &[Vec<Entry<Message>>]) -> Vec<Vec<(Icon, &str, String)>> {
@@ -460,6 +484,19 @@ mod tests {
                     .collect()
             })
             .collect()
+    }
+
+    #[test]
+    fn desktops_are_called_by_their_names_and_by_their_numbers_without_one() {
+        let desks = NamedDesks {
+            count: 3,
+            names: ["Work", "  "].map(str::to_owned).into(),
+        };
+
+        assert_eq!(
+            [1, 2, 3].map(|desk| desks.name_of(desk)),
+            ["Work", "Desktop 2", "Desktop 3"]
+        );
     }
 
     #[test]

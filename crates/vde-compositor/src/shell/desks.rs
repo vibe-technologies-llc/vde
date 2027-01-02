@@ -1,4 +1,5 @@
 use vde_wm::WindowId;
+use vde_words::common;
 use wayland_protocols::ext::workspace::v1::server::{
     ext_workspace_group_handle_v1::{self, ExtWorkspaceGroupHandleV1, GroupCapabilities},
     ext_workspace_handle_v1::{self, ExtWorkspaceHandleV1, State, WorkspaceCapabilities},
@@ -14,7 +15,6 @@ use super::{
     offering::{Audience, Withdrawn},
     seat::Grab,
 };
-use crate::words;
 
 pub(super) const EVERYWHERE: &str = "";
 
@@ -204,7 +204,7 @@ impl Shell {
             .get(desk as usize)
             .map(|name| name.trim())
             .filter(|name| !name.is_empty())
-            .map_or_else(|| words::desktop_numbered(desk + 1), str::to_owned)
+            .map_or_else(|| common::desktop_numbered(desk + 1), str::to_owned)
     }
 
     pub(super) fn add_a_desk(&mut self) -> Option<u32> {

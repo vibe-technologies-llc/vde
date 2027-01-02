@@ -125,6 +125,7 @@ struct Panel {
     is_asked_to_stay: bool,
     is_unfolded: bool,
     desks: Desks,
+    names_of_desks: Rc<[String]>,
     sources: Option<Sources>,
     bell: Option<Bell>,
     stand: Stand,
@@ -371,6 +372,10 @@ impl App for Panel {
             if let Some(faces) = &self.faces {
                 faces.look_for_all();
             }
+        }
+
+        if *settings.desks.names != *self.names_of_desks {
+            self.names_of_desks = settings.desks.names.as_slice().into();
         }
 
         if settings.panel.pinned != self.settings.panel.pinned {
@@ -690,6 +695,7 @@ impl Panel {
             is_asked_to_stay: false,
             is_unfolded: false,
             desks: Desks::default(),
+            names_of_desks: Rc::default(),
             bell: sources.as_ref().map(|sources| sources.windows.bell()),
             faces: None,
             memory: Memory::default(),
@@ -1409,7 +1415,7 @@ impl Panel {
                 {
                     let offered = match &menu.of {
                         Some(window) => {
-                            menu_of_a_window(window, self.desks.count, &self.settings.keys)
+                            menu_of_a_window(window, &self.named_desks(), &self.settings.keys)
                         }
 
                         None => menu_of_the_desktop(&self.settings, self.start.own("vde-files")),
@@ -1511,7 +1517,7 @@ impl Panel {
             Message::More(window) => {
                 desk.offer(menu_of_a_window(
                     &window,
-                    self.desks.count,
+                    &self.named_desks(),
                     &self.settings.keys,
                 ));
             }
