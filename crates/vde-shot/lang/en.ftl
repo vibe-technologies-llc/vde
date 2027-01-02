@@ -177,7 +177,6 @@ not-held = the clipboard did not accept the image: { $status }
 no-name-asked = the save dialog could not be opened
 
 upload = Upload
-upload-to = Upload to { $host }?
 uploading = Uploading…
 uploaded = Uploaded
 link-copied = Link copied

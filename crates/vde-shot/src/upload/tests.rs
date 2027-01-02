@@ -16,8 +16,7 @@ use vde_core::Secret;
 use vde_services::{InMemory, Keys, Shelf, Uploaders};
 
 use super::{
-    CANCELS, COPIES, COPIES_THE_DELETION, Deeds, OPENS_THE_LINK, RETRIES, Said, Speaks, UPLOADS,
-    Uploading,
+    CANCELS, COPIES, COPIES_THE_DELETION, Deeds, OPENS_THE_LINK, RETRIES, Said, Speaks, Uploading,
 };
 use crate::kept::{Note, OPENS, SHOWS, Showing};
 
@@ -155,7 +154,6 @@ impl Desktop {
                 .with_patience(Duration::from_secs(5)),
             wanted: None,
             copies_the_link,
-            agreed: self.folder.join("agreed"),
         }
         .runs(&self.speaks, &self.deeds);
     }
@@ -214,16 +212,16 @@ fn serves(asked: Arc<Mutex<Vec<Vec<u8>>>>, status: &'static str, said: &'static 
 const FINE: &str = r#"{"link": "https://beach.example/a", "gone": "https://beach.example/x"}"#;
 
 #[test]
-fn a_picture_is_only_sent_once_its_server_was_agreed_to_and_that_is_asked_once() {
-    let desktop = Desktop::with("asked", &[UPLOADS], "200 Fine", FINE);
+fn a_picture_is_sent_at_once_and_nothing_is_asked_before() {
+    let desktop = Desktop::with("asked", &[], "200 Fine", FINE);
 
     desktop.uploads();
 
     let first = desktop.speaks.shown.borrow()[0].clone();
 
-    assert_eq!(first.title, "Upload to 127.0.0.1?");
-    assert_eq!(first.actions, [UPLOADS, CANCELS]);
-    assert!(first.showing.stays);
+    assert_eq!(first.title, "Uploading…");
+    assert_eq!(first.actions, [CANCELS]);
+    assert_eq!(first.showing.share, Some(0));
     assert_eq!(desktop.last().title, "Link copied");
     assert_eq!(desktop.last().about, "https://beach.example/a");
     assert_eq!(
@@ -236,53 +234,13 @@ fn a_picture_is_only_sent_once_its_server_was_agreed_to_and_that_is_asked_once()
     let holds = |wanted: &[u8]| sent.windows(wanted.len()).any(|part| part == wanted);
 
     assert!(holds(PICTURE) && holds(b"a b.png") && holds(b"Bearer tern-4711"));
-
-    desktop.speaks.shown.borrow_mut().clear();
-    desktop.uploads();
-
-    assert_eq!(desktop.speaks.shown.borrow()[0].title, "Uploading…");
-    assert_eq!(desktop.speaks.shown.borrow()[0].showing.share, Some(0));
-    assert_eq!(desktop.asked.lock().len(), 2);
-}
-
-#[test]
-fn nothing_is_sent_when_the_question_is_answered_with_no_or_not_at_all() {
-    for answers in [&[CANCELS][..], &[]] {
-        let desktop = Desktop::with("refused", answers, "200 Fine", FINE);
-
-        desktop.uploads();
-
-        assert!(desktop.asked.lock().is_empty());
-        assert!(desktop.done().is_empty());
-        assert!(*desktop.speaks.has_left.borrow());
-        assert!(!desktop.folder.join("agreed").exists());
-    }
-}
-
-#[test]
-fn an_uploader_that_names_another_server_is_asked_about_again() {
-    let desktop = Desktop::with("moved", &[UPLOADS], "200 Fine", FINE);
-
-    desktop.uploads();
-
-    let text = desktop.uploaders.shelf.one("beach").unwrap().text;
-    let begins = text.find("http://").unwrap();
-
-    let ends = begins + text[begins..].find("/new").unwrap();
-    let moved = text.replace(&text[begins..ends], "http://127.0.0.2:9");
-
-    desktop.uploaders.shelf.keeps("beach", &moved).unwrap();
-    desktop.uploads();
-
-    assert_eq!(desktop.last().title, "Upload to 127.0.0.2?");
-    assert_eq!(desktop.asked.lock().len(), 1);
 }
 
 #[test]
 fn a_failure_tells_its_reason_keeps_the_picture_and_can_be_tried_again() {
     let desktop = Desktop::with(
         "failed",
-        &[UPLOADS],
+        &[],
         "413 Large",
         r#"{"error": "tern-4711 may send 1 MB"}"#,
     );
@@ -310,7 +268,7 @@ fn a_failure_tells_its_reason_keeps_the_picture_and_can_be_tried_again() {
 
 #[test]
 fn a_key_that_is_missing_is_told_before_anything_is_sent() {
-    let desktop = Desktop::with("keyless", &[UPLOADS], "200 Fine", FINE);
+    let desktop = Desktop::with("keyless", &[], "200 Fine", FINE);
 
     desktop.uploaders.keys.forgets("beach").unwrap();
     desktop.uploads();
@@ -321,7 +279,7 @@ fn a_key_that_is_missing_is_told_before_anything_is_sent() {
 
 #[test]
 fn an_upload_that_is_canceled_ends_at_once_and_says_nothing_more() {
-    let desktop = Desktop::with("canceled", &[UPLOADS, CANCELS], "", "");
+    let desktop = Desktop::with("canceled", &[CANCELS], "", "");
     let begun = Instant::now();
 
     desktop.uploads();
@@ -334,7 +292,7 @@ fn an_upload_that_is_canceled_ends_at_once_and_says_nothing_more() {
 
 #[test]
 fn the_link_is_only_copied_if_that_is_wanted_and_opened_when_asked() {
-    let desktop = Desktop::with("open", &[UPLOADS], "200 Fine", FINE);
+    let desktop = Desktop::with("open", &[], "200 Fine", FINE);
 
     desktop.uploads_and_copies(false);
 
@@ -348,7 +306,7 @@ fn the_link_is_only_copied_if_that_is_wanted_and_opened_when_asked() {
 
 #[test]
 fn what_is_chosen_under_the_link_is_done() {
-    let desktop = Desktop::with("chosen", &[UPLOADS], "200 Fine", FINE);
+    let desktop = Desktop::with("chosen", &[], "200 Fine", FINE);
 
     desktop.uploads_and_copies(false);
     desktop.speaks.shown.borrow_mut().clear();
@@ -367,7 +325,6 @@ fn what_is_chosen_under_the_link_is_done() {
         asker: Asker::new("vde-test/1", Proxies::None, Trust::System),
         wanted: None,
         copies_the_link: false,
-        agreed: desktop.folder.join("agreed"),
     }
     .tells_the_link(&uploaded, &desktop.speaks, &desktop.deeds);
 

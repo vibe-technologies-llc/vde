@@ -1500,10 +1500,11 @@ impl Taker {
                 Afterwards::Copy => (Icon::Copy, common::copy()),
                 Afterwards::Save => (Icon::Save, common::save()),
                 Afterwards::Edit => (Icon::Edit, words::open_in_the_editor()),
+                Afterwards::Upload => (Icon::Upload, words::upload()),
             },
             copies: self.afterwards != Afterwards::Copy,
             saves: self.afterwards != Afterwards::Save,
-            uploads: self.uploads,
+            uploads: self.uploads && self.afterwards != Afterwards::Upload,
             opens_the_editor: self.afterwards != Afterwards::Edit,
             has_words: true,
         }
