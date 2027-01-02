@@ -1445,6 +1445,7 @@ impl Server {
         );
         shell.names_the_desks(&self.settings.desks.names);
         shell.goes_along_with_a_window(self.settings.desks.follows_the_window);
+        shell.opens_windows_on_the_main_screen(self.settings.windows.open_on_the_main_screen);
         shell.switches_by(self.settings.windows.switcher);
         shell.dresses_the_arranged(self.settings.side_by_side);
         shell.arranges_windows(self.settings.windows.are_arranged);

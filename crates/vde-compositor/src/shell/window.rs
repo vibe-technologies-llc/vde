@@ -1151,6 +1151,10 @@ impl Shell {
         }
     }
 
+    pub const fn opens_windows_on_the_main_screen(&mut self, is_wanted: bool) {
+        self.opens_on_the_main_screen = is_wanted;
+    }
+
     pub(super) fn wanted_on(&self, window: WindowId) -> Option<&Screen> {
         let toplevel = self.toplevels.get(&window)?;
 
@@ -1162,7 +1166,8 @@ impl Shell {
 
             None => self.screens.first().filter(|_| {
                 self.desktop.window(window).is_none()
-                    && (toplevel.was_begun_as_a_game == Some(true)
+                    && (self.opens_on_the_main_screen && toplevel.parent.is_none()
+                        || toplevel.was_begun_as_a_game == Some(true)
                         || is_named_like_a_game(&toplevel.app_id))
             }),
         }
