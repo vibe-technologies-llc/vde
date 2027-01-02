@@ -1409,6 +1409,8 @@ impl<A: App> Window<A> {
                     sides
                 }),
                 Wish::Minimize => self.wire_of_the_window().minimize(),
+                Wish::SendBehind => self.wire_of_the_window().send_behind(),
+                Wish::StayOnTop => self.wire_of_the_window().toggle_on_top(),
                 Wish::ComeForward(token) => self.wire_of_the_window().come_forward(token),
                 Wish::CarryATab(lifted) => self.carry_a_tab(lifted),
                 Wish::CarryACard(told, toward) => self.carry_a_card(&told, toward),

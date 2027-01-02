@@ -4797,6 +4797,7 @@ name = "vde-notifications"
 version = "0.1.0"
 dependencies = [
  "futures-core",
+ "jiff",
  "lewton",
  "opus-pure",
  "parking_lot 0.13.0",
@@ -4806,6 +4807,7 @@ dependencies = [
  "thiserror 2.0.30",
  "vde-apart",
  "vde-core",
+ "vde-dates",
  "vde-kin",
  "vde-picture",
  "vde-programs",

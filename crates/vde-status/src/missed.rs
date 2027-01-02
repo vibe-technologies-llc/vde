@@ -77,6 +77,7 @@ enum Ask {
     Clear(Vec<u32>),
     Choose(u32, String),
     Reply(u32, String),
+    SuppressQuietUntil(i64),
     Changed,
     Restarted,
     Lost,
@@ -113,6 +114,10 @@ impl Notices {
 
     pub fn reply(&self, id: u32, text: String) {
         let _ = self.asks.send(Ask::Reply(id, text));
+    }
+
+    pub fn suppress_quiet_until(&self, until: i64) {
+        let _ = self.asks.send(Ask::SuppressQuietUntil(until));
     }
 }
 
@@ -250,9 +255,20 @@ fn follow(
                 Ask::Choose(id, action) => {
                     let _ = block_on(choose(connection, id, &action));
                 }
+
+                Ask::SuppressQuietUntil(until) => {
+                    let _ = block_on(suppress_quiet_until(connection, until));
+                }
             }
         }
     }
+}
+
+async fn suppress_quiet_until(connection: &Connection, until: i64) -> zbus::Result<Option<()>> {
+    Proxy::new(connection, SERVICE, AT, CENTRE)
+        .await?
+        .call_with_flags("SuppressQuietUntil", UNASKED, &(until,))
+        .await
 }
 
 async fn tell(connection: &Connection, said: &str) -> zbus::Result<Option<()>> {

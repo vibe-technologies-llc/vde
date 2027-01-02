@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use vde_color::{Described, Stored};
+use vde_config::TitleBarClick;
 use vde_core::{Point, Rect, Seen, Size};
 use vde_widgets::{Chrome, ChromeLook, Measure, Part, Thickness};
 use vde_wm::{Placement, Window, WindowId};
@@ -93,9 +94,27 @@ pub struct BarOfAWindow {
     pub is_maximized: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BarClicks {
+    pub double_click: TitleBarClick,
+    pub middle_click: TitleBarClick,
+    pub right_click: TitleBarClick,
+}
+
+impl Default for BarClicks {
+    fn default() -> Self {
+        Self {
+            double_click: TitleBarClick::Maximize,
+            middle_click: TitleBarClick::Nothing,
+            right_click: TitleBarClick::Menu,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Frames {
     bars: Option<Bars>,
+    clicks: BarClicks,
     pointed: Option<(WindowId, Spot)>,
     pressed: Option<(WindowId, Part)>,
     clicked: Option<Click>,
@@ -244,6 +263,10 @@ impl Shell {
         if !is_as_high && !is_first {
             self.tell_windows();
         }
+    }
+
+    pub const fn bar_clicks(&mut self, clicks: BarClicks) {
+        self.frames.clicks = clicks;
     }
 
     pub(super) fn height_of_a_bar(&self) -> i32 {
@@ -693,6 +716,7 @@ impl Shell {
     pub(super) fn press_the_frame(&mut self, code: u16) -> bool {
         const LEFT: u16 = 0x110;
         const RIGHT: u16 = 0x111;
+        const MIDDLE: u16 = 0x112;
 
         self.look_at_the_frame();
 
@@ -710,7 +734,8 @@ impl Shell {
                 self.is_stale = true;
             }
 
-            (RIGHT, Spot::Part(_)) => self.show_the_menu_where_it_is_pointed(window),
+            (MIDDLE, Spot::Part(_)) => self.on_bar_click(window, self.frames.clicks.middle_click),
+            (RIGHT, Spot::Part(_)) => self.on_bar_click(window, self.frames.clicks.right_click),
             _ => {}
         }
 
@@ -745,9 +770,21 @@ impl Shell {
 
     fn press_the_bar_of(&mut self, window: WindowId) {
         if self.is_clicked_again(window) {
-            self.turn_if_it_can(window);
+            self.on_bar_click(window, self.frames.clicks.double_click);
         } else {
             self.begin_to_move(window);
+        }
+    }
+
+    fn on_bar_click(&mut self, window: WindowId, action: TitleBarClick) {
+        match action {
+            TitleBarClick::Maximize => self.turn_if_it_can(window),
+            TitleBarClick::Minimize => self.minimize(window),
+            TitleBarClick::SendBehind => self.send_behind(window),
+            TitleBarClick::StayOnTop => self.toggle_on_top(window),
+            TitleBarClick::Close => self.ask_to_close(window),
+            TitleBarClick::Menu => self.show_the_menu_where_it_is_pointed(window),
+            TitleBarClick::Nothing => {}
         }
     }
 

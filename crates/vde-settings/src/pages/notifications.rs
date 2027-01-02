@@ -1,4 +1,5 @@
-use vde_config::{Corner, Notifiers, OfDay};
+use jiff::civil::Weekday as CivilWeekday;
+use vde_config::{Corner, Notifiers, OfDay, Weekday};
 use vde_dates::Dates;
 use vde_toolkit::{
     Element, Setting, Stroke, Tone,
@@ -8,6 +9,7 @@ use vde_words::common;
 
 use crate::{
     Message, SettingsApp,
+    pages::times::Moment,
     scenes::Scene,
     sheet::{Change, Head, Reach, Row, Sheet, only_a_switch},
     words,
@@ -27,8 +29,10 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     );
 
     let quiet = quiet_row(sheet, app);
+    let quiet_hours = quiet_hours_rows(sheet, app);
 
     sheet.group("", vec![quiet]);
+    sheet.group("", quiet_hours);
 
     let corners = [
         (words::corner_top_left(), Corner::TopLeft),
@@ -145,6 +149,74 @@ fn quiet_row(sheet: &mut Sheet, app: &SettingsApp) -> Row {
         app.fold("do not disturb"),
         rows,
     )
+}
+
+fn quiet_hours_rows(sheet: &mut Sheet, app: &SettingsApp) -> Vec<Row> {
+    let mut rows = vec![sheet.switch(
+        words::notifications_quiet_hours(),
+        words::notifications_quiet_hours_about(),
+        |settings| &mut settings.notifications.quiet_hours.is_on,
+    )];
+
+    if app.settings.notifications.quiet_hours.is_on {
+        rows.push(Moment::QuietFrom.row(sheet, &app.settings));
+        rows.push(Moment::QuietUntil.row(sheet, &app.settings));
+        rows.push(quiet_days_row(app));
+    }
+
+    rows
+}
+
+fn quiet_days_row(app: &SettingsApp) -> Row {
+    let dates = Dates::of_the_person(app.settings.time.hours);
+    let begins = dates.begins_on();
+    let chosen = &app.settings.notifications.quiet_hours.days;
+
+    let options = (0..7)
+        .map(|offset| {
+            let civil = begins.wrapping_add(offset);
+            let day = from_civil_weekday(civil);
+            let is_chosen = chosen.contains(&day);
+            let means = Change::by(move |settings| {
+                let days = &mut settings.notifications.quiet_hours.days;
+
+                if days.contains(&day) {
+                    days.retain(|kept| *kept != day);
+                } else {
+                    days.push(day);
+                }
+            });
+
+            (
+                dates.short_name_of_the_day(civil).to_owned(),
+                is_chosen,
+                means.into(),
+            )
+        })
+        .collect();
+
+    Row::of(
+        words::notifications_quiet_days(),
+        "",
+        Element::setting(
+            words::notifications_quiet_days(),
+            "",
+            Setting::Several { options },
+            None,
+        ),
+    )
+}
+
+const fn from_civil_weekday(day: CivilWeekday) -> Weekday {
+    match day {
+        CivilWeekday::Monday => Weekday::Monday,
+        CivilWeekday::Tuesday => Weekday::Tuesday,
+        CivilWeekday::Wednesday => Weekday::Wednesday,
+        CivilWeekday::Thursday => Weekday::Thursday,
+        CivilWeekday::Friday => Weekday::Friday,
+        CivilWeekday::Saturday => Weekday::Saturday,
+        CivilWeekday::Sunday => Weekday::Sunday,
+    }
 }
 
 fn place_of(corner: Corner, within: Rect, size: (f32, f32), on: &Sketch<'_>) -> Rect {

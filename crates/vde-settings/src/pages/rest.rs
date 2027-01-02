@@ -8,7 +8,7 @@ use vde_words::common;
 
 use crate::{
     Message, SettingsApp, scenes,
-    sheet::{Lens, Row, Sheet, only_the_value},
+    sheet::{Change, Lens, Row, Sheet, only_the_value, value_of},
     words,
 };
 
@@ -32,7 +32,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     }
 
     if app.has_a_battery {
-        in_columns(sheet, app.is_narrow());
+        in_columns(sheet, app);
     } else {
         let sleep = of_the_sleep(sheet);
 
@@ -149,12 +149,52 @@ fn of_the_sleep(sheet: &mut Sheet) -> Vec<Row> {
     ]
 }
 
-fn in_columns(sheet: &mut Sheet, is_narrow: bool) {
+fn screens_on_battery(app: &SettingsApp) -> Row {
+    let now = app
+        .settings
+        .rest
+        .darkens_after_on_battery
+        .unwrap_or(app.settings.rest.darkens_after);
+    let choices = minutes(&SCREEN_MINUTES);
+
+    let chosen = choices.iter().position(|(_, value)| *value == now);
+    let options = choices
+        .into_iter()
+        .map(|(label, value)| {
+            (
+                label,
+                Change::by(move |settings| {
+                    settings.rest.darkens_after_on_battery = Some(value);
+                })
+                .into(),
+            )
+        })
+        .collect();
+    let undo = app
+        .settings
+        .rest
+        .darkens_after_on_battery
+        .is_some()
+        .then(|| Change::by(|settings| settings.rest.darkens_after_on_battery = None).into());
+
+    Row::of(
+        words::rest_screens_on_battery(),
+        "",
+        Element::setting(
+            words::rest_screens_on_battery(),
+            "",
+            value_of(options, chosen),
+            undo,
+        ),
+    )
+}
+
+fn in_columns(sheet: &mut Sheet, app: &SettingsApp) {
     const WIDE: f32 = 168.0;
     const NARROW: f32 = 124.0;
     const BETWEEN: u16 = 12;
 
-    let column = if is_narrow { NARROW } else { WIDE };
+    let column = if app.is_narrow() { NARROW } else { WIDE };
     let in_a_column = |key: &str, inner| {
         Element::from(Area {
             wide: Wide::Fixed(column),
@@ -164,7 +204,13 @@ fn in_columns(sheet: &mut Sheet, is_narrow: bool) {
             )
         })
     };
-    let screens = of_the_screens(sheet);
+    let screen_on_battery = screens_on_battery(app);
+    let screen_plugged_in = sheet.drops(
+        words::rest_screens_plugged_in(),
+        "",
+        minutes(&SCREEN_MINUTES),
+        |settings| &mut settings.rest.darkens_after,
+    );
     let on_battery = asleep(sheet, words::rest_sleep_on_battery(), |settings| {
         &mut settings.rest.sleeps_on_battery
     });
@@ -190,6 +236,18 @@ fn in_columns(sheet: &mut Sheet, is_narrow: bool) {
             ],
         ),
     );
+    let screens = Row::of(
+        "",
+        "",
+        Element::apart(
+            BETWEEN,
+            vec![
+                in_a_card::words(words::rest_turn_screens_off(), ""),
+                in_a_column("screens on battery", only_the_value(&screen_on_battery)),
+                in_a_column("screens plugged in", only_the_value(&screen_plugged_in)),
+            ],
+        ),
+    );
     let sleep = Row::of(
         "",
         "",
@@ -209,7 +267,7 @@ fn in_columns(sheet: &mut Sheet, is_narrow: bool) {
     );
     sheet.found(
         words::rest_group_screen_and_sleep(),
-        vec![on_battery, plugged_in],
+        vec![screen_on_battery, screen_plugged_in, on_battery, plugged_in],
     );
 }
 

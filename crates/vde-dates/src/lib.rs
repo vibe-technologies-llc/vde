@@ -6,7 +6,10 @@ use pure_rust_locales::{Locale, locale_match};
 use vde_config::{Hours, OfDay};
 
 pub use crate::{
-    night::{Place, is_light_at, is_warm_at, light_changes_after, warmth_changes_after},
+    night::{
+        Place, QuietSchedule, is_light_at, is_quiet_at, is_warm_at, light_changes_after,
+        quiet_hours_change_after, warmth_changes_after,
+    },
     zone::ZoneWatch,
 };
 
@@ -313,6 +316,10 @@ impl Dates {
 
     pub fn name_of_the_day(&self, day: Weekday) -> &'static str {
         self.days[day.to_sunday_zero_offset() as usize]
+    }
+
+    pub fn short_name_of_the_day(&self, day: Weekday) -> &'static str {
+        self.short_days[day.to_sunday_zero_offset() as usize]
     }
 
     pub fn days_since_the_week_began(&self, date: Date) -> i8 {

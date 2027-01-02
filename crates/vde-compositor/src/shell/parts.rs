@@ -1658,6 +1658,26 @@ impl Dispatch<VdeShellV1, ()> for Shell {
                 shell.press.is_heard_by(data.init(id, ()));
             }
 
+            vde_shell_v1::Request::SendBehind { surface } => {
+                if let Some(&surface) = surface.data::<SurfaceId>()
+                    && let Some(window) = shell.window_of(surface)
+                {
+                    shell.send_behind(window);
+                }
+            }
+
+            vde_shell_v1::Request::ToggleOnTop { surface } => {
+                if let Some(&surface) = surface.data::<SurfaceId>()
+                    && let Some(window) = shell.window_of(surface)
+                {
+                    shell.toggle_on_top(window);
+                }
+            }
+
+            vde_shell_v1::Request::OnBattery { on_battery } => {
+                shell.on_battery(on_battery != 0);
+            }
+
             vde_shell_v1::Request::StopFilms => shell.stop_the_films(),
             vde_shell_v1::Request::UseLayout { layout } => shell.use_the_layout(layout),
             vde_shell_v1::Request::ShowDesktop => shell.show_the_desk_or_the_windows(),

@@ -817,6 +817,22 @@ impl Shell {
         self.tell_windows();
     }
 
+    pub(super) fn toggle_on_top(&mut self, window: WindowId) {
+        let head = self.desktop.head_of(window);
+        let stays_on_top = self
+            .desktop
+            .window(head)
+            .is_some_and(|window| window.stays_on_top);
+
+        self.stays_on_top(head, !stays_on_top);
+    }
+
+    pub(super) fn send_behind(&mut self, window: WindowId) {
+        self.desktop.send_behind(window);
+        self.is_stale = true;
+        self.tell_windows();
+    }
+
     pub fn show_the_desk_or_the_windows(&mut self) {
         let seen: Vec<WindowId> = self
             .desktop

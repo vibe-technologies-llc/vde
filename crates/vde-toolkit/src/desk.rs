@@ -47,6 +47,8 @@ pub enum Wish {
     Resize(Sides),
     Minimize,
     Maximize,
+    SendBehind,
+    StayOnTop,
     ShowTheMenu,
     ComeForward(String),
     CarryATab(Lifted),

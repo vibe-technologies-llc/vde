@@ -299,7 +299,7 @@ pub use self::{
     drawn::{Drawn, Gpu},
     filling::Stale,
     flashing::Flashed,
-    frames::{Bars, Frame, Order, Piece, Round},
+    frames::{BarClicks, Bars, Frame, Order, Piece, Round},
     gamma::Table,
     heads::{Head, HeadMode, HeadShown},
     headsets::HeadsetsOf,

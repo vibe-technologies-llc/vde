@@ -515,7 +515,7 @@ impl<A: App> Face<A> {
             keys_held: Modifiers::NONE,
             said: None,
             settled,
-            windows: Windows::default(),
+            windows: settings.windows,
             changing: None,
             surface: None,
             pointed: None,

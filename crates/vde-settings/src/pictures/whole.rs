@@ -1061,3 +1061,64 @@ fn what_the_first_picture_and_a_change_of_page_cost() {
         all.last().unwrap()
     );
 }
+
+#[test]
+#[ignore]
+fn draw_the_four_drawn_settings() {
+    use std::path::PathBuf;
+
+    use crate::pages::parts::Part;
+
+    let out = env::var("VDE_DRAWN_SETTINGS_OUT").expect("set VDE_DRAWN_SETTINGS_OUT");
+    let out = Path::new(&out);
+
+    fs::create_dir_all(out).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let variants = [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("dark-large", Appearance::Dark, vde_config::Text::LARGEST),
+    ];
+    let places = [
+        ("title-bars", Page::Windows, Some(Part::TitleBars)),
+        ("rest", Page::Rest, None),
+        ("notifications", Page::Notifications, None),
+        ("recordings", Page::Pictures, Some(Part::ScreenRecording)),
+    ];
+
+    for (variant, appearance, text_size) in variants {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size = text_size;
+        settings.rest.darkens_after = 10;
+        settings.rest.darkens_after_on_battery = Some(5);
+        settings.notifications.quiet_hours.is_on = true;
+        settings.captures.recordings = Some(PathBuf::from("/home/user/Videos/Captures"));
+
+        let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+
+        for (name, page, part) in places {
+            let mut app = known(&settings);
+
+            app.has_a_battery = true;
+            app.page = page;
+
+            if let Some(part) = part {
+                app.parts.choose(part);
+            }
+
+            let mut window = Offscreen::of(Drawing(app), &settings, measure.clone());
+
+            window.is_sized(1060, 860);
+
+            let pixels = window.pictured(&renderer).unwrap();
+            let path = out.join(format!("{name}-{variant}.png"));
+
+            write_a_png(&pixels, File::create(&path).unwrap()).unwrap();
+        }
+    }
+}

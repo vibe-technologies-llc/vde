@@ -1040,4 +1040,54 @@ mod tests {
 
         assert_eq!(face.editors["text"].pushed, 0.0);
     }
+
+    #[test]
+    fn every_choice_of_double_middle_and_right_click_works_on_a_toolkit_title_bar() {
+        use vde_config::TitleBarClick;
+
+        let choices = [
+            (TitleBarClick::Maximize, Some(Wish::Maximize)),
+            (TitleBarClick::Minimize, Some(Wish::Minimize)),
+            (TitleBarClick::SendBehind, Some(Wish::SendBehind)),
+            (TitleBarClick::StayOnTop, Some(Wish::StayOnTop)),
+            (TitleBarClick::Close, Some(Wish::Close)),
+            (TitleBarClick::Menu, Some(Wish::ShowTheMenu)),
+            (TitleBarClick::Nothing, None),
+        ];
+
+        for (action, expected) in choices {
+            let mut settings = Settings::default();
+
+            settings.windows.double_click = action;
+            settings.windows.middle_click = action;
+            settings.windows.right_click = action;
+
+            let mut face = face_of(Titled::default(), &settings, 1.0);
+
+            let bar = face.chrome.as_ref().unwrap().whole;
+            let empty = (bar.x + bar.width / 2.0, bar.y + bar.height / 2.0);
+
+            click(&mut face, empty, PointerButton::Left, 0);
+
+            assert_eq!(
+                face.wishes(),
+                [Wish::Move],
+                "single click before {action:?}"
+            );
+
+            click(&mut face, empty, PointerButton::Left, 100);
+
+            let expected_vec: Vec<Wish> = expected.clone().into_iter().collect();
+
+            assert_eq!(face.wishes(), expected_vec, "double click {action:?}");
+
+            click(&mut face, empty, PointerButton::Middle, 600);
+
+            assert_eq!(face.wishes(), expected_vec, "middle click {action:?}");
+
+            click(&mut face, empty, PointerButton::Right, 1100);
+
+            assert_eq!(face.wishes(), expected_vec, "right click {action:?}");
+        }
+    }
 }

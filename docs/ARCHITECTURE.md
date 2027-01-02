@@ -612,7 +612,9 @@ meanwhile, and the first key or move lights them again.
 reaches 15 % and with a staying notice at 5 % until it charges again, and sleeps or hibernates before it is empty. Where a lid is
 present it holds logind's `handle-lid-switch` lock until it ends, and does nothing on close while another screen is connected unless
 asked otherwise. Idle sleep uses `ext-idle-notify-v1` with separate times on battery and on power, and respects programs that keep the
-machine awake. Power profiles from `power-profiles-daemon` (or tuned's compatible name) are read and switched by `vde-status`, and
+machine awake. `vde-portal` also tells the compositor whether the computer runs on battery over `vde_shell_v1::on_battery`, so the
+compositor darkens screens after `[rest] darkens-after-on-battery` when unplugged (or `[rest] darkens-after` where unset), giving at
+least ten seconds of grace when power changes while the screens are lit. Power profiles from `power-profiles-daemon` (or tuned's compatible name) are read and switched by `vde-status`, and
 shown in the settings and the panel only where the service is there.
 
 **The parts of the shell have places of their own**, asked for over `vde-shell-v1`: the wallpaper below every
@@ -1312,6 +1314,10 @@ told the size of what is left to it. Any window that is seen whole and up to its
 shadow and edges to resize it by, but for one that is maximized. One that was put on a part of the screen keeps its corners, its line and its shadow, and is resized by the line between it and its neighbour. All of that is laid down beside the pictures of the window, moves
 with them, and is drawn in the same pass, by what each stroke is told of the window it is cut by. What a bar shows is worked out once for each change.
 Icons are found by `vde-launcher` (`vde_icons_v1`), as the compositor reads no pictures itself. A window that gives an icon of its own over `xdg-toplevel-icon-v1`, by name or by pixels, wears it on its title bar, on its button in the panel and in the list of Alt+Tab in place of its program's; a last-resort icon such as X11's counts only where the program has none (`WindowIcon::chosen` in `vde-wayland`).
+Double, middle and right clicks on a title bar follow `[windows] double-click`, `middle-click` and `right-click` on both compositor-drawn
+bars and `vde-toolkit`'s own bars (using `vde_shell_v1::send_behind` and `toggle_on_top` for lowering and pinning); `vde-portal` hands
+the choices over in `org.gnome.desktop.wm.preferences` (`action-double-click-titlebar`, `action-middle-click-titlebar` and
+`action-right-click-titlebar`).
 **The pointers of VDE are drawn from its own files** by `vde-pointers`, which lays them down as a theme (`VDE`) that every program can read, in ten
 sizes with none stretched between them. It runs when a package or the virtual machine is made, never in a session. A pointer that moves is
 drawn step by step on the pointer's plane, and the compositor wakes for it only while it is seen.
@@ -1436,6 +1442,10 @@ is shown where it lies in a file of bounded size in the places such files are wr
 
 **Notifications close up instead of jumping** (`Element::Pile`). Where a card lies is told from the end the pile grows from, so a surface that grows or
 shrinks at its other end moves none of them (`GrowsFrom`). It grows at once for a card that comes, and gets smaller only once all of them rest.
+Quiet hours (`[notifications.quiet-hours]`, evaluated by `QuietSchedule` in `vde-dates`) silence non-urgent notices on a schedule that may
+cross midnight on the day it begins, woken by a single `CLOCK_REALTIME` `timerfd` with `TFD_TIMER_CANCEL_ON_SET` and `ZoneWatch` without
+ticking. Turning "Do not disturb" off by hand during quiet hours suppresses them until the current span ends (`vde.Notifications1::SuppressQuietUntil`),
+turning it on by hand outlives them, and the quick settings tile tells when quiet hours end.
 
 **Emblems of programs lie in the panel** (`StatusNotifierItem`), which is also the watcher they ask for. Each program's is spoken with
 by a thread of its own, which waits two seconds at most for any answer, so one that hangs holds up its own alone, and no more
@@ -1626,7 +1636,8 @@ On a Radeon RX 9070 XT a picture of 2560 by 1440 takes the compositor 1.9 ms thi
 3840 by 2160 4.8 ms and not 0.4, and 4.7 ms more (`what_a_picture_that_comes_through_shared_memory_costs` in `vde-render`).
 
 `vde-reel` writes the MP4 in parts of a second, so that a film cut off by a crash still plays; at the end one table of the whole
-is added and the head of the file overwritten, after which it is a plain MP4. The film ends when its sign on the panel or "Stop" on its control is clicked, when the
+is added and the head of the file overwritten, after which it is a plain MP4. `vde-shot` puts new films into `[captures] recordings` when
+set, falling back to `Videos/Screencasts` with a notification when that folder is missing, read-only or full. The film ends when its sign on the panel or "Stop" on its control is clicked, when the
 shortcut is struck again, which knocks at the socket `vde-film` opens, or when the screen is gone.
 A part of the screen that is filmed has a frame around it (`vde_film_frames_v1`, offered to VDE's own programs), which the compositor draws onto the screen only and into no
 picture that is taken, so it is not in the film even where the part reaches the edge. A whole screen has none, so that what fills it is still shown as it is.

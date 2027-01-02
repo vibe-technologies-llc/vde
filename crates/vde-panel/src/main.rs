@@ -50,14 +50,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use jiff::ZonedDateTime;
+use jiff::{Timestamp, ZonedDateTime};
 use vde_connections::{
     bluetooth::{self, Teeth},
     network::{self, Air},
     sound, stays_in_order,
 };
 use vde_core::{Edge, Key, KeyEvent, Picture, Rect};
-use vde_dates::{Dates, Place as OnEarth, is_light_at};
+use vde_dates::{Dates, Place as OnEarth, QuietSchedule, is_light_at};
 use vde_programs::{Dress, Entry as Program, Used, WereOpen};
 use vde_search::{Ending, Typed};
 use vde_status::{
@@ -159,6 +159,7 @@ struct Panel {
     quick: Quick,
     stands: Option<OnEarth>,
     night: Night,
+    quiet_schedule: QuietSchedule,
     task_managers: Vec<Program>,
     offered: OnceCell<Rc<Menu>>,
     dragged: Option<Dragged>,
@@ -389,6 +390,11 @@ impl App for Panel {
         if settings.panel.pinned != self.settings.panel.pinned {
             self.order.clear();
         }
+
+        self.quiet_schedule.settings_changed(
+            &self.settings.notifications.quiet_hours,
+            &settings.notifications.quiet_hours,
+        );
 
         if let Some(tuner) = &self.tuner {
             tuner.wants(settings.sound.clone(), settings.ease.hearing.is_mono);
@@ -742,6 +748,7 @@ impl Panel {
             quick: Quick::default(),
             stands: None,
             night: Night::default(),
+            quiet_schedule: QuietSchedule::default(),
             task_managers: Vec::new(),
             offered: OnceCell::new(),
             dragged: None,
@@ -1269,14 +1276,26 @@ impl Panel {
         }
     }
 
-    const fn is_quiet(&self) -> bool {
-        self.settings.notifications.is_quiet
+    fn is_quiet(&self) -> bool {
+        self.quiet_schedule
+            .is_quiet(&self.settings.notifications, &self.now)
     }
 
-    const fn keeps_quiet(&self) -> bool {
-        self.settings
-            .notifications
-            .keeps_quiet(self.films > 0, self.is_filled)
+    fn keeps_quiet(&self) -> bool {
+        self.is_quiet()
+            || (self.settings.notifications.quiet_while_filmed && self.films > 0)
+            || (self.settings.notifications.quiet_in_full_screen && self.is_filled)
+    }
+
+    fn quiet_about(&self) -> String {
+        self.quiet_schedule
+            .quiet_until(&self.settings.notifications, &self.now)
+            .map(|until| {
+                let time = until.to_zoned_datetime(self.now.time_zone().clone()).time();
+
+                words::until(self.dates.time(time))
+            })
+            .unwrap_or_default()
     }
 
     fn can_show_bluetooth(&self) -> bool {
@@ -1395,6 +1414,7 @@ impl Panel {
         match message {
             Message::Told(now) => {
                 self.now = now;
+                self.quiet_schedule.clear_expired(self.now.timestamp());
                 self.look_at_the_night();
                 self.follow_the_day(desk);
             }
@@ -1622,7 +1642,25 @@ impl Panel {
             }
 
             Message::Quiet(is_quiet) => {
-                self.change(|settings| settings.notifications.is_quiet = is_quiet, desk);
+                let mut notifications = self.settings.notifications.clone();
+
+                self.quiet_schedule
+                    .set_by_hand(is_quiet, &mut notifications, &self.now);
+
+                let suppressed = self
+                    .quiet_schedule
+                    .suppressed_until()
+                    .map_or(0, Timestamp::as_second);
+
+                if let Some(says) = self.basket.says() {
+                    says.suppress_quiet_until(suppressed);
+                }
+
+                let wanted = notifications.is_quiet;
+
+                if self.settings.notifications.is_quiet != wanted {
+                    self.change(|settings| settings.notifications.is_quiet = wanted, desk);
+                }
             }
 
             Message::StayLit(is_lit) => staying_lit::turn(is_lit, desk.post()),
@@ -1921,6 +1959,7 @@ impl Panel {
             playing: &self.playing,
             faces: self.faces.as_ref(),
             is_quiet: self.is_quiet(),
+            quiet_about: self.quiet_about(),
             stays_lit: staying_lit::is_on(),
             night: self.night.clone(),
             now: Instant::now(),

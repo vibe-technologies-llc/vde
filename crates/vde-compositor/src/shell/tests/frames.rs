@@ -4,7 +4,7 @@ use std::{
 };
 
 use rustix::fs::{MemfdFlags, memfd_create};
-use vde_config::{SideBySide, Tiles};
+use vde_config::{SideBySide, Tiles, TitleBarClick};
 use vde_core::{Point, Rect, Size};
 use vde_protocol::client::{
     vde_icons_v1::{self, VdeIconsV1},
@@ -33,7 +33,7 @@ use wayland_protocols::xdg::{
 };
 
 use super::{Desk, Heard, LEFT, Look, MENU, Pane, Program, arranging::Shown, watcher::watching};
-use crate::shell::{Bars, Guest, Order, Piece, Placed, SIDE_OF_AN_ICON, Shape};
+use crate::shell::{BarClicks, Bars, Guest, Order, Piece, Placed, SIDE_OF_AN_ICON, Shape};
 
 const HIGH: i32 = 40;
 
@@ -1076,4 +1076,146 @@ fn a_bad_toplevel_icon_is_refused_and_a_client_that_dies_leaves_no_trace() {
     let _pane = survivor.opened(&mut desk, 100, 100);
 
     desk.talk(&mut survivor);
+}
+
+#[test]
+fn every_choice_of_double_middle_and_right_click_works_on_a_compositor_title_bar() {
+    use std::time::Duration;
+
+    use vde_wm::Placement;
+
+    const MIDDLE: u16 = 0x112;
+    const RIGHT: u16 = 0x111;
+
+    let run = |action: TitleBarClick, button: u16, is_double: bool| {
+        let mut titled = titled(300, 200);
+
+        let top_id = titled.desk.shell.desktop.focused().unwrap().id;
+        let mut panel = watching(&mut titled.desk);
+
+        panel.shown_part(&mut titled.desk, super::parts::bottom_panel);
+
+        let mut lower = titled.desk.enter();
+
+        let _below = lower.opened(&mut titled.desk, 300, 200);
+
+        titled.desk.talk(&mut lower);
+        titled.desk.talk(&mut titled.program);
+
+        let other_id = titled.desk.shell.desktop.focused().unwrap().id;
+
+        titled.desk.shell.bring(top_id);
+        titled.desk.talk(&mut titled.program);
+        titled.desk.talk(&mut panel);
+
+        let bar = titled.desk.shell.bar_of_a_window(top_id).unwrap().area;
+        let at = Point {
+            x: bar.origin.x + bar.size.width / 2,
+            y: bar.origin.y + bar.size.height / 2,
+        };
+
+        titled.desk.shell.bar_clicks(BarClicks {
+            double_click: action,
+            middle_click: action,
+            right_click: action,
+        });
+        titled.desk.point_at(at.x, at.y);
+
+        if is_double {
+            titled.desk.shell.time_is(Duration::from_millis(100));
+            titled.desk.press(LEFT);
+            titled.desk.release(LEFT);
+            titled.desk.shell.time_is(Duration::from_millis(200));
+            titled.desk.press(LEFT);
+            titled.desk.release(LEFT);
+        } else {
+            titled.desk.press(button);
+            titled.desk.release(button);
+        }
+
+        titled.desk.talk(&mut titled.program);
+        titled.desk.talk(&mut panel);
+
+        let window = titled.desk.shell.desktop.window(top_id).unwrap();
+        let menus: usize = panel
+            .heard
+            .windows
+            .iter()
+            .map(|window| window.menus.len())
+            .sum();
+
+        match action {
+            TitleBarClick::Maximize => assert_eq!(window.placement, Placement::Maximized),
+            TitleBarClick::Minimize => assert!(window.is_minimized),
+
+            TitleBarClick::SendBehind => {
+                assert_eq!(titled.desk.shell.desktop.focused().unwrap().id, other_id);
+                assert_eq!(
+                    titled.desk.shell.desktop.lowest_first().next().unwrap().id,
+                    top_id
+                );
+            }
+
+            TitleBarClick::StayOnTop => assert!(window.stays_on_top),
+            TitleBarClick::Close => assert!(titled.program.heard.closed > 0),
+            TitleBarClick::Menu => assert_eq!(menus, 1),
+
+            TitleBarClick::Nothing => {
+                assert_eq!(window.placement, Placement::Floating);
+                assert!(!window.is_minimized);
+                assert!(!window.stays_on_top);
+                assert_eq!(titled.program.heard.closed, 0);
+                assert_eq!(menus, 0);
+            }
+        }
+    };
+
+    for action in [
+        TitleBarClick::Maximize,
+        TitleBarClick::Minimize,
+        TitleBarClick::SendBehind,
+        TitleBarClick::StayOnTop,
+        TitleBarClick::Close,
+        TitleBarClick::Menu,
+        TitleBarClick::Nothing,
+    ] {
+        run(action, LEFT, true);
+        run(action, MIDDLE, false);
+        run(action, RIGHT, false);
+    }
+}
+
+#[test]
+fn a_client_can_send_its_window_behind_or_keep_it_on_top_over_vde_shell() {
+    let mut desk = Desk::new();
+
+    let mut first = desk.let_in(super::parts::PART);
+    let mut second = desk.let_in(super::parts::PART);
+    let one = first.opened(&mut desk, 200, 200);
+    let two = second.opened(&mut desk, 200, 200);
+
+    desk.talk(&mut first);
+    desk.talk(&mut second);
+
+    let first_id = desk.shell.desktop.lowest_first().next().unwrap().id;
+    let second_id = desk.shell.desktop.focused().unwrap().id;
+
+    second.global::<VdeShellV1>().send_behind(&two.surface);
+    desk.talk(&mut second);
+
+    assert_eq!(desk.shell.desktop.focused().unwrap().id, first_id);
+    assert_eq!(
+        desk.shell.desktop.lowest_first().next().unwrap().id,
+        second_id
+    );
+
+    first.global::<VdeShellV1>().toggle_on_top(&one.surface);
+    desk.talk(&mut first);
+
+    assert!(desk.shell.desktop.window(first_id).unwrap().stays_on_top);
+
+    first.global::<VdeShellV1>().toggle_on_top(&one.surface);
+    desk.talk(&mut first);
+
+    assert!(!desk.shell.desktop.window(first_id).unwrap().stays_on_top);
 }

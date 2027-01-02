@@ -1,11 +1,11 @@
 use std::{
     env,
     ffi::OsString,
-    fs,
-    io::Read,
+    fs::{self, OpenOptions},
+    io::{ErrorKind, Read},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{self, Command, Stdio},
 };
 
 use vde_core::{Rect, Size, address_of, door_of_the_film};
@@ -102,20 +102,87 @@ impl Filmed {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderFallback {
+    Gone,
+    ReadOnly,
+    Full,
+}
+
+const LEAST_FREE: u64 = 1024 * 1024;
+
 pub fn ends() -> bool {
     door_of_the_film().is_some_and(|door| UnixStream::connect(door).is_ok())
 }
 
-pub fn begins(what: &Filmed, films: &Films, seen: Option<&Path>) -> Result<()> {
-    let folder = vde_programs::own_folder("XDG_VIDEOS_DIR", "Videos")
-        .ok_or(Error::NoHome)?
-        .join("Screencasts");
+pub fn usual_folder() -> Result<PathBuf> {
+    vde_programs::own_folder("XDG_VIDEOS_DIR", "Videos")
+        .ok_or(Error::NoHome)
+        .map(|videos| videos.join("Screencasts"))
+}
+
+pub fn choose_folder(
+    chosen: Option<&Path>,
+    fallback: &Path,
+    free_bytes: impl Fn(&Path) -> Option<u64>,
+) -> (PathBuf, Option<FolderFallback>) {
+    let Some(chosen) = chosen else {
+        return (fallback.to_path_buf(), None);
+    };
+
+    if !chosen.is_dir() {
+        return (fallback.to_path_buf(), Some(FolderFallback::Gone));
+    }
+
+    if free_bytes(chosen).is_some_and(|free| free < LEAST_FREE) {
+        return (fallback.to_path_buf(), Some(FolderFallback::Full));
+    }
+
+    let probe = chosen.join(format!(".vde-film-check-{}", process::id()));
+
+    match OpenOptions::new().write(true).create_new(true).open(&probe) {
+        Ok(_) => {
+            let _ = fs::remove_file(&probe);
+            (chosen.to_path_buf(), None)
+        }
+
+        Err(error) if error.kind() == ErrorKind::StorageFull => {
+            (fallback.to_path_buf(), Some(FolderFallback::Full))
+        }
+
+        Err(_) => (fallback.to_path_buf(), Some(FolderFallback::ReadOnly)),
+    }
+}
+
+fn available_bytes(path: &Path) -> Option<u64> {
+    let stats = rustix::fs::statvfs(path).ok()?;
+
+    Some(stats.f_bavail.saturating_mul(stats.f_frsize))
+}
+
+pub fn begins(
+    what: &Filmed,
+    films: &Films,
+    recordings: Option<&Path>,
+    seen: Option<&Path>,
+) -> Result<()> {
+    let usual = usual_folder()?;
+    let (folder, fell_back) = choose_folder(recordings, &usual, available_bytes);
     let not_kept = |source| Error::NotKept {
         path: folder.clone(),
         source,
     };
 
     fs::create_dir_all(&folder).map_err(not_kept)?;
+
+    if fell_back.is_some() {
+        tell(&Note {
+            title: words::film_folder_fallback(),
+            about: words::film_folder_fallback_about(folder.display()),
+            picture: None,
+            actions: Vec::new(),
+        });
+    }
 
     let path = kept::unused(&folder, &kept::name_now(""), "mp4");
     let this = env::current_exe().map_err(not_kept)?;
@@ -215,11 +282,11 @@ fn tell(note: &Note<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use std::{ffi::OsString, path::Path};
+    use std::{env, ffi::OsString, fs, os::unix::fs::PermissionsExt, path::Path, process};
 
     use vde_core::Rect;
 
-    use super::Filmed;
+    use super::{Filmed, FolderFallback, LEAST_FREE, choose_folder};
     use crate::screens::tests::two_like_the_desk;
 
     fn said(area: Rect) -> String {
@@ -246,5 +313,45 @@ mod tests {
             said(Rect::new(2660, 300, 300, 100)),
             "screens 300x100 /a.mp4 --piece DP-2 100 0 300 40 0 60 300 40"
         );
+    }
+
+    #[test]
+    fn recordings_go_to_the_chosen_folder_or_fall_back_when_gone_full_or_read_only() {
+        let root = env::temp_dir().join(format!("vde-shot-recordings-{}", process::id()));
+        let chosen = root.join("chosen");
+        let fallback = root.join("fallback");
+        let gone = root.join("gone");
+        let readonly = root.join("readonly");
+
+        let _ = fs::remove_dir_all(&root);
+
+        fs::create_dir_all(&chosen).unwrap();
+        fs::create_dir_all(&fallback).unwrap();
+        fs::create_dir_all(&readonly).unwrap();
+        fs::set_permissions(&readonly, fs::Permissions::from_mode(0o555)).unwrap();
+
+        assert_eq!(
+            choose_folder(None, &fallback, |_| Some(LEAST_FREE * 10)),
+            (fallback.clone(), None)
+        );
+        assert_eq!(
+            choose_folder(Some(&chosen), &fallback, |_| Some(LEAST_FREE * 10)),
+            (chosen.clone(), None)
+        );
+        assert_eq!(
+            choose_folder(Some(&gone), &fallback, |_| Some(LEAST_FREE * 10)),
+            (fallback.clone(), Some(FolderFallback::Gone))
+        );
+        assert_eq!(
+            choose_folder(Some(&chosen), &fallback, |_| Some(0)),
+            (fallback.clone(), Some(FolderFallback::Full))
+        );
+        assert_eq!(
+            choose_folder(Some(&readonly), &fallback, |_| Some(LEAST_FREE * 10)),
+            (fallback.clone(), Some(FolderFallback::ReadOnly))
+        );
+
+        fs::set_permissions(&readonly, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::remove_dir_all(&root).unwrap();
     }
 }

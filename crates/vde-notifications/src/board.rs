@@ -3,9 +3,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use jiff::{Timestamp, ZonedDateTime};
 use parking_lot::{Condvar, Mutex};
 use vde_core::Picture;
-use vde_toolkit::{Art, config::Notifications};
+use vde_dates::QuietSchedule;
+use vde_toolkit::{
+    Art,
+    config::{Notifications, QuietHours},
+};
 
 use crate::{
     error::{Error, Result},
@@ -81,6 +86,7 @@ struct Pinned {
     notices_stay: bool,
     is_filmed: bool,
     is_filled: bool,
+    quiet: QuietSchedule,
     last: u32,
     is_lost: bool,
     tells: [Option<Tells>; 2],
@@ -254,6 +260,7 @@ impl Board {
                 notices_stay: false,
                 is_filmed: false,
                 is_filled: false,
+                quiet: QuietSchedule::default(),
                 last: 0,
                 is_lost: false,
                 tells: [None, None],
@@ -504,10 +511,28 @@ impl Board {
         pinned.is_filled = is_filled;
     }
 
-    pub fn is_kept_quiet_by(&self, wanted: &Notifications) -> bool {
+    pub fn is_kept_quiet_by(&self, wanted: &Notifications, at: &ZonedDateTime) -> bool {
         let pinned = self.pinned.lock();
 
-        wanted.keeps_quiet(pinned.is_filmed, pinned.is_filled)
+        pinned.quiet.is_quiet(wanted, at)
+            || (wanted.quiet_while_filmed && pinned.is_filmed)
+            || (wanted.quiet_in_full_screen && pinned.is_filled)
+    }
+
+    pub fn suppress_quiet_until(&self, until: Option<Timestamp>) {
+        self.pinned.lock().quiet.set_suppressed_until(until);
+    }
+
+    pub fn quiet_suppressed_until(&self) -> Option<Timestamp> {
+        self.pinned.lock().quiet.suppressed_until()
+    }
+
+    pub fn clear_expired_quiet(&self, at: Timestamp) {
+        self.pinned.lock().quiet.clear_expired(at);
+    }
+
+    pub fn quiet_hours_changed(&self, before: &QuietHours, after: &QuietHours) {
+        self.pinned.lock().quiet.settings_changed(before, after);
     }
 
     fn changes_who_sees(&self, change: impl FnOnce(&mut Pinned)) {
