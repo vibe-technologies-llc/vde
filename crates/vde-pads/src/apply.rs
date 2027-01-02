@@ -31,6 +31,15 @@ const BTN_JOYSTICK: u16 = 0x120;
 const KEY_MAX: u16 = 0x2ff;
 const ABS_MAX: u16 = 0x3f;
 
+const MANAGED_AXES: [AbsoluteAxisCode; 6] = [
+    AbsoluteAxisCode::ABS_X,
+    AbsoluteAxisCode::ABS_Y,
+    AbsoluteAxisCode::ABS_Z,
+    AbsoluteAxisCode::ABS_RX,
+    AbsoluteAxisCode::ABS_RY,
+    AbsoluteAxisCode::ABS_RZ,
+];
+
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Mechanism {
     KernelAbsInfo,
@@ -298,6 +307,40 @@ impl FactoryAbsCache {
             .insert(axis.0, info);
     }
 
+    pub fn remember_before_a_change(
+        &mut self,
+        pads: &[GamepadInfo],
+        settings: &BTreeMap<String, Gamepad>,
+        mut open_setter: impl FnMut(&GamepadInfo) -> Result<Box<dyn AbsSetter>>,
+    ) -> bool {
+        let mut has_learned = false;
+
+        for pad in pads {
+            let is_tuned = settings
+                .get(pad.id.as_str())
+                .is_some_and(|chosen| !chosen.is_usual());
+
+            if !is_tuned || self.has_connection(&pad.connection_key) {
+                continue;
+            }
+
+            let Ok(setter) = open_setter(pad) else {
+                continue;
+            };
+
+            for axis in MANAGED_AXES {
+                if pad.supported_abs.has(axis.0)
+                    && let Ok(info) = setter.get_abs(axis)
+                {
+                    self.insert_original(&pad.connection_key, axis, info);
+                    has_learned = true;
+                }
+            }
+        }
+
+        has_learned
+    }
+
     pub fn restore_all(
         &mut self,
         pads: &[GamepadInfo],
@@ -327,16 +370,8 @@ fn is_valid_connection_key(key: &str) -> bool {
             .all(|ch| !ch.is_control() && !ch.is_whitespace())
 }
 
-const fn is_managed_axis(axis: u16) -> bool {
-    matches!(
-        AbsoluteAxisCode(axis),
-        AbsoluteAxisCode::ABS_X
-            | AbsoluteAxisCode::ABS_Y
-            | AbsoluteAxisCode::ABS_Z
-            | AbsoluteAxisCode::ABS_RX
-            | AbsoluteAxisCode::ABS_RY
-            | AbsoluteAxisCode::ABS_RZ
-    )
+fn is_managed_axis(axis: u16) -> bool {
+    MANAGED_AXES.iter().any(|managed| managed.0 == axis)
 }
 
 pub fn apply_all(

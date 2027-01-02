@@ -217,6 +217,15 @@ impl Drop for Pads {
 impl Inner {
     fn sync(&mut self) -> Option<SessionEnvironment> {
         let open_setter = Arc::clone(&self.open_setter);
+
+        let has_learned = self
+            .cache
+            .remember_before_a_change(&self.pads, &self.settings, |pad| open_setter(pad));
+
+        if has_learned {
+            self.keep_the_factory_ranges();
+        }
+
         let env = apply_all(&self.pads, &self.settings, &mut self.cache, |pad| {
             open_setter(pad)
         });
@@ -224,14 +233,12 @@ impl Inner {
         self.macro_pads
             .sync(&self.pads, &self.settings, &self.macros);
 
-        if let Some(runtime_dir) = &self.runtime_dir {
-            if let Err(error) = self.cache.save(runtime_dir) {
-                eprintln!("vde-portal: gamepad factory range cache was not written: {error}");
-            }
+        self.keep_the_factory_ranges();
 
-            if let Err(error) = write_session_env_file(runtime_dir, &env) {
-                eprintln!("vde-portal: gamepad environment file was not written: {error}");
-            }
+        if let Some(runtime_dir) = &self.runtime_dir
+            && let Err(error) = write_session_env_file(runtime_dir, &env)
+        {
+            eprintln!("vde-portal: gamepad environment file was not written: {error}");
         }
 
         if self.published_once && env == self.last_env {
@@ -241,6 +248,14 @@ impl Inner {
         self.published_once = true;
         self.last_env = env.clone();
         Some(env)
+    }
+
+    fn keep_the_factory_ranges(&self) {
+        if let Some(runtime_dir) = &self.runtime_dir
+            && let Err(error) = self.cache.save(runtime_dir)
+        {
+            eprintln!("vde-portal: gamepad factory range cache was not written: {error}");
+        }
     }
 }
 
@@ -291,6 +306,23 @@ mod tests {
 
         fn set_abs(&self, axis: AbsoluteAxisCode, info: RawAbsInfo) -> vde_pads::Result<()> {
             self.0.set_abs(axis, info)
+        }
+    }
+
+    struct ChangedOnlyOnceKept {
+        device: Arc<MemoryAbsSetter>,
+        kept: PathBuf,
+    }
+
+    impl AbsSetter for ChangedOnlyOnceKept {
+        fn get_abs(&self, axis: AbsoluteAxisCode) -> vde_pads::Result<RawAbsInfo> {
+            self.device.get_abs(axis)
+        }
+
+        fn set_abs(&self, axis: AbsoluteAxisCode, info: RawAbsInfo) -> vde_pads::Result<()> {
+            assert!(self.kept.exists(), "the factory range is not kept yet");
+
+            self.device.set_abs(axis, info)
         }
     }
 
@@ -444,7 +476,14 @@ mod tests {
         let make_setter = |dev: &Arc<MemoryAbsSetter>| -> OpenSetter {
             let dev = Arc::clone(dev);
 
-            Arc::new(move |_| Ok(Box::new(SharedSetter(Arc::clone(&dev)))))
+            let kept = FactoryAbsCache::cache_path(&runtime);
+
+            Arc::new(move |_| {
+                Ok(Box::new(ChangedOnlyOnceKept {
+                    device: Arc::clone(&dev),
+                    kept: kept.clone(),
+                }))
+            })
         };
         let tuned = Gamepad {
             left_stick: StickSettings {
