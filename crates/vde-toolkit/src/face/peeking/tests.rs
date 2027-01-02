@@ -28,6 +28,7 @@ const THICK: u32 = 48;
 enum Said {
     Chosen(&'static str),
     Pressed(&'static str),
+    Another(&'static str),
     Brought(String),
     Closed(String),
     Shuffled(Shuffle),
@@ -99,6 +100,7 @@ impl Bar {
             count: None,
             percent: None,
             means: (windows.len() < 2).then_some(Said::Pressed(program)),
+            another: Some(Said::Another(program)),
             menu: Some(Rc::new(menu)),
             shuffled: Some(Rc::new(Said::Shuffled)),
             peek,
@@ -603,6 +605,17 @@ fn a_click_on_a_button_of_one_window_presses_it_and_the_leaf_goes() {
     stage.rests_on("Editor");
 
     assert_eq!(stage.shown(), ["notes"]);
+}
+
+#[test]
+fn a_middle_click_on_a_button_opens_the_program_once_more() {
+    let mut stage = Stage::new();
+
+    stage.point_at_what_is("Editor");
+    stage.press(PointerButton::Middle);
+    stage.release(PointerButton::Middle);
+
+    assert_eq!(stage.said(), [Said::Another("Editor")]);
 }
 
 #[test]

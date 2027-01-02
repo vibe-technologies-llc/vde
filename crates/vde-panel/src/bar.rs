@@ -376,6 +376,7 @@ impl Panel {
             count: tally.count,
             percent: tally.percent,
             means,
+            another: entry.clone().map(|entry| Message::Begin(Box::new(entry))),
             menu: Some(menu_of(stack.clone(), entry.clone(), self.desks.count)),
             shuffled,
         }

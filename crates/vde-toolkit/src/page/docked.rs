@@ -814,6 +814,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.told(&tile.name);
 
         if let Some(target) = self.targets.last_mut() {
+            target.another.clone_from(&tile.another);
             target.shuffled.clone_from(&tile.shuffled);
             target.peek.clone_from(&tile.peek);
         }
@@ -2100,6 +2101,7 @@ mod tests {
             count: None,
             percent: None,
             means: None,
+            another: None,
             menu: None,
             shuffled: None,
             peek: None,

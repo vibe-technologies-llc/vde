@@ -1807,6 +1807,13 @@ impl<A: App> Face<A> {
             return;
         };
 
+        if button == PointerButton::Middle
+            && let Some(another) = target.another.clone()
+        {
+            self.say(another, now);
+            return;
+        }
+
         match (button, &target.deed) {
             (
                 _,

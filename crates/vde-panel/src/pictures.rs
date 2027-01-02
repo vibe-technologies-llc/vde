@@ -112,6 +112,7 @@ impl App for Taskbar {
                 count: None,
                 percent: None,
                 means: None,
+                another: None,
                 menu: None,
                 shuffled: None,
                 peek: (windows > 0).then_some(Peek {

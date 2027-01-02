@@ -2115,6 +2115,7 @@ impl App for Shelf {
             count: None,
             percent: None,
             means: None,
+            another: None,
             menu: Some(Rc::new(menu)),
             shuffled: None,
             peek: None,
