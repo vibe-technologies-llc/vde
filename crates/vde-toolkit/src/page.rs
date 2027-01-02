@@ -47,7 +47,8 @@ use vde_widgets::{
     Answer, Coming, Entrance, Entry, Glider, GrowsFrom, Icon, Ink, Measure, Moving, Number, Rect,
     SecretField, Size, Sketch, Style, TextField, Tint, Touch, Wrapping, draw_a_touched_choice,
     draw_a_touched_sign_before, draw_a_touched_slider, draw_a_touched_switch, draw_bound,
-    draw_field, draw_secret_field, mixed, named, options_in, track_of, width_of_chords,
+    draw_field, draw_secret_field, mixed, named, options_in, track_of, wide_while_waiting,
+    width_of_chords,
 };
 
 use self::{
@@ -2981,7 +2982,8 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             (told, at, rect.right())
         } else {
-            let at = self.room_of_the_control(control, (name, about), before.is_some(), rect);
+            let at =
+                self.room_of_the_control((who, control), (name, about), before.is_some(), rect);
 
             (rect, at, at.x)
         };
@@ -3030,13 +3032,17 @@ impl<M: Clone> Pen<'_, '_, M> {
 
     fn room_of_the_control(
         &self,
-        control: &Setting<M>,
+        (who, control): (u64, &Setting<M>),
         (name, about): (&str, &str),
         has_a_sign_before: bool,
         rect: Rect,
     ) -> Rect {
         let measure = self.on.measure;
         let (mut wanted, tall) = size_of(control, measure);
+
+        if matches!(control, Setting::Chords { .. }) && self.look.striking == Some(who) {
+            wanted = wanted.max(wide_while_waiting(measure));
+        }
 
         if let Setting::Choice { options, .. } = control {
             let names = options.iter().map(|(name, _)| name.as_str());
@@ -5133,9 +5139,9 @@ mod tests {
     use std::{collections::HashMap, rc::Rc};
 
     use vde_theme::{Appearance, Theme, Wear};
-    use vde_widgets::{Icon, Measure, Moving, Rect, Ruler, Shape, Size, Sketch};
+    use vde_widgets::{Icon, Measure, Moving, Rect, Ruler, Shape, Size, Sketch, Tint};
 
-    use super::{Deed, Look, Page, in_two_lines, lines_of_prose, who_of_an_area};
+    use super::{Deed, Look, Page, Target, in_two_lines, lines_of_prose, who_of_an_area};
     use crate::{
         element::{
             Afloat, Area, Choice, Drawn, Element, Fold, Folded, Gathered, Ground, Item, Parted,
@@ -5311,11 +5317,46 @@ mod tests {
         assert_eq!((card.x - VIEW.x, VIEW.right() - card.right()), (8.0, 8.0));
     }
 
+    #[test]
+    fn a_shortcut_that_is_waited_for_leaves_the_sign_before_it_alone() {
+        let root = Element::setting(
+            "Copy",
+            "",
+            Setting::Chords {
+                chords: Vec::new(),
+                struck: Rc::new(|_| 1),
+            },
+            Some(2),
+        );
+        let (page, _) = drawn_within(&root, VIEW, 0.0);
+        let strikes = |target: &&Target<u8>| matches!(target.deed, Deed::Strike(_));
+
+        let who = page.targets.iter().find(strikes).unwrap().who;
+
+        let (page, shapes) = drawn_while((&root, VIEW, 0.0), Some(who));
+        let undo = page.targets.iter().find(|target| !strikes(target)).unwrap();
+        let accent = Tint::solid(Wear::of(Theme::of(Appearance::Dark)).accent);
+
+        let waited = shapes.iter().find_map(|shape| match shape {
+            Shape::Fill { rect, tint, .. } if *tint == accent => Some(*rect),
+            _ => None,
+        });
+
+        assert!(undo.rect.right() <= waited.unwrap().x);
+    }
+
     fn shapes_of(root: &Element<u8>) -> Vec<Shape> {
         drawn_within(root, VIEW, 0.0).1
     }
 
     fn drawn_within(root: &Element<u8>, view: Rect, scrolled: f32) -> (Page<u8>, Vec<Shape>) {
+        drawn_while((root, view, scrolled), None)
+    }
+
+    fn drawn_while(
+        (root, view, scrolled): (&Element<u8>, Rect, f32),
+        striking: Option<u64>,
+    ) -> (Page<u8>, Vec<Shape>) {
         let wear = Wear::of(Theme::of(Appearance::Dark));
         let measure = Measure::like(1.0, 8.0, 17.0);
 
@@ -5333,7 +5374,7 @@ mod tests {
                 focused: None,
                 is_led_by_keys: false,
                 held: None,
-                striking: None,
+                striking,
                 fields: &HashMap::new(),
                 editors: &HashMap::new(),
                 rows: &crate::editor::KeptRows::default(),

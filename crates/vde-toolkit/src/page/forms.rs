@@ -248,7 +248,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 control,
                 ..
             } => (
-                self.room_of_the_control(control, (name, about), false, rect),
+                self.room_of_the_control((who, control), (name, about), false, rect),
                 name.as_str(),
                 about.as_str(),
             ),
