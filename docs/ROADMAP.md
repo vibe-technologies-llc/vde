@@ -16,7 +16,7 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun: the taskbar with its editor (`vde-panel` and its page in Settings), Settings, Disks, Archives, menus and questions, the color picker, the
+- Begun: the taskbar with its editor (`vde-panel` and its page in Settings), Settings, Downloads, Archives, menus and questions, the color picker, the
   keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
 - Chosen by the user and built one after another, so please leave how these look: Disks, Disk Usage, Archives, Downloads, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
   editor for it, the start menu, Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording,
