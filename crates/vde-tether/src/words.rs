@@ -186,9 +186,9 @@ pub(crate) mod tests {
     use std::net::IpAddr;
 
     use super::{
-        Arrived, Battery, BrowseRefused, BrowseWanted, Button, Call, Clip, FileOffer, KeyPress, Kind,
-        Lasts, Link, Notice, NoticeAnswered, NoticeEnded, NoticePress, NoticePutAway, Offering,
-        Picture, PictureWanted, Place, PlayerCommand, PlayerOrder, Playing, PlayingEnded,
+        Arrived, Battery, BrowseRefused, BrowseWanted, Button, Call, Clip, FileOffer, KeyPress,
+        Kind, Lasts, Link, Notice, NoticeAnswered, NoticeEnded, NoticePress, NoticePutAway,
+        Offering, Picture, PictureWanted, Place, PlayerCommand, PlayerOrder, Playing, PlayingEnded,
         PlayingState, PointerButton, PointerMove, Refusal, Ring, Scroll, StopReason, Stopped,
         Taken, Typed, Who, Word,
     };

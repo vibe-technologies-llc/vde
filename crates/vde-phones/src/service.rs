@@ -1336,9 +1336,7 @@ impl Core {
             }
         })?;
 
-        computer
-            .start_open_files(&key)
-            .map_err(map_refused)
+        computer.start_open_files(&key).map_err(map_refused)
     }
 
     fn show_code(&mut self) -> std::result::Result<CodeShown, Refusal> {

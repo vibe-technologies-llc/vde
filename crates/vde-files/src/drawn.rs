@@ -683,6 +683,7 @@ fn the_phones_in_the_sidebar_are_drawn_in_dark_light_and_large() {
     .unwrap();
 
     let make = |byte: u8, name: &str, kind: DeviceKind, is_near: bool, browse: bool| Device {
+        last_used_secs: 0,
         key: DeviceKey([byte; 32]),
         name: name.to_owned(),
         remote_name: name.to_owned(),

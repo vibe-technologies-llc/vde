@@ -27,12 +27,12 @@ use crate::sftp::{
         Attrs, MAX_ENTRIES_PER_READDIR, MAX_OPEN_HANDLES, MAX_PACKET_LEN, MAX_READ_LEN,
         PacketFramer, PacketWriter, Parts, SSH_FX_BAD_MESSAGE, SSH_FX_EOF, SSH_FX_FAILURE,
         SSH_FX_NO_SUCH_FILE, SSH_FX_OK, SSH_FX_OP_UNSUPPORTED, SSH_FX_PERMISSION_DENIED,
-        SSH_FXF_CREAT, SSH_FXF_READ, SSH_FXF_TRUNC, SSH_FXF_WRITE, SSH_FXP_CLOSE, SSH_FXP_DATA,
-        SSH_FXP_EXTENDED, SSH_FXP_EXTENDED_REPLY, SSH_FXP_FSTAT, SSH_FXP_HANDLE, SSH_FXP_INIT,
-        SSH_FXP_LSTAT, SSH_FXP_MKDIR, SSH_FXP_NAME, SSH_FXP_OPEN, SSH_FXP_OPENDIR, SSH_FXP_READ,
-        SSH_FXP_READDIR, SSH_FXP_REALPATH, SSH_FXP_REMOVE, SSH_FXP_RENAME, SSH_FXP_RMDIR, SSH_FXP_SETSTAT, SSH_FXP_ATTRS,
-        SSH_FXP_STAT, SSH_FXP_STATUS, SSH_FXP_SYMLINK, SSH_FXP_VERSION, SSH_FXP_WRITE, VERSION,
-        WireError, read_packet,
+        SSH_FXF_CREAT, SSH_FXF_READ, SSH_FXF_TRUNC, SSH_FXF_WRITE, SSH_FXP_ATTRS, SSH_FXP_CLOSE,
+        SSH_FXP_DATA, SSH_FXP_EXTENDED, SSH_FXP_EXTENDED_REPLY, SSH_FXP_FSTAT, SSH_FXP_HANDLE,
+        SSH_FXP_INIT, SSH_FXP_LSTAT, SSH_FXP_MKDIR, SSH_FXP_NAME, SSH_FXP_OPEN, SSH_FXP_OPENDIR,
+        SSH_FXP_READ, SSH_FXP_READDIR, SSH_FXP_REALPATH, SSH_FXP_REMOVE, SSH_FXP_RENAME,
+        SSH_FXP_RMDIR, SSH_FXP_SETSTAT, SSH_FXP_STAT, SSH_FXP_STATUS, SSH_FXP_SYMLINK,
+        SSH_FXP_VERSION, SSH_FXP_WRITE, VERSION, WireError, read_packet,
     },
 };
 
@@ -881,6 +881,7 @@ fn a_pipe_nobody_writes_to_does_not_hold_the_server_up() {
         thread::spawn(move || {
             let roots = [BrowseRoot::new("Internal storage", &root_dir)];
             let mut client = Client::new(SftpServer::with_strategy(&roots, None, strategy));
+
             let (kind, ..) = client.send(SSH_FXP_STAT, |writer| {
                 writer.bytes(b"/Internal storage/pipe");
             });
@@ -907,6 +908,7 @@ fn a_file_cut_off_while_it_is_written_is_still_told_of() {
     let told = Arc::new(Mutex::new(Vec::new()));
     let tells = Arc::clone(&told);
     let roots = [BrowseRoot::new("Internal storage", &root_dir)];
+
     let mut client = Client::new(SftpServer::new(
         &roots,
         Some(Arc::new(move |path: &Path| {
@@ -915,10 +917,7 @@ fn a_file_cut_off_while_it_is_written_is_still_told_of() {
     ));
 
     client
-        .open_handle(
-            b"/Internal storage/half.jpg",
-            SSH_FXF_WRITE | SSH_FXF_CREAT,
-        )
+        .open_handle(b"/Internal storage/half.jpg", SSH_FXF_WRITE | SSH_FXF_CREAT)
         .unwrap();
 
     assert!(told.lock().is_empty());

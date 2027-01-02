@@ -62,6 +62,7 @@ pub struct Powers {
     pub steer: bool,
     #[serde(default)]
     pub pause_for_calls: bool,
+    #[serde(default)]
     pub browse_files: bool,
 }
 

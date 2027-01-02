@@ -1824,6 +1824,7 @@ mod tests {
         }
 
         let make_phone = |byte: u8, name: &str, is_near: bool, browse: bool| Device {
+            last_used_secs: 0,
             key: DeviceKey([byte; 32]),
             name: name.to_owned(),
             remote_name: name.to_owned(),
