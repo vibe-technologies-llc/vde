@@ -56,8 +56,6 @@ pub enum Part {
     Quick(usize, Quick),
     Bar,
     EndOfTheField,
-    Keep,
-    ClearNow,
     Undo,
     Preview,
     PreviewPaste,
@@ -68,19 +66,12 @@ pub enum Part {
     Outside,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Answer {
-    Keep,
-    Clear,
-}
-
 #[derive(Clone, Debug)]
 pub enum Message {
     Does(Deed, Arc<Copied>),
     Written(Action),
     Seen(Arc<Copied>, Picture),
-    AsksToClear,
-    Answers(Answer),
+    Clears,
     UndoIsOver(u64),
     Saved(bool),
     ThereIsMore,
@@ -125,8 +116,6 @@ pub struct History {
     pointer_is_at: Option<(f32, f32)>,
     pub bar_held_at: Option<f32>,
     pub is_scrolled_by_hand: bool,
-    pub asking: Option<Answer>,
-    pub asked_about: usize,
     pub look: Option<Look>,
     pub edit: Option<Edit>,
     pub cleared: Option<Undo>,
@@ -224,8 +213,6 @@ impl History {
             pointer_is_at: None,
             bar_held_at: None,
             is_scrolled_by_hand: false,
-            asking: None,
-            asked_about: 0,
             look: None,
             edit: None,
             cleared: None,
@@ -393,7 +380,6 @@ impl History {
         let what = Arc::clone(&kept.what);
 
         self.note = None;
-        self.asking = None;
 
         match deed {
             Deed::Paste => self.take(copied, Arc::clone(copied), desk),
@@ -500,27 +486,6 @@ impl History {
         self.unpinned().next().is_some()
     }
 
-    fn ask_before_clearing(&mut self) {
-        self.asking = match self.asking {
-            None if self.can_be_swept() => Some(Answer::Keep),
-            _ => None,
-        };
-
-        if self.asking.is_some() {
-            self.asked_about = self.unpinned().count();
-        }
-
-        self.look = None;
-    }
-
-    fn answers(&mut self, answer: Answer, desk: &mut Desk<Message>) {
-        self.asking = None;
-
-        if answer == Answer::Clear {
-            self.clear(desk);
-        }
-    }
-
     fn clear(&mut self, desk: &mut Desk<Message>) {
         if !self.can_be_swept() {
             return;
@@ -537,7 +502,6 @@ impl History {
         self.cleared = Some(Undo { cleared, number });
         self.forget_what_is_by_a_row();
         self.note = None;
-        self.asking = None;
         self.field = TextField::default();
         self.scrolled = 0.0;
         self.reload();
@@ -653,10 +617,6 @@ impl History {
         let is_at_the_end = self.field.before_the_cursor() == self.field.text;
         let last = self.count().saturating_sub(1);
 
-        if !matches!(key, Key::Held(_)) && self.is_answered_by(key, held, desk) {
-            return;
-        }
-
         match key {
             Key::Held(_) => {}
 
@@ -718,7 +678,7 @@ impl History {
             }
 
             Key::Delete if held == Modifiers::CONTROL | Modifiers::SHIFT => {
-                self.ask_before_clearing();
+                self.clear(desk);
             }
 
             Key::Delete if held.is_empty() && is_at_the_end => {
@@ -770,35 +730,6 @@ impl History {
         }
     }
 
-    fn is_answered_by(&mut self, key: Key, held: Modifiers, desk: &mut Desk<Message>) -> bool {
-        let Some(answer) = self.asking else {
-            return false;
-        };
-
-        match key {
-            Key::Escape => self.asking = None,
-            Key::Enter => self.answers(answer, desk),
-
-            Key::Delete if held == Modifiers::CONTROL | Modifiers::SHIFT => {
-                self.answers(Answer::Clear, desk);
-            }
-
-            Key::Left | Key::Right | Key::Tab => {
-                self.asking = Some(match answer {
-                    Answer::Keep => Answer::Clear,
-                    Answer::Clear => Answer::Keep,
-                });
-            }
-
-            _ => {
-                self.asking = None;
-                return false;
-            }
-        }
-
-        true
-    }
-
     fn stops_seeking(&mut self) {
         self.field = TextField::default();
         self.seeks();
@@ -807,7 +738,6 @@ impl History {
     fn seeks(&mut self) {
         self.forget_what_is_by_a_row();
         self.note = None;
-        self.asking = None;
         self.scrolled = 0.0;
         self.is_scrolled_by_hand = false;
         self.arrange();
@@ -934,7 +864,6 @@ impl History {
         match (part, button) {
             (Part::Editor, _) => return Heeded::Not,
             (Part::Outside, _) if self.edit.is_some() => self.edit = None,
-            (Part::Outside, _) if self.asking.is_some() => self.asking = None,
             (Part::Outside, _) => desk.close(),
 
             (part, PointerButton::Right)
@@ -1027,9 +956,7 @@ impl History {
 
             Part::EndOfTheField if self.edit.is_some() => {}
             Part::EndOfTheField if !self.field.text.is_empty() => self.stops_seeking(),
-            Part::EndOfTheField => self.ask_before_clearing(),
-            Part::Keep => self.answers(Answer::Keep, desk),
-            Part::ClearNow => self.answers(Answer::Clear, desk),
+            Part::EndOfTheField => self.clear(desk),
             Part::Undo => self.undo(),
 
             Part::PreviewPaste | Part::PreviewPlain => {
@@ -1205,29 +1132,11 @@ impl App for History {
             about: String::new(),
             place: (0, 1),
             is_chosen: false,
-            means: Message::AsksToClear,
+            means: Message::Clears,
         });
-        let answers = laid.asked.iter().flat_map(|asked| {
-            [
-                (asked.keep, common::cancel(), Answer::Keep),
-                (asked.clear, words::clear_all(), Answer::Clear),
-            ]
-            .into_iter()
-            .enumerate()
-            .map(|(place, (rect, name, answer))| Voiced::Item {
-                rect,
-                name: name.to_owned(),
-                about: words::clear_count(self.unpinned().count()),
-                place: (place, 2),
-                is_chosen: self.asking == Some(answer),
-                means: Message::Answers(answer),
-            })
-        });
-
         [field]
             .into_iter()
             .chain(sweep)
-            .chain(answers)
             .chain(rows)
             .chain(said)
             .collect()
@@ -1253,7 +1162,7 @@ impl App for History {
             self.menu_is_at = None;
         }
 
-        let moves_the_rows = |history: &Self| (history.asking.is_some(), history.cleared.is_some());
+        let moves_the_rows = |history: &Self| history.cleared.is_some();
         let before = moves_the_rows(self);
         let heeded = self.heeds(input, whole, measure, desk);
 
@@ -1286,8 +1195,7 @@ impl App for History {
                 }
             }
 
-            Message::AsksToClear => self.ask_before_clearing(),
-            Message::Answers(answer) => self.answers(answer, desk),
+            Message::Clears => self.clear(desk),
 
             Message::ThereIsMore => {
                 let was_led = self.chosen != self.latest();
@@ -1354,7 +1262,7 @@ mod tests {
         widgets::{Measure, Rect},
     };
 
-    use super::{Answer, History, Message, Part, Quick};
+    use super::{History, Message, Part, Quick};
     use crate::{
         Gives, Keeper,
         days::Group,
@@ -1643,39 +1551,32 @@ mod tests {
     }
 
     #[test]
-    fn clearing_is_asked_about_and_the_keys_begin_on_keeping() {
-        let mut clipboard = Clipboard::words(&["one", "two"]);
-        let asks = |clipboard: &mut Clipboard| {
-            clipboard.strikes(Key::Delete, Modifiers::CONTROL | Modifiers::SHIFT);
+    fn everything_is_cleared_at_once_and_comes_back_by_undo() {
+        let clears: [fn(&mut Clipboard); 2] = [
+            |clipboard| clipboard.strikes(Key::Delete, Modifiers::CONTROL | Modifiers::SHIFT),
+            |clipboard| {
+                let sweep = clipboard.part_of(Part::EndOfTheField);
 
-            assert_eq!(clipboard.history.asking, Some(Answer::Keep));
-        };
+                clipboard.presses(sweep, PointerButton::Left);
+            },
+        ];
 
-        for key in [Key::Enter, Key::Escape] {
-            asks(&mut clipboard);
-            clipboard.strikes(key, Modifiers::NONE);
+        for clear in clears {
+            let mut clipboard = Clipboard::words(&["one", "two"]);
+
+            clear(&mut clipboard);
+
+            assert!(clipboard.shown().is_empty());
+            assert!(!clipboard.is_closed());
+
+            clipboard.strikes(Key::Letter('z'), Modifiers::CONTROL);
 
             assert_eq!(clipboard.shown(), ["one", "two"]);
-            assert!(!clipboard.is_closed());
         }
-
-        let sweep = clipboard.part_of(Part::EndOfTheField);
-
-        clipboard.presses(sweep, PointerButton::Left);
-
-        let clear = clipboard.part_of(Part::ClearNow);
-
-        clipboard.presses(clear, PointerButton::Left);
-
-        assert!(clipboard.shown().is_empty());
-
-        clipboard.strikes(Key::Letter('z'), Modifiers::CONTROL);
-
-        assert_eq!(clipboard.shown(), ["one", "two"]);
     }
 
     #[test]
-    fn the_row_under_a_pointer_at_rest_is_lit_as_a_question_moves_the_rows_and_after_it() {
+    fn what_is_under_a_pointer_at_rest_is_lit_once_everything_is_cleared_and_once_it_is_back() {
         let mut clipboard = Clipboard::words(&["one", "two", "three", "four", "five"]);
 
         let resting = clipboard.row_at(3);
@@ -1688,12 +1589,10 @@ mod tests {
 
         clipboard.hears(Input::Pointed(Some(resting)));
 
-        for key in [Key::Delete, Key::Escape] {
-            let held = if key == Key::Delete {
-                Modifiers::CONTROL | Modifiers::SHIFT
-            } else {
-                Modifiers::NONE
-            };
+        for (key, held) in [
+            (Key::Delete, Modifiers::CONTROL | Modifiers::SHIFT),
+            (Key::Letter('z'), Modifiers::CONTROL),
+        ] {
             let before = clipboard.history.pointed;
 
             clipboard.strikes(key, held);
@@ -1919,7 +1818,6 @@ mod tests {
         clipboard.presses(cross, PointerButton::Left);
 
         assert!(clipboard.history.field.text.is_empty());
-        assert!(clipboard.history.asking.is_none());
         assert_eq!(clipboard.shown(), ["one", "two"]);
     }
 

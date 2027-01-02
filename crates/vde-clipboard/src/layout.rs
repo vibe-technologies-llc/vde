@@ -14,7 +14,6 @@ pub use self::{
 use crate::{
     days::Group,
     history::{History, Part, Quick},
-    words,
 };
 
 pub const WIDE: f32 = 372.0;
@@ -31,8 +30,6 @@ const ROW: f32 = 38.0;
 const PICTURED: f32 = 76.0;
 const FIRST_HEADING: f32 = 26.0;
 const HEADING: f32 = 32.0;
-const ASKED: f32 = 100.0;
-const BELOW_THE_QUESTION: f32 = 4.0;
 const TOLD: f32 = 44.0;
 const BUTTON: f32 = 30.0;
 const IN_A_BUTTON: f32 = 13.0;
@@ -47,13 +44,6 @@ pub struct Row {
     pub quick: [(Quick, Rect); 2],
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Asked {
-    pub rect: Rect,
-    pub keep: Rect,
-    pub clear: Rect,
-}
-
 #[derive(Clone, Copy, Debug, Default)]
 pub struct List {
     pub view: Rect,
@@ -66,8 +56,6 @@ pub struct Layout {
     pub card: Rect,
     pub field: Rect,
     pub end_of_the_field: Rect,
-    pub asked: Option<Asked>,
-    pub question: Asked,
     pub nothing: Option<Rect>,
     pub list: Option<List>,
     pub headings: Vec<(Group, Rect)>,
@@ -95,7 +83,6 @@ struct Stands {
 pub struct Frame {
     hangs_at: (f32, f32),
     lines: Vec<Stands>,
-    is_asked: bool,
     is_told: bool,
     scrolled: f32,
     edited: Option<usize>,
@@ -173,12 +160,7 @@ impl Frame {
         let of = |length: f32| measure.of(length);
         let card = hung(self.hangs_at, (WIDE, TALL), whole, measure);
 
-        let above = of(HEAD)
-            + if self.is_asked {
-                of(ABOVE_THE_LIST + ASKED + BELOW_THE_QUESTION)
-            } else {
-                0.0
-            };
+        let above = of(HEAD);
         let below = if self.is_told {
             of(ABOVE_THE_LIST + TOLD + AROUND)
         } else {
@@ -327,7 +309,6 @@ impl History {
         Frame {
             hangs_at: (x as f32 / self.grows, y as f32 / self.grows),
             lines,
-            is_asked: self.asking.is_some(),
             is_told: self.offers_to_undo() || self.note.is_some(),
             scrolled: self.scrolled,
             edited: self.edit.is_some().then_some(self.chosen),
@@ -355,15 +336,6 @@ impl History {
             height: of(FIELD),
             ..within
         };
-        let question = asked_in(
-            Rect {
-                y: card.y + of(HEAD + ABOVE_THE_LIST),
-                height: of(ASKED),
-                ..within
-            },
-            measure,
-        );
-
         let told = frame.is_told.then(|| Rect {
             y: card.bottom() - of(AROUND + TOLD),
             height: of(TOLD),
@@ -384,8 +356,6 @@ impl History {
             card,
             field,
             end_of_the_field: end_of(field, measure),
-            asked: self.asking.is_some().then_some(question),
-            question,
             nothing: placed.list.is_none().then_some(placed.middle),
             list: placed.list,
             headings: Vec::new(),
@@ -453,16 +423,6 @@ impl Layout {
 
             if preview.card.holds(x, y) {
                 return Part::Preview;
-            }
-        }
-
-        if let Some(asked) = &self.asked {
-            if asked.keep.holds(x, y) {
-                return Part::Keep;
-            }
-
-            if asked.clear.holds(x, y) {
-                return Part::ClearNow;
             }
         }
 
@@ -577,28 +537,6 @@ fn quick_in(row: Rect, measure: &Measure) -> [(Quick, Rect); 2] {
     ]
 }
 
-fn asked_in(rect: Rect, measure: &Measure) -> Asked {
-    const INSIDE: f32 = 12.0;
-
-    let inside = measure.of(INSIDE);
-    let top = rect.bottom() - inside - measure.of(BUTTON);
-
-    let clear = button_before(
-        rect.right() - inside,
-        top,
-        (words::clear_all(), false),
-        measure,
-    );
-    let keep = button_before(
-        clear.x - measure.of(BETWEEN),
-        top,
-        (common::cancel(), false),
-        measure,
-    );
-
-    Asked { rect, keep, clear }
-}
-
 pub fn from_the_start(x: f32, whole: Rect, is_leftward: bool) -> f32 {
     if is_leftward {
         whole.right() - (x - whole.x)
@@ -641,7 +579,7 @@ mod tests {
         widgets::{Measure, Rect},
     };
 
-    use super::{asked_in, end_of, growth_of, hung, larger};
+    use super::{end_of, growth_of, hung, larger};
 
     const WHOLE: Rect = Rect::new(0.0, 0.0, 1920.0, 1080.0);
 
@@ -661,22 +599,6 @@ mod tests {
         assert_eq!(growth_at(1.25), 1.25);
         assert_eq!(growth_at(2.0), 1.5);
         assert_eq!(growth_of(&Settings::default()), 1.0);
-    }
-
-    #[test]
-    fn the_answers_in_the_question_have_the_same_gap_at_their_side_and_below() {
-        for scale in [1.0, 1.25, 1.5] {
-            let measure = Measure::like(scale, 8.0 * scale, 17.0 * scale);
-            let rect = Rect::new(5.0, 40.0, 352.0 * scale, 100.0 * scale);
-
-            let asked = asked_in(rect, &measure);
-
-            assert_eq!(
-                rect.bottom() - asked.clear.bottom(),
-                rect.right() - asked.clear.right()
-            );
-            assert_eq!(asked.keep.bottom(), asked.clear.bottom());
-        }
     }
 
     #[test]

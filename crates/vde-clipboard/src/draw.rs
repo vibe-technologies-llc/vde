@@ -15,7 +15,7 @@ use vde_toolkit::{
 use vde_words::common;
 
 use crate::{
-    history::{Answer, History, Part, Quick},
+    history::{History, Part, Quick},
     kept::Kept,
     kind::{Sort, What, Written},
     layout::{
@@ -89,7 +89,6 @@ impl History {
 
         draw_the_card(laid.card, colours, on);
         self.draw_the_field(&laid, colours, on);
-        self.draw_the_question(&laid, colours, on);
 
         if let Some(nothing) = laid.nothing {
             self.draw_that_there_is_nothing(nothing, colours, on);
@@ -130,7 +129,7 @@ impl History {
 
         let ground = colours.lit(
             colours.raised,
-            does_something && (self.pointed == Some(part) || self.asking.is_some()),
+            does_something && self.pointed == Some(part),
             does_something && self.pressed == Some(part),
         );
 
@@ -154,74 +153,6 @@ impl History {
             ground != colours.raised,
         );
         on.icon_within(laid.end_of_the_field, side, icon, ink, ground);
-    }
-
-    fn draw_the_question(&self, laid: &Layout, colours: Colours, on: &mut Sketch<'_>) {
-        const INSIDE: f32 = 12.0;
-        const ROUND_THE_QUESTION: f32 = 9.0;
-
-        let asked = laid.question;
-        let ground = colours.raised;
-        let radius = on.of(ROUND_THE_QUESTION);
-
-        on.clip_to(Some(Rect {
-            y: laid.field.bottom() + on.of(4.0),
-            height: laid.card.bottom() - laid.field.bottom() - on.of(4.0),
-            ..laid.card
-        }));
-        on.come(Coming {
-            is_there: true,
-            fades: false,
-            ..Coming::from(Entrance::Of(named("the question")), (0.0, 0.0))
-                .at((asked.rect.x, asked.rect.y))
-        });
-
-        if self.asking.is_none() {
-            on.entered();
-            on.clip_to(None);
-            return;
-        }
-
-        on.fill(asked.rect, ground, radius);
-
-        let inside = on.of(INSIDE);
-        let first = Rect::new(
-            asked.rect.x + inside,
-            asked.rect.y + inside,
-            asked.rect.width - 2.0 * inside,
-            on.of(18.0),
-        );
-        let second = first.moved(0.0, first.height);
-
-        on.left(
-            first,
-            &words::clear_count(self.asked_about),
-            Ink::of(colours.ink, ground).bold(),
-        );
-        on.left(second, words::pinned_stay(), Ink::of(colours.mute, ground));
-
-        let danger = mixed(on.wear.ground, on.wear.danger, 0.15);
-
-        self.draw_a_button(
-            (asked.keep, common::cancel(), Part::Keep),
-            (colours.lifted, Ink::of(colours.ink, colours.lifted)),
-            on,
-        );
-        self.draw_a_button(
-            (asked.clear, words::clear_all(), Part::ClearNow),
-            (danger, Ink::of(on.wear.danger, danger)),
-            on,
-        );
-
-        let chosen = match self.asking {
-            Some(Answer::Clear) => asked.clear,
-            _ => asked.keep,
-        };
-        let rounding = on.of(ROUND);
-
-        on.ring(Glider::Ring, chosen, rounding);
-        on.entered();
-        on.clip_to(None);
     }
 
     pub(super) fn draw_a_button(
@@ -287,10 +218,7 @@ impl History {
             on.entered();
         }
 
-        let chosen = laid
-            .rows
-            .iter()
-            .find(|row| row.row == self.chosen && self.asking.is_none());
+        let chosen = laid.rows.iter().find(|row| row.row == self.chosen);
 
         if let Some(chosen) = chosen {
             self.draw_the_ground(chosen, laid.open.as_ref(), colours, on);
@@ -447,7 +375,7 @@ impl History {
     ) {
         let (row, rect) = (*row, *rect);
         let which = Arc::as_ptr(&kept.copied).addr();
-        let is_chosen = row == self.chosen && self.edit.is_none() && self.asking.is_none();
+        let is_chosen = row == self.chosen && self.edit.is_none();
         let is_pointed = self.edit.is_none() && self.lit_row() == Some(row);
         let is_pressed = self.pressed == Some(Part::Row(row));
 
