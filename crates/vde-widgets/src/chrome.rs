@@ -1708,15 +1708,25 @@ mod tests {
             mover.begin(&Tiles::NONE, moment);
             mover.place(sketch.shapes.iter(), moment);
 
-            mover
-                .placed()
-                .iter()
-                .filter_map(|shape| match shape {
-                    Shape::Text { text, x, .. } if text.starts_with("one") => Some(*x),
-                    Shape::Text { text, x, .. } if text.starts_with("another") => Some(*x),
-                    _ => None,
-                })
-                .collect::<Vec<f32>>()
+            let mut names = Vec::new();
+            let mut clip = None;
+
+            for shape in mover.placed() {
+                match shape {
+                    Shape::ClipTo(rect) => clip = *rect,
+
+                    Shape::Text { text, x, .. }
+                        if text.starts_with("one") || text.starts_with("another") =>
+                    {
+                        assert!(clip.is_none_or(|clip| clip.x <= *x && *x < clip.right()));
+                        names.push(*x);
+                    }
+
+                    _ => {}
+                }
+            }
+
+            names
         };
 
         let before = seen_at(0, 200.0);
