@@ -1,10 +1,13 @@
 mod control;
 mod from_above;
+mod press;
 mod switcher;
 
 use std::{cell::RefCell, collections::HashMap, time::Instant};
 
 use from_above::Below;
+#[cfg(test)]
+pub(crate) use press::badge_colours;
 pub use switcher::Manner;
 use switcher::Tiled;
 use vde_core::{Picture, Rect, Rgb, Rgba, Scale};

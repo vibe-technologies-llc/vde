@@ -98,7 +98,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     .chain(shape)
     .collect();
     let hearing = of_hearing(sheet);
-    let typing = of_typing(sheet);
+    let typing = of_typing(sheet, &keys);
     let on_the_screen = on_the_screen(sheet, &keys);
     let without_a_mouse = pointer(sheet, &keys);
     let reader = vec![
@@ -214,8 +214,14 @@ fn of_hearing(sheet: &mut Sheet) -> Vec<Row> {
     ]
 }
 
-fn of_typing(sheet: &mut Sheet) -> Vec<Row> {
+fn of_typing(sheet: &mut Sheet, keys: &Bindings) -> Vec<Row> {
     vec![
+        sheet.switch(
+            words::ease_press_by_letters(),
+            words::ease_press_by_letters_about(),
+            |settings| &mut settings.ease.presses_by_letters,
+        ),
+        shortcuts::row_of(sheet, keys, Does::PressByLetters),
         sheet.switch(
             words::ease_keys_stick(),
             words::ease_keys_stick_about(),
@@ -499,5 +505,31 @@ mod tests {
             .unwrap();
 
         assert!(row.is_about(&sought));
+    }
+
+    #[test]
+    fn press_by_letters_switch_and_shortcut_are_in_typing_and_pointer_group() {
+        let app = SettingsApp::default();
+        let mut sheet = Sheet::of(&app.settings);
+
+        fill(&mut sheet, &app);
+
+        let typing = sheet
+            .groups
+            .iter()
+            .find(|group| group.name == words::ease_group_typing_and_pointer())
+            .unwrap();
+        let Body::Rows(rows) = &typing.body else {
+            panic!("expected rows");
+        };
+
+        assert!(
+            rows.iter()
+                .any(|row| row.name == words::ease_press_by_letters())
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row.name == words::does_press_by_letters())
+        );
     }
 }

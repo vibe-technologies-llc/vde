@@ -3625,6 +3625,24 @@ keys from the keyboard.
       windows match by `_NET_WM_PID` when present and scale extents by X11 density; X11 programs without `_NET_WM_PID` or with
       nested X11 child windows that do not match the toplevel are not followed. Nor is a program in a sandbox whose line to the
       accessibility bus is carried by another process, such as `xdg-dbus-proxy` of Flatpak, as the bus then names that one.
+  - **Everything pressed without a pointer** (`[ease] press-by-letters`, on by default, bound to `Super+U` as `Does::PressByLetters`
+    and changeable in Settings) shares the accessibility bus lease (`A11yHub` in `crates/vde-portal/src/a11y.rs`) with `focus.rs`,
+    so `org.a11y.Status.IsEnabled` is switched on only while either the magnifier or letter pressing needs it and restored afterwards
+    unless a screen reader came meanwhile. Over `vde_press_v1` (`vde_shell_v1` version 10, offered to shell parts alone), the compositor
+    sends the active window's PID and content size; `vde-portal` (`press.rs`) walks the active window and its open menus over AT-SPI2
+    within strict stranger bounds (node and total deadlines, max nodes, targets, depth, children and cycle detection), judging by
+    states and actions first and role second, clipping to parent containers and the window, dropping controls smaller than 2 px,
+    and deduplicating co-located controls to the innermost one with an action. Only window-relative extents cross to the compositor —
+    control names and contents are neither logged nor kept. The compositor (`shell/letters.rs`, `shell/press.rs`, `titles/press.rs`)
+    assigns deterministic, prefix-free letters from the active keyboard layout's home row outward (easiest nearest the window middle,
+    extending late batches without changing letters already shown), draws high-contrast inverted badges (`Wear::text` ground,
+    `Wear::floor` border and letters, and muted typed prefixes) without overlap, swallows all keys cleanly while active so nothing
+    leaks or sticks (Escape or the toggle key ends it, Backspace steps back, Shift with the last letter requests a right click),
+    and cancels on focus change, window move/close, pointer click, scrolling, gliding, touch, pen, lock, login, and password/permission
+    questions, never allowing remotes or macros to trigger or drive it.
+    Right before pressing, `vde-portal` re-queries `GetState` and `GetExtents` so stale places are never pressed: it triggers AT-SPI2
+    `DoAction`, `GrabFocus` for fields, or asks the compositor for a fresh-place click if neither works, and shows a brief notice at the
+    foot of the window when a control is gone, cannot be pressed, or the program speaks no AT-SPI2.
 
 ## Frames
 

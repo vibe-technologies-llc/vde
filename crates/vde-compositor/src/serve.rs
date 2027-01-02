@@ -1436,6 +1436,7 @@ impl Server {
         shell.darkens_the_unused(self.settings.windows.darkens_unused);
         shell.enlarges_a_shaken_pointer(self.settings.ease.enlarges_a_shaken_pointer);
         shell.clicks_by_resting(self.settings.ease.clicks_once_rested_for());
+        shell.set_press_by_letters_enabled(self.settings.ease.presses_by_letters);
         shell.has_corners_that_do(self.settings.corners);
         shell.has_desks(
             self.settings.desks.there_are(),
@@ -1794,6 +1795,22 @@ impl Server {
                 continue;
             }
 
+            if self.wayland.shell.is_pressing_by_letters()
+                && !matches!(
+                    command,
+                    Some(
+                        Command::PressByLetters
+                            | Command::SwitchTo { .. }
+                            | Command::Leave
+                            | Command::HearThemAgain
+                    )
+                )
+            {
+                self.wayland.shell.hear(input, now());
+                self.measure_an_input(at, input, typed_on);
+                continue;
+            }
+
             let is_barred = self.wayland.shell.is_locked()
                 && !matches!(
                     command,
@@ -1859,6 +1876,15 @@ impl Server {
                     for input in self.steering.steered(steer, is_pressed, now()) {
                         self.wayland.shell.hear(input, now());
                     }
+                }
+
+                Some(Command::PressByLetters) => {
+                    let code = match input {
+                        Input::Key { code, .. } => code,
+                        _ => 0,
+                    };
+
+                    self.wayland.shell.press_by_letters(code);
                 }
 
                 Some(Command::BeginAProgram { place }) => {
@@ -2342,6 +2368,7 @@ const fn command_of(does: Does) -> Command {
         Does::Reduce => Command::Reduce,
         Does::UsualSize => Command::ShowTheUsualSize,
         Does::ScreenReader => Command::TurnTheScreenReader,
+        Does::PressByLetters => Command::PressByLetters,
         Does::StopMacros => Command::StopMacros,
         Does::ScreenKeyboard => Command::TurnTheScreenKeyboard,
         Does::PointerLeft => steered(Steer::Goes { right: -1, down: 0 }),

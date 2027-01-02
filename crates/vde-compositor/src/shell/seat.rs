@@ -204,6 +204,10 @@ impl Seat {
         &self.keys
     }
 
+    pub(super) fn keys_mut(&mut self) -> &mut Keys {
+        &mut self.keys
+    }
+
     pub(super) const fn repeats_after(&self) -> u32 {
         self.repeats.1
     }
@@ -471,9 +475,19 @@ impl Shell {
         }
 
         match input {
-            Input::Key { code, is_pressed } => self.heed_a_key(code, is_pressed, time),
+            Input::Key { code, is_pressed } => {
+                if !self.heed_a_press_key(code, is_pressed, time) {
+                    self.heed_a_key(code, is_pressed, time);
+                }
+            }
 
-            Input::Button { code, is_pressed } => self.click(code, is_pressed, time),
+            Input::Button { code, is_pressed } => {
+                if is_pressed {
+                    self.cancel_press_by_letters();
+                }
+
+                self.click(code, is_pressed, time);
+            }
 
             Input::Moved { right, down, bare } => {
                 self.move_by((right, down), bare, at);
@@ -501,6 +515,8 @@ impl Shell {
                 down,
                 is_inverted,
             } => {
+                self.cancel_press_by_letters();
+
                 if self.is_switching() {
                     self.scroll_the_switched(f64::from(down) / A_NOTCH);
                 } else if self.is_seen_from_above() && self.seat.pointed_at.is_none() {
@@ -516,6 +532,8 @@ impl Shell {
                 by,
                 is_inverted,
             } => {
+                self.cancel_press_by_letters();
+
                 if self.is_switching() {
                     self.scroll_the_switched(down / AS_FAR_AS_A_NOTCH);
                 } else {
@@ -526,8 +544,17 @@ impl Shell {
             Input::GlideEnds(by) => self.stop_gliding(by, time),
             Input::MovedInAWindow(_) => {}
             Input::Gesture(gesture) => self.gestured(gesture, time),
-            Input::Touch(touch) => self.touched(touch, time),
-            Input::Pen(pen) => self.penned(pen),
+
+            Input::Touch(touch) => {
+                self.cancel_press_by_letters();
+                self.touched(touch, time);
+            }
+
+            Input::Pen(pen) => {
+                self.cancel_press_by_letters();
+                self.penned(pen);
+            }
+
             Input::Pad(pad) => self.padded(pad),
         }
 
@@ -775,6 +802,7 @@ impl Shell {
 
         self.seat.typed_into = wanted;
         self.focus.forget_the_report();
+        self.check_press_state();
 
         if let Some(wanted) = wanted {
             self.gives_all_keys_to(wanted);
@@ -1236,7 +1264,7 @@ impl Shell {
         self.type_(changes, 0);
     }
 
-    fn type_(&mut self, changes: Vec<Change>, time: u32) {
+    pub(super) fn type_(&mut self, changes: Vec<Change>, time: u32) {
         let layout = self.seat.keys.modifiers().group;
 
         if layout != self.seat.layout_told {

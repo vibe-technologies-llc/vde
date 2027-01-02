@@ -1201,6 +1201,7 @@ impl Shell {
             Does::PointerDown => self.steers_once(Steer::Goes { right: 0, down: 1 }),
             Does::PointerClick => self.steers_once(Steer::Presses),
             Does::PointerRightClick => self.steers_once(Steer::PressesRight),
+            Does::PressByLetters => {}
             Does::StopMacros => self.stop_macros(),
         }
     }

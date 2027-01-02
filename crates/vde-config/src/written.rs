@@ -1123,6 +1123,13 @@ impl Settings {
                 unless_usual(&self.ease.clicks_after, &usual.ease.clicks_after),
             ),
             (
+                ["ease", "press-by-letters"],
+                unless_usual(
+                    &self.ease.presses_by_letters,
+                    &usual.ease.presses_by_letters,
+                ),
+            ),
+            (
                 ["wallpaper", "painted"],
                 unless_usual(&self.wallpaper.painted, &usual.wallpaper.painted),
             ),
@@ -3359,6 +3366,7 @@ mod tests {
                 do_keys_rest_for: 300,
                 enlarges_a_shaken_pointer: false,
                 reads_the_screen: true,
+                presses_by_letters: false,
                 magnifier: Magnifier {
                     shape: MagnifierShape::PartOfTheScreen,
                     turns_light_to_dark: true,

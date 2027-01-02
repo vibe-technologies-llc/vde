@@ -2027,6 +2027,7 @@ mod tests {
     use std::{
         env,
         fs::{self, OpenOptions},
+        io,
         path::PathBuf,
         process,
         sync::mpsc::channel,
@@ -2443,7 +2444,11 @@ mod tests {
         assert_eq!(app.settings.panel.edge, Edge::Top);
         assert_eq!(Settings::read(&path).unwrap(), app.settings);
 
-        fs::remove_dir_all(&folder).unwrap();
+        drop(app);
+
+        while fs::remove_dir_all(&folder)
+            .is_err_and(|error| error.kind() == io::ErrorKind::DirectoryNotEmpty)
+        {}
     }
 
     #[test]

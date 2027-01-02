@@ -194,7 +194,7 @@ impl Titles {
             }
 
             Fill::AroundAFilm => draw_the_frame(&mut on, whole),
-            Fill::Title(_) | Fill::Switcher => {}
+            Fill::Title(_) | Fill::Switcher | Fill::Press => {}
         }
 
         on.shapes

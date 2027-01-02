@@ -638,6 +638,7 @@ fn told(does: Does) -> (Group, &'static str) {
         Does::TaskManager => (Group::Programs, words::does_task_manager()),
         Does::SecondScreen => (Group::Programs, words::second_screen()),
         Does::ScreenReader => (Group::Programs, words::does_screen_reader()),
+        Does::PressByLetters => (Group::Programs, words::does_press_by_letters()),
         Does::StopMacros => (Group::Programs, words::does_stop_macros()),
         Does::ScreenKeyboard => (Group::Programs, words::does_screen_keyboard()),
         Does::PointerLeft => (Group::Pointer, words::does_pointer_left()),

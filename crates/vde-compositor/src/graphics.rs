@@ -2032,6 +2032,18 @@ impl Graphics {
                     continue;
                 }
 
+                Laid::Plate(Plate {
+                    fill: Fill::Press, ..
+                }) => {
+                    self.titles.draw_the_press(
+                        (shell, self.renderer.letters()),
+                        |area| moved(in_pixels(area)),
+                        scale,
+                        &mut scene,
+                    );
+                    continue;
+                }
+
                 Laid::Plate(plate) => {
                     self.titles.draw_a_plate(
                         plate,

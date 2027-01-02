@@ -50,6 +50,7 @@ mod passes;
 mod pointers;
 mod pointings;
 mod powers;
+mod press;
 mod reader;
 mod regions;
 mod remote;
@@ -232,6 +233,7 @@ struct Heard {
     macro_timed: Vec<macros::TimedEvent>,
     read: Vec<reader::Read>,
     focus_wanted: Vec<bool>,
+    press_asked: Vec<press::Asked>,
     from_remote: Vec<remote::Told>,
     from_hands: hands::Told,
     told_remotes: Vec<u32>,

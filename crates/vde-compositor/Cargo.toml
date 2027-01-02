@@ -49,7 +49,7 @@ vde-words-build.workspace = true
 [dev-dependencies]
 drm.workspace = true
 futures-core.workspace = true
-zbus.workspace = true
+zbus = { workspace = true, features = ["service"] }
 vde-protocol = { workspace = true, features = ["client"] }
 vde-render = { workspace = true, features = ["stand-ins"] }
 wayland-client.workspace = true

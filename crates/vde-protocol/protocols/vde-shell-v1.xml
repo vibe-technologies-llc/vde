@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="vde_shell_v1">
-  <interface name="vde_shell_v1" version="10">
+  <interface name="vde_shell_v1" version="11">
     <description summary="places the parts of the desktop shell">
       Offered only to the processes the session started as parts of the shell. Each part is a client of its
       own, and one that goes away takes nothing with it but its own surfaces.
@@ -254,10 +254,90 @@
       </description>
       <arg name="id" type="new_id" interface="vde_macro_pads_v1"/>
     </request>
-    <request name="get_graphics_memory" since="10">
+    <request name="get_graphics_memory" since="11">
       <description summary="hears when no graphics memory is left for what the desktop shows"/>
       <arg name="id" type="new_id" interface="vde_graphics_memory_v1"/>
     </request>
+    <request name="get_press" since="10">
+      <description summary="becomes the part that finds and presses controls in the active window by letters">
+        One that asks later takes the place of the one before.
+      </description>
+      <arg name="id" type="new_id" interface="vde_press_v1"/>
+    </request>
+  </interface>
+  <interface name="vde_press_v1" version="1">
+    <description summary="finds and presses controls in the active window without a pointer">
+      The compositor asks for pressable controls of the active window by its process and content size, and receives
+      only their window-relative places. When a person types a control's letters, the compositor asks to press it.
+      The part re-checks the control's place right before pressing and either triggers its action, focuses it, asks the
+      compositor to click its fresh place, or reports why it failed.
+    </description>
+    <enum name="find_status">
+      <entry name="ok" value="0" summary="the scan finished"/>
+      <entry name="no_accessibility" value="1" summary="the program speaks no AT-SPI2"/>
+      <entry name="just_enabled" value="2" summary="accessibility was just turned on"/>
+      <entry name="timed_out" value="3" summary="the scan reached its limit"/>
+    </enum>
+    <enum name="press_failure">
+      <entry name="gone" value="0" summary="the control disappeared or became unavailable before pressing"/>
+      <entry name="not_pressed" value="1" summary="the control could not be pressed"/>
+    </enum>
+    <request name="destroy" type="destructor">
+      <description summary="finds and presses controls no more"/>
+    </request>
+    <request name="target">
+      <description summary="reports one pressable control's window-relative place"/>
+      <arg name="request" type="uint"/>
+      <arg name="target" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+    <request name="batch">
+      <description summary="marks targets reported since the last batch ready to show"/>
+      <arg name="request" type="uint"/>
+    </request>
+    <request name="done">
+      <description summary="says that finding controls for a request has ended"/>
+      <arg name="request" type="uint"/>
+      <arg name="status" type="uint" enum="find_status"/>
+    </request>
+    <request name="pressed">
+      <description summary="says that the control was pressed over AT-SPI2"/>
+      <arg name="request" type="uint"/>
+    </request>
+    <request name="click">
+      <description summary="asks the compositor to click the freshly checked place of the control"/>
+      <arg name="request" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="secondary" type="uint" summary="1 for a right click, 0 for a left click"/>
+    </request>
+    <request name="failed">
+      <description summary="says that the requested control could not be pressed"/>
+      <arg name="request" type="uint"/>
+      <arg name="reason" type="uint" enum="press_failure"/>
+    </request>
+    <event name="find">
+      <description summary="asks to find pressable controls in the active window"/>
+      <arg name="request" type="uint"/>
+      <arg name="process" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="press">
+      <description summary="asks to press one of the targets found for a request"/>
+      <arg name="request" type="uint"/>
+      <arg name="target" type="uint"/>
+      <arg name="secondary" type="uint" summary="1 for a right click, 0 for a normal press"/>
+    </event>
+    <event name="cancel">
+      <description summary="cancels any active finding or pressing for a request"/>
+      <arg name="request" type="uint"/>
+    </event>
   </interface>
   <interface name="vde_focus_v1" version="1">
     <description summary="tells the magnifier where the keyboard focus lies">

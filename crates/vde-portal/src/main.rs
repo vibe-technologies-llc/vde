@@ -1,3 +1,4 @@
+mod a11y;
 mod asker;
 mod awake;
 mod background;
@@ -17,6 +18,7 @@ mod notification;
 mod pads;
 mod plugged;
 mod power;
+mod press;
 mod reading;
 mod refusals;
 mod remote;
@@ -42,6 +44,7 @@ use vde_config::Settings;
 use zbus::{block_on, connection::Builder};
 
 use crate::{
+    a11y::A11yHub,
     error::Result,
     focus::Focus,
     keys::Keys,
@@ -49,6 +52,7 @@ use crate::{
     mice::Mice,
     pads::Pads,
     power::Power,
+    press::Press,
     reading::{Finds, Reading},
     refusals::Refusals,
     seeing::Sight,
@@ -101,9 +105,14 @@ fn done() -> Result<()> {
 
     reading.hears_the_compositor();
 
-    let focus = Focus::over(&bus);
+    let a11y = A11yHub::over(&bus);
+    let focus = Focus::over_hub(Arc::clone(&a11y));
 
     focus.hears_the_compositor();
+
+    let press = Press::over_hub(a11y);
+
+    press.hears_the_compositor();
 
     service::tells_of_changes(
         &bus,

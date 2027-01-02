@@ -150,6 +150,7 @@ impl Shell {
         self.heed_the_gates_of_elsewhere();
         self.let_go_of_what_hands_hold_if_shut();
         self.tell_the_hands_where_it_is_typed();
+        self.check_press_state();
 
         if !self.remotes.hold_anything() {
             return;
