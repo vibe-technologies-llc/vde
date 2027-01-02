@@ -556,11 +556,12 @@ fn every_state_at_the_area_is_drawn_to_look_at() {
 
         let mut stage = Stage::of(asked, true, &renderer);
 
+        stage.strokes((corner.0 - 760.0, corner.1 - 520.0), corner, true);
+
         for peak in [0.02, 0.1, 0.3, 0.6, 0.9, 0.4, 0.3, 0.8, 0.5, 0.2, 0.1, 0.04] {
             stage.cover.says(Message::Heard(peak));
         }
 
-        stage.strokes((corner.0 - 760.0, corner.1 - 520.0), corner, true);
         stage.takes("record");
 
         let mut stage = Stage::of(asked, false, &renderer);

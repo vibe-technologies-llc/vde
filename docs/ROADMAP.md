@@ -214,10 +214,6 @@ Asked for by the user. None of it needs a program of a maker, a driver of its ow
   itself.
 - [S] Screen readers: the places of the letters in a field of a `Book`, in what a program paints itself (`voiced`) and in letters typed onto a
   drawing, which lie where their whole field does.
-- [M] The control of a recording tells neither how large the film has become nor what is heard, and the microphone cannot be muted there; before a recording nothing shows that the microphone hears. `vde-film` would have to say
-  it over `vde_film_v1`, and `vde-shot` to measure the microphone (`vde_status::Meter`) only while that is shown.
-  Settled: the size and the levels are told only while the control is unfolded, at most once and ten times a second. Muting is for the recording alone, leaves silence in step with the picture and sets in by a ramp of 5 to 10 ms,
-  and a muted microphone stays visible on the folded control. Before a recording the level stands beside the switch of the microphone, with "No sound" after 3 silent seconds.
 - [S] `vde-shot`: a mark that was made is chosen by the page keys and moved or sized by the arrows, but its colour and the rest are only reached
   with Tab, and a freehand line is drawn in straight pieces by the keys. Neither was tried with a screen reader.
 - [S] Screen readers: a number of settings shown from a `Book` cannot be set by the screen reader, as a slider elsewhere can, and what a book draws at

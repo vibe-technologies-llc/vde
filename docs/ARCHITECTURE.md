@@ -1667,6 +1667,10 @@ is taken, needs no window, never gets the keys and goes along with a recorded wi
 it records and how long it has (`vde_film_v1`), and is asked to pause, to go on and to stop. As the time changes only the screen with the control is drawn, in which nothing but its digits is
 new, and who films is given nothing for it. While it rests no pictures are taken, and what is heard is left out with it (`Sound::rests`). Over a window that fills the screen it goes altogether once it is
 calm, so that the window is shown as it is again, and comes back when the pointer is at its place.
+It tells the size of the film and what is heard: `vde-film` says over `vde_film_v1` which of the two it hears (`hears`), once a second how large the file is (`grows`) and, only between `measure` 1 and 0, how loud the microphone
+was (`is_as_loud_as`). The compositor asks for that only while the control is unfolded, the microphone is on and the recording runs, so nothing is measured that nobody sees. Muting turns down one source before the two are mixed
+(`Dial` in `vde-filming/src/sound.rs`), over 10 ms so that nothing clicks, and leaves silence, so the picture and the sound never come apart. A muted microphone stays on the folded control. Before a recording `vde-shot` listens with
+the level meter of the sound page (`hearing.rs`) as long as the switch of the microphone is on and its bar is shown, and says "No sound" after three silent seconds. Both draw the same wave (`Loudness` in `vde-widgets`).
 
 **Where the card codes no H.264, the processor does** (`vde-coding`, chosen in `filmer.rs` of `vde-render`). The card parts the
 picture as before and hands the planes back in memory. The coder writes Constrained Baseline, which everything plays, and is made
