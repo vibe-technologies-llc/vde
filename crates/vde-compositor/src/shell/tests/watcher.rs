@@ -27,6 +27,8 @@ use super::{
 };
 use crate::shell::Haste;
 
+const SUPER: u16 = 125;
+
 pub struct Told {
     raw: VdeWindowV1,
     title: String,
@@ -37,6 +39,7 @@ pub struct Told {
     desk: (u32, bool),
     state: State,
     size: (i32, i32),
+    lies: [i32; 4],
     is_hung: bool,
     asks_to_be_seen: bool,
     is_maximized: bool,
@@ -109,6 +112,7 @@ impl Dispatch<VdeWindowsV1, ()> for Heard {
                 desk: (0, true),
                 state: State::Behind,
                 size: (0, 0),
+                lies: [0; 4],
                 is_hung: false,
                 asks_to_be_seen: false,
                 is_maximized: false,
@@ -199,6 +203,13 @@ impl Dispatch<VdeWindowV1, ()> for Heard {
 
             vde_window_v1::Event::Process { number } => told.process = Some(number),
             vde_window_v1::Event::Size { width, height } => told.size = (width, height),
+
+            vde_window_v1::Event::Lies {
+                x,
+                y,
+                width,
+                height,
+            } => told.lies = [x, y, width, height],
 
             vde_window_v1::Event::Maximized { is_maximized } => {
                 told.is_maximized = is_maximized == 1;
@@ -805,6 +816,57 @@ fn the_size_of_a_window_is_told_once_it_is_no_longer_resized() {
     desk.talk(&mut panel);
 
     assert_eq!(panel.heard.windows[0].size, (350, 230));
+}
+
+#[test]
+fn where_a_window_lies_is_told_in_shares_of_its_screen_and_once_it_is_let_go() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+    let mut panel = watching(&mut desk);
+    let pane = program.named(&mut desk, "Only");
+
+    program.show(&pane, 300, 200);
+    desk.talk(&mut program);
+    desk.talk(&mut panel);
+
+    let screen = desk.shell.screens[0].area.size;
+    let area = |desk: &Desk| {
+        let window = desk.shell.desktop.focused().unwrap();
+
+        desk.shell.area_of_window(window)
+    };
+    let shares = |area: Rect| {
+        [
+            area.origin.x * 1000 / screen.width,
+            area.origin.y * 1000 / screen.height,
+            area.size.width * 1000 / screen.width,
+            area.size.height * 1000 / screen.height,
+        ]
+    };
+
+    let before = shares(area(&desk));
+
+    assert_eq!(panel.heard.windows[0].lies, before);
+
+    let from = area(&desk).origin;
+
+    desk.key(SUPER, true, 1);
+    desk.point_at(from.x + 50, from.y + 50);
+    desk.press(LEFT);
+    desk.point_at(from.x + 90, from.y + 80);
+    desk.talk(&mut panel);
+
+    assert_eq!(panel.heard.windows[0].lies, before);
+
+    desk.release(LEFT);
+    desk.key(SUPER, false, 1);
+    desk.talk(&mut panel);
+
+    let after = shares(area(&desk));
+
+    assert_ne!(after, before);
+    assert_eq!(panel.heard.windows[0].lies, after);
 }
 
 #[test]
