@@ -1,5 +1,6 @@
 mod document;
 mod format;
+mod former;
 mod manners;
 mod needle;
 mod one_byte;
@@ -14,6 +15,7 @@ pub use crate::{
         Encoding, Ending, Error, Format, Result, decoded, decoded_as, encoded, first_unwritable,
         is_of_another_encoding,
     },
+    former::{Differing, Former},
     manners::{Indentation, Manners},
     needle::{Needle, Tally},
     one_byte::OneByte,

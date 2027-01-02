@@ -34,7 +34,7 @@ enum Content {
 }
 
 #[derive(Debug)]
-struct Node {
+pub(crate) struct Node {
     summary: Summary,
     letters: OnceLock<usize>,
     content: Content,
@@ -80,6 +80,17 @@ impl Summary {
 }
 
 impl Node {
+    pub(crate) const fn bytes(&self) -> usize {
+        self.summary.bytes
+    }
+
+    pub(crate) fn children_if_any(&self) -> &[Arc<Self>] {
+        match &self.content {
+            Content::Leaf(_) => &[],
+            Content::Branch { children, .. } => children,
+        }
+    }
+
     fn leaf(text: &str) -> Arc<Self> {
         Arc::new(Self {
             summary: Summary::of(text),
@@ -286,6 +297,10 @@ impl From<&str> for Rope {
 }
 
 impl Rope {
+    pub(crate) const fn root(&self) -> &Arc<Node> {
+        &self.root
+    }
+
     pub fn len(&self) -> usize {
         self.root.summary.bytes
     }
