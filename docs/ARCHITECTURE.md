@@ -2027,7 +2027,8 @@ worked out with them, those colours. A glyph is drawn at a quarter of a pixel, s
 is no part of the key unless a mark of it leaves the baseline, and how far across none unless a glyph lies within a hair of the next quarter. Nor is the one colour of an
 ordinary text, so what is scrolled, slides or fades is only moved and coloured. All of it goes once the person chooses other fonts, and the places on the sheet once
 there is another sheet. Kept is what was drawn of late and 16 000 letters beside it, some 2 MB. A mark is known by a number, given
-when it is first met, and past 64 000 marks all of them, the texts and the sheet begin anew together. A text that lies wholly outside of what it is cut to is left out. One that
+when it is first met, and past 64 000 marks all of them, the texts and the sheet begin anew together. Of the sheet only the rows are sent
+to the card that new marks were put into. A text that lies wholly outside of what it is cut to is left out. One that
 is where it was is neither looked through nor sent to the card again (`Held`), and two that differ are compared letter by letter, so that a key tells no more of the screen than it changed.
 
 **What words measure is kept, the page itself is not.** Laying out a page again is hardly more than asking how wide its words are, a paragraph once for each word and each

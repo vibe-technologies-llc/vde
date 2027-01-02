@@ -1,7 +1,8 @@
 use std::{
     cell::{OnceCell, RefCell},
     collections::HashMap,
-    fmt,
+    fmt, mem,
+    ops::Range,
     rc::Rc,
     sync::{
         Arc,
@@ -56,7 +57,8 @@ pub(crate) struct Sheet {
     spots: Vec<Option<Option<Spot>>>,
     next: Point,
     row: i32,
-    has_changed: bool,
+    unsent: Range<i32>,
+    was_sent: bool,
 }
 
 pub struct Letters {
@@ -117,7 +119,8 @@ impl Sheet {
             spots: Vec::new(),
             next: Point::default(),
             row: 0,
-            has_changed: false,
+            unsent: 0..0,
+            was_sent: false,
         })
     }
 
@@ -174,7 +177,11 @@ impl Sheet {
 
         self.next.x += width + GAP;
         self.row = self.row.max(height + GAP);
-        self.has_changed = true;
+        self.unsent = if self.unsent.is_empty() {
+            within.origin.y..within.bottom()
+        } else {
+            self.unsent.start.min(within.origin.y)..self.unsent.end.max(within.bottom())
+        };
 
         let part = [
             within.origin.x,
@@ -196,15 +203,26 @@ impl Sheet {
     }
 
     fn send(&mut self) -> Result<()> {
-        if self.has_changed {
-            self.texture
-                .fill(self.side as u32 * BYTES_OF_A_PIXEL as u32, |bytes| {
-                    bytes.copy_from_slice(&self.pixels);
-                    Ok(())
-                })?;
-            self.has_changed = false;
+        let unsent = mem::take(&mut self.unsent);
+
+        if unsent.is_empty() {
+            return Ok(());
         }
 
+        let rows = if mem::replace(&mut self.was_sent, true) {
+            unsent.start as u32..unsent.end as u32
+        } else {
+            0..self.side as u32
+        };
+        let stride = self.side as usize * BYTES_OF_A_PIXEL;
+        let pixels = &self.pixels;
+
+        self.texture.fill_rows(stride as u32, rows, |rows, into| {
+            let from = rows.start as usize * stride;
+
+            into.copy_from_slice(&pixels[from..from + into.len()]);
+            Ok(())
+        })?;
         Ok(())
     }
 
