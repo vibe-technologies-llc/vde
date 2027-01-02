@@ -186,12 +186,12 @@ fn unfolded() -> Element<()> {
                 Element::icon(Icon::Arrow, None),
             ],
             name: Element::Trail(Box::new(trail)),
-            about: String::new(),
             commands: vec![
                 Quiet::of("new", Icon::Plus, "New folder", Some(())).element(),
                 parting(),
                 Quiet::of("sort", Icon::Sort, "Sort", Some(())).element(),
             ],
+            about: String::new(),
         }
         .element(),
         Element::around(

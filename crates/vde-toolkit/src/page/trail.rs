@@ -38,7 +38,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             wide_as(Size::Plain, false, &trail.about) - 2.0 * around
                 + self.on.of(BEFORE_WHAT_IS_TOLD)
         };
-        let kept = if trail.leads_to_others {
+        let kept = if trail.leads_to_others || trail.about.is_empty() {
             told
         } else {
             told.max(self.on.of(KEPT_FOR_WHAT_IS_TOLD))

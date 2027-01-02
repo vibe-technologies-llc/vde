@@ -11,6 +11,7 @@ use crate::{
 };
 
 const SHARE: f32 = 0.8;
+const LARGEST: f32 = 1.4;
 const ACROSS: f32 = 148.0;
 const UPRIGHT: f32 = 420.0;
 const WITH_A_LEAF: f32 = 320.0;
@@ -294,7 +295,12 @@ fn share_that_fits<M>(model: &Model<M>, rect: Rect, measure: &Measure) -> f32 {
     let room = if is_upright { rect.height } else { rect.width } - around;
     let wanted = length_of_all(&model.dock, &small).max(1.0);
 
-    let of_the_bar = (SHARE * room / wanted).clamp(SMALLEST, SHARE);
+    let most = if model.leaf.is_some() || is_upright {
+        SHARE
+    } else {
+        LARGEST
+    };
+    let of_the_bar = (SHARE * room / wanted).clamp(SMALLEST, most);
 
     model.leaf.as_ref().map_or(of_the_bar, |leaf| {
         share_of_a_leaf(leaf, model, rect, measure).clamp(SMALLEST, of_the_bar)

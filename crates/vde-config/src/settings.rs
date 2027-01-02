@@ -36,8 +36,7 @@ use crate::{
     start::Start,
     tablets::{DrawingTablet, Touchscreen},
     taskbar::{
-        Apps, Clock, DesksLook, OwnApp, OwnItem, Part, Player, ProgressLook, Tray,
-        usually_behind_the_arrow,
+        Apps, Clock, DesksLook, OwnItem, Part, Player, ProgressLook, Tray, usually_behind_the_arrow,
     },
     understood::{Skipped, understood},
     vpn::TunnelApps,
@@ -193,8 +192,6 @@ pub struct Panel {
     pub removed: Option<Vec<Part>>,
     pub clock: Clock,
     pub apps: Apps,
-    #[serde(rename = "app")]
-    pub own_apps: BTreeMap<String, OwnApp>,
     pub tray: Tray,
     pub player: Player,
     #[serde(rename = "desktops-as")]
@@ -1382,7 +1379,6 @@ impl Default for Panel {
             removed: None,
             clock: Clock::default(),
             apps: Apps::default(),
-            own_apps: BTreeMap::new(),
             tray: Tray::default(),
             player: Player::default(),
             desks_look: DesksLook::default(),

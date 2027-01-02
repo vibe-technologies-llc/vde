@@ -6,13 +6,12 @@ use vde_words::sized;
 use crate::{
     files::{Files, Message},
     telling::counted,
-    view::Side,
+    view::{BEFORE_THE_EDGE, Side},
     words,
 };
 
 pub fn of(files: &Files, side: Side) -> Element<Message> {
     const TALL: f32 = 30.0;
-    const BESIDE: f32 = 18.0;
     const ROOM_FOR_WHAT_IS_FREE: f32 = 380.0;
 
     let seen = &files.seen[&side.id];
@@ -40,8 +39,8 @@ pub fn of(files: &Files, side: Side) -> Element<Message> {
             format!("foot of {:?}", side.id),
             Element::with_room(
                 Room {
-                    before: BESIDE,
-                    after: BESIDE,
+                    before: BEFORE_THE_EDGE,
+                    after: BEFORE_THE_EDGE,
                     ..Room::default()
                 },
                 Element::apart(12, row),

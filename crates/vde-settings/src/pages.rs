@@ -163,6 +163,13 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp, page: Page, part: Option<Part>
     }
 }
 
+pub fn named(page: Page, app: &SettingsApp) -> &'static str {
+    match (page, &Part::of(page, app)[..]) {
+        (Page::Pointing, [only]) => only.name(),
+        _ => page.name(),
+    }
+}
+
 pub fn name_of_a_group(group: &str, part: Option<Part>) -> &str {
     match part {
         Some(part) if group.is_empty() => part.name(),
@@ -208,7 +215,7 @@ pub fn head_of(page: Page, app: &SettingsApp) -> Element<Message> {
         _ => None,
     };
 
-    deeper.unwrap_or_else(|| title_of(page.name(), end()))
+    deeper.unwrap_or_else(|| title_of(named(page, app), end()))
 }
 
 pub fn title_of(name: &str, end: Option<Element<Message>>) -> Element<Message> {

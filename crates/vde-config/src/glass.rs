@@ -30,9 +30,9 @@ impl Default for Glass {
     fn default() -> Self {
         Self {
             is_on: true,
-            blur: 0.5,
-            see_through: 0.3,
-            grain: 0.15,
+            blur: 0.15,
+            see_through: 0.1,
+            grain: 0.2,
             taskbar: true,
             cards: true,
             menus: true,

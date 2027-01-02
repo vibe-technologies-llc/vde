@@ -57,6 +57,7 @@ pub const LOCKED: &str = "locked";
 const FOLDER_WIDE: f32 = 220.0;
 const FOLDER_IN_BRIEF: f32 = 168.0;
 const BESIDE: f32 = 8.0;
+pub const BEFORE_THE_EDGE: f32 = 19.0;
 const ABOVE: f32 = 8.0;
 const BELOW_THE_HEADS: f32 = 3.0;
 const INSET_OF_A_FOLDER: f32 = 19.0;

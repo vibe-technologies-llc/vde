@@ -10,7 +10,7 @@ use crate::{
     in_a_card::ink_of,
 };
 
-pub const TALL: f32 = 54.0;
+pub const TALL: f32 = 48.0;
 pub const AROUND: f32 = 16.0;
 pub const WITHIN_A_SIDE: f32 = 10.0;
 pub const BESIDE_THE_WORDS: f32 = 10.0;
@@ -83,6 +83,12 @@ impl<M: Clone + 'static> PageHead<M> {
     }
 
     pub fn element(self) -> Element<M> {
+        self.element_ending(AROUND)
+    }
+
+    pub fn element_ending(self, before_the_edge: f32) -> Element<M> {
+        const ABOVE: f32 = 6.0;
+
         let about = (!self.about.is_empty()).then(|| {
             Element::Text(Text {
                 text: self.about,
@@ -113,22 +119,29 @@ impl<M: Clone + 'static> PageHead<M> {
             .chain(self.commands)
             .collect();
 
-        Area {
+        let head = Area {
             around: (0.0, 0.0),
-            least: TALL,
+            least: TALL - ABOVE,
             ..Area::of(
                 "head-of-the-page",
                 Element::with_room(
                     Room {
                         before: beside_the_edge,
-                        after: AROUND - BESIDE_THE_WORDS,
+                        after: before_the_edge - BESIDE_THE_WORDS,
                         ..Room::default()
                     },
                     Element::apart(2, row),
                 ),
             )
-        }
-        .into()
+        };
+
+        Element::with_room(
+            Room {
+                above: ABOVE,
+                ..Room::default()
+            },
+            head.into(),
+        )
     }
 }
 

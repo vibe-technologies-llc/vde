@@ -4,12 +4,12 @@ use jiff::ZonedDateTime;
 use vde_config::{
     Buttons, Glass, Hiding, Hours, OwnSign, Page, Panel, Part, Settings, Shows,
     taskbar::{
-        ClockShows, DateLook, DesksLook, LetterSize, MiddleClick, OwnApp, OwnItem, PlayerButtons,
+        ClockShows, DateLook, DesksLook, LetterSize, MiddleClick, OwnItem, PlayerButtons,
         ProgressLook,
     },
 };
 use vde_dates::Dates;
-use vde_taskbar::{Chosen, is_upright, name_of};
+use vde_taskbar::{is_upright, name_of};
 use vde_toolkit::{
     Drops, Element, Setting, Tone, Typing, in_a_card,
     widgets::{Entry, Icon},
@@ -18,7 +18,7 @@ use vde_words::common;
 
 use crate::{
     Message, SettingsApp,
-    sheet::{Change, Lens, Reach, Row, Sheet},
+    sheet::{Change, Reach, Row, Sheet},
     words,
 };
 
@@ -75,23 +75,7 @@ impl Section {
     }
 }
 
-pub fn of_what_is_chosen(app: &SettingsApp, sheet: &mut Sheet, chosen: &Chosen) -> Vec<Section> {
-    match chosen {
-        Chosen::Item(part) => of_an_item(app, sheet, *part),
-
-        Chosen::App(program) => {
-            let own = app.settings.panel.own_apps.get(program);
-            let own = own.cloned().unwrap_or_default();
-
-            vec![
-                Section::of(program, of_one_app(app, program, &own, sheet)),
-                Section::headed(words::taskbar_all_apps(), of_all_apps(app, sheet)),
-            ]
-        }
-    }
-}
-
-fn of_an_item(app: &SettingsApp, sheet: &mut Sheet, part: Part) -> Vec<Section> {
+pub fn of_an_item(app: &SettingsApp, sheet: &mut Sheet, part: Part) -> Vec<Section> {
     let taskbar = &app.settings.panel;
     let rows = match part {
         Part::Signs => return of_the_tray(app, sheet),
@@ -175,6 +159,8 @@ fn of_an_item(app: &SettingsApp, sheet: &mut Sheet, part: Part) -> Vec<Section> 
 }
 
 fn of_the_tray(app: &SettingsApp, sheet: &mut Sheet) -> Vec<Section> {
+    const MOST_COUNTED: u8 = 10;
+
     let taskbar = &app.settings.panel;
     let mut programs: Vec<_> = app.remembered.iter().collect();
 
@@ -212,11 +198,21 @@ fn of_the_tray(app: &SettingsApp, sheet: &mut Sheet) -> Vec<Section> {
     let opens = sheet.switch(words::taskbar_tray_unfolds(), "", |settings| {
         &mut settings.panel.tray.unfolds_in_the_bar
     });
+    let counts =
+        (1..=MOST_COUNTED).map(|count| (words::taskbar_tray_icons(u64::from(count)), Some(count)));
+    let collapses = sheet.drops(
+        words::taskbar_tray_collapses(),
+        "",
+        std::iter::once((words::taskbar_tray_never().to_owned(), None))
+            .chain(counts)
+            .collect(),
+        |settings| &mut settings.panel.tray.icons_at_most,
+    );
 
     vec![
         Section::of(name_of(Part::Signs), of_programs),
         Section::headed(words::taskbar_tray_of_ours(), ours.into()),
-        Section::of("", vec![opens]),
+        Section::of("", vec![collapses, opens]),
     ]
 }
 
@@ -527,73 +523,6 @@ fn of_an_own(app: &SettingsApp, number: u8) -> Vec<Row> {
     ]
 }
 
-fn of_one_app(app: &SettingsApp, program: &str, own: &OwnApp, sheet: &mut Sheet) -> Vec<Row> {
-    let usual = words::taskbar_app_title_usual;
-    let id = program.to_owned();
-
-    let title = (!is_upright(&app.settings.panel)).then(|| {
-        sheet.drops(
-            words::taskbar_app_title(),
-            "",
-            vec![
-                (usual().to_owned(), None),
-                (words::taskbar_app_title_always().to_owned(), Some(true)),
-                (words::taskbar_app_title_never().to_owned(), Some(false)),
-            ],
-            of_the_app(&id, |own| &mut own.shows_its_title),
-        )
-    });
-    let written = |settings: &mut Settings, id: &str, change: &dyn Fn(&mut OwnApp)| {
-        change(settings.panel.own_apps.entry(id.to_owned()).or_default());
-    };
-    let (of_the_name, of_the_icon) = (id.clone(), id.clone());
-
-    let name = typed(
-        common::name(),
-        own.name.as_deref().unwrap_or_default(),
-        words::taskbar_app_name_unless(),
-        move |settings, text| {
-            written(settings, &of_the_name, &|own| {
-                own.name = (!text.is_empty()).then(|| text.to_owned());
-            });
-        },
-    );
-    let icon = typed(
-        words::taskbar_app_icon(),
-        own.icon.as_deref().unwrap_or_default(),
-        words::taskbar_app_icon_unless(),
-        move |settings, text| {
-            written(settings, &of_the_icon, &|own| {
-                own.icon = (!text.is_empty()).then(|| text.to_owned());
-            });
-        },
-    );
-    let badge = sheet.drops(
-        words::taskbar_app_badge(),
-        "",
-        vec![
-            (usual().to_owned(), None),
-            (common::on().to_owned(), Some(true)),
-            (common::off().to_owned(), Some(false)),
-        ],
-        of_the_app(&id, |own| &mut own.has_a_badge),
-    );
-    let clicks = std::iter::once((usual().to_owned(), None))
-        .chain(middle_clicks().map(|(name, does)| (name, Some(does))))
-        .collect();
-    let middle = sheet.drops(
-        words::taskbar_middle_click(),
-        "",
-        clicks,
-        of_the_app(&id, |own| &mut own.middle_click),
-    );
-
-    title
-        .into_iter()
-        .chain([name, icon, badge, middle])
-        .collect()
-}
-
 fn of_all_apps(app: &SettingsApp, sheet: &mut Sheet) -> Vec<Row> {
     let buttons = app.settings.panel.buttons;
     let (titled, plain) = (words::taskbar_icon_and_title(), words::taskbar_icon_only());
@@ -658,15 +587,6 @@ fn of_all_apps(app: &SettingsApp, sheet: &mut Sheet) -> Vec<Row> {
         .chain([stacked, previews, badges, progress, middle])
         .chain(own)
         .collect()
-}
-
-fn of_the_app<T>(
-    program: &str,
-    of: impl Fn(&mut OwnApp) -> &mut T + Clone + Send + Sync + 'static,
-) -> impl Lens<T> {
-    let program = program.to_owned();
-
-    move |settings: &mut Settings| of(settings.panel.own_apps.entry(program.clone()).or_default())
 }
 
 fn middle_clicks() -> [(String, MiddleClick); 4] {

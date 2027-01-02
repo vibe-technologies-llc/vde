@@ -1,6 +1,6 @@
 use vde_config::{Page, Part, SeenIcon, Settings, Shows};
 use vde_core::{Key, KeyEvent, Modifiers};
-use vde_taskbar::{Chosen, name_of};
+use vde_taskbar::{key_of, name_of};
 use vde_toolkit::{
     Offscreen,
     wayland::{Pointed, PointerButton},
@@ -97,7 +97,7 @@ fn a_click_on_an_item_opens_its_settings_below_and_moves_nothing() {
     presses(&mut page);
     lets_go(&mut page);
 
-    assert_eq!(page.app().taskbar.chosen, Some(Chosen::Item(Part::Time)));
+    assert_eq!(page.app().taskbar.chosen, Some(Part::Time));
     assert!(has(&mut page, "Week number"));
     assert_eq!(saved(&page), Part::USUALLY);
 }
@@ -125,12 +125,11 @@ fn an_item_is_carried_to_its_new_place_and_kept_once_it_is_let_go() {
 fn an_item_lands_on_the_side_of_the_apps_it_is_let_go_on() {
     let mut page = a_page();
 
-    let first = page.lies_at("files").unwrap();
-    let last = page.lies_at("mail").unwrap();
-    let y = first.y + first.height / 2.0;
+    let apps = page.lies_at(name_of(Part::Windows)).unwrap();
+    let y = apps.y + apps.height / 2.0;
 
-    let after = page.on_the_surface((last.right() + 4.0, y));
-    let before = page.on_the_surface((first.x + 1.0, y));
+    let after = page.on_the_surface((apps.right() + 4.0, y));
+    let before = page.on_the_surface((apps.x + 1.0, y));
 
     picks_up(&mut page, name_of(Part::Desks));
     points(&mut page, after);
@@ -174,7 +173,7 @@ fn an_item_dragged_off_is_removed_only_when_it_is_let_go_there() {
 fn nothing_below_the_preview_moves_until_an_item_dragged_off_is_let_go() {
     let mut page = a_page();
 
-    says(&mut page, Asked::Choose(Chosen::Item(Part::Time)));
+    says(&mut page, Asked::Choose(Part::Time));
 
     let stood = middle_of(&page, name_of(Part::Search));
     let (x, y) = picks_up(&mut page, name_of(Part::Time));
@@ -214,17 +213,14 @@ fn what_is_missing_is_dragged_from_below_into_the_bar_or_comes_with_a_click() {
     lets_go(&mut page);
 
     assert!(saved(&page).contains(&Part::ShowTheDesktop));
-    assert_eq!(
-        page.app().taskbar.chosen,
-        Some(Chosen::Item(Part::ShowTheDesktop))
-    );
+    assert_eq!(page.app().taskbar.chosen, Some(Part::ShowTheDesktop));
 }
 
 #[test]
 fn arrows_move_the_chosen_item_and_delete_removes_it_and_chooses_the_next() {
     let mut page = a_page();
 
-    says(&mut page, Asked::Choose(Chosen::Item(Part::Desks)));
+    says(&mut page, Asked::Choose(Part::Desks));
     strikes(&mut page, Key::Right);
 
     assert_eq!(saved(&page).last(), Some(&Part::Desks));
@@ -237,35 +233,21 @@ fn arrows_move_the_chosen_item_and_delete_removes_it_and_chooses_the_next() {
     strikes(&mut page, Key::Delete);
 
     assert!(!saved(&page).contains(&Part::Desks));
-    assert_eq!(page.app().taskbar.chosen, Some(Chosen::Item(Part::Time)));
+    assert_eq!(page.app().taskbar.chosen, Some(Part::Time));
 }
 
 #[test]
-fn apps_are_sorted_unpinned_and_set_up_one_by_one() {
-    let pinned = |page: &Offscreen<SettingsApp>| page.app().settings.panel.pinned.clone();
+fn a_click_on_an_app_opens_what_is_set_up_for_all_apps() {
     let mut page = a_page();
 
-    let (x, y) = middle_of(&page, "files");
+    let apps = middle_of(&page, name_of(Part::Windows));
 
-    picks_up(&mut page, "mail");
-    points(&mut page, (x - 2.0, y));
+    points(&mut page, apps);
+    presses(&mut page);
     lets_go(&mut page);
 
-    assert_eq!(pinned(&page), ["mail", "files", "heron"]);
-    assert_eq!(
-        page.app().taskbar.chosen,
-        Some(Chosen::App("mail".to_owned()))
-    );
-    assert!(has(&mut page, "Badge for new messages"));
-
-    strikes(&mut page, Key::Right);
-
-    assert_eq!(pinned(&page), ["files", "mail", "heron"]);
-
-    strikes(&mut page, Key::Delete);
-
-    assert_eq!(pinned(&page), ["files", "heron"]);
-    assert_eq!(saved(&page), Part::USUALLY);
+    assert_eq!(page.app().taskbar.chosen, Some(Part::Windows));
+    assert!(has(&mut page, "Badges for new messages"));
 }
 
 #[test]
@@ -301,11 +283,11 @@ fn what_was_right_clicked_in_the_bar_is_chosen_as_the_page_opens() {
     let mut page = a_page();
 
     page.says(Message::AskedAgain(vde_toolkit::AskedAgain {
-        said: format!("Panel\n\n{}", Chosen::Item(Part::Desks)),
+        said: format!("Panel\n\n{}", key_of(Part::Desks)),
         token: None,
     }));
 
-    assert_eq!(page.app().taskbar.chosen, Some(Chosen::Item(Part::Desks)));
+    assert_eq!(page.app().taskbar.chosen, Some(Part::Desks));
     assert_eq!(page.app().taskbar.tab, Tab::Items);
 }
 
@@ -314,18 +296,10 @@ fn what_the_search_finds_leads_to_its_item_and_its_tab() {
     let mut page = a_page();
 
     for (row, tab, chosen) in [
-        ("Items\tClock", Tab::Items, Some(Chosen::Item(Part::Time))),
-        ("\tPosition", Tab::Place, Some(Chosen::Item(Part::Time))),
-        (
-            "Desktops\tShow as",
-            Tab::Items,
-            Some(Chosen::Item(Part::Desks)),
-        ),
-        (
-            "\tLock taskbar",
-            Tab::Place,
-            Some(Chosen::Item(Part::Desks)),
-        ),
+        ("Items\tClock", Tab::Items, Some(Part::Time)),
+        ("\tPosition", Tab::Place, Some(Part::Time)),
+        ("Desktops\tShow as", Tab::Items, Some(Part::Desks)),
+        ("\tLock taskbar", Tab::Place, Some(Part::Desks)),
     ] {
         page.says(Message::ShowOnPage(Page::Panel, row.to_owned()));
 

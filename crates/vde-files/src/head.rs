@@ -17,7 +17,7 @@ use crate::{
     menus::{self, Around},
     seen::{Seen, Step},
     sidebar::name_of_a_joined,
-    view::Side,
+    view::{BEFORE_THE_EDGE, Side},
     words,
 };
 
@@ -70,7 +70,7 @@ pub fn of(files: &Files, side: Side) -> Element<Message> {
         head.commands.push(closes(side));
     }
 
-    head.element()
+    head.element_ending(BEFORE_THE_EDGE)
 }
 
 fn closes(side: Side) -> Element<Message> {

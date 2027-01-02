@@ -1389,7 +1389,6 @@ impl Settings {
     }
 
     fn write_the_items_of_the_taskbar(&self, file: &mut Table) {
-        const APPS: &str = "app";
         const OWN: &str = "own";
 
         let usual = Panel::default();
@@ -1398,7 +1397,6 @@ impl Settings {
             apps,
             tray,
             player,
-            own_apps,
             own,
             ..
         } = &self.panel;
@@ -1440,6 +1438,10 @@ impl Settings {
                     "unfolds",
                     unless_usual(&tray.unfolds_in_the_bar, &usual.tray.unfolds_in_the_bar),
                 ),
+                (
+                    "icons-at-most",
+                    tray.icons_at_most.map(|most| Value::from(i64::from(most))),
+                ),
             ],
         );
         put_all(
@@ -1453,38 +1455,6 @@ impl Settings {
                 ),
             ],
         );
-
-        let set_up: Vec<_> = own_apps.iter().filter(|(_, app)| !app.is_usual()).collect();
-
-        if let Some(panel) = table_in(file, "panel", !set_up.is_empty())
-            && let Some(known) = table_in(panel, APPS, !set_up.is_empty())
-        {
-            let gone: Vec<String> = known
-                .iter()
-                .map(|(id, _)| id.to_owned())
-                .filter(|id| !set_up.iter().any(|(known, _)| *known == id))
-                .collect();
-
-            for id in gone {
-                known.remove(&id);
-            }
-
-            for (id, app) in &set_up {
-                let Some(table) = table_in(known, id, true) else {
-                    continue;
-                };
-
-                for (key, value) in [
-                    ("title", app.shows_its_title.map(Value::from)),
-                    ("name", app.name.as_deref().map(Value::from)),
-                    ("icon", app.icon.as_deref().map(Value::from)),
-                    ("badge", app.has_a_badge.map(Value::from)),
-                    ("middle-click", unless_usual(&app.middle_click, &None)),
-                ] {
-                    put(table, key, value);
-                }
-            }
-        }
 
         if let Some(panel) = table_in(file, "panel", !own.is_empty()) {
             let tables: ArrayOfTables = own.iter().filter_map(as_a_table).collect();
@@ -2749,8 +2719,8 @@ mod tests {
         TitleButtons, Touchpad, Touchscreen, TriggerRange, TriggerSettings, Turns, Typing, Varies,
         Vpn, Wallpaper, Weather, WeatherPlace, When, WhenEmpty, Windows, X11Scale,
         taskbar::{
-            self, ClockShows, DateLook, DesksLook, LetterSize, MiddleClick, OwnApp, OwnItem,
-            PlayerButtons, ProgressLook,
+            self, ClockShows, DateLook, DesksLook, LetterSize, MiddleClick, OwnItem, PlayerButtons,
+            ProgressLook,
         },
     };
 
@@ -2829,14 +2799,7 @@ mod tests {
         panel.tray.tells_the_battery = true;
         panel.player.buttons = PlayerButtons::All;
         panel.desks_look = DesksLook::Numbers;
-        panel.own_apps.insert(
-            "org.heron.Heron".to_owned(),
-            OwnApp {
-                name: Some("Web".to_owned()),
-                has_a_badge: Some(false),
-                ..OwnApp::default()
-            },
-        );
+        panel.tray.icons_at_most = Some(4);
 
         let own = panel.adds_an_own(OwnItem {
             name: "Posters".to_owned(),
@@ -3210,16 +3173,10 @@ mod tests {
                     shows_progress: false,
                     middle_click: MiddleClick::Close,
                 },
-                own_apps: BTreeMap::from([(
-                    "heron".to_owned(),
-                    OwnApp {
-                        shows_its_title: Some(true),
-                        ..OwnApp::default()
-                    },
-                )]),
                 tray: taskbar::Tray {
                     tells_the_battery: true,
                     unfolds_in_the_bar: true,
+                    icons_at_most: Some(3),
                 },
                 player: taskbar::Player {
                     shows_the_title: false,

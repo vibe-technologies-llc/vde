@@ -41,7 +41,7 @@ use vde_dates::Place;
 use vde_input::PluggedIn;
 use vde_programs::{Dress, SoundTheme, own_icons};
 use vde_status::{Battery, Fprint, Leaving, Light, Peer, PowerProfiles, Profiles, has_a_lid};
-use vde_taskbar::Chosen;
+use vde_taskbar::part_called;
 use vde_theme::{Accent, Appearance, Theme};
 use vde_toolkit::{
     Alone, App, Aside, AskedAgain, Command, Desk, Dialog, Element, Frame, Heeded, Input, Leaf,
@@ -73,7 +73,7 @@ use crate::{
         gamepad::{self, GamepadPage},
         head_of, icon_of, key_care, keyboard,
         macros::{self, MacrosPage},
-        name_of_a_group,
+        name_of_a_group, named,
         networks::{self, Networks},
         panel::{self, Remembered},
         parts::{self, Part, Parts},
@@ -724,7 +724,7 @@ impl SettingsApp {
 
         if let Some(chosen) = window
             .filter(|_| self.page == Page::Panel)
-            .and_then(Chosen::called)
+            .and_then(part_called)
         {
             self.asked_of_the_taskbar(panel::Asked::Choose(chosen), desk);
         }
@@ -887,7 +887,7 @@ impl SettingsApp {
                 let spots = pages.iter().map(move |page| {
                     Element::Spot(Spot {
                         is_chosen: Some(*page) == shown,
-                        ..Spot::of(icon_of(*page), page.name(), Message::Turn(*page))
+                        ..Spot::of(icon_of(*page), named(*page, self), Message::Turn(*page))
                     })
                 });
 
@@ -1242,7 +1242,7 @@ impl App for SettingsApp {
     }
 
     fn page(&self) -> String {
-        self.page.name().to_owned()
+        named(self.page, self).to_owned()
     }
 
     fn begin(&mut self, desk: &mut Desk<Message>) {
@@ -1389,7 +1389,7 @@ impl App for SettingsApp {
             let place = Page::all().position(|page| page == self.page);
             let deeper = depth_of(self.page, self).unwrap_or_default();
             let shown = Element::scrolled(
-                format!("{}{deeper}", self.page.name()),
+                format!("{}{deeper}", named(self.page, self)),
                 in_its_room(self.body()),
             );
 
@@ -2173,7 +2173,10 @@ mod tests {
         assert_eq!(window.app().page, Page::Sound);
         assert!(has(&read, "Results for “night light”"), "{read:?}");
         assert!(has(&read, "Displays · Night light"), "{read:?}");
-        assert!(Page::all().all(|page| has(&read, page.name())), "{read:?}");
+        assert!(
+            Page::all().all(|page| has(&read, super::named(page, window.app()))),
+            "{read:?}"
+        );
 
         window.says(Message::Seek("no such thing".to_owned()));
 

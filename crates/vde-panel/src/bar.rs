@@ -4,7 +4,7 @@ use vde_core::Modifiers;
 use vde_status::Sound;
 use vde_taskbar::{
     Own, clock, icon_of_an_own, name_of as name_of_an_item, name_of_an_own, own_tile, pressed,
-    shows_the_title_of,
+    shows_the_title,
 };
 use vde_toolkit::{
     DeskTile, Desktops, Dock, Docked, Half, Knob, Menus, OnAMap, Ordered, Shuffle, Sign, Small,
@@ -370,8 +370,6 @@ impl Panel {
         let windows = &stack.windows;
         let program = stack.program.clone();
 
-        let own = taskbar.own_apps.get(&program);
-
         let means = match (windows.as_slice(), entry) {
             ([], Some(program)) => Some(Message::Begin(Box::new(program.clone()))),
             ([window], _) => Some(Message::Pressed(window.clone())),
@@ -406,32 +404,23 @@ impl Panel {
             .iter()
             .find(|window| window.is_active)
             .or(windows.first());
-        let named = own.and_then(|own| own.name.clone());
         let name = name_of(stack, &known);
 
-        let title = named
-            .clone()
-            .or_else(|| in_front.map(|window| title_of(window).to_owned()))
-            .unwrap_or_else(|| name.clone());
-        let has_a_badge = own
-            .and_then(|own| own.has_a_badge)
-            .unwrap_or(taskbar.apps.has_badges);
+        let title = in_front.map_or_else(|| name.clone(), |window| title_of(window).to_owned());
 
         Tile {
             key: format!("{program}\n{nth}"),
-            name: named.filter(|_| windows.len() != 1).unwrap_or(name),
+            name,
             title,
             shows_its_name: !windows.is_empty()
                 && !is_upright(&self.settings)
-                && shows_the_title_of(taskbar, &program, is_chosen),
+                && shows_the_title(taskbar, is_chosen),
             icon: if self.is_awaited(stack) {
                 Icon::Blank
             } else {
                 Icon::Window
             },
-            picture: own
-                .and_then(|own| self.drawn_as(own.icon.as_deref()?))
-                .or_else(|| self.picture_of(stack, &known)),
+            picture: self.picture_of(stack, &known),
             peek: self.peek_at(&identifiers),
             windows: identifiers,
             is_chosen,
@@ -439,7 +428,7 @@ impl Panel {
             is_beginning,
             asks_to_be_seen: tally.is_urgent || windows.iter().any(|window| window.asks_to_be_seen),
             is_hung: windows.iter().any(|window| window.is_hung),
-            count: tally.count.filter(|_| has_a_badge),
+            count: tally.count.filter(|_| taskbar.apps.has_badges),
             percent: tally.percent.filter(|_| taskbar.apps.shows_progress),
             means,
             another: self.middle_click_of(stack, entry.as_ref()),
@@ -453,15 +442,9 @@ impl Panel {
         stack: &Stack<OpenWindow>,
         entry: Option<&vde_programs::Entry>,
     ) -> Option<Message> {
-        let taskbar = &self.settings.panel;
-        let does = taskbar
-            .own_apps
-            .get(&stack.program)
-            .and_then(|own| own.middle_click)
-            .unwrap_or(taskbar.apps.middle_click);
         let windows = || (!stack.windows.is_empty()).then(|| stack.windows.clone());
 
-        match does {
+        match self.settings.panel.apps.middle_click {
             MiddleClick::NewWindow => entry.map(|entry| Message::Begin(Box::new(entry.clone()))),
             MiddleClick::Close => windows().map(Message::Close),
             MiddleClick::Minimize => windows().map(Message::PutAway),
@@ -494,16 +477,10 @@ impl Panel {
 
     pub fn own_drawings(&self) -> Vec<Drawing> {
         let taskbar = &self.settings.panel;
-        let of_apps = taskbar
-            .own_apps
-            .values()
-            .filter_map(|own| own.icon.as_deref());
-
         taskbar
             .own
             .iter()
             .map(icon_of_an_own)
-            .chain(of_apps)
             .filter(|icon| !icon.is_empty())
             .map(drawing_named)
             .collect()
