@@ -647,6 +647,9 @@ shortcuts-fixed-leave = End session
 
 does-switch-windows = Switch windows
 does-switch-windows-back = Switch windows (reverse)
+does-switch-app = Switch windows of one app
+does-switch-app-back = Switch windows of one app (reverse)
+does-send-behind = Send to back
 does-minimize = Minimize
 does-maximize = Maximize or restore
 does-fill-screen = Toggle full screen

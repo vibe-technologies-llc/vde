@@ -11,11 +11,14 @@ pub const THE_SECOND_SCREEN: &str = "vde:second-screen";
 pub enum Does {
     SwitchWindows,
     SwitchWindowsBack,
+    SwitchWindowsOfTheProgram,
+    SwitchWindowsOfTheProgramBack,
     Close,
     Minimize,
     Maximize,
     FillTheScreen,
     StayOnTop,
+    SendBehind,
     Float,
     TurnTheSplit,
     StepLeft,
@@ -200,14 +203,17 @@ impl Numbers {
 }
 
 impl Does {
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 54] = [
         Self::SwitchWindows,
         Self::SwitchWindowsBack,
+        Self::SwitchWindowsOfTheProgram,
+        Self::SwitchWindowsOfTheProgramBack,
         Self::Close,
         Self::Minimize,
         Self::Maximize,
         Self::FillTheScreen,
         Self::StayOnTop,
+        Self::SendBehind,
         Self::Float,
         Self::TurnTheSplit,
         Self::StepLeft,
@@ -261,6 +267,7 @@ impl Does {
             Self::Maximize => "super+page-up",
             Self::FillTheScreen => "super+f",
             Self::StayOnTop => "super+t",
+            Self::SendBehind => "alt+escape",
             Self::Float => "super+g",
             Self::TurnTheSplit => "super+j",
             Self::StepLeft => "super+left",
@@ -276,7 +283,7 @@ impl Does {
             Self::TakeToTheDesktopBefore => "ctrl+shift+super+left",
             Self::TakeToTheDesktopAfter => "ctrl+shift+super+right",
             Self::ShowTheDesktop => "super+d",
-            Self::ShowAllWindows => "super+w",
+            Self::ShowAllWindows => "super+w super+tab",
             Self::ArrangeTheDesktop => "shift+super+g",
             Self::Search => "alt+space",
             Self::Clipboard => "super+v",
@@ -289,6 +296,8 @@ impl Does {
             Self::SecondScreen => "super+p",
             Self::SwitchWindows => "alt+tab",
             Self::SwitchWindowsBack => "alt+shift+tab",
+            Self::SwitchWindowsOfTheProgram => "alt+`",
+            Self::SwitchWindowsOfTheProgramBack => "alt+shift+`",
             Self::Louder => "volume-up",
             Self::Quieter => "volume-down",
             Self::Silent => "mute",
@@ -311,7 +320,10 @@ impl Does {
     }
 
     pub fn usual(self) -> Vec<Chord> {
-        self.written().parse().into_iter().collect()
+        self.written()
+            .split_whitespace()
+            .filter_map(|chord| chord.parse().ok())
+            .collect()
     }
 }
 
@@ -459,13 +471,12 @@ mod tests {
         let mut seen = Vec::new();
 
         for does in Does::ALL {
-            let [chord] = does.usual()[..] else {
-                panic!("{does:?}");
-            };
+            let usual = does.usual();
 
-            assert!(!seen.contains(&chord), "{does:?}");
+            assert_eq!(usual.len(), does.written().split(' ').count(), "{does:?}");
+            assert!(usual.iter().all(|chord| !seen.contains(chord)), "{does:?}");
 
-            seen.push(chord);
+            seen.extend(usual);
         }
     }
 

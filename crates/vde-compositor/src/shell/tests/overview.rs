@@ -3,12 +3,14 @@ use std::time::Duration;
 use vde_core::Rect;
 use vde_input::{Gesture, Input};
 
-use super::{Desk, LEFT};
+use super::{Desk, LEFT, LETTER, Typed};
 use crate::shell::{Fill, Laid, Subject};
 
 const ESCAPE: u16 = 1;
 const LEFT_ARROW: u16 = 105;
 const ENTER: u16 = 28;
+const TAB: u16 = 15;
+const DELETE: u16 = 111;
 const OPENED: Duration = Duration::from_secs(1);
 
 impl Desk {
@@ -34,10 +36,18 @@ impl Desk {
             .collect()
     }
 
-    fn strike(&mut self, code: u16) {
+    pub fn strike(&mut self, code: u16) {
         for is_pressed in [true, false] {
             self.hear(Input::Key { code, is_pressed });
         }
+    }
+
+    pub fn turn_the_wheel(&mut self, down: i32) {
+        self.hear(Input::Scrolled {
+            right: 0,
+            down,
+            is_inverted: false,
+        });
     }
 
     fn click_on(&mut self, area: Rect) {
@@ -338,4 +348,120 @@ fn those_that_stay_glide_together_when_a_window_goes() {
 
     assert!(before.size.width < on_the_way.size.width);
     assert!(on_the_way.size.width < there.size.width);
+}
+
+#[test]
+fn enter_from_above_goes_back_to_the_window_used_last() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+
+    let _panes = ["First", "Second"].map(|name| program.named(&mut desk, name));
+
+    desk.shell.show_all_windows_or_not();
+    desk.shell.time_is(OPENED);
+    desk.strike(ENTER);
+
+    assert!(!desk.shell.is_seen_from_above());
+    assert_eq!(desk.focused(), "Second");
+}
+
+#[test]
+fn the_key_that_leaves_the_overview_is_not_typed_into_the_window() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+
+    program.seat();
+    desk.talk(&mut program);
+
+    let _pane = program.named(&mut desk, "First");
+
+    desk.shell.show_all_windows_or_not();
+    desk.shell.time_is(OPENED);
+    desk.talk(&mut program);
+    program.heard.typed.clear();
+    desk.strike(ENTER);
+    desk.talk(&mut program);
+
+    assert!(program.heard.typed.contains(&Typed::Enter));
+    assert!(!program.heard.typed.contains(&Typed::Key {
+        code: ENTER.into(),
+        is_pressed: true,
+    }));
+}
+
+#[test]
+fn tab_goes_through_the_windows_seen_from_above_and_delete_closes_the_chosen_one() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+
+    let panes = ["First", "Second", "Third"].map(|name| program.named(&mut desk, name));
+
+    desk.shell.show_all_windows_or_not();
+    desk.shell.time_is(OPENED);
+
+    let mut taken = Vec::new();
+
+    for _ in 0..4 {
+        desk.strike(TAB);
+        taken.push(desk.shell.overview.as_ref().unwrap().chosen.unwrap());
+    }
+
+    assert_eq!(taken[3], taken[0]);
+    assert!(taken[0] != taken[1] && taken[1] != taken[2] && taken[2] != taken[0]);
+
+    let titles = |desk: &Desk| desk.shell.toplevels[&taken[0]].title.clone();
+    let chosen = titles(&desk);
+
+    desk.strike(DELETE);
+    desk.talk(&mut program);
+
+    let asked = program.heard.closed;
+
+    assert!(desk.shell.is_seen_from_above(), "{chosen} {asked}");
+    assert_eq!(asked, 1);
+
+    drop(panes);
+}
+
+#[test]
+fn a_letter_typed_from_above_goes_to_the_search() {
+    let mut desk = Desk::new();
+
+    desk.shell.show_all_windows_or_not();
+    desk.shell.time_is(OPENED);
+    desk.strike(LETTER);
+
+    assert!(!desk.shell.is_seen_from_above());
+}
+
+#[test]
+fn the_wheel_goes_through_the_desktops_from_above() {
+    let mut desk = Desk::new();
+
+    desk.shell.has_desks(3, false);
+    desk.shell.show_all_windows_or_not();
+    desk.shell.time_is(OPENED);
+
+    let shown = |desk: &Desk| desk.shell.desktop.shown_on("DP-1");
+
+    desk.turn_the_wheel(60);
+
+    assert_eq!(shown(&desk), 0);
+
+    desk.turn_the_wheel(60);
+
+    assert_eq!(shown(&desk), 1);
+
+    desk.turn_the_wheel(120);
+    desk.turn_the_wheel(120);
+
+    assert_eq!(shown(&desk), 2);
+
+    desk.turn_the_wheel(-120);
+
+    assert_eq!(shown(&desk), 1);
+    assert!(desk.shell.is_seen_from_above());
 }

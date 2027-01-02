@@ -92,7 +92,7 @@ pub use crate::{
     state::{LINES_A_NOTCH, PIXELS_A_LINE},
     station::{Bearing, Hides, Screen, Station},
     summons::{Bell, Caret, Choosing, Summons},
-    switching::{Shows, Switches, Switching, ToSwitchTo},
+    switching::{Shows, Step, Switches, Switching, ToSwitchTo},
     taking::{PointedOn, PointerApart, Taken, TakenApart},
     token::token_to_come_to_the_front,
     transfer::{Arrived, Source},

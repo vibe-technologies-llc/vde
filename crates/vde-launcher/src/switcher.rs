@@ -14,7 +14,7 @@ use vde_programs::{Dress, Entry, Shelf};
 use vde_toolkit::{
     App, Cell, Desk, Drawn, Element, Heeded, Input, Place, Ready, Tone,
     config::Switcher as SwitchedBy,
-    wayland::{Shows, Switching, ToSwitchTo},
+    wayland::{Shows, Step, Switching, ToSwitchTo},
     widgets::{Icon, Ink, Measure, Rect, Sketch, mixed},
 };
 
@@ -43,7 +43,8 @@ pub struct Faces {
 struct Switcher {
     windows: Vec<(ToSwitchTo, Option<Picture>)>,
     at: usize,
-    steps: Option<Receiver<usize>>,
+    steps: Option<Receiver<Step>>,
+    room: Size,
     shows: Option<Shows>,
     looks: Looks,
     faces: Faces,
@@ -61,9 +62,9 @@ struct Grid {
     tall: i32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Message {
-    Chosen(usize),
+    Stepped(Step),
     Pictured,
     Over,
 }
@@ -137,6 +138,19 @@ impl Grid {
 }
 
 impl Switcher {
+    fn draw_the_icons(&self, desk: &Desk<Message>) {
+        let pictured = desk.post();
+        let app_ids = self
+            .windows
+            .iter()
+            .map(|(window, _)| window.app_id.clone())
+            .collect();
+
+        self.faces.draw(app_ids, move || {
+            pictured.send(Message::Pictured);
+        });
+    }
+
     fn cells(&self) -> (usize, Vec<Element<Message>>) {
         let cell = |(place, (window, picture)): (usize, &(ToSwitchTo, Option<Picture>))| {
             let name = name_of(window).to_owned();
@@ -304,21 +318,14 @@ impl App for Switcher {
     }
 
     fn begin(&mut self, desk: &mut Desk<Message>) {
-        let (post, pictured) = (desk.post(), desk.post());
-        let app_ids = self
-            .windows
-            .iter()
-            .map(|(window, _)| window.app_id.clone())
-            .collect();
+        let post = desk.post();
 
-        self.faces.draw(app_ids, move || {
-            pictured.send(Message::Pictured);
-        });
+        self.draw_the_icons(desk);
 
         if let Some(steps) = self.steps.take() {
             thread::spawn(move || {
-                for at in steps {
-                    if !post.send(Message::Chosen(at)) {
+                for step in steps {
+                    if !post.send(Message::Stepped(step)) {
                         return;
                     }
                 }
@@ -363,7 +370,29 @@ impl App for Switcher {
 
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
         match message {
-            Message::Chosen(at) => self.at = at,
+            Message::Stepped(Step::Chosen(at)) => self.at = at,
+
+            Message::Stepped(Step::Changed(windows)) => {
+                self.windows = windows
+                    .into_iter()
+                    .map(|window| {
+                        let picture = self.faces.pictures.of(&window);
+
+                        (window, picture)
+                    })
+                    .collect();
+                self.at = self.at.min(self.windows.len().saturating_sub(1));
+
+                if let Looks::Pictures(grid) = &mut self.looks {
+                    *grid = Grid::of(self.windows.len(), self.room);
+                }
+
+                if let Some(shows) = &self.shows {
+                    shows.forgets_the_places();
+                }
+
+                self.draw_the_icons(desk);
+            }
 
             Message::Pictured => {
                 for (window, picture) in &mut self.windows {
@@ -386,7 +415,7 @@ fn name_of(window: &ToSwitchTo) -> &str {
 
 pub fn show(
     Switching {
-        windows,
+        mut windows,
         room,
         shows,
         steps,
@@ -395,7 +424,7 @@ pub fn show(
     faces: Faces,
     ready: &Ready,
 ) -> Result<()> {
-    let Some(at) = chosen_by_now(&steps) else {
+    let Some(at) = chosen_by_now(&steps, &mut windows) else {
         return Ok(());
     };
     let looks = match by {
@@ -416,22 +445,31 @@ pub fn show(
         windows,
         at,
         steps: Some(steps),
+        room,
         shows: Some(shows),
         looks,
         faces,
     })?)
 }
 
-fn chosen_by_now(steps: &Receiver<usize>) -> Option<usize> {
-    let mut chosen = steps.recv().ok()?;
+fn chosen_by_now(steps: &Receiver<Step>, windows: &mut Vec<ToSwitchTo>) -> Option<usize> {
+    let mut next = Some(steps.recv().ok()?);
+    let mut chosen = 0;
 
-    loop {
-        match steps.try_recv() {
-            Ok(at) => chosen = at,
-            Err(TryRecvError::Empty) => return Some(chosen),
-            Err(TryRecvError::Disconnected) => return None,
+    while let Some(step) = next {
+        match step {
+            Step::Chosen(at) => chosen = at,
+            Step::Changed(others) => *windows = others,
         }
+
+        next = match steps.try_recv() {
+            Ok(step) => Some(step),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => return None,
+        };
     }
+
+    Some(chosen)
 }
 
 #[cfg(test)]
@@ -447,7 +485,7 @@ mod tests {
     use vde_programs::{Dress, Entry, Shelf};
     use vde_toolkit::{
         App, Desk,
-        wayland::ToSwitchTo,
+        wayland::{Step, ToSwitchTo},
         widgets::{Measure, Rect},
     };
 
@@ -478,6 +516,7 @@ mod tests {
                 windows: vec![(window, None)],
                 at: 0,
                 steps: None,
+                room: Size::default(),
                 shows: None,
                 looks: Looks::Icons,
                 faces,
@@ -502,16 +541,28 @@ mod tests {
     #[test]
     fn the_list_is_shown_with_the_first_choice_and_not_once_the_switch_is_over() {
         let (says, steps) = channel();
+        let mut windows = Vec::new();
 
-        says.send(1).unwrap();
-        says.send(2).unwrap();
+        says.send(Step::Chosen(1)).unwrap();
+        says.send(Step::Chosen(2)).unwrap();
 
-        assert_eq!(chosen_by_now(&steps), Some(2));
+        assert_eq!(chosen_by_now(&steps, &mut windows), Some(2));
 
-        says.send(3).unwrap();
+        let another = ToSwitchTo {
+            title: "Mail".to_owned(),
+            app_id: "mail".to_owned(),
+        };
+
+        says.send(Step::Changed(vec![another.clone()])).unwrap();
+        says.send(Step::Chosen(0)).unwrap();
+
+        assert_eq!(chosen_by_now(&steps, &mut windows), Some(0));
+        assert_eq!(windows, [another]);
+
+        says.send(Step::Chosen(3)).unwrap();
         drop(says);
 
-        assert_eq!(chosen_by_now(&steps), None);
+        assert_eq!(chosen_by_now(&steps, &mut windows), None);
     }
 
     #[test]
@@ -550,6 +601,7 @@ mod tests {
             windows: ["a", "b", "c", "d", "e"].map(window).into(),
             at: 0,
             steps: None,
+            room: Size::default(),
             shows: None,
             looks: Looks::Pictures(Grid {
                 in_a_row: 3,

@@ -286,6 +286,7 @@ pub use self::{
     shaken::Shaken,
     shm::Buffer as Written,
     surface::{Rows, SurfaceId, Unread},
+    switching::Stride,
     voiced::Voiced,
 };
 

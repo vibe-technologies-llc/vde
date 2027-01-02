@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use vde_core::Edge;
 use vde_input::Input;
 use vde_protocol::client::{
     vde_shell_surface_v1::VdeShellSurfaceV1,
@@ -11,7 +12,14 @@ use wayland_client::{
     protocol::{wl_output::WlOutput, wl_surface::WlSurface},
 };
 
-use super::{Desk, Heard, LETTER, Program, Typed, parts::PART, watcher::watching};
+use super::{
+    Desk, Heard, LEFT, LETTER, Pane, Program, Typed,
+    parts::{PART, Part},
+    watcher::watching,
+};
+use crate::shell::Stride;
+
+const MIDDLE: u16 = 0x112;
 
 impl Dispatch<VdeSwitchingV1, ()> for Heard {
     fn event(
@@ -241,4 +249,277 @@ pub fn listed(
     handle: &QueueHandle<Heard>,
 ) -> VdeShellSurfaceV1 {
     shell.get_list(surface, None, handle, ())
+}
+
+struct Listing {
+    desk: Desk,
+    program: Program,
+    part: Program,
+    switching: VdeSwitchingV1,
+    panes: Vec<Pane>,
+}
+
+impl Listing {
+    fn of(names: &[&str]) -> Self {
+        let mut desk = Desk::new();
+
+        let mut program = desk.enter();
+        let mut part = desk.let_in(PART);
+
+        let panes = names
+            .iter()
+            .map(|name| program.named(&mut desk, name))
+            .collect();
+        let switching = part.global::<VdeShellV1>().get_switching(&part.handle, ());
+
+        desk.talk(&mut part);
+        desk.shell.switch_windows(false);
+        desk.talk(&mut part);
+        part.heard.switched.clear();
+
+        Self {
+            desk,
+            program,
+            part,
+            switching,
+            panes,
+        }
+    }
+
+    fn is_shown_in_rows_of(&mut self, in_a_row: u32, count: u32) -> Part {
+        let list = self.part.part(listed);
+
+        self.desk.talk(&mut self.part);
+
+        let (serial, ..) = *self.part.heard.told_sizes.last().unwrap();
+
+        self.part.show_part(&list, serial, (90, 60));
+        self.desk.talk(&mut self.part);
+
+        for at in 0..count {
+            let (column, row) = ((at % in_a_row) as i32, (at / in_a_row) as i32);
+
+            self.switching.show(at, column * 30, row * 30, 20, 20);
+        }
+
+        self.desk.talk(&mut self.part);
+        list
+    }
+
+    fn told(&mut self) -> Vec<String> {
+        self.desk.talk(&mut self.part);
+        std::mem::take(&mut self.part.heard.switched)
+    }
+}
+
+#[test]
+fn the_arrows_go_along_the_rows_of_the_list_and_between_them() {
+    let mut listing = Listing::of(&["1", "2", "3", "4", "5"]);
+
+    let _list = listing.is_shown_in_rows_of(3, 5);
+
+    listing.told();
+
+    for edge in [
+        Edge::Bottom,
+        Edge::Bottom,
+        Edge::Right,
+        Edge::Left,
+        Edge::Top,
+        Edge::Left,
+    ] {
+        listing.desk.shell.stride(Stride::Toward(edge));
+    }
+
+    assert_eq!(listing.told(), ["4", "0", "4", "1", "0"]);
+}
+
+#[test]
+fn a_key_that_stays_held_goes_on_through_the_list_until_it_is_let_go() {
+    let mut listing = Listing::of(&["1", "2", "3", "4", "5"]);
+    let forwards = Stride::Along {
+        is_backwards: false,
+    };
+    let at = Duration::from_millis;
+
+    listing.desk.shell.time_is(at(0));
+    listing.desk.shell.strides_on_while_held(forwards);
+
+    let first = listing.desk.shell.strides_again_at().unwrap();
+
+    listing.desk.shell.time_is(first - at(1));
+
+    assert!(listing.told().is_empty());
+
+    listing.desk.shell.time_is(first);
+    listing.desk.shell.time_is(first + at(1000));
+
+    assert_eq!(listing.told(), ["2", "3"]);
+
+    listing.desk.hear(Input::Key {
+        code: LETTER,
+        is_pressed: false,
+    });
+    listing.desk.shell.time_is(first + at(9000));
+
+    assert!(listing.told().is_empty());
+}
+
+#[test]
+fn the_wheel_goes_through_the_list_and_not_through_the_window_below() {
+    let mut listing = Listing::of(&["1", "2", "3", "4"]);
+
+    listing.desk.turn_the_wheel(120);
+    listing.desk.turn_the_wheel(60);
+    listing.desk.turn_the_wheel(60);
+    listing.desk.turn_the_wheel(-120);
+
+    assert_eq!(listing.told(), ["2", "3", "2"]);
+}
+
+#[test]
+fn a_window_that_closes_leaves_the_list_and_what_was_chosen_stays_chosen() {
+    let mut listing = Listing::of(&["1", "2", "3", "4"]);
+
+    listing.desk.shell.switch_windows(false);
+    listing.told();
+    listing.panes.remove(3).toplevel.destroy();
+    listing.desk.talk(&mut listing.program);
+
+    assert_eq!(listing.told(), ["3", "2", "1", "begins", "1"]);
+
+    listing.panes.remove(1).toplevel.destroy();
+    listing.desk.talk(&mut listing.program);
+
+    assert_eq!(listing.told(), ["3", "1", "begins", "1"]);
+
+    listing.desk.shell.stop_switching(true);
+
+    assert_eq!(listing.desk.focused(), "1");
+}
+
+#[test]
+fn the_list_goes_with_its_last_window() {
+    let mut listing = Listing::of(&["1"]);
+
+    listing.panes.remove(0).toplevel.destroy();
+    listing.desk.talk(&mut listing.program);
+
+    assert_eq!(listing.told(), ["ends"]);
+    assert!(!listing.desk.shell.is_switching());
+}
+
+#[test]
+fn a_window_that_opens_meanwhile_is_last_in_the_list_and_first_afterwards() {
+    let mut listing = Listing::of(&["1", "2"]);
+
+    let _third = listing.program.named(&mut listing.desk, "3");
+
+    assert_eq!(listing.told(), ["2", "1", "3", "begins", "1"]);
+
+    listing.desk.shell.stop_switching(true);
+
+    assert_eq!(listing.desk.focused(), "1");
+
+    listing.desk.shell.switch_windows(false);
+    listing.told();
+    listing.desk.shell.stop_switching(true);
+
+    assert_eq!(listing.desk.focused(), "3");
+}
+
+#[test]
+fn only_the_windows_of_the_program_that_is_used_are_gone_through() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+
+    let _first = program.named(&mut desk, "First");
+    let other = program.named(&mut desk, "Other");
+
+    other.toplevel.set_app_id("another".to_owned());
+    desk.talk(&mut program);
+
+    let _second = program.named(&mut desk, "Second");
+
+    desk.shell.switch_windows_of_the_program(false);
+    desk.shell.stop_switching(true);
+
+    assert_eq!(desk.focused(), "First");
+
+    desk.shell.switch_windows_of_the_program(false);
+    desk.shell.switch_windows_of_the_program(false);
+    desk.shell.stop_switching(true);
+
+    assert_eq!(desk.focused(), "First");
+}
+
+#[test]
+fn a_click_takes_what_lies_below_the_pointer_even_if_it_never_moved() {
+    let mut listing = Listing::of(&["1", "2", "3"]);
+
+    listing.desk.point_at(500, 400);
+    listing.desk.shell.stop_switching(false);
+    listing.desk.shell.switch_windows(false);
+
+    let _list = listing.is_shown_in_rows_of(3, 3);
+
+    listing.switching.choose(2);
+    listing.desk.talk(&mut listing.part);
+    listing.desk.press(LEFT);
+    listing.desk.release(LEFT);
+
+    assert_eq!(listing.desk.focused(), "1");
+}
+
+#[test]
+fn a_click_beside_the_list_closes_it_and_reaches_no_window() {
+    let mut listing = Listing::of(&["1", "2", "3"]);
+
+    let _list = listing.is_shown_in_rows_of(3, 3);
+    let below = listing.desk.areas()[0];
+
+    listing
+        .desk
+        .point_at(below.origin.x + 2, below.origin.y + 2);
+    listing.desk.press(LEFT);
+    listing.desk.release(LEFT);
+
+    assert!(!listing.desk.shell.is_switching());
+    assert_eq!(listing.desk.focused(), "3");
+}
+
+#[test]
+fn the_middle_button_and_delete_close_a_window_out_of_the_list() {
+    let mut listing = Listing::of(&["1", "2", "3"]);
+
+    let _list = listing.is_shown_in_rows_of(3, 3);
+
+    listing.desk.point_at(500, 400);
+    listing.switching.choose(2);
+    listing.desk.talk(&mut listing.part);
+    listing.desk.press(MIDDLE);
+    listing.desk.release(MIDDLE);
+    listing.desk.shell.close_the_switched();
+    listing.desk.talk(&mut listing.program);
+
+    assert_eq!(listing.program.heard.closed, 2);
+    assert!(listing.desk.shell.is_switching());
+}
+
+#[test]
+fn a_window_sent_behind_gives_way_to_the_one_below_it() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+
+    let _panes = ["First", "Second", "Third"].map(|name| program.named(&mut desk, name));
+
+    desk.shell.send_the_focused_behind();
+
+    assert_eq!(desk.focused(), "Second");
+
+    desk.shell.send_the_focused_behind();
+
+    assert_eq!(desk.focused(), "First");
 }

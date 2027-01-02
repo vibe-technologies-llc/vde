@@ -620,6 +620,7 @@ impl Shell {
     pub(super) fn tell_windows(&mut self) {
         self.keep_the_trees();
         self.decide_who_is_seen();
+        self.keep_the_switched_true();
 
         let known: Vec<WindowId> = self
             .toplevels
@@ -708,6 +709,24 @@ impl Shell {
         if let Some(window) = self.desktop.focused().map(|window| window.id) {
             self.minimize(window);
         }
+    }
+
+    pub fn send_the_focused_behind(&mut self) {
+        let Some(head) = self.head_that_is_used() else {
+            return;
+        };
+        let (family, others): (Vec<WindowId>, Vec<WindowId>) = self
+            .desktop
+            .all_here()
+            .map(|window| window.id)
+            .partition(|window| self.desktop.head_of(*window) == head);
+
+        for window in family {
+            self.desktop.goes_below(window, &others);
+        }
+
+        self.is_stale = true;
+        self.tell_windows();
     }
 
     pub fn turn_the_focused(&mut self, placement: Placement) {

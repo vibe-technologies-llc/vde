@@ -37,12 +37,18 @@ pub struct Shows {
     told: Arc<Mutex<HashMap<usize, [i32; 4]>>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    Chosen(usize),
+    Changed(Vec<ToSwitchTo>),
+}
+
 #[derive(Debug)]
 pub struct Switching {
     pub windows: Vec<ToSwitchTo>,
     pub room: Size,
     pub shows: Shows,
-    pub steps: Receiver<usize>,
+    pub steps: Receiver<Step>,
 }
 
 #[derive(Debug)]
@@ -53,7 +59,7 @@ pub struct Switches {
 struct Heard {
     begins: Box<dyn Fn(Switching) + Send>,
     windows: Vec<ToSwitchTo>,
-    steps: Option<Sender<usize>>,
+    steps: Option<Sender<Step>>,
 }
 
 impl Shows {
@@ -65,6 +71,10 @@ impl Shows {
         self.raw.show(window as u32, x, y, width, height);
 
         let _ = self.connection.flush();
+    }
+
+    pub fn forgets_the_places(&self) {
+        self.told.lock().clear();
     }
 
     pub fn choose(&self, window: usize) {
@@ -131,6 +141,14 @@ impl Dispatch<VdeSwitchingV1, ()> for Heard {
                 heard.windows.push(ToSwitchTo { title, app_id });
             }
 
+            vde_switching_v1::Event::Begins { .. } if heard.steps.is_some() => {
+                let windows = std::mem::take(&mut heard.windows);
+
+                if let Some(steps) = &heard.steps {
+                    let _ = steps.send(Step::Changed(windows));
+                }
+            }
+
             vde_switching_v1::Event::Begins { width, height } => {
                 let (steps, taken) = channel();
 
@@ -149,7 +167,7 @@ impl Dispatch<VdeSwitchingV1, ()> for Heard {
 
             vde_switching_v1::Event::Chosen { window } => {
                 if let Some(steps) = &heard.steps {
-                    let _ = steps.send(window as usize);
+                    let _ = steps.send(Step::Chosen(window as usize));
                 }
             }
 

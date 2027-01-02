@@ -261,7 +261,7 @@
     <request name="choose">
       <description summary="chooses the window the pointer was moved to">
         It is then said to be chosen. Nothing happens before the pointer moved since it began, as the list may open
-        right below it. A click anywhere takes the window that is chosen.
+        right below it. A click on the list takes that window all the same, and one beside the list ends it without.
       </description>
       <arg name="window" type="uint" summary="its place among those told"/>
     </request>
@@ -271,7 +271,10 @@
       <arg name="app_id" type="string"/>
     </event>
     <event name="begins">
-      <description summary="says that all windows were told, and that one is chosen next"/>
+      <description summary="says that all windows were told, and that one is chosen next">
+        Said again before it ends, the windows that were told anew take the place of those before, as one was opened or
+        closed meanwhile.
+      </description>
       <arg name="width" type="int" summary="how wide a list may be on this screen, in points"/>
       <arg name="height" type="int" summary="how tall"/>
     </event>
