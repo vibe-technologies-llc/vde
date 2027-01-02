@@ -18,6 +18,7 @@ use crate::{
     Codec, DeviceSound, Does, Hearing, Magnifier, Numbered, Numbers, OwnText, Power, Rule,
     Settings, SideBySide, VERSION,
     error::{Error, Result},
+    gamepads::{AxisRange, StickSettings, TriggerRange, TriggerSettings},
     lock::Lock,
     screens::{ColourRange, Screen, Varies, turning},
     settings::place,
@@ -1114,6 +1115,7 @@ impl Settings {
         self.write_the_sound(file.as_table_mut());
         self.write_the_mice(file.as_table_mut());
         self.write_the_tablets(file.as_table_mut());
+        self.write_the_gamepads(file.as_table_mut());
         self.write_the_magnifier(file.as_table_mut());
         self.write_the_hearing(file.as_table_mut());
         self.write_the_rules(file.as_table_mut());
@@ -1326,6 +1328,139 @@ impl Settings {
                 ["touchscreens", name],
                 vec![("screen", touchscreen.screen.as_deref().map(Value::from))],
             );
+        }
+    }
+
+    fn write_the_gamepads(&self, file: &mut Table) {
+        let active: BTreeMap<&str, crate::Gamepad> = self
+            .gamepads
+            .iter()
+            .filter_map(|(id, pad)| {
+                let clean = pad.sanitized();
+
+                (!clean.is_usual()).then_some((id.as_str(), clean))
+            })
+            .collect();
+
+        if let Some(table) = file.get_mut("gamepads").and_then(Item::as_table_mut) {
+            let stale: Vec<String> = table
+                .iter()
+                .map(|(id, _)| id.to_owned())
+                .filter(|id| !active.contains_key(id.as_str()))
+                .collect();
+
+            for id in stale {
+                table.remove(&id);
+            }
+        }
+
+        if active.is_empty() {
+            file.remove("gamepads");
+            return;
+        }
+
+        let usual_stick = StickSettings::default();
+        let usual_trigger = TriggerSettings::default();
+        let Some(gamepads_table) = table_in(file, "gamepads", true) else {
+            return;
+        };
+
+        for (id, pad) in active {
+            if let Some(pad_table) = table_in(gamepads_table, id, true) {
+                put(
+                    pad_table,
+                    "swap-sticks",
+                    unless_usual(&pad.swap_sticks, &false),
+                );
+                put(
+                    pad_table,
+                    "swap-triggers",
+                    unless_usual(&pad.swap_triggers, &false),
+                );
+            }
+
+            for (name, stick) in [
+                ("left-stick", &pad.left_stick),
+                ("right-stick", &pad.right_stick),
+            ] {
+                let told = vec![
+                    (
+                        "inner-dead-zone",
+                        unless_usual(&stick.inner_dead_zone, &usual_stick.inner_dead_zone),
+                    ),
+                    (
+                        "outer-dead-zone",
+                        unless_usual(&stick.outer_dead_zone, &usual_stick.outer_dead_zone),
+                    ),
+                    ("curve", unless_usual(&stick.curve, &usual_stick.curve)),
+                    ("invert-x", unless_usual(&stick.invert_x, &false)),
+                    ("invert-y", unless_usual(&stick.invert_y, &false)),
+                    ("range-x", stick.range_x.map(axis_range_value)),
+                    ("range-y", stick.range_y.map(axis_range_value)),
+                ];
+                let is_needed = told.iter().any(|(_, value)| value.is_some());
+
+                put_all(gamepads_table, [id, name], told);
+
+                if !is_needed
+                    && let Some(pad_table) = gamepads_table.get_mut(id).and_then(Item::as_table_mut)
+                {
+                    pad_table.remove(name);
+                }
+            }
+
+            for (name, trigger) in [
+                ("left-trigger", &pad.left_trigger),
+                ("right-trigger", &pad.right_trigger),
+            ] {
+                let told = vec![
+                    (
+                        "inner-dead-zone",
+                        unless_usual(&trigger.inner_dead_zone, &usual_trigger.inner_dead_zone),
+                    ),
+                    (
+                        "outer-dead-zone",
+                        unless_usual(&trigger.outer_dead_zone, &usual_trigger.outer_dead_zone),
+                    ),
+                    ("curve", unless_usual(&trigger.curve, &usual_trigger.curve)),
+                    ("invert", unless_usual(&trigger.invert, &false)),
+                    ("range", trigger.range.map(trigger_range_value)),
+                ];
+                let is_needed = told.iter().any(|(_, value)| value.is_some());
+
+                put_all(gamepads_table, [id, name], told);
+
+                if !is_needed
+                    && let Some(pad_table) = gamepads_table.get_mut(id).and_then(Item::as_table_mut)
+                {
+                    pad_table.remove(name);
+                }
+            }
+
+            let Some(pad_table) = table_in(gamepads_table, id, true) else {
+                continue;
+            };
+
+            if pad.buttons.is_empty() {
+                pad_table.remove("buttons");
+            } else if let Some(buttons_table) = table_in(pad_table, "buttons", true) {
+                let stale: Vec<String> = buttons_table
+                    .iter()
+                    .map(|(key, _)| key.to_owned())
+                    .filter(|key| {
+                        crate::GamepadButton::called(key)
+                            .is_none_or(|button| !pad.buttons.contains_key(&button))
+                    })
+                    .collect();
+
+                for key in stale {
+                    buttons_table.remove(&key);
+                }
+
+                for (from, to) in &pad.buttons {
+                    put(buttons_table, from.key(), Some(Value::from(to.key())));
+                }
+            }
         }
     }
 
@@ -1949,6 +2084,23 @@ fn number(number: u32) -> Value {
     Value::from(i64::from(number))
 }
 
+fn axis_range_value(range: AxisRange) -> Value {
+    let mut table = toml_edit::InlineTable::new();
+
+    table.insert("min", Value::from(i64::from(range.min)));
+    table.insert("center", Value::from(i64::from(range.center)));
+    table.insert("max", Value::from(i64::from(range.max)));
+    Value::InlineTable(table)
+}
+
+fn trigger_range_value(range: TriggerRange) -> Value {
+    let mut table = toml_edit::InlineTable::new();
+
+    table.insert("min", Value::from(i64::from(range.min)));
+    table.insert("max", Value::from(i64::from(range.max)));
+    Value::InlineTable(table)
+}
+
 fn unless_usual<T: PartialEq + Serialize>(chosen: &T, usual: &T) -> Option<Value> {
     (chosen != usual)
         .then(|| chosen.serialize(ValueSerializer::new()).ok())
@@ -2051,20 +2203,21 @@ mod tests {
     use vde_words::Language;
 
     use crate::{
-        Afterwards, Arranged, AskedFor, Backing, Bindings, Buttons, Captures, Clicks, Clipboard,
-        Codec, ColourRange, Colours, Comes, Corner, Corners, Crosses, Day, Degrees, Depth, Desks,
-        Detail, DeviceSound, Does, DrawingTablet, Ease, Editor, Error, Files, Filling, Films,
-        Fitting, Flash, FocusRing, Glass, GlobalShortcuts, Hearing, Hiding, Hours, Icons,
-        InACorner, InTheMenu, InputCapture, Keyboard, Keyring, LastPart, LetterSpacing, Lid,
-        LineSpacing, Magnifier, MagnifierShape, Marking, Motion, Movement, NightLight,
-        Notifications, Numbered, OfDay, Offered, OnDesktop, Opens, OpensAt, OwnText, Pace,
-        PageColours, PageFit, PageLayout, Painted, Panel, Part, Pdf, PenButton, PictureFile,
-        Pictures, Pointer, Power, Powers, Preferences, ProgramSound, QuickMenu, QuickPart,
-        QuickTile, RemoteControl, Resampling, Rest, Rule, Ruled, Screen, ScreenWallpaper, Session,
-        SessionPart, Settings, SideBySide, SidePart, Sorted, Sound, Start, StartButton, StartLists,
-        StartPlace, Strangers, Stroked, SuperAlone, SuperScroll, Switcher, Tasks, Tenths, Terminal,
-        TerminalCursor, TerminalRightClick, Text, Tiles, Time, TipFeel, TitleBars, TitleButtons,
-        Touchpad, Touchscreen, Turns, Typing, Varies, Vpn, Wallpaper, Weather, WeatherPlace, When,
+        Afterwards, Arranged, AskedFor, AxisRange, Backing, Bindings, Buttons, Captures, Clicks,
+        Clipboard, Codec, ColourRange, Colours, Comes, Corner, Corners, Crosses, Day, Degrees,
+        Depth, Desks, Detail, DeviceSound, Does, DrawingTablet, Ease, Editor, Error, Files,
+        Filling, Films, Fitting, Flash, FocusRing, Gamepad, GamepadButton, Glass, GlobalShortcuts,
+        Hearing, Hiding, Hours, Icons, InACorner, InTheMenu, InputCapture, Keyboard, Keyring,
+        LastPart, LetterSpacing, Lid, LineSpacing, Magnifier, MagnifierShape, Marking, Motion,
+        Movement, NightLight, Notifications, Numbered, OfDay, Offered, OnDesktop, Opens, OpensAt,
+        OwnText, Pace, PageColours, PageFit, PageLayout, Painted, Panel, Part, Pdf, PenButton,
+        PictureFile, Pictures, Pointer, Power, Powers, Preferences, ProgramSound, QuickMenu,
+        QuickPart, QuickTile, RemoteControl, Resampling, Rest, Rule, Ruled, Screen,
+        ScreenWallpaper, Session, SessionPart, Settings, SideBySide, SidePart, Sorted, Sound,
+        Start, StartButton, StartLists, StartPlace, StickSettings, Strangers, Stroked, SuperAlone,
+        SuperScroll, Switcher, Tasks, Tenths, Terminal, TerminalCursor, TerminalRightClick, Text,
+        Tiles, Time, TipFeel, TitleBars, TitleButtons, Touchpad, Touchscreen, TriggerRange,
+        TriggerSettings, Turns, Typing, Varies, Vpn, Wallpaper, Weather, WeatherPlace, When,
         WhenEmpty, Windows, X11Scale,
     };
 
@@ -2308,6 +2461,39 @@ mod tests {
                 "ELAN2514:00 04F3:2BCE".to_owned(),
                 Touchscreen {
                     screen: Some("HDMI-A-1".to_owned()),
+                },
+            )]),
+            gamepads: BTreeMap::from([(
+                "serial:aa:bb:cc:dd:ee:ff".to_owned(),
+                Gamepad {
+                    left_stick: StickSettings {
+                        inner_dead_zone: 0.1,
+                        outer_dead_zone: 0.05,
+                        curve: 1.5,
+                        invert_x: true,
+                        invert_y: false,
+                        range_x: Some(AxisRange {
+                            min: -31000,
+                            center: 250,
+                            max: 32000,
+                        }),
+                        range_y: None,
+                    },
+                    right_stick: StickSettings::default(),
+                    left_trigger: TriggerSettings {
+                        inner_dead_zone: 0.05,
+                        outer_dead_zone: 0.0,
+                        curve: 1.25,
+                        invert: false,
+                        range: Some(TriggerRange { min: 4, max: 250 }),
+                    },
+                    right_trigger: TriggerSettings::default(),
+                    swap_sticks: true,
+                    swap_triggers: false,
+                    buttons: BTreeMap::from([
+                        (GamepadButton::South, GamepadButton::East),
+                        (GamepadButton::East, GamepadButton::South),
+                    ]),
                 },
             )]),
             windows: Windows {

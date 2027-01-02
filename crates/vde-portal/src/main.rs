@@ -11,6 +11,7 @@ mod leave;
 mod looks;
 mod mice;
 mod notification;
+mod pads;
 mod plugged;
 mod power;
 mod reading;
@@ -41,6 +42,7 @@ use crate::{
     keys::Keys,
     looks::Looks,
     mice::Mice,
+    pads::Pads,
     power::Power,
     reading::{Finds, Reading},
     refusals::Refusals,
@@ -86,6 +88,7 @@ fn done() -> Result<()> {
 
     let keeper = block_on(service::keeps_awake(&bus))?;
     let power = Power::watch(bus.clone(), keeper, settings.rest);
+    let pads = Pads::watch(bus.clone(), &settings.gamepads);
 
     let reading = Reading::over(&bus, Finds::HERE)?;
 
@@ -97,6 +100,6 @@ fn done() -> Result<()> {
         &keys,
         looks,
         &power,
-        (&sight, &refusals, &wants, &reading, &mice),
+        (&sight, &refusals, &wants, &reading, &mice, &pads),
     )
 }

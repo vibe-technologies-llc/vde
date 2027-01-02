@@ -12,6 +12,7 @@ smol.workspace = true
 thiserror.workspace = true
 vde-config.workspace = true
 vde-core.workspace = true
+vde-pads.workspace = true
 vde-programs.workspace = true
 vde-status.workspace = true
 vde-theme.workspace = true
@@ -24,6 +25,7 @@ zbus = { workspace = true, features = ["service"] }
 vde-words-build.workspace = true
 
 [dev-dependencies]
+evdev.workspace = true
 vde-protocol = { workspace = true, features = ["server"] }
 wayland-protocols = { workspace = true, features = ["server", "staging"] }
 wayland-server.workspace = true

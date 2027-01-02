@@ -273,9 +273,15 @@ fn spawned(
     }
 
     let mut command = Command::new(&words[0]);
+    let pad_environment = env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .map(|runtime| vde_pads::read_session_env_file(&runtime))
+        .unwrap_or_default();
 
     command
         .args(&words[1..])
+        .envs(pad_environment)
         .envs(environment.iter().map(|(name, said)| (name, said)))
         .envs(set_by_the_command)
         .stdin(Stdio::null())

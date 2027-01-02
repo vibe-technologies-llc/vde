@@ -1748,6 +1748,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "input-linux"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b7e8c4821c88b95582ca69234a1d233f87e44182c42e121f740efb0bec1142e0"
+dependencies = [
+ "input-linux-sys",
+ "nix 0.29.0",
+]
+
+[[package]]
+name = "input-linux-sys"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b91b2248b0eaf0a576ef5e60b7f2107a749e705a876bc0b9fe952ac8d83a724"
+dependencies = [
+ "libc",
+ "nix 0.29.0",
+]
+
+[[package]]
 name = "isnt"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4694,6 +4714,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-pads"
+version = "0.1.0"
+dependencies = [
+ "evdev",
+ "input-linux",
+ "parking_lot 0.13.0",
+ "rustix",
+ "thiserror 2.0.30",
+ "vde-config",
+]
+
+[[package]]
 name = "vde-paged"
 version = "0.1.0"
 dependencies = [
@@ -4831,6 +4863,7 @@ dependencies = [
 name = "vde-portal"
 version = "0.1.0"
 dependencies = [
+ "evdev",
  "futures-core",
  "parking_lot 0.13.0",
  "rustix",
@@ -4838,6 +4871,7 @@ dependencies = [
  "thiserror 2.0.30",
  "vde-config",
  "vde-core",
+ "vde-pads",
  "vde-programs",
  "vde-protocol",
  "vde-status",
@@ -4873,6 +4907,7 @@ dependencies = [
  "vde-config",
  "vde-core",
  "vde-kin",
+ "vde-pads",
  "vde-picture",
  "vde-words",
  "vde-words-build",

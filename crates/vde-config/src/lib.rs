@@ -7,6 +7,7 @@ mod ease;
 mod error;
 mod films;
 mod first_start;
+mod gamepads;
 mod glass;
 pub mod gtk;
 mod known;
@@ -51,6 +52,7 @@ pub use crate::{
     error::{Error, Result},
     films::Films,
     first_start::FirstStart,
+    gamepads::{AxisRange, Gamepad, GamepadButton, StickSettings, TriggerRange, TriggerSettings},
     glass::{BEHIND_A_PANE, Glass, Pane, hidden_by_a_pane, light_of},
     layouts::Layout,
     lock::Lock,

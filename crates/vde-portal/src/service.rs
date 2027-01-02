@@ -24,6 +24,7 @@ use crate::{
     looks::{self, Changed, Looks},
     mice::Mice,
     notification::{self, Notification, Posted},
+    pads::Pads,
     power::Power,
     reading::Reading,
     refusals::Refusals,
@@ -523,7 +524,14 @@ pub fn tells_of_changes(
     keys: &Keys,
     mut looks: Option<Looks>,
     power: &Power,
-    (sight, refusals, wants, reading, mice): (&Sight, &Refusals, &Wants, &Arc<Reading>, &Mice),
+    (sight, refusals, wants, reading, mice, pads): (
+        &Sight,
+        &Refusals,
+        &Wants,
+        &Arc<Reading>,
+        &Mice,
+        &Pads,
+    ),
 ) -> Result<()> {
     let watch = Watch::new().map_err(|source| Error::NotWatched { source })?;
     let initial = Settings::load().unwrap_or_default();
@@ -546,6 +554,7 @@ pub fn tells_of_changes(
             mice.settled(&settings.mice);
             settles_who_may_control_and_take_the_input(bus, settings);
             wants.settled(&settings.powers);
+            pads.settled(&settings.gamepads);
 
             if settings.rest != rest {
                 rest = settings.rest.clone();

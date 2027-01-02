@@ -21,7 +21,6 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Chosen by the user and built one after another, so please leave how these look: Files, Disks, Disk Usage, Archives, Downloads, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
   editor for it, the start menu, Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording,
   first start, weather, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
-- Begun on a third computer: the engine `vde-pads` for gamepads.
 
 ## 1. What goes wrong today
 
@@ -180,9 +179,8 @@ the settings say so. For one in a sandbox it is a wall.
 
 Asked for by the user. None of it needs a program of a maker, a driver of its own or the network.
 
-- [L] `vde-pads`: what knows gamepads, without a window: which are plugged in or near over Bluetooth, of what kind (Xbox, PlayStation, Nintendo, any other), their battery, every button, stick and trigger live over evdev, a test of the
-  motors, and what is set: dead zones, the range of sticks and triggers measured anew, buttons changed for others. To be settled first: how far the kernel does this for every program at once (`EVIOCSABS`, `EVIOCSKEYCODE`),
-  and what has to go to SDL and Steam by their own mapping, so that no game gets a button twice or takes it for cheating.
+- [S] `vde-pads` tried with real gamepads, Xbox, PlayStation, Nintendo and 8BitDo, by cable and over Bluetooth, and its test through `uinput` run where `/dev/uinput` is open: how far what is set reaches SDL, Wine and
+  Steam, and that a range set by the kernel is the old one again after the session.
 - [L] Settings → Gamepad: the gamepad drawn as it is, each part lit and moved as it is pressed, the sticks with their dead zone and the path they went, triggers with how far, rumble to feel, buttons changed by pressing them, one set for each
   gamepad. Its look is chosen: a calm page with the gamepad live in a card and what is set in short, behind it a page for sticks and triggers and one for the buttons, each with a way back.
 - [M] The DPI of a mouse in Settings → Mouse: its steps, the one in use, how often it reports, its battery, over what `vde-helper mice` asks of it (`vde-mice`, Logitech by HID++ so far), and a mouse nobody knows how to ask says so.

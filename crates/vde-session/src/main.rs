@@ -221,9 +221,11 @@ fn words_that_take_back(
     for_secrets: &[&'static str],
     said: impl Fn(&str) -> Option<String>,
 ) -> [Vec<String>; 2] {
-    const OF_THE_LOOKS: [&str; 4] = [
+    const OF_THE_LOOKS: [&str; 6] = [
         "GTK_USE_PORTAL",
         "QT_QPA_PLATFORMTHEME",
+        "SDL_GAMECONTROLLERCONFIG",
+        "SDL_JOYSTICK_LINUX_DEADZONES",
         "XDG_CONFIG_DIRS",
         "XDG_DATA_DIRS",
     ];
@@ -341,6 +343,8 @@ mod tests {
                     "unset-environment",
                     "GTK_USE_PORTAL",
                     "QT_QPA_PLATFORMTHEME",
+                    "SDL_GAMECONTROLLERCONFIG",
+                    "SDL_JOYSTICK_LINUX_DEADZONES",
                     "XDG_CONFIG_DIRS",
                     "SUDO_ASKPASS",
                     "SSH_AUTH_SOCK"

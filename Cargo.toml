@@ -54,6 +54,7 @@ members = [
     "crates/vde-notifications",
     "crates/vde-pace",
     "crates/vde-packing",
+    "crates/vde-pads",
     "crates/vde-panel",
     "crates/vde-paged",
     "crates/vde-password",
@@ -175,6 +176,7 @@ http = { version = "1.4.0", default-features = false, features = ["std"] }
 i2cdev = { version = "0.6.2", default-features = false }
 if-addrs = { version = "0.16.0", default-features = false }
 image-webp = { version = "0.2.5", default-features = false }
+input-linux = { version = "0.7.1", default-features = false }
 jiff = {
     version = "1.2.0",
     default-features = false,
@@ -307,6 +309,7 @@ vde-nested = { version = "0.1.0", path = "crates/vde-nested" }
 vde-pace = { version = "0.1.0", path = "crates/vde-pace" }
 vde-packing = { version = "0.1.0", path = "crates/vde-packing" }
 vde-paged = { version = "0.1.0", path = "crates/vde-paged" }
+vde-pads = { version = "0.1.0", path = "crates/vde-pads" }
 vde-password = { version = "0.1.0", path = "crates/vde-password" }
 vde-phones-client = { version = "0.1.0", path = "crates/vde-phones-client" }
 vde-picture = { version = "0.1.0", path = "crates/vde-picture" }
