@@ -6,6 +6,7 @@ mod editing;
 mod emblems;
 mod error;
 mod faces;
+mod films;
 mod flight;
 mod hearing;
 mod hung;
@@ -73,6 +74,7 @@ use crate::{
     emblems::Shelf,
     error::{Error, Result},
     faces::{Drawing, Faces, Found, Known, Memory},
+    films::Films,
     flight::Antenna,
     keeping::Keeping,
     knobs::Turning,
@@ -104,6 +106,7 @@ struct Panel {
     begun_last: Option<(String, Instant)>,
     kept_lit_by: Option<String>,
     films: u32,
+    filming: Films,
     remotes: u32,
     layout: u32,
     stuck: StuckKeys,
@@ -210,6 +213,8 @@ enum Message {
     Lock,
     SwitchPerson,
     StopWhatIsShared,
+    StopTheRemotes,
+    Films(films::Asked),
     OpenTheMenu,
     Failed(String),
     Found(Found),
@@ -420,6 +425,7 @@ impl App for Panel {
 
         self.basket.watch(&desk.post());
         self.at_work.watch(&desk.post());
+        self.filming.watch(&desk.post());
         self.plugged.watch(&desk.post());
         self.air.watch(false, &desk.post());
         remember_the_flight(desk.post());
@@ -655,6 +661,7 @@ impl Panel {
             begun_last: None,
             kept_lit_by: None,
             films: 0,
+            filming: Films::default(),
             remotes: 0,
             layout: 0,
             stuck: StuckKeys::default(),
@@ -1673,6 +1680,9 @@ impl Panel {
 
             Message::Start(asked) => self.start.take(asked),
 
+            Message::Films(asked) => self.filming.take(asked),
+            Message::StopTheRemotes => self.ring(Bell::end_the_remotes),
+
             Message::StopWhatIsShared => self.ring(|bell| {
                 bell.stop_the_films();
                 bell.end_the_remotes();
@@ -1953,6 +1963,7 @@ impl Panel {
         self.quick.keep_time_for(moves, |goes_on| {
             quick::tick_every_second(post.clone(), goes_on)
         });
+        self.filming.keep_time(!self.is_filled, &desk.post());
     }
 }
 

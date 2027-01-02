@@ -35,6 +35,8 @@ struct Desk {
     kept: Vec<Kept>,
     taken: usize,
     over: Option<usize>,
+    rested: Duration,
+    rests_since: Option<Instant>,
 }
 
 struct Shared {
@@ -79,6 +81,13 @@ impl Kept {
 }
 
 impl Desk {
+    fn time_at(&self, now: Instant, begun: Instant) -> Duration {
+        self.rests_since
+            .map_or(now, |since| since.min(now))
+            .saturating_duration_since(begun)
+            .saturating_sub(self.rested)
+    }
+
     fn next(&mut self) -> Vec<f32> {
         let mut mixed = vec![0.0; OF_A_PACKET * CHANNELS];
 
@@ -140,9 +149,12 @@ impl Microphones {
                     if !samples.is_empty() {
                         let mut desk = shared.desk.lock();
 
-                        let taken = desk.taken;
+                        if desk.rests_since.is_none() {
+                            let now = samples_in(desk.time_at(Instant::now(), begun));
+                            let taken = desk.taken;
 
-                        desk.kept[place].hears(samples, samples_in(begun.elapsed()), taken);
+                            desk.kept[place].hears(samples, now, taken);
+                        }
                     }
 
                     !shared.is_over.load(Ordering::Relaxed)
@@ -169,9 +181,28 @@ impl Sound {
         f32::from_bits(self.shared.loudness.load(Ordering::Relaxed))
     }
 
+    pub fn rests(&self, now: Instant) {
+        self.shared.desk.lock().rests_since.get_or_insert(now);
+    }
+
+    pub fn goes_on(&self, now: Instant) {
+        let mut desk = self.shared.desk.lock();
+
+        if let Some(since) = desk.rests_since.take() {
+            desk.rested += now.saturating_duration_since(since);
+        }
+
+        drop(desk);
+        self.shared.ends.notify_all();
+    }
+
     pub fn ends(self, now: Instant) {
         self.shared.is_over.store(true, Ordering::Relaxed);
-        self.shared.desk.lock().over = Some(samples_in(now.duration_since(self.begun)));
+
+        let mut desk = self.shared.desk.lock();
+
+        desk.over = Some(samples_in(desk.time_at(now, self.begun)));
+        drop(desk);
         self.shared.ends.notify_all();
 
         let _ = self.codes.join();
@@ -190,7 +221,13 @@ fn code(mut coder: OpusEncoder, shared: &Shared, begun: Instant, says: &Says) {
             Some(_) => {}
 
             None => {
-                let due = time_of(end + WAITS_FOR_LATE_ONES).saturating_sub(begun.elapsed());
+                let due = time_of(end + WAITS_FOR_LATE_ONES)
+                    .saturating_sub(desk.time_at(Instant::now(), begun));
+
+                if desk.rests_since.is_some() && !due.is_zero() {
+                    shared.ends.wait(&mut desk);
+                    continue;
+                }
 
                 if !due.is_zero() {
                     shared.ends.wait_for(&mut desk, due);
@@ -285,6 +322,26 @@ mod tests {
         assert!(fell_silent);
 
         sound.ends(Instant::now());
+    }
+
+    #[test]
+    fn what_is_heard_while_it_rests_is_left_out_and_what_follows_goes_on_right_after() {
+        let begun = Instant::now();
+        let ms = Duration::from_millis;
+
+        let mut desk = Desk {
+            rests_since: Some(begun + ms(500)),
+            ..Desk::default()
+        };
+
+        assert_eq!(desk.time_at(begun + ms(400), begun), ms(400));
+        assert_eq!(desk.time_at(begun + ms(9000), begun), ms(500));
+
+        desk.rests_since = None;
+        desk.rested = ms(8500);
+
+        assert_eq!(desk.time_at(begun + ms(9000), begun), ms(500));
+        assert_eq!(desk.time_at(begun + ms(9250), begun), ms(750));
     }
 
     #[test]

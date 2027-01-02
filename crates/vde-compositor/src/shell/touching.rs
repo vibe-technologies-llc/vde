@@ -161,6 +161,11 @@ impl Shell {
             return;
         }
 
+        if self.touches.fingers.is_empty() && self.is_a_control_at(at) {
+            self.steer_with_the_finger(number, at, time);
+            return;
+        }
+
         self.stop_switching(true);
 
         if self.dismiss_menus_away_from(at) {
@@ -179,10 +184,7 @@ impl Shell {
 
         let Some(surface) = touched.filter(|_| understands) else {
             if self.touches.fingers.is_empty() {
-                self.touches.steers = Some(number);
-                self.take_the_pointer_from_the_pen();
-                self.point_at(at, time);
-                self.click(LEFT, true, time);
+                self.steer_with_the_finger(number, at, time);
             }
 
             return;
@@ -207,6 +209,13 @@ impl Shell {
         self.tell_the_touched(surface, |touch, raw| {
             touch.down(serial, time, raw, number, x, y);
         });
+    }
+
+    fn steer_with_the_finger(&mut self, number: i32, at: (f64, f64), time: u32) {
+        self.touches.steers = Some(number);
+        self.take_the_pointer_from_the_pen();
+        self.point_at(at, time);
+        self.click(LEFT, true, time);
     }
 
     pub(super) fn a_finger_moves(&mut self, number: i32, at: (f64, f64), time: u32) {

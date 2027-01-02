@@ -15,7 +15,7 @@ use vde_core::{DeviceNumber, Point, Rect, Size};
 use vde_filming::{Hears, Microphones, Sound, Writer};
 use vde_render::{Filmer, Studio, Together};
 use vde_status::Ear;
-use vde_wayland::{Cast, CastNews, FilmFrame, Pace, ToCast};
+use vde_wayland::{Cast, CastNews, FilmFrame, FilmWish, Pace, ToCast};
 
 use crate::{
     door::Door,
@@ -72,6 +72,8 @@ pub struct Camera {
     pictures_a_second: u32,
     filmed_at: Option<Instant>,
     begun_at: Option<Instant>,
+    rested: Duration,
+    rests_since: Option<Instant>,
     reached: Duration,
     pictures: u32,
     microphones: Option<Microphones>,
@@ -80,7 +82,9 @@ pub struct Camera {
 
 impl Lens {
     fn of(what: ToCast, piece: Option<Piece>, has_the_pointer: bool) -> Result<Self> {
-        let cast = Cast::of(&what, has_the_pointer)?.ok_or(Error::NotThere)?;
+        let mut cast = Cast::of(&what, has_the_pointer)?.ok_or(Error::NotThere)?;
+
+        cast.is_for_a_recording();
 
         Ok(Self {
             cast,
@@ -207,6 +211,25 @@ impl Lens {
             (ToCast::Screen(_), None, None) => None,
         }
     }
+
+    fn shows_its_control(&self, part: Option<Rect>, film: Size) {
+        let Some(size) = self.cast.size() else {
+            return;
+        };
+
+        match (&self.what, &self.piece) {
+            (ToCast::Screen(screen), Some(piece)) => {
+                self.cast.has_its_control_by(screen, around(piece, film));
+            }
+
+            (ToCast::Screen(screen), None) => {
+                self.cast
+                    .has_its_control_by(screen, part.unwrap_or(whole(size)));
+            }
+
+            (ToCast::Window(window), _) => self.cast.has_its_control_by_the_window(window),
+        }
+    }
 }
 
 impl Camera {
@@ -264,6 +287,8 @@ impl Camera {
             pictures_a_second: AT_MOST_A_SECOND,
             filmed_at: None,
             begun_at: None,
+            rested: Duration::ZERO,
+            rests_since: None,
             reached: Duration::ZERO,
             pictures: 0,
             microphones: None,
@@ -347,12 +372,24 @@ impl Camera {
                 }
             }
 
+            if self.is_asked_to_end() {
+                return Ok(());
+            }
+
             let taken = taken.filter(|_| self.together.is_none());
 
             if let Some((_, at, shown)) = taken {
                 self.last = Some(at);
                 self.pace.saw_one(shown);
                 self.begin_to_hear(shown, writer);
+            }
+
+            if self.rests_since.is_some() {
+                if self.is_ended()? {
+                    return Ok(());
+                }
+
+                continue;
             }
 
             self.take_the_next()?;
@@ -377,6 +414,60 @@ impl Camera {
             if self.is_ended()? {
                 return Ok(());
             }
+        }
+    }
+
+    fn is_asked_to_end(&mut self) -> bool {
+        let wishes: Vec<FilmWish> = self
+            .lenses
+            .iter_mut()
+            .flat_map(|lens| lens.cast.wishes())
+            .collect();
+
+        for wish in &wishes {
+            match wish {
+                FilmWish::Pause => self.rests(Instant::now()),
+                FilmWish::Resume => self.goes_on(Instant::now()),
+                FilmWish::Stop => {}
+            }
+        }
+
+        wishes.contains(&FilmWish::Stop)
+    }
+
+    fn rests(&mut self, now: Instant) {
+        if self.pictures == 0 || self.rests_since.is_some() {
+            return;
+        }
+
+        self.rests_since = Some(now);
+
+        if let Some(sound) = &self.sound {
+            sound.rests(now);
+        }
+
+        self.tell_the_time(now);
+    }
+
+    fn goes_on(&mut self, now: Instant) {
+        let Some(since) = self.rests_since.take() else {
+            return;
+        };
+
+        self.rested += now.saturating_duration_since(since);
+
+        if let Some(sound) = &self.sound {
+            sound.goes_on(now);
+        }
+
+        self.tell_the_time(now);
+    }
+
+    fn tell_the_time(&self, now: Instant) {
+        if let Some(first) = self.lenses.first() {
+            first
+                .cast
+                .has_recorded(self.time_of(now), self.rests_since.is_none());
         }
     }
 
@@ -476,6 +567,7 @@ impl Camera {
 
         if self.pictures == 1 {
             self.frame_what_is_filmed();
+            self.show_the_control();
 
             let _ = io::stdout()
                 .write_all(BEGAN)
@@ -514,9 +606,26 @@ impl Camera {
             .collect();
     }
 
+    fn show_the_control(&self) {
+        let film = self
+            .together
+            .as_ref()
+            .map_or_else(|| self.filmer.size(), Together::size);
+
+        if let Some(first) = self.lenses.first() {
+            first.shows_its_control(self.part, film);
+        }
+
+        self.tell_the_time(Instant::now());
+    }
+
     fn time_of(&self, now: Instant) -> Duration {
-        self.begun_at
-            .map_or(Duration::ZERO, |begun| now.duration_since(begun))
+        self.begun_at.map_or(Duration::ZERO, |begun| {
+            self.rests_since
+                .map_or(now, |since| since.min(now))
+                .saturating_duration_since(begun)
+                .saturating_sub(self.rested)
+        })
     }
 
     fn is_due_in(&self) -> Duration {
@@ -528,6 +637,7 @@ impl Camera {
     }
 
     fn is_ended(&self) -> Result<bool> {
+        let is_at_rest = self.rests_since.is_some();
         let due_in = self.is_due_in();
         let still = self
             .filmed_at
@@ -545,10 +655,10 @@ impl Camera {
         .flatten()
         .min()
         .unwrap_or(STILL_FOR);
-        let until = Timespec {
+        let until = (!is_at_rest).then(|| Timespec {
             tv_sec: until.as_secs().cast_signed(),
             tv_nsec: until.subsec_nanos().into(),
-        };
+        });
         let fds: Vec<BorrowedFd<'_>> = std::iter::once(self.door.as_fd())
             .chain(self.lenses.iter().map(|lens| lens.cast.waits_on()))
             .collect();
@@ -557,7 +667,7 @@ impl Camera {
             .map(|fd| PollFd::from_borrowed_fd(*fd, PollFlags::IN))
             .collect();
 
-        match poll(&mut polled, Some(&until)) {
+        match poll(&mut polled, until.as_ref()) {
             Ok(_) | Err(Errno::INTR) => Ok(!polled[0].revents().is_empty()),
 
             Err(errno) => Err(Error::Waiting {

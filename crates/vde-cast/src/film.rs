@@ -73,10 +73,11 @@ impl Filmed {
 }
 
 impl Film {
-    pub fn of(what: &Filmed, has_the_pointer: bool) -> Result<Self> {
+    pub fn of(what: &Filmed, has_the_pointer: bool, program: &str) -> Result<Self> {
         let is_of_a_window = matches!(what, Filmed::Whole(ToCast::Window(_)));
         let mut cast = what.cast(has_the_pointer)?;
 
+        cast.is_for_an_app(program);
         cast.hears_of_the_light()?;
 
         let lender = Lender::open(cast.device().map(DeviceNumber::of))

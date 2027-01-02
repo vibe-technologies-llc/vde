@@ -862,7 +862,7 @@ fn controlled(
 
         Some((remote, desk))
     };
-    let (running, nodes) = filmed_each(&chosen, wanted.has_the_pointer)?;
+    let (running, nodes) = filmed_each(&chosen, wanted.has_the_pointer, &name_of(program))?;
     let gives_the_clipboard = answer.has_the_clipboard && devices != 0 && wants_the_clipboard;
     let clipboard = gives_the_clipboard.then(reached_clipboard).flatten();
     let screens = remote.as_ref().map_or(&[][..], |(_, desk)| &desk.screens);

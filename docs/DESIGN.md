@@ -178,6 +178,10 @@ thin rails, and lie flat.
   arrow back, which Escape takes as well.
 - **What a key turns up or down**, the volume, the brightness or the microphone, is shown in a card of 248 in the middle of the screen, two thirds of the way down: sign, name and
   number in one row, and a plain bar of 4 below, without a knob, as it is only shown and not moved by the pointer. It grows in where it stands and fades away there in 260 ms.
+- **What records the screen has a control** right at what is recorded: below its lower edge, inside that edge where there is no room, and at the top in the middle for a whole screen. It is a
+  card of 36 with a red dot, the time, Pause and "Stop", never in the recording. After 3 s it folds to the dot and the time at 80 %, and unfolds as it is pointed at. It can be dragged
+  away and then keeps its distance to what is recorded. Paused, its dot is hollow and its time faint.
+- **Each thing that sees the screen has a sign of its own on the taskbar**: the recording with its time, and one for each app the screen is shared with, which its hint names. A click ends that one alone.
 - **A level** is a line of 3 in `success` below its slider, with a mark of 2 at the loudest moment of the last second. It is measured only while it is seen.
 - **A tree** (`Element::branch`) is a list of rows of 32 to 34, lit as they are pointed at and when they are chosen, in which what is inside something is 20 further in. A sign before a row unfolds it, a box
   before that ticks it, and the row itself is chosen like any other. Right unfolds a row and then goes into it, Left folds it and then goes out

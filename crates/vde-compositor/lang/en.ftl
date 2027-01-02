@@ -10,3 +10,4 @@ restore = Restore
 switch-windows = Switch windows
 all-windows = All windows
 minimized = Minimized
+stop-recording = Stop

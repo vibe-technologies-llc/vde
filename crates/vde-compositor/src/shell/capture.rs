@@ -366,6 +366,13 @@ impl Pointing {
 }
 
 impl Asks {
+    fn client(&self) -> Option<Client> {
+        match self {
+            Self::Session { frame, .. } => frame.client(),
+            Self::Older(older) => older.frame.client(),
+        }
+    }
+
     fn refuse(&self, reason: FailureReason) {
         match self {
             Self::Session { frame, .. } => frame.failed(reason),
@@ -1082,7 +1089,14 @@ impl Shell {
             .filter(|session| session.is_a_film());
         let older = self.captures.older.iter().filter(|film| film.is_on(now));
 
-        let films = (sessions.count() + older.count()) as u32;
+        let active: Vec<ClientId> = sessions
+            .filter_map(|session| session.raw.client())
+            .map(|client| client.id())
+            .chain(older.map(|film| film.client.clone()))
+            .collect();
+        let films = active.len() as u32;
+
+        self.list_the_films(active);
 
         if films != self.captures.films {
             self.captures.films = films;
@@ -1091,12 +1105,27 @@ impl Shell {
     }
 
     pub(super) fn stop_the_films(&mut self) {
+        self.stop_the_films_of(|_| true);
+    }
+
+    pub(super) fn stop_the_films_of(&mut self, is_meant: impl Fn(&ClientId) -> bool) {
+        let is_of_one_meant =
+            |client: Option<Client>| client.is_none_or(|client| is_meant(&client.id()));
+
         for pointing in &mut self.captures.pointings {
+            if !is_of_one_meant(pointing.raw.client()) {
+                continue;
+            }
+
             pointing.source = None;
             pointing.tell(None);
         }
 
         for session in &mut self.captures.sessions {
+            if !is_of_one_meant(session.raw.client()) {
+                continue;
+            }
+
             if session.source.take().is_some() {
                 session.raw.stopped();
             }
@@ -1114,7 +1143,7 @@ impl Shell {
             .captures
             .older
             .iter()
-            .filter(|film| film.is_on(now))
+            .filter(|film| film.is_on(now) && is_meant(&film.client))
             .map(|film| film.client.clone())
             .collect();
 
@@ -1122,9 +1151,16 @@ impl Shell {
             self.takes_the_leave_of(client);
         }
 
-        self.captures.older.clear();
+        self.captures.older.retain(|film| !is_meant(&film.client));
 
-        for waiting in std::mem::take(&mut self.captures.waiting) {
+        let waiting = std::mem::take(&mut self.captures.waiting);
+        let (ended, kept): (Vec<Waiting>, Vec<Waiting>) = waiting
+            .into_iter()
+            .partition(|waiting| is_of_one_meant(waiting.asks.client()));
+
+        self.captures.waiting = kept;
+
+        for waiting in ended {
             waiting.asks.refuse(FailureReason::Stopped);
         }
 
@@ -1693,6 +1729,7 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, ()> for Shell {
             .captures
             .sessions
             .retain(|session| session.raw != *raw);
+        shell.films.has_changed = true;
         shell.look_who_is_seen();
     }
 }

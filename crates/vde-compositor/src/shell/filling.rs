@@ -83,7 +83,8 @@ impl Shell {
         let is_clear = self.indicator.is_none()
             && self.overview.is_none()
             && !self.is_a_film_frame_on(screen)
-            && self.flash_on(screen).is_none();
+            && self.flash_on(screen).is_none()
+            && !self.is_a_control_on(screen);
 
         self.area_of(screen)
             .filter(|_| is_clear)

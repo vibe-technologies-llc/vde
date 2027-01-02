@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File},
     path::Path,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use vde_connections::{
@@ -24,7 +24,7 @@ use vde_toolkit::{
     config::{Part, Settings, Shows, StartButton, StartPlace},
     render::Renderer,
     theme::Appearance,
-    wayland::{Bearing, Pointed, PointerButton, StuckKeys},
+    wayland::{Bearing, FilmHere, FilmTime, Pointed, PointerButton, StuckKeys},
     widgets::Icon,
 };
 use vde_words::Language;
@@ -33,7 +33,7 @@ use crate::{
     Message, Panel, arranging,
     editing::Tab,
     faces::{Found, Known},
-    missed, ongoing, plugged, quick, start,
+    films, missed, ongoing, plugged, quick, start,
     status::News,
     words,
 };
@@ -523,6 +523,45 @@ impl Stage<'_> {
         self.takes("sticks", &mut bar);
     }
 
+    fn takes_what_is_recorded_and_shared(&self) {
+        let share = |number, program: &str| FilmHere {
+            number,
+            is_a_recording: false,
+            program: program.to_owned(),
+            time: None,
+        };
+        let mut bar = self.bar(self.settings());
+
+        bar.says(Message::Films(films::Asked::Told(vec![
+            FilmHere {
+                number: 1,
+                is_a_recording: true,
+                program: String::new(),
+                time: Some(FilmTime {
+                    ran: Duration::from_secs(754),
+                    since: None,
+                }),
+            },
+            share(2, "Discord"),
+        ])));
+        bar.waits(Duration::from_secs(1));
+        self.takes("recorded-and-shared-paused", &mut bar);
+        bar.says(Message::Films(films::Asked::Told(vec![
+            FilmHere {
+                number: 1,
+                is_a_recording: true,
+                program: String::new(),
+                time: Some(FilmTime {
+                    ran: Duration::from_secs(754),
+                    since: Some(Instant::now()),
+                }),
+            },
+            share(2, "Discord"),
+        ])));
+        bar.waits(Duration::from_secs(1));
+        self.takes("recorded-and-shared", &mut bar);
+    }
+
     fn takes_the_shelf(&self) {
         let mut settings = self.settings();
 
@@ -716,6 +755,7 @@ fn the_taskbar_is_drawn_in_every_look() {
 
         stage.takes_the_menu();
         stage.takes_what_sticks();
+        stage.takes_what_is_recorded_and_shared();
         stage.takes_the_shelf();
         stage.takes_the_arranging();
     }

@@ -47,7 +47,7 @@ impl Program {
         )
     }
 
-    fn session_of(&self, of: Size, part: Rect) -> ExtImageCopyCaptureSessionV1 {
+    pub fn session_of(&self, of: Size, part: Rect) -> ExtImageCopyCaptureSessionV1 {
         self.session(&self.region(of, part))
     }
 }

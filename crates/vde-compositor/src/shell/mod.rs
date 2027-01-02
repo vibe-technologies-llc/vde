@@ -12,6 +12,7 @@ mod carried;
 mod clipboard;
 mod colours;
 mod compositor;
+mod controls;
 mod corners;
 mod density;
 mod desks;
@@ -22,6 +23,7 @@ mod elsewhere;
 mod family;
 mod filling;
 mod filmed;
+mod films;
 pub(crate) mod flashing;
 mod following;
 mod frames;
@@ -222,6 +224,7 @@ use self::{
     elsewhere::Elsewhere,
     family::Families,
     filmed::FilmFrame,
+    films::Films,
     flashing::Flashing,
     following::Following,
     frames::Frames,
@@ -275,6 +278,7 @@ pub use self::{
     buffer::{Attached, Buffer, Fence, Lending},
     capture::{Capture, PointerLook, Subject, View},
     cards::KnownCard,
+    controls::{ControlLayout, ControlLook, ControlPart, SeenControl, cells_of, clock_of},
     drawn::{Drawn, Gpu},
     filling::Stale,
     flashing::Flashed,
@@ -433,6 +437,7 @@ pub struct Shell {
     ruling: Ruling,
     film_frames: Vec<FilmFrame>,
     flashing: Flashing,
+    films: Films,
     buttons: HashMap<(WindowId, String), Rect>,
     seen_at: Option<Duration>,
     buttons_elsewhere: HashMap<(WindowId, SurfaceId), Rect>,
@@ -531,9 +536,10 @@ impl Shell {
         const SCALES: u32 = 1;
         const PARTS: u32 = 1;
         const X11: u32 = 2;
+        const FILMS: u32 = 2;
         const ASKING: u32 = 3;
         const PASSES: u32 = 2;
-        const SHELL: u32 = 4;
+        const SHELL: u32 = 5;
         const IDLE: u32 = 2;
         const INHIBITS: u32 = 1;
         const LOCKS: u32 = 1;
@@ -590,7 +596,7 @@ impl Shell {
         offering.offer::<ZwlrGammaControlManagerV1>(&handle, INHIBITS);
         offering.offer::<VdeShellV1>(&handle, SHELL);
         offering.offer::<VdeAskingV1>(&handle, ASKING);
-        offering.offer::<VdeFilmFramesV1>(&handle, PARTS);
+        offering.offer::<VdeFilmFramesV1>(&handle, FILMS);
         offering.offer::<VdeLookoutV1>(&handle, PARTS);
         offering.offer::<VdePassesV1>(&handle, PASSES);
         offering.offer::<VdeRegionsV1>(&handle, PARTS);
@@ -654,6 +660,7 @@ impl Shell {
             ruling: Ruling::default(),
             film_frames: Vec::new(),
             flashing: Flashing::default(),
+            films: Films::default(),
             buttons: HashMap::new(),
             seen_at: None,
             buttons_elsewhere: HashMap::new(),
@@ -773,6 +780,8 @@ impl Shell {
     }
 
     pub fn was_stale(&mut self, at: Duration) -> Stale {
+        self.list_the_films_if_one_went();
+
         if self.is_stale {
             self.make_way_for_the_parts();
             self.look_below_the_pointer(at.as_millis() as u32);
@@ -799,7 +808,9 @@ impl Shell {
             self.advise_what_fills();
         }
 
-        let stale = self.stale.taken();
+        let mut stale = self.stale.taken();
+
+        stale.join(self.films.stale.taken());
 
         if mem::take(&mut self.is_stale) {
             Stale::Everywhere

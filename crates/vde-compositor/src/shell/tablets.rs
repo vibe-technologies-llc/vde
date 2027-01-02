@@ -390,6 +390,7 @@ impl Shell {
             || self.grabs().is_some()
             || self.seat.is_pressed()
             || self.is_asleep()
+            || self.is_a_control_at(stylus.at)
             || LEFT_AND_RIGHT_SUPER
                 .iter()
                 .any(|key| self.holds_the_key(*key));

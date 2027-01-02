@@ -16,6 +16,9 @@ use vde_core::{DmaBuf, Pixels, Rect, Size};
 use vde_protocol::client::{
     vde_film_colour_v1::{self, Curve, Primaries, VdeFilmColourV1},
     vde_film_colours_v1::VdeFilmColoursV1,
+    vde_film_frames_v1::VdeFilmFramesV1,
+    vde_film_v1::{self, VdeFilmV1},
+    vde_films_v1::Kind,
     vde_passes_v1::VdePassesV1,
     vde_regions_v1::VdeRegionsV1,
 };
@@ -92,6 +95,13 @@ pub enum CastNews {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilmWish {
+    Stop,
+    Pause,
+    Resume,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Depth {
     Eight,
     EightSeeThrough,
@@ -146,6 +156,8 @@ pub struct Cast {
     colours: Option<VdeFilmColoursV1>,
     colour: Option<VdeFilmColourV1>,
     writing: Option<Writing>,
+    films: Option<VdeFilmFramesV1>,
+    film: Option<VdeFilmV1>,
 }
 
 #[derive(Debug, Default)]
@@ -163,6 +175,7 @@ struct Heard {
     damage: Vec<Rect>,
     changed: Vec<Rect>,
     news: Vec<CastNews>,
+    wishes: Vec<FilmWish>,
 }
 
 impl Depth {
@@ -334,6 +347,8 @@ impl Cast {
             colours: globals.bind(&handle, 1..=1, ()).ok(),
             colour: None,
             writing: None,
+            films: globals.bind(&handle, 2..=2, ()).ok(),
+            film: None,
             queue,
             heard,
         };
@@ -343,6 +358,59 @@ impl Cast {
         }
 
         Ok(cast.size().is_some().then_some(cast))
+    }
+
+    pub fn is_for_a_recording(&mut self) {
+        self.is_for(Kind::Recording, "");
+    }
+
+    pub fn is_for_an_app(&mut self, program: &str) {
+        self.is_for(Kind::Share, program);
+    }
+
+    fn is_for(&mut self, kind: Kind, program: &str) {
+        self.film = self
+            .films
+            .as_ref()
+            .map(|films| films.get_film(kind, program.to_owned(), &self.queue.handle(), ()));
+
+        let _ = self.queue.flush();
+    }
+
+    pub fn has_its_control_by(&self, screen: &str, Rect { origin, size }: Rect) {
+        if let Some(film) = &self.film {
+            film.lies_on_a_screen(
+                screen.to_owned(),
+                origin.x,
+                origin.y,
+                size.width,
+                size.height,
+            );
+        }
+    }
+
+    pub fn has_its_control_by_the_window(&self, identifier: &str) {
+        if let Some(film) = &self.film {
+            film.lies_in_a_window(identifier.to_owned());
+        }
+    }
+
+    pub fn has_recorded(&self, lasted: Duration, goes_on: bool) {
+        let milliseconds = lasted.as_millis() as u32;
+
+        if let Some(film) = &self.film {
+            if goes_on {
+                film.runs(milliseconds);
+            } else {
+                film.rests(milliseconds);
+            }
+        }
+
+        let _ = self.queue.flush();
+    }
+
+    pub fn wishes(&mut self) -> Vec<FilmWish> {
+        std::mem::take(&mut self.heard.wishes)
     }
 
     pub fn begin_anew(&mut self) {
@@ -830,6 +898,24 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, ()> for Heard {
     }
 }
 
+impl Dispatch<VdeFilmV1, ()> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &VdeFilmV1,
+        event: vde_film_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        heard.wishes.extend(match event {
+            vde_film_v1::Event::Stop => Some(FilmWish::Stop),
+            vde_film_v1::Event::Pause => Some(FilmWish::Pause),
+            vde_film_v1::Event::Resume => Some(FilmWish::Resume),
+            _ => None,
+        });
+    }
+}
+
 impl Dispatch<VdeFilmColourV1, ()> for Heard {
     fn event(
         heard: &mut Self,
@@ -926,6 +1012,7 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for Heard {
 
 delegate_noop!(Heard: ExtImageCaptureSourceV1);
 delegate_noop!(Heard: VdeFilmColoursV1);
+delegate_noop!(Heard: VdeFilmFramesV1);
 delegate_noop!(Heard: VdePassesV1);
 delegate_noop!(Heard: VdeRegionsV1);
 delegate_noop!(Heard: ExtOutputImageCaptureSourceManagerV1);

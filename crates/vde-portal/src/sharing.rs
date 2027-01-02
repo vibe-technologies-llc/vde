@@ -632,7 +632,7 @@ fn shared(
         return Ok(None);
     }
 
-    let (running, nodes) = filmed_each(&chosen, wanted.has_the_pointer)?;
+    let (running, nodes) = filmed_each(&chosen, wanted.has_the_pointer, &name_of(program))?;
 
     let streams: Vec<_> = nodes
         .into_iter()
@@ -679,11 +679,12 @@ fn size_of(screen: &ScreenHere) -> Option<Size> {
 pub fn filmed_each(
     chosen: &[Chosen],
     has_the_pointer: bool,
+    name: &str,
 ) -> Result<(Vec<Child>, Vec<Node>), Unshared> {
     let (mut running, mut nodes) = (Vec::new(), Vec::new());
 
     for one in chosen {
-        match filmed(&one.what, has_the_pointer) {
+        match filmed(&one.what, has_the_pointer, name) {
             Ok((child, node)) => {
                 running.push(child);
                 nodes.push(node);
@@ -713,7 +714,7 @@ fn asked_by(program: &str) -> String {
     }
 }
 
-fn filmed(what: &What, has_the_pointer: bool) -> Result<(Child, Node), Unshared> {
+fn filmed(what: &What, has_the_pointer: bool, name: &str) -> Result<(Child, Node), Unshared> {
     const FILMS: &str = "vde-cast";
     const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -722,6 +723,7 @@ fn filmed(what: &What, has_the_pointer: bool) -> Result<(Child, Node), Unshared>
     let mut child = Command::new(env::current_exe()?.with_file_name(FILMS))
         .args(what.is_cast_by())
         .args(has_the_pointer.then_some("--pointer"))
+        .args(["--for", name])
         .envs(pass.as_ref().map(Pass::handed_over))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

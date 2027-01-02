@@ -66,6 +66,7 @@ impl Shell {
         self.forget_who_left();
         self.forget_what_the_gone_wanted();
         self.count_the_films();
+        self.keep_the_controls();
         self.give_up_on_the_silent();
         self.keep_the_windows();
         self.keep_the_sessions_when_due();
@@ -155,6 +156,7 @@ impl Shell {
             .chain(self.brings_what_is_held_over_at())
             .chain(self.what_stays_goes_at())
             .chain(self.clipboard.takes_back_at())
+            .chain(self.looks_at_the_controls_at())
             .min()
     }
 

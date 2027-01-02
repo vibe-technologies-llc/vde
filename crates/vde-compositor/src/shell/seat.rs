@@ -864,6 +864,9 @@ impl Shell {
             .filter(|_| !self.seat.is_hidden || self.touches.is_steering())
             .filter(|_| !self.is_sent_elsewhere() || self.touches.is_steering())
             .filter(|_| !self.tablets.leads_a_program());
+        let is_at_a_control = self.look_at_the_controls(place);
+
+        let place = place.filter(|_| !is_at_a_control);
         let is_at_another_line = !is_taken && self.look_at_the_line(place);
         let found = place
             .filter(|_| self.seat.line.is_none())
@@ -1329,6 +1332,11 @@ impl Shell {
             return;
         }
 
+        if self.click_a_control(code, is_pressed) {
+            self.look_below_the_pointer(time);
+            return;
+        }
+
         if self.is_seen_from_above() {
             self.look_below_the_pointer(time);
 
@@ -1573,6 +1581,10 @@ impl Shell {
             if !self.is_x11_dragging() {
                 return;
             }
+        }
+
+        if self.carry_the_control() {
+            return;
         }
 
         self.carries_a_prompt();

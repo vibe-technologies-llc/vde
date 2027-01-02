@@ -1422,12 +1422,24 @@ On a Radeon RX 9070 XT a picture of 2560 by 1440 takes the compositor 1.9 ms thi
 3840 by 2160 4.8 ms and not 0.4, and 4.7 ms more (`what_a_picture_that_comes_through_shared_memory_costs` in `vde-render`).
 
 `vde-reel` writes the MP4 in parts of a second, so that a film cut off by a crash still plays; at the end one table of the whole
-is added and the head of the file overwritten, after which it is a plain MP4. The film ends when the sign on the panel is clicked, when the
+is added and the head of the file overwritten, after which it is a plain MP4. The film ends when its sign on the panel or "Stop" on its control is clicked, when the
 shortcut is struck again, which knocks at the socket `vde-film` opens, or when the screen is gone.
 A part of the screen that is filmed has a frame around it (`vde_film_frames_v1`, offered to VDE's own programs), which the compositor draws onto the screen only and into no
 picture that is taken, so it is not in the film even where the part reaches the edge. A whole screen has none, so that what fills it is still shown as it is.
 A window that is clicked is filmed for itself, wherever it goes and whatever lies above it, until its frame is changed by hand. The film keeps the size it began
 with: a larger window is made smaller, a smaller one lies in the middle on black. Its frame goes along with it, and is not seen while another window covers it.
+
+**What is recorded and what is shared are told apart** (`shell/films.rs`). `vde-film` and `vde-cast` say over the connection they take pictures with what these
+are for (`get_film` of `vde_film_frames_v1`): a recording of our own, or a share and the name of the app, which `vde-portal` hands to `vde-cast` with `--for`. Clients of one process that say
+the same are one film, as a part across screens is taken over several connections. Who says nothing, such as a program that captures by itself, is a share under the name the settings know it by.
+The panel hears each of them by `vde_films_v1`, with the time of a recording only as it begins, pauses or goes on, and ends one without the others: a recording is asked to end and writes its
+file out, of a share the capture sessions are stopped. `stop_films` of `vde_shell_v1` still ends everything at once, for a panel that is older than the compositor.
+
+**The control of a recording is drawn by the compositor** (`shell/controls.rs`, `titles/control.rs`), after the line around what is recorded and for the screen alone, so it is in no picture that
+is taken, needs no window, never gets the keys and goes along with a recorded window in the same picture. A press on it is taken before any menu, window or program hears of it. `vde-film` says where
+it records and how long it has (`vde_film_v1`), and is asked to pause, to go on and to stop. As the time changes only the screen with the control is drawn, in which nothing but its digits is
+new, and who films is given nothing for it. While it rests no pictures are taken, and what is heard is left out with it (`Sound::rests`). Over a window that fills the screen it goes altogether once it is
+calm, so that the window is shown as it is again, and comes back when the pointer is at its place.
 
 **Where the card codes no H.264, the processor does** (`vde-coding`, chosen in `filmer.rs` of `vde-render`). The card parts the
 picture as before and hands the planes back in memory. The coder writes Constrained Baseline, which everything plays, and is made
@@ -1445,7 +1457,7 @@ the GPU that the other program reads, so none is copied; only a film in YUV is m
 there is a change to see, no sooner than the other wants one, and a still screen costs nothing. PipeWire hands them over:
 `vde-stream` speaks its protocol, and drives the graph so that who looks is woken by the picture and not by a clock. Its records
 are shared memory, read and written as a file, which needs no `unsafe`. What is filmed is told to the panel, where a click
-ends it.
+ends it and nothing else.
 
 **A region of a screen is a source of its own, and nothing beside it reaches who looks.** `vde_regions_v1`, offered to VDE's own programs alone, makes a source
 for `ext-image-copy-capture-v1` of a screen, the size it had when the region was chosen and the part. The compositor draws that part into a buffer no larger than it, so

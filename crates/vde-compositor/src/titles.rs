@@ -1,3 +1,4 @@
+mod control;
 mod from_above;
 
 use std::{cell::RefCell, collections::HashMap, time::Instant};

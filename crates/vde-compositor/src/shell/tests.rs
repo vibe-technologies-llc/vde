@@ -17,6 +17,7 @@ mod dressing;
 mod elsewhere;
 mod family;
 mod filling;
+mod films;
 mod flashing;
 mod following;
 mod frames;
@@ -257,6 +258,8 @@ struct Heard {
     capture_damage: Vec<Rect>,
     capture_turns: Vec<WEnum<Transform>>,
     film_events: Vec<capture::FilmEvent>,
+    film_news: Vec<films::FilmNews>,
+    film_wishes: Vec<films::Wish>,
     shm_offered: Vec<Format>,
     idled: Vec<bool>,
     power: Vec<idle::PowerEvent>,

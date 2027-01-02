@@ -38,8 +38,8 @@ use crate::{
     shapes::Shaped,
     shell::{
         Attached, Beat, Behind, Buffer, Drawn, Fill, Flashed, Gpu, Haste, Head, HeadMode,
-        HeadShown, KnownCard, Laid, Look, Piece, Placed, Plate, Pointer, PointerLook, Rows, Shape,
-        Shell, Stale, Subject, SurfaceId, View, Written,
+        HeadShown, KnownCard, Laid, Look, Piece, Placed, Plate, Pointer, PointerLook, Rows,
+        SeenControl, Shape, Shell, Stale, Subject, SurfaceId, View, Written,
     },
     stage::Stage,
     titles::{Titles, cut_of},
@@ -1754,6 +1754,7 @@ impl Graphics {
         };
 
         let frames = shell.frames_on(monitor.name());
+        let controls = shell.controls_on(monitor.name());
         let flash = shell.flash_on(monitor.name());
 
         self.scene_of(
@@ -1762,6 +1763,7 @@ impl Graphics {
             (laid.on(shell), pointed),
             Overlays {
                 frames: &frames,
+                controls: &controls,
                 flash,
             },
             &whole,
@@ -1917,6 +1919,15 @@ impl Graphics {
                 *opacity,
                 (shell, self.renderer.letters()),
                 scale,
+                &mut scene,
+            );
+        }
+
+        for control in overlays.controls {
+            self.titles.draw_a_control(
+                control,
+                self.renderer.letters(),
+                (moved(in_pixels(control.area)), scale),
                 &mut scene,
             );
         }
@@ -2300,12 +2311,14 @@ const fn written_in(placed: &Placed) -> lights::Written {
 #[derive(Clone, Copy)]
 struct Overlays<'a> {
     frames: &'a [(Rect, f32)],
+    controls: &'a [SeenControl],
     flash: Option<Flashed>,
 }
 
 impl Overlays<'_> {
     const NONE: Self = Self {
         frames: &[],
+        controls: &[],
         flash: None,
     };
 }

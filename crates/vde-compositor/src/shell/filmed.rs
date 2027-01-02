@@ -12,8 +12,8 @@ use super::{Shell, carried::Fade, offering::Audience, toplevels::identifier_of};
 
 const LASTS: u32 = 200;
 
-#[derive(Debug)]
-enum Around {
+#[derive(Clone, Debug)]
+pub(super) enum Around {
     Part { screen: String, part: Rect },
     Window(WindowId),
     Nothing,
@@ -95,6 +95,14 @@ impl Shell {
             .any(|frame| !frame.fade.is_over(self.now))
     }
 
+    pub(super) fn around_the_window_called(&self, window: &str) -> Around {
+        self.toplevels
+            .keys()
+            .copied()
+            .find(|known| identifier_of(*known) == window)
+            .map_or(Around::Nothing, Around::Window)
+    }
+
     fn frame_what_is_filmed(&mut self, raw: VdeFilmFrameV1, around: Around) {
         self.film_frames.push(FilmFrame {
             raw: Some(raw),
@@ -139,7 +147,7 @@ impl GlobalDispatch<VdeFilmFramesV1, Audience> for Shell {
 impl Dispatch<VdeFilmFramesV1, ()> for Shell {
     fn request(
         shell: &mut Self,
-        _: &Client,
+        client: &Client,
         _: &VdeFilmFramesV1,
         request: vde_film_frames_v1::Request,
         (): &(),
@@ -161,13 +169,14 @@ impl Dispatch<VdeFilmFramesV1, ()> for Shell {
             }
 
             vde_film_frames_v1::Request::GetFrameOfAWindow { id, window } => {
-                let known = shell
-                    .toplevels
-                    .keys()
-                    .copied()
-                    .find(|known| identifier_of(*known) == window);
+                (id, shell.around_the_window_called(&window))
+            }
 
-                (id, known.map_or(Around::Nothing, Around::Window))
+            vde_film_frames_v1::Request::GetFilm { id, kind, program } => {
+                let made = data.init(id, ());
+
+                shell.is_told_what_a_film_is_for(made, client, (kind, program));
+                return;
             }
 
             _ => return,

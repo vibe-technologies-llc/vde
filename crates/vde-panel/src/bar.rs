@@ -1,4 +1,4 @@
-use std::{collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc, time::Instant};
 
 use vde_core::Modifiers;
 use vde_status::Sound;
@@ -177,15 +177,18 @@ impl Panel {
     }
 
     fn alerts(&self) -> impl Iterator<Item = Docked<Message>> {
-        [
+        let signs = [
             self.what_is_filmed(),
             self.at_work.sign(),
             self.what_is_plugged_in(),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(what_sticks(self.stuck, is_upright(&self.settings)))
-        .map(|small| Docked::Small(Box::new(small)))
+        ];
+
+        self.filming
+            .signs(Instant::now())
+            .into_iter()
+            .chain(signs.into_iter().flatten())
+            .chain(what_sticks(self.stuck, is_upright(&self.settings)))
+            .map(|small| Docked::Small(Box::new(small)))
     }
 
     fn keyboard(&self) -> Option<Docked<Message>> {
@@ -384,7 +387,9 @@ impl Panel {
     }
 
     fn what_is_filmed(&self) -> Option<Small<Message>> {
-        let (icon, told) = who_is_there(self.films, self.remotes, self.is_sent_elsewhere)?;
+        let are_told_apart = self.filming.are_told_apart();
+        let films = if are_told_apart { 0 } else { self.films };
+        let (icon, told) = who_is_there(films, self.remotes, self.is_sent_elsewhere)?;
         let text = if self.is_sent_elsewhere {
             words::keys_elsewhere().to_owned()
         } else {
@@ -396,7 +401,11 @@ impl Panel {
             sign: Sign {
                 tone: Tone::Danger,
                 text,
-                means: Some(Message::StopWhatIsShared),
+                means: Some(if are_told_apart {
+                    Message::StopTheRemotes
+                } else {
+                    Message::StopWhatIsShared
+                }),
                 ..Sign::of(icon)
             },
             told: told.to_owned(),

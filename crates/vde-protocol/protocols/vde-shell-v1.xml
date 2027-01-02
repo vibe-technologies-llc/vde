@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="vde_shell_v1">
-  <interface name="vde_shell_v1" version="4">
+  <interface name="vde_shell_v1" version="5">
     <description summary="places the parts of the desktop shell">
       Offered only to the processes the session started as parts of the shell. Each part is a client of its
       own, and one that goes away takes nothing with it but its own surfaces.
@@ -238,6 +238,10 @@
       </description>
       <arg name="program" type="string" summary="app_id of the window to flash, empty for the screen"/>
     </request>
+    <request name="get_films" since="5">
+      <description summary="hears who records or shares a screen or a window, and ends one of them alone"/>
+      <arg name="id" type="new_id" interface="vde_films_v1"/>
+    </request>
   </interface>
   <interface name="vde_unanswering_v1" version="1">
     <description summary="says which window of a program that does not answer the person wants to be rid of">
@@ -258,6 +262,43 @@
       <description summary="ends the program and with it all of its windows, unless it answers by now"/>
       <arg name="window" type="string"/>
     </request>
+  </interface>
+  <interface name="vde_films_v1" version="1">
+    <description summary="who records or shares a screen or a window">
+      Each is told of once it films and again when it is over. What is said holds from the next done on.
+    </description>
+    <enum name="kind">
+      <entry name="recording" value="0" summary="a recording of the desktop itself"/>
+      <entry name="share" value="1" summary="pictures that an app is given"/>
+    </enum>
+    <request name="destroy" type="destructor">
+      <description summary="hears of no more of them"/>
+    </request>
+    <request name="stop">
+      <description summary="ends one of them and leaves all others as they are">
+        A recording is asked to end and keeps what it has. Nothing happens if it is over already.
+      </description>
+      <arg name="film" type="uint"/>
+    </request>
+    <event name="film">
+      <description summary="says that something is recorded or shared"/>
+      <arg name="film" type="uint" summary="a number that is used once"/>
+      <arg name="kind" type="uint" enum="kind"/>
+      <arg name="program" type="string" summary="the app it is for, by its name or as the settings name it, empty if that is not known"/>
+    </event>
+    <event name="time">
+      <description summary="says how long a recording is by now and whether it goes on, when that changes other than by time"/>
+      <arg name="film" type="uint"/>
+      <arg name="milliseconds" type="uint"/>
+      <arg name="runs" type="uint" summary="0 while it is paused"/>
+    </event>
+    <event name="over">
+      <description summary="says that one of them is over"/>
+      <arg name="film" type="uint"/>
+    </event>
+    <event name="done">
+      <description summary="says that what came before belongs together"/>
+    </event>
   </interface>
   <interface name="vde_stuck_keys_v1" version="1">
     <description summary="says which keys stick, for who turned that on">
@@ -452,7 +493,7 @@
     </request>
   </interface>
 
-<interface name="vde_film_frames_v1" version="1">
+<interface name="vde_film_frames_v1" version="2">
     <description summary="frames what is filmed">
       Offered to the parts of the shell and to what they start themselves, such as the program that films.
     </description>
@@ -477,6 +518,52 @@
       <arg name="id" type="new_id" interface="vde_film_frame_v1"/>
       <arg name="window" type="string" summary="what ext_foreign_toplevel_list_v1 calls it"/>
     </request>
+    <request name="get_film" since="2">
+      <description summary="says what the pictures this client takes are for, for as long as it is there">
+        Clients of one process that say the same are one film. Who says nothing shares what it takes.
+      </description>
+      <arg name="id" type="new_id" interface="vde_film_v1"/>
+      <arg name="kind" type="uint" enum="vde_films_v1.kind"/>
+      <arg name="program" type="string" summary="the app it is for, empty if that is not known"/>
+    </request>
+  </interface>
+  <interface name="vde_film_v1" version="2">
+    <description summary="a recording or a share">
+      A recording that says where it is made is given a small control there with its time, a button to pause and one to stop.
+      The control is seen on the screen alone and in no picture taken of it.
+    </description>
+    <request name="destroy" type="destructor">
+      <description summary="says that it is over"/>
+    </request>
+    <request name="lies_on_a_screen">
+      <description summary="says which part of a screen is recorded, in the pixels of the screen"/>
+      <arg name="screen" type="string" summary="the name of the output"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+    <request name="lies_in_a_window">
+      <description summary="says which window is recorded"/>
+      <arg name="window" type="string" summary="what ext_foreign_toplevel_list_v1 calls it"/>
+    </request>
+    <request name="runs">
+      <description summary="says that the recording goes on from here"/>
+      <arg name="milliseconds" type="uint" summary="how long it is by now"/>
+    </request>
+    <request name="rests">
+      <description summary="says that the recording is paused"/>
+      <arg name="milliseconds" type="uint" summary="how long it is by now"/>
+    </request>
+    <event name="stop">
+      <description summary="asks it to end and to keep what it has"/>
+    </event>
+    <event name="pause">
+      <description summary="asks it to pause"/>
+    </event>
+    <event name="resume">
+      <description summary="asks it to go on"/>
+    </event>
   </interface>
   <interface name="vde_film_frame_v1" version="1">
     <description summary="a frame around what is filmed"/>

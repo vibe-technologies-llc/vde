@@ -1604,6 +1604,12 @@ impl Dispatch<VdeShellV1, ()> for Shell {
                 shell.asks_about_those_that_hang(made);
             }
 
+            vde_shell_v1::Request::GetFilms { id } => {
+                let made = data.init(id, ());
+
+                shell.let_watch_the_films(made);
+            }
+
             vde_shell_v1::Request::StopFilms => shell.stop_the_films(),
             vde_shell_v1::Request::UseLayout { layout } => shell.use_the_layout(layout),
             vde_shell_v1::Request::ShowDesktop => shell.show_the_desk_or_the_windows(),

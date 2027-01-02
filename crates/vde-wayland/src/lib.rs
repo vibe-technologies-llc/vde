@@ -13,6 +13,7 @@ mod elsewhere;
 mod error;
 mod event;
 mod film_frame;
+mod films;
 mod gate;
 mod gift;
 mod given;
@@ -57,8 +58,8 @@ pub use crate::{
     canvas::{Canvas, Margins, Shown},
     carrying::{Carried, Carrier, Dragged, Hung},
     casting::{
-        Cast, CastNews, Depth, Gamut, Light, ScreenRegion, Sheet, ToCast, WindowHere, Writing,
-        picture_of, windows_here,
+        Cast, CastNews, Depth, FilmWish, Gamut, Light, ScreenRegion, Sheet, ToCast, WindowHere,
+        Writing, picture_of, windows_here,
     },
     clerk::Writes,
     colouring::LINEAR_LIGHT,
@@ -69,6 +70,7 @@ pub use crate::{
     error::{Error, Result},
     event::{Can, Clipboard, Configured, Event, Pointed, PointerButton, Sides, States, Touched},
     film_frame::FilmFrame,
+    films::{FilmEnder, FilmHere, FilmTime, FilmsHere},
     gate::{Gate, Gated, Latch},
     gift::Gift,
     given::Files,
