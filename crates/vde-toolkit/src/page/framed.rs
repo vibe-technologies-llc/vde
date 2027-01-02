@@ -6,17 +6,18 @@ use vde_widgets::{
 };
 
 use super::{
-    ASIDE, BEFORE_THE_TEXT, Deed, ICON, Pen, RADIUS, ROW, Widened, Widening,
-    areas::{begins_with_a_field_or_button, ends_with_a_button},
+    ASIDE, BEFORE_THE_TEXT, Deed, ICON, LiesOn, Pen, RADIUS, ROW, Widened, Widening,
+    areas::{CARD, begins_with_a_field_or_button, ends_with_a_button},
     ground_of_a_card,
     heard::name_of_a_sign,
     line_height, lines_of_several,
     table::GRIP,
-    tall,
+    tall, tall_of_its_letters,
 };
 use crate::{
-    element::{Element, Frame, Setting, Shown, Spot},
+    element::{Element, Frame, Ground, Setting, Shown, Spot},
     heard::Label,
+    in_a_card::BESIDE,
     words,
 };
 
@@ -44,12 +45,24 @@ const ALMOST_FULL: f32 = 0.9;
 const BESIDE_A_SMALL_TRACK: f32 = 4.0;
 const LOWER_ABOVE_A_TRACK: f32 = 2.0;
 const CHEVRON: f32 = 12.0;
+const BEFORE_THE_CHEVRON: f32 = 7.0;
+
+pub const DOT: f32 = 10.0;
+pub const AFTER_THE_DOT: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Spacing {
     least: f32,
     above: f32,
-    is_ruled: bool,
+    around: f32,
+    lies: RowsLie,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowsLie {
+    InACard,
+    BetweenLines,
+    AsFacts,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,19 +90,22 @@ pub enum Lead<'a> {
 }
 
 pub const ROOMY: Spacing = Spacing {
-    least: 54.0,
-    above: 8.0,
-    is_ruled: true,
+    least: 38.0,
+    above: 0.0,
+    around: 4.0,
+    lies: RowsLie::InACard,
 };
 pub const SNUG: Spacing = Spacing {
     least: 42.0,
     above: 1.0,
-    is_ruled: true,
+    around: 0.0,
+    lies: RowsLie::BetweenLines,
 };
 pub const FACTS: Spacing = Spacing {
     least: 34.0,
     above: 1.0,
-    is_ruled: false,
+    around: 0.0,
+    lies: RowsLie::AsFacts,
 };
 
 impl Sides {
@@ -516,20 +532,29 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         rect: Rect,
         who: u64,
     ) {
-        let radius = self.on.of(RADIUS + 4.0);
+        let is_ruled = spacing.lies == RowsLie::BetweenLines;
+        let radius = self.on.of(if spacing.lies == RowsLie::InACard {
+            CARD
+        } else {
+            RADIUS + 4.0
+        });
         let thin = self.on.thin();
         let line = self.on.wear.line;
-        let raised = if spacing.is_ruled {
+        let raised = if is_ruled {
             ground_of_a_card(self.on.wear)
         } else {
             self.on.wear.raised
         };
 
-        let edge = if spacing.is_ruled { line } else { raised };
-        let tells_facts = !spacing.is_ruled && all.first().is_some_and(is_a_fact);
+        let edge = if is_ruled { line } else { raised };
+        let tells_facts = spacing.lies == RowsLie::AsFacts && all.first().is_some_and(is_a_fact);
         let outer_facts = std::mem::replace(&mut self.tells_facts, tells_facts);
-        let beside = self.on.of(BESIDE_A_ROW);
         let behind = std::mem::replace(&mut self.behind, raised);
+        let lay_on = self.lies_on;
+
+        if spacing.lies == RowsLie::InACard {
+            self.lies_on = LiesOn::Card;
+        }
 
         self.on.moving(Moving::Growing {
             who: Glider::Of(named((who, "rows"))),
@@ -541,7 +566,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         });
 
         let lies_from = std::mem::replace(&mut self.lies_from, rect.y);
-        let mut top = rect.y;
+        let mut top = rect.y + self.on.of(spacing.around);
         let mut above = None;
 
         for (place, element) in all.iter().enumerate() {
@@ -549,6 +574,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             let goes_with = above.filter(|_| says_only_its_name(element));
 
             let who = self.alone(named((who, "row", goes_with, name.ok_or(place))));
+            let beside = beside_a_row(element, spacing, self.on.measure);
             let width = (rect.width - 2.0 * beside).max(1.0);
             let inner = tall(element, width, self.on.measure);
             let height = tall_of_a_row(element, spacing, width, self.on.measure);
@@ -560,31 +586,16 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             self.behind = if is_marked { marked } else { raised };
 
             if is_marked {
-                let is_last = place + 1 == all.len();
-                let edge_below = if is_last { thin } else { 0.0 };
-                let spot = Rect::new(
-                    rect.x + thin,
-                    top + thin,
-                    rect.width - 2.0 * thin,
-                    height - thin - edge_below,
-                );
-                let above = if place == 0 { 0.0 } else { radius };
-                let below = if is_last { 0.0 } else { radius };
-                let outer = self.on.clip_within(spot);
+                let row = Rect {
+                    y: top,
+                    height,
+                    ..rect
+                };
 
-                self.on.fill(
-                    Rect {
-                        y: spot.y - above,
-                        height: spot.height + above + below,
-                        ..spot
-                    },
-                    marked,
-                    radius,
-                );
-                self.on.clip_to(outer);
+                self.mark_a_row(row, (place == 0, place + 1 == all.len()), spacing, marked);
             }
 
-            if place > 0 && spacing.is_ruled {
+            if place > 0 && is_ruled {
                 self.on
                     .fill(Rect::new(rect.x, top, rect.width, thin), line, 0.0);
             }
@@ -607,6 +618,55 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.tells_facts = outer_facts;
         self.lies_from = lies_from;
         self.behind = behind;
+        self.lies_on = lay_on;
+    }
+
+    fn mark_a_row(
+        &mut self,
+        row: Rect,
+        (is_first, is_last): (bool, bool),
+        spacing: Spacing,
+        marked: Rgb,
+    ) {
+        const WITHIN_THE_CARD: f32 = 7.0;
+
+        if spacing.lies == RowsLie::InACard {
+            let around = self.on.of(spacing.around);
+            let radius = self.on.of(WITHIN_THE_CARD);
+            let spot = Rect {
+                x: row.x + around,
+                width: row.width - 2.0 * around,
+                ..row
+            };
+
+            self.on.fill(spot, marked, radius);
+            return;
+        }
+
+        let radius = self.on.of(RADIUS + 4.0);
+        let thin = self.on.thin();
+        let edge_below = if is_last { thin } else { 0.0 };
+
+        let spot = Rect::new(
+            row.x + thin,
+            row.y + thin,
+            row.width - 2.0 * thin,
+            row.height - thin - edge_below,
+        );
+        let above = if is_first { 0.0 } else { radius };
+        let below = if is_last { 0.0 } else { radius };
+        let outer = self.on.clip_within(spot);
+
+        self.on.fill(
+            Rect {
+                y: spot.y - above,
+                height: spot.height + above + below,
+                ..spot
+            },
+            marked,
+            radius,
+        );
+        self.on.clip_to(outer);
     }
 
     pub(super) fn draw_the_heading_of_a_side(&mut self, text: &str, rect: Rect, who: u64) {
@@ -859,12 +919,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             let corner = self.on.of(4.0);
             let raised = ground_of_a_card(&wear);
 
-            let edge = if shown.is_chosen {
-                wear.accent
+            let (edge, line) = if shown.is_chosen {
+                (wear.accent, thick)
             } else {
-                wear.line
+                (wear.raised, self.on.thin())
             };
-            let inner = picture.inset(thick);
+            let inner = picture.inset(line);
             let outer = self.on.clip_within(inner);
 
             if !shown.is_open {
@@ -881,7 +941,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             self.on.clip_to(outer);
             self.on
                 .border(picture.inset(-corner), self.behind, radius + corner, corner);
-            self.on.border(picture, edge, radius, thick);
+            self.on.border(picture, edge, radius, line);
             self.outline_if_marked(who, picture, radius);
 
             if !shown.name.is_empty() {
@@ -1004,9 +1064,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         rect: Rect,
         who: u64,
     ) {
-        const DOT: f32 = 10.0;
-        const AFTER_THE_DOT: f32 = 8.0;
-
         let wear = *self.on.wear;
         let radius = self.on.of(RADIUS);
         let aside = self.on.of(ASIDE);
@@ -1072,7 +1129,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.on.left(
             Rect {
                 x: left,
-                width: (mark.x - left - aside).max(0.0),
+                width: (mark.x - left - self.on.of(BEFORE_THE_CHEVRON)).max(0.0),
                 ..rect
             },
             text,
@@ -1082,7 +1139,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 }
 
 pub fn wide_of_what_drops(text: &str, lead: f32, measure: &Measure) -> f32 {
-    let around = measure.of(3.0 * super::ASIDE + CHEVRON);
+    let around = measure.of(2.0 * super::ASIDE + BEFORE_THE_CHEVRON + CHEVRON);
 
     (measure.width_of(text) + around + lead)
         .min(measure.of(super::WIDEST_DROP))
@@ -1090,6 +1147,39 @@ pub fn wide_of_what_drops(text: &str, lead: f32, measure: &Measure) -> f32 {
 }
 
 fn tall_of_a_row<M>(element: &Element<M>, spacing: Spacing, width: f32, measure: &Measure) -> f32 {
+    const AROUND_TWO_LINES: f32 = 7.0;
+    const AROUND_LARGE_LETTERS: f32 = 6.0;
+    const TWO_LINES: f32 = 48.0;
+    const CLOSER: f32 = 2.0;
+
+    if spacing.lies == RowsLie::InACard {
+        let inner = tall(element, width, measure);
+
+        let tall = match element.bare() {
+            _ if is_told_by_a_setting(element, |about, _| !about.is_empty()) => {
+                let spare = measure.of(TWO_LINES) - tall_of_its_letters(element, measure);
+
+                inner - measure.of(CLOSER)
+                    + (2.0 * measure.of(AROUND_LARGE_LETTERS) - spare).max(0.0)
+            }
+
+            _ if is_told_by_a_setting(element, |about, control| {
+                about.is_empty() && matches!(control, Setting::Offers(_))
+            }) =>
+            {
+                measure.of(super::ROW).max(measure.plain.height)
+            }
+
+            Element::Several(_, all) if all.iter().any(tells_two_lines) => {
+                inner + 2.0 * measure.of(AROUND_TWO_LINES)
+            }
+
+            _ => inner,
+        };
+
+        return tall.max(measure.of(spacing.least)).round();
+    }
+
     (tall(element, width, measure) + 2.0 * measure.of(spacing.above))
         .max(measure.of(spacing.least))
         .round()
@@ -1144,6 +1234,25 @@ fn is_a_fact<M>(element: &Element<M>) -> bool {
     )
 }
 
+fn is_told_by_a_setting<M>(
+    element: &Element<M>,
+    is_so: impl Fn(&str, &Setting<M>) -> bool + Copy,
+) -> bool {
+    match element.bare() {
+        Element::Setting { about, control, .. } => is_so(about, control),
+        Element::Several(_, all) => all.iter().any(|one| is_told_by_a_setting(one, is_so)),
+        _ => false,
+    }
+}
+
+fn tells_two_lines<M>(element: &Element<M>) -> bool {
+    match element.bare() {
+        Element::Words(words) => !words.about.is_empty(),
+        Element::Several(_, all) => all.iter().any(tells_two_lines),
+        _ => false,
+    }
+}
+
 fn says_only_its_name<M>(element: &Element<M>) -> bool {
     match element.bare() {
         Element::Area(area) => says_only_its_name(&area.inner),
@@ -1153,11 +1262,44 @@ fn says_only_its_name<M>(element: &Element<M>) -> bool {
 }
 
 pub fn tall_of_rows<M>(all: &[Element<M>], spacing: Spacing, width: f32, measure: &Measure) -> f32 {
-    let within = (width - 2.0 * measure.of(BESIDE_A_ROW)).max(1.0);
+    let rows: f32 = all
+        .iter()
+        .map(|element| {
+            let beside = beside_a_row(element, spacing, measure);
+            let within = (width - 2.0 * beside).max(1.0);
 
-    all.iter()
-        .map(|element| tall_of_a_row(element, spacing, within, measure))
-        .sum()
+            tall_of_a_row(element, spacing, within, measure)
+        })
+        .sum();
+
+    rows + 2.0 * measure.of(spacing.around)
+}
+
+fn beside_a_row<M>(element: &Element<M>, spacing: Spacing, measure: &Measure) -> f32 {
+    if spacing.lies == RowsLie::InACard && brings_its_own_room(element) {
+        measure.of(spacing.around)
+    } else {
+        measure.of(BESIDE_A_ROW)
+    }
+}
+
+fn brings_its_own_room<M>(element: &Element<M>) -> bool {
+    match element {
+        Element::Called(_, inner)
+        | Element::Told(_, inner)
+        | Element::Raises(_, inner)
+        | Element::Sought(_, inner)
+        | Element::Shuffled(.., inner) => brings_its_own_room(inner),
+
+        Element::Around(room, _) => room.before >= BESIDE,
+        Element::Area(area) if area.is_chosen => brings_its_own_room(&area.inner),
+
+        Element::Area(area) => {
+            area.ground == Ground::Opened || matches!(&area.inner, Element::Around(..))
+        }
+
+        _ => false,
+    }
 }
 
 fn is_a_sign_alone(width: f32, measure: &Measure) -> bool {

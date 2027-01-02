@@ -114,17 +114,37 @@ impl Scenery {
         self.hung.as_ref()?.accent()
     }
 
+    pub fn draw_covering(&self, within: Rect, (width, height): (f32, f32), on: &mut Sketch<'_>) {
+        let grows = (within.width / width).max(within.height / height);
+        let (wide, tall) = (width * grows, height * grows);
+
+        let at = Rect::new(
+            within.x + (within.width - wide) / 2.0,
+            within.y + (within.height - tall) / 2.0,
+            wide,
+            tall,
+        );
+        let outer = on.clip_within(within);
+
+        self.draw_as_if_on(Rect::new(0.0, 0.0, width, height), at, on);
+        on.clip_to(outer);
+    }
+
     pub fn draw(&self, screen: Rect, on: &mut Sketch<'_>) {
+        self.draw_as_if_on(screen, screen, on);
+    }
+
+    fn draw_as_if_on(&self, asked: Rect, screen: Rect, on: &mut Sketch<'_>) {
         let former = self
             .former
             .as_ref()
             .filter(|former| !former.is_covered.load(Ordering::Relaxed));
 
         if let Some(former) = former {
-            former.scenery.draw(screen, on);
+            former.scenery.draw_as_if_on(asked, screen, on);
         }
 
-        let picture = match self.hung.as_ref().map(|hung| hung.seen(screen)) {
+        let picture = match self.hung.as_ref().map(|hung| hung.seen(asked)) {
             Some(Seen::NotYet) => return,
             Some(Seen::Whole(picture)) => Some(picture),
             Some(Seen::Broken) | None => None,

@@ -559,6 +559,18 @@ pub struct Shown<M> {
     pub menu: Option<Menus<M>>,
 }
 
+#[derive(Clone)]
+pub struct Sample<M> {
+    pub name: String,
+    pub sign: Option<Icon>,
+    pub tall: f32,
+    pub caption: f32,
+    pub below: f32,
+    pub draw: Pen,
+    pub is_chosen: bool,
+    pub means: Option<M>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Sight<M> {
     pub picture: Option<Picture>,
@@ -576,6 +588,7 @@ pub enum Drops<M> {
     Dotted(Rgb, Menus<M>),
     Leaf(&'static str),
     Led(Pen, Box<Self>),
+    Word(Menus<M>),
 }
 
 impl<M> Plate<M> {
@@ -638,6 +651,7 @@ pub enum Ground {
     Clear,
     Bar,
     Card,
+    Stage,
     Opened,
     Well,
     Strip,
@@ -1044,6 +1058,7 @@ pub enum Element<M> {
     Switcher(Vec<Choice<M>>, Option<usize>),
     Spot(Spot<M>),
     Shown(Shown<M>),
+    Sample(Sample<M>),
     Sight(Sight<M>),
     Plate(Plate<M>),
     Link(String, M),
@@ -1086,6 +1101,7 @@ pub enum Element<M> {
     ChosenByItsMenu(M, Box<Self>),
     Zooms(Turned<M, Zoom>, Box<Self>),
     Dimmed(Box<Self>),
+    Sought(Rc<[String]>, Box<Self>),
     AboutBeside(Box<Self>),
     Gliding(String, Box<Self>),
     Turning(String, (f32, f32), f32, Box<Self>),
@@ -1260,6 +1276,7 @@ impl<M> fmt::Debug for Element<M> {
                 .finish(),
             Self::Spot(spot) => named("Spot", &spot.text),
             Self::Shown(shown) => named("Shown", &shown.name),
+            Self::Sample(sample) => named("Sample", &sample.name),
             Self::Sight(sight) => named("Sight", &sight.name),
             Self::Plate(plate) => named("Plate", &plate.text),
             Self::Link(text, _) => named("Link", text),
@@ -1371,6 +1388,11 @@ impl<M> fmt::Debug for Element<M> {
                 .finish(),
             Self::Zooms(_, inner) => formatter.debug_tuple("Zooms").field(inner).finish(),
             Self::Dimmed(inner) => formatter.debug_tuple("Dimmed").field(inner).finish(),
+            Self::Sought(words, inner) => formatter
+                .debug_tuple("Sought")
+                .field(words)
+                .field(inner)
+                .finish(),
             Self::AboutBeside(inner) => formatter.debug_tuple("AboutBeside").field(inner).finish(),
             Self::Gliding(key, inner) => formatter
                 .debug_tuple("Gliding")
@@ -1763,13 +1785,41 @@ impl<M> Element<M> {
         })
     }
 
-    pub(crate) fn told_apart_by(mut self, group: &str) -> Self {
+    #[must_use]
+    pub fn told_apart_by(mut self, group: &str) -> Self {
         if let Self::Setting {
             control: Setting::Slider { of, .. },
             ..
         } = &mut self
         {
             group.clone_into(of);
+        }
+
+        self
+    }
+
+    #[must_use]
+    pub fn with_its_setting(
+        mut self,
+        change: impl FnOnce(&mut String, &mut String, &mut Setting<M>),
+    ) -> Self {
+        fn within<M>(element: &mut Element<M>) -> Option<&mut Element<M>> {
+            match element {
+                Element::Setting { .. } => Some(element),
+                Element::Several(_, all) => all.iter_mut().find_map(within),
+                Element::Told(_, inner) | Element::Called(_, inner) => within(inner),
+                _ => None,
+            }
+        }
+
+        if let Some(Self::Setting {
+            name,
+            about,
+            control,
+            ..
+        }) = within(&mut self)
+        {
+            change(name, about, control);
         }
 
         self
@@ -2078,6 +2128,11 @@ impl<M> Element<M> {
     }
 
     #[must_use]
+    pub fn sought(self, words: Rc<[String]>) -> Self {
+        Self::Sought(words, Box::new(self))
+    }
+
+    #[must_use]
     pub fn as_tall(self, tall: f32) -> Self {
         Self::as_tall_as(tall, self)
     }
@@ -2122,6 +2177,7 @@ impl<M> Element<M> {
             | Self::Lettered(_, inner)
             | Self::Zooms(_, inner)
             | Self::Dimmed(inner)
+            | Self::Sought(_, inner)
             | Self::AboutBeside(inner)
             | Self::Gliding(_, inner)
             | Self::Turning(.., inner)
@@ -2257,6 +2313,7 @@ impl<M> Element<M> {
             | Self::Lettered(_, inner)
             | Self::Zooms(_, inner)
             | Self::Dimmed(inner)
+            | Self::Sought(_, inner)
             | Self::AboutBeside(inner)
             | Self::Gliding(_, inner)
             | Self::Turning(.., inner)

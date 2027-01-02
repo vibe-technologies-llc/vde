@@ -8,7 +8,7 @@ use super::{
 };
 use crate::element::{Area, Element, Ground, Ruled, Way, Wide};
 
-const CARD: f32 = 10.0;
+pub const CARD: f32 = 10.0;
 const BUTTON: f32 = 7.0;
 const WELL: f32 = 8.0;
 const INSIDE_A_ROW: f32 = 3.0;
@@ -29,16 +29,14 @@ fn ground_of(ground: Ground, wear: &Wear, behind: Rgb) -> Rgb {
         Ground::Clear => behind,
 
         Ground::Button => {
-            if behind == wear.raised {
-                wear.lifted
-            } else if behind == ground_of_what_is_opened(wear) {
+            if behind == ground_of_what_is_opened(wear) {
                 ground_of_a_button_on_what_is_opened(wear)
             } else {
-                wear.raised
+                wear.lifted
             }
         }
 
-        Ground::Bar | Ground::Foot => wear.bar,
+        Ground::Bar | Ground::Stage | Ground::Foot => wear.bar,
         Ground::Card | Ground::Strip => wear.raised,
         Ground::Opened => ground_of_what_is_opened(wear),
         Ground::Well => wear.ground,
@@ -100,7 +98,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let radius = self.on.of(match area.ground {
             Ground::Clear => RADIUS + 1.0,
             Ground::Bar | Ground::Foot | Ground::Ruled(_) => 0.0,
-            Ground::Card | Ground::Strip => CARD,
+            Ground::Card | Ground::Stage | Ground::Strip => CARD,
             Ground::Opened | Ground::Well | Ground::Warning => WELL,
             Ground::Button => BUTTON,
         });

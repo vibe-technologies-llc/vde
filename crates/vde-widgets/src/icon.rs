@@ -219,6 +219,13 @@ outlines! {
     Flower => "flower",
     Printer => "printer",
     Star => "star",
+    Processor => "cpu",
+    Package => "package",
+    Memory => "memory",
+    Envelope => "envelope-simple",
+    ZipFile => "file-zip",
+    PdfFile => "file-pdf",
+    QrCode => "qr-code",
 }
 
 impl Icon {
@@ -471,6 +478,13 @@ mod tests {
             Icon::Flower,
             Icon::Printer,
             Icon::Star,
+            Icon::Processor,
+            Icon::Package,
+            Icon::Memory,
+            Icon::Envelope,
+            Icon::ZipFile,
+            Icon::PdfFile,
+            Icon::QrCode,
         ] {
             for side in [12, 14, 56] {
                 let pixels = icon.drawn(side);

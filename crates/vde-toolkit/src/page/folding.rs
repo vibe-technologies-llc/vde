@@ -3,28 +3,34 @@ use vde_core::Rgb;
 use vde_widgets::{Glider, Icon, Ink, Measure, Moving, Rect, Size, Tint, Touch, mixed, named};
 
 use super::{
-    Among, Deed, Pen, RADIUS, areas::who_of_an_area, ground_of_a_card, line_height, lines_of_prose,
-    tall, wide,
+    Among, Deed, LiesOn, Pen, RADIUS,
+    areas::{ground_of_what_is_opened, who_of_an_area},
+    line_height, lines_of_prose, tall, wide,
 };
 use crate::{
     element::{Element, Fold, Folded, Text},
     heard::Label,
 };
 
-const BESIDE: f32 = 16.0;
-const BEFORE_THE_END: f32 = 10.0;
-const HEAD: f32 = 52.0;
+const BESIDE: f32 = 14.0;
+const BEFORE_THE_END: f32 = 7.0;
+const HEAD: f32 = 48.0;
 const AROUND_THE_WORDS: f32 = 6.0;
-const SIGN: f32 = 20.0;
+const SIGN: f32 = 24.0;
 const BETWEEN: f32 = 12.0;
-const SWITCH: (f32, f32) = (42.0, 24.0);
+const SWITCH: (f32, f32) = (34.0, 20.0);
 const CARET: f32 = 14.0;
-const APART: f32 = 8.0;
+const AROUND_ALL: f32 = 5.0;
+const BESIDE_AN_OPEN_ONE: f32 = 4.0;
+const BELOW_AN_OPEN_ONE: f32 = 8.0;
 const BAND: f32 = 26.0;
-const PART: f32 = 42.0;
-const WHOLE: f32 = 48.0;
+const PART: f32 = 36.0;
+const WHOLE: f32 = 44.0;
+const AROUND_A_ROW: f32 = 1.0;
 const AROUND_A_PART: f32 = 4.0;
 const END: f32 = 28.0;
+const BEFORE_A_SIGN: f32 = 5.0;
+const BEFORE_A_PART: f32 = BESIDE + SIGN + BETWEEN;
 
 struct Sides {
     control: f32,
@@ -39,64 +45,42 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         }
 
         let measure = self.on.measure;
-        let apart = self.on.of(APART);
-        let card = ground_of_a_card(self.on.wear);
+        let card = self.on.wear.raised;
         let behind = std::mem::replace(&mut self.behind, card);
+        let lay_on = std::mem::replace(&mut self.lies_on, LiesOn::Card);
         let lies_from = std::mem::replace(&mut self.lies_from, rect.y);
         let group = named((who, "folds"));
-        let mut top = rect.y;
+        let mut top = rect.y + self.on.of(AROUND_ALL);
         let mut held = None;
 
-        for section in all.chunk_by(|one, next| one.shows.is_none() && next.shows.is_none()) {
-            let tall_of_each: Vec<f32> = section
-                .iter()
-                .map(|fold| tall_of_a_fold(fold, rect.width, measure))
-                .collect();
-            let bounds = Rect {
+        self.draw_the_card_of_the_folds(rect, who);
+
+        for fold in all {
+            let at = Rect {
                 y: top,
-                height: tall_of_each.iter().sum(),
+                height: tall_of_a_fold(fold, rect.width, measure),
                 ..rect
             };
-            let is_closed = section[0].shows.is_none();
+            let row = self.alone(named((who, "fold", &fold.key)));
+            let pointer = self
+                .look
+                .shuffled
+                .filter(|(held, _)| *held == who_of_an_area(&fold.key))
+                .map(|(_, at)| at);
 
-            if is_closed {
-                self.draw_the_card_of_closed_folds(&section[0].key, bounds, who);
-            }
+            self.glides(row, at);
 
-            for (place, (fold, height)) in section.iter().zip(tall_of_each).enumerate() {
-                let at = Rect {
-                    y: top,
-                    height,
-                    ..rect
-                };
-                let row = self.alone(named((who, "fold", &fold.key)));
-                let pointer = self
-                    .look
-                    .shuffled
-                    .filter(|(held, _)| *held == who_of_an_area(&fold.key))
-                    .map(|(_, at)| at);
+            match pointer {
+                Some(pointer) => held = Some((fold, pointer)),
 
-                self.glides(row, at);
-
-                match pointer {
-                    Some(pointer) => held = Some((fold, pointer)),
-
-                    None => {
-                        self.draw_the_ground_of_a_fold(fold, at, row);
-
-                        if place > 0 {
-                            self.rule_off(at);
-                        }
-
-                        self.draw_a_fold(fold, at, (who, group));
-                    }
+                None => {
+                    self.draw_the_ground_of_a_fold(fold, at, row);
+                    self.draw_a_fold(fold, at, (who, group));
                 }
-
-                self.on.entered();
-                top += height;
             }
 
-            top += apart;
+            self.on.entered();
+            top += at.height;
         }
 
         if let Some((fold, (x, y))) = held {
@@ -117,40 +101,42 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         }
 
         self.lies_from = lies_from;
+        self.lies_on = lay_on;
         self.behind = behind;
     }
 
-    fn draw_the_card_of_closed_folds(&mut self, first: &str, bounds: Rect, who: u64) {
-        let card = self.alone(named((who, "card", first)));
-        let ground = ground_of_a_card(self.on.wear);
+    fn draw_the_card_of_the_folds(&mut self, bounds: Rect, who: u64) {
+        let card = self.alone(named((who, "card of the folds")));
+        let ground = Tint::solid(self.on.wear.raised);
 
         self.glides(card, bounds);
         self.on.moving(Moving::Growing {
             who: Glider::Of(card),
             rect: bounds,
-            tint: Tint::solid(ground),
-            line: Tint::solid(self.on.wear.line),
+            tint: ground,
+            line: ground,
             radius: self.on.of(RADIUS + 4.0),
-            thin: self.on.thin(),
+            thin: 0.0,
         });
         self.on.entered();
     }
 
     fn draw_the_ground_of_a_fold(&mut self, fold: &Fold<M>, at: Rect, row: u64) {
-        const TOWARDS_THE_ACCENT: f32 = 0.45;
-
-        let wear = *self.on.wear;
-        let is_open = fold.shows.is_some();
-        let shows = if is_open { 1.0 } else { 0.0 };
-        let line = mixed(wear.line, wear.accent, TOWARDS_THE_ACCENT);
+        let shows = if fold.shows.is_some() { 1.0 } else { 0.0 };
+        let ground = Tint::solid(ground_of_what_is_opened(self.on.wear)).faded(shows);
+        let beside = self.on.of(BESIDE_AN_OPEN_ONE);
 
         self.on.moving(Moving::Growing {
             who: Glider::Of(named((row, "ground"))),
-            rect: at,
-            tint: Tint::solid(ground_of_a_card(&wear)).faded(shows),
-            line: Tint::solid(line).faded(shows),
-            radius: self.on.of(RADIUS + 4.0),
-            thin: self.on.thin(),
+            rect: Rect {
+                x: at.x + beside,
+                width: at.width - 2.0 * beside,
+                ..at
+            },
+            tint: ground,
+            line: ground,
+            radius: self.on.of(RADIUS + 2.0),
+            thin: 0.0,
         });
     }
 
@@ -174,6 +160,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             return;
         };
 
+        let card = std::mem::replace(&mut self.behind, ground_of_what_is_opened(self.on.wear));
+        let lay_on = std::mem::replace(&mut self.lies_on, LiesOn::WhatIsOpened);
+
         self.target(
             who_of_an_area(&format!("{} card", fold.key)),
             at,
@@ -185,7 +174,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.close_a_list_of_one();
 
         let mut top = head.bottom();
-        let mut is_after_a_band = false;
 
         for (place, part) in parts.iter().enumerate() {
             let own = match part {
@@ -202,16 +190,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             self.glides(own, below);
 
-            if !is_after_a_band {
-                self.rule_off(below);
-            }
-
             self.draw_below_a_fold(part, below, own);
             self.on.entered();
 
-            is_after_a_band = matches!(part, Folded::Band(_));
             top = below.bottom();
         }
+
+        self.behind = card;
+        self.lies_on = lay_on;
     }
 
     fn open_a_list_of_one(&mut self, head: Rect, who: u64, key: &str) {
@@ -233,13 +219,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         const HALF: f32 = 0.5;
         const POINTED: f32 = 0.05;
         const HELD: f32 = 0.13;
-        const GRIP: f32 = 14.0;
-        const INSIDE: f32 = 5.0;
+        const GRIP: f32 = 10.0;
         const AFTER_THE_NAME: f32 = 8.0;
 
         let wear = *self.on.wear;
         let measure = self.on.measure;
-        let thin = self.on.thin();
         let pressed = who_of_an_area(&fold.key);
         let switched = named((who, "switch", &fold.key));
         let is_carried = self.look.shuffled.is_some();
@@ -261,8 +245,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             (false, true) => over,
             (false, false) => rest,
         };
-        let inside = rect.inset(thin);
-        let rounded = self.on.of(RADIUS + 3.0);
+        let aside = self.on.of(BESIDE_AN_OPEN_ONE);
+        let inside = Rect {
+            x: rect.x + aside,
+            width: rect.width - 2.0 * aside,
+            ..rect
+        };
+        let rounded = self.on.of(RADIUS + 2.0);
 
         self.on
             .glow(("fold", pressed), inside, over, rounded, is_pointed);
@@ -273,7 +262,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         if is_pointed {
             let side = self.on.of(GRIP);
             let at = Rect {
-                x: rect.x + thin,
+                x: inside.x,
                 width: side,
                 ..rect
             };
@@ -453,16 +442,15 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Label::of(Role::Switch, fold.switch.as_str()).turned(fold.is_on)
         });
 
-        let ringed = self.on.of(INSIDE);
-
-        self.ring(pressed, rect.inset(ringed));
+        self.ring(pressed, inside);
     }
 
     fn draw_below_a_fold(&mut self, part: &Folded<M>, rect: Rect, who: u64) {
         let wear = *self.on.wear;
         let measure = self.on.measure;
+        let before = self.on.of(BEFORE_A_PART);
         let beside = self.on.of(BESIDE);
-        let within = (rect.width - 2.0 * beside).max(1.0);
+        let within = within_a_part(rect.width, measure);
 
         match part {
             Folded::Band(text) => {
@@ -470,7 +458,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
                 let height = line_height(Size::Small, measure);
                 let at = Rect::new(
-                    rect.x + beside,
+                    rect.x + before,
                     rect.bottom() - height - self.on.of(ABOVE_THE_FOOT),
                     within,
                     height,
@@ -483,7 +471,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Folded::Whole(element) => {
                 let height = tall(element, within, measure);
                 let at = Rect::new(
-                    rect.x + beside,
+                    rect.x + before,
                     (rect.y + (rect.height - height) / 2.0).round(),
                     within,
                     height,
@@ -508,19 +496,19 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 let ink = Ink::of(wear.text, self.behind);
 
                 let before_the_end = if end.is_some() {
-                    ends_at - sides.end - between
+                    ends_at - sides.end - self.on.of(BEFORE_A_SIGN)
                 } else {
                     rect.right() - beside
                 };
                 let named_within = if sides.is_beside {
-                    before_the_end - sides.control - between - rect.x - beside
+                    before_the_end - sides.control - between - rect.x - before
                 } else {
-                    before_the_end - rect.x - beside
+                    before_the_end - rect.x - before
                 };
 
                 self.on.left(
                     Rect {
-                        x: rect.x + beside,
+                        x: rect.x + before,
                         width: named_within.max(0.0),
                         ..line
                     },
@@ -540,7 +528,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 } else {
                     let height = tall(control, within, measure);
 
-                    Rect::new(rect.x + beside, line.bottom(), sides.control, height)
+                    Rect::new(rect.x + before, line.bottom(), sides.control, height)
                 };
 
                 self.draw(control, at, named((who, "control")));
@@ -562,15 +550,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 }
 
 pub fn tall_of_the_folding<M>(all: &[Fold<M>], width: f32, measure: &Measure) -> f32 {
-    let sections = all
-        .chunk_by(|one, next| one.shows.is_none() && next.shows.is_none())
-        .count();
     let folds: f32 = all
         .iter()
         .map(|fold| tall_of_a_fold(fold, width, measure))
         .sum();
 
-    folds + measure.of(APART) * sections.saturating_sub(1) as f32
+    folds + 2.0 * measure.of(AROUND_ALL)
 }
 
 fn tall_of_a_fold<M>(fold: &Fold<M>, width: f32, measure: &Measure) -> f32 {
@@ -581,7 +566,17 @@ fn tall_of_a_fold<M>(fold: &Fold<M>, width: f32, measure: &Measure) -> f32 {
         .map(|part| tall_of_a_part(part, width, measure))
         .sum();
 
-    head_of_a_fold(fold, width, measure) + below
+    let foot = if fold.shows.is_some() {
+        measure.of(BELOW_AN_OPEN_ONE)
+    } else {
+        0.0
+    };
+
+    head_of_a_fold(fold, width, measure) + below + foot
+}
+
+fn within_a_part(width: f32, measure: &Measure) -> f32 {
+    (width - measure.of(BEFORE_A_PART + BESIDE)).max(1.0)
 }
 
 fn head_of_a_fold<M>(fold: &Fold<M>, width: f32, measure: &Measure) -> f32 {
@@ -632,10 +627,15 @@ fn sides_of_a_row<M>(
     width: f32,
     measure: &Measure,
 ) -> Sides {
-    let within = (width - 2.0 * measure.of(BESIDE)).max(1.0);
+    let within = within_a_part(width, measure);
     let end = end.map_or(0.0, |end| wide(end, measure).min(measure.of(END)));
     let wanted = wide(control, measure);
-    let room = width - measure.of(BESIDE + BEFORE_THE_END) - end - measure.of(BETWEEN);
+    let after = if end > 0.0 {
+        measure.of(BEFORE_THE_END + BEFORE_A_SIGN) + end
+    } else {
+        measure.of(BESIDE)
+    };
+    let room = width - measure.of(BEFORE_A_PART) - after;
     let beside = measure.width_of(name).ceil() + measure.of(BETWEEN) + wanted;
 
     let is_beside = wanted < f32::MAX && beside <= room;
@@ -652,7 +652,7 @@ fn sides_of_a_row<M>(
 }
 
 fn tall_of_a_part<M>(part: &Folded<M>, width: f32, measure: &Measure) -> f32 {
-    let within = (width - 2.0 * measure.of(BESIDE)).max(1.0);
+    let within = within_a_part(width, measure);
 
     match part {
         Folded::Band(_) => measure.of(BAND),
@@ -665,7 +665,7 @@ fn tall_of_a_part<M>(part: &Folded<M>, width: f32, measure: &Measure) -> f32 {
         Folded::Row { name, control, end } => {
             let sides = sides_of_a_row(name, control, end.as_deref(), width, measure);
             let taken = if sides.is_beside {
-                tall(control, sides.control, measure) + 2.0 * measure.of(AROUND_A_PART)
+                tall(control, sides.control, measure) + 2.0 * measure.of(AROUND_A_ROW)
             } else {
                 measure.of(PART) + tall(control, within, measure) + measure.of(AROUND_A_PART)
             };

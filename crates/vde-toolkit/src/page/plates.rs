@@ -15,7 +15,7 @@ pub const PILL_WIDE: f32 = 300.0;
 const PLATE: f32 = 44.0;
 const SIGN: f32 = 18.0;
 const PICTURE: f32 = 26.0;
-const SWITCH: (f32, f32) = (42.0, 24.0);
+const SWITCH: (f32, f32) = (34.0, 20.0);
 const PRESS: f32 = 30.0;
 
 impl<M: Clone + 'static> Pen<'_, '_, M> {

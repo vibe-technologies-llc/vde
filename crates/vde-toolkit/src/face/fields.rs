@@ -846,11 +846,14 @@ mod tests {
         impl Proportional {
             fn pixels(size: Size) -> f32 {
                 match size {
+                    Size::OfASmallPicture => 7.3,
+                    Size::OfAPicture => 10.5,
                     Size::Small | Size::Code => 12.0,
                     Size::Plain | Size::Fixed => 13.0,
                     Size::Large => 20.0,
                     Size::Huge => 72.0,
                     Size::Display => 48.0,
+                    Size::Clock => 37.0,
                 }
             }
         }

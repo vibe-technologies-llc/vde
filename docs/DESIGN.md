@@ -200,9 +200,17 @@ thin rails, and lie flat.
   accent that fades to nothing at the foot and at both ends. A small one is 46 by 26 with corners of 6, and slides without changing its shape. A large one has a thin grid and frame.
 - **A row that asks something** (a password, a code) opens where it lies (`Quick::Opened`): the row stays as it was among the others, and what went wrong, the field, its
   hint and the answers hang below its name, 10 apart. A card with room of its own around a row would push it out of line.
-- **Rows in a card** (`in_a_card`, `Sheet::card`) belong together without lines between them: one `raised` card with a room of 4, rows of 38, or 48 with a second line, signs of 18
+- **Rows in a card** (`in_a_card`, `Sheet::card`, `Sheet::group`, `Element::Rows`) belong together without lines between them: one `raised` card with a room of 4, rows of 38, or 48 with a second line, signs of 18
   from 12 and names 12 after them. What is opened, or is the one in use, lies in the same card on `raised` with 6 % of the text, with its parts below its name. Fields and drop-downs in
   such a card are wells: `ground` with a thin `line`. A heading stands 18 below the last card and 6 above its own, with the switch of the whole group at its end.
+  Every page of settings is made of this one kind of card, also where an app shows its own settings.
+  A slider takes half of its row, 150 to 230 wide, so the name beside it stays whole in a narrow window. Where the words still do not fit beside a control, it stands below them: a slider or a field as wide as the row, a value as a word under the name. An undo arrow takes room only while it is there. With large letters a row of two lines
+  grows until 6 are free above and below them. Tabs that do not fit give up room from the longest name first.
+- **A page of the settings** begins with its name in a line of 28, 19 below the window's edge, with the one command for the whole page at its end. 24 are free on both sides and below, 14 lie
+  between the name and the first card, 16 between the name and a heading. What a page is about is told where it is searched for, not again below its name.
+- **A search of settings answers with the settings** (`finding.rs`): the rows themselves, ready to be used, in cards under "Page · Group", with "Show on page" at the end of the heading, and the
+  letters that were sought in bold `accent_ink` (`Element::sought`). Pages called so stand first, pages that are only about it last. The sidebar stays whole with nothing chosen in it, the field
+  keeps the keys, and Escape, Back or an empty field bring back the page that was open.
 - **What is in use stands first** on a page about connections or devices, with what people ask about (speed, signal, address, volume). What is set seldom is one step deeper, on a page with an
   arrow back, which Escape takes as well.
 - **What a key turns up or down**, the volume, the brightness or the microphone, is shown in a card of 248 in the middle of the screen, two thirds of the way down: sign, name and

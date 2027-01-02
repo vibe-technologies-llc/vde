@@ -3,6 +3,7 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     fmt,
+    ops::Range,
     rc::Rc,
     sync::Arc,
 };
@@ -13,12 +14,18 @@ use vde_widgets::{Entry, Icon, Number};
 use vde_words::common;
 
 use crate::{
-    element::{Area, Drops, Element, Leaf, Setting, Stepper, Typing},
-    in_a_card,
+    element::{
+        Area, Drops, Element, Ground, Leaf, Menus, Room, Setting, Shuffle, Stepper, Tone, Typing,
+    },
+    in_a_card::{self, BESIDE, CardRow},
 };
 
 pub const POINTS: f64 = 10.0;
 pub const MARKED: &str = "marked setting";
+
+thread_local! {
+    static SEEN: RefCell<HashMap<TypeId, Box<dyn Any>>> = RefCell::default();
+}
 
 pub trait Lens<T>:
     for<'a> Fn(&'a mut Settings) -> &'a mut T + Clone + Send + Sync + 'static
@@ -49,6 +56,28 @@ pub struct Row<M> {
     pub name: String,
     pub about: String,
     pub element: Element<M>,
+    pub opens: Option<Box<Opens<M>>>,
+}
+
+#[derive(Clone)]
+pub struct Fold<M> {
+    pub key: String,
+    pub is_open: bool,
+    pub turned: M,
+}
+
+pub struct Head<M> {
+    pub lead: Option<Element<M>>,
+    pub name: String,
+    pub about: String,
+    pub end: Vec<Element<M>>,
+}
+
+pub struct Opens<M> {
+    pub is_only_to_open: bool,
+    pub fold: Fold<M>,
+    pub head: Head<M>,
+    pub rows: Vec<Row<M>>,
 }
 
 pub enum Body<M> {
@@ -59,12 +88,26 @@ pub enum Body<M> {
 pub enum Lies<M> {
     Ruled,
     InACard(Option<Box<Element<M>>>),
+    AsAPicture { below: f32 },
+    AsANote,
+    OnlyFound,
 }
 
 pub struct Group<M> {
     pub name: String,
     pub body: Body<M>,
     pub lies: Lies<M>,
+}
+
+pub struct Carried<M> {
+    pub key: String,
+    pub name: String,
+    pub lead: Option<Element<M>>,
+    pub end: Vec<Element<M>>,
+    pub means: Option<M>,
+    pub place: usize,
+    pub last: usize,
+    pub others: Vec<Entry<M>>,
 }
 
 pub struct Sheet<M> {
@@ -93,12 +136,210 @@ impl Change {
     }
 }
 
+impl<M> Head<M> {
+    pub fn of(name: impl Into<String>, about: impl Into<String>, end: Vec<Element<M>>) -> Self {
+        Self {
+            lead: None,
+            name: name.into(),
+            about: about.into(),
+            end,
+        }
+    }
+
+    #[must_use]
+    pub fn with_a_sign(self, icon: Icon) -> Self {
+        Self {
+            lead: Some(in_a_card::sign(icon, Tone::Faint)),
+            ..self
+        }
+    }
+
+    fn is_told_in_two_lines(&self) -> bool {
+        !self.about.is_empty()
+    }
+
+    fn parts(self) -> Vec<Element<M>> {
+        self.lead
+            .into_iter()
+            .chain([in_a_card::words(self.name, self.about)])
+            .chain(self.end)
+            .collect()
+    }
+}
+
+impl<M: Clone> Opens<M> {
+    fn drawn(self, group: &str) -> Element<M> {
+        const BELOW: f32 = 8.0;
+        const BESIDE_THE_SIGN: f32 = 30.0;
+        const ROW: f32 = 36.0;
+
+        let Self {
+            fold, head, rows, ..
+        } = self;
+        let (name, beside) = (
+            head.name.clone(),
+            head.lead.as_ref().map_or(0.0, |_| BESIDE_THE_SIGN),
+        );
+        let caret = if fold.is_open { Icon::Up } else { Icon::Down };
+        let least = if head.is_told_in_two_lines() {
+            CardRow::<M>::TWO_LINES
+        } else {
+            CardRow::<M>::ONE_LINE
+        };
+        let mut parts = head.parts();
+
+        parts.push(in_a_card::small_sign(caret, Tone::Faint));
+
+        let row = CardRow {
+            least,
+            named: Some(name),
+            means: Some(fold.turned),
+            ..CardRow::of(format!("fold {}", fold.key), parts)
+        }
+        .view();
+
+        if !fold.is_open {
+            return row;
+        }
+
+        let below = rows.into_iter().enumerate().map(|(place, row)| {
+            let (element, is_chosen) = match row.element {
+                Element::Area(area) if area.key == MARKED => (area.inner, true),
+                element => (element, false),
+            };
+            let room = Room {
+                before: BESIDE + beside,
+                after: BESIDE,
+                ..Room::default()
+            };
+
+            Area {
+                least: ROW,
+                is_chosen,
+                ..Area::of(
+                    format!("row {place} of {}", fold.key),
+                    Element::with_room(room, element.told_apart_by(group)),
+                )
+            }
+            .into()
+        });
+
+        Area {
+            ground: Ground::Opened,
+            ..Area::of(
+                format!("opened {}", fold.key),
+                Element::stacked(
+                    std::iter::once(row)
+                        .chain(below)
+                        .chain([Element::gap(BELOW)])
+                        .collect(),
+                ),
+            )
+        }
+        .into()
+    }
+}
+
 impl<M> Row<M> {
     pub fn of(name: &str, about: &str, element: Element<M>) -> Self {
         Self {
             name: name.to_owned(),
             about: about.to_owned(),
             element,
+            opens: None,
+        }
+    }
+
+    pub fn opening(head: Head<M>, fold: Fold<M>, rows: Vec<Self>) -> Self
+    where
+        M: Clone,
+    {
+        const BETWEEN: u16 = 12;
+
+        let (name, about) = (head.name.clone(), head.about.clone());
+
+        let element = Element::apart(
+            BETWEEN,
+            Head {
+                lead: head.lead.clone(),
+                name: name.clone(),
+                about: about.clone(),
+                end: head.end.clone(),
+            }
+            .parts(),
+        );
+
+        Self {
+            name,
+            about,
+            element,
+            opens: Some(Box::new(Opens {
+                is_only_to_open: head.end.is_empty(),
+                fold,
+                head,
+                rows,
+            })),
+        }
+    }
+
+    #[must_use]
+    pub fn only_to_open(mut self) -> Self {
+        if let Some(opens) = &mut self.opens {
+            opens.is_only_to_open = true;
+        }
+
+        self
+    }
+
+    #[must_use]
+    pub fn with_a_sign(self, icon: Icon) -> Self {
+        self.after(in_a_card::sign(icon, Tone::Faint))
+    }
+
+    #[must_use]
+    pub fn after(self, lead: Element<M>) -> Self {
+        const BETWEEN: u16 = 12;
+
+        Self {
+            element: Element::apart(BETWEEN, vec![lead, self.element]),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn briefly(self) -> Self {
+        Self {
+            element: self.element.with_its_setting(|_, about, _| about.clear()),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn shown_as(self, shown: &str) -> Self {
+        Self {
+            element: self
+                .element
+                .with_its_setting(|name, _, _| shown.clone_into(name)),
+            ..self
+        }
+    }
+
+    pub fn can_be_found(&self) -> bool {
+        let only_opens = self
+            .opens
+            .as_ref()
+            .is_some_and(|opens| opens.is_only_to_open);
+
+        !self.name.is_empty() && !only_opens
+    }
+
+    fn drawn(self, group: &str) -> Element<M>
+    where
+        M: Clone,
+    {
+        match self.opens {
+            Some(opens) => opens.drawn(group),
+            None => self.element.told_apart_by(group),
         }
     }
 
@@ -109,14 +350,10 @@ impl<M> Row<M> {
     }
 }
 
-impl<M> Group<M> {
+impl<M: Clone> Group<M> {
     #[must_use]
     pub fn with_one_marked(self, name: &str) -> Self {
-        let mark = |row: Row<M>| {
-            if row.name != name {
-                return row;
-            }
-
+        fn marked<M>(row: Row<M>) -> Row<M> {
             Row {
                 element: Element::from(Area {
                     is_chosen: true,
@@ -124,6 +361,26 @@ impl<M> Group<M> {
                 }),
                 ..row
             }
+        }
+
+        let mark = |row: Row<M>| {
+            if row.name == name {
+                return marked(row);
+            }
+
+            let opens = row.opens.map(|opens| {
+                let rows = opens
+                    .rows
+                    .into_iter()
+                    .map(|row| if row.name == name { marked(row) } else { row });
+
+                Box::new(Opens {
+                    rows: rows.collect(),
+                    ..*opens
+                })
+            });
+
+            Row { opens, ..row }
         };
 
         Self {
@@ -135,41 +392,149 @@ impl<M> Group<M> {
         }
     }
 
+    pub fn every_row(self) -> Vec<Row<M>> {
+        let Body::Rows(rows) = self.body else {
+            return Vec::new();
+        };
+
+        rows.into_iter()
+            .flat_map(|mut row| {
+                let below = row
+                    .opens
+                    .as_mut()
+                    .map(|opens| std::mem::take(&mut opens.rows));
+
+                std::iter::once(row).chain(below.into_iter().flatten())
+            })
+            .filter(Row::can_be_found)
+            .collect()
+    }
+
+    pub fn fold_over(&self, name: &str) -> Option<&Fold<M>> {
+        let Body::Rows(rows) = &self.body else {
+            return None;
+        };
+
+        rows.iter()
+            .filter_map(|row| row.opens.as_ref())
+            .find(|opens| opens.rows.iter().any(|row| row.name == name))
+            .map(|opens| &opens.fold)
+    }
+
+    pub fn has_a_row(&self, name: &str) -> bool {
+        let Body::Rows(rows) = &self.body else {
+            return false;
+        };
+
+        rows.iter().any(|row| row.name == name) || self.fold_over(name).is_some()
+    }
+
     pub fn view(self) -> Element<M> {
-        const ABOVE_A_NAME: f32 = 4.0;
-
-        let body = match self.body {
-            Body::Rows(rows) => Body::Rows(
-                rows.into_iter()
-                    .map(|row| Row {
-                        element: row.element.told_apart_by(&self.name),
-                        ..row
-                    })
-                    .collect(),
-            ),
-            free @ Body::Free(_) => free,
-        };
-
-        if let Lies::InACard(end) = self.lies {
-            return view_in_a_card(self.name, body, end);
-        }
-
-        let body = match body {
-            Body::Free(element) => *element,
-            Body::Rows(rows) => Element::Rows(rows.into_iter().map(|row| row.element).collect()),
-        };
+        const ABOVE_A_NAME: f32 = 8.0;
 
         if self.name.is_empty() {
-            return body;
+            self.laid()
+        } else {
+            Element::stacked(vec![Element::gap(ABOVE_A_NAME), self.laid()])
         }
-
-        let key = self.name.clone();
-
-        Element::gliding(
-            key,
-            Element::column(vec![Element::gap(ABOVE_A_NAME), heading(self.name), body]),
-        )
     }
+
+    fn laid(self) -> Element<M> {
+        let end = match self.lies {
+            Lies::InACard(end) => end,
+            _ => None,
+        };
+        let body = match self.body {
+            Body::Free(element) => *element,
+
+            Body::Rows(rows) => {
+                let rows = rows.into_iter().map(|row| {
+                    let is_marked = row.opens.is_some()
+                        && matches!(&row.element, Element::Area(area) if area.key == MARKED);
+                    let drawn = row.drawn(&self.name);
+
+                    if is_marked {
+                        Element::from(Area {
+                            is_chosen: true,
+                            ..Area::of(MARKED, drawn)
+                        })
+                    } else {
+                        drawn
+                    }
+                });
+
+                Element::Rows(rows.collect())
+            }
+        };
+
+        headed(self.name, body, end)
+    }
+
+    fn room_above(&self, before: &Lies<M>) -> f32 {
+        const ABOVE_A_NAME: f32 = 18.0;
+        const ABOVE_A_NOTE: f32 = 12.0;
+        const BETWEEN: f32 = 8.0;
+
+        match (&self.lies, before) {
+            (Lies::AsANote, _) => ABOVE_A_NOTE,
+            _ if !self.name.is_empty() => ABOVE_A_NAME,
+            (_, Lies::AsAPicture { below }) => *below,
+            (_, Lies::AsANote) => ABOVE_A_NOTE,
+            _ => BETWEEN,
+        }
+    }
+}
+
+pub fn laid<M: Clone>(groups: Vec<Group<M>>) -> Element<M> {
+    Element::stacked(apart(groups).into_iter().flat_map(both).collect())
+}
+
+pub fn laid_with_a_part<M: Clone>(
+    groups: Vec<Group<M>>,
+    part: Range<usize>,
+    wrapped: impl FnOnce(Element<M>) -> Element<M>,
+) -> Element<M> {
+    let mut above = apart(groups);
+
+    let below = above.split_off(part.end.min(above.len()));
+    let mut within = above.split_off(part.start.min(above.len()));
+
+    let room = within.first_mut().and_then(|(room, _)| room.take());
+    let within = wrapped(Element::stacked(
+        within.into_iter().flat_map(both).collect(),
+    ));
+
+    Element::stacked(
+        above
+            .into_iter()
+            .chain([(room, within)])
+            .chain(below)
+            .flat_map(both)
+            .collect(),
+    )
+}
+
+fn apart<M: Clone>(groups: Vec<Group<M>>) -> Vec<(Option<f32>, Element<M>)> {
+    let mut before: Option<Lies<M>> = None;
+
+    groups
+        .into_iter()
+        .filter(|group| !matches!(group.lies, Lies::OnlyFound))
+        .map(|group| {
+            let room = before.as_ref().map(|before| group.room_above(before));
+
+            before = Some(match &group.lies {
+                Lies::AsAPicture { below } => Lies::AsAPicture { below: *below },
+                Lies::AsANote => Lies::AsANote,
+                _ => Lies::Ruled,
+            });
+            (room, group.laid())
+        })
+        .collect()
+}
+
+fn both<M>((room, element): (Option<f32>, Element<M>)) -> impl Iterator<Item = Element<M>> {
+    room.map(Element::gap).into_iter().chain([element])
 }
 
 impl<M: From<Change> + Clone + 'static> Sheet<M> {
@@ -194,6 +559,47 @@ impl<M: From<Change> + Clone + 'static> Sheet<M> {
             name: name.into(),
             body: Body::Rows(rows),
             lies: Lies::InACard(end.map(Box::new)),
+        });
+    }
+
+    pub fn picture(&mut self, name: impl Into<String>, below: f32, element: Element<M>) {
+        self.groups.push(Group {
+            name: name.into(),
+            body: Body::Free(Box::new(element)),
+            lies: Lies::AsAPicture { below },
+        });
+    }
+
+    pub fn found(&mut self, name: impl Into<String>, rows: Vec<Row<M>>) {
+        self.groups.push(Group {
+            name: name.into(),
+            body: Body::Rows(rows),
+            lies: Lies::OnlyFound,
+        });
+    }
+
+    pub fn some_with_signs<T: Kept>(
+        &mut self,
+        all: &[(T, &str, Icon)],
+        lens: impl Lens<Vec<T>>,
+    ) -> Vec<Row<M>> {
+        let names: Vec<(T, &str)> = all
+            .iter()
+            .map(|(part, name, _)| (part.clone(), *name))
+            .collect();
+
+        self.some_of(&names, lens)
+            .into_iter()
+            .zip(all)
+            .map(|(row, (.., sign))| row.with_a_sign(*sign))
+            .collect()
+    }
+
+    pub fn note(&mut self, text: impl Into<String>) {
+        self.groups.push(Group {
+            name: String::new(),
+            body: Body::Free(Box::new(Element::prose(text, Tone::Faint))),
+            lies: Lies::AsANote,
         });
     }
 
@@ -496,40 +902,52 @@ impl<M: From<Change> + Clone + 'static> Sheet<M> {
     }
 
     pub fn in_order<T: Kept>(&mut self, all: &[(T, &str)], lens: impl Lens<Vec<T>>) -> Vec<Row<M>> {
+        self.in_order_with_signs(all, |_| None, lens)
+    }
+
+    pub fn in_order_with_signs<T: Kept>(
+        &mut self,
+        all: &[(T, &str)],
+        sign_of: impl Fn(&T) -> Option<Icon>,
+        lens: impl Lens<Vec<T>>,
+    ) -> Vec<Row<M>> {
         let shown = self.now(lens.clone());
         let every: Vec<T> = all.iter().map(|(part, _)| part.clone()).collect();
 
         let order = as_last_seen(&lens, &shown, &every);
 
-        let swapped = |from: usize, to: Option<usize>| {
-            let to = to.filter(|to| *to < shown.len())?;
-            let mut parts = shown.clone();
-
-            parts.swap(from, to);
-            Some(M::from(Change::to(lens.clone(), parts)))
-        };
+        let last = order.len().saturating_sub(1);
 
         order
             .iter()
-            .filter_map(|part| {
+            .enumerate()
+            .filter_map(|(place, part)| {
                 let (_, name) = all.iter().find(|(known, _)| known == part)?;
-                let place = shown.iter().position(|one| one == part);
-                let up = place.and_then(|place| swapped(place, place.checked_sub(1)));
-                let down = place.and_then(|place| swapped(place, place.checked_add(1)));
+                let is_on = shown.contains(part);
+                let turned = M::from(turned(&lens, part, !is_on, &order));
+                let (lens, order, part) = (lens.clone(), order.clone(), part.clone());
+                let sign = sign_of(&part);
+
+                let to = Rc::new(move |to: usize| {
+                    M::from(carried(&lens, order.clone(), part.clone(), to))
+                });
+
                 let switch = Setting::Switch {
-                    is_on: place.is_some(),
-                    turned: turned(&lens, part, place.is_none(), &order).into(),
+                    is_on,
+                    turned: turned.clone(),
+                };
+                let row = Carried {
+                    key: format!("{} {name}", std::any::type_name::<T>()),
+                    name: (*name).to_owned(),
+                    lead: sign.map(|sign| in_a_card::sign(sign, Tone::Faint)),
+                    end: vec![Element::setting("", "", switch, None).called(*name)],
+                    means: Some(turned),
+                    place,
+                    last,
+                    others: Vec::new(),
                 };
 
-                Some(Row::of(
-                    name,
-                    "",
-                    Element::row(vec![
-                        Element::icon(Icon::Up, up).told(common::move_up()),
-                        Element::icon(Icon::Down, down).told(common::move_down()),
-                        Element::setting(*name, "", switch, None),
-                    ]),
-                ))
+                Some(Row::of(name, "", row.element(to)))
             })
             .collect()
     }
@@ -546,6 +964,56 @@ impl<M: From<Change> + Clone + 'static> Sheet<M> {
                 Row::of(name, "", Element::switch(*name, is_on, turned))
             })
             .collect()
+    }
+}
+
+impl<M: Clone + 'static> Carried<M> {
+    pub fn element(self, to: Rc<dyn Fn(usize) -> M>) -> Element<M> {
+        let Self {
+            key,
+            name,
+            lead,
+            end,
+            means,
+            place,
+            last,
+            others,
+        } = self;
+        let entry = |icon, text: &str, means| Entry {
+            means,
+            icon,
+            text: text.to_owned(),
+            about: String::new(),
+            chords: Vec::new(),
+            marked: None,
+        };
+
+        let up = (place > 0).then(|| entry(Icon::Up, common::move_up(), to(place - 1)));
+        let down = (place < last).then(|| entry(Icon::Down, common::move_down(), to(place + 1)));
+
+        let moves: Vec<Entry<M>> = up.into_iter().chain(down).collect();
+        let entries: Vec<Vec<Entry<M>>> = [moves, others]
+            .into_iter()
+            .filter(|entries| !entries.is_empty())
+            .collect();
+
+        let parts = [in_a_card::sign(Icon::Grip, Tone::Faint)]
+            .into_iter()
+            .chain(lead)
+            .chain([in_a_card::words(name.clone(), "")])
+            .chain(end)
+            .collect();
+        let row = CardRow {
+            named: Some(name),
+            means,
+            menu: (!entries.is_empty()).then(|| -> Menus<M> { Rc::new(move || entries.clone()) }),
+            ..CardRow::of(key.clone(), parts)
+        };
+
+        row.view().shuffled(key, move |shuffle| match shuffle {
+            Shuffle::To(place) => to(place),
+            Shuffle::Away | Shuffle::LetGo => to(usize::MAX),
+        })
     }
 }
 
@@ -605,18 +1073,9 @@ pub fn to_choose_from<M: 'static>(
     }
 }
 
-fn view_in_a_card<M>(name: String, body: Body<M>, end: Option<Box<Element<M>>>) -> Element<M> {
-    const ABOVE_A_NAME: f32 = 8.0;
+fn headed<M>(name: String, body: Element<M>, end: Option<Box<Element<M>>>) -> Element<M> {
     const BELOW_A_NAME: f32 = 6.0;
     const LINE: f32 = 20.0;
-
-    let body = match body {
-        Body::Free(element) => *element,
-        Body::Rows(rows) => in_a_card::card(
-            format!("card of {name}"),
-            rows.into_iter().map(|row| row.element).collect(),
-        ),
-    };
 
     if name.is_empty() {
         return body;
@@ -633,12 +1092,7 @@ fn view_in_a_card<M>(name: String, body: Body<M>, end: Option<Box<Element<M>>>) 
 
     Element::gliding(
         name,
-        Element::stacked(vec![
-            Element::gap(ABOVE_A_NAME),
-            head,
-            Element::gap(BELOW_A_NAME),
-            body,
-        ]),
+        Element::stacked(vec![head, Element::gap(BELOW_A_NAME), body]),
     )
 }
 
@@ -698,11 +1152,29 @@ fn turned<T: Kept>(lens: &impl Lens<Vec<T>>, part: &T, is_on: bool, order: &[T])
     })
 }
 
-fn as_last_seen<T: Kept, L: Lens<Vec<T>>>(_: &L, shown: &[T], every: &[T]) -> Vec<T> {
-    thread_local! {
-        static SEEN: RefCell<HashMap<TypeId, Box<dyn Any>>> = RefCell::default();
-    }
+fn carried<T: Kept, L: Lens<Vec<T>>>(lens: &L, order: Vec<T>, part: T, to: usize) -> Change {
+    let lens = lens.clone();
 
+    Change::by(move |settings| {
+        if to >= order.len() {
+            return;
+        }
+
+        let mut order = order.clone();
+        let shown = lens(settings);
+
+        order.retain(|one| *one != part);
+        order.insert(to.min(order.len()), part.clone());
+        *shown = order
+            .iter()
+            .filter(|one| shown.contains(one))
+            .cloned()
+            .collect();
+        SEEN.with_borrow_mut(|seen| seen.insert(TypeId::of::<L>(), Box::new(order)));
+    })
+}
+
+fn as_last_seen<T: Kept, L: Lens<Vec<T>>>(_: &L, shown: &[T], every: &[T]) -> Vec<T> {
     SEEN.with_borrow_mut(|seen| {
         let list = TypeId::of::<L>();
         let before = seen
@@ -759,7 +1231,7 @@ fn among_their_neighbors<T: Kept>(shown: &[T], every: &[T]) -> Vec<T> {
 mod tests {
     use vde_config::{Settings, StartPlace};
 
-    use super::{Change, Row, Sheet};
+    use super::{Body, Change, Fold, Group, Head, Lies, Row, Sheet, carried, laid};
     use crate::element::{Element, Setting};
 
     const EVERY: [(StartPlace, &str); 4] = [
@@ -770,18 +1242,25 @@ mod tests {
     ];
 
     fn places(settings: &Settings) -> Vec<(String, bool, Change)> {
-        let switched = |row: Row<Change>| {
-            let Element::Several(_, parts) = row.element else {
-                return None;
-            };
-
-            parts.into_iter().find_map(|part| match part {
+        fn switch_in(element: Element<Change>) -> Option<(bool, Change)> {
+            match element {
                 Element::Setting {
                     control: Setting::Switch { is_on, turned },
                     ..
-                } => Some((row.name.clone(), is_on, turned)),
+                } => Some((is_on, turned)),
+                Element::Shuffled(_, _, inner)
+                | Element::Called(_, inner)
+                | Element::Around(_, inner) => switch_in(*inner),
+                Element::Area(area) => switch_in(area.inner),
+                Element::Several(_, parts) => parts.into_iter().find_map(switch_in),
                 _ => None,
-            })
+            }
+        }
+
+        let switched = |row: Row<Change>| {
+            let (is_on, turned) = switch_in(row.element)?;
+
+            Some((row.name, is_on, turned))
         };
 
         Sheet::of(settings)
@@ -832,6 +1311,47 @@ mod tests {
     }
 
     #[test]
+    fn a_row_that_is_carried_lies_where_it_was_let_go_also_among_those_that_are_off() {
+        let mut settings = Settings::default();
+
+        settings.start.places = vec![StartPlace::Home, StartPlace::Settings];
+
+        let names_now = names(&settings);
+
+        assert_eq!(names_now, ["Home", "Music", "Videos", "Settings"]);
+
+        let order: Vec<StartPlace> = vec![
+            StartPlace::Home,
+            StartPlace::Music,
+            StartPlace::Videos,
+            StartPlace::Settings,
+        ];
+        let carries = |settings: &mut Settings, to: usize| {
+            carried(
+                &(|settings: &mut Settings| &mut settings.start.places),
+                order.clone(),
+                StartPlace::Settings,
+                to,
+            )
+            .make(settings);
+        };
+
+        carries(&mut settings, 1);
+
+        assert_eq!(
+            settings.start.places,
+            [StartPlace::Home, StartPlace::Settings]
+        );
+
+        carries(&mut settings, 0);
+
+        assert_eq!(
+            settings.start.places,
+            [StartPlace::Settings, StartPlace::Home]
+        );
+    }
+
+    #[test]
     fn two_switches_turned_before_the_page_is_made_anew_both_hold() {
         let mut settings = Settings::default();
 
@@ -846,6 +1366,59 @@ mod tests {
             settings.start.places,
             [StartPlace::Home, StartPlace::Music, StartPlace::Settings]
         );
+    }
+
+    fn one_that_opens(is_open: bool) -> Group<u8> {
+        let row = |name: &str| Row::of(name, "", Element::switch(name, true, 1));
+        let fold = Fold {
+            key: "more".to_owned(),
+            is_open,
+            turned: 2,
+        };
+
+        let opening = Row::opening(
+            Head::of("More", "", Vec::new()),
+            fold,
+            vec![row("Inner"), row("Other")],
+        );
+
+        Group {
+            name: "All".to_owned(),
+            body: Body::Rows(vec![row("Outer"), opening]),
+            lies: Lies::Ruled,
+        }
+    }
+
+    #[test]
+    fn what_lies_in_a_row_that_opens_is_found_while_it_is_shut_and_tells_which_row_to_open() {
+        let group = one_that_opens(false);
+
+        assert!(group.has_a_row("Inner"));
+        assert_eq!(group.fold_over("Outer").map(|fold| &*fold.key), None);
+        assert_eq!(
+            group.fold_over("Inner").map(|fold| &*fold.key),
+            Some("more")
+        );
+
+        let names: Vec<String> = group.every_row().into_iter().map(|row| row.name).collect();
+
+        assert_eq!(names, ["Outer", "Inner", "Other"]);
+    }
+
+    #[test]
+    fn groups_that_are_only_found_are_not_laid_on_the_page() {
+        let Element::Several(_, without) = laid(vec![one_that_opens(true)]) else {
+            panic!("no parts");
+        };
+        let hidden = Group {
+            lies: Lies::OnlyFound,
+            ..one_that_opens(true)
+        };
+        let Element::Several(_, with) = laid(vec![one_that_opens(true), hidden]) else {
+            panic!("no parts");
+        };
+
+        assert_eq!(without.len(), with.len());
     }
 
     #[test]

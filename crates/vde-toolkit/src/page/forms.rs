@@ -265,9 +265,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 name,
                 about,
                 control,
-                ..
+                before,
             } => (
-                self.room_of_the_control((who, control), name, rect),
+                self.room_of_the_control((who, control), (name, before.is_some()), rect),
                 name.as_str(),
                 about.as_str(),
             ),

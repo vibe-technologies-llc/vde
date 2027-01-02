@@ -15,8 +15,8 @@ use vde_core::{Columns, LetterSpan, Point, Rect, Seen, Size, Turned};
 use vde_text::{Family, Fonts, GlyphId, Shape, Voice, Writing};
 use vde_vk::{Pipelines, Texture};
 use vde_widgets::{
-    DISPLAY_BY_LARGE, HUGE_BY_LARGE, Icon, Lettered, Letters as Metrics, Measure, POINTS_OF_A_CELL,
-    RowFont, Ruler, Size as Written, Wrapping,
+    CLOCK_BY_LARGE, DISPLAY_BY_LARGE, HUGE_BY_LARGE, Icon, Lettered, Letters as Metrics, Measure,
+    OF_A_PICTURE, OF_A_SMALL_PICTURE, POINTS_OF_A_CELL, RowFont, Ruler, Size as Written, Wrapping,
 };
 
 use crate::{
@@ -484,13 +484,17 @@ pub(crate) fn pixels_of(points: f32, scale: f32) -> f32 {
 
 pub(crate) fn voice_of(size: Written, is_bold: bool, scale: f32) -> Voice {
     const LARGE: f32 = 20.0;
+    const PLAIN: f32 = 13.0;
 
     let pixels = match size {
+        Written::OfASmallPicture => PLAIN * OF_A_SMALL_PICTURE,
+        Written::OfAPicture => PLAIN * OF_A_PICTURE,
         Written::Small | Written::Code => 12.0,
-        Written::Plain | Written::Fixed => 13.0,
+        Written::Plain | Written::Fixed => PLAIN,
         Written::Large => LARGE,
         Written::Huge => LARGE * HUGE_BY_LARGE,
         Written::Display => LARGE * DISPLAY_BY_LARGE,
+        Written::Clock => LARGE * CLOCK_BY_LARGE,
     };
     let family = if size.is_fixed() {
         Family::Fixed

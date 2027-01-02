@@ -230,6 +230,13 @@ pub enum Icon {
     Flower,
     Printer,
     Star,
+    Processor,
+    Package,
+    Memory,
+    Envelope,
+    ZipFile,
+    PdfFile,
+    QrCode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

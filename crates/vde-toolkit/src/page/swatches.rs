@@ -94,7 +94,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.light_a_part(who, around, (self.behind, over), around.width / 2.0, touch);
 
         if is_chosen {
-            self.on.border(around, wear.text, around.width / 2.0, thick);
+            self.on
+                .border(around, wear.accent, around.width / 2.0, thick);
         }
 
         circle

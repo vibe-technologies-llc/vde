@@ -520,6 +520,7 @@ fn row_of_a_place(place: &StartPlace, is_on: bool) -> Row {
         name: of_the_row,
         about,
         element,
+        opens,
     } = switched(chosen.clone(), (icon_of_a_place(place), &name), is_on);
     let handle = if is_on {
         in_a_card::sign_of(DOTS, Icon::Grip, Tone::Faint)
@@ -530,6 +531,7 @@ fn row_of_a_place(place: &StartPlace, is_on: bool) -> Row {
     Row {
         name: of_the_row,
         about,
+        opens,
         element: Placed {
             key: format!("row of {chosen}"),
             name,

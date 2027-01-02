@@ -27,7 +27,9 @@ mod plates;
 mod previews;
 mod prompts;
 mod quick;
+mod samples;
 mod sights;
+mod sought;
 mod stepped;
 mod strips;
 mod swatches;
@@ -52,9 +54,9 @@ use vde_render::PlacedCells;
 use vde_theme::Wear;
 use vde_widgets::{
     Answer, Coming, Entrance, Entry, Glider, GrowsFrom, Icon, Ink, Measure, Moving, Number, Rect,
-    SecretField, Size, Sketch, Style, TextField, Tint, Touch, Wrapping, draw_a_touched_sign_before,
-    draw_a_touched_slider, draw_a_touched_switch, draw_bound, draw_field, draw_field_as,
-    draw_secret_field, is_long_line, mixed, named, track_of, wide_while_waiting, width_of_chords,
+    SecretField, Size, Sketch, Style, TextField, Tint, Touch, Wrapping, draw_a_switch_on,
+    draw_a_touched_sign_before, draw_a_touched_slider, draw_bound, draw_field, draw_field_as,
+    draw_secret_field, is_long_line, mixed, named, track_of, wide_while_waiting, width_of_keys,
 };
 use vde_words::common;
 
@@ -118,11 +120,12 @@ const BEFORE_THE_TEXT: f32 = 6.0;
 const RADIUS: f32 = 7.0;
 const GIVES_WAY_FOR: f32 = 0.06;
 const UNDO: f32 = 22.0;
-const SWITCH: (f32, f32) = (42.0, 24.0);
+const SWITCH: (f32, f32) = (34.0, 20.0);
 const WORKING: f32 = 14.0;
 const BEFORE_THE_SWITCH: f32 = 10.0;
 const ICON_OPTION: f32 = 42.0;
 const NARROWEST_DROP: f32 = 150.0;
+const WIDE_SLIDER: f32 = 230.0;
 const LEAD: f32 = 16.0;
 const AFTER_THE_LEAD: f32 = 8.0;
 const WIDEST_DROP: f32 = 300.0;
@@ -481,6 +484,13 @@ enum LiesOn {
     WhatIsOpened,
 }
 
+#[derive(Default)]
+struct SettingWords {
+    is_below: bool,
+    name: Arc<[String]>,
+    about: Arc<[String]>,
+}
+
 struct Pen<'a, 'b, M> {
     on: &'a mut Sketch<'b>,
     small: &'b OnceCell<Measure>,
@@ -515,6 +525,7 @@ struct Pen<'a, 'b, M> {
     link_address: Option<String>,
     leads: Option<Leading<M>>,
     is_dimmed: bool,
+    sought: Option<Rc<[String]>>,
     is_bare: bool,
     is_told_beside: bool,
     tells_facts: bool,
@@ -605,6 +616,83 @@ pub fn draw_a_sign_that_answers(
     });
     on.icon_within(within, side, icon, ink, behind);
     on.entered();
+}
+
+impl SettingWords {
+    fn of<M>(
+        (name, about): (&str, &str),
+        control: &Setting<M>,
+        has_a_sign_before: bool,
+        width: f32,
+        measure: &Measure,
+    ) -> Self {
+        let beside = words_room_beside(control, has_a_sign_before, width, measure);
+        let wide_as = measure.width_of(name);
+
+        let is_below = is_below_its_name((name, wide_as), about, control, (beside, width), measure);
+        let room = if is_below {
+            let before = if has_a_sign_before {
+                measure.of(UNDO)
+            } else {
+                0.0
+            };
+
+            width - before - measure.of(ASIDE)
+        } else {
+            beside
+        };
+
+        let wraps_its_name = !name.is_empty() && wide_as > room;
+        let keeps_its_size = is_below
+            || matches!(
+                control,
+                Setting::Switch { .. }
+                    | Setting::Turning { .. }
+                    | Setting::Told(_)
+                    | Setting::Slider { .. }
+                    | Setting::Drops { .. }
+                    | Setting::Choice { .. }
+                    | Setting::Offers(_)
+                    | Setting::Press { .. }
+                    | Setting::Typed(_)
+            );
+        let wraps_its_about =
+            keeps_its_size && !about.is_empty() && measure.width_in(Size::Small, about) > room;
+
+        let wrapped = |size, text, wraps: bool| {
+            if wraps {
+                measure.wrapped(size, text, room.max(1.0), MOST_LINES)
+            } else {
+                Arc::default()
+            }
+        };
+
+        Self {
+            is_below,
+            name: wrapped(Size::Plain, name, wraps_its_name),
+            about: wrapped(Size::Small, about, wraps_its_about),
+        }
+    }
+
+    fn of_a_row<M>(element: &Element<M>, width: f32, measure: &Measure) -> Self {
+        match element.bare() {
+            Element::Setting {
+                name,
+                about,
+                control,
+                before,
+            } => Self::of((name, about), control, before.is_some(), width, measure),
+            _ => Self::default(),
+        }
+    }
+
+    fn taller_for_the_name(&self, measure: &Measure) -> f32 {
+        self.name.len().saturating_sub(1) as f32 * line_height(Size::Plain, measure).round()
+    }
+
+    fn taller_for_the_about(&self, measure: &Measure) -> f32 {
+        self.about.len().saturating_sub(1) as f32 * tall_of_a_further_line(measure)
+    }
 }
 
 impl<M> Widening<M> {
@@ -799,6 +887,7 @@ impl<M: Clone + 'static> Page<M> {
             link_address: None,
             leads: None,
             is_dimmed: false,
+            sought: None,
             is_bare: false,
             is_told_beside: false,
             tells_facts: false,
@@ -1189,6 +1278,15 @@ impl<M: Clone + 'static> Page<M> {
             (None, _) => reach(|at| at.0) > reach(|at| at.1),
         };
 
+        if let Some(line) = height_of_a_line(among, &self.targets, &others) {
+            return others
+                .iter()
+                .filter(|(other_x, other_y)| {
+                    other_y + line / 2.0 < y || (other_y - y).abs() <= line / 2.0 && *other_x < x
+                })
+                .count();
+        }
+
         others
             .iter()
             .filter(|(other_x, other_y)| {
@@ -1456,6 +1554,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             Element::Spot(spot) => self.draw_a_spot(spot, rect, who),
             Element::Shown(shown) => self.draw_what_is_shown(shown, rect, who),
+            Element::Sample(sample) => self.draw_a_sample(sample, rect, who),
             Element::Sight(sight) => self.draw_a_sight(sight, rect, who),
             Element::Plate(plate) => self.draw_a_plate(plate, rect, who),
             Element::Link(text, means) => self.draw_a_link(text, means, rect, who),
@@ -1698,7 +1797,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
                 self.draw(inner, rect, who);
 
-                if let Some(target) = self.targets.last_mut().filter(|target| target.who == who) {
+                if let Some(target) = self
+                    .targets
+                    .iter_mut()
+                    .rev()
+                    .find(|target| target.who == who)
+                {
                     target.shuffled = Some(said.clone());
                 }
             }
@@ -1868,6 +1972,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
                 self.draw(inner, rect, who);
                 self.is_dimmed = outer;
+            }
+
+            Element::Sought(words, inner) => {
+                let outer = self.sought.replace(Rc::clone(words));
+
+                self.draw(inner, rect, who);
+                self.sought = outer;
             }
 
             Element::Gliding(key, inner) => {
@@ -3334,7 +3445,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         rect: Rect,
         who: u64,
     ) {
-        let is_below = is_below_its_name(
+        let SettingWords {
+            is_below,
+            name: name_lines,
+            about: lines,
+        } = SettingWords::of(
             (name, about),
             control,
             before.is_some(),
@@ -3349,11 +3464,22 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 ..rect
             };
 
-            let at = Rect::new(rect.x, top.round(), wide.min(rect.width), tall);
+            let before = if is_told_as_a_word(control) {
+                self.on.of(ASIDE)
+            } else {
+                0.0
+            };
+
+            let at = Rect::new(
+                rect.x - before,
+                top.round(),
+                wide.min(rect.width + 2.0 * before),
+                tall,
+            );
 
             (told, at, rect.right())
         } else {
-            let at = self.room_of_the_control((who, control), name, rect);
+            let at = self.room_of_the_control((who, control), (name, before.is_some()), rect);
 
             (rect, at, at.x)
         };
@@ -3375,21 +3501,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             (sign, pressed)
         });
-
-        let name_lines = lines_of_a_name(
-            (name, about),
-            control,
-            before.is_some(),
-            rect.width,
-            self.on.measure,
-        );
-        let lines = lines_of_an_about(
-            (name, about),
-            control,
-            before.is_some(),
-            rect.width,
-            self.on.measure,
-        );
 
         self.draw_told(
             (name, &name_lines, about, &lines),
@@ -3418,7 +3529,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     fn room_of_the_control(
         &self,
         (who, control): (u64, &Setting<M>),
-        name: &str,
+        (name, has_a_sign_before): (&str, bool),
         rect: Rect,
     ) -> Rect {
         let measure = self.on.measure;
@@ -3431,7 +3542,16 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             wanted = wanted.max(wide_while_waiting(measure));
         }
 
+        let is_a_word = is_told_as_a_word(control);
+        let beyond = if is_a_word && !name.is_empty() {
+            self.on.of(ASIDE)
+        } else {
+            0.0
+        };
+
         let room = match control {
+            Setting::Slider { .. } => wide_of_a_slider(rect.width, measure),
+
             Setting::Said(_) | Setting::Typed(_) if !name.is_empty() => {
                 let taken = self.on.measure.width_of(name).ceil() + self.on.of(ASIDE);
 
@@ -3441,8 +3561,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Setting::Drops { .. } | Setting::Choice { .. } | Setting::Offers(_)
                 if !name.is_empty() =>
             {
-                let beside = self.on.of(ASIDE + UNDO + BEFORE_THE_TEXT);
-                let taken = self.on.measure.width_of(name).ceil() + beside;
+                let before = if has_a_sign_before {
+                    self.on.of(UNDO + BEFORE_THE_TEXT)
+                } else {
+                    0.0
+                };
+                let taken = self.on.measure.width_of(name).ceil() + before;
 
                 (rect.width - taken).max(self.on.of(NARROWEST_DROP).min(rect.width))
             }
@@ -3450,22 +3574,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             _ => rect.width,
         };
 
-        let is_filled = matches!(control, Setting::Drops { .. }) && name.is_empty();
-        let is_a_word = matches!(
-            control,
-            Setting::Drops { .. } | Setting::Choice { .. } | Setting::Offers(_)
-        );
+        let is_filled = name.is_empty()
+            && matches!(control, Setting::Drops { drops, .. } if !matches!(drops, Drops::Word(_)));
         let wide = if is_filled { room } else { wanted.min(room) };
         let tall = if is_filled && self.lies_in_a_card() {
             rect.height
         } else {
             tall
-        };
-
-        let beyond = if is_a_word && !name.is_empty() {
-            self.on.of(ASIDE)
-        } else {
-            0.0
         };
 
         Rect::new(
@@ -3514,12 +3629,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             }
 
             Setting::Choice { options, chosen } => {
-                self.draw_what_drops(
-                    (Lead::Nothing, chosen_of(options, *chosen)),
-                    !is_below,
-                    at,
-                    who,
-                );
+                self.draw_what_drops((Lead::Nothing, chosen_of(options, *chosen)), true, at, who);
                 (at, Deed::Offer(offers_of_a_choice(options, *chosen)))
             }
 
@@ -3572,17 +3682,29 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 let (lead, drops) = match drops {
                     Drops::Led(pen, drops) => (Lead::Drawn(pen), &**drops),
                     Drops::Dotted(dot, _) => (Lead::Dot(*dot), drops),
-                    Drops::Menu(_) | Drops::Leaf(_) => (Lead::Nothing, drops),
+                    Drops::Menu(_) | Drops::Leaf(_) | Drops::Word(_) => (Lead::Nothing, drops),
+                };
+                let is_a_word = matches!(drops, Drops::Word(_));
+                let at = if is_a_word {
+                    let around = self.on.of(ASIDE);
+
+                    Rect {
+                        x: at.x - around,
+                        width: at.width + 2.0 * around,
+                        ..at
+                    }
+                } else {
+                    at
                 };
 
-                self.draw_what_drops((lead, text), !name.is_empty() && !is_below, at, who);
+                self.draw_what_drops((lead, text), is_a_word || !name.is_empty(), at, who);
 
-                if let Drops::Menu(menu) | Drops::Dotted(_, menu) = drops {
+                if let Drops::Menu(menu) | Drops::Dotted(_, menu) | Drops::Word(menu) = drops {
                     self.target(who, at, Deed::OpenTheMenu, Some(menu.clone()));
                 }
 
                 match drops {
-                    Drops::Menu(_) | Drops::Dotted(..) | Drops::Led(..) => {
+                    Drops::Menu(_) | Drops::Dotted(..) | Drops::Led(..) | Drops::Word(_) => {
                         (Rect::default(), Deed::Nothing)
                     }
 
@@ -3753,7 +3875,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     fn draw_the_switch(&mut self, who: u64, is_on: bool, at: Rect, reached: Rect) {
         let touch = self.touch_of(who, reached);
 
-        draw_a_touched_switch(&who.to_string(), is_on, at, touch, self.on);
+        draw_a_switch_on(self.behind, (&who.to_string(), is_on), at, touch, self.on);
     }
 
     fn draw_what_works_before(&mut self, at: Rect) -> f32 {
@@ -3838,7 +3960,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             );
 
             if name_lines.is_empty() {
-                self.on.left(row, name, ink);
+                self.write_a_name(row, name, ink);
                 return;
             }
 
@@ -3852,7 +3974,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     ..row
                 };
 
-                self.on.left(at, line, ink);
+                self.write_a_name(at, line, ink);
             }
 
             return;
@@ -3870,7 +3992,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let name_ink = Ink::of(wear.text, self.behind);
 
         if name_lines.is_empty() {
-            self.on.left(
+            self.write_a_name(
                 Rect {
                     y: row.y + nearer,
                     height: half,
@@ -3887,7 +4009,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     ..row
                 };
 
-                self.on.left(at, line, name_ink);
+                self.write_a_name(at, line, name_ink);
             }
         }
 
@@ -3908,7 +4030,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 ..first
             };
 
-            self.on.left(at, line, ink);
+            self.write_a_name(at, line, ink);
         }
     }
 
@@ -4044,7 +4166,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let ink = Ink::of(self.colour_of(words.tone), behind).bold_if(words.is_bold);
         let faint = Ink::of(self.on.wear.faint, behind).small();
 
-        let taken = self.on.left(line, &words.name, ink);
+        let taken = self.write_a_name(line, &words.name, ink);
         let left = taken + self.on.of(BETWEEN);
 
         if !words.beside.is_empty() && left < rect.width {
@@ -4498,7 +4620,7 @@ fn tall_of_its_letters<M>(element: &Element<M>, measure: &Measure) -> f32 {
             measure.plain.height + measure.small.height
         }
 
-        Element::Several(Way::Across | Way::Fitted | Way::Beside, all) => all
+        Element::Several(Way::Across | Way::Fitted | Way::Beside | Way::Apart(_), all) => all
             .iter()
             .map(|one| tall_of_its_letters(one, measure))
             .fold(0.0, f32::max),
@@ -4578,14 +4700,26 @@ fn size_of_a_word<M>(offers: &Offers<M>, measure: &Measure) -> (f32, f32) {
     )
 }
 
+fn wide_of_a_slider(width: f32, measure: &Measure) -> f32 {
+    const LEAST: f32 = 150.0;
+
+    (width / 2.0)
+        .round()
+        .clamp(measure.of(LEAST), measure.of(WIDE_SLIDER))
+}
+
 fn words_room_beside<M>(
     control: &Setting<M>,
     has_a_sign_before: bool,
     width: f32,
     measure: &Measure,
 ) -> f32 {
-    let wanted = size_of(control, measure).0;
-    let beyond = if matches!(control, Setting::Drops { .. } | Setting::Choice { .. }) {
+    let wanted = match control {
+        Setting::Slider { .. } => wide_of_a_slider(width, measure),
+        Setting::Offers(offers) => size_of_a_word(offers, measure).0,
+        _ => size_of(control, measure).0,
+    };
+    let beyond = if is_told_as_a_word(control) {
         measure.of(ASIDE)
     } else {
         0.0
@@ -4600,10 +4734,10 @@ fn words_room_beside<M>(
 }
 
 fn is_below_its_name<M>(
-    (name, about): (&str, &str),
+    (name, wide_as): (&str, f32),
+    about: &str,
     control: &Setting<M>,
-    has_a_sign_before: bool,
-    width: f32,
+    (room, width): (f32, f32),
     measure: &Measure,
 ) -> bool {
     if name.is_empty()
@@ -4617,151 +4751,42 @@ fn is_below_its_name<M>(
 
     if matches!(control, Setting::Several { .. } | Setting::Colours { .. }) {
         let least = size_of(control, measure).0;
-        let told = measure
-            .width_of(name)
-            .max(measure.width_in(Size::Small, about));
+        let told = wide_as.max(measure.width_in(Size::Small, about));
         let beside = told.ceil() + measure.of(ASIDE + UNDO + BEFORE_THE_TEXT);
 
         return least + beside > width;
     }
 
-    let room = words_room_beside(control, has_a_sign_before, width, measure);
-
-    if measure.width_of(name).ceil() > room {
+    if wide_as.ceil() > room {
         return true;
     }
 
     !about.is_empty() && measure.wrapped(Size::Small, about, room.max(1.0), 3).len() > 2
 }
 
-fn room_for_words<M>(
-    (name, about): (&str, &str),
-    control: &Setting<M>,
-    has_a_sign_before: bool,
-    width: f32,
-    measure: &Measure,
-) -> (bool, f32) {
-    let is_below = is_below_its_name((name, about), control, has_a_sign_before, width, measure);
-    let before = if has_a_sign_before {
-        if is_below {
-            measure.of(UNDO)
-        } else {
-            measure.of(UNDO + BEFORE_THE_TEXT)
-        }
-    } else {
-        0.0
-    };
-
-    let room = if is_below {
-        width - before - measure.of(ASIDE)
-    } else {
-        words_room_beside(control, has_a_sign_before, width, measure)
-    };
-
-    (is_below, room)
-}
-
-fn lines_of_a_name<M>(
-    (name, about): (&str, &str),
-    control: &Setting<M>,
-    has_a_sign_before: bool,
-    width: f32,
-    measure: &Measure,
-) -> Arc<[String]> {
-    if name.is_empty() {
-        return Arc::default();
-    }
-
-    let (_, room) = room_for_words((name, about), control, has_a_sign_before, width, measure);
-
-    if measure.width_of(name) <= room {
-        return Arc::default();
-    }
-
-    measure.wrapped(Size::Plain, name, room.max(1.0), MOST_LINES)
-}
-
-fn lines_of_an_about<M>(
-    (name, about): (&str, &str),
-    control: &Setting<M>,
-    has_a_sign_before: bool,
-    width: f32,
-    measure: &Measure,
-) -> Arc<[String]> {
-    if about.is_empty() {
-        return Arc::default();
-    }
-
-    let (is_below, room) =
-        room_for_words((name, about), control, has_a_sign_before, width, measure);
-
-    let keeps_its_size = is_below
-        || matches!(
-            control,
-            Setting::Switch { .. }
-                | Setting::Turning { .. }
-                | Setting::Told(_)
-                | Setting::Slider { .. }
-                | Setting::Drops { .. }
-                | Setting::Choice { .. }
-                | Setting::Offers(_)
-                | Setting::Press { .. }
-                | Setting::Typed(_)
-        );
-
-    if !keeps_its_size {
-        return Arc::default();
-    }
-
-    if measure.width_in(Size::Small, about) <= room {
-        return Arc::default();
-    }
-
-    measure.wrapped(Size::Small, about, room.max(1.0), MOST_LINES)
-}
-
 fn tall_of_a_further_line(measure: &Measure) -> f32 {
     line_height(Size::Small, measure).round()
 }
 
-fn is_a_row_with_its_control_below<M>(element: &Element<M>, width: f32, measure: &Measure) -> bool {
-    matches!(
-        element.bare(),
-        Element::Setting { name, about, control, before }
-            if is_below_its_name((name, about), control, before.is_some(), width, measure)
-    )
-}
+fn height_of_a_line<M>(
+    among: Option<Among>,
+    targets: &[Target<M>],
+    middles: &[(f32, f32)],
+) -> Option<f32> {
+    let line = targets
+        .iter()
+        .filter(|target| target.shuffled.is_some())
+        .map(|target| target.rect.height)
+        .fold(0.0, f32::max);
+    let shares_a_line =
+        |one: &(f32, f32), other: &(f32, f32)| (one.1 - other.1).abs() <= line / 2.0;
+    let pairs = || middles.iter().zip(middles.iter().skip(1));
 
-fn taller_for_a_name<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
-    let Element::Setting {
-        name,
-        about,
-        control,
-        before,
-    } = element.bare()
-    else {
-        return 0.0;
-    };
+    let flows = among.is_none()
+        && pairs().any(|(one, other)| shares_a_line(one, other))
+        && pairs().any(|(one, other)| !shares_a_line(one, other));
 
-    let lines = lines_of_a_name((name, about), control, before.is_some(), width, measure).len();
-
-    lines.saturating_sub(1) as f32 * line_height(Size::Plain, measure).round()
-}
-
-fn taller_for_an_about<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
-    let Element::Setting {
-        name,
-        about,
-        control,
-        before,
-    } = element.bare()
-    else {
-        return 0.0;
-    };
-
-    let lines = lines_of_an_about((name, about), control, before.is_some(), width, measure).len();
-
-    lines.saturating_sub(1) as f32 * tall_of_a_further_line(measure)
+    flows.then_some(line)
 }
 
 fn size_below<M>(control: &Setting<M>, width: f32, measure: &Measure) -> (f32, f32) {
@@ -4777,8 +4802,17 @@ fn size_below<M>(control: &Setting<M>, width: f32, measure: &Measure) -> (f32, f
             (wide, lines as f32 * size_of(control, measure).1)
         }
 
+        Setting::Offers(offers) => size_of_a_word(offers, measure),
+        _ if is_told_as_a_word(control) => size_of(control, measure),
         _ => (width, size_of(control, measure).1),
     }
+}
+
+const fn is_told_as_a_word<M>(control: &Setting<M>) -> bool {
+    matches!(
+        control,
+        Setting::Drops { .. } | Setting::Choice { .. } | Setting::Offers(_)
+    )
 }
 
 fn chosen_of<M>(options: &[(String, M)], chosen: Option<usize>) -> &str {
@@ -4798,7 +4832,7 @@ fn size_of<M>(control: &Setting<M>, measure: &Measure) -> (f32, f32) {
             measure.of(SWITCH.1),
         ),
 
-        Setting::Slider { .. } => (measure.of(230.0), tall),
+        Setting::Slider { .. } => (measure.of(WIDE_SLIDER), tall),
 
         Setting::Choice { options, chosen } => {
             let text = chosen_of(options, *chosen);
@@ -4823,18 +4857,20 @@ fn size_of<M>(control: &Setting<M>, measure: &Measure) -> (f32, f32) {
         Setting::Drops { text, drops } => {
             let lead = match drops {
                 Drops::Led(..) => measure.of(LEAD + AFTER_THE_LEAD),
-                Drops::Menu(_) | Drops::Dotted(..) | Drops::Leaf(_) => 0.0,
+                Drops::Dotted(..) => measure.of(framed::DOT + framed::AFTER_THE_DOT),
+                Drops::Menu(_) | Drops::Leaf(_) => 0.0,
+                Drops::Word(_) => -measure.of(2.0 * ASIDE),
             };
 
             (framed::wide_of_what_drops(text, lead, measure), tall)
         }
 
-        Setting::Press { text, .. } => (measure.width_of(text) + 2.0 * measure.of(16.0), tall),
+        Setting::Press { text, .. } => (measure.width_of(text) + 2.0 * measure.of(12.0), tall),
         Setting::Typed(_) => (measure.of(WIDEST_DROP), tall),
 
         Setting::Chords { chords, .. } => {
             let chords: Vec<String> = chords.iter().map(ToString::to_string).collect();
-            let wanted = width_of_chords(&chords, measure) + measure.of(2.0 * AROUND_THE_KEYS);
+            let wanted = width_of_keys(&chords, measure) + measure.of(2.0 * AROUND_THE_KEYS);
 
             (wanted.max(measure.of(NARROWEST_CHORDS)), tall)
         }
@@ -4866,6 +4902,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::ChosenByItsMenu(_, inner)
         | Element::Zooms(_, inner)
         | Element::Dimmed(inner)
+        | Element::Sought(_, inner)
         | Element::AboutBeside(inner)
         | Element::Gliding(_, inner)
         | Element::Bare(inner)
@@ -5035,6 +5072,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Switcher(..)
         | Element::Spot(_)
         | Element::Shown(_)
+        | Element::Sample(_)
         | Element::Sight(_)
         | Element::Plate(_)
         | Element::Canvas(_)
@@ -5115,6 +5153,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         | Element::ChosenByItsMenu(_, inner)
         | Element::Zooms(_, inner)
         | Element::Dimmed(inner)
+        | Element::Sought(_, inner)
         | Element::AboutBeside(inner)
         | Element::Gliding(_, inner)
         | Element::Bare(inner)
@@ -5195,6 +5234,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Offering { .. } => tall_of_a_told_row(row(TOLD_ROW), measure),
         Element::Spot(spot) => framed::tall_of_a_spot(spot, measure),
         Element::Shown(shown) => framed::tall_of_what_is_shown(shown, measure),
+        Element::Sample(sample) => samples::tall_of_a_sample(sample, measure),
         Element::Sight(_) => sights::tall_of_a_sight(width, measure),
         Element::Plate(_) => plates::tall_of_a_plate(measure),
         Element::Link(..) => plates::tall_of_a_link(measure),
@@ -5231,11 +5271,11 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
                 usual
             };
 
-            let beside = base
-                + taller_for_a_name(inner, width, measure)
-                + taller_for_an_about(inner, width, measure);
+            let words = SettingWords::of_a_row(inner, width, measure);
+            let beside =
+                base + words.taller_for_the_name(measure) + words.taller_for_the_about(measure);
 
-            if is_a_row_with_its_control_below(inner, width, measure) {
+            if words.is_below {
                 beside.max(tall(inner, width, measure))
             } else {
                 beside
@@ -5282,34 +5322,30 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
             name,
             about,
             control,
-            before,
-        } if is_below_its_name((name, about), control, before.is_some(), width, measure) => {
-            let words = if about.is_empty()
-                && !matches!(control, Setting::Several { .. } | Setting::Colours { .. })
-            {
-                row(ROW) + taller_for_a_name(element, width, measure)
-            } else {
+            ..
+        } => {
+            let words = SettingWords::of_a_row(element, width, measure);
+            let taller = words.taller_for_the_name(measure);
+
+            let told = || {
                 tall_of_a_told_row(row(TOLD_ROW), measure)
-                    + taller_for_a_name(element, width, measure)
-                    + taller_for_an_about(element, width, measure)
+                    + taller
+                    + words.taller_for_the_about(measure)
             };
 
-            words + size_below(control, width, measure).1 + measure.of(BEFORE_THE_TEXT)
-        }
+            if words.is_below {
+                let is_plain = about.is_empty()
+                    && !matches!(control, Setting::Several { .. } | Setting::Colours { .. });
+                let above = if is_plain { row(ROW) + taller } else { told() };
 
-        Element::Setting {
-            name,
-            about,
-            control,
-            ..
-        } if about.is_empty() && !(name.is_empty() && matches!(control, Setting::Offers(_))) => {
-            row(ROW) + taller_for_a_name(element, width, measure)
-        }
-
-        Element::Setting { .. } => {
-            tall_of_a_told_row(row(TOLD_ROW), measure)
-                + taller_for_a_name(element, width, measure)
-                + taller_for_an_about(element, width, measure)
+                above + size_below(control, width, measure).1 + measure.of(BEFORE_THE_TEXT)
+            } else if about.is_empty()
+                && !(name.is_empty() && matches!(control, Setting::Offers(_)))
+            {
+                row(ROW) + taller
+            } else {
+                told()
+            }
         }
 
         Element::Filling(_) => 0.0,
@@ -6317,7 +6353,7 @@ mod tests {
     }
 
     #[test]
-    fn folded_rows_lie_in_one_card_and_the_open_one_parts_it() {
+    fn folded_rows_lie_in_one_card_and_the_open_one_keeps_its_place_in_it() {
         let closed = said_by(&page(&folding(None), 0.0));
         let open = said_by(&page(&folding(Some(1)), 0.0));
         let tops = |said: &[(u8, Rect)]| {
@@ -6328,15 +6364,20 @@ mod tests {
         };
         let row = closed[0].1.height;
 
-        assert_eq!(tops(&closed), [(0, 0.0), (1, row), (2, 2.0 * row)]);
+        let around = 5.0;
 
-        let apart = 8.0;
+        assert_eq!(
+            tops(&closed),
+            [(0, around), (1, around + row), (2, around + 2.0 * row)]
+        );
+
+        let foot = 8.0;
         let below = open.iter().find(|(means, _)| *means == 2).unwrap().1.y;
         let switch = open.iter().find(|(means, _)| *means == 9).unwrap().1;
 
-        assert_eq!(tops(&open)[1], (1, row + apart));
-        assert!(switch.y > VIEW.y + 2.0 * row + apart);
-        assert!(below >= switch.bottom() + apart);
+        assert_eq!(tops(&open)[1], (1, around + row));
+        assert!(switch.y > VIEW.y + 2.0 * row + around);
+        assert!(below >= switch.bottom() + foot);
     }
 
     #[test]
@@ -7085,11 +7126,19 @@ mod tests {
                         control.y > measure.plain.height,
                         "{label} at narrow width {width}: expected control below words, got {control:?}"
                     );
-                    assert!(
-                        (control.width - width).abs() <= 1.0,
-                        "{label} at narrow width {width}: expected full width {width}, got {}",
-                        control.width
-                    );
+
+                    if label == "choice" {
+                        assert!(
+                            control.x <= 0.0 && control.width < width,
+                            "{label} at narrow width {width}: expected a word below the name, got {control:?}"
+                        );
+                    } else {
+                        assert!(
+                            (control.width - width).abs() <= 1.0,
+                            "{label} at narrow width {width}: expected full width {width}, got {}",
+                            control.width
+                        );
+                    }
                 }
 
                 if width >= 760.0 {

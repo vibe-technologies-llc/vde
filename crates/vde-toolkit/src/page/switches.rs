@@ -26,7 +26,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         rect: Rect,
         who: u64,
     ) {
-        const A_STRIP_IS_WIDER_BY: f32 = 1.3;
+        const A_STRIP_IS_WIDER_BY: f32 = 1.05;
 
         let wear = *self.on.wear;
         let thin = self.on.thin();
@@ -171,6 +171,28 @@ pub fn wide_of_pages<'a>(names: impl Iterator<Item = &'a str>, measure: &Measure
     widths.iter().sum::<f32>() + between
 }
 
+fn shared_out(widths: Vec<f32>, room: f32) -> Vec<f32> {
+    let mut sorted = widths.clone();
+
+    sorted.sort_by(f32::total_cmp);
+
+    let mut left = room;
+    let mut most = f32::MAX;
+
+    for (place, width) in sorted.iter().enumerate() {
+        let share = left / (sorted.len() - place) as f32;
+
+        if *width > share {
+            most = share.floor().max(1.0);
+            break;
+        }
+
+        left -= width;
+    }
+
+    widths.into_iter().map(|width| width.min(most)).collect()
+}
+
 fn laid(names: &[&str], within: Rect, measure: &Measure) -> Laid {
     let widths = widths_of(names.iter().copied(), measure);
     let gaps = widths.len().saturating_sub(1).max(1) as f32;
@@ -179,22 +201,12 @@ fn laid(names: &[&str], within: Rect, measure: &Measure) -> Laid {
         .min(measure.of(BETWEEN_WORDS))
         .floor();
 
-    if between < measure.of(LEAST_BETWEEN_WORDS) && widths.len() > 1 {
-        let parts = options_in(names.len(), within);
-        let words = parts
-            .iter()
-            .map(|part| {
-                let apart = measure.of(LEAST_BETWEEN_WORDS);
-
-                Rect {
-                    width: (part.width - apart).max(0.0),
-                    ..*part
-                }
-            })
-            .collect();
-
-        return Laid { words, parts };
-    }
+    let least = measure.of(LEAST_BETWEEN_WORDS);
+    let (widths, between) = if between < least && widths.len() > 1 {
+        (shared_out(widths, within.width - least * gaps), least)
+    } else {
+        (widths, between)
+    };
 
     let mut left = within.x;
 

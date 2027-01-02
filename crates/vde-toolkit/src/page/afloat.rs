@@ -2,7 +2,10 @@ use vde_core::Rgb;
 use vde_widgets::{Coming, Entrance, Rect, named};
 
 use super::{Deed, Pen, tall, tools::wide_of_a_bar_within, wide};
-use crate::element::{Afloat, Element};
+use crate::{
+    element::{Afloat, Element, Ground},
+    in_a_card::PLAINLY,
+};
 
 const AROUND: f32 = 6.0;
 const RADIUS: f32 = 11.0;
@@ -27,6 +30,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let is_its_own_card = match afloat.inner.bare() {
             Element::Bar(_) | Element::Zoom(_) | Element::Floating(..) => true,
             Element::AtMost(_, inner) => matches!(inner.bare(), Element::Editor(_)),
+            Element::Area(area) => area.ground == Ground::Button || area.key == PLAINLY,
             _ => false,
         };
         let around = if is_its_own_card {

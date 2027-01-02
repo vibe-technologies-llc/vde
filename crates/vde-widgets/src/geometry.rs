@@ -7,6 +7,9 @@ use crate::shape::Lettered;
 
 pub const HUGE_BY_LARGE: f32 = 3.6;
 pub const DISPLAY_BY_LARGE: f32 = 2.4;
+pub const CLOCK_BY_LARGE: f32 = 1.85;
+pub const OF_A_PICTURE: f32 = 10.5 / 13.0;
+pub const OF_A_SMALL_PICTURE: f32 = 7.3 / 13.0;
 pub const POINTS_OF_A_CELL: f32 = 9.75;
 const LOST_BY_ROUNDING: f32 = 1.1;
 
@@ -89,12 +92,15 @@ impl Rect {
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 pub enum Size {
+    OfASmallPicture,
+    OfAPicture,
     Small,
     #[default]
     Plain,
     Large,
     Huge,
     Display,
+    Clock,
     Fixed,
     Code,
 }
@@ -336,11 +342,14 @@ impl Measure {
 
     pub fn letters(&self, size: Size) -> Letters {
         match size {
+            Size::OfASmallPicture => self.plain.larger(OF_A_SMALL_PICTURE),
+            Size::OfAPicture => self.plain.larger(OF_A_PICTURE),
             Size::Small => self.small,
             Size::Plain => self.plain,
             Size::Large => self.large,
             Size::Huge => self.large.larger(HUGE_BY_LARGE),
             Size::Display => self.large.larger(DISPLAY_BY_LARGE),
+            Size::Clock => self.large.larger(CLOCK_BY_LARGE),
             Size::Fixed => self.fixed,
             Size::Code => self.code,
         }

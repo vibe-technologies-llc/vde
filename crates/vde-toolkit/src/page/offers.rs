@@ -277,7 +277,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let wear = *self.on.wear;
         let half = (rect.height / 2.0).round();
         let nearer = self.on.of(3.0);
-        let at = self.room_of_the_control((who, control), "", rect);
+        let at = self.room_of_the_control((who, control), ("", false), rect);
 
         self.on.left(
             Rect {

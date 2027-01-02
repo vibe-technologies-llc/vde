@@ -40,10 +40,26 @@ const WRITTEN_AS: [(&str, Said); 26] = [
     ("previous", words::key_previous),
     ("record", words::key_record),
 ];
-const ASIDE: f32 = 5.0;
-const GAP: f32 = 2.0;
-const BETWEEN: f32 = 6.0;
-const TALL: f32 = 18.0;
+const AMONG_WORDS: Cap = Cap {
+    aside: 5.0,
+    gap: 2.0,
+    between: 6.0,
+    tall: 18.0,
+};
+const OF_A_SETTING: Cap = Cap {
+    aside: 7.0,
+    gap: 4.0,
+    between: 10.0,
+    tall: 24.0,
+};
+
+#[derive(Clone, Copy)]
+struct Cap {
+    aside: f32,
+    gap: f32,
+    between: f32,
+    tall: f32,
+}
 
 fn keys_of(chord: &str) -> impl Iterator<Item = Cow<'_, str>> {
     chord.split('+').map(|key| {
@@ -78,25 +94,33 @@ fn capped(key: &str) -> String {
     first.chain(letters).collect()
 }
 
-fn width_of_a_key(key: &str, measure: &Measure) -> f32 {
-    (measure.width_in(Size::Small, key) + 2.0 * measure.of(ASIDE)).max(measure.of(TALL))
+fn width_of_a_key(key: &str, cap: Cap, measure: &Measure) -> f32 {
+    (measure.width_in(Size::Small, key) + 2.0 * measure.of(cap.aside)).max(measure.of(cap.tall))
 }
 
-pub fn width_of_a_chord(chord: &str, measure: &Measure) -> f32 {
+fn wide_as(cap: Cap, chord: &str, measure: &Measure) -> f32 {
     let keys: Vec<f32> = keys_of(chord)
-        .map(|key| width_of_a_key(&key, measure))
+        .map(|key| width_of_a_key(&key, cap, measure))
         .collect();
 
-    keys.iter().sum::<f32>() + measure.of(GAP) * keys.len().saturating_sub(1) as f32
+    keys.iter().sum::<f32>() + measure.of(cap.gap) * keys.len().saturating_sub(1) as f32
 }
 
 pub fn width_of_chords<S: AsRef<str>>(chords: &[S], measure: &Measure) -> f32 {
+    all_wide_as(AMONG_WORDS, chords, measure)
+}
+
+pub fn width_of_keys<S: AsRef<str>>(chords: &[S], measure: &Measure) -> f32 {
+    all_wide_as(OF_A_SETTING, chords, measure)
+}
+
+fn all_wide_as<S: AsRef<str>>(cap: Cap, chords: &[S], measure: &Measure) -> f32 {
     let widths: Vec<f32> = chords
         .iter()
-        .map(|chord| width_of_a_chord(chord.as_ref(), measure))
+        .map(|chord| wide_as(cap, chord.as_ref(), measure))
         .collect();
 
-    widths.iter().sum::<f32>() + measure.of(BETWEEN) * widths.len().saturating_sub(1) as f32
+    widths.iter().sum::<f32>() + measure.of(cap.between) * widths.len().saturating_sub(1) as f32
 }
 
 pub fn draw_chords<S: AsRef<str>>(
@@ -106,22 +130,42 @@ pub fn draw_chords<S: AsRef<str>>(
     radius: f32,
     on: &mut Sketch<'_>,
 ) {
-    let tall = on.of(TALL).max(on.measure.small.height);
+    draw_as(AMONG_WORDS, chords, within, (behind, radius), on);
+}
+
+pub fn draw_keys<S: AsRef<str>>(
+    chords: &[S],
+    within: Rect,
+    behind: vde_core::Rgb,
+    radius: f32,
+    on: &mut Sketch<'_>,
+) {
+    draw_as(OF_A_SETTING, chords, within, (behind, radius), on);
+}
+
+fn draw_as<S: AsRef<str>>(
+    cap: Cap,
+    chords: &[S],
+    within: Rect,
+    (behind, radius): (vde_core::Rgb, f32),
+    on: &mut Sketch<'_>,
+) {
+    let tall = on.of(cap.tall).max(on.measure.small.height);
     let top = (within.y + (within.height - tall) / 2.0).round();
 
-    let mut left = within.right() - width_of_chords(chords, on.measure);
+    let mut left = within.right() - all_wide_as(cap, chords, on.measure);
 
     for chord in chords {
         for key in keys_of(chord.as_ref()) {
-            let width = width_of_a_key(&key, on.measure);
+            let width = width_of_a_key(&key, cap, on.measure);
             let rect = Rect::new(left.round(), top, width, tall);
 
             on.fill(rect, behind, radius);
             on.middle(rect, &key, Ink::of(on.wear.text, behind).small());
-            left += width + on.of(GAP);
+            left += width + on.of(cap.gap);
         }
 
-        left += on.of(BETWEEN - GAP);
+        left += on.of(cap.between - cap.gap);
     }
 }
 

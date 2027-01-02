@@ -1,4 +1,5 @@
 use vde_core::Rgb;
+use vde_theme::contrast;
 
 use super::{
     Doing, Hit,
@@ -7,7 +8,7 @@ use super::{
 };
 use crate::{
     Along, Glider, Icon, Ink, Measure, Moving, Rect, Size, Sketch, TextField, Tint, Wear,
-    draw_chords, draw_field, mixed, named, words,
+    draw_field, draw_keys, mixed, named, words,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -168,6 +169,17 @@ pub fn track_of(rect: Rect, measure: &Measure) -> Rect {
         (rect.width - told).max(1.0),
         tall,
     )
+}
+
+pub fn track_at_rest(ground: Rgb, wear: &Wear) -> Rgb {
+    const SEEN: f32 = 0.1;
+    const CLEARLY_APART: f32 = 3.0;
+
+    if contrast(wear.off, wear.raised) >= CLEARLY_APART {
+        wear.off
+    } else {
+        mixed(ground, wear.text, SEEN)
+    }
 }
 
 fn thumb_of(key: &str) -> Glider {
@@ -576,11 +588,11 @@ pub fn draw_bound(
         return;
     }
 
-    draw_chords(
+    draw_keys(
         chords,
         padded(rect, on.of(4.0)),
         wear.lifted,
-        on.of(4.0),
+        on.of(5.0),
         on,
     );
 }
@@ -592,6 +604,18 @@ pub fn draw_switch(key: &str, is_on: bool, rect: Rect, on: &mut Sketch<'_>) {
 pub fn draw_a_touched_switch(
     key: &str,
     is_on: bool,
+    rect: Rect,
+    touch: Touch,
+    on: &mut Sketch<'_>,
+) {
+    let ground = on.wear.raised;
+
+    draw_a_switch_on(ground, (key, is_on), rect, touch, on);
+}
+
+pub fn draw_a_switch_on(
+    ground: Rgb,
+    (key, is_on): (&str, bool),
     rect: Rect,
     touch: Touch,
     on: &mut Sketch<'_>,
@@ -608,7 +632,12 @@ pub fn draw_a_touched_switch(
         side
     };
 
-    let knob = if is_on { wear.on_accent } else { wear.ground };
+    let off = track_at_rest(ground, &wear);
+    let knob = match is_on {
+        true => wear.on_accent,
+        false if off == wear.off => wear.ground,
+        false => wear.faint,
+    };
     let left = if is_on {
         rect.right() - gap - long
     } else {
@@ -618,11 +647,11 @@ pub fn draw_a_touched_switch(
     let (ground, ink) = if is_on {
         (wear.accent, wear.on_accent)
     } else {
-        (wear.off, wear.text)
+        (off, wear.text)
     };
 
     light_around(key, rect.inset(-on.of(AROUND)), ground, touch, on);
-    on.fill(rect, wear.off, round);
+    on.fill(rect, off, round);
     on.glow(("track", key), rect, wear.accent, round, is_on);
     light_over(key, (rect, round), (ground, ink), touch, on);
     on.gliding(
@@ -744,7 +773,7 @@ pub fn draw_a_touched_slider(
     let done = (track.width * share).round();
 
     let round = track.height / 2.0;
-    let side = on.of(16.0);
+    let side = on.of(12.0);
     let knob = Rect::new(
         (track.x + done - side / 2.0).round(),
         track.y + ((track.height - side) / 2.0).round(),
@@ -752,14 +781,14 @@ pub fn draw_a_touched_slider(
         side,
     );
 
-    on.fill(track, wear.off, round);
+    on.fill(track, track_at_rest(style.ground, &wear), round);
     light_around_a_knob(key, knob, colour, touch, on);
 
     let filled = Rect {
         width: done,
         ..track
     };
-    let inner = knob.inset(on.of(3.0));
+    let inner = knob.inset(on.of(2.5));
 
     for (part, rect, colour, radius) in [
         ("filled", filled, colour, round),

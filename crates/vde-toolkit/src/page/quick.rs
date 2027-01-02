@@ -2,7 +2,7 @@ use vde_aloud::Role;
 use vde_core::Rgb;
 use vde_widgets::{
     Along, Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Size, Tint, Touch, Wear,
-    draw_a_touched_switch, light_around_a_knob, mixed,
+    draw_a_switch_on, light_around_a_knob, mixed,
 };
 use vde_words::{common, numbers};
 
@@ -993,7 +993,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             let touch = self.touch_of(who, at);
 
-            draw_a_touched_switch(&format!("title {}", title.name), *is_on, at, touch, self.on);
+            let key = format!("title {}", title.name);
+
+            draw_a_switch_on(self.behind, (&key, *is_on), at, touch, self.on);
             self.call(who, || {
                 Label::of(Role::Switch, title.name.as_str()).turned(*is_on)
             });
