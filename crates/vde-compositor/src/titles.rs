@@ -245,7 +245,7 @@ impl Titles {
         }
 
         scene.sketched(Sketched {
-            shapes: on.shapes,
+            shapes: on.finished(),
             from: (0.0, 0.0),
             scale: scale.factor() as f32,
             stretched: (1.0, 1.0),
@@ -296,7 +296,7 @@ impl Titles {
             chrome.draw_the_icon(icon, &mut on);
         }
 
-        at_rest(&on.shapes, window, factor)
+        at_rest(&on.finished(), window, factor)
     }
 }
 

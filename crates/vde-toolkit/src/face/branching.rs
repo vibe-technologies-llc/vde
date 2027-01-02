@@ -658,10 +658,11 @@ impl<A: App> Face<A> {
 
             self.draws_the_submenu(above + 1, &mut on);
 
+            let shapes = on.finished();
             let branch = &mut self.branching.open[above];
 
-            branch.is_unseen |= on.shapes != branch.risen;
-            branch.risen = on.shapes;
+            branch.is_unseen |= shapes != branch.risen;
+            branch.risen = shapes;
         }
     }
 

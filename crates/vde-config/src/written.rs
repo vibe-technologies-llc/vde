@@ -85,6 +85,7 @@ impl Settings {
                     .then(|| Value::from(name_of_a_look(self.appearance))),
             ),
             (["", "accent"], unless_usual(&self.accent, &usual.accent)),
+            (["", "satin"], unless_usual(&self.is_satin, &usual.is_satin)),
             (
                 ["", "language"],
                 self.language.map(|language| language.code().into()),
@@ -2932,6 +2933,7 @@ mod tests {
                 ],
             }],
             appearance: Appearance::Light,
+            is_satin: true,
             accent: Accent::Own(Rgb::new(0x12, 0xab, 0x34)),
             dresses_others: false,
             day: Day {

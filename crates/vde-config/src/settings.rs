@@ -839,6 +839,8 @@ pub struct Settings {
     pub version: u32,
     pub appearance: Appearance,
     pub accent: Accent,
+    #[serde(rename = "satin")]
+    pub is_satin: bool,
     pub language: Option<Language>,
     pub task_manager: Option<String>,
     #[serde(rename = "colours-for-all")]
@@ -958,7 +960,7 @@ impl Settings {
         if self.ease.is_in_high_contrast {
             theme.in_high_contrast().with_accent(accent)
         } else {
-            theme.with_accent(accent)
+            theme.with_accent(accent).in_satin(self.is_satin)
         }
     }
 
@@ -1639,6 +1641,7 @@ impl Default for Settings {
             version: VERSION,
             appearance: Appearance::default(),
             accent: Accent::default(),
+            is_satin: false,
             language: None,
             task_manager: None,
             dresses_others: true,

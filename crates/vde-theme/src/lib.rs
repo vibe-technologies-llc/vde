@@ -4,6 +4,7 @@ mod folders;
 mod hue;
 mod oklch;
 mod rings;
+mod satin;
 mod theme;
 mod wear;
 mod words;
@@ -15,6 +16,7 @@ pub use crate::{
     hue::Hue,
     oklch::Oklch,
     rings::blended,
+    satin::{Finish, Gloss},
     theme::{Appearance, Theme},
     wear::{TINTED, Wear, contrast, luminance, mixed},
 };

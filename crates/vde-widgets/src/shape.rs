@@ -6,6 +6,7 @@ use std::{
 };
 
 use vde_core::{Columns, FontFile, Picture, Rgb};
+use vde_theme::{Finish, Wear};
 
 use crate::{PaneId, Rect, RowFont, Size, TabId};
 
@@ -13,6 +14,7 @@ use crate::{PaneId, Rect, RowFont, Size, TabId};
 pub struct Tint {
     pub colour: Rgb,
     pub opacity: f32,
+    pub finish: Finish,
 }
 
 impl Tint {
@@ -20,7 +22,12 @@ impl Tint {
         Self {
             colour,
             opacity: 1.0,
+            finish: Finish::Flat,
         }
+    }
+
+    pub const fn finished(self, finish: Finish) -> Self {
+        Self { finish, ..self }
     }
 
     pub const fn faded(self, opacity: f32) -> Self {

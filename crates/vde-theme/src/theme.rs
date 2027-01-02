@@ -22,6 +22,8 @@ pub struct Theme {
     pub warning: Rgb,
     pub success: Rgb,
     pub info: Rgb,
+    #[serde(default)]
+    pub is_satin: bool,
 }
 
 impl Appearance {
@@ -45,6 +47,7 @@ impl Theme {
                 warning: Rgb::new(0xe0, 0xb8, 0x72),
                 success: Rgb::new(0x8f, 0xc9, 0x8b),
                 info: Rgb::new(0x7e, 0xa6, 0xe0),
+                is_satin: false,
             },
             Appearance::Light => Self {
                 background: Rgb::new(0xfa, 0xfa, 0xfb),
@@ -55,12 +58,18 @@ impl Theme {
                 warning: Rgb::new(0x8a, 0x5d, 0x00),
                 success: Rgb::new(0x2f, 0x7a, 0x34),
                 info: Rgb::new(0x25, 0x59, 0xa8),
+                is_satin: false,
             },
         }
     }
 }
 
 impl Theme {
+    #[must_use]
+    pub const fn in_satin(self, is_satin: bool) -> Self {
+        Self { is_satin, ..self }
+    }
+
     #[must_use]
     pub fn in_high_contrast(self) -> Self {
         let [background, foreground] = if luminance(self.background) < luminance(self.foreground) {

@@ -4541,7 +4541,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let whole = self.is_one_with.take();
         let outer = whole.map(|_| self.on.clip_within(rect));
 
-        self.on.fill(whole.unwrap_or(rect), ground, radius);
+        self.on.sunk(whole.unwrap_or(rect), ground, radius);
 
         if whole.is_none() {
             self.light_a_field(who, rect, ground, radius);

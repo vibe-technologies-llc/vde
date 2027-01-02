@@ -68,6 +68,7 @@ pub struct Wear {
     pub success: Rgb,
     pub info: Rgb,
     pub is_in_high_contrast: bool,
+    pub is_satin: bool,
 }
 
 impl Wear {
@@ -97,6 +98,7 @@ impl Wear {
             warning: ink(|wear| wear.warning),
             success: ink(|wear| wear.success),
             info: ink(|wear| wear.info),
+            is_satin: to.is_satin,
             is_in_high_contrast: if share >= 0.5 {
                 to.is_in_high_contrast
             } else {
@@ -180,6 +182,7 @@ impl Wear {
             success: ink(theme.success),
             info,
             is_in_high_contrast: theme.is_in_high_contrast(),
+            is_satin: theme.is_satin && !theme.is_in_high_contrast(),
         }
     }
 }

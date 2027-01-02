@@ -3,7 +3,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use vde_core::{Picture, Rgb};
 
 use crate::{
-    Along, Coming, Entrance, Glider, Icon, Measure, Moving, Rect, Shape, Size, Tint, Wear, mixed,
+    Along, Coming, Entrance, Finish, Glider, Icon, Measure, Moving, Rect, Shape, Size, Tint, Wear,
+    mixed,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,10 +211,7 @@ impl<'a> Sketch<'a> {
         self.shapes.push(Shape::Shadow {
             rect,
             reach,
-            tint: Tint {
-                colour: Rgb::new(0, 0, 0),
-                opacity,
-            },
+            tint: Tint::solid(Rgb::new(0, 0, 0)).faded(opacity),
         });
     }
 

@@ -90,6 +90,7 @@ impl Ground {
             Tint {
                 colour: of_channels(veil),
                 opacity: tint.opacity * opacity,
+                finish: tint.finish,
             },
             appears,
         )
@@ -143,7 +144,7 @@ pub fn glazed(shapes: &[Shape], seen_through: f32) -> Glazed {
                             colour: Some(tint.colour),
                             appears,
                         });
-                        pane.faded(tint.opacity)
+                        pane.faded(tint.opacity).finished(tint.finish)
                     }
                 };
 
@@ -280,10 +281,7 @@ fn pane_of(colour: Rgb, seen_through: f32) -> (Tint, [f32; 3]) {
     let light = plain.map(|channel| light_of(channel) * opacity / own);
 
     (
-        Tint {
-            colour: of_channels(light.map(shown_of)),
-            opacity: own,
-        },
+        Tint::solid(of_channels(light.map(shown_of))).faded(own),
         plain.map(|channel| light_of(channel) * opacity + behind * (1.0 - opacity)),
     )
 }

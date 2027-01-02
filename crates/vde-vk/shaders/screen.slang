@@ -39,6 +39,7 @@ static const uint EDGE = 1;
 static const uint SHADE = 2;
 static const uint LIGHT = 3;
 static const uint WEDGE = 4;
+static const uint SATIN = 5;
 
 static const uint QUARTER = 1;
 static const uint HALF = 2;
@@ -81,6 +82,13 @@ float distance_to_box(float2 from_center, float2 half_size, float radius)
     float2 outside = abs(from_center) - half_size + radius;
 
     return length(max(outside, 0.0)) + min(max(outside.x, outside.y), 0.0) - radius;
+}
+
+float falling_from_above(float below, float reach)
+{
+    float left = saturate(1.0 - below / max(reach, 1.0));
+
+    return left * left;
 }
 
 float wedge_distance(float2 from_center, float inner, float outer, float start, float sweep)
@@ -497,9 +505,15 @@ float4 quad_pixel(Corner corner) : SV_Target
     float4 made = quad.across_and_down;
     uint kind = uint(quad.origin.x);
     float shown = quad.colour.a;
+    float3 colour = quad.colour.rgb;
 
     if (kind == EDGE)
     {
+        float light = made.y * falling_from_above(within.y + made.z, made.w);
+
+        colour += (1.0 - colour) * light;
+        shown = saturate(shown * (1.0 + light));
+
         float edge = distance_to_box(from_center, half_size, quad.corner);
 
         shown *= saturate(0.5 - edge) * saturate(0.5 + edge + made.x);
@@ -564,9 +578,25 @@ float4 quad_pixel(Corner corner) : SV_Target
         shown *= is_in_a_gap ? 0.0 : exp(-away * away);
     }
 
+    if (kind == SATIN)
+    {
+        float from = floor(quad.origin.y);
+        float rim = quad.origin.y - from;
+        float2 above = from_center - float2(0.0, 1.0);
+        float covered = saturate(0.5 - distance_to_box(from_center, half_size, quad.corner));
+        float covered_above = saturate(0.5 - distance_to_box(above, half_size, quad.corner));
+
+        float light = falling_from_above(within.y + from, made.w);
+        float thicker = frac(quad.origin.x) / 0.99;
+
+        colour = lerp(colour, made.xyz, light);
+        shown *= lerp(1.0, thicker / max(quad.colour.a, 0.001), light);
+        colour = lerp(colour, float3(1.0), rim * saturate(covered - covered_above));
+    }
+
     shown *= in_window * opacity_of(round);
 
-    return float4(quad.colour.rgb * shown, shown);
+    return float4(colour * shown, shown);
 }
 
 float4 covered_texel(int2 at, int2 last, float black, float stretch)

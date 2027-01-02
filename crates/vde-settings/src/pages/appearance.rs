@@ -193,6 +193,11 @@ fn of_the_theme(sheet: &mut Sheet, app: &SettingsApp) {
     let colours = vec![
         accent::row(sheet, app, accent::Offers::OnesOwn),
         accent::of_the_wallpaper(sheet, app),
+        sheet.switch(
+            words::appearance_satin(),
+            words::appearance_satin_about(),
+            |settings| &mut settings.is_satin,
+        ),
     ];
     let others = sheet.switch(
         words::appearance_dress_others(),

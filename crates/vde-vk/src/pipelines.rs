@@ -44,6 +44,18 @@ pub enum Paint {
     Edge {
         width: f32,
     },
+    LitEdge {
+        width: f32,
+        brighter: f32,
+        from: f32,
+        reach: f32,
+    },
+    Satin {
+        top: [f32; 4],
+        rim: f32,
+        from: f32,
+        reach: f32,
+    },
     Shade {
         reach: f32,
         corner: f32,
@@ -161,9 +173,28 @@ impl Laid {
     }
 
     pub const fn quad(quad: &Quad) -> Self {
+        const ALL_BUT_WHITE: f32 = 0.99;
+
         let (kind, extra, corner, made) = match quad.paint {
             Paint::Flat => (0.0, 0.0, quad.corner, [[0.0; 2]; 2]),
             Paint::Edge { width } => (1.0, 0.0, quad.corner, [[width, 0.0], [0.0; 2]]),
+            Paint::LitEdge {
+                width,
+                brighter,
+                from,
+                reach,
+            } => (1.0, 0.0, quad.corner, [[width, brighter], [from, reach]]),
+            Paint::Satin {
+                top: [red, green, blue, opacity],
+                rim,
+                from,
+                reach,
+            } => (
+                5.0 + opacity.clamp(0.0, ALL_BUT_WHITE),
+                from.round() + rim.clamp(0.0, ALL_BUT_WHITE),
+                quad.corner,
+                [[red, green], [blue, reach]],
+            ),
             Paint::Shade {
                 reach,
                 corner,

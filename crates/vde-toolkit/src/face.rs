@@ -2183,8 +2183,11 @@ impl<A: App> Face<A> {
 
         cells.extend(self.cells_of_the_page_before(&cells));
         self.cells_here = here;
-        self.is_unseen |= on.shapes != self.shapes || cells != self.cells;
-        self.shapes = on.shapes;
+
+        let shapes = on.finished();
+
+        self.is_unseen |= shapes != self.shapes || cells != self.cells;
+        self.shapes = shapes;
         self.cells = cells;
     }
 
@@ -2220,8 +2223,11 @@ impl<A: App> Face<A> {
             on.composing = composing.reveal();
             self.draw_what_is_raised(&mut on);
             self.risen_typed_at = on.typed_at;
-            self.is_risen_unseen |= on.shapes != self.risen;
-            self.risen = on.shapes;
+
+            let shapes = on.finished();
+
+            self.is_risen_unseen |= shapes != self.risen;
+            self.risen = shapes;
             self.composing = composing;
             self.keep_where_windows_are_seen();
             self.sketches_the_submenus(wear);
