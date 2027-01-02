@@ -163,7 +163,7 @@ impl<A: App> Face<A> {
     }
 
     fn tell_the_app_of_a_key(&mut self, event: &KeyEvent, now: Instant) -> bool {
-        self.is_telling_of_a_key = true;
+        self.is_telling_of_a_key = event.key != Key::Escape;
 
         let is_heeded = self.tell_the_app(Input::Key(event), now);
 
