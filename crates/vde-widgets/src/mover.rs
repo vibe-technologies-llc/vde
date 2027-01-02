@@ -1090,12 +1090,18 @@ impl Mover {
                 is_held,
             } => {
                 let shown = self.glided(*who, *along, *rect, *is_held, level, now);
+                let tint = match who {
+                    Glider::Of(who) => self.glowed(*who, *tint, tint.opacity > 0.0, now),
+                    _ => Some(*tint),
+                };
 
-                self.placed.push(Shape::Fill {
-                    rect: shown,
-                    tint: by.tint(*tint),
-                    radius: *radius,
-                });
+                if let Some(tint) = tint {
+                    self.placed.push(Shape::Fill {
+                        rect: shown,
+                        tint: by.tint(tint),
+                        radius: *radius,
+                    });
+                }
             }
 
             Moving::Growing {
@@ -2926,6 +2932,33 @@ mod tests {
         let (fills, moves) = watched.at(6, &[lens(50.0)]);
 
         assert_eq!((fills[0].0.x, moves), (50.0, false));
+    }
+
+    #[test]
+    fn the_ground_of_what_folds_up_fades_as_it_goes() {
+        let mut watched = Watched::new();
+        let ground = |shows: f32| {
+            [Shape::Moving(Moving::Gliding {
+                who: Glider::Of(7),
+                along: Along::Down,
+                rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+                tint: TINT.faded(shows),
+                radius: 0.0,
+                is_held: false,
+            })]
+        };
+
+        assert_eq!(watched.at(1, &ground(1.0)).0[0].1, 1.0);
+
+        let fading = watched.at(2, &ground(0.0)).0[0].1;
+
+        assert!(fading > 0.0 && fading < 1.0);
+
+        for frame in 3..20 {
+            watched.at(frame, &ground(0.0));
+        }
+
+        assert!(watched.at(20, &ground(0.0)).0.is_empty());
     }
 
     #[test]
