@@ -508,7 +508,9 @@ impl Camera {
             && is_due(self.loudness_told_at, LOUDNESS_TOLD_EVERY, now)
         {
             self.loudness_told_at = Some(now);
-            first.cast.is_as_loud_as(sound.loudest_since_last_asked(ear));
+            first
+                .cast
+                .is_as_loud_as(sound.loudest_since_last_asked(ear));
         }
     }
 

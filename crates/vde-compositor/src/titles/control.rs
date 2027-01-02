@@ -5,7 +5,10 @@ use vde_widgets::{Icon, Ink, Sketch};
 
 use super::{Titles, rect_of};
 use crate::{
-    shell::{ControlLayout, ControlLook, ControlPart, SeenControl, cells_of, clock_of},
+    shell::{
+        ControlLayout, ControlLook, ControlPart, Hearing, LEVELS, SeenControl, cells_of, clock_of,
+        size_said,
+    },
     words,
 };
 
@@ -57,10 +60,16 @@ fn draw_the_control(on: &mut Sketch<'_>, look: ControlLook, area: Rect) {
     let ControlLayout {
         dot,
         time,
+        size_of_the_film,
+        line,
         pause,
+        computer,
+        microphone,
+        wave,
         stop,
+        muted,
         ..
-    } = ControlLayout::of(on.measure, look.seconds, look.unfolded);
+    } = ControlLayout::of(on.measure, &look);
 
     let tinted = mixed(wear.ground, wear.danger, TINT);
 
@@ -78,13 +87,22 @@ fn draw_the_control(on: &mut Sketch<'_>, look: ControlLook, area: Rect) {
         wear.text
     };
 
-    for (digit, x, width) in cells_of(&clock_of(look.seconds), on.measure).0 {
-        let cell = vde_widgets::Rect::new(time.x + x, time.y, width, time.height);
+    in_cells(
+        &clock_of(look.seconds),
+        time,
+        Ink::of(ink, wear.bar).bold(),
+        on,
+    );
 
-        on.middle(
-            cell,
-            digit.encode_utf8(&mut [0; 4]),
-            Ink::of(ink, wear.bar).bold(),
+    if let Some(muted) = muted.filter(|_| look.unfolded < LEAST_TO_BE_SEEN) {
+        let share = 1.0 - look.unfolded / LEAST_TO_BE_SEEN;
+
+        on.icon_within(
+            muted,
+            SIDE_OF_A_SIGN,
+            Icon::MicrophoneOff,
+            mixed(wear.bar, wear.faint, share),
+            wear.bar,
         );
     }
 
@@ -95,6 +113,70 @@ fn draw_the_control(on: &mut Sketch<'_>, look: ControlLook, area: Rect) {
     let share = (look.unfolded - LEAST_TO_BE_SEEN) / (1.0 - LEAST_TO_BE_SEEN);
     let seen = |colour: Rgb| mixed(wear.bar, colour, share);
     let before = on.clip_within(whole);
+    let chosen = mixed(wear.ground, wear.accent, TINT);
+    let heard = |is_on: Option<bool>| {
+        if is_on == Some(true) {
+            chosen
+        } else {
+            wear.bar
+        }
+    };
+    let Hearing {
+        computer: hears_the_computer,
+        microphone: hears_the_microphone,
+        ..
+    } = look.hearing;
+
+    let ears = [
+        (
+            ControlPart::Computer,
+            computer,
+            hears_the_computer,
+            (Icon::Loud, Icon::Silent),
+        ),
+        (
+            ControlPart::Microphone,
+            microphone,
+            hears_the_microphone,
+            (Icon::Microphone, Icon::MicrophoneOff),
+        ),
+    ];
+
+    if let (Some(at), Some(kilobytes)) = (size_of_the_film, look.kilobytes) {
+        in_cells(
+            &size_said(kilobytes),
+            at,
+            Ink::of(seen(wear.faint), wear.bar),
+            on,
+        );
+    }
+
+    on.fill(line, seen(wear.line), 0.0);
+
+    for (part, rect, is_on, (loud, silent)) in ears {
+        let Some(rect) = rect else {
+            continue;
+        };
+        let ground = seen(lit(look, part, heard(is_on), wear.text));
+        let (sign, ink) = if is_on == Some(true) {
+            (loud, wear.accent_ink)
+        } else {
+            (silent, wear.faint)
+        };
+
+        on.fill(rect, ground, on.of(CORNER_OF_A_BUTTON));
+        on.icon_within(rect, SIDE_OF_A_SIGN, sign, seen(ink), ground);
+    }
+
+    if let Some(wave) = wave {
+        let colour = if hears_the_microphone == Some(true) && !look.is_paused {
+            wear.accent
+        } else {
+            wear.faint
+        };
+
+        draw_what_is_heard(&look.hearing, wave, seen(colour), on);
+    }
 
     for (part, rect, rests) in [
         (ControlPart::Pause, pause, wear.bar),
@@ -137,6 +219,45 @@ fn draw_the_control(on: &mut Sketch<'_>, look: ControlLook, area: Rect) {
     on.clip_to(before);
 }
 
+fn in_cells(text: &str, within: vde_widgets::Rect, ink: Ink, on: &mut Sketch<'_>) {
+    for (letter, x, width) in cells_of(text, on.measure).0 {
+        let cell = vde_widgets::Rect::new(within.x + x, within.y, width, within.height);
+
+        on.middle(cell, letter.encode_utf8(&mut [0; 4]), ink);
+    }
+}
+
+fn draw_what_is_heard(
+    hearing: &Hearing,
+    within: vde_widgets::Rect,
+    colour: Rgb,
+    on: &mut Sketch<'_>,
+) {
+    const THICK: f32 = 1.25;
+
+    let thick = on.of(THICK);
+    let middle = within.y + within.height / 2.0;
+    let highest = (within.height - thick) / 2.0;
+    let side_of = |at: usize| {
+        if (at + usize::from(hearing.count)).is_multiple_of(2) {
+            1.0
+        } else {
+            -1.0
+        }
+    };
+    let apart = within.width / (LEVELS - 1) as f32;
+
+    on.curve(within, thick, colour, 0.0, |across| {
+        let at = (across / apart).clamp(0.0, (LEVELS - 1) as f32);
+        let before = (at as usize).min(LEVELS - 2);
+
+        let share = (1.0 - ((at - before as f32) * std::f32::consts::PI).cos()) / 2.0;
+        let height = |at: usize| side_of(at) * hearing.levels[at];
+
+        Some(middle - highest * (height(before) * (1.0 - share) + height(before + 1) * share))
+    });
+}
+
 fn lit(look: ControlLook, part: ControlPart, rests: Rgb, text: Rgb) -> Rgb {
     const POINTED: f32 = 0.07;
     const HELD: f32 = 0.14;
@@ -161,16 +282,30 @@ mod tests {
     use vde_theme::{Appearance, Wear};
 
     use crate::{
-        shell::{ControlLayout, ControlLook, ControlPart, Order, SeenControl},
+        shell::{ControlLayout, ControlLook, ControlPart, Hearing, LEVELS, Order, SeenControl},
         titles::{Letterhead, Titles},
     };
 
     const AT_REST: ControlLook = ControlLook {
         seconds: 754,
+        kilobytes: Some(18_400),
+        hearing: Hearing {
+            computer: Some(true),
+            microphone: Some(true),
+            levels: [0.1, 0.3, 0.5, 0.8, 0.9, 0.5, 0.6, 1.0, 0.7, 0.4, 0.2, 0.3],
+            count: 0,
+        },
         is_paused: false,
         pointed: None,
         held: None,
         unfolded: 1.0,
+    };
+
+    const MUTED: Hearing = Hearing {
+        computer: Some(true),
+        microphone: Some(false),
+        levels: [0.0; LEVELS],
+        count: 0,
     };
 
     fn titles(appearance: Appearance, renderer: &Renderer) -> Titles {
@@ -196,7 +331,7 @@ mod tests {
 
     fn lies_at(look: ControlLook, (x, y): (i32, i32), scale: Scale, renderer: &Renderer) -> Rect {
         let measure = renderer.letters().measure(scale.factor() as f32);
-        let (width, height) = ControlLayout::of(&measure, look.seconds, look.unfolded).size;
+        let (width, height) = ControlLayout::of(&measure, &look).size;
 
         Rect::new(x, y, width as i32, height as i32)
     }
@@ -260,8 +395,8 @@ mod tests {
 
         let renderer = Renderer::open(None).unwrap();
         let size = Size {
-            width: 1120,
-            height: 560,
+            width: 1760,
+            height: 1000,
         };
         let pointed = |part| ControlLook {
             pointed: Some(part),
@@ -284,6 +419,24 @@ mod tests {
                 ..AT_REST
             },
             ControlLook {
+                hearing: MUTED,
+                ..AT_REST
+            },
+            ControlLook {
+                hearing: MUTED,
+                unfolded: 0.0,
+                ..AT_REST
+            },
+            ControlLook {
+                kilobytes: None,
+                hearing: Hearing {
+                    computer: None,
+                    microphone: None,
+                    ..MUTED
+                },
+                ..AT_REST
+            },
+            ControlLook {
                 seconds: 36_754,
                 ..AT_REST
             },
@@ -298,7 +451,7 @@ mod tests {
                 let scale = Scale::nearest(factor).unwrap();
 
                 for (place, look) in (0..).zip(looks) {
-                    let at = (x, 30 + place * scale.to_physical(37));
+                    let at = (x, 30 + place * scale.to_physical(46));
                     let area = lies_at(look, at, scale, &renderer);
                     let opacity = if look.unfolded > 0.0 { 1.0 } else { 0.8 };
 
@@ -311,7 +464,7 @@ mod tests {
                     titles.draw_a_control(&seen, renderer.letters(), (area, scale), &mut scene);
                 }
 
-                x += scale.to_physical(220) + 20;
+                x += scale.to_physical(390) + 20;
             }
 
             let modifiers = renderer.modifiers(size).unwrap();

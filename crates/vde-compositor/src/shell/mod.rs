@@ -296,7 +296,10 @@ pub use self::{
     buffer::{Attached, Buffer, Fence, Lending},
     capture::{Capture, PointerLook, Subject, View},
     cards::KnownCard,
-    controls::{ControlLayout, ControlLook, ControlPart, SeenControl, cells_of, clock_of},
+    controls::{
+        ControlLayout, ControlLook, ControlPart, Hearing, LEVELS, SeenControl, cells_of, clock_of,
+        size_said,
+    },
     drawn::{Drawn, Gpu},
     filling::Stale,
     flashing::Flashed,

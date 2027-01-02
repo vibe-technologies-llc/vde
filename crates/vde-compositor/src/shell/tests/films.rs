@@ -189,10 +189,12 @@ fn control(desk: &Desk) -> SeenControl {
 
 fn middle_of(seen: &SeenControl, part: ControlPart) -> (i32, i32) {
     let measure = vde_widgets::Measure::like(1.0, 7.0, 17.0);
-    let layout = ControlLayout::of(&measure, seen.look.seconds, seen.look.unfolded);
+    let layout = ControlLayout::of(&measure, &seen.look);
     let spot = match part {
         ControlPart::Body => layout.time,
         ControlPart::Pause => layout.pause,
+        ControlPart::Computer => layout.computer.unwrap(),
+        ControlPart::Microphone => layout.microphone.unwrap(),
         ControlPart::Stop => layout.stop,
     };
 

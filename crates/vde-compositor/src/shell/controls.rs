@@ -68,6 +68,7 @@ pub struct ControlLayout {
     pub microphone: Option<Spot>,
     pub wave: Option<Spot>,
     pub stop: Spot,
+    pub muted: Option<Spot>,
 }
 
 #[derive(Debug)]
@@ -132,7 +133,9 @@ impl ControlLayout {
         );
 
         let time = Spot::new(dot.right() + of(APART), 0.0, time, height);
-        let folded = time.right() + of(ASIDE);
+        let muted = (look.hearing.microphone == Some(false))
+            .then(|| Spot::new(time.right() + of(APART), 0.0, of(SIGN), height));
+        let folded = muted.map_or(time.right(), |muted| muted.right()) + of(ASIDE);
 
         let size_of_the_film = look.kilobytes.map(|kilobytes| {
             let wide = cells_of(&size_said(kilobytes), measure).1.ceil();
@@ -158,6 +161,7 @@ impl ControlLayout {
                 spot
             })
         };
+
         let computer = button(look.hearing.computer);
         let microphone = button(look.hearing.microphone);
 
@@ -182,7 +186,9 @@ impl ControlLayout {
 
         Self {
             size: (
-                (folded + (whole - folded) * look.unfolded).round().max(folded),
+                (folded + (whole - folded) * look.unfolded)
+                    .round()
+                    .max(folded),
                 height,
             ),
             dot,
@@ -194,6 +200,7 @@ impl ControlLayout {
             microphone,
             wave,
             stop,
+            muted,
         }
     }
 
@@ -762,11 +769,7 @@ impl Shell {
     }
 
     fn does_what_was_pressed(&self, held: &Held) {
-        let film = self
-            .films
-            .told
-            .iter()
-            .find(|film| film.raw == held.film);
+        let film = self.films.told.iter().find(|film| film.raw == held.film);
         let is_running = film
             .and_then(|film| film.clock)
             .is_some_and(|clock| clock.is_running());

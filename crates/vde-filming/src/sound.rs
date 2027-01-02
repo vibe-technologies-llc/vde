@@ -42,6 +42,7 @@ struct Desk {
 #[derive(Default)]
 struct Dial {
     is_silent: AtomicBool,
+    was_silent: AtomicBool,
     loudest: AtomicU32,
 }
 
@@ -87,8 +88,14 @@ impl Kept {
 
 impl Dial {
     fn hears(&self, samples: &mut [f32]) {
-        if self.is_silent.load(Ordering::Relaxed) {
-            samples.fill(0.0);
+        let is_silent = self.is_silent.load(Ordering::Relaxed);
+        let was_silent = self.was_silent.swap(is_silent, Ordering::Relaxed);
+
+        match (was_silent, is_silent) {
+            (false, false) => {}
+            (true, true) => samples.fill(0.0),
+            (false, true) => turned(samples, |share| 1.0 - share),
+            (true, false) => turned(samples, |share| share),
         }
 
         let before = f32::from_bits(self.loudest.load(Ordering::Relaxed));
@@ -284,6 +291,20 @@ fn code(mut coder: OpusEncoder, shared: &Shared, begun: Instant, says: &Says) {
     }
 }
 
+fn turned(samples: &mut [f32], loudness: impl Fn(f32) -> f32) {
+    const WITHIN: usize = 10;
+
+    let frames = RATE / 1000 * WITHIN;
+
+    for (at, frame) in samples.chunks_mut(CHANNELS).enumerate() {
+        let share = loudness((at as f32 / frames as f32).min(1.0));
+
+        for sample in frame {
+            *sample *= share;
+        }
+    }
+}
+
 fn peak_of(samples: &[f32]) -> f32 {
     samples
         .iter()
@@ -301,12 +322,14 @@ const fn time_of(samples: usize) -> Duration {
 #[cfg(test)]
 mod tests {
     use std::{
-        sync::mpsc::sync_channel,
+        sync::{atomic::Ordering, mpsc::sync_channel},
         thread,
         time::{Duration, Instant},
     };
 
-    use super::{CHANNELS, Desk, Dial, Hears, Kept, Microphones, OF_A_PACKET, RATE, WAITS_FOR_LATE_ONES};
+    use super::{
+        CHANNELS, Desk, Dial, Hears, Kept, Microphones, OF_A_PACKET, RATE, WAITS_FOR_LATE_ONES,
+    };
     use crate::writer::Said;
 
     #[test]
@@ -321,8 +344,8 @@ mod tests {
 
         let (says, said) = sync_channel(64);
         let microphones = Microphones::of(vec![as_loud_as(0.25), as_loud_as(0.5)])
-        .unwrap()
-        .unwrap();
+            .unwrap()
+            .unwrap();
 
         let sound = microphones.begin(Instant::now(), says);
         let next = || {
@@ -351,6 +374,7 @@ mod tests {
 
         next();
         next();
+
         assert_eq!(sound.loudest_since_last_asked(0), 0.25);
 
         sound.ends(Instant::now());
@@ -403,6 +427,35 @@ mod tests {
         assert!(silence.iter().all(|sample| *sample == 0.0));
         assert_eq!(heard, [1.0; 20]);
         assert!(kept.samples.capacity() < 8 * WAITS_FOR_LATE_ONES * CHANNELS);
+    }
+
+    #[test]
+    fn what_is_muted_fades_away_and_back_so_that_nothing_clicks() {
+        let dial = Dial::default();
+        let steepest = |samples: &[f32]| {
+            samples
+                .chunks(CHANNELS)
+                .map(|frame| frame[0])
+                .collect::<Vec<f32>>()
+                .windows(2)
+                .map(|pair| (pair[1] - pair[0]).abs())
+                .fold(0.0, f32::max)
+        };
+
+        for is_silent in [true, false] {
+            let mut samples = [0.5; OF_A_PACKET * CHANNELS];
+
+            dial.is_silent.store(is_silent, Ordering::Relaxed);
+            dial.hears(&mut samples);
+
+            let (first, last) = (samples[0], samples[samples.len() - 1]);
+
+            assert_eq!(
+                (first, last),
+                if is_silent { (0.5, 0.0) } else { (0.0, 0.5) }
+            );
+            assert!(steepest(&samples) < 0.01);
+        }
     }
 
     #[test]
