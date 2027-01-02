@@ -282,6 +282,14 @@ impl Tab {
             })
     }
 
+    pub fn reached(&mut self, percent: Option<u8>) {
+        let focused = self.focused;
+
+        if let Some(pane) = self.pane_mut(focused) {
+            pane.working = percent.map_or(Working::Not, Working::Somewhat);
+        }
+    }
+
     pub fn works(&mut self, is_working: bool) {
         let focused = self.focused;
 

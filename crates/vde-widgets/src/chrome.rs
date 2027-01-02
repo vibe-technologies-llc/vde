@@ -1607,6 +1607,50 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_says_how_far_its_work_is_beside_its_name_and_keeps_its_icon() {
+        let wear = Wear::of(Theme::of(Appearance::Dark));
+        let measure = measure();
+
+        let mut tabs = many(3);
+
+        let busy = tabs.open()[0].id;
+
+        pane_of(&mut tabs, busy).working = Working::Somewhat(62);
+
+        for (window, pointed, is_told) in [
+            (960.0, None, true),
+            (960.0, Some(Part::Tab(busy)), true),
+            (330.0, None, false),
+        ] {
+            let window = Rect::new(0.0, 0.0, window, 600.0);
+            let chrome = folded(&tabs, window, &mut Folds::default());
+            let lies = chrome.tab_rect(busy).unwrap();
+
+            let mut sketch = Sketch::new(&wear, &measure);
+
+            chrome.draw(&tabs, pointed, OF_A_PROGRAM, &mut sketch);
+
+            let told: Vec<f32> = sketch
+                .shapes
+                .iter()
+                .filter_map(|shape| match shape {
+                    Shape::Text { text, x, .. } if text.contains("62") => Some(*x),
+                    _ => None,
+                })
+                .collect();
+
+            assert_eq!(told.len(), usize::from(is_told), "{window:?} {pointed:?}");
+            assert!(told.iter().all(|x| *x > lies.x && *x < lies.right()));
+            assert!(
+                !sketch
+                    .shapes
+                    .iter()
+                    .any(|shape| matches!(shape, Shape::Moving(Moving::Orbit { .. })))
+            );
+        }
+    }
+
+    #[test]
     fn many_tabs_fold_as_far_as_their_icon_and_are_scrolled_only_then() {
         let window = Rect::new(0.0, 0.0, 960.0, 600.0);
         let few = folded(&many(15), window, &mut Folds::default());

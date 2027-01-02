@@ -729,8 +729,15 @@ impl App for ArchiveApp {
             Message::TellAboutTheArchive => self.tell_about_the_archive(),
 
             Message::WorkProgress(number, progress) => {
+                let percent = progress.percent();
+                let tab = self.tab_of_the_work(number);
+
                 if let Some(working) = self.work_of(number) {
                     working.progress = Some(progress);
+                }
+
+                if let Some(tab) = tab.and_then(|tab| self.tabs.tab_mut(tab)) {
+                    tab.reached(percent);
                 }
             }
 

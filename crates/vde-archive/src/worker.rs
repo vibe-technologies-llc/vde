@@ -70,6 +70,15 @@ pub struct WorkProgress {
     pub started: Instant,
 }
 
+impl WorkProgress {
+    pub fn percent(&self) -> Option<u8> {
+        let whole = self.whole.max(1);
+        let percent = self.done.min(whole).saturating_mul(100) / whole;
+
+        u8::try_from(percent).ok().filter(|_| self.whole > 0)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum WorkOutcome {
     Unpacked {

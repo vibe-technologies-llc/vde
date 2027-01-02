@@ -64,6 +64,7 @@ struct Face<'a> {
     is_open: bool,
     is_pointed: bool,
     is_unsaved: bool,
+    reached: Option<u8>,
 }
 
 impl Folds {
@@ -315,21 +316,24 @@ fn closing_in(tab: Rect, measure: &Measure) -> Rect {
     )
 }
 
-fn room_for_the_name(rect: Rect, has_an_end: bool, measure: &Measure) -> Rect {
-    const AT_THE_END: f32 = 6.0;
-
+fn room_for_the_name(rect: Rect, end: f32, measure: &Measure) -> Rect {
     let left = rect.x + before_a_sign(rect.width, measure) + measure.of(SIGN + AFTER_A_SIGN);
-    let end = if has_an_end {
-        measure.of(CLOSING + 2.0 * AROUND_THE_CLOSING)
-    } else {
-        measure.of(AT_THE_END)
-    };
 
     Rect {
         x: left,
         width: (rect.right() - end - left).max(0.0),
         ..rect
     }
+}
+
+fn end_of_the_name(has_an_end: bool, measure: &Measure) -> f32 {
+    const AT_THE_END: f32 = 6.0;
+
+    measure.of(if has_an_end {
+        CLOSING + 2.0 * AROUND_THE_CLOSING
+    } else {
+        AT_THE_END
+    })
 }
 
 fn before_a_sign(width: f32, measure: &Measure) -> f32 {
@@ -340,7 +344,8 @@ fn before_a_sign(width: f32, measure: &Measure) -> f32 {
 
 pub fn is_cut(tab: &Tab, rect: Rect, measure: &Measure) -> bool {
     rect.width <= measure.of(ROOM_FOR_A_NAME)
-        || measure.width_of(&tab.name().what) > room_for_the_name(rect, false, measure).width
+        || measure.width_of(&tab.name().what)
+            > room_for_the_name(rect, end_of_the_name(false, measure), measure).width
 }
 
 pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
@@ -534,12 +539,16 @@ fn draw_a_tab(chrome: &Chrome, tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: 
         is_open,
         is_pointed: seen.is_pointed(tab),
         is_unsaved: tab.is_unsaved,
+        reached: match tab.state() {
+            State::Running(percent) => Some(percent),
+            _ => None,
+        },
     };
 
     draw_a_face(&face, seen, on, |sign, colour, behind, on| {
         let state = tab.state();
 
-        if matches!(state, State::Idle | State::Working) {
+        if matches!(state, State::Idle | State::Working | State::Running(_)) {
             match chrome.sign_of(tab.id) {
                 Some(TabSign::Picture(picture)) => on.picture_amid(sign, on.of(SIGN), picture),
                 Some(TabSign::Icon(icon)) => on.icon_within(sign, SIGN, *icon, colour, behind),
@@ -548,7 +557,7 @@ fn draw_a_tab(chrome: &Chrome, tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: 
         }
 
         match state {
-            State::Idle => {}
+            State::Idle | State::Running(_) => {}
             State::Working => draw_that_it_takes_long(tab.id, sign, behind, on),
             state => draw_state(state, sign, behind, on),
         }
@@ -590,6 +599,7 @@ fn draw_the_settings(placed: SettingsPlaced, seen: &Seen<'_>, on: &mut Sketch<'_
             is_open: seen.look.is_in_the_settings,
             is_pointed: seen.is_at_the_settings(),
             is_unsaved: false,
+            reached: None,
         },
         seen,
         on,
@@ -642,7 +652,10 @@ fn draw_a_face(
     if rect.width > on.of(ROOM_FOR_A_NAME)
         && let Some(name) = face.name
     {
-        let within = room_for_the_name(rect, is_dotted || closing.is_some(), on.measure);
+        let has_an_end = is_dotted || closing.is_some();
+        let end = end_of_the_name(has_an_end, on.measure)
+            .max(draw_how_far_it_is(face, has_an_end, behind, on));
+        let within = room_for_the_name(rect, end, on.measure);
 
         draw_the_name(name, within, is_open, Ink::of(colour, behind), on);
     }
@@ -656,6 +669,40 @@ fn draw_a_face(
     if face.is_unsaved && !has_room {
         draw_the_dot_on_the_sign(sign, behind, on);
     }
+}
+
+fn draw_how_far_it_is(face: &Face<'_>, has_an_end: bool, behind: Rgb, on: &mut Sketch<'_>) -> f32 {
+    const BEFORE_THE_END: f32 = 12.0;
+    const BESIDE_THE_NAME: f32 = 8.0;
+
+    let Some(told) = face.reached.map(beside::running_share) else {
+        return 0.0;
+    };
+
+    let wide = on.measure.width_of(&told);
+    let end = if has_an_end {
+        end_of_the_name(true, on.measure) - on.of(AROUND_THE_CLOSING / 2.0)
+    } else {
+        on.of(BEFORE_THE_END)
+    };
+
+    let left = face.rect.right() - end - wide;
+    let rest = left - face.rect.x - on.of(BEFORE_A_SIGN + SIGN + AFTER_A_SIGN);
+
+    if rest < on.of(BESIDE_THE_NAME) {
+        return 0.0;
+    }
+
+    on.left(
+        Rect {
+            x: left,
+            width: wide,
+            ..face.rect
+        },
+        &told,
+        Ink::of(on.wear.faint, behind),
+    );
+    end + wide + on.of(BESIDE_THE_NAME)
 }
 
 fn draw_the_dot_on_the_sign(sign: Rect, behind: Rgb, on: &mut Sketch<'_>) {

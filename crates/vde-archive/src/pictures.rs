@@ -160,6 +160,19 @@ fn every_state_is_drawn_to_look_at() {
         several.says(Message::ClosePreview);
         stage.takes("18-two-tabs", &mut several);
 
+        let working = tests::extracting().working.unwrap();
+        let (number, progress) = (working.number, working.progress.clone().unwrap());
+
+        let mut behind = tests::lisbon();
+
+        behind.working = Some(working);
+
+        let mut behind = stage.window(tests::with(behind), USUAL);
+
+        behind.app_mut().update(Message::NewTab, &mut desk);
+        behind.says(Message::WorkProgress(number, progress));
+        stage.takes("20-works-in-another-tab", &mut behind);
+
         let mut naming = tests::photos();
 
         naming.is_chosen_anew(vde_toolkit::Chosen::only(3));

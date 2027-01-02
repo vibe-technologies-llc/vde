@@ -171,6 +171,18 @@ impl ArchiveApp {
             .find(|working| working.number == number)
     }
 
+    pub(super) fn tab_of_the_work(&self, number: u64) -> Option<TabId> {
+        self.open
+            .iter()
+            .find(|(_, archive)| {
+                archive
+                    .working
+                    .as_ref()
+                    .is_some_and(|working| working.number == number)
+            })
+            .map(|(tab, _)| *tab)
+    }
+
     pub(super) fn work_finished(
         &mut self,
         number: u64,
@@ -186,6 +198,10 @@ impl ArchiveApp {
         let Some(tab) = working else {
             return;
         };
+
+        if let Some(tab) = self.tabs.tab_mut(tab) {
+            tab.reached(None);
+        }
 
         if matches!(self.dialog, Some(super::ActiveDialog::CloseWhileWorking(_))) {
             self.dialog = None;

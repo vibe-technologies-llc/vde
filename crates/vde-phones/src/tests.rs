@@ -1000,6 +1000,7 @@ fn forgetting_a_device_ends_its_line_and_stops_listening_when_none_remain() {
     phone.wait_event(|event| matches!(event, TetherEvent::ForgottenBy { .. }));
 
     assert!(harness.client().state().unwrap().devices.is_empty());
+
     wait_until("nothing listens any more", || {
         harness.service.handle().listening_port().is_none()
     });

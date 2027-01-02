@@ -36,7 +36,7 @@ const MAP_WIDE: f32 = 20.0;
 const MAP_TALL: f32 = 14.0;
 const UNSAVED: f32 = 8.0;
 
-fn running_share(percent: u8) -> String {
+pub fn running_share(percent: u8) -> String {
     words::running_share(numbers().whole(u64::from(percent)))
 }
 

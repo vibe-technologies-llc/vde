@@ -156,11 +156,9 @@ mod tests {
 
         assert_eq!(told.len(), 5);
         assert!(told.contains(&(APPEARANCE, "color-scheme", Wish::Number(2))));
-        assert!(
-            told.iter().any(|(_, key, wish)| {
-                *key == "icon-theme" && *wish == Wish::Text("VDE-Light".to_owned())
-            })
-        );
+        assert!(told.iter().any(|(_, key, wish)| {
+            *key == "icon-theme" && *wish == Wish::Text("VDE-Light".to_owned())
+        }));
         assert!(changed(&dark, &dark).is_empty());
     }
 
