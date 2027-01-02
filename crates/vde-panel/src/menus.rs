@@ -229,18 +229,22 @@ pub fn menu_of_a_window(window: &OpenWindow, desks: u32, keys: &Bindings) -> Men
 
     let places = [
         (Icon::Halves, words::place_it(), tiles(window)),
-        (Icon::Screen, words::to_another_screen(), screens(window)),
+        (
+            Icon::Screen,
+            words::to_another_screen(),
+            vec![screens(window)],
+        ),
         (
             Icon::Windows,
             words::to_another_desktop(),
-            desktops(std::slice::from_ref(window), desks),
+            vec![desktops(std::slice::from_ref(window), desks)],
         ),
     ]
     .into_iter()
-    .filter(|(.., places)| !places.is_empty())
+    .filter(|(.., places)| places.iter().any(|group| !group.is_empty()))
     .map(|(icon, text, places)| Entry {
         chords: vec![Entry::<Message>::LEADS_ON.to_owned()],
-        ..entry(icon, text.to_owned(), Message::Offer(vec![places]))
+        ..entry(icon, text.to_owned(), Message::Offer(places))
     })
     .collect();
     let close = vec![with_a_key(
@@ -281,26 +285,30 @@ fn maximize(window: &OpenWindow) -> Entry<Message> {
     entry(icon, text.to_owned(), Message::Maximize(window.clone()))
 }
 
-fn tiles(window: &OpenWindow) -> Vec<Entry<Message>> {
-    [
-        (words::to_left_half(), "left"),
-        (words::to_right_half(), "right"),
-        (words::to_upper_half(), "top"),
-        (words::to_lower_half(), "bottom"),
-        (words::to_upper_left(), "top-left"),
-        (words::to_upper_right(), "top-right"),
-        (words::to_lower_left(), "bottom-left"),
-        (words::to_lower_right(), "bottom-right"),
+fn tiles(window: &OpenWindow) -> Vec<Vec<Entry<Message>>> {
+    let put = |(icon, text, tile): (Icon, &str, &'static str)| {
+        entry(icon, text.to_owned(), Message::Put(window.clone(), tile))
+    };
+    let side_by_side = [
+        (Icon::LeftHalf, words::to_left_half(), "left"),
+        (Icon::RightHalf, words::to_right_half(), "right"),
+    ];
+    let one_above_the_other = [
+        (Icon::UpperHalf, words::to_upper_half(), "top"),
+        (Icon::LowerHalf, words::to_lower_half(), "bottom"),
+    ];
+    let quarters = [
+        (Icon::UpperLeft, words::to_upper_left(), "top-left"),
+        (Icon::UpperRight, words::to_upper_right(), "top-right"),
+        (Icon::LowerLeft, words::to_lower_left(), "bottom-left"),
+        (Icon::LowerRight, words::to_lower_right(), "bottom-right"),
+    ];
+
+    vec![
+        side_by_side.map(put).to_vec(),
+        one_above_the_other.map(put).to_vec(),
+        quarters.map(put).to_vec(),
     ]
-    .into_iter()
-    .map(|(text, tile)| {
-        entry(
-            Icon::Window,
-            text.to_owned(),
-            Message::Put(window.clone(), tile),
-        )
-    })
-    .collect()
 }
 
 fn screens(window: &OpenWindow) -> Vec<Entry<Message>> {
