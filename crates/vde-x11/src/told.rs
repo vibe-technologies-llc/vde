@@ -125,6 +125,7 @@ pub fn read(
         ]
         .contains(kind)
     });
+
     let manners = [
         (is_bare, Manner::Bare),
         (states.contains(&atoms._NET_WM_STATE_MODAL), Manner::Modal),
@@ -136,6 +137,7 @@ pub fn read(
             process.first().copied().is_some_and(was_begun_as_a_game),
             Manner::Game,
         ),
+        (is_a_menu, Manner::Menu),
     ]
     .into_iter()
     .filter(|(holds, _)| *holds)

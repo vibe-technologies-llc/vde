@@ -105,7 +105,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         self.glow_as_it_unfolds(("lit tile", who), slot, lit, tile.is_chosen, fit);
         self.glow_as_it_unfolds(("tile", who), slot, over, is_pointed, fit);
-        self.outline_if_marked(who, slot, radius);
 
         let behind = if is_pointed { over } else { rest };
         let around = self.around_the_icon(slot, run, fit);

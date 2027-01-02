@@ -39,6 +39,7 @@ use super::{
     Desk, Guest, Heard, LEFT, LETTER, Pane, Pointed, Program, TEXT,
     answering::are_hung,
     clipboard::{Dragged, ESCAPE},
+    parts::{PART, bottom_panel},
     screen,
     watcher::watching,
 };
@@ -772,6 +773,62 @@ fn a_menu_of_x11_below_the_pointer_is_entered_only_once_the_button_was_heard() {
         "{:?}",
         old.server.heard.pointed
     );
+}
+
+#[test]
+fn a_menu_of_x11_opens_where_a_sign_on_the_panel_was_pressed_and_what_opens_from_it_stays() {
+    const SIZE: Size = Size {
+        width: 80,
+        height: 120,
+    };
+
+    let mut old = Old::new();
+
+    let screen = old.desk.shell.screens[0].area;
+    let mut shell = old.desk.let_in(PART);
+
+    let _panel = shell.shown_part(&mut old.desk, bottom_panel);
+
+    let at_the_sign = Point {
+        x: screen.right() - 20,
+        y: screen.bottom() - 10,
+    };
+    let in_the_corner = Rect {
+        origin: Point {
+            x: screen.right() - SIZE.width,
+            y: screen.bottom() - 32 - SIZE.height,
+        },
+        size: SIZE,
+    };
+
+    old.desk.point_at(at_the_sign.x, at_the_sign.y);
+    old.desk.press(LEFT);
+    old.desk.release(LEFT);
+
+    let opens = |old: &mut Old, serial, lies| {
+        let menu = old.manager.get_loose(&old.part.handle, ());
+
+        describe(&menu, serial, lies, Manner::Menu);
+
+        let surface = old.drawn(serial);
+
+        old.shows(&surface, SIZE.width, SIZE.height);
+        old.talk();
+        (menu, surface)
+    };
+
+    let far_away = Rect {
+        origin: Point { x: 60, y: 80 },
+        size: SIZE,
+    };
+    let _menu = opens(&mut old, SERIAL, far_away);
+
+    assert_eq!(old.desk.areas().last(), Some(&in_the_corner));
+    assert_eq!(old.last_told(), in_the_corner);
+
+    let _from_it = opens(&mut old, SERIAL + 1, far_away);
+
+    assert_eq!(old.desk.areas().last(), Some(&far_away));
 }
 
 #[test]

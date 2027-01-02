@@ -48,6 +48,10 @@ type Looks = Arc<dyn Fn(&Copied) -> Option<Seen> + Send + Sync>;
 pub trait Gives: Send {
     fn give(&self, copied: &Arc<Copied>);
 
+    fn give_back(&self, copied: &Arc<Copied>) {
+        self.give(copied);
+    }
+
     fn give_nothing(&self);
 
     fn paste(&self, pasting: Pasting);
@@ -70,6 +74,10 @@ impl Gives for Giver {
         Giver::give(self, copied);
     }
 
+    fn give_back(&self, copied: &Arc<Copied>) {
+        self.give_back_unless_another_is_there(copied);
+    }
+
     fn give_nothing(&self) {
         Giver::give_nothing(self);
     }
@@ -87,6 +95,12 @@ impl Keeper {
     pub fn give(&self, copied: &Arc<Copied>) {
         if let Some(giver) = &*self.giver.lock() {
             giver.give(copied);
+        }
+    }
+
+    fn give_back(&self, copied: &Arc<Copied>) {
+        if let Some(giver) = &*self.giver.lock() {
+            giver.give_back(copied);
         }
     }
 
@@ -195,7 +209,7 @@ impl Keeper {
             offering::offers_to_download(&heard, &settings);
 
             if let Some(copied) = keeper.hears(heard, settings.keeps as usize) {
-                keeper.give(&copied);
+                keeper.give_back(&copied);
             }
 
             keeper.finds_the_signs();
@@ -207,7 +221,7 @@ impl Keeper {
         let last = self.shelf.lock().last();
 
         if let Some(copied) = last {
-            self.give(&copied);
+            self.give_back(&copied);
         }
 
         self.finds_the_signs();

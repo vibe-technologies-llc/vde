@@ -1460,6 +1460,20 @@ impl Shell {
 
             self.dragging.order_before_the_press = Some(self.desktop.order());
 
+            self.x11.pressed_on_a_panel = self
+                .seat
+                .pointed_at
+                .filter(|id| self.window_of(*id).is_none() && !self.is_the_x_server_pointed_at())
+                .and(self.seat.place)
+                .map(|(x, y)| {
+                    let at = Point {
+                        x: x.floor() as i32,
+                        y: y.floor() as i32,
+                    };
+
+                    (self.now, at)
+                });
+
             if let Some(window) = self.seat.pointed_at.and_then(|id| self.window_of(id)) {
                 self.bring(window);
                 self.x11_takes_the_keys_from_a_menu(window);

@@ -448,7 +448,6 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             radius,
             is_pointed && self.look.held == Some(who),
         );
-        self.outline_if_marked(who, rect, radius);
 
         match (is_open, is_pointed) {
             (true, _) => open,
