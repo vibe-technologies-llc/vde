@@ -80,9 +80,11 @@ be legible over white and over black, and look finished with glass turned off (S
 
 Settings → Appearance has "Satin look", off by default. It changes light and nothing else: the same colors, lengths, words and movements. Light falls softly from above.
 
-- It is never drawn by hand. `Sketch::finished` gives every ground the finish of its color (`Wear::finish_of` in `vde-theme/src/satin.rs`): bars and sidebars, pages,
+- It is never drawn by hand. `Sketch::finished` gives every ground the finish of its color (`Wear::finish_of` in `vde-theme/src/satin.rs`): bars and sidebars,
   raised cards and buttons, what is chosen in the accent, what is bright. A field one types in is `Sketch::sunk`, darker at its top. Words, pictures and icons stay flat.
-- What runs to the top of a window is lighter there for 130 px, a page for 150; a card, row or button over its own height, with a rim of light one pixel high at its top.
+- Windows, sidebars, the taskbar and panels are nearly even: a trace lighter at the top, gone after 130 px. Pages are even. Large grounds never show a gradient one notices.
+- A card, row or button shines over its own height. Its rim of light is one pixel wide and runs around the whole edge, brightest at the top and a quarter of that at the
+  bottom, so that it never ends in a corner.
 - The lower end is the color of the flat look, so what is raised stands out from what lies behind it as much as before, and what is written is legible on both ends.
 - In high contrast nothing shines. In the flat look nothing of it is computed.
 

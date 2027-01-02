@@ -281,7 +281,7 @@ impl<'a> Drawing<'_, 'a> {
                         gloss.map_or(Paint::Edge { width: *width }, |gloss| Paint::LitEdge {
                             width: *width,
                             brighter: self.brighter_by(tint.colour, &gloss),
-                            from: if matches!(tint.finish, Finish::Surface | Finish::Page) {
+                            from: if tint.finish == Finish::Surface {
                                 rect.y.max(0.0)
                             } else {
                                 0.0
@@ -755,7 +755,7 @@ fn gloss_of(rect: &Rect, tint: Tint, radius: f32, scale: f32) -> Option<(Gloss, 
     let is_round = (rect.width - rect.height).abs() < HARDLY_OUT_OF_ROUND
         && radius + HARDLY_OUT_OF_ROUND >= least / 2.0;
 
-    let is_a_piece = !matches!(tint.finish, Finish::Surface | Finish::Page);
+    let is_a_piece = tint.finish != Finish::Surface;
     let is_a_knob =
         is_round && least < SMALL * scale && is_a_piece && tint.finish != Finish::Bright;
 
