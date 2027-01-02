@@ -1816,7 +1816,7 @@ vde-printing          printers, their jobs and their usual choices, seen and ste
 vde-sums              a sum as a person types it, with units, reckoned exactly where it can be; no drawing
 vde-sqlite            SQLite databases of other programs read, never written: a table whole, or a row and what an index has of a text;
                       for the cookies of Firefox in vde-fetch and the packages of RPM in vde-files
-vde-seeing            how far a coded film looks from its original, by XPSNR; no window, no decoding
+vde-seeing            how far a coded film looks from its original, by XPSNR and VMAF; no window, no decoding
 vde-fetching          downloads over HTTP and BitTorrent: queued, split over connections and mirrors, gone on with after a crash; no window
 vde-sky               places found, Open-Meteo forecasts, air quality and pollen fetched and cached, moon reckoned, and a day told in a sentence; no window
   ├── vde-fetching        (above)
@@ -2024,14 +2024,31 @@ are reckoned again when it is read, on another thread, after the window is there
 ## Seeing
 
 `vde-seeing` measures how close a coded film looks to its original in planar YUV (4:2:0, 4:2:2 and 4:4:4, in 8, 10 and 12 bits), without opening a window, a
-file or a decoder. It takes pairs of pictures in order and reports a score by picture, over the whole film, as a single weighted number (luma weighted six to
-one against each colour plane), and for the lowest sliding seconds. Pictures that do not differ are told as `Equal` rather than an infinite number.
+file or a decoder. It takes pairs of pictures in order and measures them in two ways, by XPSNR (`xpsnr.rs`) and by VMAF (`vmaf.rs`). Both give a score by picture,
+numbers over the whole film and the lowest sliding seconds (`score.rs`). XPSNR's whole-film number weighs luma six to one against each colour plane, and
+pictures that do not differ are told by it as `Equal` rather than an infinite number.
 
 XPSNR weights each block's squared error by how busy that block is in space and in time, so noise in flat or still parts counts far more than the same error in
 fine texture or fast motion, and scales its block size and high-pass filter with the picture's resolution and frame rate (held within 0.01 dB of FFmpeg's
 `xpsnr` filter). The whole-film number averages the root weighted error across pictures before taking decibels, never the decibels themselves. A higher number
 means less visible loss on the same film at the same resolution; it is not a scale across unrelated films, does not catch dropped or shifted frames, and does
 not account for HDR transfer curves or wide-gamut display tone mapping.
+
+VMAF guesses what people would say of a film on a scale of 0 to 100, from how much detail is left (ADM), how much information (VIF, at four scales) and how much
+the original moves, joined by a support vector regression that was trained on what viewers said. **It looks at luma only**: a film whose colours are wrong scores as
+well as one whose colours are right. The integer features and the published `v0.6.1` models are those of libvmaf (`src/vmaf/`, their licence beside them in
+`models/`), and come out as its C and AVX2 code has them to the last digit it prints; its AVX-512 code gives slightly other ADM values at some small or odd sizes,
+and agrees at every common film size. The sizes start at 33 samples a side, below which the reference reads outside its buffers.
+
+- **Which model** is a question of the screen: `Model::usual` is a 1080p television at three times its height, `telephone` the same seen small, `uhd` a 4K one
+  at one and a half times its height. `without_enhancement_gain` is the `neg` form, which sharpening and more contrast can hardly raise; it is the one to compare encoders by.
+- **A score is told one picture late**, as motion is the smaller of the change before a picture and the change after it. `report` counts the last one as it stands.
+- **Equal pictures need not score 100**, and still pictures score lower than moving ones with the same loss. The number is not a share of anything.
+- **It does not know HDR**, other distances and screens than its models', or films unlike those it was trained on (mostly live action and animation, coded with H.264
+  and scaled); screen recordings, grain and synthetic pictures may be judged far from what is seen.
+- **XPSNR is the better question** where colour matters, where two near-lossless codings are told apart (VMAF sits at its ceiling), where the film is HDR, and
+  where a number has to mean the same error rather than the same opinion.
+- The v1 models that libvmaf 3.2 brought, and recommends over these, need banding, colour and newer motion features, which are not measured here.
 
 ## Weather
 

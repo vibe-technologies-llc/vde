@@ -35,4 +35,34 @@ pub enum Error {
     SampleWidthMismatch { depth: Depth },
     #[error("no pictures have been measured")]
     NoPictures,
+    #[error("picture {size:?} is smaller than the {minimum} samples a side that VMAF needs")]
+    PictureTooSmall { size: Size, minimum: usize },
+    #[error("model of {len} bytes is larger than {limit}")]
+    ModelTooLarge { len: usize, limit: usize },
+    #[error("model is not readable JSON at line {line}, column {column}")]
+    ModelMalformed { line: usize, column: usize },
+    #[error("model type {0:?} is not understood")]
+    UnknownModelType(String),
+    #[error("model normalisation {0:?} is not understood")]
+    UnknownNormalisation(String),
+    #[error("model asks for the feature {0:?}, which is not measured")]
+    UnknownFeature(String),
+    #[error("model does not ask for the feature {0:?} exactly once")]
+    FeatureNotOnce(&'static str),
+    #[error("model has {found} entries in {list} where {expected} are needed")]
+    ModelListLength {
+        list: &'static str,
+        expected: usize,
+        found: usize,
+    },
+    #[error("model sets an option of a feature that cannot be set so")]
+    UnknownFeatureOption,
+    #[error("model has a number that is not finite or out of range")]
+    ModelNumberOutOfRange,
+    #[error("line {line} of the support vectors is not understood")]
+    SupportVectorMalformed { line: usize },
+    #[error("support vector setting {0:?} is not understood")]
+    UnknownSupportSetting(String),
+    #[error("model declares {declared} support vectors and holds {found}")]
+    SupportVectorCount { declared: usize, found: usize },
 }

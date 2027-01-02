@@ -23,7 +23,6 @@ Look here before an item is begun, and push a line of its own here first, so tha
   no longer answer, a desktop that stands when memory for its pictures runs out, and for `vde-terminal` sent files and screen readers.
 - Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
   window.
-- Begun elsewhere: how good a film looks measured by VMAF (`vde-seeing`).
 - Begun on a third computer: the window of `vde-fonts`; the app for Android in `phones/android`; the page of printers in Settings, with its errand in `vde-helper`;
   long fields of one line, and the clock that is drawn twice as the panel changes its width;
   the magnifier as a lens, as a part of the screen and with light turned to dark. Programs of Wine told apart in the keyring is already finished
@@ -387,8 +386,8 @@ The small ones come first, as they are of use soonest.
   sound made quieter, changed or taken away, a still or a GIF. A cut on a key picture copies the film as it is, and one between two codes only the few pictures around it anew, so it takes a second and loses nothing. The file it began
   with is never written over unasked.
 - [L] The same editor makes films smaller by what is seen and not by guessed numbers. The person says "looks the same", "small" or "at most 10 MB", and sees the two side by side with what it will weigh. Behind that, pieces from all over the film
-  are coded at several rates and sizes and measured against the original by XPSNR (in `vde-seeing`) and VMAF; the smallest that holds the mark, by the average and by the worst scenes, is taken scene by scene, and the
-  whole is measured again at the end. What is left is VMAF with its published models (also for 4K and telephones) in `vde-seeing`, GPU paths for both where needed, what either is worth for HDR, the rate search, and
+  are coded at several rates and sizes and measured against the original by XPSNR and VMAF (both in `vde-seeing`); the smallest that holds the mark, by the average and by the worst scenes, is taken scene by scene, and the
+  whole is measured again at the end. What is left is GPU paths for XPSNR and VMAF where needed, VMAF's `v1` models (which need its banding, colour and newer motion features), what either is worth for HDR, the rate search, and
   coding by Vulkan Video in H.264, HEVC and AV1 where the card does, or in AV1 by `rav1e` where quality counts more than time.
 
 ## 11. For every body

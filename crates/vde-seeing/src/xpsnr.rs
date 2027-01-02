@@ -3,7 +3,10 @@ use std::thread;
 use crate::{
     error::{Error, Result},
     picture::{Layout, Picture, PlaneView, Samples},
-    score::{FrameScore, Planes, Report, Scene, Score, select_lowest_scenes},
+    score::{
+        DEFAULT_WORST_SCENES, FrameScore, Planes, Report, RunningSum, Scene, Score, check_rate,
+        lowest_seconds,
+    },
 };
 
 const UHD_PIXELS: f64 = 3840.0 * 2160.0;
@@ -11,7 +14,6 @@ const FHD_PIXELS: f64 = 1920.0 * 1080.0;
 const HIGH_RES_THRESHOLD: u64 = 2048 * 1152;
 const LOW_RES_SMOOTH_THRESHOLD: u64 = 640 * 480;
 const SECOND_ORDER_FPS: f64 = 32.0;
-const DEFAULT_WORST_SCENES: usize = 5;
 
 #[derive(Clone, Copy)]
 struct Rect {
@@ -115,9 +117,7 @@ struct Params {
 
 impl Params {
     fn new(layout: Layout, fps: f64) -> Result<Self> {
-        if !fps.is_finite() || fps <= 0.0 {
-            return Err(Error::InvalidRate(fps));
-        }
+        check_rate(fps)?;
 
         let width = layout.size.width;
         let height = layout.size.height;
@@ -350,45 +350,26 @@ impl Xpsnr {
     }
 
     pub fn lowest_scenes(&self, limit: usize) -> Vec<Scene> {
-        if self.sqrt_wsse.is_empty() || limit == 0 {
-            return Vec::new();
-        }
+        let y = RunningSum::new(self.sqrt_wsse.iter().map(|item| item.y));
+        let u = RunningSum::new(self.sqrt_wsse.iter().map(|item| item.u));
+        let v = RunningSum::new(self.sqrt_wsse.iter().map(|item| item.v));
 
-        let count = self.sqrt_wsse.len();
-        let window = (self.params.fps.round().max(1.0) as usize).min(count);
-        let mut prefix_y = Vec::with_capacity(count + 1);
-        let mut prefix_u = Vec::with_capacity(count + 1);
-        let mut prefix_v = Vec::with_capacity(count + 1);
+        lowest_seconds(
+            self.sqrt_wsse.len(),
+            self.params.fps,
+            limit,
+            |start, end| {
+                let mean_y = y.mean(start, end);
+                let mean_u = u.mean(start, end);
+                let mean_v = v.mean(start, end);
 
-        prefix_y.push(0.0);
-        prefix_u.push(0.0);
-        prefix_v.push(0.0);
-
-        for item in &self.sqrt_wsse {
-            prefix_y.push(prefix_y.last().copied().unwrap_or(0.0) + item.y);
-            prefix_u.push(prefix_u.last().copied().unwrap_or(0.0) + item.u);
-            prefix_v.push(prefix_v.last().copied().unwrap_or(0.0) + item.v);
-        }
-
-        let inv_window = 1.0 / (window as f64);
-        let mut windows = Vec::with_capacity(count - window + 1);
-
-        for start in 0..=count - window {
-            let end = start + window;
-            let mean_y = (prefix_y[end] - prefix_y[start]) * inv_window;
-            let mean_u = (prefix_u[end] - prefix_u[start]) * inv_window;
-            let mean_v = (prefix_v[end] - prefix_v[start]) * inv_window;
-
-            let wmse = Planes {
-                y: (mean_y * mean_y) / self.params.luma_pixels,
-                u: (mean_u * mean_u) / self.params.chroma_pixels,
-                v: (mean_v * mean_v) / self.params.chroma_pixels,
-            };
-
-            windows.push((start, end, self.params.combined_from_wmse(wmse)));
-        }
-
-        select_lowest_scenes(&windows, limit)
+                self.params.combined_from_wmse(Planes {
+                    y: (mean_y * mean_y) / self.params.luma_pixels,
+                    u: (mean_u * mean_u) / self.params.chroma_pixels,
+                    v: (mean_v * mean_v) / self.params.chroma_pixels,
+                })
+            },
+        )
     }
 
     pub fn report(&self) -> Result<Report> {
