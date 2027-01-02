@@ -786,8 +786,7 @@ impl<'a, S: Store + ?Sized> Restoring<'a, S> {
         }
 
         for (name, value) in &node.attributes {
-            if is_a_privilege(name) && !(self.options.restore_privileges && has_its_owner) {
-                self.lacks(Lack::Privileges);
+            if self.holds_back(name, has_its_owner) {
                 continue;
             }
 
@@ -814,6 +813,17 @@ impl<'a, S: Store + ?Sized> Restoring<'a, S> {
         }
     }
 
+    fn holds_back(&mut self, attribute: &[u8], has_its_owner: bool) -> bool {
+        let is_held_back =
+            is_a_privilege(attribute) && !(self.options.restore_privileges && has_its_owner);
+
+        if is_held_back {
+            self.lacks(Lack::Privileges);
+        }
+
+        is_held_back
+    }
+
     fn gives_metadata_without_opening(&mut self, folder: &OwnedFd, name: &[u8], node: &Node) {
         let owned = self
             .owners_of(node)
@@ -826,8 +836,13 @@ impl<'a, S: Store + ?Sized> Restoring<'a, S> {
         }
 
         let path = OsString::from_vec(path_through(folder, name));
+        let has_its_owner = owned == Some(Ok(()));
 
         for (name, value) in &node.attributes {
+            if self.holds_back(name, has_its_owner) {
+                continue;
+            }
+
             if let Err(errno) = lsetxattr(
                 path.as_os_str(),
                 name.as_slice(),
@@ -842,7 +857,7 @@ impl<'a, S: Store + ?Sized> Restoring<'a, S> {
         }
 
         if !matches!(node.sort, Sort::Symlink { .. }) {
-            let mode = self.mode_of(node, owned == Some(Ok(())));
+            let mode = self.mode_of(node, has_its_owner);
 
             if let Err(errno) = rustix::fs::chmodat(folder, name, mode, AtFlags::empty()) {
                 self.lacks(Lack::Mode {

@@ -88,14 +88,17 @@ impl Machine {
 }
 
 pub fn is_of_the_machine(at: &Path) -> bool {
-    [
-        "/", "/home", "/usr", "/var", "/etc", "/nix", "/opt", "/srv", "/root",
-    ]
-    .map(Path::new)
-    .contains(&at)
-        || ["/boot", "/efi", "/var/log", "/var/cache"]
-            .iter()
-            .any(|above| at.starts_with(above))
+    const HOMES: &str = "/home";
+    const WITH_ALL_BELOW: [&str; 9] = [
+        "/boot", "/efi", "/usr", "/var", "/etc", "/nix", "/opt", "/srv", "/root",
+    ];
+
+    let is_a_home = at.parent() == Some(Path::new(HOMES));
+
+    at == Path::new("/")
+        || at == Path::new(HOMES)
+        || is_a_home
+        || WITH_ALL_BELOW.iter().any(|above| at.starts_with(above))
 }
 
 fn swaps_in(listed: &str) -> Vec<PathBuf> {
@@ -163,7 +166,7 @@ mod tests {
         process,
     };
 
-    use super::Machine;
+    use super::{Machine, is_of_the_machine};
 
     struct Imagined(PathBuf);
 
@@ -210,6 +213,31 @@ mod tests {
     impl Drop for Imagined {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn homes_and_all_below_a_folder_of_the_system_are_the_machines_and_a_drive_inside_a_home_is_free()
+     {
+        for at in [
+            "/",
+            "/home",
+            "/home/anna",
+            "/var/lib",
+            "/var/lib/containers",
+            "/usr/local",
+            "/root/old",
+        ] {
+            assert!(is_of_the_machine(Path::new(at)), "{at}");
+        }
+
+        for at in [
+            "/home/anna/Games",
+            "/mnt/films",
+            "/run/media/anna/Stick",
+            "/various",
+        ] {
+            assert!(!is_of_the_machine(Path::new(at)), "{at}");
         }
     }
 

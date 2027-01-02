@@ -19,7 +19,6 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu, menus and questions, clipboard, emoji picker, lock and login screen, Alt+Tab with the overview, quick settings and notifications, screenshots and recording, the first start, the text editor, the image viewer, the terminal, the camera, fonts (done);
   backup (to come). The window of backup gets its look once it is on `master`: go on with what they do, their look comes after.
-- The list "What is kept" below: erasing parts the system uses, replacing for good, the backups, pinned items of the clipboard, and files saved right before a power cut.
 - `vde-play`, the player of films and music: look A was chosen, and it is being built with FFmpeg in a process of its own (`vde-decoding`, `vde-playing`, `Element::Film`, `Speaker` in `vde-stream`, `vde-play`).
 - The bounds on what a program may hold of the compositor (section 1, "What a program can do to the desktop"): open files sent along, chains of popups and things no `Tally` counts.
 - AirPods (section 6): the settings of noise control, AAC by itself where no codec was chosen, and music that pauses when a bud is taken out.
@@ -55,20 +54,6 @@ Found by reading the code, not by running it: each begins with a test that shows
 - [S] `vde-consent` leaves a security key asked for the person before, when the list of people arrives and another comes first, so a touch then counts as a wrong try for them. It also goes on blinking once an account was not
   found or the directory is silent. `by_key.stops()` is missing in three branches of `hear`.
 - [S] A lock that covers the screens in the very moment the computer falls asleep can leave `vde-lock` holding the sleep up until logind loses its patience: `is_covered` is asked outside the lock of `held`.
-
-### What is kept
-
-- [S] `vde-disks` offers to erase parts the system or other people use, if they are mounted below a folder it guards and not at it: `/home/anna`, `/var/lib`, `/usr/local` (`is_of_the_machine` in
-  `vde-drives/src/machine.rs`). Only a file that happens to be open there stops it. Homes and all below `/usr`, `/var`, `/etc`, `/nix`, `/opt`, `/srv` and `/root` count too; a drive for games somewhere in a home should stay free.
-- [S] Replacing for good, offered where there is no trash as on many shares, deletes what is there before the new one has arrived (`bring` in `vde-work/src/work.rs`), when a file takes the place of a folder or a folder that of a
-  file. If the copy then fails, both are missing. Put the old one aside under another name, and delete it once the new one stands.
-- [S] `vde-keeping` waits 30 s for its claim and its backup to be listed and then goes on: `retirements_before` reads the retirements without having been seen, and a backup that is not listed is told as done with step 7 of
-  `BACKUP-FORMAT.md` left out. Drives list at once, so this comes before any store that lags, such as SFTP, S3 or NFS.
-- [S] `vde-keeping`: a backup fails whole if another computer deletes an older one while `parent_of` reads through them. One that is gone is passed over, as `live.rs` and `check.rs` do.
-- [S] `vde-keeping`: on links, pipes and devices `trusted.*` attributes come back though nobody asked for privileges: `gives_metadata_without_opening` does not ask `is_a_privilege`.
-- [S] A pinned item of the clipboard is renamed into place without being synced, so a power cut can lose it, and its file is named by `DefaultHasher`, which another version of Rust may change: then an item that was let go comes
-  back at the next start (`vde-clipboard/src/pinned.rs`). Files with the old names are taken over.
-- [S] The editor says a file is saved before its folder was synced (`saved` in `vde-work/src/saving.rs`), so a power cut right after can take a new file away.
 
 ### Files, the network and phones
 

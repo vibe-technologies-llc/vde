@@ -142,11 +142,11 @@ Several computers write into one store at once, without a lock, as a lock outliv
 **A run**
 
 1. reads the retirements and puts a claim that names them,
-2. waits until its claim is listed, and reads the retirements again,
+2. waits until its claim is listed, and reads the retirements again. A store that does not list it for ten minutes is given up on,
 3. builds on pieces that are there already, but never on a pack that a retirement names,
 4. puts its packs and then an index of them, and renews its claim each hour by a new one that names the same retirements,
 5. looks whether it can rely on what it built on: if its claim was taken away it takes a new one as in 1 and 2 and sees whether a pack it built on or put itself is named now, and in any case whether all of them are still listed,
-6. puts its snapshot, and waits until it is listed,
+6. puts its snapshot, and waits until it is listed. If that takes longer than half a minute it goes on, but leaves its claim standing in the end,
 7. looks as in 5 again. If it cannot rely on it, it deletes its snapshot and begins anew, five times at most,
 8. deletes its claim.
 

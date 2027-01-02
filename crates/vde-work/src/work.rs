@@ -817,6 +817,7 @@ impl Worker<'_> {
 
         let is_where_it_was = is_the_same(path, &to);
         let mut overwrites = false;
+        let mut aside = None;
 
         if is_where_it_was && way == Way::Move {
             return Ok(());
@@ -852,9 +853,7 @@ impl Worker<'_> {
                     overwrites = !is_a_folder(&to) && !is_a_folder(path);
 
                     if !overwrites {
-                        self.spot(&to)?
-                            .removes_it_all()
-                            .map_err(|source| Error::written(&to, source))?;
+                        aside = Some(self.puts_aside(&to)?);
                     }
                 }
             }
@@ -862,6 +861,50 @@ impl Worker<'_> {
 
         self.going.at(name);
 
+        let Some(aside) = aside else {
+            return self.lands(path, to, way, overwrites, self.copiers.is_some());
+        };
+
+        match self.lands(path, to.clone(), way, overwrites, false) {
+            Ok(()) => aside
+                .removes_it_all()
+                .map_err(|source| Error::written(aside.path(), source)),
+
+            Err(error) => {
+                let there = self.spot(&to)?;
+                let _ = there.removes_it_all();
+
+                aside
+                    .moves_to(&there)
+                    .map_err(|source| Error::written(aside.path(), source))?;
+                Err(error)
+            }
+        }
+    }
+
+    fn puts_aside(&self, path: &Path) -> Result<Spot> {
+        let mut name = OsString::from(".");
+
+        name.push(path.file_name().unwrap_or_default());
+        name.push(".replaced");
+
+        let aside = another_name(path.parent().unwrap_or(Path::new("/")), &name);
+        let aside = self.spot(&aside)?;
+
+        self.spot(path)?
+            .moves_to(&aside)
+            .map_err(|source| Error::written(path, source))?;
+        Ok(aside)
+    }
+
+    fn lands(
+        &mut self,
+        path: &Path,
+        to: PathBuf,
+        way: Way,
+        overwrites: bool,
+        may_go_on_beside: bool,
+    ) -> Result<()> {
         let there = self.spot(&to)?;
 
         match way {
@@ -871,7 +914,7 @@ impl Worker<'_> {
                     everything: false,
                 };
 
-                if let Some(copiers) = &self.copiers
+                if let Some(copiers) = self.copiers.as_ref().filter(|_| may_go_on_beside)
                     && !is_a_folder(path)
                 {
                     self.on_their_way.insert(to.clone());
@@ -1438,6 +1481,45 @@ mod tests {
         assert!(outcome.failed.is_empty());
         assert_eq!(desk.said("into/a.txt").as_deref(), Some("a"));
         assert_eq!(desk.said("into/b/c.txt").as_deref(), Some("c"));
+    }
+
+    #[test]
+    fn what_is_replaced_for_good_is_back_if_the_new_one_does_not_arrive() {
+        for way in [Way::Copy, Way::Move] {
+            let desk = Desk::new("replaced-in-vain");
+            let bring = |path: &str| {
+                desk.does(Work::Bring {
+                    paths: vec![desk.scratch.at(path)],
+                    into: desk.scratch.at("into"),
+                    way,
+                    clash: Clash::ReplaceForGood,
+                })
+            };
+            let all_in = || {
+                let mut names: Vec<_> = fs::read_dir(desk.scratch.at("into"))
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name())
+                    .collect();
+
+                names.sort();
+                names
+            };
+            let before = all_in();
+
+            fs::create_dir(desk.scratch.at("other")).unwrap();
+            fs::write(desk.scratch.at("into/b/b"), "inside").unwrap();
+
+            assert_eq!(bring("into/b/b").failed.len(), 1, "{way:?}");
+            assert_eq!(desk.said("into/b/b").as_deref(), Some("inside"));
+            assert_eq!(desk.said("into/b/c.txt").as_deref(), Some("old"));
+            assert_eq!(all_in(), before);
+
+            fs::write(desk.scratch.at("other/b"), "a file now").unwrap();
+
+            assert!(bring("other/b").failed.is_empty(), "{way:?}");
+            assert_eq!(desk.said("into/b").as_deref(), Some("a file now"));
+            assert_eq!(all_in(), before);
+        }
     }
 
     #[test]

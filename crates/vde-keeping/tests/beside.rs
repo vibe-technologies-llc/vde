@@ -649,3 +649,102 @@ fn whatever_the_order_of_several_computers_no_backup_loses_a_piece() {
 
     assert!(checked > 0 && slept > 0 && died > 0 && deleted > 0);
 }
+
+#[test]
+fn a_run_whose_claim_is_never_listed_gives_up_and_keeps_nothing() {
+    let scratch = Scratch::new("never_listed");
+    let (repository, store) = in_memory();
+
+    fs::write(scratch.at("src/a"), noise(1, 100_000)).unwrap();
+    drop(repository);
+
+    let hiding = Hiding {
+        inner: store.clone(),
+        prefix: "claims/",
+    };
+    let failed = Repository::open_with_password(hiding, &Secret::of(PASSWORD))
+        .unwrap()
+        .backup(&scratch.src(), &at(NOW));
+
+    assert!(matches!(failed, Err(vde_keeping::Error::ClaimNotListed)));
+    assert!(store.list("snapshots/").unwrap().is_empty());
+    assert!(store.list("claims/").unwrap().is_empty());
+}
+
+#[test]
+fn a_run_whose_backup_is_not_listed_yet_leaves_its_claim_standing() {
+    let scratch = Scratch::new("listed_late");
+    let (repository, store) = in_memory();
+
+    fs::write(scratch.at("src/a"), noise(1, 100_000)).unwrap();
+    drop(repository);
+
+    let hiding = Hiding {
+        inner: store.clone(),
+        prefix: "snapshots/",
+    };
+    let done = Repository::open_with_password(hiding, &Secret::of(PASSWORD))
+        .unwrap()
+        .backup(&scratch.src(), &at(NOW));
+
+    assert!(done.is_ok());
+    assert_eq!(store.list("snapshots/").unwrap().len(), 1);
+    assert_eq!(store.list("claims/").unwrap().len(), 1);
+}
+
+#[test]
+fn an_older_backup_that_goes_while_it_is_looked_for_is_passed_over() {
+    let scratch = Scratch::new("parent_gone");
+    let (repository, store) = in_memory();
+
+    fs::write(scratch.at("src/a"), noise(1, 100_000)).unwrap();
+
+    repository.backup(&scratch.src(), &at(NOW)).unwrap();
+
+    let gone = common::first(&store, "snapshots/");
+
+    let watched = Watched::new(store.clone(), {
+        let store = store.clone();
+
+        move |asked, path| {
+            if asked == Asked::Get && path == gone.as_str() {
+                let _ = store.delete(&gone);
+            }
+
+            Ok(())
+        }
+    });
+    let second = Repository::open_with_password(watched, &Secret::of(PASSWORD))
+        .unwrap()
+        .backup(&scratch.src(), &at(NOW + HOUR))
+        .unwrap();
+
+    assert_eq!(second.parent, None);
+}
+
+struct Hiding {
+    inner: MemoryStore,
+    prefix: &'static str,
+}
+
+impl Store for Hiding {
+    fn put(&self, path: &ObjectPath, data: &[u8]) -> Result<()> {
+        self.inner.put(path, data)
+    }
+
+    fn get_range(&self, path: &ObjectPath, offset: u64, len: usize) -> Result<Vec<u8>> {
+        self.inner.get_range(path, offset, len)
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<ObjectInfo>> {
+        if prefix == self.prefix {
+            return Ok(Vec::new());
+        }
+
+        self.inner.list(prefix)
+    }
+
+    fn delete(&self, path: &ObjectPath) -> Result<()> {
+        self.inner.delete(path)
+    }
+}

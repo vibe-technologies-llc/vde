@@ -1,6 +1,5 @@
 use std::{
     env, fs,
-    hash::{DefaultHasher, Hash, Hasher},
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
@@ -9,6 +8,7 @@ use std::{
     time::SystemTime,
 };
 
+use sha2::{Digest, Sha256};
 use vde_toolkit::wayland::Copied;
 
 const MARK: &[u8] = b"vde-kept-1\n";
@@ -55,8 +55,10 @@ impl Pinned {
             })
             .filter_map(|file| {
                 let since = file.metadata().ok()?.modified().ok()?;
+                let copied = read(&fs::read(file.path()).ok()?)?;
 
-                Some((since, Arc::new(read(&fs::read(file.path()).ok()?)?)))
+                self.goes_by_its_name(&file.path(), &copied);
+                Some((since, Arc::new(copied)))
             })
             .collect();
 
@@ -88,12 +90,19 @@ impl Pinned {
             .open(&beside)
             .and_then(|mut file| {
                 file.write_all(&written(copied))?;
-                file.set_modified(since)
+                file.set_modified(since)?;
+                file.sync_all()
             })
             .and_then(|()| fs::rename(&beside, &path))
             .inspect_err(|_| {
                 let _ = fs::remove_file(&beside);
-            })
+            })?;
+
+        if let Some(folder) = path.parent() {
+            let _ = fs::File::open(folder).and_then(|folder| folder.sync_all());
+        }
+
+        Ok(())
     }
 
     pub fn forget(&self, copied: &Copied) -> io::Result<()> {
@@ -103,12 +112,16 @@ impl Pinned {
         }
     }
 
+    fn goes_by_its_name(&self, file: &Path, copied: &Copied) {
+        if let Some(path) = self.place_of(copied).filter(|path| path != file) {
+            let _ = fs::rename(file, path);
+        }
+    }
+
     fn place_of(&self, copied: &Copied) -> Option<PathBuf> {
-        let mut hasher = DefaultHasher::new();
-
-        copied.kinds.hash(&mut hasher);
-
-        let name = format!("{:016x}.{ENDING}", hasher.finish());
+        let sum = Sha256::digest(written(copied));
+        let sum: String = sum[..16].iter().map(|byte| format!("{byte:02x}")).collect();
+        let name = format!("{sum}.{ENDING}");
 
         self.folder
             .as_ref()
@@ -206,6 +219,34 @@ mod tests {
         pinned.forget(&copied("one")).unwrap();
 
         assert!(pinned.latest_first().is_empty());
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_with_a_name_of_before_is_taken_over_and_can_be_let_go_of() {
+        let folder = env::temp_dir().join(format!("vde-pinned-before-{}", process::id()));
+        let pinned = Pinned {
+            folder: Some(folder.clone()),
+        };
+        let all = || fs::read_dir(&folder).unwrap().count();
+
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("0123456789abcdef.kept"),
+            written(&copied("one")),
+        )
+        .unwrap();
+
+        assert_eq!(*pinned.latest_first()[0].1, copied("one"));
+
+        pinned.keep(&copied("one"), SystemTime::now()).unwrap();
+
+        assert_eq!(all(), 1);
+
+        pinned.forget(&copied("one")).unwrap();
+
+        assert_eq!(all(), 0);
 
         fs::remove_dir_all(folder).unwrap();
     }

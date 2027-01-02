@@ -4,7 +4,7 @@ use parking_lot::Mutex;
 
 use crate::{
     clock::Clock,
-    error::Result,
+    error::{Error, Result},
     ids::{ClaimId, PackId, RetireId, SnapshotId},
     keys::Keys,
     records::{Claim, Retirements, SnapshotData},
@@ -199,7 +199,12 @@ impl<'a, S: Store + ?Sized> Standing<'a, S> {
     }
 
     fn retirements_before(&self, id: ClaimId) -> Result<Retirements> {
-        self.sees(|| Ok(ClaimId::listed(self.store)?.contains(&id)))?;
+        const TRIES: usize = 600;
+
+        if !self.sees(TRIES, || Ok(ClaimId::listed(self.store)?.contains(&id)))? {
+            return Err(Error::ClaimNotListed);
+        }
+
         Retirements::read(self.store, self.keys)
     }
 
@@ -217,14 +222,18 @@ impl<'a, S: Store + ?Sized> Standing<'a, S> {
             return Ok(Settled::OverrunByAThinning);
         }
 
+        const TRIES: usize = 30;
+
         snapshot.put(self.store, self.keys, id)?;
 
-        if !self.sees(|| Ok(SnapshotId::listed(self.store)?.contains(&id)))? {
-            return Ok(Settled::KeptButNotListed);
-        }
+        let is_listed = self.sees(TRIES, || Ok(SnapshotId::listed(self.store)?.contains(&id)))?;
 
         if self.can_rely_on(relied_on)? {
-            return Ok(Settled::Kept);
+            return Ok(if is_listed {
+                Settled::Kept
+            } else {
+                Settled::KeptButNotListed
+            });
         }
 
         self.store.delete(&ObjectPath::snapshot(id))?;
@@ -254,10 +263,8 @@ impl<'a, S: Store + ?Sized> Standing<'a, S> {
         Ok(relied_on.is_subset(&there))
     }
 
-    fn sees(&self, is_listed: impl Fn() -> Result<bool>) -> Result<bool> {
-        const TRIES: usize = 30;
-
-        for _ in 0..TRIES {
+    fn sees(&self, tries: usize, is_listed: impl Fn() -> Result<bool>) -> Result<bool> {
+        for _ in 0..tries {
             if is_listed()? {
                 return Ok(true);
             }

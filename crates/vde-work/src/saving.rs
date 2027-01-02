@@ -97,6 +97,15 @@ impl Stamp {
     }
 }
 
+fn stays_after_a_power_cut(file: &Path) -> io::Result<()> {
+    let folder = File::open(file.parent().unwrap_or(Path::new("/")));
+
+    match folder.and_then(|folder| folder.sync_all()) {
+        Err(error) if Errno::from_io_error(&error) == Some(Errno::IO) => Err(error),
+        _ => Ok(()),
+    }
+}
+
 pub fn saved(
     path: &Path,
     expected: Option<Option<Stamp>>,
@@ -150,7 +159,9 @@ pub fn saved(
         let has_other_names = before.as_ref().is_some_and(|before| before.nlink() > 1);
 
         if is_owned_alike && !has_other_names {
-            return fs::rename(&part, &aim).map_err(failed);
+            return fs::rename(&part, &aim)
+                .and_then(|()| stays_after_a_power_cut(&aim))
+                .map_err(failed);
         }
 
         poured_over(&part, &aim).map_err(|source| Unsaved::HalfWritten {
@@ -333,6 +344,23 @@ mod tests {
         assert_eq!(rights(&path), 0o750);
         assert_eq!(Stamp::of(&path).unwrap(), Some(stamp));
         assert_eq!(fs::read_dir(scratch.at(".")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_file_in_a_folder_that_cannot_be_read_is_saved_all_the_same() {
+        let scratch = Scratch::new("saved-blind");
+        let folder = scratch.at("blind");
+        let path = folder.join("a.txt");
+
+        fs::create_dir(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o300)).unwrap();
+
+        let done = put(&path, None, "text");
+
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+
+        assert!(done.is_ok());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "text");
     }
 
     #[test]

@@ -61,6 +61,9 @@ pub enum Error {
     #[error("a thinning took away what this run built on, {attempts} times over")]
     OverrunByThinning { attempts: usize },
 
+    #[error("the store did not list the claim of this run for ten minutes")]
+    ClaimNotListed,
+
     #[error("object not found: {path}")]
     ObjectNotFound { path: String },
 
