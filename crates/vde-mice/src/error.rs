@@ -14,6 +14,8 @@ pub enum Error {
     NotFound,
     #[error("mouse is asleep")]
     Asleep,
+    #[error("mouse is busy")]
+    Busy,
     #[error("mouse left in the middle")]
     Gone,
     #[error("mouse did not answer in time")]

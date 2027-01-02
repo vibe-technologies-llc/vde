@@ -67,6 +67,8 @@ pub enum MouseTrouble {
     NotFound,
     #[error("the mouse is asleep")]
     Asleep,
+    #[error("the mouse is busy")]
+    Busy,
     #[error("the mouse left in the middle")]
     Gone,
     #[error("the mouse did not answer in time")]
@@ -103,6 +105,7 @@ impl From<Error> for MouseTrouble {
             Error::NotAMouse => Self::NotAMouse,
             Error::NotFound => Self::NotFound,
             Error::Asleep => Self::Asleep,
+            Error::Busy => Self::Busy,
             Error::Gone => Self::Gone,
             Error::NoAnswerInTime => Self::NoAnswerInTime,
             Error::Flooded => Self::Flooded,

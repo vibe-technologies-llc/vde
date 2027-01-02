@@ -12,6 +12,7 @@ use crate::{
     error::{Error, Result},
     hidpp::Session,
     line::{HidrawLine, Line},
+    razer, roccat, sinowealth, steelseries,
     types::{
         DpiApplied, DpiStorage, LOGITECH_VENDOR_ID, ListedMouse, Mouse, MouseAddress,
         ProfileControl, RECEIVER_SLOTS, ReceiverKind, ReportRateApplied, Slot, StepsApplied,
@@ -39,6 +40,15 @@ pub struct SysfsNode {
     pub descriptor: DescriptorSummary,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Maker {
+    Logitech,
+    Razer(&'static razer::Model),
+    SteelSeries(&'static steelseries::Model),
+    Sinowealth(sinowealth::NodeMatch),
+    Roccat(&'static roccat::Model),
+}
+
 impl SysfsNode {
     pub const fn receiver_kind(&self) -> Option<ReceiverKind> {
         if self.vendor != LOGITECH_VENDOR_ID {
@@ -50,6 +60,40 @@ impl SysfsNode {
 
     pub const fn can_speak_hidpp(&self) -> bool {
         self.vendor == LOGITECH_VENDOR_ID && self.descriptor.speaks_hidpp()
+    }
+
+    pub fn interface_number(&self) -> Option<u8> {
+        let (_, suffix) = self.phys.rsplit_once("/input")?;
+
+        suffix.parse().ok()
+    }
+
+    pub fn maker(&self) -> Option<Maker> {
+        if self.can_speak_hidpp() {
+            return Some(Maker::Logitech);
+        }
+
+        if let Some(model) = razer::match_node(self) {
+            return Some(Maker::Razer(model));
+        }
+
+        if let Some(model) = steelseries::match_node(self) {
+            return Some(Maker::SteelSeries(model));
+        }
+
+        if let Some(matched) = sinowealth::match_node(self) {
+            return Some(Maker::Sinowealth(matched));
+        }
+
+        if let Some(model) = roccat::match_node(self) {
+            return Some(Maker::Roccat(model));
+        }
+
+        None
+    }
+
+    pub fn is_supported(&self) -> bool {
+        self.maker().is_some()
     }
 
     pub const fn transport(&self) -> Transport {
@@ -195,7 +239,7 @@ impl Devices for Machine {
             return Err(Error::NotADevice);
         }
 
-        if !node.can_speak_hidpp() {
+        if !node.is_supported() {
             return Err(Error::NotSupported);
         }
 
@@ -252,52 +296,113 @@ impl<D: Devices> Mice<D> {
         let mut handled_groups = BTreeSet::new();
 
         for node in &nodes {
-            if !node.can_speak_hidpp() {
+            let Some(maker) = node.maker() else {
                 continue;
-            }
+            };
 
             let Ok(mut line) = self.devices.open(node) else {
                 continue;
             };
 
-            let mut session = Session::new(
-                line.as_mut(),
-                node.descriptor.hidpp_short,
-                node.descriptor.hidpp_long,
-            );
             let transport = node.transport();
-            let slots: Vec<Slot> = match node.receiver_kind() {
-                Some(_) => (1..=RECEIVER_SLOTS).map(Slot::Receiver).collect(),
-                None => vec![Slot::Direct],
-            };
 
-            let mut found_any_on_node = false;
+            match maker {
+                Maker::Logitech => {
+                    let mut session = Session::new(
+                        line.as_mut(),
+                        node.descriptor.hidpp_short,
+                        node.descriptor.hidpp_long,
+                    );
+                    let slots: Vec<Slot> = match node.receiver_kind() {
+                        Some(_) => (1..=RECEIVER_SLOTS).map(Slot::Receiver).collect(),
+                        None => vec![Slot::Direct],
+                    };
 
-            for slot in slots {
-                let address = MouseAddress {
-                    node: node.name.clone(),
-                    slot,
-                };
-                let serial = match slot {
-                    Slot::Direct => non_empty(&node.uniq),
-                    Slot::Receiver(_) => None,
-                };
+                    let mut found_any_on_node = false;
 
-                if let Ok(mouse) = session.read_mouse(
-                    address,
-                    node.vendor,
-                    node.product,
-                    &node.hid_name,
-                    serial,
-                    transport,
-                ) {
-                    found.push(ListedMouse::Supported(mouse));
-                    found_any_on_node = true;
+                    for slot in slots {
+                        let address = MouseAddress {
+                            node: node.name.clone(),
+                            slot,
+                        };
+                        let serial = match slot {
+                            Slot::Direct => non_empty(&node.uniq),
+                            Slot::Receiver(_) => None,
+                        };
+
+                        if let Ok(mouse) = session.read_mouse(
+                            address,
+                            node.vendor,
+                            node.product,
+                            &node.hid_name,
+                            serial,
+                            transport,
+                        ) {
+                            found.push(ListedMouse::Supported(mouse));
+                            found_any_on_node = true;
+                        }
+                    }
+
+                    if found_any_on_node || node.receiver_kind().is_some() {
+                        handled_groups.insert(node.physical_group());
+                    }
                 }
-            }
 
-            if found_any_on_node || node.receiver_kind().is_some() {
-                handled_groups.insert(node.physical_group());
+                Maker::Razer(model) => {
+                    let address = MouseAddress {
+                        node: node.name.clone(),
+                        slot: Slot::Direct,
+                    };
+                    let mut session = razer::Session::new(line.as_mut(), model);
+
+                    if let Ok(mouse) = session.read_mouse(address, non_empty(&node.uniq), transport)
+                    {
+                        found.push(ListedMouse::Supported(mouse));
+                        handled_groups.insert(node.physical_group());
+                    }
+                }
+
+                Maker::SteelSeries(model) => {
+                    let address = MouseAddress {
+                        node: node.name.clone(),
+                        slot: Slot::Direct,
+                    };
+                    let mut session = steelseries::Session::new(line.as_mut(), model);
+
+                    if let Ok(mouse) = session.read_mouse(address, non_empty(&node.uniq), transport)
+                    {
+                        found.push(ListedMouse::Supported(mouse));
+                        handled_groups.insert(node.physical_group());
+                    }
+                }
+
+                Maker::Sinowealth(matched) => {
+                    let address = MouseAddress {
+                        node: node.name.clone(),
+                        slot: Slot::Direct,
+                    };
+                    let mut session = sinowealth::Session::new(line.as_mut(), matched);
+
+                    if let Ok(mouse) = session.read_mouse(address, non_empty(&node.uniq), transport)
+                    {
+                        found.push(ListedMouse::Supported(mouse));
+                        handled_groups.insert(node.physical_group());
+                    }
+                }
+
+                Maker::Roccat(model) => {
+                    let address = MouseAddress {
+                        node: node.name.clone(),
+                        slot: Slot::Direct,
+                    };
+                    let mut session = roccat::Session::new(line.as_mut(), model);
+
+                    if let Ok(mouse) = session.read_mouse(address, non_empty(&node.uniq), transport)
+                    {
+                        found.push(ListedMouse::Supported(mouse));
+                        handled_groups.insert(node.physical_group());
+                    }
+                }
             }
         }
 
@@ -326,38 +431,76 @@ impl<D: Devices> Mice<D> {
     }
 
     pub fn read(&self, target: &MouseAddress) -> Result<Mouse> {
-        let (node, mut line) = self.open_target(target)?;
+        let (node, maker, mut line) = self.open_target(target)?;
 
-        let mut session = Session::new(
-            line.as_mut(),
-            node.descriptor.hidpp_short,
-            node.descriptor.hidpp_long,
-        );
-        let serial = match target.slot {
-            Slot::Direct => non_empty(&node.uniq),
-            Slot::Receiver(_) => None,
-        };
+        match maker {
+            Maker::Logitech => {
+                let mut session = Session::new(
+                    line.as_mut(),
+                    node.descriptor.hidpp_short,
+                    node.descriptor.hidpp_long,
+                );
+                let serial = match target.slot {
+                    Slot::Direct => non_empty(&node.uniq),
+                    Slot::Receiver(_) => None,
+                };
 
-        session.read_mouse(
-            target.clone(),
-            node.vendor,
-            node.product,
-            &node.hid_name,
-            serial,
-            node.transport(),
-        )
+                session.read_mouse(
+                    target.clone(),
+                    node.vendor,
+                    node.product,
+                    &node.hid_name,
+                    serial,
+                    node.transport(),
+                )
+            }
+
+            Maker::Razer(model) => razer::Session::new(line.as_mut(), model).read_mouse(
+                target.clone(),
+                non_empty(&node.uniq),
+                node.transport(),
+            ),
+
+            Maker::SteelSeries(model) => steelseries::Session::new(line.as_mut(), model)
+                .read_mouse(target.clone(), non_empty(&node.uniq), node.transport()),
+
+            Maker::Sinowealth(matched) => sinowealth::Session::new(line.as_mut(), matched)
+                .read_mouse(target.clone(), non_empty(&node.uniq), node.transport()),
+
+            Maker::Roccat(model) => roccat::Session::new(line.as_mut(), model).read_mouse(
+                target.clone(),
+                non_empty(&node.uniq),
+                node.transport(),
+            ),
+        }
     }
 
     pub fn set_dpi(&self, target: &MouseAddress, dpi: u16) -> Result<DpiApplied> {
-        let (node, mut line) = self.open_target(target)?;
+        let (node, maker, mut line) = self.open_target(target)?;
 
-        let mut session = Session::new(
-            line.as_mut(),
-            node.descriptor.hidpp_short,
-            node.descriptor.hidpp_long,
-        );
+        match maker {
+            Maker::Logitech => {
+                let mut session = Session::new(
+                    line.as_mut(),
+                    node.descriptor.hidpp_short,
+                    node.descriptor.hidpp_long,
+                );
 
-        session.set_dpi(target, dpi)
+                session.set_dpi(target, dpi)
+            }
+
+            Maker::Razer(model) => razer::Session::new(line.as_mut(), model).set_dpi(dpi),
+
+            Maker::SteelSeries(model) => {
+                steelseries::Session::new(line.as_mut(), model).set_dpi(dpi)
+            }
+
+            Maker::Sinowealth(matched) => {
+                sinowealth::Session::new(line.as_mut(), matched).set_dpi(dpi)
+            }
+
+            Maker::Roccat(model) => roccat::Session::new(line.as_mut(), model).set_dpi(dpi),
+        }
     }
 
     pub fn set_steps(
@@ -366,27 +509,63 @@ impl<D: Devices> Mice<D> {
         steps: &[u16],
         active: usize,
     ) -> Result<StepsApplied> {
-        let (node, mut line) = self.open_target(target)?;
+        let (node, maker, mut line) = self.open_target(target)?;
 
-        let mut session = Session::new(
-            line.as_mut(),
-            node.descriptor.hidpp_short,
-            node.descriptor.hidpp_long,
-        );
+        match maker {
+            Maker::Logitech => {
+                let mut session = Session::new(
+                    line.as_mut(),
+                    node.descriptor.hidpp_short,
+                    node.descriptor.hidpp_long,
+                );
 
-        session.set_steps(target, steps, active)
+                session.set_steps(target, steps, active)
+            }
+
+            Maker::Razer(model) => {
+                razer::Session::new(line.as_mut(), model).set_steps(steps, active)
+            }
+
+            Maker::SteelSeries(model) => {
+                steelseries::Session::new(line.as_mut(), model).set_steps(steps, active)
+            }
+
+            Maker::Sinowealth(matched) => {
+                sinowealth::Session::new(line.as_mut(), matched).set_steps(steps, active)
+            }
+
+            Maker::Roccat(model) => {
+                roccat::Session::new(line.as_mut(), model).set_steps(steps, active)
+            }
+        }
     }
 
     pub fn set_report_rate(&self, target: &MouseAddress, hz: u16) -> Result<ReportRateApplied> {
-        let (node, mut line) = self.open_target(target)?;
+        let (node, maker, mut line) = self.open_target(target)?;
 
-        let mut session = Session::new(
-            line.as_mut(),
-            node.descriptor.hidpp_short,
-            node.descriptor.hidpp_long,
-        );
+        match maker {
+            Maker::Logitech => {
+                let mut session = Session::new(
+                    line.as_mut(),
+                    node.descriptor.hidpp_short,
+                    node.descriptor.hidpp_long,
+                );
 
-        session.set_report_rate(target, hz, node.transport())
+                session.set_report_rate(target, hz, node.transport())
+            }
+
+            Maker::Razer(model) => razer::Session::new(line.as_mut(), model).set_report_rate(hz),
+
+            Maker::SteelSeries(model) => {
+                steelseries::Session::new(line.as_mut(), model).set_report_rate(hz)
+            }
+
+            Maker::Sinowealth(matched) => {
+                sinowealth::Session::new(line.as_mut(), matched).set_report_rate(hz)
+            }
+
+            Maker::Roccat(model) => roccat::Session::new(line.as_mut(), model).set_report_rate(hz),
+        }
     }
 
     pub fn set_profile_control(
@@ -394,37 +573,45 @@ impl<D: Devices> Mice<D> {
         target: &MouseAddress,
         control: ProfileControl,
     ) -> Result<DpiStorage> {
-        let (node, mut line) = self.open_target(target)?;
+        let (node, maker, mut line) = self.open_target(target)?;
 
-        let mut session = Session::new(
-            line.as_mut(),
-            node.descriptor.hidpp_short,
-            node.descriptor.hidpp_long,
-        );
+        match maker {
+            Maker::Logitech => {
+                let mut session = Session::new(
+                    line.as_mut(),
+                    node.descriptor.hidpp_short,
+                    node.descriptor.hidpp_long,
+                );
 
-        session.set_profile_control(target, control)
+                session.set_profile_control(target, control)
+            }
+
+            Maker::Razer(_) | Maker::SteelSeries(_) | Maker::Sinowealth(_) | Maker::Roccat(_) => {
+                Err(Error::FeatureNotSupported)
+            }
+        }
     }
 
-    fn open_target(&self, target: &MouseAddress) -> Result<(SysfsNode, Box<dyn Line>)> {
+    fn open_target(&self, target: &MouseAddress) -> Result<(SysfsNode, Maker, Box<dyn Line>)> {
         if !target.is_valid() {
             return Err(Error::NotADevice);
         }
 
         let node = self.devices.node(&target.node)?;
 
-        if !node.can_speak_hidpp() {
+        let Some(maker) = node.maker() else {
             if node.descriptor.has_keyboard && !node.descriptor.has_mouse {
                 return Err(Error::NotAMouse);
             }
 
             return Err(Error::NotSupported);
-        }
+        };
 
         node.check_slot(target.slot)?;
 
         let line = self.devices.open(&node)?;
 
-        Ok((node, line))
+        Ok((node, maker, line))
     }
 }
 

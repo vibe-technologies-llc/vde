@@ -98,8 +98,9 @@ fn the_mice_helper_refuses_paths_keyboards_symlinks_and_non_character_nodes_and_
 
     add_sysfs("hidraw0", 0x046d, 0xc094, "Fake HID++", &RAW_HIDPP_DESC);
     add_sysfs("hidraw1", 0x046d, 0xc332, "Keyboard", &RAW_KEYBOARD_DESC);
-    add_sysfs("hidraw2", 0x1532, 0x00b6, "Other Mouse", &RAW_MOUSE_DESC);
+    add_sysfs("hidraw2", 0x1b1c, 0x1b94, "Other Mouse", &RAW_MOUSE_DESC);
     add_sysfs("hidraw3", 0x046d, 0xc094, "Symlink HID++", &RAW_HIDPP_DESC);
+    add_sysfs("hidraw4", 0x1532, 0x00ff, "Unlisted Razer", &RAW_MOUSE_DESC);
 
     fs::write(dev.join("hidraw0"), b"not a char device").unwrap();
     symlink(dev.join("hidraw0"), dev.join("hidraw3")).unwrap();
@@ -166,9 +167,19 @@ fn the_mice_helper_refuses_paths_keyboards_symlinks_and_non_character_nodes_and_
         Err(MouseTrouble::Io)
     );
 
+    assert_eq!(
+        ask(&MouseErrand::Read {
+            target: MouseAddress {
+                node: "hidraw4".to_owned(),
+                slot: MouseSlot::Direct,
+            },
+        }),
+        Err(MouseTrouble::NotSupported)
+    );
+
     let listed = ask(&MouseErrand::List).unwrap();
 
-    assert!(matches!(listed, MouseDone::Listed(items) if items.len() == 1));
+    assert!(matches!(listed, MouseDone::Listed(items) if items.len() == 2));
 
     let _ = fs::remove_dir_all(&root);
 }

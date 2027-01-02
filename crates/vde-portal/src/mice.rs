@@ -1,6 +1,9 @@
 use std::{
     collections::BTreeMap,
+    env,
+    fs::{self, File},
     io::{self, Read, Write},
+    path::{Path, PathBuf},
     sync::Arc,
     thread,
     time::Duration,
@@ -10,9 +13,16 @@ use parking_lot::Mutex;
 use rustix::event::{PollFd, PollFlags, poll};
 use vde_config::MouseSettings;
 use vde_status::Uevents;
-use vde_work::{DpiStorage, ListedMouse, MouseDone, MouseErrand, MouseTrouble, mice_does};
+use vde_work::{
+    DpiStorage, ListedMouse, MouseDone, MouseErrand, MouseTrouble, MouseWriteTarget, mice_does,
+};
 
 const SETTLE_DELAY: Duration = Duration::from_millis(250);
+const LAST_WRITTEN_FILE: &str = "vde/mice-written.state";
+const CACHE_HEADER: &str = "v1";
+const MAX_CACHE_BYTES: u64 = 65_536;
+const MAX_CACHED_MICE: usize = 128;
+const MAX_ID_LEN: usize = 96;
 
 pub trait Bridge: Send + Sync + 'static {
     fn ask(&self, errand: &MouseErrand) -> Result<MouseDone, MouseTrouble>;
@@ -24,6 +34,204 @@ impl Bridge for HelperBridge {
     fn ask(&self, errand: &MouseErrand) -> Result<MouseDone, MouseTrouble> {
         mice_does(errand)
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LastWritten {
+    pub dpi: Option<u16>,
+    pub report_rate: Option<u16>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LastWrittenCache {
+    entries: BTreeMap<String, LastWritten>,
+}
+
+impl LastWrittenCache {
+    pub fn cache_path(state_dir: &Path) -> PathBuf {
+        state_dir.join(LAST_WRITTEN_FILE)
+    }
+
+    pub fn load(state_dir: &Path) -> Self {
+        let path = Self::cache_path(state_dir);
+        let Ok(file) = File::open(path) else {
+            return Self::default();
+        };
+        let mut text = String::new();
+
+        if file
+            .take(MAX_CACHE_BYTES)
+            .read_to_string(&mut text)
+            .is_err()
+        {
+            return Self::default();
+        }
+
+        Self::parse(&text)
+    }
+
+    fn parse(text: &str) -> Self {
+        let mut lines = text.lines();
+
+        if lines.next().map(str::trim) != Some(CACHE_HEADER) {
+            return Self::default();
+        }
+
+        let mut entries = BTreeMap::new();
+
+        for line in lines {
+            if entries.len() >= MAX_CACHED_MICE {
+                break;
+            }
+
+            let mut parts = line.split('\t');
+
+            let Some(id) = parts.next() else {
+                continue;
+            };
+            let Some(dpi_part) = parts.next() else {
+                continue;
+            };
+            let Some(rate_part) = parts.next() else {
+                continue;
+            };
+
+            if parts.next().is_some() || !is_valid_id(id) {
+                continue;
+            }
+
+            let dpi = parse_optional_positive_u16(dpi_part);
+            let report_rate = parse_optional_positive_u16(rate_part);
+
+            if dpi.is_some() || report_rate.is_some() {
+                entries.insert(id.to_owned(), LastWritten { dpi, report_rate });
+            }
+        }
+
+        Self { entries }
+    }
+
+    pub fn save(&self, state_dir: &Path) -> io::Result<()> {
+        let path = Self::cache_path(state_dir);
+
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+
+        let mut body = String::from(CACHE_HEADER);
+
+        body.push('\n');
+
+        for (id, entry) in self.entries.iter().take(MAX_CACHED_MICE) {
+            if !is_valid_id(id) {
+                continue;
+            }
+
+            body.push_str(id);
+            body.push('\t');
+
+            match entry.dpi {
+                Some(dpi) => body.push_str(&dpi.to_string()),
+                None => body.push('-'),
+            }
+
+            body.push('\t');
+
+            match entry.report_rate {
+                Some(hz) => body.push_str(&hz.to_string()),
+                None => body.push('-'),
+            }
+
+            body.push('\n');
+        }
+
+        let temp = path.with_extension(format!("tmp.{}", std::process::id()));
+        let mut file = File::create(&temp)?;
+
+        file.write_all(body.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(temp, path)
+    }
+
+    pub fn get(&self, stable_id: &str) -> LastWritten {
+        self.entries.get(stable_id).copied().unwrap_or_default()
+    }
+
+    pub fn record_dpi(&mut self, stable_id: &str, dpi: u16) -> bool {
+        if !is_valid_id(stable_id) {
+            return false;
+        }
+
+        if !self.entries.contains_key(stable_id) && self.entries.len() >= MAX_CACHED_MICE {
+            return false;
+        }
+
+        let entry = self.entries.entry(stable_id.to_owned()).or_default();
+
+        if entry.dpi == Some(dpi) {
+            return false;
+        }
+
+        entry.dpi = Some(dpi);
+        true
+    }
+
+    pub fn record_report_rate(&mut self, stable_id: &str, hz: u16) -> bool {
+        if !is_valid_id(stable_id) {
+            return false;
+        }
+
+        if !self.entries.contains_key(stable_id) && self.entries.len() >= MAX_CACHED_MICE {
+            return false;
+        }
+
+        let entry = self.entries.entry(stable_id.to_owned()).or_default();
+
+        if entry.report_rate == Some(hz) {
+            return false;
+        }
+
+        entry.report_rate = Some(hz);
+        true
+    }
+}
+
+fn is_valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_ID_LEN
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'-' | b'_' | b'.'))
+}
+
+fn parse_optional_positive_u16(text: &str) -> Option<u16> {
+    if text == "-" {
+        return None;
+    }
+
+    text.parse::<u16>().ok().filter(|&value| value > 0)
+}
+
+fn default_state_dir() -> Option<PathBuf> {
+    if let Some(state_home) = env::var_os("XDG_STATE_HOME") {
+        let path = PathBuf::from(state_home);
+
+        if path.is_absolute() {
+            return Some(path);
+        }
+    }
+
+    if let Some(home) = env::var_os("HOME") {
+        let path = PathBuf::from(home).join(".local/state");
+
+        if path.is_absolute() {
+            return Some(path);
+        }
+    }
+
+    env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
 }
 
 #[derive(Debug)]
@@ -39,10 +247,14 @@ pub struct Mice {
 
 impl Mice {
     pub fn watch(initial: BTreeMap<String, MouseSettings>) -> Self {
-        Self::watch_with(initial, Arc::new(HelperBridge))
+        Self::watch_with(initial, Arc::new(HelperBridge), default_state_dir())
     }
 
-    fn watch_with(initial: BTreeMap<String, MouseSettings>, bridge: Arc<dyn Bridge>) -> Self {
+    fn watch_with(
+        initial: BTreeMap<String, MouseSettings>,
+        bridge: Arc<dyn Bridge>,
+        state_dir: Option<PathBuf>,
+    ) -> Self {
         let (mut wake_read, wake_write) = io::pipe().expect("a wake pipe");
         let shared = Arc::new(Mutex::new(Shared {
             desired: initial,
@@ -52,11 +264,20 @@ impl Mice {
 
         thread::spawn(move || {
             let uevents = Uevents::heard_once_udev_is_done().ok();
+            let mut cache = state_dir
+                .as_deref()
+                .map(LastWrittenCache::load)
+                .unwrap_or_default();
 
             let initial_desired = watcher_shared.lock().desired.clone();
 
             if !initial_desired.is_empty() {
-                let _ = restore_once(bridge.as_ref(), &initial_desired);
+                let (_, dirty) =
+                    restore_once_with_cache(bridge.as_ref(), &initial_desired, &mut cache);
+
+                if dirty && let Some(dir) = state_dir.as_deref() {
+                    let _ = cache.save(dir);
+                }
             }
 
             loop {
@@ -104,7 +325,11 @@ impl Mice {
                 let desired = watcher_shared.lock().desired.clone();
 
                 if !desired.is_empty() {
-                    let _ = restore_once(bridge.as_ref(), &desired);
+                    let (_, dirty) = restore_once_with_cache(bridge.as_ref(), &desired, &mut cache);
+
+                    if dirty && let Some(dir) = state_dir.as_deref() {
+                        let _ = cache.save(dir);
+                    }
                 }
             }
         });
@@ -144,31 +369,49 @@ pub struct Restored {
     pub failures: usize,
 }
 
+#[cfg(test)]
 pub fn restore_once(bridge: &dyn Bridge, desired: &BTreeMap<String, MouseSettings>) -> Restored {
+    let mut cache = LastWrittenCache::default();
+
+    restore_once_with_cache(bridge, desired, &mut cache).0
+}
+
+pub fn restore_once_with_cache(
+    bridge: &dyn Bridge,
+    desired: &BTreeMap<String, MouseSettings>,
+    cache: &mut LastWrittenCache,
+) -> (Restored, bool) {
     if desired.is_empty() {
-        return Restored::default();
+        return (Restored::default(), false);
     }
 
     let listed = match bridge.ask(&MouseErrand::List) {
         Ok(MouseDone::Listed(listed)) => listed,
-        Ok(_) => return Restored::default(),
+        Ok(_) => return (Restored::default(), false),
 
         Err(MouseTrouble::NotAllowed | MouseTrouble::Dismissed | MouseTrouble::NoHelper) => {
-            return Restored {
-                failures: 1,
-                ..Restored::default()
-            };
+            return (
+                Restored {
+                    failures: 1,
+                    ..Restored::default()
+                },
+                false,
+            );
         }
 
         Err(_) => {
-            return Restored {
-                failures: 1,
-                ..Restored::default()
-            };
+            return (
+                Restored {
+                    failures: 1,
+                    ..Restored::default()
+                },
+                false,
+            );
         }
     };
 
     let mut restored = Restored::default();
+    let mut cache_dirty = false;
 
     for entry in listed {
         let ListedMouse::Supported(mouse) = entry else {
@@ -181,54 +424,97 @@ pub fn restore_once(bridge: &dyn Bridge, desired: &BTreeMap<String, MouseSetting
             continue;
         };
 
-        if mouse.storage != DpiStorage::Host {
+        if matches!(mouse.storage, DpiStorage::OnboardMemory { .. }) {
             continue;
         }
 
+        let lasting_memory = mouse.storage == DpiStorage::DeviceMemoryOnly;
+        let remembered = cache.get(&stable_id);
+
         if let (Some(target_dpi), Some(dpi_state)) = (wanted.chosen_dpi(), &mouse.dpi)
-            && dpi_state.current != target_dpi
             && dpi_state.supported.contains(target_dpi)
         {
-            match bridge.ask(&MouseErrand::SetDpi {
-                target: mouse.address.clone(),
-                dpi: target_dpi,
-            }) {
-                Ok(_) => restored.dpi_changes += 1,
-                Err(_) => restored.failures += 1,
+            let writes_device_memory =
+                lasting_memory || dpi_state.writes_to == MouseWriteTarget::DeviceMemory;
+            let needs_write = if dpi_state.current_known {
+                dpi_state.current != target_dpi
+            } else if writes_device_memory {
+                remembered.dpi != Some(target_dpi)
+            } else {
+                true
+            };
+
+            if needs_write {
+                match bridge.ask(&MouseErrand::SetDpi {
+                    target: mouse.address.clone(),
+                    dpi: target_dpi,
+                }) {
+                    Ok(_) => {
+                        restored.dpi_changes += 1;
+
+                        if writes_device_memory && cache.record_dpi(&stable_id, target_dpi) {
+                            cache_dirty = true;
+                        }
+                    }
+
+                    Err(_) => restored.failures += 1,
+                }
+            } else if writes_device_memory && cache.record_dpi(&stable_id, target_dpi) {
+                cache_dirty = true;
             }
         }
 
         if let (Some(target_hz), Some(rate_state)) =
             (wanted.chosen_report_rate(), &mouse.report_rate)
-            && rate_state.current_hz != target_hz
             && rate_state.supported_hz.contains(&target_hz)
         {
-            match bridge.ask(&MouseErrand::SetReportRate {
-                target: mouse.address.clone(),
-                hz: target_hz,
-            }) {
-                Ok(_) => restored.rate_changes += 1,
-                Err(_) => restored.failures += 1,
+            let writes_device_memory =
+                lasting_memory || rate_state.writes_to == MouseWriteTarget::DeviceMemory;
+            let needs_write = if rate_state.current_known {
+                rate_state.current_hz != target_hz
+            } else if writes_device_memory {
+                remembered.report_rate != Some(target_hz)
+            } else {
+                true
+            };
+
+            if needs_write {
+                match bridge.ask(&MouseErrand::SetReportRate {
+                    target: mouse.address.clone(),
+                    hz: target_hz,
+                }) {
+                    Ok(_) => {
+                        restored.rate_changes += 1;
+
+                        if writes_device_memory && cache.record_report_rate(&stable_id, target_hz) {
+                            cache_dirty = true;
+                        }
+                    }
+
+                    Err(_) => restored.failures += 1,
+                }
+            } else if writes_device_memory && cache.record_report_rate(&stable_id, target_hz) {
+                cache_dirty = true;
             }
         }
     }
 
-    restored
+    (restored, cache_dirty)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::{collections::BTreeMap, env, fs, process};
 
     use parking_lot::Mutex;
     use vde_config::MouseSettings;
     use vde_work::{
         DpiApplied, DpiChoices, DpiRange, DpiState, DpiStorage, ListedMouse, Mouse, MouseAddress,
-        MouseDone, MouseErrand, MouseIdentity, MouseSlot, MouseTransport, MouseTrouble,
-        MouseWriteTarget, ReportRateApplied, ReportRateState, UnsupportedMouse,
+        MouseConfirmation, MouseDone, MouseErrand, MouseIdentity, MouseSlot, MouseTransport,
+        MouseTrouble, MouseWriteTarget, ReportRateApplied, ReportRateState, UnsupportedMouse,
     };
 
-    use super::{Bridge, Restored, restore_once};
+    use super::{Bridge, LastWrittenCache, Restored, restore_once, restore_once_with_cache};
 
     struct StandInBridge {
         listed: Mutex<Result<Vec<ListedMouse>, MouseTrouble>>,
@@ -261,25 +547,51 @@ mod tests {
             match errand {
                 MouseErrand::List => self.listed.lock().clone().map(MouseDone::Listed),
 
-                MouseErrand::SetDpi { dpi, .. } => {
+                MouseErrand::SetDpi { target, dpi } => {
                     if let Some(error) = *self.set_error.lock() {
                         return Err(error);
+                    }
+
+                    if let Ok(items) = self.listed.lock().as_mut() {
+                        for item in items.iter_mut() {
+                            if let ListedMouse::Supported(mouse) = item
+                                && mouse.address == *target
+                                && let Some(dpi_state) = &mut mouse.dpi
+                                && dpi_state.current_known
+                            {
+                                dpi_state.current = *dpi;
+                            }
+                        }
                     }
 
                     Ok(MouseDone::DpiSet(DpiApplied {
                         current: *dpi,
                         writes_to: MouseWriteTarget::Volatile,
+                        confirmation: MouseConfirmation::Confirmed,
                     }))
                 }
 
-                MouseErrand::SetReportRate { hz, .. } => {
+                MouseErrand::SetReportRate { target, hz } => {
                     if let Some(error) = *self.set_error.lock() {
                         return Err(error);
+                    }
+
+                    if let Ok(items) = self.listed.lock().as_mut() {
+                        for item in items.iter_mut() {
+                            if let ListedMouse::Supported(mouse) = item
+                                && mouse.address == *target
+                                && let Some(rate_state) = &mut mouse.report_rate
+                                && rate_state.current_known
+                            {
+                                rate_state.current_hz = *hz;
+                            }
+                        }
                     }
 
                     Ok(MouseDone::ReportRateSet(ReportRateApplied {
                         current_hz: *hz,
                         writes_to: MouseWriteTarget::Volatile,
+                        confirmation: MouseConfirmation::Confirmed,
                     }))
                 }
 
@@ -305,6 +617,7 @@ mod tests {
             storage,
             dpi: Some(DpiState {
                 current: current_dpi,
+                current_known: true,
                 current_y: None,
                 default: Some(800),
                 supported: DpiChoices::Range(DpiRange {
@@ -312,12 +625,59 @@ mod tests {
                     max: 25600,
                     step: 50,
                 }),
+                max_steps: 8,
                 writes_to: MouseWriteTarget::Volatile,
             }),
             report_rate: Some(ReportRateState {
                 current_hz,
+                current_known: true,
                 supported_hz: vec![125, 250, 500, 1000],
                 writes_to: MouseWriteTarget::Volatile,
+            }),
+            battery: None,
+        }
+    }
+
+    fn sample_lasting_mouse(
+        node: &str,
+        product: u16,
+        serial: &str,
+        current_dpi: u16,
+        current_hz: u16,
+        readable: bool,
+    ) -> Mouse {
+        Mouse {
+            address: MouseAddress {
+                node: node.to_owned(),
+                slot: MouseSlot::Direct,
+            },
+            identity: MouseIdentity {
+                vendor: 0x1532,
+                product,
+                unit_id: None,
+                serial: Some(serial.to_owned()),
+            },
+            name: "Razer Mouse".to_owned(),
+            transport: MouseTransport::Usb,
+            storage: DpiStorage::DeviceMemoryOnly,
+            dpi: Some(DpiState {
+                current: if readable { current_dpi } else { 0 },
+                current_known: readable,
+                current_y: None,
+                default: None,
+                supported: DpiChoices::Range(DpiRange {
+                    min: 100,
+                    max: 35_000,
+                    step: 50,
+                }),
+                max_steps: 5,
+                writes_to: MouseWriteTarget::DeviceMemory,
+            }),
+            report_rate: Some(ReportRateState {
+                current_hz: if readable { current_hz } else { 0 },
+                current_known: readable,
+                supported_hz: vec![125, 500, 1000],
+                writes_to: MouseWriteTarget::DeviceMemory,
             }),
             battery: None,
         }
@@ -437,5 +797,86 @@ mod tests {
             }
         );
         assert_eq!(bridge.calls.lock().len(), 1);
+    }
+
+    #[test]
+    fn a_mouse_with_lasting_memory_is_not_written_twice_with_the_same_value_even_across_restarts() {
+        let state_dir = env::temp_dir().join(format!("vde-portal-mice-state-{}", process::id()));
+
+        let _ = fs::remove_dir_all(&state_dir);
+
+        let readable = sample_lasting_mouse("hidraw0", 0x00b6, "RZ-READ", 800, 500, true);
+        let unreadable = sample_lasting_mouse("hidraw1", 0x00b7, "RZ-BLIND", 0, 0, false);
+
+        let desired = BTreeMap::from([
+            (
+                readable.stable_id().unwrap(),
+                MouseSettings {
+                    dpi: Some(1600),
+                    report_rate: Some(1000),
+                    ..MouseSettings::default()
+                },
+            ),
+            (
+                unreadable.stable_id().unwrap(),
+                MouseSettings {
+                    dpi: Some(1200),
+                    report_rate: Some(500),
+                    ..MouseSettings::default()
+                },
+            ),
+        ]);
+        let bridge = StandInBridge::with(vec![
+            ListedMouse::Supported(readable.clone()),
+            ListedMouse::Supported(unreadable.clone()),
+        ]);
+
+        let mut cache = LastWrittenCache::load(&state_dir);
+
+        let (first, dirty) = restore_once_with_cache(&bridge, &desired, &mut cache);
+
+        assert_eq!(
+            first,
+            Restored {
+                dpi_changes: 2,
+                rate_changes: 2,
+                failures: 0,
+            }
+        );
+        assert!(dirty);
+
+        cache.save(&state_dir).unwrap();
+
+        let (second, _) = restore_once_with_cache(&bridge, &desired, &mut cache);
+
+        assert_eq!(second, Restored::default());
+
+        let mut restarted_cache = LastWrittenCache::load(&state_dir);
+
+        let (after_restart, _) = restore_once_with_cache(&bridge, &desired, &mut restarted_cache);
+
+        assert_eq!(after_restart, Restored::default());
+
+        let mut changed = desired.clone();
+
+        changed
+            .get_mut(&unreadable.stable_id().unwrap())
+            .unwrap()
+            .dpi = Some(2400);
+
+        let (after_change, dirty_after_change) =
+            restore_once_with_cache(&bridge, &changed, &mut restarted_cache);
+
+        assert_eq!(
+            after_change,
+            Restored {
+                dpi_changes: 1,
+                rate_changes: 0,
+                failures: 0,
+            }
+        );
+        assert!(dirty_after_change);
+
+        let _ = fs::remove_dir_all(&state_dir);
     }
 }
