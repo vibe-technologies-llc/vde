@@ -23,7 +23,7 @@ use super::{
 use crate::shell::{ControlLayout, ControlPart, SeenControl, Stale, toplevels::identifier_of};
 
 const SCREEN: (i32, i32) = (1000, 800);
-const APART: i32 = 10;
+const APART: i32 = 14;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum FilmNews {
@@ -348,20 +348,26 @@ fn who_films_without_a_word_is_a_share_of_its_own_and_is_stopped_as_one() {
 fn the_control_lies_below_what_is_recorded_or_inside_where_there_is_no_room() {
     for (part, top) in [
         (Rect::new(100, 100, 400, 300), 400 + APART),
-        (Rect::new(100, 100, 400, 690), 790 - APART - 36),
-        (Rect::new(100, 730, 400, 60), 730 - APART - 36),
-        (Rect::new(0, 0, 1000, 800), 8),
+        (Rect::new(100, 100, 400, 690), 790 - APART - 40),
+        (Rect::new(100, 730, 400, 60), 730 - APART - 40),
     ] {
         let mut desk = Desk::new();
 
         let _recorded = recorded(&mut desk, part);
 
         let area = control(&desk).area;
-        let middle = area.origin.x + area.size.width / 2;
 
         assert_eq!(area.origin.y, top, "{part:?}");
-        assert!((middle - part.origin.x - part.size.width / 2).abs() <= 1);
+        assert_eq!(area.right(), part.right() + 6, "{part:?}");
     }
+
+    let mut desk = Desk::new();
+
+    let _recorded = recorded(&mut desk, Rect::new(0, 0, 1000, 800));
+    let area = control(&desk).area;
+
+    assert_eq!(area.origin.y, 8);
+    assert!((area.origin.x + area.size.width / 2 - 500).abs() <= 1);
 
     let mut desk = Desk::new();
 
@@ -389,10 +395,7 @@ fn the_control_follows_a_recorded_window_and_is_gone_with_it() {
     let is_below = |desk: &Desk| {
         let (window, control) = (desk.areas()[0], control(desk).area);
 
-        control.origin.y == window.bottom() + APART
-            && (control.origin.x + control.size.width / 2 - window.origin.x - window.size.width / 2)
-                .abs()
-                <= 1
+        control.origin.y == window.bottom() + APART && control.right() == window.right() + 6
     };
 
     assert!(is_below(&desk));
@@ -560,7 +563,7 @@ fn a_button_of_the_control_that_comes_below_a_resting_pointer_is_lit() {
     let mut desk = Desk::new();
 
     let _recorded = recorded(&mut desk, Rect::new(100, 100, 400, 300));
-    let (x, y) = middle_of(&control(&desk), ControlPart::Pause);
+    let (x, y) = middle_of(&control(&desk), ControlPart::Stop);
 
     for now in [1000, 3000, 4000] {
         desk.shell.time_is(ms(now));
@@ -574,7 +577,7 @@ fn a_button_of_the_control_that_comes_below_a_resting_pointer_is_lit() {
         desk.shell.time_is(ms(now));
     }
 
-    assert_eq!(control(&desk).look.pointed, Some(ControlPart::Pause));
+    assert_eq!(control(&desk).look.pointed, Some(ControlPart::Stop));
 }
 
 #[test]

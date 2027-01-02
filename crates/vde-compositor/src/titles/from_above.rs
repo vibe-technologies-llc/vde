@@ -11,7 +11,7 @@ use crate::{
     words,
 };
 
-const FRAME_OF_A_FILM: i32 = 4;
+const FRAME_OF_A_FILM: i32 = 6;
 const WHITE: Rgb = Rgb::new(255, 255, 255);
 const BLACK: Rgb = Rgb::new(0, 0, 0);
 
@@ -353,40 +353,26 @@ fn write_from_the_left_on_the_wallpaper(
 }
 
 fn draw_the_frame(on: &mut Sketch<'_>, whole: vde_widgets::Rect) {
-    const LINE: f32 = 2.0;
-    const LONGEST_CORNER: f32 = 24.0;
+    const THICK: f32 = 3.0;
+    const LONGEST_CORNER: f32 = 22.0;
+    const ROUND: f32 = 6.0;
 
     let danger = on.wear.danger;
-    let thick = on.of(FRAME_OF_A_FILM as f32);
-    let line = on.of(LINE);
-
-    let inner = vde_widgets::Rect::new(
-        whole.x + thick - line,
-        whole.y + thick - line,
-        whole.width - 2.0 * (thick - line),
-        whole.height - 2.0 * (thick - line),
-    );
+    let (thick, round) = (on.of(THICK).round().max(1.0), on.of(ROUND));
     let long = on
         .of(LONGEST_CORNER)
         .min(whole.width.min(whole.height) / 3.0)
         .round();
 
-    on.border(inner, danger, 0.0, line);
-
-    for (x, y, width, height) in [
-        (whole.x, whole.y, long, thick),
-        (whole.x, whole.y, thick, long),
-        (whole.right() - long, whole.y, long, thick),
-        (whole.right() - thick, whole.y, thick, long),
-        (whole.x, whole.bottom() - thick, long, thick),
-        (whole.x, whole.bottom() - long, thick, long),
-        (whole.right() - long, whole.bottom() - thick, long, thick),
-        (whole.right() - thick, whole.bottom() - long, thick, long),
+    for (x, y) in [
+        (whole.x, whole.y),
+        (whole.right() - long, whole.y),
+        (whole.x, whole.bottom() - long),
+        (whole.right() - long, whole.bottom() - long),
     ] {
-        on.fill(
-            vde_widgets::Rect::new(x, y, width, height),
-            danger,
-            thick / 2.0,
-        );
+        let outer = on.clip_within(vde_widgets::Rect::new(x, y, long, long));
+
+        on.border(whole, danger, round, thick);
+        on.clip_to(outer);
     }
 }

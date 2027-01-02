@@ -88,11 +88,12 @@ struct Anchor<'a> {
 
 impl ControlLayout {
     pub fn of(measure: &Measure, seconds: u64, unfolded: f32) -> Self {
-        const HEIGHT: f32 = 36.0;
-        const ASIDE: f32 = 12.0;
-        const DOT: f32 = 10.0;
+        const HEIGHT: f32 = 40.0;
+        const ASIDE: f32 = 13.0;
+        const DOT: f32 = 9.0;
         const APART: f32 = 8.0;
-        const ROUND_A_BUTTON: f32 = 4.0;
+        const ROUND_A_BUTTON: f32 = 5.0;
+        const SIGN: f32 = 13.0;
 
         let of = |length: f32| measure.of(length);
         let height = of(HEIGHT).max(measure.plain.height + of(2.0 * ROUND_A_BUTTON));
@@ -100,7 +101,7 @@ impl ControlLayout {
         let side = height - of(2.0 * ROUND_A_BUTTON);
         let top = of(ROUND_A_BUTTON);
 
-        let time = cells_of(&clock_of(seconds), measure).1;
+        let time = cells_of(&clock_of(seconds), measure).1.ceil();
         let dot = Spot::new(
             of(ASIDE),
             ((height - of(DOT)) / 2.0).round(),
@@ -117,7 +118,7 @@ impl ControlLayout {
         let stop = Spot::new(
             pause.right() + of(ROUND_A_BUTTON),
             top,
-            (of(10.0) + of(DOT) + of(6.0) + words + of(10.0)).ceil(),
+            (of(10.0) + of(SIGN) + of(8.0) + words + of(10.0)).ceil(),
             side,
         );
         let whole = stop.right() + of(ROUND_A_BUTTON);
@@ -269,7 +270,7 @@ impl Shell {
         Some(Rect {
             origin: Point {
                 x: within(
-                    wished.x - size.width / 2,
+                    wished.x - size.width,
                     room.origin.x,
                     room.right() - size.width,
                 ),
@@ -280,7 +281,8 @@ impl Shell {
     }
 
     fn anchor_of(&self, around: &Around, layout: &ControlLayout) -> Option<Anchor<'_>> {
-        const APART: i32 = 10;
+        const APART: i32 = 14;
+        const PAST_THE_CORNERS: i32 = 6;
         const FROM_THE_EDGE: i32 = 8;
 
         let (screen, area) = self.recorded_on(around)?;
@@ -295,7 +297,11 @@ impl Shell {
         }
         .inset(FROM_THE_EDGE);
 
-        let middle = area.origin.x + area.size.width / 2;
+        let right = if area == screen.area {
+            area.origin.x + (area.size.width + size.width) / 2
+        } else {
+            (area.right() + PAST_THE_CORNERS).min(room.right())
+        };
         let below = area.bottom() + APART;
         let above = area.origin.y - APART - size.height;
         let inside = (area.bottom() - APART).min(room.bottom()) - size.height;
@@ -312,7 +318,7 @@ impl Shell {
 
         Some(Anchor {
             screen,
-            place: Point { x: middle, y },
+            place: Point { x: right, y },
             size,
         })
     }
@@ -664,7 +670,7 @@ impl Shell {
                 let Anchor { place, size, .. } = self.anchor_of(&control.around, &layout)?;
 
                 Some(Point {
-                    x: floats.origin.x + size.width / 2 - place.x,
+                    x: floats.origin.x + size.width - place.x,
                     y: floats.origin.y - place.y,
                 })
             });
@@ -730,7 +736,13 @@ pub fn clock_of(seconds: u64) -> String {
 }
 
 pub fn cells_of(clock: &str, measure: &Measure) -> (Vec<(char, f32, f32)>, f32) {
-    let wide = |letter: char| measure.width_of(letter.encode_utf8(&mut [0; 4]));
+    let wide = |letter: char| {
+        measure.width_as(
+            vde_widgets::Size::Plain,
+            true,
+            letter.encode_utf8(&mut [0; 4]),
+        )
+    };
     let widest = ('0'..='9').map(wide).fold(0.0, f32::max);
     let mut x = 0.0;
 
