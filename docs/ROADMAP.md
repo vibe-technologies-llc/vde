@@ -27,7 +27,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
   window.
 - Begun elsewhere: the line between phone and computer (`vde-tether`) and then both phone apps; windows, Alt+Tab, snapping, desktops and the panel tried in a virtual machine and mended; the data
   of `vde-weather`; how good a film looks measured by VMAF (`vde-seeing`); what `vde-fonts` has to know of fonts, without its window.
-- Begun on a third computer: very long lines of YAML, TOML, shell and the like coloured to their end in `vde-syntax`; printers: a crate that speaks with CUPS, and then their page in Settings;
+- Begun on a third computer: printers: a crate that speaks with CUPS, and then their page in Settings;
   aria2's JSON-RPC in `vde-fetch`; people who are not in `/etc/passwd` offered as administrators and shown in Settings → People;
   the DHT over IPv6 and torrents of version 2 in `vde-fetching`. Programs of Wine told apart in the keyring is already finished
   (`Runtime::Wine` in `vde-kin`, on its way with the keyring above): please leave it.
@@ -213,8 +213,7 @@ the settings say so. For one in a sandbox it is a wall.
 
 ## 8. Applications
 
-- [S] `vde-editor`: a line of more than 128 KiB with Arabic, Hebrew or joined emoji that is not wrapped is written letter by letter into cells,
-  and a line of more than 16 KiB of YAML, TOML, INI, a diff, a Makefile, a Dockerfile or a shell is coloured in its first 16 KiB alone.
+- [S] `vde-editor`: a line of more than 128 KiB with Arabic, Hebrew or joined emoji that is not wrapped is written letter by letter into cells.
 - [S] `vde-files`: previews of films and PDF documents that no other program made one of, which needs decoders of our own.
 - [S] `vde-picture`: the raw files of cameras tried against ones that cameras wrote, as CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2 and PEF
   are read from their descriptions alone, and older ones such as CRW, 3FR and IIQ not at all.

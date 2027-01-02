@@ -1,6 +1,6 @@
 use crate::{
-    cursor::{Cursor, is_of_a_word},
-    scan::{Frame, Kind, push},
+    cursor::{Cursor, Run, Word, is_of_a_word},
+    scan::{Frame, INDENT_OF_THE_LINE, Kind, push},
 };
 
 fn length_of_a_string(text: &str, quote: char) -> Option<usize> {
@@ -28,18 +28,23 @@ fn length_of_a_string(text: &str, quote: char) -> Option<usize> {
 }
 
 fn string_that_runs_on(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, quote: char) {
+    push(
+        frames,
+        Frame::Until {
+            end: quote.to_string().into(),
+            kind: Kind::String,
+        },
+    );
+
     match length_of_a_string(&cursor.rest()[1..], quote) {
-        Some(length) => cursor.paint_next(length + 1, Kind::String),
+        Some(length) => {
+            frames.pop();
+            cursor.paint_next(length + 1, Kind::String);
+        }
 
         None => {
-            push(
-                frames,
-                Frame::Until {
-                    end: quote.to_string().into(),
-                    kind: Kind::String,
-                },
-            );
-            cursor.paint_rest(Kind::String);
+            cursor.paint_next(1, Kind::String);
+            rest_of_a_string(cursor, frames);
         }
     }
 }
@@ -48,20 +53,42 @@ fn rest_of_a_string(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>) {
     let Some(Frame::Until { end, .. }) = frames.last() else {
         return;
     };
-    let length = match &**end {
-        "\"" => length_of_a_string(cursor.rest(), '"'),
-        "'" => length_of_a_string(cursor.rest(), '\''),
-        end => cursor.rest().find(end).map(|at| at + end.len()),
+    let quote = match &**end {
+        "\"" => Some(b'"'),
+        "'" => Some(b'\''),
+        _ => None,
     };
+    let from = cursor.at;
+    let mut is_closed = false;
 
-    match length {
-        Some(length) => {
-            frames.pop();
-            cursor.paint_next(length, Kind::String);
-        }
+    while !is_closed && !cursor.is_far_enough() {
+        is_closed = match quote {
+            Some(quote) => cursor.eats_quoted(quote),
 
-        None => cursor.paint_rest(Kind::String),
+            None => {
+                let is_there = cursor.eats(end);
+
+                if !is_there {
+                    cursor.skip_letter();
+                }
+
+                is_there
+            }
+        };
     }
+
+    cursor.paint(from, Kind::String);
+
+    if is_closed {
+        frames.pop();
+    }
+}
+
+fn is_in_a_string(frames: &[Frame], base: usize) -> bool {
+    matches!(
+        frames.get(base..).and_then(<[Frame]>::last),
+        Some(Frame::Until { .. })
+    )
 }
 
 fn depth_of(frames: &[Frame], base: usize) -> u32 {
@@ -147,12 +174,46 @@ fn key_of_yaml(cursor: &mut Cursor<'_>) -> bool {
     true
 }
 
+fn head_of_yaml(cursor: &mut Cursor<'_>) -> usize {
+    cursor.skip_blanks();
+
+    let mut column = cursor.at;
+
+    if cursor.starts_with("---") || cursor.starts_with("...") {
+        cursor.paint_next(3, Kind::Operator);
+    } else if cursor.byte() == Some(b'%') {
+        cursor.paint_rest(Kind::Attribute);
+        return column;
+    }
+
+    while cursor.starts_with("- ") || cursor.rest() == "-" {
+        column = cursor.at;
+        cursor.paint_next(1, Kind::Operator);
+        cursor.skip_blanks();
+    }
+
+    let before_the_key = cursor.at;
+
+    if key_of_yaml(cursor) {
+        column = before_the_key;
+    }
+
+    column
+}
+
 pub(crate) fn yaml(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize) {
+    let is_in_parts = cursor.is_cut() || cursor.is_resumed();
+
     if let Some(&Frame::Block { indent }) = frames.get(base..).and_then(<[Frame]>::last) {
         let written = cursor.line.trim_start();
+        let is_of_the_block =
+            cursor.is_resumed() || written.is_empty() || cursor.line.len() - written.len() > indent;
 
-        if written.is_empty() || cursor.line.len() - written.len() > indent {
-            cursor.paint_rest(Kind::String);
+        if is_of_the_block {
+            if !cursor.is_far_enough() {
+                cursor.run(Run::Rest(Some(Kind::String)));
+            }
+
             return;
         }
 
@@ -161,36 +222,24 @@ pub(crate) fn yaml(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize
 
     let mut column = 0;
 
-    if matches!(
-        frames.get(base..).and_then(<[Frame]>::last),
-        Some(Frame::Until { .. })
-    ) {
-        rest_of_a_string(cursor, frames);
-    } else if depth_of(frames, base) == 0 {
-        cursor.skip_blanks();
-        column = cursor.at;
+    if !cursor.is_resumed() && !is_in_a_string(frames, base) && depth_of(frames, base) == 0 {
+        column = head_of_yaml(cursor);
 
-        if cursor.starts_with("---") || cursor.starts_with("...") {
-            cursor.paint_next(3, Kind::Operator);
-        } else if cursor.byte() == Some(b'%') {
-            cursor.paint_rest(Kind::Attribute);
-        }
-
-        while cursor.starts_with("- ") || cursor.rest() == "-" {
-            column = cursor.at;
-            cursor.paint_next(1, Kind::Operator);
-            cursor.skip_blanks();
-        }
-
-        let before_the_key = cursor.at;
-
-        if key_of_yaml(cursor) {
-            column = before_the_key;
+        if is_in_parts {
+            cursor.carried.column = Some(column);
         }
     }
 
-    while !cursor.is_done() {
-        value_of_yaml(cursor, frames, base, column);
+    if is_in_parts {
+        column = INDENT_OF_THE_LINE;
+    }
+
+    while !cursor.is_far_enough() {
+        if is_in_a_string(frames, base) {
+            rest_of_a_string(cursor, frames);
+        } else {
+            value_of_yaml(cursor, frames, base, column);
+        }
     }
 }
 
@@ -211,15 +260,17 @@ fn value_of_yaml(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize, 
         '#' if is_apart => cursor.paint_rest(Kind::Comment),
 
         '&' | '*' | '!' => {
-            let from = cursor.at;
             let kind = if first == '!' {
                 Kind::Type
             } else {
                 Kind::Attribute
             };
 
-            cursor.skip_while(|letter| !letter.is_whitespace() && !",[]{}".contains(letter));
-            cursor.paint(from, kind);
+            cursor.paint_next(1, kind);
+            cursor.run(Run::Word {
+                of: Word::Anchor,
+                kind: Some(kind),
+            });
         }
 
         '|' | '>' if !is_in_a_flow => {
@@ -248,19 +299,17 @@ fn value_of_yaml(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize, 
         ',' | ':' => cursor.paint_next(1, Kind::Operator),
 
         _ => {
+            let of = Word::Scalar { is_in_a_flow };
+
             let rest = cursor.rest();
-            let end = rest.find(" #").unwrap_or(rest.len());
+            let end = of.length_in(rest);
 
-            let end = if is_in_a_flow {
-                rest[..end]
-                    .find([',', '[', ']', '{', '}'])
-                    .unwrap_or(end)
-                    .min(rest[..end].find(": ").unwrap_or(end))
-            } else {
-                end
-            };
+            if end == rest.len() && cursor.is_cut() {
+                cursor.run(Run::Word { of, kind: None });
+                return;
+            }
+
             let written = rest[..end].trim_end();
-
             let kind = if is_in_a_flow && rest[end..].starts_with(':') {
                 Some(Kind::Key)
             } else {
@@ -278,31 +327,44 @@ fn value_of_yaml(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize, 
     }
 }
 
-pub(crate) fn toml(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize) {
-    if matches!(
-        frames.get(base..).and_then(<[Frame]>::last),
-        Some(Frame::Until { .. })
-    ) {
-        rest_of_a_string(cursor, frames);
-    } else if depth_of(frames, base) == 0 {
-        cursor.skip_blanks();
+fn head_of_toml(cursor: &mut Cursor<'_>) {
+    cursor.skip_blanks();
 
-        if cursor.byte() == Some(b'[') {
-            let written = &cursor.rest()[..cursor.rest().find('#').unwrap_or(cursor.rest().len())];
-            let end = written.rfind(']').map_or(written.len(), |end| end + 1);
+    if cursor.byte() == Some(b'[') {
+        let comment = cursor.rest().find('#');
 
-            cursor.paint_next(end, Kind::Heading);
-        } else if cursor.byte() != Some(b'#')
-            && let Some(assigned) = cursor.rest().find('=')
-        {
-            let key = cursor.rest()[..assigned].trim_end().len();
-
-            cursor.paint_next(key, Kind::Key);
+        if comment.is_none() && cursor.is_cut() {
+            cursor.run(Run::Word {
+                of: Word::Heading,
+                kind: Some(Kind::Heading),
+            });
+            return;
         }
+
+        let written = &cursor.rest()[..comment.unwrap_or(cursor.rest().len())];
+        let end = written.rfind(']').map_or(written.len(), |end| end + 1);
+
+        cursor.paint_next(end, Kind::Heading);
+    } else if cursor.byte() != Some(b'#')
+        && let Some(assigned) = cursor.rest().find('=')
+    {
+        let key = cursor.rest()[..assigned].trim_end().len();
+
+        cursor.paint_next(key, Kind::Key);
+    }
+}
+
+pub(crate) fn toml(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize) {
+    if !cursor.is_resumed() && !is_in_a_string(frames, base) && depth_of(frames, base) == 0 {
+        head_of_toml(cursor);
     }
 
-    while !cursor.is_done() {
-        value_of_toml(cursor, frames, base);
+    while !cursor.is_far_enough() {
+        if is_in_a_string(frames, base) {
+            rest_of_a_string(cursor, frames);
+        } else {
+            value_of_toml(cursor, frames, base);
+        }
     }
 }
 
@@ -323,11 +385,6 @@ fn value_of_toml(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize) 
             },
         );
         cursor.paint_next(3, Kind::String);
-
-        if !cursor.is_done() {
-            rest_of_a_string(cursor, frames);
-        }
-
         return;
     }
 
@@ -336,6 +393,12 @@ fn value_of_toml(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize) 
 
         '"' | '\'' => match length_of_a_string(&cursor.rest()[1..], first) {
             Some(length) => cursor.paint_next(length + 1, Kind::String),
+
+            None if cursor.is_cut() => {
+                cursor.paint_next(1, Kind::String);
+                cursor.run(Run::Quoted { quote: first as u8 });
+            }
+
             None => cursor.paint_rest(Kind::String),
         },
 
@@ -348,9 +411,15 @@ fn value_of_toml(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize) 
 
         letter if is_of_a_word(letter) || matches!(letter, '+' | '-') => {
             let rest = cursor.rest();
-            let end = rest
-                .find(|letter| !(is_of_a_word(letter) || "+-.:".contains(letter)))
-                .unwrap_or(rest.len());
+            let end = Word::Bare.length_in(rest);
+
+            if end == rest.len() && cursor.is_cut() {
+                cursor.run(Run::Word {
+                    of: Word::Bare,
+                    kind: None,
+                });
+                return;
+            }
 
             let word = &rest[..end];
             let is_a_key = rest[end..].trim_start().starts_with('=');
@@ -373,11 +442,12 @@ fn value_of_toml(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize) 
     }
 }
 
-pub(crate) fn ini(cursor: &mut Cursor<'_>) {
+fn head_of_ini(cursor: &mut Cursor<'_>) {
     cursor.skip_blanks();
 
     match cursor.byte() {
         Some(b';' | b'#') => cursor.paint_rest(Kind::Comment),
+        Some(b'[') if cursor.is_cut() => cursor.run(Run::Rest(Some(Kind::Heading))),
 
         Some(b'[') => {
             let end = cursor
@@ -398,9 +468,36 @@ pub(crate) fn ini(cursor: &mut Cursor<'_>) {
             }
         }
     }
+}
 
-    while !cursor.is_done() {
+pub(crate) fn ini(cursor: &mut Cursor<'_>) {
+    if !cursor.is_resumed() {
+        head_of_ini(cursor);
+    }
+
+    while !cursor.is_far_enough() {
         value_of_ini(cursor);
+    }
+}
+
+pub(crate) fn string_of_one_line(cursor: &mut Cursor<'_>, quote: u8) {
+    let closer = cursor.rest()[1..].find(char::from(quote));
+    let begins_a_value = cursor
+        .before()
+        .is_none_or(|byte| byte.is_ascii_whitespace() || b"=:(,".contains(&byte));
+
+    match closer {
+        Some(end) => cursor.paint_next(end + 2, Kind::String),
+
+        None if cursor.is_cut() && begins_a_value => {
+            cursor.paint_next(1, Kind::String);
+            cursor.run(Run::ClosedBy {
+                mark: quote,
+                kind: Kind::String,
+            });
+        }
+
+        None => cursor.at += 1,
     }
 }
 
@@ -419,10 +516,7 @@ fn value_of_ini(cursor: &mut Cursor<'_>) {
 
         '#' | ';' if is_apart => cursor.paint_rest(Kind::Comment),
 
-        '"' | '\'' => match cursor.rest()[1..].find(first) {
-            Some(end) => cursor.paint_next(end + 2, Kind::String),
-            None => cursor.at += 1,
-        },
+        '"' | '\'' => string_of_one_line(cursor, first as u8),
 
         '%' if cursor
             .ahead(1)
@@ -443,10 +537,16 @@ fn value_of_ini(cursor: &mut Cursor<'_>) {
 
         _ => {
             let rest = cursor.rest();
-            let end = rest
-                .find(|letter: char| letter.is_whitespace() || "\"'%$".contains(letter))
-                .unwrap_or(rest.len())
-                .max(first.len_utf8());
+            let end = Word::Value.length_in(rest).max(first.len_utf8());
+
+            if end == rest.len() && cursor.is_cut() {
+                cursor.skip_letter();
+                cursor.run(Run::Word {
+                    of: Word::Value,
+                    kind: None,
+                });
+                return;
+            }
 
             match constant_or_number(rest[..end].trim_end_matches([';', ','])) {
                 Some(kind) => cursor.paint_next(end, kind),
@@ -479,6 +579,14 @@ pub(crate) fn diff(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize
         "Binary ",
     ];
 
+    if cursor.is_resumed() {
+        if !cursor.is_far_enough() {
+            cursor.run(Run::Rest(None));
+        }
+
+        return;
+    }
+
     let hunk = match frames.get(base..).and_then(<[Frame]>::last) {
         Some(&Frame::Hunk { old, new }) => Some((old, new)),
         _ => None,
@@ -498,18 +606,21 @@ pub(crate) fn diff(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize
             push(frames, Frame::Hunk { old, new });
         }
 
-        let end = cursor.rest()[2..]
-            .find("@@")
-            .map_or(cursor.rest().len(), |end| end + 4);
+        match cursor.rest()[2..].find("@@") {
+            Some(end) => {
+                cursor.paint_next(end + 4, Kind::Attribute);
+                cursor.run(Run::Rest(None));
+            }
 
-        cursor.paint_next(end, Kind::Attribute);
-        cursor.at = cursor.line.len();
+            None => cursor.paint_rest(Kind::Attribute),
+        }
+
         return;
     }
 
     let first = cursor.byte();
 
-    if let Some((old, new)) = hunk {
+    let kind = if let Some((old, new)) = hunk {
         frames.pop();
 
         let (old, new, kind) = match first {
@@ -523,18 +634,19 @@ pub(crate) fn diff(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize
             push(frames, Frame::Hunk { old, new });
         }
 
-        if let Some(kind) = kind {
-            cursor.paint_rest(kind);
-        }
+        kind
     } else if cursor.starts_with("+++ ") || cursor.starts_with("--- ") {
-        cursor.paint_rest(Kind::Heading);
+        Some(Kind::Heading)
     } else if first == Some(b'+') {
-        cursor.paint_rest(Kind::Added);
+        Some(Kind::Added)
     } else if first == Some(b'-') {
-        cursor.paint_rest(Kind::Removed);
-    } else if HEADERS.iter().any(|header| cursor.starts_with(header)) {
-        cursor.paint_rest(Kind::Keyword);
-    }
+        Some(Kind::Removed)
+    } else {
+        HEADERS
+            .iter()
+            .any(|header| cursor.starts_with(header))
+            .then_some(Kind::Keyword)
+    };
 
-    cursor.at = cursor.line.len();
+    cursor.run(Run::Rest(kind));
 }

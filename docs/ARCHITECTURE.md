@@ -2159,9 +2159,16 @@ Its look is vibeterm's, and its parts can be taken one by one.
   known from then on, and a change sets the piece it is in again.
 - **A heading of Markdown is measured in bold where it is set**, as `Colouring` of `vde-syntax` says which lines are headings, so that the cursor and where
   it breaks go by the bold letters.
-- **A line of more than 16 KiB is coloured from the last place it stopped at** (`long.rs` of `vde-syntax`). Reading stops every 2 KiB between two
-  tokens and keeps what is open there. After a change it goes on from the stop before it until it meets one it knew with the
+- **A line of more than 16 KiB is coloured from the last place it stopped at** (`long.rs` of `vde-syntax`), in every language. Reading stops
+  every 2 KiB and keeps what is open there. After a change it goes on from the stop before it until it meets one it knew with the
   same things open, and what is open at the end of the line goes on below. One drawing reads 256 KiB at most, and the next goes on.
+  What runs on further than a stride (a comment, a string of one line, a word, the parentheses of Make) is a `Run` of `cursor.rs`, which
+  stops at the stride and goes on from the next stop, so that the stops fall where they fell before a change. A loop of a language
+  stops there too, and reads the beginning of a line only where it is not resumed. A part looks 1 KiB ahead, so past that the colours
+  can differ from those of the line read at once: a key of YAML, TOML or INI, a target of Make, a number or a heading of TOML or INI
+  longer than it may stay plain or take the whole rest, a here-document whose quoted end is longer is not seen, and a quote of INI or
+  Make that no other closes within it is taken for a string where it begins a value and for a letter elsewhere. At most 32 things are
+  held open, what a line of a shell has queued among them, and what is opened beyond that is not remembered.
 - **A field goes by letters as they are seen**, grapheme clusters, and its cursor, a click and what is marked go by where each of
   them stands in the shaped line (`LetterSpan`, worked out once for a line), so that they land right in Arabic mixed with Latin and
   numbers. The arrows go to the side that is pressed. A `TextField` keeps the steps back of what was typed, a run of typing as one and a
@@ -2299,7 +2306,7 @@ and only the pieces looked at are wrapped.
 **Only what is seen is coloured.** `vde-syntax` reads a text line by line: from how a line begins, such as inside a comment
 or a script of a page, and the line itself it tells what is what and how the next one begins. It keeps how every 256th line
 begins, and after a change forgets only what comes after it, which it finds by comparing the two trees. A jump far past what
-is known is shown plain while another thread catches up. Of a line only the first 16 KiB are read. The language is that of the
+is known is shown plain while another thread catches up. A line of more than 16 KiB is read in parts. The language is that of the
 name or the first line, unless one was chosen for the file, which is remembered in `$XDG_STATE_HOME/vde/languages`, the
 oldest of 500 forgotten first. The colours are made of the ready accents, for dark and for light (`CodeColours` in
 `vde-theme`), and each is read on the ground.

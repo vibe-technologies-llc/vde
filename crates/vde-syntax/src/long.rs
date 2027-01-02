@@ -5,13 +5,18 @@ use vde_document::{Change, Rope};
 use crate::{
     cursor::Reach,
     language::Language,
-    scan::{Halfway, Span, State, scan_a_part},
+    scan::{Frame, Halfway, INDENT_OF_THE_LINE, Span, State, scan_a_part},
 };
 
 const STRIDE: usize = 2 * 1024;
 const LONGEST_STRIDE: usize = STRIDE + STRIDE / 2;
 const LOOKED_AHEAD: usize = 1024;
 const LOOKED_BEHIND: usize = 64;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 #[derive(Clone, Debug)]
 struct Stop {
@@ -25,6 +30,7 @@ pub(crate) struct LongLine {
     start: usize,
     end: usize,
     begins: State,
+    indent: usize,
     stops: Vec<Stop>,
     ended: Option<State>,
     before: Vec<Stop>,
@@ -54,6 +60,7 @@ impl LongLine {
             start,
             end,
             begins: begins.clone(),
+            indent: 0,
             stops: vec![Stop::new(start, Halfway::from(begins))],
             ended: None,
             before: Vec::new(),
@@ -177,6 +184,15 @@ impl LongLine {
 
         let reached = from + scan_a_part(language, &mut halfway, (&part, reach), found.as_mut());
 
+        #[cfg(test)]
+        READ.set(READ.get() + reached - at);
+
+        let indent = halfway.carried.column.take();
+
+        if nth == 0 {
+            self.indent = indent.unwrap_or_default();
+        }
+
         if let (Some(spans), Some(found)) = (spans, found) {
             spans.extend(found.into_iter().map(|span| Span {
                 start: span.start + from - self.start,
@@ -228,9 +244,20 @@ impl LongLine {
         true
     }
 
-    pub fn ends(&mut self, by: (Language, &Rope), left: &mut usize) -> Option<&State> {
+    pub fn ends(&mut self, by: (Language, &Rope), left: &mut usize) -> Option<State> {
         self.goes_as_far_as(by, usize::MAX, left);
-        self.ended.as_ref()
+
+        let mut ended = self.ended.clone()?;
+
+        for frame in &mut ended.frames {
+            if let Frame::Block { indent } = frame
+                && *indent == INDENT_OF_THE_LINE
+            {
+                *indent = self.indent;
+            }
+        }
+
+        Some(ended)
     }
 
     pub fn spans_within(

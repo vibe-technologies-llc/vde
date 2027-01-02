@@ -6,7 +6,8 @@ use crate::{
     markdown, markup, recipes, rules, shell, style,
 };
 
-const MOST_FRAMES: usize = 32;
+pub(crate) const MOST_FRAMES: usize = 32;
+pub(crate) const INDENT_OF_THE_LINE: usize = usize::MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -91,7 +92,7 @@ pub struct State {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Halfway {
     pub state: State,
-    carried: Carried,
+    pub carried: Carried,
 }
 
 impl From<&State> for Halfway {
@@ -143,32 +144,17 @@ pub fn scan(language: Language, state: &mut State, line: &str, spans: Option<&mu
     within(language, &mut cursor, &mut state.frames, 0);
 }
 
-pub(crate) const fn is_scanned_in_parts(language: Language) -> bool {
-    !matches!(
-        language,
-        Language::Plain
-            | Language::Yaml
-            | Language::Toml
-            | Language::Ini
-            | Language::Diff
-            | Language::Makefile
-            | Language::Dockerfile
-            | Language::Shell
-            | Language::Fish
-    )
-}
-
 pub(crate) fn scan_a_part(
     language: Language,
     halfway: &mut Halfway,
     (part, reach): (&str, Reach),
     spans: Option<&mut Vec<Span>>,
 ) -> usize {
-    let rest = halfway.carried.rest.take();
+    let run = halfway.carried.run.take();
     let mut cursor = Cursor::new(part, reach, &mut halfway.carried, spans);
 
-    if let Some(kind) = rest {
-        cursor.paint_rest(kind);
+    if let Some(run) = run {
+        cursor.run(run);
     }
 
     within(language, &mut cursor, &mut halfway.state.frames, 0);

@@ -1,5 +1,5 @@
 use crate::{
-    cursor::{Cursor, begins_a_word, is_of_a_word},
+    cursor::{Cursor, Run, Word, begins_a_word, is_of_a_word},
     language::Language,
     rules::{Quote, Rules},
     scan::{Frame, Kind, push},
@@ -169,13 +169,13 @@ pub(crate) fn closed_by_a_line(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>)
     }
 
     if !has_holes {
-        cursor.paint_onward(kind);
+        cursor.run(Run::Rest(Some(kind)));
         return;
     }
 
     let mut from = cursor.at;
 
-    while !cursor.is_done() {
+    while !cursor.is_far_enough() {
         if cursor.byte() == Some(b'\\') {
             cursor.paint(from, kind);
             from = cursor.at;
@@ -185,7 +185,7 @@ pub(crate) fn closed_by_a_line(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>)
             from = cursor.at;
         } else if cursor.byte() == Some(b'$') {
             cursor.paint(from, kind);
-            variable(cursor);
+            variable_that_may_go_on(cursor);
             from = cursor.at;
         } else {
             cursor.skip_letter();
@@ -193,6 +193,26 @@ pub(crate) fn closed_by_a_line(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>)
     }
 
     cursor.paint(from, kind);
+}
+
+pub(crate) fn variable_that_may_go_on(cursor: &mut Cursor<'_>) {
+    let after = &cursor.rest()[1..];
+
+    if after.starts_with('{') {
+        cursor.paint_next(2, Kind::Constant);
+        cursor.run(Run::ClosedBy {
+            mark: b'}',
+            kind: Kind::Constant,
+        });
+    } else if cursor.is_cut() && Word::Name.length_in(after) == after.len() && !after.is_empty() {
+        cursor.paint_next(1, Kind::Constant);
+        cursor.run(Run::Word {
+            of: Word::Name,
+            kind: Some(Kind::Constant),
+        });
+    } else {
+        variable(cursor);
+    }
 }
 
 pub(crate) fn variable(cursor: &mut Cursor<'_>) {
