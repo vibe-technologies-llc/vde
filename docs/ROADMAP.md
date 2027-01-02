@@ -16,10 +16,10 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Begun: Settings, Alt+Tab, screenshots and recording, quick settings and notifications, clipboard, emoji, lock and login screen, fonts and the PDF reader, the color picker, the
+- Begun: the text editor, Alt+Tab, screenshots and recording, quick settings and notifications, clipboard, emoji, lock and login screen, fonts and the PDF reader, the color picker, the
   keyboard on the screen and the pointer without a mouse, and a desktop that stands when memory for its pictures runs out.
 - Begun on a third computer: the phone as a touchpad, a keyboard and a remote for a talk, FTP and SFTP in `vde-fetching`, programs left out of a tunnel of WireGuard or only they within, a check that no window goes without, and official warnings in `vde-weather`.
-- Chosen by the user and built one after another, so please leave how these look: Settings (begun); the taskbar with every item set up by itself on its page in
+- Chosen by the user and built one after another, so please leave how these look: Settings, the taskbar with every item set up by itself on its page in
   Settings, archives, disks, disk usage, keyring, downloads, weather and the calculator, the start menu (done); Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording,
   first start, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
 
@@ -174,6 +174,9 @@ the settings say so. For one in a sandbox it is a wall.
   there when it was built.
 - [M] AirPods and the headphones like them tried with real ones, as none were there when they were built: that BlueZ hands the line over, left and right are not swapped, each model offers
   only its modes, AirPods Max tell their battery, and a phone may take them over. Then music that pauses when a bud is taken out, what a press does, their name, and going over from another device.
+- [S] Settings that were drawn and have nothing behind them yet: what a double, a middle and a right click on a title bar do; turning the screen off at another time on battery; quiet hours for
+  notifications; a folder of its own for recordings; which app opens which type of file, beside the default apps of today.
+- [M] Animations with curves of one's own, and opening set apart from closing; blur switched for each place by itself (taskbar, start menu, menus, notifications), on the pages Animations and Appearance.
 
 ### Gamepads, mice and macros
 
