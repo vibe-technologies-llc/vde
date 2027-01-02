@@ -9,7 +9,7 @@ use vde_toolkit::{
 
 use super::{FOLDED, View, drawn, words_of, wrapping};
 use crate::{
-    app::{Message, SEARCH, Weather, entry, key_of_a_place, spot_of},
+    app::{Message, SEARCH, Weather, entry, key_of_a_place},
     told::{self, Telling},
     words,
 };
@@ -206,21 +206,20 @@ fn row(app: &Weather, at: usize, place: &WeatherPlace) -> View {
         );
     });
 
-    let spot = spot_of(place);
+    let key = key_of_a_place(place);
     let row: View = Area {
         around: (AROUND, 4.0),
         least: ROW * share,
         is_chosen,
         means: Some(Message::Opens(at)),
         menu: Some(menu_of(at)),
-        ..Area::of(key_of_a_place(spot), inner)
+        ..Area::of(key.clone(), inner)
     }
     .into();
 
-    row.called(said)
-        .shuffled(key_of_a_place(spot), move |shuffle| {
-            Message::Shuffled(spot, shuffle)
-        })
+    row.called(said).shuffled(key.clone(), move |shuffle| {
+        Message::Shuffled(key.clone(), shuffle)
+    })
 }
 
 fn small_row(app: &Weather, at: usize, place: &WeatherPlace) -> View {
@@ -228,7 +227,7 @@ fn small_row(app: &Weather, at: usize, place: &WeatherPlace) -> View {
     let is_chosen = at == app.opened;
     let said = spoken(&told);
     let share = app.text_share;
-    let spot = spot_of(place);
+    let key = key_of_a_place(place);
     let hint = said.clone();
 
     let inner = drawn((ROW - 8.0) * share, move |rect, on| {
@@ -261,14 +260,13 @@ fn small_row(app: &Weather, at: usize, place: &WeatherPlace) -> View {
         means: Some(Message::Opens(at)),
         menu: Some(menu_of(at)),
         told: Some(hint),
-        ..Area::of(key_of_a_place(spot), inner)
+        ..Area::of(key.clone(), inner)
     }
     .into();
 
-    row.called(said)
-        .shuffled(key_of_a_place(spot), move |shuffle| {
-            Message::Shuffled(spot, shuffle)
-        })
+    row.called(said).shuffled(key.clone(), move |shuffle| {
+        Message::Shuffled(key.clone(), shuffle)
+    })
 }
 
 fn heading(text: &str) -> View {

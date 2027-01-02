@@ -20,7 +20,7 @@ use vde_toolkit::{
 };
 
 use crate::{
-    app::{Message, Weather, spot_of},
+    app::{Message, Weather, key_of_a_place},
     asking::Failure,
     fixtures::{self, place},
 };
@@ -348,14 +348,37 @@ fn places_change_their_order_by_keys_and_by_dragging_and_the_opened_one_stays_op
     assert_eq!(window.app().opened, 1);
     assert_eq!(window.written(), ["Nordhaven", "Port Callow"]);
 
-    let moved = spot_of(&window.app().places[1]);
+    let moved = key_of_a_place(&window.app().places[1]);
 
-    window.says(Message::Shuffled(moved, Shuffle::To(0)));
+    window.says(Message::Shuffled(moved.clone(), Shuffle::To(0)));
     window.says(Message::Shuffled(moved, Shuffle::LetGo));
 
     assert_eq!(window.names(), ["Port Callow", "Nordhaven"]);
     assert_eq!(window.app().opened, 0);
     assert_eq!(window.written(), ["Port Callow", "Nordhaven"]);
+}
+
+#[test]
+fn two_neighbours_that_share_a_forecast_are_still_two_places() {
+    let mut window = Window::open(vec![
+        place("Nordhaven", 62.0, 6.1),
+        place("Port Callow", 56.4, -5.5),
+        place("Callow Bay", 56.4, -5.5),
+    ]);
+
+    window.says(Message::Opens(2));
+
+    let moved = key_of_a_place(&window.app().places[2]);
+
+    window.says(Message::Shuffled(moved.clone(), Shuffle::To(0)));
+    window.says(Message::Shuffled(moved, Shuffle::LetGo));
+
+    assert_eq!(window.names(), ["Callow Bay", "Nordhaven", "Port Callow"]);
+    assert_eq!(window.app().opened, 0);
+
+    window.waits_for(|window| window.has_the_forecast_of(0) && window.has_the_forecast_of(1));
+
+    assert_eq!(window.server.asked_for("/forecast"), 2);
 }
 
 #[test]

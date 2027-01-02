@@ -56,7 +56,7 @@ pub enum Message {
     Opens(usize),
     Removes(usize),
     Undoes,
-    Shuffled(Spot, Shuffle),
+    Shuffled(String, Shuffle),
     MovesBy(isize),
     Steps(Steer),
     Marks(usize),
@@ -463,7 +463,7 @@ impl Weather {
         let here = self
             .places
             .iter()
-            .position(|other| spot_of(other) == spot_of(&place) && other.name == place.name);
+            .position(|other| key_of_a_place(other) == key_of_a_place(&place));
 
         let at = here.unwrap_or_else(|| {
             self.places.push(place);
@@ -479,8 +479,8 @@ impl Weather {
 
         self.opens(at);
 
-        if let Some(spot) = self.opened_place().map(spot_of) {
-            desk.give_the_keys_to_an_area(key_of_a_place(spot));
+        if let Some(key) = self.opened_place().map(key_of_a_place) {
+            desk.give_the_keys_to_an_area(key);
         }
     }
 
@@ -490,6 +490,10 @@ impl Weather {
         }
 
         let place = self.places.remove(at);
+        let kept: Vec<Spot> = self.places.iter().map(spot_of).collect();
+
+        self.waiting
+            .retain(|job| kept.iter().any(|spot| job.is_for(*spot)));
 
         if at < self.opened || self.opened >= self.places.len() {
             self.opened = self.opened.saturating_sub(1);
@@ -520,14 +524,14 @@ impl Weather {
             return;
         }
 
-        let opened = self.opened_place().map(spot_of);
+        let opened = self.opened_place().map(key_of_a_place);
         let place = self.places.remove(from);
 
         self.places.insert(to.min(self.places.len()), place);
         self.opened = self
             .places
             .iter()
-            .position(|place| Some(spot_of(place)) == opened)
+            .position(|place| Some(key_of_a_place(place)) == opened)
             .unwrap_or_default();
     }
 
@@ -705,8 +709,12 @@ impl Weather {
             Message::Removes(at) => self.removes(at, desk),
             Message::Undoes => self.undoes(),
 
-            Message::Shuffled(spot, Shuffle::To(to)) => {
-                if let Some(from) = self.places.iter().position(|place| spot_of(place) == spot) {
+            Message::Shuffled(key, Shuffle::To(to)) => {
+                if let Some(from) = self
+                    .places
+                    .iter()
+                    .position(|place| key_of_a_place(place) == key)
+                {
                     self.moves(from, to);
                 }
             }
@@ -838,8 +846,10 @@ impl Weather {
     }
 }
 
-pub fn key_of_a_place((latitude, longitude): Spot) -> String {
-    format!("place:{latitude}:{longitude}")
+pub fn key_of_a_place(place: &WeatherPlace) -> String {
+    let (latitude, longitude) = spot_of(place);
+
+    format!("place:{latitude}:{longitude}:{}", place.name)
 }
 
 pub fn entry(icon: Icon, text: &str, means: Message) -> Entry<Message> {
@@ -908,8 +918,7 @@ impl App for Weather {
             return "settings".to_owned();
         }
 
-        self.opened_place()
-            .map_or_else(String::new, |place| key_of_a_place(spot_of(place)))
+        self.opened_place().map_or_else(String::new, key_of_a_place)
     }
 
     fn view(&self) -> Element<Message> {
@@ -1109,13 +1118,13 @@ impl App for Weather {
         let places = &self.own.now().weather.places;
 
         if self.unkept == 0 && *places != self.places {
-            let opened = self.opened_place().map(spot_of);
+            let opened = self.opened_place().map(key_of_a_place);
 
             self.places = places.clone();
             self.opened = self
                 .places
                 .iter()
-                .position(|place| Some(spot_of(place)) == opened)
+                .position(|place| Some(key_of_a_place(place)) == opened)
                 .unwrap_or_default();
             self.wants();
         }
