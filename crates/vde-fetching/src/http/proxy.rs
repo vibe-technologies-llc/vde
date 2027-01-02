@@ -21,6 +21,8 @@ pub(crate) struct Proxy {
 pub(crate) struct ProxyTable {
     http: Option<String>,
     https: Option<String>,
+    ftp: Option<String>,
+    all: Option<String>,
     except: Vec<String>,
 }
 
@@ -35,6 +37,8 @@ impl ProxyTable {
             } => Self {
                 http: http.clone(),
                 https: https.clone(),
+                ftp: None,
+                all: http.clone().or_else(|| https.clone()),
                 except: except.clone(),
             },
             Proxies::FromEnvironment => Self::from_variables(|name| {
@@ -46,13 +50,17 @@ impl ProxyTable {
     }
 
     fn from_variables(read: impl Fn(&str) -> Option<String>) -> Self {
-        let all = || read("all_proxy").or_else(|| read("ALL_PROXY"));
+        let all = read("all_proxy").or_else(|| read("ALL_PROXY"));
 
         Self {
-            http: read("http_proxy").or_else(all),
+            http: read("http_proxy").or_else(|| all.clone()),
             https: read("https_proxy")
                 .or_else(|| read("HTTPS_PROXY"))
-                .or_else(all),
+                .or_else(|| all.clone()),
+            ftp: read("ftp_proxy")
+                .or_else(|| read("FTP_PROXY"))
+                .or_else(|| all.clone()),
+            all,
             except: read("no_proxy")
                 .or_else(|| read("NO_PROXY"))
                 .unwrap_or_default()
@@ -64,7 +72,23 @@ impl ProxyTable {
     }
 
     pub(crate) fn has_proxy(&self) -> bool {
-        self.http.is_some() || self.https.is_some()
+        self.http.is_some() || self.https.is_some() || self.ftp.is_some() || self.all.is_some()
+    }
+
+    pub(crate) fn check_non_http(&self, address: &Address) -> Result<(), Reason> {
+        let configured = match address.scheme() {
+            crate::Scheme::Ftp | crate::Scheme::Ftps => self.ftp.is_some() || self.all.is_some(),
+            crate::Scheme::Sftp => self.all.is_some(),
+            crate::Scheme::Http | crate::Scheme::Https => false,
+        };
+
+        if configured && !self.is_excepted(address) {
+            return Err(Reason::ProxyNotSupported {
+                scheme: address.scheme().name().to_owned(),
+            });
+        }
+
+        Ok(())
     }
 
     pub(crate) fn for_address(&self, address: &Address) -> Result<Option<Proxy>, Reason> {

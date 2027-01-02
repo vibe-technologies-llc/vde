@@ -1,13 +1,16 @@
 use std::{net::SocketAddr, ops::Range, sync::Arc};
 
 use crate::{
-    Address, Checksum, Garbled, Reason, Via,
+    Address, Checksum, Garbled, Reason, Scheme, Via,
     disk::Version,
+    ftp::{self, FtpBody},
     http::{Arrived, Ask, Bit, Body as HttpBody, Client, Halt, Head, Manners, Place},
+    sftp::{SftpBody, SftpClient},
 };
 
 pub(crate) struct Protocols {
     http: Arc<Client>,
+    sftp: SftpClient,
 }
 
 pub(crate) struct Opened {
@@ -49,19 +52,23 @@ pub(crate) enum RangeOpened {
 
 pub(crate) enum Stream {
     Http(HttpBody),
+    Ftp(Box<FtpBody>),
+    Sftp(Box<SftpBody>),
 }
 
 impl Stream {
     pub(crate) async fn next(&mut self, room: &mut [u8]) -> Result<Bit, Reason> {
         match self {
             Self::Http(body) => body.next(room).await,
+            Self::Ftp(body) => body.next(room).await,
+            Self::Sftp(body) => body.next(room).await,
         }
     }
 }
 
 impl Protocols {
-    pub(crate) const fn new(http: Arc<Client>) -> Self {
-        Self { http }
+    pub(crate) const fn new(http: Arc<Client>, sftp: SftpClient) -> Self {
+        Self { http, sftp }
     }
 
     pub(crate) const fn http(&self) -> &Arc<Client> {
@@ -82,19 +89,29 @@ impl Protocols {
         manners: &Manners,
         expected: Option<u64>,
     ) -> Result<Inspected, Halt> {
-        match self.open_fresh(address, manners, expected, false).await? {
-            FreshOpened::Opened(opened) => Ok(Inspected {
-                address: opened.address,
-                name: opened.name,
-                size: opened.size,
-                in_parts: opened.in_parts,
-            }),
-            FreshOpened::Empty => Ok(Inspected {
-                address: address.clone(),
-                name: None,
-                size: Some(0),
-                in_parts: false,
-            }),
+        match address.scheme() {
+            Scheme::Ftp | Scheme::Ftps => {
+                ftp::inspect(&self.http, address, manners, expected).await
+            }
+
+            Scheme::Http | Scheme::Https => {
+                match self.open_fresh(address, manners, expected, false).await? {
+                    FreshOpened::Opened(opened) => Ok(Inspected {
+                        address: opened.address,
+                        name: opened.name,
+                        size: opened.size,
+                        in_parts: opened.in_parts,
+                    }),
+                    FreshOpened::Empty => Ok(Inspected {
+                        address: address.clone(),
+                        name: None,
+                        size: Some(0),
+                        in_parts: false,
+                    }),
+                }
+            }
+
+            Scheme::Sftp => self.sftp.inspect(&self.http, address, expected).await,
         }
     }
 
@@ -105,6 +122,21 @@ impl Protocols {
         expected: Option<u64>,
         single: bool,
     ) -> Result<FreshOpened, Halt> {
+        match address.scheme() {
+            Scheme::Ftp | Scheme::Ftps => {
+                return ftp::open_fresh(&self.http, address, manners, expected, single).await;
+            }
+
+            Scheme::Sftp => {
+                return self
+                    .sftp
+                    .open_fresh(&self.http, address, expected, single)
+                    .await;
+            }
+
+            Scheme::Http | Scheme::Https => {}
+        }
+
         let mut range = (!single).then_some((0, None));
 
         loop {
@@ -183,6 +215,22 @@ impl Protocols {
         expected_size: u64,
         manners: &Manners,
     ) -> Result<ResumeOpened, Halt> {
+        match address.scheme() {
+            Scheme::Ftp | Scheme::Ftps => {
+                return ftp::open_resume(&self.http, address, range, known, expected_size, manners)
+                    .await;
+            }
+
+            Scheme::Sftp => {
+                return self
+                    .sftp
+                    .open_resume(&self.http, address, range, known, expected_size)
+                    .await;
+            }
+
+            Scheme::Http | Scheme::Https => {}
+        }
+
         let arrived = self
             .http
             .travel(
@@ -228,6 +276,18 @@ impl Protocols {
         known: Option<&Version>,
         manners: &Manners,
     ) -> Result<ResumeOpened, Halt> {
+        match address.scheme() {
+            Scheme::Ftp | Scheme::Ftps => {
+                return ftp::check_end(&self.http, address, size, known, manners).await;
+            }
+
+            Scheme::Sftp => {
+                return self.sftp.check_end(&self.http, address, size, known).await;
+            }
+
+            Scheme::Http | Scheme::Https => {}
+        }
+
         let arrived = self
             .http
             .travel(
@@ -269,6 +329,29 @@ impl Protocols {
         expected_size: Option<u64>,
         manners: &Manners,
     ) -> Result<RangeOpened, Halt> {
+        match address.scheme() {
+            Scheme::Ftp | Scheme::Ftps => {
+                return ftp::open_range(
+                    &self.http,
+                    address,
+                    range,
+                    version,
+                    expected_size,
+                    manners,
+                )
+                .await;
+            }
+
+            Scheme::Sftp => {
+                return self
+                    .sftp
+                    .open_range(&self.http, address, range, version, expected_size)
+                    .await;
+            }
+
+            Scheme::Http | Scheme::Https => {}
+        }
+
         let arrived = self
             .http
             .travel(

@@ -229,6 +229,25 @@ impl Client {
         self.proxies.has_proxy()
     }
 
+    pub(crate) fn check_non_http_proxy(&self, address: &Address) -> Result<(), Reason> {
+        self.proxies.check_non_http(address)
+    }
+
+    pub(crate) fn tls_config_without_alpn(
+        &self,
+        host: &str,
+    ) -> Result<Arc<rustls::ClientConfig>, Reason> {
+        self.truster.config_without_alpn(host)
+    }
+
+    pub(crate) async fn dial_tcp(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> Result<smol::Async<std::net::TcpStream>, Reason> {
+        self.dial(host, port).await
+    }
+
     pub(crate) fn place(&self, host: &str, most: Option<u32>) -> Option<Place> {
         let mut all = self.places.lock();
 

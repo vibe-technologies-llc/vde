@@ -799,7 +799,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-work",
         ],
     ),
-    ("vde-fetching", &[]),
+    ("vde-fetching", &["vde-sftp"]),
     ("vde-sky", &["vde-fetching", "vde-words", "vde-words-build"]),
     ("vde-sqlite", &[]),
     ("vde-seeing", &[]),

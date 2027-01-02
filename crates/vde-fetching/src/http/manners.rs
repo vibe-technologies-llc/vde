@@ -78,6 +78,19 @@ impl Manners {
         to.is_secure() || !from.is_secure() || self.may_leave_encryption.load(Ordering::Relaxed)
     }
 
+    pub(crate) fn may_leave_encryption(&self) -> bool {
+        self.may_leave_encryption.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn password_for(&self, address: &Address) -> Option<(String, Secret)> {
+        let known = self.sign_in.lock();
+        let known = known
+            .as_ref()
+            .filter(|known| known.server.same_server(address))?;
+
+        Some((known.user.clone(), known.password.clone()))
+    }
+
     pub(super) fn referrer(&self, address: &Address) -> Option<&str> {
         self.referrer
             .as_deref()

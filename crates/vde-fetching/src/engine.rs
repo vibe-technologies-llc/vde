@@ -29,6 +29,7 @@ use crate::{
     names::safe_name,
     progress::Progress,
     protocol::Protocols,
+    sftp::SftpClient,
     throttle::Throttle,
     torrent,
 };
@@ -236,7 +237,9 @@ pub(crate) fn start(setup: Setup) -> Result<(Arc<Shared>, JoinHandle<()>), Canno
         setup.trust.clone(),
         ProxyTable::new(&setup.proxies),
     );
-    let protocols = Arc::new(Protocols::new(client));
+    let sftp = SftpClient::new(setup.sftp_ssh.clone(), setup.sftp_dial.clone());
+
+    let protocols = Arc::new(Protocols::new(client, sftp));
     let (ends, ended) = smol::channel::bounded::<()>(1);
     let workers = std::thread::available_parallelism()
         .map_or(1, |cores| cores.get().saturating_sub(1))
@@ -690,7 +693,12 @@ impl Keeper {
                 if let Some(entry) = self.entry(id) {
                     entry.kept.may_leave_encryption = true;
 
-                    if let State::Failed(Reason::LeavesSecureConnection { .. }) = entry.state {
+                    if matches!(
+                        entry.state,
+                        State::Failed(
+                            Reason::LeavesSecureConnection { .. } | Reason::PlainTextSignIn { .. }
+                        )
+                    ) {
                         entry.wait_again();
                     }
                 }
