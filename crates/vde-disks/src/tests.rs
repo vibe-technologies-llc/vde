@@ -17,6 +17,7 @@ use crate::{
     asking::{Asks, Erase, Erasing, Filling, Moving, OwnErasing, Place, Resizing},
     bench::{Errand, Finished, Outcome, Seen, Underway},
     history::History,
+    naming::told_of_an_error,
     sizing::{MEBIBYTE, Sizing},
 };
 
@@ -484,6 +485,24 @@ fn a_wrong_passphrase_is_asked_for_again() {
         window.app().asking,
         Some(Asks::Unlocks { is_wrong: true, .. })
     ));
+}
+
+#[test]
+fn what_udisks_says_in_its_own_words_is_not_shown() {
+    let said = || "Error creating file system: exit status 1".to_owned();
+
+    for (error, expected) in [
+        (
+            Error::Refused { said: said() },
+            "The drive could not do this. Try again",
+        ),
+        (
+            Error::NotSupported { said: said() },
+            "This computer does not support this for the drive",
+        ),
+    ] {
+        assert_eq!(told_of_an_error(&error), expected);
+    }
 }
 
 #[test]
