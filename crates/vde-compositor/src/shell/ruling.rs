@@ -324,7 +324,7 @@ impl Shell {
         }
     }
 
-    fn is_a_game(&self, surface: SurfaceId) -> bool {
+    pub(super) fn is_a_game(&self, surface: SurfaceId) -> bool {
         let Some(shown) = self.surfaces.get(&surface) else {
             return false;
         };

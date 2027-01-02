@@ -319,6 +319,10 @@ pub trait App {
         self.is_a_question()
     }
 
+    fn hangs_at(&self) -> Option<String> {
+        None
+    }
+
     fn pane(&self) -> Option<Pane> {
         match self.place() {
             Place::Panel { .. } => Some(Pane::Taskbar),

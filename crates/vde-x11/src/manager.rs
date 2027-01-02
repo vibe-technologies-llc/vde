@@ -15,7 +15,8 @@ use rustix::{
     io::Errno,
     process::{Pid, Signal, kill_process},
 };
-use vde_protocol::x11::client::vde_x11_window_v1::{Edge, Manner, State, VdeX11WindowV1};
+use vde_protocol::x11::client::vde_x11_window_v1::{self, Edge, Manner, State, VdeX11WindowV1};
+use wayland_client::Proxy;
 use x11rb::{
     COPY_DEPTH_FROM_PARENT, CURRENT_TIME, NONE,
     connection::{Connection as _, RequestConnection as _},
@@ -82,6 +83,7 @@ struct Known {
     serial: Option<(u32, u32)>,
     told: Option<Told>,
     is: State,
+    is_its_process_said: bool,
     paced: Option<Paced>,
 }
 
@@ -157,6 +159,7 @@ impl Known {
             serial: None,
             told: None,
             is: State::empty(),
+            is_its_process_said: false,
             paced: None,
         }
     }
@@ -1311,7 +1314,9 @@ impl Manager {
         Ok(())
     }
 
-    fn pings(&self, window: Window, serial: u32) -> Result<()> {
+    fn pings(&mut self, window: Window, serial: u32) -> Result<()> {
+        self.says_its_process(window)?;
+
         let answers = self
             .windows
             .get(&window)
@@ -1324,6 +1329,32 @@ impl Manager {
             self.has_answered(serial, window);
             Ok(())
         }
+    }
+
+    fn says_its_process(&mut self, window: Window) -> Result<()> {
+        let is_said = self
+            .windows
+            .get(&window)
+            .is_none_or(|known| known.is_its_process_said);
+
+        if is_said {
+            return Ok(());
+        }
+
+        let process = self.process_of(window)?;
+        let Some(known) = self.windows.get_mut(&window) else {
+            return Ok(());
+        };
+
+        known.is_its_process_said = true;
+
+        if let (Some(raw), Some(process)) = (&known.raw, process)
+            && raw.version() >= vde_x11_window_v1::REQ_PROCESS_SINCE
+        {
+            raw.process(process.as_raw_nonzero().get().unsigned_abs());
+        }
+
+        Ok(())
     }
 
     fn ends(&self, window: Window) -> Result<()> {

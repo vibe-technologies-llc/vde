@@ -46,6 +46,7 @@ mod taking;
 mod token;
 mod touch;
 mod transfer;
+mod unanswering;
 mod wake;
 mod window;
 
@@ -96,6 +97,7 @@ pub use crate::{
     taking::{PointedOn, PointerApart, Taken, TakenApart},
     token::token_to_come_to_the_front,
     transfer::{Arrived, Source},
+    unanswering::{Unanswering, WhatHangs},
     wake::Waker,
     window::{Opening, PointerShape, SCALE_ONE, Window, Wire, is_ready},
 };

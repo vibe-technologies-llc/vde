@@ -170,7 +170,7 @@ impl Desktop {
             .map_err(|source| Error::Globals { source })?;
 
         let manager = globals
-            .bind::<VdeX11V1, _, _>(&queue.handle(), 1..=1, ())
+            .bind::<VdeX11V1, _, _>(&queue.handle(), 1..=2, ())
             .map_err(|source| Error::NotForUs { source })?;
 
         let handle = queue.handle();

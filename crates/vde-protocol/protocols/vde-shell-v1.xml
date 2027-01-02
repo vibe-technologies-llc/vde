@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="vde_shell_v1">
-  <interface name="vde_shell_v1" version="2">
+  <interface name="vde_shell_v1" version="3">
     <description summary="places the parts of the desktop shell">
       Offered only to the processes the session started as parts of the shell. Each part is a client of its
       own, and one that goes away takes nothing with it but its own surfaces.
@@ -226,6 +226,32 @@
       <description summary="hears which of Shift, Alt, Ctrl and Super stay held after they were let go of"/>
       <arg name="id" type="new_id" interface="vde_stuck_keys_v1"/>
     </request>
+    <request name="get_unanswering" since="3">
+      <description summary="becomes the part that asks whether a program that does not answer is to be closed">
+        One that asks later takes the place of the one before.
+      </description>
+      <arg name="id" type="new_id" interface="vde_unanswering_v1"/>
+    </request>
+  </interface>
+  <interface name="vde_unanswering_v1" version="1">
+    <description summary="says which window of a program that does not answer the person wants to be rid of">
+      It is told once the person closes such a window or presses into it again and again, and never of one that nobody tries to use.
+      The question is put on a surface that hangs at the window (vde_asking_v1.hang), and is closed as soon as the program answers.
+    </description>
+    <request name="destroy" type="destructor">
+      <description summary="asks no more"/>
+    </request>
+    <event name="asks">
+      <description summary="asks the person whether the program is to be closed"/>
+      <arg name="window" type="string" summary="what the window is told apart by"/>
+      <arg name="app_id" type="string"/>
+      <arg name="title" type="string"/>
+      <arg name="is_paused" type="uint" summary="1 where the program was paused, and is not stuck"/>
+    </event>
+    <request name="end">
+      <description summary="ends the program and with it all of its windows, unless it answers by now"/>
+      <arg name="window" type="string"/>
+    </request>
   </interface>
   <interface name="vde_stuck_keys_v1" version="1">
     <description summary="says which keys stick, for who turned that on">
@@ -349,7 +375,7 @@
       <description summary="lets the screens go dark again once nobody is here"/>
     </request>
   </interface>
-  <interface name="vde_asking_v1" version="2">
+  <interface name="vde_asking_v1" version="3">
     <description summary="says which surfaces put a question to the person">
       Offered to VDE's own programs alone. Such a surface lies above everything but the lock and has the keys. In the moment it
       appears it takes no click, tap or key but Escape, and while it is there what programs type and point with goes nowhere.
@@ -371,6 +397,14 @@
     <request name="carry" since="2">
       <description summary="lets the pointer that holds a surface that waits move it, until no button is held"/>
       <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+    <request name="hang" since="3">
+      <description summary="hangs a surface that waits at the window of a program that does not answer">
+        It lies over the middle of that window, goes where it goes, is hidden by what hides it and has the keys only while that window
+        would have them. It is closed once the program answers or its window is gone, and at once where either is so already.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="window" type="string" summary="as vde_unanswering_v1.asks told it"/>
     </request>
   </interface>
   <interface name="vde_regions_v1" version="1">

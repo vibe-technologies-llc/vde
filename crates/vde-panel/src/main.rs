@@ -61,7 +61,7 @@ use vde_toolkit::{
     theme::Appearance,
     wayland::{
         Bearing, Bell, Choosing, Desks, Hides, Knob, Open, OpenWindow, OpenWindows, StuckKeys,
-        Summons, screens_here,
+        Summons, Unanswering, screens_here,
     },
     widgets::{Entry, Measure},
 };
@@ -74,7 +74,6 @@ use crate::{
     error::{Error, Result},
     faces::{Drawing, Faces, Found, Known, Memory},
     flight::Antenna,
-    hung::Hung,
     keeping::Keeping,
     knobs::Turning,
     menus::{menu_of_a_window, menu_of_the_desktop, menu_of_the_panel},
@@ -137,7 +136,6 @@ struct Panel {
     turning: Turning,
     at_work: AtWork,
     plugged: Plugged,
-    hung: Hung,
     quick: Quick,
     stands: Option<OnEarth>,
     night: Night,
@@ -182,6 +180,8 @@ enum Message {
     Peeked(Vec<String>),
     Brought(OpenWindow),
     Close(Vec<OpenWindow>),
+    EndTheApp(OpenWindow),
+    Hangs(Unanswering),
     Maximize(OpenWindow),
     Minimize(OpenWindow),
     Fill(OpenWindow),
@@ -433,6 +433,12 @@ impl App for Panel {
         if self.seat.as_ref().is_some_and(Seat::is_the_first) {
             self.teeth.watch_as_default(&desk.post());
             beginning::begin_once();
+
+            let of_what_hangs = desk.post();
+
+            hung::is_told_what_hangs(move |hangs| {
+                of_what_hangs.send(Message::Hangs(hangs));
+            });
         } else {
             self.teeth.watch(&desk.post());
         }
@@ -668,7 +674,6 @@ impl Panel {
             at_work: AtWork::default(),
             plugged: Plugged::default(),
             turning: Turning::default(),
-            hung: Hung::default(),
             quick: Quick::default(),
             stands: None,
             night: Night::default(),
@@ -1207,18 +1212,12 @@ impl Panel {
             && self.teeth.sign::<Message>().is_some()
     }
 
-    fn look_for_the_hung(&mut self) {
-        if !self.seat.as_ref().is_some_and(Seat::is_the_first) {
-            return;
-        }
-
-        let faces = self.faces.as_ref();
-
-        self.hung.look_at(&self.open, |window| {
-            faces
-                .and_then(|faces| faces.of(&window.app_id)?.name().map(str::to_owned))
-                .unwrap_or_else(|| title_of(window).to_owned())
-        });
+    fn name_of_what_hangs(&self, hangs: &Unanswering) -> String {
+        self.faces
+            .as_ref()
+            .and_then(|faces| faces.of(&hangs.app_id)?.name())
+            .unwrap_or_else(|| first_said(&hangs.title, &hangs.app_id))
+            .to_owned()
     }
 
     fn stacks(&self) -> Vec<Stack<OpenWindow>> {
@@ -1353,7 +1352,6 @@ impl Panel {
                 }
 
                 self.look_for_faces();
-                self.look_for_the_hung();
             }
 
             Message::Stuck(stuck) => self.stuck = stuck,
@@ -1440,12 +1438,16 @@ impl Panel {
 
             Message::Close(windows) => {
                 for window in &windows {
-                    if window.is_hung {
-                        window.end();
-                    } else {
-                        window.close();
-                    }
+                    window.close();
                 }
+            }
+
+            Message::EndTheApp(window) => window.end(),
+
+            Message::Hangs(hangs) => {
+                let name = self.name_of_what_hangs(&hangs);
+
+                hung::ask_about(hangs, name);
             }
 
             Message::Show(desk) => self.desks.show(desk),
@@ -2070,13 +2072,28 @@ fn place_for(settings: &Settings) -> Place {
 }
 
 fn name_of(stack: &Stack<OpenWindow>, known: &Known) -> String {
-    match (stack.windows.as_slice(), known.name()) {
-        ([window], _) => title_of(window),
+    let name = match (stack.windows.as_slice(), known.name()) {
+        ([window], _) => return said_of(window),
         (_, Some(name)) => name,
         ([window, ..], None) => title_of(window),
         ([], None) => &stack.program,
+    };
+
+    if stack.windows.iter().any(|window| window.is_hung) {
+        words::is_not_responding(name)
+    } else {
+        name.to_owned()
     }
-    .to_owned()
+}
+
+fn said_of(window: &OpenWindow) -> String {
+    let title = title_of(window);
+
+    if window.is_hung {
+        words::is_not_responding(title)
+    } else {
+        title.to_owned()
+    }
 }
 
 fn title_of(window: &OpenWindow) -> &str {

@@ -1,4 +1,4 @@
-use vde_aloud::{Act, Asked, Bounds, Node, Role, State};
+use vde_aloud::{Act, Asked, Bounds, Node, Role, State, Urgency};
 use vde_core::{Point, Rect};
 use vde_widgets::Part;
 use vde_wm::WindowId;
@@ -116,6 +116,7 @@ impl Shell {
         self.toplevels
             .get(&window)
             .and_then(named)
+            .map(|name| self.says_how_it_stands(window, &name))
             .unwrap_or_else(|| words::a_program().to_owned())
     }
 
@@ -147,13 +148,14 @@ impl Shell {
 
         buttons.sort_by_key(|(area, _)| area.origin.x);
 
-        Some(
-            Node::of(0, Role::Window)
-                .named(self.name_of_the_window(window))
-                .described(words::title_bar())
-                .lying_at(bounds(bar.area))
-                .holding(buttons.into_iter().map(|(_, button)| button).collect()),
-        )
+        let mut whole = Node::of(0, Role::Window)
+            .named(self.name_of_the_window(window))
+            .described(words::title_bar())
+            .lying_at(bounds(bar.area))
+            .holding(buttons.into_iter().map(|(_, button)| button).collect());
+
+        whole.speaks = self.is_veiled(window).then_some(Urgency::Polite);
+        Some(whole)
     }
 
     fn voiced_item(&self, window: WindowId, at: usize, of: usize, is_chosen: bool) -> Node {

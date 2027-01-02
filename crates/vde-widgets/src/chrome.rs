@@ -526,6 +526,10 @@ impl Chrome {
             .map(|placed| placed.rect.shared_with(&self.strip))
     }
 
+    pub const fn room_of_the_title(&self) -> f32 {
+        self.strip.width
+    }
+
     pub fn part_rect(&self, wanted: Part) -> Option<Rect> {
         self.parts
             .iter()

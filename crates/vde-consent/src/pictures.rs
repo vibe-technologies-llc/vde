@@ -19,12 +19,14 @@ use vde_toolkit::{
 };
 use vde_words::Language;
 use vde_work::{
-    Asker, Doing, KeptSecret, Leave, Missed, Question, ToStrike, WantsAnAnswer, WantsKeys,
+    Asker, Doing, KeptSecret, Leave, Missed, Question, Silent, ToStrike, WantsAnAnswer, WantsKeys,
     WantsPowers, WantsSecrets, WantsTheKeyring, WantsToSee,
 };
 
 use crate::{
-    Asking, Message as OfPolkit, dress_of, keyring, keys, leave,
+    Asking, Message as OfPolkit,
+    closing::Closing,
+    dress_of, keyring, keys, leave,
     question::{Answering, Message},
     seeing,
     tunnel::{self, SigningIn},
@@ -651,6 +653,54 @@ fn states_of_polkit(renderer: &Renderer, settings: &Settings) -> Vec<Pixels> {
         polkit(renderer, settings, (people, takes_a_finger), says)
     })
     .collect()
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn closing_a_program_that_hangs_is_drawn_to_look_at() {
+    const STATES: [(&str, &str, bool); 3] = [
+        ("vde-files", "Files", false),
+        ("vde-files", "Files", true),
+        (
+            "org.example.nothing",
+            "A program with a very long name that goes on and on for two lines",
+            false,
+        ),
+    ];
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    fs::create_dir_all(INTO).unwrap();
+    vde_words::settle(Some(Language::English));
+
+    for (name, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        let settings = settings_of(Look {
+            name,
+            appearance,
+            text,
+            language: Language::English,
+        });
+        let pictures: Vec<Pixels> = STATES
+            .iter()
+            .map(|(app_id, called, is_paused)| {
+                let silent = Silent {
+                    window: String::new(),
+                    app_id: (*app_id).to_owned(),
+                    name: (*called).to_owned(),
+                    is_paused: *is_paused,
+                };
+
+                drawn_of(&renderer, &settings, Closing::new(silent, |_| {}))
+            })
+            .collect();
+        let path = Path::new(INTO).join(format!("{name}-hangs.png"));
+
+        write_a_png(&sheet(&pictures), File::create(path).unwrap()).unwrap();
+    }
 }
 
 fn a_picture_to_hang() -> PathBuf {

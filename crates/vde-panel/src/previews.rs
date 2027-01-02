@@ -3,7 +3,7 @@ use std::rc::Rc;
 use vde_core::Picture;
 use vde_toolkit::{Leaf, Peek, Preview, Previews, wayland::OpenWindow};
 
-use crate::{Message, Panel, is_upright, menus::menu_of_a_window, stacks::with_any, title_of};
+use crate::{Message, Panel, is_upright, menus::menu_of_a_window, said_of, stacks::with_any};
 
 pub const NAME: &str = "windows";
 
@@ -50,7 +50,7 @@ impl Panel {
 
         Preview {
             window: window.identifier.clone(),
-            title: title_of(window).to_owned(),
+            title: said_of(window),
             size: window.size,
             picture: self.icon_of(window).or(of_the_program),
             is_in_front: window.is_active,

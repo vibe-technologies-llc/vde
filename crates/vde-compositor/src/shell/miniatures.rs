@@ -141,7 +141,12 @@ impl Shell {
         placed.extend(
             self.pictures_of(window)
                 .into_iter()
-                .filter(|piece| matches!(piece.piece, Piece::Picture | Piece::Bar))
+                .filter(|piece| {
+                    matches!(
+                        piece.piece,
+                        Piece::Picture | Piece::Bar | Piece::Empty | Piece::Veil
+                    )
+                })
                 .map(|piece| piece.carried(lies, goes))
                 .filter_map(|piece| match piece.piece {
                     Piece::Picture => clipped(piece, goes),

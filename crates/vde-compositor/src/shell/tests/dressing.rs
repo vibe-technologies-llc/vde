@@ -18,7 +18,7 @@ use super::{
     arranging::{Shown, arranging},
 };
 use crate::{
-    shell::{Bars, Order, Piece, Placed, Subject},
+    shell::{Bars, Order, Piece, Placed, Stands, Subject},
     titles::{Letterhead, Titles, cut_of},
 };
 
@@ -215,7 +215,7 @@ fn a_window_without_a_title_bar_says_on_itself_that_its_program_does_not_answer(
     });
 
     let [_first, mut second] = two_on(&mut desk);
-    let bars = |desk: &Desk| -> Vec<(Rect, String)> {
+    let bars = |desk: &Desk| -> Vec<(Rect, Stands)> {
         desk.shell
             .placed()
             .iter()
@@ -223,7 +223,7 @@ fn a_window_without_a_title_bar_says_on_itself_that_its_program_does_not_answer(
             .map(|placed| {
                 let frame = desk.shell.frame_of(placed.surface).unwrap();
 
-                (placed.area, frame.title)
+                (placed.area, frame.stands)
             })
             .collect()
     };
@@ -236,9 +236,9 @@ fn a_window_without_a_title_bar_says_on_itself_that_its_program_does_not_answer(
 
     assert_eq!(bars(&desk), []);
 
-    desk.shell.time_is(Duration::from_secs(20));
+    desk.goes_on_for(5200);
 
-    let (area, title) = bars(&desk).remove(0);
+    let (area, stands) = bars(&desk).remove(0);
 
     assert_eq!(bars(&desk).len(), 1);
     assert_eq!(
@@ -246,10 +246,10 @@ fn a_window_without_a_title_bar_says_on_itself_that_its_program_does_not_answer(
         (RIGHT_CARD.origin, RIGHT_CARD.size.width)
     );
     assert!((10..40).contains(&area.size.height), "{area:?}");
-    assert_eq!(title, "Not responding \u{2013} Letters");
-    assert!(desk.shell.was_stale(Duration::from_secs(20)).is_on("DP-1"));
+    assert_eq!(stands, Stands::Hangs);
 
     second.program.answers(&mut desk);
+    desk.goes_on_for(300);
 
     assert_eq!(bars(&desk), []);
 }

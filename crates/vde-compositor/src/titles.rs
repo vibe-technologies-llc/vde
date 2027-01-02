@@ -3,12 +3,15 @@ mod from_above;
 use std::{cell::RefCell, collections::HashMap, time::Instant};
 
 use from_above::Below;
-use vde_core::{Picture, Rect, Rgba, Scale};
+use vde_core::{Picture, Rect, Rgb, Rgba, Scale};
 use vde_render::{Letters, Quad, Round as Cut, Scene, Sketched, Writing};
-use vde_theme::Wear;
-use vde_widgets::{Chrome, Measure, Moment, Mover, Shape, Sketch, Stand, Tiles};
+use vde_theme::{Wear, contrast, mixed};
+use vde_widgets::{Chrome, Measure, Moment, Mover, Shape, Size, Sketch, Stand, Tiles};
 
-use crate::shell::{Frame, Order, Piece, Placed, Round, Shell, SurfaceId};
+use crate::{
+    shell::{Frame, Order, Piece, Placed, Round, Shell, Stands, SurfaceId},
+    words,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Letterhead {
@@ -84,6 +87,18 @@ impl Titles {
                     blue: 0,
                     alpha: u8::MAX,
                 },
+                corner: 0,
+            }),
+
+            Piece::Empty => scene.quad(Quad {
+                area,
+                colour: self.head.wear.ground.into(),
+                corner: 0,
+            }),
+
+            Piece::Veil => scene.quad(Quad {
+                area,
+                colour: veil_over(&self.head.wear),
                 corner: 0,
             }),
 
@@ -249,13 +264,50 @@ impl Titles {
             self.head.wear.bar,
             0.0,
         );
-        chrome.draw_titled(&frame.title, frame.pointed, frame.look, &mut on);
+        chrome.draw_titled(
+            &title_within(frame, chrome.room_of_the_title(), measure),
+            frame.pointed,
+            frame.look,
+            &mut on,
+        );
 
         if let Some(icon) = icon {
             chrome.draw_the_icon(icon, &mut on);
         }
 
         at_rest(&on.shapes, window, factor)
+    }
+}
+
+fn title_within(frame: &Frame, width: f32, measure: &Measure) -> String {
+    let says = match frame.stands {
+        Stands::Answers => return frame.title.clone(),
+        Stands::Hangs => words::not_responding,
+        Stands::IsPaused => words::paused,
+    };
+    let (size, is_bold) = if frame.look.is_a_strip {
+        (Size::Small, frame.look.is_active)
+    } else {
+        (Size::Plain, true)
+    };
+
+    let taken = measure.width_as(size, is_bold, &says(""));
+    let title = measure.fitted_as(size, is_bold, &frame.title, (width - taken).max(0.0));
+
+    says(&title)
+}
+
+fn veil_over(wear: &Wear) -> Rgba {
+    const WHITE: Rgb = Rgb::new(255, 255, 255);
+    const PALER: f32 = 0.2;
+    const COVERS_DARK: u8 = 184;
+    const COVERS_LIGHT: u8 = 140;
+
+    let is_dark = contrast(WHITE, wear.raised) > contrast(Rgb::new(0, 0, 0), wear.raised);
+
+    Rgba {
+        alpha: if is_dark { COVERS_DARK } else { COVERS_LIGHT },
+        ..mixed(wear.raised, WHITE, PALER).into()
     }
 }
 

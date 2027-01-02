@@ -194,6 +194,8 @@ impl Shell {
             self.bring(window);
         }
 
+        self.feel_the_pulse_of(surface);
+
         let serial = self.next_serial();
         let (x, y) = self.place_on(touched, at);
 

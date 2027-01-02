@@ -9,7 +9,7 @@ use vde_toolkit::{
 };
 use vde_words::common;
 
-use crate::{Message, arranging, stacks::Stack, title_of, words};
+use crate::{Message, arranging, said_of, stacks::Stack, words};
 
 type Menu = Vec<Vec<Entry<Message>>>;
 
@@ -245,16 +245,19 @@ pub fn menu_of_a_window(window: &OpenWindow, desks: u32, keys: &Bindings) -> Men
     .collect();
     let close = vec![with_a_key(
         Does::Close,
-        entry(
-            Icon::Close,
-            if window.is_hung {
-                words::end_it()
-            } else {
-                common::close()
-            }
-            .to_owned(),
-            Message::Close(vec![window.clone()]),
-        ),
+        if window.is_hung {
+            entry(
+                Icon::Close,
+                words::end_it().to_owned(),
+                Message::EndTheApp(window.clone()),
+            )
+        } else {
+            entry(
+                Icon::Close,
+                common::close().to_owned(),
+                Message::Close(vec![window.clone()]),
+            )
+        },
     )];
 
     [sizes, does, places, close].into()
@@ -336,7 +339,7 @@ pub fn menu_of(stack: Stack<OpenWindow>, program: Option<Program>, desks: u32) -
                 let (icon, text) = match stack.windows.as_slice() {
                     [_] if window.is_active => (Icon::Minimize, words::minimize().to_owned()),
                     [_] => (Icon::Window, words::bring_to_front().to_owned()),
-                    _ => (Icon::Window, title_of(window).to_owned()),
+                    _ => (Icon::Window, said_of(window)),
                 };
 
                 entry(icon, text, Message::Pressed(window.clone()))
@@ -373,17 +376,13 @@ pub fn menu_of(stack: Stack<OpenWindow>, program: Option<Program>, desks: u32) -
             )
         });
         let close = (!stack.windows.is_empty()).then(|| {
-            let text = match stack.windows.as_slice() {
-                [window] if window.is_hung => words::end_it(),
-                [_] => common::close(),
-                _ => words::close_all(),
+            let (text, means) = match stack.windows.as_slice() {
+                [window] if window.is_hung => (words::end_it(), Message::EndTheApp(window.clone())),
+                [_] => (common::close(), Message::Close(stack.windows.clone())),
+                _ => (words::close_all(), Message::Close(stack.windows.clone())),
             };
 
-            entry(
-                Icon::Close,
-                text.to_owned(),
-                Message::Close(stack.windows.clone()),
-            )
+            entry(Icon::Close, text.to_owned(), means)
         });
 
         [

@@ -918,7 +918,7 @@ fn a_window_of_x11_that_leaves_a_ping_unanswered_is_hung_alone_until_it_answers(
 
     old.shows(&second, 100, 100);
     old.talk();
-    old.desk.shell.time_is(Duration::from_secs(20));
+    old.desk.goes_on_for(20_000);
     old.talk();
     old.desk.talk(&mut panel);
 

@@ -111,6 +111,7 @@ impl Shell {
     }
 
     pub(super) fn family_without(&mut self, gone: WindowId) {
+        self.veils_without(gone);
         self.families
             .exported
             .retain(|exported| exported.window != gone);

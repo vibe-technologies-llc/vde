@@ -67,6 +67,7 @@ struct Known {
     kept_within: Option<Rect>,
     told_at: Option<Point>,
     told_states: State,
+    process: Option<i32>,
 }
 
 #[derive(Debug, Default)]
@@ -164,6 +165,10 @@ impl X11 {
             .iter()
             .find(|(known, _)| *known == window)
             .map(|(_, known)| known)
+    }
+
+    pub(super) fn process_of(&self, window: WindowId) -> Option<i32> {
+        self.window(window)?.process
     }
 
     fn window_mut(&mut self, window: WindowId) -> Option<&mut Known> {
@@ -647,6 +652,10 @@ impl Shell {
     }
 
     pub(super) fn configure(&mut self, window: WindowId, is_told_anyway: bool) {
+        if self.is_veiled(window) {
+            return;
+        }
+
         let Some(toplevel) = self.toplevels.get(&window) else {
             return;
         };
@@ -950,6 +959,7 @@ impl Dispatch<VdeX11V1, ()> for Shell {
             kept_within: None,
             told_at: None,
             told_states: State::empty(),
+            process: None,
         };
 
         shell.x11.windows.push((window, known));
@@ -992,6 +1002,10 @@ impl Dispatch<VdeX11WindowV1, WindowId> for Shell {
 
                 known.serial = Some(serial);
                 shell.meet(serial);
+            }
+
+            vde_x11_window_v1::Request::Process { number } => {
+                known.process = i32::try_from(number).ok().filter(|number| *number > 0);
             }
 
             vde_x11_window_v1::Request::Title { title } => next.title = title,

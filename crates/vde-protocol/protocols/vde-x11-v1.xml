@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="vde_x11_v1">
-  <interface name="vde_x11_v1" version="1">
+  <interface name="vde_x11_v1" version="2">
     <description summary="brings the windows of X11 programs onto the desktop">
       Offered only to the processes the session started as parts of the shell. The part that binds it starts the
       X server, is its window manager and says here what each window is. The pictures of the windows come from
@@ -110,7 +110,7 @@
     </event>
   </interface>
 
-  <interface name="vde_x11_window_v1" version="1">
+  <interface name="vde_x11_window_v1" version="2">
     <description summary="one window of an X11 program">
       What is told of it is taken together once done is asked for.
     </description>
@@ -206,6 +206,10 @@
         Follows every ping: once the program has answered it, or at once where its program does not say that it answers.
       </description>
       <arg name="serial" type="uint"/>
+    </request>
+    <request name="process" since="2">
+      <description summary="says which process of this computer it belongs to, as far as that is known"/>
+      <arg name="number" type="uint"/>
     </request>
     <event name="ping">
       <description summary="asks whether the program still answers"/>

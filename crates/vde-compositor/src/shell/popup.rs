@@ -412,7 +412,7 @@ impl Shell {
         self.popups.iter().find(|popup| popup.surface == id)
     }
 
-    fn dismiss(&mut self, id: SurfaceId) {
+    pub(super) fn dismiss(&mut self, id: SurfaceId) {
         let over: Vec<SurfaceId> = self
             .popups
             .iter()

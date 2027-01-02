@@ -798,6 +798,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             let around = self.around_the_icon(tile, segment, run, fit);
 
             self.draw_how_much_waits(count, around, behind);
+        } else if tile.is_hung {
+            let around = self.around_the_icon(tile, segment, run, fit);
+
+            self.draw_that_it_hangs(around, behind);
         }
 
         self.call(who, || {
@@ -916,6 +920,34 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         self.on.fill(track, wear.lifted, round);
         self.on.fill(done, wear.accent, round);
+    }
+
+    fn draw_that_it_hangs(&mut self, slot: Rect, behind: Rgb) {
+        const AWAY: f32 = 2.0;
+        const DISC: f32 = 16.0;
+        const SIGN: f32 = 12.0;
+        const EDGE: f32 = 1.5;
+        const MOST_OF_A_TILE: f32 = 0.55;
+
+        let wear = *self.on.wear;
+        let (away, edge) = (self.on.of(AWAY), self.on.of(EDGE));
+        let side = self
+            .on
+            .of(DISC)
+            .min(slot.width.min(slot.height) * MOST_OF_A_TILE)
+            .round();
+
+        let disc = Rect::new(slot.right() - away - side, slot.y + away, side, side);
+
+        self.on.fill(disc.inset(-edge), behind, side / 2.0 + edge);
+        self.on.fill(disc, wear.lifted, side / 2.0);
+        self.on.icon_within(
+            disc,
+            SIGN * side / self.on.of(DISC),
+            Icon::Hourglass,
+            wear.text,
+            wear.lifted,
+        );
     }
 
     fn draw_how_much_waits(&mut self, count: u32, slot: Rect, behind: Rgb) {
@@ -2098,6 +2130,7 @@ mod tests {
             is_put_away: false,
             is_beginning: false,
             asks_to_be_seen: false,
+            is_hung: false,
             count: None,
             percent: None,
             means: None,

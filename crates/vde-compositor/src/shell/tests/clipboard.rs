@@ -368,15 +368,15 @@ fn a_program_that_keeps_the_clipboard_needs_no_window() {
     assert!(!desk.is_heard_by(&mut keeps));
 }
 
-struct Dragging {
-    desk: Desk,
-    gives: Program,
+pub struct Dragging {
+    pub desk: Desk,
+    pub gives: Program,
     takes: Program,
     source: WlDataSource,
     _held: (Pane, Pane, [Box<dyn std::any::Any>; 4]),
 }
 
-fn dragging() -> Dragging {
+pub fn dragging() -> Dragging {
     dragging_to(Program::clipboard)
 }
 

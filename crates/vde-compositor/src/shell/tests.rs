@@ -60,6 +60,7 @@ mod tablets;
 mod toplevels;
 mod touching;
 mod unused;
+mod veiling;
 mod voiced;
 mod wanting;
 mod watcher;
@@ -217,6 +218,7 @@ struct Heard {
     is_orphaned: bool,
     news: usize,
     asked: usize,
+    asked_about: Vec<veiling::AskedAbout>,
     over: Vec<&'static str>,
     asked_keys: Vec<asked_keys::Asked>,
     read: Vec<reader::Read>,

@@ -65,6 +65,10 @@ impl Layered {
         self.zone > 0
     }
 
+    pub fn is_a_prompt_over_all(&self) -> bool {
+        self.layer == Layer::Above && self.wants == Wants::AllKeys && self.anchor.is_all()
+    }
+
     pub const fn room(&self, screen: Rect, free: Rect) -> Rect {
         if self.zone < 0 { screen } else { free }
     }

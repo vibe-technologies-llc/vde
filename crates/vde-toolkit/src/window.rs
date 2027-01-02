@@ -150,6 +150,10 @@ impl<A: App> Window<A> {
             wire.waits_for_an_answer();
         }
 
+        if let Some(window) = app.hangs_at() {
+            wire.hangs_at(&window);
+        }
+
         let format = Sheets::format_for(&wire)?;
         let adapter = renderer.adapter();
         let desk = Desk::woken_by(Some(wire.waker()))

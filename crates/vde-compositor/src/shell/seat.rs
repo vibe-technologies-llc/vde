@@ -684,6 +684,7 @@ impl Shell {
     }
 
     pub fn wake(&mut self) {
+        self.pulses.wait_anew(self.now);
         self.seat.is_asleep = false;
         self.is_stale = true;
         self.focus();
@@ -714,7 +715,7 @@ impl Shell {
         let window = self
             .desktop
             .focused()
-            .filter(|_| is_awake)
+            .filter(|window| is_awake && !self.is_veiled(window.id))
             .and_then(|window| self.toplevels.get(&window.id))
             .map(|toplevel| toplevel.surface);
         let cover = self.cover_that_grabbed_the_keys().filter(|_| is_awake);
@@ -1397,6 +1398,7 @@ impl Shell {
                 return;
             }
 
+            self.is_pressed_in_vain();
             self.press_the_desktop(code);
         } else if self
             .seat
@@ -1587,14 +1589,10 @@ impl Shell {
         self.look_at_the_frame();
         self.point_from_above();
 
-        let is_heard = before
-            .and_then(|surface| self.window_of(surface))
-            .is_none_or(|window| !self.is_unanswering(window));
+        let is_heard = before == self.seat.pointed_at
+            && before.is_some_and(|surface| self.hears_of_motion(surface));
 
-        if before == self.seat.pointed_at
-            && is_heard
-            && let Some(surface) = before.and_then(|id| self.surfaces.get(&id))
-        {
+        if is_heard && let Some(surface) = before.and_then(|id| self.surfaces.get(&id)) {
             let (x, y) = self.place_within_what_was_found(before, found);
 
             for pointer in self.pointers_of(&surface.raw) {
@@ -1805,7 +1803,10 @@ impl Shell {
                 let size = self.below_the_top(edges, from, edges.resized(from, by(started)));
 
                 if let Some(toplevel) = self.toplevels.get_mut(&window) {
-                    toplevel.asked = Some(toplevel.bounded(size));
+                    let asked = toplevel.bounded(size);
+
+                    toplevel.asked = Some(asked);
+                    self.is_as_large_as_asked(window, asked);
                     self.tell_windows();
                 }
             }

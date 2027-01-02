@@ -627,6 +627,20 @@ impl Shell {
         }
     }
 
+    pub(super) fn give_up_what_is_dragged_from(&mut self, surface: SurfaceId) {
+        let is_from_it = self.dragging.now.as_ref().is_some_and(|drag| {
+            !drag.is_of_x11
+                && self
+                    .surfaces
+                    .get(&surface)
+                    .is_some_and(|surface| surface.raw.id().same_client_as(&drag.origin.id()))
+        });
+
+        if is_from_it {
+            self.give_up_dragging();
+        }
+    }
+
     pub(super) fn stop_dragging(&mut self) {
         self.leave_what_is_dragged_over();
 

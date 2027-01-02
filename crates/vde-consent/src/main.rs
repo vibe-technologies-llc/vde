@@ -1,4 +1,5 @@
 mod by_key;
+mod closing;
 mod error;
 mod keyring;
 mod keys;
@@ -42,8 +43,8 @@ use vde_toolkit::{
 };
 use vde_words::common;
 use vde_work::{
-    Answered, Given, GivenKeys, Granted, Lasting, Leave, Shared, Sharing, WantsAnAnswer, WantsKeys,
-    WantsPowers, WantsSecrets, WantsTheKeyring, WantsToSee,
+    Answered, Closes, Given, GivenKeys, Granted, Lasting, Leave, Shared, Sharing, Silent,
+    WantsAnAnswer, WantsKeys, WantsPowers, WantsSecrets, WantsTheKeyring, WantsToSee,
 };
 
 use crate::{
@@ -921,6 +922,22 @@ fn done() -> Result<()> {
         };
 
         return Ok(vde_toolkit::run(leave::Asking::new(leave, says))?);
+    }
+
+    if env::args().nth(1).as_deref() == Some(Silent::ASKED_BY) {
+        if let Err(errno) = set_parent_process_death_signal(Some(Signal::TERM)) {
+            eprintln!("vde-consent: the window stays when the question is called off: {errno}");
+        }
+
+        let silent =
+            Silent::heard(io::stdin().lock()).map_err(|source| Error::NotAsked { source })?;
+        let says = |closes: Closes| {
+            if let Err(error) = closes.told(io::stdout().lock()) {
+                eprintln!("vde-consent: nobody heard that the program is closed: {error}");
+            }
+        };
+
+        return Ok(vde_toolkit::run(closing::Closing::new(silent, says))?);
     }
 
     if env::args().nth(1).as_deref() == Some(Sharing::ASKED_BY) {

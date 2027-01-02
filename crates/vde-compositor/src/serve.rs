@@ -55,7 +55,7 @@ use crate::{
     },
     rules::Rules,
     shapes::Pointers,
-    shell::{Bars, Order, Repeating, Stale, Stride, Unread},
+    shell::{Bars, Order, Repeating, Stale, Stride, Unread, is_the_computer_busy},
     speaking::Speaking,
     stage::Stage,
     titles::Letterhead,
@@ -332,6 +332,10 @@ impl Server {
             server.wayland.shell.is_open_while_there_is(path.into());
         }
 
+        server
+            .wayland
+            .shell
+            .learns_how_busy_the_computer_is(is_the_computer_busy);
         server.tell_the_shell();
         server.steady_the_keys();
         server.needs_a_card()?;
@@ -345,6 +349,9 @@ impl Server {
         const BETWEEN_GLIDES: Duration = Duration::from_millis(4);
 
         let now = now();
+
+        self.wayland.shell.was_busy_until(now);
+
         let start = self
             .graphics
             .iter_mut()

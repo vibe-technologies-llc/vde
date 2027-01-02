@@ -238,6 +238,9 @@ thin rails, and lie flat.
   - Enter gives the main answer and Escape the quiet one. Where an answer deletes, or cannot be taken back, the keys rest on Cancel from the start, with the ring seen.
     The sign of what is destroyed stands beside the question (`Question::deletes`, and `Question::destroys` with a sign of its own), and its way out is always "Cancel".
   - Who asks is what the system knows of it, never what the app says of itself. Where nothing is known it is "An app".
+- **A window whose app is not responding** keeps its last picture below a veil: `raised` a fifth lighter, at 72 % where it is dark and 55 % where it is light, which comes and goes in 200 ms. Its title ends with "(Not responding)", which is never cut
+  off, and the pointer over it is the busy one. It is moved, sized and put away as ever, its picture stays where it is, and what is new beside it is `ground`. The taskbar marks its icon with an
+  hourglass. The question "… is not responding" hangs in the middle of that window alone, with "Wait" and "Close app", and goes by itself. An app that was paused has the same bar and question, says "(Paused)" and keeps its colours.
 - **A menu** is for actions on the one thing it was opened on. Groups lie apart, keys stand at the end, dangerous ones come last. What ends something is
   in `danger`, what halts it in `warning`. Where no entry has an icon there is no room for one.
 - **A submenu** never takes the place of its menu. It opens beside its row, with its first row level with it and 4 over the edge of the menu, which stays open

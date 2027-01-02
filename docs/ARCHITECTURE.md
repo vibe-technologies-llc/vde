@@ -270,9 +270,19 @@ keeps its own order where the language runs from right to left, as a field and a
 run out. The notches of a wheel are glided over instead of jumped: the first part is gone in the very frame the notch came in, and
 the rest within about a fifth of a second. It ends at once at the end of a page, and is as fast as the person has animations, or not at all.
 
-**A program that hangs is noticed when it matters**: once it is clicked, written to or asked to close it is pinged, at most
-once a second. One that says nothing for six seconds is hung until it does, and the panel asks whether to end it. Nothing
-else waits for it, and what it showed last stays on the screen.
+**A program that hangs is noticed when it matters** (`shell/answering.rs`): once it is clicked, written to or asked to close it is pinged, at most
+once a second, and nobody is looked at who owes no answer. One that says nothing for five seconds hangs until it does. Before that is believed it is
+looked at once more, as its answer may lie unread, and the count begins anew where the compositor itself was late or the computer slept. A game has 30
+seconds and a computer under pressure (`/proc/pressure`) gives 15. Three new pictures count as an answer. A process that is stopped or frozen is
+"Paused" instead. X11 windows are asked by `_NET_WM_PING`, and those that do not speak it are taken to answer. A program is pinged too after 2048
+movements of the pointer told to it, and after a second without an answer it is told of none, so that its socket never runs full and it is not cut off.
+
+**A window that hangs is the compositor's own until it answers** (`shell/veiling.rs`). Once somebody tries to use it, a veil and, where it has none, a bar of
+ours lie over its last picture. It is given neither pointer nor keys, its menus, its drag and its lock on the pointer end, and it is told no size: the
+frame follows the hand alone, with the picture where it was, and the program hears the last size once it answers. One that fills the screen makes room for
+the taskbar. To close it, or to press into it three times, tells the panel (`vde_unanswering_v1`), which puts the question through `vde-consent`. That
+is a prompt that waits, hung at the window (`vde_asking_v1.hang`): it is drawn right above it, goes where it goes, has the keys only while
+the window would, and is closed by the compositor as soon as the program answers.
 
 **There is always a way out.** With logind in control the kernel no longer switches consoles, so the compositor
 hears Ctrl+Alt+F1 to F12 itself, and Ctrl+Alt+Backspace ends the session. Alt+Tab and the Super key are heard

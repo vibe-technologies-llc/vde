@@ -373,6 +373,7 @@ impl Panel {
             is_put_away: windows.iter().all(|window| window.is_minimized),
             is_beginning,
             asks_to_be_seen: tally.is_urgent || windows.iter().any(|window| window.asks_to_be_seen),
+            is_hung: windows.iter().any(|window| window.is_hung),
             count: tally.count,
             percent: tally.percent,
             means,

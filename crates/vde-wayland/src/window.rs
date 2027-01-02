@@ -926,11 +926,23 @@ impl Window {
         }
     }
 
+    pub fn hangs_at(&self, window: &str) {
+        const HANGS: u32 = 3;
+
+        if let Some(asking) = self
+            .asking
+            .as_ref()
+            .filter(|asking| asking.version() >= HANGS)
+        {
+            asking.hang(&self.canvas.surface, window.to_owned());
+        }
+    }
+
     fn said_to_ask(&self) -> Option<VdeAskingV1> {
         let handle = self.queue.handle();
         let (globals, _queue) = Globals::offered::<State>(&self.connection).ok()?;
 
-        globals.bind::<VdeAskingV1, _, _>(&handle, 1..=2, ()).ok()
+        globals.bind::<VdeAskingV1, _, _>(&handle, 1..=3, ()).ok()
     }
 
     pub fn belongs_to(&self, parent: &str) {

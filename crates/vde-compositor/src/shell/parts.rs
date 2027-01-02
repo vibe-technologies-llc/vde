@@ -456,7 +456,7 @@ impl Shell {
         }
 
         match part.station {
-            Station::Overlay => true,
+            Station::Overlay => !self.hangs_at_a_window_without_the_keys(part.surface),
             Station::Wallpaper
             | Station::Panel { .. }
             | Station::Level
@@ -590,6 +590,7 @@ impl Shell {
             let is_cast = part.is_shown
                 && !part.bearing.is_away
                 && !is_of_the_past
+                && !self.asking.hangs_at_any(part.surface)
                 && self.layer_of(part) == layer;
 
             if !is_cast || !is_meant(part) {
@@ -623,6 +624,45 @@ impl Shell {
                 self.cast_the_popups_of(part, screen, cast);
             }
         }
+    }
+
+    pub(super) fn cast_what_hangs_at(&self, window: WindowId, cast: &mut Cast) {
+        if self.is_seen_from_above() {
+            return;
+        }
+
+        for part in self.parts.iter().filter(|part| part.is_shown) {
+            let screen = self.area_of(&part.screen).unwrap_or_default();
+            let size = self.size_of(part.surface).unwrap_or_default();
+            let origin = self
+                .origin_of_a_part(part.surface)
+                .filter(|_| self.asking.hangs_from(part.surface) == Some(window));
+
+            if let Some(origin) = origin {
+                let area = Rect { origin, size };
+
+                cast.enters(
+                    (Who::Of(part.surface), self.kind_of(part, area, screen)),
+                    (area, area),
+                    screen,
+                    |placed| self.place(part.surface, origin, placed),
+                );
+            }
+        }
+    }
+
+    pub(super) fn is_on_the_screen(&mut self, surface: SurfaceId, screen: &str) {
+        let Some(part) = self
+            .parts
+            .iter_mut()
+            .find(|part| part.surface == surface && part.screen != screen)
+        else {
+            return;
+        };
+
+        screen.clone_into(&mut part.screen);
+        self.tell_a_part(surface);
+        self.tell_likely_scale(surface);
     }
 
     pub(super) fn cast_what_the_panels_opened(&self, cast: &mut Cast) {
@@ -938,7 +978,11 @@ impl Shell {
                 return;
             }
 
-            let station = Station::Layered(next);
+            let station = if self.asking.waits(id) && next.is_a_prompt_over_all() {
+                Station::Overlay
+            } else {
+                Station::Layered(next)
+            };
 
             has_moved = part.station != station;
             part.station = station;
@@ -951,7 +995,8 @@ impl Shell {
         }
 
         let has_appeared = !was_shown && has_a_picture;
-        let has_come = has_appeared && part.station == Station::Overlay;
+        let has_come =
+            has_appeared && part.station == Station::Overlay && matches!(part.raw, Raw::Own(_));
 
         if was_shown && !has_a_picture {
             part.told.clear();
@@ -1058,6 +1103,10 @@ impl Shell {
         };
 
         self.dismiss_those_of(id);
+
+        if let Some(window) = self.asking.hangs_no_more(id) {
+            self.is_answered_about(window);
+        }
 
         let left = self.parts.remove(at);
 
@@ -1547,6 +1596,12 @@ impl Dispatch<VdeShellV1, ()> for Shell {
                 let made = data.init(id, ());
 
                 shell.let_hear_what_sticks(made);
+            }
+
+            vde_shell_v1::Request::GetUnanswering { id } => {
+                let made = data.init(id, ());
+
+                shell.asks_about_those_that_hang(made);
             }
 
             vde_shell_v1::Request::StopFilms => shell.stop_the_films(),

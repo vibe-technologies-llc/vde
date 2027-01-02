@@ -2,6 +2,7 @@ use std::{collections::HashMap, time::Duration};
 
 use vde_core::{Point, Rect, Size};
 use vde_protocol::server::vde_asking_v1::{self, VdeAskingV1};
+use vde_wm::WindowId;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
 use super::{
@@ -20,6 +21,7 @@ struct Appeared {
 pub struct Asking {
     questions: HashMap<SurfaceId, Appeared>,
     waiting: HashMap<SurfaceId, Waiting>,
+    hanging: HashMap<SurfaceId, WindowId>,
     carried: Option<Carried>,
 }
 
@@ -77,6 +79,23 @@ impl Asking {
     pub fn forget(&mut self, surface: SurfaceId) {
         self.questions.remove(&surface);
         self.waiting.remove(&surface);
+        self.hanging.remove(&surface);
+    }
+
+    pub fn hangs_from(&self, surface: SurfaceId) -> Option<WindowId> {
+        self.hanging.get(&surface).copied()
+    }
+
+    pub fn hangs_no_more(&mut self, surface: SurfaceId) -> Option<WindowId> {
+        self.hanging.remove(&surface)
+    }
+
+    pub fn hangs_at_any(&self, surface: SurfaceId) -> bool {
+        self.hanging.contains_key(&surface)
+    }
+
+    pub fn hangs_at(&self, window: WindowId) -> bool {
+        self.hanging.values().any(|known| *known == window)
     }
 
     pub fn waits(&self, surface: SurfaceId) -> bool {
@@ -125,8 +144,10 @@ impl Shell {
             return;
         }
 
-        for waiting in self.asking.waiting.values_mut() {
-            waiting.turned = Turned::Away;
+        for (surface, waiting) in &mut self.asking.waiting {
+            if !self.asking.hanging.contains_key(surface) {
+                waiting.turned = Turned::Away;
+            }
         }
 
         self.focus();
@@ -203,7 +224,8 @@ impl Shell {
         let kept = lies.and_then(|part| {
             let (area, size) = (self.area_of_a_part(part)?, self.size_of(part.surface)?);
 
-            let (at, usual) = (self.origin_of_a_part(part.surface)?, centred(size, area));
+            let at = self.origin_of_a_part(part.surface)?;
+            let usual = centred(size, self.what_a_prompt_lies_over(part.surface, area));
 
             Some(Point {
                 x: at.x - usual.x,
@@ -219,7 +241,7 @@ impl Shell {
     }
 
     pub(super) fn where_a_prompt_lies(&self, surface: SurfaceId, size: Size, area: Rect) -> Point {
-        let usual = centred(size, area);
+        let usual = centred(size, self.what_a_prompt_lies_over(surface, area));
         let Some(Waiting { moved_by, .. }) = self.asking.waiting.get(&surface) else {
             return usual;
         };
@@ -243,6 +265,86 @@ impl Shell {
                 (card.origin.y, card.size.height),
                 (area.origin.y, area.size.height),
             ),
+        }
+    }
+
+    fn what_a_prompt_lies_over(&self, surface: SurfaceId, area: Rect) -> Rect {
+        self.asking
+            .hangs_from(surface)
+            .and_then(|window| self.desktop.window(window))
+            .and_then(|window| self.where_a_window_lies(&self.as_it_is_shown(window)))
+            .unwrap_or(area)
+    }
+
+    fn hangs(&mut self, surface: SurfaceId, at: &str) {
+        let window = self
+            .window_told_apart_by(at)
+            .filter(|window| self.is_silent(*window) && !self.asking.hangs_at(*window));
+
+        let Some(window) = window.filter(|_| self.asking.waits(surface)) else {
+            self.close_the_part(surface);
+            return;
+        };
+
+        self.asking.hanging.insert(surface, window);
+        self.prompts_go_where_their_windows_go();
+        self.is_stale = true;
+        self.focus();
+    }
+
+    pub(super) fn hangs_at_a_window_without_the_keys(&self, surface: SurfaceId) -> bool {
+        self.asking
+            .hangs_from(surface)
+            .is_some_and(|window| self.desktop.focused().map(|focused| focused.id) != Some(window))
+    }
+
+    pub(super) fn prompts_go_where_their_windows_go(&mut self) {
+        if self.asking.hanging.is_empty() {
+            return;
+        }
+
+        let screens: Vec<(SurfaceId, String)> = self
+            .asking
+            .hanging
+            .iter()
+            .filter_map(|(surface, window)| {
+                let lies = self.area_of_window(self.desktop.window(*window)?);
+
+                Some((*surface, self.screen_below(lies)?.shown.name.clone()))
+            })
+            .collect();
+
+        for (surface, screen) in screens {
+            self.is_on_the_screen(surface, &screen);
+        }
+    }
+
+    pub(super) fn close_what_hangs_at(&mut self, window: WindowId) {
+        let hanging: Vec<SurfaceId> = self
+            .asking
+            .hanging
+            .iter()
+            .filter(|(_, known)| **known == window)
+            .map(|(surface, _)| *surface)
+            .collect();
+
+        for surface in hanging {
+            self.asking.hanging.remove(&surface);
+            self.close_the_part(surface);
+        }
+    }
+
+    pub(super) fn close_what_hangs_at_those_that_answer(&mut self) {
+        let answer: Vec<WindowId> = self
+            .asking
+            .hanging
+            .values()
+            .copied()
+            .filter(|window| !self.is_silent(*window))
+            .collect();
+
+        for window in answer {
+            self.close_what_hangs_at(window);
         }
     }
 
@@ -294,6 +396,12 @@ impl Dispatch<VdeAskingV1, ()> for Shell {
             vde_asking_v1::Request::Wait { surface } => {
                 if let Some(id) = surface.data::<SurfaceId>() {
                     shell.waits_for_an_answer_on(*id);
+                }
+            }
+
+            vde_asking_v1::Request::Hang { surface, window } => {
+                if let Some(id) = surface.data::<SurfaceId>() {
+                    shell.hangs(*id, &window);
                 }
             }
 

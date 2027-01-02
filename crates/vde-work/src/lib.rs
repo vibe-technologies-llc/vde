@@ -29,6 +29,7 @@ mod seeing;
 mod setting;
 mod share;
 mod sharing;
+mod silent;
 mod sought;
 mod state;
 mod system;
@@ -74,6 +75,7 @@ pub use crate::{
     setting::OneSetting,
     share::{NfsVersion, ToJoin, ToJoinNfs, is_a_joined_share},
     sharing::{Seen, Shared, SharedRegion, Sharing, ToShare},
+    silent::{Closes, Silent},
     sought::{Sought, folded},
     system::{
         MOST_AT_ONCE, Reached, Signal, SystemDone, SystemErrand, SystemTrouble, Target, Verb,

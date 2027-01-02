@@ -133,7 +133,8 @@ impl Shell {
         let pointed_at = self
             .seat
             .pointed_at
-            .filter(|_| self.pointers.asked.is_none());
+            .filter(|_| self.pointers.asked.is_none())
+            .filter(|surface| !self.is_slow_to_answer(*surface));
         let Some(surface) = pointed_at.and_then(|id| self.surfaces.get(&id)) else {
             return;
         };

@@ -2114,6 +2114,7 @@ impl App for Shelf {
             is_put_away: false,
             is_beginning: false,
             asks_to_be_seen: false,
+            is_hung: false,
             count: None,
             percent: None,
             means: None,

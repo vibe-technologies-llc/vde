@@ -73,7 +73,7 @@ where
             Globals::offered::<S>(&connection).map_err(|source| Error::NoRegistry { source })?;
 
         let shell = globals
-            .bind(&queue.handle(), 1..=2, ())
+            .bind(&queue.handle(), 1..=3, ())
             .map_err(|_| Error::NotOffered {
                 interface: VdeShellV1::interface().name,
             })?;

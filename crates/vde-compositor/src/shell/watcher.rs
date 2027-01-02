@@ -19,7 +19,8 @@ use wayland_server::{
 };
 
 use super::{
-    Shell, offering::Audience, screens::Screen, surface::SurfaceId, toplevels::identifier_of,
+    Shell, Stands, offering::Audience, screens::Screen, surface::SurfaceId,
+    toplevels::identifier_of,
 };
 use crate::words;
 
@@ -526,7 +527,7 @@ impl Shell {
                     State::Behind
                 };
 
-                let is_hung = self.is_unanswering(*id);
+                let stands = self.stands(*id);
 
                 Some((
                     *id,
@@ -537,7 +538,11 @@ impl Shell {
                             .then(|| self.process_of(toplevel.surface))
                             .flatten()
                             .and_then(|process| process.try_into().ok()),
-                        title: toplevel.title.clone(),
+                        title: if stands == Stands::IsPaused {
+                            words::paused(toplevel.title.as_str())
+                        } else {
+                            toplevel.title.clone()
+                        },
                         app_id: toplevel.app_id.clone(),
                         icon_name: toplevel.icon.as_ref().and_then(|icon| icon.name.clone()),
                         icon: toplevel
@@ -555,7 +560,7 @@ impl Shell {
                         is_filling: window.placement == Placement::Fullscreen,
                         stays_on_top: window.stays_on_top,
                         is_kept_from_captures: self.is_kept_from_captures(toplevel.surface),
-                        is_hung,
+                        is_hung: stands == Stands::Hangs,
                         asks_to_be_seen: toplevel.asks_to_be_seen,
                     },
                 ))

@@ -377,7 +377,11 @@ impl Shell {
                 let (title, app_id) = self
                     .toplevels
                     .get(window)
-                    .map(|toplevel| (toplevel.title.clone(), toplevel.app_id.clone()))
+                    .map(|toplevel| {
+                        let title = self.says_how_it_stands(*window, &toplevel.title);
+
+                        (title, toplevel.app_id.clone())
+                    })
                     .unwrap_or_default();
 
                 switcher.window(title, app_id);
@@ -451,8 +455,18 @@ impl Shell {
         if let Some(toplevel) = self.toplevels.get(&window) {
             let surface = toplevel.surface;
 
-            toplevel.ask_to_close();
-            self.feel_the_pulse_of(surface);
+            let is_silent = self.is_silent(window);
+
+            if let Some(toplevel) = self.toplevels.get_mut(&window) {
+                toplevel.is_asked_to_close = true;
+
+                if !is_silent {
+                    toplevel.ask_to_close();
+                }
+            }
+
+            self.feel_the_pulse_unless_felt_within(Duration::ZERO, surface);
+            self.ask_about_those_asked_to_close();
         }
     }
 

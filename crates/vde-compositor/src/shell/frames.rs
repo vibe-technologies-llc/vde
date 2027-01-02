@@ -13,10 +13,14 @@ use wayland_server::{
 };
 
 use super::{
-    Look, Placed, Shape, Shell, arranging::cut_to, overview::moved, seat::Edges, shifted,
-    surface::SurfaceId, window::Toplevel,
+    Look, Placed, Shape, Shell, Stands,
+    arranging::cut_to,
+    overview::{clipped, moved},
+    seat::Edges,
+    shifted,
+    surface::SurfaceId,
+    window::Toplevel,
 };
-use crate::words;
 
 pub const REACH_OF_A_SHADOW: i32 = 24;
 
@@ -29,6 +33,8 @@ pub enum Piece {
     Shadow,
     Bar,
     Shade,
+    Empty,
+    Veil,
     Line,
     Seam,
     Ring,
@@ -59,6 +65,7 @@ pub struct Bars {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
     pub title: String,
+    pub stands: Stands,
     pub app_id: String,
     pub size: Size,
     pub look: ChromeLook,
@@ -312,9 +319,9 @@ impl Shell {
         let toplevel = self.toplevels.get(&window.id)?;
         let area = self.area_of_window(window);
 
-        let size = toplevel
-            .geometry
-            .map(|geometry| geometry.size)
+        let size = self
+            .size_while_veiled(window)
+            .or_else(|| toplevel.geometry.map(|geometry| geometry.size))
             .or_else(|| self.size_of(toplevel.surface))
             .unwrap_or(area.size);
 
@@ -322,6 +329,26 @@ impl Shell {
             origin: self.pinned_while_shared(window, area, size),
             size,
         })
+    }
+
+    fn bar_shown(&self, window: &Window, toplevel: &Toplevel) -> i32 {
+        match toplevel.bar() {
+            0 if !self.is_or_was_veiled(window.id) => 0,
+
+            0 if window.placement == Placement::Arranged => {
+                self.bars().map_or(0, Bars::height_of_a_strip)
+            }
+
+            0 => self.height_of_a_bar(),
+            bar => bar,
+        }
+    }
+
+    fn size_drawn(&self, toplevel: &Toplevel) -> Option<Size> {
+        toplevel
+            .geometry
+            .map(|geometry| geometry.size)
+            .or_else(|| self.size_of(toplevel.surface))
     }
 
     pub(super) fn place_a_window(&self, window: &Window, placed: &mut Vec<Placed>) {
@@ -338,12 +365,20 @@ impl Shell {
         let lies = place
             .and_then(|place| lies.shared_with(&place))
             .unwrap_or(lies);
-        let bar = match toplevel.bar() {
-            0 if toplevel.has_hung => self.height_of_what_says_that_it_hangs(window),
-            bar => bar,
-        };
+        let bar = self.bar_shown(window, toplevel);
         let is_arranged = window.placement == Placement::Arranged;
-        let is_round = self.is_round(window, toplevel);
+        let is_veiled = self.is_or_was_veiled(window.id);
+
+        let picture = Rect {
+            origin: self.picture_stays_at(window, whole),
+            size: self.size_drawn(toplevel).unwrap_or(whole.size),
+        };
+        let is_sized_otherwise = is_veiled && picture != whole;
+
+        let is_floating = window.placement == Placement::Floating;
+        let is_round = self.is_round(window, toplevel) || is_sized_otherwise && is_floating;
+
+        let can_only_be_grasped = is_veiled && is_floating && !is_round;
 
         let round = self.round_at(window, lies, is_round);
         let of_the_frame = |piece, area| Placed::of_a_frame(toplevel.frame, piece, area, round);
@@ -354,15 +389,34 @@ impl Shell {
                 Piece::Shadow,
                 lies.inset(-2 * REACH_OF_A_SHADOW),
             ));
+        } else if can_only_be_grasped {
+            placed.push(Placed {
+                opacity: 0.0,
+                ..of_the_frame(Piece::Shadow, lies.inset(-2 * REACH_OF_A_SHADOW))
+            });
+        }
+
+        if is_sized_otherwise {
+            placed.push(of_the_frame(Piece::Empty, lies));
         }
 
         let first = placed.len();
 
         self.place(
             toplevel.surface,
-            shifted(whole.origin, toplevel.geometry),
+            shifted(picture.origin, toplevel.geometry),
             placed,
         );
+
+        if is_sized_otherwise {
+            let seen = picture.shared_with(&lies).unwrap_or_default();
+            let cut: Vec<Placed> = placed
+                .drain(first..)
+                .filter_map(|placed| clipped(placed, seen))
+                .collect();
+
+            placed.extend(cut);
+        }
 
         if let Some(place) = place {
             let cut: Vec<Placed> = placed
@@ -379,13 +433,28 @@ impl Shell {
             }
         }
 
+        self.place_the_veil(window, (lies, self.round_of_a_veil(window, round)), placed);
+
         if bar > 0 {
             let size = Size {
                 height: bar,
                 ..lies.size
             };
+            let is_their_own = toplevel.bar() == 0;
 
-            placed.push(of_the_frame(Piece::Bar, Rect { size, ..lies }));
+            placed.push(Placed {
+                opacity: if is_their_own {
+                    self.clearness_of_what_says_that_it_hangs(window.id)
+                } else {
+                    1.0
+                },
+                round: Some(if is_their_own {
+                    self.round_of_a_veil(window, round)
+                } else {
+                    round
+                }),
+                ..of_the_frame(Piece::Bar, Rect { size, ..lies })
+            });
         }
 
         if is_round {
@@ -404,11 +473,11 @@ impl Shell {
         }
     }
 
-    fn height_of_what_says_that_it_hangs(&self, window: &Window) -> i32 {
-        if window.placement == Placement::Arranged && self.is_unanswering(window.id) {
-            self.bars().map_or(0, Bars::height_of_a_strip)
+    fn round_of_a_veil(&self, window: &Window, round: Round) -> Round {
+        if window.placement == Placement::Floating {
+            self.round_at(window, round.area, true)
         } else {
-            0
+            round
         }
     }
 
@@ -450,16 +519,14 @@ impl Shell {
 
     fn frame_around(&self, window: WindowId) -> Option<Frame> {
         let toplevel = self.toplevels.get(&window)?;
-        let known = self.desktop.window(window)?;
+        let known = &self.as_it_is_shown(self.desktop.window(window)?);
         let bars = self.frames.bars.as_ref()?;
-        let is_hung = toplevel.has_hung && self.is_unanswering(window);
+        let says_only_that_it_hangs = self.is_or_was_veiled(window) && toplevel.bar() == 0;
 
-        let says_only_that_it_hangs = is_hung && toplevel.bar() == 0;
-
-        let drawn = match toplevel.geometry {
-            Some(geometry) => geometry.size,
-            None if says_only_that_it_hangs => self.size_of(toplevel.surface)?,
-            None => return None,
+        let drawn = match (self.size_while_veiled(known), toplevel.geometry) {
+            (Some(size), _) => size,
+            (None, Some(geometry)) => geometry.size,
+            (None, None) => return None,
         };
 
         let size = if known.placement == Placement::Arranged {
@@ -474,11 +541,8 @@ impl Shell {
         };
 
         Some(Frame {
-            title: if is_hung {
-                words::not_responding(toplevel.title.as_str())
-            } else {
-                toplevel.title.clone()
-            },
+            title: toplevel.title.clone(),
+            stands: self.stands(window),
             app_id: toplevel.app_id.clone(),
             size,
             look: ChromeLook {
@@ -488,7 +552,8 @@ impl Shell {
                 is_active: self.desktop.looks_used(window),
                 thickness: bars.thickness,
                 has_an_icon: bars.shows_icons && self.may_have_an_icon(toplevel),
-                is_a_strip: says_only_that_it_hangs || self.wears_a_strip(known),
+                is_a_strip: says_only_that_it_hangs && known.placement == Placement::Arranged
+                    || self.wears_a_strip(known),
                 is_tinted: self.is_tinted(known),
                 ..ChromeLook::default()
             },
@@ -512,6 +577,7 @@ impl Shell {
                 };
 
                 placed.area.holds(at)
+                    && !self.is_of_a_veiled_window(placed.surface)
                     && self
                         .surfaces
                         .get(&placed.surface)
@@ -519,6 +585,7 @@ impl Shell {
             }
 
             (Piece::Bar, _) => placed.area.holds(at),
+            (Piece::Veil, _) => placed.area.holds(at) && self.is_a_veil_below(placed.surface),
 
             (Piece::Shadow, Some(round)) => {
                 edges_around(round.area, at).is_some()
@@ -530,6 +597,7 @@ impl Shell {
             (
                 Piece::Shadow
                 | Piece::Shade
+                | Piece::Empty
                 | Piece::Line
                 | Piece::Seam
                 | Piece::Ring
@@ -553,14 +621,14 @@ impl Shell {
     fn spot_below(&self) -> Option<(WindowId, Spot)> {
         let window = self.window_framed_by(self.seat.pointed_at?)?;
         let at = self.pointer()?.at;
-        let area = self.area_of_window(self.desktop.window(window)?);
+        let known = self.as_it_is_shown(self.desktop.window(window)?);
+        let area = self.area_of_window(&known);
         let frame = self.frame_around(window);
 
         let area = Rect {
-            size: self.toplevels.get(&window)?.geometry.map_or_else(
-                || self.size_of(self.toplevels[&window].surface),
-                |geometry| Some(geometry.size),
-            )?,
+            size: self
+                .size_while_veiled(&known)
+                .or_else(|| self.size_drawn(self.toplevels.get(&window)?))?,
             ..area
         };
 
@@ -581,6 +649,23 @@ impl Shell {
     pub(super) fn look_at_the_frame(&mut self) {
         let now = self.spot_below();
         let is_a_part = |spot: Option<(WindowId, Spot)>| matches!(spot, Some((_, Spot::Part(_))));
+
+        let veiled = self
+            .seat
+            .pointed_at
+            .filter(|pointed| now.is_none() && self.is_a_veil_below(*pointed))
+            .and_then(|pointed| self.window_framed_by(pointed));
+
+        if let Some(window) = veiled {
+            let look = if self.is_unanswering(window) {
+                Look::Shape(Shape::Wait)
+            } else {
+                Look::ARROW
+            };
+
+            self.has_the_pointer_moved |= self.seat.look != look;
+            self.seat.look = look;
+        }
 
         if self.frames.pointed == now {
             return;
@@ -720,11 +805,11 @@ impl Shell {
     }
 
     pub(super) fn bar_of_a_window(&self, window: WindowId) -> Option<BarOfAWindow> {
-        let toplevel = self
-            .toplevels
-            .get(&window)
-            .filter(|toplevel| toplevel.bar() > 0)?;
-        let origin = self.area_of_window(self.desktop.window(window)?).origin;
+        let known = self.as_it_is_shown(self.desktop.window(window)?);
+        let toplevel = self.toplevels.get(&window)?;
+
+        let bar = Some(self.bar_shown(&known, toplevel)).filter(|bar| *bar > 0)?;
+        let origin = self.area_of_window(&known).origin;
         let frame = self.frame_around(window)?;
         let chrome = self.bars()?.chrome(&frame);
         let placed = |rect: vde_widgets::Rect| {
@@ -742,7 +827,7 @@ impl Shell {
             .collect();
 
         Some(BarOfAWindow {
-            area: Rect::new(origin.x, origin.y, frame.size.width, toplevel.bar()),
+            area: Rect::new(origin.x, origin.y, frame.size.width, bar),
             parts,
             is_maximized: frame.look.is_maximized,
         })

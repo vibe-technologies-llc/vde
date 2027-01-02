@@ -97,6 +97,7 @@ impl Bar {
             is_put_away: false,
             is_beginning: false,
             asks_to_be_seen: false,
+            is_hung: false,
             count: None,
             percent: None,
             means: (windows.len() < 2).then_some(Said::Pressed(program)),

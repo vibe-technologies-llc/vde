@@ -1214,6 +1214,7 @@ impl Shell {
             || self.is_the_landing_moving()
             || self.is_what_is_carried_fading()
             || self.is_an_unused_one_fading()
+            || self.is_a_veil_fading()
             || self.is_a_film_frame_fading()
             || self.is_anything_paling();
 
@@ -1225,6 +1226,7 @@ impl Shell {
             self.moving.comes_to_rest();
         }
 
+        self.forget_the_veils_that_are_gone();
         self.give_the_panels_their_place();
         self.forget_the_landing_once_unseen();
         self.forget_the_film_frames_once_unseen();
@@ -1451,7 +1453,16 @@ fn uncovered(placed: Placed, shown: Rect) -> Option<Placed> {
             )
         }
 
-        (Piece::Line | Piece::Seam | Piece::Ring | Piece::Shade | Piece::Shadow, round) => {
+        (
+            Piece::Line
+            | Piece::Seam
+            | Piece::Ring
+            | Piece::Shade
+            | Piece::Empty
+            | Piece::Veil
+            | Piece::Shadow,
+            round,
+        ) => {
             let whole = round?;
             let rest = cut(whole);
             let around = (placed.area.size.width - whole.area.size.width) / 2;

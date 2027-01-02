@@ -82,6 +82,7 @@ mod toplevels;
 mod touching;
 mod typed;
 mod unused;
+mod veiling;
 mod voiced;
 mod wanting;
 mod watcher;
@@ -260,12 +261,14 @@ use self::{
     touching::Touches,
     typed::Typed,
     unused::Unused,
+    veiling::Veils,
     watcher::Watcher,
     window::Toplevel,
     writing::Writing,
     x11::X11,
 };
 pub use self::{
+    answering::{Stands, is_the_computer_busy},
     blurring::Behind,
     buffer::{Attached, Buffer, Fence, Lending},
     capture::{Capture, PointerLook, Subject, View},
@@ -442,6 +445,7 @@ pub struct Shell {
     seat: Seat,
     following: Following,
     unused: Unused,
+    veils: Veils,
     shaken: Shaken,
     corners: AtTheCorners,
     writing: Writing,
@@ -522,9 +526,10 @@ impl Shell {
         const MANNERS: u32 = 1;
         const SCALES: u32 = 1;
         const PARTS: u32 = 1;
-        const ASKING: u32 = 2;
+        const X11: u32 = 2;
+        const ASKING: u32 = 3;
         const PASSES: u32 = 2;
-        const SHELL: u32 = 2;
+        const SHELL: u32 = 3;
         const IDLE: u32 = 2;
         const INHIBITS: u32 = 1;
         const LOCKS: u32 = 1;
@@ -586,7 +591,7 @@ impl Shell {
         offering.offer::<VdePassesV1>(&handle, PASSES);
         offering.offer::<VdeRegionsV1>(&handle, PARTS);
         offering.offer::<VdeFilmColoursV1>(&handle, PARTS);
-        offering.offer::<VdeX11V1>(&handle, PARTS);
+        offering.offer::<VdeX11V1>(&handle, X11);
         offering.offer::<XwaylandShellV1>(&handle, PARTS);
         offering.offer::<ZwpXwaylandKeyboardGrabManagerV1>(&handle, MANNERS);
         offering.offer::<ZwpKeyboardShortcutsInhibitManagerV1>(&handle, MANNERS);
@@ -660,6 +665,7 @@ impl Shell {
             seat: Seat::with(keys)?,
             following: Following::default(),
             unused: Unused::default(),
+            veils: Veils::default(),
             shaken: Shaken::default(),
             corners: AtTheCorners::default(),
             writing: Writing::default(),
@@ -774,6 +780,7 @@ impl Shell {
             self.tell_the_input_popups_where_the_text_is();
             self.let_the_others_pale();
             self.look_which_are_unused();
+            self.prompts_go_where_their_windows_go();
             self.set_in_motion();
         }
 
@@ -970,16 +977,11 @@ impl Shell {
             return;
         };
         let area = self.area_of_window(window);
-
-        let size = toplevel
-            .geometry
-            .map(|geometry| geometry.size)
-            .or_else(|| self.size_of(toplevel.surface))
-            .unwrap_or(area.size);
-        let lies = Rect {
-            origin: self.pinned_while_shared(window, area, size),
-            size,
+        let Some(lies) = self.where_a_window_lies(window) else {
+            return;
         };
+        let size = lies.size;
+
         let is_nearly_so = (area.size.width - size.width).abs() <= NEARLY
             && (area.size.height - size.height).abs() <= NEARLY;
         let kind = Kind::Window {
@@ -1015,6 +1017,10 @@ impl Shell {
             if self.window_of(popup.surface) == Some(window.id) {
                 self.cast_a_popup(popup, screen, cast);
             }
+        }
+
+        if is_dressed {
+            self.cast_what_hangs_at(window.id, cast);
         }
     }
 
@@ -1346,6 +1352,7 @@ impl Shell {
         let icon = change.icon.take();
         let serial = change.serial.take();
         let is_bare = matches!(change.attached, Some(None));
+        let is_drawn_anew = matches!(change.attached, Some(Some(_)));
         let moved = change.moved;
 
         if change.sets_a_beat {
@@ -1390,6 +1397,10 @@ impl Shell {
 
         if let Some(serial) = serial {
             self.is_drawn_with(id, serial);
+        }
+
+        if is_drawn_anew {
+            self.shows_a_sign_of_life(id);
         }
 
         let before = self.origin_of(id);

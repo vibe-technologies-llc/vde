@@ -74,6 +74,8 @@ pub struct Toplevel {
     pub sight: Sight,
     pub found: Option<Found>,
     pub has_hung: bool,
+    pub is_tried: bool,
+    pub is_asked_to_close: bool,
     pub title: String,
     pub app_id: String,
     pub icon: Option<WindowIcon>,
@@ -160,6 +162,8 @@ impl Toplevel {
             sight: Sight::Seen,
             found: None,
             has_hung: false,
+            is_tried: false,
+            is_asked_to_close: false,
             title: String::new(),
             app_id: String::new(),
             icon: None,
@@ -413,6 +417,8 @@ impl Shell {
             return;
         };
 
+        let is_veiled = self.is_veiled(window);
+
         let Some(toplevel) = self.toplevels.get_mut(&window) else {
             return;
         };
@@ -431,6 +437,10 @@ impl Shell {
         };
 
         toplevel.drawn_as = accepted.placement;
+
+        if is_veiled {
+            return;
+        }
 
         let size = toplevel.geometry.map_or(whole, |geometry| geometry.size);
         let wanted = toplevel.wanted;
@@ -671,7 +681,9 @@ impl Shell {
 
     pub(super) fn put_away_or_bring(&mut self, window: WindowId) {
         let has_the_keys = self.desktop.focused().map(|focused| focused.id) == Some(window)
-            && self.prompt_that_has_the_keys().is_none();
+            && self
+                .prompt_that_has_the_keys()
+                .is_none_or(|prompt| self.asking.hangs_at_any(prompt));
 
         if has_the_keys && !self.would_come_out_from_below_another(window) {
             self.minimize(window);
@@ -898,6 +910,10 @@ impl Shell {
     pub(super) fn tell(&mut self, window: WindowId) {
         const PATIENCE: Duration = Duration::from_millis(250);
 
+        if self.is_veiled(window) {
+            return;
+        }
+
         let now = self.now;
         let is_arranged = self
             .toplevels
@@ -1072,10 +1088,14 @@ impl Shell {
     }
 
     pub(super) fn as_it_is_shown(&self, window: &Window) -> Window {
+        let leaves_room_for_the_panels =
+            window.placement == Placement::Fullscreen && self.is_or_was_veiled(window.id);
+
         let shown_as = self
             .toplevels
             .get(&window.id)
-            .and_then(|toplevel| toplevel.shown_as(self.now));
+            .and_then(|toplevel| toplevel.shown_as(self.now))
+            .or(leaves_room_for_the_panels.then_some(Placement::Maximized));
 
         Window {
             placement: shown_as.unwrap_or(window.placement),
