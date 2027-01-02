@@ -183,6 +183,20 @@ the settings say so. For one in a sandbox it is a wall.
 - [M] AirPods and the headphones like them tried with real ones, as none were there when they were built: that BlueZ hands the line over, left and right are not swapped, each model offers
   only its modes, AirPods Max tell their battery, and a phone may take them over. Then music that pauses when a bud is taken out, what a press does, their name, and going over from another device.
 
+### Gamepads, mice and macros
+
+Asked for by the user. None of it needs a program of a maker, a driver of its own or the network.
+
+- [L] `vde-pads`: what knows gamepads, without a window: which are plugged in or near over Bluetooth, of what kind (Xbox, PlayStation, Nintendo, any other), their battery, every button, stick and trigger live over evdev, a test of the
+  motors, and what is set: dead zones, the range of sticks and triggers measured anew, buttons changed for others. To be settled first: how far the kernel does this for every program at once (`EVIOCSABS`, `EVIOCSKEYCODE`),
+  and what has to go to SDL and Steam by their own mapping, so that no game gets a button twice or takes it for cheating.
+- [L] Settings → Gamepad: the gamepad drawn as it is, each part lit and moved as it is pressed, the sticks with their dead zone and the path they went, triggers with how far, rumble to feel, buttons changed by pressing them, one set for each
+  gamepad. Its look is chosen by the user from drawings.
+- [L] The DPI of a mouse in Settings → Mouse: its steps, the one in use, how often it reports, its battery. It is asked of the mouse itself: Logitech by HID++ first, then others whose way is written down, and a mouse nobody knows how to
+  ask says so. What speaks to `hidraw` sees what is typed where a receiver carries a keyboard as well, so it is a helper with a short list of what it does, and never the session.
+- [L] Macros: a button of the mouse, a key or a button of a gamepad plays a row of keys, clicks and waits, or does what a shortcut of VDE does; recorded by doing it, changed by hand, once, while held or until pressed again, for every program or
+  the chosen ones. The compositor plays them, they stop at once by one key and at the lock, and what is typed while a password is asked for is never recorded.
+
 ## 7. Logging in
 
 - [M] People whose password `unix_chkpwd` cannot check, such as those of `sssd`, `winbind` or Kerberos, log in and unlock, which takes PAM for them or
