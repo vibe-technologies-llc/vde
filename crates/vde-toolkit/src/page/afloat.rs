@@ -87,6 +87,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         };
 
         self.on.mainland(card);
+        self.afloat.push(card);
 
         if is_its_own_card {
             self.draw(&afloat.inner, card, who);

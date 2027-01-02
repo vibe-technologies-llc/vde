@@ -333,6 +333,10 @@ pub trait App {
         Place::Window
     }
 
+    fn lets_presses_through(&self) -> bool {
+        false
+    }
+
     fn is_a_question(&self) -> bool {
         false
     }

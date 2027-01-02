@@ -542,6 +542,10 @@ impl App for Picked {
         Place::Overlay
     }
 
+    fn lets_presses_through(&self) -> bool {
+        true
+    }
+
     fn screen(&self) -> Option<String> {
         self.screen.clone()
     }

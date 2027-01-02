@@ -11,7 +11,7 @@ use vde_protocol::client::{
 };
 use wayland_client::{
     Connection, Dispatch, QueueHandle, delegate_noop,
-    protocol::{wl_output::WlOutput, wl_surface::WlSurface},
+    protocol::{wl_compositor::WlCompositor, wl_output::WlOutput, wl_surface::WlSurface},
 };
 use wayland_protocols::xdg::shell::client::xdg_positioner::ConstraintAdjustment;
 
@@ -680,6 +680,52 @@ fn an_overlay_closes_the_menu_of_a_window_and_takes_the_keys() {
             .iter()
             .any(|typed| matches!(typed, Typed::Key { .. }))
     );
+}
+
+#[test]
+fn a_press_beside_an_overlay_that_lets_it_through_reaches_the_window_and_closes_the_overlay() {
+    for is_let_through in [true, false] {
+        let mut desk = Desk::new();
+
+        let (mut program, mut shell) = (desk.enter(), desk.let_in(PART));
+
+        let _hands = (program.seat(), shell.seat());
+        let _pane = program.opened(&mut desk, 1000, 800);
+        let overlay = shell.shown_part(&mut desk, overlay);
+
+        if is_let_through {
+            let card = shell
+                .global::<WlCompositor>()
+                .create_region(&shell.handle, ());
+
+            card.add(0, 0, 200, 100);
+            overlay.surface.set_input_region(Some(&card));
+            overlay.surface.commit();
+            desk.talk(&mut shell);
+        }
+
+        desk.point_at(100, 50);
+        desk.press(LEFT);
+        desk.release(LEFT);
+        desk.talk(&mut shell);
+
+        assert_eq!(shell.heard.closed, 0);
+
+        desk.point_at(700, 600);
+        desk.press(LEFT);
+        desk.release(LEFT);
+        desk.talk(&mut program);
+        desk.talk(&mut shell);
+
+        let is_pressed = program
+            .heard
+            .pointed
+            .iter()
+            .any(|pointed| matches!(pointed, Pointed::Button { .. }));
+
+        assert_eq!(is_pressed, is_let_through);
+        assert_eq!(shell.heard.closed > 0, is_let_through);
+    }
 }
 
 #[test]

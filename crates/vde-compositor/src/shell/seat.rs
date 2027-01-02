@@ -1455,6 +1455,7 @@ impl Shell {
                 return;
             }
 
+            self.close_an_overlay_pressed_through(self.seat.pointed_at);
             self.click_a_part(self.seat.pointed_at);
 
             self.dragging.order_before_the_press = Some(self.desktop.order());

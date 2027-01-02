@@ -2233,6 +2233,16 @@ impl<A: App> Face<A> {
             return;
         }
 
+        if self.app.lets_presses_through() {
+            self.takes = self
+                .page
+                .afloat
+                .iter()
+                .map(|card| self.extent.on_the_surface(*card))
+                .collect();
+            return;
+        }
+
         if matches!(self.app.place(), Place::Keyboard { .. }) {
             let window = self.extent.window();
             let card = self.app.card(window, &self.measure).unwrap_or(window);
@@ -2266,6 +2276,7 @@ impl<A: App> Face<A> {
         let is_taken_in_parts = self.app.place().shows_cards()
             || matches!(self.app.place(), Place::Keyboard { .. })
             || self.is_afloat()
+            || self.app.lets_presses_through()
             || self.card_of_a_prompt_that_waits().is_some();
 
         is_taken_in_parts.then_some(&self.takes)

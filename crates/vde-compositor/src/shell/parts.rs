@@ -1157,6 +1157,25 @@ impl Shell {
         true
     }
 
+    pub(super) fn close_an_overlay_pressed_through(&mut self, below: Option<SurfaceId>) {
+        let is_something_behind = below.is_some_and(|below| {
+            let root = self.root_of(below);
+
+            self.window_of(below).is_some()
+                || self
+                    .parts
+                    .iter()
+                    .any(|part| part.surface == root && part.station == Station::Wallpaper)
+        });
+        let is_one_seen = self.parts.iter().any(|part| {
+            part.station == Station::Overlay && part.is_shown && !self.asking.waits(part.surface)
+        });
+
+        if is_something_behind && is_one_seen {
+            self.close_the_overlay();
+        }
+    }
+
     pub(super) fn close_the_part(&mut self, surface: SurfaceId) {
         self.dismiss_those_of(surface);
 

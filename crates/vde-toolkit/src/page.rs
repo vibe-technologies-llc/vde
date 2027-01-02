@@ -479,6 +479,7 @@ pub struct Page<M> {
     pub heard: Option<Hearing>,
     pub main: Option<u64>,
     pub prompt: Option<Rect>,
+    pub afloat: Vec<Rect>,
     pub side_ends: Option<f32>,
     pub beside_the_side: Option<Rect>,
 }
@@ -559,6 +560,7 @@ struct Pen<'a, 'b, M> {
     is_one_with: Option<Rect>,
     main: Option<u64>,
     prompt: Option<Rect>,
+    afloat: Vec<Rect>,
     mark: Option<strips::Mark>,
     card: Option<Rect>,
     joined: Option<Joined>,
@@ -775,6 +777,7 @@ impl<M> Default for Page<M> {
             heard: None,
             main: None,
             prompt: None,
+            afloat: Vec::new(),
             side_ends: None,
             beside_the_side: None,
         }
@@ -912,6 +915,7 @@ impl<M: Clone + 'static> Page<M> {
             is_in_a_block: false,
             lies_on: LiesOn::Anything,
             is_in_the_side_bar: false,
+            afloat: Vec::new(),
             side_ends: None,
             is_chosen_by_its_menu: false,
             sides: Sides::default(),
@@ -952,7 +956,7 @@ impl<M: Clone + 'static> Page<M> {
         let (cards, begins, ticks) = (pen.cards, pen.begins, pen.ticks);
         let (areas, miniatures, turned) = (pen.areas, pen.miniatures, pen.turned);
         let (chosen_spots, grids, planes) = (pen.chosen_spots, pen.grids, pen.planes);
-        let (main, prompt) = (pen.main, pen.prompt);
+        let (main, prompt, afloat) = (pen.main, pen.prompt, pen.afloat);
         let (leaves, heroes) = (pen.leaves, pen.heroes);
 
         on.shapes = sketch.shapes;
@@ -993,6 +997,7 @@ impl<M: Clone + 'static> Page<M> {
             heard,
             main,
             prompt,
+            afloat,
             side_ends,
             beside_the_side,
         }
