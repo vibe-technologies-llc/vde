@@ -309,7 +309,7 @@ fn a_right_click_offers_what_else_the_program_does_and_checks_where_it_is_kept()
         [
             vec![(Icon::Plus, "New window")],
             vec![
-                (Icon::Blank, "Pin to taskbar"),
+                (Icon::Pin, "Pin to taskbar"),
                 (Icon::Close, "Unpin from Start"),
             ],
             vec![(Icon::Settings, "Start menu settings")],

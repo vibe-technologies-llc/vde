@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Archive
+Name=Archives
 GenericName=Archive Manager
 Comment=Open, extract and create archives
 Exec=/usr/lib/vde/vde-archive %f

@@ -1,4 +1,4 @@
-app-name = Archive
+app-name = Archives
 app-about = Open, extract and create archives
 
 unpack-all = Extract all

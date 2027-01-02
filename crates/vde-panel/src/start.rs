@@ -862,12 +862,12 @@ fn menu_of(program: &Program, settings: &Settings) -> Menus<Message> {
         });
         let in_the_menu = place.is_none().then(|| pins(words::pin_to_start(), true));
         let of_the_taskbar = entry(
+            Icon::Pin,
             if on_the_panel {
-                Icon::Check
+                words::take_off_panel()
             } else {
-                Icon::Blank
+                words::keep_on_panel()
             },
-            words::keep_on_panel(),
             Message::Pin(program.id.clone(), !on_the_panel),
         );
         let out_of_the_menu = place
