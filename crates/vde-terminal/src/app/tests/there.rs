@@ -142,7 +142,7 @@ fn a_title_that_says_no_more_than_the_program_gives_way_to_the_computer() {
 
 #[test]
 fn a_new_tab_a_split_and_a_new_window_start_ssh_to_the_same_computer() {
-    let folder = Folder::with("again", &[("ssh", "/bin/sh")]);
+    let folder = Folder::with("again", &[("ssh", "/bin/bash")]);
     let ssh = folder.file("ssh");
     let mut window = started_as(&[&ssh, "-vt", "-c", WAITS, "me@box", "-C"]);
 
