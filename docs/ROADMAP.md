@@ -16,13 +16,11 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Finished, on its way to `master`: the keyring (an older file put back is noticed, its memory is kept out of swap, whether it asks lies in the sealed file), security keys and fingers at the
-  login screen and for polkit, keys looked after in Settings, other desktops asking for the login screen over the bus, a region of the screen shared, the clipboard for control from afar, the
-  network of each program, partitions moved, drives that erase themselves, parts of apps that glide, and one pass over how all apps and the shell look.
-- Begun: displays arranged and then applied, start menu and panels in screenshots, recording and sharing stopped apart, a word where a program cannot start, `vde-pdf` (reading), the color picker,
-  the keyboard on the screen and the pointer without a mouse, progress while files are deleted, and for `vde-terminal` sent files and screen readers; windows that no longer
-  answer, a desktop that stands when memory for its pictures runs out, the edge between sidebar and page, and the Task Manager laid out anew. Settings → VPN and the engine of `vde-backup` were left to who was
-  further along. How fast a drive writes is measured in what is finished above, for Disks too.
+- Finished, on its way to `master`: the keyring (an older file put back is noticed, its memory is kept out of swap, whether it asks lies in the sealed file, programs of Wine told apart), security keys
+  and fingers at the login screen and for polkit, keys looked after in Settings.
+- Begun: the Task Manager laid out anew (`vde-tasks` whole); Files, Archives, Disks, Disk Usage, Downloads, Keyring and the frame of Settings are being designed anew, so please leave how they look; start menu and
+  panels in screenshots, recording and sharing stopped apart, `vde-pdf` (reading), the color picker, the keyboard on the screen and the pointer without a mouse, progress while files are deleted, windows that
+  no longer answer, a desktop that stands when memory for its pictures runs out, and for `vde-terminal` sent files and screen readers.
 - Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
   window.
 - Begun elsewhere: the line between phone and computer (`vde-tether`) and then both phone apps; windows, Alt+Tab, snapping, desktops and the panel tried in a virtual machine and mended; the window
