@@ -7,7 +7,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smol::{Timer, block_on, channel::Receiver, future::or};
+use smol::{
+    Timer, block_on,
+    channel::Receiver,
+    future::{or, yield_now},
+};
 
 use super::{
     dial,
@@ -288,6 +292,7 @@ async fn gives(
             }
 
             writing.write(&out).await?;
+            yield_now().await;
         }
     };
 
