@@ -22,6 +22,7 @@ pub(crate) struct FtpBody {
     control: Option<Control>,
     host: String,
     remaining: Option<u64>,
+    is_measured: bool,
     ended: bool,
 }
 
@@ -87,6 +88,14 @@ impl Control {
         let Line::Plain(socket) = self.line else {
             return Ok(self);
         };
+
+        if !self.queued.is_empty() || self.parser.finish().is_err() {
+            return Err(Reason::Garbled {
+                host: self.host,
+                what: Garbled::Reply,
+            });
+        }
+
         let config = client.tls_config_without_alpn(&self.host)?;
         let name = ServerName::try_from(self.host.clone()).map_err(|_| Reason::HostNotFound {
             host: self.host.clone(),
@@ -97,8 +106,8 @@ impl Control {
 
         Ok(Self {
             line: encrypted,
-            parser: self.parser,
-            queued: self.queued,
+            parser: ReplyParser::new(),
+            queued: Vec::new(),
             host: self.host,
         })
     }
@@ -155,9 +164,10 @@ impl FtpBody {
                 let final_reply = control.read_reply().await;
                 let _ = control.send("QUIT\r\n").await;
 
-                if let Ok(reply) = final_reply
-                    && !(200..300).contains(&reply.code)
-                {
+                let is_whole =
+                    final_reply.map_or(self.is_measured, |reply| (200..300).contains(&reply.code));
+
+                if !is_whole {
                     return Err(Reason::ConnectionLost {
                         host: self.host.clone(),
                     });
@@ -451,6 +461,7 @@ async fn open_transfer(
                     control: Some(control),
                     host: host.to_owned(),
                     remaining: limit,
+                    is_measured: size.is_some(),
                     ended: false,
                 };
 

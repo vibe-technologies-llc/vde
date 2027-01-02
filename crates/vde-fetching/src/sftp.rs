@@ -17,7 +17,7 @@ use smol::channel::Receiver;
 use vde_sftp::{Destination, Opens, Pending, Sftp, Ssh, Unreached, sftp};
 
 use crate::{
-    Address, Reason, Via,
+    Address, Reason, Scheme, Via,
     disk::Version,
     http::{Bit, Client, Halt},
     protocol::{FreshOpened, Inspected, Opened, RangeOpened, ResumeOpened, Stream},
@@ -241,7 +241,7 @@ impl SftpClient {
     async fn connect(&self, address: &Address) -> Result<Sftp, Halt> {
         let host = address.bare_host().to_owned();
         let user = address.user().map(str::to_owned);
-        let port = Some(address.port());
+        let port = Some(address.port()).filter(|port| *port != Scheme::Sftp.default_port());
 
         let target = Destination::new(&host, user.as_deref(), port)
             .ok_or_else(|| Reason::HostNotFound { host: host.clone() })?;

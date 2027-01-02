@@ -40,6 +40,8 @@ struct FtpConfig {
     endless_greeting: bool,
     unterminated_greeting: bool,
     is_folder: bool,
+    talks_on_before_tls: bool,
+    hangs_up_when_cut: bool,
 }
 
 impl FtpConfig {
@@ -62,6 +64,8 @@ impl FtpConfig {
             endless_greeting: false,
             unterminated_greeting: false,
             is_folder: false,
+            talks_on_before_tls: false,
+            hangs_up_when_cut: false,
         }
     }
 }
@@ -268,7 +272,11 @@ fn handle_ftp_client(
                 if config.break_auth_tls {
                     conn.write_all(b"500 TLS broken\r\n")?;
                 } else if let Some(tls) = &tls_config {
-                    conn.write_all(b"234 Proceed with TLS\r\n")?;
+                    conn.write_all(if config.talks_on_before_tls {
+                        b"234 Proceed with TLS\r\n200 Said by somebody between\r\n"
+                    } else {
+                        b"234 Proceed with TLS\r\n"
+                    })?;
                     conn = conn.upgrade_tls(tls.clone())?;
                 } else {
                     conn.write_all(b"502 No TLS\r\n")?;
@@ -418,6 +426,10 @@ fn handle_ftp_client(
                 offset = 0;
 
                 if config.cut_first_after.is_some() && attempt == 0 {
+                    if config.hangs_up_when_cut {
+                        return Ok(());
+                    }
+
                     let _ = conn.write_all(b"426 Connection closed; transfer aborted\r\n");
                 } else {
                     let _ = conn.write_all(b"226 Transfer complete\r\n");
@@ -637,6 +649,39 @@ fn ftp_fails_when_tls_is_offered_and_broken_without_falling_back() {
     let reason = world.failed(id);
 
     assert!(matches!(reason, Reason::TlsFailed { .. }), "{reason:?}");
+}
+
+#[test]
+fn what_was_said_before_the_encryption_is_not_taken_for_an_answer_within_it() {
+    let mut cfg = FtpConfig::plain(noise(16 * 1024, 78));
+
+    cfg.offer_auth_tls = true;
+    cfg.talks_on_before_tls = true;
+
+    let server = FtpServer::start(cfg);
+    let mut world = World::new();
+
+    let id = world.add(server.link("ftp", "/pub/injected.bin"));
+    let reason = world.failed(id);
+
+    assert!(matches!(reason, Reason::TlsFailed { .. }), "{reason:?}");
+}
+
+#[test]
+fn a_file_of_unknown_length_that_breaks_off_is_not_taken_for_whole() {
+    let body = noise(300 * 1024, 81);
+    let mut cfg = FtpConfig::plain(body.clone());
+
+    cfg.support_size = false;
+    cfg.cut_first_after = Some(100 * 1024);
+    cfg.hangs_up_when_cut = true;
+
+    let server = FtpServer::start(cfg);
+    let mut world = World::new();
+
+    let id = world.add(server.link("ftp", "/pub/cut.bin"));
+
+    assert_same(&world.finished(id), &body);
 }
 
 #[test]
