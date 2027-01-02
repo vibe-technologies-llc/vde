@@ -45,6 +45,7 @@ impl Clone for WaylandError {
     fn clone(&self) -> Self {
         match self {
             Self::Protocol(e) => Self::Protocol(e.clone()),
+
             Self::Io(e) => {
                 if let Some(code) = e.raw_os_error() {
                     Self::Io(std::io::Error::from_raw_os_error(code))

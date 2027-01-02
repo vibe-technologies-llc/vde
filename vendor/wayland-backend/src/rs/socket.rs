@@ -1,22 +1,29 @@
 //! Wayland socket manipulation
 
-use std::collections::VecDeque;
-use std::io::{ErrorKind, IoSlice, IoSliceMut, Result as IoResult};
-use std::mem::MaybeUninit;
-use std::os::unix::io::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
-use std::os::unix::net::UnixStream;
-use std::slice;
-
-use rustix::io::retry_on_intr;
-use rustix::net::{
-    recvmsg, send, sendmsg, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags,
-    SendAncillaryBuffer, SendAncillaryMessage, SendFlags,
+use std::{
+    collections::VecDeque,
+    io::{ErrorKind, IoSlice, IoSliceMut, Result as IoResult},
+    mem::MaybeUninit,
+    os::unix::{
+        io::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd},
+        net::UnixStream,
+    },
+    slice,
 };
 
-use crate::protocol::{ArgumentType, Message};
-use crate::rs::DEFAULT_MAX_BUFFER_SIZE;
+use rustix::{
+    io::retry_on_intr,
+    net::{
+        recvmsg, send, sendmsg, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags,
+        SendAncillaryBuffer, SendAncillaryMessage, SendFlags,
+    },
+};
 
 use super::wire::{parse_message, write_to_buffers, MessageParseError, MessageWriteError};
+use crate::{
+    protocol::{ArgumentType, Message},
+    rs::DEFAULT_MAX_BUFFER_SIZE,
+};
 
 /// Maximum number of FD that can be sent in a single socket message
 pub const MAX_FDS_OUT: usize = 28;
@@ -51,11 +58,15 @@ impl Socket {
             let iov = [IoSlice::new(bytes)];
             let mut cmsg_space =
                 vec![MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(fds.len()))];
+
             let mut cmsg_buffer = SendAncillaryBuffer::new(&mut cmsg_space);
             let fds =
                 unsafe { slice::from_raw_parts(fds.as_ptr() as *const BorrowedFd, fds.len()) };
+
             cmsg_buffer.push(SendAncillaryMessage::ScmRights(fds));
-            Ok(retry_on_intr(|| sendmsg(self, &iov, &mut cmsg_buffer, flags))?)
+            Ok(retry_on_intr(|| {
+                sendmsg(self, &iov, &mut cmsg_buffer, flags)
+            })?)
         } else {
             Ok(retry_on_intr(|| send(self, bytes, flags))?)
         }
@@ -79,8 +90,10 @@ impl Socket {
         let flags = RecvFlags::DONTWAIT;
 
         let mut cmsg_space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MAX_FDS_OUT))];
+
         let mut cmsg_buffer = RecvAncillaryBuffer::new(&mut cmsg_space);
         let mut iov = [IoSliceMut::new(buffer)];
+
         let msg = retry_on_intr(|| recvmsg(&self.stream, &mut iov[..], &mut cmsg_buffer, flags))?;
 
         let received_fds = cmsg_buffer
@@ -90,7 +103,9 @@ impl Socket {
                 _ => None,
             })
             .flatten();
+
         fds.extend(received_fds);
+
         #[cfg(any(target_os = "macos", target_os = "redox"))]
         for fd in fds.iter() {
             if let Ok(flags) = rustix::io::fcntl_getfd(fd) {
@@ -158,9 +173,11 @@ impl BufferedSocket {
         let mut written_bytes = 0;
         let mut written_fds = 0;
         let mut ret = Ok(());
+
         while written_bytes < bytes.len() {
             let mut bytes_to_write = &bytes[written_bytes..];
             let mut fds_to_write = &fds[written_fds..];
+
             if fds_to_write.len() > MAX_FDS_OUT {
                 // While we need to send more than MAX_FDS_OUT fds,
                 // send them with separate send_msg calls in MAX_FDS_OUT sized chunks
@@ -171,6 +188,7 @@ impl BufferedSocket {
                 bytes_to_write = &bytes_to_write[..1];
                 fds_to_write = &fds_to_write[..MAX_FDS_OUT];
             }
+
             if bytes_to_write.len() > MAX_BYTES_OUT {
                 // Also ensure the MAX_BYTES_OUT limit, this stays redundant as long
                 // as self.out_data has a fixed MAX_BYTES_OUT size and cannot grow.
@@ -183,10 +201,12 @@ impl BufferedSocket {
                     written_fds += fds_to_write.len();
                     break;
                 }
+
                 Ok(count) => {
                     written_bytes += count;
                     written_fds += fds_to_write.len();
                 }
+
                 Err(error) => {
                     ret = Err(error);
                     break;
@@ -216,13 +236,20 @@ impl BufferedSocket {
                     self.out_data.advance(bytes_out);
                     return Ok(true);
                 }
+
                 Err(MessageWriteError::BufferTooSmall) => {
                     self.out_fds.truncate(fds_len);
-                    if self.max_buffer_size.is_some_and(|s| s <= self.out_data.storage.len()) {
+
+                    if self
+                        .max_buffer_size
+                        .is_some_and(|s| s <= self.out_data.storage.len())
+                    {
                         return Ok(false);
                     }
+
                     self.out_data.increase_capacity();
                 }
+
                 Err(MessageWriteError::DupFdFailed(e)) => {
                     return Err(e);
                 }
@@ -245,6 +272,7 @@ impl BufferedSocket {
                     return Err(e);
                 }
             }
+
             if !self.attempt_write_message(msg)? {
                 // If this fails again, this means the message is too big
                 // to be transmitted at all
@@ -264,6 +292,7 @@ impl BufferedSocket {
             let bytes = self.in_data.get_writable_storage();
             self.socket.rcv_msg(bytes, &mut self.in_fds)?
         };
+
         if in_bytes == 0 {
             // the other end of the socket was closed
             return Err(rustix::io::Errno::PIPE.into());
@@ -287,9 +316,11 @@ impl BufferedSocket {
     {
         let (msg, read_data) = {
             let data = self.in_data.get_contents();
+
             if data.len() < 2 * 4 {
                 return Err(MessageParseError::MissingData);
             }
+
             let object_id = u32::from_ne_bytes([data[0], data[1], data[2], data[3]]);
             let word_2 = u32::from_ne_bytes([data[4], data[5], data[6], data[7]]);
             let opcode = (word_2 & 0x0000_FFFF) as u16;
@@ -339,7 +370,11 @@ struct Buffer<T: Copy> {
 
 impl<T: Copy + Default> Buffer<T> {
     fn new(size: usize) -> Self {
-        Self { storage: vec![T::default(); size], occupied: 0, offset: 0 }
+        Self {
+            storage: vec![T::default(); size],
+            occupied: 0,
+            offset: 0,
+        }
     }
 
     /// Advance the internal counter of occupied space
@@ -354,6 +389,7 @@ impl<T: Copy + Default> Buffer<T> {
 
     fn increase_capacity(&mut self) {
         let new_len = self.storage.len() * 2;
+
         self.storage.resize_with(new_len, Default::default);
     }
 
@@ -383,24 +419,27 @@ impl<T: Copy + Default> Buffer<T> {
         if self.occupied > self.offset {
             self.storage.copy_within((self.offset)..(self.occupied), 0)
         }
+
         self.occupied -= self.offset;
         self.offset = 0;
     }
 }
 
 fn round_max_buffer_size(max_buffer_size: usize) -> usize {
-    max_buffer_size.checked_next_power_of_two().unwrap_or(usize::MAX).max(DEFAULT_MAX_BUFFER_SIZE)
+    max_buffer_size
+        .checked_next_power_of_two()
+        .unwrap_or(usize::MAX)
+        .max(DEFAULT_MAX_BUFFER_SIZE)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::protocol::{AllowNull, Argument, ArgumentType, Message};
-
-    use std::ffi::CString;
-    use std::os::unix::io::IntoRawFd;
+    use std::{ffi::CString, os::unix::io::IntoRawFd};
 
     use smallvec::smallvec;
+
+    use super::*;
+    use crate::protocol::{AllowNull, Argument, ArgumentType, Message};
 
     fn same_file(a: BorrowedFd, b: BorrowedFd) -> bool {
         let stat1 = rustix::fs::fstat(a).unwrap();
@@ -419,10 +458,12 @@ mod tests {
         assert_eq!(msg1.sender_id, msg2.sender_id);
         assert_eq!(msg1.opcode, msg2.opcode);
         assert_eq!(msg1.args.len(), msg2.args.len());
+
         for (arg1, arg2) in msg1.args.iter().zip(msg2.args.iter()) {
             if let (Argument::Fd(fd1), Argument::Fd(fd2)) = (arg1, arg2) {
                 let fd1 = unsafe { BorrowedFd::borrow_raw(fd1.as_raw_fd()) };
                 let fd2 = unsafe { BorrowedFd::borrow_raw(fd2.as_raw_fd()) };
+
                 assert!(same_file(fd1, fd2));
             } else {
                 assert_eq!(arg1, arg2);
@@ -438,7 +479,9 @@ mod tests {
             args: smallvec![
                 Argument::Uint(3),
                 Argument::Fixed(-89),
-                Argument::Str(Some(Box::new(CString::new(&b"I like trains!"[..]).unwrap()))),
+                Argument::Str(Some(Box::new(
+                    CString::new(&b"I like trains!"[..]).unwrap()
+                ))),
                 Argument::Array(vec![1, 2, 3, 4, 5, 6, 7, 8, 9].into()),
                 Argument::Object(88),
                 Argument::NewId(56),
@@ -465,18 +508,20 @@ mod tests {
 
         server.fill_incoming_buffers().unwrap();
 
-        let ret_msg =
-            server
-                .read_one_message(|sender_id, opcode| {
-                    if sender_id == 42 && opcode == 7 {
-                        Some(SIGNATURE)
-                    } else {
-                        None
-                    }
-                })
-                .unwrap();
+        let ret_msg = server
+            .read_one_message(|sender_id, opcode| {
+                if sender_id == 42 && opcode == 7 {
+                    Some(SIGNATURE)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
 
-        assert_eq_msgs(&msg.map_fd(|fd| fd.as_raw_fd()), &ret_msg.map_fd(IntoRawFd::into_raw_fd));
+        assert_eq_msgs(
+            &msg.map_fd(|fd| fd.as_raw_fd()),
+            &ret_msg.map_fd(IntoRawFd::into_raw_fd),
+        );
     }
 
     #[test]
@@ -501,17 +546,20 @@ mod tests {
 
         server.fill_incoming_buffers().unwrap();
 
-        let ret_msg =
-            server
-                .read_one_message(|sender_id, opcode| {
-                    if sender_id == 42 && opcode == 7 {
-                        Some(SIGNATURE)
-                    } else {
-                        None
-                    }
-                })
-                .unwrap();
-        assert_eq_msgs(&msg.map_fd(|fd| fd.as_raw_fd()), &ret_msg.map_fd(IntoRawFd::into_raw_fd));
+        let ret_msg = server
+            .read_one_message(|sender_id, opcode| {
+                if sender_id == 42 && opcode == 7 {
+                    Some(SIGNATURE)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+
+        assert_eq_msgs(
+            &msg.map_fd(|fd| fd.as_raw_fd()),
+            &ret_msg.map_fd(IntoRawFd::into_raw_fd),
+        );
     }
 
     #[test]
@@ -556,11 +604,13 @@ mod tests {
         for msg in &messages {
             client.write_message(msg).unwrap();
         }
+
         client.flush().unwrap();
 
         server.fill_incoming_buffers().unwrap();
 
         let mut recv_msgs = Vec::new();
+
         while let Ok(message) = server.read_one_message(|sender_id, opcode| {
             if sender_id == 42 {
                 Some(SIGNATURES[opcode as usize])
@@ -570,9 +620,14 @@ mod tests {
         }) {
             recv_msgs.push(message);
         }
+
         assert_eq!(recv_msgs.len(), 3);
+
         for (msg1, msg2) in messages.into_iter().zip(recv_msgs.into_iter()) {
-            assert_eq_msgs(&msg1.map_fd(|fd| fd.as_raw_fd()), &msg2.map_fd(IntoRawFd::into_raw_fd));
+            assert_eq_msgs(
+                &msg1.map_fd(|fd| fd.as_raw_fd()),
+                &msg2.map_fd(IntoRawFd::into_raw_fd),
+            );
         }
     }
 
@@ -595,22 +650,27 @@ mod tests {
         client.write_message(&msg).unwrap();
         client.flush().unwrap();
 
-        static SIGNATURE: &[ArgumentType] =
-            &[ArgumentType::Uint, ArgumentType::Str(AllowNull::No), ArgumentType::Uint];
+        static SIGNATURE: &[ArgumentType] = &[
+            ArgumentType::Uint,
+            ArgumentType::Str(AllowNull::No),
+            ArgumentType::Uint,
+        ];
 
         server.fill_incoming_buffers().unwrap();
 
-        let ret_msg =
-            server
-                .read_one_message(|sender_id, opcode| {
-                    if sender_id == 2 && opcode == 0 {
-                        Some(SIGNATURE)
-                    } else {
-                        None
-                    }
-                })
-                .unwrap();
+        let ret_msg = server
+            .read_one_message(|sender_id, opcode| {
+                if sender_id == 2 && opcode == 0 {
+                    Some(SIGNATURE)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
 
-        assert_eq_msgs(&msg.map_fd(|fd| fd.as_raw_fd()), &ret_msg.map_fd(IntoRawFd::into_raw_fd));
+        assert_eq_msgs(
+            &msg.map_fd(|fd| fd.as_raw_fd()),
+            &ret_msg.map_fd(IntoRawFd::into_raw_fd),
+        );
     }
 }

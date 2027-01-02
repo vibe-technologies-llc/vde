@@ -16,7 +16,7 @@ readme = "README.md"
 keywords = ["wayland"]
 categories = [
     "gui",
-    "api-bindings",
+    "api-bindings"
 ]
 license = "MIT"
 repository = "https://github.com/smithay/wayland-rs"
@@ -25,24 +25,24 @@ repository = "https://github.com/smithay/wayland-rs"
 all-features = true
 rustdoc-args = [
     "--cfg",
-    "docsrs",
+    "docsrs"
 ]
 
 [features]
 client_system = [
     "wayland-sys/client",
-    "dep:scoped-tls",
+    "dep:scoped-tls"
 ]
 dlopen = ["wayland-sys/dlopen"]
 libwayland_client_1_23 = ["wayland-sys/libwayland_client_1_23"]
 libwayland_server_1_22 = ["wayland-sys/libwayland_server_1_22"]
 libwayland_server_1_23 = [
     "wayland-sys/libwayland_server_1_23",
-    "libwayland_server_1_22",
+    "libwayland_server_1_22"
 ]
 server_system = [
     "wayland-sys/server",
-    "dep:scoped-tls",
+    "dep:scoped-tls"
 ]
 
 [lib]
@@ -57,20 +57,20 @@ version = "0.4"
 optional = true
 
 [dependencies.raw-window-handle]
-version = "0.5.0"
+version = "0.5.2"
 optional = true
 
 [dependencies.rustix]
-version = "1.0.2"
+version = "1.1.7"
 features = [
     "event",
     "fs",
     "net",
-    "process",
+    "process"
 ]
 
 [dependencies.rwh_06]
-version = "0.6.0"
+version = "0.6.2"
 optional = true
 package = "raw-window-handle"
 
@@ -79,11 +79,11 @@ version = "1.0"
 optional = true
 
 [dependencies.smallvec]
-version = "1.9"
+version = "1.16"
 features = [
     "union",
     "const_generics",
-    "const_new",
+    "const_new"
 ]
 
 [dependencies.wayland-sys]
@@ -91,4 +91,4 @@ version = "0.31.11"
 features = []
 
 [build-dependencies.cc]
-version = "1.0"
+version = "1.17"

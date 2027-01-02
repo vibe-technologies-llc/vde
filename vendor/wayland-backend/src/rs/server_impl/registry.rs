@@ -3,13 +3,14 @@ use std::{
     sync::Arc,
 };
 
-use crate::protocol::{Argument, Interface};
-use crate::types::server::{GlobalInfo, InvalidId};
-
 use super::{
     client::{Client, ClientStore},
     handle::PendingDestructor,
     ClientId, GlobalHandler, GlobalId, InnerGlobalId, InnerObjectId, ObjectId,
+};
+use crate::{
+    protocol::{Argument, Interface},
+    types::server::{GlobalInfo, InvalidId},
 };
 
 /*
@@ -36,7 +37,11 @@ pub struct Registry<D: 'static> {
 
 impl<D> Registry<D> {
     pub(crate) fn new() -> Self {
-        Self { globals: Vec::new(), known_registries: Vec::new(), last_serial: 0 }
+        Self {
+            globals: Vec::new(),
+            known_registries: Vec::new(),
+            last_serial: 0,
+        }
     }
 
     fn next_serial(&mut self) -> u32 {
@@ -57,18 +62,34 @@ impl<D> Registry<D> {
                 interface.name, version, interface.version
             );
         }
+
         let serial = self.next_serial();
-        let (id, place) = match self.globals.iter_mut().enumerate().find(|(_, g)| g.is_none()) {
+        let (id, place) = match self
+            .globals
+            .iter_mut()
+            .enumerate()
+            .find(|(_, g)| g.is_none())
+        {
             Some((id, place)) => (id, place),
+
             None => {
                 self.globals.push(None);
                 (self.globals.len() - 1, self.globals.last_mut().unwrap())
             }
         };
 
-        let id = InnerGlobalId { id: id as u32 + 1, serial };
+        let id = InnerGlobalId {
+            id: id as u32 + 1,
+            serial,
+        };
 
-        *place = Some(Global { id: id.clone(), interface, version, handler, disabled: false });
+        *place = Some(Global {
+            id: id.clone(),
+            interface,
+            version,
+            handler,
+            disabled: false,
+        });
 
         self.send_global_to_all(id.clone(), clients).unwrap();
 
@@ -110,22 +131,37 @@ impl<D> Registry<D> {
         if name == 0 || version == 0 {
             return None;
         }
-        let target_global = self.globals.get((name - 1) as usize).and_then(|o| o.as_ref())?;
+
+        let target_global = self
+            .globals
+            .get((name - 1) as usize)
+            .and_then(|o| o.as_ref())?;
+
         if target_global.interface.name.as_bytes() != interface_name.to_bytes() {
             return None;
         }
+
         if target_global.version < version {
             return None;
         }
+
         if !target_global.handler.can_view(
-            ClientId { id: client.id.clone() },
+            ClientId {
+                id: client.id.clone(),
+            },
             &client.data,
-            GlobalId { id: target_global.id.clone() },
+            GlobalId {
+                id: target_global.id.clone(),
+            },
         ) {
             return None;
         }
 
-        Some((target_global.interface, target_global.id.clone(), target_global.handler.clone()))
+        Some((
+            target_global.interface,
+            target_global.id.clone(),
+            target_global.handler.clone(),
+        ))
     }
 
     pub(crate) fn cleanup(
@@ -153,8 +189,13 @@ impl<D> Registry<D> {
             // send the global_remove
             for registry in self.known_registries.iter().cloned() {
                 if let Ok(client) = clients.get_client_mut(registry.client_id.clone()) {
-                    let _ =
-                        send_global_remove_to(client, global, ObjectId { id: registry.clone() });
+                    let _ = send_global_remove_to(
+                        client,
+                        global,
+                        ObjectId {
+                            id: registry.clone(),
+                        },
+                    );
                 }
             }
         }
@@ -197,13 +238,23 @@ impl<D> Registry<D> {
         for global in self.globals.iter().flat_map(|opt| opt.as_ref()) {
             if !global.disabled
                 && global.handler.can_view(
-                    ClientId { id: client.id.clone() },
+                    ClientId {
+                        id: client.id.clone(),
+                    },
                     &client.data,
-                    GlobalId { id: global.id.clone() },
+                    GlobalId {
+                        id: global.id.clone(),
+                    },
                 )
             {
                 // fail the whole send on error, there is no point in trying further on a failing client
-                send_global_to(client, global, ObjectId { id: registry.clone() })?;
+                send_global_to(
+                    client,
+                    global,
+                    ObjectId {
+                        id: registry.clone(),
+                    },
+                )?;
             }
         }
         Ok(())
@@ -215,20 +266,32 @@ impl<D> Registry<D> {
         clients: &mut ClientStore<D>,
     ) -> Result<(), InvalidId> {
         let global = self.get_global(global_id)?;
+
         if global.disabled {
             return Err(InvalidId);
         }
+
         for registry in self.known_registries.iter().cloned() {
             if let Ok(client) = clients.get_client_mut(registry.client_id.clone()) {
                 if !global.disabled
                     && global.handler.can_view(
-                        ClientId { id: client.id.clone() },
+                        ClientId {
+                            id: client.id.clone(),
+                        },
                         &client.data,
-                        GlobalId { id: global.id.clone() },
+                        GlobalId {
+                            id: global.id.clone(),
+                        },
                     )
                 {
                     // don't fail the whole send for a single erroring client
-                    let _ = send_global_to(client, global, ObjectId { id: registry.clone() });
+                    let _ = send_global_to(
+                        client,
+                        global,
+                        ObjectId {
+                            id: registry.clone(),
+                        },
+                    );
                 }
             }
         }

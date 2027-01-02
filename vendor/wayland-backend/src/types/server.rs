@@ -63,7 +63,7 @@ pub enum DisconnectReason {
 }
 
 /// Holds the client credentials
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Credentials {
     /// pid of the client
     pub pid: rustix::process::RawPid,

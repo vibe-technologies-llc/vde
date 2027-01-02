@@ -304,7 +304,7 @@ dependencies = [
  "object",
  "once_cell",
  "scopeguard",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -316,7 +316,7 @@ dependencies = [
  "bytes",
  "log",
  "object",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -520,9 +520,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.16.0"
+version = "1.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7739e4728d64ba8d226aaa7b43327ae0f9c96845bd55e846e2611132900b3be4"
+checksum = "355a626255fbe048b67062f9259b69c73477cf818a1e6a2d106bc5a02759bf6d"
 dependencies = [
  "find-msvc-tools",
  "shlex",
@@ -651,7 +651,7 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
 dependencies = [
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -1179,9 +1179,9 @@ checksum = "41f1c187a92e1ee39a2e70ca7c569d53302c13ed721cce8deefe834595263d9f"
 
 [[package]]
 name = "find-msvc-tools"
-version = "0.1.18"
+version = "0.1.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
+checksum = "0d1b9ec354a411fa7d951de8ee54c378126d56a67bb89840242de8472ee9322c"
 
 [[package]]
 name = "flate2"
@@ -1208,7 +1208,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54f0d287c53ffd184d04d8677f590f4ac5379785529e5e08b1c8083acdd5c198"
 dependencies = [
  "memchr",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -1911,7 +1911,7 @@ dependencies = [
  "pkg-config",
  "secure-execution",
  "smallvec",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "unicode-width",
 ]
 
@@ -3446,7 +3446,7 @@ dependencies = [
  "sha1",
  "sha2",
  "smol",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "tokio",
 ]
 
@@ -3621,11 +3621,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.30"
+version = "2.0.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e72bd5725cd8a3a56d81a92de131c7ee547b4197a9936e3002faa58f2ab4fbf9"
+checksum = "9e8694ddce8283bcba300341399ee0ec1700ca7765170f9b03f85e5ec829a35c"
 dependencies = [
- "thiserror-impl 2.0.30",
+ "thiserror-impl 2.0.32",
 ]
 
 [[package]]
@@ -3641,9 +3641,9 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.30"
+version = "2.0.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8ae202eebd806adbad2b4f062a93543f8994f95f6fb710b3a6a57b4b1a3f6b38"
+checksum = "dfb610aeb9fc84e5366be6490386efb0ea1525a3a194ddb143c6b2bfe6478a79"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3964,7 +3964,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "rustix",
  "signal-hook",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-phones-client",
  "vde-sftp",
@@ -3979,7 +3979,7 @@ version = "0.1.0"
 dependencies = [
  "futures-core",
  "parking_lot 0.13.0",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "zbus",
 ]
 
@@ -3991,7 +3991,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "rustix",
  "seccompiler",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "zeroize",
 ]
@@ -4005,7 +4005,7 @@ dependencies = [
  "postcard",
  "rustix",
  "serde",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "toml",
  "vde-apart",
  "vde-compress",
@@ -4028,7 +4028,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-config",
  "vde-core",
  "vde-kin",
@@ -4059,14 +4059,14 @@ version = "0.1.0"
 dependencies = [
  "aya",
  "object",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
 name = "vde-buds"
 version = "0.1.0"
 dependencies = [
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -4074,7 +4074,7 @@ name = "vde-calculator"
 version = "0.1.0"
 dependencies = [
  "jiff",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-dates",
  "vde-picture",
@@ -4093,7 +4093,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "rustix",
  "serde",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "toml_edit",
  "vde-core",
  "vde-eye",
@@ -4113,7 +4113,7 @@ name = "vde-cast"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-color",
  "vde-core",
  "vde-protocol",
@@ -4130,7 +4130,7 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "parking_lot 0.13.0",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-emoji",
  "vde-picture",
@@ -4145,7 +4145,7 @@ name = "vde-coding"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
 ]
 
@@ -4167,7 +4167,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "tracing",
  "tracing-subscriber",
  "vde-aloud",
@@ -4222,7 +4222,7 @@ version = "0.1.0"
 dependencies = [
  "rustix",
  "serde",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "toml",
  "toml_edit",
  "vde-core",
@@ -4249,7 +4249,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-password",
  "vde-picture",
@@ -4269,7 +4269,7 @@ name = "vde-core"
 version = "0.1.0"
 dependencies = [
  "serde",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "unicode-width",
  "vde-color",
  "zeroize",
@@ -4291,7 +4291,7 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "parking_lot 0.13.0",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-dates",
  "vde-drives",
@@ -4310,7 +4310,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "tracing",
  "tracing-subscriber",
  "vde-core",
@@ -4327,7 +4327,7 @@ name = "vde-document"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "unicode-segmentation",
  "vde-core",
 ]
@@ -4340,7 +4340,7 @@ dependencies = [
  "futures-core",
  "rustix",
  "serde",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-packing",
  "zbus",
@@ -4350,7 +4350,7 @@ dependencies = [
 name = "vde-edid"
 version = "0.1.0"
 dependencies = [
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -4360,7 +4360,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-dates",
  "vde-picture",
@@ -4375,7 +4375,7 @@ dependencies = [
 name = "vde-emoji"
 version = "0.1.0"
 dependencies = [
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "unicode-normalization",
  "vde-config",
  "vde-words",
@@ -4389,7 +4389,7 @@ dependencies = [
  "jpeg-encoder",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-picture",
  "vde-stream",
@@ -4405,7 +4405,7 @@ dependencies = [
  "read-fonts 0.47.0",
  "serde",
  "skrifa 0.50.0",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "unicode-blocks",
  "unicode-script",
  "unicode_names2",
@@ -4431,7 +4431,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "toml",
  "vde-core",
  "vde-dates",
@@ -4472,7 +4472,7 @@ dependencies = [
  "sha1",
  "sha2",
  "smol",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "tokio",
  "tracing",
  "unicode-normalization",
@@ -4492,7 +4492,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "rustix",
  "sha2",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "unicode-normalization",
  "vde-core",
  "vde-password",
@@ -4513,7 +4513,7 @@ dependencies = [
  "rustix",
  "ruzstd",
  "serde",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-apart",
  "vde-compress",
  "vde-core",
@@ -4536,7 +4536,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-color",
  "vde-core",
  "vde-filming",
@@ -4553,7 +4553,7 @@ version = "0.1.0"
 dependencies = [
  "opus-pure",
  "parking_lot 0.13.0",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-coding",
  "vde-core",
  "vde-reel",
@@ -4565,7 +4565,7 @@ name = "vde-fonts"
 version = "0.1.0"
 dependencies = [
  "jiff",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-dates",
  "vde-faces",
@@ -4583,7 +4583,7 @@ version = "0.1.0"
 dependencies = [
  "postcard",
  "serde",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "zeroize",
 ]
@@ -4595,7 +4595,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-dates",
  "vde-greet",
@@ -4615,7 +4615,7 @@ dependencies = [
 name = "vde-hands"
 version = "0.1.0"
 dependencies = [
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-keys",
  "vde-picture",
@@ -4631,7 +4631,7 @@ dependencies = [
  "postcard",
  "roxmltree",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-bpf",
  "vde-core",
  "vde-fido",
@@ -4651,7 +4651,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "serde_json",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -4660,7 +4660,7 @@ version = "0.1.0"
 dependencies = [
  "evdev",
  "kbvm",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
 ]
 
@@ -4677,7 +4677,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "rustix",
  "ruzstd",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-packing",
  "zeroize",
@@ -4689,7 +4689,7 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-dates",
  "vde-password",
@@ -4728,7 +4728,7 @@ dependencies = [
  "drm",
  "drm-ffi",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-color",
  "vde-core",
 ]
@@ -4738,7 +4738,7 @@ name = "vde-launcher"
 version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-picture",
  "vde-programs",
@@ -4754,7 +4754,7 @@ name = "vde-load"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -4764,7 +4764,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-config",
  "vde-core",
  "vde-dates",
@@ -4788,7 +4788,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "rustix",
  "serde",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -4796,7 +4796,7 @@ name = "vde-nested"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-color",
  "vde-core",
  "vde-input",
@@ -4817,7 +4817,7 @@ dependencies = [
  "postcard",
  "rustix",
  "serde",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-apart",
  "vde-core",
  "vde-dates",
@@ -4852,7 +4852,7 @@ dependencies = [
  "serde",
  "sevenz-rust2",
  "sha1",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-apart",
  "vde-core",
  "zeroize",
@@ -4867,7 +4867,7 @@ dependencies = [
  "input-linux",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-config",
 ]
 
@@ -4880,7 +4880,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "postcard",
  "serde",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "unicode-normalization",
  "vde-apart",
  "vde-core",
@@ -4894,7 +4894,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-connections",
  "vde-core",
  "vde-dates",
@@ -4917,7 +4917,7 @@ name = "vde-password"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "zeroize",
 ]
@@ -4928,7 +4928,7 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "parking_lot 0.13.0",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-apart",
  "vde-core",
  "vde-dates",
@@ -4951,7 +4951,7 @@ dependencies = [
  "serde",
  "serde_json",
  "signal-hook",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "tracing",
  "vde-config",
  "vde-core",
@@ -4977,7 +4977,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-kin",
  "zeroize",
 ]
@@ -4993,7 +4993,7 @@ dependencies = [
  "png",
  "resvg",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-apart",
  "vde-color",
  "vde-core",
@@ -5005,7 +5005,7 @@ dependencies = [
 name = "vde-pointers"
 version = "0.1.0"
 dependencies = [
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-picture",
  "xcursor",
@@ -5020,7 +5020,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "rustix",
  "smol",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-config",
  "vde-core",
  "vde-load",
@@ -5045,7 +5045,7 @@ dependencies = [
  "futures-core",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "zbus",
 ]
 
@@ -5056,7 +5056,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-config",
  "vde-core",
  "vde-kin",
@@ -5075,7 +5075,7 @@ dependencies = [
  "hmac",
  "p256",
  "sha2",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-password",
  "zeroize",
 ]
@@ -5100,7 +5100,7 @@ dependencies = [
  "pty-process",
  "rustix",
  "signal-hook",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "tracing",
  "vde-vt",
 ]
@@ -5109,7 +5109,7 @@ dependencies = [
 name = "vde-reel"
 version = "0.1.0"
 dependencies = [
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -5118,7 +5118,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "unicode-segmentation",
  "vde-coding",
  "vde-color",
@@ -5144,7 +5144,7 @@ dependencies = [
 name = "vde-search"
 version = "0.1.0"
 dependencies = [
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-programs",
  "vde-status",
@@ -5161,7 +5161,7 @@ version = "0.1.0"
 dependencies = [
  "futures-core",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "zbus",
 ]
 
@@ -5170,7 +5170,7 @@ name = "vde-seats"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-greet",
  "vde-status",
@@ -5187,7 +5187,7 @@ dependencies = [
  "rustix",
  "serde",
  "smol",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-config",
  "vde-core",
  "vde-kin",
@@ -5207,7 +5207,7 @@ version = "0.1.0"
 dependencies = [
  "futures-core",
  "serde",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-vault",
  "zbus",
@@ -5219,7 +5219,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -5227,7 +5227,7 @@ name = "vde-session"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "tracing",
  "tracing-subscriber",
  "vde-config",
@@ -5248,7 +5248,7 @@ dependencies = [
  "rqrr",
  "rustix",
  "serde_json",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-color",
  "vde-config",
  "vde-connections",
@@ -5282,7 +5282,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -5295,7 +5295,7 @@ dependencies = [
  "rustix",
  "smb2",
  "smol",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-secrets-client",
  "vde-vault",
@@ -5312,7 +5312,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-picture",
  "vde-programs",
@@ -5336,7 +5336,7 @@ dependencies = [
  "roxmltree",
  "serde",
  "serde_json",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-fetching",
  "vde-words",
  "vde-words-build",
@@ -5348,7 +5348,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-picture",
  "vde-programs",
@@ -5363,7 +5363,7 @@ dependencies = [
 name = "vde-sqlite"
 version = "0.1.0"
 dependencies = [
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -5391,7 +5391,7 @@ dependencies = [
  "pulseaudio",
  "rustix",
  "serde",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-buds",
  "vde-config",
  "vde-core",
@@ -5413,7 +5413,7 @@ name = "vde-stream"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
 ]
 
@@ -5422,7 +5422,7 @@ name = "vde-sums"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -5431,7 +5431,7 @@ version = "0.1.0"
 dependencies = [
  "rustix",
  "signal-hook",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "tracing",
 ]
 
@@ -5465,7 +5465,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-dates",
  "vde-load",
@@ -5485,7 +5485,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "toml",
  "vde-core",
  "vde-picture",
@@ -5512,7 +5512,7 @@ dependencies = [
  "rustix",
  "smol",
  "snow",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "tracing",
  "winsafe",
  "zeroize",
@@ -5551,7 +5551,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "png",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-aloud",
  "vde-color",
  "vde-config",
@@ -5576,7 +5576,7 @@ version = "0.1.0"
 dependencies = [
  "aya",
  "object",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-bpf",
  "vde-load",
 ]
@@ -5596,7 +5596,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-kin",
  "zeroize",
@@ -5610,7 +5610,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "png",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-dates",
  "vde-picture",
@@ -5627,7 +5627,7 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
 ]
 
@@ -5651,7 +5651,7 @@ dependencies = [
  "flate2",
  "png",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "zune-jpeg",
 ]
@@ -5666,7 +5666,7 @@ dependencies = [
  "md-5",
  "serde_json",
  "sha2",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-vault",
  "zeroize",
@@ -5693,7 +5693,7 @@ dependencies = [
  "kbvm",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-color",
  "vde-core",
  "vde-protocol",
@@ -5710,7 +5710,7 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "parking_lot 0.13.0",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "vde-core",
  "vde-dates",
  "vde-fetching",
@@ -5756,7 +5756,7 @@ name = "vde-words-build"
 version = "0.1.0"
 dependencies = [
  "fluent-syntax",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -5775,7 +5775,7 @@ dependencies = [
  "serde",
  "sha1",
  "sha2",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "unicode-normalization",
  "vde-apart",
  "vde-config",
@@ -5796,7 +5796,7 @@ name = "vde-x11"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "tracing",
  "tracing-subscriber",
  "vde-config",
@@ -5824,7 +5824,7 @@ dependencies = [
  "peniko",
  "png",
  "smallvec",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -6216,7 +6216,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "png",
- "thiserror 2.0.30",
+ "thiserror 2.0.32",
  "toml",
  "unicode-normalization",
  "vde-emoji",

@@ -1,14 +1,14 @@
 //! Wayland objects map
 
-use crate::protocol::Interface;
-
 use std::cmp::Ordering;
+
+use crate::protocol::Interface;
 
 /// Limit separating server-created from client-created objects IDs in the namespace
 pub const SERVER_ID_LIMIT: u32 = 0xFF00_0000;
 
 /// The representation of a protocol object
-#[derive(Debug, Clone)]
+#[derive(Clone, Debug)]
 pub struct Object<Data> {
     /// Interface name of this object
     pub interface: &'static Interface,
@@ -31,7 +31,10 @@ pub struct ObjectMap<Data> {
 impl<Data: Clone> ObjectMap<Data> {
     /// Create a new empty object map
     pub fn new() -> Self {
-        Self { client_objects: Vec::new(), server_objects: Vec::new() }
+        Self {
+            client_objects: Vec::new(),
+            server_objects: Vec::new(),
+        }
     }
 
     /// Find an object in the store
@@ -39,9 +42,13 @@ impl<Data: Clone> ObjectMap<Data> {
         if id == 0 {
             None
         } else if id >= SERVER_ID_LIMIT {
-            self.server_objects.get((id - SERVER_ID_LIMIT) as usize).and_then(Clone::clone)
+            self.server_objects
+                .get((id - SERVER_ID_LIMIT) as usize)
+                .and_then(Clone::clone)
         } else {
-            self.client_objects.get((id - 1) as usize).and_then(Clone::clone)
+            self.client_objects
+                .get((id - 1) as usize)
+                .and_then(Clone::clone)
         }
     }
 
@@ -68,7 +75,11 @@ impl<Data: Clone> ObjectMap<Data> {
         if id == 0 {
             Err(())
         } else if id >= SERVER_ID_LIMIT {
-            insert_in_at(&mut self.server_objects, (id - SERVER_ID_LIMIT) as usize, object)
+            insert_in_at(
+                &mut self.server_objects,
+                (id - SERVER_ID_LIMIT) as usize,
+                object,
+            )
         } else {
             insert_in_at(&mut self.client_objects, (id - 1) as usize, object)
         }
@@ -128,6 +139,7 @@ fn insert_in<Data>(store: &mut Vec<Option<Object<Data>>>, object: Object<Data>) 
             store[id] = Some(object);
             id as u32
         }
+
         None => {
             store.push(Some(object));
             (store.len() - 1) as u32
@@ -143,15 +155,19 @@ fn insert_in_at<Data>(
 ) -> Result<(), ()> {
     match id.cmp(&store.len()) {
         Ordering::Greater => Err(()),
+
         Ordering::Equal => {
             store.push(Some(object));
             Ok(())
         }
+
         Ordering::Less => {
             let previous = &mut store[id];
+
             if !previous.is_none() {
                 return Err(());
             }
+
             *previous = Some(object);
             Ok(())
         }

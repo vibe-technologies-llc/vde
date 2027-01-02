@@ -18,7 +18,7 @@ disallowed_types = "deny"
 bridge = { version = "0.1.0", path = "bridge" }
 filedescriptor = { version = "0.8.3", default-features = false }
 parking_lot = { version = "0.13.0", default-features = false }
-thiserror = { version = "2.0.30", default-features = false, features = ["std"] }
+thiserror = { version = "2.0.32", default-features = false, features = ["std"] }
 uniffi = { version = "0.33.0", default-features = false, features = ["macro-scaffolding"] }
 vde-tether = { version = "0.1.0", path = "../crates/vde-tether" }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }

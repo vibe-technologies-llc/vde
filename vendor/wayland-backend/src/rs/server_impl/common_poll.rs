@@ -3,6 +3,18 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[cfg(any(
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "macos"
+))]
+use rustix::event::kqueue::*;
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "redox"))]
+use rustix::event::{epoll, Timespec};
+use smallvec::SmallVec;
+
 use super::{
     handle::State, ClientId, Data, GlobalHandler, GlobalId, Handle, InnerClientId, InnerGlobalId,
     InnerHandle, InnerObjectId, ObjectId,
@@ -13,19 +25,6 @@ use crate::{
     rs::map::Object,
     types::server::InitError,
 };
-
-#[cfg(any(target_os = "linux", target_os = "android", target_os = "redox"))]
-use rustix::event::{epoll, Timespec};
-
-#[cfg(any(
-    target_os = "dragonfly",
-    target_os = "freebsd",
-    target_os = "netbsd",
-    target_os = "openbsd",
-    target_os = "macos"
-))]
-use rustix::event::kqueue::*;
-use smallvec::SmallVec;
 
 #[derive(Debug)]
 pub struct InnerBackend<D: 'static> {
@@ -48,7 +47,9 @@ impl<D> InnerBackend<D> {
         ))]
         let poll_fd = kqueue().map_err(Into::into).map_err(InitError::Io)?;
 
-        Ok(Self { state: Arc::new(Mutex::new(State::new(poll_fd))) })
+        Ok(Self {
+            state: Arc::new(Mutex::new(State::new(poll_fd))),
+        })
     }
 
     pub fn flush(&self, client: Option<ClientId>) -> std::io::Result<()> {
@@ -56,7 +57,11 @@ impl<D> InnerBackend<D> {
     }
 
     pub fn handle(&self) -> Handle {
-        Handle { handle: InnerHandle { state: self.state.clone() as Arc<_> } }
+        Handle {
+            handle: InnerHandle {
+                state: self.state.clone() as Arc<_>,
+            },
+        }
     }
 
     pub fn poll_fd(&self) -> BorrowedFd<'_> {
@@ -73,6 +78,7 @@ impl<D> InnerBackend<D> {
     ) -> std::io::Result<usize> {
         let ret = self.dispatch_events_for(data, client_id);
         let cleanup = self.state.lock().unwrap().cleanup();
+
         cleanup(&self.handle(), data);
         ret
     }
@@ -84,7 +90,9 @@ impl<D> InnerBackend<D> {
         let poll_fd = self.poll_fd();
         let mut dispatched = 0;
         let mut events = Vec::<epoll::Event>::with_capacity(32);
+
         let buffer = rustix::buffer::spare_capacity(&mut events);
+
         epoll::wait(poll_fd.as_fd(), buffer, Some(&Timespec::default()))?;
 
         if events.is_empty() {
@@ -98,7 +106,9 @@ impl<D> InnerBackend<D> {
                 dispatched += count;
             }
         }
+
         let cleanup = self.state.lock().unwrap().cleanup();
+
         cleanup(&self.handle(), data);
 
         Ok(dispatched)
@@ -117,6 +127,7 @@ impl<D> InnerBackend<D> {
         let poll_fd = self.poll_fd();
         let mut dispatched = 0;
         let mut events = Vec::<Event>::with_capacity(32);
+
         loop {
             let buffer = rustix::buffer::spare_capacity(&mut events);
             let nevents = unsafe { kevent(&poll_fd, &[], buffer, Some(Duration::ZERO))? };
@@ -132,7 +143,9 @@ impl<D> InnerBackend<D> {
                     dispatched += count;
                 }
             }
+
             let cleanup = self.state.lock().unwrap().cleanup();
+
             cleanup(&self.handle(), data);
         }
 
@@ -148,12 +161,14 @@ impl<D> InnerBackend<D> {
         let mut may_read = true;
         let handle = self.handle();
         let mut state = self.state.lock().unwrap();
+
         loop {
             let action = {
                 let state = &mut *state;
                 if let Ok(client) = state.clients.get_client_mut(client_id.clone()) {
                     let (message, object) = match client.next_request(&mut may_read) {
                         Ok(v) => v,
+
                         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                             if dispatched > 0 {
                                 break;
@@ -161,6 +176,7 @@ impl<D> InnerBackend<D> {
                                 return Err(e);
                             }
                         }
+
                         Err(e) => {
                             #[cfg(any(
                                 target_os = "linux",
@@ -179,8 +195,9 @@ impl<D> InnerBackend<D> {
                                 target_os = "macos"
                             ))]
                             {
-                                use rustix::event::kqueue::*;
                                 use std::os::unix::io::{AsFd, AsRawFd};
+
+                                use rustix::event::kqueue::*;
 
                                 let evt = Event::new(
                                     EventFilter::Read(client.as_fd().as_raw_fd()),
@@ -193,9 +210,11 @@ impl<D> InnerBackend<D> {
                                     kevent(&state.poll_fd, &[evt], events, None).map(|_| ())?;
                                 }
                             }
+
                             return Err(e);
                         }
                     };
+
                     dispatched += 1;
                     if same_interface(object.interface, &WL_DISPLAY_INTERFACE) {
                         client.handle_display_request(message, &mut state.registry);
@@ -204,7 +223,12 @@ impl<D> InnerBackend<D> {
                         if let Some((client, global, object, handler)) =
                             client.handle_registry_request(message, &mut state.registry)
                         {
-                            DispatchAction::Bind { client, global, object, handler }
+                            DispatchAction::Bind {
+                                client,
+                                global,
+                                object,
+                                handler,
+                            }
                         } else {
                             continue;
                         }
@@ -249,31 +273,43 @@ impl<D> InnerBackend<D> {
                 } => {
                     // temporarily unlock the state Mutex while this request is dispatched
                     std::mem::drop(state);
+
                     let ret = object.data.user_data.clone().request(
                         &handle.clone(),
                         data,
-                        ClientId { id: client_id.clone() },
+                        ClientId {
+                            id: client_id.clone(),
+                        },
                         Message {
-                            sender_id: ObjectId { id: object_id.clone() },
+                            sender_id: ObjectId {
+                                id: object_id.clone(),
+                            },
                             opcode,
                             args: arguments,
                         },
                     );
+
                     if is_destructor {
                         object.data.user_data.clone().destroyed(
                             &handle.clone(),
                             data,
-                            ClientId { id: client_id.clone() },
-                            ObjectId { id: object_id.clone() },
+                            ClientId {
+                                id: client_id.clone(),
+                            },
+                            ObjectId {
+                                id: object_id.clone(),
+                            },
                         );
                     }
                     // acquire the lock again and continue
                     state = self.state.lock().unwrap();
+
                     if is_destructor {
                         if let Ok(client) = state.clients.get_client_mut(client_id.clone()) {
                             client.send_delete_id(object_id);
                         }
                     }
+
                     match (created_id, ret) {
                         (Some(child_id), Some(child_data)) => {
                             if let Ok(client) = state.clients.get_client_mut(client_id.clone()) {
@@ -283,7 +319,9 @@ impl<D> InnerBackend<D> {
                                     .unwrap();
                             }
                         }
+
                         (None, None) => {}
+
                         (Some(child_id), None) => {
                             // Allow the callback to not return any data if the client is already dead (typically
                             // if the callback provoked a protocol error)
@@ -295,6 +333,7 @@ impl<D> InnerBackend<D> {
                                 }
                             }
                         }
+
                         (None, Some(_)) => {
                             panic!("An object data was returned from a callback not creating any object");
                         }
@@ -305,9 +344,16 @@ impl<D> InnerBackend<D> {
                     std::mem::drop(object);
                     state = self.state.lock().unwrap();
                 }
-                DispatchAction::Bind { object, client, global, handler } => {
+
+                DispatchAction::Bind {
+                    object,
+                    client,
+                    global,
+                    handler,
+                } => {
                     // temporarily unlock the state Mutex while this request is dispatched
                     std::mem::drop(state);
+
                     let child_data = handler.bind(
                         &handle.clone(),
                         data,
@@ -317,8 +363,12 @@ impl<D> InnerBackend<D> {
                     );
                     // acquire the lock again and continue
                     state = self.state.lock().unwrap();
+
                     if let Ok(client) = state.clients.get_client_mut(client.clone()) {
-                        client.map.with(object.id, |obj| obj.data.user_data = child_data).unwrap();
+                        client
+                            .map
+                            .with(object.id, |obj| obj.data.user_data = child_data)
+                            .unwrap();
                     }
                 }
             }

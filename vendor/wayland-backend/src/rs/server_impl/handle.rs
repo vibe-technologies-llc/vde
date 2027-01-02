@@ -7,15 +7,14 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
+use super::{
+    client::ClientStore, registry::Registry, ClientData, ClientId, Credentials, GlobalHandler,
+    GlobalId, InnerClientId, InnerGlobalId, InnerObjectId, ObjectData, ObjectId,
+};
 use crate::{
     protocol::{same_interface, Interface, Message, ObjectInfo, ANONYMOUS_INTERFACE},
     rs::DEFAULT_MAX_BUFFER_SIZE,
     types::server::{DisconnectReason, GlobalInfo, InvalidId},
-};
-
-use super::{
-    client::ClientStore, registry::Registry, ClientData, ClientId, Credentials, GlobalHandler,
-    GlobalId, InnerClientId, InnerGlobalId, InnerObjectId, ObjectData, ObjectId,
 };
 
 pub(crate) type PendingDestructor<D> = (Arc<dyn ObjectData<D>>, InnerClientId, InnerObjectId);
@@ -44,7 +43,9 @@ impl<D> State<D> {
 
     pub(crate) fn cleanup<'a>(&mut self) -> impl FnOnce(&super::Handle, &mut D) + 'a {
         let dead_clients = self.clients.cleanup(&mut self.pending_destructors);
-        self.registry.cleanup(&dead_clients, &self.pending_destructors);
+
+        self.registry
+            .cleanup(&dead_clients, &self.pending_destructors);
         // return a closure that will do the cleanup once invoked
         let pending_destructors = std::mem::take(&mut self.pending_destructors);
         move |handle, data| {
@@ -56,6 +57,7 @@ impl<D> State<D> {
                     ObjectId { id: object_id },
                 );
             }
+
             std::mem::drop(dead_clients);
         }
     }
@@ -103,7 +105,8 @@ pub struct WeakInnerHandle {
 
 impl std::fmt::Debug for WeakInnerHandle {
     fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        fmt.debug_struct("WeakInnerHandle[rs]").finish_non_exhaustive()
+        fmt.debug_struct("WeakInnerHandle[rs]")
+            .finish_non_exhaustive()
     }
 }
 
@@ -115,7 +118,9 @@ impl WeakInnerHandle {
 
 impl InnerHandle {
     pub fn downgrade(&self) -> WeakInnerHandle {
-        WeakInnerHandle { state: Arc::downgrade(&self.state) }
+        WeakInnerHandle {
+            state: Arc::downgrade(&self.state),
+        }
     }
 
     pub fn object_info(&self, id: InnerObjectId) -> Result<ObjectInfo, InvalidId> {
@@ -151,7 +156,10 @@ impl InnerHandle {
         client_id: InnerClientId,
         mut f: impl FnMut(ObjectId),
     ) -> Result<(), InvalidId> {
-        self.state.lock().unwrap().with_all_objects_for(client_id, &mut f)
+        self.state
+            .lock()
+            .unwrap()
+            .with_all_objects_for(client_id, &mut f)
     }
 
     pub fn object_for_protocol_id(
@@ -160,7 +168,10 @@ impl InnerHandle {
         interface: &'static Interface,
         protocol_id: u32,
     ) -> Result<ObjectId, InvalidId> {
-        self.state.lock().unwrap().object_for_protocol_id(client_id, interface, protocol_id)
+        self.state
+            .lock()
+            .unwrap()
+            .object_for_protocol_id(client_id, interface, protocol_id)
     }
 
     pub fn create_object<D: 'static>(
@@ -171,15 +182,19 @@ impl InnerHandle {
         data: Arc<dyn ObjectData<D>>,
     ) -> Result<ObjectId, InvalidId> {
         let mut state = self.state.lock().unwrap();
+
         let state = (&mut *state as &mut dyn ErasedState)
             .downcast_mut::<State<D>>()
             .expect("Wrong type parameter passed to Handle::create_object().");
         let client = state.clients.get_client_mut(client_id)?;
-        Ok(ObjectId { id: client.create_object(interface, version, data) })
+        Ok(ObjectId {
+            id: client.create_object(interface, version, data),
+        })
     }
 
     pub fn destroy_object<D: 'static>(&self, id: &ObjectId) -> Result<(), InvalidId> {
         let mut state = self.state.lock().unwrap();
+
         let state = (&mut *state as &mut dyn ErasedState)
             .downcast_mut::<State<D>>()
             .expect("Wrong type parameter passed to Handle::destroy_object().");
@@ -207,10 +222,14 @@ impl InnerHandle {
         id: InnerObjectId,
     ) -> Result<Arc<dyn ObjectData<D>>, InvalidId> {
         let mut state = self.state.lock().unwrap();
+
         let state = (&mut *state as &mut dyn ErasedState)
             .downcast_mut::<State<D>>()
             .expect("Wrong type parameter passed to Handle::get_object_data().");
-        state.clients.get_client(id.client_id.clone())?.get_object_data(id)
+        state
+            .clients
+            .get_client(id.client_id.clone())?
+            .get_object_data(id)
     }
 
     pub fn get_object_data_any(
@@ -226,14 +245,21 @@ impl InnerHandle {
         data: Arc<dyn ObjectData<D>>,
     ) -> Result<(), InvalidId> {
         let mut state = self.state.lock().unwrap();
+
         let state = (&mut *state as &mut dyn ErasedState)
             .downcast_mut::<State<D>>()
             .expect("Wrong type parameter passed to Handle::set_object_data().");
-        state.clients.get_client_mut(id.client_id.clone())?.set_object_data(id, data)
+        state
+            .clients
+            .get_client_mut(id.client_id.clone())?
+            .set_object_data(id, data)
     }
 
     pub fn post_error(&self, object_id: InnerObjectId, error_code: u32, message: CString) {
-        self.state.lock().unwrap().post_error(object_id, error_code, message)
+        self.state
+            .lock()
+            .unwrap()
+            .post_error(object_id, error_code, message)
     }
 
     pub fn kill_client(&self, client_id: InnerClientId, reason: DisconnectReason) {
@@ -247,14 +273,18 @@ impl InnerHandle {
         handler: Arc<dyn GlobalHandler<D>>,
     ) -> InnerGlobalId {
         let mut state = self.state.lock().unwrap();
+
         let state = (&mut *state as &mut dyn ErasedState)
             .downcast_mut::<State<D>>()
             .expect("Wrong type parameter passed to Handle::create_global().");
-        state.registry.create_global(interface, version, handler, &mut state.clients)
+        state
+            .registry
+            .create_global(interface, version, handler, &mut state.clients)
     }
 
     pub fn disable_global<D: 'static>(&self, id: InnerGlobalId) {
         let mut state = self.state.lock().unwrap();
+
         let state = (&mut *state as &mut dyn ErasedState)
             .downcast_mut::<State<D>>()
             .expect("Wrong type parameter passed to Handle::disable_global().");
@@ -264,6 +294,7 @@ impl InnerHandle {
 
     pub fn remove_global<D: 'static>(&self, id: InnerGlobalId) {
         let mut state_lock = self.state.lock().unwrap();
+
         let state = (&mut *state_lock as &mut dyn ErasedState)
             .downcast_mut::<State<D>>()
             .expect("Wrong type parameter passed to Handle::remove_global().");
@@ -288,6 +319,7 @@ impl InnerHandle {
         id: InnerGlobalId,
     ) -> Result<Arc<dyn GlobalHandler<D>>, InvalidId> {
         let mut state = self.state.lock().unwrap();
+
         let state = (&mut *state as &mut dyn ErasedState)
             .downcast_mut::<State<D>>()
             .expect("Wrong type parameter passed to Handle::get_global_handler().");
@@ -300,12 +332,18 @@ impl InnerHandle {
 
     #[allow(dead_code)]
     pub fn set_default_max_buffer_size(&self, max_buffer_size: usize) {
-        self.state.lock().unwrap().set_default_max_buffer_size(max_buffer_size)
+        self.state
+            .lock()
+            .unwrap()
+            .set_default_max_buffer_size(max_buffer_size)
     }
 
     #[allow(dead_code)]
     pub fn set_client_max_buffer_size(&self, client: InnerClientId, max_buffer_size: usize) {
-        self.state.lock().unwrap().set_client_max_buffer_size(client, max_buffer_size)
+        self.state
+            .lock()
+            .unwrap()
+            .set_client_max_buffer_size(client, max_buffer_size)
     }
 }
 
@@ -349,7 +387,9 @@ downcast_rs::impl_downcast!(ErasedState);
 
 impl<D> ErasedState for State<D> {
     fn object_info(&self, id: InnerObjectId) -> Result<ObjectInfo, InvalidId> {
-        self.clients.get_client(id.client_id.clone())?.object_info(id)
+        self.clients
+            .get_client(id.client_id.clone())?
+            .object_info(id)
     }
 
     fn insert_client(
@@ -357,7 +397,9 @@ impl<D> ErasedState for State<D> {
         stream: UnixStream,
         data: Arc<dyn ClientData>,
     ) -> std::io::Result<InnerClientId> {
-        let id = self.clients.create_client(stream, data, self.default_max_buffer_size);
+        let id = self
+            .clients
+            .create_client(stream, data, self.default_max_buffer_size);
         let client = self.clients.get_client(id.clone()).unwrap();
 
         // register the client to the internal epoll
@@ -380,8 +422,9 @@ impl<D> ErasedState for State<D> {
             target_os = "macos"
         ))]
         let ret = {
-            use rustix::event::kqueue::*;
             use std::os::unix::io::{AsFd, AsRawFd};
+
+            use rustix::event::kqueue::*;
 
             let evt = Event::new(
                 EventFilter::Read(client.as_fd().as_raw_fd()),
@@ -395,6 +438,7 @@ impl<D> ErasedState for State<D> {
 
         match ret {
             Ok(()) => Ok(id),
+
             Err(e) => {
                 self.kill_client(id, DisconnectReason::ConnectionClosed);
                 Err(e.into())
@@ -432,6 +476,7 @@ impl<D> ErasedState for State<D> {
         f: &mut dyn FnMut(ObjectId),
     ) -> Result<(), InvalidId> {
         let client = self.clients.get_client(client_id)?;
+
         for object in client.all_objects() {
             f(object)
         }
@@ -489,8 +534,11 @@ impl<D> ErasedState for State<D> {
         let handler = self.registry.get_handler(global_id.clone()).ok()?;
         let name = global_id.id;
 
-        let can_view =
-            handler.can_view(ClientId { id: client_id }, &client.data, GlobalId { id: global_id });
+        let can_view = handler.can_view(
+            ClientId { id: client_id },
+            &client.data,
+            GlobalId { id: global_id },
+        );
 
         if can_view {
             Some(name)

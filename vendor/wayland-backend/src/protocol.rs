@@ -5,7 +5,7 @@ use std::{ffi::CString, os::unix::io::AsRawFd};
 pub use wayland_sys::common::{wl_argument, wl_interface, wl_message};
 
 /// Describes whether an argument may have a null value.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AllowNull {
     /// Null values are allowed.
     Yes,
@@ -14,7 +14,7 @@ pub enum AllowNull {
 }
 
 /// Enum of possible argument types as recognized by the wire
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArgumentType {
     /// An integer argument. Represented by a [`i32`].
     Int,
@@ -44,7 +44,7 @@ impl ArgumentType {
 }
 
 /// Enum of possible argument of the protocol
-#[derive(Debug, Clone)]
+#[derive(Clone, Debug)]
 #[allow(clippy::box_collection)]
 pub enum Argument<Id, Fd> {
     /// An integer argument. Represented by a [`i32`].
@@ -162,7 +162,7 @@ impl std::fmt::Display for Interface {
 }
 
 /// Wire metadata of a given message
-#[derive(Copy, Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct MessageDesc {
     /// Name of this message
     pub name: &'static str,
@@ -181,11 +181,16 @@ pub struct MessageDesc {
 }
 
 /// Special interface representing an anonymous object
-pub static ANONYMOUS_INTERFACE: Interface =
-    Interface { name: "<anonymous>", version: 0, requests: &[], events: &[], c_ptr: None };
+pub static ANONYMOUS_INTERFACE: Interface = Interface {
+    name: "<anonymous>",
+    version: 0,
+    requests: &[],
+    events: &[],
+    c_ptr: None,
+};
 
 /// Description of the protocol-level information of an object
-#[derive(Copy, Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct ObjectInfo {
     /// The protocol ID
     pub id: u32,
@@ -238,7 +243,11 @@ impl<Id, Fd> Message<Id, Fd> {
         Message {
             sender_id: self.sender_id,
             opcode: self.opcode,
-            args: self.args.into_iter().map(move |arg| arg.map_fd(&mut f)).collect(),
+            args: self
+                .args
+                .into_iter()
+                .map(move |arg| arg.map_fd(&mut f))
+                .collect(),
         }
     }
 }
@@ -286,6 +295,7 @@ pub(crate) fn check_for_signature<Id, Fd>(
     if signature.len() != args.len() {
         return false;
     }
+
     for (typ, arg) in signature.iter().copied().zip(args.iter()) {
         if !arg.get_type().same_type(typ) {
             return false;
@@ -301,7 +311,7 @@ pub(crate) fn same_interface_or_anonymous(a: &'static Interface, b: &'static Int
 }
 
 /// An enum value in the protocol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WEnum<T> {
     /// The interpreted value
     Value(T),
@@ -310,7 +320,7 @@ pub enum WEnum<T> {
 }
 
 /// Error representing an unknown numeric variant for a [`WEnum`]
-#[derive(Debug, Copy, Clone)]
+#[derive(Clone, Copy, Debug)]
 pub struct WEnumError {
     typ: &'static str,
     value: u32,
@@ -320,7 +330,11 @@ impl std::error::Error for WEnumError {}
 
 impl std::fmt::Display for WEnumError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Unknown numeric value {} for enum {}", self.value, self.typ)
+        write!(
+            f,
+            "Unknown numeric value {} for enum {}",
+            self.value, self.typ
+        )
     }
 }
 
@@ -335,7 +349,10 @@ impl<T> WEnum<T> {
     pub fn into_result(self) -> Result<T, WEnumError> {
         match self {
             Self::Value(v) => Ok(v),
-            Self::Unknown(value) => Err(WEnumError { typ: std::any::type_name::<T>(), value }),
+            Self::Unknown(value) => Err(WEnumError {
+                typ: std::any::type_name::<T>(),
+                value,
+            }),
         }
     }
 }

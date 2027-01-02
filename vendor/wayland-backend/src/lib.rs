@@ -44,7 +44,7 @@
 
 #![forbid(improper_ctypes)]
 #![deny(unsafe_op_in_unsafe_fn)]
-#![warn(missing_docs, missing_debug_implementations)]
+#![warn(missing_debug_implementations, missing_docs)]
 // The api modules are imported two times each, this is not accidental
 #![allow(clippy::duplicate_mod)]
 #![cfg_attr(unstable_coverage, feature(coverage_attribute))]
@@ -67,14 +67,15 @@ macro_rules! message {
 }
 
 // internal imports for dispatching logging depending on the `log` feature
-#[cfg(feature = "log")]
-#[allow(unused_imports)]
-use log::{debug as log_debug, error as log_error, info as log_info, warn as log_warn};
 #[cfg(not(feature = "log"))]
 #[allow(unused_imports)]
 use std::{
     eprintln as log_error, eprintln as log_warn, eprintln as log_info, eprintln as log_debug,
 };
+
+#[cfg(feature = "log")]
+#[allow(unused_imports)]
+use log::{debug as log_debug, error as log_error, info as log_info, warn as log_warn};
 
 #[cfg(any(test, feature = "client_system", feature = "server_system"))]
 pub mod sys;
@@ -83,11 +84,10 @@ pub mod rs;
 
 #[cfg(not(feature = "client_system"))]
 pub use rs::client;
-#[cfg(feature = "client_system")]
-pub use sys::client;
-
 #[cfg(not(feature = "server_system"))]
 pub use rs::server;
+#[cfg(feature = "client_system")]
+pub use sys::client;
 #[cfg(feature = "server_system")]
 pub use sys::server;
 
@@ -110,6 +110,7 @@ mod types;
 extern "C" fn wl_log_rust_logger_client(msg: *const std::os::raw::c_char) {
     let cstr = unsafe { std::ffi::CStr::from_ptr(msg) };
     let text = cstr.to_string_lossy();
+
     log::error!("{text}");
 }
 
@@ -118,5 +119,6 @@ extern "C" fn wl_log_rust_logger_client(msg: *const std::os::raw::c_char) {
 extern "C" fn wl_log_rust_logger_server(msg: *const std::os::raw::c_char) {
     let cstr = unsafe { std::ffi::CStr::from_ptr(msg) };
     let text = cstr.to_string_lossy();
+
     log::error!("{text}");
 }
