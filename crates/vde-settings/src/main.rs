@@ -448,6 +448,7 @@ impl SettingsApp {
     fn begin_for_the_first_start(&mut self, desk: &mut Desk<Message>) {
         if self.is_kept {
             self.keep_by(Lock::on_settings, desk);
+            defaults::follow_the_list(desk.post());
         }
 
         Self::look_for_what_is_here(desk);
@@ -560,6 +561,10 @@ impl SettingsApp {
             self.quality.close();
         }
 
+        if page != Page::Defaults {
+            self.defaults.leave();
+        }
+
         if self.page == Page::WindowRules && page != Page::WindowRules {
             self.leave_the_window_rules(desk);
         }
@@ -669,6 +674,7 @@ impl SettingsApp {
             Page::Macros => self.macros.goes_back(),
             Page::Printers => self.printers.goes_back(),
             Page::Phones => self.phones.goes_back(),
+            Page::Defaults => self.defaults.goes_back(),
             _ => None,
         }
     }
@@ -1232,6 +1238,7 @@ impl App for SettingsApp {
     fn begin(&mut self, desk: &mut Desk<Message>) {
         if self.is_kept {
             self.keep_by(Lock::on_settings, desk);
+            defaults::follow_the_list(desk.post());
         }
 
         self.look_for_the_icons(desk);
@@ -1706,11 +1713,22 @@ impl App for SettingsApp {
             }
 
             Message::Defaults(asked) => {
+                if self.is_searching() && asked.goes_deeper() {
+                    self.turn_to(Page::Defaults, desk);
+                }
+
                 if let defaults::Asked::Loaded(openers, ..) = &asked {
                     self.shortcuts.programs = openers.programs().to_vec();
                 }
 
-                self.defaults.take(asked, self.keeper.as_ref());
+                if matches!(asked, defaults::Asked::FileChanged) {
+                    if self.page == Page::Defaults {
+                        self.defaults.look(&desk.post());
+                    }
+                } else {
+                    self.defaults
+                        .take(asked, self.keeper.as_ref(), &desk.post());
+                }
             }
 
             Message::DateAndTime(asked) => {

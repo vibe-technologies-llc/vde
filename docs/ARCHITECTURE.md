@@ -1082,7 +1082,13 @@ map with numbers or samples of its own for each channel says by a profile which 
 written beside it only if the original had it. A map that is broken, or larger than its base, is left out and never fails the crop.
 
 **Which program opens a kind of file is kept in the person's own `mimeapps.list`**, read and edited by `Openers` in `vde-programs`
-for both the file manager and the settings, leaving everything else in the file untouched.
+for both the file manager and the settings, leaving everything else in the file untouched. Lists of the desktop and of the system are read
+in their order of precedence beside the person's own list, and only the person's own list is written or has an entry taken back (leaving an
+empty `[Default Applications]` section out). `Mimes` resolves aliases to their canonical type, keeps endings per type in order of glob weight,
+and reads `<comment xml:lang="…">` in the person's language with English as fallback. In Settings, the Default apps page marks a kind whose
+types do not all open in the same app, and leads from Files to "By type of file", which catalogs every known file type (leaving out
+`x-scheme-handler/*` and `inode/*`) once on its loading thread, groups the person's own choices first while keeping rows in place until
+reopened, trims groups above 100 rows behind "Show all", and reloads when `mimeapps.list` changes.
 
 **The chosen terminal is kept in `vde-xdg-terminals.list`**, the list `xdg-terminal-exec` reads for this desktop alone, so that the choice of another
 desktop stays as it is. `terminal` in `vde-programs` takes the first in that list that is installed, then the first in the person's `xdg-terminals.list`.

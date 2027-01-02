@@ -1,9 +1,17 @@
+mod file_types;
+#[cfg(test)]
+mod tests_by_type;
+
 use std::{sync::Arc, thread};
 
+use vde_config::Watch;
 use vde_programs::{Entry as Program, FOLDER, Mimes, Openers};
-use vde_toolkit::{Element, Offer, Offers, Post, Resting, Setting, sheet::Change, widgets::Icon};
+use vde_toolkit::{
+    Element, Offer, Offers, Post, Resting, Setting, in_a_card, sheet::Change, widgets::Icon,
+};
 use vde_words::common;
 
+pub use self::file_types::{FileType, TypeGroup};
 use crate::{
     Message, SettingsApp,
     faces::Faces,
@@ -52,9 +60,21 @@ pub enum Kind {
 
 #[derive(Clone, Debug)]
 pub enum Asked {
-    Loaded(Arc<Openers>, Arc<Mimes>, Own),
+    Loaded(Arc<Openers>, Arc<Mimes>, Own, Vec<FileType>),
     Choose(Kind, String),
     ChooseTheTerminal(String),
+    ByType(bool),
+    Seek(String),
+    ChooseType(String, String),
+    ResetType(String),
+    ShowAll(TypeGroup),
+    FileChanged,
+}
+
+impl Asked {
+    pub const fn goes_deeper(&self) -> bool {
+        matches!(self, Self::ByType(true))
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -69,6 +89,7 @@ pub struct Defaults {
     mimes: Arc<Mimes>,
     own: Own,
     is_loaded: bool,
+    by_type: file_types::ByType,
 }
 
 impl Kind {
@@ -126,15 +147,48 @@ impl Kind {
 impl Defaults {
     #[cfg(test)]
     pub fn showing(openers: Openers, terminals: Vec<Program>, task_managers: Vec<Program>) -> Self {
+        Self::showing_with_mimes(openers, Arc::default(), terminals, task_managers)
+    }
+
+    #[cfg(test)]
+    pub fn showing_with_mimes(
+        openers: Openers,
+        mimes: Arc<Mimes>,
+        terminals: Vec<Program>,
+        task_managers: Vec<Program>,
+    ) -> Self {
+        let catalog = FileType::catalog(&openers, &mimes);
+        let mut by_type = file_types::ByType::default();
+
+        by_type.loaded(catalog, &openers, &mimes);
+
         Self {
             openers,
-            mimes: Arc::default(),
+            mimes,
             own: Own {
                 terminals,
                 task_managers,
             },
             is_loaded: true,
+            by_type,
         }
+    }
+
+    pub const fn is_deeper(&self) -> bool {
+        self.by_type.is_open
+    }
+
+    pub fn depth(&self) -> Option<&'static str> {
+        self.is_deeper().then_some("by type of file")
+    }
+
+    pub fn goes_back(&self) -> Option<Message> {
+        self.is_deeper()
+            .then(|| Message::Defaults(Asked::ByType(false)))
+    }
+
+    pub fn leave(&mut self) {
+        self.by_type.close();
     }
 
     pub fn look(&self, post: &Post<Message>) {
@@ -145,21 +199,25 @@ impl Defaults {
 
     pub fn loaded() -> Asked {
         let openers = Openers::load();
+        let mimes = Mimes::load();
         let own = Own {
             terminals: vde_programs::terminals(openers.programs()),
             task_managers: vde_programs::task_managers(openers.programs()),
         };
 
-        Asked::Loaded(Arc::new(openers), Arc::new(Mimes::load()), own)
+        let catalog = FileType::catalog(&openers, &mimes);
+
+        Asked::Loaded(Arc::new(openers), Arc::new(mimes), own, catalog)
     }
 
-    pub fn take(&mut self, asked: Asked, keeper: Option<&Resting<Write>>) {
+    pub fn take(&mut self, asked: Asked, keeper: Option<&Resting<Write>>, post: &Post<Message>) {
         match asked {
-            Asked::Loaded(openers, mimes, own) => {
+            Asked::Loaded(openers, mimes, own, catalog) => {
                 self.openers = Arc::unwrap_or_clone(openers);
                 self.mimes = mimes;
                 self.own = own;
                 self.is_loaded = true;
+                self.by_type.loaded(catalog, &self.openers, &self.mimes);
             }
 
             Asked::Choose(kind, id) => {
@@ -177,15 +235,97 @@ impl Defaults {
                     keeper.keep(Write::Terminal(id));
                 }
             }
+
+            Asked::ByType(true) => {
+                self.by_type.open(&self.openers, &self.mimes);
+                self.look(post);
+            }
+
+            Asked::ByType(false) => self.by_type.close(),
+            Asked::Seek(text) => self.by_type.sought = text,
+
+            Asked::ChooseType(mime, id) => {
+                self.openers.remember_usual(&[&mime], &id);
+
+                if let Some(keeper) = keeper {
+                    keeper.keep(Write::UsualType(mime, id));
+                }
+            }
+
+            Asked::ResetType(mime) => {
+                self.openers.forget_usual(&mime, &self.mimes);
+
+                if let Some(keeper) = keeper {
+                    keeper.keep(Write::ForgetType(mime, Arc::clone(&self.mimes)));
+                }
+            }
+
+            Asked::ShowAll(group) => {
+                self.by_type.expanded.insert(group);
+            }
+
+            Asked::FileChanged => {}
         }
     }
 
     fn openers_of(&self, kind: Kind) -> Vec<&Program> {
         self.openers.of_any(kind.sought(), &self.mimes)
     }
+
+    fn types_differ(&self, kind: Kind) -> bool {
+        if !self.is_loaded {
+            return false;
+        }
+
+        let mut first: Option<&str> = None;
+
+        for mime in kind.sought() {
+            let Some(opener) = self.openers.of(mime, &self.mimes).first().copied() else {
+                continue;
+            };
+
+            match first {
+                None => first = Some(opener.id.as_str()),
+                Some(known) if known != opener.id => return true,
+                Some(_) => {}
+            }
+        }
+
+        false
+    }
+}
+
+pub fn follow_the_list(post: Post<Message>) {
+    let Some(path) = Openers::own_list_path() else {
+        return;
+    };
+
+    thread::spawn(move || {
+        let Ok(watch) = Watch::over(path) else {
+            return;
+        };
+
+        while watch.wait().is_ok() {
+            post.send(Message::Defaults(Asked::FileChanged));
+        }
+    });
+}
+
+pub fn by_type_head() -> Element<Message> {
+    in_a_card::back_head(
+        Message::Defaults(Asked::ByType(false)),
+        words::network_back(),
+        words::defaults_by_type(),
+        None,
+    )
 }
 
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
+    if app.defaults.is_deeper() {
+        file_types::fill(sheet, app);
+        return;
+    }
+
     const INTERNET: [(Kind, Icon); 3] = [
         (Kind::Web, Icon::Globe),
         (Kind::Mail, Icon::Envelope),
@@ -208,14 +348,33 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
             .map(|(kind, sign)| row_of(*kind, &app.defaults, &app.faces).with_a_sign(*sign))
             .collect()
     };
+    let mut files = rows(&FILES);
+
+    files.push(row_by_type_of_file());
+
     let system = vec![
         row_of_the_terminal(&app.defaults, &app.faces).with_a_sign(Icon::Terminal),
         row_of_the_task_manager(chosen, &app.defaults, &app.faces).with_a_sign(Icon::Gauge),
     ];
 
     sheet.group(words::defaults_group_internet(), rows(&INTERNET));
-    sheet.group(words::defaults_group_files(), rows(&FILES));
+    sheet.group(words::defaults_group_files(), files);
     sheet.group(words::defaults_group_system(), system);
+}
+
+fn row_by_type_of_file() -> Row {
+    let name = words::defaults_by_type();
+
+    Row::of(
+        name,
+        words::defaults_by_type_search(),
+        in_a_card::leading(
+            "by type of file",
+            (Some(Icon::Rows), name, ""),
+            "",
+            Message::Defaults(Asked::ByType(true)),
+        ),
+    )
 }
 
 pub fn worth_asking_for(app: &SettingsApp) -> Vec<Row> {
@@ -243,6 +402,7 @@ pub fn names_worth_telling(app: &SettingsApp) -> Vec<String> {
 fn row_of_the_terminal(defaults: &Defaults, faces: &Faces) -> Row {
     row_of_the_programs(
         words::defaults_terminal(),
+        "",
         (defaults.own.terminals.iter().collect(), 0),
         defaults.is_loaded,
         faces,
@@ -265,6 +425,7 @@ fn row_of_the_task_manager(chosen: Option<&str>, defaults: &Defaults, faces: &Fa
 
     row_of_the_programs(
         words::defaults_task_manager(),
+        "",
         (managers, at),
         defaults.is_loaded,
         faces,
@@ -274,9 +435,15 @@ fn row_of_the_task_manager(chosen: Option<&str>, defaults: &Defaults, faces: &Fa
 
 fn row_of(kind: Kind, defaults: &Defaults, faces: &Faces) -> Row {
     let found = defaults.openers_of(kind);
+    let about = if defaults.types_differ(kind) {
+        words::defaults_some_types_differ()
+    } else {
+        ""
+    };
 
     row_of_the_programs(
         kind.name(),
+        about,
         (found, 0),
         defaults.is_loaded,
         faces,
@@ -286,6 +453,7 @@ fn row_of(kind: Kind, defaults: &Defaults, faces: &Faces) -> Row {
 
 fn row_of_the_programs(
     name: &str,
+    about: &str,
     (found, chosen): (Vec<&Program>, usize),
     is_loaded: bool,
     faces: &Faces,
@@ -294,8 +462,8 @@ fn row_of_the_programs(
     let told = |text: String| {
         Row::of(
             name,
-            "",
-            Element::setting(name, "", Setting::Told(text), None),
+            about,
+            Element::setting(name, about, Setting::Told(text), None),
         )
     };
 
@@ -307,6 +475,11 @@ fn row_of_the_programs(
         return told(common::none().to_owned());
     };
     let chosen_name = shown.name.clone();
+    let row_about = if about.is_empty() {
+        chosen_name
+    } else {
+        format!("{about} {chosen_name}")
+    };
     let all = found
         .into_iter()
         .map(|program| Offer {
@@ -316,20 +489,23 @@ fn row_of_the_programs(
         })
         .collect();
 
-    Row::of(
+    let element = Element::setting(
         name,
-        &chosen_name,
-        Element::setting(
-            name,
-            "",
-            Setting::Offers(Offers {
-                all,
-                chosen: Some(chosen),
-                unless_chosen: String::new(),
-            }),
-            None,
-        ),
-    )
+        about,
+        Setting::Offers(Offers {
+            all,
+            chosen: Some(chosen),
+            unless_chosen: String::new(),
+        }),
+        None,
+    );
+    let element = if about.is_empty() {
+        element
+    } else {
+        element.called(format!("{name}, {about}"))
+    };
+
+    Row::of(name, &row_about, element)
 }
 
 #[cfg(test)]
@@ -357,11 +533,21 @@ mod tests {
             })
             .collect();
 
-        assert_eq!(rows.len(), Kind::ALL.len() + 2);
+        assert_eq!(rows.len(), Kind::ALL.len() + 3);
 
         for word in [
-            "web", "mail", "text", "images", "videos", "music", "pdf", "folders", "archives",
-            "torrents", "terminal",
+            "web",
+            "mail",
+            "text",
+            "images",
+            "videos",
+            "music",
+            "pdf",
+            "folders",
+            "archives",
+            "torrents",
+            "terminal",
+            "by type of file",
         ] {
             let sought = [word.to_owned()];
 
@@ -412,6 +598,7 @@ mod tests {
             mimes: Arc::new(Mimes::default()),
             own: super::Own::default(),
             is_loaded: true,
+            by_type: super::file_types::ByType::default(),
         };
 
         assert!(defaults.openers_of(Kind::Web).is_empty());

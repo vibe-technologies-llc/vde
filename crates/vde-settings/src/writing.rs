@@ -1,11 +1,12 @@
 use std::{
     env,
     process::{Child, Command},
+    sync::Arc,
     time::Duration,
 };
 
 use vde_config::{Lock, Screen, Settings, Trial};
-use vde_programs::{Beginners, Openers};
+use vde_programs::{Beginners, Mimes, Openers};
 use vde_toolkit::{Post, Resting};
 
 use crate::{
@@ -26,6 +27,8 @@ pub enum Write {
     ColourProfile(String, Checked),
     ReadAgain,
     Usual(Kind, String),
+    UsualType(String, String),
+    ForgetType(String, Arc<Mimes>),
     Terminal(String),
     Beginning(Beginners, beginning::Asked),
 }
@@ -57,6 +60,14 @@ impl<L: Fn() -> vde_config::Result<Lock>> Writer<L> {
                 Write::ReadAgain => reads_again = true,
                 Write::Usual(kind, id) => self
                     .tell_of_the_defaults(Openers::default().make_usual_for(kind.written(), &id)),
+
+                Write::UsualType(mime, id) => {
+                    self.tell_of_the_defaults(Openers::default().make_usual(&mime, &id));
+                }
+
+                Write::ForgetType(mime, mimes) => {
+                    self.tell_of_the_defaults(Openers::default().take_back(&mime, &mimes));
+                }
 
                 Write::Terminal(id) => {
                     self.tell_of_the_defaults(vde_programs::choose_the_terminal(&id));
