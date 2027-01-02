@@ -5009,21 +5009,27 @@ fn widths_of_options<'a>(names: impl Iterator<Item = &'a str>, measure: &Measure
         .collect()
 }
 
+fn evenly<'a>(names: impl Iterator<Item = &'a str>, measure: &Measure) -> (usize, f32) {
+    let widths = widths_of_options(names, measure);
+    let widest = widths.iter().copied().fold(1.0, f32::max);
+
+    (widths.len().max(1), widest)
+}
+
 fn lines_of_several<M>(
     options: &[(String, bool, M)],
     width: f32,
     measure: &Measure,
 ) -> (usize, f32) {
     let names = options.iter().map(|(name, ..)| name.as_str());
-    let widths = widths_of_options(names, measure);
-    let count = widths.len().max(1);
-    let in_one: f32 = widths.iter().sum();
+    let (count, widest) = evenly(names, measure);
+
+    let in_one = count as f32 * widest;
 
     if in_one <= width {
         return (count, in_one);
     }
 
-    let widest = widths.into_iter().fold(1.0, f32::max);
     let lines = count.div_ceil(((width / widest) as usize).max(1));
     let per_line = count.div_ceil(lines);
 
@@ -5192,8 +5198,9 @@ fn size_of<M>(control: &Setting<M>, measure: &Measure) -> (f32, f32) {
 
         Setting::Several { options } => {
             let names = options.iter().map(|(name, ..)| name.as_str());
+            let (count, widest) = evenly(names, measure);
 
-            (widths_of_options(names, measure).iter().sum(), tall)
+            (count as f32 * widest, tall)
         }
 
         Setting::Icons { options, .. } => (measure.of(ICON_OPTION) * options.len() as f32, tall),
@@ -6976,6 +6983,41 @@ mod tests {
 
         assert!(narrow > wide, "{narrow} {wide}");
         assert_eq!(wide, next_at(700.0));
+    }
+
+    #[test]
+    fn a_long_choice_among_short_ones_is_as_wide_as_its_name_needs() {
+        let names = ["Off", "Noise cancellation", "Transparency", "Adaptive"];
+        let options = names.map(|name| (name.to_owned(), false, 1)).to_vec();
+        let root = Element::column(vec![Element::setting(
+            "Press and hold",
+            "",
+            Setting::Several { options },
+            None,
+        )]);
+        let one = |name: &str| {
+            let options = vec![(name.to_owned(), false, 1)];
+            let alone = Element::column(vec![Element::setting(
+                "Press and hold",
+                "",
+                Setting::Several { options },
+                None,
+            )]);
+
+            page_as_wide_as(&alone, 900.0).targets[0].rect.width
+        };
+        let widest = one("Noise cancellation");
+
+        for width in [900.0, 640.0, 300.0] {
+            let page = page_as_wide_as(&root, width);
+
+            assert!(
+                page.targets
+                    .iter()
+                    .all(|target| target.rect.width + 1.0 >= widest),
+                "{width}"
+            );
+        }
     }
 
     #[test]
