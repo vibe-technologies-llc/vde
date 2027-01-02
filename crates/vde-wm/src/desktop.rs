@@ -383,6 +383,10 @@ impl Desktop {
         }
     }
 
+    pub fn is_kept_waiting(&self, id: WindowId) -> bool {
+        self.asks_first(id) != id
+    }
+
     fn asks_first(&self, id: WindowId) -> WindowId {
         self.used_last
             .iter()
@@ -1086,6 +1090,10 @@ mod tests {
 
         assert_eq!(focused(&desktop), Some(WindowId(2)));
         assert_eq!(seen(&desktop), [3, 1, 2]);
+        assert_eq!(
+            [1, 2, 3].map(|id| desktop.is_kept_waiting(WindowId(id))),
+            [true, false, false]
+        );
     }
 
     #[test]

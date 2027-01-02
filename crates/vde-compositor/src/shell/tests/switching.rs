@@ -11,6 +11,7 @@ use wayland_client::{
     Connection, Dispatch, QueueHandle,
     protocol::{wl_output::WlOutput, wl_surface::WlSurface},
 };
+use wayland_protocols::xdg::dialog::v1::client::xdg_wm_dialog_v1::XdgWmDialogV1;
 
 use super::{
     Desk, Heard, LEFT, LETTER, Pane, Program, Typed,
@@ -522,4 +523,38 @@ fn a_window_sent_behind_gives_way_to_the_one_below_it() {
     desk.shell.send_the_focused_behind();
 
     assert_eq!(desk.focused(), "First");
+}
+
+#[test]
+fn a_window_that_waits_for_its_dialog_is_passed_over_for_the_next_one() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+
+    let _other = program.named(&mut desk, "Other");
+    let page = program.named(&mut desk, "Page");
+    let dialog = program.pane();
+    let asks =
+        program
+            .global::<XdgWmDialogV1>()
+            .get_xdg_dialog(&dialog.toplevel, &program.handle, ());
+
+    asks.set_modal();
+    dialog.toplevel.set_title("Dialog".to_owned());
+    dialog.toplevel.set_parent(Some(&page.toplevel));
+    desk.talk(&mut program);
+    program.show(&dialog, 50, 50);
+    desk.talk(&mut program);
+    desk.shell.switch_windows(false);
+    desk.shell.stop_switching(true);
+
+    assert_eq!(desk.focused(), "Other");
+
+    page.toplevel.set_minimized();
+    desk.talk(&mut program);
+    desk.shell.switch_windows(false);
+    desk.shell.stop_switching(true);
+
+    assert_eq!(desk.focused(), "Dialog");
+    assert_eq!(desk.areas().len(), 3);
 }

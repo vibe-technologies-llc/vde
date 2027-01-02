@@ -102,6 +102,7 @@ impl Shell {
             .latest_first_here()
             .into_iter()
             .map(|(window, _)| window)
+            .filter(|window| !self.desktop.is_kept_waiting(*window))
             .filter(|window| {
                 self.toplevels.get(window).is_none_or(|toplevel| {
                     toplevel.ruled.in_the_switcher != Some(false)
