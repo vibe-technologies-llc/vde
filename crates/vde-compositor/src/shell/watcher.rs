@@ -1,10 +1,5 @@
-use std::{
-    fs::File,
-    io,
-    os::{fd::AsFd, unix::fs::FileExt},
-};
+use std::os::fd::AsFd;
 
-use rustix::fs::{MemfdFlags, memfd_create};
 use vde_core::{Picture, Point, Rect, Size};
 use vde_protocol::server::{
     vde_lookout_v1::{self, VdeLookoutV1},
@@ -19,7 +14,11 @@ use wayland_server::{
 };
 
 use super::{
-    Shell, Stands, offering::Audience, screens::Screen, surface::SurfaceId,
+    Shell, Stands,
+    icons::{SENT_ICON, held},
+    offering::Audience,
+    screens::Screen,
+    surface::SurfaceId,
     toplevels::identifier_of,
 };
 use crate::words;
@@ -505,8 +504,6 @@ impl Shell {
     }
 
     fn said_of_the_windows(&self) -> Vec<(WindowId, Said)> {
-        const PANEL_ICON: u32 = 64;
-
         let focused = self
             .desktop
             .focused()
@@ -548,7 +545,7 @@ impl Shell {
                         icon: toplevel
                             .icon
                             .as_ref()
-                            .and_then(|icon| icon.best_for(PANEL_ICON)),
+                            .and_then(|icon| icon.best_for(SENT_ICON)),
                         desk: (
                             window.desk.map_or(0, |desk| desk + 1),
                             self.desktop.is_here(*id),
@@ -715,11 +712,4 @@ fn send_icon(raw: &VdeWindowV1, picture: &Picture) {
             "an icon could not be sent to the panel"
         ),
     }
-}
-
-fn held(picture: &Picture) -> io::Result<File> {
-    let memory = File::from(memfd_create("icon", MemfdFlags::CLOEXEC)?);
-
-    memory.write_all_at(&picture.bytes, 0)?;
-    Ok(memory)
 }

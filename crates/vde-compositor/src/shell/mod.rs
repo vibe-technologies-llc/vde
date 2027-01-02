@@ -1430,6 +1430,7 @@ impl Shell {
                 if icon_changed {
                     self.ask_for_icons();
                     self.tell_the_watchers();
+                    self.icon_changed(window);
                 }
             }
 

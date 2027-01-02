@@ -247,6 +247,7 @@ struct Heard {
     groups: Vec<desks::Group>,
     pages: Vec<desks::Page>,
     switched: Vec<String>,
+    switched_icons: Vec<switching::SwitchedIcon>,
     pings: Vec<(XdgWmBase, u32)>,
     seen: Vec<(String, [i32; 4], bool, String)>,
     screen_in_use: Option<String>,

@@ -292,7 +292,7 @@ there too.
 press and the windows change only as the keys are let go, so a quick press never waits for the list to be drawn. Meanwhile nobody is typed into: Tab held down goes on
 and round, the arrows and the wheel lead through it, a click takes a window, Delete or the middle button closes one, Escape leaves. Alt+\` lists
 only the windows of the program in front, and Alt+Escape sends the window in front behind all others without a list. A window that
-closes leaves the list and the next one is chosen, one that opens joins it at its end. A window that waits for an answer to
+closes leaves the list and the next one is chosen, one that opens joins it at its end, and one whose icon changes tells the list anew. A window that waits for an answer to
 its dialog is not in it, as the dialog stands for both (`Desktop::is_kept_waiting`). The launcher only leaves room for the pictures and says where: the compositor draws the windows there itself, as they are at that
 moment, so none is copied and none is late.
 
@@ -1107,7 +1107,7 @@ the window by it. To the desktop the bar is part of the window, whatever is abov
 told the size of what is left to it. Any window that is seen whole and up to its edges, with or without such a bar, has its corners cut round, a
 shadow and edges to resize it by, but for one that is maximized. One that was put on a part of the screen keeps its corners, its line and its shadow, and is resized by the line between it and its neighbour. All of that is laid down beside the pictures of the window, moves
 with them, and is drawn in the same pass, by what each stroke is told of the window it is cut by. What a bar shows is worked out once for each change.
-Icons are found by `vde-launcher` (`vde_icons_v1`), as the compositor reads no pictures itself. A window that gives an icon of its own over `xdg-toplevel-icon-v1`, by name or by pixels, wears it on its title bar and on its button in the panel in place of its program's.
+Icons are found by `vde-launcher` (`vde_icons_v1`), as the compositor reads no pictures itself. A window that gives an icon of its own over `xdg-toplevel-icon-v1`, by name or by pixels, wears it on its title bar, on its button in the panel and in the list of Alt+Tab in place of its program's; a last-resort icon such as X11's counts only where the program has none (`WindowIcon::chosen` in `vde-wayland`).
 **The pointers of VDE are drawn from its own files** by `vde-pointers`, which lays them down as a theme (`VDE`) that every program can read, in ten
 sizes with none stretched between them. It runs when a package or the virtual machine is made, never in a session. A pointer that moves is
 drawn step by step on the pointer's plane, and the compositor wakes for it only while it is seen.
@@ -1198,7 +1198,7 @@ what is typed goes on in the search of the launcher. No key that leaves it reach
 **A window that is let go keeps its title bar in reach.** While it is carried nothing holds it back. Once the button, finger or
 pen is let go, a floating window whose title bar lies above or below the free part of its screen glides back into it, and one of
 which less than four times the bar's height is left on any screen at its side is pulled that far in (`with_its_bar_in_reach` in
-`vde-wm`). A window without a bar of ours is held by a strip as high at its top. Sizing by the upper edge stops at the top of the
+`vde-wm`), whether carried by its bar or torn off as a tab (`xdg-toplevel-drag`) and left floating. A window without a bar of ours is held by a strip as high at its top. Sizing by the upper edge stops at the top of the
 free part.
 
 **A new window opens in the middle**, and where another of the same desktop begins there already, a title bar further down and to the

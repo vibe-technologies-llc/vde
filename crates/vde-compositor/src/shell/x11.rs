@@ -543,6 +543,10 @@ impl Shell {
             self.wants_to_lie(window, now.lies);
         }
 
+        if before.icon != now.icon {
+            self.icon_changed(window);
+        }
+
         self.tell_the_watchers();
     }
 

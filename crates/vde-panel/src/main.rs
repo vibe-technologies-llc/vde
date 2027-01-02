@@ -1276,25 +1276,36 @@ impl Panel {
         })
     }
 
-    fn icon_of(&self, window: &OpenWindow) -> Option<Picture> {
-        let named = window.icon_name.as_deref().and_then(|name| {
-            self.faces.as_ref()?.drawn(&Drawing {
-                name: name.to_owned(),
-                folder: None,
-            })
-        });
-
-        named.or_else(|| window.icon.clone())
+    fn icon_of(
+        &self,
+        window: &OpenWindow,
+        is_a_last_resort: bool,
+        of_the_program: Option<Picture>,
+    ) -> Option<Picture> {
+        vde_toolkit::wayland::WindowIcon {
+            name: window.icon_name.clone(),
+            picture: window.icon.clone(),
+            is_a_last_resort,
+        }
+        .chosen(
+            |name| {
+                self.faces.as_ref()?.drawn(&Drawing {
+                    name: name.to_owned(),
+                    folder: None,
+                })
+            },
+            of_the_program,
+        )
     }
 
     fn picture_of(&self, stack: &Stack<OpenWindow>, known: &Known) -> Option<Picture> {
         match stack.windows.as_slice() {
-            [window] if known.entry.is_some() && window.icon_name.is_none() => {
-                known.picture.clone().or_else(|| self.icon_of(window))
-            }
-
-            [window] => self.icon_of(window).or_else(|| known.picture.clone()),
-            [window, ..] => known.picture.clone().or_else(|| self.icon_of(window)),
+            [window] => self.icon_of(
+                window,
+                known.entry.is_some() && window.icon_name.is_none(),
+                known.picture.clone(),
+            ),
+            [window, ..] => self.icon_of(window, true, known.picture.clone()),
             [] => known.picture.clone(),
         }
     }

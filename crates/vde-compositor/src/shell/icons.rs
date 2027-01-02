@@ -5,6 +5,7 @@ use std::{
     os::{fd::OwnedFd, unix::fs::FileExt},
 };
 
+use rustix::fs::{MemfdFlags, memfd_create};
 use vde_core::{Picture, Pixels, Size};
 use vde_protocol::server::vde_icons_v1::{self, VdeIconsV1};
 use vde_wm::WindowId;
@@ -33,6 +34,7 @@ type Wanted = (String, u32);
 const LARGEST: i32 = 512;
 const LARGEST_READ: i32 = 2048;
 const MOST_PICTURES: usize = 32;
+pub(super) const SENT_ICON: u32 = 64;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct IconId(u64);
@@ -620,6 +622,13 @@ fn is_a_name(name: &str) -> bool {
     const LONGEST: usize = 256;
 
     !name.is_empty() && name.len() <= LONGEST && !name.contains('/')
+}
+
+pub(super) fn held(picture: &Picture) -> io::Result<File> {
+    let memory = File::from(memfd_create("icon", MemfdFlags::CLOEXEC)?);
+
+    memory.write_all_at(&picture.bytes, 0)?;
+    Ok(memory)
 }
 
 fn read(memory: OwnedFd, side: u32, size: Size) -> io::Result<Option<Picture>> {

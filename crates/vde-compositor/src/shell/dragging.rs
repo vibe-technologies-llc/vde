@@ -208,17 +208,21 @@ impl Shell {
             .unwrap_or_default()
             .origin;
 
-        self.put_at_the_point(
+        if self.put_at_the_point(
             window,
             Point {
                 x: at.x.saturating_add(inset.x),
                 y: at.y.saturating_add(inset.y),
             },
-        );
+        ) {
+            self.keeps_its_bar_in_reach(window);
+        }
     }
 
     fn open_where_it_was_let_go(&mut self, window: WindowId, pointer: Point, at: Point) {
-        if !self.put_by_the_pointer(window, pointer, at) {
+        if self.put_by_the_pointer(window, pointer, at) {
+            self.keeps_its_bar_in_reach(window);
+        } else {
             let origin = Point {
                 x: pointer.x.saturating_sub(at.x),
                 y: pointer.y.saturating_sub(at.y),
@@ -551,6 +555,8 @@ impl Shell {
         }
 
         if !is_taken {
+            let carried = self.window_carried();
+
             if let Some(source) = &carrying {
                 let picture = self.dragging.now.as_ref().and_then(|drag| drag.picture);
 
@@ -564,6 +570,11 @@ impl Shell {
             }
 
             self.stop_dragging();
+
+            if let Some(window) = carried {
+                self.keeps_its_bar_in_reach(window);
+            }
+
             return;
         }
 

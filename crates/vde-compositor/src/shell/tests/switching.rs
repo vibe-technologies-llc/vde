@@ -1,26 +1,54 @@
-use std::time::Duration;
+use std::{
+    fs::File,
+    os::{fd::AsFd, unix::fs::FileExt},
+    time::Duration,
+};
 
-use vde_core::Edge;
+use vde_core::{Edge, Rect, Size};
 use vde_input::Input;
-use vde_protocol::client::{
-    vde_shell_surface_v1::VdeShellSurfaceV1,
-    vde_shell_v1::VdeShellV1,
-    vde_switching_v1::{self, VdeSwitchingV1},
+use vde_protocol::{
+    client::{
+        vde_shell_surface_v1::VdeShellSurfaceV1,
+        vde_shell_v1::VdeShellV1,
+        vde_switching_v1::{self, VdeSwitchingV1},
+    },
+    x11::client::vde_x11_window_v1::Manner,
 };
 use wayland_client::{
     Connection, Dispatch, QueueHandle,
-    protocol::{wl_output::WlOutput, wl_surface::WlSurface},
+    protocol::{
+        wl_buffer::WlBuffer,
+        wl_output::WlOutput,
+        wl_shm::{Format, WlShm},
+        wl_surface::WlSurface,
+    },
 };
-use wayland_protocols::xdg::dialog::v1::client::xdg_wm_dialog_v1::XdgWmDialogV1;
+use wayland_protocols::xdg::{
+    dialog::v1::client::xdg_wm_dialog_v1::XdgWmDialogV1,
+    toplevel_icon::v1::client::xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1,
+};
 
 use super::{
-    Desk, Heard, LEFT, LETTER, Pane, Program, Typed,
+    Desk, Heard, LEFT, LETTER, PIXEL, Pane, Program, Typed,
     parts::{PART, Part},
     watcher::watching,
+    x11::Old,
 };
 use crate::shell::Stride;
 
 const MIDDLE: u16 = 0x112;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum SwitchedIcon {
+    Window(String),
+    Name(String),
+    Pixels {
+        size: Size,
+        first: [u8; 4],
+        is_a_last_resort: bool,
+    },
+    Begins,
+}
 
 impl Dispatch<VdeSwitchingV1, ()> for Heard {
     fn event(
@@ -31,12 +59,44 @@ impl Dispatch<VdeSwitchingV1, ()> for Heard {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        heard.switched.push(match event {
-            vde_switching_v1::Event::Window { title, .. } => title,
-            vde_switching_v1::Event::Begins { .. } => "begins".to_owned(),
-            vde_switching_v1::Event::Chosen { window } => window.to_string(),
-            _ => "ends".to_owned(),
-        });
+        match event {
+            vde_switching_v1::Event::Window { title, .. } => {
+                heard.switched.push(title.clone());
+                heard.switched_icons.push(SwitchedIcon::Window(title));
+            }
+
+            vde_switching_v1::Event::IconName { name } => {
+                heard.switched_icons.push(SwitchedIcon::Name(name));
+            }
+
+            vde_switching_v1::Event::Icon {
+                width,
+                height,
+                pixels,
+                is_a_last_resort,
+            } => {
+                let mut first = [0; 4];
+
+                File::from(pixels).read_exact_at(&mut first, 0).unwrap();
+                heard.switched_icons.push(SwitchedIcon::Pixels {
+                    size: Size { width, height },
+                    first,
+                    is_a_last_resort: is_a_last_resort != 0,
+                });
+            }
+
+            vde_switching_v1::Event::Begins { .. } => {
+                heard.switched.push("begins".to_owned());
+                heard.switched_icons.push(SwitchedIcon::Begins);
+            }
+
+            vde_switching_v1::Event::Chosen { window } => {
+                heard.switched.push(window.to_string());
+            }
+
+            vde_switching_v1::Event::Ends => heard.switched.push("ends".to_owned()),
+            _ => {}
+        }
     }
 }
 
@@ -557,4 +617,143 @@ fn a_window_that_waits_for_its_dialog_is_passed_over_for_the_next_one() {
 
     assert_eq!(desk.focused(), "Dialog");
     assert_eq!(desk.areas().len(), 3);
+}
+
+fn icon_buffer(program: &Program, side: i32, pixel: [u8; 4]) -> WlBuffer {
+    let stride = side * 4;
+    let bytes = pixel.repeat((side * side) as usize);
+    let memory = File::from(Program::memory(bytes.len()));
+
+    memory.write_all_at(&bytes, 0).unwrap();
+
+    let shm: WlShm = program.global();
+    let pool = shm.create_pool(memory.as_fd(), bytes.len() as i32, &program.handle, ());
+    let buffer = pool.create_buffer(0, side, side, stride, Format::Argb8888, &program.handle, ());
+
+    pool.destroy();
+    buffer
+}
+
+#[test]
+fn the_list_tells_each_windows_own_icon_and_nothing_for_one_without() {
+    let mut old = Old::on(Desk::new());
+
+    let mut program = old.desk.enter();
+    let mut part = old.desk.let_in(PART);
+    let manager: XdgToplevelIconManagerV1 = program.global();
+
+    let _plain = program.named(&mut old.desk, "Plain");
+
+    let named = program.named(&mut old.desk, "Named");
+    let by_name = manager.create_icon(&program.handle, ());
+
+    by_name.set_name("document-edit".to_owned());
+    manager.set_icon(&named.toplevel, Some(&by_name));
+    by_name.destroy();
+    named.surface.commit();
+    old.desk.talk(&mut program);
+
+    let pictured = program.named(&mut old.desk, "Pictured");
+    let by_pixels = manager.create_icon(&program.handle, ());
+    let buffer = icon_buffer(&program, 32, [10, 20, 30, 255]);
+
+    by_pixels.add_buffer(&buffer, 1);
+    manager.set_icon(&pictured.toplevel, Some(&by_pixels));
+    by_pixels.destroy();
+    buffer.destroy();
+    pictured.surface.commit();
+    old.desk.talk(&mut program);
+
+    let (x11, _surface) = old.opened(Rect::new(100, 100, 300, 200), Manner::empty());
+    let pixels = Program::memory((32 * 32 * 4) as usize);
+
+    x11.title("X11".to_owned());
+    x11.icon(32, pixels.as_fd());
+    x11.done();
+    old.talk();
+
+    part.global::<VdeShellV1>().get_switching(&part.handle, ());
+    old.desk.talk(&mut part);
+    old.desk.shell.switch_windows(false);
+    old.desk.talk(&mut part);
+
+    assert_eq!(
+        part.heard.switched_icons,
+        [
+            SwitchedIcon::Window("X11".to_owned()),
+            SwitchedIcon::Pixels {
+                size: Size {
+                    width: 32,
+                    height: 32,
+                },
+                first: PIXEL,
+                is_a_last_resort: true,
+            },
+            SwitchedIcon::Window("Pictured".to_owned()),
+            SwitchedIcon::Pixels {
+                size: Size {
+                    width: 32,
+                    height: 32,
+                },
+                first: [10, 20, 30, 255],
+                is_a_last_resort: false,
+            },
+            SwitchedIcon::Window("Named".to_owned()),
+            SwitchedIcon::Name("document-edit".to_owned()),
+            SwitchedIcon::Window("Plain".to_owned()),
+            SwitchedIcon::Begins,
+        ]
+    );
+}
+
+#[test]
+fn an_icon_that_changes_while_the_list_is_open_is_told_anew() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+    let mut part = desk.let_in(PART);
+    let manager: XdgToplevelIconManagerV1 = program.global();
+
+    let first = program.named(&mut desk, "First");
+    let _second = program.named(&mut desk, "Second");
+
+    part.global::<VdeShellV1>().get_switching(&part.handle, ());
+    desk.talk(&mut part);
+    desk.shell.switch_windows(false);
+    desk.talk(&mut part);
+    part.heard.switched_icons.clear();
+
+    let icon = manager.create_icon(&program.handle, ());
+
+    icon.set_name("mail-unread".to_owned());
+    manager.set_icon(&first.toplevel, Some(&icon));
+    icon.destroy();
+    first.surface.commit();
+    desk.talk(&mut program);
+    desk.talk(&mut part);
+
+    assert_eq!(
+        part.heard.switched_icons,
+        [
+            SwitchedIcon::Window("Second".to_owned()),
+            SwitchedIcon::Window("First".to_owned()),
+            SwitchedIcon::Name("mail-unread".to_owned()),
+            SwitchedIcon::Begins,
+        ]
+    );
+
+    part.heard.switched_icons.clear();
+    manager.set_icon(&first.toplevel, None);
+    first.surface.commit();
+    desk.talk(&mut program);
+    desk.talk(&mut part);
+
+    assert_eq!(
+        part.heard.switched_icons,
+        [
+            SwitchedIcon::Window("Second".to_owned()),
+            SwitchedIcon::Window("First".to_owned()),
+            SwitchedIcon::Begins,
+        ]
+    );
 }

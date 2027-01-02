@@ -296,6 +296,20 @@
       <arg name="title" type="string"/>
       <arg name="app_id" type="string"/>
     </event>
+    <event name="icon_name">
+      <description summary="says which icon from the theme the window told last asks for"/>
+      <arg name="name" type="string"/>
+    </event>
+    <event name="icon">
+      <description summary="gives the picture the window told last brought as its icon">
+        Its rows follow each other without a gap, in blue, green, red and how far each dot is covered, a byte each, the colours
+        with that already in them.
+      </description>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="pixels" type="fd"/>
+      <arg name="is_a_last_resort" type="uint" summary="1 where it counts only if the program has no icon of its own"/>
+    </event>
     <event name="begins">
       <description summary="says that all windows were told, and that one is chosen next">
         Said again before it ends, the windows that were told anew take the place of those before, as one was opened or

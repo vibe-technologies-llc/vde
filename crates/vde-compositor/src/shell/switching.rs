@@ -1,11 +1,16 @@
-use std::time::Duration;
+use std::{os::fd::AsFd, time::Duration};
 
 use vde_core::{Edge, Point, Rect, Size};
 use vde_protocol::server::vde_switching_v1::{self, VdeSwitchingV1};
 use vde_wm::WindowId;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, backend::ClientId};
 
-use super::{Placed, Shell, overview::clipped, parts::Station};
+use super::{
+    Placed, Shell,
+    icons::{SENT_ICON, held},
+    overview::clipped,
+    parts::Station,
+};
 
 const LEFT: u16 = 0x110;
 const MIDDLE: u16 = 0x112;
@@ -359,6 +364,16 @@ impl Shell {
         }
     }
 
+    pub(super) fn icon_changed(&mut self, window: WindowId) {
+        if self
+            .switching
+            .as_ref()
+            .is_some_and(|switching| switching.latest_first.contains(&window))
+        {
+            self.tell_what_there_is_to_switch_to();
+        }
+    }
+
     fn tell_what_there_is_to_switch_to(&mut self) {
         let Some(switching) = &self.switching else {
             return;
@@ -374,9 +389,8 @@ impl Shell {
 
         for switcher in &self.switchers {
             for window in &switching.latest_first {
-                let (title, app_id) = self
-                    .toplevels
-                    .get(window)
+                let toplevel = self.toplevels.get(window);
+                let (title, app_id) = toplevel
                     .map(|toplevel| {
                         let title = self.says_how_it_stands(*window, &toplevel.title);
 
@@ -385,6 +399,28 @@ impl Shell {
                     .unwrap_or_default();
 
                 switcher.window(title, app_id);
+
+                if let Some(icon) = toplevel.and_then(|toplevel| toplevel.icon.as_ref()) {
+                    if let Some(name) = &icon.name {
+                        switcher.icon_name(name.clone());
+                    }
+
+                    if let Some(picture) = icon.best_for(SENT_ICON) {
+                        match held(&picture) {
+                            Ok(memory) => switcher.icon(
+                                picture.size.width,
+                                picture.size.height,
+                                memory.as_fd(),
+                                icon.is_a_last_resort.into(),
+                            ),
+
+                            Err(error) => tracing::warn!(
+                                error = &error as &dyn std::error::Error,
+                                "an icon could not be sent to the switcher"
+                            ),
+                        }
+                    }
+                }
             }
 
             switcher.begins(room.width, room.height);

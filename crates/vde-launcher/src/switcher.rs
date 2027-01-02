@@ -28,9 +28,15 @@ const BETWEEN: i32 = 10;
 const NAME: i32 = 36;
 const WITHIN: i32 = 10;
 
+#[derive(Default)]
+struct KnownPictures {
+    of_programs: HashMap<String, Option<Picture>>,
+    named: HashMap<String, Option<Picture>>,
+}
+
 #[derive(Clone, Default)]
 pub struct Pictures {
-    known: Arc<Mutex<HashMap<String, Option<Picture>>>>,
+    known: Arc<Mutex<KnownPictures>>,
 }
 
 pub struct Faces {
@@ -71,14 +77,25 @@ enum Message {
 
 impl Pictures {
     fn of(&self, window: &ToSwitchTo) -> Option<Picture> {
-        self.known.lock().get(&window.app_id).cloned().flatten()
+        let known = self.known.lock();
+        let of_the_program = known.of_programs.get(&window.app_id).cloned().flatten();
+
+        window.icon.chosen(
+            |name| known.named.get(name).cloned().flatten(),
+            of_the_program,
+        )
     }
 }
 
 impl Faces {
-    fn draw(&self, app_ids: Vec<String>, told: impl FnOnce() + Send + 'static) {
+    fn draw(&self, windows: &[ToSwitchTo], told: impl FnOnce() + Send + 'static) {
         let pictures = self.pictures.clone();
         let (shelf, dress) = (Arc::clone(&self.shelf), self.dress.clone());
+        let app_ids: Vec<String> = windows.iter().map(|window| window.app_id.clone()).collect();
+        let names: Vec<String> = windows
+            .iter()
+            .filter_map(|window| window.icon.name.clone())
+            .collect();
 
         let draw = move |programs: Arc<Vec<Entry>>| {
             thread::spawn(move || {
@@ -90,7 +107,13 @@ impl Faces {
                     let picture = vde_programs::of_a_window(&programs, &app_id)
                         .and_then(|program| icons.drawn(program.icon.as_deref()?, SIDE));
 
-                    pictures.known.lock().insert(app_id, picture);
+                    pictures.known.lock().of_programs.insert(app_id, picture);
+                }
+
+                for name in names {
+                    let picture = icons.drawn(&name, SIDE);
+
+                    pictures.known.lock().named.insert(name, picture);
                 }
 
                 told();
@@ -140,13 +163,13 @@ impl Grid {
 impl Switcher {
     fn draw_the_icons(&self, desk: &Desk<Message>) {
         let pictured = desk.post();
-        let app_ids = self
+        let windows: Vec<ToSwitchTo> = self
             .windows
             .iter()
-            .map(|(window, _)| window.app_id.clone())
+            .map(|(window, _)| window.clone())
             .collect();
 
-        self.faces.draw(app_ids, move || {
+        self.faces.draw(&windows, move || {
             pictured.send(Message::Pictured);
         });
     }
@@ -475,17 +498,22 @@ fn chosen_by_now(steps: &Receiver<Step>, windows: &mut Vec<ToSwitchTo>) -> Optio
 #[cfg(test)]
 mod tests {
     use std::{
+        fs::{self, File},
+        path::Path,
         sync::{Arc, mpsc::channel},
         thread,
         time::Duration,
     };
 
     use parking_lot::Mutex;
-    use vde_core::Size;
+    use vde_core::{Picture, Pixels, Size};
+    use vde_picture::write_a_png;
     use vde_programs::{Dress, Entry, Shelf};
     use vde_toolkit::{
-        App, Desk,
-        wayland::{Step, ToSwitchTo},
+        App, Desk, Offscreen,
+        config::Settings,
+        render::Renderer,
+        wayland::{Step, ToSwitchTo, WindowIcon},
         widgets::{Measure, Rect},
     };
 
@@ -511,6 +539,7 @@ mod tests {
             let window = ToSwitchTo {
                 title: "Mail".to_owned(),
                 app_id: "Mail".to_owned(),
+                icon: WindowIcon::default(),
             };
             let mut switcher = Switcher {
                 windows: vec![(window, None)],
@@ -551,6 +580,7 @@ mod tests {
         let another = ToSwitchTo {
             title: "Mail".to_owned(),
             app_id: "mail".to_owned(),
+            icon: WindowIcon::default(),
         };
 
         says.send(Step::Changed(vec![another.clone()])).unwrap();
@@ -593,6 +623,7 @@ mod tests {
             let window = ToSwitchTo {
                 title: name.to_owned(),
                 app_id: name.to_owned(),
+                icon: WindowIcon::default(),
             };
 
             (window, None)
@@ -626,5 +657,233 @@ mod tests {
         assert_eq!(below(210.0, 180.0), Some(4));
         assert_eq!(below(20.0, 180.0), None);
         assert_eq!(below(325.0, 50.0), None);
+    }
+
+    fn square(pixel: [u8; 4]) -> Picture {
+        Pixels {
+            size: Size {
+                width: 4,
+                height: 4,
+            },
+            bytes: pixel.repeat(16),
+        }
+        .into()
+    }
+
+    #[test]
+    fn each_window_shows_its_own_icon_or_its_programs_by_the_same_rule() {
+        let program_pic = square([10, 20, 30, 255]);
+        let named_pic = square([40, 50, 60, 255]);
+        let own_pic = square([70, 80, 90, 255]);
+        let x11_pic = square([100, 110, 120, 255]);
+        let pictures = Pictures::default();
+
+        {
+            let mut known = pictures.known.lock();
+
+            known
+                .of_programs
+                .insert("known-app".to_owned(), Some(program_pic.clone()));
+            known.of_programs.insert("unknown-app".to_owned(), None);
+            known
+                .named
+                .insert("doc-edit".to_owned(), Some(named_pic.clone()));
+            known.named.insert("missing-icon".to_owned(), None);
+        }
+
+        let window = |app_id: &str, icon: WindowIcon| ToSwitchTo {
+            title: app_id.to_owned(),
+            app_id: app_id.to_owned(),
+            icon,
+        };
+
+        assert_eq!(
+            pictures.of(&window(
+                "known-app",
+                WindowIcon {
+                    name: None,
+                    picture: Some(own_pic.clone()),
+                    is_a_last_resort: false,
+                }
+            )),
+            Some(own_pic.clone())
+        );
+        assert_eq!(
+            pictures.of(&window(
+                "known-app",
+                WindowIcon {
+                    name: Some("doc-edit".to_owned()),
+                    picture: Some(own_pic.clone()),
+                    is_a_last_resort: false,
+                }
+            )),
+            Some(named_pic)
+        );
+        assert_eq!(
+            pictures.of(&window(
+                "known-app",
+                WindowIcon {
+                    name: Some("missing-icon".to_owned()),
+                    picture: Some(own_pic.clone()),
+                    is_a_last_resort: false,
+                }
+            )),
+            Some(own_pic)
+        );
+        assert_eq!(
+            pictures.of(&window(
+                "known-app",
+                WindowIcon {
+                    name: Some("missing-icon".to_owned()),
+                    picture: None,
+                    is_a_last_resort: false,
+                }
+            )),
+            Some(program_pic.clone())
+        );
+        assert_eq!(
+            pictures.of(&window(
+                "known-app",
+                WindowIcon {
+                    name: None,
+                    picture: Some(x11_pic.clone()),
+                    is_a_last_resort: true,
+                }
+            )),
+            Some(program_pic.clone())
+        );
+        assert_eq!(
+            pictures.of(&window(
+                "unknown-app",
+                WindowIcon {
+                    name: None,
+                    picture: Some(x11_pic.clone()),
+                    is_a_last_resort: true,
+                }
+            )),
+            Some(x11_pic)
+        );
+        assert_eq!(
+            pictures.of(&window("known-app", WindowIcon::default())),
+            Some(program_pic)
+        );
+        assert_eq!(
+            pictures.of(&window("unknown-app", WindowIcon::default())),
+            None
+        );
+    }
+
+    #[test]
+    fn two_windows_of_one_program_each_show_their_own_icon() {
+        let first_pic = square([200, 10, 10, 255]);
+        let second_pic = square([10, 200, 10, 255]);
+        let pictures = Pictures::default();
+        let first = ToSwitchTo {
+            title: "First".to_owned(),
+            app_id: "browser".to_owned(),
+            icon: WindowIcon {
+                name: None,
+                picture: Some(first_pic.clone()),
+                is_a_last_resort: false,
+            },
+        };
+        let second = ToSwitchTo {
+            title: "Second".to_owned(),
+            app_id: "browser".to_owned(),
+            icon: WindowIcon {
+                name: None,
+                picture: Some(second_pic.clone()),
+                is_a_last_resort: false,
+            },
+        };
+
+        assert_eq!(pictures.of(&first), Some(first_pic));
+        assert_eq!(pictures.of(&second), Some(second_pic));
+    }
+
+    #[test]
+    #[ignore = "draws with a graphics card and is looked at by a person"]
+    fn a_picture_of_the_list_with_an_own_icon() {
+        let into = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look"));
+
+        fs::create_dir_all(into).unwrap();
+
+        let badge: Picture = Pixels {
+            size: Size {
+                width: 48,
+                height: 48,
+            },
+            bytes: (0..48_i32 * 48)
+                .flat_map(|at| {
+                    let (x, y) = (at % 48 - 24, at / 48 - 24);
+
+                    let dist = x * x + y * y;
+
+                    if dist <= 18 * 18 {
+                        if (x - y).abs() <= 4 || (x + y).abs() <= 4 {
+                            [0x40, 0xd8, 0xf5, 0xff]
+                        } else {
+                            [0x8c, 0x52, 0x20, 0xff]
+                        }
+                    } else {
+                        [0, 0, 0, 0]
+                    }
+                })
+                .collect(),
+        }
+        .into();
+        let windows = vec![
+            (
+                ToSwitchTo {
+                    title: "Own icon".to_owned(),
+                    app_id: "no-such-program".to_owned(),
+                    icon: WindowIcon {
+                        name: None,
+                        picture: Some(badge.clone()),
+                        is_a_last_resort: false,
+                    },
+                },
+                Some(badge),
+            ),
+            (
+                ToSwitchTo {
+                    title: "Plain".to_owned(),
+                    app_id: "no-such-program".to_owned(),
+                    icon: WindowIcon::default(),
+                },
+                None,
+            ),
+        ];
+        let switcher = Switcher {
+            windows,
+            at: 0,
+            steps: None,
+            room: Size {
+                width: 1280,
+                height: 800,
+            },
+            shows: None,
+            looks: Looks::Icons,
+            faces: Faces {
+                pictures: Pictures::default(),
+                programs: Programs::read_by(Vec::new),
+                shelf: Arc::default(),
+                dress: Dress::default(),
+            },
+        };
+        let settings = Settings::default();
+        let renderer = Renderer::open_to_draw().unwrap();
+
+        let measure = Offscreen::<Switcher>::measure_of(&renderer, &settings);
+
+        let mut window = Offscreen::of(switcher, &settings, measure);
+
+        window.is_sized(400, 180);
+        window.waits(Duration::from_secs(1));
+
+        let pixels = window.pictured(&renderer).unwrap();
+        let file = File::create(into.join("switcher-own-icon.png")).unwrap();
+
+        write_a_png(&pixels, file).unwrap();
     }
 }

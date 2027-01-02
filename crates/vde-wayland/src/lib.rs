@@ -72,7 +72,7 @@ pub use crate::{
     gate::{Gate, Gated, Latch},
     gift::Gift,
     given::Files,
-    icons::{IconsLookElse, IconsWanted, KnowsPrograms},
+    icons::{IconsLookElse, IconsWanted, KnowsPrograms, WindowIcon},
     idle::Idle,
     keyboard::{Keyboard, SetTo},
     knobs::{Knob, Knobs, Struck},

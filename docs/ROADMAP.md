@@ -25,7 +25,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
   window.
 - Begun on a third computer: the window of `vde-fonts`; the app for Android in `phones/android`;
   long fields of one line, and the clock that is drawn twice as the panel changes its width;
-  the icon of a window in the list of Alt+Tab, and a torn-off tab put back in reach; for who hears little: one sound for both ears, balance, a flash, notices that stay;
+  for who hears little: one sound for both ears, balance, a flash, notices that stay;
   the line of `vde-tether` on Windows; `vde-phones`, the first of its two items: the part of the session, Settings → Phones, files and links both ways and the clipboard.
 
 ## 1. What goes wrong today
@@ -78,9 +78,6 @@ the settings say so. For one in a sandbox it is a wall.
   rests while only the headset is used. What Steam from Flathub needs, as no sandbox is lent one.
 - [S] The stick of a laptop's keyboard, which scrolls while the middle button is held, felt on a real one.
 - [S] Tabs dragged out of Files, the editor, Firefox and Chromium tried in a real session, on a scaled screen and on two screens.
-- [S] The list of Alt+Tab shows the icon a window brought itself where its program has none of its own: `vde_switching_v1` tells `vde-launcher` only the title and the name of the program, so it needs a word for the icon, and whether it is a
-  last resort, as `vde_icons_v1` has for the panel.
-- [S] A window torn off as a tab (`xdg_toplevel_drag`) is put back as well where its title bar was dropped out of reach.
 
 ## 4. Nothing brings it down
 

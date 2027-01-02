@@ -1,12 +1,15 @@
 use std::{
     fs::File,
     io,
-    os::{fd::AsFd, unix::fs::FileExt},
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::fs::FileExt,
+    },
     thread,
 };
 
 use rustix::fs::{MemfdFlags, memfd_create};
-use vde_core::Pixels;
+use vde_core::{Picture, Pixels, Size};
 use vde_protocol::client::{
     vde_icons_v1::{self, VdeIconsV1},
     vde_shell_v1::VdeShellV1,
@@ -21,6 +24,13 @@ use crate::{
     hearing::{Offers, Queue},
     summons::Reached,
 };
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WindowIcon {
+    pub name: Option<String>,
+    pub picture: Option<Picture>,
+    pub is_a_last_resort: bool,
+}
 
 #[derive(Clone, Debug)]
 pub struct IconsLookElse {
@@ -42,6 +52,27 @@ pub trait KnowsPrograms: Send + 'static {
 
 struct Heard {
     knows: Box<dyn KnowsPrograms>,
+}
+
+impl WindowIcon {
+    pub fn chosen(
+        &self,
+        by_name: impl FnOnce(&str) -> Option<Picture>,
+        of_the_program: Option<Picture>,
+    ) -> Option<Picture> {
+        let own = || {
+            self.name
+                .as_deref()
+                .and_then(by_name)
+                .or_else(|| self.picture.clone())
+        };
+
+        if self.is_a_last_resort {
+            of_the_program.or_else(own)
+        } else {
+            own().or(of_the_program)
+        }
+    }
 }
 
 impl IconsLookElse {
@@ -81,6 +112,21 @@ fn held(pixels: &Pixels) -> io::Result<File> {
 
     memory.write_all_at(&pixels.bytes, 0)?;
     Ok(memory)
+}
+
+pub(crate) fn read_icon(memory: OwnedFd, size: Size) -> io::Result<Option<Picture>> {
+    const LARGEST: i32 = 512;
+
+    let within = 1..=LARGEST;
+
+    if !within.contains(&size.width) || !within.contains(&size.height) {
+        return Ok(None);
+    }
+
+    let mut pixels = Pixels::clear(size);
+
+    File::from(memory).read_exact_at(&mut pixels.bytes, 0)?;
+    Ok(Some(pixels.into()))
 }
 
 impl Dispatch<WlRegistry, Offers> for Heard {

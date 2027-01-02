@@ -52,7 +52,7 @@ impl Panel {
             window: window.identifier.clone(),
             title: said_of(window),
             size: window.size,
-            picture: self.icon_of(window).or(of_the_program),
+            picture: self.icon_of(window, false, of_the_program),
             is_in_front: window.is_active,
             is_put_away: window.is_minimized,
             brought: Message::Brought(window.clone()),

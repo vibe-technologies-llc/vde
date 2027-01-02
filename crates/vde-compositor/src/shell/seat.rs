@@ -1108,7 +1108,7 @@ impl Shell {
         }
     }
 
-    fn keeps_its_bar_in_reach(&mut self, window: WindowId) {
+    pub(super) fn keeps_its_bar_in_reach(&mut self, window: WindowId) {
         let Some(known) = self
             .desktop
             .window(window)

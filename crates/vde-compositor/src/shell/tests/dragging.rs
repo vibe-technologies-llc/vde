@@ -1,8 +1,10 @@
 use vde_config::{Motion, Movement};
 use vde_core::Rect;
+use wayland_client::protocol::wl_data_device_manager::DndAction;
 use wayland_protocols::xdg::{
     decoration::zv1::client::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
     shell::client::xdg_toplevel::ResizeEdge,
+    toplevel_drag::v1::client::xdg_toplevel_drag_manager_v1::XdgToplevelDragManagerV1,
 };
 
 use super::{
@@ -285,4 +287,232 @@ fn a_window_put_back_glides_there() {
         assert_eq!(top_of_the_picture(&desk), arrived);
         assert!(on_its_way < arrived, "{style:?} {on_its_way} {arrived}");
     }
+}
+
+fn tear_off(
+    desk: &mut Desk,
+    program: &mut Program,
+    origin_pane: &Pane,
+    (width, height): (i32, i32),
+    held: (i32, i32),
+    to: (i32, i32),
+) -> Pane {
+    let (manager, device) = program.clipboard();
+    let drags: XdgToplevelDragManagerV1 = program.global();
+    let source = manager.create_data_source(&program.handle, ());
+
+    let drag = drags.get_xdg_toplevel_drag(&source, &program.handle, ());
+    let base = of_size(desk, 200, 150);
+
+    desk.point_at(base.origin.x + 10, base.origin.y + 10);
+    desk.press(LEFT);
+    source.offer("text/plain".to_owned());
+    source.set_actions(DndAction::Move);
+    device.start_drag(Some(&source), &origin_pane.surface, None, 0);
+    desk.talk(program);
+
+    let torn = decorated(desk, program, width, height);
+
+    drag.attach(&torn.toplevel, held.0, held.1);
+    desk.talk(program);
+    desk.point_at(to.0, to.1);
+    desk.release(LEFT);
+    desk.talk(program);
+    torn
+}
+
+fn of_size(desk: &Desk, width: i32, height: i32) -> Rect {
+    desk.areas()
+        .into_iter()
+        .rev()
+        .find(|area| area.size.width == width && area.size.height == height)
+        .unwrap()
+}
+
+#[test]
+fn a_torn_off_tab_dropped_out_of_reach_comes_back_and_one_in_reach_stays_to_the_dot() {
+    let (mut desk, _shell, _panel, bar) = under_a_panel();
+    let mut program = desk.enter();
+
+    let _pointer = program.seat();
+    let base = decorated(&mut desk, &mut program, 200, 150);
+    let piece = 4 * bar;
+
+    let _above = tear_off(
+        &mut desk,
+        &mut program,
+        &base,
+        (300, 200),
+        (150, 100),
+        (400, 50),
+    );
+
+    assert_eq!(of_size(&desk, 300, 200).origin.y, PANEL + bar);
+
+    let _below = tear_off(
+        &mut desk,
+        &mut program,
+        &base,
+        (300, 200),
+        (150, -50),
+        (400, 799),
+    );
+
+    assert_eq!(of_size(&desk, 300, 200).origin.y, 800);
+
+    let _left = tear_off(
+        &mut desk,
+        &mut program,
+        &base,
+        (300, 200),
+        (280, 100),
+        (20, 400),
+    );
+
+    assert_eq!(of_size(&desk, 300, 200).right(), piece);
+
+    let _right = tear_off(
+        &mut desk,
+        &mut program,
+        &base,
+        (300, 200),
+        (20, 100),
+        (980, 400),
+    );
+
+    assert_eq!(of_size(&desk, 300, 200).origin.x, 1000 - piece);
+
+    let _in_reach = tear_off(
+        &mut desk,
+        &mut program,
+        &base,
+        (300, 200),
+        (150, 100),
+        (500, 400),
+    );
+
+    assert_eq!(of_size(&desk, 300, 200), Rect::new(350, 300, 300, 200));
+}
+
+#[test]
+fn a_torn_off_tab_opened_after_being_let_go_out_of_reach_comes_back() {
+    let (mut desk, _shell, _panel, bar) = under_a_panel();
+    let mut program = desk.enter();
+
+    let _pointer = program.seat();
+    let (manager, device) = program.clipboard();
+    let drags: XdgToplevelDragManagerV1 = program.global();
+    let base = decorated(&mut desk, &mut program, 200, 150);
+    let source = manager.create_data_source(&program.handle, ());
+
+    let drag = drags.get_xdg_toplevel_drag(&source, &program.handle, ());
+    let lies = of_size(&desk, 200, 150);
+
+    desk.point_at(lies.origin.x + 10, lies.origin.y + 10);
+    desk.press(LEFT);
+    source.offer("text/plain".to_owned());
+    source.set_actions(DndAction::Move);
+    device.start_drag(Some(&source), &base.surface, None, 0);
+    desk.talk(&mut program);
+    desk.point_at(400, 50);
+    desk.release(LEFT);
+    desk.talk(&mut program);
+
+    let torn = program.pane();
+    let _decoration = program
+        .global::<ZxdgDecorationManagerV1>()
+        .get_toplevel_decoration(&torn.toplevel, &program.handle, ());
+
+    drag.attach(&torn.toplevel, 150, 100);
+    desk.talk(&mut program);
+    program.show(&torn, 300, 200);
+    desk.talk(&mut program);
+
+    assert_eq!(of_size(&desk, 300, 200).origin.y, PANEL + bar);
+}
+
+#[test]
+fn a_torn_off_tab_dropped_into_another_windows_tabs_is_not_moved() {
+    let (mut desk, _shell, _panel, bar) = under_a_panel();
+    let mut gives = desk.enter();
+    let mut takes = desk.enter();
+
+    let _pointer = gives.seat();
+    let _takes_pointer = takes.seat();
+    let (manager, device) = gives.clipboard();
+    let _takes_clipboard = takes.clipboard();
+    let drags: XdgToplevelDragManagerV1 = gives.global();
+    let _target = decorated(&mut desk, &mut takes, 400, 300);
+    let base = decorated(&mut desk, &mut gives, 200, 150);
+    let source = manager.create_data_source(&gives.handle, ());
+
+    let drag = drags.get_xdg_toplevel_drag(&source, &gives.handle, ());
+    let base_area = of_size(&desk, 200, 150);
+    let target_area = of_size(&desk, 400, 300);
+
+    desk.point_at(base_area.origin.x + 10, base_area.origin.y + 10);
+    desk.press(LEFT);
+    source.offer("text/plain".to_owned());
+    source.set_actions(DndAction::Move);
+    device.start_drag(Some(&source), &base.surface, None, 0);
+    desk.talk(&mut gives);
+
+    let torn = decorated(&mut desk, &mut gives, 300, 200);
+
+    drag.attach(&torn.toplevel, 150, target_area.origin.y + 20);
+    desk.talk(&mut gives);
+    desk.point_at(target_area.origin.x + 10, target_area.origin.y + 10);
+    desk.talk(&mut takes);
+
+    let offer = takes.heard.dragged_in.as_ref().unwrap();
+
+    offer.accept(0, Some("text/plain".to_owned()));
+    offer.set_actions(DndAction::Move, DndAction::Move);
+    desk.talk(&mut takes);
+
+    let before = of_size(&desk, 300, 200);
+
+    assert!(before.origin.y - bar < PANEL);
+
+    desk.release(LEFT);
+    desk.talk(&mut gives);
+    desk.talk(&mut takes);
+
+    assert_eq!(of_size(&desk, 300, 200), before);
+}
+
+#[test]
+fn a_torn_off_tab_dragged_by_a_finger_is_put_back_once_the_finger_is_lifted() {
+    let (mut desk, _shell, _panel, bar) = under_a_panel();
+    let mut program = desk.is_touchable();
+
+    let _pointer = program.seat();
+    let _touch = program.touch();
+    let (manager, device) = program.clipboard();
+    let drags: XdgToplevelDragManagerV1 = program.global();
+    let base = decorated(&mut desk, &mut program, 200, 150);
+    let source = manager.create_data_source(&program.handle, ());
+
+    let drag = drags.get_xdg_toplevel_drag(&source, &program.handle, ());
+    let base_area = of_size(&desk, 200, 150);
+
+    desk.lands(2, (base_area.origin.x + 10, base_area.origin.y + 10));
+    desk.slides(2, (base_area.origin.x + 20, base_area.origin.y + 20));
+    source.offer("text/plain".to_owned());
+    source.set_actions(DndAction::Move);
+    device.start_drag(Some(&source), &base.surface, None, 0);
+    desk.talk(&mut program);
+
+    let torn = decorated(&mut desk, &mut program, 300, 200);
+
+    drag.attach(&torn.toplevel, 150, 100);
+    desk.talk(&mut program);
+    desk.slides(2, (400, 50));
+
+    assert!(of_size(&desk, 300, 200).origin.y - bar < PANEL);
+
+    desk.lifts(2);
+    desk.talk(&mut program);
+
+    assert_eq!(of_size(&desk, 300, 200).origin.y, PANEL + bar);
 }

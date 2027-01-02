@@ -1,11 +1,6 @@
-use std::{
-    fs::File,
-    io,
-    os::{fd::OwnedFd, unix::fs::FileExt},
-    thread,
-};
+use std::thread;
 
-use vde_core::{Modifiers, Picture, Pixels, Rect, Size};
+use vde_core::{Modifiers, Picture, Rect, Size};
 use vde_protocol::client::{
     vde_lookout_v1::VdeLookoutV1,
     vde_shell_v1::{self, VdeShellV1},
@@ -21,6 +16,7 @@ use wayland_client::{
 use crate::{
     Error, Result,
     hearing::{Offers, Queue},
+    icons::read_icon,
     lookout::Looking,
     summons::{Bell, Reached},
 };
@@ -570,19 +566,4 @@ fn modifiers_in(told: u32) -> Modifiers {
     .into_iter()
     .filter(|modifier| told & u32::from(modifier.bits()) != 0)
     .fold(Modifiers::NONE, Modifiers::with)
-}
-
-fn read_icon(memory: OwnedFd, size: Size) -> io::Result<Option<Picture>> {
-    const LARGEST: i32 = 512;
-
-    let within = 1..=LARGEST;
-
-    if !within.contains(&size.width) || !within.contains(&size.height) {
-        return Ok(None);
-    }
-
-    let mut pixels = Pixels::clear(size);
-
-    File::from(memory).read_exact_at(&mut pixels.bytes, 0)?;
-    Ok(Some(pixels.into()))
 }
