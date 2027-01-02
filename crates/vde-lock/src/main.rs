@@ -7,6 +7,7 @@ mod notice;
 #[cfg(test)]
 mod pictures;
 mod security_key;
+mod sleeps;
 mod switching;
 mod words;
 
@@ -24,7 +25,6 @@ use std::{
 };
 
 use jiff::ZonedDateTime;
-use parking_lot::Mutex;
 use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 use vde_config::state_file;
 use vde_core::{Chord, Key, Modifiers, Rgb, Secret};
@@ -54,6 +54,7 @@ use crate::{
     finger::Finger,
     layouts::{LAYOUTS, LayoutNews, Layouts},
     security_key::{Door, SecurityKeyWay},
+    sleeps::Sleeps,
     switching::{Stands, Switching},
 };
 
@@ -708,7 +709,7 @@ fn done() -> Result<()> {
         Err(error) => return says_why_not(&error),
     };
     let mut gate = Gate::kept()?;
-    let sleeps: Arc<Mutex<Option<Held>>> = Arc::default();
+    let sleeps: Arc<Sleeps<Held>> = Arc::default();
     let door = Door {
         keyholes: Keyholes::of_the_machine(),
         keys: SecurityKeys::of_the_system(),
@@ -718,8 +719,6 @@ fn done() -> Result<()> {
     let security_key = Arc::new(SecurityKeyWay::new(Some(door)).heeds_who_is_there());
 
     let (latch, held) = (gate.latch(), Arc::clone(&sleeps));
-    let is_locked = Arc::new(AtomicBool::new(false));
-    let is_covered = Arc::clone(&is_locked);
     let finger = Arc::new(Finger::new(Some(Fprint::of_the_system())).heeds_who_is_there());
     let switching = Arc::new(Switching::new(
         SigningIn::of_the_system(),
@@ -736,10 +735,7 @@ fn done() -> Result<()> {
             Guarded::FallsAsleep(sleep) => {
                 key_of_the_sleeper.sleeps(true);
 
-                if !is_covered.load(Ordering::Acquire) {
-                    *held.lock() = Some(sleep);
-                }
-
+                held.holds_up_until_covered(sleep);
                 latch.locks();
             }
 
@@ -757,7 +753,7 @@ fn done() -> Result<()> {
                     checker.clone(),
                     person.clone(),
                     gate.latch(),
-                    &is_locked,
+                    &sleeps,
                     &finger,
                     &security_key,
                     &switching,
@@ -769,8 +765,7 @@ fn done() -> Result<()> {
                     switching.is_covered(Instant::now());
                     finger.is_covered();
                     security_key.is_covered();
-                    is_locked.store(true, Ordering::Release);
-                    sleeps.lock().take();
+                    sleeps.are_covered();
                     thread::spawn(keyring::is_told_of_the_lock);
                     Guard::is_locked(true);
                 }
@@ -845,12 +840,12 @@ fn open_the_lock(
     checker: Checker,
     person: Person,
     latch: Latch,
-    is_locked: &Arc<AtomicBool>,
+    sleeps: &Arc<Sleeps<Held>>,
     finger: &Arc<Finger>,
     security_key: &Arc<SecurityKeyWay>,
     switching: &Arc<Switching>,
 ) {
-    let is_locked = Arc::clone(is_locked);
+    let sleeps = Arc::clone(sleeps);
     let way = Way {
         checker,
         person,
@@ -892,7 +887,7 @@ fn open_the_lock(
             process::exit(1);
         }
 
-        is_locked.store(false, Ordering::Release);
+        sleeps.are_uncovered();
         Guard::is_locked(false);
     });
 }
