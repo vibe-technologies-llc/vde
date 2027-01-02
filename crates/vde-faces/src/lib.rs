@@ -33,7 +33,7 @@ pub use crate::{
         sanitize_component, sanitize_file_name,
     },
     kind::Kind,
-    library::{Family, Library, Origin, Paths, StyleEntry, load_library},
+    library::{Duplicate, DuplicateCopy, Family, Library, Origin, Paths, StyleEntry, load_library},
     licence::{About, Embedding, EmbeddingLevel, KnownLicence, recognize_licence},
     read::{
         Axis, Face, MAX_COLLECTION_FACES, MAX_FAMILY_NAMES, MAX_FONT_BYTES,

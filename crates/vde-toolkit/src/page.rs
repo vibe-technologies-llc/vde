@@ -5584,16 +5584,23 @@ fn gaps<M>(all: &[Element<M>], measure: &Measure) -> Vec<f32> {
         .collect()
 }
 
+pub fn columns_within(width: f32, wide: f32, measure: &Measure) -> usize {
+    let between = measure.of(BETWEEN_ITEMS);
+
+    ((width + between) / (measure.of(wide) + between))
+        .floor()
+        .max(1.0) as usize
+}
+
 fn columns_of<M>(many: &Many<M>, width: f32, measure: &Measure) -> (usize, f32) {
     let between = measure.of(BETWEEN_ITEMS);
-    let columns = many.wide.map_or(1.0, |wide| {
-        ((width + between) / (measure.of(wide) + between))
-            .floor()
-            .max(1.0)
-    });
+    let count = many
+        .wide
+        .map_or(1, |wide| columns_within(width, wide, measure));
+    let columns = count as f32;
 
     (
-        columns as usize,
+        count,
         ((width - between * (columns - 1.0)) / columns).max(1.0),
     )
 }

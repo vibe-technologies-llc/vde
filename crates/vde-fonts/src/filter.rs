@@ -1,22 +1,44 @@
 use std::collections::BTreeSet;
 
-use vde_faces::{Family, Feature, Kind, Script};
+use vde_faces::{Family, Feature, Kind, Origin, Script};
 
 pub const MAX_DISPLAY_CHARS: usize = 120;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum FeatureFilter {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SidePage {
     #[default]
-    Any,
-    Variable,
-    Tag([u8; 4]),
+    All,
+    InstalledByYou,
+    TurnedOff,
+    Duplicates,
+    Kind(Kind),
+}
+
+impl SidePage {
+    pub fn key(self) -> String {
+        match self {
+            Self::All => "all".to_owned(),
+            Self::InstalledByYou => "user".to_owned(),
+            Self::TurnedOff => "off".to_owned(),
+            Self::Duplicates => "duplicates".to_owned(),
+            Self::Kind(kind) => format!("kind:{kind:?}"),
+        }
+    }
+
+    pub const fn kind(self) -> Option<Kind> {
+        match self {
+            Self::Kind(kind) => Some(kind),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Filters {
-    pub kind: Option<Kind>,
+    pub page: SidePage,
     pub script: Option<Script>,
-    pub feature: FeatureFilter,
+    pub variable_only: bool,
+    pub feature: Option<[u8; 4]>,
     pub query: String,
 }
 
@@ -27,11 +49,8 @@ pub struct Filtered {
 }
 
 impl Filters {
-    pub fn is_empty(&self) -> bool {
-        self.kind.is_none()
-            && self.script.is_none()
-            && self.feature == FeatureFilter::Any
-            && self.query.trim().is_empty()
+    pub fn has_show_only(&self) -> bool {
+        self.script.is_some() || self.variable_only || self.feature.is_some()
     }
 
     pub fn apply(&self, families: &[Family], sample: &str) -> Filtered {
@@ -56,10 +75,26 @@ impl Filters {
     }
 
     fn matches_metadata(&self, family: &Family, needle: &str) -> bool {
-        if let Some(kind) = self.kind
-            && family.kind != kind
-        {
-            return false;
+        match self.page {
+            SidePage::All | SidePage::Duplicates => {}
+
+            SidePage::InstalledByYou => {
+                if family.origin != Origin::User {
+                    return false;
+                }
+            }
+
+            SidePage::TurnedOff => {
+                if !family.is_disabled() {
+                    return false;
+                }
+            }
+
+            SidePage::Kind(kind) => {
+                if family.kind != kind {
+                    return false;
+                }
+            }
         }
 
         if let Some(script) = self.script
@@ -68,20 +103,14 @@ impl Filters {
             return false;
         }
 
-        match self.feature {
-            FeatureFilter::Any => {}
+        if self.variable_only && !family.is_variable {
+            return false;
+        }
 
-            FeatureFilter::Variable => {
-                if !family.is_variable {
-                    return false;
-                }
-            }
-
-            FeatureFilter::Tag(tag) => {
-                if !family.features.iter().any(|feature| feature.tag == tag) {
-                    return false;
-                }
-            }
+        if let Some(tag) = self.feature
+            && !family.features.iter().any(|feature| feature.tag == tag)
+        {
+            return false;
         }
 
         if !needle.is_empty() {
@@ -126,6 +155,26 @@ pub fn available_features(families: &[Family]) -> Vec<Feature> {
 
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+pub fn missing_letters_in(families: &[Family], indices: &[usize], sample: &str) -> Vec<char> {
+    let mut found = Vec::new();
+
+    for ch in sample.chars() {
+        if ch.is_whitespace() || found.contains(&ch) {
+            continue;
+        }
+
+        if indices
+            .iter()
+            .filter_map(|index| families.get(*index))
+            .any(|family| !family.codepoints.contains(ch))
+        {
+            found.push(ch);
+        }
+    }
+
+    found
 }
 
 pub fn sanitize_text(raw: &str, max_chars: usize) -> String {

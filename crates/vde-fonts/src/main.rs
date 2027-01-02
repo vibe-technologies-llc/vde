@@ -3,8 +3,10 @@ mod error;
 mod filter;
 mod install;
 mod kept;
+mod menu;
 #[cfg(test)]
 mod pictures;
+mod preview;
 #[cfg(test)]
 mod tests;
 mod view;

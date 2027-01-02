@@ -1,5 +1,6 @@
 use std::{
     collections::HashSet,
+    fs,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -10,18 +11,19 @@ use std::{
 
 use vde_faces::{
     CandidateStatus, ConflictChoice, Error as FacesError, Family, InstallOutcome, InstallPlan,
-    Paths, install_for_user, load_library, prepare_install, remove_user_font, sanitize_component,
-    sanitize_file_name, set_family_names_disabled,
+    Paths, install_for_user, load_library, prepare_install, sanitize_component, sanitize_file_name,
+    set_family_names_disabled,
 };
 use vde_toolkit::Post;
 use vde_work::{
-    FontClash, FontFileOutcome, FontFileTrouble, FontToInstall, FontToRemove, FontsErrand,
-    FontsTrouble, SYSTEM_FONTS_ROOT,
+    Bin, Binned, FontClash, FontFileOutcome, FontFileTrouble, FontToInstall, FontToRemove,
+    FontsErrand, FontsTrouble, SYSTEM_FONTS_ROOT,
 };
 
 use crate::{
-    app::{InstallReport, Message, SystemFontsRunner, WorkerEvent},
+    app::{InstallReport, Message, Removed, SystemFontsRunner, WorkerEvent},
     install::InstallScope,
+    preview::Previews,
     words,
 };
 
@@ -116,7 +118,10 @@ pub fn spawn_inspect(
 
         match result {
             Ok(plan) => {
-                post.send(Message::Worker(WorkerEvent::Inspected(Box::new(plan))));
+                post.send(Message::Worker(WorkerEvent::Inspected {
+                    previews: Previews::of(&plan),
+                    plan: Box::new(plan),
+                }));
             }
 
             Err(error) => {
@@ -328,28 +333,59 @@ pub fn spawn_set_disabled(
     });
 }
 
-pub fn spawn_remove_family(
+pub fn spawn_trash_user_files(
     paths: Paths,
     family_name: String,
     files: Vec<PathBuf>,
     also_removed: Vec<String>,
+    is_one_copy: bool,
     post: Post<Message>,
 ) {
     thread::spawn(move || {
+        let mut binned = Vec::new();
         let mut failure: Option<String> = None;
 
-        for file in files {
-            if let Err(error) = remove_user_font(&file, &paths.user_fonts_dir, &paths.trash_dir) {
-                failure = Some(reason_words(&error).to_owned());
+        match trash_user_files(&files, &paths.user_fonts_dir, &paths.trash_dir) {
+            Ok(taken) => binned = taken,
+            Err(reason) => failure = Some(reason),
+        }
+
+        post.send(Message::Worker(WorkerEvent::Removed(Removed {
+            family: family_name,
+            also_removed,
+            files,
+            is_one_copy,
+            binned,
+            is_system: false,
+            outcome: match failure {
+                None => Ok(()),
+                Some(reason) => Err(reason),
+            },
+        })));
+    });
+}
+
+pub fn spawn_restore_trashed(
+    paths: Paths,
+    family_name: String,
+    binned: Vec<Binned>,
+    previous_families: Vec<Family>,
+    post: Post<Message>,
+) {
+    thread::spawn(move || {
+        let bin = Bin::at(paths.trash_dir);
+        let mut failure: Option<String> = None;
+
+        for item in &binned {
+            if bin.put_back(item).is_err() {
+                failure = Some(words::reason_unwritable().to_owned());
                 break;
             }
         }
 
-        post.send(Message::Worker(WorkerEvent::Removed {
+        post.send(Message::Worker(WorkerEvent::Restored {
             family: family_name,
-            also_removed,
-            is_system: false,
-            dismissed: false,
+            families: previous_families,
             outcome: match failure {
                 None => Ok(()),
                 Some(reason) => Err(reason),
@@ -362,7 +398,9 @@ pub fn spawn_remove_system_family(
     system_runner: SystemFontsRunner,
     family_name: String,
     files: Vec<FontToRemove>,
+    removed_paths: Vec<PathBuf>,
     also_removed: Vec<String>,
+    is_one_copy: bool,
     post: Post<Message>,
 ) {
     thread::spawn(move || match system_runner(&FontsErrand::Remove(files)) {
@@ -375,36 +413,75 @@ pub fn spawn_remove_system_family(
                 FontFileOutcome::Installed { .. } | FontFileOutcome::Removed { .. } => None,
             });
 
-            post.send(Message::Worker(WorkerEvent::Removed {
+            post.send(Message::Worker(WorkerEvent::Removed(Removed {
                 family: family_name,
                 also_removed,
+                files: removed_paths,
+                is_one_copy,
+                binned: Vec::new(),
                 is_system: true,
-                dismissed: false,
                 outcome: match failure {
                     None => Ok(()),
                     Some(reason) => Err(reason),
                 },
-            }));
+            })));
         }
 
         Err(FontsTrouble::Dismissed) => {
-            post.send(Message::Worker(WorkerEvent::Removed {
-                family: family_name,
-                also_removed,
-                is_system: true,
-                dismissed: true,
-                outcome: Ok(()),
-            }));
+            post.send(Message::Worker(WorkerEvent::RemovalDismissed));
         }
 
         Err(trouble) => {
-            post.send(Message::Worker(WorkerEvent::Removed {
+            post.send(Message::Worker(WorkerEvent::Removed(Removed {
                 family: family_name,
                 also_removed,
+                files: removed_paths,
+                is_one_copy,
+                binned: Vec::new(),
                 is_system: true,
-                dismissed: false,
                 outcome: Err(fonts_trouble_words(&trouble).to_owned()),
-            }));
+            })));
         }
     });
+}
+
+fn trash_user_files(
+    files: &[PathBuf],
+    user_fonts_dir: &Path,
+    trash_dir: &Path,
+) -> Result<Vec<Binned>, String> {
+    let canonical_root = user_fonts_dir
+        .canonicalize()
+        .map_err(|_| words::reason_unreadable().to_owned())?;
+    let bin = Bin::at(trash_dir.to_path_buf());
+
+    bin.prepare()
+        .map_err(|_| words::reason_trash_failed().to_owned())?;
+
+    let mut taken = Vec::with_capacity(files.len());
+
+    for file in files {
+        let canonical_file = file
+            .canonicalize()
+            .map_err(|_| words::reason_unreadable().to_owned())?;
+
+        if !canonical_file.starts_with(&canonical_root) {
+            return Err(words::reason_system_font().to_owned());
+        }
+
+        let binned = bin
+            .take(&canonical_file)
+            .map_err(|_| words::reason_trash_failed().to_owned())?;
+
+        if let Some(parent) = canonical_file.parent()
+            && parent != canonical_root
+            && parent.starts_with(&canonical_root)
+        {
+            let _ = fs::remove_dir(parent);
+        }
+
+        taken.push(binned);
+    }
+
+    Ok(taken)
 }

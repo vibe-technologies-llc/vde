@@ -109,6 +109,7 @@ pub use crate::{
     news::{Act, Art, Caption, Cut, Level, Lies, Lift, Lifting, News, Pile, Reply, Weight},
     offscreen::{BESIDE_WHAT_IS_RAISED, Film, Offscreen, Walked},
     own::{Neighbour, OwnAsked, OwnSettings, Rows},
+    page::columns_within,
     picking::{Carried, Chosen, Gives, Pick, Picks, TypedAhead},
     plane::{Plane, PlaneFit, PlaneMoved, PlaneSpan},
     plea::{Plea, spaced},

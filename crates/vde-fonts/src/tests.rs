@@ -16,7 +16,7 @@ use vde_faces::{
     Origin, Paths, Script, Slant, StyleEntry, install_for_user,
 };
 use vde_toolkit::{
-    Offscreen, Wish,
+    Offscreen, OwnAsked, Wish,
     config::Settings,
     widgets::{Measure, Shape},
 };
@@ -24,9 +24,10 @@ use vde_work::{FontClash, FontFileOutcome, FontFileTrouble, FontsErrand, FontsTr
 
 use crate::{
     app::{FontsApp, InstallReport, Message, WorkerEvent, sentence_case_unicode_name},
-    filter::{FeatureFilter, MAX_DISPLAY_CHARS, safe_http_url, sanitize_text},
+    filter::{MAX_DISPLAY_CHARS, SidePage, safe_http_url, sanitize_text},
     install::{InstallDialog, InstallScope},
     kept::{Kept, KeptSaver, Tab},
+    preview::Previews,
     worker::build_system_install_items,
 };
 
@@ -181,10 +182,13 @@ fn make_variable_family(name: &str) -> Family {
 }
 
 fn offscreen_with(app: FontsApp) -> Offscreen<FontsApp> {
-    let settings = Settings::default();
+    offscreen_with_settings(app, Settings::default())
+}
+
+fn offscreen_with_settings(app: FontsApp, settings: Settings) -> Offscreen<FontsApp> {
     let mut window = Offscreen::of(app, &settings, Measure::like(1.0, 8.0, 16.0));
 
-    window.is_sized(1000, 660);
+    window.is_sized(1060, 760);
     window
 }
 
@@ -219,7 +223,7 @@ fn filters_kinds_scripts_features_search_and_missing_letters() {
     assert_eq!(window.app().filtered.matching.len(), 3);
     assert_eq!(window.app().filtered.missing.len(), 0);
 
-    window.says(Message::SetKind(Some(Kind::Serif)));
+    window.says(Message::SelectPage(SidePage::Kind(Kind::Serif)));
 
     assert_eq!(window.app().filtered.matching.len(), 1);
     assert_eq!(
@@ -231,6 +235,15 @@ fn filters_kinds_scripts_features_search_and_missing_letters() {
 
     assert_eq!(window.app().filtered.matching.len(), 3);
 
+    window.says(Message::SelectPage(SidePage::InstalledByYou));
+
+    assert_eq!(window.app().filtered.matching.len(), 1);
+    assert_eq!(
+        window.app().families[window.app().filtered.matching[0]].name,
+        "Roboto Flex"
+    );
+
+    window.says(Message::SelectPage(SidePage::All));
     window.says(Message::SetScript(Some(Script::Japanese)));
 
     assert_eq!(window.app().filtered.matching.len(), 1);
@@ -240,13 +253,18 @@ fn filters_kinds_scripts_features_search_and_missing_letters() {
     );
 
     window.says(Message::ClearFilters);
-    window.says(Message::SetFeature(FeatureFilter::Variable));
+    window.says(Message::ToggleVariableOnly);
 
     assert_eq!(window.app().filtered.matching.len(), 1);
     assert_eq!(
         window.app().families[window.app().filtered.matching[0]].name,
         "Roboto Flex"
     );
+
+    window.says(Message::ClearFilters);
+    window.says(Message::ToggleVariableOnly);
+
+    assert_eq!(window.app().filtered.matching.len(), 1);
 
     window.says(Message::ClearFilters);
     window.says(Message::SearchedFonts("garamond".to_owned()));
@@ -298,7 +316,7 @@ fn open_tabs_pin_unpin_letters_search_navigation_and_copy() {
     window.says(Message::ToggleOpen("Roboto Flex".to_owned()));
 
     assert_eq!(window.app().kept.opened.as_deref(), Some("Roboto Flex"));
-    assert_eq!(window.app().kept.tab, Tab::Try);
+    assert_eq!(window.app().kept.tab, Tab::Styles);
 
     window.says(Message::SelectTab(Tab::Letters));
 
@@ -335,7 +353,7 @@ fn open_tabs_pin_unpin_letters_search_navigation_and_copy() {
 
     assert_eq!(
         window.app().selected_letter,
-        1 + window.app().letter_columns
+        1 + window.app().letter_columns.get()
     );
 
     window.types(&KeyEvent::pressed(Key::Home, Modifiers::NONE));
@@ -346,11 +364,11 @@ fn open_tabs_pin_unpin_letters_search_navigation_and_copy() {
 
     let _ = window.wishes();
 
-    window.says(Message::CopyLetter);
+    window.says(Message::ClickLetter(0));
 
     assert!(window.wishes().contains(&Wish::Copy("ğ".to_owned())));
 
-    window.says(Message::CopyLetterCode);
+    window.says(Message::CopyLetterCodeAt(0));
 
     assert!(window.wishes().contains(&Wish::Copy("U+011F".to_owned())));
 
@@ -370,7 +388,7 @@ fn axes_and_features_reach_the_drawing() {
 
     let mut app = FontsApp::with_paths(paths, Kept::default(), Some(dir.join("state")));
 
-    app.installed_families.insert("Roboto Flex".to_owned());
+    Rc::make_mut(&mut app.installed_families).insert("Roboto Flex".to_owned());
     app.set_families(vec![make_variable_family("Roboto Flex")]);
 
     let mut window = offscreen_with(app);
@@ -381,15 +399,19 @@ fn axes_and_features_reach_the_drawing() {
     window.says(Message::ToggleFeature(*b"pnum"));
     window.says(Message::ToggleMoreAxes);
 
+    let _ = window.shapes();
+
+    window.waits(Duration::from_secs(1));
+
     assert!(window.app().show_all_axes);
     assert!(window.app().axes_are_modified());
 
     let shapes = window.shapes();
     let sample = shapes.iter().find_map(|shape| match shape {
-        Shape::Sample(sample) => Some(sample),
+        Shape::Sample(sample) if !sample.axes.is_empty() => Some(sample),
         _ => None,
     });
-    let sample = sample.expect("opened font should draw a Sample shape");
+    let sample = sample.expect("opened font should draw a Sample shape with axes");
 
     assert!(
         sample
@@ -569,7 +591,7 @@ fn load_and_install_failures_are_reported_and_not_swallowed() {
 }
 
 #[test]
-fn install_replace_keep_both_and_broken() {
+fn install_replace_keep_both_tick_and_broken() {
     let dir = std::env::temp_dir().join(format!("vde-fonts-inst-{}", std::process::id()));
     let paths = test_paths(&dir);
     let existing_dir = paths.user_fonts_dir.join("Lamplight Serif");
@@ -637,7 +659,13 @@ fn install_replace_keep_both_and_broken() {
 
     assert_eq!(dialog.install_count(), 2);
 
-    dialog.choices[1] = ConflictChoice::KeepBoth;
+    dialog.toggle_candidate(0);
+
+    assert_eq!(dialog.install_count(), 1);
+    assert_eq!(dialog.filtered_for_install().0.candidates.len(), 2);
+
+    dialog.toggle_candidate(0);
+    dialog.set_choice(1, ConflictChoice::KeepBoth);
 
     assert_eq!(dialog.install_count(), 2);
 
@@ -684,8 +712,10 @@ fn install_replace_keep_both_and_broken() {
 }
 
 #[test]
-fn turning_off_on_collection_removal_and_vde_font_protection() {
+fn turning_off_on_collection_trash_undo_and_vde_font_protection() {
     let dir = std::env::temp_dir().join(format!("vde-fonts-off-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+
     let paths = test_paths(&dir);
     let user_collection = paths.user_fonts_dir.join("Harbor/Harbor.ttc");
     let protected_user = paths.user_fonts_dir.join("Inter/Inter.ttf");
@@ -695,7 +725,7 @@ fn turning_off_on_collection_removal_and_vde_font_protection() {
     fs::write(&user_collection, b"collection-bytes").unwrap();
     fs::write(&protected_user, b"protected-bytes").unwrap();
 
-    let mut app = FontsApp::with_paths(paths.clone(), Kept::default(), Some(dir.join("state")));
+    let mut app = FontsApp::with_paths(paths, Kept::default(), Some(dir.join("state")));
 
     app.set_families(vec![
         make_family(
@@ -718,7 +748,11 @@ fn turning_off_on_collection_removal_and_vde_font_protection() {
         ),
     ]);
 
-    let mut window = offscreen_with(app);
+    let mut settings = Settings::default();
+
+    settings.text.font = Some("Inter".to_owned());
+
+    let mut window = offscreen_with_settings(app, settings);
 
     let shared = window
         .app()
@@ -741,28 +775,44 @@ fn turning_off_on_collection_removal_and_vde_font_protection() {
     );
 
     window.says(Message::ToggleAvailable("Harbor Sans".to_owned()));
-    std::thread::sleep(Duration::from_millis(100));
+    wait_for_worker(&mut window, |app| {
+        app.family_by_name("Harbor Sans")
+            .is_some_and(Family::is_disabled)
+    });
+
+    assert_eq!(window.app().disabled_count, 1);
+
+    window.says(Message::AskRemove("Harbor Sans".to_owned()));
+    std::thread::sleep(Duration::from_millis(80));
     window.hears_what_is_posted();
 
     assert!(
-        window
-            .app()
-            .family_by_name("Harbor Sans")
-            .unwrap()
-            .is_disabled()
+        user_collection.exists(),
+        "a file shared with another font goes only after a question"
     );
-    assert_eq!(window.app().disabled_count, 1);
 
     window.says(Message::ConfirmRemove("Harbor Sans".to_owned()));
-    std::thread::sleep(Duration::from_millis(100));
-    window.hears_what_is_posted();
+    wait_for_worker(&mut window, |app| {
+        app.family_by_name("Harbor Sans").is_none()
+    });
 
     assert!(
         !user_collection.exists(),
-        "collection should be moved to trash"
+        "what was confirmed goes to the trash"
     );
-    assert!(window.app().family_by_name("Harbor Sans").is_none());
     assert!(window.app().family_by_name("Harbor Serif").is_none());
+    assert!(window.app().undo_trash.is_some());
+
+    window.says(Message::UndoTrash);
+    wait_for_worker(&mut window, |app| {
+        app.family_by_name("Harbor Sans").is_some()
+    });
+
+    assert!(
+        user_collection.exists(),
+        "undo should restore trashed collection file"
+    );
+    assert!(window.app().family_by_name("Harbor Serif").is_some());
 
     drop(window);
 
@@ -796,6 +846,8 @@ fn kept_state_round_trip_debounced_saver_and_unreadable_fallback() {
     }
 
     assert_eq!(Kept::load_from(&state_file), kept);
+    assert_eq!(Tab::from_key("try"), Some(Tab::Styles));
+    assert_eq!(Tab::from_key("about"), Some(Tab::Details));
 
     fs::write(&state_file, "corrupt garbage\nwithout header").unwrap();
 
@@ -839,26 +891,33 @@ fn language_follows_session_and_pressable_controls_have_names() {
 
     assert_eq!(app.language, vde_words::spoken().code());
 
-    app.installed_families.insert("Roboto Flex".to_owned());
+    Rc::make_mut(&mut app.installed_families).insert("Roboto Flex".to_owned());
     app.set_families(vec![make_variable_family("Roboto Flex")]);
 
     let mut window = offscreen_with(app);
 
     window.says(Message::ToggleOpen("Roboto Flex".to_owned()));
 
-    assert!(window.lies_where("toolbar").is_some());
-    assert!(window.lies_where("filter-bar").is_some());
+    assert!(window.lies_where("side-ground").is_some());
     assert!(window.lies_where("opened-card-Roboto Flex").is_some());
-    assert!(window.lies_at("Compare with this").is_some());
-    assert!(window.lies_at("More actions").is_some());
-    assert!(window.lies_at("Collapse").is_some());
+    assert!(window.lies_where("opened-pin-Roboto Flex").is_some());
+    assert!(window.lies_where("opened-collapse-Roboto Flex").is_some());
+
+    window.says(Message::Own(OwnAsked::Open));
+
+    assert!(window.app().own.is_in_front());
+    assert!(window.lies_where("opened-card-Roboto Flex").is_none());
+
+    window.types(&KeyEvent::pressed(Key::Escape, Modifiers::NONE));
+
+    assert!(!window.app().own.is_in_front());
 
     drop(window);
 
     let _ = fs::remove_dir_all(&dir);
 }
 
-fn minimal_face(family: &str, version: &str) -> Face {
+pub fn minimal_face(family: &str, version: &str) -> Face {
     Face {
         index: 0,
         family: family.to_owned(),
@@ -944,7 +1003,10 @@ fn install_choice_defaults_to_only_me_and_switches_to_everyone() {
         }],
     };
 
-    window.says(Message::Worker(WorkerEvent::Inspected(Box::new(plan))));
+    window.says(Message::Worker(WorkerEvent::Inspected {
+        plan: Box::new(plan),
+        previews: Previews::default(),
+    }));
 
     assert_eq!(
         window.app().install_dialog.as_ref().unwrap().scope,
@@ -1005,7 +1067,10 @@ fn refused_password_leaves_install_leaf_open_with_everything_as_it_was() {
         ],
     };
 
-    window.says(Message::Worker(WorkerEvent::Inspected(Box::new(plan))));
+    window.says(Message::Worker(WorkerEvent::Inspected {
+        plan: Box::new(plan),
+        previews: Previews::default(),
+    }));
     window.says(Message::SetInstallScope(InstallScope::Everyone));
     window.says(Message::SetInstallChoice(1, ConflictChoice::KeepBoth));
 
@@ -1099,7 +1164,10 @@ fn one_of_three_files_failing_reports_that_file_and_reason() {
         ],
     };
 
-    window.says(Message::Worker(WorkerEvent::Inspected(Box::new(plan))));
+    window.says(Message::Worker(WorkerEvent::Inspected {
+        plan: Box::new(plan),
+        previews: Previews::default(),
+    }));
     window.says(Message::SetInstallScope(InstallScope::Everyone));
 
     let _ = window.wishes();
@@ -1205,6 +1273,63 @@ fn removing_everyone_font_uses_helper_while_packaged_font_is_refused() {
 
     assert!(!canonical_harbor.exists());
     assert!(window.app().family_by_name("Harbor Sans").is_none());
+
+    drop(window);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn duplicates_page_lists_duplicates_and_trashes_user_copy_with_undo() {
+    let dir = std::env::temp_dir().join(format!("vde-fonts-dups-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+
+    let paths = test_paths(&dir);
+    let user_copy = paths.user_fonts_dir.join("FiraCode-Regular.ttf");
+
+    fs::write(&user_copy, fake_ttf_bytes(b"fira-user")).unwrap();
+
+    let mut family = make_family(
+        "Fira Code",
+        Kind::Monospace,
+        Origin::System,
+        PathBuf::from("/usr/share/fonts/fira-code/FiraCode-Regular.ttf"),
+    );
+
+    family.styles[0].postscript_name = "FiraCode-Regular".to_owned();
+    family.styles[0].about.version = Some("6.002".to_owned());
+
+    let mut second = family.styles[0].clone();
+
+    second.path = user_copy.clone();
+    second.origin = Origin::User;
+    family.styles.push(second);
+
+    let mut app = FontsApp::with_paths(paths, Kept::default(), Some(dir.join("state")));
+
+    app.set_families(vec![family]);
+
+    let mut window = offscreen_with(app);
+
+    assert_eq!(window.app().duplicates.len(), 1);
+
+    window.says(Message::SelectPage(SidePage::Duplicates));
+
+    let shown = all_texts(&window);
+
+    assert!(shown.iter().any(|text| text == "Duplicates"));
+    assert!(shown.iter().any(|text| text == "Version 6.002"));
+
+    window.says(Message::RemoveDuplicateCopy(0, 1));
+    wait_for_worker(&mut window, |app| app.duplicates.is_empty());
+
+    assert!(!user_copy.exists());
+    assert!(window.app().undo_trash.is_some());
+
+    window.says(Message::UndoTrash);
+    wait_for_worker(&mut window, |app| app.duplicates.len() == 1);
+
+    assert!(user_copy.exists());
 
     drop(window);
 

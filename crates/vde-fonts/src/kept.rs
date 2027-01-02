@@ -16,41 +16,45 @@ use crate::error::{Error, Result};
 const FIRST_LINE: &str = "vde-fonts\t1";
 const STATE_NAME: &str = "fonts";
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
-pub const DEFAULT_SIZE: u32 = 36;
+pub const DEFAULT_SIZE: u32 = 32;
 pub const MIN_SIZE: u32 = 12;
 pub const MAX_SIZE: u32 = 144;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
-    Try,
+    Styles,
     Letters,
-    About,
+    Features,
+    Details,
 }
 
 impl Tab {
     pub const fn key(self) -> &'static str {
         match self {
-            Self::Try => "try",
+            Self::Styles => "styles",
             Self::Letters => "letters",
-            Self::About => "about",
+            Self::Features => "features",
+            Self::Details => "details",
         }
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
         match key {
-            "try" => Some(Self::Try),
+            "styles" | "try" => Some(Self::Styles),
             "letters" => Some(Self::Letters),
-            "about" => Some(Self::About),
+            "features" => Some(Self::Features),
+            "details" | "about" => Some(Self::Details),
             _ => None,
         }
     }
 
     pub const fn index(self) -> usize {
         match self {
-            Self::Try => 0,
+            Self::Styles => 0,
             Self::Letters => 1,
-            Self::About => 2,
+            Self::Features => 2,
+            Self::Details => 3,
         }
     }
 }
@@ -70,7 +74,7 @@ impl Default for Kept {
             sample: crate::words::default_sample().to_owned(),
             size: DEFAULT_SIZE,
             opened: None,
-            tab: Tab::Try,
+            tab: Tab::Styles,
             pinned: None,
         }
     }

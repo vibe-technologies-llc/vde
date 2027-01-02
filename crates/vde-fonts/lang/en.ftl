@@ -1,22 +1,29 @@
 fonts = Fonts
-install-ellipsis = Install…
+fonts-about = Browse, inspect, and install fonts on this computer.
+install-fonts-ellipsis = Install fonts…
 sample-placeholder = Type your own words
-default-sample = Boats leave at dawn, 05:48
+default-sample = Harbour lights at 21:45
+every-font-shows-this-text = Every font shows this text
 size-label = Sample size
-all-kinds = All kinds
-any-language = Any language
-any-feature = Any feature
-feature-variable = Variable
+all-fonts = All fonts
+installed-by-you = Installed by you
+turned-off = Turned off
+duplicates = Duplicates
+duplicates-subtitle = Apps may show either one
+kind-heading = Kind
+show-only = Show only
+language-label = Language
+features-label = Features
+variable-fonts = Variable fonts
+any = Any
 search-fonts = Search fonts
-compare-with-this = Compare with this
-stays-here = Stays here
-unpin = Stop comparing
-more-actions = More actions
+pin-to-top = Pin to top
+unpin = Unpin
 collapse = Collapse
-tab-try = Try
+tab-styles = Styles
 tab-letters = Letters
-tab-about = About
-axes = Axes
+tab-features = Features
+tab-details = Details
 reset = Reset
 more-axes =
     { $count ->
@@ -24,9 +31,8 @@ more-axes =
        *[other] { $count } more axes
     }
 fewer-axes = Fewer axes
-features = Features
-ready-styles = Ready styles
 no-axes-or-features = This font has no variable axes or optional features.
+no-features = This font has no optional OpenType features.
 copy-code = Copy code
 search-letters =
     { $count ->
@@ -34,15 +40,22 @@ search-letters =
        *[other] Search { $count } letters
     }
 no-letters-found = No letters match “{ $query }”.
-letter-code-and-block = U+{ $code } · { $block }
-made-by = Made by
+letter-hint-sub = U+{ $code } · Click to copy
+copied-letter = Copied “{ $letter }” (U+{ $code })
+copied-letter-code = Copied U+{ $code }
+designer = Designer
 version = Version
+in-documents = In documents
+embed-installable = May be embedded
+embed-editable = May be embedded and edited
+embed-preview-print = Preview and print only
+embed-restricted = May not be embedded
+languages = Languages
 installed-for = Installed for
 only-me = Only me
 only-me-since = Only me, since { $date }
 everyone = Everyone
 file = File
-scripts = Scripts
 available-in-apps = Available in apps
 available-in-apps-about = Turned off, it stays installed but no app offers it
 turned-off-by-other = Turned off by another fontconfig rule and cannot be changed here.
@@ -65,51 +78,48 @@ style-count =
        *[other] { $count } styles
     }
 variable = Variable
-turned-off = Turned off
-has-no-letters = Has no letters for these words
-fonts-without-letters =
-    { $count ->
-        [one] 1 font without these letters
-       *[other] { $count } fonts without these letters
-    }
+without-all-letters = Without all of these letters
+missing-letter-shown = { $letters } is shown as a box
+missing-letters-shown = { $letters } are shown as boxes
+missing-many-shown = Missing letters are shown as boxes
 no-results = No results
 no-font-called = No font is called “{ $query }”.
 no-kind-font-called = No { $kind } font is called “{ $query }”.
 no-fonts-match-filters = No installed font matches these filters.
+no-turned-off = No turned-off fonts
+no-turned-off-about = Fonts you turn off appear here.
+no-user-fonts = No fonts installed by you
+no-user-fonts-about = Install font files or ZIP archives to add them here.
+no-duplicates = No duplicates
+no-duplicates-about = Every installed font appears only once.
+same-version-twice = Same version twice
+two-versions = Two versions
+multiple-versions = Multiple versions
+version-number = Version { $version }
+in-use = In use
+in-use-installed-by-you = In use, installed by you
+installed-by-you-date = Installed by you, { $date }
+installed-for-everyone = Installed for everyone
+part-of-system = Part of the system, cannot be removed
 show-all-kinds = Show all kinds
 clear-filters = Clear filters
-footer-all =
-    { $count ->
-        [one] 1 font
-       *[other] { $count } fonts
+install-dialog-title = Install fonts
+install-summary =
+    { $font-count ->
+        [one] 1 font inside, { $chosen } will be installed
+       *[other] { $font-count } fonts inside, { $chosen } will be installed
     }
-footer-with-off =
-    { $count ->
-        [one] 1 font, { $off-count } turned off
-       *[other] { $count } fonts, { $off-count } turned off
-    }
-footer-matching =
-    { $total-count ->
-        [one] { $have-count } of 1 font has these letters
-       *[other] { $have-count } of { $total-count } fonts have these letters
-    }
-install-title =
+install-for-only-me = Only for you
+install-for-everyone = For everyone
+install-action =
     { $count ->
         [one] Install 1 font
        *[other] Install { $count } fonts
     }
-install-from = From { $name }
-install-for = Install for
-install-action =
-    { $count ->
-        [one] Install 1
-       *[other] Install { $count }
-    }
 install-new = New
-install-same-version = Already installed as { $version }
-install-other-version = Already installed as { $installed }, this is { $incoming }
+install-replaces = Version { $incoming } replaces { $installed }
 install-already-installed = Already installed
-install-broken = The file is broken and is left out
+install-damaged = Damaged, cannot be installed
 install-unsupported = This font format cannot be installed here
 install-too-large = The file is too large to install
 install-replace = Replace
@@ -134,6 +144,7 @@ inspect-failed = Could not read { $name }: { $reason }
 load-failed = Could not load installed fonts.
 disable-failed = Could not change whether { $name } is available: { $reason }
 remove-failed = Could not remove { $name }: { $reason }
+restore-failed = Could not restore { $name }: { $reason }
 reason-unreadable = The file could not be read.
 reason-unwritable = The font folder could not be written to.
 reason-not-a-font = The file is not a supported font.
@@ -153,21 +164,23 @@ reason-too-many-files = Too many font files were chosen at once.
 reason-total-too-large = The chosen font files are too large together.
 choose-fonts = Choose fonts to install
 font-files = Font files and ZIP archives
+remove = Remove
 remove-font = Remove…
+move-to-trash = Move to trash
 remove-system-about = Installed with the system and cannot be removed here.
 remove-question = Remove { $name }?
-remove-about = Its files will be moved to the trash. Apps that already opened it keep using it until they restart.
 remove-about-collection = Its files will be moved to the trash. This also removes { $others }, which share the same font collection file.
 remove-confirm = Move to trash
 removed-notice = Moved { $name } to the trash
+restored-notice = Restored { $name }
 remove-system-question-about = Its files will be removed for everyone on this computer. Apps that already opened it keep using it until they restart.
 remove-system-question-about-collection = Its files will be removed for everyone on this computer. This also removes { $others }, which share the same font collection file.
 remove-system-confirm = Remove
 removed-system-notice = Removed { $name }
-show-in-folder = Show in folder
-copy-family-name = Copy family name
+show-in-files = Show in Files
+copy-name = Copy name
 turn-off-font = Turn off
 turn-on-font = Turn on
-loading-fonts = Loading fonts…
 link-blocked = Only http and https links can be opened.
+text-heading = Text
 close = Close

@@ -2981,21 +2981,30 @@ changed (`Between`): they are rows of the page and are scrolled with it, and no 
 **`vde-faces` knows every installed font without a window.** It shares fontconfig discovery with `vde-text`, reads font
 tables with `skrifa` and `read-fonts`, classifies kinds from PANOSE, `OS/2.sFamilyClass` and `post.isFixedPitch` (with a
 small named table as last resort and `Other` where nothing says it), detects scripts against in-use letter sets, lists
-variable axes (including hidden ones), named styles and user-selectable OpenType features, and resolves Unicode letter
-names and blocks (`unicode_names2`, `unicode-blocks`). Results are kept in a versioned snapshot validated as untrusted
-input, targeting under 5 ms for text coverage across 500 families. Untrusted font files and ZIP archives are inspected
-inside a confined `vde-apart` process (`vde-packing` for ZIPs) with bounded sizes and overlapping-table rejection; user
-installs write atomically into `$XDG_DATA_HOME/fonts/<family>/` with per-file outcomes, trash replaced or removed user
-files via `vde-work::Bin`, and turning fonts off writes `$XDG_CONFIG_HOME/fontconfig/conf.d/90-vde-disabled.conf` with
-`<selectfont><rejectfont>` (which `vde-text` also heeds while keeping a fallback so VDE is never left without letters,
-and `vde-faces` tells our own rule apart from another's via `Off::ByUs` and `Off::ByOtherRule`).
+variable axes (including hidden ones), named styles and user-selectable OpenType features, resolves Unicode letter names
+and blocks (`unicode_names2`, `unicode-blocks`), and finds duplicate font files sharing a PostScript name across folders
+(`Library::duplicates`, marking the copy fontconfig selects first as in use while ignoring faces inside one collection
+file). Results are kept in a versioned snapshot validated as untrusted input, targeting under 5 ms for text coverage
+across 500 families. Untrusted font files and ZIP archives are inspected inside a confined `vde-apart` process
+(`vde-packing` for ZIPs) with bounded sizes and overlapping-table rejection; user installs write atomically into
+`$XDG_DATA_HOME/fonts/<family>/` with per-file outcomes, trash replaced or removed user files via `vde-work::Bin`, and
+turning fonts off writes `$XDG_CONFIG_HOME/fontconfig/conf.d/90-vde-disabled.conf` with `<selectfont><rejectfont>`
+(which `vde-text` also heeds while keeping a fallback so VDE is never left without letters, and `vde-faces` tells our own
+rule apart from another's via `Off::ByUs` and `Off::ByOtherRule`).
 
 **`vde-fonts` is the window over `vde-faces`.** It calls `vde_faces::reads_apart()` first in `main` so font and ZIP
 inspection runs confined, loads the library from another thread while the window is already up, and virtualizes both the
-font list and the letter grid via `Element::Many` so only visible lines are built and shaped. Variable axes and OpenType
-features reach `vde-text` through `Shape::Sample` and `Voice::axes` (`harfrust` shaping and `swash` rasterization with
-bounded axis and line caches). Its own state (typed words, size, opened font, tab and pinned font) is kept in
-`$XDG_STATE_HOME/vde/fonts`. System-wide installation ("Everyone") and removal of fonts installed under `/usr/local/share/fonts` go through `vde-helper fonts`.
+font list and the letter grid via `Element::Many` so only visible lines are built and shaped. A collapsible sidebar
+filters by collection (all, installed by you, turned off, duplicates), kind (each shown with "Aa" in an installed font of
+that kind), language, variable flag, and OpenType features. One font can be pinned above the scrolling list, and
+clicking a line opens a raised card in place with Styles (live variable axes and upright/italic styles), Letters
+(searchable grid with hover hint and click-to-copy), Features (before-and-after previews with live switches), and
+Details. Fonts lacking letters in the sample appear beneath the rest with missing letters drawn as warning boxes.
+Variable axes and OpenType features reach `vde-text` through `Shape::Sample` and `Voice::axes` (`harfrust` shaping and
+`swash` rasterization with bounded axis and line caches). Its own state (typed words, size, opened font, tab and pinned
+font) is kept in `$XDG_STATE_HOME/vde/fonts`, and its own font and text-size overrides use `OwnSettings`. User fonts
+move straight to the trash with an inline Undo bar (`vde-work::Bin::put_back`); system-wide installation ("Everyone")
+and removal of fonts installed under `/usr/local/share/fonts` confirm first and go through `vde-helper fonts`.
 
 ## The terminal
 

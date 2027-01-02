@@ -114,6 +114,24 @@ pub struct Library {
     pub failed_files: Vec<PathBuf>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DuplicateCopy {
+    pub files: Vec<PathBuf>,
+    pub folder: PathBuf,
+    pub version: Option<String>,
+    pub origin: Origin,
+    pub modified_sec: i64,
+    pub in_use: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Duplicate {
+    pub family: String,
+    pub postscript_names: Vec<String>,
+    pub same_version: bool,
+    pub copies: Vec<DuplicateCopy>,
+}
+
 impl Library {
     pub fn matching_text<'a>(&'a self, text: &str) -> (Vec<&'a Family>, Vec<&'a Family>) {
         let mut matching = Vec::new();
@@ -128,6 +146,145 @@ impl Library {
         }
 
         (matching, missing)
+    }
+
+    pub fn duplicates(&self) -> Vec<Duplicate> {
+        let mut by_ps: BTreeMap<&str, Vec<(&Family, &StyleEntry)>> = BTreeMap::new();
+
+        for family in &self.families {
+            for style in &family.styles {
+                if style.postscript_name.is_empty() {
+                    continue;
+                }
+
+                let entries = by_ps.entry(style.postscript_name.as_str()).or_default();
+
+                if !entries.iter().any(|(_, seen)| seen.path == style.path) {
+                    entries.push((family, style));
+                }
+            }
+        }
+
+        struct CopyBucket {
+            files: Vec<PathBuf>,
+            folder: PathBuf,
+            version: Option<String>,
+            origin: Origin,
+            modified_sec: i64,
+            in_use: bool,
+            postscript_names: BTreeSet<String>,
+        }
+
+        struct FamilyBucket {
+            name: String,
+            postscript_names: BTreeSet<String>,
+            copies: Vec<CopyBucket>,
+        }
+
+        let mut by_family: BTreeMap<String, FamilyBucket> = BTreeMap::new();
+
+        for (ps_name, entries) in by_ps {
+            if entries.len() < 2 {
+                continue;
+            }
+
+            let primary_family = entries[0].0.name.clone();
+            let key = primary_family.to_lowercase();
+
+            let bucket = by_family.entry(key).or_insert_with(|| FamilyBucket {
+                name: primary_family,
+                postscript_names: BTreeSet::new(),
+                copies: Vec::new(),
+            });
+
+            bucket.postscript_names.insert(ps_name.to_owned());
+
+            for (position, (_, style)) in entries.into_iter().enumerate() {
+                let is_first = position == 0;
+                let folder = style
+                    .path
+                    .parent()
+                    .map_or_else(PathBuf::new, Path::to_path_buf);
+
+                let existing = bucket.copies.iter_mut().find(|copy| {
+                    copy.folder == folder
+                        && copy.origin == style.origin
+                        && !copy.postscript_names.contains(ps_name)
+                });
+
+                if let Some(copy) = existing {
+                    if !copy.files.contains(&style.path) {
+                        copy.files.push(style.path.clone());
+                    }
+
+                    if copy.version.is_none() {
+                        copy.version.clone_from(&style.about.version);
+                    }
+
+                    copy.modified_sec = copy.modified_sec.max(style.modified_sec);
+                    copy.in_use |= is_first;
+                    copy.postscript_names.insert(ps_name.to_owned());
+                } else {
+                    let mut names = BTreeSet::new();
+
+                    names.insert(ps_name.to_owned());
+                    bucket.copies.push(CopyBucket {
+                        files: vec![style.path.clone()],
+                        folder,
+                        version: style.about.version.clone(),
+                        origin: style.origin,
+                        modified_sec: style.modified_sec,
+                        in_use: is_first,
+                        postscript_names: names,
+                    });
+                }
+            }
+        }
+
+        let mut duplicates: Vec<Duplicate> = by_family
+            .into_values()
+            .filter(|bucket| bucket.copies.len() >= 2)
+            .map(|mut bucket| {
+                bucket.copies.sort_by_key(|copy| !copy.in_use);
+
+                let first_version = bucket
+                    .copies
+                    .first()
+                    .and_then(|copy| copy.version.as_deref())
+                    .map(str::trim)
+                    .unwrap_or_default();
+                let same_version = bucket.copies.iter().all(|copy| {
+                    copy.version.as_deref().map(str::trim).unwrap_or_default() == first_version
+                });
+
+                let copies = bucket
+                    .copies
+                    .into_iter()
+                    .map(|mut copy| {
+                        copy.files.sort();
+                        copy.files.dedup();
+                        DuplicateCopy {
+                            files: copy.files,
+                            folder: copy.folder,
+                            version: copy.version,
+                            origin: copy.origin,
+                            modified_sec: copy.modified_sec,
+                            in_use: copy.in_use,
+                        }
+                    })
+                    .collect();
+
+                Duplicate {
+                    family: bucket.name,
+                    postscript_names: bucket.postscript_names.into_iter().collect(),
+                    same_version,
+                    copies,
+                }
+            })
+            .collect();
+
+        duplicates.sort_by_key(|duplicate| duplicate.family.to_lowercase());
+        duplicates
     }
 }
 
@@ -274,9 +431,17 @@ pub(crate) fn load_discovered(
         }
     }
 
-    let mut all_files = hits;
+    let mut by_path: HashMap<PathBuf, CachedFile> = hits
+        .into_iter()
+        .chain(freshly_read)
+        .map(|entry| (entry.path.clone(), entry))
+        .collect();
 
-    all_files.extend(freshly_read);
+    let all_files: Vec<CachedFile> = discovered
+        .files
+        .iter()
+        .filter_map(|path| by_path.remove(path))
+        .collect();
 
     let user_root = paths
         .user_fonts_dir

@@ -1531,3 +1531,157 @@ fn script_names_come_from_the_catalogue() {
     assert_eq!(Script::Latin.name(), "Latin");
     assert_eq!(Script::Japanese.name(), "Japanese");
 }
+
+#[test]
+fn duplicates_finds_same_version_two_versions_system_copy_and_skips_collections() {
+    let style =
+        |path: &str, index: u32, ps: &str, version: &str, origin: Origin| crate::StyleEntry {
+            path: PathBuf::from(path),
+            index,
+            file_size: 42_000,
+            modified_sec: 1_740_960_000,
+            subfamily: "Regular".to_owned(),
+            full_name: ps.to_owned(),
+            postscript_name: ps.to_owned(),
+            weight: 400,
+            width: 5,
+            slant: crate::Slant::Normal,
+            is_variable: false,
+            axes: Vec::new(),
+            named_styles: Vec::new(),
+            features: Vec::new(),
+            about: crate::About {
+                version: Some(version.to_owned()),
+                ..crate::About::default()
+            },
+            origin,
+        };
+    let family = |name: &str, styles: Vec<crate::StyleEntry>| crate::Family {
+        name: name.to_owned(),
+        all_names: vec![name.to_owned()],
+        kind: Kind::SansSerif,
+        is_variable: false,
+        off: Off::On,
+        origin: Origin::User,
+        styles,
+        axes: Vec::new(),
+        named_styles: Vec::new(),
+        features: Vec::new(),
+        scripts: vec![Script::Latin],
+        codepoints: Codepoints::default(),
+        about: crate::About::default(),
+    };
+
+    let library = crate::Library {
+        families: vec![
+            family(
+                "Same Twice",
+                vec![
+                    style(
+                        "/usr/share/fonts/same/Same-Regular.ttf",
+                        0,
+                        "SameTwice-Regular",
+                        "6.002",
+                        Origin::System,
+                    ),
+                    style(
+                        "/home/someone/.local/share/fonts/Same-Regular.ttf",
+                        0,
+                        "SameTwice-Regular",
+                        "6.002",
+                        Origin::User,
+                    ),
+                ],
+            ),
+            family(
+                "Two Versions",
+                vec![
+                    style(
+                        "/home/someone/.local/share/fonts/Two-Regular.ttf",
+                        0,
+                        "TwoVersions-Regular",
+                        "3.009",
+                        Origin::User,
+                    ),
+                    style(
+                        "/usr/share/fonts/two/Two-Regular.ttf",
+                        0,
+                        "TwoVersions-Regular",
+                        "2.138",
+                        Origin::System,
+                    ),
+                ],
+            ),
+            family(
+                "One Collection",
+                vec![
+                    style(
+                        "/usr/share/fonts/coll/Bundle.ttc",
+                        0,
+                        "Bundle-Regular",
+                        "1.000",
+                        Origin::System,
+                    ),
+                    style(
+                        "/usr/share/fonts/coll/Bundle.ttc",
+                        1,
+                        "Bundle-Regular",
+                        "1.000",
+                        Origin::System,
+                    ),
+                ],
+            ),
+            family(
+                "Keep Both Folder",
+                vec![
+                    style(
+                        "/home/someone/.local/share/fonts/Keep/Keep.ttf",
+                        0,
+                        "KeepBoth-Regular",
+                        "1.000",
+                        Origin::User,
+                    ),
+                    style(
+                        "/home/someone/.local/share/fonts/Keep/Keep 2.ttf",
+                        0,
+                        "KeepBoth-Regular",
+                        "1.000",
+                        Origin::User,
+                    ),
+                ],
+            ),
+        ],
+        disabled_count: 0,
+        failed_files: Vec::new(),
+    };
+
+    let found = library.duplicates();
+    let names: Vec<&str> = found.iter().map(|entry| entry.family.as_str()).collect();
+
+    assert_eq!(names, ["Keep Both Folder", "Same Twice", "Two Versions"]);
+
+    let same = &found[1];
+
+    assert!(same.same_version);
+    assert_eq!(same.copies.len(), 2);
+    assert!(same.copies[0].in_use);
+    assert_eq!(same.copies[0].origin, Origin::System);
+    assert!(!same.copies[1].in_use);
+    assert_eq!(same.copies[1].origin, Origin::User);
+
+    let two = &found[2];
+
+    assert!(!two.same_version);
+    assert_eq!(two.copies.len(), 2);
+    assert!(two.copies[0].in_use);
+    assert_eq!(two.copies[0].origin, Origin::User);
+    assert_eq!(two.copies[0].version.as_deref(), Some("3.009"));
+    assert!(!two.copies[1].in_use);
+    assert_eq!(two.copies[1].origin, Origin::System);
+    assert_eq!(two.copies[1].version.as_deref(), Some("2.138"));
+
+    let keep_both = &found[0];
+
+    assert!(keep_both.same_version);
+    assert_eq!(keep_both.copies.len(), 2);
+}
