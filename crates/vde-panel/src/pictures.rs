@@ -1610,6 +1610,7 @@ impl Crowded {
                         count: *count,
                         percent: *percent,
                         means: Some(()),
+                        another: None,
                         menu: None,
                         shuffled: None,
                         peek: None,
