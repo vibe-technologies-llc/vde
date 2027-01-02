@@ -996,6 +996,7 @@ impl<A: App> Face<A> {
                         regions: &self.regions,
                         turned: &self.turned,
                         canvases: &self.canvases,
+                        flight: self.flight(),
                         band: None,
                         widened: None,
                         lower_edge: None,

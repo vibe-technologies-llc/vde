@@ -137,6 +137,10 @@ impl Chrome {
         self.draw_the_divider(on);
     }
 
+    pub const fn strip_of_the_title(&self) -> Rect {
+        self.strip
+    }
+
     pub fn draw_beside_the_title(&self, title: &str, beside: &str, on: &mut Sketch<'_>) {
         const APART: f32 = 8.0;
 

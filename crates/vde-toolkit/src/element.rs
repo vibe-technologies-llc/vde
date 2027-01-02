@@ -30,6 +30,7 @@ pub type Menus<M> = Rc<dyn Fn() -> Vec<Vec<Entry<M>>>>;
 pub type Turned<M, T> = Rc<dyn Fn(T) -> M>;
 pub type Takes<M> = Turned<M, Vec<PathBuf>>;
 pub type Keeps<M> = Turned<M, Gift>;
+pub type NearnessTold<M> = Rc<dyn Fn(Nearness) -> (String, Menus<M>)>;
 pub type Placing = Rc<dyn Fn(Rect, (f32, f32), &Measure) -> (f32, f32)>;
 pub type Pen = Rc<dyn Fn(Rect, &mut Sketch<'_>)>;
 
@@ -198,6 +199,13 @@ pub struct Photo<M> {
     pub is_chosen: bool,
     pub is_always_named: bool,
     pub menu: Option<Menus<M>>,
+    pub flies: Option<Flies>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flies {
+    pub key: String,
+    pub halvings: Arc<[Picture]>,
 }
 
 pub trait TableCells: Send + Sync + fmt::Debug {
@@ -969,6 +977,33 @@ pub struct Canvas<M> {
     pub over: Option<Pen>,
     pub hand: Hand<M>,
     pub gives: Option<Gives>,
+    pub lies_in: Option<Rc<LiesIn<M>>>,
+}
+
+#[derive(Clone)]
+pub struct LiesIn<M> {
+    pub key: String,
+    pub leaves: M,
+    pub seen: Element<M>,
+}
+
+#[derive(Clone)]
+pub struct Closeness<M> {
+    pub canvas: String,
+    pub is_out: bool,
+    pub is_small: bool,
+    pub leaves: M,
+    pub slid: Turned<M, f64>,
+    pub out_told: String,
+    pub whole_told: String,
+    pub told: NearnessTold<M>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Nearness {
+    Out,
+    Fitted,
+    Percent(u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -988,6 +1023,7 @@ pub enum Look {
     Closer(f32),
     Fitted,
     PixelByPixel,
+    Along(f32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1042,6 +1078,7 @@ pub enum Element<M> {
     Bar(Vec<Self>),
     BarButton(BarButton<M>),
     Zoom(String),
+    Closeness(Box<Closeness<M>>),
     Item(Item<M>),
     Entry(Entry<M>),
     Cell(Cell<M>),
@@ -1235,6 +1272,7 @@ impl<M> fmt::Debug for Element<M> {
             Self::Bar(all) => formatter.debug_tuple("Bar").field(all).finish(),
             Self::BarButton(button) => named("BarButton", &button.text),
             Self::Zoom(key) => named("Zoom", key),
+            Self::Closeness(closeness) => named("Closeness", &closeness.canvas),
             Self::Item(item) => named("Item", &item.text),
             Self::Entry(entry) => named("Entry", &entry.text),
             Self::Cell(cell) => named("Cell", &cell.name),

@@ -4,6 +4,7 @@ mod branching;
 mod dialog;
 mod editor;
 mod fields;
+mod flying;
 mod grid;
 mod hanging;
 mod heard;
@@ -41,6 +42,7 @@ use self::{
     branching::Branching,
     dialog::Front,
     editor::{CarriedText, Clicked, Unit, is_for_an_editor},
+    flying::Flight,
     grid::Zooming,
     hanging::{HeldOver, Pulled},
     nearing::Nearing,
@@ -68,8 +70,8 @@ use crate::{
     mirror::{is_leftward_now, mirror_rect},
     news::{Lies, Lift},
     page::{
-        AROUND, AROUND_A_DOCK, Among, BarOf, Canvases, Deed, Easel, Field, Fields, Look, Marked,
-        Page, Regions, Turns, Widened, who_answers, who_of_an_area,
+        AROUND, AROUND_A_DOCK, Among, BarOf, Canvases, Deed, Easel, Field, Fields, Hero, Look,
+        Marked, Page, Regions, Turns, Widened, who_answers, who_of_an_area,
     },
     plane::PlaneFit,
     words,
@@ -361,6 +363,9 @@ pub struct Face<A: App> {
     speed: Option<((f32, f32), Instant)>,
     glide: Option<Glide>,
     nearing: Option<Nearing>,
+    flight: Option<Flight>,
+    heroes: Vec<Hero>,
+    zoomed_out_at: Option<Instant>,
     is_let_go: bool,
     moves: Vec<(Instant, (f32, f32))>,
     steps_at: Option<Instant>,
@@ -546,6 +551,9 @@ impl<A: App> Face<A> {
             speed: None,
             glide: None,
             nearing: None,
+            flight: None,
+            heroes: Vec::new(),
+            zoomed_out_at: None,
             is_let_go: false,
             moves: Vec::new(),
             steps_at: None,
@@ -823,6 +831,7 @@ impl<A: App> Face<A> {
             || self.glide.is_some()
             || self.zooming.is_some()
             || self.is_nearing()
+            || self.is_flying()
             || self.afloat.is_gliding())
         .then_some(now);
         let said = self.message.as_ref().map(|message| message.until);
@@ -883,6 +892,7 @@ impl<A: App> Face<A> {
         self.glide_on(now);
         self.zoom_on(now);
         self.near(now);
+        self.fly(now);
         self.step_on(now);
         self.drag_on(now);
         self.scroll_at_the_edge(now);
@@ -1841,7 +1851,7 @@ impl<A: App> Face<A> {
             self.take_the_title_bar(shown.get_or_insert_default());
         }
 
-        if self.takes_up_the_page(shown, is_on_a_bar) {
+        if self.takes_up_the_page(shown, is_on_a_bar, now) {
             self.sketch(now);
             return;
         }
@@ -1944,6 +1954,7 @@ impl<A: App> Face<A> {
                 regions: &self.regions,
                 turned: &self.turned,
                 canvases: &self.canvases,
+                flight: self.flight(),
                 band: self.band(),
                 hung: self.hung_in_light(),
                 landing: self.lands_in_a_field,
@@ -1975,7 +1986,12 @@ impl<A: App> Face<A> {
         ))
     }
 
-    fn takes_up_the_page(&mut self, shown: Option<Page<A::Message>>, is_on_a_bar: bool) -> bool {
+    fn takes_up_the_page(
+        &mut self,
+        shown: Option<Page<A::Message>>,
+        is_on_a_bar: bool,
+        now: Instant,
+    ) -> bool {
         self.below = None;
 
         let Some(page) = shown else {
@@ -2012,7 +2028,10 @@ impl<A: App> Face<A> {
                 self.follow_the_cursor() | self.shows_who_has_the_keys() | self.follows_the_ends();
             let has_been_kept = self.keeps_what_is_under_the_pointer();
 
-            return has_been_kept || self.shows_where_it_stands() || has_been_followed;
+            return has_been_kept
+                || self.shows_where_it_stands()
+                || has_been_followed
+                || self.sets_off(now);
         }
 
         if self.keeps_what_is_below() {
@@ -2056,10 +2075,15 @@ impl<A: App> Face<A> {
             None => {
                 let title = self.app.title();
 
-                chrome.draw_titled(&title, part, look, on);
+                if let Some(way) = self.way_to_the_title() {
+                    chrome.draw_titled("", part, look, on);
+                    self.draw_the_way_to_the_title(&way, &title, on);
+                } else {
+                    chrome.draw_titled(&title, part, look, on);
 
-                if let Some(beside) = self.app.title_beside() {
-                    chrome.draw_beside_the_title(&title, &beside, on);
+                    if let Some(beside) = self.app.title_beside() {
+                        chrome.draw_beside_the_title(&title, &beside, on);
+                    }
                 }
             }
         }
@@ -2244,6 +2268,7 @@ impl<A: App> Face<A> {
             .as_ref()?
             .part_at(x, y)
             .filter(|part| !matches!(part, Part::Own(_)))
+            .filter(|part| *part != Part::Empty || !self.is_on_the_way_to_the_title((x, y)))
     }
 
     fn deed(&self, who: u64) -> Option<Deed<A::Message>> {

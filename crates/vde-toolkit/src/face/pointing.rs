@@ -11,7 +11,7 @@ use crate::{
     dock::THE_ICONS,
     element::{Look, Shuffle, Stroke, Turned, Zoom},
     news::Lifting,
-    page::{Among, BarOf, Deed, Field, Marked, Seeing, Typed, Widening},
+    page::{Among, BarOf, Deed, Easel, Field, Marked, Seeing, Typed, Widening},
     stepping::Stepping,
 };
 
@@ -127,6 +127,28 @@ impl<A: App> Face<A> {
                 .is_some_and(|(x, y)| self.page.sideways_at(x, y).is_some())
     }
 
+    fn zooms_out_of(&mut self, (goal, is_outwards): (&Easel, bool), now: Instant) -> bool {
+        const A_PAUSE: Duration = Duration::from_millis(250);
+
+        let last = self.zoomed_out_at.replace(now);
+
+        if !is_outwards || !goal.is_fitted() {
+            return false;
+        }
+
+        let Some(leaves) = self.page.left_from(&goal.key).cloned() else {
+            return false;
+        };
+        let begins_anew = last.is_none_or(|last| now.saturating_duration_since(last) > A_PAUSE);
+
+        if begins_anew {
+            self.say(leaves, now);
+        }
+
+        self.rests();
+        true
+    }
+
     fn turns_a_canvas(
         &mut self,
         (across, down): (f64, f64),
@@ -148,13 +170,17 @@ impl<A: App> Face<A> {
         } else {
             self.where_it_goes(&easel)
         };
+        let is_zooming = self.keys_held.has(Modifiers::CONTROL);
+
+        if is_zooming && self.zooms_out_of((&goal, down > 0.0), now) {
+            return true;
+        }
+
         let pixels = |turned: f64| {
             let by = turned * PIXELS_A_LINE * f64::from(self.factor_in_use());
 
             (if is_smooth { by } else { by * FASTER }) as f32
         };
-
-        let is_zooming = self.keys_held.has(Modifiers::CONTROL);
 
         let seeing = if is_zooming {
             goal.zoomed((x, y), (-down / LINES_A_NOTCH) as f32)
@@ -2178,7 +2204,17 @@ impl<A: App> Face<A> {
             );
 
             let seeing = match looks {
+                Looks::As(Look::Closer(notches))
+                    if notches < 0.0
+                        && goal.is_fitted()
+                        && let Some(leaves) = self.page.left_from(&key).cloned() =>
+                {
+                    self.say(leaves, now);
+                    return;
+                }
+
                 Looks::As(Look::Closer(notches)) => goal.zoomed(middle, notches),
+                Looks::As(Look::Along(along)) => easel.seen_along(along),
                 Looks::As(Look::Fitted) => Seeing::fitted(easel.seeing.size),
                 Looks::As(Look::PixelByPixel) => easel.at_scale(middle, 1.0),
 

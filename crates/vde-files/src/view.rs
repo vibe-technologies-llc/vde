@@ -1113,6 +1113,7 @@ impl Shown {
             is_chosen: self.listing.chosen.holds(place),
             is_always_named: false,
             menu: Some(Rc::clone(&self.menu)),
+            flies: None,
         }))
     }
 

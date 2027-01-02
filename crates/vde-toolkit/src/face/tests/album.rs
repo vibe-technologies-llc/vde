@@ -87,6 +87,7 @@ impl App for Shelf {
                     is_chosen: chosen.holds(at),
                     is_always_named: false,
                     menu: None,
+                    flies: None,
                 }))
             }),
             picks: Some(picks(&self.chosen)),

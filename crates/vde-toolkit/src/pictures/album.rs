@@ -78,6 +78,7 @@ fn photos() -> Element<()> {
                 is_chosen: at == 1 || at == 3,
                 is_always_named: at == 5,
                 menu: None,
+                flies: None,
             }))
         }),
         picks: Some(chosen),

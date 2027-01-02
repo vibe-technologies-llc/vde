@@ -9,6 +9,7 @@ use super::{Face, Meant, Over};
 use crate::{
     app::{App, Looking, TabAsked, TitleButton},
     element::Tone,
+    mirror::is_leftward_now,
     page::{Deed, Page, draw_a_sign_that_answers, pressed, said_of},
     words,
 };
@@ -18,8 +19,17 @@ const BEFORE_WHAT_IS_SAID: f32 = 7.0;
 const SLOT: f32 = 30.0;
 const BETWEEN_SLOTS: f32 = 2.0;
 const ROUND: f32 = 8.0;
+const AROUND_THE_WAY: f32 = 7.0;
+const CHEVRON_OF_THE_WAY: f32 = 11.0;
 const BEHIND_THE_ICON: f32 = 30.0;
 const THE_SETTINGS: &str = "Ctrl+,";
+
+pub(super) struct WayToTheTitle<M> {
+    whole: Rect,
+    text: String,
+    means: M,
+    title: Rect,
+}
 
 impl<A: App> Face<A> {
     pub(super) fn is_on_the_title_bar(&self) -> bool {
@@ -30,6 +40,110 @@ impl<A: App> Face<A> {
 
     pub(super) fn is_on_the_icon_of_a_program(&self) -> bool {
         self.part_at() == Some(Part::Icon) && self.app.about().is_some()
+    }
+
+    pub(super) fn way_to_the_title(&self) -> Option<WayToTheTitle<A::Message>> {
+        const WIDEST: f32 = 220.0;
+        const LEAST_FOR_THE_TITLE: f32 = 150.0;
+        const BEFORE_THE_TITLE: f32 = 6.0;
+
+        let (text, means) = self.app.title_before().filter(|_| !is_leftward_now())?;
+        let strip = self.chrome.as_ref()?.strip_of_the_title();
+        let measure = &self.measure;
+        let (beside, tall) = (measure.of(AROUND_THE_WAY), measure.of(SLOT).round());
+
+        let wide = measure.width_of(&text).ceil().min(measure.of(WIDEST)) + 2.0 * beside;
+        let whole = Rect {
+            x: strip.x - beside,
+            width: wide,
+            ..strip
+        }
+        .centered(wide, tall.min(strip.height));
+        let left = (whole.right() + measure.of(CHEVRON_OF_THE_WAY + BEFORE_THE_TITLE)).round();
+        let title = Rect {
+            x: left,
+            width: strip.right() - left,
+            ..strip
+        };
+
+        (title.width >= measure.of(LEAST_FOR_THE_TITLE)).then_some(WayToTheTitle {
+            whole,
+            text,
+            means,
+            title,
+        })
+    }
+
+    pub(super) fn is_on_the_way_to_the_title(&self, (x, y): (f32, f32)) -> bool {
+        self.way_to_the_title()
+            .is_some_and(|way| way.whole.holds(x, y))
+    }
+
+    pub(super) fn draw_the_way_to_the_title(
+        &self,
+        way: &WayToTheTitle<A::Message>,
+        title: &str,
+        on: &mut Sketch<'_>,
+    ) {
+        const BESIDE_THE_TITLE: f32 = 10.0;
+
+        let wear = *on.wear;
+        let who = who_of_the_way();
+        let is_pointed = self.over.is_none()
+            && self.dialog.is_none()
+            && self.pointed.is_some_and(|(x, y)| way.whole.holds(x, y));
+
+        let behind = if is_pointed && self.held() == Some(who) {
+            pressed(wear.raised, &wear)
+        } else if is_pointed {
+            wear.raised
+        } else {
+            wear.bar
+        };
+        let round = on.of(ROUND);
+        let words = way.whole.inset(on.of(AROUND_THE_WAY));
+
+        on.glow("the way to the title", way.whole, behind, round, is_pointed);
+        on.left(
+            Rect {
+                y: way.whole.y,
+                height: way.whole.height,
+                ..words
+            },
+            &way.text,
+            Ink::of(if is_pointed { wear.text } else { wear.faint }, behind),
+        );
+
+        if self.is_led_by_keys && self.focused == Some(who) && self.over.is_none() {
+            on.ring(vde_widgets::Glider::Ring, way.whole, round);
+        }
+
+        on.icon_within(
+            Rect {
+                x: way.whole.right(),
+                width: on.of(CHEVRON_OF_THE_WAY),
+                ..way.whole
+            },
+            CHEVRON_OF_THE_WAY,
+            Icon::Right,
+            wear.faint,
+            wear.bar,
+        );
+
+        let written = on.left(way.title, title, Ink::of(wear.text, wear.bar).bold());
+        let Some(beside) = self.app.title_beside() else {
+            return;
+        };
+        let before = written + on.of(BESIDE_THE_TITLE);
+        let left = Rect {
+            x: way.title.x + before,
+            width: way.title.width - before,
+            ..way.title
+        };
+
+        if on.measure.width_of(&beside) <= left.width {
+            on.left(left, &beside, Ink::of(wear.faint, wear.bar));
+        }
     }
 
     pub(super) fn take_the_title_bar(&self, page: &mut Page<A::Message>) {
@@ -70,6 +184,14 @@ impl<A: App> Face<A> {
 
         if let Some(tabs) = self.strip_tabs() {
             self.take_the_tabs(&tabs, chrome, page);
+        } else if let Some(way) = self.way_to_the_title() {
+            page.take_a_button(
+                chrome.whole,
+                way.whole,
+                who_of_the_way(),
+                Deed::Say(way.means),
+            );
+            page.tell_of_the_last(way.text);
         }
 
         if let Some(rect) = chrome.part_rect(Part::OpenTab)
@@ -472,6 +594,10 @@ pub(super) fn slots_of<M>(button: &TitleButton<M>, measure: &Measure) -> usize {
 
 pub(super) fn who_of_a_button(place: usize) -> u64 {
     named(("title button", place))
+}
+
+fn who_of_the_way() -> u64 {
+    named("the way to the title")
 }
 
 fn who_of_a_tab(tab: TabId) -> u64 {

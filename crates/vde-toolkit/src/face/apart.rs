@@ -223,7 +223,7 @@ impl<A: App> Face<A> {
 
         self.dialog_card = Some(window);
 
-        if self.takes_up_the_page(page, false) {
+        if self.takes_up_the_page(page, false, now) {
             self.sketch_the_dialog(now);
             return;
         }

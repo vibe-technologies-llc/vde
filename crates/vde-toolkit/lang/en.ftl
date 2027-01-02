@@ -37,6 +37,7 @@ tabs = Tabs
 volume = Volume
 microphone = Microphone
 popup = Pop-up
+zoom = Zoom
 zoom-in = Zoom in
 zoom-out = Zoom out
 play = Play

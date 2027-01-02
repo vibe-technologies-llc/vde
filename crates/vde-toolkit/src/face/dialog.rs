@@ -425,6 +425,7 @@ impl<A: App> Face<A> {
                 regions: &self.regions,
                 turned: &self.turned,
                 canvases: &self.canvases,
+                flight: self.flight(),
                 band: self.band(),
                 hung: self.hung_in_light(),
                 landing: self.lands_in_a_field,

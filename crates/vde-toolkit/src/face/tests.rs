@@ -41,6 +41,7 @@ mod album;
 mod apart;
 mod between;
 mod dialogs;
+mod flights;
 mod months;
 mod pads;
 mod panes;
@@ -3439,6 +3440,7 @@ impl App for Drawing {
             over: None,
             hand: Hand::Draws(Rc::new(|stroke| stroke)),
             gives: None,
+            lies_in: None,
         });
 
         Element::column(
@@ -4912,6 +4914,7 @@ impl App for Workbench {
                 over: None,
                 hand: Hand::Draws(Rc::new(|_| "Stroked")),
                 gives: None,
+                lies_in: None,
             }),
         ])
     }

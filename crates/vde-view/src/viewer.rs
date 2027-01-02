@@ -862,6 +862,7 @@ impl Viewer {
             gives: crop
                 .is_none()
                 .then(|| Rc::new(move || carried.clone()) as Gives),
+            lies_in: None,
         }
     }
 

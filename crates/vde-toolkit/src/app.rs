@@ -418,6 +418,10 @@ pub trait App {
         None
     }
 
+    fn title_before(&self) -> Option<(String, Self::Message)> {
+        None
+    }
+
     fn title_beside(&self) -> Option<String> {
         None
     }

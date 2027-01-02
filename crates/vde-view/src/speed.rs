@@ -99,7 +99,10 @@ fn how_long_the_first_picture_the_next_and_a_step_of_the_zoom_take() {
     let mut window = window_of(first, &renderer);
 
     waits_until(&mut window, Viewer::is_ready_for_the_next);
-    println!("held with {PHOTOS} photos: {} MB more", memory_held() - before);
+    println!(
+        "held with {PHOTOS} photos: {} MB more",
+        memory_held() - before
+    );
 
     told(
         "next picture",
@@ -113,6 +116,7 @@ fn how_long_the_first_picture_the_next_and_a_step_of_the_zoom_take() {
                 let took = begun.elapsed();
 
                 assert!(window.app().shows_a_picture());
+
                 waits_until(&mut window, Viewer::is_ready_for_the_next);
                 took
             })

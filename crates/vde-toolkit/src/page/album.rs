@@ -53,7 +53,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_photo(&mut self, photo: &Photo<M>, rect: Rect, who: u64) {
         let deed = self.deed_of(None, photo.menu.as_ref());
 
-        if self.is_seen(rect) {
+        let is_in_flight = photo
+            .flies
+            .as_ref()
+            .is_some_and(|flies| self.lands_as_a_tile(flies, rect));
+
+        if self.is_seen(rect) && !is_in_flight {
             self.draw_what_a_photo_shows(photo, rect);
             self.ring(who, rect);
         }

@@ -255,6 +255,7 @@ impl Gallery {
                     is_chosen: place == 1,
                     is_always_named: false,
                     menu: None,
+                    flies: None,
                 }))
             }),
             picks: None,
@@ -1051,6 +1052,7 @@ impl App for Gallery {
                 under: None,
                 hand: vde_toolkit::Hand::Draws(Rc::new(Message::Stroke)),
                 gives: None,
+                lies_in: None,
             }),
             Element::heading("Letters in a grid, as a terminal shows them"),
             self.letters(),

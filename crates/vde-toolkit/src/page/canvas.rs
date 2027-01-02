@@ -3,12 +3,18 @@ use std::collections::HashMap;
 use vde_core::{Rgb, Size};
 use vde_widgets::{Rect, Shape};
 
-use super::{Deed, Pen};
+use super::{
+    Deed, Pen,
+    closeness::{FITTED, PIXEL_BY_PIXEL},
+    flight::{Hero, covering, halved_to},
+};
 use crate::{
-    element::{Canvas, Hand, Piece},
+    element::{Canvas, Hand, Nearness},
     heard::Label,
     words,
 };
+
+const LARGEST_SCALE: f32 = 8.0;
 
 pub type Canvases = HashMap<String, Seeing>;
 
@@ -104,9 +110,68 @@ impl Easel {
         self.picture.width > self.view.width || self.picture.height > self.view.height
     }
 
-    fn zoomed_to(&self, (x, y): (f32, f32), zoom: f32) -> Seeing {
-        const LARGEST_SCALE: f32 = 8.0;
+    pub fn is_fitted(&self) -> bool {
+        self.seeing.zoom <= 1.0
+    }
 
+    pub fn is_smaller_when_fitted(&self) -> bool {
+        fitted(self.view, self.seeing.size) < 1.0
+    }
+
+    pub fn nearness(&self) -> Nearness {
+        if self.is_fitted() {
+            Nearness::Fitted
+        } else {
+            Nearness::Percent((self.scale() * 100.0).round().max(0.0) as u32)
+        }
+    }
+
+    pub fn stop_of_the_pixels(&self) -> f32 {
+        if self.is_smaller_when_fitted() {
+            PIXEL_BY_PIXEL
+        } else {
+            FITTED
+        }
+    }
+
+    pub fn along(&self) -> f32 {
+        let fitted = fitted(self.view, self.seeing.size);
+        let scale = fitted * self.seeing.zoom;
+        let pixels = self.stop_of_the_pixels();
+
+        let along = if scale <= 1.0 && fitted < 1.0 {
+            (pixels - FITTED).mul_add((scale / fitted).ln() / fitted.recip().ln(), FITTED)
+        } else {
+            (1.0 - pixels).mul_add(scale.ln() / LARGEST_SCALE.ln(), pixels)
+        };
+
+        along.clamp(FITTED, 1.0)
+    }
+
+    pub fn seen_along(&self, along: f32) -> Seeing {
+        const DRAWN_TO_THE_PIXELS: f32 = 0.02;
+
+        let fitted = fitted(self.view, self.seeing.size);
+        let pixels = self.stop_of_the_pixels();
+        let middle = (
+            self.view.x + self.view.width / 2.0,
+            self.view.y + self.view.height / 2.0,
+        );
+
+        let scale = if (along - pixels).abs() < DRAWN_TO_THE_PIXELS {
+            1.0
+        } else if along < pixels {
+            let share = ((along - FITTED) / (pixels - FITTED)).max(0.0);
+
+            fitted.powf(1.0 - share)
+        } else {
+            LARGEST_SCALE.powf((along - pixels) / (1.0 - pixels))
+        };
+
+        self.at_scale(middle, scale)
+    }
+
+    fn zoomed_to(&self, (x, y): (f32, f32), zoom: f32) -> Seeing {
         let fitted = fitted(self.view, self.seeing.size);
         let most = (LARGEST_SCALE / fitted).max(1.0);
         let zoom = zoom.clamp(1.0, most);
@@ -206,18 +271,6 @@ fn along(from: f32, view: f32, length: f32, middle: f32) -> f32 {
     (from + view / 2.0 - within(middle, view, length) * length).round()
 }
 
-fn halved_to(piece: &Piece, placed: Rect) -> Option<&vde_core::Picture> {
-    let is_enough = |halving: &&vde_core::Picture| {
-        halving.size.width as f32 >= placed.width && halving.size.height as f32 >= placed.height
-    };
-
-    piece
-        .halvings
-        .iter()
-        .rfind(is_enough)
-        .or_else(|| piece.halvings.first())
-}
-
 impl<M: Clone + 'static> Pen<'_, '_, M> {
     pub(super) fn draw_a_canvas(&mut self, canvas: &Canvas<M>, rect: Rect, who: u64) {
         let seeing = self
@@ -228,7 +281,21 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             .filter(|seeing| seeing.size == canvas.size)
             .unwrap_or(Seeing::fitted(canvas.size));
         let easel = Easel::laid(&canvas.key, rect, seeing);
-        let picture = easel.picture;
+        let flying = canvas
+            .lies_in
+            .as_ref()
+            .and_then(|lies_in| self.flight_of(&lies_in.key));
+
+        if let Some(flying) = flying {
+            self.draw_what_it_flies_out_of(canvas, flying.share, rect, who);
+        }
+
+        let flown_to = flying.map(|flying| flying.on_the_way_to(easel.picture));
+        let drawn = Easel {
+            picture: flown_to.map_or(easel.picture, |at| covering(at, canvas.size)),
+            ..easel.clone()
+        };
+        let picture = flown_to.unwrap_or(easel.picture);
         let shown = picture.shared_with(&rect);
         let outer = self.on.clip_within(rect);
         let island = self.on.island_within(rect);
@@ -241,24 +308,24 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let within = self.on.clip_within(picture);
 
         if let Some(under) = &canvas.under {
-            under(picture, self.on);
+            under(drawn.picture, self.on);
         }
 
         let pieces = canvas
             .closer
             .as_ref()
-            .filter(|closer| easel.scale() > closer.than)
+            .filter(|closer| drawn.scale() > closer.than)
             .map_or(&canvas.pieces, |closer| &closer.pieces);
 
         for piece in pieces.iter() {
-            let placed = easel.placed(piece.at);
+            let placed = drawn.placed(piece.at);
             let part = placed.shared_with(&shown);
 
             if part.width <= 0.0 || part.height <= 0.0 {
                 continue;
             }
 
-            if let Some(halving) = halved_to(piece, placed) {
+            if let Some(halving) = halved_to(&piece.halvings, placed) {
                 self.on.shapes.push(Shape::Picture {
                     rect: placed,
                     picture: halving.clone(),
@@ -270,16 +337,30 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.on.clip_to(within);
 
         if let Some(over) = &canvas.over {
-            over(picture, self.on);
+            over(drawn.picture, self.on);
         }
 
         self.on.clip_to(outer);
 
-        if matches!(canvas.hand, Hand::Looks(_)) && easel.is_larger_than_its_view() {
+        if matches!(canvas.hand, Hand::Looks(_))
+            && flying.is_none()
+            && easel.is_larger_than_its_view()
+        {
             self.draw_where_it_is_looked_at(canvas, &easel);
         }
 
         self.on.island_to(island);
+
+        if let Some(lies_in) = &canvas.lies_in {
+            self.leaves
+                .push((canvas.key.clone(), lies_in.leaves.clone()));
+            self.heroes.push(Hero {
+                key: lies_in.key.clone(),
+                at: picture,
+                is_a_tile: false,
+            });
+        }
+
         self.easels.push((who, easel));
 
         match &canvas.hand {
@@ -309,13 +390,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     }
 
     fn draw_where_it_is_looked_at(&mut self, canvas: &Canvas<M>, easel: &Easel) {
-        const WIDEST: f32 = 120.0;
-        const TALLEST: f32 = 90.0;
-        const FROM_THE_EDGES: f32 = 12.0;
+        const WIDEST: f32 = 150.0;
+        const TALLEST: f32 = 100.0;
+        const FROM_THE_EDGES: f32 = 14.0;
         const LEAST_ROOM: f32 = 3.0;
         const ROUND: f32 = 6.0;
         const SHADE: f32 = 14.0;
         const BLACK: Rgb = Rgb::new(0, 0, 0);
+        const WHITE: Rgb = Rgb::new(255, 255, 255);
         const LEFT_OUT: f32 = 0.45;
 
         let view = easel.view;
@@ -352,7 +434,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         for piece in canvas.pieces.iter() {
             let placed = small.placed(piece.at);
 
-            if let Some(halving) = halved_to(piece, placed) {
+            if let Some(halving) = halved_to(&piece.halvings, placed) {
                 self.on.shapes.push(Shape::Picture {
                     rect: placed,
                     picture: halving.clone(),
@@ -399,8 +481,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             }
         }
 
-        self.on
-            .border(part, wear.accent, 0.0, self.on.of(1.5).max(1.0));
+        self.on.border(part, WHITE, 0.0, self.on.of(1.5).max(1.0));
     }
 }
 
@@ -409,7 +490,8 @@ mod tests {
     use vde_core::{Picture, Pixels, Size};
     use vde_widgets::Rect;
 
-    use super::{Easel, Piece, Seeing, halved_to};
+    use super::{Easel, Seeing, halved_to};
+    use crate::element::Piece;
 
     const VIEW: Rect = Rect::new(100.0, 50.0, 400.0, 300.0);
 
@@ -482,7 +564,7 @@ mod tests {
                 .into(),
         };
         let drawn = |width: f32, height: f32| {
-            halved_to(&piece, Rect::new(0.0, 0.0, width, height))
+            halved_to(&piece.halvings, Rect::new(0.0, 0.0, width, height))
                 .unwrap()
                 .size
                 .width

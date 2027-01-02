@@ -62,6 +62,7 @@ pub(super) fn view(app: &ArchiveApp, archive: &Archive, shown: &Photos) -> Eleme
                 is_chosen: held.holds(place),
                 is_always_named: !is_seen,
                 menu: Some(Rc::clone(&menu)),
+                flies: None,
             }))
         }),
         picks: Some(listing::picks(archive, chosen)),

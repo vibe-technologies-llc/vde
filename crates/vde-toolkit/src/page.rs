@@ -5,8 +5,10 @@ mod areas;
 mod bars;
 mod canvas;
 mod cards;
+mod closeness;
 mod docked;
 mod editor;
+mod flight;
 mod folding;
 mod footed;
 mod forms;
@@ -74,6 +76,7 @@ pub use self::{
     bars::{Bar, BarOf},
     canvas::{Canvases, Easel, Seeing},
     docked::{AROUND as AROUND_A_DOCK, round_of_a_bar},
+    flight::{Flying, Hero},
     news::ground_of_cards,
     previews::who_of_a_preview,
     prompts::{
@@ -213,6 +216,7 @@ pub struct Look<'a> {
     pub shuffled: Option<(u64, (f32, f32))>,
     pub raised: Option<&'static str>,
     pub canvases: &'a Canvases,
+    pub flight: Option<Flying<'a>>,
     pub bar_held: Option<BarOf>,
     pub widened: Option<(Widened, f32)>,
     pub hovered: Option<u64>,
@@ -457,6 +461,8 @@ pub struct Page<M> {
     pub targets: Vec<Target<M>>,
     pub regions: Vec<Region>,
     pub easels: Vec<(u64, Easel)>,
+    pub leaves: Vec<(String, M)>,
+    pub heroes: Vec<Hero>,
     pub marks: Vec<(String, Rect)>,
     pub miniatures: Vec<(String, Rect)>,
     pub zooms: Vec<(Rect, Turned<M, Zoom>)>,
@@ -513,6 +519,10 @@ struct Pen<'a, 'b, M> {
     free_below: f32,
     regions: Vec<Region>,
     easels: Vec<(u64, Easel)>,
+    leaves: Vec<(String, M)>,
+    heroes: Vec<Hero>,
+    landing: Option<flight::Landing>,
+    is_below_a_flight: bool,
     marks: Vec<(String, Rect)>,
     miniatures: Vec<(String, Rect)>,
     zooms: Vec<(Rect, Turned<M, Zoom>)>,
@@ -747,6 +757,8 @@ impl<M> Default for Page<M> {
             targets: Vec::new(),
             regions: Vec::new(),
             easels: Vec::new(),
+            leaves: Vec::new(),
+            heroes: Vec::new(),
             marks: Vec::new(),
             miniatures: Vec::new(),
             zooms: Vec::new(),
@@ -875,6 +887,10 @@ impl<M: Clone + 'static> Page<M> {
             free_below: 0.0,
             regions: Vec::new(),
             easels: Vec::new(),
+            leaves: Vec::new(),
+            heroes: Vec::new(),
+            landing: None,
+            is_below_a_flight: false,
             marks: Vec::new(),
             miniatures: Vec::new(),
             zooms: Vec::new(),
@@ -937,6 +953,7 @@ impl<M: Clone + 'static> Page<M> {
         let (areas, miniatures, turned) = (pen.areas, pen.miniatures, pen.turned);
         let (chosen_spots, grids, planes) = (pen.chosen_spots, pen.grids, pen.planes);
         let (main, prompt) = (pen.main, pen.prompt);
+        let (leaves, heroes) = (pen.leaves, pen.heroes);
 
         on.shapes = sketch.shapes;
         on.island = sketch.island;
@@ -958,6 +975,8 @@ impl<M: Clone + 'static> Page<M> {
             targets,
             regions,
             easels,
+            leaves,
+            heroes,
             marks,
             miniatures,
             zooms,
@@ -1037,6 +1056,13 @@ impl<M: Clone + 'static> Page<M> {
             .iter()
             .rfind(|(area, _)| area.holds(x, y))
             .map(|(_, zoomed)| zoomed)
+    }
+
+    pub fn left_from(&self, canvas: &str) -> Option<&M> {
+        self.leaves
+            .iter()
+            .find(|(key, _)| key == canvas)
+            .map(|(_, leaves)| leaves)
     }
 
     pub fn easel_of(&self, who: u64) -> Option<&Easel> {
@@ -1502,6 +1528,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Element::Bar(all) => self.draw_a_bar_of_buttons(all, rect, who),
             Element::BarButton(button) => self.draw_a_bar_button(button, rect, who),
             Element::Zoom(key) => self.draw_a_zoom(key, rect, who),
+            Element::Closeness(closeness) => self.draw_a_closeness(closeness, rect, who),
             Element::Item(item) => self.draw_item(item, rect, who),
             Element::Entry(entry) => self.draw_an_entry(entry, rect, who),
             Element::Sign(sign) => self.draw_sign(sign, rect, who),
@@ -2806,6 +2833,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             self.on.border(band, accent, rounded, thin);
         }
+
+        self.draw_what_lands();
 
         if self.hearing.is_some() {
             self.close_group();
@@ -4983,6 +5012,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         Element::Bar(all) => tools::wide_of_a_bar(all, measure),
         Element::BarButton(button) => tools::wide_of_a_button(button, measure),
         Element::Zoom(_) => tools::wide_of_a_zoom(measure),
+        Element::Closeness(closeness) => closeness::wide_of_a_closeness(closeness, measure),
 
         Element::Button(button) => {
             let tall = tall(element, 0.0, measure);
@@ -5423,7 +5453,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Fence(_) => row(ROW),
         Element::Bar(all) => tools::tall_of_a_bar(all, width, measure),
         Element::BarButton(button) => tools::side_of_a_button(button, measure),
-        Element::Zoom(_) => row(CONTROL),
+        Element::Zoom(_) | Element::Closeness(_) => row(CONTROL),
         Element::Progress(_) => measure.of(2.0 * PROGRESS),
         Element::Quick(quick) => quick::tall_of(quick, width, measure),
         Element::Dock(dock) => docked::tall_of(dock, measure),
@@ -6178,6 +6208,7 @@ mod tests {
                 regions: &HashMap::new(),
                 turned: &HashMap::new(),
                 canvases: &HashMap::new(),
+                flight: None,
                 band: None,
                 widened: None,
                 lower_edge: None,

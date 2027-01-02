@@ -230,6 +230,7 @@ impl Region {
             })),
             hand: Hand::Draws(Rc::new(move |stroke| means(Told::Stroke(stroke)))),
             gives: None,
+            lies_in: None,
         });
         let Size { width, height } = part.size;
 
