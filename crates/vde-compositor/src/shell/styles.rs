@@ -606,6 +606,7 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
     const FADE: By = By::spring(50.0).led(0.8);
     const NEAR: By = By::spring(30.0).damped(HARDLY_PAST).led(0.5);
     const FAR: By = By::spring(24.0).damped(HARDLY_PAST).led(0.5);
+    const LEAVES: By = settles(Duration::from_millis(120));
 
     match (case, passage) {
         (Case::Window { .. }, _) => {
@@ -649,11 +650,24 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
             .within(screen)
         }
 
-        (Case::Leaf(hinge) | Case::Preview(hinge), _) => {
-            let (smaller, nearer, moves) = match (case, passage) {
-                (Case::Preview(_), Passage::Comes) => (0.92, 8, Moves::by(NEAR).fading(FADE)),
-                (_, Passage::Comes) => (0.94, 16, Moves::by(NEAR).fading(FADE)),
-                (_, Passage::Goes) => (0.95, 12, Moves::by(By::spring(36.0)).fading(VANISHES)),
+        (Case::Leaf(hinge), _) => {
+            const NEARER: i32 = 24;
+
+            let moves = match passage {
+                Passage::Comes => Moves::by(NEAR).fading(FADE),
+                Passage::Goes => Moves::by(LEAVES),
+            };
+
+            Plan::of(
+                Look::whole(moved(goes, toward(hinge.edge, NEARER))).unseen(),
+                moves,
+            )
+        }
+
+        (Case::Preview(hinge), _) => {
+            let (smaller, nearer, moves) = match passage {
+                Passage::Comes => (0.92, 8, Moves::by(NEAR).fading(FADE)),
+                Passage::Goes => (0.95, 12, Moves::by(By::spring(36.0)).fading(VANISHES)),
             };
             let area = scaled(goes, smaller, hinge.point_of(card));
 
@@ -673,15 +687,15 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
         }
 
         (Case::Notice(edge), _) => {
-            const SMALLER: f64 = 0.9;
+            const BY: i32 = 48;
+            const LEAVES: By = settles(Duration::from_millis(260));
 
-            let (by, moves) = match passage {
-                Passage::Comes => (28, Moves::by(NEAR).fading(FADE)),
-                Passage::Goes => (20, Moves::by(By::spring(24.0)).fading(VANISHES)),
+            let moves = match passage {
+                Passage::Comes => Moves::by(NEAR).fading(FADE),
+                Passage::Goes => Moves::by(LEAVES),
             };
-            let area = scaled(goes, SMALLER, middle_of(goes));
 
-            Plan::of(Look::whole(moved(area, toward(edge, by))).unseen(), moves).within(screen)
+            Plan::of(Look::whole(moved(goes, toward(edge, BY))).unseen(), moves).within(screen)
         }
 
         (Case::Panel(edge), _) => Plan::of(

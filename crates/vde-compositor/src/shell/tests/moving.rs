@@ -1953,6 +1953,44 @@ fn in_every_style_a_notice_comes_and_goes_on_its_own_screen_alone() {
 }
 
 #[test]
+fn a_notice_whose_window_shrinks_to_its_card_as_it_comes_is_never_seen_stretched() {
+    const FIRST: i32 = 400;
+    const THEN: i32 = 60;
+
+    for style in STYLES {
+        let mut desk = Desk::moving_as(style);
+
+        let mut program = desk.let_in(Guest::Part);
+
+        let part = program.part(parts::notices);
+
+        desk.talk(&mut program);
+
+        let serial = program.heard.told_sizes.last().unwrap().0;
+
+        program.show_part(&part, serial, (300, FIRST));
+        desk.talk(&mut program);
+        desk.at(Duration::ZERO);
+
+        part.surface.attach(Some(&program.buffer(300, THEN)), 0, 0);
+        part.surface.commit();
+        desk.talk(&mut program);
+
+        for step in 1..20 {
+            desk.at(Duration::from_millis(15) * step);
+
+            let tallest = desk
+                .pictures()
+                .iter()
+                .map(|picture| picture.size.height)
+                .max();
+
+            assert!(tallest <= Some(THEN + THEN / 10), "{style:?} {tallest:?}");
+        }
+    }
+}
+
+#[test]
 fn how_loud_it_is_fades_away_where_it_stood() {
     const STEP: Duration = Duration::from_millis(15);
     const STEPS: u32 = 20;
