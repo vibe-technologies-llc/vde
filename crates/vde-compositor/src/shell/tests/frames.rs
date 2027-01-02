@@ -4,11 +4,12 @@ use std::{
 };
 
 use rustix::fs::{MemfdFlags, memfd_create};
-use vde_config::{SideBySide, Tiles};
+use vde_config::{SideBySide, Tiles, TitleBarClick};
 use vde_core::{Point, Rect, Size};
 use vde_protocol::client::{
     vde_icons_v1::{self, VdeIconsV1},
     vde_shell_v1::VdeShellV1,
+    vde_window_actions_v1::VdeWindowActionsV1,
 };
 use vde_widgets::{Measure, Part, Thickness};
 use wayland_client::{
@@ -33,7 +34,7 @@ use wayland_protocols::xdg::{
 };
 
 use super::{Desk, Heard, LEFT, Look, MENU, Pane, Program, arranging::Shown, watcher::watching};
-use crate::shell::{Bars, Guest, Order, Piece, Placed, SIDE_OF_AN_ICON, Shape};
+use crate::shell::{BarClicks, Bars, Guest, Order, Piece, Placed, SIDE_OF_AN_ICON, Shape};
 
 const HIGH: i32 = 40;
 
@@ -75,6 +76,7 @@ impl Dispatch<XdgToplevelIconManagerV1, ()> for Heard {
 }
 
 delegate_noop!(Heard: XdgToplevelIconV1);
+delegate_noop!(Heard: VdeWindowActionsV1);
 
 struct Titled {
     desk: Desk,
@@ -556,7 +558,7 @@ fn a_bar_shows_the_name_and_what_is_pointed_at() {
 
 #[test]
 fn the_icon_of_a_program_is_asked_for_once_and_shown_once_it_is_found() {
-    const SIDE: u32 = 18;
+    const SIDE: u32 = 16;
 
     let mut titled = titled(300, 200);
 
@@ -570,7 +572,7 @@ fn the_icon_of_a_program_is_asked_for_once_and_shown_once_it_is_found() {
 
     assert_eq!(
         finder.heard.icons_wanted,
-        [SIDE, 16, 32].map(|side| ("notes".to_owned(), side))
+        [16, 32].map(|side| ("notes".to_owned(), side))
     );
 
     let frame = titled.desk.shell.placed()[0].surface;
@@ -597,7 +599,7 @@ fn the_icon_of_a_program_is_asked_for_once_and_shown_once_it_is_found() {
     icons.forget();
     titled.desk.talk(&mut finder);
 
-    assert_eq!(finder.heard.icons_wanted.len(), 6);
+    assert_eq!(finder.heard.icons_wanted.len(), 4);
 
     icons.show_none("notes".to_owned(), SIDE);
     titled.desk.talk(&mut finder);
@@ -637,7 +639,7 @@ fn the_overview_shows_the_icon_a_window_brought_itself() {
 
 #[test]
 fn a_window_icon_by_name_replaces_its_programs_icon_on_the_bar_and_the_panel() {
-    const SIDE: u32 = 18;
+    const SIDE: u32 = 16;
 
     let mut titled = titled(300, 200);
 
@@ -673,7 +675,7 @@ fn a_window_icon_by_name_replaces_its_programs_icon_on_the_bar_and_the_panel() {
 
     assert_eq!(
         finder.heard.icons_wanted,
-        [SIDE, 16, 32].map(|side| ("notes".to_owned(), side))
+        [16, 32].map(|side| ("notes".to_owned(), side))
     );
     assert_eq!(panel.heard.windows[0].icon_name(), None);
 
@@ -685,7 +687,7 @@ fn a_window_icon_by_name_replaces_its_programs_icon_on_the_bar_and_the_panel() {
     assert_eq!(
         finder.heard.icons_wanted,
         ["notes", "document-edit"]
-            .map(|name| [SIDE, 16, 32].map(|side| (name.to_owned(), side)))
+            .map(|name| [16, 32].map(|side| (name.to_owned(), side)))
             .concat()
     );
     assert_eq!(panel.heard.windows[0].icon_name(), Some("document-edit"));
@@ -831,7 +833,7 @@ fn a_window_icon_by_pictures_picks_the_best_size_and_reaches_the_panel() {
 
 #[test]
 fn a_missing_icon_name_falls_back_to_its_picture_and_sandboxed_programs_may_set_icons() {
-    const SIDE: u32 = 18;
+    const SIDE: u32 = 16;
 
     let mut titled = titled(300, 200);
 
@@ -1076,4 +1078,249 @@ fn a_bad_toplevel_icon_is_refused_and_a_client_that_dies_leaves_no_trace() {
     let _pane = survivor.opened(&mut desk, 100, 100);
 
     desk.talk(&mut survivor);
+}
+
+#[test]
+fn every_choice_of_double_middle_and_right_click_works_on_a_compositor_title_bar() {
+    use std::time::Duration;
+
+    use vde_wm::Placement;
+
+    const MIDDLE: u16 = 0x112;
+    const RIGHT: u16 = 0x111;
+
+    let run = |action: TitleBarClick, button: u16, is_double: bool| {
+        let mut titled = titled(300, 200);
+
+        let top_id = titled.desk.shell.desktop.focused().unwrap().id;
+        let mut panel = watching(&mut titled.desk);
+
+        panel.shown_part(&mut titled.desk, super::parts::bottom_panel);
+
+        let mut lower = titled.desk.enter();
+
+        let _below = lower.opened(&mut titled.desk, 300, 200);
+
+        titled.desk.talk(&mut lower);
+        titled.desk.talk(&mut titled.program);
+
+        let other_id = titled.desk.shell.desktop.focused().unwrap().id;
+
+        titled.desk.shell.bring(top_id);
+        titled.desk.talk(&mut titled.program);
+        titled.desk.talk(&mut panel);
+
+        let bar = titled.desk.shell.bar_of_a_window(top_id).unwrap().area;
+        let at = Point {
+            x: bar.origin.x + bar.size.width / 2,
+            y: bar.origin.y + bar.size.height / 2,
+        };
+
+        titled.desk.shell.bar_clicks(BarClicks {
+            double_click: action,
+            middle_click: action,
+            right_click: action,
+        });
+        titled.desk.point_at(at.x, at.y);
+
+        if is_double {
+            titled.desk.shell.time_is(Duration::from_millis(100));
+            titled.desk.press(LEFT);
+            titled.desk.release(LEFT);
+            titled.desk.shell.time_is(Duration::from_millis(200));
+            titled.desk.press(LEFT);
+            titled.desk.release(LEFT);
+        } else {
+            titled.desk.press(button);
+            titled.desk.release(button);
+        }
+
+        titled.desk.talk(&mut titled.program);
+        titled.desk.talk(&mut panel);
+
+        let window = titled.desk.shell.desktop.window(top_id).unwrap();
+        let menus: usize = panel
+            .heard
+            .windows
+            .iter()
+            .map(|window| window.menus.len())
+            .sum();
+
+        match action {
+            TitleBarClick::Maximize => assert_eq!(window.placement, Placement::Maximized),
+            TitleBarClick::Minimize => assert!(window.is_minimized),
+
+            TitleBarClick::SendBehind => {
+                assert_eq!(titled.desk.shell.desktop.focused().unwrap().id, other_id);
+                assert_eq!(
+                    titled.desk.shell.desktop.lowest_first().next().unwrap().id,
+                    top_id
+                );
+            }
+
+            TitleBarClick::StayOnTop => assert!(window.stays_on_top),
+            TitleBarClick::Close => assert!(titled.program.heard.closed > 0),
+            TitleBarClick::Menu => assert_eq!(menus, 1),
+
+            TitleBarClick::Nothing => {
+                assert_eq!(window.placement, Placement::Floating);
+                assert!(!window.is_minimized);
+                assert!(!window.stays_on_top);
+                assert_eq!(titled.program.heard.closed, 0);
+                assert_eq!(menus, 0);
+            }
+        }
+    };
+
+    for action in [
+        TitleBarClick::Maximize,
+        TitleBarClick::Minimize,
+        TitleBarClick::SendBehind,
+        TitleBarClick::StayOnTop,
+        TitleBarClick::Close,
+        TitleBarClick::Menu,
+        TitleBarClick::Nothing,
+    ] {
+        run(action, LEFT, true);
+        run(action, MIDDLE, false);
+        run(action, RIGHT, false);
+    }
+}
+
+#[test]
+fn every_guest_can_send_its_window_behind_or_keep_it_on_top_without_vde_shell() {
+    use wayland_client::Proxy;
+
+    for guest in [
+        super::parts::PART,
+        Guest::Helper,
+        Guest::Program,
+        Guest::Sandboxed,
+    ] {
+        let mut desk = Desk::new();
+
+        let mut first = desk.let_in(guest);
+        let mut second = desk.let_in(guest);
+        let one = first.opened(&mut desk, 200, 200);
+        let two = second.opened(&mut desk, 200, 200);
+
+        desk.talk(&mut first);
+        desk.talk(&mut second);
+
+        let has_shell = first
+            .heard
+            .globals
+            .iter()
+            .any(|(_, name, _)| name == VdeShellV1::interface().name);
+
+        assert_eq!(has_shell, guest == super::parts::PART, "{guest:?}");
+
+        let first_id = desk.shell.desktop.lowest_first().next().unwrap().id;
+        let second_id = desk.shell.desktop.focused().unwrap().id;
+
+        second
+            .global::<VdeWindowActionsV1>()
+            .send_behind(&two.surface);
+        desk.talk(&mut second);
+
+        assert_eq!(
+            desk.shell.desktop.focused().unwrap().id,
+            first_id,
+            "{guest:?}"
+        );
+        assert_eq!(
+            desk.shell.desktop.lowest_first().next().unwrap().id,
+            second_id,
+            "{guest:?}"
+        );
+
+        first
+            .global::<VdeWindowActionsV1>()
+            .toggle_on_top(&one.surface);
+        desk.talk(&mut first);
+
+        assert!(
+            desk.shell.desktop.window(first_id).unwrap().stays_on_top,
+            "{guest:?}"
+        );
+
+        first
+            .global::<VdeWindowActionsV1>()
+            .toggle_on_top(&one.surface);
+        desk.talk(&mut first);
+
+        assert!(
+            !desk.shell.desktop.window(first_id).unwrap().stays_on_top,
+            "{guest:?}"
+        );
+    }
+}
+
+#[test]
+fn middle_and_right_click_on_compositor_title_bar_buttons_do_not_run_the_empty_bar_action() {
+    const MIDDLE: u16 = 0x112;
+    const RIGHT: u16 = 0x111;
+
+    let mut titled = titled(300, 200);
+
+    let top_id = titled.desk.shell.desktop.focused().unwrap().id;
+    let mut panel = watching(&mut titled.desk);
+
+    panel.shown_part(&mut titled.desk, super::parts::bottom_panel);
+    titled.desk.talk(&mut titled.program);
+    titled.desk.talk(&mut panel);
+
+    titled.desk.shell.bar_clicks(BarClicks {
+        double_click: TitleBarClick::Close,
+        middle_click: TitleBarClick::Close,
+        right_click: TitleBarClick::Close,
+    });
+
+    let bar = titled.desk.shell.bar_of_a_window(top_id).unwrap();
+
+    for (part, rect) in bar.parts {
+        let at = Point {
+            x: rect.origin.x + rect.size.width / 2,
+            y: rect.origin.y + rect.size.height / 2,
+        };
+        let menus_before: usize = panel
+            .heard
+            .windows
+            .iter()
+            .map(|window| window.menus.len())
+            .sum();
+
+        titled.desk.point_at(at.x, at.y);
+        titled.desk.press(MIDDLE);
+        titled.desk.release(MIDDLE);
+        titled.desk.talk(&mut titled.program);
+        titled.desk.talk(&mut panel);
+
+        assert_eq!(titled.program.heard.closed, 0, "middle on {part:?}");
+
+        let menus_after_middle: usize = panel
+            .heard
+            .windows
+            .iter()
+            .map(|window| window.menus.len())
+            .sum();
+
+        assert_eq!(menus_after_middle, menus_before, "middle on {part:?}");
+
+        titled.desk.press(RIGHT);
+        titled.desk.release(RIGHT);
+        titled.desk.talk(&mut titled.program);
+        titled.desk.talk(&mut panel);
+
+        assert_eq!(titled.program.heard.closed, 0, "right on {part:?}");
+
+        let menus_after_right: usize = panel
+            .heard
+            .windows
+            .iter()
+            .map(|window| window.menus.len())
+            .sum();
+
+        assert_eq!(menus_after_right, menus_before + 1, "right on {part:?}");
+    }
 }

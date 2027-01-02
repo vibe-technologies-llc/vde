@@ -6,6 +6,9 @@ use crate::{Address, Checksum, DownloadLimits, Priority, Source};
 pub enum Via {
     Http1,
     Http2,
+    Ftp,
+    Ftps,
+    Sftp,
     Torrent,
 }
 

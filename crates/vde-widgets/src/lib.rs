@@ -22,7 +22,7 @@ mod tabs;
 mod words;
 
 pub use vde_core::columns;
-pub use vde_theme::{Wear, contrast, mixed};
+pub use vde_theme::{Finish, Gloss, Wear, contrast, mixed};
 
 pub use crate::{
     aloud::{Aloud, Kind, Row},

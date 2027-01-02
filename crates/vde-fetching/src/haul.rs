@@ -17,14 +17,15 @@ use smol::{
 };
 
 use crate::{
-    Address, Checksum, Clash, Connection, ConnectionState, Found, Garbled, Link, Pieces, Reason,
-    Source, Torrent, Via, WorkedPart,
+    Address, Checksum, Clash, Connection, ConnectionState, Found, Link, Pieces, Reason, Source,
+    Torrent, Via, WorkedPart,
     checksum::{Hasher, to_hex},
     disk::{CannotOpen, Journal, SMALL, Target, Version, disk_reason, forget_unfinished},
-    http::{Arrived, Ask, Bit, Body, Client, Crew, Halt, Head, Manners, Place},
+    http::{Bit, Crew, Halt, Manners, Place},
     names::{name_from_address, safe_name},
     parts::{Claim, Parts, Spans, Thief},
     progress::{Progress, Seen, Sight},
+    protocol::{FreshOpened, Opened, Protocols, RangeOpened, ResumeOpened, Stream},
     source::MOST_PIECES,
     throttle::Throttle,
 };
@@ -45,7 +46,7 @@ const FIRST_PAUSE: Duration = Duration::from_millis(500);
 
 pub(crate) struct Job {
     pub(crate) crew: Crew,
-    pub(crate) client: Arc<Client>,
+    pub(crate) protocols: Arc<Protocols>,
     pub(crate) manners: Arc<Manners>,
     pub(crate) link: Link,
     pub(crate) folder: PathBuf,
@@ -168,7 +169,7 @@ enum Ended {
 }
 
 struct First {
-    arrived: Arrived,
+    opened: Opened,
     mirror: usize,
     at: u64,
     end: Option<u64>,
@@ -357,37 +358,29 @@ pub(crate) async fn run(mut job: Job) -> Outcome {
     }
 }
 
-pub(crate) async fn inspect(client: &Client, manners: &Manners, link: Link) -> Result<Found, Halt> {
+pub(crate) async fn inspect(
+    protocols: &Protocols,
+    manners: &Manners,
+    link: Link,
+) -> Result<Found, Halt> {
     let mut first_trouble = None;
 
     for address in std::iter::once(&link.address).chain(link.trusted_mirrors()) {
-        let mut mirror = Mirror::new(address.clone(), 1);
-
-        match ask_fresh(client, manners, link.size, &mut mirror, false).await {
-            Ok(judged) => {
-                let (name, size, can_go_on) = match &judged {
-                    Judged::Goes(first) => (
-                        first.arrived.head.name().unwrap_or_else(|| {
-                            name_from_address(if first.arrived.address.path().ends_with('/') {
-                                &link.address
-                            } else {
-                                &first.arrived.address
-                            })
-                        }),
-                        first.size,
-                        first.in_parts,
-                    ),
-
-                    Judged::Empty | Judged::StartOver => {
-                        (name_from_address(&link.address), Some(0), false)
-                    }
-                };
+        match protocols.inspect(address, manners, link.size).await {
+            Ok(inspected) => {
+                let name = inspected.name.unwrap_or_else(|| {
+                    name_from_address(if inspected.address.path().ends_with('/') {
+                        &link.address
+                    } else {
+                        &inspected.address
+                    })
+                });
 
                 return Ok(Found {
                     name: link.name.clone().unwrap_or(name),
                     source: Source::Link(link.clone()),
-                    size,
-                    can_go_on,
+                    size: inspected.size,
+                    can_go_on: inspected.in_parts,
                     files: Arc::default(),
                     priorities: Vec::new(),
                     people: 0,
@@ -403,27 +396,11 @@ pub(crate) async fn inspect(client: &Client, manners: &Manners, link: Link) -> R
     Err(first_trouble.unwrap_or_else(|| Reason::NotThere { status: 404 }.into()))
 }
 
-pub(crate) fn status_reason(head: &Head) -> Halt {
-    let status = head.status;
-    let reason = match status {
-        404 | 410 => Reason::NotThere { status },
-        403 | 451 => Reason::NotAllowed { status },
-        408 | 425 | 429 | 503 | 509 => Reason::ServerBusy { status },
-        500..=599 => Reason::ServerTrouble { status },
-        _ => Reason::UnexpectedStatus { status },
-    };
-
-    Halt::Failed {
-        reason: Box::new(reason),
-        wait: head.wait(),
-    }
-}
-
 impl Job {
     fn again(&self, path: PathBuf) -> Self {
         Self {
             crew: self.crew.clone(),
-            client: self.client.clone(),
+            protocols: self.protocols.clone(),
             manners: self.manners.clone(),
             link: self.link.clone(),
             folder: self.folder.clone(),
@@ -464,7 +441,7 @@ async fn ask_first(
                 let without_ranges = single || memory.lock().has_no_ranges(&mirror.address);
 
                 ask_fresh(
-                    &job.client,
+                    &job.protocols,
                     &job.manners,
                     job.link.size,
                     mirror,
@@ -494,87 +471,35 @@ async fn ask_first(
 }
 
 async fn ask_fresh(
-    client: &Client,
+    protocols: &Protocols,
     manners: &Manners,
     expected: Option<u64>,
     mirror: &mut Mirror,
     single: bool,
 ) -> Result<Judged, Halt> {
-    let mut range = (!single).then_some((0, None));
+    match protocols
+        .open_fresh(&mirror.address, manners, expected, single)
+        .await?
+    {
+        FreshOpened::Empty => Ok(Judged::Empty),
 
-    loop {
-        let arrived = client
-            .travel(
-                Ask {
-                    address: mirror.address.clone(),
-                    range,
-                    if_range: None,
-                    apart: false,
-                },
-                manners,
-            )
-            .await?;
-        let head = &arrived.head;
-        let garbled = |what| Reason::Garbled {
-            host: arrived.address.bare_host().to_owned(),
-            what,
-        };
+        FreshOpened::Opened(opened) => {
+            mirror.version.clone_from(&opened.version);
+            mirror.arrived_at = Some(opened.address.clone());
 
-        let length = head.length().map_err(garbled)?;
-        let (size, in_parts) = match head.status {
-            200..=205 => (length, false),
+            let size = opened.size;
+            let in_parts = opened.in_parts;
 
-            206 => {
-                let part = head
-                    .part()
-                    .filter(|part| {
-                        part.start == 0
-                            && part.size == Some(part.end)
-                            && length.is_none_or(|length| length == part.end)
-                    })
-                    .filter(|_| range.is_some());
-
-                let Some(part) = part else {
-                    if range.take().is_none() {
-                        return Err(garbled(Garbled::Part).into());
-                    }
-
-                    continue;
-                };
-
-                (part.size, true)
-            }
-
-            416 if range.is_some() => {
-                if head.size_of_a_refused_range() == Some(0) {
-                    return Ok(Judged::Empty);
-                }
-
-                range = None;
-                continue;
-            }
-
-            _ => return Err(status_reason(head)),
-        };
-
-        if let (Some(expected), Some(found)) = (expected, size)
-            && expected != found
-        {
-            return Err(Reason::LengthDiffers { expected, found }.into());
+            Ok(Judged::Goes(Box::new(First {
+                mirror: 0,
+                at: 0,
+                end: size,
+                size,
+                in_parts,
+                given: Vec::new(),
+                opened: *opened,
+            })))
         }
-
-        mirror.version = Some(Version::of(head));
-        mirror.arrived_at = Some(arrived.address.clone());
-
-        return Ok(Judged::Goes(Box::new(First {
-            mirror: 0,
-            at: 0,
-            end: size,
-            size,
-            in_parts,
-            given: Vec::new(),
-            arrived,
-        })));
     }
 }
 
@@ -602,34 +527,20 @@ async fn ask_on(
             .map_or(0, |span| (span.end - span.start).min(COMPARED))
     };
     let start = gap.start - compared;
-    let mut arrived = job
-        .client
-        .travel(
-            Ask {
-                address: mirror.address.clone(),
-                range: Some((start, Some(gap.end))),
-                if_range: condition,
-                apart: false,
-            },
+
+    let ResumeOpened::Opened(mut opened) = job
+        .protocols
+        .open_resume(
+            &mirror.address,
+            start..gap.end,
+            known.as_ref(),
+            size,
             &job.manners,
         )
-        .await?;
-
-    let version = Version::of(&arrived.head);
-
-    match arrived.head.status {
-        206 => {}
-        200..=205 | 416 => return Ok(Judged::StartOver),
-        _ => return Err(status_reason(&arrived.head)),
-    }
-
-    let fits = arrived.head.part().is_some_and(|part| {
-        part.start == start && part.end == gap.end && part.size.is_none_or(|found| found == size)
-    }) && known.is_none_or(|known| known.fits(&version));
-
-    if !fits {
+        .await?
+    else {
         return Ok(Judged::StartOver);
-    }
+    };
 
     let mut given = Vec::new();
 
@@ -638,7 +549,7 @@ async fn ask_on(
         let mut before = vec![0; compared as usize];
 
         while (given.len() as u64) < compared {
-            match arrived.body.next(&mut room).await? {
+            match opened.body.next(&mut room).await? {
                 Bit::Filled(length) => given.extend_from_slice(&room[..length]),
                 Bit::Given(bytes) => given.extend_from_slice(&bytes),
                 Bit::End => return Ok(Judged::StartOver),
@@ -658,8 +569,8 @@ async fn ask_on(
         given.drain(..compared as usize);
     }
 
-    mirror.version = Some(version);
-    mirror.arrived_at = Some(arrived.address.clone());
+    mirror.version.clone_from(&opened.version);
+    mirror.arrived_at = Some(opened.address.clone());
 
     Ok(Judged::Goes(Box::new(First {
         mirror: 0,
@@ -668,7 +579,7 @@ async fn ask_on(
         size: Some(size),
         in_parts: true,
         given,
-        arrived,
+        opened: *opened,
     })))
 }
 
@@ -680,30 +591,13 @@ async fn ask_about_the_end(
     let size = recovered.journal.size();
     let known = recovered.journal.version(&mirror.address).cloned();
 
-    let arrived = job
-        .client
-        .travel(
-            Ask {
-                address: mirror.address.clone(),
-                range: Some((size.saturating_sub(1), Some(size))),
-                if_range: known.as_ref().and_then(Version::condition),
-                apart: false,
-            },
-            &job.manners,
-        )
-        .await?;
-    let version = Version::of(&arrived.head);
-
-    if arrived.head.status != 206
-        || arrived
-            .head
-            .part()
-            .and_then(|part| part.size)
-            .is_some_and(|found| found != size)
-        || known.is_some_and(|known| !known.fits(&version))
-    {
+    let ResumeOpened::Opened(opened) = job
+        .protocols
+        .check_end(&mirror.address, size, known.as_ref(), &job.manners)
+        .await?
+    else {
         return Ok(Judged::StartOver);
-    }
+    };
 
     Ok(Judged::Goes(Box::new(First {
         mirror: 0,
@@ -712,11 +606,11 @@ async fn ask_about_the_end(
         size: Some(size),
         in_parts: true,
         given: Vec::new(),
-        arrived,
+        opened: *opened,
     })))
 }
 
-fn wanted_path(job: &Job, head: Option<&Head>, arrived_at: &Address) -> PathBuf {
+fn wanted_path(job: &Job, offered_name: Option<&str>, arrived_at: &Address) -> PathBuf {
     if let Some(kept) = &job.kept {
         return kept.clone();
     }
@@ -725,7 +619,7 @@ fn wanted_path(job: &Job, head: Option<&Head>, arrived_at: &Address) -> PathBuf 
         .name
         .clone()
         .or_else(|| job.link.name.as_deref().and_then(safe_name))
-        .or_else(|| head.and_then(Head::name))
+        .or_else(|| offered_name.map(str::to_owned))
         .unwrap_or_else(|| {
             let bare = arrived_at.path().ends_with('/');
 
@@ -761,7 +655,7 @@ fn prepare(
     memory: Arc<Mutex<PieceMemory>>,
 ) -> Result<(Haul, Option<Journal>), Box<Outcome>> {
     let failed = |reason| Box::new(Outcome::Failed { reason, wait: None });
-    let head = &first.arrived.head;
+    let opened = &first.opened;
 
     job.progress.set_size(first.size);
     job.progress
@@ -776,9 +670,9 @@ fn prepare(
     }
 
     if first.in_parts {
-        for address in head.mirrors(&first.arrived.address) {
-            if mirrors.iter().all(|mirror| mirror.address != address) {
-                mirrors.push(Mirror::new(address, job.by_server.max(1)));
+        for address in &opened.mirrors {
+            if mirrors.iter().all(|mirror| mirror.address != *address) {
+                mirrors.push(Mirror::new(address.clone(), job.by_server.max(1)));
             }
         }
     }
@@ -786,7 +680,7 @@ fn prepare(
     let (target, journal, done) = if let Some(recovered) = recovered {
         (recovered.target, Some(recovered.journal), recovered.done)
     } else {
-        let wanted = wanted_path(&job, Some(head), &first.arrived.address);
+        let wanted = wanted_path(&job, opened.name.as_deref(), &opened.address);
         let target =
             Target::open(&wanted, job.clash).map_err(|cannot| Box::new(Outcome::from(cannot)))?;
         let journal = match first.size {
@@ -824,12 +718,12 @@ fn prepare(
         let mut facts = job.facts.lock();
 
         facts.path = Some(target.path.clone());
-        facts.came_from = Some(first.arrived.address.clone());
+        facts.came_from = Some(opened.address.clone());
         facts.checksum = job
             .checksum
             .clone()
             .or_else(|| job.link.checksum.clone())
-            .or_else(|| head.checksum().filter(|_| first.at == 0));
+            .or_else(|| opened.checksum.clone().filter(|_| first.at == 0));
         facts.matches = None;
     }
 
@@ -1110,8 +1004,8 @@ impl Lead {
                 end,
                 instead_of: None,
             }),
-            Some((first.arrived, asked_end)),
-            haul.job.client.place(&host, None),
+            Some((first.opened, asked_end)),
+            haul.job.protocols.place(&host, None),
         );
     }
 
@@ -1120,7 +1014,7 @@ impl Lead {
         haul: &Arc<Haul>,
         mirror: usize,
         claim: Option<Claim>,
-        begun: Option<(Arrived, u64)>,
+        begun: Option<(Opened, u64)>,
         place: Option<Place>,
     ) {
         let number = self.next_hand;
@@ -1182,7 +1076,7 @@ impl Lead {
             let host = haul.sources.lock()[mirror].address.host().to_owned();
             let most = (busy > 0).then_some(haul.job.by_server);
 
-            let Some(place) = haul.job.client.place(&host, most) else {
+            let Some(place) = haul.job.protocols.place(&host, most) else {
                 return;
             };
             let claimed = haul.parts.lock().claim(Thief {
@@ -1595,22 +1489,22 @@ impl Worker {
     async fn work(
         mut self,
         claim: Option<Claim>,
-        mut begun: Option<(Arrived, u64)>,
+        mut begun: Option<(Opened, u64)>,
     ) -> Result<(), Ended> {
         let mut room = Vec::new();
         let mut claim = claim;
 
         while let Some(part) = claim.take().or_else(|| self.next_claim()) {
-            let (arrived, asked_end) = match begun.take() {
+            let (opened, asked_end) = match begun.take() {
                 Some(begun) => begun,
                 None => (self.ask(part.start..part.end).await?, part.end),
             };
 
-            self.sight_of(&arrived);
+            self.sight_of(&opened);
 
             let before = self.sight.loaded.load(Ordering::Relaxed);
             let loaded = self
-                .load(arrived.body, part.start, asked_end, &mut room)
+                .load(opened.body, part.start, asked_end, &mut room)
                 .await;
 
             if self.sight.loaded.load(Ordering::Relaxed) > before {
@@ -1651,111 +1545,66 @@ impl Worker {
         Some(claim)
     }
 
-    fn sight_of(&self, arrived: &Arrived) {
+    fn sight_of(&self, opened: &Opened) {
         let mut connection = self.sight.connection.lock();
 
-        arrived.address.bare_host().clone_into(&mut connection.host);
-        connection.address = arrived.peer;
-        connection.via = arrived.via;
-        connection.encrypted = arrived.address.is_secure();
+        opened.address.bare_host().clone_into(&mut connection.host);
+        connection.address = opened.peer;
+        connection.via = opened.via;
+        connection.encrypted = opened.encrypted;
         connection.state = ConnectionState::Loading;
     }
 
-    async fn ask(&self, range: Range<u64>) -> Result<Arrived, Ended> {
+    async fn ask(&self, range: Range<u64>) -> Result<Opened, Ended> {
         let (address, version) = {
             let mirrors = self.haul.sources.lock();
             let mirror = &mirrors[self.mirror];
 
             (mirror.target(), mirror.version.clone())
         };
+        let size = self.haul.parts.lock().size();
         let began = Instant::now();
 
-        let arrived = self
+        let outcome = self
             .haul
             .job
-            .client
-            .travel(
-                Ask {
-                    address,
-                    range: Some((range.start, Some(range.end))),
-                    if_range: version.as_ref().and_then(Version::condition),
-                    apart: true,
-                },
+            .protocols
+            .open_range(
+                &address,
+                range,
+                version.as_ref(),
+                size,
                 &self.haul.job.manners,
             )
             .await?;
-        let found = Version::of(&arrived.head);
-        let size = self.haul.parts.lock().size();
 
         self.haul.begins_in.store(
             u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX),
             Ordering::Relaxed,
         );
 
-        match arrived.head.status {
-            206 => {}
-
-            200 if version.is_none() => {
-                return Err(Reason::UnexpectedStatus { status: 200 }.into());
-            }
-
-            200 | 416 => {
-                let is_same = version.is_some_and(|version| version.fits(&found))
-                    && arrived.head.length().ok().flatten() == size;
-
-                return Err(if is_same {
-                    Ended::WithoutRanges
-                } else {
-                    Ended::Changed
-                });
-            }
-
-            _ => return Err(status_reason(&arrived.head).into()),
-        }
-
-        let length = arrived.head.length().ok().flatten();
-        let Some(part) = arrived.head.part() else {
-            return Err(Ended::WithoutRanges);
+        let opened = match outcome {
+            RangeOpened::Opened(opened) => *opened,
+            RangeOpened::Changed => return Err(Ended::Changed),
+            RangeOpened::WithoutRanges => return Err(Ended::WithoutRanges),
         };
-
-        if let (Some(expected), Some(other)) = (size, part.size)
-            && expected != other
-        {
-            return Err(match version {
-                Some(_) => Ended::Changed,
-                None => Reason::LengthDiffers {
-                    expected,
-                    found: other,
-                }
-                .into(),
-            });
-        }
-
-        if part.start != range.start
-            || part.end != range.end
-            || length.is_some_and(|length| length != part.end - part.start)
-        {
-            return Err(Ended::WithoutRanges);
-        }
 
         let mut mirrors = self.haul.sources.lock();
 
         let mirror = &mut mirrors[self.mirror];
 
-        match &mirror.version {
-            Some(known) if !known.fits(&found) => return Err(Ended::Changed),
-            Some(_) => {}
-            None => mirror.version = Some(found),
+        if mirror.version.is_none() {
+            mirror.version.clone_from(&opened.version);
         }
 
-        mirror.arrived_at = Some(arrived.address.clone());
+        mirror.arrived_at = Some(opened.address.clone());
 
-        Ok(arrived)
+        Ok(opened)
     }
 
     async fn load(
         &mut self,
-        mut body: Body,
+        mut body: Stream,
         start: u64,
         asked_end: u64,
         room: &mut Vec<u8>,

@@ -170,7 +170,7 @@ impl Launcher {
                     let (failed, failure) = channel();
 
                     leaving.begin(move |why| {
-                        let _ = failed.send(why);
+                        let _ = failed.send(why.to_string());
                     });
                     failure.recv().ok()
                 },
@@ -644,5 +644,31 @@ mod tests {
 
         assert!(!launcher.is_starting);
         assert!(!desk.wishes().contains(&Wish::Close));
+    }
+
+    #[test]
+    fn launcher_window_passes_the_window_check() {
+        let mut launcher = Launcher::new(
+            false,
+            Vec::new(),
+            Programs::read_by(Vec::new),
+            Arc::default(),
+            Rc::new(Settings::default()),
+        );
+
+        launcher.programs = vec![
+            Entry::of_a_command("Files".to_owned(), "vde-files".to_owned()),
+            Entry::of_a_command("Terminal".to_owned(), "vde-terminal".to_owned()),
+            Entry::of_a_command("Settings".to_owned(), "vde-settings".to_owned()),
+        ];
+
+        let mut window = vde_toolkit::Offscreen::of(
+            launcher,
+            &Settings::default(),
+            vde_toolkit::widgets::Measure::like(1.0, 8.0, 17.0),
+        );
+
+        window.is_sized(640, 520);
+        window.check().assert_clean();
     }
 }

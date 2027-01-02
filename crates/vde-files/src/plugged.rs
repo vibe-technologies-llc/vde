@@ -55,9 +55,13 @@ impl Plugged {
     }
 
     pub fn measure(&mut self, desk: &Desk<Message>) {
+        self.measure_with_extra(Vec::new(), desk);
+    }
+
+    pub fn measure_with_extra(&mut self, extra: Vec<PathBuf>, desk: &Desk<Message>) {
         const EVERY: Duration = Duration::from_secs(3);
 
-        if self.measured.is_some_and(|last| last.elapsed() < EVERY) {
+        if extra.is_empty() && self.measured.is_some_and(|last| last.elapsed() < EVERY) {
             return;
         }
 
@@ -67,6 +71,7 @@ impl Plugged {
             .iter()
             .filter_map(|drive| drive.at.clone())
             .chain([PathBuf::from(THIS_COMPUTER)])
+            .chain(extra)
             .collect();
 
         self.measured = Some(Instant::now());
@@ -109,8 +114,11 @@ impl Files {
             Plug::Told(OfADrive::Lost) => self.plugged.drives.clear(),
             Plug::Filled(spaces) => self.plugged.spaces = spaces,
             Plug::Told(OfADrive::Opened(path)) => self.go(path, desk),
-            Plug::Told(OfADrive::Failed(why)) if why.is_empty() => {}
-            Plug::Told(OfADrive::Failed(why) | OfADrive::Stays(_, why)) => desk.say(why),
+            Plug::Told(OfADrive::Stays(_, None)) => {}
+
+            Plug::Told(OfADrive::Failed(fault) | OfADrive::Stays(_, Some(fault))) => {
+                desk.say(fault.to_string());
+            }
 
             Plug::Told(OfADrive::LetGo(drive)) => {
                 let name = drive.called();

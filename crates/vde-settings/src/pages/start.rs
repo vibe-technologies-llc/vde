@@ -16,9 +16,7 @@ use vde_start::{
     name_of_a_button, name_of_a_page, name_of_a_part, name_of_a_place, place_of,
 };
 use vde_toolkit::{
-    Area, Drops, Element, Ground, Setting, Shuffle, Tone, in_a_card,
-    launched::Placed,
-    widgets::{Entry, Icon},
+    Area, Element, Ground, Shuffle, Tone, in_a_card, launched::Placed, widgets::Icon,
 };
 use vde_words::common;
 
@@ -26,6 +24,7 @@ pub use self::arranging::{Arranging, Asked};
 use crate::{
     Message, SettingsApp,
     pages::{
+        app_list::Pickable,
         below_a_head,
         panel::{plain_button, tile_to_add, undo_and_reset},
         title_of,
@@ -33,6 +32,8 @@ use crate::{
     sheet::{Change, Group, Head, Reach, Row, Sheet, laid, only_a_switch},
     words,
 };
+
+pub const PROGRAM: &str = "app to pin";
 
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     let general = of_the_menu(app, sheet);
@@ -284,7 +285,7 @@ fn what_it_shows(app: &SettingsApp, sheet: &mut Sheet) -> Vec<Row> {
 
     pages
         .into_iter()
-        .chain([most_used, recent(start), pin_an_app(app)])
+        .chain([most_used, recent(start), pin_an_app()])
         .collect()
 }
 
@@ -361,44 +362,28 @@ fn recent(start: &Start) -> Row {
     )
 }
 
-fn pin_an_app(app: &SettingsApp) -> Row {
+fn pin_an_app() -> Row {
     let name = words::start_pin_an_app();
-    let pinned = app.settings.start.pinned.clone();
-    let others: Vec<(String, String)> = app
-        .shortcuts
-        .programs
-        .iter()
-        .filter(|program| !pinned.contains(&program.id))
-        .map(|program| (program.id.clone(), program.name.clone()))
-        .collect();
-    let menu = Rc::new(move || {
-        let entries = others
-            .iter()
-            .map(|(id, name)| Entry {
-                means: Message::StartMenu(Asked::Bring(Chosen::App(id.clone()))),
-                icon: Icon::Blank,
-                text: name.clone(),
-                about: String::new(),
-                chords: Vec::new(),
-                marked: None,
-            })
-            .collect();
-
-        vec![entries]
-    });
-    let control = Setting::Drops {
-        text: words::start_choose_an_app().to_owned(),
-        drops: Drops::Menu(menu),
-    };
 
     Row::of(
         name,
         "",
-        row_with(vec![
-            in_a_card::sign(Icon::Plus, Tone::Faint),
-            Element::setting(name, "", control, None),
-        ]),
+        in_a_card::adding("pin an app to the start menu", name, PROGRAM),
     )
+}
+
+pub fn offered(app: &SettingsApp) -> Vec<Pickable<'_>> {
+    let pinned = &app.settings.start.pinned;
+
+    app.shortcuts
+        .programs
+        .iter()
+        .filter(|program| !pinned.contains(&program.id))
+        .map(|program| Pickable {
+            app: program,
+            means: Message::StartMenu(Asked::Bring(Chosen::App(program.id.clone()))),
+        })
+        .collect()
 }
 
 fn places(app: &SettingsApp) -> Vec<Row> {

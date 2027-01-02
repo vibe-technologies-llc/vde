@@ -4,8 +4,8 @@ use vde_connections::{bluetooth, network};
 use vde_core::{Pixels, Secret, Size};
 use vde_status::{
     Around, Battery, Bluetooth, BudPart, Buds, Charge, Device, Light, Link, ListeningMode, Lock,
-    Missed, Nearby, Network, Notice, Of, Peer, Player, Playing, Power, PowerProfiles, Radios, Sort,
-    Sound, Timeline, Told, Tunnel,
+    Missed, Nearby, Network, Notice, Of, Peer, PeerFault, Player, Playing, Power, PowerProfiles,
+    Radios, Sort, Sound, Timeline, Told, Tunnel,
 };
 use vde_toolkit::{
     Offscreen,
@@ -302,6 +302,7 @@ fn missed(is_very_full: bool) -> Missed {
     Missed {
         count: notices.len(),
         notices,
+        quiet_suppressed_until: 0,
     }
 }
 
@@ -411,6 +412,16 @@ fn is_drawn(look: &str, appearance: Appearance, scale: f32, text: f64) {
     });
     drawn("quick-bluetooth", false, &|bar| {
         goes_to(bar, Page::Bluetooth);
+    });
+    drawn("quick-bluetooth-failed", false, &|bar| {
+        let keyboard = devices().peers.remove(1);
+        let name = keyboard.name.clone();
+
+        goes_to(bar, Page::Bluetooth);
+        bar.says(Message::Bluetooth(bluetooth::Asked::Heard(Told::Ended(
+            keyboard,
+            Some(PeerFault::OutOfReach { name }),
+        ))));
     });
     drawn("quick-sound", false, &|bar| goes_to(bar, Page::Sound));
     drawn("quick-battery", false, &|bar| goes_to(bar, Page::Power));

@@ -3,7 +3,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use vde_core::{Picture, Rgb};
 
 use crate::{
-    Along, Coming, Entrance, Glider, Icon, Measure, Moving, Rect, Shape, Size, Tint, Wear, mixed,
+    Along, Coming, Entrance, Finish, Glider, Icon, Measure, Moving, Rect, Shape, Size, Tint, Wear,
+    mixed,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +25,7 @@ pub struct Sketch<'a> {
     pub composing: &'a str,
     pub typed_at: Option<Rect>,
     pub has_heavy_ring: bool,
+    pub cut: Vec<(Rect, String)>,
 }
 
 impl Ink {
@@ -64,6 +66,7 @@ impl<'a> Sketch<'a> {
             composing: "",
             typed_at: None,
             has_heavy_ring: false,
+            cut: Vec::new(),
         }
     }
 
@@ -85,6 +88,30 @@ impl<'a> Sketch<'a> {
             tint: Tint::solid(colour).faded(opacity),
             radius,
         });
+    }
+
+    pub fn sunk(&mut self, rect: Rect, colour: Rgb, radius: f32) {
+        let finish = if self.wear.is_satin {
+            Finish::Sunk
+        } else {
+            Finish::Flat
+        };
+
+        self.shapes.push(Shape::Fill {
+            rect,
+            tint: Tint::solid(colour).finished(finish),
+            radius,
+        });
+    }
+
+    pub fn finished(mut self) -> Vec<Shape> {
+        if self.wear.is_satin {
+            for shape in &mut self.shapes {
+                shape.is_finished_as(self.wear);
+            }
+        }
+
+        self.shapes
     }
 
     pub fn fade(&mut self, over: Rect, behind: Rgb, is_thick_first: bool) {
@@ -208,10 +235,7 @@ impl<'a> Sketch<'a> {
         self.shapes.push(Shape::Shadow {
             rect,
             reach,
-            tint: Tint {
-                colour: Rgb::new(0, 0, 0),
-                opacity,
-            },
+            tint: Tint::solid(Rgb::new(0, 0, 0)).faded(opacity),
         });
     }
 
@@ -223,6 +247,12 @@ impl<'a> Sketch<'a> {
 
     fn width_of(&self, text: &str, ink: Ink) -> f32 {
         self.measure.width_as(ink.size, ink.is_bold, text)
+    }
+
+    pub fn tell_if_cut(&mut self, rect: Rect, text: &str, ink: Ink) {
+        if self.measure.is_cut(ink.size, ink.is_bold, text, rect.width) {
+            self.cut.push((rect, text.to_owned()));
+        }
     }
 
     pub fn left(&mut self, rect: Rect, text: &str, ink: Ink) -> f32 {

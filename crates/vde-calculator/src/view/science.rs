@@ -133,11 +133,13 @@ fn tray(app: &Calculator, key_height: f32, room: Room) -> View {
 }
 
 fn key(sign: Sign, tall: f32) -> View {
+    let called = (sign.called)();
+
     Area {
         ground: Ground::Button,
         least: tall,
         means: Some(Message::Writes(sign.writes)),
-        told: Some((sign.called)().to_owned()),
+        told: (called != sign.shown).then(|| called.to_owned()),
         ..Area::of(
             format!("key:{}", sign.writes),
             Element::Centred(Text {

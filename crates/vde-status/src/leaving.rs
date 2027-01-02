@@ -3,11 +3,27 @@ use std::thread;
 use rustix::process::getuid;
 use zbus::{Connection, OwnedObjectPath, block_on, proxy};
 
+use crate::{refusal::Refusal, words};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Leaving {
     Sleep,
     Restart,
     TurnOff,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NotLeft {
+    #[error("{}", words::not_done_not_allowed())]
+    NotAllowed,
+    #[error("{}", words::not_left_blocked())]
+    Blocked,
+    #[error("{}", words::not_left_sleep())]
+    StaysAwake,
+    #[error("{}", words::not_left_restart())]
+    NotRestarted,
+    #[error("{}", words::not_left_turn_off())]
+    NotTurnedOff,
 }
 
 #[proxy(
@@ -64,10 +80,14 @@ impl Leaving {
         thread::spawn(move || told(block_on(hibernate_allowed()).unwrap_or(false)));
     }
 
-    pub fn begin(self, failed: impl FnOnce(String) + Send + 'static) {
+    pub fn begin(self, failed: impl FnOnce(NotLeft) + Send + 'static) {
         thread::spawn(move || {
             if let Err(error) = block_on(self.done()) {
-                failed(error.to_string());
+                eprintln!("vde-status: {self:?} did not begin: {error}");
+
+                if let Some(why) = NotLeft::of(&error, self) {
+                    failed(why);
+                }
             }
         });
     }
@@ -81,6 +101,24 @@ impl Leaving {
             Self::Restart => manager.reboot(true).await,
             Self::TurnOff => manager.power_off(true).await,
         }
+    }
+}
+
+impl NotLeft {
+    fn of(error: &zbus::Error, leaving: Leaving) -> Option<Self> {
+        let kind = Refusal::of(error).map_or_else(String::new, |refusal| refusal.kind);
+
+        Some(match kind.as_str() {
+            "OperationInProgress" => return None,
+            "AccessDenied" | "InteractiveAuthorizationRequired" => Self::NotAllowed,
+            "BlockedByInhibitorLock" => Self::Blocked,
+
+            _ => match leaving {
+                Leaving::Sleep => Self::StaysAwake,
+                Leaving::Restart => Self::NotRestarted,
+                Leaving::TurnOff => Self::NotTurnedOff,
+            },
+        })
     }
 }
 
@@ -166,7 +204,54 @@ mod tests {
 
     use zbus::{Connection, Guid, OwnedObjectPath, block_on, connection::Builder, interface};
 
-    use super::{Leaving, allowed_on, can_hibernate_on, is_allowed, is_allowed_unasked, others_on};
+    use super::{
+        Leaving, NotLeft, allowed_on, can_hibernate_on, is_allowed, is_allowed_unasked, others_on,
+    };
+    use crate::refusal::tests::refused;
+
+    #[test]
+    fn why_the_computer_stays_on_is_told_in_plain_words() {
+        let told = |name: &str, leaving| {
+            NotLeft::of(&refused(name, "Never shown"), leaving).map(|why| why.to_string())
+        };
+
+        assert_eq!(
+            told("org.freedesktop.DBus.Error.AccessDenied", Leaving::Restart).as_deref(),
+            Some("Permission denied. Only an administrator can do this.")
+        );
+        assert_eq!(
+            told(
+                "org.freedesktop.login1.BlockedByInhibitorLock",
+                Leaving::TurnOff
+            )
+            .as_deref(),
+            Some("An app is blocking this. Close it, then try again.")
+        );
+        assert_eq!(
+            told("org.freedesktop.login1.OperationInProgress", Leaving::Sleep),
+            None
+        );
+
+        for (leaving, expected) in [
+            (
+                Leaving::Sleep,
+                "Could not put the computer to sleep. Try again.",
+            ),
+            (
+                Leaving::Restart,
+                "Could not restart the computer. Try again.",
+            ),
+            (
+                Leaving::TurnOff,
+                "Could not shut down the computer. Try again.",
+            ),
+        ] {
+            assert_eq!(
+                told("org.freedesktop.DBus.Error.Failed", leaving).as_deref(),
+                Some(expected)
+            );
+        }
+    }
 
     struct Seated(Vec<(u32, &'static str)>);
 

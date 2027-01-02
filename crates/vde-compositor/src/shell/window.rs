@@ -817,6 +817,22 @@ impl Shell {
         self.tell_windows();
     }
 
+    pub(super) fn toggle_on_top(&mut self, window: WindowId) {
+        let head = self.desktop.head_of(window);
+        let stays_on_top = self
+            .desktop
+            .window(head)
+            .is_some_and(|window| window.stays_on_top);
+
+        self.stays_on_top(head, !stays_on_top);
+    }
+
+    pub(super) fn send_behind(&mut self, window: WindowId) {
+        self.desktop.send_behind(window);
+        self.is_stale = true;
+        self.tell_windows();
+    }
+
     pub fn show_the_desk_or_the_windows(&mut self) {
         let seen: Vec<WindowId> = self
             .desktop
@@ -1135,6 +1151,10 @@ impl Shell {
         }
     }
 
+    pub const fn opens_windows_on_the_main_screen(&mut self, is_wanted: bool) {
+        self.opens_on_the_main_screen = is_wanted;
+    }
+
     pub(super) fn wanted_on(&self, window: WindowId) -> Option<&Screen> {
         let toplevel = self.toplevels.get(&window)?;
 
@@ -1146,7 +1166,8 @@ impl Shell {
 
             None => self.screens.first().filter(|_| {
                 self.desktop.window(window).is_none()
-                    && (toplevel.was_begun_as_a_game == Some(true)
+                    && (self.opens_on_the_main_screen && toplevel.parent.is_none()
+                        || toplevel.was_begun_as_a_game == Some(true)
                         || is_named_like_a_game(&toplevel.app_id))
             }),
         }

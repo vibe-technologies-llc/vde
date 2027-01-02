@@ -154,7 +154,7 @@ impl Titles {
             );
         }
 
-        scene.sketched(sketched(on.shapes, manner.scale));
+        scene.sketched(sketched(on.finished(), manner.scale));
     }
 
     fn shapes_of_a_tile(&self, tiled: &Tiled, measure: &Measure) -> Vec<Shape> {
@@ -184,7 +184,7 @@ impl Titles {
             draw_the_place_of_the_picture(&mut on, tiled);
         }
 
-        on.shapes
+        on.finished()
     }
 }
 

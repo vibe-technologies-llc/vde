@@ -72,6 +72,7 @@ pub enum RowEnd<M> {
     Charge(u8),
     Press(String, M),
     Play(M),
+    Act { icon: Icon, told: String, means: M },
     Working,
     Curve(Box<(SoftGraph, Kept)>),
     Switch(bool, M),

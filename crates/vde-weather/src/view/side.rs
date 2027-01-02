@@ -158,7 +158,7 @@ fn settings_row(app: &Weather, is_rail: bool) -> View {
             behind,
         );
 
-        let left = rect.x + side + on.of(12.0);
+        let left = rect.x + side + on.of(10.0);
 
         on.left(
             Rect::new(left, rect.y, (rect.right() - left).max(0.0), rect.height),
@@ -167,7 +167,7 @@ fn settings_row(app: &Weather, is_rail: bool) -> View {
         );
     });
 
-    Area {
+    let row: View = Area {
         around: if is_rail { (0.0, 0.0) } else { (11.0, 0.0) },
         least: 34.0 * share,
         is_chosen,
@@ -175,7 +175,9 @@ fn settings_row(app: &Weather, is_rail: bool) -> View {
         told: is_rail.then(|| common::settings().to_owned()),
         ..Area::of("side-settings", inner)
     }
-    .into()
+    .into();
+
+    row.called(common::settings())
 }
 
 fn told_of(app: &Weather, place: &WeatherPlace) -> Told {
@@ -316,7 +318,7 @@ fn row(app: &Weather, at: usize, place: &WeatherPlace) -> View {
             (on.wear.text, on.wear.faint)
         };
         let behind = on.wear.bar;
-        let between = on.of(12.0);
+        let between = on.of(10.0);
         let spark_wide = on.of(SPARK_WIDE);
         let spark_tall = on.of(SPARK_TALL);
 
@@ -534,7 +536,7 @@ fn found(app: &Weather, at: usize, place: &Place) -> View {
         };
         let behind = on.wear.bar;
         let sign = on.of(NAV_SIGN);
-        let between = on.of(12.0);
+        let between = on.of(10.0);
 
         on.icon(
             Rect::new(

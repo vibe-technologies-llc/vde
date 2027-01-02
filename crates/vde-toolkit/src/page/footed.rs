@@ -218,6 +218,15 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let written = self
             .on
             .left(name, &one.name, Ink::of(wear.text, self.behind).bold());
+
+        self.tells_if_cut(
+            named((who, "foot-name")),
+            name,
+            Size::Plain,
+            true,
+            &one.name,
+        );
+
         let room = (name.width - written - between).max(0.0);
 
         let Some(end) = &one.foot else {

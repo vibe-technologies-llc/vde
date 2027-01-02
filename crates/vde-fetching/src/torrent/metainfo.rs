@@ -725,7 +725,9 @@ fn web_seeds_of(whole: &Value<'_>) -> Vec<String> {
             break;
         }
 
-        if Address::read(text).is_ok() && !seeds.iter().any(|known| known == text) {
+        if Address::read(text).is_ok_and(|address| address.scheme().is_http())
+            && !seeds.iter().any(|known| known == text)
+        {
             seeds.push(text.to_owned());
         }
     }

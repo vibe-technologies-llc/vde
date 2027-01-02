@@ -4,9 +4,16 @@ use std::{
     os::{fd::OwnedFd, unix::net::UnixStream},
     pin::Pin,
     process,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::{Context, Poll, Waker},
+    thread,
 };
 
 use futures_core::Stream;
+use parking_lot::Mutex;
 use zbus::{
     Connection, MatchRule, MessageStream, OwnedObjectPath, OwnedVariant, Variant, block_on,
     message::Type,
@@ -26,16 +33,25 @@ pub trait Gate: Send {
     fn forget_the_refusal(&mut self) -> Result<()>;
 }
 
-#[derive(Default)]
 pub struct Portal {
+    program: &'static str,
     bus: Option<Connection>,
     asked: u32,
 }
 
 impl Portal {
-    #[cfg(test)]
-    pub fn on(bus: Connection) -> Self {
+    pub const fn for_program(program: &'static str) -> Self {
         Self {
+            program,
+            bus: None,
+            asked: 0,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn on(program: &'static str, bus: Connection) -> Self {
+        Self {
+            program,
             bus: Some(bus),
             asked: 0,
         }
@@ -57,7 +73,8 @@ impl Gate for Portal {
     fn opened(&mut self) -> Result<()> {
         self.asked += 1;
 
-        let token = format!("vde_camera_{}_{}", process::id(), self.asked);
+        let name = self.program.replace('-', "_");
+        let token = format!("{name}_{}_{}", process::id(), self.asked);
         let bus = self.bus()?;
 
         block_on(asked(&bus, &token))
@@ -72,7 +89,7 @@ impl Gate for Portal {
     fn forget_the_refusal(&mut self) -> Result<()> {
         let bus = self.bus()?;
 
-        block_on(forgotten(&bus))
+        block_on(forgotten(&bus, self.program))
     }
 }
 
@@ -134,12 +151,11 @@ async fn remote_of(bus: &Connection) -> Result<OwnedFd> {
     Ok(remote.into())
 }
 
-async fn forgotten(bus: &Connection) -> Result<()> {
+async fn forgotten(bus: &Connection, program: &str) -> Result<()> {
     const STORE: &str = "org.freedesktop.impl.portal.PermissionStore";
     const STORE_AT: &str = "/org/freedesktop/impl/portal/PermissionStore";
     const TABLE: &str = "devices";
     const OF_THE_CAMERA: &str = "camera";
-    const AS_WHOM_WE_MAY_BE_KNOWN: [&str; 2] = ["vde-camera", ""];
 
     let (answers, _): (HashMap<String, Vec<String>>, OwnedVariant) = bus
         .call_method(
@@ -153,9 +169,9 @@ async fn forgotten(bus: &Connection) -> Result<()> {
         .body()
         .deserialize()?;
 
-    for program in AS_WHOM_WE_MAY_BE_KNOWN {
+    for known_as in [program, ""] {
         let was_turned_down = answers
-            .get(program)
+            .get(known_as)
             .is_some_and(|said| said.iter().any(|word| word == "no"));
 
         if was_turned_down {
@@ -164,9 +180,136 @@ async fn forgotten(bus: &Connection) -> Result<()> {
                 STORE_AT,
                 Some(STORE),
                 "DeletePermission",
-                &(TABLE, OF_THE_CAMERA, program),
+                &(TABLE, OF_THE_CAMERA, known_as),
             )
             .await?;
+        }
+    }
+
+    Ok(())
+}
+
+pub struct Presence {
+    stop: Arc<Stop>,
+}
+
+struct Stop {
+    stopped: AtomicBool,
+    waker: Mutex<Option<Waker>>,
+}
+
+impl Stop {
+    fn new() -> Self {
+        Self {
+            stopped: AtomicBool::new(false),
+            waker: Mutex::new(None),
+        }
+    }
+
+    fn cancel(&self) {
+        self.stopped.store(true, Ordering::Release);
+
+        if let Some(waker) = self.waker.lock().take() {
+            waker.wake();
+        }
+    }
+
+    fn is_cancelled(&self, context: &Context<'_>) -> bool {
+        if self.stopped.load(Ordering::Acquire) {
+            return true;
+        }
+
+        *self.waker.lock() = Some(context.waker().clone());
+        self.stopped.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for Presence {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+
+impl Presence {
+    pub fn watched(told: impl Fn(bool) + Send + 'static) -> Self {
+        let stop = Arc::new(Stop::new());
+        let stopped = Arc::clone(&stop);
+
+        thread::spawn(move || {
+            let _ = block_on(async move {
+                let bus = Connection::session().await?;
+
+                watch_presence_on(&bus, &stopped, &told).await
+            });
+        });
+
+        Self { stop }
+    }
+
+    #[cfg(test)]
+    pub fn watched_on(bus: Connection, told: impl Fn(bool) + Send + 'static) -> Self {
+        let stop = Arc::new(Stop::new());
+        let stopped = Arc::clone(&stop);
+
+        thread::spawn(move || {
+            let _ = block_on(watch_presence_on(&bus, &stopped, &told));
+        });
+
+        Self { stop }
+    }
+}
+
+async fn watch_presence_on(bus: &Connection, stop: &Stop, told: &impl Fn(bool)) -> Result<()> {
+    const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+
+    let rule = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .interface(PROPERTIES)
+        .member("PropertiesChanged")
+        .path(DESKTOP_AT)
+        .build()?;
+    let mut changes = MessageStream::for_match_rule(rule, bus, None).await?;
+
+    if let Ok(reply) = bus
+        .call_method(
+            Some(DESKTOP),
+            DESKTOP_AT,
+            Some(PROPERTIES),
+            "Get",
+            &(CAMERA, "IsCameraPresent"),
+        )
+        .await
+        && let Ok(value) = reply.body().deserialize::<OwnedVariant>()
+        && let Ok(is_present) = bool::try_from(value)
+    {
+        told(is_present);
+    }
+
+    while let Some(heard) = poll_fn(|context| {
+        if stop.is_cancelled(context) {
+            return Poll::Ready(None);
+        }
+
+        Pin::new(&mut changes).poll_next(context)
+    })
+    .await
+    {
+        let Ok(message) = heard else {
+            break;
+        };
+        let Ok((iface, changed, _)): zbus::Result<(
+            String,
+            HashMap<String, OwnedVariant>,
+            Vec<String>,
+        )> = message.body().deserialize() else {
+            continue;
+        };
+
+        if iface == CAMERA
+            && let Some(value) = changed.get("IsCameraPresent")
+            && let Ok(is_present) = bool::try_from(value)
+        {
+            told(is_present);
         }
     }
 

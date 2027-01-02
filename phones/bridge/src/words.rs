@@ -428,7 +428,9 @@ impl Word {
             | words::Word::Arrived(_)
             | words::Word::Stopped(_)
             | words::Word::PictureWanted(_)
-            | words::Word::Picture(_) => return None,
+            | words::Word::Picture(_)
+            | words::Word::BrowseWanted(_)
+            | words::Word::BrowseRefused(_) => return None,
         })
     }
 }

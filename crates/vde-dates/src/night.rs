@@ -1,7 +1,7 @@
 use std::{f64::consts::TAU, fs};
 
-use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
-use vde_config::{Day, NightLight, Turns, When};
+use jiff::{Timestamp, ZonedDateTime, civil::Weekday as CivilWeekday, tz::TimeZone};
+use vde_config::{Day, NightLight, Notifications, OfDay, QuietHours, Turns, Weekday, When};
 
 use crate::of_day_at;
 
@@ -127,6 +127,173 @@ pub fn light_changes_after(
     changes_after(at, |at| is_light_at(day, place, at))
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QuietSchedule {
+    suppressed_until: Option<Timestamp>,
+}
+
+impl QuietSchedule {
+    pub fn is_quiet(&self, notifications: &Notifications, at: &ZonedDateTime) -> bool {
+        notifications.is_quiet
+            || (is_quiet_at(&notifications.quiet_hours, at)
+                && self
+                    .suppressed_until
+                    .is_none_or(|until| at.timestamp() >= until))
+    }
+
+    pub fn quiet_until(
+        &self,
+        notifications: &Notifications,
+        at: &ZonedDateTime,
+    ) -> Option<Timestamp> {
+        (!notifications.is_quiet && self.is_quiet(notifications, at))
+            .then(|| quiet_hours_change_after(&notifications.quiet_hours, at))
+            .flatten()
+    }
+
+    pub fn set_by_hand(
+        &mut self,
+        is_on: bool,
+        notifications: &mut Notifications,
+        at: &ZonedDateTime,
+    ) {
+        if is_on {
+            notifications.is_quiet = true;
+            self.suppressed_until = None;
+        } else {
+            notifications.is_quiet = false;
+            self.suppressed_until = is_quiet_at(&notifications.quiet_hours, at)
+                .then(|| quiet_hours_change_after(&notifications.quiet_hours, at))
+                .flatten();
+        }
+    }
+
+    pub fn next_change(
+        &self,
+        notifications: &Notifications,
+        at: &ZonedDateTime,
+    ) -> Option<Timestamp> {
+        quiet_hours_change_after(&notifications.quiet_hours, at)
+    }
+
+    pub fn clear_expired(&mut self, at: Timestamp) {
+        if self.suppressed_until.is_some_and(|until| at >= until) {
+            self.suppressed_until = None;
+        }
+    }
+
+    pub fn settings_changed(&mut self, before: &QuietHours, after: &QuietHours) {
+        if before != after {
+            self.suppressed_until = None;
+        }
+    }
+
+    pub const fn suppressed_until(&self) -> Option<Timestamp> {
+        self.suppressed_until
+    }
+
+    pub const fn set_suppressed_until(&mut self, until: Option<Timestamp>) {
+        self.suppressed_until = until;
+    }
+}
+
+pub fn is_quiet_at(hours: &QuietHours, at: &ZonedDateTime) -> bool {
+    if !hours.is_on || hours.days.is_empty() || hours.from == hours.until {
+        return false;
+    }
+
+    let now = of_day_at(at.time());
+
+    if hours.from < hours.until {
+        has_day(hours, at.date().weekday()) && now >= hours.from && now < hours.until
+    } else if now >= hours.from {
+        has_day(hours, at.date().weekday())
+    } else if now < hours.until {
+        at.date()
+            .yesterday()
+            .ok()
+            .is_some_and(|yesterday| has_day(hours, yesterday.weekday()))
+    } else {
+        false
+    }
+}
+
+pub fn quiet_hours_change_after(hours: &QuietHours, at: &ZonedDateTime) -> Option<Timestamp> {
+    if !hours.is_on || hours.days.is_empty() || hours.from == hours.until {
+        return None;
+    }
+
+    let zone = at.time_zone();
+    let now = at.timestamp();
+    let does_now = is_quiet_at(hours, at);
+    let mut candidates = Vec::new();
+    let mut date = at.date();
+
+    for _ in 0..=8 {
+        for time in [hours.from, hours.until] {
+            push_local_candidates(zone, date, time, &mut candidates);
+        }
+
+        let Ok(next) = date.tomorrow() else {
+            break;
+        };
+
+        date = next;
+    }
+
+    if let Some(limit) = candidates.iter().copied().max() {
+        for transition in zone.following(now) {
+            let at = transition.timestamp();
+
+            if at > limit {
+                break;
+            }
+
+            candidates.push(at);
+        }
+    }
+
+    candidates.retain(|candidate| *candidate > now);
+    candidates.sort_unstable();
+    candidates.dedup();
+
+    candidates.into_iter().find(|candidate| {
+        is_quiet_at(hours, &candidate.to_zoned_datetime(zone.clone())) != does_now
+    })
+}
+
+fn push_local_candidates(
+    zone: &TimeZone,
+    date: jiff::civil::Date,
+    time: OfDay,
+    candidates: &mut Vec<Timestamp>,
+) {
+    let dt = date.at(time.hour() as i8, time.minute() as i8, 0, 0);
+    let ambiguous = zone.to_ambiguous_timestamp(dt);
+
+    if let Ok(earlier) = ambiguous.earlier() {
+        candidates.push(earlier);
+    }
+
+    if let Ok(later) = ambiguous.later() {
+        candidates.push(later);
+    }
+}
+
+fn has_day(hours: &QuietHours, weekday: CivilWeekday) -> bool {
+    let day = match weekday {
+        CivilWeekday::Monday => Weekday::Monday,
+        CivilWeekday::Tuesday => Weekday::Tuesday,
+        CivilWeekday::Wednesday => Weekday::Wednesday,
+        CivilWeekday::Thursday => Weekday::Thursday,
+        CivilWeekday::Friday => Weekday::Friday,
+        CivilWeekday::Saturday => Weekday::Saturday,
+        CivilWeekday::Sunday => Weekday::Sunday,
+    };
+
+    hours.days.contains(&day)
+}
+
 fn changes_after(at: &ZonedDateTime, holds: impl Fn(&ZonedDateTime) -> bool) -> Option<Timestamp> {
     let does_now = holds(at);
 
@@ -161,9 +328,12 @@ fn degrees(written: &str, whole_digits: usize) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
-    use vde_config::{Day, NightLight, OfDay, Turns, When};
+    use vde_config::{Day, NightLight, Notifications, OfDay, QuietHours, Turns, Weekday, When};
 
-    use super::{Place, is_light_at, is_warm_at, light_changes_after, warmth_changes_after};
+    use super::{
+        Place, QuietSchedule, is_light_at, is_quiet_at, is_warm_at, light_changes_after,
+        quiet_hours_change_after, warmth_changes_after,
+    };
 
     const TABLE: &str = "# a table\n\
         IT\t+4154+01229\tEurope/Rome\n\
@@ -318,5 +488,136 @@ mod tests {
             Some(at("2026-06-21T18:45:00Z"))
         );
         assert_eq!(light_changes_after(&sun, Some(&north), &noon), None);
+    }
+
+    #[test]
+    fn quiet_hours_cross_midnight_and_follow_the_day_they_begin_on() {
+        let friday_night = QuietHours {
+            is_on: true,
+            from: OfDay::at(22, 0),
+            until: OfDay::at(7, 0),
+            days: vec![Weekday::Friday],
+        };
+
+        assert!(!is_quiet_at(&friday_night, &in_utc("2026-05-01T21:59:00Z")));
+        assert!(is_quiet_at(&friday_night, &in_utc("2026-05-01T22:00:00Z")));
+        assert!(is_quiet_at(&friday_night, &in_utc("2026-05-02T03:00:00Z")));
+        assert!(!is_quiet_at(&friday_night, &in_utc("2026-05-02T07:00:00Z")));
+        assert!(!is_quiet_at(&friday_night, &in_utc("2026-05-02T23:00:00Z")));
+
+        assert_eq!(
+            quiet_hours_change_after(&friday_night, &in_utc("2026-05-01T12:00:00Z")),
+            Some(at("2026-05-01T22:00:00Z"))
+        );
+        assert_eq!(
+            quiet_hours_change_after(&friday_night, &in_utc("2026-05-01T23:00:00Z")),
+            Some(at("2026-05-02T07:00:00Z"))
+        );
+        assert_eq!(
+            quiet_hours_change_after(&friday_night, &in_utc("2026-05-02T07:00:00Z")),
+            Some(at("2026-05-08T22:00:00Z"))
+        );
+    }
+
+    #[test]
+    fn quiet_hours_handle_summer_time_jumps() {
+        let berlin = TimeZone::get("Europe/Berlin").unwrap();
+        let hours = QuietHours {
+            is_on: true,
+            from: OfDay::at(2, 30),
+            until: OfDay::at(7, 0),
+            days: Weekday::ALL.to_vec(),
+        };
+        let before_spring = at("2026-03-29T00:30:00Z").to_zoned_datetime(berlin.clone());
+
+        assert!(!is_quiet_at(&hours, &before_spring));
+        assert_eq!(
+            quiet_hours_change_after(&hours, &before_spring),
+            Some(at("2026-03-29T01:00:00Z"))
+        );
+        assert!(is_quiet_at(
+            &hours,
+            &at("2026-03-29T01:00:00Z").to_zoned_datetime(berlin)
+        ));
+    }
+
+    #[test]
+    fn turning_do_not_disturb_off_holds_until_quiet_hours_end_and_turning_on_outlives_them() {
+        let mut notifications = Notifications {
+            quiet_hours: QuietHours {
+                is_on: true,
+                from: OfDay::at(22, 0),
+                until: OfDay::at(7, 0),
+                days: Weekday::ALL.to_vec(),
+            },
+            ..Notifications::default()
+        };
+        let mut schedule = QuietSchedule::default();
+
+        assert!(schedule.is_quiet(&notifications, &in_utc("2026-05-01T23:00:00Z")));
+        assert_eq!(
+            schedule.quiet_until(&notifications, &in_utc("2026-05-01T23:00:00Z")),
+            Some(at("2026-05-02T07:00:00Z"))
+        );
+
+        schedule.set_by_hand(false, &mut notifications, &in_utc("2026-05-01T23:00:00Z"));
+
+        assert!(!notifications.is_quiet);
+        assert!(!schedule.is_quiet(&notifications, &in_utc("2026-05-01T23:30:00Z")));
+        assert!(!schedule.is_quiet(&notifications, &in_utc("2026-05-02T06:59:00Z")));
+
+        schedule.clear_expired(at("2026-05-02T07:00:00Z"));
+
+        assert!(!schedule.is_quiet(&notifications, &in_utc("2026-05-02T07:00:00Z")));
+        assert!(schedule.is_quiet(&notifications, &in_utc("2026-05-02T22:00:00Z")));
+
+        schedule.set_by_hand(true, &mut notifications, &in_utc("2026-05-02T23:00:00Z"));
+
+        assert!(notifications.is_quiet);
+        assert_eq!(
+            schedule.quiet_until(&notifications, &in_utc("2026-05-02T23:00:00Z")),
+            None
+        );
+        assert!(schedule.is_quiet(&notifications, &in_utc("2026-05-03T08:00:00Z")));
+    }
+
+    #[test]
+    fn waking_after_a_sleep_reflects_the_new_time_at_once() {
+        let notifications = Notifications {
+            quiet_hours: QuietHours {
+                is_on: true,
+                from: OfDay::at(22, 0),
+                until: OfDay::at(7, 0),
+                days: Weekday::ALL.to_vec(),
+            },
+            ..Notifications::default()
+        };
+        let mut schedule = QuietSchedule::default();
+
+        assert!(!schedule.is_quiet(&notifications, &in_utc("2026-05-01T21:00:00Z")));
+        assert_eq!(
+            schedule.next_change(&notifications, &in_utc("2026-05-01T21:00:00Z")),
+            Some(at("2026-05-01T22:00:00Z"))
+        );
+
+        let after_sleep = in_utc("2026-05-02T01:30:00Z");
+
+        schedule.clear_expired(after_sleep.timestamp());
+
+        assert!(schedule.is_quiet(&notifications, &after_sleep));
+        assert_eq!(
+            schedule.next_change(&notifications, &after_sleep),
+            Some(at("2026-05-02T07:00:00Z"))
+        );
+
+        let woke_in_morning = in_utc("2026-05-02T09:00:00Z");
+
+        schedule.clear_expired(woke_in_morning.timestamp());
+
+        assert!(!schedule.is_quiet(&notifications, &woke_in_morning));
+        assert_eq!(
+            schedule.next_change(&notifications, &woke_in_morning),
+            Some(at("2026-05-02T22:00:00Z"))
+        );
     }
 }

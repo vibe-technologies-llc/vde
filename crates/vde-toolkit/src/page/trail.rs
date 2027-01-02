@@ -38,7 +38,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             wide_as(Size::Plain, false, &trail.about) - 2.0 * around
                 + self.on.of(BEFORE_WHAT_IS_TOLD)
         };
-        let kept = if trail.leads_to_others {
+        let kept = if trail.leads_to_others || trail.about.is_empty() {
             told
         } else {
             told.max(self.on.of(KEPT_FOR_WHAT_IS_TOLD))
@@ -206,7 +206,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             (self.lower(rect), SIGN)
         };
 
-        let pressed = lower.centered(rect.width, self.on.measure.letters(size).height + around);
+        let pressed = lower.centered(
+            rect.width,
+            (self.on.measure.letters(size).height + around).max(self.on.of(24.0)),
+        );
         let behind = self.light(
             who,
             pressed,

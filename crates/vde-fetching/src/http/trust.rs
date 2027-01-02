@@ -21,6 +21,7 @@ const BUNDLES: [&str; 6] = [
 pub(super) struct Truster {
     trust: Trust,
     made: Mutex<Option<Arc<ClientConfig>>>,
+    made_plain: Mutex<Option<Arc<ClientConfig>>>,
 }
 
 impl Truster {
@@ -28,15 +29,29 @@ impl Truster {
         Self {
             trust,
             made: Mutex::new(None),
+            made_plain: Mutex::new(None),
         }
     }
 
     pub(super) fn config(&self, host: &str) -> Result<Arc<ClientConfig>, Reason> {
+        self.build_config(host, &self.made, vec![b"h2".to_vec(), b"http/1.1".to_vec()])
+    }
+
+    pub(crate) fn config_without_alpn(&self, host: &str) -> Result<Arc<ClientConfig>, Reason> {
+        self.build_config(host, &self.made_plain, Vec::new())
+    }
+
+    fn build_config(
+        &self,
+        host: &str,
+        slot: &Mutex<Option<Arc<ClientConfig>>>,
+        alpn: Vec<Vec<u8>>,
+    ) -> Result<Arc<ClientConfig>, Reason> {
         if !processor_fits() {
             return Err(Reason::ProcessorTooOld);
         }
 
-        let mut made = self.made.lock();
+        let mut made = slot.lock();
 
         if let Some(config) = &*made {
             return Ok(config.clone());
@@ -59,7 +74,7 @@ impl Truster {
                 .with_root_certificates(roots)
                 .with_no_client_auth();
 
-        config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        config.alpn_protocols = alpn;
         config.resumption = Resumption::in_memory_sessions(64);
 
         let config = Arc::new(config);
@@ -97,7 +112,7 @@ impl Truster {
     }
 }
 
-pub(super) fn why_not(host: &str, trouble: &rustls::Error) -> Reason {
+pub(crate) fn why_not(host: &str, trouble: &rustls::Error) -> Reason {
     let why = match trouble {
         rustls::Error::InvalidCertificate(certificate) => match certificate {
             CertificateError::Expired | CertificateError::ExpiredContext { .. } => {

@@ -22,3 +22,6 @@ no-folder-for = The folder for { $host } could not be created
 nothing-to-reach-with = The app that connects to { $host } did not start
 called-off = Canceled
 not-let-go = { $path } could not be unmounted
+phone-away = { $host } is away
+phone-not-allowed = Turn on “Browse files from your computer” in the VDE app on { $host }
+phone-unknown = { $host } is no longer paired

@@ -26,10 +26,19 @@ fn acts(app: &FetchApp, is_opened: bool) -> Vec<Vec<Entry<Message>>> {
     let are_finished = !chosen.is_empty() && chosen.iter().all(|one| one.stand.is_finished());
 
     let needs_a_sign_in = is_one && matches!(chosen[0].stand, Stand::NeedsSignIn { .. });
+    let needs_plain_text = is_one && matches!(chosen[0].stand, Stand::NeedsPlainText { .. });
     let mut first = Vec::new();
 
     if needs_a_sign_in {
         first.push(entry(Icon::Key, words::sign_in(), Message::SignsIn));
+    }
+
+    if needs_plain_text {
+        first.push(entry(
+            Icon::Key,
+            words::send_without_encryption(),
+            Message::AllowsWithoutEncryption(chosen[0].number),
+        ));
     }
 
     if are_finished {

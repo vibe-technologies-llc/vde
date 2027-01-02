@@ -23,7 +23,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 .map(|one| tall_of_one(one, rect.width, measure))
                 .collect();
 
-            if section[0].below.is_none() {
+            let is_a_card = section[0].below.is_none();
+
+            if is_a_card {
                 let bounds = Rect {
                     y: top,
                     height: tall_of_each.iter().sum(),
@@ -34,6 +36,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 self.glides(card, bounds);
                 self.draw_a_growing_ground(card, bounds, (ground, ground), 1.0);
                 self.on.entered();
+                self.cut_while_it_grows(card);
             }
 
             for (place, (one, height)) in section.iter().zip(tall_of_each).enumerate() {
@@ -45,6 +48,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
                 self.draw_one_gathered(one, at, place > 0, who);
                 top += height;
+            }
+
+            if is_a_card {
+                self.on.entered();
             }
 
             top += apart;

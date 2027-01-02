@@ -17,6 +17,7 @@ use crate::{
     asking::{Asks, Erase, Erasing, Filling, Moving, OwnErasing, Place, Resizing},
     bench::{Errand, Finished, Outcome, Seen, Underway},
     history::History,
+    naming::told_of_an_error,
     sizing::{MEBIBYTE, Sizing},
 };
 
@@ -487,6 +488,24 @@ fn a_wrong_passphrase_is_asked_for_again() {
 }
 
 #[test]
+fn what_udisks_says_in_its_own_words_is_not_shown() {
+    let said = || "Error creating file system: exit status 1".to_owned();
+
+    for (error, expected) in [
+        (
+            Error::Refused { said: said() },
+            "The drive could not do this. Try again",
+        ),
+        (
+            Error::NotSupported { said: said() },
+            "This computer does not support this for the drive",
+        ),
+    ] {
+        assert_eq!(told_of_an_error(&error), expected);
+    }
+}
+
+#[test]
 fn a_drive_whose_life_is_used_up_is_worth_watching() {
     let mut window = window();
     let machine = disk("Norden");
@@ -916,4 +935,12 @@ fn an_image_being_written_takes_the_page_of_its_drive_and_tells_which_half_it_is
 
     assert!(drawn(&window).contains("32 GB of 64 GB"));
     assert!(drawn(&window).contains("Read speed"));
+}
+
+#[test]
+fn disks_views_pass_the_window_check() {
+    let mut window = window();
+
+    window.is_sized(960, 640);
+    window.check().assert_clean();
 }

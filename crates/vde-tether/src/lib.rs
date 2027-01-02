@@ -16,12 +16,15 @@ mod pulse;
 #[cfg(test)]
 mod scratch;
 pub mod sealed;
+pub mod sftp;
 pub mod shake;
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod strangers;
 mod talk;
 pub mod words;
 
+#[cfg(unix)]
+pub use crate::engine::PendingBrowse;
 pub use crate::{
     carry::{
         Destination, FromPaths, IntoFolder, Item, ItemKind, Landing, Reached, Reading, Source,
@@ -40,6 +43,7 @@ pub use crate::{
     powers::{Power, Powers},
     presence::SERVICE,
     pulse::Pace,
+    sftp::{BrowseProvider, BrowseRoot},
 };
 
 pub const PORT: u16 = 23833;

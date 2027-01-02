@@ -34,7 +34,7 @@ impl Titles {
             opacity: seen.opacity,
         }));
         scene.sketched(Sketched {
-            shapes: on.shapes,
+            shapes: on.finished(),
             from: (area.origin.x as f32, area.origin.y as f32),
             scale: scale.factor() as f32,
             stretched: (1.0, 1.0),

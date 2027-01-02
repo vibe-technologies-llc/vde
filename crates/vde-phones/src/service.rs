@@ -176,6 +176,10 @@ enum Command {
         pending: PendingTransfer,
         gathered: Gathered,
     },
+    OpenFiles {
+        device: DeviceKey,
+        reply: Sender<std::result::Result<vde_tether::PendingBrowse, Refusal>>,
+    },
     Watch {
         reply: Sender<(u64, Receiver<State>)>,
     },
@@ -300,6 +304,30 @@ impl ServiceHandle {
             .send(Command::Watch { reply: reply_tx })
             .ok()?;
         reply_rx.recv().ok()
+    }
+
+    pub fn open_files(
+        &self,
+        device: DeviceKey,
+    ) -> std::result::Result<std::os::unix::net::UnixStream, Refusal> {
+        const TIMEOUT: Duration = Duration::from_secs(5);
+
+        let (reply_tx, reply_rx) = mpsc::channel();
+
+        if self
+            .commands
+            .send(Command::OpenFiles {
+                device,
+                reply: reply_tx,
+            })
+            .is_err()
+        {
+            return Err(Refusal::NotListening);
+        }
+
+        let pending = reply_rx.recv().unwrap_or(Err(Refusal::NotListening))?;
+
+        pending.wait(TIMEOUT).map_err(map_refused)
     }
 
     pub fn unwatch(&self, id: u64) {
@@ -555,6 +583,11 @@ impl Core {
                 }
 
                 Command::SendAgain { pending, gathered } => self.send_again(pending, gathered),
+
+                Command::OpenFiles { device, reply } => {
+                    let answer = self.open_files(device);
+                    let _ = reply.send(answer);
+                }
 
                 Command::Watch { reply } => {
                     self.next_watcher += 1;
@@ -1284,7 +1317,26 @@ impl Core {
 
                 Err(refusal) => Reply::Refused { refusal },
             },
+
+            Request::OpenFiles { .. } => Reply::Malformed,
         }
+    }
+
+    fn open_files(
+        &self,
+        device: DeviceKey,
+    ) -> std::result::Result<vde_tether::PendingBrowse, Refusal> {
+        let key = PublicKey::new(device.0);
+
+        let computer = self.computer.as_ref().ok_or_else(|| {
+            if self.known_snapshot.iter().any(|known| known.key == key) {
+                Refusal::Away
+            } else {
+                Refusal::UnknownDevice
+            }
+        })?;
+
+        computer.start_open_files(&key).map_err(map_refused)
     }
 
     fn show_code(&mut self) -> std::result::Result<CodeShown, Refusal> {
@@ -2683,6 +2735,7 @@ fn supported_tether_powers() -> TetherPowers {
         | TetherPower::Ring
         | TetherPower::Steer
         | TetherPower::PauseForCalls
+        | TetherPower::BrowseFiles
 }
 
 fn to_tether_powers(powers: Powers) -> TetherPowers {
@@ -2732,6 +2785,10 @@ fn to_tether_powers(powers: Powers) -> TetherPowers {
         out = out.with(TetherPower::PauseForCalls);
     }
 
+    if powers.browse_files {
+        out = out.with(TetherPower::BrowseFiles);
+    }
+
     out
 }
 
@@ -2748,6 +2805,7 @@ fn from_tether_powers(powers: TetherPowers) -> Powers {
         ring: powers.has(TetherPower::Ring),
         steer: powers.has(TetherPower::Steer),
         pause_for_calls: powers.has(TetherPower::PauseForCalls),
+        browse_files: powers.has(TetherPower::BrowseFiles),
     }
 }
 

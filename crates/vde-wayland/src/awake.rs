@@ -67,6 +67,14 @@ pub fn flash_for(program: &str) -> Result<()> {
     })
 }
 
+pub fn on_battery(is_on_battery: bool) -> Result<()> {
+    ask_the_shell(|shell| {
+        if shell.version() >= vde_shell_v1::REQ_ON_BATTERY_SINCE {
+            shell.on_battery(u32::from(is_on_battery));
+        }
+    })
+}
+
 fn ask_the_shell(ask: impl FnOnce(&VdeShellV1)) -> Result<()> {
     let Reached {
         mut queue, shell, ..

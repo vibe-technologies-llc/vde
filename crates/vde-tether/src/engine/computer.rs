@@ -566,6 +566,7 @@ async fn asks_who_it_is(
     let carries = match caller.purpose {
         Purpose::Words(_) => Carries::Words,
         Purpose::Files(_) => Carries::Files,
+        Purpose::Browse(_) => Carries::Browse,
     };
     let mut line = Line::new(stream, caller.sealed, carries);
 
@@ -626,6 +627,22 @@ async fn serves(hub: &Arc<Hub>, phone: PublicKey, purpose: Purpose, from: Socket
             {
                 tracing::warn!(%error, "no thread for a file");
             }
+        }
+
+        Purpose::Browse(session) => {
+            #[cfg(unix)]
+            {
+                if !hub.state().hosting.takes_a_file_line() {
+                    return;
+                }
+
+                let counted = FileLine(Arc::clone(hub));
+
+                hub.browse_arrived(phone, session, line, move || drop(counted));
+            }
+
+            #[cfg(not(unix))]
+            let _ = (session, line);
         }
     }
 }

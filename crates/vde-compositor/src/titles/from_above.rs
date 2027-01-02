@@ -197,7 +197,7 @@ impl Titles {
             Fill::Title(_) | Fill::Switcher | Fill::Press => {}
         }
 
-        on.shapes
+        on.finished()
     }
 
     fn title_below(
@@ -291,7 +291,7 @@ impl Titles {
             title,
             white(),
         );
-        at_rest(&on.shapes, whole, scale.factor() as f32)
+        at_rest(&on.finished(), whole, scale.factor() as f32)
     }
 }
 

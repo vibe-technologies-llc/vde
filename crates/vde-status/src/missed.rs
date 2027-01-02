@@ -55,6 +55,7 @@ pub struct Notice {
 pub struct Missed {
     pub count: usize,
     pub notices: Vec<Notice>,
+    pub quiet_suppressed_until: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -77,6 +78,7 @@ enum Ask {
     Clear(Vec<u32>),
     Choose(u32, String),
     Reply(u32, String),
+    SuppressQuietUntil(i64),
     Changed,
     Restarted,
     Lost,
@@ -114,6 +116,10 @@ impl Notices {
     pub fn reply(&self, id: u32, text: String) {
         let _ = self.asks.send(Ask::Reply(id, text));
     }
+
+    pub fn suppress_quiet_until(&self, until: i64) {
+        let _ = self.asks.send(Ask::SuppressQuietUntil(until));
+    }
 }
 
 impl From<Sent> for Notice {
@@ -147,6 +153,12 @@ impl From<Sent> for Notice {
 impl Missed {
     async fn read(connection: &Connection, is_looking: bool) -> zbus::Result<Self> {
         let centre = Proxy::new(connection, SERVICE, AT, CENTRE).await?;
+        let quiet_suppressed_until: i64 = centre
+            .call_with_flags::<_, _, i64>("QuietSuppressedUntil", UNASKED, &())
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
 
         if !is_looking {
             let count: Option<u32> = centre.call_with_flags("Count", UNASKED, &()).await?;
@@ -154,6 +166,7 @@ impl Missed {
             return Ok(Self {
                 count: count.unwrap_or_default() as usize,
                 notices: Vec::new(),
+                quiet_suppressed_until,
             });
         }
 
@@ -163,6 +176,7 @@ impl Missed {
         Ok(Self {
             count: sent.len(),
             notices: sent.into_iter().map(Notice::from).collect(),
+            quiet_suppressed_until,
         })
     }
 }
@@ -200,6 +214,7 @@ fn follow(
     is_looking: &mut bool,
 ) -> bool {
     let mut said_as = 0;
+    let mut suppressed_until: Option<i64> = None;
 
     loop {
         if !told(block_on(Missed::read(connection, *is_looking)).ok()) {
@@ -237,6 +252,10 @@ fn follow(
                     if *is_looking {
                         let _ = block_on(tell(connection, "Gather"));
                     }
+
+                    if let Some(until) = suppressed_until {
+                        let _ = block_on(suppress_quiet_until(connection, until));
+                    }
                 }
 
                 Ask::Reply(id, text) => {
@@ -250,9 +269,22 @@ fn follow(
                 Ask::Choose(id, action) => {
                     let _ = block_on(choose(connection, id, &action));
                 }
+
+                Ask::SuppressQuietUntil(until) => {
+                    suppressed_until = Some(until);
+
+                    let _ = block_on(suppress_quiet_until(connection, until));
+                }
             }
         }
     }
+}
+
+async fn suppress_quiet_until(connection: &Connection, until: i64) -> zbus::Result<Option<()>> {
+    Proxy::new(connection, SERVICE, AT, CENTRE)
+        .await?
+        .call_with_flags("SuppressQuietUntil", UNASKED, &(until,))
+        .await
 }
 
 async fn tell(connection: &Connection, said: &str) -> zbus::Result<Option<()>> {

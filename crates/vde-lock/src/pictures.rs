@@ -338,3 +338,19 @@ fn the_lock_with_a_keyboard_is_drawn() {
     drawn(&[("keyboard", said.clone())]);
     drawn_at((1280, 720), &[("keyboard-low", said)]);
 }
+
+#[test]
+fn lock_screen_passes_the_window_check() {
+    let mut window = Offscreen::of(
+        Lock::new(way(), None),
+        &Settings::default(),
+        vde_toolkit::widgets::Measure::like(1.0, 8.0, 17.0),
+    );
+
+    window.is_sized(1280, 800);
+    window.check().assert_clean();
+
+    window.says(keymap());
+    window.says(Message::TurnsTheKeys);
+    window.check().assert_clean();
+}

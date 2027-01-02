@@ -171,7 +171,7 @@ fn compress_dialog_marks_a_mismatched_password_invalid_and_never_reveals_it() {
         }
 
         fn dialog(&self) -> Option<vde_toolkit::Dialog<Said>> {
-            Some(self.0.dialog(&crate::Art::default(), |said| said))
+            Some(self.0.dialog(None, |said| said))
         }
 
         fn view(&self) -> Element<Said> {
@@ -346,4 +346,40 @@ fn a_lock_that_is_turned_on_wants_a_password_and_forgets_it_when_it_is_turned_of
 
     assert_eq!(compress.trouble(), None);
     assert!(order_of(&mut compress).how.password.is_none());
+}
+
+#[test]
+fn compress_dialog_passes_the_window_check() {
+    use vde_toolkit::{App, Desk, Element, Offscreen, config::Settings, widgets::Measure};
+
+    struct Dialog(Compress);
+
+    impl App for Dialog {
+        type Message = Said;
+
+        fn title(&self) -> String {
+            "Compress".to_owned()
+        }
+
+        fn dialog(&self) -> Option<vde_toolkit::Dialog<Said>> {
+            Some(self.0.dialog(None, |said| said))
+        }
+
+        fn view(&self) -> Element<Said> {
+            Element::Spread
+        }
+
+        fn update(&mut self, message: Said, _desk: &mut Desk<Said>) {
+            let _ = self.0.hears(message);
+        }
+    }
+
+    let mut window = Offscreen::of(
+        Dialog(asked()),
+        &Settings::default(),
+        Measure::like(1.0, 8.0, 17.0),
+    );
+
+    window.is_sized(600, 600);
+    window.check().assert_clean();
 }

@@ -144,11 +144,16 @@ impl Shelf {
         None
     }
 
-    pub fn menu_of(&self, key: &str) -> Vec<Vec<Entry<Message>>> {
+    pub fn menu_of(&self, key: &str, taskbar: &Taskbar) -> Vec<Vec<Entry<Message>>> {
         self.all
             .iter()
             .find(|(emblem, _)| emblem.key == key)
-            .map(|(emblem, _)| entries(key, &emblem.menu))
+            .map(|(emblem, _)| {
+                let mut all = entries(key, &emblem.menu);
+
+                all.extend(where_it_shows(emblem, taskbar));
+                all
+            })
             .unwrap_or_default()
     }
 
@@ -176,7 +181,7 @@ impl Shelf {
 
         behind
             .iter()
-            .filter(|(emblem, _)| arrow.shows(&emblem.id, emblem.asks_to_be_seen))
+            .filter(|(emblem, _)| arrow.is_unfolded || emblem.asks_to_be_seen)
             .map(sign)
             .chain(has_some.then(|| arrow.sign(menu)))
             .chain(kept.iter().map(sign))
@@ -191,8 +196,9 @@ impl Shelf {
             .collect()
     }
 
-    pub fn menu_at(&self, emblem: &Emblem) -> Menus<Message> {
+    pub fn menu_at(&self, emblem: &Emblem, taskbar: &Taskbar) -> Menus<Message> {
         let (key, lines, source) = (emblem.key.clone(), emblem.menu.clone(), self.source.clone());
+        let place = where_it_shows(emblem, taskbar);
 
         Rc::new(move || {
             if let Some(source) = &source {
@@ -200,6 +206,9 @@ impl Shelf {
             }
 
             entries(&key, &lines)
+                .into_iter()
+                .chain(place.clone())
+                .collect()
         })
     }
 
@@ -273,9 +282,17 @@ impl Shelf {
             .collect();
 
         there.sort_by_key(|(emblem, _)| place_of(&emblem.id));
-        there
+
+        let (mut behind, mut kept): (Vec<_>, Vec<_>) = there
             .into_iter()
-            .partition(|(emblem, _)| taskbar.shows(&emblem.id) == Shows::BehindTheArrow)
+            .partition(|(emblem, _)| taskbar.shows(&emblem.id) == Shows::BehindTheArrow);
+        let most = taskbar
+            .tray
+            .icons_at_most
+            .map_or(kept.len(), |most| usize::from(most).min(kept.len()));
+
+        behind.extend(kept.split_off(most));
+        (behind, kept)
     }
 
     fn sign_of(
@@ -284,7 +301,7 @@ impl Shelf {
         taskbar: &Taskbar,
         picture: Option<Picture>,
     ) -> Docked<Message> {
-        let menu = self.menu_at(emblem);
+        let menu = self.menu_at(emblem, taskbar);
         let turned = emblem.key.clone();
         let is_free = !taskbar.is_locked && !emblem.id.is_empty();
         let order = is_free.then(|| {
@@ -338,6 +355,31 @@ pub fn drawing_of(emblem: &Emblem) -> Option<Drawing> {
         name: emblem.icon.clone()?,
         folder: emblem.icons_at.clone(),
     })
+}
+
+fn where_it_shows(emblem: &Emblem, taskbar: &Taskbar) -> Option<Vec<Entry<Message>>> {
+    (!emblem.id.is_empty()).then(|| vec![moved_by_its_menu(&emblem.id, taskbar.shows(&emblem.id))])
+}
+
+pub fn moved_by_its_menu(id: &str, shows: Shows) -> Entry<Message> {
+    let (icon, text, then) = if shows == Shows::Always {
+        (Icon::EyeShut, words::hide_an_icon(), Shows::BehindTheArrow)
+    } else {
+        (
+            Icon::Pin,
+            words::show_an_icon_on_the_taskbar(),
+            Shows::Always,
+        )
+    };
+
+    Entry {
+        means: Message::ShowAnIcon(id.to_owned(), then),
+        icon,
+        text: text.to_owned(),
+        about: String::new(),
+        chords: Vec::new(),
+        marked: None,
+    }
 }
 
 fn entries(key: &str, lines: &[MenuLine]) -> Vec<Vec<Entry<Message>>> {
@@ -468,7 +510,7 @@ mod tests {
             })
             .collect();
 
-        assert_eq!(menus, [["Pause syncing"]]);
+        assert_eq!(menus, [["Pause syncing", "Hide icon"]]);
     }
 
     #[test]
@@ -495,6 +537,57 @@ mod tests {
         ]);
 
         assert_eq!(shown(&shelf, &taskbar, false), ["mail", "arrow", "chat"]);
+    }
+
+    #[test]
+    fn icons_beyond_the_most_that_are_wished_for_go_behind_the_arrow() {
+        let mut taskbar = Taskbar::default();
+        let shelf = shelf_of(&["chat", "sync", "mail", "music"]);
+
+        taskbar.icon_order = ["chat", "sync", "mail", "music"].map(str::to_owned).into();
+
+        assert_eq!(
+            shown(&shelf, &taskbar, false),
+            ["chat", "sync", "mail", "music"]
+        );
+
+        taskbar.tray.icons_at_most = Some(2);
+
+        assert_eq!(shown(&shelf, &taskbar, false), ["arrow", "chat", "sync"]);
+        assert_eq!(
+            shown(&shelf, &taskbar, true),
+            ["mail", "music", "arrow", "chat", "sync"]
+        );
+
+        taskbar.puts_the_icon_first("music");
+
+        assert_eq!(shown(&shelf, &taskbar, false), ["arrow", "music", "chat"]);
+    }
+
+    #[test]
+    fn the_menu_of_an_icon_hides_it_and_brings_it_back_to_the_taskbar() {
+        let mut taskbar = Taskbar::default();
+        let shelf = shelf_of(&["sync"]);
+
+        taskbar.show("sync", Shows::Always);
+
+        for (text, then) in [
+            ("Hide icon", Shows::BehindTheArrow),
+            ("Show on taskbar", Shows::Always),
+        ] {
+            let menu = shelf.menu_of(shelf.all().next().unwrap().0.key.as_str(), &taskbar);
+            let entry = menu.last().unwrap().last().unwrap().clone();
+
+            let Message::ShowAnIcon(id, shows) = entry.means else {
+                panic!("{:?}", entry.text);
+            };
+
+            assert_eq!((entry.text.as_str(), shows), (text, then));
+
+            taskbar.show(&id, shows);
+        }
+
+        assert_eq!(shown(&shelf, &taskbar, false), ["sync"]);
     }
 
     #[test]

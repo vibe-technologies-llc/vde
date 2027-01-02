@@ -130,10 +130,11 @@ impl<M> Element<M> {
 
     pub fn named_in_the_question(items: Vec<Self>) -> Self {
         const WITHIN_AN_ITEM: f32 = 11.0;
+        const BELOW_THE_TITLE: f32 = EMBLEM + 14.0;
 
         Self::with_room(
             Room {
-                before: -WITHIN_AN_ITEM,
+                before: BELOW_THE_TITLE - WITHIN_AN_ITEM,
                 after: -WITHIN_AN_ITEM,
                 ..Room::default()
             },

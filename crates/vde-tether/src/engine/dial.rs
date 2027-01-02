@@ -60,6 +60,7 @@ impl Proven {
         let carries = match purpose {
             Purpose::Words(_) => Carries::Words,
             Purpose::Files(_) => Carries::Files,
+            Purpose::Browse(_) => Carries::Browse,
         };
 
         within(ANSWERS_WITHIN, self.stream.write(&third)).await?;
@@ -166,6 +167,19 @@ pub(crate) async fn for_a_file(
     call(hub, place, computer, None)
         .await?
         .proceed(Purpose::Files(transfer), None)
+        .await
+}
+
+#[cfg(unix)]
+pub(crate) async fn for_browse(
+    hub: &Hub,
+    computer: &PublicKey,
+    place: SocketAddr,
+    session: u64,
+) -> Result<Line, Gone> {
+    call(hub, place, computer, None)
+        .await?
+        .proceed(Purpose::Browse(session), None)
         .await
 }
 

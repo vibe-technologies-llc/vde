@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.WifiFind
@@ -50,6 +51,7 @@ fun PermissionRationaleScreen(
             PermissionKind.LOCAL_NETWORK -> Icons.Outlined.WifiFind
             PermissionKind.CAMERA -> Icons.Outlined.PhotoCamera
             PermissionKind.NOTIFICATIONS, PermissionKind.NOTIFICATION_ACCESS -> Icons.Outlined.Notifications
+            PermissionKind.ALL_FILES_ACCESS -> Icons.Outlined.FolderOpen
         }
     val name = computerName ?: "your computer"
     val title =
@@ -64,6 +66,8 @@ fun PermissionRationaleScreen(
             PermissionKind.NOTIFICATIONS -> stringResource(R.string.permission_notifications_title)
             PermissionKind.NOTIFICATION_ACCESS ->
                 stringResource(R.string.permission_notification_access_title, name)
+            PermissionKind.ALL_FILES_ACCESS ->
+                stringResource(R.string.permission_all_files_title, name)
         }
     val body =
         when (kind) {
@@ -72,9 +76,14 @@ fun PermissionRationaleScreen(
             PermissionKind.NOTIFICATIONS -> stringResource(R.string.permission_notifications_body)
             PermissionKind.NOTIFICATION_ACCESS ->
                 stringResource(R.string.permission_notification_access_body, name)
+            PermissionKind.ALL_FILES_ACCESS ->
+                stringResource(R.string.permission_all_files_body)
         }
     val primaryLabel =
-        if (wasDenied || kind == PermissionKind.NOTIFICATION_ACCESS) {
+        if (wasDenied ||
+            kind == PermissionKind.NOTIFICATION_ACCESS ||
+            kind == PermissionKind.ALL_FILES_ACCESS
+        ) {
             stringResource(R.string.action_open_settings)
         } else {
             stringResource(R.string.action_continue)

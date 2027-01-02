@@ -464,7 +464,6 @@ fn detail(app: &Keyring, key: &str, name: &str, value: &str) -> View {
     const NAMES: f32 = 64.0;
 
     let value = Area {
-        told: Some(value.to_owned()),
         means: Some(Message::Nothing),
         ..Area::of(format!("detail:{key}"), plain(value))
     };

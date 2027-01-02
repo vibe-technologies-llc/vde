@@ -14,7 +14,9 @@ use tiling::Tiling;
 pub use tiling::{Seen, Tile, Tiled, Tiles};
 use vde_core::Rgb;
 
-use crate::{Along, Coming, Entrance, Glider, Hop, Joint, Moving, PaneId, Rect, Shape, Tint};
+use crate::{
+    Along, Coming, Entrance, Finish, Glider, Hop, Joint, Moving, PaneId, Rect, Shape, Tint,
+};
 
 const DRAINS_NO_OFTENER: Duration = Duration::from_millis(50);
 const A_STEP_AROUND: Duration = Duration::from_millis(300);
@@ -71,6 +73,7 @@ struct Gliding {
     ends_as_high_as: f32,
     shown: Rect,
     is_seen: bool,
+    grows_within: Option<Rect>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -344,6 +347,7 @@ impl Gliding {
             height: Spring::resting(at.height),
             ends_as_high_as: at.height,
             shown: at,
+            grows_within: None,
             is_seen: true,
         }
     }
@@ -562,6 +566,16 @@ impl Mover {
 
                     level.holding = holding.or(level.holding);
                     level.clip = narrowed(level.clip, holding.map(|holding| holding.shown));
+                    self.clip_to(self.clip, level.clip);
+                }
+
+                Shape::Moving(Moving::CutWhileItGrows(who)) => {
+                    let grows = self
+                        .gliding
+                        .get(who)
+                        .and_then(|gliding| gliding.grows_within);
+
+                    level.clip = narrowed(level.clip, grows);
                     self.clip_to(self.clip, level.clip);
                 }
 
@@ -871,6 +885,7 @@ impl Mover {
             who,
             from,
             at,
+            is_at_in_the_window,
             width,
             waits,
             reach,
@@ -882,6 +897,12 @@ impl Mover {
             takes_the_place_of_another,
         } = *coming;
         let is_a_page = is_a_page(who);
+
+        let at = if is_at_in_the_window {
+            (at.0 - level.base.0, at.1 - level.base.1)
+        } else {
+            at
+        };
 
         let from = if self.only_fades || is_a_page {
             (0.0, 0.0)
@@ -991,7 +1012,7 @@ impl Mover {
         let mut within = None;
 
         if let Some(width) = group.width {
-            group.left = level.by.x + at.0 + x.round();
+            group.left = level.by.x + coming.at.0 + x.round();
             within = Some(column(group.left, width.at));
 
             if hangs_from_its_end && let Some(to) = coming.width {
@@ -1116,6 +1137,11 @@ impl Mover {
                     height: self.grown(*who, rect.height, now),
                     ..rect.moved(by.x, by.y)
                 };
+
+                if let Some(gliding) = self.gliding.get_mut(who) {
+                    gliding.grows_within =
+                        ((shown.height - rect.height).abs() >= 1.0).then_some(shown);
+                }
 
                 self.placed.push(Shape::Fill {
                     rect: shown,
@@ -1304,6 +1330,10 @@ impl Mover {
             } => {
                 let rect = self.glided(*who, *along, *rect, false, level, now);
                 let shade = Tint::solid(Rgb::new(0, 0, 0)).faded(0.26);
+                let edge = Tint::solid(*edge).finished(match tint.finish {
+                    Finish::Flat => Finish::Flat,
+                    _ => Finish::Line,
+                });
 
                 self.placed.extend([
                     Shape::Shadow {
@@ -1318,7 +1348,7 @@ impl Mover {
                     },
                     Shape::Border {
                         rect,
-                        tint: by.tint(Tint::solid(*edge)),
+                        tint: by.tint(edge),
                         radius: *radius,
                         width: *width,
                     },
@@ -1374,7 +1404,8 @@ impl Mover {
                 self.placed.push(Shape::ClipTo(narrowed(shown, self.clip)));
             }
 
-            Moving::Enter(_) | Moving::Entered | Moving::ClipTo(_) => {}
+            Moving::Enter(_) | Moving::Entered | Moving::ClipTo(_) | Moving::CutWhileItGrows(_) => {
+            }
         }
     }
 
@@ -1703,7 +1734,8 @@ impl Mover {
         level: &Level,
         now: Instant,
     ) -> Rect {
-        let to = to.moved(level.by.x, level.by.y);
+        let to = to.moved(-level.base.0, -level.base.1);
+        let there = (level.base.0 + level.by.x, level.base.1 + level.by.y);
         let step = self.step;
         let edges = |at: Rect| Gliding {
             width: Spring::resting(at.right()),
@@ -1716,7 +1748,8 @@ impl Mover {
 
         if self.stays_put || is_held {
             *gliding = edges(to);
-            return to;
+            gliding.shown = to.moved(there.0, there.1);
+            return gliding.shown;
         }
 
         let goes_right = to.x + to.right() > gliding.x.at + gliding.width.at;
@@ -1736,7 +1769,8 @@ impl Mover {
             x: gliding.x.at,
             width: (gliding.width.at - gliding.x.at).max(0.0),
             ..to
-        };
+        }
+        .moved(there.0, there.1);
 
         let shown = gliding.shown;
 

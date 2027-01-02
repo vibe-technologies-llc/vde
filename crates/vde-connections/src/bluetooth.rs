@@ -1,17 +1,20 @@
 use std::{fmt, rc::Rc, sync::Arc};
 
 use vde_core::Secret;
-use vde_status::{Answer, Asking, Bluetooth, ListeningMode, Peer, Question, Radio, Sort, Told};
+use vde_status::{
+    AdapterFault, Answer, Asking, Bluetooth, ListeningMode, Peer, PeerFault, Question, Radio, Sort,
+    Told,
+};
 use vde_toolkit::{
-    Awaited, Beside, Button, Element, Menus, Post, Quick, Row, RowEnd, SecretTyping, Sign, Title,
-    Tone,
+    Awaited, Beside, Button, Element, Menus, Post, Quick, Room, Row, RowEnd, SecretTyping, Sign,
+    Title, Tone,
     widgets::{Entry, Icon},
 };
 use vde_words::common;
 
 use crate::{
     buds,
-    shared::{blank, framed, opened, said, scrolled, stays_in_order},
+    shared::{blank, framed, opened, said, scrolled, small, stays_in_order},
     words,
 };
 
@@ -54,7 +57,9 @@ pub struct Teeth {
     joining: Option<String>,
     question: Option<Question>,
     typed: Secret,
-    failed: Option<String>,
+    declined: Option<String>,
+    failed: Option<AdapterFault>,
+    faults: Vec<(Peer, PeerFault)>,
     unfolded: Option<String>,
     turning: Awaited,
     tells: Option<Tells>,
@@ -93,8 +98,11 @@ impl Teeth {
         self.joining.as_deref()
     }
 
-    pub fn failed(&self) -> Option<&str> {
-        self.failed.as_deref()
+    pub fn fault_of(&self, peer: &Peer) -> Option<String> {
+        self.faults
+            .iter()
+            .find(|(of, fault)| of.is_the_same(peer) && !fault.is_over(peer))
+            .map(|(_, fault)| fault.to_string())
     }
 
     pub const fn turning(&self) -> &Awaited {
@@ -105,6 +113,7 @@ impl Teeth {
         self.is_open = is_open;
         self.was_listed = false;
         self.failed = None;
+        self.faults.clear();
         self.turning.forget_what_failed();
         self.unfolded = None;
 
@@ -129,15 +138,8 @@ impl Teeth {
                 self.question = None;
             }
 
-            Asked::Heard(Told::Failed(why)) => {
-                if !self.turning.fail_now(why.clone()) {
-                    self.failed = Some(why);
-                }
-
-                self.joining = None;
-                self.typed.clear();
-                self.question = None;
-            }
+            Asked::Heard(Told::Failed(fault)) => self.adapter_failed(fault),
+            Asked::Heard(Told::Ended(peer, fault)) => self.ended(peer, fault),
 
             Asked::Typed(text) => self.typed = text,
             Asked::Answer(is_yes) => self.answer(is_yes),
@@ -163,6 +165,7 @@ impl Teeth {
             }
 
             Asked::Leave(peer) => {
+                self.forget_the_fault_of(&peer);
                 self.unfolded = None;
 
                 if let Some(radio) = &self.radio {
@@ -171,6 +174,7 @@ impl Teeth {
             }
 
             Asked::Forget(peer) => {
+                self.forget_the_fault_of(&peer);
                 self.unfolded = None;
 
                 if let Some(radio) = &self.radio {
@@ -179,7 +183,7 @@ impl Teeth {
             }
 
             Asked::Hear(peer, mode) => {
-                self.failed = None;
+                self.forget_the_fault_of(&peer);
 
                 if let Some(radio) = &self.radio {
                     radio.hear(*peer, mode);
@@ -187,7 +191,8 @@ impl Teeth {
             }
 
             Asked::Join(peer) => {
-                self.failed = None;
+                self.forget_the_fault_of(&peer);
+                self.declined = None;
                 self.unfolded = None;
                 self.joining = Some(peer.name.clone());
 
@@ -196,6 +201,55 @@ impl Teeth {
                 }
             }
         }
+    }
+
+    fn adapter_failed(&mut self, fault: AdapterFault) {
+        let is_of_turning = fault != AdapterFault::NotSearched;
+
+        if !is_of_turning || !self.turning.fail_now(fault.to_string()) {
+            self.failed = Some(fault);
+        }
+    }
+
+    fn ended(&mut self, peer: Peer, fault: Option<PeerFault>) {
+        let is_listed = self
+            .peers_while_on()
+            .any(|listed| listed.is_the_same(&peer));
+        let was_declined = self.declined.as_ref() == Some(&peer.name);
+
+        let fault = fault
+            .filter(|fault| is_listed && !fault.is_over(&peer))
+            .filter(|fault| !(was_declined && fault.is_of_pairing()));
+
+        self.forget_the_fault_of(&peer);
+
+        if self.joining.as_ref() == Some(&peer.name) {
+            let is_asked_by_it = self
+                .question
+                .as_ref()
+                .is_some_and(|question| self.name_in(question) == Some(&peer.name));
+
+            if is_asked_by_it {
+                self.typed.clear();
+                self.question = None;
+            }
+
+            self.joining = None;
+            self.declined = None;
+        }
+
+        self.faults.extend(fault.map(|fault| (peer, fault)));
+    }
+
+    fn forget_the_fault_of(&mut self, peer: &Peer) {
+        self.faults.retain(|(of, _)| !of.is_the_same(peer));
+    }
+
+    fn peers_while_on(&self) -> impl Iterator<Item = &Peer> {
+        self.state
+            .iter()
+            .filter(|state| state.is_on)
+            .flat_map(|state| &state.peers)
     }
 
     fn begin_to_turn(&mut self, wanted: bool) {
@@ -217,8 +271,10 @@ impl Teeth {
         }
     }
 
-    pub fn what_failed(&self) -> Option<&str> {
-        self.failed.as_deref().or_else(|| self.turning.failed())
+    pub fn what_failed(&self) -> Option<String> {
+        self.failed
+            .map(|fault| fault.to_string())
+            .or_else(|| self.turning.failed().map(str::to_owned))
     }
 
     fn heard(&mut self, mut state: Option<Bluetooth>) {
@@ -232,9 +288,16 @@ impl Teeth {
 
         let was_on = self.state.as_ref().is_some_and(|state| state.is_on);
         let is_on = state.as_ref().is_some_and(|state| state.is_on);
+        let is_looking = state.as_ref().is_some_and(|state| state.is_looking);
 
         self.state = state;
         self.turning.hear(is_on);
+
+        if is_on != was_on || is_looking {
+            self.failed = None;
+        }
+
+        self.forget_what_is_over();
 
         if is_on && !was_on && self.is_open {
             self.look(true);
@@ -276,6 +339,16 @@ impl Teeth {
         }
     }
 
+    fn forget_what_is_over(&mut self) {
+        let mut faults = std::mem::take(&mut self.faults);
+
+        faults.retain(|(of, fault)| {
+            self.peers_while_on()
+                .any(|peer| peer.is_the_same(of) && !fault.is_over(peer))
+        });
+        self.faults = faults;
+    }
+
     fn look(&self, is_looking: bool) {
         if let Some(radio) = &self.radio
             && self.state.as_ref().is_some_and(|state| state.is_on)
@@ -289,6 +362,7 @@ impl Teeth {
             self.typed.clear();
 
             if let Some(question) = self.question.take() {
+                self.declined = self.joining.clone();
                 question.answer(Answer::No);
             }
 
@@ -418,6 +492,13 @@ impl Teeth {
     }
 
     fn rows_of<M: Clone + From<Asked> + 'static>(&self, peer: &Peer) -> Vec<Element<M>> {
+        const BELOW_THE_NAME: Room = Room {
+            before: 40.0,
+            after: 10.0,
+            above: 0.0,
+            below: 6.0,
+        };
+
         let is_joining = self.joining.as_ref() == Some(&peer.name);
         let join = || M::from(Asked::Join(Box::new(peer.clone())));
         let leave = || M::from(Asked::Leave(Box::new(peer.clone())));
@@ -454,6 +535,9 @@ impl Teeth {
             ..Row::of(icon_of(peer.sort), &peer.name)
         })
         .into();
+        let fault = self
+            .fault_of(peer)
+            .map(|why| Element::with_room(BELOW_THE_NAME, small(why, Tone::Danger)));
         let is_unfolded = self.unfolded.as_ref() == Some(&peer.name);
 
         let unfolded = is_unfolded.then(|| {
@@ -481,6 +565,7 @@ impl Teeth {
         });
 
         std::iter::once(row)
+            .chain(fault)
             .chain(buds::rows_of(peer))
             .chain(unfolded)
             .collect()
@@ -690,10 +775,43 @@ pub fn menu_of<M: Clone + From<Asked> + 'static>(peer: &Peer) -> Option<Menus<M>
 #[cfg(test)]
 mod tests {
     use vde_core::Secret;
-    use vde_status::{Answer, Asking, Bluetooth, Question, Told};
+    use vde_status::{
+        AdapterFault, Answer, Asking, Bluetooth, Peer, PeerFault, Question, Sort, Told,
+    };
     use vde_toolkit::{Element, Quick};
 
     use super::{Asked, Teeth};
+
+    const SPEAKER: &str = "AC:12:2F:6B:00:01";
+    const KEYBOARD: &str = "AC:12:2F:6B:00:02";
+    const NO_CONNECTION: &str =
+        "Could not connect to Speaker. Turn Bluetooth off and on again, then try again.";
+
+    fn listed(is_on: bool, peers: &[&Peer]) -> Asked {
+        let mut state = Bluetooth::default();
+
+        state.is_on = is_on;
+        state.peers = peers.iter().map(|peer| (*peer).clone()).collect();
+        Asked::Heard(Told::State(Some(state)))
+    }
+
+    fn joined(peer: &Peer) -> Peer {
+        let mut joined = peer.clone();
+
+        joined.is_joined = true;
+        joined
+    }
+
+    fn fault() -> PeerFault {
+        PeerFault::AdapterFailed {
+            name: "Speaker".to_owned(),
+        }
+    }
+
+    fn fails_to_connect(teeth: &mut Teeth, peer: &Peer) {
+        teeth.take(Asked::Join(Box::new(peer.clone())));
+        teeth.take(Asked::Heard(Told::Ended(peer.clone(), Some(fault()))));
+    }
 
     fn on_teeth() -> Teeth {
         let mut teeth = Teeth::default();
@@ -774,10 +892,13 @@ mod tests {
 
         assert!(teeth.turning().is_working());
 
-        teeth.take(Asked::Heard(Told::Failed("Blocked".to_owned())));
+        teeth.take(Asked::Heard(Told::Failed(AdapterFault::NotTurnedOn)));
 
         assert!(!teeth.turning().is_on(false));
-        assert_eq!(teeth.what_failed(), Some("Blocked"));
+        assert_eq!(
+            teeth.what_failed().as_deref(),
+            Some("Could not turn on Bluetooth. Try again.")
+        );
 
         teeth.take(Asked::Turn(true));
         teeth.take(heard(true));
@@ -880,9 +1001,141 @@ mod tests {
 
         teeth.take(Asked::Heard(Told::Asked(question)));
         teeth.take(Asked::Typed(Secret::of("9999")));
-        teeth.take(Asked::Heard(Told::Failed("Wrong".to_owned())));
 
-        assert!(teeth.typed.is_empty());
+        let speaker = Peer::unknown("Speaker", Sort::Headphones, SPEAKER);
+
+        teeth.take(Asked::Join(Box::new(speaker.clone())));
+        teeth.take(Asked::Heard(Told::Ended(speaker, None)));
+
+        assert!(teeth.typed.is_empty() && teeth.question.is_none());
+    }
+
+    #[test]
+    fn what_failed_with_a_device_is_told_at_its_row_until_it_connects() {
+        let speaker = Peer::unknown("Speaker", Sort::Headphones, SPEAKER);
+        let keyboard = Peer::unknown("Keyboard", Sort::Keyboard, KEYBOARD);
+        let mut teeth = Teeth::default();
+
+        teeth.take(listed(true, &[&speaker, &keyboard]));
+        fails_to_connect(&mut teeth, &speaker);
+
+        assert_eq!(teeth.joining(), None);
+        assert_eq!(teeth.what_failed(), None);
+        assert_eq!(teeth.fault_of(&speaker).as_deref(), Some(NO_CONNECTION));
+        assert_eq!(teeth.fault_of(&keyboard), None);
+
+        let mut told = Vec::new();
+
+        for row in teeth.rows_of::<Asked>(&speaker) {
+            collect_prose(&row, &mut told);
+        }
+
+        assert_eq!(told, [NO_CONNECTION]);
+
+        teeth.take(listed(true, &[&speaker, &keyboard]));
+
+        assert!(teeth.fault_of(&speaker).is_some());
+
+        teeth.take(listed(true, &[&joined(&speaker), &keyboard]));
+        teeth.take(listed(true, &[&speaker, &keyboard]));
+
+        assert_eq!(teeth.fault_of(&speaker), None);
+    }
+
+    #[test]
+    fn what_failed_with_a_device_goes_when_it_is_tried_again_or_gone_or_bluetooth_is_off() {
+        let speaker = Peer::unknown("Speaker", Sort::Headphones, SPEAKER);
+        let failed = || {
+            let mut teeth = Teeth::default();
+
+            teeth.take(listed(true, &[&speaker]));
+            fails_to_connect(&mut teeth, &speaker);
+
+            assert!(teeth.fault_of(&speaker).is_some());
+
+            teeth
+        };
+
+        let endings = [
+            vec![Asked::Join(Box::new(speaker.clone()))],
+            vec![Asked::Forget(Box::new(speaker.clone()))],
+            vec![listed(true, &[]), listed(true, &[&speaker])],
+            vec![listed(false, &[&speaker]), listed(true, &[&speaker])],
+            vec![Asked::Heard(Told::State(None)), listed(true, &[&speaker])],
+        ];
+
+        for ending in endings {
+            let mut teeth = failed();
+
+            for asked in ending {
+                teeth.take(asked);
+            }
+
+            assert_eq!(teeth.fault_of(&speaker), None);
+        }
+    }
+
+    #[test]
+    fn a_device_that_is_connected_after_all_shows_no_fault() {
+        let speaker = Peer::unknown("Speaker", Sort::Headphones, SPEAKER);
+        let mut teeth = Teeth::default();
+
+        teeth.take(listed(true, &[&speaker]));
+        teeth.take(Asked::Join(Box::new(speaker.clone())));
+        teeth.take(listed(true, &[&joined(&speaker)]));
+        teeth.take(Asked::Heard(Told::Ended(speaker.clone(), Some(fault()))));
+
+        assert_eq!(teeth.fault_of(&joined(&speaker)), None);
+
+        teeth.take(Asked::Join(Box::new(speaker.clone())));
+        teeth.take(Asked::Heard(Told::Ended(joined(&speaker), Some(fault()))));
+
+        assert_eq!(teeth.joining(), None);
+        assert_eq!(teeth.fault_of(&speaker), None);
+    }
+
+    #[test]
+    fn a_pairing_the_person_said_no_to_did_not_fail() {
+        let speaker = Peer::unknown("Speaker", Sort::Headphones, SPEAKER);
+        let name = || "Speaker".to_owned();
+        let mut teeth = Teeth::default();
+
+        teeth.take(listed(true, &[&speaker]));
+
+        for says_no in [true, false] {
+            let (question, _heard) =
+                Question::asked(Some(name()), Asking::Confirm("123456".to_owned()));
+
+            teeth.take(Asked::Join(Box::new(speaker.clone())));
+            teeth.take(Asked::Heard(Told::Asked(question)));
+            teeth.take(Asked::Answer(!says_no));
+            teeth.take(Asked::Heard(Told::Ended(
+                speaker.clone(),
+                Some(PeerFault::PairingFailed { name: name() }),
+            )));
+
+            assert_eq!(teeth.fault_of(&speaker).is_none(), says_no);
+        }
+    }
+
+    #[test]
+    fn a_search_that_failed_leaves_the_device_that_is_connecting_alone() {
+        let speaker = Peer::unknown("Speaker", Sort::Headphones, SPEAKER);
+        let mut teeth = Teeth::default();
+
+        teeth.take(listed(true, &[&speaker]));
+        teeth.take(Asked::Join(Box::new(speaker.clone())));
+        teeth.take(Asked::Heard(Told::Failed(AdapterFault::NotSearched)));
+
+        assert_eq!(teeth.joining(), Some("Speaker"));
+        assert_eq!(
+            teeth.what_failed().as_deref(),
+            Some("Could not search for devices. Turn Bluetooth off and on again.")
+        );
+
+        teeth.take(listed(false, &[&speaker]));
+
+        assert_eq!(teeth.what_failed(), None);
     }
 
     #[test]

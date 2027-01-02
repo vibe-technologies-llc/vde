@@ -111,6 +111,7 @@ const PROGRESS: f32 = 6.0;
 const KEYS: f32 = 2.0;
 const BETWEEN_ITEMS: f32 = 2.0;
 const ROW: f32 = 34.0;
+const SEARCH: f32 = 34.0;
 const LINE: f32 = 30.0;
 const ENTRY: f32 = 30.0;
 const TOLD_ROW: f32 = 50.0;
@@ -122,7 +123,7 @@ const ASIDE_IN_A_SIGN: f32 = 7.0;
 const BEFORE_THE_TEXT: f32 = 6.0;
 const RADIUS: f32 = 7.0;
 const GIVES_WAY_FOR: f32 = 0.06;
-const UNDO: f32 = 22.0;
+const UNDO: f32 = 24.0;
 const SWITCH: (f32, f32) = (34.0, 20.0);
 const WORKING: f32 = 14.0;
 const BEFORE_THE_SWITCH: f32 = 10.0;
@@ -454,11 +455,20 @@ pub struct Region {
 
 pub type Carded<M> = (u64, Rect, Option<Turned<M, bool>>);
 
+pub struct Hint {
+    pub who: u64,
+    pub place: Rect,
+    pub region: Option<usize>,
+    pub words: String,
+}
+
 pub struct Page<M> {
     pub view: Rect,
     pub cards: Vec<Carded<M>>,
     pub begins: Vec<(u64, M)>,
     pub targets: Vec<Target<M>>,
+    pub hints: Vec<Hint>,
+    pub brought: Vec<(String, Rect)>,
     pub regions: Vec<Region>,
     pub easels: Vec<(u64, Easel)>,
     pub leaves: Vec<(String, M)>,
@@ -507,6 +517,7 @@ struct Pen<'a, 'b, M> {
     view: Rect,
     behind: Rgb,
     raises: Option<&'static str>,
+    next_area_raises: bool,
     copies: Option<String>,
     keyed: Option<String>,
     picks: Option<(u64, usize)>,
@@ -555,13 +566,15 @@ struct Pen<'a, 'b, M> {
     cards: Vec<Carded<M>>,
     begins: Vec<(u64, M)>,
     targets: Vec<Target<M>>,
+    hints: Vec<Hint>,
+    brought: Vec<(String, Rect)>,
     hearing: Option<Hearing>,
     dropped: Option<Dropped<M>>,
     is_one_with: Option<Rect>,
     main: Option<u64>,
     prompt: Option<Rect>,
     afloat: Vec<Rect>,
-    mark: Option<strips::Mark>,
+    mark: Option<u64>,
     card: Option<Rect>,
     joined: Option<Joined>,
     model: Option<Rect>,
@@ -757,6 +770,8 @@ impl<M> Default for Page<M> {
             cards: Vec::new(),
             begins: Vec::new(),
             targets: Vec::new(),
+            hints: Vec::new(),
+            brought: Vec::new(),
             regions: Vec::new(),
             easels: Vec::new(),
             leaves: Vec::new(),
@@ -867,6 +882,7 @@ impl<M: Clone + 'static> Page<M> {
         let small = OnceCell::new();
         let mut sketch = Sketch {
             shapes: std::mem::take(&mut on.shapes),
+            cut: std::mem::take(&mut on.cut),
             ..*on
         };
 
@@ -877,6 +893,7 @@ impl<M: Clone + 'static> Page<M> {
             view,
             behind,
             raises: None,
+            next_area_raises: false,
             copies: None,
             keyed: None,
             picks: None,
@@ -926,6 +943,8 @@ impl<M: Clone + 'static> Page<M> {
             cards: Vec::new(),
             begins: Vec::new(),
             targets: Vec::new(),
+            hints: Vec::new(),
+            brought: Vec::new(),
             hearing: look.is_heard.then(Hearing::default),
             dropped: None,
             is_one_with: None,
@@ -951,7 +970,7 @@ impl<M: Clone + 'static> Page<M> {
             hearing.catch_up(pen.targets.len());
         }
 
-        let (targets, regions) = (pen.targets, pen.regions);
+        let (targets, hints, brought, regions) = (pen.targets, pen.hints, pen.brought, pen.regions);
         let (easels, marks, zooms, holds) = (pen.easels, pen.marks, pen.zooms, pen.holds);
         let (cards, begins, ticks) = (pen.cards, pen.begins, pen.ticks);
         let (areas, miniatures, turned) = (pen.areas, pen.miniatures, pen.turned);
@@ -977,6 +996,8 @@ impl<M: Clone + 'static> Page<M> {
             cards,
             begins,
             targets,
+            hints,
+            brought,
             regions,
             easels,
             leaves,
@@ -1033,6 +1054,12 @@ impl<M: Clone + 'static> Page<M> {
         self.targets
             .iter()
             .rfind(|target| self.view_of(target).holds(x, y) && target.rect.holds(x, y))
+    }
+
+    pub fn hint_at(&self, x: f32, y: f32) -> Option<&Hint> {
+        self.hints
+            .iter()
+            .rfind(|hint| self.view_of_region(hint.region).holds(x, y) && hint.place.holds(x, y))
     }
 
     pub fn region_at(&self, x: f32, y: f32) -> Option<&Region> {
@@ -1118,8 +1145,11 @@ impl<M: Clone + 'static> Page<M> {
     }
 
     fn view_of(&self, target: &Target<M>) -> Rect {
-        target
-            .region
+        self.view_of_region(target.region)
+    }
+
+    pub(crate) fn view_of_region(&self, region: Option<usize>) -> Rect {
+        region
             .and_then(|region| self.regions.get(region))
             .map_or(self.view, |region| region.view)
     }
@@ -1516,6 +1546,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 let ink = self.ink_of(text);
 
                 self.on.left(rect, &text.text, ink);
+                self.tells_if_cut(
+                    named((who, "hint")),
+                    rect,
+                    ink.size,
+                    ink.is_bold,
+                    &text.text,
+                );
             }
 
             Element::Prose(text) => {
@@ -1658,6 +1695,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     },
                     None,
                 );
+                self.ring(who, rect);
             }
 
             Element::Steered(steered, inner) => {
@@ -1681,16 +1719,30 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             Element::Drawn(drawn) => {
                 let outer = self.on.clip_within(rect);
+                let cut_before = self.on.cut.len();
 
                 (drawn.draw)(rect, self.on);
                 self.on.clip_to(outer);
+
+                let cut: Vec<_> = self.on.cut.drain(cut_before..).collect();
+
+                for (place, (at, words)) in cut.into_iter().enumerate() {
+                    self.tell_at(named((who, "cut", place)), at, words);
+                }
             }
 
             Element::Filling(draw) => {
                 let outer = self.on.clip_within(rect);
+                let cut_before = self.on.cut.len();
 
                 draw(rect, self.on);
                 self.on.clip_to(outer);
+
+                let cut: Vec<_> = self.on.cut.drain(cut_before..).collect();
+
+                for (place, (at, words)) in cut.into_iter().enumerate() {
+                    self.tell_at(named((who, "cut", place)), at, words);
+                }
             }
 
             Element::Canvas(canvas) => self.draw_a_canvas(canvas, rect, who),
@@ -1760,6 +1812,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 } else if self.targets.len() == before {
                     let said = told.split('\t').next().unwrap_or_default();
 
+                    self.tell_at(named((who, "told")), rect, told.clone());
                     self.note_words(rect, named((who, "told")), Role::Image, said);
                 }
             }
@@ -1920,7 +1973,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     self.draw_what_text_raises(leaf, rect, who);
                 }
 
+                self.next_area_raises = matches!(inner.bare(), Element::Area(_));
                 self.draw(inner, rect, who);
+                self.next_area_raises = false;
                 self.behind = behind;
                 self.raises = outer;
             }
@@ -2171,7 +2226,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             return;
         };
 
-        target.told = Some(brought.told.clone());
+        let target_who = target.who;
+        let target_rect = target.rect;
+
         target.shuffled = Some(brought.carried.clone());
         target.among = Some(Among {
             group: named(THE_PARTS),
@@ -2181,6 +2238,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             stands_among: None,
             leaves: Some(rect),
         });
+        self.brought.push((brought.told.clone(), target_rect));
+        self.call(target_who, || Label::named(brought.told.clone()));
     }
 
     fn draw_what_takes(&mut self, takes: &Takes<M>, who: u64) {
@@ -2299,7 +2358,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let wear = *self.on.wear;
         let over = seen_over(rest, over, &wear);
 
-        let pushed = pressed(over, &wear);
+        let pushed = self.pushed(over);
 
         let touch = if can_be_pressed {
             self.touch_of(who, rect)
@@ -2361,6 +2420,32 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             rect,
             region: self.region,
         });
+    }
+
+    pub(super) fn tell_at(&mut self, who: u64, place: Rect, words: impl Into<String>) {
+        let words = words.into();
+
+        if !words.is_empty() {
+            self.hints.push(Hint {
+                who,
+                place,
+                region: self.region,
+                words,
+            });
+        }
+    }
+
+    pub(super) fn tells_if_cut(
+        &mut self,
+        who: u64,
+        place: Rect,
+        size: Size,
+        is_bold: bool,
+        words: &str,
+    ) {
+        if self.on.measure.is_cut(size, is_bold, words, place.width) {
+            self.tell_at(who, place, words);
+        }
     }
 
     fn target(&mut self, who: u64, rect: Rect, deed: Deed<M>, menu: Option<Menus<M>>) {
@@ -2428,6 +2513,16 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         });
     }
 
+    fn cut_while_it_grows(&mut self, card: u64) {
+        self.on.come(Coming {
+            fades: false,
+            is_there: true,
+            is_held: true,
+            ..Coming::from(Entrance::Of(named((card, "what it holds"))), (0.0, 0.0))
+        });
+        self.on.moving(Moving::CutWhileItGrows(Glider::Of(card)));
+    }
+
     fn draw_scrolled(&mut self, key: &str, inner: &Element<M>, rect: Rect, who: u64) {
         let left = room_left_for_a_bar(inner);
         let wide = self.on.of(left.unwrap_or(LANE));
@@ -2492,7 +2587,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.on.come(Coming {
             fades: false,
             is_there: true,
+            is_held: true,
             ..Coming::from(Entrance::Of(named(("region", key))), (0.0, 0.0))
+                .at((0.0, whole.y - lies_from))
         });
         self.draw(inner, whole, named((who, key)));
         self.on.entered();
@@ -2713,6 +2810,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             chosen.stands_at().filter(|_| is_led_to)
         });
 
+        if standing.is_none() {
+            self.ring(who, rect);
+        }
+
         if many.is_a_table
             && let Some(chosen) = chosen
         {
@@ -2921,7 +3022,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let wear = *self.on.wear;
         let radius = self.on.of(RADIUS);
         let (aside, apart) = (self.on.of(ASIDE_IN_A_SIGN), self.on.of(APART));
-        let edge = self.on.of(3.0);
+        let edge = self.on.of(2.0);
         let room = rect.width - 2.0 * edge;
         let last = crumbs.len().saturating_sub(1);
         let side = self.on.of(PICTURE).round();
@@ -2952,6 +3053,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.on.fill(rect, wear.raised, radius);
 
         if let Some(rest) = rest {
+            self.call(who, || {
+                Label::named(crumbs.last().map_or("", |crumb| crumb.text.as_str()))
+            });
             self.target(who, rect, Deed::Say(rest.clone()), None);
         }
 
@@ -3093,6 +3197,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Label::named(cell.name.clone()).chosen(cell.is_chosen)
         });
         self.target(who, rect, deed, cell.menu.clone());
+
+        if !cell.name.is_empty()
+            && self.on.measure.width_in(Size::Small, &cell.name) > rect.width
+            && let Some(target) = self.targets.last_mut()
+            && target.told.is_none()
+        {
+            target.told = Some(cell.name.clone());
+        }
     }
 
     fn ring(&mut self, who: u64, rect: Rect) {
@@ -3143,7 +3255,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     fn draw_sign(&mut self, sign: &Sign<M>, rect: Rect, who: u64) {
         let ink = self.colour_of(sign.tone);
         let radius = self.on.of(RADIUS);
-        let deed = self.deed_of(sign.means.as_ref(), sign.menu.as_ref());
+        let deed = if sign.means.is_none() && sign.menu.is_none() {
+            Deed::Nothing
+        } else {
+            self.deed_of(sign.means.as_ref(), sign.menu.as_ref())
+        };
         let can_be_pressed = !matches!(deed, Deed::Nothing);
         let over = self.on.wear.raised;
 
@@ -3198,8 +3314,18 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.ring(who, rect);
     }
 
+    fn pushed(&self, over: Rgb) -> Rgb {
+        const TOWARDS_THE_MARK: f32 = 0.12;
+
+        if self.has_one_mark() {
+            mixed(over, self.on.wear.accent, TOWARDS_THE_MARK)
+        } else {
+            pressed(over, self.on.wear)
+        }
+    }
+
     fn press(&mut self, who: u64, rect: Rect, over: Rgb, radius: f32, is_held: bool) {
-        let colour = pressed(over, self.on.wear);
+        let colour = self.pushed(over);
 
         self.on
             .glow(("pressed", who), rect, colour, radius, is_held);
@@ -3284,7 +3410,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let ink = if can_be_pressed || button.is_main {
             ink
         } else {
-            wear.dim
+            wear.off
         };
 
         if rest != self.behind {
@@ -3330,9 +3456,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             match self.keyed.clone() {
                 Some(key) => {
                     let faded = mixed(ink, behind, 0.25);
+                    let key_ink = if vde_theme::contrast(faded, behind) >= 4.6 {
+                        faded
+                    } else {
+                        ink
+                    };
 
                     self.on.left(text, &button.text, Ink::of(ink, behind));
-                    self.on.right(text, &key, Ink::of(faded, behind).small());
+                    self.on.right(text, &key, Ink::of(key_ink, behind).small());
                 }
 
                 None if button.icon.is_some() => {
@@ -3345,8 +3476,29 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         self.ring(who, rect);
 
-        self.call(who, || Label::named(button.text.clone()));
-        self.target(who, rect, deed, None);
+        if can_be_pressed {
+            self.call(who, || Label::named(button.text.clone()));
+            self.target(who, rect, deed, None);
+
+            if !button.text.is_empty()
+                && self.on.measure.width_of(&button.text) > rect.width
+                && let Some(target) = self.targets.last_mut()
+                && target.told.is_none()
+            {
+                target.told = Some(button.text.clone());
+            }
+        } else if !button.text.is_empty() {
+            self.note(rect, || {
+                let mut node = Node::of(who, Role::Button).named(button.text.as_str());
+
+                node.states = node
+                    .states
+                    .without(vde_aloud::State::Enabled)
+                    .without(vde_aloud::State::Sensitive);
+                node
+            });
+            self.tells_if_cut(named((who, "hint")), rect, Size::Plain, false, &button.text);
+        }
     }
 
     fn draw_an_entry(&mut self, entry: &Entry<M>, rect: Rect, who: u64) {
@@ -3367,6 +3519,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         const CHEVRON: f32 = 12.0;
 
         let deed = self.deed_of(item.means.as_ref(), item.menu.as_ref());
+
+        let mut is_cut = false;
 
         if self.is_seen(rect) {
             let wear = *self.on.wear;
@@ -3444,6 +3598,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 right -= aside * 0.7;
             }
 
+            let about_colour = if item.is_chosen {
+                wear.text
+            } else {
+                wear.faint
+            };
+
             if !item.about.is_empty() && self.is_told_beside {
                 let after = self.on.measure.width_of(&item.text).ceil() + aside;
                 let told = Rect {
@@ -3453,7 +3613,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 };
 
                 self.on
-                    .left(told, &item.about, Ink::of(wear.faint, behind).small());
+                    .left(told, &item.about, Ink::of(about_colour, behind).small());
             } else if !item.about.is_empty() {
                 let told = Rect {
                     x: left,
@@ -3464,19 +3624,22 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
                 right -= self
                     .on
-                    .right(told, &item.about, Ink::of(wear.faint, behind).small())
+                    .right(told, &item.about, Ink::of(about_colour, behind).small())
                     + aside;
             }
+
+            let text_room = (right - left).max(0.0);
 
             self.on.left(
                 Rect {
                     x: left,
-                    width: (right - left).max(0.0),
+                    width: text_room,
                     ..rect
                 },
                 &item.text,
                 Ink::of(self.colour_of(item.tone), behind),
             );
+            is_cut = !item.text.is_empty() && self.on.measure.width_of(&item.text) > text_room;
             self.ring(who, rect.inset(self.on.of(3.0)));
         }
 
@@ -3486,6 +3649,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 .chosen(item.is_chosen)
         });
         self.target(who, rect, deed, item.menu.clone());
+
+        if is_cut
+            && let Some(target) = self.targets.last_mut()
+            && target.told.is_none()
+        {
+            target.told = Some(item.text.clone());
+        }
     }
 
     fn draw_setting(
@@ -3798,6 +3968,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     ..style
                 };
 
+                let cut_before = self.on.cut.len();
+
                 draw_bound(
                     &chords,
                     is_waiting,
@@ -3806,6 +3978,12 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     &style,
                     self.on,
                 );
+
+                let cut: Vec<_> = self.on.cut.drain(cut_before..).collect();
+
+                for (place, (rect, words)) in cut.into_iter().enumerate() {
+                    self.tell_at(named((who, "bound", place)), rect, words);
+                }
                 (at, Deed::Strike(struck.clone()))
             }
 
@@ -3818,11 +3996,46 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     self.on.right(at, text, ink);
                 }
 
+                let name_cut =
+                    !name.is_empty() && self.on.measure.width_of(name) > rect.width - at.width;
+                let text_cut =
+                    !text.is_empty() && self.on.measure.width_in(Size::Small, text) > at.width;
+
+                if name_cut || text_cut {
+                    let hint = if name.is_empty() {
+                        text.clone()
+                    } else if text.is_empty() {
+                        name.to_owned()
+                    } else {
+                        format!("{name}: {text}")
+                    };
+
+                    self.tell_at(named((who, "told-hint")), rect, hint);
+                }
+
                 (Rect::default(), Deed::Nothing)
             }
 
             Setting::Said(said) => {
                 self.draw_what_is_said(said, at, who);
+
+                let name_cut =
+                    !name.is_empty() && self.on.measure.width_of(name) > rect.width - at.width;
+                let said_cut =
+                    !said.text.is_empty() && self.on.measure.width_of(&said.text) > at.width;
+
+                if name_cut || said_cut {
+                    let hint = if name.is_empty() {
+                        said.text.clone()
+                    } else if said.text.is_empty() {
+                        name.to_owned()
+                    } else {
+                        format!("{name}: {}", said.text)
+                    };
+
+                    self.tell_at(named((who, "said-hint")), rect, hint);
+                }
+
                 return;
             }
 
@@ -3863,6 +4076,19 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         if reached.width > 0.0 {
             self.target(who, reached, deed, None);
+
+            if let Some(target) = self.targets.last_mut()
+                && target.told.is_none()
+                && let Setting::Chords { chords, .. } = control
+                && !chords.is_empty()
+            {
+                let shown: Vec<String> = chords.iter().map(ToString::to_string).collect();
+                let joined = shown.join(", ");
+
+                if self.on.measure.width_of(&joined) > at.width {
+                    target.told = Some(joined);
+                }
+            }
         }
 
         if let Setting::Slider { of, number, slid } = control {
@@ -4105,6 +4331,15 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.on.island_to(island);
         self.take_what_is_typed(typing, rect, field);
 
+        if typing.text.is_empty()
+            && !typing.unless_typed.is_empty()
+            && self.on.measure.width_of(&typing.unless_typed) > field.width
+            && let Some(target) = self.targets.last_mut()
+            && target.told.is_none()
+        {
+            target.told = Some(typing.unless_typed.clone());
+        }
+
         if is_search && self.hearing.is_some() {
             self.close_group();
         }
@@ -4144,14 +4379,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             && (!is_focused || self.on.composing.is_empty())
             && !line.typing.unless_typed.is_empty()
         {
-            let aside = 2.0 * self.on.of(2.0).max(1.0);
-            let beside = Rect {
-                width: (rect.width - aside).max(0.0),
-                ..rect
-            };
-
             self.on.right(
-                beside,
+                rect,
                 &line.typing.unless_typed,
                 Ink::of(wear.faint, self.behind).sized(line.size),
             );
@@ -4239,6 +4468,24 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             self.on.left(below, &words.about, faint);
         }
+
+        let name_cut = self
+            .on
+            .measure
+            .width_as(Size::Plain, words.is_bold, &words.name)
+            > rect.width;
+        let about_cut = !words.about.is_empty()
+            && self.on.measure.width_in(Size::Small, &words.about) > rect.width;
+
+        if name_cut || about_cut {
+            let hint = if words.about.is_empty() {
+                words.name.clone()
+            } else {
+                format!("{} — {}", words.name, words.about)
+            };
+
+            self.tell_at(named(("words", &words.name, &words.about)), rect, hint);
+        }
     }
 
     const fn lies_on_what_is_opened(&self) -> bool {
@@ -4274,6 +4521,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         icon: Option<Icon>,
         is_focused: bool,
     ) -> Rect {
+        const AFTER_A_SIGN: f32 = 8.0;
+
         let wear = *self.on.wear;
         let ground = self.ground_of_a_field();
         let radius = self.on.of(RADIUS);
@@ -4292,7 +4541,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let whole = self.is_one_with.take();
         let outer = whole.map(|_| self.on.clip_within(rect));
 
-        self.on.fill(whole.unwrap_or(rect), ground, radius);
+        self.on.sunk(whole.unwrap_or(rect), ground, radius);
 
         if whole.is_none() {
             self.light_a_field(who, rect, ground, radius);
@@ -4333,8 +4582,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             };
 
             self.on.icon_within(at, ICON, icon, wear.faint, ground);
-            field.x += side + aside;
-            field.width = (field.width - side - aside).max(0.0);
+
+            let taken = side + self.on.of(AFTER_A_SIGN);
+
+            field.x += taken;
+            field.width = (field.width - taken).max(0.0);
         }
 
         field
@@ -5360,6 +5612,8 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
 
             close_line_height(text.size, measure) * lines.len() as f32
         }
+
+        Element::Typing(typing) if typing.icon == Some(Icon::Search) => row(SEARCH),
 
         Element::Button(_)
         | Element::Sign(_)

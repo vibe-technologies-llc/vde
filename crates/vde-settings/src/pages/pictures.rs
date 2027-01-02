@@ -3,7 +3,7 @@ use std::{
     rc::Rc,
 };
 
-use vde_config::{Afterwards, Does, Marking, PictureFile, Pictures};
+use vde_config::{Afterwards, Captures, Does, Marking, PictureFile, Pictures};
 use vde_toolkit::{
     Area, Element, Ground, Menus, Setting, Shuffle, Text, Tone, Wide, in_a_card,
     widgets::{Entry, Icon, Size},
@@ -19,7 +19,7 @@ use crate::{
 
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp, part: Option<Part>) {
     if part == Some(Part::ScreenRecording) {
-        of_recording(sheet);
+        of_recording(sheet, app);
     } else {
         of_screenshots(sheet, app);
     }
@@ -125,7 +125,7 @@ fn of_screenshots(sheet: &mut Sheet, app: &SettingsApp) {
     sheet.found(words::pictures_group_tools(), tools_of(&shown));
 }
 
-fn of_recording(sheet: &mut Sheet) {
+fn of_recording(sheet: &mut Sheet, app: &SettingsApp) {
     let keys = sheet.now(|settings| &mut settings.keys);
     let key = shortcuts::row_of(sheet, &keys, Does::Film).with_a_sign(Icon::Film);
     let films = vec![
@@ -138,6 +138,7 @@ fn of_recording(sheet: &mut Sheet) {
         sheet.switch(words::films_with_pointer(), "", |settings| {
             &mut settings.films.shows_the_pointer
         }),
+        recordings_folder(&app.settings.captures),
     ];
 
     sheet.group("", vec![key]);
@@ -226,6 +227,43 @@ pub fn put_into(folder: &Path) -> Change {
     let folder: PathBuf = folder.to_path_buf();
 
     Change::by(move |settings| settings.pictures.folder = Some(folder.clone()))
+}
+
+fn recordings_folder(captures: &Captures) -> Row {
+    let name = words::folder();
+
+    let about = captures.recordings.as_deref().map_or_else(
+        || words::films_folder_usual().to_owned(),
+        |folder| folder.display().to_string(),
+    );
+    let usual = captures.recordings.is_some().then(|| {
+        let usual = Change::to(|settings| &mut settings.captures.recordings, None);
+
+        Element::icon(Icon::TurnBack, Some(usual.into())).told(words::reset())
+    });
+    let choose = in_a_card::button(
+        "folder for recordings",
+        words::choose_ellipsis(),
+        (Tone::Plain, None),
+        Some(Message::ChooseAFolderForRecordings),
+    );
+
+    let parts = [
+        in_a_card::words(name, ""),
+        in_a_card::small(about.clone(), Tone::Faint),
+    ]
+    .into_iter()
+    .chain(usual)
+    .chain([choose])
+    .collect();
+
+    Row::of(name, &about, Element::apart(12, parts))
+}
+
+pub fn put_recordings_into(folder: &Path) -> Change {
+    let folder: PathBuf = folder.to_path_buf();
+
+    Change::by(move |settings| settings.captures.recordings = Some(folder.clone()))
 }
 
 fn in_order(shown: &[Marking]) -> Vec<Marking> {

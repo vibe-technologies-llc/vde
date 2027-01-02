@@ -35,7 +35,11 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 unicode-normalization.workspace = true
+vde-sftp.workspace = true
 zeroize.workspace = true
+
+[dev-dependencies]
+vde-sftp = { workspace = true, features = ["stand-in"] }
 
 [[test]]
 name = "suite"

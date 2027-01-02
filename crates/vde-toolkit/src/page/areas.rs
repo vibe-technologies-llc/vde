@@ -1,5 +1,5 @@
 use vde_core::Rgb;
-use vde_widgets::{Along, Coming, Entrance, Glider, Measure, Moving, Rect, Tint, Wear, mixed};
+use vde_widgets::{Coming, Entrance, Glider, Measure, Moving, Rect, Tint, Wear, mixed};
 
 use super::{
     Deed, LiesOn, Pen, RADIUS,
@@ -78,7 +78,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
     fn draw_what_folds(&mut self, area: &Area<M>, rect: Rect) {
         let who = who_of_an_area(&area.key);
-        let ground = Glider::Of(named((who, "what folds")));
+        let ground = named((who, "what folds"));
         let shows = if area.ground == Ground::Unfolded {
             1.0
         } else {
@@ -86,20 +86,24 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         };
 
         self.glides(named((who, "folds")), rect);
-        self.on.moving(Moving::Gliding {
-            who: ground,
-            along: Along::Down,
+
+        let tint = Tint::solid(ground_of_what_is_opened(self.on.wear)).faded(shows);
+
+        self.on.moving(Moving::Growing {
+            who: Glider::Of(ground),
             rect,
-            tint: Tint::solid(ground_of_what_is_opened(self.on.wear)).faded(shows),
+            tint,
+            line: tint,
             radius: self.on.of(WELL),
-            is_held: false,
+            thin: 0.0,
         });
-        self.on.moving(Moving::ClipTo(ground));
+        self.cut_while_it_grows(ground);
 
         let lies_from = std::mem::replace(&mut self.lies_from, rect.y);
 
         self.draw_an_area_where_it_lies(area, rect);
         self.lies_from = lies_from;
+        self.on.entered();
         self.on.entered();
     }
 
@@ -129,8 +133,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
     fn draw_an_area_where_it_lies(&mut self, area: &Area<M>, rect: Rect) {
         let wear = *self.on.wear;
         let who = who_of_an_area(&area.key);
-        let can_be_pressed =
-            (area.means.is_some() || area.menu.is_some()) && area.ground != Ground::Backdrop;
+        let opens_a_list = std::mem::take(&mut self.next_area_raises);
+        let can_be_pressed = (area.means.is_some() || area.menu.is_some() || opens_a_list)
+            && area.ground != Ground::Backdrop;
         let radius = self.on.of(match area.ground {
             Ground::Clear | Ground::Backdrop => RADIUS + 1.0,
 
@@ -169,15 +174,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             rect
         };
 
-        let behind = if area.is_chosen && self.has_one_mark() {
-            let ground = ground_of(area.ground, &wear, self.behind);
-            let over = mixed(ground, wear.text, 0.07);
+        let marked = mixed(wear.ground, wear.accent, 0.2);
 
-            self.lay_the_mark(who, (filled, rest, radius), |pen| {
-                if can_be_pressed {
-                    pen.light(who, filled, (ground, over), radius, true);
-                }
-            });
+        let behind = if area.is_chosen && self.has_one_mark() {
+            self.mark_if_chosen(who, (filled, marked, radius), true);
+            self.outline_if_marked(who, filled, radius);
             rest
         } else {
             let is_filled = area.ground != Ground::Unfolded
@@ -187,11 +188,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 self.on.fill(filled, rest, radius);
             }
 
-            if can_be_pressed {
+            let behind = if can_be_pressed {
                 self.light(who, filled, (rest, over), radius, true)
             } else {
                 rest
-            }
+            };
+
+            self.mark_if_chosen(who, (filled, marked, radius), area.is_chosen);
+            behind
         };
 
         let edge_of_the_line = match area.ground {
@@ -265,6 +269,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             if let (Some(told), Some(target)) = (&area.told, self.targets.last_mut()) {
                 target.told = Some(told.clone());
             }
+        } else if let Some(told) = &area.told {
+            self.tell_at(who, rect, told.clone());
         }
 
         let (across, down) = (self.on.of(area.around.0), self.on.of(area.around.1));

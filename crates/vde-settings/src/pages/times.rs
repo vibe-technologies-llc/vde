@@ -18,15 +18,19 @@ pub enum Moment {
     DarkFrom,
     WarmFrom,
     WarmUntil,
+    QuietFrom,
+    QuietUntil,
 }
 
 impl Moment {
     pub const OF_THE_DAY: [Self; 2] = [Self::LightFrom, Self::DarkFrom];
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 6] = [
         Self::LightFrom,
         Self::DarkFrom,
         Self::WarmFrom,
         Self::WarmUntil,
+        Self::QuietFrom,
+        Self::QuietUntil,
     ];
 
     pub fn of_the_leaf(leaf: &str) -> Option<Self> {
@@ -63,6 +67,8 @@ impl Moment {
             Self::DarkFrom => Self::LightFrom,
             Self::WarmFrom => Self::WarmUntil,
             Self::WarmUntil => Self::WarmFrom,
+            Self::QuietFrom => Self::QuietUntil,
+            Self::QuietUntil => Self::QuietFrom,
         }
     }
 
@@ -166,6 +172,8 @@ impl Moment {
             Self::DarkFrom => "dark from",
             Self::WarmFrom => "warm from",
             Self::WarmUntil => "warm until",
+            Self::QuietFrom => "quiet from",
+            Self::QuietUntil => "quiet until",
         }
     }
 
@@ -173,8 +181,8 @@ impl Moment {
         match self {
             Self::LightFrom => words::appearance_light_from(),
             Self::DarkFrom => words::appearance_dark_from(),
-            Self::WarmFrom => words::from(),
-            Self::WarmUntil => words::until(),
+            Self::WarmFrom | Self::QuietFrom => words::from(),
+            Self::WarmUntil | Self::QuietUntil => words::until(),
         }
     }
 
@@ -184,6 +192,8 @@ impl Moment {
             Self::DarkFrom => &mut settings.day.dark_from,
             Self::WarmFrom => &mut settings.night_light.from,
             Self::WarmUntil => &mut settings.night_light.to,
+            Self::QuietFrom => &mut settings.notifications.quiet_hours.from,
+            Self::QuietUntil => &mut settings.notifications.quiet_hours.until,
         }
     }
 }

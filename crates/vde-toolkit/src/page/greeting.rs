@@ -201,7 +201,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             Face::Letters(letters) => {
                 let is_roomy = self.on.measure.large.height <= rect.height * LARGEST;
                 let size = if is_roomy { Size::Large } else { Size::Plain };
-                let ink = Ink::of(wear.accent_ink, ground).sized(size).bold();
+                let colour = wear.readable(wear.accent_ink, wear.text, ground);
+
+                let ink = Ink::of(colour, ground).sized(size).bold();
 
                 self.on.fill(rect, ground, radius);
                 self.on.middle(rect, letters, ink);
@@ -343,6 +345,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 Label::named(words::go_on()).untold_unless(is_reached)
             });
             self.target(go, at, Deed::Say(entered), None);
+            self.ring(go, at);
         }
 
         at
@@ -450,6 +453,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
             self.on.icon_within(eye, EYE, sign, wear.faint, under);
             self.target(sees, eye, Deed::Say(shows.clone()), None);
+            self.ring(sees, eye);
 
             if let Some(target) = self.targets.last_mut() {
                 target.told = Some(told.to_owned());
@@ -576,6 +580,20 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.on
             .left(title, &song.title, Ink::of(wear.text, self.behind).bold());
         self.on.left(by, &song.by, quiet);
+        self.tells_if_cut(
+            named(("song-title", &song.title)),
+            title,
+            Size::Plain,
+            true,
+            &song.title,
+        );
+        self.tells_if_cut(
+            named(("song-by", &song.by)),
+            by,
+            Size::Small,
+            false,
+            &song.by,
+        );
     }
 
     fn draw_what_is_offered(&mut self, offered: &Offered<M>, rect: Rect, who: u64) {
@@ -768,18 +786,49 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let ground = self.ground_over_a_picture();
         let (radius, aside, side) = (self.on.of(CORNER), self.on.of(ASIDE), self.on.of(SIGN));
         let height = line_height(Size::Plain, self.on.measure);
-        let top = (rect.y + (rect.height - 2.0 * height) / 2.0).round();
+
+        let left = rect.x + aside + side + self.on.of(9.0);
+        let across = (rect.right() - aside - left).max(1.0);
+        let title_lines = self.on.measure.wrapped_as(vde_widgets::Wrapping {
+            text: title,
+            size: Size::Plain,
+            is_bold: true,
+            across,
+            most: 6,
+        });
+        let text_lines = self.on.measure.wrapped_as(vde_widgets::Wrapping {
+            text,
+            size: Size::Plain,
+            is_bold: false,
+            across,
+            most: 6,
+        });
+
+        let total = (title_lines.len() + text_lines.len()).max(1) as f32 * height;
+        let mut top = (rect.y + (rect.height - total) / 2.0).round();
 
         let first = Rect::new(rect.x + aside, top, side, height);
-        let left = first.right() + self.on.of(9.0);
-        let line = |top| Rect::new(left, top, (rect.right() - aside - left).max(0.0), height);
 
         self.on.faded(rect, ground, SEEN_THROUGH, radius);
         self.on.icon_within(first, SIGN, icon, wear.warning, ground);
-        self.on
-            .left(line(top), title, Ink::of(wear.text, ground).bold());
-        self.on
-            .left(line(top + height), text, Ink::of(wear.faint, ground));
+
+        for line in title_lines.iter() {
+            self.on.left(
+                Rect::new(left, top, across, height),
+                line,
+                Ink::of(wear.text, ground).bold(),
+            );
+            top += height;
+        }
+
+        for line in text_lines.iter() {
+            self.on.left(
+                Rect::new(left, top, across, height),
+                line,
+                Ink::of(wear.faint, ground),
+            );
+            top += height;
+        }
     }
 }
 
@@ -880,7 +929,33 @@ pub fn tall_of<M>(greeting: &Greeting<M>, width: f32, measure: &Measure) -> f32 
         Greeting::Bare(_) => measure.of(BAND),
         Greeting::Song(_) => measure.of(COVER),
         Greeting::Offered(_) => measure.of(OFFERED),
-        Greeting::Refusal(..) => measure.of(STRIP),
+
+        Greeting::Refusal(_, title, text) => {
+            let across = (width - measure.of(28.0 + 16.0 + 9.0)).max(1.0);
+            let lines = measure
+                .wrapped_as(vde_widgets::Wrapping {
+                    text: title,
+                    size: Size::Plain,
+                    is_bold: true,
+                    across,
+                    most: 6,
+                })
+                .len()
+                + measure
+                    .wrapped_as(vde_widgets::Wrapping {
+                        text,
+                        size: Size::Plain,
+                        is_bold: false,
+                        across,
+                        most: 6,
+                    })
+                    .len();
+
+            measure
+                .of(STRIP)
+                .max(lines as f32 * line_height(Size::Plain, measure) + measure.of(16.0))
+        }
+
         Greeting::Tag(tag) if tag.text.is_empty() => measure.of(BAND),
         Greeting::Way(..) | Greeting::Tag(_) => measure.of(TAG),
         Greeting::Word(_) => measure.of(WORD),

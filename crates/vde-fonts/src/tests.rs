@@ -1421,3 +1421,27 @@ fn a_family_shows_itself_in_its_plainest_style_and_not_in_the_first_by_name() {
 
     assert_eq!(plainest(&family), None);
 }
+
+#[test]
+fn fonts_window_passes_the_window_check() {
+    let dir = std::env::temp_dir().join(format!("vde-fonts-window-check-{}", std::process::id()));
+    let paths = test_paths(&dir);
+
+    let mut app = FontsApp::with_paths(paths, Kept::default(), Some(dir.join("state")));
+
+    app.set_families(vec![
+        make_family(
+            "EB Garamond",
+            Kind::Serif,
+            Origin::System,
+            PathBuf::from("/usr/share/fonts/eb.ttf"),
+        ),
+        make_variable_family("Roboto Flex"),
+    ]);
+
+    let mut window = offscreen_with(app);
+
+    window.check().assert_clean();
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

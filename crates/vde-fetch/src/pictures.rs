@@ -432,3 +432,16 @@ fn right_clicks(window: &mut Offscreen<FetchApp>, at: (f32, f32)) {
         window.points(pointed);
     }
 }
+
+#[test]
+fn fetch_window_passes_the_window_check() {
+    let (app, _) = app_with(told(usual()));
+    let mut window = Offscreen::of(
+        app,
+        &Settings::default(),
+        vde_toolkit::widgets::Measure::like(1.0, 8.0, 17.0),
+    );
+
+    window.is_sized(920, 600);
+    window.check().assert_clean();
+}

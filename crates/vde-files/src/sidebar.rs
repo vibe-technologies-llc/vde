@@ -5,6 +5,7 @@ use std::{
     sync::Arc,
 };
 
+use vde_phones_client::{Device, DeviceKind};
 use vde_shares::{Address, Joined, Neighbour};
 use vde_status::{Drive, Make};
 use vde_toolkit::{Element, Spot, Tone, config::SidePart, wayland::Gift, widgets::Icon};
@@ -14,8 +15,7 @@ use vde_work::Space;
 use crate::{
     doing::Deed,
     files::{Arranging, Files, Message},
-    head,
-    menus::{self, Menu},
+    menus::{self, Menu, clean_device_name},
     places::{Place, Places},
     plugged::{self, Plug},
     shares::{Net, is_let_go_here},
@@ -23,25 +23,7 @@ use crate::{
 };
 
 pub fn of(files: &Files) -> Element<Message> {
-    const SEARCH: f32 = 30.0;
-    const BELOW_THE_SEARCH: f32 = 8.0;
-
-    let search = if files.is_narrow() {
-        Element::Spot(Spot::of(
-            Icon::Search,
-            words::toolbar_find_in_folder(),
-            Message::Seek(String::new()),
-        ))
-        .told(words::toolbar_find_in_folder())
-    } else {
-        head::sought_in(files)
-    };
-
-    Element::stacked(vec![
-        Element::as_tall_as(SEARCH, search),
-        Element::gap(BELOW_THE_SEARCH),
-        Element::scrolled("places", places(files)),
-    ])
+    Element::scrolled("places", places(files))
 }
 
 fn places(files: &Files) -> Element<Message> {
@@ -59,7 +41,7 @@ fn places(files: &Files) -> Element<Message> {
         };
 
         Element::Spot(Spot {
-            is_chosen: files.shown().path() == place.path,
+            is_chosen: folder_in_front(files) == place.path,
             menu: Some(Rc::new(move || {
                 let menu = if is_the_bin {
                     menus::of_the_bin(path.clone(), is_full)
@@ -154,11 +136,45 @@ pub fn name_of_a_part(part: SidePart) -> &'static str {
 }
 
 fn of_the_network(files: &Files) -> Vec<Element<Message>> {
-    files
+    let mounted_non_phones = files
         .shares
         .joined
         .iter()
-        .map(|joined| joined_of(files, joined))
+        .filter(|joined| !matches!(joined, Joined::Phone { .. }))
+        .map(|joined| joined_of(files, joined));
+
+    let mut phones: Vec<&Device> = files
+        .devices
+        .iter()
+        .filter(|device| device.has_browse_files() || device.allows.browse_files)
+        .collect();
+
+    phones.sort_by_key(|device| {
+        (
+            !(device.is_near && device.allows.browse_files),
+            !device.is_near,
+        )
+    });
+
+    let paired_phones = phones.into_iter().map(|device| phone_of(files, device));
+
+    let unmatched_phone_mounts = files
+        .shares
+        .joined
+        .iter()
+        .filter_map(|joined| match joined {
+            Joined::Phone { phone, .. }
+                if !files.devices.iter().any(|device| device.key.0 == phone.0) =>
+            {
+                Some(joined_of(files, joined))
+            }
+
+            _ => None,
+        });
+
+    mounted_non_phones
+        .chain(paired_phones)
+        .chain(unmatched_phone_mounts)
         .chain(files.shares.nearby().iter().filter_map(neighbour_of))
         .chain([Element::Spot(Spot::of(
             Icon::Plus,
@@ -168,8 +184,16 @@ fn of_the_network(files: &Files) -> Vec<Element<Message>> {
         .collect()
 }
 
+fn folder_in_front(files: &Files) -> &Path {
+    if files.own.is_in_front() {
+        Path::new("")
+    } else {
+        files.shown().path()
+    }
+}
+
 fn is_a_part_of_the_computer(files: &Files) -> bool {
-    let path = files.shown().path();
+    let path = folder_in_front(files);
     let is_below = |at: &Path| path.starts_with(at);
     let is_a_place = files
         .places
@@ -255,7 +279,7 @@ fn drive_of(files: &Files, drive: &Drive) -> Element<Message> {
         } else {
             Tone::Faint
         },
-        is_chosen: at.is_some_and(|at| files.shown().path().starts_with(at)),
+        is_chosen: at.is_some_and(|at| folder_in_front(files).starts_with(at)),
         end: can_be_let_go.then(|| (Icon::Eject, Message::Plug(Plug::LetGo(drive.clone())))),
         menu: Some(Rc::new(move || {
             menus::of_what_is_beside(
@@ -293,6 +317,57 @@ pub fn name_of_a_joined(files: &Files, joined: &Joined) -> String {
     match joined {
         Joined::Share { host, share, .. } => words::share_on(files.shares.called(host), share),
         Joined::Computer { .. } => files.shares.short_name_of(joined).to_owned(),
+        Joined::Phone { phone, .. } => files
+            .devices
+            .iter()
+            .find(|device| device.key.0 == phone.0)
+            .map(|device| clean_device_name(&device.name))
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| words::phone_default_name().to_owned()),
+    }
+}
+
+fn phone_of(files: &Files, device: &Device) -> Element<Message> {
+    let icon = match device.kind {
+        DeviceKind::Computer | DeviceKind::Laptop => Icon::Screen,
+        DeviceKind::Phone | DeviceKind::Tablet | DeviceKind::Unknown => Icon::Phone,
+    };
+    let cleaned = clean_device_name(&device.name);
+    let label = if cleaned.is_empty() {
+        words::phone_default_name().to_owned()
+    } else {
+        cleaned
+    };
+    let mounted_at = files.shares.phone_at(device.key).map(Path::to_path_buf);
+    let menu_at = mounted_at.clone();
+    let key = device.key;
+    let is_ready = device.is_near && device.allows.browse_files;
+
+    let spot = Spot {
+        tone: if is_ready { Tone::Plain } else { Tone::Faint },
+        is_chosen: mounted_at
+            .as_deref()
+            .is_some_and(|at| folder_in_front(files).starts_with(at)),
+        end: mounted_at
+            .as_ref()
+            .map(|at| (Icon::Eject, Message::Net(Net::LetGo(at.clone())))),
+        menu: Some(Rc::new(move || menus::of_a_phone(key, menu_at.clone()))),
+        ..Spot::of(icon, label, Message::Net(Net::ReachPhone(key)))
+    };
+
+    match mounted_at {
+        Some(at) => {
+            let into = at.clone();
+            let held = Message::OpenWhileCarrying(at.clone());
+            let keeps = kept_in(at.clone());
+
+            Element::Spot(with_its_space(files, &at, spot))
+                .takes(move |paths| Message::Do(Deed::Drop(paths, into.clone())))
+                .keeps(keeps)
+                .opens_when_held(held)
+        }
+
+        None => Element::Spot(spot),
     }
 }
 
@@ -301,7 +376,7 @@ fn joined_of(files: &Files, joined: &Joined) -> Element<Message> {
     let (into, of_the_menu) = (at.clone(), joined.clone());
     let held = Message::OpenWhileCarrying(at.clone());
     Element::Spot(Spot {
-        is_chosen: files.shown().path().starts_with(&at),
+        is_chosen: folder_in_front(files).starts_with(&at),
         end: is_let_go_here(joined).then(|| (Icon::Eject, Message::Net(Net::LetGo(at.clone())))),
         menu: Some(Rc::new(move || menus::of_a_share(&of_the_menu))),
         ..Spot::of(

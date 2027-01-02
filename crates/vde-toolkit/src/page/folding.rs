@@ -53,7 +53,9 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         let mut top = rect.y + self.on.of(AROUND_ALL);
         let mut held = None;
 
-        self.draw_the_card_of_the_folds(rect, who);
+        let held_by = self.draw_the_card_of_the_folds(rect, who);
+
+        self.cut_while_it_grows(held_by);
 
         for fold in all {
             let at = Rect {
@@ -83,6 +85,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             top += at.height;
         }
 
+        self.on.entered();
+
         if let Some((fold, (x, y))) = held {
             let height = head_of_a_fold(fold, rect.width, measure);
             let at = Rect {
@@ -105,7 +109,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
         self.behind = behind;
     }
 
-    fn draw_the_card_of_the_folds(&mut self, bounds: Rect, who: u64) {
+    fn draw_the_card_of_the_folds(&mut self, bounds: Rect, who: u64) -> u64 {
         let card = self.alone(named((who, "card of the folds")));
         let ground = Tint::solid(self.on.wear.raised);
 
@@ -119,6 +123,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             thin: 0.0,
         });
         self.on.entered();
+        card
     }
 
     fn draw_the_ground_of_a_fold(&mut self, fold: &Fold<M>, at: Rect, row: u64) {
@@ -531,7 +536,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     Rect::new(rect.x + before, line.bottom(), sides.control, height)
                 };
 
-                self.draw(control, at, named((who, "control")));
+                let control_who = named((who, "control"));
+
+                self.call(control_who, || Label::named(name.as_str()));
+                self.draw(control, at, control_who);
 
                 if let Some(end) = end {
                     let height = tall(end, sides.end, measure).min(line.height);

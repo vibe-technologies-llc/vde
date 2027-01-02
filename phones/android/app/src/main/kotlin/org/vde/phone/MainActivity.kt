@@ -103,6 +103,7 @@ class MainActivity : ComponentActivity() {
                     onRegisterReleaseHandler = { handler -> steeringReleaseHandler = handler },
                     onOpenAppSettings = { openAppSettings() },
                     onOpenNotificationListenerSettings = { openNotificationListenerSettings() },
+                    onOpenAllFilesAccessSettings = { openAllFilesAccessSettings() },
                     onRequestAddTile = { requestAddClipboardTile() },
                     onOpenSafeLink = { url -> openSafeWebLink(url) },
                     onOpenContentUri = { uri, mime -> openContentUri(uri, mime) },
@@ -284,6 +285,30 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openAllFilesAccessSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appIntent =
+                Intent(
+                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    "package:$packageName".toUri(),
+                )
+
+            try {
+                startActivity(appIntent)
+                return
+            } catch (_: Exception) {
+            }
+
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                return
+            } catch (_: Exception) {
+            }
+        }
+
+        openAppSettings()
+    }
+
     private fun requestAddClipboardTile() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val statusBar = getSystemService(StatusBarManager::class.java)
@@ -319,6 +344,7 @@ fun VdeAppContent(
     onRegisterReleaseHandler: ((() -> Unit)?) -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenNotificationListenerSettings: () -> Unit,
+    onOpenAllFilesAccessSettings: () -> Unit,
     onRequestAddTile: () -> Unit,
     onOpenSafeLink: (String) -> Unit,
     onOpenContentUri: (String, String?) -> Unit,
@@ -451,6 +477,16 @@ fun VdeAppContent(
                                     onOpenNotificationListenerSettings()
                                     route = pendingReturnRoute
                                 }
+                                PermissionKind.ALL_FILES_ACCESS -> {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                        onOpenAllFilesAccessSettings()
+                                        route = pendingReturnRoute
+                                    } else if (permissionDenied) {
+                                        onOpenAppSettings()
+                                    } else {
+                                        runtimePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                                    }
+                                }
                                 PermissionKind.LOCAL_NETWORK -> {
                                     if (permissionDenied) {
                                         onOpenAppSettings()
@@ -479,6 +515,10 @@ fun VdeAppContent(
                             }
                         },
                         onNotNow = {
+                            if (rationaleKind == PermissionKind.ALL_FILES_ACCESS) {
+                                controller.clearPendingBrowseEnable()
+                            }
+
                             permissionDenied = false
                             route = pendingReturnRoute
                         },
@@ -545,6 +585,14 @@ fun VdeAppContent(
                         },
                         onTogglePauseDuringCalls = { enabled ->
                             controller.setPauseMediaDuringCalls(enabled)
+                        },
+                        onToggleBrowseFiles = { cid, allowed ->
+                            if (!controller.toggleBrowseFiles(cid, allowed)) {
+                                rationaleKind = PermissionKind.ALL_FILES_ACCESS
+                                pendingReturnRoute = ScreenRoute.PERMISSIONS
+                                permissionDenied = false
+                                route = ScreenRoute.PERMISSION_RATIONALE
+                            }
                         },
                         onRequestNotificationAccess = {
                             rationaleKind = PermissionKind.NOTIFICATION_ACCESS

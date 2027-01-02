@@ -73,10 +73,7 @@ pub(super) fn pane(app: &ArchiveApp, compress: &Compress) -> Pane {
 
     Pane {
         key: "compress",
-        body: vec![
-            title(words::compress()),
-            inset(compress.pane(&app.art_of(compress), says)),
-        ],
+        body: vec![title(words::compress()), inset(compress.pane(says))],
         foot: vec![
             super::stretched("before the answers", Element::Spread),
             cancel,

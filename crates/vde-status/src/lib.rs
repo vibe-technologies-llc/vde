@@ -39,6 +39,7 @@ mod progress;
 mod pulse;
 mod quotas;
 mod radio;
+mod refusal;
 mod region;
 mod said;
 mod secret_agent;
@@ -72,12 +73,14 @@ pub use crate::{
     around::{Around, Band, InUse, LeftOver, Lock, Nearby, NotJoined, Security, Through, Tunnel},
     battery::{Battery, Power, has_a_lid},
     blocking::{Aside, Block},
-    bluetooth::{Answer, Asking, Bluetooth, Peer, Question, Radio, Sort, Told},
+    bluetooth::{
+        AdapterFault, Answer, Asking, Bluetooth, Peer, PeerFault, Question, Radio, Sort, Told,
+    },
     brightness::{Light, Lights, LightsShown, is_built_in},
     chime::{Clip, play},
     clock::Clock,
     consent::{Consent, Heard, Person, Reply},
-    drives::{Drive, Drives, Make, OfADrive, Use},
+    drives::{Drive, DriveFault, Drives, Make, OfADrive, Use},
     emblems::{Emblem, Emblems, MenuLine, OfEmblems},
     fingers::{
         Enrolled, Enrolment, Finger, FingerError, Fprint, Scan, Slip, Taken, Touched, Watching,
@@ -88,7 +91,7 @@ pub use crate::{
     keeper::{desired_steering_for, ensure_user_slice, keep_the_tunnels},
     kept_openvpn::{KeptOpenVpn, OpenVpnChange, PasswordChange},
     kept_tunnel::{KeptPeer, KeptTunnel, NotKept, PeerChange, Preshared, TunnelChange, Ways},
-    leaving::Leaving,
+    leaving::{Leaving, NotLeft},
     listening::{Ear, Measured, Meter},
     missed::{Image, Missed, Notice, Notices, Said},
     network::{Link, Network, Radios},

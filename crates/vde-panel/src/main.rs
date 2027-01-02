@@ -50,21 +50,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-use jiff::ZonedDateTime;
+use jiff::{Timestamp, ZonedDateTime};
 use vde_connections::{
     bluetooth::{self, Teeth},
     network::{self, Air},
     sound, stays_in_order,
 };
-use vde_core::{Edge, Key, KeyEvent, Picture, Rect};
-use vde_dates::{Dates, Place as OnEarth, is_light_at};
+use vde_core::{Edge, Key, KeyEvent, Picture, Rect, Size};
+use vde_dates::{Dates, Place as OnEarth, QuietSchedule, is_light_at};
 use vde_programs::{Dress, Entry as Program, Used, WereOpen};
 use vde_search::{Ending, Typed};
 use vde_status::{
     Around, Clock, Drive, Emblems, Lights, Mixer, Of, OfEmblems, Play, Players, Playing, Sound,
     Tallies, Tally, Told, Tuner,
 };
-use vde_taskbar::Chosen;
+use vde_taskbar::key_of;
 use vde_toolkit::{
     App, Crew, Desk, Element, Heeded, Input, Keys, Leaf, Place, Ready, Seat, Shuffle, Stretches,
     config::{
@@ -159,6 +159,7 @@ struct Panel {
     quick: Quick,
     stands: Option<OnEarth>,
     night: Night,
+    quiet_schedule: QuietSchedule,
     task_managers: Vec<Program>,
     offered: OnceCell<Rc<Menu>>,
     dragged: Option<Dragged>,
@@ -166,6 +167,7 @@ struct Panel {
     seconds: Option<Arc<AtomicBool>>,
     previewed: Vec<String>,
     room: (f32, f32),
+    screen_size: Option<Size>,
 }
 
 struct Dragged {
@@ -225,6 +227,7 @@ enum Message {
     ShouldHaveCome(Behind),
     Unfold(bool),
     DraggedAnIcon(String, Shuffle),
+    ShowAnIcon(String, Shows),
     Pin(String, bool),
     Shuffled(String, usize, Shuffle),
     PinToTheMenu(String, bool),
@@ -256,7 +259,7 @@ enum Message {
     ShowTheDesktop,
     ShowAllWindows,
     Set(Change),
-    SetUp(Chosen),
+    SetUp(Part),
     SetUpStart(vde_start::Chosen),
     HideInStart(vde_start::Chosen),
     PinAtTheTop(String),
@@ -366,7 +369,8 @@ impl App for Panel {
             desk.close();
         }
 
-        self.dates = Dates::of_the_person(settings.time.hours);
+        self.dates =
+            Dates::of_the_person(settings.time.hours).beginning_on(settings.time.week_begins);
 
         if self.faces.is_none() || dress_of(settings) != dress_of(&self.settings) {
             let post = desk.post();
@@ -389,6 +393,11 @@ impl App for Panel {
         if settings.panel.pinned != self.settings.panel.pinned {
             self.order.clear();
         }
+
+        self.quiet_schedule.settings_changed(
+            &self.settings.notifications.quiet_hours,
+            &settings.notifications.quiet_hours,
+        );
 
         if let Some(tuner) = &self.tuner {
             tuner.wants(settings.sound.clone(), settings.ease.hearing.is_mono);
@@ -518,9 +527,12 @@ impl App for Panel {
             missed::NAME => {
                 let now = ZonedDateTime::now();
                 let calendar = self.calendar.view(now.date(), self.dates);
+                let quiet_about = self.quiet_about();
+                let quiet = self.is_quiet().then_some(quiet_about.as_str());
 
                 Some(self.basket.leaf(
                     &self.settings.notifications,
+                    quiet,
                     &now,
                     &self.dates,
                     calendar,
@@ -548,6 +560,7 @@ impl App for Panel {
 
     fn is_fitted(&mut self, width: f32, height: f32) -> bool {
         self.room = (width, height);
+        self.screen_size = None;
         false
     }
 
@@ -742,6 +755,7 @@ impl Panel {
             quick: Quick::default(),
             stands: None,
             night: Night::default(),
+            quiet_schedule: QuietSchedule::default(),
             task_managers: Vec::new(),
             offered: OnceCell::new(),
             dragged: None,
@@ -749,6 +763,7 @@ impl Panel {
             seconds: None,
             previewed: Vec::new(),
             room: (0.0, 0.0),
+            screen_size: None,
         }
     }
 
@@ -1269,14 +1284,26 @@ impl Panel {
         }
     }
 
-    const fn is_quiet(&self) -> bool {
-        self.settings.notifications.is_quiet
+    fn is_quiet(&self) -> bool {
+        self.quiet_schedule
+            .is_quiet(&self.settings.notifications, &self.now)
     }
 
-    const fn keeps_quiet(&self) -> bool {
-        self.settings
-            .notifications
-            .keeps_quiet(self.films > 0, self.is_filled)
+    fn keeps_quiet(&self) -> bool {
+        self.is_quiet()
+            || (self.settings.notifications.quiet_while_filmed && self.films > 0)
+            || (self.settings.notifications.quiet_in_full_screen && self.is_filled)
+    }
+
+    fn quiet_about(&self) -> String {
+        self.quiet_schedule
+            .quiet_until(&self.settings.notifications, &self.now)
+            .map(|until| {
+                let time = until.to_zoned_datetime(self.now.time_zone().clone()).time();
+
+                words::until(self.dates.time(time))
+            })
+            .unwrap_or_default()
     }
 
     fn can_show_bluetooth(&self) -> bool {
@@ -1395,6 +1422,7 @@ impl Panel {
         match message {
             Message::Told(now) => {
                 self.now = now;
+                self.quiet_schedule.clear_expired(self.now.timestamp());
                 self.look_at_the_night();
                 self.follow_the_day(desk);
             }
@@ -1499,7 +1527,7 @@ impl Panel {
             Message::Tallied => self.look_at_the_tallies(),
 
             Message::Emblems(OfEmblems::HasOnlyAMenu(key)) => {
-                desk.offer(self.shelf.menu_of(&key));
+                desk.offer(self.shelf.menu_of(&key, &self.settings.panel));
             }
 
             Message::Emblem(asked) => {
@@ -1510,7 +1538,13 @@ impl Panel {
 
             Message::Pressed(window) => window.press(),
 
-            Message::Peeked(windows) => self.previewed = windows,
+            Message::Peeked(windows) => {
+                if windows.len() > 1 && self.screen_size.is_none() && self.bell.is_some() {
+                    self.screen_size = self.size_of_the_screen();
+                }
+
+                self.previewed = windows;
+            }
 
             Message::Brought(window) => {
                 window.activate();
@@ -1611,7 +1645,19 @@ impl Panel {
                 phones::Asked::SendFiles(device) => phones::send_files_in_background(device),
             },
 
-            Message::Missed(asked) => self.basket.take(asked),
+            Message::Missed(asked) => {
+                if let missed::Asked::Heard(Some(missed)) = &asked {
+                    let until = (missed.quiet_suppressed_until > 0)
+                        .then(|| Timestamp::from_second(missed.quiet_suppressed_until).ok())
+                        .flatten();
+
+                    self.quiet_schedule.set_suppressed_until(until);
+                    self.quiet_schedule.clear_expired(self.now.timestamp());
+                }
+
+                self.basket.take(asked);
+            }
+
             Message::TurnTheCalendar(months) => self.calendar.turn(months),
 
             Message::Silence(program, is_silenced) => {
@@ -1622,7 +1668,25 @@ impl Panel {
             }
 
             Message::Quiet(is_quiet) => {
-                self.change(|settings| settings.notifications.is_quiet = is_quiet, desk);
+                let mut notifications = self.settings.notifications.clone();
+
+                self.quiet_schedule
+                    .set_by_hand(is_quiet, &mut notifications, &self.now);
+
+                let suppressed = self
+                    .quiet_schedule
+                    .suppressed_until()
+                    .map_or(0, Timestamp::as_second);
+
+                if let Some(says) = self.basket.says() {
+                    says.suppress_quiet_until(suppressed);
+                }
+
+                let wanted = notifications.is_quiet;
+
+                if self.settings.notifications.is_quiet != wanted {
+                    self.change(|settings| settings.notifications.is_quiet = wanted, desk);
+                }
             }
 
             Message::StayLit(is_lit) => staying_lit::turn(is_lit, desk.post()),
@@ -1665,7 +1729,7 @@ impl Panel {
                 vde_programs::open_a_terminal(None, environment)
             }),
 
-            Message::SetUp(chosen) => set_up(config::Page::Panel, &chosen.to_string(), desk),
+            Message::SetUp(chosen) => set_up(config::Page::Panel, &key_of(chosen), desk),
 
             Message::SetUpStart(chosen) => {
                 set_up(config::Page::Start, &chosen.to_string(), desk);
@@ -1799,6 +1863,20 @@ impl Panel {
             Message::DraggedAnIcon(id, Shuffle::To(place)) => self.drag_an_icon(&id, place),
             Message::DraggedAnIcon(_, Shuffle::LetGo) => self.let_go_of_an_icon(desk),
 
+            Message::ShowAnIcon(id, shows) => {
+                self.change(
+                    |settings| {
+                        settings.panel.show(&id, shows);
+
+                        if shows == Shows::Always && settings.panel.tray.icons_at_most.is_some() {
+                            settings.panel.puts_the_icon_first(&id);
+                        }
+                    },
+                    desk,
+                );
+                self.fold_if_nothing_is_behind();
+            }
+
             Message::HasNotBegun(program) => {
                 self.beginning.remove(&program);
             }
@@ -1878,7 +1956,7 @@ impl Panel {
                 let post = desk.post();
 
                 leaving.begin(move |why| {
-                    post.send(Message::Failed(why));
+                    post.send(Message::Failed(why.to_string()));
                 });
             }
 
@@ -1921,6 +1999,7 @@ impl Panel {
             playing: &self.playing,
             faces: self.faces.as_ref(),
             is_quiet: self.is_quiet(),
+            quiet_about: self.quiet_about(),
             stays_lit: staying_lit::is_on(),
             night: self.night.clone(),
             now: Instant::now(),
@@ -2499,12 +2578,14 @@ fn watch_for_the_menu(crew: Crew<Message>) {
 mod tests {
     use std::time::Duration;
 
+    use jiff::civil::{Weekday, date};
     use vde_connections::{bluetooth, network};
     use vde_core::{Edge, Key, KeyEvent, Modifiers};
+    use vde_dates::Dates;
     use vde_status::{Answer, Asking, Bluetooth, Emblem, Lock, Nearby, Question, Told};
     use vde_toolkit::{
-        App, Desk, Docked, Film, Offscreen, Place,
-        config::{Buttons, Part, Settings},
+        App, Desk, Docked, Element, Film, Offscreen, Place,
+        config::{Buttons, Part, Settings, WeekBegins},
         wayland::{Pointed, PointerButton, StuckKeys, Touched},
         widgets::{Measure, Shape},
     };
@@ -2746,6 +2827,7 @@ mod tests {
                     reply: Some("Reply to Mira".to_owned()),
                     ..vde_status::Notice::default()
                 }],
+                quiet_suppressed_until: 0,
             },
         ))));
 
@@ -3078,5 +3160,162 @@ mod tests {
 
             assert_eq!(clocks_in(&shapes), 1, "after the sign leaves, step {step}");
         }
+    }
+
+    #[test]
+    fn a_restarted_panel_restores_quiet_hours_suppression_from_the_service() {
+        use jiff::{Timestamp, tz::TimeZone};
+        use vde_toolkit::config::{Hours, OfDay, QuietHours, Weekday};
+
+        let mut settings = Settings::default();
+
+        settings.time.hours = Hours::TwentyFour;
+        settings.notifications.quiet_hours = QuietHours {
+            is_on: true,
+            from: OfDay::at(22, 0),
+            until: OfDay::at(7, 0),
+            days: Weekday::ALL.to_vec(),
+        };
+
+        let panel = Panel::new(settings.clone(), Crew::default(), None, None, None);
+        let mut bar = Offscreen::of(panel, &settings, Measure::like(1.0, 8.0, 17.0));
+        let during = "2026-05-01T23:00:00Z"
+            .parse::<Timestamp>()
+            .unwrap()
+            .to_zoned_datetime(TimeZone::UTC);
+        let ends = "2026-05-02T07:00:00Z".parse::<Timestamp>().unwrap();
+
+        bar.says(Message::Told(during));
+
+        assert!(bar.app().is_quiet());
+        assert_eq!(bar.app().quiet_about(), "Until 07:00");
+
+        bar.says(Message::Missed(crate::missed::Asked::Heard(Some(
+            vde_status::Missed {
+                count: 0,
+                notices: Vec::new(),
+                quiet_suppressed_until: ends.as_second(),
+            },
+        ))));
+
+        assert!(!bar.app().is_quiet());
+        assert_eq!(bar.app().quiet_about(), "");
+    }
+
+    #[test]
+    fn panel_passes_the_window_check() {
+        let mut bar = a_bar_with_three_programs();
+
+        bar.check().assert_clean();
+    }
+
+    #[test]
+    fn changing_the_first_day_of_the_week_turns_the_calendar_at_once() {
+        let mut settings = Settings::default();
+
+        settings.time.week_begins = WeekBegins::Monday;
+
+        let mut panel = Panel::new(settings.clone(), Crew::default(), None, None, None);
+        let mut desk = Desk::default();
+
+        panel.settled(&settings, &mut desk);
+
+        assert_eq!(panel.dates.begins_on(), Weekday::Monday);
+
+        let calendar_week = |panel: &Panel| {
+            let Element::Several(_, parts) = panel.calendar.view(date(2027, 1, 1), panel.dates)
+            else {
+                panic!("calendar is a column");
+            };
+
+            parts
+                .into_iter()
+                .find_map(|part| match part {
+                    Element::Month(calendar) => Some(calendar.dates.week()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+
+        assert_eq!(calendar_week(&panel)[0], "Mo");
+
+        settings.time.week_begins = WeekBegins::Sunday;
+        panel.settled(&settings, &mut desk);
+
+        assert_eq!(panel.dates.begins_on(), Weekday::Sunday);
+        assert_eq!(calendar_week(&panel)[0], "Su");
+
+        settings.time.week_begins = WeekBegins::Saturday;
+        panel.settled(&settings, &mut desk);
+
+        assert_eq!(panel.dates.begins_on(), Weekday::Saturday);
+        assert_eq!(calendar_week(&panel)[0], "Sa");
+
+        settings.time.week_begins = WeekBegins::Language;
+        panel.settled(&settings, &mut desk);
+
+        assert_eq!(
+            panel.dates.begins_on(),
+            Dates::of_the_person(settings.time.hours).begins_on()
+        );
+    }
+
+    #[test]
+    fn panel_phone_quick_settings_pass_the_window_check() {
+        use vde_phones_client::{
+            Battery as PhoneBattery, Device as PhoneDevice, DeviceKey, DeviceKind, Powers, State,
+        };
+
+        let sample_phones = State {
+            devices: vec![
+                PhoneDevice {
+                    key: DeviceKey([1; 32]),
+                    name: "Pixel 9".to_owned(),
+                    remote_name: "Pixel 9".to_owned(),
+                    kind: DeviceKind::Phone,
+                    system: "Android 15".to_owned(),
+                    version: "0.1.0".to_owned(),
+                    is_near: true,
+                    has_introduced: true,
+                    battery: Some(PhoneBattery {
+                        percent: 72,
+                        is_charging: true,
+                    }),
+                    may: Powers::DEFAULT_MAY,
+                    can: Powers::ALL,
+                    allows: Powers::ALL,
+                    sends_clipboard: false,
+                    last_used_secs: 200,
+                },
+                PhoneDevice {
+                    key: DeviceKey([2; 32]),
+                    name: "Harbour Tablet".to_owned(),
+                    remote_name: "Harbour Tablet".to_owned(),
+                    kind: DeviceKind::Tablet,
+                    system: "Android 15".to_owned(),
+                    version: "0.1.0".to_owned(),
+                    is_near: false,
+                    has_introduced: true,
+                    battery: None,
+                    may: Powers::DEFAULT_MAY,
+                    can: Powers::ALL,
+                    allows: Powers::ALL,
+                    sends_clipboard: false,
+                    last_used_secs: 0,
+                },
+            ],
+            ..State::default()
+        };
+
+        let mut bar = a_bar_with_three_programs();
+
+        bar.says(Message::Phones(crate::phones::Asked::Heard(Some(
+            sample_phones,
+        ))));
+        bar.raises(quick::NAME);
+        bar.check().assert_clean();
+
+        bar.says(Message::Quick(quick::Asked::Go(quick::Page::Phone)));
+        bar.check().assert_clean();
     }
 }

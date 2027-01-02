@@ -1,6 +1,7 @@
 pub mod about;
 pub mod accent;
 pub mod animations;
+pub mod app_list;
 pub mod appearance;
 pub mod beginning;
 mod bluetooth;
@@ -162,6 +163,13 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp, page: Page, part: Option<Part>
     }
 }
 
+pub fn named(page: Page, app: &SettingsApp) -> &'static str {
+    match (page, &Part::of(page, app)[..]) {
+        (Page::Pointing, [only]) => only.name(),
+        _ => page.name(),
+    }
+}
+
 pub fn name_of_a_group(group: &str, part: Option<Part>) -> &str {
     match part {
         Some(part) if group.is_empty() => part.name(),
@@ -178,6 +186,7 @@ pub fn depth_of(page: Page, app: &SettingsApp) -> Option<&'static str> {
         Page::Macros => Some(app.macros.depth()),
         Page::Printers => Some(app.printers.depth()),
         Page::Phones => Some(app.phones.depth()),
+        Page::Defaults => app.defaults.depth(),
         _ => None,
     }
 }
@@ -191,6 +200,7 @@ pub fn head_of(page: Page, app: &SettingsApp) -> Element<Message> {
         Page::Macros => macros::head(app),
         Page::Printers => printers::head(&app.printers),
         Page::Phones => phones::head(&app.phones),
+        Page::Defaults => app.defaults.is_deeper().then(defaults::by_type_head),
         _ => None,
     };
     let end = || match page {
@@ -205,7 +215,7 @@ pub fn head_of(page: Page, app: &SettingsApp) -> Element<Message> {
         _ => None,
     };
 
-    deeper.unwrap_or_else(|| title_of(page.name(), end()))
+    deeper.unwrap_or_else(|| title_of(named(page, app), end()))
 }
 
 pub fn title_of(name: &str, end: Option<Element<Message>>) -> Element<Message> {

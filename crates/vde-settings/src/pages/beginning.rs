@@ -1,17 +1,14 @@
-use std::{collections::HashMap, thread};
+use std::thread;
 
 use vde_config::{Session, SessionPart};
-use vde_core::Picture;
 use vde_programs::{Beginner, Beginners, Entry};
-use vde_toolkit::{
-    Desk, Element, Item, Leaf, Post, Resting, Setting, Tone, in_a_card, widgets::Icon,
-};
+use vde_toolkit::{Desk, Element, Post, Resting, Setting, in_a_card, widgets::Icon};
 
 use crate::{
     Message, SettingsApp,
     faces::Faces,
-    pages::parts::Part,
-    sheet::{Change, Row, Sheet, to_choose_from},
+    pages::{app_list::Pickable, parts::Part},
+    sheet::{Change, Row, Sheet},
     words,
     writing::Write,
 };
@@ -132,42 +129,13 @@ impl Beginning {
         }
     }
 
-    pub fn leaf(&self, faces: &Faces, sought: &str) -> Leaf<Message> {
-        let options = self
-            .to_add()
-            .map(|entry| {
-                let means = Message::Beginning(Asked::Add(Box::new(entry.clone())));
-
-                (entry.name.clone(), (faces.of(Some(entry)), means))
+    pub fn offered(&self) -> Vec<Pickable<'_>> {
+        self.to_add()
+            .map(|app| Pickable {
+                app,
+                means: Message::Beginning(Asked::Add(Box::new(app.clone()))),
             })
-            .map(|(name, (picture, means))| (name, means, picture))
-            .collect::<Vec<_>>();
-        let pictures: HashMap<String, Option<Picture>> = options
-            .iter()
-            .map(|(name, _, picture)| (name.clone(), picture.clone()))
-            .collect();
-        let options = options
-            .into_iter()
-            .map(|(name, means, _)| (name, means))
-            .collect();
-
-        to_choose_from(
-            options,
-            sought,
-            Some(Message::SeekInTheLeaf),
-            |text, means| {
-                Element::Item(Item {
-                    icon: None,
-                    picture: pictures.get(&text).cloned().flatten(),
-                    text,
-                    tone: Tone::Plain,
-                    about: String::new(),
-                    is_chosen: false,
-                    means: Some(means),
-                    menu: None,
-                })
-            },
-        )
+            .collect()
     }
 
     fn rows(&self, faces: &Faces) -> Vec<Row> {

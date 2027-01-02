@@ -12,9 +12,9 @@ use vde_dates::Dates;
 use vde_programs::{Entry as Program, FOLDER};
 use vde_shares::Address;
 use vde_toolkit::{
-    Album, Aside, Branch, Button, Carried, Cell, Column, Drawn, Element, Frame, Halves, Head, Item,
-    Leaf, Line, Many, Menus, Password, Photo, Picks, Quick, Rows, SecretTyping, Setting,
-    TableCells, Text, Tone, Typing,
+    Album, Aside, Branch, Button, Carried, Cell, Column, Element, Frame, Halves, Head, Item, Leaf,
+    Line, Many, Menus, Password, Photo, Picks, Quick, Rows, SecretTyping, Setting, TableCells,
+    Text, Tone, Typing,
     config::{self, Arranged, Detail, InTheMenu, Settings, SidePart},
     sheet::{Change, Reach, Row, Sheet},
     widgets::{Icon, Size, TabId, named as item_of},
@@ -30,13 +30,13 @@ use crate::{
     doing::Deed,
     files::{Arranging, Files, Message},
     finding::{Scope, lies_in},
-    going, head,
+    foot, going, head,
     menus::{self, Around, DETAILS, Menu, SORTED},
     pictures::{FINER, Pictures, Wanted},
     places::Places,
     plugged::Plug,
     previews::Source,
-    seen::{Listing, Seen},
+    seen::Listing,
     shares::{Field, Net, Stage},
     side::Beside,
     sidebar::{self, kept_in, name_of_a_part},
@@ -57,6 +57,7 @@ pub const LOCKED: &str = "locked";
 const FOLDER_WIDE: f32 = 220.0;
 const FOLDER_IN_BRIEF: f32 = 168.0;
 const BESIDE: f32 = 8.0;
+pub const BEFORE_THE_EDGE: f32 = 19.0;
 const ABOVE: f32 = 8.0;
 const BELOW_THE_HEADS: f32 = 3.0;
 const INSET_OF_A_FOLDER: f32 = 19.0;
@@ -167,6 +168,7 @@ fn half(files: &Files, id: TabId) -> Element<Message> {
             .into_iter()
             .chain(note)
             .chain([folder(files, side)])
+            .chain(files.chooser.is_none().then(|| foot::of(files, side)))
             .collect(),
     )
 }
@@ -201,24 +203,12 @@ fn folder(files: &Files, side: Side) -> Element<Message> {
     if files.by.arranged == Arranged::List {
         Element::stacked(vec![
             Element::around(BESIDE, 0.0, heads(files, side).framed_by_what_holds_it()),
-            line_below_the_heads(),
+            foot::line(),
             contents(files, side, (BESIDE, BELOW_THE_HEADS)),
         ])
     } else {
         contents(files, side, (BESIDE, ABOVE))
     }
-}
-
-fn line_below_the_heads() -> Element<Message> {
-    Element::Drawn(Drawn {
-        wide: None,
-        tall: 1.0,
-        draw: Rc::new(|rect, on| {
-            let line = on.wear.raised;
-
-            on.fill(rect, line, 0.0);
-        }),
-    })
 }
 
 fn settings(rows: &mut Rows<'_, Message>, kept_off: &[Beside]) {
@@ -654,7 +644,6 @@ fn heads(files: &Files, side: Side) -> Element<Message> {
 
     let search = seen.search.as_ref();
     let by_folder = search.and_then(|search| search.by_folder);
-    let (total, total_tone) = total_of(seen);
     let (name, by_name) = SORTED[0];
 
     let plain = |text: &str| Head {
@@ -688,8 +677,6 @@ fn heads(files: &Files, side: Side) -> Element<Message> {
                 wide: Some(wide),
                 is_at_the_end: is_at_the_end(detail),
                 is_falling: falls(*sorted),
-                total: (detail == Detail::Size && !side.is_one_of_two).then(|| total.clone()),
-                total_tone,
                 means: sorts(*sorted),
                 resized: Some(Rc::new(move |wide| {
                     Message::Arrange(Arranging::ColumnWide(detail, wide))
@@ -712,26 +699,6 @@ fn heads(files: &Files, side: Side) -> Element<Message> {
         .chain(details)
         .collect(),
     )
-}
-
-fn total_of(seen: &Seen) -> (String, Tone) {
-    let of_files: Vec<u64> = seen
-        .listing
-        .chosen_entries()
-        .filter(|entry| !entry.is_folder)
-        .map(|entry| entry.size)
-        .collect();
-
-    if of_files.is_empty() {
-        let told = match seen.listing.size {
-            0 => String::new(),
-            whole => sized(whole),
-        };
-
-        (told, Tone::Plain)
-    } else {
-        (sized(of_files.iter().sum()), Tone::Accent)
-    }
 }
 
 fn instead_of_files(files: &Files, side: Side) -> Element<Message> {

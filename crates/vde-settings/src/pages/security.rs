@@ -20,6 +20,7 @@ use crate::{
     Message, SettingsApp,
     faces::Faces,
     pages::{
+        app_list::Pickable,
         fingers,
         parts::Part,
         permitting::{Asked, Permitting},
@@ -567,7 +568,7 @@ fn heads_of_the_columns(is_narrow: bool, grown: f32) -> Element<Message> {
     let wide = column_of(is_narrow, grown);
 
     let heads = columns.into_iter().map(|(sign, name)| {
-        Element::Drawn(Drawn {
+        let drawn = Element::Drawn(Drawn {
             wide: Some(wide),
             tall: TALL,
             draw: Rc::new(move |within, on| {
@@ -590,15 +591,15 @@ fn heads_of_the_columns(is_narrow: bool, grown: f32) -> Element<Message> {
                 on.icon_within(at, SIGN, sign, wear.faint, wear.raised);
 
                 if !is_narrow {
-                    on.middle(
-                        below,
-                        name,
-                        Ink::of(wear.faint, wear.raised).sized(Size::OfAPicture),
-                    );
+                    let ink = Ink::of(wear.faint, wear.raised).sized(Size::OfAPicture);
+
+                    on.middle(below, name, ink);
+                    on.tell_if_cut(below, name, ink);
                 }
             }),
-        })
-        .told(name)
+        });
+
+        if is_narrow { drawn.told(name) } else { drawn }
     });
     let name = Element::Text(Text {
         text: words::security_an_app().to_owned(),
@@ -708,15 +709,13 @@ fn what_each_may(sheet: &mut Sheet, app: &Page<'_>) -> Vec<Row> {
     of_programs.chain([of_others, add]).collect()
 }
 
-pub fn options(permitting: &Permitting) -> Vec<(String, Message)> {
+pub fn offered(permitting: &Permitting) -> Vec<Pickable<'_>> {
     permitting
         .programs
         .iter()
-        .map(|program| {
-            (
-                program.entry.name.clone(),
-                Message::Permitting(Asked::Choose(program.key.clone())),
-            )
+        .map(|program| Pickable {
+            app: &program.entry,
+            means: Message::Permitting(Asked::Choose(program.key.clone())),
         })
         .collect()
 }

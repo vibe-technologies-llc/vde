@@ -33,6 +33,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             ..Label::named(plane.name.clone())
         });
         self.target(who, rect, Deed::Cells, plane.menu.clone());
+        self.ring(who, rect);
     }
 
     fn draw_a_bar_of_a_plane(

@@ -1,9 +1,13 @@
 use std::{
     env, fs,
-    io::{self, Read, Write},
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
+    io::{self, IoSlice, IoSliceMut, Read, Write},
+    mem::MaybeUninit,
+    os::{
+        fd::{BorrowedFd, OwnedFd},
+        unix::{
+            fs::PermissionsExt,
+            net::{UnixListener, UnixStream},
+        },
     },
     path::{Path, PathBuf},
     sync::{
@@ -15,7 +19,13 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use rustix::{net::sockopt::socket_peercred, process::getuid};
+use rustix::{
+    net::{
+        RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
+        SendAncillaryMessage, SendFlags, recvmsg, sendmsg, sockopt::socket_peercred,
+    },
+    process::getuid,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use vde_kin::{Kin, Session};
 use zeroize::Zeroizing;
@@ -137,12 +147,110 @@ impl Line {
         Ok(())
     }
 
+    pub fn says_with_fd(&mut self, message: &impl Serialize, fd: BorrowedFd<'_>) -> Result<()> {
+        let body = Zeroizing::new(
+            serde_json::to_vec(message).map_err(|source| Error::NotWorded { source })?,
+        );
+        let length = 1 + body.len();
+
+        if length > LONGEST_MESSAGE {
+            return Err(Error::TooLong {
+                length,
+                limit: LONGEST_MESSAGE,
+            });
+        }
+
+        let header = (length as u32).to_le_bytes();
+        let broke = |source| Error::LineBroke { source };
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+
+        let mut ancillary = SendAncillaryBuffer::new(&mut space);
+
+        let fds = [fd];
+
+        ancillary.push(SendAncillaryMessage::ScmRights(&fds));
+
+        let sent = sendmsg(
+            &self.0,
+            &[IoSlice::new(&header)],
+            &mut ancillary,
+            SendFlags::NOSIGNAL,
+        )
+        .map_err(|errno| Error::LineBroke {
+            source: errno.into(),
+        })?;
+
+        if sent == 0 {
+            return Err(Error::LineBroke {
+                source: io::ErrorKind::WriteZero.into(),
+            });
+        }
+
+        if sent < header.len() {
+            self.0.write_all(&header[sent..]).map_err(broke)?;
+        }
+
+        self.0.write_all(&[VERSION]).map_err(broke)?;
+        self.0.write_all(&body).map_err(broke)?;
+        Ok(())
+    }
+
     pub fn hears<M: DeserializeOwned>(&mut self) -> Result<M> {
         let broke = |source| Error::LineBroke { source };
         let mut header = [0; size_of::<u32>()];
 
         self.0.read_exact(&mut header).map_err(broke)?;
+        self.hears_body(header)
+    }
 
+    pub fn hears_with_fd<M: DeserializeOwned>(&mut self) -> Result<(M, Option<OwnedFd>)> {
+        let broke = |source| Error::LineBroke { source };
+        let mut header = [0; size_of::<u32>()];
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(4))];
+
+        let mut ancillary = RecvAncillaryBuffer::new(&mut space);
+
+        let received = recvmsg(
+            &self.0,
+            &mut [IoSliceMut::new(&mut header)],
+            &mut ancillary,
+            RecvFlags::CMSG_CLOEXEC,
+        )
+        .map_err(|errno| Error::LineBroke {
+            source: errno.into(),
+        })?;
+
+        if received.bytes == 0 {
+            return Err(Error::LineBroke {
+                source: io::ErrorKind::UnexpectedEof.into(),
+            });
+        }
+
+        let mut received_fd = None;
+
+        for message in ancillary.drain() {
+            if let RecvAncillaryMessage::ScmRights(fds) = message {
+                for fd in fds {
+                    if received_fd.is_none() {
+                        received_fd = Some(fd);
+                    }
+                }
+            }
+        }
+
+        if received.bytes < header.len() {
+            self.0
+                .read_exact(&mut header[received.bytes..])
+                .map_err(broke)?;
+        }
+
+        let message = self.hears_body(header)?;
+
+        Ok((message, received_fd))
+    }
+
+    fn hears_body<M: DeserializeOwned>(&mut self, header: [u8; 4]) -> Result<M> {
+        let broke = |source| Error::LineBroke { source };
         let length = u32::from_le_bytes(header) as usize;
 
         if length == 0 {
@@ -283,6 +391,23 @@ impl Client {
 
     pub fn stop(&self, transfer: TransferId) -> Result<()> {
         expect_done(self.ask(&Request::Stop { transfer })?)
+    }
+
+    pub fn open_files(&self, device: DeviceKey) -> Result<UnixStream> {
+        let mut line = self.connect()?;
+
+        line.says(&Request::OpenFiles { device })?;
+
+        match line.hears_with_fd::<Reply>()? {
+            (Reply::FilesOpened, Some(fd)) => Ok(UnixStream::from(fd)),
+            (Reply::Refused { refusal }, _) => Err(Error::Refused(refusal)),
+
+            (Reply::UnsupportedVersion { got, supported }, _) => {
+                Err(Error::UnsupportedVersion { got, supported })
+            }
+
+            _ => Err(Error::UnexpectedReply),
+        }
     }
 
     pub fn watch(&self, on_state: impl Fn(State) + Send + 'static) -> Result<Watching> {
@@ -545,5 +670,41 @@ mod tests {
 
         assert_eq!(parsed, key);
         assert_eq!(format!("{key:?}"), "DeviceKey(abababab…)");
+    }
+
+    #[test]
+    fn open_files_hands_a_stream_descriptor_over_the_door() {
+        use std::{io::Read, os::fd::AsFd};
+
+        let path = scratch_door("open-files");
+        let door = opened_door(&path).unwrap();
+        let key = DeviceKey([0x42; 32]);
+
+        let server = thread::spawn(move || {
+            let (stream, _) = door.accept().unwrap();
+            let mut line = Line::over(stream);
+
+            assert_eq!(
+                line.hears::<Request>().unwrap(),
+                Request::OpenFiles { device: key }
+            );
+
+            let (mut ours, theirs) = UnixStream::pair().unwrap();
+
+            line.says_with_fd(&Reply::FilesOpened, theirs.as_fd())
+                .unwrap();
+            ours.write_all(b"sftp-bytes").unwrap();
+        });
+
+        let mut received = Client::at(&path).open_files(key).unwrap();
+        let mut buf = [0_u8; 10];
+
+        received.read_exact(&mut buf).unwrap();
+
+        assert_eq!(&buf, b"sftp-bytes");
+
+        server.join().unwrap();
+
+        let _ = fs::remove_file(path);
     }
 }

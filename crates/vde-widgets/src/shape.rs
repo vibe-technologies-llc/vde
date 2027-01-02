@@ -6,6 +6,7 @@ use std::{
 };
 
 use vde_core::{Columns, FontFile, Picture, Rgb};
+use vde_theme::{Finish, Wear};
 
 use crate::{PaneId, Rect, RowFont, Size, TabId};
 
@@ -13,6 +14,7 @@ use crate::{PaneId, Rect, RowFont, Size, TabId};
 pub struct Tint {
     pub colour: Rgb,
     pub opacity: f32,
+    pub finish: Finish,
 }
 
 impl Tint {
@@ -20,7 +22,12 @@ impl Tint {
         Self {
             colour,
             opacity: 1.0,
+            finish: Finish::Flat,
         }
+    }
+
+    pub const fn finished(self, finish: Finish) -> Self {
+        Self { finish, ..self }
     }
 
     pub const fn faded(self, opacity: f32) -> Self {
@@ -294,6 +301,7 @@ pub struct Coming {
     pub who: Entrance,
     pub from: (f32, f32),
     pub at: (f32, f32),
+    pub is_at_in_the_window: bool,
     pub width: Option<f32>,
     pub waits: f32,
     pub reach: f32,
@@ -311,6 +319,7 @@ impl Coming {
             who,
             from,
             at: (0.0, 0.0),
+            is_at_in_the_window: false,
             width: None,
             waits: 0.0,
             reach: f32::MAX,
@@ -325,6 +334,14 @@ impl Coming {
 
     pub const fn at(self, at: (f32, f32)) -> Self {
         Self { at, ..self }
+    }
+
+    pub const fn at_in_the_window(self, at: (f32, f32)) -> Self {
+        Self {
+            at,
+            is_at_in_the_window: true,
+            ..self
+        }
     }
 
     pub const fn unfolding(self, width: f32) -> Self {
@@ -476,6 +493,7 @@ pub enum Moving {
         reach: f32,
     },
     ClipTo(Glider),
+    CutWhileItGrows(Glider),
     ShownOn(Option<Glider>),
     Drain {
         rect: Rect,
@@ -589,6 +607,60 @@ pub enum Shape {
     Island(Option<Rect>),
     Mainland(Rect),
     Moving(Moving),
+}
+
+impl Shape {
+    pub(crate) fn is_finished_as(&mut self, wear: &Wear) {
+        const THICKEST_LINE: f32 = 5.0;
+
+        let ground = |tint: &mut Tint| {
+            if tint.finish == Finish::Flat {
+                tint.finish = wear.finish_of(tint.colour);
+            }
+        };
+        let edge = |tint: &mut Tint| {
+            if tint.finish == Finish::Flat {
+                tint.finish = Finish::Line;
+            }
+        };
+
+        match self {
+            Self::Fill { tint, .. } => ground(tint),
+            Self::Border { tint, width, .. } if *width > THICKEST_LINE => ground(tint),
+            Self::Border { tint, .. } => edge(tint),
+
+            Self::Moving(moving) => match moving {
+                Moving::Gliding { tint, .. }
+                | Moving::Joined { tint, .. }
+                | Moving::Unfolding { tint, .. }
+                | Moving::Glow { tint, .. }
+                | Moving::Card { tint, .. } => ground(tint),
+
+                Moving::Growing { tint, line, .. } => {
+                    ground(tint);
+                    edge(line);
+                }
+
+                Moving::Swelling { tint, lit, .. } => {
+                    ground(tint);
+                    ground(lit);
+                }
+
+                Moving::OpenTab {
+                    ground: page,
+                    behind,
+                    ..
+                } => {
+                    ground(page);
+                    ground(behind);
+                }
+
+                _ => {}
+            },
+
+            _ => {}
+        }
+    }
 }
 
 impl SharedText {

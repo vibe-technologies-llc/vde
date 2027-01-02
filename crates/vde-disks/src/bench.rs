@@ -650,6 +650,10 @@ impl Bench {
             notes_the_speed(disk, speed);
         }
 
+        if let Outcome::Failed(error) = &outcome {
+            eprintln!("vde-disks: what was begun failed: {error}");
+        }
+
         self.tells_what_goes_on();
 
         let finished = Finished {

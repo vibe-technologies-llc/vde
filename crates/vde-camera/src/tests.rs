@@ -11,6 +11,7 @@ use std::{
 };
 
 use vde_core::{Key, KeyEvent, Modifiers, Picture, Pixels, Size, Written};
+use vde_eye::{Frame, Lensed, Order, Sight};
 use vde_filming::Hears;
 use vde_status::Device;
 use vde_stream::{Dial, Knob, Mode, Packing, Rate, knobs};
@@ -19,7 +20,6 @@ use vde_toolkit::{App, Desk, Offscreen, Wish, config::Settings, widgets::Measure
 use crate::{
     app::{Camera, Message, Stage},
     error::{Error, Result},
-    eye::{Frame, Lensed, Order, Sight},
     filming::{Coders, Codes, Reached},
     kept::Kept,
     takes::{Folders, Sort, Take},
@@ -758,4 +758,14 @@ fn drag(window: &mut Offscreen<Camera>, from: (f64, f64), to: (f64, f64)) {
         at: 1,
     });
     window.points(moved(to));
+}
+#[test]
+fn camera_states_pass_the_window_check() {
+    let mut trial = Trial::in_a_world("window_check", Kept::default(), Pretended::default());
+
+    trial.window.is_sized(900, 620);
+    trial.window.check().assert_clean();
+
+    trial.sees_a_camera();
+    trial.window.check().assert_clean();
 }

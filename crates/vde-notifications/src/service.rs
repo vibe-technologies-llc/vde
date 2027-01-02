@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use jiff::{Timestamp, ZonedDateTime};
 use parking_lot::Mutex;
 use rustix::process::Pid;
 use vde_core::{Picture, Pixels, Size, path_of};
@@ -93,6 +94,7 @@ struct Service {
     callers: Arc<Callers>,
     rings: Box<dyn Fn(Wanted) + Send + Sync>,
     flashes: Box<dyn Fn(&str) + Send + Sync>,
+    clock: Box<dyn Fn() -> ZonedDateTime + Send + Sync>,
     fetching: Fetching,
     tickets: AtomicU64,
 }
@@ -394,7 +396,10 @@ impl Service {
         let all_settings = self.settings();
         let settings = all_settings.notifications;
         let hearing = all_settings.ease.hearing;
-        let is_silenced = self.board.is_kept_quiet_by(&settings) || settings.is_silenced(&sender);
+        let now = (self.clock)();
+
+        let is_silenced =
+            self.board.is_kept_quiet_by(&settings, &now) || settings.is_silenced(&sender);
         let is_kept_back = is_silenced && urgency != Urgency::Critical && !answers_the_person;
 
         let sought = |id| {
@@ -533,6 +538,35 @@ impl Centre {
         self.board.choose(id, action);
         Ok(())
     }
+
+    async fn suppress_quiet_until(
+        &self,
+        until: i64,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] bus: &Connection,
+    ) -> zbus::fdo::Result<()> {
+        self.admits(&header, bus).await?;
+
+        let until = (until > 0)
+            .then(|| Timestamp::from_second(until).ok())
+            .flatten();
+
+        self.board.suppress_quiet_until(until);
+        Ok(())
+    }
+
+    async fn quiet_suppressed_until(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] bus: &Connection,
+    ) -> zbus::fdo::Result<i64> {
+        self.admits(&header, bus).await?;
+
+        Ok(self
+            .board
+            .quiet_suppressed_until()
+            .map_or(0, Timestamp::as_second))
+    }
 }
 
 impl From<Notice> for Sent {
@@ -613,6 +647,7 @@ pub fn offered(board: &Arc<Board>, said: Receiver<Said>) -> Result<()> {
         Callers::PartsOf(Box::new(Mutex::new(Session::of_this_process()))),
         sandbox_of,
         read_from_disk(),
+        ZonedDateTime::now,
     );
     let bus = block_on(builder.build()).map_err(|source| Error::NotOffered {
         source: Box::new(source),
@@ -646,10 +681,11 @@ fn served_with<'a>(
     callers: Callers,
     of_a_process: fn(u32) -> Option<String>,
     looks: Looks,
+    clock: impl Fn() -> ZonedDateTime + Send + Sync + 'static,
 ) -> Builder<'a> {
-    let (clock, callers) = (Arc::clone(board), Arc::new(callers));
+    let (time_board, callers) = (Arc::clone(board), Arc::new(callers));
 
-    thread::spawn(move || clock.keep_time());
+    thread::spawn(move || time_board.keep_time());
 
     let known = notifiers
         .as_deref()
@@ -665,6 +701,7 @@ fn served_with<'a>(
         callers: Arc::clone(&callers),
         rings: Box::new(rings),
         flashes: Box::new(flashes),
+        clock: Box::new(clock),
         fetching: Fetching::into_the(board, &looks),
         tickets: AtomicU64::new(0),
     };
@@ -923,6 +960,7 @@ mod tests {
     };
 
     use futures_core::Stream;
+    use jiff::{Timestamp, ZonedDateTime};
     use parking_lot::Mutex;
     use rustix::process::Pid;
     use vde_core::{Picture, Pixels, Size, address_of};
@@ -1062,6 +1100,7 @@ mod tests {
                 callers,
                 stand_in_sandbox_of,
                 looks,
+                ZonedDateTime::now,
             );
 
             block_on(served.build()).unwrap()
@@ -2195,5 +2234,146 @@ mod tests {
             ),
             [""]
         );
+    }
+
+    #[test]
+    fn quiet_hours_keep_normal_notices_quiet_while_urgent_ones_still_come_through() {
+        use jiff::tz::TimeZone;
+        use vde_toolkit::config::{OfDay, QuietHours, Weekday};
+
+        let at = |written: &str| {
+            written
+                .parse::<Timestamp>()
+                .unwrap()
+                .to_zoned_datetime(TimeZone::UTC)
+        };
+        let clock = Arc::new(Mutex::new(at("2026-05-01T21:59:00Z")));
+        let mut settings = Settings::default();
+
+        settings.notifications.quiet_hours = QuietHours {
+            is_on: true,
+            from: OfDay::at(22, 0),
+            until: OfDay::at(7, 0),
+            days: vec![Weekday::Friday],
+        };
+
+        let (says, _said) = channel();
+        let board = Arc::new(Board::new(says));
+        let (rings_tx, rung) = channel();
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let server_board = Arc::clone(&board);
+        let server_clock = Arc::clone(&clock);
+
+        let server = thread::spawn(move || {
+            let builder = Builder::unix_stream(theirs).server(Guid::generate()).p2p();
+            let served = served_with(
+                builder,
+                &server_board,
+                SettingsFrom::Fixed(Box::new(settings)),
+                None,
+                move |sound| {
+                    let _ = rings_tx.send(sound);
+                },
+                |_| {},
+                Callers::Anybody,
+                stand_in_sandbox_of,
+                read_from_disk(),
+                move || server_clock.lock().clone(),
+            );
+
+            block_on(served.build()).unwrap()
+        });
+        let client = block_on(
+            Builder::unix_stream(ours)
+                .p2p()
+                .serve_at("/org/freedesktop/DBus", Bus)
+                .build(),
+        )
+        .unwrap();
+        let _server = server.join().unwrap();
+
+        let send = |summary: &str, urgent: bool| {
+            let mut hints: HashMap<&str, Variant<'_>> =
+                HashMap::from([("sound-name", Variant::from("message-new-instant"))]);
+
+            if urgent {
+                hints.insert("urgency", Variant::from(2_u8));
+            }
+
+            let _: u32 = block_on(client.call_method(
+                Some(NAME),
+                PLACE,
+                Some(NAME),
+                "Notify",
+                &(
+                    "Mail",
+                    0_u32,
+                    "",
+                    summary,
+                    "body",
+                    Vec::<&str>::new(),
+                    hints,
+                    -1_i32,
+                ),
+            ))
+            .unwrap()
+            .body()
+            .deserialize()
+            .unwrap();
+        };
+
+        send("Before quiet", false);
+
+        assert_eq!(board.notices().len(), 1);
+        assert!(rung.try_recv().is_ok());
+
+        *clock.lock() = at("2026-05-01T23:00:00Z");
+        send("During quiet", false);
+
+        assert_eq!(board.notices().len(), 1);
+        assert_eq!(board.missed().len(), 1);
+        assert!(rung.try_recv().is_err());
+
+        send("Urgent during quiet", true);
+
+        assert_eq!(board.notices().len(), 2);
+        assert!(rung.try_recv().is_ok());
+
+        let end = "2026-05-02T07:00:00Z".parse::<Timestamp>().unwrap();
+
+        block_on(client.call_method(
+            Some(NAME),
+            PLACE,
+            Some(CENTRE),
+            "SuppressQuietUntil",
+            &(end.as_second(),),
+        ))
+        .unwrap();
+
+        let remembered: i64 = block_on(client.call_method(
+            Some(NAME),
+            PLACE,
+            Some(CENTRE),
+            "QuietSuppressedUntil",
+            &(),
+        ))
+        .unwrap()
+        .body()
+        .deserialize()
+        .unwrap();
+
+        assert_eq!(remembered, end.as_second());
+
+        send("After manual off", false);
+
+        assert_eq!(board.notices().len(), 3);
+        assert!(rung.try_recv().is_ok());
+
+        *clock.lock() = at("2026-05-08T23:00:00Z");
+        send("Next week quiet again", false);
+
+        assert_eq!(board.notices().len(), 3);
+        assert_eq!(board.missed().len(), 2);
+        assert!(rung.try_recv().is_err());
     }
 }

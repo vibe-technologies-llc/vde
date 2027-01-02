@@ -376,7 +376,8 @@ pub fn told_of_an_error(error: &Error) -> String {
         Error::NotAllowed => words::error_not_allowed().to_owned(),
         Error::Dismissed | Error::Stopped => words::error_stopped().to_owned(),
         Error::WrongPassphrase => words::error_wrong_passphrase().to_owned(),
-        Error::Refused { said } | Error::NotSupported { said } => said.clone(),
+        Error::Refused { .. } => words::error_refused().to_owned(),
+        Error::NotSupported { .. } => words::error_not_supported().to_owned(),
         Error::NotReached(_) => words::error_not_reached().to_owned(),
 
         Error::TooLarge { path, drive } => words::error_too_large(sized(*drive), file_called(path)),

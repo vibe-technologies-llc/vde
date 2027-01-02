@@ -112,6 +112,7 @@ impl Part {
             .filter(|part| part.page() == page)
             .filter(|part| match part {
                 Self::PenTablet => has(&[Kind::PenTablet, Kind::PenDisplay]),
+                Self::Touchpad => has(&[Kind::Touchpad]),
                 Self::Touchscreen => has(&[Kind::Touchscreen]),
                 _ => true,
             })

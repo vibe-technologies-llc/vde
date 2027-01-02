@@ -509,7 +509,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         self.on.come(Coming {
             is_held: self.is_held_in_place(),
-            ..Coming::from(Entrance::Of(who), (0.0, 0.0)).at((slot.x, slot.y))
+            ..Coming::from(Entrance::Of(who), (0.0, 0.0)).at((slot.x, slot.y - self.lies_from))
         });
 
         let behind = self.light_a_cell(who, slot, reach, is_open, fit);

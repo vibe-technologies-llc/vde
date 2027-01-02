@@ -9,7 +9,8 @@ use crate::{
     Offscreen,
     app::App,
     desk::Desk,
-    element::{Choice, Element, Spot, Tone},
+    element::{Choice, Element, Said as Value, Setting, Spot, Tone},
+    sheet::{Body, Fold, Group, Head, Lies, Row, laid},
 };
 
 const A_MOMENT: Duration = Duration::from_millis(16);
@@ -247,17 +248,17 @@ fn another_entry_comes_a_short_way_from_where_it_lies_in_the_list_and_alone() {
 }
 
 #[test]
-fn the_mark_of_a_list_glides_to_another_entry_and_goes_with_an_entry_that_is_moved() {
+fn another_entry_of_a_list_is_marked_at_once_and_the_mark_of_the_former_one_fades_where_it_is() {
     let (mut window, mut film) = opened();
     let wear = window.face.wears();
     let chosen = mixed(wear.ground, wear.accent, 0.2);
 
-    let marks = |shapes: &[Shape]| -> Vec<Rect> {
+    let marks = |shapes: &[Shape]| -> Vec<(Rect, f32)> {
         shapes
             .iter()
             .filter_map(|shape| match shape {
                 Shape::Fill { rect, tint, .. } if tint.colour == chosen && rect.width > 400.0 => {
-                    Some(*rect)
+                    Some((*rect, tint.opacity))
                 }
 
                 _ => None,
@@ -268,14 +269,17 @@ fn the_mark_of_a_list_glides_to_another_entry_and_goes_with_an_entry_that_is_mov
 
     window.says(Said::Enters(2));
 
-    let between = marks(&window.goes_on(&mut film, 3 * A_MOMENT).0);
+    let at_once = marks(&window.goes_on(&mut film, A_MOMENT).0);
     let last = marks(&window.goes_on(&mut film, LONG).0);
 
-    for all in [&first, &between, &last] {
-        assert_eq!(all.len(), 1, "{all:?}");
-    }
+    let [(before, faded), (after, full)] = at_once[..] else {
+        panic!("{at_once:?}");
+    };
 
-    assert!(first[0].y < between[0].y && between[0].y < last[0].y);
+    assert_eq!((first.len(), last.len()), (1, 1));
+    assert_eq!((before, after), (first[0].0, last[0].0));
+    assert!(faded < 1.0);
+    assert_eq!(full, 1.0);
 
     window.says(Said::Reorders);
 
@@ -309,6 +313,255 @@ fn who_wants_it_calm_has_another_tab_and_another_entry_at_once() {
         for (old, new) in [("Part 0", "Part 1"), ("Entry 0", "Entry 1")] {
             assert_eq!(written(&shapes, old), None);
             assert_eq!(written(&shapes, new), written(&before, old));
+        }
+    }
+}
+
+struct Unfolds {
+    is_open: bool,
+}
+
+impl App for Unfolds {
+    type Message = bool;
+
+    fn title(&self) -> String {
+        "Unfolds".to_owned()
+    }
+
+    fn view(&self) -> Element<bool> {
+        let below = ["From", "Until", "Color temperature"]
+            .into_iter()
+            .filter(|_| self.is_open);
+        let rows = std::iter::once("Night light")
+            .chain(below)
+            .map(|name| Element::setting(name, "", Setting::Said(Value::of("20:00")), None))
+            .collect();
+
+        Element::scrolled("page", Element::column(vec![Element::Rows(rows)]))
+    }
+
+    fn update(&mut self, opens: bool, _: &mut Desk<bool>) {
+        self.is_open = opens;
+    }
+}
+
+#[test]
+fn rows_that_come_or_go_are_never_seen_outside_of_their_card() {
+    let mut window = Offscreen::of(
+        Unfolds { is_open: true },
+        &Settings::default(),
+        Measure::like(1.0, 8.0, 17.0),
+    );
+    let mut film = Film::of(&Motion::default());
+    let card_colour = window.face.wears().raised;
+    let mut pictures_on_the_way = 0;
+
+    window.rests(&mut film);
+
+    for opens in [false, true] {
+        window.says(opens);
+
+        for _ in 0..40 {
+            let (shapes, is_moving) = window.goes_on(&mut film, A_MOMENT);
+            let card = shapes
+                .iter()
+                .find_map(|shape| match shape {
+                    Shape::Fill { rect, tint, .. } if tint.colour == card_colour => Some(*rect),
+                    _ => None,
+                })
+                .unwrap();
+            let mut clip: Option<Rect> = None;
+
+            for shape in &shapes {
+                match shape {
+                    Shape::ClipTo(rect) => clip = *rect,
+
+                    Shape::Text { y, text, .. } if *y > card.bottom() => {
+                        let seen_to = clip.map_or(f32::MAX, |clip| clip.bottom());
+
+                        assert!(seen_to <= card.bottom() + 1.0, "{} {opens}", &**text);
+                    }
+
+                    _ => {}
+                }
+            }
+
+            pictures_on_the_way += usize::from(is_moving);
+        }
+    }
+
+    assert!(pictures_on_the_way > 8);
+}
+
+struct Folds {
+    open: Option<usize>,
+}
+
+impl App for Folds {
+    type Message = Option<usize>;
+
+    fn title(&self) -> String {
+        "Folds".to_owned()
+    }
+
+    fn view(&self) -> Element<Option<usize>> {
+        let rows = ["First", "Second", "Third", "Fourth"]
+            .into_iter()
+            .enumerate()
+            .map(|(place, name)| {
+                let fold = Fold {
+                    key: name.to_owned(),
+                    is_open: self.open == Some(place),
+                    turned: Some(place).filter(|place| self.open != Some(*place)),
+                };
+                let below = ["Camera", "Microphone", "Location"].map(|of| {
+                    let said = Setting::Said(Value::of("Ask"));
+
+                    Row::of(of, "", Element::setting(of, "", said, None))
+                });
+
+                Row::opening(Head::of(name, "", Vec::new()), fold, below.into())
+            })
+            .collect();
+
+        let group = Group {
+            name: "Permissions".to_owned(),
+            body: Body::Rows(rows),
+            lies: Lies::InACard(None),
+        };
+
+        Element::scrolled("page", laid(vec![group]))
+    }
+
+    fn update(&mut self, open: Option<usize>, _: &mut Desk<Option<usize>>) {
+        self.open = open;
+    }
+}
+
+#[test]
+fn rows_below_one_that_opens_or_closes_go_with_it_and_are_seen_whole_all_the_way() {
+    let mut window = Offscreen::of(
+        Folds { open: None },
+        &Settings::default(),
+        Measure::like(1.0, 8.0, 17.0),
+    );
+    let mut film = Film::of(&Motion::default());
+
+    window.rests(&mut film);
+
+    for open in [Some(0), None] {
+        let (before, _) = window.goes_on(&mut film, Duration::ZERO);
+        let mut above = ["Second", "Third", "Fourth"].map(|name| lies_whole(&before, name));
+
+        window.says(open);
+
+        for _ in 0..60 {
+            let (shapes, _) = window.goes_on(&mut film, A_MOMENT);
+
+            for (name, above) in ["Second", "Third", "Fourth"].into_iter().zip(&mut above) {
+                let now = lies_whole(&shapes, name);
+
+                if open.is_some() {
+                    assert!(now >= *above - 0.5, "{name}: {above} {now}");
+                } else {
+                    assert!(now <= *above + 0.5, "{name}: {above} {now}");
+                }
+
+                *above = now;
+            }
+        }
+    }
+}
+
+fn lies_whole(shapes: &[Shape], sought: &str) -> f32 {
+    const TALL: f32 = 12.0;
+
+    let mut clip: Option<Rect> = None;
+
+    for shape in shapes {
+        match shape {
+            Shape::ClipTo(rect) => clip = *rect,
+
+            Shape::Text { text, y, tint, .. } if &**text == sought => {
+                assert_eq!(tint.opacity, 1.0, "{sought}");
+                assert!(
+                    clip.is_none_or(|clip| clip.y <= *y && *y + TALL <= clip.bottom()),
+                    "{sought} at {y} is cut by {clip:?}"
+                );
+
+                return *y;
+            }
+
+            _ => {}
+        }
+    }
+
+    panic!("{sought} is gone")
+}
+
+struct Glass {
+    is_custom: bool,
+}
+
+impl App for Glass {
+    type Message = bool;
+
+    fn title(&self) -> String {
+        "Glass".to_owned()
+    }
+
+    fn view(&self) -> Element<bool> {
+        let about = if self.is_custom {
+            ""
+        } else {
+            "Shows some of what lies behind"
+        };
+        let rows = [
+            ("Look", about),
+            ("Transparency", ""),
+            ("Strength", ""),
+            ("Noise", ""),
+        ]
+        .map(|(name, about)| {
+            let said = Setting::Said(Value::of("30"));
+
+            Row::of(name, about, Element::setting(name, about, said, None))
+        });
+
+        let group = Group {
+            name: "Glass".to_owned(),
+            body: Body::Rows(rows.into()),
+            lies: Lies::InACard(None),
+        };
+
+        Element::scrolled("page", laid(vec![group]))
+    }
+
+    fn update(&mut self, is_custom: bool, _: &mut Desk<bool>) {
+        self.is_custom = is_custom;
+    }
+}
+
+#[test]
+fn rows_stay_seen_while_what_is_told_below_the_name_of_one_comes_and_goes() {
+    let mut window = Offscreen::of(
+        Glass { is_custom: false },
+        &Settings::default(),
+        Measure::like(1.0, 8.0, 17.0),
+    );
+    let mut film = Film::of(&Motion::default());
+
+    window.rests(&mut film);
+
+    for is_custom in [true, false] {
+        window.says(is_custom);
+
+        for _ in 0..40 {
+            let (shapes, _) = window.goes_on(&mut film, A_MOMENT);
+
+            for name in ["Look", "Transparency", "Strength"] {
+                lies_whole(&shapes, name);
+            }
         }
     }
 }

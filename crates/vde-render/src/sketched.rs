@@ -5,7 +5,7 @@ use vde_color::Matrix;
 use vde_core::{Point, Rgb, Rgba, Seen, columns};
 use vde_text::{Family, Fonts, Line, Voice};
 use vde_vk::{Colours, Paint, Pane, Quad, Round, Stroke, Worn};
-use vde_widgets::{Icon, Lettered, Rect, SetLine, Shape, Size, Tint, Word};
+use vde_widgets::{Finish, Gloss, Icon, Lettered, Rect, SetLine, Shape, Size, Tint, Word};
 
 use crate::{
     canvas::{light_of, plain_light_of},
@@ -118,6 +118,13 @@ impl Stretch {
 
                 quad.area = self.applied_to(quad.area);
                 quad.corner *= scale;
+
+                if let Paint::Satin { from, reach, .. } | Paint::LitEdge { from, reach, .. } =
+                    &mut quad.paint
+                {
+                    *from *= self.by.1;
+                    *reach *= self.by.1;
+                }
 
                 if let Paint::Wedge {
                     inner,
@@ -232,7 +239,35 @@ impl<'a> Drawing<'_, 'a> {
                 }
 
                 Shape::Fill { rect, tint, radius } => {
-                    self.quad(placed(rect), *tint, *radius, Paint::Flat);
+                    let gloss = if tint.finish == Finish::Flat {
+                        None
+                    } else {
+                        gloss_of(rect, *tint, *radius, *scale)
+                    };
+
+                    match gloss {
+                        None => self.quad(placed(rect), *tint, *radius, Paint::Flat),
+
+                        Some((gloss, from)) => {
+                            let lower = Tint {
+                                colour: gloss.lower,
+                                ..*tint
+                            };
+                            let top = Tint {
+                                colour: gloss.top,
+                                opacity: (tint.opacity * gloss.thicker).min(1.0),
+                                ..*tint
+                            };
+                            let paint = Paint::Satin {
+                                top: self.light(top),
+                                rim: gloss.rim,
+                                from,
+                                reach: gloss.reach,
+                            };
+
+                            self.quad(placed(rect), lower, *radius, paint);
+                        }
+                    }
                 }
 
                 Shape::Border {
@@ -240,7 +275,22 @@ impl<'a> Drawing<'_, 'a> {
                     tint,
                     radius,
                     width,
-                } => self.quad(placed(rect), *tint, *radius, Paint::Edge { width: *width }),
+                } => {
+                    let gloss = tint.finish.gloss_on(tint.colour, tint.opacity);
+                    let paint =
+                        gloss.map_or(Paint::Edge { width: *width }, |gloss| Paint::LitEdge {
+                            width: *width,
+                            brighter: self.brighter_by(tint.colour, &gloss),
+                            from: if matches!(tint.finish, Finish::Surface | Finish::Page) {
+                                rect.y.max(0.0)
+                            } else {
+                                0.0
+                            },
+                            reach: gloss.reach * *scale,
+                        });
+
+                    self.quad(placed(rect), *tint, *radius, paint);
+                }
 
                 Shape::Wedge {
                     rect,
@@ -461,6 +511,13 @@ impl<'a> Drawing<'_, 'a> {
             corner: radius.min(rect.width / 2.0).min(rect.height / 2.0),
             paint,
         })));
+    }
+
+    fn brighter_by(&self, colour: Rgb, gloss: &Gloss) -> f32 {
+        let green = |colour: Rgb| self.light(Tint::solid(colour))[1];
+        let (rests, lit) = (green(colour), green(gloss.top));
+
+        (lit - rests) / (1.0 - rests).max(0.01) + gloss.thicker - 1.0
     }
 
     pub(crate) fn light(&self, tint: Tint) -> [f32; 4] {
@@ -684,6 +741,56 @@ impl<'a> Drawing<'_, 'a> {
 
         self.lay_a_row(row, at, worn);
     }
+}
+
+fn gloss_of(rect: &Rect, tint: Tint, radius: f32, scale: f32) -> Option<(Gloss, f32)> {
+    const TOO_THIN: f32 = 2.5;
+    const TOO_LOW_FOR_A_RIM: f32 = 14.0;
+    const HARDLY_OUT_OF_ROUND: f32 = 1.5;
+    const SMALL: f32 = 26.0;
+    const PATCH: f32 = 24.0;
+    const BELOW_A_BAR: f32 = 60.0;
+
+    let least = rect.width.min(rect.height);
+    let is_round = (rect.width - rect.height).abs() < HARDLY_OUT_OF_ROUND
+        && radius + HARDLY_OUT_OF_ROUND >= least / 2.0;
+
+    let is_a_piece = !matches!(tint.finish, Finish::Surface | Finish::Page);
+    let is_a_knob =
+        is_round && least < SMALL * scale && is_a_piece && tint.finish != Finish::Bright;
+
+    if least < TOO_THIN * scale || is_a_knob {
+        return None;
+    }
+
+    let gloss = tint.finish.gloss_on(tint.colour, tint.opacity)?;
+
+    let reach = if is_a_piece {
+        (gloss.reach * scale).min(rect.height)
+    } else {
+        gloss.reach * scale
+    };
+    let begins_by_itself =
+        least >= PATCH * scale && (rect.y > BELOW_A_BAR * scale || rect.x.min(rect.y) > 0.0);
+    let from = if is_a_piece || begins_by_itself {
+        0.0
+    } else {
+        rect.y.max(0.0)
+    };
+    let rim = if rect.height < TOO_LOW_FOR_A_RIM * scale {
+        0.0
+    } else {
+        gloss.rim
+    };
+
+    Some((
+        Gloss {
+            rim,
+            reach,
+            ..gloss
+        },
+        from,
+    ))
 }
 
 fn light_of_a_tint(into_light: &Matrix, tint: Tint) -> [f32; 4] {

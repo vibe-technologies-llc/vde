@@ -3,11 +3,9 @@ use std::{env, path::Path, rc::Rc};
 use vde_toolkit::{
     Crumb, Element, Setting, Tone, Trail, Typing,
     config::Arranged,
-    page_head::{PageHead, Quiet},
+    page_head::{PageHead, Quiet, SEARCH, Search},
     widgets::{Icon, Size},
 };
-use vde_words::{numbers, sized};
-use vde_work::Entry;
 
 use crate::{
     beside::Siding,
@@ -15,24 +13,26 @@ use crate::{
     doing::{Deed, Naming},
     files::{Arranging, Files, Message},
     finding::Scope,
+    foot,
     menus::{self, Around},
     seen::{Seen, Step},
     sidebar::name_of_a_joined,
-    telling::counted,
-    view::Side,
+    view::{BEFORE_THE_EDGE, Side},
     words,
 };
 
 const ROOM_FOR_WORDS: f32 = 760.0;
 const ROOM_FOR_PARENTS: f32 = 560.0;
 const ROOM_FOR_STEPS: f32 = 380.0;
+const ROOM_FOR_A_SEARCH: f32 = 620.0;
 
 pub fn of(files: &Files, side: Side) -> Element<Message> {
     let seen = &files.seen[&side.id];
     let room = files.room_of_a_page() / if side.is_one_of_two { 2.0 } else { 1.0 };
 
+    let has_a_field = has_a_search_field(files, side, room);
+    let room = if has_a_field { room - SEARCH } else { room };
     let is_typed_at = side.is_in_use && files.typed.is_some();
-    let is_sought_here = side.is_in_use && files.is_narrow() && seen.sought.is_some();
     let steps = if room >= ROOM_FOR_STEPS {
         vec![
             step_to(seen, side, Step::Back),
@@ -44,25 +44,48 @@ pub fn of(files: &Files, side: Side) -> Element<Message> {
 
     let name = if is_typed_at {
         path_typed(files)
-    } else if is_sought_here {
-        sought_in(files)
     } else {
         name_of(files, side, room)
     };
 
-    PageHead {
+    let head = PageHead {
         before: steps,
         name,
         about: String::new(),
         commands: commands_of(files, side, room),
+    };
+
+    let mut head = if side.is_in_use {
+        head.searched(Search {
+            field: sought_in(files),
+            begins: Message::Seek(String::new()),
+            is_begun: seen.sought.is_some() && !is_typed_at,
+            has_room: has_a_field,
+        })
+    } else {
+        head
+    };
+
+    if side.is_one_of_two {
+        head.commands.push(closes(side));
     }
-    .element()
+
+    head.element_ending(BEFORE_THE_EDGE)
 }
 
-pub fn sought_in(files: &Files) -> Element<Message> {
+fn closes(side: Side) -> Element<Message> {
+    Element::icon(Icon::Close, Some(Message::Side(Siding::Close(side.id))))
+        .told(words::side_close_this())
+}
+
+fn has_a_search_field(files: &Files, side: Side, room: f32) -> bool {
+    !side.is_one_of_two && room >= ROOM_FOR_A_SEARCH * files.text.max(1.0)
+}
+
+fn sought_in(files: &Files) -> Typing<Message> {
     let seen = files.shown();
 
-    Element::Typing(Typing {
+    Typing {
         key: "sought".to_owned(),
         text: seen.sought.clone().unwrap_or_default(),
         unless_typed: words::toolbar_find_in_folder().to_owned(),
@@ -73,7 +96,7 @@ pub fn sought_in(files: &Files) -> Element<Message> {
         typed: Rc::new(Message::Seek),
         entered: (!seen.listing.order.is_empty())
             .then_some(Message::Picked(vde_toolkit::Pick::Open(0))),
-    })
+    }
 }
 
 fn step_to(seen: &Seen, side: Side, step: Step) -> Element<Message> {
@@ -113,7 +136,11 @@ fn path_typed(files: &Files) -> Element<Message> {
 
 fn name_of(files: &Files, side: Side, room: f32) -> Element<Message> {
     let seen = &files.seen[&side.id];
-    let (about, about_tone) = told_about(files, side, room);
+    let about = if files.chooser.is_some() && files.shown().listing.chosen.is_empty() {
+        foot::told(files, side)
+    } else {
+        String::new()
+    };
     let is_sought = seen.is_sought();
 
     let mut crumbs = if is_sought {
@@ -143,7 +170,7 @@ fn name_of(files: &Files, side: Side, room: f32) -> Element<Message> {
                 .map_or_else(|| seen.title(), |crumb| crumb.text.clone())
         },
         about,
-        about_tone,
+        about_tone: Tone::Faint,
         parents_as: Size::Plain,
         leads_to_others: false,
         means,
@@ -155,48 +182,6 @@ fn name_of(files: &Files, side: Side, room: f32) -> Element<Message> {
     } else {
         trail.told(seen.path().display().to_string())
     }
-}
-
-fn told_about(files: &Files, side: Side, room: f32) -> (String, Tone) {
-    let is_brief = room < ROOM_FOR_PARENTS * files.text.max(1.0);
-    let seen = &files.seen[&side.id];
-    let whole = seen.listing.count();
-    let chosen: Vec<&Entry> = seen.listing.chosen_entries().collect();
-
-    if !chosen.is_empty() && (side.is_in_use || !side.is_one_of_two) {
-        let of_files = || chosen.iter().filter(|entry| !entry.is_folder);
-        let count = chosen.len() as u64;
-        let is_told_by_the_column = files.by.arranged == Arranged::List && !side.is_one_of_two;
-
-        let told = if is_brief {
-            words::status_chosen_brief(count, whole as u64)
-        } else if is_told_by_the_column || of_files().next().is_none() {
-            words::status_chosen(count, whole as u64)
-        } else {
-            let size = of_files().map(|entry| entry.size).sum();
-
-            words::status_chosen_size(count, sized(size), whole as u64)
-        };
-
-        return (told, Tone::Accent);
-    }
-
-    let told = match &seen.search {
-        Some(search) if search.is_cut_short => words::found_most(whole as u64),
-        Some(search) if search.is_going => words::found_looking(whole as u64),
-        Some(_) => words::found_count(whole as u64),
-
-        None if seen.is_sought() => words::found_count(whole as u64),
-
-        None if seen.asked.is_some() && seen.listing.folder.entries.is_empty() => {
-            words::folder_reading().to_owned()
-        }
-
-        None if is_brief => numbers().whole(whole as u64),
-        None => counted(whole),
-    };
-
-    (told, Tone::Faint)
 }
 
 fn commands_of(files: &Files, side: Side, room: f32) -> Vec<Element<Message>> {
@@ -223,11 +208,7 @@ fn commands_of(files: &Files, side: Side, room: f32) -> Vec<Element<Message>> {
     };
 
     if side.is_one_of_two {
-        return vec![
-            sort(false),
-            Element::icon(Icon::Close, Some(Message::Side(Siding::Close(side.id))))
-                .told(words::side_close_this()),
-        ];
+        return vec![sort(false)];
     }
 
     if let Some(scope) = files.scope_in(seen).filter(|_| seen.is_sought()) {

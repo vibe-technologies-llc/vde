@@ -21,7 +21,7 @@ use vde_status::{
 use vde_toolkit::{
     App, BESIDE_WHAT_IS_RAISED, Crew, Desk, DeskTile, Desktops, Dock, Docked, Element, Half, Knob,
     Leaf, Lines, Offscreen, OnAMap, Peek, Place, Preview, Previews, Sign, Small, Tile, Told, Tone,
-    config::{Settings, Shows, StartButton, StartPage, StartPlace},
+    config::{Settings, Shows, StartButton, StartPage, StartPlace, WeekBegins},
     render::Renderer,
     theme::Appearance,
     wayland::{Bearing, FilmHere, FilmTime, Pointed, PointerButton, StuckKeys},
@@ -82,7 +82,7 @@ struct Stage<'a> {
 struct Taskbar {
     edge: Edge,
     thickness: u32,
-    room: f32,
+    room: (f32, f32),
     titles: Vec<&'static str>,
 }
 
@@ -238,10 +238,10 @@ impl Stage<'_> {
 
     fn takes(&self, name: &str, bar: &mut Offscreen<Panel>) {
         let strip = bar.pictured(self.renderer).unwrap();
-        let mut screen = self.behind(&strip);
+        let mut screen = self.behind(&strip, self.screen());
 
         let Size { width, height } = screen.size;
-        let factor = self.factor_of(&strip);
+        let factor = self.factor_of(&strip, self.screen());
         let pixels = |length: f32| (length * factor).round() as i32;
 
         let at = match self.look.edge {
@@ -280,9 +280,7 @@ impl Stage<'_> {
         write_a_png(&screen, File::create(path).unwrap()).unwrap();
     }
 
-    fn factor_of(&self, strip: &Pixels) -> f32 {
-        let (width, height) = self.screen();
-
+    fn factor_of(&self, strip: &Pixels, (width, height): (u32, u32)) -> f32 {
         if self.is_upright() {
             strip.size.height as f32 / height as f32
         } else {
@@ -290,9 +288,8 @@ impl Stage<'_> {
         }
     }
 
-    fn behind(&self, strip: &Pixels) -> Pixels {
-        let factor = self.factor_of(strip);
-        let (width, height) = self.screen();
+    fn behind(&self, strip: &Pixels, (width, height): (u32, u32)) -> Pixels {
+        let factor = self.factor_of(strip, (width, height));
 
         let size = Size {
             width: (width as f32 * factor).round() as i32,
@@ -310,8 +307,7 @@ impl Stage<'_> {
         }
     }
 
-    fn takes_the_windows(&self, name: &str, titles: &[&'static str]) {
-        let (width, height) = self.screen();
+    fn takes_the_windows(&self, name: &str, titles: &[&'static str], (width, height): (u32, u32)) {
         let settings = self.settings();
         let measure = Offscreen::<Taskbar>::measure_of(self.renderer, &settings);
         let thick = settings.panel.thick();
@@ -319,7 +315,11 @@ impl Stage<'_> {
         let app = Taskbar {
             edge: self.look.edge,
             thickness: thick,
-            room: if self.is_upright() { height } else { width } as f32,
+            room: if self.is_upright() {
+                ((width - thick) as f32, height as f32)
+            } else {
+                (width as f32, (height - thick) as f32)
+            },
             titles: titles.to_vec(),
         };
 
@@ -363,8 +363,8 @@ impl Stage<'_> {
         } else {
             width as f32 - card.width
         };
-        let mut screen = self.behind(&strip);
-        let factor = self.factor_of(&strip);
+        let mut screen = self.behind(&strip, (width, height));
+        let factor = self.factor_of(&strip, (width, height));
         let pixels = |length: f32| (length * factor).round() as i32;
         let Size { width, height } = screen.size;
 
@@ -606,6 +606,7 @@ pub fn fill(bar: &mut Offscreen<Panel>) {
     bar.says(Message::Missed(missed::Asked::Heard(Some(Missed {
         count: 3,
         notices: Vec::new(),
+        quiet_suppressed_until: 0,
     }))));
 }
 
@@ -756,13 +757,18 @@ fn the_windows_of_a_button_are_drawn_in_every_look() {
             TITLES
         };
 
-        let many: Vec<&str> = titles.into_iter().cycle().take(5).collect();
-        let very_many: Vec<&str> = titles.into_iter().cycle().take(16).collect();
+        let screen = if stage.is_upright() {
+            (1280, 900)
+        } else {
+            (1920, 1080)
+        };
 
-        stage.takes_the_windows("one", &titles[..1]);
-        stage.takes_the_windows("three", &titles);
-        stage.takes_the_windows("many", &many);
-        stage.takes_the_windows("very-many", &very_many);
+        for count in [1, 2, 5, 12, 40] {
+            let titles: Vec<&str> = titles.into_iter().cycle().take(count).collect();
+
+            stage.takes_the_windows(&count.to_string(), &titles, screen);
+            stage.takes_the_windows(&format!("{count}-narrow"), &titles, (560, 960));
+        }
     }
 }
 
@@ -833,6 +839,7 @@ fn letters(bar: &mut Offscreen<Panel>, language: Language) {
     bar.says(Message::Missed(missed::Asked::Heard(Some(Missed {
         count: notices.len(),
         notices,
+        quiet_suppressed_until: 0,
     }))));
 }
 
@@ -1794,6 +1801,45 @@ fn what_else_opens_from_the_taskbar_is_drawn() {
 
             bar.waits(Duration::from_secs(2));
             stage.takes(scene, &mut bar);
+        }
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_calendar_is_drawn_beginning_on_monday_and_on_sunday() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (name, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let stage = Stage {
+            renderer: &renderer,
+            look: Look {
+                name,
+                appearance,
+                language: Language::English,
+                edge: Edge::Bottom,
+                thickness: 48,
+            },
+        };
+
+        for (day, week_begins) in [
+            ("monday", WeekBegins::Monday),
+            ("sunday", WeekBegins::Sunday),
+        ] {
+            let mut settings = stage.settings();
+
+            settings.time.week_begins = week_begins;
+
+            let mut bar = stage.bar(settings);
+
+            bar.raises(missed::NAME);
+            bar.says(Message::Missed(missed::Asked::Heard(Some(
+                Missed::default(),
+            ))));
+            bar.waits(Duration::from_secs(2));
+            stage.takes(&format!("calendar-{day}"), &mut bar);
         }
     }
 }

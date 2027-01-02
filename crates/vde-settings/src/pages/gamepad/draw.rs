@@ -2,44 +2,38 @@ use std::{cell::RefCell, f32::consts::PI, rc::Rc};
 
 use vde_config::GamepadButton;
 use vde_core::{Picture, Pixels, Rgb, Size};
-use vde_pads::{FaceGlyph, FaceLabels, Kind, PadState, StickPoint};
-use vde_theme::{Wear, mixed};
-use vde_toolkit::widgets::{Ink, Rect, Size as TextSize, Sketch};
+use vde_pads::{FaceGlyph, FaceLabels, Kind, PadState, StickPoint, TriggerState};
+use vde_picture::decoded;
+use vde_theme::Wear;
+use vde_toolkit::widgets::{Ink, Measure, Rect, Size as TextSize, Sketch};
 
-use super::said::{bumper_labels, face_glyph_short, trigger_labels};
+use super::{
+    said::{bumper_labels, face_glyph_short, trigger_labels},
+    taken_apart::{Laid, Names, Seen, Shades},
+};
+
+const APART: f32 = 7.0;
+const CAPITAL_BY_A_FACE: f32 = 0.45;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PadLook {
     pub kind: Kind,
     pub face_labels: FaceLabels,
-    pub buttons: Vec<GamepadButton>,
-    pub marked: Option<GamepadButton>,
+    pub lit: Vec<GamepadButton>,
     pub left_stick: StickPoint,
-    pub left_stick_raw: StickPoint,
     pub right_stick: StickPoint,
-    pub right_stick_raw: StickPoint,
     pub left_trigger: f32,
     pub right_trigger: f32,
-    pub compact: bool,
+    pub is_small: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct PadCacheKey {
-    look: PadLook,
-    width: i32,
-    height: i32,
-    ground: Rgb,
-    raised: Rgb,
-    lifted: Rgb,
-    line: Rgb,
-    text: Rgb,
-    faint: Rgb,
-    accent: Rgb,
-    on_accent: Rgb,
+struct DrawnPad {
+    seen: Seen,
+    picture: Option<Picture>,
 }
 
 #[derive(Clone, Default)]
-pub struct KeptPad(Rc<RefCell<Option<(PadCacheKey, Picture)>>>);
+pub struct KeptPad(Rc<RefCell<Option<DrawnPad>>>);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StickPlotLook {
@@ -72,697 +66,250 @@ impl PadLook {
         face_labels: FaceLabels,
         state: &PadState,
         marked: Option<GamepadButton>,
-        compact: bool,
+        is_small: bool,
     ) -> Self {
+        let pulled = |trigger: TriggerState, button: GamepadButton| {
+            let is_only_a_button = state.buttons.contains(&button) && trigger.raw == 0.0;
+
+            if marked == Some(button) || is_only_a_button {
+                1.0
+            } else {
+                trigger.calibrated
+            }
+        };
+
         Self {
             kind,
             face_labels,
-            buttons: state.buttons.iter().copied().collect(),
-            marked,
+            lit: GamepadButton::ALL
+                .into_iter()
+                .filter(|&button| is_drawn(button, kind))
+                .filter(|button| state.buttons.contains(button) || marked == Some(*button))
+                .collect(),
             left_stick: state.left_stick.calibrated,
-            left_stick_raw: state.left_stick.raw,
             right_stick: state.right_stick.calibrated,
-            right_stick_raw: state.right_stick.raw,
-            left_trigger: state.left_trigger.calibrated,
-            right_trigger: state.right_trigger.calibrated,
-            compact,
+            left_trigger: pulled(state.left_trigger, GamepadButton::LeftTrigger),
+            right_trigger: pulled(state.right_trigger, GamepadButton::RightTrigger),
+            is_small,
         }
     }
 
     fn is_lit(&self, button: GamepadButton) -> bool {
-        self.buttons.contains(&button) || self.marked == Some(button)
+        self.lit.contains(&button)
+    }
+
+    fn laid(&self, rect: Rect, measure: &Measure) -> Laid {
+        const TALL: f32 = 24.0;
+        const UNDER_THE_LETTERS: f32 = 8.0;
+
+        let names = (!self.is_small).then(|| {
+            let (left, right) = trigger_labels(self.kind);
+            let wide = |name: &str| measure.width_as(TextSize::Small, true, name);
+
+            Names {
+                wide: wide(left).max(wide(right))
+                    + measure.of(APART)
+                    + measure.width_as(TextSize::Small, false, "100 %"),
+                tall: measure
+                    .of(TALL)
+                    .max(measure.letters(TextSize::Small).height + measure.of(UNDER_THE_LETTERS)),
+            }
+        });
+
+        Laid::of(self.kind, names, rect, measure.scale)
+    }
+
+    fn seen(&self, laid: Laid, wear: &Wear) -> Seen {
+        Seen {
+            kind: self.kind,
+            face_labels: self.face_labels,
+            laid,
+            shades: Shades::of(wear),
+            lit: self.lit.clone(),
+            sticks: [self.left_stick, self.right_stick].map(|stick| laid.pushed(stick)),
+            pulled: [self.left_trigger, self.right_trigger].map(|share| laid.pulled(share)),
+        }
+    }
+}
+
+impl KeptPad {
+    fn picture(&self, seen: Seen) -> Option<Picture> {
+        let mut slot = self.0.borrow_mut();
+
+        if let Some(kept) = &*slot
+            && kept.seen == seen
+        {
+            return kept.picture.clone();
+        }
+
+        let side = seen
+            .laid
+            .size
+            .width
+            .max(seen.laid.size.height)
+            .unsigned_abs();
+        let picture = decoded(seen.drawn().as_bytes(), side)
+            .map(Picture::from)
+            .inspect_err(|error| {
+                eprintln!("vde-settings: the picture of a gamepad was not drawn: {error}");
+            })
+            .ok();
+
+        *slot = Some(DrawnPad {
+            seen,
+            picture: picture.clone(),
+        });
+        picture
     }
 }
 
 pub fn draw_pad(look: &PadLook, rect: Rect, kept: &KeptPad, on: &mut Sketch<'_>) {
+    let laid = look.laid(rect, on.measure);
+
+    if laid.size.width < 4 || laid.size.height < 4 {
+        return;
+    }
+
     let island = on.island_within(rect);
-    let (width, height) = (rect.width.round() as i32, rect.height.round() as i32);
+    let drawn = laid.within(rect);
 
-    if width > 4 && height > 4 {
-        let key = PadCacheKey {
-            look: look.clone(),
-            width,
-            height,
-            ground: on.wear.ground,
-            raised: on.wear.raised,
-            lifted: on.wear.lifted,
-            line: on.wear.line,
-            text: on.wear.text,
-            faint: on.wear.faint,
-            accent: on.wear.accent,
-            on_accent: on.wear.on_accent,
-        };
-        let picture = kept.picture(key, *on.wear);
+    if let Some(picture) = kept.picture(look.seen(laid, on.wear)) {
+        on.picture(drawn, &picture);
+    }
 
-        on.picture(rect, &picture);
-        draw_pad_labels(look, rect, on);
+    write_on_the_faces(look, &laid, drawn, on);
+
+    if !look.is_small {
+        name_the_triggers(look, &laid, drawn, on);
+        name_the_bumpers(look, &laid, drawn, on);
     }
 
     on.island_to(island);
 }
 
-impl KeptPad {
-    fn picture(&self, key: PadCacheKey, wear: Wear) -> Picture {
-        let mut slot = self.0.borrow_mut();
+const fn is_drawn(button: GamepadButton, kind: Kind) -> bool {
+    match button {
+        GamepadButton::LeftTrigger
+        | GamepadButton::RightTrigger
+        | GamepadButton::Paddle1
+        | GamepadButton::Paddle2
+        | GamepadButton::Paddle3
+        | GamepadButton::Paddle4 => false,
+        GamepadButton::Touchpad => matches!(kind, Kind::PlayStation),
+        GamepadButton::Share => !matches!(kind, Kind::PlayStation),
+        _ => true,
+    }
+}
 
-        if let Some((cached, picture)) = &*slot
-            && *cached == key
-        {
-            return picture.clone();
+fn write_on_the_faces(look: &PadLook, laid: &Laid, drawn: Rect, on: &mut Sketch<'_>) {
+    let shades = Shades::of(on.wear);
+
+    for (button, face) in laid.faces(drawn) {
+        let glyph = match button {
+            GamepadButton::North => look.face_labels.north,
+            GamepadButton::East => look.face_labels.east,
+            GamepadButton::West => look.face_labels.west,
+            _ => look.face_labels.south,
+        };
+        let is_a_sign = matches!(
+            glyph,
+            FaceGlyph::Cross | FaceGlyph::Circle | FaceGlyph::Square | FaceGlyph::Triangle
+        );
+
+        if is_a_sign {
+            continue;
         }
 
-        let pixels = rasterize_pad(&key.look, key.width, key.height, wear);
-        let picture = Picture::from(pixels);
-
-        *slot = Some((key, picture.clone()));
-        picture
-    }
-}
-
-struct PadLayout {
-    cx: f32,
-    cy: f32,
-    unit: f32,
-    left_stick: (f32, f32),
-    right_stick: (f32, f32),
-    dpad: (f32, f32),
-    face: (f32, f32),
-    left_bumper: (f32, f32),
-    right_bumper: (f32, f32),
-    left_trigger_bar: Rect,
-    right_trigger_bar: Rect,
-    guide: (f32, f32),
-    back: (f32, f32),
-    start: (f32, f32),
-    share: Option<(f32, f32)>,
-    touchpad: Option<Rect>,
-}
-
-impl PadLayout {
-    fn of(kind: Kind, rect: Rect, compact: bool) -> Self {
-        let top_space = if compact { 0.14 } else { 0.18 };
-        let body_h = rect.height * (1.0 - top_space);
-        let unit = (rect.width / 3.45).min(body_h / 2.05);
-        let cx = rect.x + rect.width * 0.5;
-
-        let cy = rect.y + rect.height * top_space + body_h * 0.48;
-
-        let (left_stick, dpad, right_stick) = match kind {
-            Kind::PlayStation => (
-                (cx - unit * 0.42, cy + unit * 0.24),
-                (cx - unit * 0.86, cy - unit * 0.16),
-                (cx + unit * 0.42, cy + unit * 0.24),
-            ),
-            Kind::Xbox | Kind::Nintendo | Kind::Other => (
-                (cx - unit * 0.82, cy - unit * 0.16),
-                (cx - unit * 0.44, cy + unit * 0.26),
-                (cx + unit * 0.44, cy + unit * 0.24),
-            ),
-        };
-        let face = (cx + unit * 0.84, cy - unit * 0.16);
-        let left_bumper = (cx - unit * 0.82, cy - unit * 0.78);
-        let right_bumper = (cx + unit * 0.82, cy - unit * 0.78);
-
-        let bar_w = unit * 0.58;
-        let bar_h = (unit * 0.10).max(5.0);
-        let bar_y = cy - unit * 1.12 - bar_h * 0.5;
-        let center_half_gap = if compact { unit * 0.24 } else { unit * 0.56 };
-
-        let left_trigger_bar = Rect::new(cx - center_half_gap - bar_w, bar_y, bar_w, bar_h);
-        let right_trigger_bar = Rect::new(cx + center_half_gap, bar_y, bar_w, bar_h);
-
-        let (guide, back, start, share, touchpad) = match kind {
-            Kind::PlayStation => (
-                (cx, cy + unit * 0.24),
-                (cx - unit * 0.52, cy - unit * 0.42),
-                (cx + unit * 0.52, cy - unit * 0.42),
-                None,
-                Some(Rect::new(
-                    cx - unit * 0.36,
-                    cy - unit * 0.52,
-                    unit * 0.72,
-                    unit * 0.42,
-                )),
-            ),
-            Kind::Xbox => (
-                (cx, cy - unit * 0.42),
-                (cx - unit * 0.22, cy - unit * 0.16),
-                (cx + unit * 0.22, cy - unit * 0.16),
-                Some((cx, cy - unit * 0.04)),
-                None,
-            ),
-            Kind::Nintendo => (
-                (cx + unit * 0.18, cy - unit * 0.04),
-                (cx - unit * 0.24, cy - unit * 0.26),
-                (cx + unit * 0.24, cy - unit * 0.26),
-                Some((cx - unit * 0.18, cy - unit * 0.04)),
-                None,
-            ),
-            Kind::Other => (
-                (cx, cy - unit * 0.36),
-                (cx - unit * 0.24, cy - unit * 0.12),
-                (cx + unit * 0.24, cy - unit * 0.12),
-                None,
-                None,
-            ),
-        };
-
-        Self {
-            cx,
-            cy,
-            unit,
-            left_stick,
-            right_stick,
-            dpad,
-            face,
-            left_bumper,
-            right_bumper,
-            left_trigger_bar,
-            right_trigger_bar,
-            guide,
-            back,
-            start,
-            share,
-            touchpad,
-        }
-    }
-
-    fn face_positions(&self) -> [(GamepadButton, (f32, f32)); 4] {
-        let spread = self.unit * 0.23;
-        let (fx, fy) = self.face;
-
-        [
-            (GamepadButton::South, (fx, fy + spread)),
-            (GamepadButton::East, (fx + spread, fy)),
-            (GamepadButton::North, (fx, fy - spread)),
-            (GamepadButton::West, (fx - spread, fy)),
-        ]
-    }
-}
-
-fn draw_pad_labels(look: &PadLook, rect: Rect, on: &mut Sketch<'_>) {
-    let layout = PadLayout::of(look.kind, rect, look.compact);
-    let (lt_name, rt_name) = trigger_labels(look.kind);
-    let (lb_name, rb_name) = bumper_labels(look.kind);
-
-    let lt_pct = format!("{} %", (look.left_trigger * 100.0).round() as u32);
-    let rt_pct = format!("{} %", (look.right_trigger * 100.0).round() as u32);
-    let label_h = on.of(16.0);
-    let gap = on.of(6.0);
-    let bar_mid_y =
-        layout.left_trigger_bar.y + layout.left_trigger_bar.height * 0.5 - label_h * 0.5;
-
-    let lt_ink = Ink::of(
-        if look.left_trigger > 0.02 || look.is_lit(GamepadButton::LeftTrigger) {
-            on.wear.accent_ink
-        } else {
-            on.wear.faint
-        },
-        on.wear.raised,
-    )
-    .small()
-    .bold();
-    let rt_ink = Ink::of(
-        if look.right_trigger > 0.02 || look.is_lit(GamepadButton::RightTrigger) {
-            on.wear.accent_ink
-        } else {
-            on.wear.faint
-        },
-        on.wear.raised,
-    )
-    .small()
-    .bold();
-
-    let name_w = on.of(34.0);
-    let pct_w = on.of(48.0);
-
-    on.right(
-        Rect::new(
-            layout.left_trigger_bar.x - gap - name_w,
-            bar_mid_y,
-            name_w,
-            label_h,
-        ),
-        lt_name,
-        lt_ink,
-    );
-    on.left(
-        Rect::new(
-            layout.right_trigger_bar.right() + gap,
-            bar_mid_y,
-            name_w,
-            label_h,
-        ),
-        rt_name,
-        rt_ink,
-    );
-
-    if !look.compact {
-        let faint_ink = Ink::of(on.wear.faint, on.wear.raised).small();
-
-        on.left(
-            Rect::new(
-                layout.left_trigger_bar.right() + gap,
-                bar_mid_y,
-                pct_w,
-                label_h,
-            ),
-            &lt_pct,
-            faint_ink,
-        );
-        on.right(
-            Rect::new(
-                layout.right_trigger_bar.x - gap - pct_w,
-                bar_mid_y,
-                pct_w,
-                label_h,
-            ),
-            &rt_pct,
-            faint_ink,
-        );
-    }
-
-    let bumper_w = layout.unit * 0.56;
-    let bumper_h = layout.unit * 0.18;
-    let do_names_fit = on.of(9.0) <= bumper_h;
-
-    for (button, center, label) in [
-        (GamepadButton::LeftBumper, layout.left_bumper, lb_name),
-        (GamepadButton::RightBumper, layout.right_bumper, rb_name),
-    ]
-    .into_iter()
-    .filter(|_| do_names_fit)
-    {
-        let lit = look.is_lit(button);
-        let ink = Ink::of(
-            if lit {
-                on.wear.on_accent
-            } else {
-                on.wear.faint
-            },
-            if lit { on.wear.accent } else { on.wear.lifted },
-        )
-        .small()
-        .bold();
-
-        on.middle(
-            Rect::new(
-                center.0 - bumper_w * 0.5,
-                center.1 - bumper_h * 0.5,
-                bumper_w,
-                bumper_h,
-            ),
-            label,
-            ink,
-        );
-    }
-
-    if look.kind != Kind::PlayStation {
-        let btn_r = layout.unit * 0.115;
-
-        for (button, pos) in layout.face_positions() {
-            let glyph = match button {
-                GamepadButton::South => look.face_labels.south,
-                GamepadButton::East => look.face_labels.east,
-                GamepadButton::North => look.face_labels.north,
-                GamepadButton::West => look.face_labels.west,
-                _ => continue,
-            };
-            let lit = look.is_lit(button);
-            let ink = Ink::of(
-                if lit { on.wear.on_accent } else { on.wear.text },
-                if lit { on.wear.accent } else { on.wear.lifted },
-            )
-            .small()
+        let is_lit = look.is_lit(button);
+        let ink = Ink::of(shades.on_a_button(is_lit), shades.of_a_button(is_lit))
+            .sized(nearest_size(face.height * CAPITAL_BY_A_FACE, on.measure))
             .bold();
 
-            on.middle(
-                Rect::new(pos.0 - btn_r, pos.1 - btn_r, btn_r * 2.0, btn_r * 2.0),
-                face_glyph_short(glyph),
-                ink,
-            );
-        }
+        on.middle(face, face_glyph_short(glyph), ink);
     }
 }
 
-fn rasterize_pad(look: &PadLook, width: i32, height: i32, wear: Wear) -> Pixels {
-    let mut canvas = Canvas::new(width as usize, height as usize);
-    let rect = Rect::new(0.0, 0.0, width as f32, height as f32);
-    let layout = PadLayout::of(look.kind, rect, look.compact);
-    let u = layout.unit;
+fn name_the_triggers(look: &PadLook, laid: &Laid, drawn: Rect, on: &mut Sketch<'_>) {
+    const IN_SIGHT: f32 = 0.01;
 
-    let body_fill = mixed(wear.ground, wear.raised, 0.55);
-    let body_stroke = wear.line;
-    let well_fill = wear.ground;
-    let cap_fill = wear.lifted;
-    let cap_stroke = mixed(wear.line, wear.faint, 0.45);
-    let accent_soft = mixed(wear.raised, wear.accent, 0.25);
+    let (left, right) = trigger_labels(look.kind);
+    let [left_trigger, right_trigger] = laid.triggers(drawn);
 
-    draw_trigger_bar(
-        &mut canvas,
-        layout.left_trigger_bar,
-        look.left_trigger,
-        look.is_lit(GamepadButton::LeftTrigger),
-        wear,
-    );
-    draw_trigger_bar(
-        &mut canvas,
-        layout.right_trigger_bar,
-        look.right_trigger,
-        look.is_lit(GamepadButton::RightTrigger),
-        wear,
-    );
-
-    for (button, center) in [
-        (GamepadButton::LeftBumper, layout.left_bumper),
-        (GamepadButton::RightBumper, layout.right_bumper),
+    for (name, share, trigger) in [
+        (left, look.left_trigger, left_trigger),
+        (right, look.right_trigger, right_trigger),
     ] {
-        let lit = look.is_lit(button);
-        let fill = if lit { wear.accent } else { wear.lifted };
-        let bw = u * 0.62;
-        let bh = u * 0.19;
+        let percent = format!("{} %", (share * 100.0).round());
+        let (colour, colour_of_the_percent) = if share > IN_SIGHT {
+            (on.wear.accent_ink, on.wear.text)
+        } else {
+            (on.wear.faint, on.wear.faint)
+        };
 
-        let r = Rect::new(center.0 - bw * 0.5, center.1 - bh * 0.5, bw, bh);
+        let ink = Ink::of(colour, on.wear.raised).small().bold();
+        let ink_of_the_percent = Ink::of(colour_of_the_percent, on.wear.raised).small();
 
-        canvas.rounded_rect_fill(r, bh * 0.48, fill, 1.0);
+        let (wide, apart) = (on.measure.width_as(ink.size, true, name), on.of(APART));
 
-        if !lit {
-            canvas.rounded_rect_stroke(r, bh * 0.48, 1.2, body_stroke, 1.0);
-        }
+        let whole = wide + apart + on.measure.width_as(ink.size, false, &percent);
+        let line = Rect::new(
+            trigger.x + (trigger.width - whole) / 2.0,
+            laid.above(trigger),
+            whole.ceil(),
+            on.measure.letters(TextSize::Small).height,
+        );
+
+        on.left(line, name, ink);
+        on.left(
+            Rect::new(line.x + wide + apart, line.y, whole, line.height),
+            &percent,
+            ink_of_the_percent,
+        );
     }
+}
 
-    canvas.controller_body(layout.cx, layout.cy, u, body_fill, body_stroke);
+fn name_the_bumpers(look: &PadLook, laid: &Laid, drawn: Rect, on: &mut Sketch<'_>) {
+    const MOST_BY_ITS_HEIGHT: f32 = 0.5;
 
-    if let Some(tp) = layout.touchpad {
-        let lit = look.is_lit(GamepadButton::Touchpad);
-        let fill = if lit { wear.accent } else { well_fill };
-        let stroke = if lit { wear.accent } else { body_stroke };
+    let usual = on.measure.letters(TextSize::Small).capital;
 
-        canvas.rounded_rect_fill(tp, u * 0.08, fill, 1.0);
-        canvas.rounded_rect_stroke(tp, u * 0.08, 1.2, stroke, 1.0);
-    }
+    let shades = Shades::of(on.wear);
 
-    draw_dpad(&mut canvas, layout.dpad, u, look, wear);
+    let (left, right) = bumper_labels(look.kind);
+    let [left_bumper, right_bumper] = laid.bumpers(drawn);
 
-    draw_stick(
-        &mut canvas,
-        layout.left_stick,
-        u,
-        StickLook {
-            shown: look.left_stick,
-            raw: look.left_stick_raw,
-            is_clicked: look.is_lit(GamepadButton::LeftStick),
-        },
-        wear,
-    );
-    draw_stick(
-        &mut canvas,
-        layout.right_stick,
-        u,
-        StickLook {
-            shown: look.right_stick,
-            raw: look.right_stick_raw,
-            is_clicked: look.is_lit(GamepadButton::RightStick),
-        },
-        wear,
-    );
-
-    let btn_r = u * 0.115;
-
-    for (button, (bx, by)) in layout.face_positions() {
-        let lit = look.is_lit(button);
-        let fill = if lit { wear.accent } else { cap_fill };
-        let stroke = if lit { wear.accent } else { cap_stroke };
-
-        canvas.circle_fill(bx, by, btn_r, fill, 1.0);
-        canvas.circle_stroke(bx, by, btn_r, 1.2, stroke, 1.0);
-
-        if look.kind == Kind::PlayStation {
-            let glyph = match button {
-                GamepadButton::South => FaceGlyph::Cross,
-                GamepadButton::East => FaceGlyph::Circle,
-                GamepadButton::North => FaceGlyph::Triangle,
-                GamepadButton::West => FaceGlyph::Square,
-                _ => continue,
-            };
-            let glyph_ink = if lit { wear.on_accent } else { wear.text };
-
-            draw_ps_glyph(&mut canvas, bx, by, btn_r * 0.5, glyph, glyph_ink);
-        }
-    }
-
-    let guide_r = u * 0.095;
-    let guide_lit = look.is_lit(GamepadButton::Guide);
-
-    canvas.circle_fill(
-        layout.guide.0,
-        layout.guide.1,
-        guide_r,
-        if guide_lit { wear.accent } else { well_fill },
-        1.0,
-    );
-    canvas.circle_stroke(
-        layout.guide.0,
-        layout.guide.1,
-        guide_r,
-        1.4,
-        if guide_lit { wear.accent } else { cap_stroke },
-        1.0,
-    );
-
-    for (button, pos) in [
-        (GamepadButton::Back, layout.back),
-        (GamepadButton::Start, layout.start),
+    for (button, name, bumper) in [
+        (GamepadButton::LeftBumper, left, left_bumper),
+        (GamepadButton::RightBumper, right, right_bumper),
     ] {
-        let lit = look.is_lit(button);
-        let r = u * 0.062;
+        let is_lit = look.is_lit(button);
+        let capital = usual.min(bumper.height * MOST_BY_ITS_HEIGHT);
 
-        canvas.circle_fill(
-            pos.0,
-            pos.1,
-            r,
-            if lit { wear.accent } else { cap_fill },
-            1.0,
-        );
-        canvas.circle_stroke(
-            pos.0,
-            pos.1,
-            r,
-            1.1,
-            if lit { wear.accent } else { cap_stroke },
-            1.0,
-        );
-    }
+        let ink = Ink::of(shades.on_a_button(is_lit), shades.of_a_bumper(is_lit))
+            .sized(nearest_size(capital, on.measure))
+            .bold();
 
-    if let Some(share_pos) = layout.share {
-        let lit = look.is_lit(GamepadButton::Share);
-        let sw = u * 0.14;
-        let sh = u * 0.085;
-
-        let sr = Rect::new(share_pos.0 - sw * 0.5, share_pos.1 - sh * 0.5, sw, sh);
-
-        canvas.rounded_rect_fill(
-            sr,
-            sh * 0.48,
-            if lit { wear.accent } else { accent_soft },
-            1.0,
-        );
-        canvas.rounded_rect_stroke(
-            sr,
-            sh * 0.48,
-            1.1,
-            if lit { wear.accent } else { cap_stroke },
-            1.0,
-        );
-    }
-
-    canvas.into_pixels()
-}
-
-fn draw_trigger_bar(canvas: &mut Canvas, rect: Rect, value: f32, lit: bool, wear: Wear) {
-    let radius = rect.height * 0.5;
-
-    canvas.rounded_rect_fill(rect, radius, wear.ground, 1.0);
-    canvas.rounded_rect_stroke(rect, radius, 1.1, wear.line, 1.0);
-
-    let fill_share = if lit { value.max(0.35) } else { value }.clamp(0.0, 1.0);
-
-    if fill_share > 0.01 {
-        let fill_w = (rect.width * fill_share).max(rect.height);
-        let fill_rect = Rect::new(rect.x, rect.y, fill_w.min(rect.width), rect.height);
-
-        canvas.rounded_rect_fill(fill_rect, radius, wear.accent, 1.0);
+        on.middle(bumper, name, ink);
     }
 }
 
-fn draw_dpad(canvas: &mut Canvas, (dx, dy): (f32, f32), u: f32, look: &PadLook, wear: Wear) {
-    let arm_len = u * 0.24;
-    let arm_thick = u * 0.135;
-    let half_t = arm_thick * 0.5;
-    let base = wear.lifted;
-    let stroke = mixed(wear.line, wear.faint, 0.35);
-
-    let horiz = Rect::new(dx - arm_len, dy - half_t, arm_len * 2.0, arm_thick);
-    let vert = Rect::new(dx - half_t, dy - arm_len, arm_thick, arm_len * 2.0);
-
-    canvas.rounded_rect_fill(horiz, u * 0.03, base, 1.0);
-    canvas.rounded_rect_fill(vert, u * 0.03, base, 1.0);
-    canvas.rounded_rect_stroke(horiz, u * 0.03, 1.0, stroke, 0.8);
-    canvas.rounded_rect_stroke(vert, u * 0.03, 1.0, stroke, 0.8);
-
-    let arms = [
-        (
-            GamepadButton::DpadUp,
-            Rect::new(
-                dx - half_t + 1.0,
-                dy - arm_len + 1.0,
-                arm_thick - 2.0,
-                arm_len - half_t,
-            ),
-        ),
-        (
-            GamepadButton::DpadDown,
-            Rect::new(
-                dx - half_t + 1.0,
-                dy + half_t - 1.0,
-                arm_thick - 2.0,
-                arm_len - half_t,
-            ),
-        ),
-        (
-            GamepadButton::DpadLeft,
-            Rect::new(
-                dx - arm_len + 1.0,
-                dy - half_t + 1.0,
-                arm_len - half_t,
-                arm_thick - 2.0,
-            ),
-        ),
-        (
-            GamepadButton::DpadRight,
-            Rect::new(
-                dx + half_t - 1.0,
-                dy - half_t + 1.0,
-                arm_len - half_t,
-                arm_thick - 2.0,
-            ),
-        ),
+fn nearest_size(capital: f32, measure: &Measure) -> TextSize {
+    const SIZES: [TextSize; 7] = [
+        TextSize::OfASmallPicture,
+        TextSize::OfAPicture,
+        TextSize::Small,
+        TextSize::Plain,
+        TextSize::Heading,
+        TextSize::Title,
+        TextSize::Large,
     ];
 
-    for (button, rect) in arms {
-        if look.is_lit(button) {
-            canvas.rounded_rect_fill(rect, u * 0.025, wear.accent, 1.0);
-        }
-    }
+    let away = |size: TextSize| (measure.letters(size).capital - capital).abs();
 
-    canvas.circle_fill(dx, dy, u * 0.04, wear.ground, 0.55);
-}
-
-#[derive(Clone, Copy)]
-struct StickLook {
-    shown: StickPoint,
-    raw: StickPoint,
-    is_clicked: bool,
-}
-
-fn draw_stick(
-    canvas: &mut Canvas,
-    (sx, sy): (f32, f32),
-    u: f32,
-    StickLook {
-        shown: pos,
-        raw,
-        is_clicked: clicked,
-    }: StickLook,
-    wear: Wear,
-) {
-    let well_fill = wear.ground;
-    let cap_fill = wear.lifted;
-    let cap_stroke = mixed(wear.line, wear.faint, 0.45);
-    let well_r = u * 0.255;
-    let cap_r = u * 0.165;
-
-    let travel = well_r - cap_r * 0.55;
-
-    canvas.circle_fill(sx, sy, well_r, well_fill, 1.0);
-    canvas.circle_stroke(sx, sy, well_r, 1.2, wear.line, 1.0);
-
-    let moved = pos.x.hypot(pos.y) > 0.02 || clicked;
-    let raw_differs = (pos.x - raw.x).hypot(pos.y - raw.y) > 0.06;
-
-    if raw_differs {
-        let rx = sx + raw.x.clamp(-1.0, 1.0) * travel;
-        let ry = sy + raw.y.clamp(-1.0, 1.0) * travel;
-
-        canvas.circle_stroke(rx, ry, cap_r * 0.6, 1.1, wear.faint, 0.5);
-    }
-
-    let kx = sx + pos.x.clamp(-1.0, 1.0) * travel;
-    let ky = sy + pos.y.clamp(-1.0, 1.0) * travel;
-    let fill = if clicked {
-        wear.accent
-    } else if moved {
-        mixed(cap_fill, wear.accent, 0.28)
-    } else {
-        cap_fill
-    };
-    let ring = if clicked || moved {
-        wear.accent
-    } else {
-        cap_stroke
-    };
-
-    canvas.circle_fill(kx, ky, cap_r, fill, 1.0);
-    canvas.circle_stroke(kx, ky, cap_r, if moved { 1.8 } else { 1.2 }, ring, 1.0);
-    canvas.circle_stroke(
-        kx,
-        ky,
-        cap_r * 0.58,
-        1.0,
-        if clicked { wear.on_accent } else { wear.line },
-        0.7,
-    );
-}
-
-fn draw_ps_glyph(canvas: &mut Canvas, cx: f32, cy: f32, r: f32, glyph: FaceGlyph, ink: Rgb) {
-    let thick = (r * 0.28).max(1.3);
-
-    match glyph {
-        FaceGlyph::Cross => {
-            let d = r * 0.78;
-
-            canvas.segment((cx - d, cy - d), (cx + d, cy + d), thick, ink, 1.0);
-            canvas.segment((cx + d, cy - d), (cx - d, cy + d), thick, ink, 1.0);
-        }
-
-        FaceGlyph::Circle => {
-            canvas.circle_stroke(cx, cy, r * 0.85, thick, ink, 1.0);
-        }
-
-        FaceGlyph::Square => {
-            let d = r * 0.76;
-
-            canvas.rounded_rect_stroke(
-                Rect::new(cx - d, cy - d, d * 2.0, d * 2.0),
-                1.0,
-                thick,
-                ink,
-                1.0,
-            );
-        }
-
-        FaceGlyph::Triangle => {
-            let top = (cx, cy - r * 0.88);
-            let bl = (cx - r * 0.84, cy + r * 0.68);
-            let br = (cx + r * 0.84, cy + r * 0.68);
-
-            canvas.segment(top, bl, thick, ink, 1.0);
-            canvas.segment(bl, br, thick, ink, 1.0);
-            canvas.segment(br, top, thick, ink, 1.0);
-        }
-
-        _ => {}
-    }
+    SIZES
+        .into_iter()
+        .min_by(|one, other| away(*one).total_cmp(&away(*other)))
+        .unwrap_or_default()
 }
 
 pub fn draw_stick_plot(look: &StickPlotLook, rect: Rect, kept: &KeptStick, on: &mut Sketch<'_>) {
@@ -1217,70 +764,417 @@ impl Canvas {
             }
         }
     }
+}
 
-    fn controller_body(&mut self, cx: f32, cy: f32, u: f32, fill: Rgb, stroke: Rgb) {
-        let x0 = (cx - u * 1.65).floor().max(0.0) as usize;
-        let x1 = (cx + u * 1.65).ceil().min(self.width as f32) as usize;
-        let y0 = (cy - u * 0.85).floor().max(0.0) as usize;
-        let y1 = (cy + u * 1.15).ceil().min(self.height as f32) as usize;
+#[cfg(test)]
+mod tests {
+    use vde_config::Text;
+    use vde_pads::StickState;
+    use vde_theme::{Appearance, Theme};
+    use vde_toolkit::widgets::Shape;
 
-        for y in y0..y1 {
-            let ny = (y as f32 + 0.5 - cy) / u;
+    use super::*;
 
-            for x in x0..x1 {
-                let nx = (x as f32 + 0.5 - cx).abs() / u;
-                let d = sdf_controller(nx, ny) * u;
-                let fill_cov = (0.5 - d).clamp(0.0, 1.0);
+    const PLACE: Rect = Rect::new(0.0, 0.0, 700.0, 224.0);
+    const SMALL_PLACE: Rect = Rect::new(0.0, 0.0, 278.0, 132.0);
+    const KINDS: [Kind; 4] = [Kind::PlayStation, Kind::Xbox, Kind::Nintendo, Kind::Other];
 
-                if fill_cov > 0.0 {
-                    self.blend(x, y, fill, fill_cov);
+    struct Lit {
+        size: Size,
+        spots: Vec<(i32, i32)>,
+    }
+
+    impl Lit {
+        fn middle(&self) -> (f32, f32) {
+            let count = self.spots.len() as f32;
+            let (x, y) = self.spots.iter().fold((0.0, 0.0), |(x, y), spot| {
+                (x + spot.0 as f32, y + spot.1 as f32)
+            });
+
+            (x / count, y / count)
+        }
+
+        fn rows(&self) -> (i32, i32) {
+            let rows = self.spots.iter().map(|(_, y)| *y);
+
+            (rows.clone().min().unwrap(), rows.max().unwrap())
+        }
+    }
+
+    fn measure() -> Measure {
+        Measure::like(1.0, 8.0, 17.0)
+    }
+
+    fn wear(appearance: Appearance) -> Wear {
+        Wear::of(Theme::of(appearance))
+    }
+
+    fn pressed(button: GamepadButton) -> PadState {
+        PadState {
+            buttons: [button].into(),
+            ..PadState::default()
+        }
+    }
+
+    fn pulled(share: f32) -> PadState {
+        PadState {
+            right_trigger: TriggerState {
+                raw: share,
+                calibrated: share,
+                ..TriggerState::default()
+            },
+            ..PadState::default()
+        }
+    }
+
+    fn pushed(x: f32, y: f32) -> PadState {
+        PadState {
+            left_stick: StickState {
+                calibrated: StickPoint { x, y },
+                ..StickState::default()
+            },
+            ..PadState::default()
+        }
+    }
+
+    fn look_of(kind: Kind, state: &PadState) -> PadLook {
+        PadLook::from_state(kind, kind.face_labels(), state, None, false)
+    }
+
+    fn shapes_of(look: &PadLook, place: Rect, kept: &KeptPad, wear: &Wear) -> Vec<Shape> {
+        let measure = measure();
+        let mut on = Sketch::new(wear, &measure);
+
+        draw_pad(look, place, kept, &mut on);
+        on.shapes
+    }
+
+    fn picture_of(look: &PadLook, place: Rect, kept: &KeptPad, wear: &Wear) -> Picture {
+        shapes_of(look, place, kept, wear)
+            .into_iter()
+            .find_map(|shape| match shape {
+                Shape::Picture { picture, .. } => Some(picture),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    fn words_of(look: &PadLook, place: Rect) -> Vec<String> {
+        shapes_of(look, place, &KeptPad::default(), &wear(Appearance::Dark))
+            .into_iter()
+            .filter_map(|shape| match shape {
+                Shape::Text { text, .. } => Some(text.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn lit_in(look: &PadLook, place: Rect, appearance: Appearance) -> Lit {
+        let wear = wear(appearance);
+
+        let laid = look.laid(place, &measure());
+        let drawn = look.seen(laid, &wear).drawn();
+
+        let side = laid.size.width.max(laid.size.height).unsigned_abs();
+        let pixels = decoded(drawn.as_bytes(), side).unwrap();
+
+        assert_eq!(pixels.size, laid.size);
+
+        let accent = [wear.accent.blue, wear.accent.green, wear.accent.red, 255];
+        let wide = pixels.size.width;
+
+        let spots = (0..)
+            .zip(pixels.bytes.as_chunks::<4>().0)
+            .filter(|(_, pixel)| **pixel == accent)
+            .map(|(place, _)| (place % wide, place / wide))
+            .collect();
+
+        Lit {
+            size: pixels.size,
+            spots,
+        }
+    }
+
+    #[test]
+    fn every_button_lights_a_place_of_its_own_on_every_controller() {
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            for kind in KINDS {
+                let rest = lit_in(&look_of(kind, &PadState::default()), PLACE, appearance);
+
+                assert!(rest.spots.is_empty(), "{kind:?}");
+
+                let mut places: Vec<(GamepadButton, (f32, f32))> = Vec::new();
+
+                for button in GamepadButton::ALL {
+                    let is_a_trigger = matches!(
+                        button,
+                        GamepadButton::LeftTrigger | GamepadButton::RightTrigger
+                    );
+
+                    if !is_drawn(button, kind) && !is_a_trigger {
+                        continue;
+                    }
+
+                    let lit = lit_in(&look_of(kind, &pressed(button)), PLACE, appearance);
+
+                    assert!(lit.spots.len() > 10, "{kind:?} {button:?}");
+
+                    let (x, y) = lit.middle();
+
+                    for (other, (other_x, other_y)) in &places {
+                        assert!(
+                            (x - other_x).hypot(y - other_y) > 10.0,
+                            "{kind:?}: {button:?} and {other:?}"
+                        );
+                    }
+
+                    places.push((button, (x, y)));
                 }
 
-                let stroke_cov = (0.5 - (d.abs() - 0.8)).clamp(0.0, 1.0);
+                assert!(places.len() >= 18, "{kind:?}");
+            }
+        }
+    }
 
-                if stroke_cov > 0.0 {
-                    self.blend(x, y, stroke, stroke_cov);
+    #[test]
+    fn a_pulled_trigger_fills_from_below_as_far_as_it_is_pulled() {
+        for kind in KINDS {
+            let (top, bottom) =
+                lit_in(&look_of(kind, &pulled(1.0)), PLACE, Appearance::Dark).rows();
+
+            for share in [0.1, 0.25, 0.6, 0.9] {
+                let lit = lit_in(&look_of(kind, &pulled(share)), PLACE, Appearance::Dark);
+                let (from, to) = lit.rows();
+
+                let filled = (to - from) as f32 / (bottom - top) as f32;
+
+                assert_eq!(to, bottom, "{kind:?} {share}");
+                assert!((filled - share).abs() < 0.04, "{kind:?} {share}: {filled}");
+                assert!(lit.middle().0 > lit.size.width as f32 / 2.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_trigger_that_is_only_a_button_or_is_being_set_is_full() {
+        let whole = lit_in(
+            &look_of(Kind::Nintendo, &pulled(1.0)),
+            PLACE,
+            Appearance::Dark,
+        );
+        let as_a_button = lit_in(
+            &look_of(Kind::Nintendo, &pressed(GamepadButton::RightTrigger)),
+            PLACE,
+            Appearance::Dark,
+        );
+        let marked = PadLook::from_state(
+            Kind::Nintendo,
+            Kind::Nintendo.face_labels(),
+            &PadState::default(),
+            Some(GamepadButton::RightTrigger),
+            false,
+        );
+
+        assert_eq!(as_a_button.spots, whole.spots);
+        assert_eq!(lit_in(&marked, PLACE, Appearance::Dark).spots, whole.spots);
+
+        let barely = PadState {
+            buttons: [GamepadButton::RightTrigger].into(),
+            ..pulled(0.1)
+        };
+        let barely = lit_in(
+            &look_of(Kind::PlayStation, &barely),
+            PLACE,
+            Appearance::Dark,
+        );
+
+        assert!(barely.spots.len() < whole.spots.len() / 4);
+    }
+
+    #[test]
+    fn a_stick_goes_five_units_the_way_it_is_pushed_and_no_farther_in_a_corner() {
+        for kind in KINDS {
+            let laid = look_of(kind, &PadState::default()).laid(PLACE, &measure());
+            let still = lit_in(
+                &look_of(kind, &pressed(GamepadButton::LeftStick)),
+                PLACE,
+                Appearance::Dark,
+            )
+            .middle();
+            let moved = |x: f32, y: f32| {
+                let state = PadState {
+                    buttons: [GamepadButton::LeftStick].into(),
+                    ..pushed(x, y)
+                };
+                let lit = lit_in(&look_of(kind, &state), PLACE, Appearance::Dark).middle();
+
+                (lit.0 - still.0, lit.1 - still.1)
+            };
+            let farthest = 5.0 * laid.scale;
+
+            for (pushed, wanted) in [
+                ((1.0, 0.0), (farthest, 0.0)),
+                ((-0.5, 0.0), (-farthest / 2.0, 0.0)),
+                ((0.0, 1.0), (0.0, farthest)),
+                (
+                    (1.0, -1.0),
+                    (farthest / 2.0_f32.sqrt(), -farthest / 2.0_f32.sqrt()),
+                ),
+            ] {
+                let went = moved(pushed.0, pushed.1);
+
+                assert!(
+                    (went.0 - wanted.0).hypot(went.1 - wanted.1) < 0.5,
+                    "{kind:?} {pushed:?}: {went:?}, not {wanted:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_picture_is_made_only_when_something_in_it_changes() {
+        let (dark, light) = (wear(Appearance::Dark), wear(Appearance::Light));
+        let kept = KeptPad::default();
+        let drawn = |state: &PadState, wear: &Wear| {
+            picture_of(&look_of(Kind::Xbox, state), PLACE, &kept, wear)
+        };
+
+        let rest = drawn(&PadState::default(), &dark);
+
+        for unseen in [
+            PadState::default(),
+            pressed(GamepadButton::Paddle1),
+            pressed(GamepadButton::Touchpad),
+            pushed(0.004, -0.004),
+            pulled(0.005),
+        ] {
+            assert_eq!(drawn(&unseen, &dark), rest, "{unseen:?}");
+        }
+
+        for seen in [
+            pressed(GamepadButton::South),
+            pushed(0.1, 0.0),
+            pulled(0.1),
+            pulled(0.12),
+        ] {
+            let before = drawn(&PadState::default(), &dark);
+
+            assert_ne!(drawn(&seen, &dark), before, "{seen:?}");
+        }
+
+        let before = drawn(&PadState::default(), &dark);
+
+        assert_ne!(drawn(&PadState::default(), &light), before);
+    }
+
+    #[test]
+    fn the_names_and_letters_are_those_of_the_controller() {
+        for (kind, letters, names) in [
+            (
+                Kind::PlayStation,
+                "",
+                ["L2", "0 %", "R2", "60 %", "L1", "R1"],
+            ),
+            (Kind::Xbox, "YBAX", ["LT", "0 %", "RT", "60 %", "LB", "RB"]),
+            (
+                Kind::Nintendo,
+                "XABY",
+                ["ZL", "0 %", "ZR", "60 %", "L", "R"],
+            ),
+            (Kind::Other, "NESW", ["LT", "0 %", "RT", "60 %", "LB", "RB"]),
+        ] {
+            let look = look_of(kind, &pulled(0.6));
+            let small = PadLook {
+                is_small: true,
+                ..look.clone()
+            };
+            let letters: Vec<String> = letters.chars().map(String::from).collect();
+            let names = names.map(str::to_owned);
+
+            assert_eq!(words_of(&look, PLACE), [&letters[..], &names].concat());
+            assert_eq!(words_of(&small, SMALL_PLACE), letters);
+        }
+    }
+
+    #[test]
+    fn a_controller_and_its_names_stay_within_any_place_they_are_given() {
+        for kind in KINDS {
+            for (is_small, wide, tall) in [
+                (false, 700.0, 224.0),
+                (false, 440.0, 160.0),
+                (false, 340.0, 160.0),
+                (true, 278.0, 132.0),
+                (true, 200.0, 132.0),
+            ] {
+                let place = Rect::new(7.0, 9.0, wide, tall);
+                let look = PadLook {
+                    is_small,
+                    ..look_of(kind, &pulled(1.0))
+                };
+
+                let drawn = look.laid(place, &measure()).within(place);
+
+                assert!(drawn.x >= place.x - 1.0, "{kind:?} {wide}");
+                assert!(drawn.y >= place.y - 1.0, "{kind:?} {tall}");
+                assert!(drawn.right() <= place.right() + 1.0, "{kind:?} {wide}");
+                assert!(drawn.bottom() <= place.bottom() + 1.0, "{kind:?} {tall}");
+
+                let wear = wear(Appearance::Dark);
+
+                for shape in shapes_of(&look, place, &KeptPad::default(), &wear) {
+                    let Shape::Text {
+                        x,
+                        text,
+                        size,
+                        is_bold,
+                        ..
+                    } = shape
+                    else {
+                        continue;
+                    };
+
+                    let right = x + measure().width_as(size, is_bold, &text);
+
+                    assert!(x >= place.x - 1.0, "{kind:?} {wide}: {text:?}");
+                    assert!(right <= place.right() + 1.0, "{kind:?} {wide}: {text:?}");
                 }
             }
         }
     }
-}
 
-fn sdf_controller(nx: f32, ny: f32) -> f32 {
-    let center_box = sdf_rounded_box(nx, ny + 0.14, 0.92, 0.44, 0.28);
-    let shoulder = ((nx - 0.84).hypot(ny + 0.14)) - 0.54;
-    let grip = sdf_capsule(nx, ny, (0.94, 0.08), (1.18, 0.68), 0.30);
+    #[test]
+    fn letters_fit_on_their_buttons_however_large_the_text_is() {
+        for text in [1.0, 1.5, Text::LARGEST as f32] {
+            let measure = Measure::like(1.0, 8.0 * text, 17.0 * text);
 
-    let body = smooth_min(smooth_min(center_box, shoulder, 0.16), grip, 0.20);
-    let bottom_cut = -((nx).hypot(ny - 0.96) - 0.52);
+            for face in [16.0, 21.0, 27.0] {
+                let size = nearest_size(face * CAPITAL_BY_A_FACE, &measure);
 
-    smooth_max(body, bottom_cut, 0.12)
-}
+                assert!(
+                    measure.letters(size).capital <= face * 0.7,
+                    "{text} {face}: {size:?}"
+                );
+            }
+        }
+    }
 
-fn sdf_rounded_box(px: f32, py: f32, bx: f32, by: f32, r: f32) -> f32 {
-    let qx = px.abs() - (bx - r);
-    let qy = py.abs() - (by - r);
+    #[test]
+    fn a_place_too_small_for_a_controller_is_left_empty() {
+        let look = look_of(Kind::Xbox, &PadState::default());
 
-    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
-}
+        for place in [
+            Rect::new(0.0, 0.0, 0.0, 0.0),
+            Rect::new(0.0, 0.0, 30.0, 224.0),
+            Rect::new(0.0, 0.0, 700.0, 1.0),
+        ] {
+            let shapes = shapes_of(&look, place, &KeptPad::default(), &wear(Appearance::Dark));
 
-fn sdf_capsule(px: f32, py: f32, a: (f32, f32), b: (f32, f32), r: f32) -> f32 {
-    let pax = px - a.0;
-    let pay = py - a.1;
-    let bax = b.0 - a.0;
-    let bay = b.1 - a.1;
-
-    let h = ((pax * bax + pay * bay) / (bax * bax + bay * bay)).clamp(0.0, 1.0);
-
-    (pax - bax * h).hypot(pay - bay * h) - r
-}
-
-fn smooth_min(a: f32, b: f32, k: f32) -> f32 {
-    let h = (k - (a - b).abs()).max(0.0) / k;
-
-    a.min(b) - h * h * k * 0.25
-}
-
-fn smooth_max(a: f32, b: f32, k: f32) -> f32 {
-    -smooth_min(-a, -b, k)
+            assert!(
+                !shapes
+                    .iter()
+                    .any(|shape| matches!(shape, Shape::Picture { .. })),
+                "{place:?}"
+            );
+        }
+    }
 }

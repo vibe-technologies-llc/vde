@@ -1,14 +1,14 @@
-use std::{rc::Rc, sync::Arc};
+use std::sync::Arc;
 
 use vde_faces::Kind;
 use vde_toolkit::{
-    Area, Element, Ground, Room as Padding, Setting, Typing, Way, Wide,
+    Area, Element, Ground, Room as Padding, Setting, Way, Wide,
     widgets::{Icon, Ink, Rect, Sample, Shape, SharedText, Size, Tint},
 };
 
 use super::{View, drawn, family_file_for_drawing, kind_icon};
 use crate::{
-    app::{FontsApp, Message, SEARCH_KEY},
+    app::{FontsApp, Message},
     filter::SidePage,
     words,
 };
@@ -18,7 +18,7 @@ pub const FOLDED: f32 = 52.0;
 const ROW: f32 = 34.0;
 const AROUND: f32 = 10.0;
 const NAV_SIGN: f32 = 18.0;
-const SEARCH_SIGN: f32 = 16.0;
+const FILTERS_SIGN: f32 = 16.0;
 
 pub fn full(app: &FontsApp, wide: Option<f32>) -> View {
     let mut items = Vec::new();
@@ -82,21 +82,7 @@ pub fn full(app: &FontsApp, wide: Option<f32>) -> View {
         items.push(features_row(app));
     }
 
-    let search = Element::Typing(Typing {
-        key: SEARCH_KEY.to_owned(),
-        text: app.filters.query.clone(),
-        unless_typed: words::search_fonts().to_owned(),
-        icon: Some(Icon::Search),
-        takes_the_keys: app.is_unfolded,
-        is_wide: true,
-        selects: None,
-        typed: Rc::new(Message::SearchedFonts),
-        entered: app.is_unfolded.then_some(Message::ShowsWhatIsFound),
-    });
-
     let all = vec![
-        search,
-        Element::gap(8.0),
         Element::with_one_mark(
             "fonts-side",
             Element::scrolled("side", Element::Several(Way::Close, items)),
@@ -116,15 +102,21 @@ pub fn full(app: &FontsApp, wide: Option<f32>) -> View {
 
 pub fn rail(app: &FontsApp) -> View {
     let share = app.text_share();
-    let search = Area {
+    let filters = Area {
         around: (0.0, 0.0),
         least: ROW * share,
-        means: Some(Message::Seeks),
-        told: Some(words::search_fonts().to_owned()),
+        means: Some(Message::Unfolds),
+        told: Some(words::show_only().to_owned()),
         ..Area::of(
-            "rail-search",
+            "rail-filters",
             drawn(ROW * share, |rect, on| {
-                on.icon_within(rect, SEARCH_SIGN, Icon::Search, on.wear.faint, on.wear.bar);
+                on.icon_within(
+                    rect,
+                    FILTERS_SIGN,
+                    Icon::Sliders,
+                    on.wear.faint,
+                    on.wear.bar,
+                );
             }),
         )
     };
@@ -179,7 +171,7 @@ pub fn rail(app: &FontsApp) -> View {
         ..Area::of(
             "side-ground",
             Element::stacked(vec![
-                search.into(),
+                filters.into(),
                 Element::gap(2.0),
                 Element::with_one_mark(
                     "fonts-side",
@@ -214,7 +206,7 @@ fn nav_row(
         };
         let behind = on.wear.bar;
         let side = on.of(NAV_SIGN);
-        let between = on.of(12.0);
+        let between = on.of(10.0);
 
         on.icon(
             Rect::new(
@@ -237,11 +229,11 @@ fn nav_row(
 
         let name_w = (rect.right() - left - count_w - on.of(8.0)).max(0.0);
 
-        on.left(
-            Rect::new(left, rect.y, name_w, rect.height),
-            &text,
-            Ink::of(ink, behind),
-        );
+        let name_rect = Rect::new(left, rect.y, name_w, rect.height);
+        let name_ink = Ink::of(ink, behind);
+
+        on.left(name_rect, &text, name_ink);
+        on.tell_if_cut(name_rect, &text, name_ink);
         on.right(
             Rect::new(rect.right() - count_w, rect.y, count_w, rect.height),
             &count_text,
@@ -249,14 +241,16 @@ fn nav_row(
         );
     });
 
-    Area {
+    let row: View = Area {
         around: (11.0, 0.0),
         least: ROW * share,
         is_chosen,
         means: Some(Message::SelectPage(page)),
         ..Area::of(format!("side-{}", page.key()), inner)
     }
-    .into()
+    .into();
+
+    row.called(format!("{label}, {count}"))
 }
 
 fn kind_row(app: &FontsApp, kind: Kind, highlight: bool) -> View {
@@ -290,7 +284,7 @@ fn kind_row(app: &FontsApp, kind: Kind, highlight: bool) -> View {
         };
         let behind = on.wear.bar;
         let side = on.of(NAV_SIGN);
-        let between = on.of(12.0);
+        let between = on.of(10.0);
         let sign_rect = Rect::new(
             rect.x,
             rect.y + ((rect.height - side) / 2.0).round(),
@@ -326,11 +320,11 @@ fn kind_row(app: &FontsApp, kind: Kind, highlight: bool) -> View {
 
         let name_w = (rect.right() - left - count_w - on.of(8.0)).max(0.0);
 
-        on.left(
-            Rect::new(left, rect.y, name_w, rect.height),
-            &label,
-            Ink::of(ink, behind),
-        );
+        let name_rect = Rect::new(left, rect.y, name_w, rect.height);
+        let name_ink = Ink::of(ink, behind);
+
+        on.left(name_rect, &label, name_ink);
+        on.tell_if_cut(name_rect, &label, name_ink);
         on.right(
             Rect::new(rect.right() - count_w, rect.y, count_w, rect.height),
             &count_text,
@@ -338,14 +332,18 @@ fn kind_row(app: &FontsApp, kind: Kind, highlight: bool) -> View {
         );
     });
 
-    Area {
+    let count = app.kind_count(kind);
+    let label_for_name = kind.label();
+    let row: View = Area {
         around: (11.0, 0.0),
         least: ROW * share,
         is_chosen,
         means: Some(Message::SelectPage(page)),
         ..Area::of(format!("side-{}", page.key()), inner)
     }
-    .into()
+    .into();
+
+    row.called(format!("{label_for_name}, {count}"))
 }
 
 fn rail_row(app: &FontsApp, page: SidePage, icon: Icon, label: &str) -> View {
@@ -505,21 +503,22 @@ fn install_foot(app: &FontsApp, is_rail: bool) -> View {
             behind,
         );
 
-        let left = rect.x + side + on.of(12.0);
+        let left = rect.x + side + on.of(10.0);
+        let label_rect = Rect::new(left, rect.y, (rect.right() - left).max(0.0), rect.height);
+        let label_ink = Ink::of(on.wear.text, behind);
 
-        on.left(
-            Rect::new(left, rect.y, (rect.right() - left).max(0.0), rect.height),
-            &label,
-            Ink::of(on.wear.text, behind),
-        );
+        on.left(label_rect, &label, label_ink);
+        on.tell_if_cut(label_rect, &label, label_ink);
     });
 
-    Area {
+    let row: View = Area {
         around: if is_rail { (0.0, 0.0) } else { (11.0, 0.0) },
         least: ROW * share,
         means: Some(Message::ChooseToInstall),
         told: is_rail.then(|| words::install_fonts_ellipsis().to_owned()),
         ..Area::of("side-install", inner)
     }
-    .into()
+    .into();
+
+    row.called(words::install_fonts_ellipsis())
 }

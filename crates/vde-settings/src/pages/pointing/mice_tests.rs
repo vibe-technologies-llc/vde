@@ -107,7 +107,7 @@ fn no_mice_shows_nothing_above_pointer_settings() {
     let text = window.reads();
 
     assert!(text.contains("Pointer speed"), "{text}");
-    assert!(text.contains("Touchpad"), "{text}");
+    assert!(!text.contains("Touchpad"), "{text}");
     assert!(!text.contains("Active step"), "{text}");
     assert!(!text.contains("Report rate"), "{text}");
     assert!(!text.contains("cannot be asked for DPI"), "{text}");

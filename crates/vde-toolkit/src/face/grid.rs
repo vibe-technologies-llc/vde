@@ -20,6 +20,7 @@ const DRAGS_EVERY: Duration = Duration::from_millis(30);
 const FIRST_STEP: Duration = Duration::from_millis(8);
 
 struct Held<M> {
+    takes_the_keys: bool,
     takes_the_pointer: bool,
     follows_the_pointer: bool,
     glides: bool,
@@ -42,6 +43,7 @@ impl<A: App> Face<A> {
         self.view_in_use().each_grid(&mut |grid| {
             if named(("grid", grid.key)) == who {
                 found = Some(Held {
+                    takes_the_keys: grid.takes_the_keys,
                     takes_the_pointer: grid.takes_the_pointer,
                     follows_the_pointer: grid.follows_the_pointer,
                     glides: grid.glides,
@@ -93,7 +95,10 @@ impl<A: App> Face<A> {
         let who = self.focused?;
         let is_covered = self.is_covered() || self.over.is_some() || self.striking.is_some();
 
-        (!is_covered && matches!(self.deed(who), Some(Deed::Cells))).then_some(who)
+        (!is_covered
+            && matches!(self.deed(who), Some(Deed::Cells))
+            && self.grid_of(who).is_some_and(|grid| grid.takes_the_keys))
+        .then_some(who)
     }
 
     pub(super) fn type_into_the_cells(&mut self, event: &KeyEvent, now: Instant) -> bool {

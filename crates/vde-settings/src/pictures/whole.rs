@@ -8,8 +8,8 @@ use std::{
 };
 
 use vde_config::{
-    Easing, Hours, InACorner, Movement, OnDesktop, Page, Power, Rule, Ruled, Settings, Strangers,
-    Turns, Typing, When,
+    Easing, Hours, InACorner, Motion, Movement, OnDesktop, Page, Power, Rule, Ruled, Settings,
+    Strangers, Turns, Typing, When,
 };
 use vde_connections::network::Asked as AskedOfTheNetwork;
 use vde_core::Picture;
@@ -24,7 +24,12 @@ use vde_status::{
     TimeAndDate, Tunnel, Way,
 };
 use vde_theme::Appearance;
-use vde_toolkit::{Desk, Element, Offscreen, Setting, render::Renderer, widgets::Measure};
+use vde_toolkit::{
+    Desk, Element, Film, Offscreen, Setting,
+    render::Renderer,
+    wayland::Pointed,
+    widgets::{Measure, Shape},
+};
 
 use super::{
     Drawing, INTO, a_device, a_tunnel, display, remembered, square, the_headset, tuned, used,
@@ -449,6 +454,7 @@ pub fn known(settings: &Settings) -> SettingsApp {
             PROGRAMS.map(|(id, ..)| program(id)).to_vec(),
         ),
         plugged_in: vec![
+            plugged("Meridian Touchpad", InputKind::Touchpad),
             plugged("Meridian Medium Pen", InputKind::PenTablet),
             plugged("Meridian Touch", InputKind::Touchscreen),
         ],
@@ -682,7 +688,7 @@ fn all_that_is_found() -> BTreeSet<String> {
 
 #[test]
 fn every_setting_of_the_pages_before_is_still_found() {
-    const MOVED: [(&str, &str); 20] = [
+    const MOVED: [(&str, &str); 21] = [
         (
             "Animations|Menus and search|Opening and closing",
             "Animations|Customize|Opening",
@@ -735,6 +741,10 @@ fn every_setting_of_the_pages_before_is_still_found() {
         (
             "Printers|Nearby printers|Looking for printers…",
             "Printers|Nearby printers|Add by address",
+        ),
+        (
+            "Power and lock|Screen and sleep|Turn off screen",
+            "Power and lock|Screen and sleep|Turn off screen when plugged in",
         ),
     ];
     const ONLY_TOLD: [&str; 3] = [
@@ -853,6 +863,74 @@ fn no_row_leaves_its_place_while_something_is_switched() {
 }
 
 #[test]
+fn nothing_on_a_page_stays_behind_while_it_is_scrolled() {
+    const DOWN: f64 = 57.0;
+
+    let drawn = |shapes: &[Shape]| -> Vec<Shape> {
+        shapes
+            .iter()
+            .filter(|shape| !matches!(shape, Shape::Fill { .. } | Shape::ClipTo(_)))
+            .cloned()
+            .map(|mut shape| {
+                if let Shape::Picture { opacity, .. } = &mut shape {
+                    *opacity = 1.0;
+                }
+
+                shape
+            })
+            .collect()
+    };
+    let settings = with_everything_on();
+    let mut whole = Whole::of(&settings, Measure::like(1.0, 8.0, 17.0), (1060, 500));
+    let mut film = Film::of(&Motion::default());
+    let mut scrolled = BTreeSet::new();
+    let mut lag = BTreeSet::new();
+
+    whole.window.points(Pointed::Moved { x: 252.0, y: 400.0 });
+
+    for page in Page::all() {
+        whole.turns(page);
+
+        let parts = super::Part::of(page, &whole.window.app().0);
+        let scenes: Vec<Option<super::Part>> = if parts.is_empty() {
+            vec![None]
+        } else {
+            parts.into_iter().map(Some).collect()
+        };
+
+        for part in scenes {
+            if let Some(part) = part {
+                whole.window.says(Message::Part(part));
+            }
+
+            whole.window.rests(&mut film);
+
+            let (before, _) = whole.window.goes_on(&mut film, Duration::ZERO);
+
+            whole.window.points(Pointed::Scrolled {
+                across: 0.0,
+                down: DOWN,
+                is_smooth: true,
+            });
+
+            let (first, _) = whole.window.goes_on(&mut film, Duration::ZERO);
+            let (last, _) = whole.window.goes_on(&mut film, Duration::from_secs(1));
+
+            if before != last {
+                scrolled.insert(page.id());
+            }
+
+            if drawn(&first) != drawn(&last) {
+                lag.insert(page.id());
+            }
+        }
+    }
+
+    assert!(scrolled.len() > 15, "{scrolled:?}");
+    assert!(lag.is_empty(), "{lag:?}");
+}
+
+#[test]
 #[ignore = "writes down what the search can find"]
 fn what_can_be_found_is_listed() {
     let listed: Vec<String> = all_that_is_found().into_iter().collect();
@@ -884,6 +962,8 @@ fn every_page_of_a_whole_computer_is_drawn() {
         ("light", Appearance::Light, 1060, 1.0),
         ("narrow", Appearance::Dark, 640, 1.0),
         ("large", Appearance::Dark, 1060, 1.5),
+        ("drawn-satin", Appearance::Dark, 1060, 1.0),
+        ("drawn-satin-light", Appearance::Light, 1060, 1.0),
     ] {
         if !looks.is_empty() && !looks.split(',').any(|one| one == look) {
             continue;
@@ -894,6 +974,10 @@ fn every_page_of_a_whole_computer_is_drawn() {
             as_it_is_drawn(appearance)
         } else {
             settings_of(appearance, text)
+        };
+        let settings = Settings {
+            is_satin: look.contains("satin"),
+            ..settings
         };
         let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
 
@@ -1060,4 +1144,120 @@ fn what_the_first_picture_and_a_change_of_page_cost() {
         "all pages: laid median {usual:?}, most {:?}",
         all.last().unwrap()
     );
+}
+
+#[test]
+#[ignore]
+fn draw_the_four_drawn_settings() {
+    use std::path::PathBuf;
+
+    use crate::pages::parts::Part;
+
+    let out = env::var("VDE_DRAWN_SETTINGS_OUT").expect("set VDE_DRAWN_SETTINGS_OUT");
+    let out = Path::new(&out);
+
+    fs::create_dir_all(out).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let variants = [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("dark-large", Appearance::Dark, vde_config::Text::LARGEST),
+    ];
+    let places = [
+        ("title-bars", Page::Windows, Some(Part::TitleBars)),
+        ("rest", Page::Rest, None),
+        ("notifications", Page::Notifications, None),
+        ("recordings", Page::Pictures, Some(Part::ScreenRecording)),
+    ];
+
+    for (variant, appearance, text_size) in variants {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size = text_size;
+        settings.rest.darkens_after = 10;
+        settings.rest.darkens_after_on_battery = Some(5);
+        settings.notifications.quiet_hours.is_on = true;
+        settings.captures.recordings = Some(PathBuf::from("/home/user/Videos/Captures"));
+
+        let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+
+        for (name, page, part) in places {
+            let mut app = known(&settings);
+
+            app.has_a_battery = true;
+            app.page = page;
+
+            if let Some(part) = part {
+                app.parts.choose(part);
+            }
+
+            let mut window = Offscreen::of(Drawing(app), &settings, measure.clone());
+
+            window.is_sized(1060, 860);
+
+            let pixels = window.pictured(&renderer).unwrap();
+            let path = out.join(format!("{name}-{variant}.png"));
+
+            write_a_png(&pixels, File::create(&path).unwrap()).unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore = "draws pictures to look at"]
+fn the_list_of_apps_is_drawn() {
+    const LOOKS: [(&str, Appearance, &str); 3] = [
+        ("dark", Appearance::Dark, ""),
+        ("light", Appearance::Light, ""),
+        ("sought", Appearance::Dark, "f"),
+    ];
+    const KINDS: [vde_programs::Group; 5] = [
+        vde_programs::Group::Internet,
+        vde_programs::Group::Office,
+        vde_programs::Group::Media,
+        vde_programs::Group::Building,
+        vde_programs::Group::Tools,
+    ];
+
+    let into = Path::new(INTO).join("whole");
+
+    fs::create_dir_all(&into).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (look, appearance, sought) in LOOKS {
+        let settings = as_it_is_drawn(appearance);
+        let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+
+        let mut whole = Whole::of(&settings, measure, (1060, 1400));
+
+        whole.turns(Page::Start);
+
+        for (place, app) in whole
+            .window
+            .app_mut()
+            .0
+            .shortcuts
+            .programs
+            .iter_mut()
+            .enumerate()
+        {
+            app.group = KINDS[place % KINDS.len()];
+        }
+
+        whole.window.raises_what_opens();
+        whole.window.raises(crate::pages::start::PROGRAM);
+        whole.window.says(Message::SeekInTheLeaf(sought.to_owned()));
+        thread::sleep(Duration::from_millis(400));
+
+        let list = whole.window.pictured_raised(&renderer).unwrap().unwrap();
+
+        let path = into.join(format!("apps-{look}.png"));
+
+        write_a_png(&list, File::create(path).unwrap()).unwrap();
+    }
 }

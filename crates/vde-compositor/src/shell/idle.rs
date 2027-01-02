@@ -41,6 +41,9 @@ struct PowerControl {
 #[derive(Debug, Default)]
 pub struct Idle {
     pub rests_after: Option<Duration>,
+    pub rests_after_on_battery: Option<Duration>,
+    on_battery: bool,
+    power_changed_at: Option<Duration>,
     last_input: Option<Duration>,
     kept_awake: Option<Duration>,
     is_kept_awake: bool,
@@ -67,23 +70,31 @@ impl Idle {
 
     fn rests_from(&self, is_locked: bool) -> Option<Duration> {
         const ONCE_LOCKED: Duration = Duration::from_secs(60);
+        const AFTER_POWER_CHANGE: Duration = Duration::from_secs(10);
 
-        let after = self.rests_after?;
+        let after = if self.on_battery {
+            self.rests_after_on_battery
+        } else {
+            self.rests_after
+        }?;
+        let from = self.since(true)
+            + if is_locked {
+                after.min(ONCE_LOCKED)
+            } else {
+                after
+            };
 
-        Some(
-            self.since(true)
-                + if is_locked {
-                    after.min(ONCE_LOCKED)
-                } else {
-                    after
-                },
-        )
+        Some(match self.power_changed_at {
+            Some(changed) => from.max(changed.saturating_add(AFTER_POWER_CHANGE)),
+            None => from,
+        })
     }
 }
 
 impl Shell {
     pub fn someone_is_here(&mut self, now: Duration) {
         self.idle.last_input = Some(now);
+        self.idle.power_changed_at = None;
         self.idle.is_resting = false;
 
         for notice in &mut self.idle.notices {
@@ -114,6 +125,26 @@ impl Shell {
 
     pub const fn rests_after(&mut self, after: Option<Duration>) {
         self.idle.rests_after = after;
+    }
+
+    pub const fn rests_after_on_battery(&mut self, after: Option<Duration>) {
+        self.idle.rests_after_on_battery = after;
+    }
+
+    pub fn on_battery(&mut self, is_on_battery: bool) {
+        if self.idle.on_battery == is_on_battery {
+            return;
+        }
+
+        let was_at_rest = self.is_at_rest();
+
+        self.idle.on_battery = is_on_battery;
+
+        if !was_at_rest {
+            self.idle.power_changed_at = Some(self.now);
+        }
+
+        self.tell_the_power();
     }
 
     pub fn rest_the_screens(&mut self) {

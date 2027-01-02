@@ -1434,3 +1434,11 @@ fn warnings_render_in_every_shipped_language_with_explicit_units_and_locale() {
 
     vde_words::settle(None);
 }
+
+#[test]
+fn weather_window_passes_the_window_check() {
+    let mut window = Window::open(two());
+
+    window.waits_for(|window| !window.app().places.is_empty());
+    window.face.check().assert_clean();
+}

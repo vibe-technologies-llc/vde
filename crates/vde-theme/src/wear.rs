@@ -67,6 +67,8 @@ pub struct Wear {
     pub warning: Rgb,
     pub success: Rgb,
     pub info: Rgb,
+    pub is_in_high_contrast: bool,
+    pub is_satin: bool,
 }
 
 impl Wear {
@@ -96,6 +98,30 @@ impl Wear {
             warning: ink(|wear| wear.warning),
             success: ink(|wear| wear.success),
             info: ink(|wear| wear.info),
+            is_satin: to.is_satin,
+            is_in_high_contrast: if share >= 0.5 {
+                to.is_in_high_contrast
+            } else {
+                self.is_in_high_contrast
+            },
+        }
+    }
+
+    pub const fn promised_letter(&self) -> f32 {
+        if self.is_in_high_contrast {
+            Contrasts::HIGH.letter
+        } else {
+            Contrasts::USUAL.letter
+        }
+    }
+
+    pub fn readable(&self, first: Rgb, fallback: Rgb, behind: Rgb) -> Rgb {
+        let first_ratio = contrast(first, behind);
+
+        if first_ratio >= self.promised_letter() || first_ratio >= contrast(fallback, behind) {
+            first
+        } else {
+            fallback
         }
     }
 
@@ -155,6 +181,8 @@ impl Wear {
             warning,
             success: ink(theme.success),
             info,
+            is_in_high_contrast: theme.is_in_high_contrast(),
+            is_satin: theme.is_satin && !theme.is_in_high_contrast(),
         }
     }
 }

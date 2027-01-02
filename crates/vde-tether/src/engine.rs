@@ -1,4 +1,5 @@
 mod announcing;
+mod browse;
 mod carrying;
 mod computer;
 mod dial;
@@ -29,6 +30,8 @@ use smol::{
 
 #[cfg(test)]
 pub(crate) use self::announcing::service;
+#[cfg(unix)]
+pub use self::browse::PendingBrowse;
 use self::hub::{Founded, Hub, number};
 pub use self::{
     computer::Invitation,
@@ -45,8 +48,9 @@ use crate::{
     frames::Goodbye,
     kept::{Kept, Known},
     keys::{PictureId, PublicKey, TransferId},
-    powers::Powers,
+    powers::{Power, Powers},
     pulse::Part,
+    sftp::BrowseProvider,
     shake::Seat,
     words::{LARGEST_PICTURE, Refusal, Word},
 };
@@ -135,6 +139,10 @@ impl Phone {
     pub fn add_place(&self, computer: &PublicKey, typed: &str) -> Result<(), Refused> {
         self.hub.types_a_place(computer, typed)
     }
+
+    pub fn set_browse_provider(&self, provider: Option<Arc<dyn BrowseProvider>>) {
+        self.hub.set_browse_provider(provider);
+    }
 }
 
 impl Computer {
@@ -159,6 +167,20 @@ impl Computer {
 
     pub fn take_invitation_back(&self) {
         self.hub.ends_invitation(None, CodeEnded::TakenBack);
+    }
+
+    #[cfg(unix)]
+    pub fn start_open_files(&self, phone: &PublicKey) -> Result<PendingBrowse, Refused> {
+        self.hub.start_open_files(phone)
+    }
+
+    #[cfg(unix)]
+    pub fn open_files(
+        &self,
+        phone: &PublicKey,
+        timeout: Duration,
+    ) -> Result<std::os::unix::net::UnixStream, Refused> {
+        self.start_open_files(phone)?.wait(timeout)
     }
 }
 
@@ -234,6 +256,11 @@ impl Engine {
         let known = state.known_mut(other).ok_or(Refused::Unknown)?;
 
         known.may = may;
+
+        if !may.has(Power::BrowseFiles) {
+            state.browse.cancel_for(other);
+        }
+
         self.hub.save(&state);
         self.hub.say_who(&mut state, other);
         Ok(())

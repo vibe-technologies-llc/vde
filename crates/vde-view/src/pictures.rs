@@ -454,3 +454,35 @@ fn a_see_through_picture_of_sixteen_bits_is_mixed_in_light_with_the_squares_belo
 
     assert_eq!(shades.len(), 2);
 }
+
+#[test]
+fn viewer_window_passes_the_window_check() {
+    let dir = std::env::temp_dir().join(format!("vde-view-window-check-{}", std::process::id()));
+    let path = dir.join("sample.png");
+
+    fs::create_dir_all(&dir).unwrap();
+
+    let pixels = Pixels {
+        size: vde_core::Size {
+            width: 32,
+            height: 32,
+        },
+        bytes: vec![120; 32 * 32 * 4],
+    };
+
+    write_a_png(&pixels, File::create(&path).unwrap()).unwrap();
+
+    let settings = Settings::default();
+    let viewer = Viewer::of(path, settings.clone(), Mimes::load());
+
+    let mut window = Offscreen::of(
+        viewer,
+        &settings,
+        vde_toolkit::widgets::Measure::like(1.0, 8.0, 17.0),
+    );
+
+    window.is_sized(900, 600);
+    window.check().assert_clean();
+
+    let _ = fs::remove_dir_all(&dir);
+}

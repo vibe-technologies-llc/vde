@@ -45,11 +45,6 @@ pub fn bar(app: &Keyring) -> View {
     const WITHIN_WHEN_FOLDED: f32 = 6.0;
 
     let is_folded = is_folded(app.width);
-    let sought = if is_folded {
-        seeks()
-    } else {
-        search_field(app)
-    };
     let list = Element::with_one_mark(
         "pages",
         Element::scrolled("sidebar", Element::close(entries(app))),
@@ -63,18 +58,18 @@ pub fn bar(app: &Keyring) -> View {
 
     side(
         (wide, within),
-        sought,
         stacked(vec![list, gap(4.0), when_it_locks(app)]),
     )
 }
 
-pub fn search_field(app: &Keyring) -> View {
+pub fn search(app: &Keyring) -> Typing<Message> {
     let entered = app
         .is_searching()
         .then(|| app.in_hand())
         .flatten()
         .map_or(Message::Nothing, Message::Opens);
-    let field = Element::Typing(Typing {
+
+    Typing {
         key: SEARCH.to_owned(),
         text: app.query.clone(),
         unless_typed: words::search_the_keyring().to_owned(),
@@ -84,44 +79,7 @@ pub fn search_field(app: &Keyring) -> View {
         selects: None,
         typed: Rc::new(Message::Searched),
         entered: Some(entered),
-    });
-
-    if app.query.is_empty() {
-        return field;
     }
-
-    Element::row(vec![
-        fill("search-field", field),
-        sign_button(
-            Icon::Close,
-            words::clear_search(),
-            Message::Searched(String::new()),
-        ),
-    ])
-}
-
-fn seeks() -> View {
-    const SIDE: f32 = 16.0;
-    const TALL: f32 = 34.0;
-    const CLOSER_TO_THE_ROWS: f32 = 10.0;
-
-    let field = Area {
-        least: TALL,
-        means: Some(Message::FindsChosen),
-        told: Some(words::search_the_keyring().to_owned()),
-        ..Area::of(
-            "looks-for-something",
-            Element::middle(icon(Icon::Search, SIDE, Tone::Faint)),
-        )
-    };
-
-    Element::with_room(
-        Room {
-            below: -CLOSER_TO_THE_ROWS,
-            ..Room::default()
-        },
-        field.into(),
-    )
 }
 
 fn lately(app: &Keyring) -> View {
@@ -339,7 +297,7 @@ fn row(is_folded: bool, side: Side) -> View {
         is_chosen,
         means: Some(means),
         menu,
-        told: Some(name),
+        told: is_folded.then_some(name),
         ..Area::of(key, inner)
     }
     .into()

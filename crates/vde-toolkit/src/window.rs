@@ -818,7 +818,14 @@ impl<A: App> Window<A> {
             .chain(self.is_to_grow().then_some(now))
             .filter(|until| *until > now || can_draw);
 
+        let of_the_windows = self
+            .raised
+            .as_ref()
+            .filter(|raised| self.face.is_arranging_the_windows() && raised.can_go_on())
+            .map(|_| now);
+
         of_the_frame
+            .chain(of_the_windows)
             .chain(self.stage.goes_on_at(now))
             .chain(of_the_menus)
             .chain(self.behind.as_ref().and_then(|behind| behind.moves_at(now)))
@@ -1409,6 +1416,8 @@ impl<A: App> Window<A> {
                     sides
                 }),
                 Wish::Minimize => self.wire_of_the_window().minimize(),
+                Wish::SendBehind => self.wire_of_the_window().send_behind(),
+                Wish::StayOnTop => self.wire_of_the_window().toggle_on_top(),
                 Wish::ComeForward(token) => self.wire_of_the_window().come_forward(token),
                 Wish::CarryATab(lifted) => self.carry_a_tab(lifted),
                 Wish::CarryACard(told, toward) => self.carry_a_card(&told, toward),

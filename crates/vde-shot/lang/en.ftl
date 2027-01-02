@@ -161,6 +161,7 @@ film-the-sound = Record computer audio
 film-the-microphone = Record microphone
 film-the-pointer = Show mouse pointer
 film-saved = Recording saved
+film-saved-in-usual-folder = Saved in the default folder as { $name } because the chosen folder could not be used.
 nothing-filmed = Recording failed
 nothing-filmed-about = The graphics card does not support video encoding.
 screen-file-name = Screen %Y-%m-%d %H.%M.%S

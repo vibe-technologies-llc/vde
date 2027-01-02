@@ -525,6 +525,14 @@ order is asked for ahead, what is written is sent without waiting and a failure 
 a folder is listed with what each thing in it is. Where the line breaks, all that waits ends with an error, the next use
 connects once more if `ssh` needs nobody for it, and otherwise Files offers to connect again. While `ssh` asks, its window takes the
 keys, which closes the card of Files: `Desk::is_taken_away` tells that from a person who closed it, so it goes on without the card.
+A paired Android phone is mounted the same way (`phone.rs` of `vde-afar`): instead of spawning `ssh`, `vde-afar` asks
+`vde-phones` for a stream (`OpenFiles`), receives the computer's end as a file descriptor over the control socket by
+`SCM_RIGHTS` (through `rustix`, with no `unsafe`), and speaks the same SFTP version 3 over it with the same FUSE tree,
+bounds and read-ahead. When the phone sleeps or leaves the network, waiting requests fail within a few seconds without
+hanging Files, the mount stays in place, and the next access dials a fresh stream once the phone is near again; if the
+phone is forgotten, `vde-afar` exits and unmounts cleanly. In Files, each paired phone stands in the sidebar beside other
+computers with a phone icon, greyed while away or while file browsing is switched off in the app, and shows free space
+for the opened root via `statvfs@openssh.com`.
 SFTP tells of no change, so a window that comes to the front, with the keys and not hidden, reads the shown
 folder of another computer again, and while it stays there asks every ten seconds when the folder was changed, and no more
 (`glancing.rs`). What is added, taken away or renamed appears by that; a file that only grew shows it when the window is come back to.
@@ -604,7 +612,9 @@ meanwhile, and the first key or move lights them again.
 reaches 15 % and with a staying notice at 5 % until it charges again, and sleeps or hibernates before it is empty. Where a lid is
 present it holds logind's `handle-lid-switch` lock until it ends, and does nothing on close while another screen is connected unless
 asked otherwise. Idle sleep uses `ext-idle-notify-v1` with separate times on battery and on power, and respects programs that keep the
-machine awake. Power profiles from `power-profiles-daemon` (or tuned's compatible name) are read and switched by `vde-status`, and
+machine awake. `vde-portal` also tells the compositor whether the computer runs on battery over `vde_shell_v1::on_battery`, so the
+compositor darkens screens after `[rest] darkens-after-on-battery` when unplugged (or `[rest] darkens-after` where unset), giving at
+least ten seconds of grace when power changes while the screens are lit. Power profiles from `power-profiles-daemon` (or tuned's compatible name) are read and switched by `vde-status`, and
 shown in the settings and the panel only where the service is there.
 
 **The parts of the shell have places of their own**, asked for over `vde-shell-v1`: the wallpaper below every
@@ -1072,7 +1082,13 @@ map with numbers or samples of its own for each channel says by a profile which 
 written beside it only if the original had it. A map that is broken, or larger than its base, is left out and never fails the crop.
 
 **Which program opens a kind of file is kept in the person's own `mimeapps.list`**, read and edited by `Openers` in `vde-programs`
-for both the file manager and the settings, leaving everything else in the file untouched.
+for both the file manager and the settings, leaving everything else in the file untouched. Lists of the desktop and of the system are read
+in their order of precedence beside the person's own list, and only the person's own list is written or has an entry taken back (leaving an
+empty `[Default Applications]` section out). `Mimes` resolves aliases to their canonical type, keeps endings per type in order of glob weight,
+and reads `<comment xml:lang="…">` in the person's language with English as fallback. In Settings, the Default apps page marks a kind whose
+types do not all open in the same app, and leads from Files to "By type of file", which catalogs every known file type (leaving out
+`x-scheme-handler/*` and `inode/*`) once on its loading thread, groups the person's own choices first while keeping rows in place until
+reopened, trims groups above 100 rows behind "Show all", and reloads when `mimeapps.list` changes.
 
 **The chosen terminal is kept in `vde-xdg-terminals.list`**, the list `xdg-terminal-exec` reads for this desktop alone, so that the choice of another
 desktop stays as it is. `terminal` in `vde-programs` takes the first in that list that is installed, then the first in the person's `xdg-terminals.list`.
@@ -1098,7 +1114,10 @@ there. Nothing says beforehand that a hidden one is of that kind, so the person 
 only that is changed in what is kept. A wired connection with an account has no point in the air to be listed by, so it has a row of its own
 while a cable is in a port that nothing is joined on, and pressing it goes the same way. In the panel the row is on the page of the network, not on
 that of Wi-Fi, and a tile leads there while one waits. A WireGuard file is read as a file of a stranger: bounded in size and in what it may list, and its `PostUp`
-and like lines are never run. One in a QR code is read from a picture, which is opened by the process that opens all pictures of strangers, and goes the same way. Shown as a
+and like lines are never run. One in a QR code is read from a picture, which is opened by the process that opens all pictures of strangers, and goes the same way. One
+held before the camera is read in the page itself (`pages/networks/scan.rs` on `vde-eye`): offered only while the camera portal says there is a camera, tried at most ten times a second on a thread apart
+and only on the newest picture, which costs 18 to 32% of a core while no code is found (`rqrr`, 1080p at half the size and 720p whole). The camera is let go of as a tunnel is read, and with Cancel, another page, a search, a
+hidden or closed window and the lock. Shown as a
 code for a phone it holds the private key, which is asked of NetworkManager for that alone. A new key and its public one are made by X25519 on `crypto-bigint` (`x25519.rs`). A saved tunnel is opened without its private key, which is
 asked of NetworkManager only when the person asks to see it. A save asks for the kept keys and sends them all back, as NetworkManager keeps the old ones
 only where it is sent none at all (`kept_tunnel.rs`). Of a saved OpenVPN tunnel the settings change its name, servers, port, protocol, user name and
@@ -1304,6 +1323,10 @@ told the size of what is left to it. Any window that is seen whole and up to its
 shadow and edges to resize it by, but for one that is maximized. One that was put on a part of the screen keeps its corners, its line and its shadow, and is resized by the line between it and its neighbour. All of that is laid down beside the pictures of the window, moves
 with them, and is drawn in the same pass, by what each stroke is told of the window it is cut by. What a bar shows is worked out once for each change.
 Icons are found by `vde-launcher` (`vde_icons_v1`), as the compositor reads no pictures itself. A window that gives an icon of its own over `xdg-toplevel-icon-v1`, by name or by pixels, wears it on its title bar, on its button in the panel and in the list of Alt+Tab in place of its program's; a last-resort icon such as X11's counts only where the program has none (`WindowIcon::chosen` in `vde-wayland`).
+Double, middle and right clicks on the empty part of a title bar follow `[windows] double-click`, `middle-click` and `right-click` on both compositor-drawn
+bars and `vde-toolkit`'s own bars (using `vde_window_actions_v1::send_behind` and `toggle_on_top`, offered to every client for its own windows alone); `vde-portal` hands
+the choices over in `org.gnome.desktop.wm.preferences` (`action-double-click-titlebar`, `action-middle-click-titlebar` and
+`action-right-click-titlebar`).
 **The pointers of VDE are drawn from its own files** by `vde-pointers`, which lays them down as a theme (`VDE`) that every program can read, in ten
 sizes with none stretched between them. It runs when a package or the virtual machine is made, never in a session. A pointer that moves is
 drawn step by step on the pointer's plane, and the compositor wakes for it only while it is seen.
@@ -1428,6 +1451,11 @@ is shown where it lies in a file of bounded size in the places such files are wr
 
 **Notifications close up instead of jumping** (`Element::Pile`). Where a card lies is told from the end the pile grows from, so a surface that grows or
 shrinks at its other end moves none of them (`GrowsFrom`). It grows at once for a card that comes, and gets smaller only once all of them rest.
+Quiet hours (`[notifications.quiet-hours]`, evaluated by `QuietSchedule` in `vde-dates`) silence non-urgent notices on a schedule that may
+cross midnight on the day it begins, woken by a single `CLOCK_REALTIME` `timerfd` with `TFD_TIMER_CANCEL_ON_SET` and `ZoneWatch` without
+ticking. Turning "Do not disturb" off by hand during quiet hours suppresses them until the current span ends (`vde.Notifications1::SuppressQuietUntil`,
+read back by `QuietSuppressedUntil` when the panel reconnects and re-sent if the service restarts),
+turning it on by hand outlives them, and both the quick settings tile and the notification calendar show when quiet hours end.
 
 **Emblems of programs lie in the panel** (`StatusNotifierItem`), which is also the watcher they ask for. Each program's is spoken with
 by a thread of its own, which waits two seconds at most for any answer, so one that hangs holds up its own alone, and no more
@@ -1492,7 +1520,8 @@ program is known by its desktop entry, so that one kept on the panel and its win
 that button offers what the entry offers (`Desktop Action`), as the start menu does, such as a private window of a browser. Icons that were found are
 kept for the other panels and for one that opens anew at another edge.
 It lies on the first screen, or on the one that is named once that one is there. Days and times are written by `vde-dates` as
-`LC_TIME` has it, wherever they are told.
+`LC_TIME` has it, wherever they are told. Where a week or month is laid out — the calendar of the panel, the days of the quiet hours and the weekly download
+schedule — `vde-dates` begins the week on `[time] week-begins` (`Dates::beginning_on`), falling back to `LC_TIME` when unset.
 
 **Programs are chosen from a menu or by a search**, whichever the person has the Super key open. The menu is a leaf of
 the panel, and the search is `vde-launcher`. The compositor asks for the one that is wanted, and for the other where
@@ -1618,7 +1647,8 @@ On a Radeon RX 9070 XT a picture of 2560 by 1440 takes the compositor 1.9 ms thi
 3840 by 2160 4.8 ms and not 0.4, and 4.7 ms more (`what_a_picture_that_comes_through_shared_memory_costs` in `vde-render`).
 
 `vde-reel` writes the MP4 in parts of a second, so that a film cut off by a crash still plays; at the end one table of the whole
-is added and the head of the file overwritten, after which it is a plain MP4. The film ends when its sign on the panel or "Stop" on its control is clicked, when the
+is added and the head of the file overwritten, after which it is a plain MP4. `vde-shot` puts new films into `[captures] recordings` when
+set, falling back to `Videos/Screencasts` and saying so in the finished "Recording saved" notice when that folder is missing, read-only or full. The film ends when its sign on the panel or "Stop" on its control is clicked, when the
 shortcut is struck again, which knocks at the socket `vde-film` opens, or when the screen is gone.
 A part of the screen that is filmed has a frame around it (`vde_film_frames_v1`, offered to VDE's own programs), which the compositor draws onto the screen only and into no
 picture that is taken, so it is not in the film even where the part reaches the edge. A whole screen has none, so that what fills it is still shown as it is.
@@ -2083,6 +2113,7 @@ vde-secrets           bin: the keyring, for programs and for VDE's own
 vde-askpass           bin: what ssh, git and sudo ask, put to the person or answered from the keyring
   └── vde-secrets-client      a keyring asked over org.freedesktop.secrets, for vde-shares and vde-consent too
 vde-afar              bin: a folder of another computer, served over SFTP
+  ├── vde-sftp                SFTP version 3 and the system's ssh, shared with vde-fetching
   └── vde-shares              addresses, computers found on the network, and what is mounted
 vde-wallets                 lib: reads what KDE and GNOME keep, for vde-keyring
 the shell and applications    bins
@@ -2126,7 +2157,8 @@ vde-sums              a sum as a person types it, with units, reckoned exactly w
 vde-sqlite            SQLite databases of other programs read, never written: a table whole, or a row and what an index has of a text;
                       for the cookies of Firefox in vde-fetch and the packages of RPM in vde-files
 vde-seeing            how far a coded film looks from its original, by XPSNR and VMAF; no window, no decoding
-vde-fetching          downloads over HTTP and BitTorrent: queued, split over connections and mirrors, gone on with after a crash; no window
+vde-fetching          downloads over HTTP, FTP, FTPS, SFTP and BitTorrent: queued, split over connections and mirrors, gone on with after a crash; no window
+  └── vde-sftp                (above)
 vde-sky               places found, Open-Meteo forecasts, air quality and pollen fetched and cached, moon reckoned, and a day told in a sentence; no window
   ├── vde-fetching        (above)
   └── vde-words           (below)
@@ -2147,6 +2179,9 @@ vde-programs          desktop entries, icon themes, starting programs
       ├── vde-color           the curves and primaries their colours are brought into sRGB by
       └── vde-apart           a process that may only read what it is handed, for decoders
 vde-stream            PipeWire's own protocol: pictures handed to other programs and taken from cameras, and the sound graph heard and tuned
+vde-eye               cameras asked of the portal, listed live over PipeWire and developed to BGRA on a thread of their own
+  ├── vde-picture         (above)
+  └── vde-stream          (above)
 vde-filming           a film written as it is made, for vde-film and vde-camera: what is heard coded in Opus beside the pictures
   └── vde-reel              MP4 written in parts, so that a film cut off still plays
 vde-tether            the sealed line between a phone and this computer: paired by a code, found again after every break; no window, no D-Bus
@@ -2234,7 +2269,9 @@ the list, and a few more load. `vde-fetch` is its window.
 - **Nothing a server says is believed.** A name is cut to its last step and to letters one can see. A part that is not the one asked for ends the use of parts.
   Sign-ins and cookies go to the server they were given for and to no other one after a redirect, and nobody is led from HTTPS to HTTP without being asked.
   Sign-ins are never written down.
-- **HTTP/1.1 and SOCKS are its own**, and so are magnet links, peers, trackers and the DHT. `examples/measure.rs` measures it against `aria2c` over loopback.
+- **HTTP/1.1, FTP, FTPS and SOCKS are its own**, and so are magnet links, peers, trackers and the DHT. `protocol.rs` sits between `haul.rs` and the protocols so the engine above asks only for size, ranges and streams. `examples/measure.rs` measures it against `aria2c` over loopback.
+- **FTP and FTPS** run in `ftp/` as a sans-IO reply parser and state machine over a thin async driver, reusing `rustls` and `Truster` without a switch to skip certificates. `ftp://` upgrades via `AUTH TLS`, `PBSZ 0` and `PROT P` whenever `FEAT` offers TLS, and fails rather than falling back to plain text. Named credentials are refused over plain text unless explicitly allowed for that download (`allow_without_encryption`); anonymous may be plain. `EPSV` is tried before `PASV`, the host inside a `PASV` reply is ignored in favour of the control host, ports below 1024 are refused, replies are bounded in length and line count, CR/LF/NUL in paths or names are refused before anything is sent, and folders are refused with `IsAFolder`.
+- **SFTP** runs in `sftp.rs` over `vde-sftp` (lifted out of `vde-afar`) and the system's `ssh`, so keys, agents, known hosts, `~/.ssh/config` and `vde-askpass` work as in `vde-afar`. Hosts and users beginning with `-` are refused, nothing from a link becomes an option of `ssh`, unknown or changed host keys are never accepted silently, folders are refused with `IsAFolder`, and up to 32 pipelined reads stay in flight per stream. An HTTP proxy never carries FTP or SFTP and is never bypassed silently (`ProxyNotSupported`).
 - **A Metalink's pieces are checked one by one before the whole checksum.** Both RFC 5854 and Metalink 3 forms are read, taking the strongest known algorithm
   and leaving out spoilt lists or those above `MOST_PIECES`. Wrong pieces are taken out of the journal and loaded again alone, from another mirror where there
   is one; the same piece wrong three times ends the download.
@@ -2256,8 +2293,8 @@ the list, and a few more load. `vde-fetch` is its window.
   - *What is refused.* Halves that describe different files, sums that do not lead to their root, one root for two sizes, trees deeper than 32 folders, more than
     a million files, and a tree that is not written in the one way bencode allows. Names follow `safe_name`, and those that fall together are kept apart. In
     the list of downloads a torrent whose halves differ is read by its first half alone, as it was before.
-  - *The list of downloads* is marked `fetched5`. `tests/lists` holds a `fetched3` and a journal written by the code before it, `tests/torrents` the torrents
-    libtorrent tests itself with. Earlier `fetched1` through `fetched4` lists continue to load unchanged.
+  - *The list of downloads* is marked `fetched6`. `tests/lists` holds a `fetched3` and a journal written by the code before it, `tests/torrents` the torrents
+    libtorrent tests itself with. Earlier `fetched1` through `fetched5` lists continue to load unchanged.
   - *Wrong blocks and `so=`.* Where a version 2 or hybrid piece fails its check and has more than one block, `Swarm` asks a peer that speaks version 2 and holds
     the piece for its leaf block sums (`base = 0`, `proofs = 0`), verifies them against the piece sum, and resets only the blocks that differ on disk; only the
     peer that sent a wrong block is blamed. So that the right one is, `one_lands_at_a_time` is held from asking whether a block is still needed until its
@@ -2849,7 +2886,8 @@ Its look is vibeterm's, and its parts can be taken one by one.
 - **A tile of the dock may say which leaf shows its windows** (`Tile::peek`). It is shown where the pointer rests, with no grab and no
   keys, and glides to the next such tile. A click on a tile of several windows opens it with the keys instead. The application builds
   it of `Previews`, which only names each window and the place for it: `face/peeking.rs` keeps the times, and the popup tells the
-  compositor where the windows are to be seen.
+  compositor where the windows are to be seen. `previews.rs` lays the cards out once for each answer of the application (`Arranged`) and knows where they were before. While they glide the popup
+  keeps the larger of both sizes and the cards are drawn on their way in it, so the pictures of the compositor move in the same commit, and it is given the smaller size once they have come to rest.
 - **`Element::editor` is text of many lines**, the whole of what is left of a window, or with `Element::lines` a field of a
   height. The application keeps a `Document` of `vde-document` and is told each `Action` to apply, and the element is handed
   only a snapshot. Where it is scrolled to stays with the toolkit, as that of a page does. Only the rows in sight are read
@@ -3027,6 +3065,20 @@ Its look is vibeterm's, and its parts can be taken one by one.
   and Orca 52.alpha (`7231a74`). `vde-aloud` keeps the last tree on a thread of its own, answers from it and sends only what differs, so the drawing
   thread never waits for the bus. With nobody listening nothing is noted, built or sent, and a frame costs one look at a flag. It speaks
   AT-SPI2 with `zbus` itself: AccessKit wants a second `zbus`.
+- **Every window is checked in the tests without a GPU, a compositor or a network** (`Offscreen::check` and `Offscreen::check_with` in
+  `vde-toolkit/src/offscreen/check.rs`). One call walks the screen reader tree and the drawn shapes (`Shape`, `Target`) of the page and returns
+  a typed `Checked` holding every `Finding` (its `FindingKind`, words, logical bounds, theme and text size): interactive controls without a name
+  or with a non-interactive role, enabled controls unreached by `Tab`/`Shift+Tab` (folding `walks_by_keys` into the same walk), focused stops
+  whose focus is not seen in the drawn shapes, focus trapped in a cycle while other stops remain unvisited, focus lost when a modal dialog
+  closes (`Face` saves and restores `focused_behind`), text contrast against what really lies behind it in the shapes (compositing fills, moving
+  surfaces and radial wedges under active clips) against what `Wear` promises in all four shipped themes (Dark, Light, Dark High Contrast, Light
+  High Contrast; disabled controls and `wear.off` text are exempt), interactive targets smaller than 24×24 logical pixels unless exempted by
+  WCAG 2.2 (2.5.8) spacing or inline links (`target_meets_size`), text newly cut off with `…` at twice text size with no hover hint or
+  description telling it whole, and bare danger/warning/success indicators drawn without a nearby sign or word. A new page or program joins by
+  building its `Offscreen` with its existing test stand-ins and calling `window.check().assert_clean()` (or `window.check_with(&exceptions)`
+  with typed `Exception { kind, words, reason }` values when an exception is genuinely needed, never a silent filter). What it cannot see:
+  contrast of text drawn over a `Shape::Picture` or video frame (counted in `Checked::unknown_behind`), colour-only cues expressed inside
+  rendered bitmaps or natural-language wording, and surfaces outside `vde-toolkit` such as the compositor's own overlays or external programs.
 - **A line a screen reader is told is a row as it is seen.** An editor notes the rows in sight with the place of each letter, a field its one row
   (`SeenRow`). Any other row is cut from the text when it is asked for, by columns of one width, and never past a row in sight, so that a text read
   from end to end is told once. Offsets are counted in letters, which each node of the rope counts once and keeps, and only when asked.
@@ -3134,7 +3186,7 @@ and removal of fonts installed under `/usr/local/share/fonts` confirm first and 
   one that is not shown is neither looked at nor set. Among several grids the one that `takes_the_keys` has them: the toolkit says `GridSaid::Entered` where a
   person turns to another, and the application decides. A pane that is pulled by its bar is told of by `Stroke`, and the grid below it by `GridSaid::Crossed`.
 - **Typing into all panes leaves out one that hides what is typed**, and where that is the one in use, it alone hears the keys. So a password goes to one.
-- **Windows come back at the next start** (`keeper.rs`), unless that is switched off. Their tabs, panes and folders lie in `$XDG_STATE_HOME/vde/terminal-windows`,
+- **Windows come back at the next start** (`keeper.rs`) where that is switched on. Their tabs, panes and folders lie in `$XDG_STATE_HOME/vde/terminal-windows`,
   the last 2000 lines of each pane in `$XDG_RUNTIME_DIR/vde-terminal`, which is memory: what programs wrote never reaches the disk and is gone once the
   person logs out. Both are for the person alone. Commands are never kept, nor is a pane that was opened for one. A thread of its own writes 5 s after
   something was written and sleeps otherwise, and a window that is closed writes at once. Windows closed within 10 s of each other come back together.
@@ -3272,7 +3324,8 @@ and removal of fonts installed under `/usr/local/share/fonts` confirm first and 
   - Non-linear response curves and circular dead-zone shapes cannot be represented in per-axis kernel `flat` or SDL mapping strings without a virtual device (`Gap::CurveAndRadialShape`).
   - Devices whose event node lacks write access cannot take `EVIOCSABS` (`Gap::NoWritePermission`).
 - **Wired into the session without a new process.** `vde-portal`, which runs in every session, watches `settings.toml` and manages the bus and systemd environment, owns `Pads::watch`: on session start, settings change and netlink hotplug it applies `EVIOCSABS`, persists factory ranges in `$XDG_RUNTIME_DIR/vde/gamepads-abs.state` (restoring them on clean exit), writes `$XDG_RUNTIME_DIR/vde/gamepads.env` (removed when empty), and publishes `SDL_GAMECONTROLLERCONFIG` / `SDL_JOYSTICK_LINUX_DEADZONES` to `systemd --user` and D-Bus (`surroundings.rs`) on an ordered worker thread outside its mutex so a slow bus never stalls `settled`. On a clean start with no gamepad settings nothing is written to systemd or the bus, while stale values left by an unclean previous session are cleared. `vde-programs` loads `$XDG_RUNTIME_DIR/vde/gamepads.env` beneath per-command overrides so launchers and panels pass updated mappings without logging out, and `vde-session` unsets or restores both SDL variables from `systemd --user` on logout.
-- **How the Settings page listens.** `vde-settings` (`pages/gamepad`) only starts a `vde_pads::Watcher` and opens a `LivePad` for the selected gamepad while the Gamepad page is in sight; leaving the page, hiding or closing the window, unplugging the controller or choosing another immediately stops any motor test and drops both `LivePad` and `Watcher` so no device descriptor stays open. Device opens and rumble tests run on worker threads and post results back through `Post`, guarded by a generation counter so late arrivals after leaving or switching are dropped immediately and nothing ever blocks the thread that draws. `LivePad` coalesces high-rate reports and stays silent when state is unchanged, and the page's controller and stick-plot diagrams cache their rasterized pictures by look so an idle gamepad draws nothing anew; gamepad presses only update preview state or record a pending remap without ever moving window focus. Every tuning change, calibration and button remap is written solely through `Settings.gamepads[pad.id]` via `Change`, leaving `vde-portal` to apply it.
+- **How the Settings page listens.** `vde-settings` (`pages/gamepad`) only starts a `vde_pads::Watcher` and opens a `LivePad` for the selected gamepad while the Gamepad page is in sight; leaving the page, hiding or closing the window, unplugging the controller or choosing another immediately stops any motor test and drops both `LivePad` and `Watcher` so no device descriptor stays open. Device opens and rumble tests run on worker threads and post results back through `Post`, guarded by a generation counter so late arrivals after leaving or switching are dropped immediately and nothing ever blocks the thread that draws. `LivePad` coalesces high-rate reports and stays silent when state is unchanged, and the page's controller and stick-plot diagrams keep their last picture so an idle gamepad draws nothing anew; gamepad presses only update preview state or record a pending remap without ever moving window focus. Every tuning change, calibration and button remap is written solely through `Settings.gamepads[pad.id]` via `Change`, leaving `vde-portal` to apply it.
+- **The picture of a controller is an SVG written anew** (`gamepad/taken_apart.rs`). Only what is seen goes into it (`Seen`: which drawn parts are lit, the sticks in quarters of a pixel, the triggers in whole ones, the colors), and the last picture is kept with it, so a report that changes none of these, such as the noise of a resting stick, makes no new one. Names, percentages and letters are laid over it in the window's own font. There are two bodies, one for PlayStation and one for all others, and a trigger with no axis of its own is full while it is pressed.
 
 ### Without a keyboard, and without a mouse
 
@@ -4082,11 +4135,27 @@ or sealed with DPAPI on Windows.
 **When somebody is near.** `Near` comes once both sides have said who they are, so what is allowed is known by then and an app may tell its state there and then. Its `is_fresh` says that one side had
 forgotten what was told before, such as after a start: then everything that lasts, the battery, the notices and what plays, is told anew.
 
-Measured on a Ryzen desktop, both sides in one process over the loopback, by the ignored tests of `tests/suite/measures.rs` in a release build:
+**Browsing the phone's files** (`sftp/` and `engine/browse.rs` of `vde-tether`). A pure-Rust SFTP version 3 server lives in
+`vde-tether` itself so it is tested on Linux against hostile requests. It exposes only the named roots offered by the phone's
+`BrowseProvider` (such as "Internal storage" and an SD card) under `/`, refuses writes at `/` and cross-root renames, hides
+configured subpaths (`Android/data` and `Android/obb`, case-insensitively), and caps open handles (64), in-flight requests
+(64), packet length (256 KiB), read/write length (128 KiB) and entries per directory reply (128). Every path is confined
+beneath its root: on Linux, `openat2` with `RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS` enforces containment in the kernel
+(falling back on `ENOSYS`); on Android, `openat2` is never called because Android's Zygote seccomp filter does not allowlist
+it across versions and kills the process with `SIGSYS` rather than returning `ENOSYS`, so Android uses a step-by-step
+`openat(..., O_NOFOLLOW | O_CLOEXEC)` walk from each root directory descriptor with bounded in-root symlink expansion. When
+the computer asks to open a phone's files (`BrowseWanted`), the phone checks `Power::BrowseFiles` and dials back a sealed
+stream (`Purpose::Browse`) on demand, keeping no handles or server threads while idle; revoking `BrowseFiles`, forgetting the
+device or closing the line tears down active browse streams at once. Browse streams carry normal TCP buffering without the
+word line's DSCP AF41 mark or 64 KiB cap, so words keep passing file reads by. The capability is advertised via
+`FEATURE_BROWSE_FILES` in the handshake without changing `Kept` format, so older phones and computers keep working unchanged.
+
+Measured on a Ryzen desktop, both sides in one process over the loopback, by the ignored tests of `tests/suite/measures.rs` and `vde-afar`'s `phone_tests.rs` in a release build:
 
 | What | Measured |
 | --- | --- |
 | A file of 2 GiB, sealed, checked and written to memory | 0.8 to 1.2 GB/s, and 1.6 to 2.1 s of a core for each GB, both sides together |
+| Phone browse over `vde-afar` FUSE (128 MiB read / write, 5000-file listing) | 612.7 MiB/s read, 552.0 MiB/s write, 30.1 ms to list 5000 files (beside 564.8 MiB/s tether transfer and 652.8 / 740.2 MiB/s, 43.1 ms for OpenSSH `sftp-server` FUSE) |
 | From "the network is back" to a line that speaks | half within 2 ms, the longest of 20 took 13 ms |
 | The same in front, if nobody says that it is back | half within 0.2 s, the longest 0.44 s |
 | A word on a line of 100 Mbit/s that a file fills | half within 0.2 ms, nine of ten within 0.9 ms, the longest 2.5 ms |
@@ -4099,7 +4168,7 @@ Measured on a Ryzen desktop, both sides in one process over the loopback, by the
 
 **Nothing runs when nobody is paired.** When no device is known and no pairing code is shown, `vde-phones` opens no TCP or UDP socket, announces nothing over mDNS, does not watch the clipboard, and sleeps on `poll` without wake-ups. `Computer` starts only when a device is known or a code is shown, and stops again if the last device is forgotten or a code ends with no devices paired. While the screen is locked the process keeps running so files and links can arrive, while outgoing clipboard sync pauses (`VDE_OPEN_WHILE_THERE_IS`); when the session ends it stops `Computer` and leaves the network.
 
-**The control line** (`vde-phones-client`) is a Unix stream socket at `$XDG_RUNTIME_DIR/vde-phones` (`0600`) shared by Settings, Files and the panel. A private socket was chosen over a name on the session bus so GUI crates need no D-Bus client for it, it matches `vde-clipboard` and `vde-secrets`, and `vde-phones` checks every caller directly with `SO_PEERCRED` (`uid` and `vde-kin` session membership, refusing sandboxed programs, which also have no access to the socket). Each message is a 4-byte little-endian length, a 1-byte version (`1`), and typed JSON, capped at 256 KiB; unknown versions, malformed frames, oversized frames, and callers that drop mid-write are rejected without blocking the listener or any other client. In `vde-panel`, `QuickTile::Phone` watches the line on a sleeping thread (`Client::watch_until_gone` plus `inotify` on the socket's folder to reconnect when `vde-phones` restarts; a line that ends while the socket is still there is tried again at most four times, a quarter of a second apart, before it sleeps), appears only when at least one phone or tablet is paired (near first, then last used), and opens a page in quick settings listing every phone with its battery, "Send files…" (via `vde-work::Choosing`), "Ring", and Settings.
+**The control line** (`vde-phones-client`) is a Unix stream socket at `$XDG_RUNTIME_DIR/vde-phones` (`0600`) shared by Settings, Files, `vde-afar` and the panel. A private socket was chosen over a name on the session bus so GUI crates need no D-Bus client for it, it matches `vde-clipboard` and `vde-secrets`, and `vde-phones` checks every caller directly with `SO_PEERCRED` (`uid` and `vde-kin` session membership, refusing sandboxed programs, which also have no access to the socket). Each message is a 4-byte little-endian length, a 1-byte version (`1`), and typed JSON, capped at 256 KiB; unknown versions, malformed frames, oversized frames, and callers that drop mid-write are rejected without blocking the listener or any other client. `Request::OpenFiles` asks `vde-phones` to open a sealed browse stream for a device without blocking the core thread and returns `Reply::FilesOpened` with the stream's Unix socket file descriptor attached via `SCM_RIGHTS` (`CMSG_CLOEXEC`, through `rustix`). In `vde-panel`, `QuickTile::Phone` watches the line on a sleeping thread (`Client::watch_until_gone` plus `inotify` on the socket's folder to reconnect when `vde-phones` restarts; a line that ends while the socket is still there is tried again at most four times, a quarter of a second apart, before it sleeps), appears only when at least one phone or tablet is paired (near first, then last used), and opens a page in quick settings listing every phone with its battery, "Send files…" (via `vde-work::Choosing`), "Ring", and Settings.
 
 **What is kept.** State lives in `$XDG_STATE_HOME/vde/phones` (`0700`) in two `0600` files replaced whole by writing a sibling temporary file, calling `sync_all`, renaming, and syncing the directory: `kept` (the `vde-tether` store with the computer's private key and paired devices) and `state.json` (custom device names, per-device outgoing clipboard switches, which devices have had a first file accepted, and undelivered outgoing links and file transfers). Undelivered links and transfers are kept for seven days and offered again under their old `TransferId` after a restart; clipboard text, battery readings and phone notices (with their pictures and answers) are never written to disk or logged. If `kept` or `state.json` is damaged at startup, it is moved aside (`*.damaged`) and reported via a notice and in Settings rather than discarded silently.
 
@@ -4119,6 +4188,7 @@ Measured on a Ryzen desktop, both sides in one process over the loopback, by the
 - **Show battery** (`ShowBattery`) and **Ring this computer** (`Ring`) — on where the device reports having them, and hidden in Settings for devices that do not (such as a desktop PC): battery is read-only status and ringing is a harmless alert.
 - **Show what is playing** (`ShowPlaying`), **Control media here** (`ControlPlaying`), and **Pause media during calls** (`PauseForCalls`) — on where the device reports having them (and migrated on once for devices paired before they existed), hidden in Settings for devices that do not advertise them: media status and controls are bounded and respect the lock screen's media setting.
 - **Control this computer** (`Steer`) — off after pairing and shown in Settings only for devices that advertise `Steer`, because whoever steers can do everything the person at the computer can.
+- **Browse phone files** (`BrowseFiles`) — off after pairing and controlled on the phone itself; the computer only sees whether the phone currently allows it (`Device::allows.browse_files`), and the phone refuses browse requests whenever its switch or system storage permission is off.
 
 **Firewall.** Devices reach this computer on the local network over TCP port 23833 (announced over mDNS). `vde-phones` does not change host firewall rules; Settings → Phones and PCs tells the person that TCP port 23833 must be allowed if a firewall blocks incoming connections.
 
@@ -4165,6 +4235,7 @@ the store and `FileTaker` are called on threads of the engine, one event after a
 | `accept_into(transfer, folder)`, `accept_with(transfer, taker)`, `refuse(transfer, why)` | the answers to `Offered` |
 | `call_off(transfer)` | ends one, whoever began it |
 | `keep_picture(bytes)`, `picture(id)` | a picture is kept under its hash, named in a notice or a song, and fetched by the other side if it has none of that hash |
+| `set_browse_host(host)` | registers the app's `BrowseHost` returning storage roots and receiving path-change callbacks when a computer browses files |
 
 | `PhoneEvent` | What an app does |
 | --- | --- |
@@ -4208,6 +4279,7 @@ that could not be done as `failed …`. `--help` lists all of both ([usage.txt](
 - **Boundaries of exported surfaces.** A `vde-phone:` link opened from outside is scrubbed from the `Intent` at once and shown in an explicit confirmation screen (`ExternalPairScreen`, `FLAG_SECURE`, `filterTouchesWhenObscured` and obscured-touch rejection, a 500 ms tap guard, and standing questions never replaced by a second link) showing the computer's name and address decoded locally; nothing goes over the network until "Pair" is pressed. Notification actions that act on the computer or open internal views (`InternalActionActivity`, `NotificationActionReceiver`) are unexported, and `MainActivity` ignores extras from outside. `ShareActivity` accepts only `content://` URIs from authorities outside our package, verifies sender read rights and that the opened file descriptor does not resolve inside our data directory, and bounds file count, total bytes and text length. Release builds are unsigned by default; `-PvdeSignReleaseWithDebug=true` opts into debug signing for tests and CI.
 - **Line and discovery.** `PhoneService` runs as a `connectedDevice` foreground service, binds the process to a Wi-Fi network without Internet when needed, calls `look_up` on network changes and feeds `NsdManager` results to `found` and `lost`. `BootReceiver` starts it again after boot when paired state exists, catching Android's background-start restrictions.
 - **Waiting queue and files.** `OutboxStorage` keeps unsent links, clipboard texts and staged files for seven days along with each transfer's id, so an interrupted or paused transfer resumes under the same id even after the app is killed. Incoming files stream straight into `MediaStore.Downloads` through `MediaStoreFileTaker` with `IS_PENDING`, sanitized by `IncomingNames` so names never leave Downloads or overwrite an existing file, without loading large files into memory.
+- **Browsing files from a computer.** Off by default after pairing. Switching on "Browse files from your computer" for a computer checks "All files access" (`MANAGE_EXTERNAL_STORAGE` on Android 11+, `WRITE_EXTERNAL_STORAGE` on Android 10), explains why in `PermissionRationaleScreen`, and opens the system page when needed; granting it enables `BrowseFiles` for that computer, and losing the permission immediately revokes `BrowseFiles` across all computers. `AndroidBrowseHost` exposes Internal storage and mounted removable SD cards via `StorageManager`, hides `Android/data` and `Android/obb`, and calls `MediaScannerConnection.scanFile` whenever a file is written, renamed or deleted so the gallery stays current.
 - **Clipboard, media, calls, ringing and notices.** `ClipboardTileService` opens a brief focused trampoline activity to read the clipboard within Android's background rules. `MediaBridge` publishes the computer's player as a local `MediaSession` and forwards active phone sessions and `PlayerOrdered` commands back once notification access is allowed. `CallBridge` watches `AudioManager.addOnModeChangedListener` on Android 12+ (API 31) without requesting any telephone permission and sends `Word.Call` when ringing or in a call, controlled by "Pause media during calls" (default on; older Android versions leave the switch out and say so in settings). `PhoneRinger` plays a bundled alarm-stream sound and vibrates even while silent, with a stop action in the app and notification. `NoticeBridge` and `VdeNotificationListenerService` mirror, answer (via `RemoteInput`) and dismiss notices in both directions only after notification access is granted.
 - **Touchpad, keyboard and talk remote.** `TouchpadEngine` (pure Kotlin, without Android imports) works in millimetres from `xdpi`/`ydpi` using all historical points of each `MotionEvent`, applies a libinput-style speed curve with a persisted speed setting, ignores palms and touches starting at the left/right edges, and handles one-, two- and three-finger taps, tap-and-hold drags, two-finger scrolling with kinetic run-out across staggered Android finger liftoffs, and three-finger desktop swipes (`Ctrl+Super+Right`, `Ctrl+Super+Left`, `Super+Tab`). `NoLearningInputView` and `SyncedKeyboardHost` drive the phone's own keyboard with `IME_FLAG_NO_PERSONALIZED_LEARNING`, keep the editor buffer and session state synchronized in one place across >128-code-point trimming, shortcuts, and caret-moving clicks/arrows (`restartInput`), diff composed text and autocorrections by Unicode code point (sending Backspaces and the replacement text in bounded bursts), provide a modifier and navigation key bar above the keyboard with keepalive while modifiers or drags are held, hide the soft keyboard on leave, log and persist nothing typed, and release all held buttons and modifiers when leaving or going behind (`onStop`). `PresentationScreen` provides large haptic Next, Previous, Black screen (`B`), Begin from here (`Shift+F5`) and End (`Esc`) buttons, a running talk clock, optional volume-key stepping, and holds `FLAG_KEEP_SCREEN_ON` only while that page is shown. Under TalkBack touch exploration, the touchpad page explains plainly that raw gestures cannot run and offers explicit click, scroll, keyboard and talk-remote buttons, with accessible names on all controls.
 

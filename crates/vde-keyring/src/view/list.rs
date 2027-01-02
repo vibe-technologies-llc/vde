@@ -267,7 +267,6 @@ impl Rows {
             is_chosen,
             means: Some(Message::Pressed(place.clone())),
             menu: Some(Rc::new(move || menus.of(&of_it))),
-            told: Some(item.label.clone()),
             ..Area::of(
                 key.clone(),
                 Element::apart(
@@ -336,7 +335,6 @@ impl Asked {
             around: (AROUND, 0.0),
             least: self.tall,
             means,
-            told: Some(read.label.clone()),
             ..Area::of(
                 format!("asked:{at}"),
                 Element::apart(

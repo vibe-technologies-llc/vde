@@ -50,6 +50,12 @@ pub enum Unreached {
     NoHelper { host: String },
     #[error("{}", words::called_off())]
     CalledOff { host: String },
+    #[error("{}", words::phone_away(host))]
+    PhoneAway { host: String },
+    #[error("{}", words::phone_not_allowed(host))]
+    PhoneNotAllowed { host: String },
+    #[error("{}", words::phone_unknown(host))]
+    PhoneUnknown { host: String },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -114,7 +120,7 @@ impl From<vde_secrets_client::Error> for KeyringError {
 type Kind = (&'static str, fn(String) -> Unreached);
 
 impl Unreached {
-    const CODES: [Kind; 11] = [
+    const CODES: [Kind; 14] = [
         ("not-reached", |host| Self::NotReached { host }),
         ("not-known", |host| Self::NotKnown { host }),
         ("key-changed", |host| Self::KeyChanged { host }),
@@ -126,6 +132,9 @@ impl Unreached {
         ("no-folder", |host| Self::NoFolder { host }),
         ("no-helper", |host| Self::NoHelper { host }),
         ("called-off", |host| Self::CalledOff { host }),
+        ("phone-away", |host| Self::PhoneAway { host }),
+        ("phone-not-allowed", |host| Self::PhoneNotAllowed { host }),
+        ("phone-unknown", |host| Self::PhoneUnknown { host }),
     ];
 
     pub(crate) fn code(&self) -> &'static str {

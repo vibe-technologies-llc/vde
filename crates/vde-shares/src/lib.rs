@@ -15,9 +15,12 @@ mod words;
 
 pub use crate::{
     address::{Address, NFS_PORT, ShareKind},
-    afar::{Arrived, CallOff, PROGRAM, SUBTYPE, folder_of_the_computers, let_go, reach, said},
+    afar::{
+        Arrived, CallOff, PROGRAM, SUBTYPE, folder_of_the_computers, let_go, reach, reach_phone,
+        said,
+    },
     around::{Neighbour, Neighbours},
-    computer::{Computer, Meant},
+    computer::{Computer, Meant, PhoneAddress},
     discovery::look_for_windows_computers,
     error::{Error, KeyringError, NotLetGo, NotLooked, Result, Unreached},
     joined::Joined,

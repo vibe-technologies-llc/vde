@@ -20,6 +20,7 @@ use crate::{
 const LOWER: f32 = 150.0;
 const AROUND: f32 = 14.0;
 const PREVIEW_TALL: f32 = 224.0;
+const NARROW_PREVIEW_TALL: f32 = 160.0;
 
 pub fn fill(sheet: &mut Sheet, page: &GamepadPage, pad_settings: &Gamepad, is_narrow: bool) {
     if page.pads.is_empty() {
@@ -227,7 +228,11 @@ fn preview_card(
 
     let diagram = Element::Drawn(Drawn {
         wide: None,
-        tall: if is_narrow { 190.0 } else { PREVIEW_TALL },
+        tall: if is_narrow {
+            NARROW_PREVIEW_TALL
+        } else {
+            PREVIEW_TALL
+        },
         draw: std::rc::Rc::new(move |rect, on| draw_pad(&look, rect, &kept_clone, on)),
     })
     .spoken(words::gamepad_preview_spoken(&pad.name));

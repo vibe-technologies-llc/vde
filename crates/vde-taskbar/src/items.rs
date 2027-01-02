@@ -83,18 +83,12 @@ pub const fn icon_of_the_arrow(edge: Edge, unfolds: bool, is_open: bool) -> Icon
     }
 }
 
-pub fn shows_the_title_of(taskbar: &Panel, program: &str, is_active: bool) -> bool {
-    let usual = match taskbar.buttons {
+pub const fn shows_the_title(taskbar: &Panel, is_active: bool) -> bool {
+    match taskbar.buttons {
         Buttons::OnlyTheActive => is_active,
         Buttons::Names => true,
         Buttons::Icons => false,
-    };
-
-    taskbar
-        .own_apps
-        .get(program)
-        .and_then(|own| own.shows_its_title)
-        .unwrap_or(usual)
+    }
 }
 
 pub fn pressed<M>(
@@ -196,32 +190,9 @@ pub fn own_tile<M>(item: &OwnItem, is_upright: bool, own: Own<M>) -> Docked<M> {
 
 #[cfg(test)]
 mod tests {
-    use vde_config::{
-        Buttons, Panel,
-        taskbar::{OwnApp, OwnItem},
-    };
+    use vde_config::taskbar::OwnItem;
 
-    use super::{name_of_an_own, shows_the_title_of};
-
-    #[test]
-    fn a_title_is_shown_by_what_is_said_for_the_app_and_else_for_all() {
-        let mut taskbar = Panel {
-            buttons: Buttons::OnlyTheActive,
-            ..Panel::default()
-        };
-
-        taskbar.own_apps.insert(
-            "heron".to_owned(),
-            OwnApp {
-                shows_its_title: Some(false),
-                ..OwnApp::default()
-            },
-        );
-
-        assert!(shows_the_title_of(&taskbar, "files", true));
-        assert!(!shows_the_title_of(&taskbar, "files", false));
-        assert!(!shows_the_title_of(&taskbar, "heron", true));
-    }
+    use super::name_of_an_own;
 
     #[test]
     fn an_item_of_ones_own_is_called_as_it_was_named_or_by_what_it_opens() {

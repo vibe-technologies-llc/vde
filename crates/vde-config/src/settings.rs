@@ -36,8 +36,7 @@ use crate::{
     start::Start,
     tablets::{DrawingTablet, Touchscreen},
     taskbar::{
-        Apps, Clock, DesksLook, OwnApp, OwnItem, Part, Player, ProgressLook, Tray,
-        usually_behind_the_arrow,
+        Apps, Clock, DesksLook, OwnItem, Part, Player, ProgressLook, Tray, usually_behind_the_arrow,
     },
     understood::{Skipped, understood},
     vpn::TunnelApps,
@@ -87,10 +86,25 @@ pub enum Hours {
     TwentyFour,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WeekBegins {
+    #[default]
+    Language,
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Time {
     pub hours: Hours,
+    pub week_begins: WeekBegins,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -178,8 +192,6 @@ pub struct Panel {
     pub removed: Option<Vec<Part>>,
     pub clock: Clock,
     pub apps: Apps,
-    #[serde(rename = "app")]
-    pub own_apps: BTreeMap<String, OwnApp>,
     pub tray: Tray,
     pub player: Player,
     #[serde(rename = "desktops-as")]
@@ -208,6 +220,18 @@ pub enum Switcher {
     Icons,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TitleBarClick {
+    Maximize,
+    Minimize,
+    SendBehind,
+    StayOnTop,
+    Close,
+    Menu,
+    Nothing,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Windows {
@@ -215,12 +239,16 @@ pub struct Windows {
     #[serde(rename = "icons")]
     pub shows_icons: bool,
     pub buttons: TitleButtons,
+    pub double_click: TitleBarClick,
+    pub middle_click: TitleBarClick,
+    pub right_click: TitleBarClick,
     pub switcher: Switcher,
     pub x11_scale: X11Scale,
     pub typing: Typing,
     pub typing_after: u32,
     pub comes_forward: bool,
     pub come_back: bool,
+    pub open_on_the_main_screen: bool,
     #[serde(rename = "arranged")]
     pub are_arranged: bool,
     pub darkens_unused: bool,
@@ -417,6 +445,41 @@ pub struct Vpn {
     pub tunnels: BTreeMap<String, TunnelApps>,
 }
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Weekday {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
+impl Weekday {
+    pub const ALL: [Self; 7] = [
+        Self::Monday,
+        Self::Tuesday,
+        Self::Wednesday,
+        Self::Thursday,
+        Self::Friday,
+        Self::Saturday,
+        Self::Sunday,
+    ];
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct QuietHours {
+    #[serde(rename = "on")]
+    pub is_on: bool,
+    pub from: OfDay,
+    pub until: OfDay,
+    #[serde(deserialize_with = "known::each_once")]
+    pub days: Vec<Weekday>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Notifications {
@@ -425,6 +488,7 @@ pub struct Notifications {
     pub seconds: u32,
     #[serde(rename = "quiet")]
     pub is_quiet: bool,
+    pub quiet_hours: QuietHours,
     pub quiet_while_filmed: bool,
     pub quiet_in_full_screen: bool,
     pub silenced: Vec<String>,
@@ -455,6 +519,7 @@ pub enum Lid {
 #[serde(default, rename_all = "kebab-case")]
 pub struct Rest {
     pub darkens_after: u32,
+    pub darkens_after_on_battery: Option<u32>,
     pub locks: bool,
     pub locks_when_left: bool,
     pub finger_opens: bool,
@@ -681,6 +746,7 @@ pub struct Keyring {
 pub struct Captures {
     pub asks: bool,
     pub programs: BTreeMap<String, bool>,
+    pub recordings: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -771,6 +837,8 @@ pub struct Settings {
     pub version: u32,
     pub appearance: Appearance,
     pub accent: Accent,
+    #[serde(rename = "satin")]
+    pub is_satin: bool,
     pub language: Option<Language>,
     pub task_manager: Option<String>,
     #[serde(rename = "colours-for-all")]
@@ -890,7 +958,7 @@ impl Settings {
         if self.ease.is_in_high_contrast {
             theme.in_high_contrast().with_accent(accent)
         } else {
-            theme.with_accent(accent)
+            theme.with_accent(accent).in_satin(self.is_satin)
         }
     }
 
@@ -970,12 +1038,16 @@ impl Default for Windows {
             title_bars: TitleBars::Small,
             shows_icons: true,
             buttons: TitleButtons::Right,
+            double_click: TitleBarClick::Maximize,
+            middle_click: TitleBarClick::Nothing,
+            right_click: TitleBarClick::Menu,
             x11_scale: X11Scale::Sharp,
             switcher: Switcher::Pictures,
             typing: Typing::Click,
             typing_after: 120,
             comes_forward: false,
             come_back: false,
+            open_on_the_main_screen: false,
             are_arranged: false,
             darkens_unused: false,
         }
@@ -1141,7 +1213,7 @@ impl Default for Terminal {
             colours: None,
             cursor: TerminalCursor::default(),
             scrollback_lines: Self::USUAL_SCROLLBACK,
-            restores: true,
+            restores: false,
             cursor_blinks: false,
             weight: Self::USUAL_WEIGHT,
             ligatures: false,
@@ -1311,7 +1383,6 @@ impl Default for Panel {
             removed: None,
             clock: Clock::default(),
             apps: Apps::default(),
-            own_apps: BTreeMap::new(),
             tray: Tray::default(),
             player: Player::default(),
             desks_look: DesksLook::default(),
@@ -1426,6 +1497,17 @@ impl Text {
     }
 }
 
+impl Default for QuietHours {
+    fn default() -> Self {
+        Self {
+            is_on: false,
+            from: OfDay::at(22, 0),
+            until: OfDay::at(7, 0),
+            days: Weekday::ALL.to_vec(),
+        }
+    }
+}
+
 impl Default for Notifications {
     fn default() -> Self {
         Self {
@@ -1433,6 +1515,7 @@ impl Default for Notifications {
             at_most: 5,
             seconds: 7,
             is_quiet: false,
+            quiet_hours: QuietHours::default(),
             quiet_while_filmed: true,
             quiet_in_full_screen: true,
             silenced: Vec::new(),
@@ -1505,6 +1588,7 @@ impl Default for Captures {
         Self {
             asks: true,
             programs: BTreeMap::new(),
+            recordings: None,
         }
     }
 }
@@ -1513,6 +1597,7 @@ impl Default for Rest {
     fn default() -> Self {
         Self {
             darkens_after: 10,
+            darkens_after_on_battery: None,
             locks: true,
             locks_when_left: false,
             finger_opens: true,
@@ -1531,6 +1616,14 @@ impl Rest {
         minutes(self.darkens_after)
     }
 
+    pub fn darkens_on(&self, on_battery: bool) -> Option<Duration> {
+        minutes(if on_battery {
+            self.darkens_after_on_battery.unwrap_or(self.darkens_after)
+        } else {
+            self.darkens_after
+        })
+    }
+
     pub fn sleeps(&self, on_battery: bool) -> Option<Duration> {
         minutes(if on_battery {
             self.sleeps_on_battery
@@ -1546,6 +1639,7 @@ impl Default for Settings {
             version: VERSION,
             appearance: Appearance::default(),
             accent: Accent::default(),
+            is_satin: false,
             language: None,
             task_manager: None,
             dresses_others: true,
@@ -1681,15 +1775,19 @@ pub(crate) fn place() -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use std::{path::Path, time::Duration};
+    use std::{
+        path::{Path, PathBuf},
+        time::Duration,
+    };
 
     use vde_core::Edge;
     use vde_theme::Appearance;
     use vde_words::Language;
 
     use super::{
-        Buttons, Detail, Fitting, LetterSpacing, Lid, LineSpacing, Painted, Panel, Part, Rest,
-        Settings, Shows, SideBySide, SidePart, Text, Tiles, VERSION, Wall, WhenEmpty,
+        Buttons, Detail, Fitting, LetterSpacing, Lid, LineSpacing, OfDay, Painted, Panel, Part,
+        QuietHours, Rest, Settings, Shows, SideBySide, SidePart, Text, Tiles, TitleBarClick,
+        VERSION, Wall, Weekday, WhenEmpty,
     };
     use crate::{Error, FocusRing, QuickPart, QuickTile, StartButton, understood::understood};
 
@@ -1999,6 +2097,199 @@ mod tests {
                 others_are_paler_by: 0,
                 ..SideBySide::of(Tiles::NoGaps)
             }
+        );
+    }
+
+    #[test]
+    fn title_bar_clicks_read_write_fall_back_and_keep_older_files() {
+        let usual = Settings::default();
+
+        assert_eq!(usual.windows.double_click, TitleBarClick::Maximize);
+        assert_eq!(usual.windows.middle_click, TitleBarClick::Nothing);
+        assert_eq!(usual.windows.right_click, TitleBarClick::Menu);
+
+        let older = parsed("[windows]\ntitle-bars = \"usual\"\n").unwrap();
+
+        assert_eq!(older.windows.double_click, TitleBarClick::Maximize);
+        assert_eq!(older.windows.middle_click, TitleBarClick::Nothing);
+        assert_eq!(older.windows.right_click, TitleBarClick::Menu);
+
+        let written_usual = usual.edited(Path::new("settings.toml"), "").unwrap();
+
+        assert!(!written_usual.contains("double-click"));
+        assert!(!written_usual.contains("middle-click"));
+        assert!(!written_usual.contains("right-click"));
+
+        let mut custom = Settings::default();
+
+        custom.windows.double_click = TitleBarClick::StayOnTop;
+        custom.windows.middle_click = TitleBarClick::SendBehind;
+        custom.windows.right_click = TitleBarClick::Close;
+
+        let text = custom.edited(Path::new("settings.toml"), "").unwrap();
+
+        assert!(text.contains("double-click = \"stay-on-top\""));
+        assert!(text.contains("middle-click = \"send-behind\""));
+        assert!(text.contains("right-click = \"close\""));
+        assert_eq!(parsed(&text).unwrap().windows, custom.windows);
+
+        let (fallback, skipped) = understood::<Settings>(
+            "[windows]\ndouble-click = \"spin\"\nmiddle-click = \"minimize\"\nright-click = 7\n",
+        )
+        .unwrap();
+        let mut skipped: Vec<String> = skipped.iter().map(ToString::to_string).collect();
+
+        skipped.sort();
+
+        assert_eq!(fallback.windows.double_click, TitleBarClick::Maximize);
+        assert_eq!(fallback.windows.middle_click, TitleBarClick::Minimize);
+        assert_eq!(fallback.windows.right_click, TitleBarClick::Menu);
+        assert_eq!(skipped, ["windows.double-click", "windows.right-click"]);
+    }
+
+    #[test]
+    fn screen_darkening_on_battery_reads_writes_falls_back_and_keeps_older_files() {
+        let usual = Settings::default();
+
+        assert_eq!(usual.rest.darkens_after_on_battery, None);
+        assert_eq!(usual.rest.darkens_on(false), Some(Duration::from_mins(10)));
+        assert_eq!(usual.rest.darkens_on(true), Some(Duration::from_mins(10)));
+
+        let older = parsed("[rest]\ndarkens-after = 15\n").unwrap();
+
+        assert_eq!(older.rest.darkens_after_on_battery, None);
+        assert_eq!(older.rest.darkens_on(false), Some(Duration::from_mins(15)));
+        assert_eq!(older.rest.darkens_on(true), Some(Duration::from_mins(15)));
+
+        let written_usual = usual.edited(Path::new("settings.toml"), "").unwrap();
+
+        assert!(!written_usual.contains("darkens-after-on-battery"));
+
+        let mut custom = Settings::default();
+
+        custom.rest.darkens_after = 20;
+        custom.rest.darkens_after_on_battery = Some(5);
+
+        let text = custom.edited(Path::new("settings.toml"), "").unwrap();
+
+        assert!(text.contains("darkens-after-on-battery = 5"));
+
+        let reread = parsed(&text).unwrap();
+
+        assert_eq!(reread.rest.darkens_after_on_battery, Some(5));
+        assert_eq!(reread.rest.darkens_on(true), Some(Duration::from_mins(5)));
+        assert_eq!(reread.rest.darkens_on(false), Some(Duration::from_mins(20)));
+
+        let (fallback, skipped) = understood::<Settings>(
+            "[rest]\ndarkens-after = 12\ndarkens-after-on-battery = \"soon\"\n",
+        )
+        .unwrap();
+
+        assert_eq!(fallback.rest.darkens_after_on_battery, None);
+        assert_eq!(
+            fallback.rest.darkens_on(true),
+            Some(Duration::from_mins(12))
+        );
+        assert_eq!(
+            skipped.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["rest.darkens-after-on-battery"]
+        );
+    }
+
+    #[test]
+    fn quiet_hours_read_write_fall_back_and_keep_older_files() {
+        let usual = Settings::default();
+
+        assert!(!usual.notifications.quiet_hours.is_on);
+        assert_eq!(usual.notifications.quiet_hours.from, OfDay::at(22, 0));
+        assert_eq!(usual.notifications.quiet_hours.until, OfDay::at(7, 0));
+        assert_eq!(usual.notifications.quiet_hours.days, Weekday::ALL);
+
+        let older = parsed("[notifications]\nquiet = true\n").unwrap();
+
+        assert!(older.notifications.is_quiet);
+        assert_eq!(older.notifications.quiet_hours, QuietHours::default());
+
+        let written_usual = usual.edited(Path::new("settings.toml"), "").unwrap();
+
+        assert!(!written_usual.contains("quiet-hours"));
+
+        let mut custom = Settings::default();
+
+        custom.notifications.quiet_hours = QuietHours {
+            is_on: true,
+            from: OfDay::at(23, 30),
+            until: OfDay::at(6, 15),
+            days: vec![Weekday::Monday, Weekday::Friday],
+        };
+
+        let text = custom.edited(Path::new("settings.toml"), "").unwrap();
+
+        assert!(text.contains("[notifications.quiet-hours]"));
+        assert!(text.contains("on = true"));
+        assert!(text.contains("from = \"23:30\""));
+        assert!(text.contains("until = \"06:15\""));
+        assert_eq!(
+            parsed(&text).unwrap().notifications.quiet_hours,
+            custom.notifications.quiet_hours
+        );
+
+        let (fallback, skipped) = understood::<Settings>(
+            "[notifications.quiet-hours]\non = true\nfrom = \"25:00\"\nuntil = \"06:30\"\ndays = [\"monday\", \"funday\", \"monday\"]\n",
+        )
+        .unwrap();
+        let mut skipped: Vec<String> = skipped.iter().map(ToString::to_string).collect();
+
+        skipped.sort();
+
+        assert!(fallback.notifications.quiet_hours.is_on);
+        assert_eq!(fallback.notifications.quiet_hours.from, OfDay::at(22, 0));
+        assert_eq!(fallback.notifications.quiet_hours.until, OfDay::at(6, 30));
+        assert_eq!(fallback.notifications.quiet_hours.days, [Weekday::Monday]);
+        assert_eq!(
+            skipped,
+            [
+                "notifications.quiet-hours.days[1]",
+                "notifications.quiet-hours.from",
+            ]
+        );
+    }
+
+    #[test]
+    fn recordings_folder_reads_writes_falls_back_and_keeps_older_files() {
+        let usual = Settings::default();
+
+        assert_eq!(usual.captures.recordings, None);
+
+        let older = parsed("[captures]\nasks = false\n").unwrap();
+
+        assert!(!older.captures.asks);
+        assert_eq!(older.captures.recordings, None);
+
+        let written_usual = usual.edited(Path::new("settings.toml"), "").unwrap();
+
+        assert!(!written_usual.contains("recordings"));
+
+        let mut custom = Settings::default();
+
+        custom.captures.recordings = Some(PathBuf::from("/tmp/films"));
+
+        let text = custom.edited(Path::new("settings.toml"), "").unwrap();
+
+        assert!(text.contains("recordings = \"/tmp/films\""));
+        assert_eq!(
+            parsed(&text).unwrap().captures.recordings,
+            Some(PathBuf::from("/tmp/films"))
+        );
+
+        let (fallback, skipped) =
+            understood::<Settings>("[captures]\nasks = false\nrecordings = 42\n").unwrap();
+
+        assert!(!fallback.captures.asks);
+        assert_eq!(fallback.captures.recordings, None);
+        assert_eq!(
+            skipped.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["captures.recordings"]
         );
     }
 }

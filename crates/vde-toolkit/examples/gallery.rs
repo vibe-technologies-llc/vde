@@ -10,10 +10,10 @@ use vde_theme::Appearance;
 use vde_toolkit::{
     Album, App, Area, Branch, Button, Calendar, Canvas, Cell, Choice, Chosen, Column, Command,
     Crumb, Day, Desk, Dialog, Drawn, DropDown, Element, Face, FieldEnd, Fold, Folded, Footed,
-    Gathered, Greeting, Grid, GridDown, GridScroll, Ground, Guest, Head, Heading, Item, Keyword,
-    Line, LineEnd, Many, Mixer, MixerPart, Offer, Offered, Offers, PasswordPill, Photo, Pick,
-    Picks, Piece, Plane, PlaneMoved, PlaneSpan, Ruled, Said, SecretTyping, Setting, Sign, Song,
-    Square, Stepper, Stroke, Swatch, Tag, Ticked, Tone, Tool, Tools, Trail, Tried, Way, Wide, Word,
+    Gathered, Greeting, Grid, GridDown, GridScroll, Ground, Guest, Head, Item, Keyword, Line,
+    LineEnd, Many, Mixer, MixerPart, Offer, Offered, Offers, PasswordPill, Photo, Pick, Picks,
+    Piece, Plane, PlaneMoved, PlaneSpan, Ruled, Said, SecretTyping, Setting, Sign, Song, Square,
+    Stepper, Stroke, Swatch, Tag, Ticked, Tone, Tool, Tools, Trail, Tried, Way, Wide, Word,
     document::{Action, Document},
     in_a_card::{self, CardRow},
     render::{
@@ -161,7 +161,8 @@ impl Gallery {
         };
 
         Element::column(vec![
-            name.ended(FieldEnd::Told(".txt".to_owned())),
+            name.ended(FieldEnd::Told(".txt".to_owned()))
+                .called("File name"),
             Element::Tiles(tiles.collect(), Some(self.fruit)),
             Element::Flowing(
                 6.0,
@@ -431,16 +432,21 @@ impl Gallery {
                 Folded::Band("What is below".to_owned()),
                 Folded::Row {
                     name: "A switch".to_owned(),
-                    control: Box::new(Element::Setting {
-                        name: String::new(),
-                        about: String::new(),
-                        control: Setting::Switch {
-                            is_on: self.is_on,
-                            turned: Message::Turn,
-                        },
-                        before: None,
-                    }),
-                    end: Some(Box::new(Element::icon(Icon::Close, Some(Message::Greet)))),
+                    control: Box::new(
+                        Element::Setting {
+                            name: String::new(),
+                            about: String::new(),
+                            control: Setting::Switch {
+                                is_on: self.is_on,
+                                turned: Message::Turn,
+                            },
+                            before: None,
+                        }
+                        .called("A switch"),
+                    ),
+                    end: Some(Box::new(
+                        Element::icon(Icon::Close, Some(Message::Greet)).told("Remove"),
+                    )),
                 },
                 Folded::Whole(Element::Flowing(
                     6.0,
@@ -448,7 +454,7 @@ impl Gallery {
                         Element::button("One more", Message::Greet),
                         Element::button("And another", Message::Greet),
                         Element::Spread,
-                        Element::icon(Icon::Trash, Some(Message::Greet)),
+                        Element::icon(Icon::Trash, Some(Message::Greet)).told("Delete"),
                     ],
                 )),
             ]
@@ -973,10 +979,10 @@ impl App for Gallery {
                 Element::button("Forget…", Message::Ask),
                 nothing,
                 Element::Spread,
-                Element::icon(Icon::Search, Some(Message::Greet)),
+                Element::icon(Icon::Search, Some(Message::Greet)).told("Search"),
                 Element::toned(format!("Pressed: {}", self.presses), Tone::Accent),
             ]),
-            Element::lines("notes", self.notes.snapshot(), 96.0, Message::Notes),
+            Element::lines("notes", self.notes.snapshot(), 96.0, Message::Notes).called("Notes"),
             Element::card(Element::column(vec![
                 Element::switch("A switch", self.is_on, Message::Turn),
                 Element::setting(
@@ -1140,13 +1146,6 @@ impl App for Gallery {
             wide: 440.0,
             tall: 0.0,
             closed: Message::AskAbout(false),
-        })
-    }
-
-    fn heading_of_the_dialog(&self) -> Option<Heading> {
-        (self.page == 2).then(|| Heading {
-            picture: Some(self.picture.clone()),
-            about: "With a picture and what it is about".to_owned(),
         })
     }
 

@@ -294,29 +294,47 @@ impl Listed {
                 if drawn.limits.is_limited() && drawn.stand.can_be_limited() {
                     draw_the_name_and_its_limit(&drawn.name, &mut name, ink(Tone::Plain, on), on);
                 } else {
-                    on.left(name, &drawn.name, ink(Tone::Plain, on));
+                    let name_ink = ink(Tone::Plain, on);
+
+                    on.left(name, &drawn.name, name_ink);
+                    on.tell_if_cut(name, &drawn.name, name_ink);
                 }
 
                 if let Some(cell) = cells.size {
-                    on.right(cell, &size, ink(Tone::Faint, on));
+                    let size_ink = ink(Tone::Faint, on);
+
+                    on.right(cell, &size, size_ink);
+                    on.tell_if_cut(cell, &size, size_ink);
                 }
 
                 if let Some(cell) = cells.progress {
                     if let Some(share) = share_shown(&drawn) {
                         draw_the_progress(&drawn, share, cell, ink(Tone::Faint, on).small(), on);
                     } else {
-                        on.left(cell, &word, ink(tone, on));
+                        let word_ink = ink(tone, on);
+
+                        on.left(cell, &word, word_ink);
+                        on.tell_if_cut(cell, &word, word_ink);
                     }
                 }
 
                 if let Some(cell) = cells.speed {
-                    on.right(cell, &speed, ink(Tone::Plain, on));
+                    let speed_ink = ink(Tone::Plain, on);
+
+                    on.right(cell, &speed, speed_ink);
+                    on.tell_if_cut(cell, &speed, speed_ink);
                 }
 
                 if cells.progress.is_none() && !word.is_empty() {
-                    on.right(cells.last, &word, ink(tone, on));
+                    let word_ink = ink(tone, on);
+
+                    on.right(cells.last, &word, word_ink);
+                    on.tell_if_cut(cells.last, &word, word_ink);
                 } else {
-                    on.right(cells.last, &last.0, ink(last.1, on));
+                    let last_ink = ink(last.1, on);
+
+                    on.right(cells.last, &last.0, last_ink);
+                    on.tell_if_cut(cells.last, &last.0, last_ink);
                 }
             }),
         })
@@ -344,17 +362,18 @@ fn with_a_button(row: View, wide: f32, (number, name, means): (u64, &str, Messag
     const ASIDE: f32 = 8.0;
     const LEAST: f32 = 26.0;
 
-    let button = Area {
+    let button: View = Area {
         wide: Wide::Snug,
         around: (ASIDE, 3.0),
         least: LEAST,
         means: Some(means),
         ..Area::of(format!("end of {number}"), Element::text(name))
-    };
+    }
+    .into();
     let end = Element::around(
         INSIDE - ASIDE,
         0.0,
-        Element::row(vec![Element::Spread, button.into()]),
+        Element::row(vec![Element::Spread, button.called(name)]),
     );
 
     Element::joined(vec![
@@ -607,6 +626,11 @@ fn does_at_the_end(download: &Download) -> Option<(&'static str, Message)> {
     match download.stand {
         Stand::NeedsSignIn { .. } => Some((words::sign_in(), Message::SignsInTo(download.number))),
 
+        Stand::NeedsPlainText { .. } => Some((
+            words::send_without_encryption(),
+            Message::AllowsWithoutEncryption(download.number),
+        )),
+
         Stand::Failed(_) | Stand::NameTaken => {
             Some((words::retry(), Message::Retries(download.number)))
         }
@@ -621,6 +645,7 @@ fn word_of(download: &Download) -> (String, Tone) {
     match &download.stand {
         _ if share_shown(download).is_some() => quiet(""),
         Stand::NeedsSignIn { .. } => (words::sign_in_needed().to_owned(), Tone::Warning),
+        Stand::NeedsPlainText { .. } => (words::why_plain_text().to_owned(), Tone::Warning),
         Stand::NameTaken => (words::name_taken().to_owned(), Tone::Danger),
         Stand::Failed(why) => (why.short.clone(), Tone::Danger),
         Stand::Finished { .. } => quiet(""),

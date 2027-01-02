@@ -149,6 +149,32 @@ fn what_is_carried_off_the_menu_is_gone_and_can_be_brought_back() {
 }
 
 #[test]
+fn nothing_below_the_preview_moves_until_what_is_carried_off_is_let_go() {
+    const BELOW: &str = "pin an app to the start menu";
+
+    let mut page = a_page();
+    let settings = Chosen::Place(StartPlace::Downloads);
+
+    says(&mut page, Asked::Choose(settings.clone()));
+
+    let stood = middle_of(&page, BELOW);
+
+    picks_up(&mut page, &settings);
+
+    for down in [200.0, 500.0, 300.0, 700.0] {
+        points(&mut page, (500.0, down));
+
+        assert_eq!(middle_of(&page, BELOW), stood, "{down}");
+    }
+
+    points(&mut page, (500.0, 1500.0));
+    lets_go(&mut page);
+
+    assert!(!saved(&page).places.contains(&StartPlace::Downloads));
+    assert_eq!(page.app().start_menu.chosen, None);
+}
+
+#[test]
 fn arrows_move_what_is_chosen_and_delete_hides_it() {
     let mut page = a_page();
     let files = Chosen::App("files".to_owned());

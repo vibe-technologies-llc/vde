@@ -9,7 +9,7 @@ use vde_words::common;
 use crate::{
     app::{Command, SettingsTab, TabAsked, own_name},
     desk::{Desk, Post},
-    element::{Drops, Element, Leaf, Setting, Text, Tone},
+    element::{Drops, Element, Leaf, READ_WITH_EASE, Setting, Text, Tone},
     page_head::PageHead,
     resting::Resting,
     sheet::{Change, Group, POINTS, Reach, Row, Sheet, ticked, to_choose_from},
@@ -231,8 +231,7 @@ impl OwnSettings {
     where
         M: From<OwnAsked> + From<Change> + Clone + 'static,
     {
-        const WIDE: f32 = 760.0;
-        const ACROSS: f32 = 48.0;
+        const TO_THE_NAME: f32 = 47.0;
         const DOWN: f32 = 4.0;
 
         let mut rows = self.rows();
@@ -248,13 +247,16 @@ impl OwnSettings {
         let groups = rows.sheet.groups.into_iter().map(Group::view).collect();
 
         Element::stacked(vec![
-            head.element(),
+            Element::page_as_wide_as(READ_WITH_EASE, head.element()),
             Element::scrolled(
                 "own settings",
                 Element::around(
-                    ACROSS,
+                    TO_THE_NAME,
                     DOWN,
-                    Element::at_most(WIDE, Element::column(groups)),
+                    Element::page_as_wide_as(
+                        READ_WITH_EASE - 2.0 * TO_THE_NAME,
+                        Element::column(groups),
+                    ),
                 ),
             ),
         ])

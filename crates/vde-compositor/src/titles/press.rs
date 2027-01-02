@@ -71,7 +71,7 @@ impl Titles {
 
         if let Some(word) = seen.notice {
             draw_notice(&mut on, window, word);
-            return on.shapes;
+            return on.finished();
         }
 
         let (badge_ground, badge_border, badge_letter, badge_typed) = badge_colours(wear);
@@ -137,7 +137,7 @@ impl Titles {
             }
         }
 
-        on.shapes
+        on.finished()
     }
 }
 

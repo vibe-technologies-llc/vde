@@ -189,7 +189,13 @@ impl Night {
             height: on.of(LINE),
         };
 
-        on.middle(above, &self.warmth, Ink::of(warm, wear.bar).small().bold());
+        let label_ink = if self.is_on { warm } else { wear.faint };
+
+        on.middle(
+            above,
+            &self.warmth,
+            Ink::of(label_ink, wear.bar).small().bold(),
+        );
     }
 }
 

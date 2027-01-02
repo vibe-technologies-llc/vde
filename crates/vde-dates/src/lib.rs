@@ -3,10 +3,13 @@ mod zone;
 
 use jiff::civil::{Date, Time, Weekday};
 use pure_rust_locales::{Locale, locale_match};
-use vde_config::{Hours, OfDay};
+use vde_config::{Hours, OfDay, WeekBegins};
 
 pub use crate::{
-    night::{Place, is_light_at, is_warm_at, light_changes_after, warmth_changes_after},
+    night::{
+        Place, QuietSchedule, is_light_at, is_quiet_at, is_warm_at, light_changes_after,
+        quiet_hours_change_after, warmth_changes_after,
+    },
     zone::ZoneWatch,
 };
 
@@ -307,12 +310,24 @@ impl Dates {
         })
     }
 
+    pub const fn beginning_on(self, week_begins: WeekBegins) -> Self {
+        let Some(begins) = weekday_of(week_begins) else {
+            return self;
+        };
+
+        Self { begins, ..self }
+    }
+
     pub const fn begins_on(&self) -> Weekday {
         self.begins
     }
 
     pub fn name_of_the_day(&self, day: Weekday) -> &'static str {
         self.days[day.to_sunday_zero_offset() as usize]
+    }
+
+    pub fn short_name_of_the_day(&self, day: Weekday) -> &'static str {
+        self.short_days[day.to_sunday_zero_offset() as usize]
     }
 
     pub fn days_since_the_week_began(&self, date: Date) -> i8 {
@@ -361,6 +376,19 @@ impl Dates {
             Order::YearFirst { after_the_year, .. } => format!("{year}{after_the_year} {day}"),
             Order::AllOfIt { year: after, .. } => format!("{year}{after}{day}"),
         }
+    }
+}
+
+const fn weekday_of(week_begins: WeekBegins) -> Option<Weekday> {
+    match week_begins {
+        WeekBegins::Language => None,
+        WeekBegins::Monday => Some(Weekday::Monday),
+        WeekBegins::Tuesday => Some(Weekday::Tuesday),
+        WeekBegins::Wednesday => Some(Weekday::Wednesday),
+        WeekBegins::Thursday => Some(Weekday::Thursday),
+        WeekBegins::Friday => Some(Weekday::Friday),
+        WeekBegins::Saturday => Some(Weekday::Saturday),
+        WeekBegins::Sunday => Some(Weekday::Sunday),
     }
 }
 
@@ -428,8 +456,8 @@ fn order_of(language: &str, date: &str) -> Order {
 
 #[cfg(test)]
 mod tests {
-    use jiff::civil::{date, time};
-    use vde_config::Hours;
+    use jiff::civil::{Weekday, date, time};
+    use vde_config::{Hours, WeekBegins};
 
     use super::Dates;
 
@@ -602,6 +630,37 @@ mod tests {
 
             assert_eq!(dates.week()[0], begins);
             assert_eq!(dates.days_since_the_week_began(day), since);
+        }
+    }
+
+    #[test]
+    fn a_week_can_begin_on_any_day_the_person_chooses() {
+        let thursday = date(2026, 12, 3);
+        let region = of("en_GB");
+
+        assert_eq!(
+            region.beginning_on(WeekBegins::Language).begins_on(),
+            Weekday::Monday
+        );
+        assert_eq!(
+            of("en_US").beginning_on(WeekBegins::Language).begins_on(),
+            Weekday::Sunday
+        );
+
+        for (chosen, day, first, since) in [
+            (WeekBegins::Monday, Weekday::Monday, "Mo", 3),
+            (WeekBegins::Tuesday, Weekday::Tuesday, "Tu", 2),
+            (WeekBegins::Wednesday, Weekday::Wednesday, "We", 1),
+            (WeekBegins::Thursday, Weekday::Thursday, "Th", 0),
+            (WeekBegins::Friday, Weekday::Friday, "Fr", 6),
+            (WeekBegins::Saturday, Weekday::Saturday, "Sa", 5),
+            (WeekBegins::Sunday, Weekday::Sunday, "Su", 4),
+        ] {
+            let dates = region.beginning_on(chosen);
+
+            assert_eq!(dates.begins_on(), day);
+            assert_eq!(dates.week()[0], first);
+            assert_eq!(dates.days_since_the_week_began(thursday), since);
         }
     }
 

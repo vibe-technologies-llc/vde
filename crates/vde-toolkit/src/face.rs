@@ -208,7 +208,7 @@ struct Press {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Settled {
+pub(crate) struct Settled {
     appearance: Appearance,
     dark: Theme,
     light: Theme,
@@ -258,20 +258,25 @@ pub struct Face<A: App> {
     dialog: Option<Front<A::Message>>,
     about: Option<About>,
     title_buttons: Vec<TitleButton<A::Message>>,
-    dialog_card: Option<Rect>,
+    pub(crate) dialog_card: Option<Rect>,
     stands_dialogs_apart: bool,
     asked_apart: Option<Question<A::Message>>,
     leaf_apart: Option<&'static str>,
     behind: Option<Behind>,
     dialog_moved: (f32, f32),
     scrolled_behind: f32,
+    pub(crate) focused_behind: Option<u64>,
+    pub(crate) was_led_by_keys_behind: bool,
+    pub(crate) dialog_just_closed: bool,
+    pub(crate) focus_lost_after_dialog: Option<String>,
+    pub(crate) checked_theme: Option<Theme>,
     pub(crate) page: Page<A::Message>,
     easels: Vec<(u64, Easel)>,
     copied: Option<(u64, Instant)>,
     below: Option<Page<A::Message>>,
     spots_of_the_bar: Vec<Rect>,
     chrome: Option<Chrome>,
-    room: Room,
+    pub(crate) room: Room,
     panel: Option<Panel>,
     section: Option<usize>,
     chapter: Option<Rect>,
@@ -324,16 +329,16 @@ pub struct Face<A: App> {
     stood: HashMap<u64, Option<usize>>,
     keys_held: Modifiers,
     said: Option<Appearance>,
-    settled: Settled,
+    pub(crate) settled: Settled,
     windows: Windows,
-    wear: Wear,
+    pub(crate) wear: Wear,
     ground_of_a_page: Rgb,
     changing: Option<Changing>,
     surface: Option<(f64, f64)>,
     pointed: Option<(f32, f32)>,
-    focused: Option<u64>,
+    pub(crate) focused: Option<u64>,
     goes_on_from: Option<u64>,
-    is_led_by_keys: bool,
+    pub(crate) is_led_by_keys: bool,
     is_telling_of_a_key: bool,
     holding: Option<Holding>,
     removable: Option<Removable<A::Message>>,
@@ -434,6 +439,11 @@ impl<A: App> Face<A> {
             behind: None,
             dialog_moved: (0.0, 0.0),
             scrolled_behind: 0.0,
+            focused_behind: None,
+            was_led_by_keys_behind: false,
+            dialog_just_closed: false,
+            focus_lost_after_dialog: None,
+            checked_theme: None,
             wear: worn_at(app.place(), app.theme(settled.theme_in(app.appearance()))),
             ground_of_a_page: Wear::of(app.theme(settled.theme_in(app.appearance()))).ground,
             app,
@@ -515,7 +525,7 @@ impl<A: App> Face<A> {
             keys_held: Modifiers::NONE,
             said: None,
             settled,
-            windows: Windows::default(),
+            windows: settings.windows,
             changing: None,
             surface: None,
             pointed: None,
@@ -723,6 +733,23 @@ impl<A: App> Face<A> {
         if self.is_stale {
             self.sketch(now);
         }
+
+        if std::mem::take(&mut self.dialog_just_closed) {
+            let has_focus = self
+                .focused
+                .is_some_and(|who| self.page.targets.iter().any(|target| target.who == who));
+            let has_stops = self
+                .page
+                .targets
+                .iter()
+                .any(|target| !target.is_passed_by_keys);
+
+            if !has_focus && has_stops {
+                self.focus_lost_after_dialog = Some(self.app.title());
+            } else {
+                self.focus_lost_after_dialog = None;
+            }
+        }
     }
 
     pub fn stands_in(&self, told: States) -> States {
@@ -808,8 +835,11 @@ impl<A: App> Face<A> {
     }
 
     fn dress(&mut self, now: Instant) {
-        let desktop = self.settled.theme_in(self.app.appearance().or(self.said));
-        let theme = self.app.theme(desktop);
+        let theme = self.checked_theme.unwrap_or_else(|| {
+            let desktop = self.settled.theme_in(self.app.appearance().or(self.said));
+
+            self.app.theme(desktop)
+        });
         let wear = worn_at(self.app.place(), theme);
 
         self.ground_of_a_page = Wear::of(theme).ground;
@@ -897,6 +927,7 @@ impl<A: App> Face<A> {
         self.drift(now);
         self.show_the_hint(now);
         self.peek_when_due(now);
+        self.arrange_the_windows(now);
         self.turns_when_due(now);
         self.tell_of_the_rest(now);
         self.lets_go_of_what_is_rested_on(now);
@@ -1166,7 +1197,7 @@ impl<A: App> Face<A> {
             self.show_the_commands();
         }
 
-        self.turn_the_leaf_over();
+        self.turn_the_leaf_over(now);
 
         if std::mem::take(&mut self.desk.leaves_the_leaf) {
             self.leave_what_is_raised();
@@ -1518,6 +1549,16 @@ impl<A: App> Face<A> {
         }
     }
 
+    fn over_its_side(&self, chrome: Chrome) -> Chrome {
+        match self.side_ends {
+            Some(ends) if self.windows.buttons != TitleButtons::Left => {
+                chrome.over_a_side(ends, &self.measure)
+            }
+
+            _ => chrome,
+        }
+    }
+
     fn lay_out(&mut self) {
         let Rect { width, height, .. } = self.extent.window();
 
@@ -1559,6 +1600,8 @@ impl<A: App> Face<A> {
         if self.windows.buttons == TitleButtons::Left {
             chrome = chrome.map(Chrome::with_its_buttons_first);
         }
+
+        chrome = chrome.map(|chrome| self.over_its_side(chrome));
 
         if let Some(chrome) = &mut chrome {
             self.mark_the_gap(chrome);
@@ -1851,10 +1894,13 @@ impl<A: App> Face<A> {
 
         if let Some(page) = &shown
             && std::mem::replace(&mut self.side_ends, page.side_ends) != page.side_ends
-            && self.app.tabs().is_some()
         {
-            self.sketch(now);
-            return;
+            if page.side_ends.is_none() || self.app.tabs().is_some() {
+                self.sketch(now);
+                return;
+            }
+
+            self.chrome = self.chrome.take().map(|chrome| self.over_its_side(chrome));
         }
 
         if let Some(dialog) = &self.dialog {
@@ -2081,7 +2127,12 @@ impl<A: App> Face<A> {
                 chrome.draw(&tabs, part, look, on);
 
                 if let Some((room, about)) = chrome.room_of_the_name().zip(self.app.about()) {
-                    let ink = Ink::of(on.wear.faint, on.wear.bar).bold();
+                    let colour = if look.is_active {
+                        on.wear.text
+                    } else {
+                        on.wear.faint
+                    };
+                    let ink = Ink::of(colour, on.wear.bar).bold();
                     let wide = on.measure.width_as(Size::Plain, true, about.name);
 
                     if wide <= room.width {
@@ -2153,8 +2204,11 @@ impl<A: App> Face<A> {
 
         cells.extend(self.cells_of_the_page_before(&cells));
         self.cells_here = here;
-        self.is_unseen |= on.shapes != self.shapes || cells != self.cells;
-        self.shapes = on.shapes;
+
+        let shapes = on.finished();
+
+        self.is_unseen |= shapes != self.shapes || cells != self.cells;
+        self.shapes = shapes;
         self.cells = cells;
     }
 
@@ -2190,8 +2244,11 @@ impl<A: App> Face<A> {
             on.composing = composing.reveal();
             self.draw_what_is_raised(&mut on);
             self.risen_typed_at = on.typed_at;
-            self.is_risen_unseen |= on.shapes != self.risen;
-            self.risen = on.shapes;
+
+            let shapes = on.finished();
+
+            self.is_risen_unseen |= shapes != self.risen;
+            self.risen = shapes;
             self.composing = composing;
             self.keep_where_windows_are_seen();
             self.sketches_the_submenus(wear);

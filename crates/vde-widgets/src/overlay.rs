@@ -252,18 +252,15 @@ fn draw_written(
     });
     let text = joined.as_ref().map_or(raw, Secret::reveal);
 
-    if text.is_empty() && !unless_typed.is_empty() {
-        let aside = 2.0 * caret;
+    let tells_what_to_type = text.is_empty() && !unless_typed.is_empty();
+
+    if tells_what_to_type {
         let faint = Ink::of(wear.faint, ink.behind).sized(ink.size);
-        let beside_the_caret = Rect {
-            width: (rect.width - aside).max(0.0),
-            ..rect
-        };
 
         if begins_at_the_right(text) {
-            on.right(beside_the_caret, unless_typed, faint);
+            on.right(rect, unless_typed, faint);
         } else {
-            on.left(beside_the_caret.moved(aside, 0.0), unless_typed, faint);
+            on.left(rect, unless_typed, faint);
         }
     }
 
@@ -282,8 +279,17 @@ fn draw_written(
     };
 
     let scrolled = scrolled_to_show(text, &spans, before, rect, &measure);
+    let before_the_hint = if tells_what_to_type && !begins_at_the_right(text) {
+        caret
+    } else {
+        0.0
+    };
 
-    let outer = on.clip_within(rect);
+    let outer = on.clip_within(Rect {
+        x: rect.x - before_the_hint,
+        width: rect.width + before_the_hint,
+        ..rect
+    });
 
     if is_focused
         && composing.is_empty()
@@ -312,7 +318,7 @@ fn draw_written(
         let top = y + letters.baseline - letters.capital.round() - above;
         let tall = letters.capital.round() + 2.0 * above;
         let start = (rect.x + composes_from - scrolled).max(rect.x).round();
-        let end = (rect.x + before - scrolled).round();
+        let end = (rect.x + before - scrolled - before_the_hint).round();
 
         on.typed_at = Some(Rect::new(start, top, caret, tall));
         on.fill(Rect::new(end, top, caret, tall), wear.accent_ink, 0.0);

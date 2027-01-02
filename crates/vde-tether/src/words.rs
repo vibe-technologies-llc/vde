@@ -1,3 +1,4 @@
+mod browse;
 mod files;
 mod notices;
 mod playing;
@@ -5,6 +6,7 @@ mod steering;
 mod who;
 
 pub use self::{
+    browse::{BrowseRefused, BrowseWanted},
     files::{Arrived, FileOffer, Offering, Refusal, StopReason, Stopped, Taken},
     notices::{Button, Notice, NoticeAnswered, NoticeEnded, NoticePress, NoticePutAway},
     playing::{PlayerCommand, PlayerOrder, Playing, PlayingEnded, PlayingState},
@@ -114,6 +116,8 @@ words! {
     23 Typed ForNow Some(Power::Steer),
     24 Arrived Always None,
     25 Call UntilNewer Some(Power::PauseForCalls),
+    26 BrowseWanted Shortly None,
+    27 BrowseRefused Shortly None,
 }
 
 said! {
@@ -182,10 +186,11 @@ pub(crate) mod tests {
     use std::net::IpAddr;
 
     use super::{
-        Arrived, Battery, Button, Call, Clip, FileOffer, KeyPress, Kind, Lasts, Link, Notice,
-        NoticeAnswered, NoticeEnded, NoticePress, NoticePutAway, Offering, Picture, PictureWanted,
-        Place, PlayerCommand, PlayerOrder, Playing, PlayingEnded, PlayingState, PointerButton,
-        PointerMove, Refusal, Ring, Scroll, StopReason, Stopped, Taken, Typed, Who, Word,
+        Arrived, Battery, BrowseRefused, BrowseWanted, Button, Call, Clip, FileOffer, KeyPress,
+        Kind, Lasts, Link, Notice, NoticeAnswered, NoticeEnded, NoticePress, NoticePutAway,
+        Offering, Picture, PictureWanted, Place, PlayerCommand, PlayerOrder, Playing, PlayingEnded,
+        PlayingState, PointerButton, PointerMove, Refusal, Ring, Scroll, StopReason, Stopped,
+        Taken, Typed, Who, Word,
     };
     use crate::{
         Garbled, PictureId, TransferId,
@@ -349,6 +354,8 @@ pub(crate) mod tests {
             Typed { text: text("ä") }.into(),
             Arrived { transfer }.into(),
             Call { is_on: true }.into(),
+            BrowseWanted { session: 17 }.into(),
+            BrowseRefused { session: 17 }.into(),
         ]
     }
 
@@ -357,7 +364,7 @@ pub(crate) mod tests {
         let all = one_of_each();
         let numbers: Vec<u64> = all.iter().map(Word::number).collect();
 
-        assert_eq!(numbers, (1..=25).collect::<Vec<u64>>());
+        assert_eq!(numbers, (1..=27).collect::<Vec<u64>>());
 
         for word in all {
             assert_eq!(Word::read(&word.written()), Ok(Some(word)));

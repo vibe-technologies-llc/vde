@@ -19,13 +19,14 @@ pub enum Power {
     Ring = 8,
     Steer = 9,
     PauseForCalls = 10,
+    BrowseFiles = 11,
 }
 
 #[derive(Clone, Copy, Default, Hash, PartialEq, Eq)]
 pub struct Powers(u64);
 
 impl Power {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::SendFiles,
         Self::OpenLinks,
         Self::SetClipboard,
@@ -37,6 +38,7 @@ impl Power {
         Self::Ring,
         Self::Steer,
         Self::PauseForCalls,
+        Self::BrowseFiles,
     ];
 
     const fn bit(self) -> u64 {

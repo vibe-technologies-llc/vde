@@ -13,6 +13,7 @@ use vde_config::{
     SideBySide, Sound as SoundSettings, Strangers, Tiles, TitleBars, Turns, Typing,
 };
 use vde_connections::{
+    bluetooth,
     joining::{Field, Kind as Secured, Told},
     network::{Asked, Ending},
 };
@@ -26,9 +27,9 @@ use vde_status::{
     Address, Around, Band, Block, Bluetooth, BudPart, BudPlace, Buds, Card, Charge, Counts,
     Decided, Device, Enrolled, Family, Finger, InUse, Jack, KeptOpenVpn, KeptPeer, KeptTunnel,
     KeyRack, LeftOver, Link, ListeningMode, Lock, Medium, Method, Nearby, Network, NotJoined,
-    OpenVpn, Peer, Permission, Player, Profile, Proxy, Pulse, Radios, Saved, Scan, Security, Shape,
-    SoftKey, SoftKeyMake, Sort::Headphones, Sound, Sounding, Taken, Through, Tuned, Tunnel,
-    TunnelAnswer, Values, Way, Ways, WireGuard, Wireless,
+    OpenVpn, Peer, PeerFault, Permission, Player, Profile, Proxy, Pulse, Radios, Saved, Scan,
+    Security, Shape, SoftKey, SoftKeyMake, Sort::Headphones, Sound, Sounding, Taken, Through,
+    Told as BluetoothTold, Tuned, Tunnel, TunnelAnswer, Values, Way, Ways, WireGuard, Wireless,
 };
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
@@ -73,6 +74,7 @@ use crate::{
             Asked as AskedOfPrinters, Printers,
             stage::{ATTIC, HALL, JOBS, STUDY, Stage, Window, World},
         },
+        region::Regions,
         screens::{Known, Screens},
         security_keys,
         sound::Levels,
@@ -606,6 +608,7 @@ fn the_page_of_the_mouse_with_a_tablet_is_drawn_in_every_look() {
             page: Page::Pointing,
             settings: settings.clone(),
             plugged_in: vec![
+                plugged("SYNA30B4:00 Touchpad", InputKind::Touchpad),
                 plugged("Wacom Intuos Pro M Pen", InputKind::PenTablet),
                 plugged(
                     "HUION Huion Tablet with a very long name that goes on and on Pen",
@@ -908,6 +911,14 @@ impl App for Drawing {
 
     fn view(&self) -> Element<Message> {
         self.0.view()
+    }
+
+    fn leaf(&self, name: &str) -> Option<vde_toolkit::Leaf<Message>> {
+        self.0.leaf(name)
+    }
+
+    fn is_a_list(&self, leaf: &str) -> bool {
+        self.0.is_a_list(leaf)
     }
 
     fn theme(&self, desktop: Theme) -> Theme {
@@ -1298,6 +1309,11 @@ fn the_page_of_bluetooth_is_drawn_with_headphones_that_tell_of_themselves() {
     bluetooth.is_on = true;
     bluetooth.peers = vec![worn, the_headset(None)];
 
+    let away = the_headset(None);
+    let fault = PeerFault::OutOfReach {
+        name: away.name.clone(),
+    };
+
     for (look, appearance, width, text) in [
         ("dark", Appearance::Dark, 1060, 1.0),
         ("light", Appearance::Light, 1060, 1.0),
@@ -1320,6 +1336,11 @@ fn the_page_of_bluetooth_is_drawn_with_headphones_that_tell_of_themselves() {
         };
 
         app.connections.see_the_headphones(bluetooth.clone(), None);
+        app.connections
+            .of_bluetooth(bluetooth::Asked::Heard(BluetoothTold::Ended(
+                away.clone(),
+                Some(fault.clone()),
+            )));
 
         let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
         let mut window = Offscreen::of(Drawing(app), &settings, measure);
@@ -2037,6 +2058,7 @@ fn every_page_is_reached_by_keys_alone_and_nothing_on_it_is_without_words() {
     let mut settings = Settings::default();
 
     settings.day.follows = true;
+    settings.notifications.quiet_hours.is_on = true;
 
     let parts = Page::all().flat_map(|page| {
         let parts = Part::of(page, &SettingsApp::default());
@@ -2061,13 +2083,278 @@ fn every_page_is_reached_by_keys_alone_and_nothing_on_it_is_without_words() {
 
         window.is_sized(1100, 2400);
 
-        let walked = window.walks_by_keys();
+        let exceptions = [
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Backsp…",
+                reason: "decorative miniature keyboard diagram keycap bounded by key width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Sup…",
+                reason: "decorative miniature keyboard diagram keycap bounded by key width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Right-cli…",
+                reason: "decorative miniature touchpad diagram caption bounded by pad width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::LowContrast,
+                words: "Docu…",
+                reason: "miniature Light/Dark theme preview cards intentionally render normal-theme colours even under High Contrast",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Docume…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Downlo…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Ferry to the …",
+                reason: "decorative font-specimen preview text bounded by specimen card at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: " tide(hour: u8) ->…",
+                reason: "decorative monospace font-specimen preview code bounded by specimen card at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: " hour { 4 |…",
+                reason: "decorative monospace font-specimen preview code bounded by specimen card at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::SmallTarget,
+                words: "Pinned",
+                reason: "scaled-down Start menu model preview item; real Start menu uses 32px rows and full-size controls sit below",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::SmallTarget,
+                words: "All apps",
+                reason: "scaled-down Start menu model preview item; real Start menu uses 32px rows and full-size controls sit below",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::SmallTarget,
+                words: "Recent files",
+                reason: "scaled-down Start menu model preview item; real Start menu uses 32px rows and full-size controls sit below",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::SmallTarget,
+                words: "Home",
+                reason: "scaled-down Start menu model preview item; real Start menu uses 32px rows and full-size controls sit below",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::SmallTarget,
+                words: "Documents",
+                reason: "scaled-down Start menu model preview item; real Start menu uses 32px rows and full-size controls sit below",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::SmallTarget,
+                words: "Downloads",
+                reason: "scaled-down Start menu model preview item; real Start menu uses 32px rows and full-size controls sit below",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "H…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "D…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "P…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "M…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "V…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Ferry ti…",
+                reason: "decorative miniature notification preview card bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Your crossing …",
+                reason: "decorative miniature notification preview card bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Download…",
+                reason: "decorative miniature notification preview card bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Recent fil…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Docu…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Down…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Pict…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::CutOffAtTwiceText,
+                words: "Vide…",
+                reason: "decorative miniature desktop preview sidebar item bounded by preview width at 200% text size",
+            },
+            vde_toolkit::Exception {
+                kind: vde_toolkit::ExceptionKind::ToldByColorAlone,
+                words: "Warning indicator",
+                reason: "colour-vision filter preview swatch on the Accessibility page intentionally displays raw colour bars",
+            },
+        ];
+
+        let checked = window.check_with(&exceptions);
         let shown = format!("{} {part:?}", page.id());
 
-        assert!(walked.stops > 20, "{shown}: {walked:#?}");
-        assert_eq!(walked.nameless, Vec::<String>::new(), "{shown}");
-        assert_eq!(walked.unreached, Vec::<String>::new(), "{shown}");
+        assert!(checked.stops > 20, "{shown}: {checked}");
+        assert!(checked.is_clean(), "{shown}:\n{checked}");
     }
+}
+
+#[test]
+fn phones_and_tunnel_apps_pages_pass_the_window_check() {
+    let measure = vde_toolkit::widgets::Measure::like(1.0, 8.0, 17.0);
+    let mut settings = Settings {
+        language: Some(Language::English),
+        ..Settings::default()
+    };
+    let uuid = "7b0f1c5e-0d0b-4c9e-8a51-3f2f5f0f7a11";
+    let mut read = KeptTunnel::unknown(
+        "Office",
+        Address::read("10.8.0.2/32").into_iter().collect(),
+        vec!["10.8.0.1".parse().unwrap()],
+        vec![KeptPeer {
+            public_key: "3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=".to_owned(),
+            endpoint: "vpn.example.com:51820".to_owned(),
+            allowed: vec!["0.0.0.0/0".to_owned(), "::/0".to_owned()],
+            keepalive: 25,
+            has_a_preshared_key: false,
+        }],
+    );
+
+    read.uuid = uuid.to_owned();
+    read.takes_everything = true;
+    read.ways = Ways {
+        by_itself: true,
+        blocks: true,
+        lets_the_house_through: true,
+        apps_mode: vde_config::TunnelAppsMode::Only,
+    };
+
+    let programs = vec![Entry {
+        id: "org.mozilla.firefox".to_owned(),
+        name: "Firefox".to_owned(),
+        about: "Web browser".to_owned(),
+        icon: None,
+        window: None,
+        command: "/usr/bin/firefox".to_owned(),
+        folder: None,
+        needs: None,
+        is_in_a_terminal: false,
+        group: Group::Internet,
+        kind: Kind::Other,
+        opens: Vec::new(),
+        actions: Vec::new(),
+    }];
+
+    settings.vpn.tunnels.insert(
+        uuid.to_owned(),
+        vde_config::TunnelApps {
+            mode: vde_config::TunnelAppsMode::Only,
+            apps: vec![
+                "org.mozilla.firefox".to_owned(),
+                "org.old.RemovedApp".to_owned(),
+            ],
+        },
+    );
+
+    let changing = Changing::showing(a_tunnel("Office"), read)
+        .with_programs(programs)
+        .with_apps_fault(tunnel::AppsFault::Dismissed);
+    let tunnel_app = SettingsApp {
+        page: Page::Vpn,
+        settings: settings.clone(),
+        networks: Networks::changing(changing),
+        ..SettingsApp::default()
+    };
+    let mut tunnel_window = Offscreen::of(Drawing(tunnel_app), &settings, measure.clone());
+
+    tunnel_window.is_sized(1060, 1520);
+
+    for said in stands(TunnelAnswer::Works, true) {
+        tunnel_window.says(said);
+    }
+
+    tunnel_window.check().assert_clean();
+
+    let phone = phone_device(1, "Fairphone 5", true);
+    let list_state = vde_phones_client::State {
+        devices: vec![phone.clone(), pc_device(2, "Studio Windows PC", true)],
+        transfers: vec![sample_transfer(phone.key)],
+        ..vde_phones_client::State::default()
+    };
+
+    for (scene, open) in [
+        ("list", None),
+        ("phone", Some(AskedOfPhones::Open(phone.key))),
+    ] {
+        let stage = PhonesStage::with(PhonesWorld::running(list_state.clone()));
+        let mut window =
+            PhonesWindow::sized(stage.door(), &settings, measure.clone(), (1060, 1450));
+
+        window.until("loaded", Phones::has_read);
+
+        if let Some(asked) = open {
+            window.says(asked);
+        }
+
+        let checked = window.shown.check();
+
+        assert!(checked.is_clean(), "phones {scene}:\n{checked}");
+    }
+
+    let mut ease_settings = settings;
+
+    ease_settings.ease.types_on_the_screen = true;
+    ease_settings.ease.clicks_by_resting = true;
+
+    let ease_app = SettingsApp {
+        page: Page::Ease,
+        settings: ease_settings.clone(),
+        ..SettingsApp::default()
+    };
+    let mut ease_window = Offscreen::of(Drawing(ease_app), &ease_settings, measure);
+
+    ease_window.is_sized(1060, 1520);
+    ease_window.check().assert_clean();
 }
 
 #[test]
@@ -3646,5 +3933,66 @@ fn what_a_key_in_the_search_costs() {
                 );
             }
         }
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_first_day_of_the_week_is_drawn_closed_and_open() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (look, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let mut settings = Settings {
+            appearance,
+            language: Some(Language::English),
+            ..Settings::default()
+        };
+
+        settings.time.hours = vde_config::Hours::TwentyFour;
+        vde_words::settle(settings.language);
+
+        let app = SettingsApp {
+            page: Page::Language,
+            settings: settings.clone(),
+            regions: Regions::showing(
+                &["LANG=en_GB.UTF-8"],
+                &["en_GB.UTF-8", "en_US.UTF-8", "de_DE.UTF-8"],
+            ),
+            ..SettingsApp::default()
+        };
+        let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+
+        let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+        window.is_sized(1060, 760);
+
+        let closed = window.pictured(&renderer).unwrap();
+        let closed_path = Path::new(INTO).join(format!("{look}-region-first-day-closed.png"));
+
+        write_a_png(&closed, File::create(closed_path).unwrap()).unwrap();
+
+        let at = window
+            .shapes()
+            .iter()
+            .find_map(|shape| match shape {
+                Laid::Text { x, y, text, .. } if text == "System default: Monday" => {
+                    Some((*x + 20.0, *y + 8.0))
+                }
+
+                _ => None,
+            })
+            .unwrap();
+
+        point_to(&mut window, at);
+        press(&mut window);
+        let_go(&mut window);
+        window.waits(Duration::from_secs(2));
+
+        let open = window.pictured(&renderer).unwrap();
+        let open_path = Path::new(INTO).join(format!("{look}-region-first-day-open.png"));
+
+        write_a_png(&open, File::create(open_path).unwrap()).unwrap();
     }
 }

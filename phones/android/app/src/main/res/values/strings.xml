@@ -48,6 +48,8 @@
     <string name="permission_notifications_body">Android asks before an app may post notifications. VDE uses them for files on their way, the connection and ringing.</string>
     <string name="permission_notification_access_title">Show this phone’s notifications on %1$s</string>
     <string name="permission_notification_access_body">Android calls this notification access, and warns that VDE can then read all of them. It sends them to %1$s, and nowhere else.</string>
+    <string name="permission_all_files_title">Browse this phone’s files on %1$s</string>
+    <string name="permission_all_files_body">Android calls this All files access. VDE uses it only while a paired computer you allow is browsing this phone in Files, and keeps Android/data and Android/obb hidden.</string>
     <string name="permission_refused_hint">This permission was refused. Open system settings to allow it.</string>
 
     <string name="action_continue">Continue</string>
@@ -209,6 +211,9 @@
     <string name="permissions_notices">See notifications</string>
     <string name="permissions_notices_desc_ungranted">Answer and dismiss them too. Android has to allow it first</string>
     <string name="permissions_notices_desc_granted">Answer and dismiss them too</string>
+    <string name="permissions_browse_files">Browse files from your computer</string>
+    <string name="permissions_browse_files_desc_ungranted">Open storage in Files on your computer. Android has to allow All files access first</string>
+    <string name="permissions_browse_files_desc_granted">Open internal storage and SD cards in Files on your computer</string>
     <string name="permissions_privacy_note">%1$s never sees your clipboard unless you send it, and never your screen.</string>
     <string name="permissions_phone_name">This phone is called</string>
     <string name="permissions_rename_title">Name of this phone</string>

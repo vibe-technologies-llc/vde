@@ -1,20 +1,29 @@
 use std::time::{Duration, Instant};
 
-use vde_core::{Key, KeyEvent, Modifiers};
+use vde_core::{Edge, Key, KeyEvent, Modifiers};
 use vde_wayland::PointerButton;
 use vde_widgets::Rect;
 
 use super::{Face, Over};
 use crate::{
     app::App,
-    element::Element,
+    element::{Element, Leaf},
+    mirror::is_leftward_now,
     page::{Deed, who_of_a_preview},
-    previews::Peek,
+    previews::{Arranged, Peek},
 };
 
 const SHOWS_AFTER: Duration = Duration::from_millis(400);
 const STAYS_AFTER_IT_IS_LEFT: Duration = Duration::from_millis(250);
 const IS_WARM_FOR: Duration = Duration::from_millis(500);
+
+#[derive(Clone, Debug)]
+struct Card<M> {
+    who: u64,
+    rect: Rect,
+    brought: M,
+    closed: M,
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Peeking {
@@ -67,6 +76,53 @@ impl<A: App> Face<A> {
         match &self.over {
             Some(Over::Leaf(open)) if open.is_of_windows() => Some(open.who()),
             _ => None,
+        }
+    }
+
+    pub fn is_arranging_the_windows(&self) -> bool {
+        matches!(&self.over, Some(Over::Leaf(open))
+            if open.windows().is_some_and(Arranged::is_on_its_way))
+    }
+
+    pub(super) fn arrange_the_windows_as_before(
+        &mut self,
+        former: &Leaf<A::Message>,
+        now: Instant,
+    ) {
+        if self.arranges_in().is_zero() {
+            return;
+        }
+
+        if let Some(Over::Leaf(open)) = &mut self.over
+            && let Some(arranged) = open.windows_to_arrange()
+            && let Element::Previews(former) = &former.view
+        {
+            arranged.goes_on_from(former, now);
+        }
+    }
+
+    pub(super) fn arrange_the_windows(&mut self, now: Instant) {
+        let lasts = self.arranges_in();
+
+        if !self.is_arranging_the_windows() {
+            return;
+        }
+
+        if let Some(Over::Leaf(open)) = &mut self.over
+            && let Some(arranged) = open.windows_to_arrange()
+        {
+            arranged.goes_on(lasts, now);
+            self.is_stale = true;
+        }
+    }
+
+    fn arranges_in(&self) -> Duration {
+        const LASTS: u32 = 4;
+
+        if self.is_still || self.only_fades {
+            Duration::ZERO
+        } else {
+            self.settled.glides_in * LASTS
         }
     }
 
@@ -244,15 +300,12 @@ impl<A: App> Face<A> {
         let Some(Over::Leaf(open)) = &self.over else {
             return None;
         };
-        let Element::Previews(previews) = &open.leaf.view else {
-            return None;
-        };
+        let windows = &open.windows()?.previews.windows;
 
-        previews
-            .windows
+        windows
             .iter()
             .find(|window| window.is_in_front)
-            .or(previews.windows.first())
+            .or(windows.first())
             .map(|window| who_of_a_preview(&window.window))
     }
 
@@ -292,22 +345,23 @@ impl<A: App> Face<A> {
     pub(super) fn walk_the_windows(&mut self, event: &KeyEvent, now: Instant) {
         const AROUND_WHAT_IS_SHOWN: f32 = 8.0;
 
-        let cards: Vec<(u64, A::Message, A::Message)> = self
+        let cards: Vec<Card<A::Message>> = self
             .page
             .targets
             .iter()
             .filter_map(|target| match &target.deed {
-                Deed::Preview { brought, closed } => {
-                    Some((target.who, brought.clone(), closed.clone()))
-                }
+                Deed::Preview { brought, closed } => Some(Card {
+                    who: target.who,
+                    rect: target.rect,
+                    brought: brought.clone(),
+                    closed: closed.clone(),
+                }),
 
                 _ => None,
             })
             .collect();
         let last = cards.len().saturating_sub(1);
-        let at = cards
-            .iter()
-            .position(|(who, ..)| Some(*who) == self.focused);
+        let at = cards.iter().position(|card| Some(card.who) == self.focused);
         let is_shifted = event.modifiers.without_locks() == Modifiers::SHIFT;
 
         let next = match event.key {
@@ -318,15 +372,19 @@ impl<A: App> Face<A> {
                 return;
             }
 
-            Key::Left | Key::Up => at.map(|at| at.saturating_sub(1)),
+            Key::Left if is_leftward_now() => at.map(|at| next_to(&cards, at, Edge::Right)),
+            Key::Right if is_leftward_now() => at.map(|at| next_to(&cards, at, Edge::Left)),
+            Key::Left => at.map(|at| next_to(&cards, at, Edge::Left)),
+            Key::Right => at.map(|at| next_to(&cards, at, Edge::Right)),
+            Key::Up => at.map(|at| next_to(&cards, at, Edge::Top)),
+            Key::Down => at.map(|at| next_to(&cards, at, Edge::Bottom)),
             Key::Tab if is_shifted => at.map(|at| at.checked_sub(1).unwrap_or(last)),
-            Key::Right | Key::Down => at.map(|at| (at + 1).min(last)),
             Key::Tab => at.map(|at| if at == last { 0 } else { at + 1 }),
             Key::Home => Some(0),
             Key::End => Some(last),
 
             Key::Enter | Key::Letter(' ') => {
-                if let Some((_, brought, _)) = at.and_then(|at| cards.get(at)) {
+                if let Some(Card { brought, .. }) = at.and_then(|at| cards.get(at)) {
                     self.is_led_by_keys = false;
                     self.say(brought.clone(), now);
                 }
@@ -335,7 +393,7 @@ impl<A: App> Face<A> {
             }
 
             Key::Delete => {
-                let Some((at, (_, _, closed))) = at.and_then(|at| Some((at, cards.get(at)?)))
+                let Some((at, Card { closed, .. })) = at.and_then(|at| Some((at, cards.get(at)?)))
                 else {
                     return;
                 };
@@ -345,7 +403,7 @@ impl<A: App> Face<A> {
                     Some(at + 1)
                 };
 
-                self.focused = beside.and_then(|at| cards.get(at)).map(|(who, ..)| *who);
+                self.focused = beside.and_then(|at| cards.get(at)).map(|card| card.who);
                 self.say(closed.clone(), now);
                 return;
             }
@@ -356,7 +414,7 @@ impl<A: App> Face<A> {
         let Some(who) = next
             .or(Some(0))
             .and_then(|at| cards.get(at))
-            .map(|(who, ..)| *who)
+            .map(|card| card.who)
         else {
             return;
         };
@@ -367,6 +425,44 @@ impl<A: App> Face<A> {
         self.is_led_by_keys = true;
         self.scrolled = self.page.scrolled_to_show(who, margin);
     }
+}
+
+fn next_to<M>(cards: &[Card<M>], at: usize, toward: Edge) -> usize {
+    let Some(Card { rect: from, .. }) = cards.get(at) else {
+        return at;
+    };
+    let lies_across = cards
+        .first()
+        .zip(cards.get(1))
+        .is_none_or(|(first, second)| second.rect.x >= first.rect.right());
+
+    match (toward, lies_across) {
+        (Edge::Left, true) | (Edge::Top, false) => return at.saturating_sub(1),
+        (Edge::Right, true) | (Edge::Bottom, false) => return (at + 1).min(cards.len() - 1),
+        _ => {}
+    }
+
+    let middle = |rect: &Rect| (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+    let (across, down) = middle(from);
+
+    let away = |rect: &Rect| {
+        let (x, y) = middle(rect);
+
+        match toward {
+            Edge::Left => (from.x - rect.right(), (y - down).abs()),
+            Edge::Right => (rect.x - from.right(), (y - down).abs()),
+            Edge::Top => (from.y - rect.bottom(), (x - across).abs()),
+            Edge::Bottom => (rect.y - from.bottom(), (x - across).abs()),
+        }
+    };
+
+    cards
+        .iter()
+        .enumerate()
+        .map(|(at, card)| (at, away(&card.rect)))
+        .filter(|(_, (gap, _))| *gap >= 0.0)
+        .min_by(|(_, one), (_, other)| one.0.total_cmp(&other.0).then(one.1.total_cmp(&other.1)))
+        .map_or(at, |(at, _)| at)
 }
 
 #[cfg(test)]

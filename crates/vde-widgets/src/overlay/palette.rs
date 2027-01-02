@@ -854,8 +854,9 @@ impl<T> Entry<T> {
             on.icon_within(icon, 14.0, self.icon, wear.faint, behind);
         }
 
+        let about_ink = if is_chosen { wear.text } else { wear.faint };
         let taken = if self.chords.is_empty() {
-            on.right(within, &self.about, Ink::of(wear.faint, behind).small())
+            on.right(within, &self.about, Ink::of(about_ink, behind).small())
         } else {
             let cap = if is_chosen { wear.raised } else { wear.lifted };
 
@@ -1004,7 +1005,7 @@ impl<T> Entry<T> {
             width: (row.right() - aside - left).max(0.0),
             ..row
         };
-        let small = Ink::of(wear.faint, behind).small();
+        let small = Ink::of(if is_chosen { wear.text } else { wear.faint }, behind).small();
 
         match picture {
             Some(picture) => on.picture_amid(icon, side, picture),

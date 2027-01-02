@@ -4,8 +4,8 @@ mod tests;
 use std::rc::Rc;
 
 use vde_config::{
-    Desks, InACorner, Settings, SideBySide, StartPlace, Switcher, Tiles, TitleBars, TitleButtons,
-    Typing, Windows,
+    Desks, InACorner, Settings, SideBySide, StartPlace, Switcher, Tiles, TitleBarClick, TitleBars,
+    TitleButtons, Typing, Windows,
 };
 use vde_core::Picture;
 use vde_theme::{Wear, mixed};
@@ -197,11 +197,14 @@ fn bars(sheet: &mut Sheet, app: &SettingsApp) {
         draw_a_title_bar(&windows, (tall, face.as_ref()), within, on);
     });
     let rows = title_bars(sheet);
+    let clicks = title_bar_clicks(sheet);
     let all_have_bars =
         !app.settings.windows.are_arranged || app.settings.side_by_side.has_title_bars;
 
     sheet.picture("", BELOW, scene);
     sheet.group("", rows);
+    sheet.group(words::windows_group_clicks(), clicks);
+    sheet.note(words::windows_own_bars_note());
 
     if !all_have_bars {
         sheet.note(words::windows_only_bars_of_those_that_float());
@@ -808,7 +811,7 @@ fn typed_into(sheet: &mut Sheet, typing: Typing) -> Vec<Row> {
         ]);
     }
 
-    rows.push(
+    rows.extend([
         sheet
             .switch(
                 words::windows_darken_unused(),
@@ -816,7 +819,12 @@ fn typed_into(sheet: &mut Sheet, typing: Typing) -> Vec<Row> {
                 |settings| &mut settings.windows.darkens_unused,
             )
             .briefly(),
-    );
+        sheet.switch(
+            words::windows_open_on_the_main_screen(),
+            words::windows_open_on_the_main_screen_about(),
+            |settings| &mut settings.windows.open_on_the_main_screen,
+        ),
+    ]);
 
     rows
 }
@@ -855,5 +863,36 @@ fn title_bars(sheet: &mut Sheet) -> Vec<Row> {
                 |settings| &mut settings.windows.shows_icons,
             )
             .shown_as(words::windows_bar_icon()),
+    ]
+}
+
+fn title_bar_clicks(sheet: &mut Sheet) -> Vec<Row> {
+    let options = || {
+        [
+            (words::windows_click_maximize(), TitleBarClick::Maximize),
+            (words::windows_click_minimize(), TitleBarClick::Minimize),
+            (
+                words::windows_click_send_behind(),
+                TitleBarClick::SendBehind,
+            ),
+            (words::windows_click_stay_on_top(), TitleBarClick::StayOnTop),
+            (words::windows_click_close(), TitleBarClick::Close),
+            (words::windows_click_menu(), TitleBarClick::Menu),
+            (words::nothing(), TitleBarClick::Nothing),
+        ]
+        .map(|(name, action)| (name.to_owned(), action))
+        .into()
+    };
+
+    vec![
+        sheet.drops(words::windows_double_click(), "", options(), |settings| {
+            &mut settings.windows.double_click
+        }),
+        sheet.drops(words::windows_middle_click(), "", options(), |settings| {
+            &mut settings.windows.middle_click
+        }),
+        sheet.drops(words::windows_right_click(), "", options(), |settings| {
+            &mut settings.windows.right_click
+        }),
     ]
 }

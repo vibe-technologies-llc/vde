@@ -10,7 +10,7 @@ use crate::{
     Tabs, Tint, draw_the_panes_of, mixed, named,
 };
 
-const ABOVE: f32 = 5.0;
+const ABOVE: f32 = 4.0;
 const NARROWEST: f32 = 30.0;
 const WIDEST: f32 = 168.0;
 const CORNER: f32 = 8.0;
@@ -29,13 +29,13 @@ const FADES_OVER: f32 = 16.0;
 const HOVER: f32 = 0.07;
 const LANDING: f32 = 0.2;
 const WITHIN_ITS_TAB: f32 = 3.0;
-const ABOVE_THE_PAGE: f32 = 5.0;
+const BESIDE_THE_LIT: f32 = 5.0;
+const ABOVE_THE_LIT: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Kept {
     open: f32,
     each: f32,
-    end: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -91,7 +91,13 @@ impl Folds {
         ) else {
             return;
         };
-        let last = chrome.tabs.last().filter(|_| chrome.settings.is_none());
+        let is_the_last =
+            chrome.settings.is_none() && chrome.tabs.last().is_some_and(|last| last.id == closed);
+
+        if is_the_last {
+            self.kept = None;
+            return;
+        }
 
         self.kept = Some(Kept {
             open,
@@ -100,9 +106,6 @@ impl Folds {
             } else {
                 each
             },
-            end: last
-                .filter(|last| last.id == closed)
-                .map(|last| last.rect.right()),
         });
     }
 
@@ -212,17 +215,9 @@ pub fn laid_out(
 
     let awaited = folds.awaited.and_then(|awaited| tabs.place_of(awaited));
     let place = awaited.unwrap_or_else(|| beside::place_of_what_is_open(tabs, look));
-    let mut widths = folds.widths(count, room, measure);
+    let widths = folds.widths(count, room, measure);
 
     let start = widths.each * place as f32;
-
-    if let Some(end) = folds.kept.and_then(|kept| kept.end)
-        && place + 1 == count
-    {
-        widths.open =
-            (end + folds.scrolled - left - start).clamp(widths.open, room.max(widths.open));
-    }
-
     let whole = widths.open + widths.each * (count - 1) as f32;
     let shown = whole.min(room);
     let open = (tabs.open().get(place).map(|tab| tab.id), count);
@@ -358,6 +353,7 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     };
 
     on.fill(chrome.whole, bar, 0.0);
+    chrome.lay_the_strip(on);
     on.clip_to(Some(room));
     draw_what_parts(chrome, seen, on);
 
@@ -411,6 +407,7 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     }
 
     on.clip_to(None);
+    on.entered();
     chrome.draw_buttons(on.of(CORNER_WITHIN), bar, seen, on);
 }
 
@@ -638,10 +635,14 @@ fn draw_a_face(
 
     let over = mixed(wear.bar, wear.text, HOVER);
     let ground = seen.ground(&wear);
-    let lit = Rect {
-        height: rect.height - on.of(WITHIN_ITS_TAB + ABOVE_THE_PAGE),
-        ..rect.inset(on.of(WITHIN_ITS_TAB))
-    };
+    let (beside, above) = (on.of(BESIDE_THE_LIT), on.of(ABOVE_THE_LIT).round());
+
+    let lit = Rect::new(
+        rect.x + beside,
+        rect.y + above,
+        rect.width - 2.0 * beside,
+        rect.height - 2.0 * above,
+    );
 
     let (behind, colour) = match (is_open, is_pointed) {
         (true, _) => (ground, wear.text),

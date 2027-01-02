@@ -76,6 +76,16 @@ Colour never says something alone. An icon, a word or a place says it as well.
 done for every surface at once, so nothing is drawn see-through by hand: draw solid, with the colours above. Windows and questions about rights or passwords stay solid. Everything must
 be legible over white and over black, and look finished with glass turned off (Settings → Appearance → Blur).
 
+### Satin
+
+Settings → Appearance has "Satin look", off by default. It changes light and nothing else: the same colors, lengths, words and movements. Light falls softly from above.
+
+- It is never drawn by hand. `Sketch::finished` gives every ground the finish of its color (`Wear::finish_of` in `vde-theme/src/satin.rs`): bars and sidebars, pages,
+  raised cards and buttons, what is chosen in the accent, what is bright. A field one types in is `Sketch::sunk`, darker at its top. Words, pictures and icons stay flat.
+- What runs to the top of a window is lighter there for 130 px, a page for 150; a card, row or button over its own height, with a rim of light one pixel high at its top.
+- The lower end is the color of the flat look, so what is raised stands out from what lies behind it as much as before, and what is written is legible on both ends.
+- In high contrast nothing shines. In the flat look nothing of it is computed.
+
 ## Letters
 
 The font is the person's (`[text] font`, usually Inter), and every length goes through `Measure::of`, so that a surface grows with the text.
@@ -120,13 +130,15 @@ Lengths are in logical pixels at a scale of 1.
 | A row that folds open, a part below it | 52, 42 |
 | A toolbar under the title bar | 40 |
 | The heading of a part of a sidebar: above, its line, below | 12, 16, 5 |
-| The heads of a list, with a total below the names | 28, 46 |
+| The heads of a list, with totals below the names (Task Manager) | 28, 46 |
 | The name of a page with its commands (`PageHead`) | 54 |
 | From the edge of a page to its name, and from the words of the last command or the last number to the other edge | 16, 16 to 20 |
 | Around what stands at the top of a sidebar, where it is no heading | 10 |
-| A field or drop-down | 30 to 34 |
+| A field or drop-down, a field to search in | 30, 34 |
+| The middle of a search field at the top of a sidebar: on the line of the name of the page beside it, from the title bar | 27 |
 | A button | 28 |
-| A title bar | 34 |
+| A title bar: slim, normal, large | 32, 36, 44 |
+| The icon in it, which lies 10 from the side, the top and the page | 16, 18, 24 |
 | The name on an arranged window, its icon | 24, 14 |
 | Between arranged windows and around them: cards, with names, no gaps | 8, 6, 0 |
 | Icon in a row, of a program in a row | 14, 20 |
@@ -199,12 +211,21 @@ thin rails, and lie flat.
 - **The bar of what scrolls in a sidebar lies in its edge**, so that its rows are as far from the left as from the right, whether they scroll or not.
 - **A list across apps is grouped** under the name of each, small, bold and faint, in a row of 32 with a caret that folds it. Rows of two lines are 48, their picture 24.
 - **A table** has its headings over the edges of their columns, also where a scrollbar takes room beside the rows. Tiles and choices end where the page does.
-- **A total** (`Head::total`) stands bold below the name of its column, in one line with the names that have none, and the head a list is sorted by is in `accent_ink` with its arrow.
+- **A total** (`Head::total`) stands bold below the name of its column, in one line with the names that have none, and the head a list is sorted by is in `accent_ink` with its arrow. A list of files
+  tells its size beside the number of its items instead, so that its heads are low and stand still from folder to folder.
 - **How heavy something is** is said by the colour of its number alone (`heat.rs` of `vde-tasks`): `faint` at rest, `text`, `warning`, and bold in `danger` for what slows the computer down. A row has no ground
   but that of being chosen or pointed at.
 - **The name of a page** (`PageHead`) is `Large` and bold at the left, with what it is about small and faint after it. Its commands (`Quiet`) stand at the right as a sign and a word without a ground,
   lit only as they are pointed at, what ends or deletes in `danger`. What cannot be done now is faint (`means: None`), and in a narrow window the words go and the signs stay, each with its hint.
-- **Search stands at the top of the sidebar** (`side_search`) and searches the page that is open.
+- **Search stands at the right end of the head of the page** (`PageHead::searched`) when it searches what the page shows: 206 by 34, 16 from the edge, with a cross while there are words in it. Where the
+  page has no room for it, a sign stands there, and the field takes the place of the name once it is pressed. A search that finds what the sidebar itself lists (Settings, Disks, Disk Usage) stays at the
+  top of the sidebar (`side_search`).
+- **A panel slides out of the taskbar and back into it, and is never scaled**: 24 and 120 ms back. A notification slides to the edge it came from for 260 ms. What changes its size while it comes is never stretched.
+- **The icon and the name in the title bar stand over those of the sidebar** (`Chrome::over_a_side`): the middle of the icon 30 from the edge, the name from 49, as every row below,
+  and as far from the top of the window as from the first row. Over a folded sidebar
+  the icon stands in its middle and the name begins with the name of the page.
+- **What is shown and what is chosen in a folder is told at the foot of the page**, 30 high with small words: how many items and their size, in the accent "12 of 18 selected" with the size once some are
+  chosen, folders included, and the free space at the right.
 - **A graph is soft** (`soft_graph`): a curve of 1.25 through averages, round at its bends and ends, which never goes beyond what was measured and ends 3 before the edge of its frame. Below it lies 22 % of the
   accent that fades to nothing at the foot and at both ends. A small one is 46 by 26 with corners of 6, and slides without changing its shape. A large one has a thin grid and frame.
 - **A row that asks something** (a password, a code) opens where it lies (`Quick::Opened`): the row stays as it was among the others, and what went wrong, the field, its
@@ -223,7 +244,7 @@ thin rails, and lie flat.
 - **What is in use stands first** on a page about connections or devices, with what people ask about (speed, signal, address, volume). What is set seldom is one step deeper, on a page with an
   arrow back, which Escape takes as well.
 - **What a key turns up or down**, the volume, the brightness or the microphone, is shown in a card of 248 in the middle of the screen, two thirds of the way down: sign, name and
-  number in one row, and a plain bar of 4 below, without a knob, as it is only shown and not moved by the pointer. It grows in where it stands and fades away there in 260 ms.
+  number in one row, and a plain bar of 4 below, without a knob, as it is only shown and not moved by the pointer. It grows in where it stands and fades away there evenly in 280 ms.
   What is muted keeps its bar, in `faint`, and says "Muted" in place of the number. A muted microphone is its sign and "Microphone muted" alone.
 - **What records the screen has a control** right at what is recorded: 14 below its lower right corner, inside that edge where there is no room, and at the top in the middle for a whole screen. It is a
   card of 40 on `bar` with a red dot, the time in bold, Pause and "Stop" on 18 % of `danger`, never in the recording. What is recorded is marked by four red corners of 22 by 3 that stand 6 outside of it, without a line between them. After 3 s it folds to the dot and the time at 80 %, and unfolds as it is pointed at. It can be dragged
@@ -300,6 +321,10 @@ thin rails, and lie flat.
   pictures get smaller (128, 108, 86 and so on), until the card takes no more than 60 % of the height. A very narrow or wide window is cut and shows its top. One that is minimized has its icon of 32 on `raised`.
   The chosen one has 19 % of the accent and nothing else; the one pointed at has a cross at the end of its head. As icons they are 48 in cells of 76, eleven in a row, with the title of the chosen one below.
   The card hides twice as much of what lies behind it as a search does.
+- **Pointing at an app in the taskbar** shows a card for each of its windows, side by side, so that all are seen at once: a head of 16 with the icon, the title and a cross, and below it the live picture, 128 high. 6 lie
+  between the cards and around them, and "New window" is a slim row below. What does not fit gets smaller together, down to 60 %, then lies in two rows and in three at most. A row that is up to a quarter shorter than
+  the longest grows to both edges, a shorter one stands in the middle. Beside an upright taskbar the cards are 204 wide and lie below one another, then in two or three columns. Only what fits in none of these is a list of 236
+  beside one large picture. Where a window closes or opens, the cards and the leaf glide to their new places in 220 ms, and the pictures go with them. Going over to another app is at once.
 - **All windows** lie over the wallpaper, which is darkened by 42 %. The desktops stand at the top, 11 % of the width of the screen, with their names and "New desktop" at the end of the row. The windows lie below them
   in rows that stand on one line, each nearly as tall as the others. What lies on the wallpaper itself is white with a soft shadow, in light as well. The one pointed at has a line of 2 in the accent round it
   and a cross of 26 inside its corner, 8 from both edges. A right click opens the same menu as on its title bar.
@@ -328,7 +353,7 @@ thin rails, and lie flat.
 - **Everything that asks looks the same** (`Prompt`, `Answered`, `Plea` of `vde-toolkit`): an administrator password, a permission, sharing the screen, the keyring, SSH and git, a file that
   exists, saving changes. It has no bar and no cross: the quiet answer and Escape say no, and it is carried by any empty place in it. At the top is a page of `ground` with corners of 10 below and its `line`
   along its lower edge, 18 around what it holds: who asks, its icon at 32 (or a sign at 19 on a square of 34, in the accent or `danger` at 15 %), and 14 beside it the question in bold with a faint line below;
-  then, 16 below, what belongs to it, 12 apart. The page lies on a foot of `bar`, 50 high. There the answers lie at the right, 30 high, 8 apart and 10 from the edge, and at the left, in line with the page, at most
+  then, 16 below, what belongs to it, 12 apart. A list of names (`Element::named_in_the_question`) begins on the line of the question, not below its sign. The page lies on a foot of `bar`, 50 high. There the answers lie at the right, 30 high, 8 apart and 10 from the edge, and at the left, in line with the page, at most
   one more thing (`OnTheFoot`): a box to tick, a name, a word with a small arrow where there are a few values ("While the app is open", the administrator), or an answer without a ground that goes another
   way ("Don't save", "Skip"). It is 440 wide, 760 where pictures are chosen from. A dialog that is filled in and is no question keeps its bar and cross, and its last row of `Element::answers` comes to lie on
   the same foot by itself.
@@ -365,9 +390,8 @@ thin rails, and lie flat.
   question and a leaf that hangs at nothing are: it opens over the middle of the window it belongs to and is carried anywhere, by its bar or the empty places of a question, to another screen too.
   It is as high as what it holds and scrolls only where the screen ends. Its window hears nothing until it is answered, Escape and the cross close it,
   and Enter does what the filled button does. A leaf beside what was pressed stays one.
-- **A dialog that makes something** has a heading in place of a bar (`App::heading_of_the_dialog`): the picture of what is made, 32, its title in bold and a
-  quiet second line. It is `raised`, as tall on every part, and its parts are named in full width below the heading. Beside its answers, on the left, one quiet
-  line sums up what is chosen on the parts that are not in sight (`OnTheFoot::Said`). What is wrong stands there as well, in `danger`.
+- **A dialog that makes something** looks like a question: the picture of what is made, 32, its title and a quiet second line, then its parts as words on a line, then a field and cards with a value at
+  the end of each row, as in Settings. At the left of its foot one line sums up what is chosen on the parts that are not in sight (`OnTheFoot::Said`). What is wrong stands there as well.
 - **A few names of one or two syllables to choose one from** are tiles of 32 that share the width, 6 apart (`Element::Tiles`). One line below them says what the chosen one is good for.
 - **What cannot be had with what else is chosen** stays where it is, drawn half way to the ground, and its second line says why (`Element::off`). It is no stop for
   the keys. Where a whole part cannot be had it says so in its middle, and offers what can.
@@ -461,7 +485,8 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
   control).
 - **Another entry of a sidebar comes a short way** (`Element::entry_of`): the old page is gone in the first picture, and the new one glides the last 24 into place, from below when it is further down
   the list and from above when it is further up, in full strength from the first picture. A whole page height would rush every line past the eye for what is one step in a list. The
-  mark in the sidebar glides to the entry (`Element::with_one_mark` around what lies on the ground of the sidebar). An entry that is moved takes its mark along at once.
+  entry in the sidebar is marked at once where it is, and the mark of the former one fades in two or three pictures (`Element::with_one_mark` around what lies on the ground of the
+  sidebar). Nothing slides from one row to another, and a row held down is tinted towards the mark, not darkened.
 - **What both pages have stands still.** A head that is the same on both lies outside of the strip, and so do the tabs themselves. A page that is opened from another and has a way back, such as
   the health of a drive, brings a head of its own.
 - **Pressed in the middle, a strip goes on from where it is**, without a jump and without waiting for the first movement. What is pressed on the new page counts from the first picture. In Calm
@@ -511,8 +536,9 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - What comes among others waits for the room it needs, and what goes is gone before the others close over it: words never lie on words.
 - The tab that is shown lies over all others while it moves.
 - **The tab that is shown is part of the page.** It has the ground of the page and no line between them: the line of 1 along the page runs up around the tab, over corners of 8 and two feet of
-  8, and glides with it (`Moving::OpenTab`). Tabs begin 5 below the edge of the window, and beside a sidebar where the page begins, so that the line of the sidebar runs straight up into the first;
-  above the sidebar stands the name of the app. The others have no ground, only a line of 14 between two that rest. Pointed at, one has 7 % of the text, 3 within its edges.
+  8, and glides with it (`Moving::OpenTab`). Tabs begin 4 below the edge of the window, and beside a sidebar where the page begins, so that the line of the sidebar runs straight up into the first;
+  above the sidebar stands the name of the app. The others have no ground, only a line of 14 between two that rest. Pointed at, one has 7 % of the text, 5 from its sides and 4 from its top and the page, so that
+  the cross in it has 3 on every side.
 - The shown tab is open, 150 to 220 wide, and every other is folded towards its icon, 30 to 168 wide and all alike. No name decides a width, and the sum
   of the widths stays when another tab is shown, so the pressed tab stays under the pointer.
 - A name that does not fit fades out over 16 and is told in full below the bar. It never ends in "…", so nothing changes while a tab opens.
@@ -540,6 +566,8 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - A label names the setting in a few words ("Focus delay"), and the line below it says what it does ("How long the pointer must rest on a window").
 - Only the first letter of a label is large: "Do not disturb". A label has no full stop, a sentence has one.
 - Say what is and what it does for the person: "Turn on Wi-Fi to see networks."
+- What a service, the kernel or another program says in its own words (`br-connection-create-socket`) goes to the log. The person reads a sentence of ours that
+  names what failed and says what to do.
 - Buttons are verbs. A question can be answered by the words on its buttons.
 - No sentence is written in the code. It lies in the catalogue of its crate, in English: [LANGUAGES.md](LANGUAGES.md) says how.
 - A number and its unit stay on one line ("43 °C", "47 MB/s"), wherever a text breaks.

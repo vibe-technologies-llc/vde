@@ -32,6 +32,7 @@ pub enum Curve {
     Chosen(Easing, Bend),
     Settles,
     Leaves,
+    Evenly,
     IntoTheButton,
     OutOfTheButton,
     FadesLate,
@@ -514,6 +515,7 @@ impl Curve {
             Self::Chosen(easing, own) => easing.of(gone, &own),
             Self::Settles => 1.0 - (1.0 - gone).powi(3),
             Self::Leaves => 1.0 - (1.0 - gone).powi(2),
+            Self::Evenly => gone * gone * (3.0 - 2.0 * gone),
             Self::OutOfTheButton => 1.0 - (1.0 - gone).powi(4),
 
             Self::IntoTheButton => {
@@ -575,6 +577,14 @@ impl Course {
         }
 
         self.within = None;
+    }
+
+    pub fn leads_to_another(&mut self, before: Rect, now: Rect) {
+        let (before, now) = (Look::whole(before).numbers(), Look::whole(now).numbers());
+
+        for side in [LEFT, TOP, RIGHT, BOTTOM] {
+            self.tracks[side].from += now[side] - before[side];
+        }
     }
 
     #[must_use]

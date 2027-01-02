@@ -5616,10 +5616,12 @@ fn rows_with_the_same_name_are_known_apart_and_known_again() {
     };
     let all = who_comes(true);
     let without_the_first = who_comes(false);
-    let apart: HashSet<Entrance> = all.iter().copied().collect();
+    let apart = |all: &[Entrance]| all.iter().copied().collect::<HashSet<_>>().len();
+    let (before, after) = (&all[..2], &all[5..]);
 
-    assert_eq!((all.len(), apart.len()), (6, 6));
-    assert_eq!(without_the_first, [&all[..1], &all[2..]].concat(),);
+    assert_eq!((all.len(), apart(&all)), (7, 7));
+    assert_eq!((without_the_first.len(), apart(&without_the_first)), (6, 6));
+    assert!(without_the_first.starts_with(before) && without_the_first.ends_with(after));
 }
 
 struct Broad {
@@ -6549,6 +6551,27 @@ fn a_menu_within_a_leaf_lies_on_it_and_leaves_it_open() {
     assert!(face.app.is_open);
     assert!(!face.has_a_menu_on_the_leaf());
     assert_eq!(face.to_raise(), Some(leaf));
+}
+
+#[test]
+fn a_menu_within_a_leaf_never_moves_the_page_it_lies_on() {
+    let (face, _) = cupboard_with_a_menu_open(400.0);
+    let mut movers: Vec<Entrance> = face
+        .risen
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Moving(Moving::Enter(coming)) => Some(coming.who),
+            _ => None,
+        })
+        .collect();
+
+    let count = movers.len();
+
+    movers.sort_unstable_by_key(|who| format!("{who:?}"));
+    movers.dedup();
+
+    assert!(movers.contains(&Entrance::Menu));
+    assert_eq!(movers.len(), count, "{movers:?}");
 }
 
 #[test]

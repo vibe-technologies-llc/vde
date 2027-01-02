@@ -683,6 +683,10 @@ fn how_texts_are_shown_is_chosen_and_stays_within_bounds() {
         Element::Several(_, parts) => parts.into_iter().find_map(|part| match part {
             Element::Gliding(_, inner) => match *inner {
                 Element::Takes(_, inner) => match *inner {
+                    Element::Called(_, inner) => match *inner {
+                        Element::Editor(editor) => Some(editor),
+                        _ => None,
+                    },
                     Element::Editor(editor) => Some(editor),
                     _ => None,
                 },

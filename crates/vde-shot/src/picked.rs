@@ -686,7 +686,10 @@ fn named_in_a_column(name: &'static str, text: f32) -> Element<Message> {
         wide: Some(WIDE * text),
         tall: TALL * text,
         draw: Rc::new(move |rect, on| {
-            on.left(rect, name, Ink::of(on.wear.faint, on.wear.raised).small());
+            let ink = Ink::of(on.wear.faint, on.wear.raised).small();
+
+            on.left(rect, name, ink);
+            on.tell_if_cut(rect, name, ink);
         }),
     })
 }
@@ -725,9 +728,12 @@ fn two_texts(colour: Colour, beside: Colour) -> Element<Message> {
             ];
 
             for (half, ink, ground) in halves {
+                let text_ink = Ink::of(ink, ground);
+
                 on.fill(half, ground, round);
                 on.border(half, line, round, thin);
-                on.middle(half, words::sample_text(), Ink::of(ink, ground));
+                on.middle(half, words::sample_text(), text_ink);
+                on.tell_if_cut(half, words::sample_text(), text_ink);
             }
         }),
     })

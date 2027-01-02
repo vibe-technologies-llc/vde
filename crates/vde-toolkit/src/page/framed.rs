@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use vde_aloud::{Landmark, Node, Role, State};
 use vde_core::Rgb;
 use vde_widgets::{
@@ -556,22 +558,28 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             self.lies_on = LiesOn::Card;
         }
 
+        let card = named((who, "rows"));
+
         self.on.moving(Moving::Growing {
-            who: Glider::Of(named((who, "rows"))),
+            who: Glider::Of(card),
             rect,
             tint: Tint::solid(raised),
             line: Tint::solid(edge),
             radius,
             thin,
         });
+        self.cut_while_it_grows(card);
 
         let lies_from = std::mem::replace(&mut self.lies_from, rect.y);
         let mut top = rect.y + self.on.of(spacing.around);
         let mut above = None;
+        let said_twice = names_said_twice(all);
 
         for (place, element) in all.iter().enumerate() {
             let name = name_of_a_row(element);
-            let goes_with = above.filter(|_| says_only_its_name(element));
+            let goes_with = above
+                .filter(|_| says_only_its_name(element))
+                .filter(|_| name.is_some_and(|name| said_twice.contains(name)));
 
             let who = self.alone(named((who, "row", goes_with, name.ok_or(place))));
             let beside = beside_a_row(element, spacing, self.on.measure);
@@ -600,6 +608,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                     .fill(Rect::new(rect.x, top, rect.width, thin), line, 0.0);
             }
 
+            let card_begins = std::mem::replace(&mut self.lies_from, top);
+
             self.draw(
                 element,
                 Rect::new(
@@ -610,11 +620,13 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 ),
                 who,
             );
+            self.lies_from = card_begins;
             self.on.entered();
             top += height;
-            above = goes_with.or(name);
+            above = above.filter(|_| says_only_its_name(element)).or(name);
         }
 
+        self.on.entered();
         self.tells_facts = outer_facts;
         self.lies_from = lies_from;
         self.behind = behind;
@@ -712,23 +724,24 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             let wear = *self.on.wear;
             let radius = self.on.of(RADIUS);
             let can_be_pressed = !matches!(deed, Deed::Nothing);
+            let entry = named((who, &spot.text));
             let chosen = mixed(self.behind, wear.accent, 0.2);
 
             let rest = if spot.is_chosen { chosen } else { self.behind };
 
             let behind = if spot.is_chosen && self.has_one_mark() {
-                let ground = self.behind;
-
-                self.lay_the_mark(named(&spot.text), (whole, chosen, radius), |pen| {
-                    pen.light(who, whole, (ground, ground), radius, can_be_pressed);
-                });
+                self.mark_if_chosen(entry, (whole, chosen, radius), true);
+                self.outline_if_marked(who, whole, radius);
                 chosen
             } else {
                 if spot.is_chosen {
                     self.on.fill(whole, chosen, radius);
                 }
 
-                self.light(who, whole, (rest, rest), radius, can_be_pressed)
+                let behind = self.light(who, whole, (rest, rest), radius, can_be_pressed);
+
+                self.mark_if_chosen(entry, (whole, chosen, radius), spot.is_chosen);
+                behind
             };
 
             let aside = self.on.of(ASIDE);
@@ -865,6 +878,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             label.about(spot.told.as_str()).chosen(spot.is_chosen)
         });
         self.target(who, whole, deed, spot.menu.clone());
+
+        if !spot.text.is_empty()
+            && self.on.measure.width_of(&spot.text) > row.width - self.on.of(32.0)
+            && let Some(target) = self.targets.last_mut()
+            && target.told.is_none()
+        {
+            target.told = Some(spot.text.clone());
+        }
 
         if let Some((icon, means)) = spot
             .end
@@ -1032,7 +1053,11 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 let who = named((who, line * per_line + place));
                 let is_pointed = self.is_pointed(part);
                 let (rest, ink) = match (is_chosen, is_pointed) {
-                    (true, _) => (track.tint, wear.accent_ink),
+                    (true, _) => (
+                        track.tint,
+                        wear.readable(wear.accent_ink, wear.text, track.tint),
+                    ),
+
                     (false, true) => (track.colour, wear.text),
                     (false, false) => (track.colour, wear.faint),
                 };
@@ -1126,15 +1151,14 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             }
         }
 
-        self.on.left(
-            Rect {
-                x: left,
-                width: (mark.x - left - self.on.of(BEFORE_THE_CHEVRON)).max(0.0),
-                ..rect
-            },
-            text,
-            Ink::of(wear.text, behind),
-        );
+        let words = Rect {
+            x: left,
+            width: (mark.x - left - self.on.of(BEFORE_THE_CHEVRON)).max(0.0),
+            ..rect
+        };
+
+        self.on.left(words, text, Ink::of(wear.text, behind));
+        self.tells_if_cut(named((who, "drop")), words, Size::Plain, false, text);
     }
 }
 
@@ -1222,6 +1246,15 @@ fn name_of_a_row<M>(element: &Element<M>) -> Option<&str> {
 
         _ => None,
     }
+}
+
+fn names_said_twice<M>(all: &[Element<M>]) -> HashSet<&str> {
+    let mut seen = HashSet::with_capacity(all.len());
+
+    all.iter()
+        .filter_map(name_of_a_row)
+        .filter(|name| !seen.insert(*name))
+        .collect()
 }
 
 fn is_a_fact<M>(element: &Element<M>) -> bool {

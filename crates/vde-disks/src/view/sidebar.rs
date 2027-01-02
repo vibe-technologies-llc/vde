@@ -21,6 +21,7 @@ use crate::{
 const WITHIN_WHEN_FOLDED: f32 = 6.0;
 const SIGN: f32 = 18.0;
 const BESIDE: f32 = 11.0;
+const BELOW_THE_SEARCH: f32 = 12.0;
 const BESIDE_A_SIGN: f32 = 9.0;
 
 pub fn view(app: &Disks) -> View {
@@ -67,8 +68,11 @@ pub fn view(app: &Disks) -> View {
 
     side(
         (wide, within),
-        above,
-        Element::with_one_mark("disks", inner),
+        Element::stacked(vec![
+            above,
+            Element::gap(BELOW_THE_SEARCH),
+            Element::with_one_mark("disks", inner),
+        ]),
     )
 }
 
@@ -101,7 +105,7 @@ fn search(app: &Disks) -> View {
 fn seeks() -> View {
     Area {
         around: (BESIDE_A_SIGN, 0.0),
-        least: 30.0,
+        least: 34.0,
         means: Some(Message::LooksForSomething),
         told: Some(words::drive_or_partition().to_owned()),
         ..Area::of(
@@ -123,7 +127,7 @@ fn opens_an_image(is_folded: bool) -> View {
     } else {
         let words = Element::toned(words::open_an_image(), Tone::Faint);
 
-        (BESIDE, None, Element::apart(12, vec![sign, words]))
+        (BESIDE, None, Element::apart(10, vec![sign, words]))
     };
 
     Area {
@@ -231,7 +235,7 @@ fn end_of(app: &Disks, disk: &Disk, (is_chosen, goes_on): (bool, Option<f32>)) -
     match OnADrive::of(disk, app.is_busy(disk)).takes_out {
         Some(takes_out) => Element::from(Area {
             wide: Wide::Snug,
-            around: (3.0, 1.0),
+            around: (5.0, 5.0),
             means: Some(takes_out),
             told: Some(words::take_out().to_owned()),
             ..Area::of(

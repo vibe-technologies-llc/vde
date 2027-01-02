@@ -66,6 +66,13 @@ impl Version {
         }
     }
 
+    pub(crate) const fn from_modified(changed: String) -> Self {
+        Self {
+            tag: None,
+            changed: Some(changed),
+        }
+    }
+
     pub(crate) fn condition(&self) -> Option<String> {
         self.tag
             .clone()

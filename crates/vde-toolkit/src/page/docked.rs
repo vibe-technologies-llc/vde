@@ -419,7 +419,7 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
 
         Coming {
             is_held: self.is_held_in_place(),
-            ..coming.at((slot.x, slot.y))
+            ..coming.at((slot.x, slot.y - self.lies_from))
         }
     }
 
@@ -726,7 +726,7 @@ fn gaps<M>(parts: &[Docked<M>], fit: &Fit, measure: &Measure) -> Vec<f32> {
 }
 
 fn lengths<M>(parts: &[Docked<M>], fit: &Fit, is_upright: bool, measure: &Measure) -> Vec<f32> {
-    const LEAST_OF_A_SPACE: f32 = 28.0;
+    const LEAST_OF_A_SPACE: f32 = 32.0;
 
     parts
         .iter()

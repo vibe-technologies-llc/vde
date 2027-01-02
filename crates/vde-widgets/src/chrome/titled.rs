@@ -44,6 +44,7 @@ impl Chrome {
             pressed: None,
             corner_of_the_page: Rect::default(),
             has_a_side: false,
+            name_begins: None,
         }
     }
 
@@ -86,6 +87,7 @@ impl Chrome {
             pressed: None,
             corner_of_the_page: Rect::default(),
             has_a_side: false,
+            name_begins: None,
         }
     }
 
@@ -276,8 +278,8 @@ mod tests {
             chrome.whole.height
         };
 
-        assert_eq!(height(Thickness::Small), 34.0);
-        assert_eq!(height(Thickness::Usual), 38.0);
-        assert_eq!(height(Thickness::Large), 46.0);
+        assert_eq!(height(Thickness::Small), 32.0);
+        assert_eq!(height(Thickness::Usual), 36.0);
+        assert_eq!(height(Thickness::Large), 44.0);
     }
 }

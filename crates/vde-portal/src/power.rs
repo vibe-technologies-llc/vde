@@ -107,6 +107,7 @@ struct Machine<'a> {
     lid_lock: Option<OwnedFd>,
     armed: Option<Duration>,
     was_kept_from_sleep: bool,
+    told_on_battery: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -340,9 +341,11 @@ impl Watch {
             lid_lock: None,
             armed: None,
             was_kept_from_sleep: false,
+            told_on_battery: None,
         };
 
         machine.hold_the_lid();
+        machine.tell_compositor_of_battery();
         self.wait_for_nobody(&mut machine, false);
         self.heed(&machine);
 
@@ -357,12 +360,14 @@ impl Watch {
 
                     Event::UpowerChanged => {
                         machine.look_again();
+                        machine.tell_compositor_of_battery();
                         self.heed(&machine);
                         self.wait_for_nobody(&mut machine, false);
                     }
 
                     Event::LogindResumed => {
                         machine.look_again();
+                        machine.tell_compositor_of_battery();
                         self.heed(&machine);
                         self.wait_for_nobody(&mut machine, true);
                     }
@@ -526,6 +531,20 @@ impl Machine<'_> {
         }
 
         self.hold_the_lid();
+    }
+
+    fn tell_compositor_of_battery(&mut self) {
+        let on_battery = self.snapshot.on_battery;
+
+        if self.told_on_battery == Some(on_battery) {
+            return;
+        }
+
+        if let Err(error) = vde_wayland::on_battery(on_battery) {
+            eprintln!("vde-portal: the compositor was not told of the battery: {error}");
+        } else {
+            self.told_on_battery = Some(on_battery);
+        }
     }
 
     fn hold_the_lid(&mut self) {

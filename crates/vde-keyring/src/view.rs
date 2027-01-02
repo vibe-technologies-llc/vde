@@ -60,6 +60,25 @@ pub fn has_a_pane(width: f32, text_share: f32) -> bool {
     width <= 0.0 || width >= grown(SIDEBAR, text_share) + grown(PANE, text_share) + LIST_LEAST
 }
 
+fn room_of_the_list(app: &Keyring) -> f32 {
+    if app.width <= 0.0 {
+        return f32::INFINITY;
+    }
+
+    let side = if is_folded(app.width) {
+        FOLDED
+    } else {
+        grown(SIDEBAR, app.text_share)
+    };
+    let pane = if app.has_a_pane() {
+        grown(PANE, app.text_share)
+    } else {
+        0.0
+    };
+
+    app.width - side - pane
+}
+
 pub fn is_folded(width: f32) -> bool {
     width > 0.0 && width < SIDEBAR_FOLDS_BELOW
 }
@@ -93,11 +112,7 @@ fn open(app: &Keyring) -> View {
 }
 
 fn page(app: &Keyring, seen: &Seen) -> View {
-    let key = if app.is_searching() {
-        "search".to_owned()
-    } else {
-        format!("{:?}", app.page)
-    };
+    let key = format!("{:?}", app.page);
     let deeper = seen
         .in_hand
         .as_ref()

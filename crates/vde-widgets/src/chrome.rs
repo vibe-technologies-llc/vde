@@ -106,6 +106,7 @@ pub struct Chrome {
     pressed: Option<Part>,
     corner_of_the_page: Rect,
     has_a_side: bool,
+    name_begins: Option<(f32, f32)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -135,9 +136,8 @@ impl Thickness {
 
     pub fn side_of_an_icon(self, scale: f32) -> f32 {
         let side = match self {
-            Self::Small => 16.0,
-            Self::Usual => 18.0,
-            Self::Large => 20.0,
+            Self::Small | Self::Usual => 16.0,
+            Self::Large => 24.0,
         };
 
         (side * scale).round()
@@ -146,7 +146,9 @@ impl Thickness {
     fn icon(self, height: f32, measure: &Measure) -> Rect {
         let side = self.side_of_an_icon(measure.scale);
 
-        Rect::new(measure.of(10.0), 0.0, side, height).centered(side, side)
+        let aside = ((height - side) / 2.0).round().min(measure.of(10.0));
+
+        Rect::new(aside, 0.0, side, height).centered(side, side)
     }
 }
 
@@ -220,14 +222,77 @@ impl Chrome {
         farthest.map_or(0.0, |farthest| window.right() - farthest)
     }
 
+    #[must_use]
+    pub fn over_a_side(mut self, ends: f32, measure: &Measure) -> Self {
+        const WIDEST_RAIL: f32 = 100.0;
+        const MIDDLE_OF_ITS_ICONS: f32 = 30.0;
+        const ITS_NAMES: f32 = 49.0;
+        const ITS_HEADINGS: f32 = 21.0;
+        const NAME_OF_THE_PAGE: f32 = 16.0;
+        const ABOVE_ITS_ROWS: f32 = 10.0;
+
+        let begins_beside_it = self.tabs.is_empty() || self.strip.x >= ends - measure.of(2.0);
+        let is_a_rail = ends < measure.of(WIDEST_RAIL);
+        let icon = self
+            .parts
+            .iter_mut()
+            .find(|(part, _)| *part == Part::Icon)
+            .map(|(_, icon)| icon);
+
+        if !begins_beside_it || icon.is_none() && is_a_rail {
+            return self;
+        }
+
+        let name = match icon {
+            _ if is_a_rail => ends + measure.of(NAME_OF_THE_PAGE),
+            Some(_) => measure.of(ITS_NAMES),
+            None => measure.of(ITS_HEADINGS),
+        };
+        let lower = if is_a_rail {
+            0.0
+        } else {
+            (measure.of(ABOVE_ITS_ROWS) / 2.0).round()
+        };
+
+        if let Some(icon) = icon {
+            let middle = if is_a_rail {
+                ends / 2.0
+            } else {
+                measure.of(MIDDLE_OF_ITS_ICONS)
+            };
+
+            icon.x = (middle - icon.width / 2.0).round();
+            icon.y += lower;
+        }
+
+        if self.tabs.is_empty() {
+            let right = self.strip.right();
+            let left = name.round().min(right);
+
+            self.strip = Rect {
+                x: left,
+                y: self.strip.y + lower,
+                width: right - left,
+                ..self.strip
+            };
+        } else {
+            self.name_begins = (!is_a_rail).then(|| (name.round(), lower));
+        }
+
+        self
+    }
+
     pub fn room_of_the_name(&self) -> Option<Rect> {
         const BESIDE: f32 = 9.0;
 
         let icon = self.part_rect(Part::Icon).filter(|_| self.has_a_side)?;
-        let left = icon.right() + BESIDE;
+        let (left, lower) = self
+            .name_begins
+            .unwrap_or_else(|| (icon.right() + BESIDE, 0.0));
+
         let room = Rect::new(
             left,
-            self.whole.y,
+            self.whole.y + lower,
             self.corner_of_the_page.x.min(self.strip.x) - left - BESIDE,
             self.whole.height,
         );
@@ -536,12 +601,22 @@ impl Chrome {
         }
     }
 
+    fn lay_the_strip(&self, on: &mut Sketch<'_>) {
+        on.come(Coming {
+            is_held: true,
+            is_there: true,
+            ..Coming::from(Entrance::Of(named("strip of tabs")), (0.0, 0.0))
+                .at((self.strip.x, self.strip.y))
+        });
+    }
+
     fn carry(&self, who: Entrance, placed: &Placed, on: &mut Sketch<'_>) {
         let is_held = self.is_held(placed);
         let at = (placed.rect.x, placed.rect.y);
 
         on.come(Coming {
             is_held,
+            is_at_in_the_window: true,
             ..Coming::from(who, (0.0, 0.0))
                 .at(at)
                 .unfolding(placed.rect.width)
@@ -892,12 +967,14 @@ fn scrolled_to_show(focused: (f32, f32), shown: f32, whole: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use vde_theme::{Appearance, Hue, Theme};
 
     use super::{Chrome, ChromeLook, Folds, Part, TabStyle, Thickness};
     use crate::{
-        Host, Measure, Moving, Name, Pane, Rect, Shape, Sketch, Tab, TabId, Tabs, Tint, Wear,
-        Working,
+        Host, Measure, Moment, Mover, Moving, Name, Pane, Rect, Shape, Sketch, Stand, Tab, TabId,
+        Tabs, Tiles, Tint, Wear, Working,
     };
 
     const WINDOW: Rect = Rect::new(0.0, 0.0, 1140.0, 680.0);
@@ -1626,6 +1703,78 @@ mod tests {
     }
 
     #[test]
+    fn tabs_stay_with_the_edge_of_the_page_while_the_sidebar_is_resized() {
+        let wear = Wear::of(Theme::of(Appearance::Dark));
+        let measure = measure();
+        let tabs = many(3);
+
+        let window = Rect::new(0.0, 0.0, 1600.0, 600.0);
+        let began = Instant::now();
+        let mut mover = Mover::default();
+        let mut folds = Folds::default();
+
+        let mut seen_at = |frame: u32, edge: f32| {
+            let moment = Moment {
+                now: began + frame * Duration::from_millis(16),
+                is_still: false,
+                stand: Stand {
+                    size: (1600, 600),
+                    scale: 1.0,
+                },
+            };
+            let mut sketch = Sketch::new(&wear, &measure);
+
+            folds.begin_with_the_page(Some(edge));
+            folded(&tabs, window, &mut folds).draw(&tabs, None, OF_A_PROGRAM, &mut sketch);
+            mover.begin(&Tiles::NONE, moment);
+            mover.place(sketch.shapes.iter(), moment);
+
+            let outline = mover
+                .placed()
+                .iter()
+                .find_map(|shape| match shape {
+                    Shape::Fill { rect, tint, radius }
+                        if tint.colour == wear.line && *radius > 0.0 =>
+                    {
+                        Some(*rect)
+                    }
+
+                    _ => None,
+                })
+                .unwrap();
+            let mut names = Vec::new();
+            let mut clip = None;
+
+            for shape in mover.placed() {
+                match shape {
+                    Shape::ClipTo(rect) => clip = *rect,
+
+                    Shape::Text { text, x, .. }
+                        if text.starts_with("one") || text.starts_with("another") =>
+                    {
+                        assert!(clip.is_none_or(|clip| clip.x <= *x && *x < clip.right()));
+
+                        names.push(*x);
+                    }
+
+                    _ => {}
+                }
+            }
+
+            names.extend([outline.x, outline.right()]);
+            names
+        };
+
+        let before = seen_at(0, 200.0);
+
+        let moved_by = |across: f32| before.iter().map(|x| x + across).collect::<Vec<f32>>();
+
+        assert_eq!(before.len(), 5);
+        assert_eq!(seen_at(1, 240.0), moved_by(40.0));
+        assert_eq!(seen_at(2, 217.0), moved_by(17.0));
+    }
+
+    #[test]
     fn a_tab_says_how_far_its_work_is_beside_its_name_and_keeps_its_icon() {
         let wear = Wear::of(Theme::of(Appearance::Dark));
         let measure = measure();
@@ -1739,28 +1888,38 @@ mod tests {
 
         assert_eq!(closed_at(&after, next), closed_at(&before, first));
 
-        let last = tabs.open()[6].id;
-
-        tabs.focus(last);
-
-        let before = folded(&tabs, window, &mut folds);
-
-        folds.keeps(&before, last);
-        tabs.close(last);
-
-        let now_last = tabs.open()[5].id;
-
-        tabs.focus(now_last);
-
-        let after = folded(&tabs, window, &mut folds);
-
-        assert_eq!(closed_at(&after, now_last), closed_at(&before, last));
         assert!(folds.lets_go());
-        assert_ne!(
-            closed_at(&folded(&tabs, window, &mut folds), now_last),
-            closed_at(&before, last)
-        );
         assert!(!folds.lets_go());
+    }
+
+    #[test]
+    fn no_tab_changes_its_width_once_the_pointer_leaves_after_the_last_one_was_closed() {
+        let window = Rect::new(0.0, 0.0, 1140.0, 600.0);
+
+        for count in [2, 3, 12] {
+            let mut folds = Folds::default();
+            let mut tabs = many(count);
+
+            let last = tabs.open()[count - 1].id;
+
+            tabs.focus(last);
+
+            let before = folded(&tabs, window, &mut folds);
+
+            folds.keeps(&before, last);
+            tabs.close(last);
+
+            let at_once = folded(&tabs, window, &mut folds);
+
+            assert!(!folds.lets_go());
+
+            let after = folded(&tabs, window, &mut folds);
+            let widths = |chrome: &Chrome| -> Vec<f32> {
+                chrome.tabs.iter().map(|placed| placed.rect.width).collect()
+            };
+
+            assert_eq!(widths(&at_once), widths(&after));
+        }
     }
 
     #[test]
@@ -1782,6 +1941,68 @@ mod tests {
         assert_eq!(first.x, SIDE - 1.0);
         assert_eq!(first.bottom(), beside.whole.bottom());
         assert_eq!(beside.corner_of_the_page.x, first.x);
+    }
+
+    #[test]
+    fn the_icon_and_the_name_stand_over_those_of_the_side_bar() {
+        const SIDE: f32 = 236.0;
+        const RAIL: f32 = 52.0;
+
+        let look = ChromeLook {
+            has_an_icon: true,
+            ..OF_A_PROGRAM
+        };
+        let middle = |chrome: &Chrome| {
+            let icon = chrome.part_rect(Part::Icon).unwrap();
+
+            icon.x + icon.width / 2.0
+        };
+        let mut folds = Folds::default();
+
+        folds.begin_with_the_page(Some(SIDE));
+
+        let tabbed = Chrome::folded(&many(2), WINDOW, &measure(), look, &mut folds)
+            .over_a_side(SIDE, &measure());
+        let titled = Chrome::titled(WINDOW, &measure(), look);
+        let over = |ends| titled.clone().over_a_side(ends, &measure());
+
+        let first_row = tabbed.body.y + 10.0;
+        let above_and_below = |chrome: &Chrome| {
+            let icon = chrome.part_rect(Part::Icon).unwrap();
+
+            (icon.y, first_row - icon.bottom())
+        };
+
+        for chrome in [&tabbed, &over(SIDE)] {
+            let (above, below) = above_and_below(chrome);
+
+            assert_eq!(above, below);
+        }
+
+        assert_eq!(middle(&tabbed), 30.0);
+        assert_eq!(tabbed.room_of_the_name().unwrap().x, 49.0);
+        assert_eq!(middle(&over(SIDE)), 30.0);
+        assert_eq!(over(SIDE).strip_of_the_title().x, 49.0);
+        assert_eq!(
+            Chrome::titled(
+                WINDOW,
+                &measure(),
+                ChromeLook {
+                    has_an_icon: false,
+                    ..OF_A_PROGRAM
+                },
+            )
+            .over_a_side(SIDE, &measure())
+            .strip_of_the_title()
+            .x,
+            21.0
+        );
+        assert_eq!(middle(&over(RAIL)), RAIL / 2.0);
+        assert!(over(RAIL).strip_of_the_title().x > RAIL);
+        assert_eq!(
+            over(RAIL).strip_of_the_title().right(),
+            titled.strip_of_the_title().right()
+        );
     }
 
     #[test]
@@ -1877,7 +2098,8 @@ mod tests {
     }
 
     #[test]
-    fn the_icon_has_as_much_room_above_it_as_below_it_in_bars_of_every_thickness() {
+    fn the_icon_lies_as_far_from_the_side_as_from_the_top_and_the_page_in_bars_of_every_thickness()
+    {
         let measure = measure();
 
         for thickness in [Thickness::Small, Thickness::Usual, Thickness::Large] {
@@ -1885,6 +2107,7 @@ mod tests {
             let icon = thickness.icon(height, &measure);
 
             assert_eq!(icon.y, height - icon.bottom(), "{thickness:?}");
+            assert_eq!(icon.y, icon.x, "{thickness:?}");
         }
     }
 }

@@ -221,7 +221,7 @@ impl Listing {
         self.chosen.items().filter_map(|place| self.entry(place))
     }
 
-    fn chosen_alone(&self) -> impl Iterator<Item = &Entry> {
+    pub fn chosen_alone(&self) -> impl Iterator<Item = &Entry> {
         let above: HashSet<&OsStr> = if self.inside.is_empty() {
             HashSet::new()
         } else {
@@ -242,6 +242,13 @@ impl Listing {
 
     pub fn chosen_paths(&self) -> Vec<PathBuf> {
         self.chosen_alone()
+            .map(|entry| self.folder.path.join(&entry.name))
+            .collect()
+    }
+
+    pub fn chosen_folders(&self) -> Vec<PathBuf> {
+        self.chosen_alone()
+            .filter(|entry| entry.is_folder)
             .map(|entry| self.folder.path.join(&entry.name))
             .collect()
     }

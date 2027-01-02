@@ -10,6 +10,7 @@ mod service;
 
 use std::{
     collections::HashSet,
+    os::fd::{AsFd, OwnedFd},
     path::PathBuf,
     process::ExitCode,
     sync::{Arc, mpsc::channel},
@@ -17,10 +18,20 @@ use std::{
     time::Duration,
 };
 
+use jiff::{Timestamp, ZonedDateTime};
+use rustix::{
+    event::{PollFd, PollFlags, poll},
+    io::Errno,
+    time::{
+        Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, Timespec, timerfd_create,
+        timerfd_settime,
+    },
+};
 use vde_core::{Edge, Size};
+use vde_dates::{ZoneWatch, quiet_hours_change_after};
 use vde_toolkit::{
     App, Desk, Element, Lies, Lifting, Pile, Place, Ready,
-    config::{Corner, Part, Settings},
+    config::{Corner, Part, Settings, Watch},
     wayland::{Idle, OpenWindows},
     widgets::GrowsFrom,
 };
@@ -352,6 +363,111 @@ fn see_what_the_screen_shows(board: &Arc<Board>) {
     }
 }
 
+fn see_to_quiet_hours(board: &Arc<Board>) {
+    let board = Arc::clone(board);
+
+    thread::spawn(move || {
+        let Ok(timer) = timerfd_create(
+            TimerfdClockId::Realtime,
+            TimerfdFlags::NONBLOCK | TimerfdFlags::CLOEXEC,
+        ) else {
+            return;
+        };
+        let mut zones = ZoneWatch::new().ok();
+        let mut settings_watch = Watch::new().ok();
+        let mut hours = Settings::load()
+            .unwrap_or_default()
+            .notifications
+            .quiet_hours;
+
+        arm_quiet_timer(
+            &timer,
+            quiet_hours_change_after(&hours, &ZonedDateTime::now()),
+        );
+
+        loop {
+            let mut fds = vec![PollFd::new(&timer, PollFlags::IN)];
+
+            let zone_slot = zones.as_ref().map(|watch| {
+                let slot = fds.len();
+
+                fds.push(PollFd::new(watch, PollFlags::IN));
+                slot
+            });
+            let settings_slot = settings_watch.as_ref().map(|watch| {
+                let slot = fds.len();
+
+                fds.push(PollFd::new(watch, PollFlags::IN));
+                slot
+            });
+
+            if poll(&mut fds, None).is_err() {
+                continue;
+            }
+
+            let timer_fired = fds[0].revents().intersects(PollFlags::IN | PollFlags::ERR);
+            let zone_fired =
+                zone_slot.is_some_and(|slot| fds[slot].revents().contains(PollFlags::IN));
+            let settings_fired =
+                settings_slot.is_some_and(|slot| fds[slot].revents().contains(PollFlags::IN));
+
+            drop(fds);
+
+            if timer_fired {
+                let _ = rustix::io::read(&timer, &mut [0; 8]).or_else(|errno| {
+                    if matches!(errno, Errno::CANCELED | Errno::AGAIN) {
+                        Ok(0)
+                    } else {
+                        Err(errno)
+                    }
+                });
+            }
+
+            if zone_fired && let Some(zones) = &mut zones {
+                let _ = zones.is_another_now();
+            }
+
+            if settings_fired
+                && let Some(watch) = &mut settings_watch
+                && watch.look().unwrap_or(false)
+            {
+                let latest = Settings::load()
+                    .unwrap_or_default()
+                    .notifications
+                    .quiet_hours;
+
+                board.quiet_hours_changed(&hours, &latest);
+                hours = latest;
+            }
+
+            let now = ZonedDateTime::now();
+
+            board.clear_expired_quiet(now.timestamp());
+            arm_quiet_timer(&timer, quiet_hours_change_after(&hours, &now));
+        }
+    });
+}
+
+fn arm_quiet_timer(timer: &OwnedFd, at: Option<Timestamp>) {
+    const NEVER: Timespec = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+
+    let rings = Itimerspec {
+        it_interval: NEVER,
+        it_value: at.map_or(NEVER, |at| Timespec {
+            tv_sec: at.as_second(),
+            tv_nsec: 0,
+        }),
+    };
+    let _ = timerfd_settime(
+        timer.as_fd(),
+        TimerfdTimerFlags::ABSTIME | TimerfdTimerFlags::CANCEL_ON_SET,
+        &rings,
+    );
+}
+
 fn show_the_levels(board: &Arc<Board>) {
     let board = Arc::clone(board);
 
@@ -409,6 +525,7 @@ fn done() -> Result<()> {
 
     let _idle = see_to_who_is_here(&board);
 
+    see_to_quiet_hours(&board);
     see_what_the_screen_shows(&board);
     show_the_levels(&board);
 

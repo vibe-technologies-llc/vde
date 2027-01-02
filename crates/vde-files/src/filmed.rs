@@ -459,11 +459,16 @@ fn the_search_stands_beside_the_name_of_the_folder_under_every_title_bar() {
         settings.windows.title_bars = title_bars;
 
         let files = Files::new(home.at("Pictures"));
-        let window = opened(files, &home, &settings, measure.clone());
-        let search = middle_of(&window, &measure, words::toolbar_find_in_folder()).unwrap();
-        let back = window.lies_at(words::toolbar_back()).unwrap();
+        let window = opened(files, &home, &settings, measure);
+        let middle = |told| {
+            let lies = window.lies_at(told).unwrap();
 
-        assert!((search - back.y - back.height / 2.0).abs() <= 4.0);
+            lies.y + lies.height / 2.0
+        };
+
+        assert!(
+            (middle(words::toolbar_find_in_folder()) - middle(words::toolbar_back())).abs() <= 1.0
+        );
     }
 }
 
@@ -758,6 +763,12 @@ fn two_sides_nothing_found_the_settings_and_the_dialog_to_save_are_drawn() {
             "settings-small",
             folder(),
             SMALL,
+            vec![Message::Own(OwnAsked::Open)],
+        );
+        draw(
+            "settings-vast",
+            folder(),
+            VAST,
             vec![Message::Own(OwnAsked::Open)],
         );
         draw("vast", folder(), VAST, Vec::new());
