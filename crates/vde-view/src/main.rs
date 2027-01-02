@@ -10,6 +10,8 @@ mod playing;
 mod programs;
 #[cfg(test)]
 mod scratch;
+#[cfg(test)]
+mod speed;
 mod squares;
 mod thumbs;
 mod turning;

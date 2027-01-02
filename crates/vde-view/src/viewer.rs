@@ -175,6 +175,22 @@ impl Viewer {
         }
     }
 
+    #[cfg(test)]
+    pub fn shows_a_picture(&self) -> bool {
+        self.shown()
+            .is_some_and(|path| matches!(self.loader.held(path), Some(Held::Shown(_))))
+    }
+
+    #[cfg(test)]
+    pub fn is_ready_for_the_next(&self) -> bool {
+        self.shows_a_picture()
+            && self.all.len() > 1
+            && self
+                .all
+                .get(self.at + 1)
+                .is_none_or(|path| matches!(self.loader.held(path), Some(Held::Shown(_))))
+    }
+
     fn shown(&self) -> Option<&PathBuf> {
         self.all.get(self.at)
     }
