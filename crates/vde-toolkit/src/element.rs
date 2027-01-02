@@ -276,6 +276,8 @@ pub struct Head<M> {
 #[derive(Clone)]
 pub struct Trail<M> {
     pub parents: Vec<Crumb<M>>,
+    pub parents_as: Size,
+    pub leads_to_others: bool,
     pub name: String,
     pub about: String,
     pub about_tone: Tone,

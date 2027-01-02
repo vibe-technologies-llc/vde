@@ -168,6 +168,10 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
             );
         }
 
+        if area.ground == Ground::Strip {
+            self.on.border(rect, wear.line, radius, self.on.thin());
+        }
+
         let side = self
             .stands_as_a_side(rect)
             .filter(|_| area.ground == Ground::Bar)

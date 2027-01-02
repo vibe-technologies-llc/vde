@@ -126,6 +126,8 @@ fn unfolded() -> Element<()> {
         parents: vec![crumb("Home"), crumb("Documents")],
         name: "Harbour festival".to_owned(),
         about: "1 of 13 selected".to_owned(),
+        parents_as: vde_widgets::Size::Plain,
+        leads_to_others: false,
         about_tone: Tone::Accent,
         means: Some(()),
         menu: None,

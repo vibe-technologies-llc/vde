@@ -1673,7 +1673,8 @@ impl<M: Clone + 'static> Pen<'_, '_, M> {
                 let is_text = matches!(inner.bare(), Element::Text(_));
                 let behind = self.behind;
 
-                let lights_itself = matches!(inner.bare(), Element::Greeting(_));
+                let lights_itself =
+                    matches!(inner.bare(), Element::Greeting(_) | Element::Trail(_));
 
                 if self.look.raised == Some(*leaf) && !lights_itself {
                     let around = if is_text {

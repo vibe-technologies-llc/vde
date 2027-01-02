@@ -1230,6 +1230,8 @@ fn path_of_a_folder() -> Element<Message> {
         parents,
         name: "Holiday".to_owned(),
         about: "20 items".to_owned(),
+        parents_as: vde_toolkit::widgets::Size::Plain,
+        leads_to_others: false,
         about_tone: Tone::Faint,
         means: Some(Message::Greet),
         menu: None,
