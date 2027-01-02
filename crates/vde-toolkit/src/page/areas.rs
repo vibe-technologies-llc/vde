@@ -68,6 +68,16 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on.entered();
     }
 
+    fn is_a_side(&self, rect: Rect) -> bool {
+        const WIDEST_SHARE: f32 = 0.6;
+
+        let begins_at_the_corner =
+            (rect.x - self.view.x).abs() < 1.0 && (rect.y - self.view.y).abs() < 1.0;
+        let reaches_the_foot = (rect.bottom() - self.view.bottom()).abs() < 1.0;
+
+        begins_at_the_corner && reaches_the_foot && rect.width < self.view.width * WIDEST_SHARE
+    }
+
     fn draw_an_area_where_it_lies(&mut self, area: &Area<M>, rect: Rect) {
         let wear = *self.on.wear;
         let who = who_of_an_area(&area.key);
@@ -143,7 +153,11 @@ impl<M: Clone> Pen<'_, '_, M> {
             );
         }
 
-        if area.ground == Ground::Bar {
+        let is_a_side = area.ground == Ground::Bar && self.is_a_side(rect);
+
+        if is_a_side {
+            self.side = Some(rect);
+        } else if area.ground == Ground::Bar {
             let (thin, line) = (self.on.thin(), wear.line);
             let edge = Rect {
                 x: rect.right() - thin,

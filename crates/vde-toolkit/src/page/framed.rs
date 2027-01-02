@@ -22,6 +22,7 @@ use crate::{
 
 const ASIDE_OF_THE_FRAME: f32 = 236.0;
 const BESIDE_THE_SPOTS: f32 = 10.0;
+const CORNER_OF_THE_PAGE: f32 = 10.0;
 const BESIDE_A_HEADING: f32 = 11.0;
 const AROUND_THE_HEAD: (f32, f32) = (14.0, 6.0);
 const AROUND_THE_FOOT: (f32, f32) = (14.0, 6.0);
@@ -75,19 +76,9 @@ impl<M: Clone> Pen<'_, '_, M> {
                 width: wide,
                 ..rect
             };
-            let ground = mixed(wear.ground, wear.bar, 0.5);
-            let behind = std::mem::replace(&mut self.behind, ground);
+            let behind = std::mem::replace(&mut self.behind, wear.bar);
 
-            self.on.fill(side, ground, 0.0);
-            self.on.fill(
-                Rect {
-                    x: side.right() - thin,
-                    width: thin,
-                    ..side
-                },
-                wear.line,
-                0.0,
-            );
+            self.on.fill(side, wear.bar, 0.0);
 
             let beside = self.on.of(BESIDE_THE_SPOTS);
             let above = if begins_with_a_heading(&aside.view) {
@@ -148,8 +139,52 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.view = view;
 
         if let Some((side, widening)) = grip {
+            self.draw_the_edge_of_a_side(side, rect.right());
             self.draw_the_grip(side, widening, named((who, "grip")));
         }
+    }
+
+    pub(super) fn draw_the_edge_of_a_side(&mut self, side: Rect, right: f32) {
+        let (bar, line) = (self.on.wear.bar, self.on.wear.line);
+        let thin = self.on.thin();
+        let round = self.on.of(CORNER_OF_THE_PAGE).round();
+
+        let left = side.right() - thin;
+        let corner = Rect::new(left, side.y, round, round);
+        let page = Rect::new(left, side.y, 3.0 * round, 3.0 * round);
+        let outside = Rect::new(
+            page.x - round,
+            page.y - round,
+            page.width + 2.0 * round,
+            page.height + 2.0 * round,
+        );
+
+        let outer = self.on.clip_within(corner);
+
+        self.on.border(outside, bar, 2.0 * round, round);
+        self.on.border(page, line, round, thin);
+        self.on.clip_to(outer);
+
+        self.on.fill(
+            Rect::new(
+                corner.right(),
+                side.y,
+                (right - corner.right()).max(0.0),
+                thin,
+            ),
+            line,
+            0.0,
+        );
+        self.on.fill(
+            Rect::new(
+                left,
+                corner.bottom(),
+                thin,
+                (side.bottom() - corner.bottom()).max(0.0),
+            ),
+            line,
+            0.0,
+        );
     }
 
     fn draw_the_side_bar(&mut self, element: &Element<M>, rect: Rect, who: u64) {
@@ -212,11 +247,14 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         let is_lit = is_held || self.look.widened.is_none() && self.is_pointed(around);
         let lit = self.on.of(LIT).max(thin);
-        let bright = Rect {
-            x: side.right() - lit,
-            width: lit,
-            ..side
-        };
+        let below = self.on.of(CORNER_OF_THE_PAGE).round();
+
+        let bright = Rect::new(
+            side.right() - lit,
+            side.y + below,
+            lit,
+            (side.height - below).max(0.0),
+        );
 
         self.on.glow(
             ("grip", who),

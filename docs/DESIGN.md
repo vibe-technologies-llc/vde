@@ -18,8 +18,8 @@ Nothing decorates. Colour means something, movement says where a thing came from
 2. **Use what exists.** An element of `vde-toolkit` before a new one, a part it already has before a second one of the same kind. Two things
    that do the same look the same everywhere.
 3. **One accent, used little.** For what is chosen, what is on, the one main button and where the keys go. Never for decoration.
-4. **Depth is a shade, not a line.** Blocks are told apart by their ground. A line is drawn only between a head or foot and what scrolls, between a
-   sidebar and its page, and round what floats.
+4. **Depth is a shade, not a line.** Blocks are told apart by their ground. A line is drawn only between a head or foot and what scrolls, round the
+   page that lies beside a sidebar, and round what floats.
 5. **Compact, never cramped.** Rows are 34 high, bars are slim, and what is empty is left out, not shown greyed or with a dash.
 6. **Everything fits.** Long names end in "…", long lists scroll inside their card, and nothing is cut off, laid over something else or
    pushed out of its card. Try it with a very long name, a name in another script and text at 1.5 times its size.
@@ -208,6 +208,8 @@ thin rails, and lie flat.
 - **A page stays as wide as it is read with ease**, in the middle of a larger window (`Element::page`), so that a name and its switch stand together. Lists
   and tables of many columns take the whole width.
 - **A row says its whole sentence.** Options that lie side by side are as wide as their words, on a bar of 26 that is hardly seen, and the chosen one has the tint of what is chosen.
+- **Title bar and sidebar are one surface, and the page lies in it.** Both have the ground `bar`. The page is `ground` with a corner of 10 where the two meet, and its `line` runs along the top, round that
+  corner and down, never broken off. `Element::framed` draws it, and so does an `Area` of `Ground::Bar` that stands at the left from the title bar to the foot.
 - **A sidebar begins right below the title bar.** The name of each part of it (`Element::heading_of_a_side`) stands in the middle of a band that is as high as the toolbar beside it, the first as
   well as those further down, and its rows begin at the end of that band. So the first name is in line with the toolbar and the first row with the heads of the list, and nothing is empty above
   them. Where a field or a row is the first thing, it stands as far from the top as from the side.

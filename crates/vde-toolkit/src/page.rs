@@ -496,6 +496,7 @@ struct Pen<'a, 'b, M> {
     is_in_a_block: bool,
     lies_on: LiesOn,
     is_in_the_side_bar: bool,
+    side: Option<Rect>,
     holds: Vec<u64>,
     ticks: Vec<u64>,
     chosen_spots: Vec<u64>,
@@ -756,6 +757,7 @@ impl<M: Clone> Page<M> {
             is_in_a_block: false,
             lies_on: LiesOn::Anything,
             is_in_the_side_bar: false,
+            side: None,
             holds: Vec::new(),
             ticks: Vec::new(),
             chosen_spots: Vec::new(),
@@ -772,6 +774,11 @@ impl<M: Clone> Page<M> {
         };
 
         pen.draw(root, whole, 0);
+
+        if let Some(side) = pen.side.take() {
+            pen.draw_the_edge_of_a_side(side, view.right());
+        }
+
         pen.draw_what_is_dropped();
 
         let mut heard = pen.hearing.take();
