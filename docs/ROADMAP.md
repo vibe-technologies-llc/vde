@@ -168,6 +168,7 @@ the settings say so. For one in a sandbox it is a wall.
   there when it was built.
 - [M] AirPods and the headphones like them tried with real ones, as none were there when they were built: that BlueZ hands the line over, left and right are not swapped, each model offers
   only its modes, AirPods Max tell their battery, and a phone may take them over. Then music that pauses when a bud is taken out, what a press does, their name, and going over from another device.
+- [S] "Other app…" on the page which app opens which type of file, for an app that does not say it opens the type. The chooser of Files has it, tied to Files (`opening` in `vde-files/src/view.rs`), and would have to be lifted out first.
 
 ### Gamepads, mice and macros
 
