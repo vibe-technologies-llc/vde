@@ -1452,16 +1452,14 @@ mod tests {
             both(&format!("script:{assembly}"))
         );
 
+        installed.holds_a_shell_as("bin/plain");
+
+        let plain = installed.path("bin/plain");
         let mut command = Command::new(&loader);
 
-        command.arg(fs::canonicalize("/usr/bin/cat").unwrap());
+        command.arg(&plain);
 
-        let cat = fs::canonicalize("/usr/bin/cat")
-            .unwrap()
-            .display()
-            .to_string();
-
-        assert_eq!(names_of(command, loader.to_str().unwrap()), both(&cat));
+        assert_eq!(names_of(command, loader.to_str().unwrap()), both(&plain));
     }
 
     #[test]
