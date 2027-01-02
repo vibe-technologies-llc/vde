@@ -28,7 +28,7 @@ pub enum NotDone {
         #[source]
         source: Box<Self>,
     },
-    #[error("{}", words::not_done_by_the_system(source))]
+    #[error("{}", words::not_done_by_the_system())]
     Bus {
         #[source]
         source: zbus::Error,
@@ -93,6 +93,8 @@ impl From<zbus::Error> for NotDone {
         } else if name == BY_THE_NETWORK {
             Self::KeptByTheNetwork
         } else {
+            eprintln!("vde-status: a service refused: {source}");
+
             Self::Bus { source }
         }
     }
@@ -226,6 +228,15 @@ pub(crate) mod tests {
     use zbus::{Connection, Guid, block_on, connection::Builder};
 
     use super::NotDone;
+    use crate::refusal::tests::refused;
+
+    #[test]
+    fn what_a_service_says_in_its_own_words_is_not_shown() {
+        let busy = refused("org.freedesktop.Accounts.Error.Failed", "exit status: 8");
+        let told = NotDone::from(busy).to_string();
+
+        assert_eq!(told, "The system could not do this. Try again.");
+    }
 
     pub(crate) fn connected(
         serves: impl FnOnce(Builder<'_>) -> Builder<'_> + Send + 'static,

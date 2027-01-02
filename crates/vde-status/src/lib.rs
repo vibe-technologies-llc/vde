@@ -91,7 +91,7 @@ pub use crate::{
     keeper::{desired_steering_for, ensure_user_slice, keep_the_tunnels},
     kept_openvpn::{KeptOpenVpn, OpenVpnChange, PasswordChange},
     kept_tunnel::{KeptPeer, KeptTunnel, NotKept, PeerChange, Preshared, TunnelChange, Ways},
-    leaving::Leaving,
+    leaving::{Leaving, NotLeft},
     listening::{Ear, Measured, Meter},
     missed::{Image, Missed, Notice, Notices, Said},
     network::{Link, Network, Radios},
